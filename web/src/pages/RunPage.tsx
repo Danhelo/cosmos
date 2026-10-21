@@ -7,6 +7,7 @@ import { Async, Empty, ErrorBox } from "../components/States";
 import { useAsync, useDocumentTitle, useMe } from "../hooks";
 import { formatBytes, formatDate, plural, pretty } from "../lib/format";
 import { provenance } from "../lib/provenance";
+import { breakable } from "../lib/wrap";
 
 function SampleGrid({ samples }: { samples: SampleSummary[] }) {
   if (!samples.length) return <Empty title="This run has no samples." />;
@@ -22,7 +23,7 @@ function SampleGrid({ samples }: { samples: SampleSummary[] }) {
             <th scope="col">Scenario</th>
             {conditions.map((c) => (
               <th scope="col" key={c}>
-                {c}
+                {breakable(c)}
               </th>
             ))}
           </tr>
@@ -31,7 +32,7 @@ function SampleGrid({ samples }: { samples: SampleSummary[] }) {
           {scenarios.map((scenario) => (
             <tr key={scenario}>
               <th scope="row" className="mono">
-                {scenario}
+                {breakable(scenario)}
               </th>
               {conditions.map((condition) => (
                 <td key={condition}>
@@ -136,12 +137,17 @@ function PinButton({ run, onChange }: { run: RunDetail; onChange: () => void }) 
 }
 
 function RunBody({ run, reload }: { run: RunDetail; reload: () => void }) {
+  const me = useMe();
   const pending = run.status !== "ready" && run.status !== "failed";
+  const stalled = pending && Boolean(run.stalled);
+  // Only the uploader's own re-run resumes the upload; anyone else's starts a second run.
+  const resumer = me && run.uploader === me.login ? "You can" : run.uploader ? `${run.uploader} can` : "Its uploader can";
   useEffect(() => {
     if (!pending) return;
-    const t = setInterval(reload, 3000);
+    // A stalled upload is checked rarely: it only moves again if someone re-runs the upload.
+    const t = setInterval(reload, stalled ? 60_000 : 3000);
     return () => clearInterval(t);
-  }, [pending, reload]);
+  }, [pending, stalled, reload]);
   const report = run.files.find((f) => f.kind === "report");
   const meta: [string, ReactNode][] = [
     ["PR", run.pr ? <Link to={`/?pr=${run.pr}`}>#{run.pr}</Link> : "–"],
@@ -168,7 +174,7 @@ function RunBody({ run, reload }: { run: RunDetail; reload: () => void }) {
             <span className="mono">{run.slug}</span>
           </p>
           <h1>
-            {run.name ?? <span className="mono">{run.slug}</span>} <RunStatusBadge status={run.status} />
+            {run.name ? breakable(run.name) : <span className="mono">{run.slug}</span>} <RunStatusBadge status={run.status} stalled={run.stalled} />
           </h1>
         </div>
         <div className="head-actions">
@@ -207,7 +213,11 @@ function RunBody({ run, reload }: { run: RunDetail; reload: () => void }) {
         </div>
       ) : null}
       <Warnings warnings={run.warnings ?? []} />
-      {pending ? (
+      {stalled ? (
+        <div className="notice notice-warn" role="status">
+          <strong>This upload stalled</strong>: nothing has arrived for over an hour, so it was probably interrupted. {resumer} resume it by running the same <code>cosmos upload</code> again; an abandoned upload is deleted automatically.
+        </div>
+      ) : pending ? (
         <div className="notice" role="status">
           This run is <strong>{run.status}</strong>. The page refreshes when it is ready.
         </div>
@@ -221,7 +231,9 @@ function RunBody({ run, reload }: { run: RunDetail; reload: () => void }) {
           {run.status === "ready" ? (
             <SampleGrid samples={run.samples} />
           ) : (
-            <p className="muted small">{run.status === "failed" ? "No samples: the run could not be parsed. The uploaded files are kept." : "Samples appear once parsing finishes."}</p>
+            <p className="muted small">
+              {run.status === "failed" ? "No samples: the run could not be parsed. The uploaded files are kept." : stalled ? "No samples: the upload never finished." : "Samples appear once parsing finishes."}
+            </p>
           )}
         </section>
         <div className="run-side">

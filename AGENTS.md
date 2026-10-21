@@ -1,0 +1,186 @@
+# AGENTS.md
+
+Notes for coding agents working in this repository. People start at [`README.md`](README.md).
+
+cosmos is a self-hosted web app for sharing ma-auto-evals eval runs. The `cosmos` CLI uploads a run folder,
+a FastAPI server stores the files, a worker parses the Inspect `.eval` logs into Postgres, and a React app shows
+transcripts, branch trees, diffs, interventions and comments.
+
+## Layout
+
+```
+src/cosmos/
+  config.py          Settings from COSMOS_* environment variables (pydantic-settings)
+  db.py, models.py   SQLAlchemy 2 engine and sessions (psycopg 3), ORM models
+  migrations/        Alembic, configured in code (no alembic.ini); versions/NNNN_*.py
+  storage.py         blob store: disk or S3
+  auth.py            GitHub OAuth, repo-access check, sessions, API tokens, roles
+  scan.py            secret scanner shared by the CLI and the server
+  jobs.py            Postgres job queue
+  worker.py          parse jobs, hourly removal of abandoned uploads, reindex, compact
+  ingest/parse.py    pure parser: .eval logs and results JSON -> dataclasses (no DB, no network)
+  ingest/load.py     writes the parser's output into Postgres for one run
+  api/               app.py (create_app) plus one router per area: runs, samples, uploads, comments, ...
+  cli.py             Typer app `cosmos`: upload, login, import-drive, and the server commands
+web/                 React 18 + Vite + TypeScript app (see web/README.md)
+  src/api.ts         typed client for the HTTP API
+  src/lib/           helpers (pure except theme.ts) and their *.test.ts files; misc.test.ts covers several
+  src/pages/         one file per route; pages/sample/ holds the transcript, comment panel, branch tree, diff
+  src/mock/          fixtures and an in-browser API for mock mode
+deploy/              Dockerfile, entrypoint.sh, docker-compose*.yml, Caddyfile, .env.example, backup.sh
+scripts/             make_fixtures.py, smoke_stack.py (API smoke test), browser_check.cjs (Playwright check)
+tests/               pytest; conftest.py documents the shared fixtures
+tests/fixtures/      mockrun and rollback run folders
+docs/                design, SPEC, self-hosting, deploy-helos, ci-upload, verification
+.github/workflows/   ci.yml, release.yml (image to GHCR), upload.yml (reusable upload workflow)
+```
+
+## docs/SPEC.md is the contract
+
+Every part is built against [`docs/SPEC.md`](docs/SPEC.md). When you change any of these, update SPEC.md in the
+same change:
+
+- the HTTP API: paths, parameters, response shapes, status codes;
+- configuration: a `COSMOS_*` variable, its default or its allowed range;
+- the database: tables, columns, indexes (with a migration, see below);
+- the CLI: commands, options, and output that scripts read;
+- the frontend routes and what each page shows.
+
+Edit the section that describes the thing, or add to the lists at the end ("v1 as built", "Review fixes").
+Keep the other places that repeat the contract in step:
+
+- a `COSMOS_*` variable: `src/cosmos/config.py`, `deploy/.env.example`, the `environment:` list in
+  `deploy/docker-compose.yml` (compose passes only the variables listed there), `docs/self-hosting.md`, and the
+  defaults paragraph in `docs/deploy-helos.md`;
+- an API shape: `web/src/api.ts`, the mock in `web/src/mock/`, and `scripts/smoke_stack.py`, which checks every
+  SPEC endpoint against the SPEC shapes;
+- a known gap you close or find: "Known gaps" in `docs/verification.md`.
+
+[`docs/design.md`](docs/design.md) is the design agreed with the owner and says why things are the way they are.
+Do not change its decisions on your own.
+
+## Commands
+
+Python, from the repository root:
+
+```bash
+uv sync
+uv run ruff check . && uv run ruff format --check .
+uv run pytest -q
+```
+
+Web, from `web/`:
+
+```bash
+npm ci && npm run lint && npm run test && npm run build
+```
+
+`npm run lint` is `tsc --noEmit`. `npm run test` runs vitest on `src/**/*.test.ts`.
+
+CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) has three jobs. One runs `uv sync --locked`,
+`ruff check src tests scripts` and `pytest -q` against a Postgres 17 service. One runs `npm ci`,
+`npm run build` and `npm run test` in `web/`. One builds `deploy/Dockerfile` and validates the compose files.
+After changing `deploy/`, run the same compose check:
+
+```bash
+cd deploy
+POSTGRES_PASSWORD=ci docker compose -f docker-compose.yml -f docker-compose.local.yml config -q
+POSTGRES_PASSWORD=ci docker compose --profile caddy config -q
+```
+
+Python style: ruff with line length 110, Python 3.11. Write code that reads like the code around it: same
+naming, idioms and comment density.
+
+## Test database
+
+`pytest` needs no setup. [`tests/conftest.py`](tests/conftest.py) uses `COSMOS_TEST_DATABASE_URL` when it is
+set. Otherwise it starts a throwaway cluster with `initdb` and `pg_ctl` from `PG_BIN` (default: the newest
+`/usr/lib/postgresql/*/bin`, else `initdb` on `PATH`) in a temp dir on a free port, as the `postgres` user when
+the tests run as root, and removes it at the end. The schema comes from the real migrations, and the tables
+are truncated after each test that uses the database. Without any Postgres the DB tests are skipped, not
+failed: if pytest reports skips, set `PG_BIN` to a Postgres `bin` directory. The shared fixtures (`client`,
+`uploader_client`, `upload_run`, `make_token` and others) are listed at the top of `conftest.py`.
+
+## Migrations
+
+Alembic is configured in code ([`src/cosmos/migrations/__init__.py`](src/cosmos/migrations/__init__.py)).
+`cosmos migrate` upgrades to head. The container entrypoint runs the same upgrade before `serve` and `worker`,
+under a Postgres advisory lock.
+
+To change the schema:
+
+1. Change `src/cosmos/models.py`.
+2. Add the next file in `src/cosmos/migrations/versions/` by hand, following the newest one. Name it
+   `NNNN_what_it_does.py` (as in `0001_initial`, `0002_derived_summary`, `0003_scan_rewrites_tsv`) with
+   `revision = "NNNN"` and `down_revision` set to the previous number. Its docstring says what changes and why,
+   then gives the `Revision ID`, `Revises` and `Create Date` lines. Write both `upgrade()` and `downgrade()`.
+3. Run `pytest`. `test_migration_matches_models` in `tests/test_jobs.py` fails when the migrations and the
+   models differ.
+4. Update the database section of SPEC.md.
+
+Do not edit a migration that is already on `main`; add a new one.
+
+A parser or loader change only affects runs parsed after it. Existing runs need `cosmos reindex`; say so in
+SPEC.md, as the rule for chat message revisions does.
+
+## Test fixtures
+
+- `tests/fixtures/mockrun`: real `uv run python -m experiments.run --mock` output from ma-auto-evals. It has
+  6 scenarios x 3 conditions x 2 epochs in 37 files, no rollbacks and no `manifest.json`.
+- `tests/fixtures/rollback`: three `release_team` samples (`l1` with a rollback and two branches, `l0` and
+  `plain`), generated by [`scripts/make_fixtures.py`](scripts/make_fixtures.py) with scripted `mockllm` models,
+  so no network or key is needed. Its docstring says what each condition does.
+
+To regenerate `rollback`, run the script in an ma-auto-evals checkout next to this one (it imports `orbit` and
+`orbit_audit`, so it needs that environment):
+
+```bash
+cd ../ma-auto-evals && uv run python ../cosmos/scripts/make_fixtures.py ../cosmos/tests/fixtures/rollback
+```
+
+The script deletes the output folder first. `tests/test_parse.py` and other tests, `scripts/smoke_stack.py` and
+`scripts/browser_check.cjs` check the fixtures' contents, so run them afterwards and update the expectations on
+purpose.
+
+## Web mock mode
+
+`npm run dev:mock` (`VITE_MOCK=1`) runs the app against `web/src/mock/` instead of a server: `fixtures.ts`
+holds data shaped like the SPEC responses, and `server.ts` routes each request to it. The header shows a
+"mock" badge. `npm run build:mock` writes `dist-mock/`. When the UI starts using a new endpoint, parameter or
+field, add it to the mock as well, so mock mode keeps working.
+
+## Deploys
+
+The first cosmos server, `https://cosmos.danhelo.com`, runs on helos-cloud as the Coolify project `cosmos`.
+Its image is built on the box from a checkout of `main`, and its compose file follows
+`deploy/docker-compose.yml` with the services renamed `cosmos-web`, `cosmos-worker` and `cosmos-db`. The box's
+own runbook and update script are the source of truth for that server;
+[`docs/deploy-helos.md`](docs/deploy-helos.md) is the general recipe. Pushing a `v*` tag publishes a multi-arch image to GHCR (`release.yml`).
+
+Deploys happen only when the owner, Daniel, says go, and never from a coding task. In a coding task, do not
+deploy or redeploy, push to `main`, push tags, use Coolify, SSH into the server, run commands against it, or
+touch its `.env` or data. Your work ends at a change for review. If it needs a step at deploy time (a new
+variable, a reindex), say so in your report.
+
+## Rules
+
+- Render transcript text, comments and any other uploaded or user-written text as text. No
+  `dangerouslySetInnerHTML`, no Markdown-to-HTML, no raw HTML. An uploaded `report.html` is served only through
+  the files endpoint, under its sandbox CSP. `web/index.html` has no inline scripts: the app's CSP is
+  `script-src 'self'`, and a test checks it.
+- Never log, print, echo or return tokens, secrets, session cookies or API keys: not in log lines, error
+  messages, test output, docs or PR text. A secret-scan hit names the file and the pattern, never the match.
+  Use obviously fake values in tests. `deploy/.env` is gitignored; keep it that way.
+- Keep the secret scan on both sides. The CLI scans every file before it sends anything (`collect_files` in
+  `cli.py`). The server scans the manifest and every blob it receives (`api/uploads.py`), and a stored blob
+  that was never scanned at `finish`, in the worker and before serving it (`api/uploads.py`, `worker.py`,
+  `api/runs.py`). Both sides use `src/cosmos/scan.py`, so a new pattern goes there once. Do not remove or
+  weaken either side.
+- The parser must tolerate unknown or malformed `orbit_audit` events. Record a warning (`ParsedRun.warnings`,
+  shown on the run page) and carry on; never raise on a shape it does not know. `ingest/parse.py` stays pure.
+  Cover new event handling with a test, like `test_unknown_and_malformed_events_become_warnings`.
+- Keep cosmos and ma-auto-evals independent. cosmos reads the files ma-auto-evals writes and never imports
+  `orbit` or `orbit_audit` (only `scripts/make_fixtures.py` does, and it runs in the ma-auto-evals
+  environment). ma-auto-evals never imports cosmos: it only writes `manifest.json`
+  (`schema: "cosmos.manifest/1"`) for `cosmos upload` to read.
+- No AI or tool attribution anywhere: not in commits, PR descriptions, code comments or docs.

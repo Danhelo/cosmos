@@ -1,10 +1,82 @@
 # v1 end-to-end verification
 
 What was run on 2026-10-21 to check that the parts of cosmos v1 work together, what it showed, and how to
-repeat it. The numbers below are from the final run, after the review fixes (security, ingest and UX
+repeat it. The v1 numbers are from its final run, after the review fixes (security, ingest and UX
 findings; see [Review fixes](#review-fixes)). Everything ran in a Linux sandbox (4 vCPU, 15.7 GiB RAM, Docker 29.9.1, amd64) whose outbound
 network goes through a TLS-intercepting egress proxy; the consequences are listed under
-[Sandbox limits](#sandbox-limits).
+[Sandbox limits](#sandbox-limits). [v1.1](#v11) comes first; the sections after it are the v1 run, except
+[Known gaps](#known-gaps-not-fixed) and [How to repeat](#how-to-repeat), which are kept current.
+
+## v1.1
+
+Backlog items 1-4, checked the same way later on 2026-10-21 (contract in SPEC.md: "Abandoned uploads", the
+message `revision` parse rule, the transcript's comment panel):
+
+- **Abandoned uploads**: a run still `uploading` with nothing received for `COSMOS_STALE_UPLOAD_HOURS` (24) is
+  soft-deleted by the worker (at start, then hourly) and by `cosmos compact`; after an idle hour it shows as
+  "stalled"; re-running an interrupted `cosmos upload` resumes its run.
+- **Model-chat order**: chat messages carry a revision, so auditor turns and ops sit between the chat messages
+  instead of all above them.
+- **Phones**: scenario, condition and run names wrap after `_`, `-` and `/`, not mid-word.
+- **Transcript comments**: a panel for the sample, the branch and its messages (a sheet on phones), a comment
+  button with the thread's count on each message, links back to the message (also across the two views);
+  `GET /api/comments?sample=<id>`.
+- **Secret-looking file names**: the name rule now needs `key`, `keys` or `apikey` as a word of its own and skips
+  `.eval` and `.json` names (their contents are scanned anyway), so an Inspect log whose random id happens to
+  spell "key" is no longer refused (about 1.5% of 18-log runs were). Same rule in the CLI and the server.
+- **Backups**: `deploy/backup.sh` takes `BACKUP_DB_SERVICE` / `BACKUP_WEB_SERVICE` for stacks that rename the
+  compose services (the helos-cloud Coolify stack uses `cosmos-db` / `cosmos-web`).
+
+| Step | Result |
+| --- | --- |
+| `ruff check .` / `ruff format --check .` | clean |
+| `uv run pytest -q` | **285 passed** in 46 s (269 at the stack run; the final review and the file-name fix below added 16) |
+| `web`: `lint`, `test`, `build` | all pass; **63 vitest tests** (8 files); build 3.2 s, `index` 269.8 kB (85.8 kB gzip), CSS 34.8 + 11.4 kB |
+| ma-auto-evals: `ruff check src tests experiments`, `pytest -q` | clean; **177 passed**, 1 deselected (`live`), 223 s |
+| Image build, `docker compose up -d --wait` | 88 s (see below), healthy after 24 s |
+| Upload both fixtures with the CLI | 1.5 s + 0.7 s; both `ready` 4.6 s after the first upload began; 36 samples, 664 messages, 40 interventions and 3, 27, 10; 0 warnings |
+| `scripts/smoke_stack.py` | **544 checks, 0 failed** |
+| `scripts/browser_check.cjs` | 48 route loads + click-throughs, **0 console errors, 0 failed API calls** |
+| Interrupted upload: resume, stalled, `compact`, re-upload | as specified (below) |
+| ma-auto-evals `experiments.run --mock` (2 samples, 14 s) uploaded with plain `cosmos upload <dir>` | PR, SHA and branch from its manifest (`argv` shows `--out .../mae-run`); `ready`; l1 chat revisions set and non-decreasing |
+
+New checks. `smoke_stack.py`: `resumed` on every upload (the same unfinished upload again is a 200 with the same
+slug and `missing`; once deleted, it starts a new run); `stalled` false on finished runs and on a restored
+abandoned upload; a PUT of a stored blob after `finish` is a 204; the rollback l1 model chat's revisions are all
+set and never decrease (`25, 25, 27`); `?sample=` returns the sample's, branch's and message's comments, not the
+run's, and nothing of another sample (404 for an unknown one). `browser_check.cjs`: at 1280 it posts a sample,
+a branch and a message comment, sees the card's count go up by one, jumps from the panel back to the message
+(hash, focus, on screen) and, from the model chat, to that channel post; the model chat has an auditor event
+after its first message. At 390 no header of the run page's samples grid breaks a word, the page does not
+scroll sideways, and the comment sheet opens from the toolbar and from a message's button and closes again.
+
+Interrupted upload: a copy of the rollback fixture plus six 50 MB `.html` files (300 MB). `cosmos upload` was
+killed 0.5 s into sending (8 of 13 blobs stored); re-run, it printed `(resuming its unfinished upload): 5 of 13
+blob(s) to send` and was killed again (9 of 13). With the run's `created_at` and its blobs' `scanned_at` moved
+back 25 h, as the tests do, it was `stalled` (badge on the runs list and run page, with the resume notice);
+`cosmos compact` printed `deleted 1 abandoned upload(s)` (0 on a second run), the run was a 404 for a viewer and
+listed under `?deleted=true`. Running the upload again made a new run that sent **4 of 13** blobs (the two the
+deleted run had received were reused) and became `ready`. An announced upload aged the same way was removed when
+the worker restarted (`removed 1 abandoned upload(s), idle for 24 hours or more`).
+
+Docker: the daemon was started by hand. `docker compose build` goes through bake, which refuses an override's
+`network: host` without `--allow`, so the image was built with `docker build --network host` from a scratch
+Dockerfile that only adds the proxy CA (see [Sandbox limits](#sandbox-limits)) and run by compose with
+`pull_policy: never`. Idle afterwards: web 176 MiB, worker 119 MiB, db 79 MiB.
+
+Screenshots in `/mnt/project-files/cosmos/screens-v1.1/`: the 48 route shots plus
+`transcript-comments-light-1280`, `transcript-comments-sheet-light-390`, `transcript-chat-order-light-1280` and
+`run(s)-stalled-light-{1280,390}`. The transcript with comments (1280 light and dark, 390 and its sheet), the
+run pages at 390, the model chat on rollback l1 and the stalled run were looked at, and no code fixes were
+made then. A later review found what those shots missed: on the wide transcript, scrolled to the bottom of the
+page, the side column (now always at its full height) was pushed up under the top bar, hiding the
+"Comments N" heading (visible in `transcript-comments-light-1280` and `transcript-chat-order-light-1280`, which
+predate the fix). Its max-height now leaves room for the page's bottom padding; on the mock app at 1280x800
+and 1440x900 the heading stays 21 px below the top bar at the bottom of the page. Two panel fixes from the same
+review were checked there too: Cancel on a message thread with no comments puts focus back on the card's comment
+button (at 1280) or on the "Messages on <branch>" heading inside the open sheet (at 390), not on `<body>`; and a
+draft started on an uncommented message stays listed, with "Continue draft", after another message's thread
+is opened.
 
 ## Summary
 
@@ -238,13 +310,6 @@ now starts with its literal and is searched separately (0.16 s for the mockrun's
 
 ## Known gaps (not fixed)
 
-- An abandoned upload stays as an `uploading` run in the runs list until an admin deletes it; `compact` does not
-  clean these up.
-- In the transcript's model-chat view all auditor events are listed above the chat (chat messages have no
-  revision to place them at), so on the rollback sample the 3 chat messages sit below 9 event cards.
-- On phones the run page's samples grid breaks long scenario names mid-word.
-- The transcript has no comment panel (the API supports sample, branch and message comments; only the run page
-  shows comments).
 - The GitHub workflows have only been checked with actionlint, not run on GitHub.
 - The reusable upload workflow still installs the CLI from `main` unless the caller sets `cosmos-ref` (it now
   warns): GitHub exposes the called workflow's own ref only as an OIDC claim (`job_workflow_sha`), which would
@@ -252,6 +317,8 @@ now starts with its literal and is searched separately (0.16 s for the mockrun's
 - Access is still granted by GitHub login name in `COSMOS_ALLOWED_LOGINS` / `COSMOS_ADMIN_LOGINS`; accounts
   are matched by id, but an allowlist by numeric id would also survive renames.
 - When GitHub is unreachable, the hourly repo-access re-check lets the request through (and retries later).
+- The run page of an unfinished (or stalled) upload links every announced file, and "Open report" its first
+  `.html`, before they have arrived; a file not received yet opens as a 404 `file was never uploaded`.
 
 ## How to repeat
 

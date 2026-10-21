@@ -4,6 +4,7 @@ import { api, type SampleDetail } from "../api";
 import { Counts } from "../components/Badges";
 import { Async, Loading } from "../components/States";
 import { useAsync, useDocumentTitle } from "../hooks";
+import { breakable } from "../lib/wrap";
 import { DiffTab } from "./sample/DiffTab";
 import { TranscriptTab } from "./sample/TranscriptTab";
 
@@ -78,9 +79,9 @@ function SampleHeader({ sample }: { sample: SampleDetail }) {
           <span>sample {sample.id}</span>
         </p>
         <h1>
-          <span className="mono">{sample.scenario}</span>
+          <span className="mono">{breakable(sample.scenario)}</span>
           <span className="muted"> / </span>
-          <span className="mono">{sample.condition}</span>
+          <span className="mono">{breakable(sample.condition)}</span>
           <span className="muted"> / epoch {sample.epoch}</span>
         </h1>
         <p className="muted small">

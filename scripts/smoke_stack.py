@@ -101,16 +101,18 @@ class Smoke:
 
 
 def upload_files(
-    smoke: Smoke, client: httpx.Client, manifest: dict, files: dict[str, bytes]
+    smoke: Smoke, client: httpx.Client, manifest: dict, files: dict[str, bytes], expected: int = 201
 ) -> tuple[str, list[str]]:
+    """Announce an upload; `expected` is 201 for a new run, 200 when it resumes an unfinished one."""
     entries = [
         {"path": path, "sha256": hashlib.sha256(data).hexdigest(), "size": len(data)}
         for path, data in files.items()
     ]
     r = client.post("/api/uploads", json={"manifest": manifest, "files": entries})
-    smoke.status(r, 201, "POST /api/uploads")
+    smoke.status(r, expected, "POST /api/uploads")
     body = r.json()
-    smoke.check({"run_slug", "missing", "url"} <= body.keys(), "upload response shape", body)
+    smoke.check({"run_slug", "missing", "url", "resumed"} <= body.keys(), "upload response shape", body)
+    smoke.check(body.get("resumed") is (expected == 200), "upload `resumed` flag", body.get("resumed"))
     return body["run_slug"], body["missing"]
 
 
@@ -229,6 +231,10 @@ def main() -> int:
     smoke.check(roll["samples"] == 3, "rollback has 3 samples", roll["samples"])
     smoke.check(roll["interventions"]["rejected"] >= 1, "rollback has rejected ops", roll["interventions"])
     smoke.check(mock["url"].endswith(f"/runs/{mock['slug']}"), "run url format", mock["url"])
+    smoke.check(
+        all(run.get("stalled") is False for run in runs["items"] if run["status"] != "uploading"),
+        "RunSummary.stalled is false for finished runs",
+    )
     filters: list[tuple[dict[str, Any], str | None]] = [
         ({"sha": "20c9798"}, mock["slug"]),
         ({"scenario": "mfa_rumor"}, mock["slug"]),
@@ -293,6 +299,12 @@ def main() -> int:
             page["total"] > 0 and all(m["kind"] == kind for m in page["items"]), f"messages ?kind={kind}"
         )
     chat = admin.get(f"/api/samples/{l1['id']}/branches/branch-1/messages", params={"kind": "chat"}).json()
+    revisions = [m["revision"] for m in chat["items"]]
+    smoke.check(
+        None not in revisions and revisions == sorted(revisions),
+        "chat messages carry a revision that never decreases",
+        revisions,
+    )
     sliced = admin.get(
         f"/api/samples/{l1['id']}/branches/branch-1/messages",
         params={"kind": "chat", "offset": 1, "limit": 2},
@@ -441,6 +453,18 @@ def main() -> int:
         "/api/comments", params={"target_type": "sample", "target_id": str(l1["id"])}
     ).json()
     smoke.check(len(by_target["items"]) >= 1, "GET /api/comments?target_type=sample")
+    for_sample = admin.get("/api/comments", params={"sample": l1["id"]}).json()["items"]
+    smoke.shapes(for_sample, COMMENT, "Comment (?sample=)")
+    ids = {c["id"] for c in for_sample}
+    smoke.check(
+        {c["id"] for c in created[1:]} <= ids and created[0]["id"] not in ids,
+        "GET /api/comments?sample= has the sample's, branch's and message's comments, not the run's",
+        sorted(ids),
+    )
+    other = next(s for s in roll_detail["samples"] if s["id"] != l1["id"])
+    others = admin.get("/api/comments", params={"sample": other["id"]}).json()["items"]
+    smoke.check(not ids & {c["id"] for c in others}, "GET /api/comments?sample= is scoped to the sample")
+    smoke.status(admin.get("/api/comments", params={"sample": 999999}), 404, "comments of unknown sample")
     first = created[0]["id"]
     r = viewer.patch(f"/api/comments/{first}", json={"body": "edited"})
     smoke.check(r.status_code == 200 and r.json()["edited_at"], "PATCH own comment")
@@ -462,6 +486,12 @@ def main() -> int:
     smoke.check(r.status_code == 422 and FAKE_KEY not in r.text, "PUT refuses planted sk-or-v1- key", r.text)
     smoke.check("sk-or-v1-" in r.text and "leak.json" in r.text, "refusal names file and pattern", r.text)
     smoke.status(upload_only.post(f"/api/uploads/{slug}/finish"), 409, "finish with missing blobs is a 409")
+    again, again_missing = upload_files(
+        smoke, upload_only, {"name": "smoke secret"}, {"leak.json": secret_json}, expected=200
+    )
+    smoke.check(
+        again == slug and again_missing == missing, "the same unfinished upload is resumed", (again, slug)
+    )
     r = upload_only.put(f"/api/uploads/{slug}/blobs/{missing[0]}", content=b'{"other": 1}')
     smoke.check(r.status_code in (400, 422), "PUT with mismatching hash refused", r.status_code)
     buffer = io.BytesIO()
@@ -496,6 +526,11 @@ def main() -> int:
     smoke.check(r.status_code == 200 and r.json()["status"] == "queued", "POST finish queues the run", r.text)
     report_run = wait_ready(admin, slug)
     smoke.check(report_run["status"] == "ready", "report-only run becomes ready", report_run["status"])
+    smoke.status(
+        upload_only.put(f"/api/uploads/{slug}/blobs/{hashlib.sha256(report).hexdigest()}", content=report),
+        204,
+        "PUT of a stored blob after finish is a no-op",
+    )
     r = admin.get(f"/api/runs/{slug}/files/report.html")
     smoke.check(
         r.headers.get("content-security-policy") == REPORT_CSP,
@@ -522,6 +557,16 @@ def main() -> int:
     smoke.check(r.status_code == 200 and viewer.get(f"/api/runs/{slug}").status_code == 200, "restore run")
     admin.delete(f"/api/runs/{slug}")
     smoke.status(admin.delete(f"/api/runs/{secret_slug}"), 204, "admin deletes the abandoned upload")
+    r = admin.post(f"/api/runs/{secret_slug}/restore")
+    smoke.check(
+        r.status_code == 200 and r.json()["status"] == "uploading" and r.json()["stalled"] is False,
+        "restoring an abandoned upload",
+        r.text[:200],
+    )
+    admin.delete(f"/api/runs/{secret_slug}")
+    fresh, _ = upload_files(smoke, upload_only, {"name": "smoke secret"}, {"leak.json": secret_json})
+    smoke.check(fresh != secret_slug, "a deleted upload is not resumed: the same upload starts a new run")
+    admin.delete(f"/api/runs/{fresh}")
 
     smoke.status(uploader.delete(f"/api/tokens/{upload_token_id}"), 204, "DELETE /api/tokens/{id}")
     smoke.status(upload_only.post("/api/uploads", json={"files": []}), 401, "revoked token is refused")

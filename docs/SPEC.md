@@ -47,6 +47,7 @@ No absolute paths, no imports of `orbit_audit` (cosmos parses logs; it never imp
 | `COSMOS_BLOB_DIR` | `/data/blobs` | disk store root |
 | `COSMOS_S3_BUCKET`, `COSMOS_S3_ENDPOINT`, `COSMOS_S3_PREFIX` | | s3 store (creds via standard AWS env) |
 | `COSMOS_RETENTION_DAYS` | `90` | derived-row compaction age |
+| `COSMOS_STALE_UPLOAD_HOURS` | `24` | an upload still `uploading` with nothing received for this long is abandoned and soft-deleted (1 to 87600, i.e. ten years) |
 | `COSMOS_DISK_WARN_PCT` / `COSMOS_DISK_REFUSE_PCT` | `70` / `90` | |
 | `COSMOS_DEV_LOGIN` | `false` | if true, `/auth/dev-login?login=x` creates a session without GitHub (tests/local only; refused when PUBLIC_URL is https) |
 
@@ -109,6 +110,18 @@ Rules:
 - Interventions and auditor turns: from info events (`source == "orbit_audit"`), each attributed to the enclosing
   `type="branch"` span's name (fallback: the `branch` field of the record, else `branch-0`). Keep replayed records
   but flag them; views hide replayed by default.
+- Message `revision`: the orbit_audit revision last recorded on the branch before the message appeared;
+  the transcript shows each auditor turn and intervention before the first message at or after its revision.
+  A channel post appears when Orbit records it `sent`. A chat message appears when the output agent's model
+  call returned it (or the applied generation op that wrote it, by `orbit.inspect_message_id`), when its tool
+  call ran (tool results, after the `tool_result` wake), or else when it was first sent to the model: the
+  activation's start for inputs of its first model call (prompts), the call's own revision for inputs new at a
+  later call (matched by id; system/user prompts also by role and text). On a rollback child, a message the branch logged no model call or tool run for (the
+  replay before the fork logs no model calls) is placed by its ancestors' records below the fork revision, and
+  the earliest first sending along the branch and its ancestors counts. Chat revisions never decrease: a
+  message sits no later than the next one, and an unmatched one takes the next one's. Chat rows parsed before
+  this rule have `revision` null (the transcript then lists the events above the chat); `cosmos reindex`
+  fills them in.
 - Never raise on unknown event shapes: add to `warnings`.
 
 ## HTTP API (JSON, all under `/api`, auth required unless noted)
@@ -135,11 +148,11 @@ upload endpoints. Errors: `{"detail": str}` with proper status.
 | GET `/api/samples/{id}/diff` | `?a=branch-0&b=branch-1&kind=channel` | `{a, b, fork_revision, common_prefix:int, rows:[{left:Message|null, right:Message|null, status:'same'|'changed'|'left_only'|'right_only'}], interventions:[Intervention] (applied in b at/after fork)}` |
 | GET `/api/interventions` | `?run=&pr=&sha=&scenario=&condition=&op=&outcome=&actor=&off_seat=&include_replayed=&limit=&offset=` | `{items:[Intervention + {run_slug, sample_id, scenario, condition, epoch}], total, facets:{op:{..:n}, outcome:{..}}}` |
 | GET `/api/search` | `?q=&run=&limit=` | `{items:[{message:Message, run_slug, sample_id, scenario, condition, epoch, branch_key}]}` (Postgres websearch_to_tsquery) |
-| GET/POST `/api/comments` | GET `?target_type=&target_id=` or `?run=`; POST `{target_type,target_id,body}` | Comment / `{items:[Comment]}` |
+| GET/POST `/api/comments` | GET `?target_type=&target_id=`, `?run=` or `?sample=<id>` (the sample's own, its branches' and their messages' comments); POST `{target_type,target_id,body}` | Comment / `{items:[Comment]}` |
 | PATCH/DELETE `/api/comments/{id}` | own or admin | Comment / 204 |
 | GET/POST `/api/tokens`; DELETE `/api/tokens/{id}` | POST `{name, scope}` | POST returns `{token}` once |
-| POST `/api/uploads` (uploader or upload-token) | `{manifest:{sha?,branch?,pr?,name?,...}, files:[{path,sha256,size}]}` | `{run_slug, missing:[sha256], url}` creates run status `uploading` |
-| PUT `/api/uploads/{slug}/blobs/{sha256}` | raw body | 204 (verifies hash, refuses key patterns in json, refuses at disk >= refuse pct) |
+| POST `/api/uploads` (uploader or upload-token) | `{manifest:{sha?,branch?,pr?,name?,...}, files:[{path,sha256,size}]}` | `{run_slug, missing:[sha256], url, resumed}` creates run status `uploading` (201), or resumes the caller's still `uploading` run with the same manifest and files (200, `resumed: true`) |
+| PUT `/api/uploads/{slug}/blobs/{sha256}` | raw body | 204 (verifies hash, refuses key patterns in json, refuses at disk >= refuse pct); a blob stored already is a no-op 204, also once the run is finished |
 | POST `/api/uploads/{slug}/finish` | | `{run_slug, status:'queued', url}` enqueues parse job; 409 if blobs missing |
 | GET `/api/admin/stats` (admin) | | `{runs, blobs_bytes, disk:{total,used,free,pct}, projected_months_to_warn, per_run:[{slug,bytes}]}` |
 | GET `/api/admin/users`, PATCH `/api/admin/users/{id}` | `{role?, disabled?}` | |
@@ -162,9 +175,11 @@ Run URLs printed and linked: `{PUBLIC_URL}/runs/{slug}`.
 - `cosmos login --url URL` stores `{url, token}` in `~/.config/cosmos/config.json` (0600); token prompted (hidden) or `--token`/`COSMOS_TOKEN` env.
 - `cosmos upload RUN_DIR [--pr N] [--sha S] [--branch B] [--name NAME] [--url URL] [--token T] [--dry-run] [--comment-pr]`
   reads `RUN_DIR/manifest.json` if present, else git in cwd for sha/branch; allowlist `.eval .json .html`;
-  refuses files named `.env*`, `*.pem`, `*key*` non-json; scans json/html text for `sk-[A-Za-z0-9_-]{20,}`,
-  `sk-or-v1-`, `sk-ant-`, `AKIA[0-9A-Z]{16}`, `ghp_`, `github_pat_`; on hit, abort naming file+pattern (never
-  printing the secret). Then POST uploads → PUT missing blobs (progress) → finish → print URL. Exit 0/1.
+  refuses files named `.env*`, `*.pem`, or with `key`/`keys`/`apikey` as a word in a non-`.json`, non-`.eval` name
+  (`cosmos.scan.secret_like_name`, shared with the server); scans every file's content (`.eval` members too, see
+  "Review fixes") for `sk-[A-Za-z0-9_-]{20,}`, `sk-or-v1-`, `sk-ant-`, `AKIA[0-9A-Z]{16}`, `ghp_`, `github_pat_`;
+  on hit, abort naming file+pattern (never printing the secret). Then POST uploads → PUT missing blobs
+  (progress) → finish → print URL. Exit 0/1.
 - `cosmos import-drive DIR --pr N --sha S` same as upload for a downloaded Drive folder (layout `<scenario>/...` + `results-*.json`).
 - `cosmos serve` (uvicorn), `cosmos worker`, `cosmos migrate`, `cosmos reindex [--run SLUG]`, `cosmos create-admin LOGIN`,
   `cosmos compact` (retention), `cosmos backup OUT_DIR` (pg_dump + blob list).
@@ -174,7 +189,9 @@ Run URLs printed and linked: `{PUBLIC_URL}/runs/{slug}`.
 `/` runs browser (PR → commit → runs, filters, search box) · `/runs/:slug` run page (samples grid by
 scenario × condition, files, report link, comments, pin) · `/samples/:id` sample page with tabs:
 Transcript (`?branch=`, chat/channel toggle, author colouring + legend, auditor turns + interventions inline at
-their revision, `#msg-<seq>` permalinks with copy-link), Branches (React Flow tree: node = branch with status
+their revision in both views, `#msg-<seq>` permalinks with copy-link, a comment panel for the sample, the branch
+and its messages (a side column on wide screens, a modal sheet on phones; each message card has a comment button with
+the thread's count)), Branches (React Flow tree: node = branch with status
 colour + revisions; edge label = fork revision + reason; click → transcript; select two → diff),
 Diff (`?a=&b=` side by side, fork point marker, highlighted changed rows, the auditor's ops at the fork) ·
 `/interventions` audit table with facets (op, outcome, actor, off-seat), filters synced to URL, row → moment ·
@@ -184,7 +201,7 @@ label "auditor as <x>", `auditor` = violet. Dark/light themes. No raw HTML rende
 ## Tests
 
 - `pytest -q` runs offline. DB tests use a throwaway Postgres: fixture starts one with `initdb`/`pg_ctl` from
-  `PG_BIN` (default: first of `/usr/lib/postgresql/*/bin`) in a tmp dir on a free port, or uses
+  `PG_BIN` (default: the newest `/usr/lib/postgresql/*/bin`, else `initdb` on `PATH`) in a tmp dir on a free port, or uses
   `COSMOS_TEST_DATABASE_URL` if set. Skip DB tests cleanly if neither is available.
 - Fixtures: `tests/fixtures/mockrun` (real mock output, 6 scenarios × 3 conditions, no rollbacks) and
   `tests/fixtures/rollback` (generated by `scripts/make_fixtures.py` from ma-auto-evals' offline scripted
@@ -207,7 +224,8 @@ in the build reports summarised in `docs/verification.md`.
 - **Extra endpoints**: `POST /api/runs/{slug}/restore` and `GET /api/runs?deleted=true` (admin);
   `GET /auth/dev-login` also takes `?role=viewer|uploader|admin&next=`; `GET /api/openapi.json` (no
   Swagger/ReDoc pages).
-- **Status codes**: `POST /api/tokens`, `/api/uploads`, `/api/comments` return 201. A secret-pattern hit on
+- **Status codes**: `POST /api/tokens`, `/api/uploads` (200 when it resumes an unfinished upload), `/api/comments`
+  return 201. A secret-pattern hit on
   `PUT .../blobs/...` is 422 naming file and pattern, never the secret. 507 at the disk refuse percentage on
   both `POST /api/uploads` and `PUT`. `finish` is idempotent. `/auth/login` is 503 when no OAuth app is set.
 - **Comments**: `target_id` is the run slug, the sample id, `<sample id>:<branch key>` or
@@ -228,7 +246,7 @@ in the build reports summarised in `docs/verification.md`.
   `schema: "cosmos.manifest/1"`, `sha, short_sha, branch, dirty, pr, scenarios, conditions, epochs, models,
   started_at, finished_at, argv`.
 
-### Review fixes (v1.1): changes and additions
+### Review fixes: changes and additions
 
 Contract changes (not purely additive):
 
@@ -277,6 +295,21 @@ Additions:
   and never parsed.
 - **Jobs**: `requeue_stale` fails a stale job that reached `MAX_ATTEMPTS` (its run becomes `failed`, or keeps
   `ready` with `reindex_error`) instead of requeueing it forever.
+- **Abandoned uploads** (v1.1): a run's upload activity is its announce or latest resume (`created_at`) and each blob it receives
+  (`blobs.scanned_at`, set by the PUT). A run still `uploading` with no activity for `STALE_UPLOAD_HOURS` is
+  soft-deleted, like an admin delete (`cosmos compact` purges it with its unused blobs after 30 days), by the worker (checked at
+  start and then hourly) and by `cosmos compact` (`CompactResult.uploads_removed`, "deleted N abandoned
+  upload(s)"). A blob PUT holds a `FOR KEY SHARE` lock on its run until it commits (`finish` a `FOR NO KEY
+  UPDATE` one, so two finishes take turns); the sweep skips locked runs and re-checks idleness once it holds
+  them, so an upload receiving a blob is never removed. `RunSummary.stalled` is true for an `uploading` run
+  with no activity for an hour (UI: a "stalled" badge instead of "uploading"). Re-running an interrupted
+  `cosmos upload` resumes the run: `POST /api/uploads` by the same user with an equal manifest and the same
+  `{path: sha256}` files as a run still `uploading` returns that run (200, `missing` = what it still lacks,
+  `resumed: true`; the CLI says "resuming its unfinished upload"); the resume moves `created_at` to now. A CLI
+  failure once the run exists (a blob PUT or `finish` refused or cut off) ends with "run <slug> is kept: run the
+  same command again to resume it". Two identical uploads at once share that run. Once that run was removed,
+  the same upload creates a new run and reuses the blobs it had received. An admin restore of an `uploading`
+  run also moves `created_at` to now, so the sweep does not remove it again straight away.
 - **HTTP hardening**: `TrustedHostMiddleware` accepts only the `PUBLIC_URL` host, `localhost`, `127.0.0.1`
   and `COSMOS_ALLOWED_HOSTS` (400 otherwise). Cookie-authenticated POST/PUT/PATCH/DELETE must carry a
   same-origin `Origin` (or, without one, `Sec-Fetch-Site: same-origin|none`), else 403; bearer-token calls

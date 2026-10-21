@@ -21,7 +21,7 @@ from typing import Annotated, Any, NoReturn
 import httpx
 import typer
 
-from cosmos.scan import scan_file, scan_text
+from cosmos.scan import scan_file, scan_text, secret_like_name
 
 app = typer.Typer(
     name="cosmos",
@@ -116,14 +116,6 @@ class Collected:
         return sum(f.size for f in self.files)
 
 
-def looks_like_secret_file(name: str) -> bool:
-    """Names refused outright: `.env*`, `*.pem`, and anything with `key` in it that isn't JSON."""
-    lower = name.lower()
-    return (
-        lower.startswith(".env") or lower.endswith(".pem") or ("key" in lower and not lower.endswith(".json"))
-    )
-
-
 def scan_for_secrets(path: Path) -> str | None:
     """Where and which secret pattern the file contains (`.eval` members decompressed), or None.
 
@@ -160,9 +152,9 @@ def collect_files(run_dir: Path) -> Collected:
             result.skipped.append(rel)
             continue
         suffix = abspath.suffix.lower()
-        if looks_like_secret_file(abspath.name):
+        if secret_like_name(abspath.name):
             if suffix in ALLOWED_SUFFIXES:
-                _fail(f"{rel}: file name looks like a secret (.env*, *.pem, *key*); refusing to upload")
+                _fail(f"{rel}: file name looks like a secret (.env*, *.pem, a key file); refusing to upload")
             result.skipped.append(rel)
             continue
         if suffix not in ALLOWED_SUFFIXES:
@@ -278,12 +270,13 @@ def _detail(response: httpx.Response) -> str:
     return str(body)[:500]
 
 
-def _check(response: httpx.Response, action: str) -> httpx.Response:
+def _check(response: httpx.Response, action: str, then: str = "") -> httpx.Response:
     if response.is_success:
         return response
     hint = {401: " (is your token valid? run `cosmos login`)", 403: " (your token lacks permission)"}
     _fail(
-        f"{action} failed: HTTP {response.status_code}: {_detail(response)}{hint.get(response.status_code, '')}"
+        f"{action} failed: HTTP {response.status_code}: {_detail(response)}"
+        f"{hint.get(response.status_code, '')}{then}"
     )
 
 
@@ -323,22 +316,29 @@ def upload_files(client: httpx.Client, manifest: dict[str, Any], files: list[Loc
         _fail(f"server asked for {len(unknown)} blob(s) this upload does not contain")
 
     total = sum(f.size for f in missing)
-    _echo_err(f"run {slug}: {len(missing)} of {len(by_hash)} blob(s) to send ({_human(total)})")
-    if missing:
-        with typer.progressbar(length=total, label="uploading", file=sys.stderr) as bar:
-            for item in missing:
-                _check(
-                    client.put(
-                        f"/api/uploads/{slug}/blobs/{item.sha256}",
-                        content=_stream(item.abspath, bar),
-                        headers={
-                            "Content-Type": "application/octet-stream",
-                            "Content-Length": str(item.size),
-                        },
-                    ),
-                    f"uploading {item.path}",
-                )
-    return _check(client.post(f"/api/uploads/{slug}/finish"), "finishing the upload").json()
+    resumed = " (resuming its unfinished upload)" if created.get("resumed") else ""
+    _echo_err(f"run {slug}{resumed}: {len(missing)} of {len(by_hash)} blob(s) to send ({_human(total)})")
+    # The run exists from here on: a failure leaves it unfinished, and the same command resumes it.
+    then = f"; run {slug} is kept: run the same command again to resume it"
+    try:
+        if missing:
+            with typer.progressbar(length=total, label="uploading", file=sys.stderr) as bar:
+                for item in missing:
+                    _check(
+                        client.put(
+                            f"/api/uploads/{slug}/blobs/{item.sha256}",
+                            content=_stream(item.abspath, bar),
+                            headers={
+                                "Content-Type": "application/octet-stream",
+                                "Content-Length": str(item.size),
+                            },
+                        ),
+                        f"uploading {item.path}",
+                        then,
+                    )
+        return _check(client.post(f"/api/uploads/{slug}/finish"), "finishing the upload", then).json()
+    except httpx.HTTPError as exc:
+        _fail(f"the upload was interrupted: {exc.__class__.__name__}: {exc}{then}")
 
 
 def comment_on_pr(pr: int, run_url: str) -> None:
@@ -623,12 +623,13 @@ def create_admin(login: Annotated[str, typer.Argument(help="GitHub login.")]) ->
 
 @app.command()
 def compact() -> None:
-    """Retention: drop message rows of old unpinned non-main runs, purge runs deleted 30+ days ago."""
+    """Retention: compact old unpinned non-main runs, delete abandoned uploads, purge deleted runs."""
     from cosmos.worker import compact as compact_runs
 
     result = compact_runs(_settings())
     typer.echo(
         f"compacted {result.runs_compacted} run(s) ({result.samples_compacted} samples); "
+        f"deleted {result.uploads_removed} abandoned upload(s); "
         f"purged {result.runs_purged} deleted run(s); "
         f"removed {result.blobs_deleted} unused blob(s), {_human(result.bytes_freed)}"
     )

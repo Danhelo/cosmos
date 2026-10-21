@@ -5,7 +5,9 @@
 //
 // Needs the mockrun (PR 22) and rollback (PR 21) fixtures uploaded and ready. Visits every route in
 // light and dark at 1280x800 and in light at 390x844, saves a screenshot of each, clicks through the
-// branch tree, diff and audit links, and exits 1 on any console error, page error or failed API call.
+// branch tree, diff and audit links, comments on the rollback transcript (sample, branch, message) and
+// jumps back to the message, checks the model chat interleaves the auditor events, checks the phone
+// samples grid and comment sheet, and exits 1 on any console error, page error or failed API call.
 "use strict";
 
 const fs = require("node:fs");
@@ -169,6 +171,121 @@ async function interactions(page, ids, timings) {
   timings.interactions = Date.now() - t0;
 }
 
+// The transcript's comment panel (wide screens): a sample, a branch and a message comment; the count on
+// the message's card; the panel's link back to the message, also from the other view.
+async function comments(page, ids, timings) {
+  const s = ids.rollSample;
+  const t0 = Date.now();
+  const stamp = `browser check ${new Date().toISOString().slice(11, 19)}`;
+  const post = async (thread, body) => {
+    await thread.locator("textarea").fill(body);
+    await thread.locator("button[type=submit]").click();
+    await thread.locator(".comment", { hasText: body }).waitFor({ timeout: 10000 });
+  };
+
+  await page.goto(`${BASE}/samples/${s}?branch=branch-1`);
+  await settle(page, "#transcript-comments .thread");
+  const panel = page.locator("#transcript-comments");
+  for (const subject of ["the sample", "branch branch-1"]) {
+    const thread = panel.locator(`section[aria-label='Comments on ${subject}']`);
+    await thread.getByRole("button", { name: `Comment on ${subject}` }).click();
+    await post(thread, `${stamp}: on ${subject}`);
+  }
+
+  // The last channel post: its card's comment button opens its thread in the panel.
+  const card = page.locator(".vrow[id^=msg-]").last();
+  const seq = Number((await card.getAttribute("id")).slice("msg-".length));
+  const count = card.locator(".msg-comments span");
+  const before = (await count.count()) ? Number(await count.textContent()) : 0;
+  await card.locator(".msg-comments").click();
+  await post(panel.locator(`section[aria-label='Comments on message #${seq}']`), `${stamp}: on message #${seq}`);
+  await page.waitForFunction(
+    ([sel, n]) => document.querySelector(sel)?.textContent === String(n),
+    [`#msg-${seq} .msg-comments span`, before + 1],
+    { timeout: 10000 },
+  );
+  await page.screenshot({ path: path.join(OUT, "transcript-comments-light-1280.png") });
+
+  // From the top of the page, the thread's #<seq> link scrolls to the message and focuses it.
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await panel.getByRole("link", { name: `Go to message #${seq}` }).click();
+  await page.waitForURL(new RegExp(`#msg-${seq}$`), { timeout: 10000 });
+  await page.waitForFunction((n) => document.activeElement?.closest("[id^=msg-]")?.id === `msg-${n}`, seq, { timeout: 10000 });
+  const box = await page.locator(`#msg-${seq}`).boundingBox();
+  if (!box || box.y + box.height < 0 || box.y > page.viewportSize().height) {
+    throw new Error(`jump to #${seq} left it off screen`);
+  }
+
+  // In the model chat the channel post's thread says where it is, and its link switches view.
+  await page.goto(`${BASE}/samples/${s}?branch=branch-1&kind=chat`);
+  await settle(page, "#transcript-comments .thread");
+  await panel.getByText("in channel posts").first().waitFor({ timeout: 10000 });
+  await panel.getByRole("link", { name: `Go to message #${seq}` }).click();
+  await page.waitForURL(new RegExp(`kind=channel.*#msg-${seq}$`), { timeout: 10000 });
+  await page.waitForSelector(`#msg-${seq} .msg-highlight`, { timeout: 10000 });
+  timings.comments = Date.now() - t0;
+}
+
+// The model chat of the rollback l1 sample: auditor events sit at their revision between the chat
+// messages, not all above them.
+async function chatOrder(page, ids) {
+  await page.goto(`${BASE}/samples/${ids.rollSample}?branch=branch-1&kind=chat`);
+  await settle(page, "[id^=msg-]");
+  await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+  await page.waitForTimeout(400);
+  const rows = await page.$$eval(".vlist .vrow", (els) =>
+    els
+      .map((el) => [Number(el.dataset.index), el.id ? "m" : "e"])
+      .sort((a, b) => a[0] - b[0])
+      .map(([, type]) => type)
+      .join(""),
+  );
+  if (rows.indexOf("m") < 0 || rows.lastIndexOf("e") < rows.indexOf("m")) {
+    throw new Error(`model chat lists the auditor events above the chat (rows: ${rows})`);
+  }
+  await page.screenshot({ path: path.join(OUT, "transcript-chat-order-light-1280.png") });
+}
+
+// Phones: the samples grid wraps scenario names between segments, never mid-word, and the page does not
+// scroll sideways; the transcript's comments open as a sheet, from the toolbar and from a message.
+async function phone(page, ids) {
+  await page.goto(`${BASE}/runs/${ids.mock}`);
+  await settle(page, ".grid-table");
+  const broken = await page.$$eval(".grid-table th", (cells) =>
+    cells.flatMap((th) => {
+      const bad = [];
+      const walker = document.createTreeWalker(th, NodeFilter.SHOW_TEXT);
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        if (!node.textContent.trim() || /\s/.test(node.textContent)) continue;
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        if (new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size > 1) bad.push(node.textContent);
+      }
+      return bad;
+    }),
+  );
+  if (broken.length) throw new Error(`samples grid breaks mid-word: ${broken.join(", ")}`);
+  const wide = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  if (wide > 0) throw new Error(`run page scrolls sideways by ${wide}px`);
+
+  await page.goto(`${BASE}/samples/${ids.rollSample}?branch=branch-1`);
+  await settle(page, "[id^=msg-]");
+  const sheet = page.locator("dialog.comment-sheet");
+  await page.getByRole("button", { name: /^Comments/ }).click();
+  await sheet.locator(".thread").first().waitFor({ timeout: 10000 });
+  await page.screenshot({ path: path.join(OUT, "transcript-comments-sheet-light-390.png") });
+  await page.keyboard.press("Escape");
+  await sheet.waitFor({ state: "hidden", timeout: 10000 });
+
+  const card = page.locator(".vrow[id^=msg-]").first();
+  const seq = Number((await card.getAttribute("id")).slice("msg-".length));
+  await card.locator(".msg-comments").click();
+  const thread = sheet.locator(`section[aria-label='Comments on message #${seq}']`);
+  await thread.locator("textarea").waitFor({ timeout: 10000 });
+  await sheet.getByRole("button", { name: "Close" }).click();
+  await sheet.waitFor({ state: "hidden", timeout: 10000 });
+}
+
 (async () => {
   fs.mkdirSync(OUT, { recursive: true });
   const browser = await chromium.launch();
@@ -196,12 +313,17 @@ async function interactions(page, ids, timings) {
       timings[`${label}@${name}`] = Date.now() - t0;
       await page.screenshot({ path: path.join(OUT, `${label}-${name}.png`) });
     }
-    if (name === "light-1280") {
+    // interactions() signs out, so it goes last
+    const checks = {
+      "light-1280": [comments, chatOrder, interactions],
+      "light-390": [phone],
+    };
+    for (const check of checks[name] ?? []) {
       try {
-        await interactions(page, ids, timings);
+        await check(page, ids, timings);
       } catch (err) {
-        problems.push(`interactions: ${err.message.split("\n")[0]}`);
-        await page.screenshot({ path: path.join(OUT, "interaction-failure.png") });
+        problems.push(`${check.name}@${name}: ${err.message.split("\n")[0]}`);
+        await page.screenshot({ path: path.join(OUT, `${check.name}-failure-${name}.png`) });
       }
     }
     await context.close();

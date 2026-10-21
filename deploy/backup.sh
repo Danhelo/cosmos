@@ -10,7 +10,9 @@
 #   blobs     BACKUP_BLOB_DIR set      -> that directory
 #             otherwise                -> the host path of the `web` container's /data/blobs volume
 #   Containers are found by compose labels: project BACKUP_COMPOSE_PROJECT (default: $COMPOSE_PROJECT_NAME
-#   or "cosmos"; on Coolify it is the resource UUID shown in the container names).
+#   or "cosmos"; on Coolify it is the resource UUID shown in the container names) and service names
+#   BACKUP_DB_SERVICE / BACKUP_WEB_SERVICE (default "db" / "web"; set them if your compose file renames
+#   the services, e.g. cosmos-db / cosmos-web).
 #
 # Where things go:
 #   BACKUP_DIR     local directory for dumps (default /var/backups/cosmos); keeps BACKUP_KEEP newest (14)
@@ -36,6 +38,8 @@ BACKUP_KEEP=${BACKUP_KEEP:-14}
 BACKUP_REMOTE=${BACKUP_REMOTE:-}
 BACKUP_SKIP_BLOBS=${BACKUP_SKIP_BLOBS:-false}
 BACKUP_COMPOSE_PROJECT=${BACKUP_COMPOSE_PROJECT:-${COMPOSE_PROJECT_NAME:-cosmos}}
+BACKUP_DB_SERVICE=${BACKUP_DB_SERVICE:-db}
+BACKUP_WEB_SERVICE=${BACKUP_WEB_SERVICE:-web}
 POSTGRES_USER=${POSTGRES_USER:-cosmos}
 POSTGRES_DB=${POSTGRES_DB:-cosmos}
 
@@ -80,7 +84,7 @@ if [[ -n ${BACKUP_DATABASE_URL:-} ]]; then
     pg_dump --format=custom --no-owner --file="$partial" "$url"
     pg_restore --list "$partial" >/dev/null
 else
-    db=$(container_for db)
+    db=$(container_for "$BACKUP_DB_SERVICE")
     log "dumping database from container ${db}"
     docker exec "$db" pg_dump --format=custom --no-owner -U "$POSTGRES_USER" -d "$POSTGRES_DB" >"$partial"
     docker exec -i "$db" pg_restore --list <"$partial" >/dev/null
@@ -103,7 +107,7 @@ if [[ $BACKUP_SKIP_BLOBS != true ]]; then
     if [[ -n ${BACKUP_BLOB_DIR:-} ]]; then
         blob_src=$BACKUP_BLOB_DIR
     else
-        web=$(container_for web)
+        web=$(container_for "$BACKUP_WEB_SERVICE")
         blob_src=$(docker inspect -f \
             '{{range .Mounts}}{{if eq .Destination "/data/blobs"}}{{.Source}}{{end}}{{end}}' "$web")
     fi

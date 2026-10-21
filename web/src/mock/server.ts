@@ -1,5 +1,5 @@
 // In-browser stand-in for the cosmos API, used when VITE_MOCK=1.
-import { ApiError, type AuditRow, type DiffRow, type Message, type RunSummary } from "../api";
+import { ApiError, type AuditRow, type Comment, type DiffRow, type Message, type RunSummary } from "../api";
 import { rowStatus } from "../lib/diff";
 import * as fx from "./fixtures";
 
@@ -114,6 +114,11 @@ function search(query: URLSearchParams) {
   return { items: hits.slice(0, limit), total: hits.length, limit };
 }
 
+/** `?sample=`: the sample's own comments and those on its branches and their messages. */
+function onSample(comment: Comment, sample: string): boolean {
+  return comment.target_type === "sample" ? comment.target_id === sample : comment.target_type !== "run" && comment.target_id.startsWith(`${sample}:`);
+}
+
 let nextCommentId = 100;
 let nextTokenId = 100;
 
@@ -161,14 +166,15 @@ const routes: [string, RegExp, Handler][] = [
   [
     "GET",
     /^\/api\/comments$/,
-    (_, q) => ({ items: fx.comments.filter((c) => (q.get("run") ? c.run_slug === q.get("run") : c.target_type === q.get("target_type") && c.target_id === q.get("target_id"))) }),
+    (_, q) => ({ items: fx.comments.filter((c) => (q.get("run") ? c.run_slug === q.get("run") : q.get("sample") ? onSample(c, q.get("sample")!) : c.target_type === q.get("target_type") && c.target_id === q.get("target_id"))) }),
   ],
   [
     "POST",
     /^\/api\/comments$/,
     (_, _q, body) => {
-      const { target_type, target_id, body: text } = body as { target_type: "run"; target_id: string; body: string };
-      const comment = { id: nextCommentId++, author: { login: fx.me.login, avatar_url: null }, target_type, target_id, run_slug: target_type === "run" ? target_id : null, body: text, created_at: new Date().toISOString(), edited_at: null };
+      const { target_type, target_id, body: text } = body as Pick<Comment, "target_type" | "target_id" | "body">;
+      const run_slug = target_type === "run" ? target_id : (fx.mockSample(Number(target_id.split(":")[0]))?.detail.run_slug ?? null);
+      const comment: Comment = { id: nextCommentId++, author: { login: fx.me.login, avatar_url: null }, target_type, target_id, run_slug, body: text, created_at: new Date().toISOString(), edited_at: null };
       fx.comments.push(comment);
       return comment;
     },

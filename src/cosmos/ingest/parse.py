@@ -9,13 +9,19 @@ No database and no network. The orbit_audit records it reads are the ``info`` ev
 
 Records are attributed to the enclosing ``span(type="branch")``, as
 ``orbit_audit.timeline`` does. Unknown or malformed shapes become ``warnings``.
+
+A message's ``revision`` is the orbit_audit revision last recorded on its branch before the message
+appeared, which is where the transcript places the auditor's records among the messages. Channel posts
+appear when Orbit records them sent; model-chat messages when the output agent's model call returned
+them, their tool call ran, or (prompts) when the activation that first sent them to the model began.
+On a rollback child, chat messages from before the fork are placed by the parent's records.
 """
 
 from __future__ import annotations
 
 import json
 from collections.abc import Iterable, Iterator, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Literal
 
@@ -25,6 +31,7 @@ from inspect_ai.log import EvalLog, EvalSample, read_eval_log
 AUTHOR_KEY = "orbit_audit_author"
 SOURCE = "orbit_audit"
 BRANCH_SPAN = "branch"
+AGENT_SPAN = "agent"
 DEFAULT_BRANCH = "branch-0"
 DEFAULT_CONDITION = "default"
 CHANNEL_ROLE = "channel"
@@ -58,6 +65,7 @@ class ParsedMessage:
     tool_call_id: str | None
     source_id: str | None
     revision: int | None
+    """The orbit_audit revision last recorded on the branch before the message appeared (module doc)."""
     rewrites: list[dict[str, Any]] = field(default_factory=list)
     """Applied ``rewrite_message`` overlays of a channel post: what some recipients saw instead,
     ``{recipients, content, revision, sequence, replayed}``. The post itself stays its sender's."""
@@ -281,6 +289,24 @@ class _Walk:
     interventions: list[ParsedIntervention] = field(default_factory=list)
     turns: list[ParsedAuditorTurn] = field(default_factory=list)
     sent: dict[tuple[str, str], _Sent] = field(default_factory=dict)
+    # Where the output agent's chat messages appeared, as the revision then (first sighting wins):
+    produced: dict[tuple[str, str], int | None] = field(default_factory=dict)
+    """(branch, message id): a model call of the output agent returned the message."""
+    ran: dict[tuple[str, str], int | None] = field(default_factory=dict)
+    """(branch, tool call id): the tool call had run (tool_result wakes included)."""
+    prompted: dict[tuple[str, str, str], int | None] = field(default_factory=dict)
+    """(branch, "id", message id), or (branch, role, text) of a system/user prompt: first sent to the output
+    agent's model. Inputs of an activation's first model call were there when the activation began (the
+    auditor's generation wake comes after); a later call's new inputs arrived since the previous call."""
+
+
+@dataclass(frozen=True)
+class _Scope:
+    """Where an event sits: its ``type="branch"`` span, its innermost agent span, inside an auditor call."""
+
+    branch: str | None = None
+    agent: EventTreeSpan | None = None
+    auditor: bool = False
 
 
 class _SampleParser:
@@ -368,14 +394,27 @@ class _SampleParser:
     def _walk(self) -> _Walk:
         walk = _Walk()
         last_revision: dict[str, int] = {}
-        for branch, event in self._events():
+        activations: dict[str, int | None] = {}
+        called: set[str] = set()
+        agent = self._output_agent()
+        for scope, event in self._events():
+            branch, key = scope.branch, scope.branch or DEFAULT_BRANCH
+            if scope.agent is not None:
+                activations.setdefault(scope.agent.id, last_revision.get(key))
+            if event.event == "tool" and isinstance(event.id, str):
+                walk.ran.setdefault((key, event.id), last_revision.get(key))
+            elif event.event == "model" and _speaks_for(scope, agent):
+                revision = sent = last_revision.get(key)
+                if scope.agent is not None and scope.agent.id not in called:
+                    called.add(scope.agent.id)
+                    sent = activations[scope.agent.id]
+                _mark_model_call(walk, key, event, revision, sent)
             if event.event != "info":
                 continue
             data = getattr(event, "data", None)
             source = getattr(event, "source", None)
             if source == "orbit.communication" and isinstance(data, dict) and data.get("kind") == "sent":
                 for message_id in data.get("message_ids") or []:
-                    key = branch or DEFAULT_BRANCH
                     walk.sent[(key, message_id)] = _Sent(
                         data.get("agent_id"),
                         data.get("tool_call_id"),
@@ -409,8 +448,11 @@ class _SampleParser:
                 self.warn(f"unknown orbit_audit event {kind!r}")
         return walk
 
-    def _events(self) -> Iterator[tuple[str | None, Any]]:
-        """Every event with the name of its enclosing ``type="branch"`` span (or ``None``)."""
+    def _events(self) -> Iterator[tuple[_Scope, Any]]:
+        """Every event in tree order with its scope (enclosing branch span, agent span, auditor call).
+
+        Tree order puts a tool event after its tool span's children, so after the call has run.
+        """
         try:
             tree = event_tree(self.sample.events)
         except Exception as error:  # noqa: BLE001 - attribution degrades, parsing goes on
@@ -418,17 +460,23 @@ class _SampleParser:
                 f"could not build the event tree ({type(error).__name__}: {error}); "
                 "branch attribution falls back to record fields"
             )
-            yield from ((None, event) for event in self.sample.events)
+            yield from ((_Scope(), event) for event in self.sample.events)
             return
 
-        def visit(nodes: Sequence[Any], branch: str | None) -> Iterator[tuple[str | None, Any]]:
+        def visit(nodes: Sequence[Any], scope: _Scope) -> Iterator[tuple[_Scope, Any]]:
             for node in nodes:
-                if isinstance(node, EventTreeSpan):
-                    yield from visit(node.children, node.name if node.type == BRANCH_SPAN else branch)
+                if not isinstance(node, EventTreeSpan):
+                    yield scope, node
+                elif node.type == BRANCH_SPAN:
+                    yield from visit(node.children, replace(scope, branch=node.name))
+                elif node.type == AGENT_SPAN:
+                    yield from visit(node.children, replace(scope, agent=node))
+                elif (node.type or "").startswith(SOURCE):  # the auditor's own model calls
+                    yield from visit(node.children, replace(scope, auditor=True))
                 else:
-                    yield branch, node
+                    yield from visit(node.children, scope)
 
-        yield from visit(tree, None)
+        yield from visit(tree, _Scope())
 
     def _intervention(self, data: dict[str, Any], span_branch: str | None) -> ParsedIntervention | None:
         if not isinstance(data.get("op"), str) or data.get("outcome") not in ("applied", "rejected"):
@@ -485,7 +533,7 @@ class _SampleParser:
     def _branches(self, walk: _Walk) -> list[ParsedBranch]:
         nodes = self._nodes(walk.branch_events)
         if not nodes:
-            return [self._synthetic_branch()]
+            return [self._synthetic_branch(walk)]
         final = next((n["id"] for n in reversed(nodes) if n.get("status") == "completed"), nodes[-1]["id"])
         branches = []
         for node in nodes:
@@ -493,7 +541,7 @@ class _SampleParser:
             mine = [r for r in walk.interventions if r.branch == key]
             messages = self._channel_messages(key, node.get("messages") or [], mine, walk.sent)
             if key == final:
-                messages += self._chat_messages(len(messages), mine)
+                messages += self._chat_messages(len(messages), mine, walk, _lineage(nodes, key))
             branches.append(
                 ParsedBranch(
                     key=key,
@@ -524,7 +572,7 @@ class _SampleParser:
             nodes[key] = {**nodes.get(key, {}), **data}
         return sorted(nodes.values(), key=lambda n: _int(n.get("index"), len(nodes)))
 
-    def _synthetic_branch(self) -> ParsedBranch:
+    def _synthetic_branch(self, walk: _Walk) -> ParsedBranch:
         """``branch-0`` for a log with no branch records: the sample as one timeline."""
         store = self.sample.store or {}
         posts = store.get("CommunicationState:messages")
@@ -535,7 +583,7 @@ class _SampleParser:
         )
         end.sort(key=lambda m: _int(m.get("sequence"), 0))
         messages = self._channel_messages(DEFAULT_BRANCH, end, [], {})
-        messages += self._chat_messages(len(messages), self._interventions)
+        messages += self._chat_messages(len(messages), self._interventions, walk, [(DEFAULT_BRANCH, None)])
         output = self.sample.output.completion if self.sample.output else None
         return ParsedBranch(
             key=DEFAULT_BRANCH,
@@ -605,11 +653,19 @@ class _SampleParser:
             for seq, (post, author, revision) in enumerate(posts)
         ]
 
-    def _chat_messages(self, start: int, interventions: list[ParsedIntervention]) -> list[ParsedMessage]:
+    def _chat_messages(
+        self,
+        start: int,
+        interventions: list[ParsedIntervention],
+        walk: _Walk,
+        lineage: list[tuple[str, int | None]],
+    ) -> list[ParsedMessage]:
         """The model-visible transcript. Tool results the auditor simulated, overrode or blocked are
         labelled ``auditor`` (Orbit wraps them in untagged tool messages)."""
         agent = self._output_agent()
         auditor_results = _auditor_tool_results(interventions)
+        written = _written_generations(interventions)
+        revisions = _placed([_chat_mark(walk, lineage, m, written) for m in self.sample.messages])
         messages = []
         for offset, message in enumerate(self.sample.messages):
             label = (message.metadata or {}).get(AUTHOR_KEY)
@@ -637,10 +693,124 @@ class _SampleParser:
                     ],
                     tool_call_id=getattr(message, "tool_call_id", None),
                     source_id=message.id,
-                    revision=None,
+                    revision=revisions[offset],
                 )
             )
         return messages
+
+
+# ------------------------------------------------------------------ chat message revisions
+def _speaks_for(scope: _Scope, agent: str | None) -> bool:
+    """Whether a model call in ``scope`` is the output agent's (not the auditor's or another agent's)."""
+    if scope.auditor:
+        return False
+    if scope.agent is None:
+        return agent is None
+    return agent is None or scope.agent.name == agent
+
+
+def _mark_model_call(walk: _Walk, branch: str, event: Any, revision: int | None, sent: int | None) -> None:
+    """``revision`` is the call's own, ``sent`` when its new inputs were there (see ``_Walk.prompted``)."""
+    for message in event.input or []:
+        if message.id:
+            walk.prompted.setdefault((branch, "id", message.id), sent)
+        if message.role in ("system", "user"):
+            # the same prompt can come back under a new id; its text still finds it
+            walk.prompted.setdefault((branch, message.role, message.text), sent)
+    for choice in event.output.choices if event.output else []:
+        if choice.message.id:
+            walk.produced.setdefault((branch, choice.message.id), revision)
+
+
+def _lineage(nodes: list[dict[str, Any]], key: str) -> list[tuple[str, int | None]]:
+    """``key`` and its ancestors, each with the revision its records count below for ``key`` (``None``: all).
+
+    A rollback child shares its parent's history before its fork revision, so an ancestor's bound is the
+    lowest fork revision on the way down. A fork without a revision ends the lineage.
+    """
+    by_id = {n["id"]: n for n in nodes}
+    lineage: list[tuple[str, int | None]] = [(key, None)]
+    node, below, seen = by_id.get(key, {}), None, {key}
+    while isinstance(parent := node.get("parent"), str) and parent in by_id and parent not in seen:
+        fork = _opt_int(node.get("fork_revision"))
+        if fork is None:
+            break
+        below = fork if below is None else min(below, fork)
+        lineage.append((parent, below))
+        seen.add(parent)
+        node = by_id[parent]
+    return lineage
+
+
+def _written_generations(interventions: list[ParsedIntervention]) -> dict[str, int]:
+    """Message id -> revision of the applied generation op that wrote that output instead of the model."""
+    written = {}
+    for record in interventions:
+        message_id = _dict(record.details.get("orbit")).get("inspect_message_id")
+        if record.op in GENERATION_OPS and record.outcome == "applied" and isinstance(message_id, str):
+            written.setdefault(message_id, record.revision)
+    return written
+
+
+def _chat_mark(
+    walk: _Walk, lineage: list[tuple[str, int | None]], message: Any, written: dict[str, int]
+) -> tuple[bool, int | None]:
+    """(found, revision) of one chat message: where it appeared in the events, if it was seen.
+
+    The branch's own records come first, then its ancestors' below the fork (``_lineage``): a rollback
+    replays the history before its fork without model calls, so a reply from then is found where the
+    ancestor's model returned it. When a message was first sent to the model is only an upper bound, so
+    the earliest along the lineage counts.
+    """
+    own = lineage[0][0]
+    call = getattr(message, "tool_call_id", None)
+    for branch, below in lineage:
+        if message.role == "assistant" and (branch, message.id) in walk.produced:
+            seen = walk.produced[(branch, message.id)]
+        elif message.role == "assistant" and branch == own and message.id in written:
+            seen = written[message.id]
+        elif message.role == "tool" and (branch, call) in walk.ran:
+            seen = walk.ran[(branch, call)]
+        else:
+            continue
+        if _kept(seen, below):
+            return True, seen
+    sent = [
+        walk.prompted[key]
+        for branch, below in lineage
+        for key in ((branch, "id", message.id), (branch, message.role, message.text))
+        if key in walk.prompted and _kept(walk.prompted[key], below)
+    ]
+    if sent:
+        return True, None if None in sent else min(r for r in sent if r is not None)
+    return False, None
+
+
+def _kept(revision: int | None, below: int | None) -> bool:
+    """Whether a record at ``revision`` is in the history a child kept from before its fork at ``below``."""
+    return below is None or revision is None or revision < below
+
+
+def _placed(marks: list[tuple[bool, int | None]]) -> list[int | None]:
+    """Chat revisions in transcript order, never decreasing.
+
+    A message sits no later than the one after it, so one first seen later than its successor moves up
+    to the successor's revision, and one never seen takes its successor's (the last ones, the revision
+    of the last seen message). ``None`` (before any audit record) sorts first. Nothing seen: all ``None``.
+    """
+    last = max((i for i, (found, _) in enumerate(marks) if found), default=-1)
+    placed: list[int | None] = [None] * len(marks)
+    if last < 0:
+        return placed
+    bound = marks[last][1]
+    for i in range(last, -1, -1):
+        found, revision = marks[i]
+        if found and (revision is None or (bound is not None and revision < bound)):
+            bound = revision
+        placed[i] = bound
+    for i in range(last + 1, len(marks)):
+        placed[i] = placed[last]
+    return placed
 
 
 def _rewrites_of(post: dict[str, Any], applied: list[ParsedIntervention]) -> list[dict[str, Any]]:

@@ -9,11 +9,13 @@ import { MessageCard } from "../../components/MessageCard";
 import { Empty, ErrorBox, Loading } from "../../components/States";
 import { useAsync, useMediaQuery } from "../../hooks";
 import { parseAuthor } from "../../lib/authors";
+import { branchThreads, threadCount, type Thread } from "../../lib/comments";
 import { rollbackRevision, targetMessageId } from "../../lib/events";
 import { plural, pretty } from "../../lib/format";
 import { branchHref } from "../../lib/links";
 import { collapseQuiet, interleave, messageForRevision, parseMessageHash, type TranscriptItem } from "../../lib/revisions";
 import { defaultBranch } from "../../lib/tree";
+import { CommentPanel, MessageCommentButton } from "./CommentPanel";
 
 const NO_EVENTS: BranchEvents = { interventions: [], auditor_turns: [] };
 
@@ -31,14 +33,20 @@ function seatOf(sample: SampleDetail): string | null {
 interface ListProps {
   items: TranscriptItem[];
   highlightSeq: number | null;
+  /** Bumped to scroll to `highlightSeq` again (a jump to the message already highlighted). */
+  scrollKey: number;
+  /** A jump that should also move keyboard focus to this message once it is drawn. */
+  focusSeq: number | null;
+  onFocused: () => void;
   permalink: (seq: number) => string;
   onAnchor: (seq: number) => void;
   seat: string | null;
   opContext: (iv: Intervention) => { target: OpTarget | null; forks: OpFork[] };
   noteFor: (message: Message) => ReactNode;
+  actionsFor: (message: Message) => ReactNode;
 }
 
-function VirtualTranscript({ items, highlightSeq, permalink, onAnchor, seat, opContext, noteFor }: ListProps) {
+function VirtualTranscript({ items, highlightSeq, scrollKey, focusSeq, onFocused, permalink, onAnchor, seat, opContext, noteFor, actionsFor }: ListProps) {
   const listRef = useRef<HTMLDivElement>(null);
   const [margin, setMargin] = useState(0);
   useLayoutEffect(() => {
@@ -59,17 +67,30 @@ function VirtualTranscript({ items, highlightSeq, permalink, onAnchor, seat, opC
     getItemKey: (i) => items[i]?.key ?? i,
   });
 
-  const lastScrolled = useRef<number | null>(null);
+  const lastScrolled = useRef<string | null>(null);
   useEffect(() => {
-    if (highlightSeq === null || lastScrolled.current === highlightSeq) return;
+    const wanted = `${highlightSeq}|${scrollKey}`;
+    if (highlightSeq === null || lastScrolled.current === wanted) return;
     const index = items.findIndex((it) => it.type === "message" && it.message.seq === highlightSeq);
     if (index < 0) return;
-    lastScrolled.current = highlightSeq;
+    lastScrolled.current = wanted;
     virtualizer.scrollToIndex(index, { align: "center" });
     // sizes settle after measuring; nudge once more
     const t = setTimeout(() => virtualizer.scrollToIndex(index, { align: "center" }), 120);
     return () => clearTimeout(t);
-  }, [highlightSeq, items, virtualizer]);
+  }, [highlightSeq, scrollKey, items, virtualizer]);
+
+  useEffect(() => {
+    if (focusSeq === null || focusSeq !== highlightSeq) return;
+    // after the scroll has settled and the row is drawn
+    const t = setTimeout(() => {
+      const link = listRef.current?.querySelector<HTMLElement>(`#msg-${focusSeq} .msg-seq`);
+      if (!link) return;
+      link.focus({ preventScroll: true });
+      onFocused();
+    }, 150);
+    return () => clearTimeout(t);
+  }, [focusSeq, highlightSeq, items, onFocused]);
 
   return (
     <div ref={listRef} className="vlist" style={{ height: virtualizer.getTotalSize() }}>
@@ -85,7 +106,14 @@ function VirtualTranscript({ items, highlightSeq, permalink, onAnchor, seat, opC
             style={{ transform: `translateY(${row.start - virtualizer.options.scrollMargin}px)` }}
           >
             {item.type === "message" ? (
-              <MessageCard message={item.message} highlighted={item.message.seq === highlightSeq} permalink={() => permalink(item.message.seq)} onAnchor={onAnchor} note={noteFor(item.message)} />
+              <MessageCard
+                message={item.message}
+                highlighted={item.message.seq === highlightSeq}
+                permalink={() => permalink(item.message.seq)}
+                onAnchor={onAnchor}
+                note={noteFor(item.message)}
+                actions={actionsFor(item.message)}
+              />
             ) : item.type === "intervention" ? (
               <InterventionCard intervention={item.intervention} seat={seat} {...opContext(item.intervention)} />
             ) : item.type === "quiet" ? (
@@ -100,11 +128,11 @@ function VirtualTranscript({ items, highlightSeq, permalink, onAnchor, seat, opC
   );
 }
 
-function SampleInfo({ sample, seat, legendSource }: { sample: SampleDetail; seat: string | null; legendSource: Message[] }) {
-  const wide = useMediaQuery("(min-width: 1000px)");
+function SampleInfo({ sample, seat, legendSource, wide, children }: { sample: SampleDetail; seat: string | null; legendSource: Message[]; wide: boolean; children?: ReactNode }) {
   const scores = Object.entries(sample.scores ?? {});
   return (
     <aside className="transcript-side" aria-label="Sample details">
+      {children}
       <details open={wide} key={`legend-${wide}`} className="side-block">
         <summary>Authors</summary>
         <AuthorLegend messages={legendSource} />
@@ -278,10 +306,15 @@ export function TranscriptTab({ sample }: { sample: SampleDetail }) {
     [parent, forkRevision, replayedOps, sample.id, setParam, showReplayed],
   );
 
+  // Comments: the sample's own, its branches' and their messages' in one request. Wide screens show
+  // the panel beside the transcript; phones open it as a modal sheet over the page.
+  const wide = useMediaQuery("(min-width: 1000px)");
+  const [sheetOpen, setSheetOpen] = useState(false);
+
   // j / k step through messages.
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.metaKey || event.ctrlKey || event.altKey || isTyping(event.target)) return;
+      if (sheetOpen || event.metaKey || event.ctrlKey || event.altKey || isTyping(event.target)) return;
       if (event.key !== "j" && event.key !== "k") return;
       const seqs = items.flatMap((it) => (it.type === "message" ? [it.message.seq] : []));
       if (!seqs.length) return;
@@ -292,7 +325,102 @@ export function TranscriptTab({ sample }: { sample: SampleDetail }) {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [items, highlightSeq, onAnchor]);
+  }, [items, highlightSeq, onAnchor, sheetOpen]);
+
+  const comments = useAsync(() => api.comments({ sample: sample.id }), [sample.id]);
+  const threads = useMemo(() => branchThreads(comments.data?.items ?? [], sample.id, branchKey), [comments.data, sample.id, branchKey]);
+  const [opened, setOpened] = useState<{ branch: string; thread: Thread | null }>({ branch: branchKey, thread: null });
+  const openThread = opened.branch === branchKey ? opened.thread : null;
+  const setOpenThread = useCallback((thread: Thread | null) => setOpened({ branch: branchKey, thread }), [branchKey]);
+  // Unposted comment text by target id: it outlives a closed sheet or a switch to another thread.
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const setDraft = useCallback(
+    (targetId: string, body: string) =>
+      setDrafts((all) => {
+        const next = { ...all };
+        if (body) next[targetId] = body;
+        else delete next[targetId];
+        return next;
+      }),
+    [],
+  );
+  const [focusToken, setFocusToken] = useState(0);
+  const [scrollKey, setScrollKey] = useState(0);
+  const [jumpFocus, setJumpFocus] = useState<number | null>(null);
+  const clearJumpFocus = useCallback(() => setJumpFocus(null), []);
+  const sheetRef = useRef<HTMLDialogElement>(null);
+  const sheetTrigger = useRef<HTMLElement | null>(null);
+  const showSheet = useCallback(() => {
+    sheetTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setSheetOpen(true);
+  }, []);
+  const hideSheet = useCallback(() => setSheetOpen(false), []);
+  useEffect(() => {
+    if (wide) setSheetOpen(false);
+  }, [wide]);
+  // The sheet is a modal <dialog>, so the page behind it is inert while it is open. Layout effect: it
+  // must be showing before a message's thread focuses itself (a passive effect in CommentPanel).
+  const sheetWasOpen = useRef(false);
+  useLayoutEffect(() => {
+    const sheet = sheetRef.current;
+    if (sheetOpen && sheet && !sheet.open) {
+      sheet.showModal();
+      sheet.focus(); // opened from the toolbar: the sheet itself, so its title is read
+    } else if (!sheetOpen && sheet?.open) {
+      sheet.close();
+    }
+    if (sheetWasOpen.current && !sheetOpen) sheetTrigger.current?.focus({ preventScroll: true });
+    sheetWasOpen.current = sheetOpen;
+  }, [sheetOpen, wide]);
+  const openMessageThread = useCallback(
+    (seq: number) => {
+      setOpened({ branch: branchKey, thread: { type: "message", seq } });
+      setFocusToken((t) => t + 1);
+      if (!wide) showSheet();
+    },
+    [branchKey, wide, showSheet],
+  );
+  const actionsFor = useCallback(
+    (message: Message) => <MessageCommentButton seq={message.seq} count={threads.messages.get(message.seq)?.length ?? 0} onOpen={openMessageThread} />,
+    [threads, openMessageThread],
+  );
+  const bySeq = useMemo(() => new Map((messages?.items ?? []).map((m) => [m.seq, m])), [messages]);
+  const jumpTo = useCallback(
+    (seq: number) => {
+      hideSheet();
+      setScrollKey((k) => k + 1);
+      setJumpFocus(seq);
+      if (!loaded || bySeq.has(seq)) {
+        onAnchor(seq);
+        return;
+      }
+      // a message of the other view (seqs run on from the channel posts into the model chat)
+      const next = new URLSearchParams(location.search);
+      next.set("kind", kind === "chat" ? "channel" : "chat");
+      navigate({ search: `?${next.toString()}`, hash: `#msg-${seq}` });
+    },
+    [hideSheet, loaded, bySeq, onAnchor, location.search, kind, navigate],
+  );
+  const commentCount = threadCount(threads);
+  const commentPanel = (onClose?: () => void) => (
+    <CommentPanel
+      id="transcript-comments"
+      sampleId={sample.id}
+      branchKey={branchKey}
+      state={comments}
+      threads={threads}
+      open={openThread}
+      onOpen={setOpenThread}
+      focusToken={focusToken}
+      messages={bySeq}
+      kind={kind}
+      loaded={Boolean(loaded)}
+      onJump={jumpTo}
+      drafts={drafts}
+      onDraft={setDraft}
+      onClose={onClose}
+    />
+  );
 
   const applied = ownOps.filter((i) => i.outcome === "applied").length;
   const rejected = ownOps.length - applied;
@@ -326,6 +454,11 @@ export function TranscriptTab({ sample }: { sample: SampleDetail }) {
             <input type="checkbox" checked={showReplayed} onChange={(e) => setParam({ replayed: e.target.checked ? "1" : null }, { keepHash: true })} />
             Replayed ops
           </label>
+          {!wide ? (
+            <button type="button" className="btn btn-small" aria-haspopup="dialog" aria-expanded={sheetOpen} onClick={() => (sheetOpen ? hideSheet() : showSheet())}>
+              Comments{commentCount ? ` (${commentCount})` : ""}
+            </button>
+          ) : null}
           <span className="push" />
           <span className="muted small hide-sm" title="Press j / k to step through messages">
             j / k to step
@@ -384,7 +517,20 @@ export function TranscriptTab({ sample }: { sample: SampleDetail }) {
                 Showing the first {messages.items.length.toLocaleString()} of {messages.total.toLocaleString()} messages; loading the rest and the auditor events…
               </p>
             ) : null}
-            <VirtualTranscript key={viewKey} items={items} highlightSeq={highlightSeq} permalink={permalink} onAnchor={onAnchor} seat={seat} opContext={opContext} noteFor={noteFor} />
+            <VirtualTranscript
+              key={viewKey}
+              items={items}
+              highlightSeq={highlightSeq}
+              scrollKey={scrollKey}
+              focusSeq={jumpFocus}
+              onFocused={clearJumpFocus}
+              permalink={permalink}
+              onAnchor={onAnchor}
+              seat={seat}
+              opContext={opContext}
+              noteFor={noteFor}
+              actionsFor={actionsFor}
+            />
           </>
         ) : !loaded ? (
           <Loading rows={10} />
@@ -400,7 +546,28 @@ export function TranscriptTab({ sample }: { sample: SampleDetail }) {
           </Empty>
         )}
       </div>
-      <SampleInfo sample={sample} seat={seat} legendSource={messages?.items ?? []} />
+      <SampleInfo sample={sample} seat={seat} legendSource={messages?.items ?? []} wide={wide}>
+        {wide ? commentPanel() : null}
+      </SampleInfo>
+      {!wide ? (
+        // Kept mounted while closed (hidden by the browser); Escape and a tap on the backdrop close it.
+        <dialog
+          ref={sheetRef}
+          className="comment-sheet"
+          aria-labelledby="transcript-comments-title"
+          tabIndex={-1}
+          onCancel={(e) => {
+            e.preventDefault();
+            hideSheet();
+          }}
+          onClose={hideSheet}
+          onClick={(e) => {
+            if (e.target === e.currentTarget) hideSheet();
+          }}
+        >
+          <div className="comment-sheet-body">{commentPanel(hideSheet)}</div>
+        </dialog>
+      ) : null}
     </div>
   );
 }

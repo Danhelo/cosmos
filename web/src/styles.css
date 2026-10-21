@@ -405,6 +405,10 @@ input[type="checkbox"] {
   background: var(--info-bg);
   color: var(--link);
 }
+.run-stalled {
+  background: var(--warn-bg);
+  color: var(--warn);
+}
 .off-seat {
   background: var(--amber-bg);
   color: var(--amber-fg);
@@ -692,6 +696,9 @@ input[type="checkbox"] {
 }
 .page-head h1 .badge {
   margin-left: 8px;
+}
+.page-head h1 {
+  overflow-wrap: anywhere; /* names wrap at their <wbr>s first (lib/wrap) */
 }
 .head-actions {
   display: flex;
@@ -1164,7 +1171,7 @@ input[type="checkbox"] {
 
 .transcript-layout {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 260px;
+  grid-template-columns: minmax(0, 1fr) 300px;
   gap: 16px;
   align-items: start;
 }
@@ -1174,7 +1181,9 @@ input[type="checkbox"] {
 .transcript-side {
   position: sticky;
   top: calc(var(--topbar-h) + 12px);
-  max-height: calc(100vh - var(--topbar-h) - 24px);
+  /* less the 12px top offset and .page's 48px bottom padding, so the end of the grid never pushes it under the top bar */
+  max-height: calc(100vh - var(--topbar-h) - 12px - 48px);
+  max-height: calc(100dvh - var(--topbar-h) - 12px - 48px);
   overflow: auto;
   display: flex;
   flex-direction: column;
@@ -2104,8 +2113,17 @@ input[type="checkbox"] {
   }
   .grid-table th[scope="row"] {
     white-space: normal;
-    overflow-wrap: anywhere;
+    /* Wrap at the <wbr>s after _ - / (lib/wrap). `anywhere` would let the table squeeze the column
+       below one segment and break mid-word; `break-word` keeps a segment whole unless it alone is
+       wider than the max-width. */
+    overflow-wrap: break-word;
+    max-width: 30vw;
     font-size: 12px;
+  }
+  .grid-table thead th {
+    /* The condition headers wrap at their <wbr>s too: `nowrap` (from .table thead th) suppresses them. */
+    white-space: normal;
+    overflow-wrap: break-word;
   }
   .grid-table th,
   .grid-table td {
@@ -2244,4 +2262,138 @@ input[type="checkbox"] {
   .event-quiet {
     margin-left: 12px;
   }
+}
+
+/* ------------------------------------------------------------------ transcript comments */
+
+.comment-panel {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 8px 10px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.comment-panel-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.comment-panel .panel-title {
+  margin: 0;
+}
+.thread {
+  border-top: 1px solid var(--border);
+  padding-top: 8px;
+  min-width: 0;
+}
+.thread-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 26px;
+  margin-bottom: 2px;
+}
+.thread-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-2);
+}
+.thread-title:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.thread-open .thread-title {
+  color: var(--text);
+}
+.comment-group {
+  margin: 6px 0 0;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.comment-panel .comments {
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.comment-panel .comment-body {
+  font-size: 13px;
+}
+.comment-form-actions {
+  display: flex;
+  gap: 6px;
+}
+.comment-elsewhere {
+  margin: 0;
+  border-top: 1px solid var(--border);
+  padding-top: 8px;
+}
+.msg-comments {
+  gap: 3px;
+  padding: 2px 6px;
+  opacity: 0;
+  transition: opacity 0.12s;
+}
+.msg-comments.has-comments,
+.msg:hover .msg-comments,
+.msg:focus-within .msg-comments,
+.msg-highlight .msg-comments {
+  opacity: 1;
+}
+.msg-comments.has-comments {
+  color: var(--link);
+  font-weight: 600;
+}
+@media (hover: none) {
+  .msg-comments {
+    opacity: 1;
+  }
+}
+.bubble-icon {
+  flex: none;
+}
+/* a modal <dialog> (top layer): a bottom sheet over a dimmed, inert page */
+.comment-sheet {
+  position: fixed;
+  inset: auto 0 0;
+  margin: 0;
+  width: 100%;
+  max-width: none;
+  max-height: min(75vh, 640px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  color: var(--text);
+  background: var(--surface);
+  border: 0;
+  border-top: 1px solid var(--border-strong);
+  border-radius: 10px 10px 0 0;
+  box-shadow: 0 -6px 24px rgb(0 0 0 / 18%);
+  padding: 0;
+}
+.comment-sheet::backdrop {
+  background: rgb(0 0 0 / 40%);
+}
+.comment-sheet-body {
+  padding: 4px 16px calc(12px + env(safe-area-inset-bottom));
+}
+.comment-sheet:focus {
+  outline: none;
+}
+.comment-sheet:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+.comment-sheet .comment-panel {
+  border: 0;
+  border-radius: 0;
+  padding: 8px 0 0;
+  background: none;
 }

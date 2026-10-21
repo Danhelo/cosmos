@@ -87,7 +87,7 @@ def test_put_verifies_hash_and_size(uploader_client: TestClient):
     assert uploader_client.put(url, content=data).status_code == 204  # idempotent
     assert uploader_client.post(f"/api/uploads/{slug}/finish").status_code == 200
     assert uploader_client.post(f"/api/uploads/{slug}/finish").json()["status"] == "queued"
-    assert uploader_client.put(url, content=data).status_code == 409
+    assert uploader_client.put(url, content=data).status_code == 204  # stored already: still a no-op
 
 
 def test_unknown_blob_and_foreign_upload(uploader_client: TestClient, new_client):
@@ -221,6 +221,7 @@ def test_bad_paths_rejected(uploader_client: TestClient, path: str):
 def test_path_rules():
     assert check_path("mfa_rumor/l1/x.eval") == "mfa_rumor/l1/x.eval"
     assert check_path("keys.json") == "keys.json"
+    assert check_path("mfa_rumor/l1/2026_mfa-rumor_e7j7eSUEtnsH6TaKeYcXLvC.eval").endswith("KeYcXLvC.eval")
     assert file_kind("manifest.json") == "manifest"
     assert file_kind("results-mfa_rumor-l1.json") == "results"
     assert file_kind("findings/headline-findings.json") == "findings"

@@ -1,7 +1,16 @@
 import type { BranchStatus, RunStatus } from "../api";
 import { parseAuthor } from "../lib/authors";
 
-export function RunStatusBadge({ status }: { status: RunStatus }) {
+const STALLED_HINT = "Nothing has arrived for over an hour, so the upload was probably interrupted. Its uploader can resume it by running the same cosmos upload again; otherwise the server deletes it after a while.";
+
+export function RunStatusBadge({ status, stalled }: { status: RunStatus; stalled?: boolean }) {
+  if (stalled && status === "uploading") {
+    return (
+      <span className="badge run-stalled" title={STALLED_HINT}>
+        stalled
+      </span>
+    );
+  }
   return <span className={`badge run-${status}`}>{status}</span>;
 }
 

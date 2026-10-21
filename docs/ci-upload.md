@@ -13,8 +13,8 @@ earlier step, wrote.
 
 ## One-time setup
 
-1. In cosmos, open **Settings → Tokens** and create a token with scope **upload**. It can only call the
-   upload endpoints.
+1. In cosmos, open **Tokens** in the top bar (or **API tokens** in the user menu), at `/settings/tokens`, and
+   create a token with scope **upload**. It can only call the upload endpoints.
 2. In the calling repository (e.g. `wlanderson0/ma-auto-evals`) → **Settings → Secrets and variables →
    Actions**, add:
    - `COSMOS_URL` = `https://cosmos.danhelo.com`
@@ -40,9 +40,10 @@ earlier step, wrote.
 | `COSMOS_TOKEN` | secret, required | | upload-scope token |
 | `run-url` | output | | the run URL |
 
-Commit and branch come from the run's `manifest.json` (written by `experiments.run`) when present;
-otherwise the workflow passes the PR head sha and branch, so a run is never attached to GitHub's temporary
-merge commit.
+Commit and branch come from the run's `manifest.json` (written by `experiments.run`) when present, so the
+job that writes it must check out the PR head, as the example below does (`actions/checkout` defaults to
+GitHub's temporary merge commit on `pull_request`). Without a manifest the workflow passes the PR head sha and
+branch. Either way a run is never attached to the merge commit.
 
 GitHub masks secret values, and a job output that contains one is dropped. If you need the `run-url`
 output in a later job, pass the server URL with the `cosmos-url` input instead of the `COSMOS_URL` secret
@@ -84,6 +85,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # the PR head, not the merge commit: experiments.run records this commit in manifest.json
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
       - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
         with:

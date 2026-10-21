@@ -54,6 +54,25 @@ class Hit:
         return f"pattern {self.label}{where}"
 
 
+_KEY_WORDS = frozenset({"key", "keys", "apikey", "apikeys"})
+
+
+def secret_like_name(name: str) -> bool:
+    """File names refused outright, whatever their content: `.env*`, `*.pem`, and `key` as a word of its
+    own (`api_key.html`, `openai-key.txt`) in a name that is neither `.json` nor `.eval`.
+
+    A bare substring is not enough: an Inspect log name ends in a random id that can spell `key`
+    (`..._e7j7eSUEtnsH6TaKeYcXLvC.eval`), and `.eval` and `.json` contents are scanned anyway.
+    """
+    lower = name.lower()
+    if lower.startswith(".env") or lower.endswith(".pem"):
+        return True
+    if lower.endswith((".json", ".eval")):
+        return False
+    stem = lower.rsplit(".", 1)[0]
+    return any(word in _KEY_WORDS for word in re.split(r"[^a-z0-9]+", stem))
+
+
 def scan_text(data: bytes | str) -> str | None:
     """Label of the earliest secret in `data` (ties go to the more specific pattern), or None."""
     buf = data.encode() if isinstance(data, str) else data
