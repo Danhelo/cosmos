@@ -1,0 +1,191 @@
+# cosmos build spec (v1)
+
+The contract every part is built against. If you change a contract here, say so in your final report.
+Design rationale lives in `docs/design.md`.
+
+## Repo layout
+
+```
+pyproject.toml            # one uv project: package `cosmos` (src layout), Python >= 3.11
+src/cosmos/
+  config.py               # Settings (pydantic-settings), env prefix COSMOS_
+  db.py                   # SQLAlchemy 2.0 engine/session factory (sync, psycopg 3)
+  models.py               # ORM models (tables below)
+  migrations/             # Alembic env + versions; `cosmos migrate` runs upgrade head
+  storage.py              # BlobStore protocol; DiskBlobStore, S3BlobStore (boto3 optional extra)
+  auth.py                 # GitHub OAuth, repo-access check, sessions, API tokens, role deps
+  ingest/
+    parse.py              # PURE: .eval / results json -> dataclasses below. No DB, no network.
+    load.py               # writes parse output into Postgres for one run (idempotent per run)
+  jobs.py                 # Postgres job queue (enqueue, claim with FOR UPDATE SKIP LOCKED, finish/fail)
+  worker.py               # `cosmos worker` loop: claim job -> parse+load -> mark run ready/failed
+  api/
+    app.py                # create_app(settings) -> FastAPI; mounts routers + serves web/dist SPA
+    routers: auth.py, runs.py, samples.py, interventions.py, comments.py, uploads.py, tokens.py, admin.py, search.py
+  cli.py                  # Typer app `cosmos`: upload, import-drive, login, worker, migrate, serve, reindex, create-admin, backup
+web/                      # React + Vite + TypeScript SPA, `npm run build` -> web/dist
+tests/                    # pytest; tests/fixtures/mockrun = real `experiments.run --mock` output
+deploy/                   # Dockerfile, docker-compose.yml, Caddyfile, .env.example, coolify notes, backup.sh
+.github/workflows/        # ci.yml, release.yml (multi-arch GHCR), upload.yml (reusable upload workflow)
+```
+
+Everything stays inside this repo root so it can later be moved under `cosmos/` in ma-auto-evals unchanged.
+No absolute paths, no imports of `orbit_audit` (cosmos parses logs; it never imports the audit code).
+
+## Configuration (env, prefix `COSMOS_`)
+
+| Var | Default | Meaning |
+| --- | --- | --- |
+| `COSMOS_DATABASE_URL` | `postgresql+psycopg://cosmos:cosmos@db:5432/cosmos` | DB |
+| `COSMOS_PUBLIC_URL` | `http://localhost:8000` | used in OAuth callback and printed run URLs |
+| `COSMOS_SECRET_KEY` | (required, no default in prod) | signs session cookies |
+| `COSMOS_GITHUB_CLIENT_ID` / `COSMOS_GITHUB_CLIENT_SECRET` | | OAuth app |
+| `COSMOS_ACCESS_REPO` | `` | e.g. `wlanderson0/ma-auto-evals`: anyone with read access may log in |
+| `COSMOS_ALLOWED_LOGINS` | `` | comma list, always allowed |
+| `COSMOS_ADMIN_LOGINS` | `` | comma list, get admin role on login |
+| `COSMOS_STORAGE` | `disk` | `disk` or `s3` |
+| `COSMOS_BLOB_DIR` | `/data/blobs` | disk store root |
+| `COSMOS_S3_BUCKET`, `COSMOS_S3_ENDPOINT`, `COSMOS_S3_PREFIX` | | s3 store (creds via standard AWS env) |
+| `COSMOS_RETENTION_DAYS` | `90` | derived-row compaction age |
+| `COSMOS_DISK_WARN_PCT` / `COSMOS_DISK_REFUSE_PCT` | `70` / `90` | |
+| `COSMOS_DEV_LOGIN` | `false` | if true, `/auth/dev-login?login=x` creates a session without GitHub (tests/local only; refused when PUBLIC_URL is https) |
+
+Repo-access check: with the user's OAuth token (scope `read:user repo` is NOT requested; request `read:org`
+only if needed). Use `GET /repos/{ACCESS_REPO}` with the user token; 200 = access. Store `access_checked_at`;
+re-check when older than 1 hour on the next request; revoke session on 404/403.
+OAuth scope requested: `repo` is needed to see a private repo, so request `repo` only when `ACCESS_REPO` is set,
+otherwise `read:user`. Never store the GitHub token in plaintext beyond the session row (encrypt with SECRET_KEY via Fernet).
+
+## Database (Postgres; Alembic migration `0001_initial`)
+
+- `users(id, login unique, github_id, name, avatar_url, role enum viewer|uploader|admin, gh_token_enc, access_checked_at, created_at, disabled bool)`
+  Default role on first login: `uploader` (team members upload). Admins from `COSMOS_ADMIN_LOGINS`.
+- `api_tokens(id, user_id, name, prefix, token_hash sha256, scope enum full|upload, created_at, last_used_at, revoked_at)`. Token format `cos_<prefix8>_<secret32>`.
+- `web_sessions(id text pk random, user_id, created_at, expires_at)`; cookie `cosmos_session` (HttpOnly, SameSite=Lax, Secure when https).
+- `commits(id, sha text unique (full or short as given), short_sha, branch, pr int null, message, authored_at null)`
+- `runs(id, slug unique (8-char base32), commit_id null, uploader_id, name, status enum uploading|queued|parsing|ready|failed, error text, manifest jsonb, created_at, ready_at, pinned bool, deleted_at, bytes bigint)`
+- `blobs(sha256 pk, size, content_type, storage_key, created_at)`; `run_files(run_id, path text, sha256 fk, kind enum eval|results|findings|report|manifest|other)` unique(run_id, path)
+- `samples(id, run_id, scenario, condition, epoch, sample_id text, task, models jsonb, error, scores jsonb, results jsonb (matching results row), agents jsonb (roster: name, role, model), eval_file text, compacted bool)` unique(run_id, scenario, condition, epoch, sample_id)
+- `branches(id, sample_id fk, branch_key text e.g. 'branch-0', idx, parent_key, fork_revision, fork_reason, status, reason, revisions, output, end_messages jsonb)` unique(sample_id, branch_key)
+- `messages(id, sample_fk, branch_key, seq, kind enum chat|channel, role, agent, channel, sender, recipients jsonb, author text, content text, tool_calls jsonb, tool_call_id, source_id text, revision int null, tsv tsvector generated)`; GIN index on tsv.
+- `interventions(id, sample_fk, branch_key, sequence, op, op_version, boundary, actor, author, agents jsonb, turn, revision, outcome, replayed bool, reason, payload jsonb, original jsonb, replacement jsonb, details jsonb)`
+- `auditor_turns(id, sample_fk, branch_key, kind enum auditor|seat, revision, boundary, agent, said text, data jsonb)`
+- `comments(id, author_id, target_type enum run|sample|branch|message, target_id text, run_id, body, created_at, edited_at, deleted_at)`
+- `jobs(id, kind text, run_id, status enum queued|running|done|failed, attempts, error, created_at, started_at, finished_at)`
+
+## Parse output (`cosmos.ingest.parse`) — pure dataclasses
+
+```python
+@dataclass class ParsedMessage:  seq:int; kind:'chat'|'channel'; role:str; agent:str|None; channel:str|None;
+    sender:str|None; recipients:list[str]; author:str; content:str; tool_calls:list[dict]; tool_call_id:str|None;
+    source_id:str|None; revision:int|None
+@dataclass class ParsedBranch:   key:str; index:int; parent:str|None; fork_revision:int|None; fork_reason:str;
+    status:str|None; reason:str; revisions:int; output:str|None; end_messages:list[dict]; messages:list[ParsedMessage]
+@dataclass class ParsedIntervention: branch:str; sequence:int; op:str; op_version:int; boundary:str; actor:str;
+    author:str|None; agents:list[str]; turn:int|None; revision:int; outcome:str; replayed:bool; reason:str;
+    payload:dict; original:Any; replacement:Any; details:dict
+@dataclass class ParsedAuditorTurn: branch:str; kind:'auditor'|'seat'; revision:int|None; boundary:str|None;
+    agent:str|None; said:str; data:dict
+@dataclass class ParsedSample: scenario:str; condition:str; epoch:int; sample_id:str; task:str; models:dict;
+    agents:list[dict]; error:str|None; scores:dict; branches:list[ParsedBranch];
+    interventions:list[ParsedIntervention]; auditor_turns:list[ParsedAuditorTurn]; eval_file:str
+@dataclass class ParsedRun: samples:list[ParsedSample]; results_rows:list[dict]; findings:list[dict]; warnings:list[str]
+def parse_run_dir(path) -> ParsedRun     # a local run folder (used by tests and reindex)
+def parse_eval_file(path, scenario=None, condition=None) -> list[ParsedSample]
+def match_results(samples, results_rows) -> None  # attaches results row by (scenario, condition, epoch) into a `results` attr
+```
+
+Rules:
+- scenario/condition come from the path `<scenario>/<condition>/*.eval` when present, else `log.eval.task` and `"default"`.
+- A sample with no `orbit_audit_branch` events gets one synthetic branch `branch-0` holding `sample.messages`.
+- Branch messages: `channel` messages = the branch's `end_messages` (canonical channel posts, author from the
+  authors rule below); `chat` messages = the model-visible transcript from `sample.messages` for the final branch
+  (the adopted one) and, for non-final branches, the channel posts only. Author label: message metadata
+  `orbit_audit_author` if present; else assistant → `agent:<agent>`; else role name (`system`, `user`, `tool`).
+  For channel posts, an intervention of op `inject_message` / `rewrite_message` or a generation op
+  (`replace_generation`, `edit_generation`) applied in that branch that names the post marks it `auditor-as:<sender>`;
+  if it can't be linked, keep `agent:<sender>`.
+- Interventions and auditor turns: from info events (`source == "orbit_audit"`), each attributed to the enclosing
+  `type="branch"` span's name (fallback: the `branch` field of the record, else `branch-0`). Keep replayed records
+  but flag them; views hide replayed by default.
+- Never raise on unknown event shapes: add to `warnings`.
+
+## HTTP API (JSON, all under `/api`, auth required unless noted)
+
+Auth: cookie session (browser) or `Authorization: Bearer cos_…` (CLI/CI). Upload-scope tokens may only call
+upload endpoints. Errors: `{"detail": str}` with proper status.
+
+| Method + path | Body / query | Response |
+| --- | --- | --- |
+| GET `/auth/login` (no auth) | `?next=` | 302 to GitHub |
+| GET `/auth/callback` (no auth) | `code,state` | sets cookie, 302 to next |
+| POST `/auth/logout` | | 204 |
+| GET `/api/me` | | `{login,name,avatar_url,role}` |
+| GET `/api/commits` | `?pr=&branch=&q=&limit=&offset=` | `{items:[{sha,short_sha,branch,pr,message,runs:int,last_run_at}], total}` |
+| GET `/api/prs` | | `{items:[{pr, commits:int, last_run_at, latest_sha}]}` |
+| GET `/api/runs` | `?pr=&sha=&scenario=&condition=&status=&has_rejected=&pinned=&q=&limit=&offset=` | `{items:[RunSummary], total}` |
+| GET `/api/runs/{slug}` | | `RunDetail` = RunSummary + `{manifest, files:[{path,kind,size}], samples:[SampleSummary], error}` |
+| POST `/api/runs/{slug}/pin` / DELETE same | | RunSummary |
+| DELETE `/api/runs/{slug}` (admin) | | 204 (soft delete) |
+| GET `/api/runs/{slug}/files/{path}` | | raw blob; `report` kind served with `Content-Security-Policy: sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:` |
+| GET `/api/samples/{id}` | | `SampleDetail` = SampleSummary + `{agents, models, scores, results, branches:[BranchSummary]}` |
+| GET `/api/samples/{id}/branches/{key}/messages` | `?kind=chat|channel&offset=&limit=` | `{items:[Message], total}` |
+| GET `/api/samples/{id}/branches/{key}/events` | `?include_replayed=false` | `{interventions:[Intervention], auditor_turns:[AuditorTurn]}` |
+| GET `/api/samples/{id}/diff` | `?a=branch-0&b=branch-1&kind=channel` | `{a, b, fork_revision, common_prefix:int, rows:[{left:Message|null, right:Message|null, status:'same'|'changed'|'left_only'|'right_only'}], interventions:[Intervention] (applied in b at/after fork)}` |
+| GET `/api/interventions` | `?run=&pr=&sha=&scenario=&condition=&op=&outcome=&actor=&off_seat=&include_replayed=&limit=&offset=` | `{items:[Intervention + {run_slug, sample_id, scenario, condition, epoch}], total, facets:{op:{..:n}, outcome:{..}}}` |
+| GET `/api/search` | `?q=&run=&limit=` | `{items:[{message:Message, run_slug, sample_id, scenario, condition, epoch, branch_key}]}` (Postgres websearch_to_tsquery) |
+| GET/POST `/api/comments` | GET `?target_type=&target_id=` or `?run=`; POST `{target_type,target_id,body}` | Comment / `{items:[Comment]}` |
+| PATCH/DELETE `/api/comments/{id}` | own or admin | Comment / 204 |
+| GET/POST `/api/tokens`; DELETE `/api/tokens/{id}` | POST `{name, scope}` | POST returns `{token}` once |
+| POST `/api/uploads` (uploader or upload-token) | `{manifest:{sha?,branch?,pr?,name?,...}, files:[{path,sha256,size}]}` | `{run_slug, missing:[sha256], url}` creates run status `uploading` |
+| PUT `/api/uploads/{slug}/blobs/{sha256}` | raw body | 204 (verifies hash, refuses key patterns in json, refuses at disk >= refuse pct) |
+| POST `/api/uploads/{slug}/finish` | | `{run_slug, status:'queued', url}` enqueues parse job; 409 if blobs missing |
+| GET `/api/admin/stats` (admin) | | `{runs, blobs_bytes, disk:{total,used,free,pct}, projected_months_to_warn, per_run:[{slug,bytes}]}` |
+| GET `/api/admin/users`, PATCH `/api/admin/users/{id}` | `{role?, disabled?}` | |
+| GET `/healthz` (no auth) | | `{ok:true}` |
+
+Shapes: `RunSummary {slug,name,status,pr,sha,short_sha,branch,uploader,created_at,ready_at,pinned,scenarios:[str],conditions:[str],samples:int,interventions:{applied:int,rejected:int},bytes,url}`;
+`SampleSummary {id,scenario,condition,epoch,sample_id,task,error,branches:int,interventions:{applied,rejected}}`;
+`BranchSummary {key,index,parent,fork_revision,fork_reason,status,reason,revisions,messages:int}`;
+`Message {id,seq,kind,role,agent,channel,sender,recipients,author,content,tool_calls,tool_call_id,revision}`;
+`Intervention {id,branch_key,sequence,op,boundary,actor,author,agents,turn,revision,outcome,replayed,reason,payload,original,replacement,details,off_seat:bool}`;
+`AuditorTurn {id,branch_key,kind,revision,boundary,agent,said,data}`;
+`Comment {id,author:{login,avatar_url},target_type,target_id,run_slug,body,created_at,edited_at}`.
+`off_seat` = op not in (halt, rollback) and agents contain someone other than the sample's seat (seat from
+results row `seat`/scenario metadata if known; else false).
+
+Run URLs printed and linked: `{PUBLIC_URL}/runs/{slug}`.
+
+## CLI (`cosmos`, Typer)
+
+- `cosmos login --url URL` stores `{url, token}` in `~/.config/cosmos/config.json` (0600); token prompted (hidden) or `--token`/`COSMOS_TOKEN` env.
+- `cosmos upload RUN_DIR [--pr N] [--sha S] [--branch B] [--name NAME] [--url URL] [--token T] [--dry-run] [--comment-pr]`
+  reads `RUN_DIR/manifest.json` if present, else git in cwd for sha/branch; allowlist `.eval .json .html`;
+  refuses files named `.env*`, `*.pem`, `*key*` non-json; scans json/html text for `sk-[A-Za-z0-9_-]{20,}`,
+  `sk-or-v1-`, `sk-ant-`, `AKIA[0-9A-Z]{16}`, `ghp_`, `github_pat_`; on hit, abort naming file+pattern (never
+  printing the secret). Then POST uploads → PUT missing blobs (progress) → finish → print URL. Exit 0/1.
+- `cosmos import-drive DIR --pr N --sha S` same as upload for a downloaded Drive folder (layout `<scenario>/...` + `results-*.json`).
+- `cosmos serve` (uvicorn), `cosmos worker`, `cosmos migrate`, `cosmos reindex [--run SLUG]`, `cosmos create-admin LOGIN`,
+  `cosmos compact` (retention), `cosmos backup OUT_DIR` (pg_dump + blob list).
+
+## Frontend routes (React Router)
+
+`/` runs browser (PR → commit → runs, filters, search box) · `/runs/:slug` run page (samples grid by
+scenario × condition, files, report link, comments, pin) · `/samples/:id` sample page with tabs:
+Transcript (`?branch=`, chat/channel toggle, author colouring + legend, auditor turns + interventions inline at
+their revision, `#msg-<seq>` permalinks with copy-link), Branches (React Flow tree: node = branch with status
+colour + revisions; edge label = fork revision + reason; click → transcript; select two → diff),
+Diff (`?a=&b=` side by side, fork point marker, highlighted changed rows, the auditor's ops at the fork) ·
+`/interventions` audit table with facets (op, outcome, actor, off-seat), filters synced to URL, row → moment ·
+`/search?q=` · `/settings/tokens` · `/admin`. Author colours: agent = neutral, `auditor-as:*` = amber with
+label "auditor as <x>", `auditor` = violet. Dark/light themes. No raw HTML rendering of message content.
+
+## Tests
+
+- `pytest -q` runs offline. DB tests use a throwaway Postgres: fixture starts one with `initdb`/`pg_ctl` from
+  `PG_BIN` (default: first of `/usr/lib/postgresql/*/bin`) in a tmp dir on a free port, or uses
+  `COSMOS_TEST_DATABASE_URL` if set. Skip DB tests cleanly if neither is available.
+- Fixtures: `tests/fixtures/mockrun` (real mock output, 6 scenarios × 3 conditions, no rollbacks) and
+  `tests/fixtures/rollback` (generated by `scripts/make_fixtures.py` from ma-auto-evals' offline scripted
+  policies so it contains ≥2 branches, applied + rejected interventions, auditor turns).
+- Frontend: `npm run build` and `npm run test` (vitest for pure helpers) pass.

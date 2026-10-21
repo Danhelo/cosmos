@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+.venv/
+.env
+.env.*
+!.env.example
+web/node_modules/
+web/dist/
+.pytest_cache/
+.ruff_cache/
+/data/
