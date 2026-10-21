@@ -1,0 +1,16 @@
+# BuildKit reads this file for builds using deploy/Dockerfile (the context is the repo root).
+**/.git
+**/.venv
+**/__pycache__
+**/*.pyc
+**/node_modules
+web/dist
+web/dist-mock
+.pytest_cache
+.ruff_cache
+.github
+tests
+data
+**/.env
+**/.env.*
+deploy/backups

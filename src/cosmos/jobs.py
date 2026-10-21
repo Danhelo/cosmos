@@ -1,0 +1,105 @@
+"""Postgres-backed job queue.
+
+`enqueue` joins the caller's transaction (commit it yourself, so the job appears atomically with the
+change that caused it). `claim`, `finish`, `fail` and `requeue_stale` commit, because queue state
+transitions must be durable and must release row locks immediately.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from datetime import timedelta
+
+from sqlalchemy import func, select, update
+from sqlalchemy.orm import Session
+
+from cosmos.models import Job, Run
+
+PARSE = "parse"
+MAX_ATTEMPTS = 3
+
+
+def enqueue(db: Session, kind: str, run_id: int | None = None) -> Job:
+    """Queue a job, reusing an identical job that is still queued."""
+    existing = db.scalar(
+        select(Job).where(Job.kind == kind, Job.run_id == run_id, Job.status == "queued").limit(1)
+    )
+    if existing is not None:
+        return existing
+    job = Job(kind=kind, run_id=run_id, status="queued", attempts=0)
+    db.add(job)
+    db.flush()
+    return job
+
+
+def claim(db: Session, kinds: Sequence[str] | None = None) -> Job | None:
+    """Atomically take the oldest queued job (FOR UPDATE SKIP LOCKED) and mark it running."""
+    candidate = select(Job.id).where(Job.status == "queued").order_by(Job.id).limit(1)
+    if kinds:
+        candidate = candidate.where(Job.kind.in_(kinds))
+    candidate = candidate.with_for_update(skip_locked=True).scalar_subquery()
+    job = db.scalar(
+        update(Job)
+        .where(Job.id == candidate)
+        .values(status="running", started_at=func.now(), finished_at=None, attempts=Job.attempts + 1)
+        .returning(Job)
+        .execution_options(synchronize_session=False, populate_existing=True)
+    )
+    db.commit()
+    return job
+
+
+def finish(db: Session, job_id: int) -> None:
+    db.execute(update(Job).where(Job.id == job_id).values(status="done", error=None, finished_at=func.now()))
+    db.commit()
+
+
+def fail(
+    db: Session, job_id: int, error: str, *, retry: bool = False, max_attempts: int = MAX_ATTEMPTS
+) -> bool:
+    """Record a failure. With `retry`, requeue while attempts < max_attempts. Returns True if requeued."""
+    job = db.get(Job, job_id, populate_existing=True)
+    if job is None:
+        return False
+    requeue = retry and job.attempts < max_attempts
+    job.status = "queued" if requeue else "failed"
+    job.error = error[:10_000]
+    job.finished_at = None if requeue else func.now()
+    db.commit()
+    return requeue
+
+
+def requeue_stale(
+    db: Session, older_than: timedelta = timedelta(minutes=30), *, max_attempts: int = MAX_ATTEMPTS
+) -> int:
+    """Put `running` jobs whose worker vanished (started before the cutoff) back in the queue.
+
+    A job that already used `max_attempts` probably killed its worker (e.g. out of memory on a huge
+    log) and would do so forever: it fails instead, and so does its run unless the run is `ready`
+    (a reindex that died leaves the previous rows in place). Returns the number of jobs requeued.
+    """
+    stale = (Job.status == "running", Job.started_at < func.now() - older_than)
+    dead = db.execute(
+        update(Job)
+        .where(*stale, Job.attempts >= max_attempts)
+        .values(
+            status="failed",
+            finished_at=func.now(),
+            error=func.concat("the worker died while processing this job (", Job.attempts, " attempts)"),
+        )
+        .returning(Job.run_id, Job.error)
+        .execution_options(synchronize_session=False)
+    ).all()
+    for run_id, error in dead:
+        run = db.get(Run, run_id) if run_id is not None else None
+        if run is None:
+            continue
+        if run.status == "ready":
+            run.summary = {**(run.summary or {}), "reindex_error": error}
+        else:
+            run.status, run.error = "failed", error
+    result = db.execute(
+        update(Job).where(*stale).values(status="queued").execution_options(synchronize_session=False)
+    )
+    db.commit()
+    return result.rowcount or 0

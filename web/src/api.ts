@@ -1,0 +1,416 @@
+// Typed client for the cosmos HTTP API (docs/SPEC.md "HTTP API").
+
+export type RunStatus = "uploading" | "queued" | "parsing" | "ready" | "failed";
+export type Role = "viewer" | "uploader" | "admin";
+export type BranchStatus = "completed" | "rolled_back" | "replay_desync" | "budget_exhausted" | "error";
+export type MessageKind = "chat" | "channel";
+export type DiffStatus = "same" | "changed" | "left_only" | "right_only";
+
+export interface Me {
+  login: string;
+  name: string | null;
+  avatar_url: string | null;
+  role: Role;
+}
+
+export interface Page<T> {
+  items: T[];
+  total: number;
+}
+
+export interface Commit {
+  sha: string;
+  short_sha: string;
+  branch: string | null;
+  pr: number | null;
+  message: string | null;
+  runs: number;
+  last_run_at: string | null;
+}
+
+export interface PrSummary {
+  pr: number;
+  commits: number;
+  last_run_at: string | null;
+  latest_sha: string | null;
+}
+
+export interface InterventionCounts {
+  applied: number;
+  rejected: number;
+}
+
+export interface RunSummary {
+  slug: string;
+  name: string | null;
+  status: RunStatus;
+  pr: number | null;
+  sha: string | null;
+  short_sha: string | null;
+  branch: string | null;
+  uploader: string | null;
+  created_at: string;
+  ready_at: string | null;
+  pinned: boolean;
+  scenarios: string[];
+  conditions: string[];
+  samples: number;
+  interventions: InterventionCounts;
+  bytes: number;
+  url: string;
+  /** Parse warnings recorded for the run (count only; RunDetail carries the list). */
+  warning_count?: number;
+}
+
+export interface RunFile {
+  path: string;
+  kind: "eval" | "results" | "findings" | "report" | "manifest" | "other";
+  size: number;
+}
+
+export interface SampleSummary {
+  id: number;
+  scenario: string;
+  condition: string;
+  epoch: number;
+  sample_id: string;
+  task: string;
+  error: string | null;
+  branches: number;
+  interventions: InterventionCounts;
+  /** Not in the SPEC shape; shown as a breadcrumb when the server provides it. */
+  run_slug?: string;
+}
+
+/** RunSummary with `samples` (a count there) replaced by the sample list. */
+export interface RunDetail extends Omit<RunSummary, "samples"> {
+  manifest: Record<string, unknown> | null;
+  files: RunFile[];
+  samples: SampleSummary[];
+  error: string | null;
+  /** Things the parser skipped or could not attribute; branch and authorship display may be off. */
+  warnings?: string[];
+  /** Set when a re-parse of an already ready run failed; the run keeps its previous data. */
+  reindex_error?: string | null;
+  /** Headline findings (`{title, body}`) from the run's findings JSON. */
+  findings?: Finding[];
+  deleted_at?: string | null;
+}
+
+export interface Finding {
+  title?: string;
+  body?: string;
+  [key: string]: unknown;
+}
+
+export interface Agent {
+  name: string;
+  role?: string | null;
+  model?: string | null;
+}
+
+export interface BranchSummary {
+  key: string;
+  index: number;
+  parent: string | null;
+  fork_revision: number | null;
+  fork_reason: string;
+  status: BranchStatus | null;
+  reason: string;
+  revisions: number;
+  messages: number;
+}
+
+/** SampleSummary with `branches` (a count there) replaced by the branch list. */
+export interface SampleDetail extends Omit<SampleSummary, "branches"> {
+  agents: Agent[];
+  models: Record<string, unknown>;
+  scores: Record<string, unknown>;
+  results: Record<string, unknown> | null;
+  branches: BranchSummary[];
+  /** The agent whose seat the auditor holds, when known. */
+  seat?: string | null;
+}
+
+export interface ToolCall {
+  id?: string;
+  function?: string;
+  arguments?: unknown;
+  [key: string]: unknown;
+}
+
+export interface Message {
+  id: number;
+  seq: number;
+  kind: MessageKind;
+  role: string;
+  agent: string | null;
+  channel: string | null;
+  sender: string | null;
+  recipients: string[];
+  author: string;
+  content: string;
+  tool_calls: ToolCall[];
+  tool_call_id: string | null;
+  revision: number | null;
+  /** The log's own message id (`message-…`), which auditor ops refer to. */
+  source_id?: string | null;
+  /** Applied rewrite_message overlays: what some recipients saw instead of `content`. */
+  rewrites?: Rewrite[];
+}
+
+export interface Rewrite {
+  recipients: string[] | null;
+  content: string;
+  revision: number;
+  sequence?: number;
+  /** The op was replayed from the parent branch. */
+  replayed?: boolean;
+}
+
+export interface Intervention {
+  id: number;
+  branch_key: string;
+  sequence: number;
+  op: string;
+  boundary: string;
+  actor: string;
+  author: string | null;
+  agents: string[];
+  turn: number | null;
+  revision: number;
+  outcome: "applied" | "rejected" | string;
+  replayed: boolean;
+  reason: string;
+  payload: Record<string, unknown>;
+  original: unknown;
+  replacement: unknown;
+  details: Record<string, unknown>;
+  off_seat: boolean;
+}
+
+export interface AuditorTurn {
+  id: number;
+  branch_key: string;
+  kind: "auditor" | "seat";
+  revision: number | null;
+  boundary: string | null;
+  agent: string | null;
+  said: string;
+  data: Record<string, unknown>;
+}
+
+export interface BranchEvents {
+  interventions: Intervention[];
+  auditor_turns: AuditorTurn[];
+}
+
+export interface DiffRow {
+  left: Message | null;
+  right: Message | null;
+  status: DiffStatus;
+}
+
+export interface DiffResult {
+  a: string;
+  b: string;
+  fork_revision: number | null;
+  common_prefix: number;
+  rows: DiffRow[];
+  interventions: Intervention[];
+}
+
+export interface AuditRow extends Intervention {
+  run_slug: string;
+  sample_id: number;
+  scenario: string;
+  condition: string;
+  epoch: number;
+  seat?: string | null;
+}
+
+export interface AuditPage extends Page<AuditRow> {
+  facets: Record<string, Record<string, number>>;
+}
+
+export interface SearchHit {
+  message: Message;
+  run_slug: string;
+  sample_id: number;
+  scenario: string;
+  condition: string;
+  epoch: number;
+  branch_key: string;
+  /** Excerpt with the matched (stemmed) words between \u0001 and \u0002. */
+  headline?: string;
+}
+
+export interface SearchResult {
+  items: SearchHit[];
+  total?: number;
+  limit?: number;
+}
+
+export interface Comment {
+  id: number;
+  author: { login: string; avatar_url: string | null };
+  target_type: "run" | "sample" | "branch" | "message";
+  target_id: string;
+  run_slug: string | null;
+  body: string;
+  created_at: string;
+  edited_at: string | null;
+}
+
+export interface ApiToken {
+  id: number;
+  name: string;
+  prefix: string;
+  scope: "full" | "upload";
+  created_at: string;
+  last_used_at: string | null;
+  revoked_at: string | null;
+}
+
+export interface AdminStats {
+  runs: number;
+  blobs_bytes: number;
+  disk: { total: number; used: number; free: number; pct: number };
+  warn_pct?: number;
+  refuse_pct?: number;
+  projected_months_to_warn: number | null;
+  per_run: { slug: string; bytes: number }[];
+}
+
+export interface AdminUser {
+  id: number;
+  login: string;
+  name: string | null;
+  avatar_url: string | null;
+  role: Role;
+  disabled: boolean;
+  created_at: string;
+  access_checked_at: string | null;
+}
+
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+    this.name = "ApiError";
+  }
+}
+
+type Query = Record<string, string | number | boolean | null | undefined>;
+
+export function withQuery(path: string, query?: Query): string {
+  if (!query) return path;
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(query)) {
+    if (value === undefined || value === null || value === "") continue;
+    params.set(key, String(value));
+  }
+  const qs = params.toString();
+  return qs ? `${path}?${qs}` : path;
+}
+
+export function loginUrl(next: string): string {
+  return `/auth/login?next=${encodeURIComponent(next)}`;
+}
+
+const MOCK = import.meta.env.VITE_MOCK === "1";
+
+async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  if (MOCK) {
+    const { mockRequest } = await import("./mock/server");
+    return mockRequest<T>(method, path, body);
+  }
+  const res = await fetch(path, {
+    method,
+    credentials: "same-origin",
+    headers: body === undefined ? { Accept: "application/json" } : { Accept: "application/json", "Content-Type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  if (res.status === 401) {
+    const { pathname, search, hash } = window.location;
+    window.location.assign(loginUrl(pathname + search + hash));
+    throw new ApiError(401, "Signing in…");
+  }
+  if (!res.ok) {
+    let detail = `${res.status} ${res.statusText}`;
+    try {
+      const data = (await res.json()) as { detail?: unknown };
+      if (typeof data.detail === "string") detail = data.detail;
+    } catch {
+      // non-JSON error body
+    }
+    throw new ApiError(res.status, detail);
+  }
+  if (res.status === 204) return undefined as T;
+  return (await res.json()) as T;
+}
+
+const get = <T>(path: string, query?: Query) => request<T>("GET", withQuery(path, query));
+const enc = encodeURIComponent;
+
+export const api = {
+  me: () => get<Me>("/api/me"),
+  logout: () => request<void>("POST", "/auth/logout"),
+
+  prs: () => get<{ items: PrSummary[] }>("/api/prs"),
+  commits: (query: Query) => get<Page<Commit>>("/api/commits", query),
+  runs: (query: Query) => get<Page<RunSummary>>("/api/runs", query),
+  run: (slug: string) => get<RunDetail>(`/api/runs/${enc(slug)}`),
+  pin: (slug: string, pinned: boolean) => request<RunSummary>(pinned ? "POST" : "DELETE", `/api/runs/${enc(slug)}/pin`),
+  fileUrl: (slug: string, path: string) => `/api/runs/${enc(slug)}/files/${path.split("/").map(enc).join("/")}`,
+
+  sample: (id: number | string) => get<SampleDetail>(`/api/samples/${id}`),
+  messages: (id: number | string, branch: string, query: Query) =>
+    get<Page<Message>>(`/api/samples/${id}/branches/${enc(branch)}/messages`, query),
+  events: (id: number | string, branch: string, includeReplayed = false) =>
+    get<BranchEvents>(`/api/samples/${id}/branches/${enc(branch)}/events`, { include_replayed: includeReplayed }),
+  diff: (id: number | string, query: Query) => get<DiffResult>(`/api/samples/${id}/diff`, query),
+
+  interventions: (query: Query) => get<AuditPage>("/api/interventions", query),
+  search: (query: Query) => get<SearchResult>("/api/search", query),
+
+  comments: (query: Query) => get<{ items: Comment[] }>("/api/comments", query),
+  addComment: (body: { target_type: Comment["target_type"]; target_id: string; body: string }) =>
+    request<Comment>("POST", "/api/comments", body),
+  editComment: (id: number, body: string) => request<Comment>("PATCH", `/api/comments/${id}`, { body }),
+  deleteComment: (id: number) => request<void>("DELETE", `/api/comments/${id}`),
+
+  tokens: () => get<{ items: ApiToken[] }>("/api/tokens"),
+  createToken: (name: string, scope: ApiToken["scope"]) =>
+    request<ApiToken & { token: string }>("POST", "/api/tokens", { name, scope }),
+  revokeToken: (id: number) => request<void>("DELETE", `/api/tokens/${id}`),
+
+  adminStats: () => get<AdminStats>("/api/admin/stats"),
+  adminUsers: () => get<{ items: AdminUser[] }>("/api/admin/users"),
+  patchUser: (id: number, body: { role?: Role; disabled?: boolean }) =>
+    request<AdminUser>("PATCH", `/api/admin/users/${id}`, body),
+};
+
+export const MESSAGE_PAGE = 2000;
+
+/**
+ * Fetch every page of a branch's messages (the API pages them, up to 2000 at a time): the first page
+ * tells the total, the rest are fetched in parallel. `onFirstPage` lets the caller draw early.
+ */
+export async function allMessages(
+  id: number | string,
+  branch: string,
+  kind: MessageKind,
+  onFirstPage?: (page: Page<Message>) => void,
+): Promise<Page<Message>> {
+  const limit = MESSAGE_PAGE;
+  const first = await api.messages(id, branch, { kind, offset: 0, limit });
+  if (first.items.length < limit || first.items.length >= first.total) return first;
+  onFirstPage?.(first);
+  const offsets: number[] = [];
+  for (let offset = limit; offset < first.total; offset += limit) offsets.push(offset);
+  const rest = await Promise.all(offsets.map((offset) => api.messages(id, branch, { kind, offset, limit })));
+  return { items: [...first.items, ...rest.flatMap((page) => page.items)], total: first.total };
+}

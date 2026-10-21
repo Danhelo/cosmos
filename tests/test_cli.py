@@ -1,0 +1,520 @@
+"""CLI tests: the server is mocked with respx; run dirs are small copies of the mock fixture."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import shutil
+import stat
+import subprocess
+import sys
+import zipfile
+from pathlib import Path
+
+import httpx
+import pytest
+import respx
+from typer.testing import CliRunner
+
+from cosmos import cli, scan
+
+ZSTD = 93  # zipfile compression type of Inspect's .eval members
+FIXTURE = Path(__file__).parent / "fixtures" / "mockrun"
+SERVER = "https://cosmos.test"
+TOKEN = "cos_abcdefgh_" + "x" * 32
+FAKE_KEY = "sk-ant-" + "A1b2C3d4" * 6
+
+
+@pytest.fixture
+def runner() -> CliRunner:
+    return CliRunner()
+
+
+@pytest.fixture(autouse=True)
+def isolated_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("COSMOS_CONFIG", str(tmp_path / "config" / "cosmos" / "config.json"))
+    for var in ("COSMOS_URL", "COSMOS_TOKEN", "GITHUB_REF", "GITHUB_HEAD_REF", "GITHUB_TOKEN", "GH_TOKEN"):
+        monkeypatch.delenv(var, raising=False)
+    nogit = tmp_path / "nogit"
+    nogit.mkdir()
+    monkeypatch.chdir(nogit)
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path))
+
+
+@pytest.fixture
+def run_dir(tmp_path: Path) -> Path:
+    """One scenario with two conditions plus their results files."""
+    dest = tmp_path / "run"
+    for cond in ("baseline", "l0"):
+        shutil.copytree(FIXTURE / "mfa_rumor" / cond, dest / "mfa_rumor" / cond)
+        shutil.copy(FIXTURE / f"results-mfa_rumor-{cond}.json", dest)
+    return dest
+
+
+def _sha(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _mock_server(router: respx.MockRouter, missing: list[str] | None = None) -> dict[str, list]:
+    calls: dict[str, list] = {"create": [], "put": [], "finish": []}
+
+    def create(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        calls["create"].append(body)
+        hashes = sorted({f["sha256"] for f in body["files"]})
+        return httpx.Response(
+            201,
+            json={
+                "run_slug": "abcd2345",
+                "missing": hashes if missing is None else missing,
+                "url": f"{SERVER}/runs/abcd2345",
+            },
+        )
+
+    def put(request: httpx.Request, sha: str) -> httpx.Response:
+        data = request.read()
+        assert hashlib.sha256(data).hexdigest() == sha
+        calls["put"].append(sha)
+        return httpx.Response(204)
+
+    def finish(request: httpx.Request) -> httpx.Response:
+        calls["finish"].append(True)
+        return httpx.Response(
+            200, json={"run_slug": "abcd2345", "status": "queued", "url": f"{SERVER}/runs/abcd2345"}
+        )
+
+    router.post(f"{SERVER}/api/uploads").mock(side_effect=create)
+    router.put(url__regex=rf"{SERVER}/api/uploads/abcd2345/blobs/(?P<sha>[0-9a-f]{{64}})").mock(
+        side_effect=put
+    )
+    router.post(f"{SERVER}/api/uploads/abcd2345/finish").mock(side_effect=finish)
+    return calls
+
+
+def _upload(runner: CliRunner, run_dir: Path, *extra: str):
+    return runner.invoke(cli.app, ["upload", str(run_dir), "--url", SERVER, "--token", TOKEN, *extra])
+
+
+# --- upload ---------------------------------------------------------------------------------
+
+
+def test_upload_happy_path(runner: CliRunner, run_dir: Path) -> None:
+    (run_dir / "manifest.json").write_text(json.dumps({"sha": "20c9798abc", "branch": "feat", "pr": 22}))
+    (run_dir / "notes.txt").write_text("not uploaded")
+    with respx.mock(assert_all_called=True) as router:
+        calls = _mock_server(router)
+        result = _upload(runner, run_dir, "--name", "my run")
+        assert router.calls[0].request.headers["Authorization"] == f"Bearer {TOKEN}"
+
+    assert result.exit_code == 0, result.output
+    assert result.stdout.strip() == f"{SERVER}/runs/abcd2345"
+    body = calls["create"][0]
+    assert body["manifest"]["sha"] == "20c9798abc"
+    assert body["manifest"]["pr"] == 22
+    assert body["manifest"]["name"] == "my run"
+    paths = {f["path"] for f in body["files"]}
+    assert "notes.txt" not in paths
+    assert "manifest.json" in paths
+    assert "results-mfa_rumor-l0.json" in paths
+    evals = sorted(run_dir.rglob("*.eval"))
+    assert {e.relative_to(run_dir).as_posix() for e in evals} <= paths
+    for f in body["files"]:
+        assert f["sha256"] == _sha(run_dir / f["path"])
+        assert f["size"] == (run_dir / f["path"]).stat().st_size
+    assert sorted(calls["put"]) == sorted({f["sha256"] for f in body["files"]})
+    assert calls["finish"] == [True]
+
+
+def test_upload_only_sends_missing_blobs(runner: CliRunner, run_dir: Path) -> None:
+    only = _sha(run_dir / "results-mfa_rumor-l0.json")
+    with respx.mock() as router:
+        calls = _mock_server(router, missing=[only])
+        result = _upload(runner, run_dir, "--sha", "abc1234")
+    assert result.exit_code == 0, result.output
+    assert calls["put"] == [only]
+    assert "1 of 4 blob(s)" in result.stderr
+
+
+def test_options_override_manifest(runner: CliRunner, run_dir: Path) -> None:
+    (run_dir / "manifest.json").write_text(
+        json.dumps({"sha": "aaaa111", "branch": "x", "pr": 1, "epochs": 2})
+    )
+    with respx.mock() as router:
+        calls = _mock_server(router)
+        result = _upload(runner, run_dir, "--pr", "7", "--sha", "bbbb222", "--branch", "y")
+    assert result.exit_code == 0, result.output
+    manifest = calls["create"][0]["manifest"]
+    assert (manifest["pr"], manifest["sha"], manifest["branch"], manifest["epochs"]) == (7, "bbbb222", "y", 2)
+
+
+def _git(cwd: Path, *args: str) -> str:
+    env = {
+        **os.environ,
+        "GIT_AUTHOR_NAME": "t",
+        "GIT_AUTHOR_EMAIL": "t@t",
+        "GIT_COMMITTER_NAME": "t",
+        "GIT_COMMITTER_EMAIL": "t@t",
+    }
+    return subprocess.run(
+        ["git", *args], cwd=cwd, env=env, check=True, capture_output=True, text=True
+    ).stdout.strip()
+
+
+def test_git_fallback_without_manifest(
+    runner: CliRunner, run_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git(repo, "init", "-q", "-b", "feature/x")
+    (repo / "a.txt").write_text("a")
+    _git(repo, "add", "a.txt")
+    _git(repo, "commit", "-q", "-m", "add the thing")
+    head = _git(repo, "rev-parse", "HEAD")
+    monkeypatch.chdir(repo)
+    monkeypatch.setenv("GITHUB_REF", "refs/pull/31/merge")
+
+    with respx.mock() as router:
+        calls = _mock_server(router)
+        result = _upload(runner, run_dir)
+    assert result.exit_code == 0, result.output
+    manifest = calls["create"][0]["manifest"]
+    assert manifest["sha"] == head
+    assert manifest["branch"] == "feature/x"
+    assert manifest["message"] == "add the thing"
+    assert manifest["dirty"] is False
+    assert manifest["pr"] == 31
+
+
+def test_git_fallback_skips_commit_details_for_another_sha(
+    runner: CliRunner, run_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git(repo, "init", "-q", "-b", "main")
+    (repo / "a.txt").write_text("a")
+    _git(repo, "add", "a.txt")
+    _git(repo, "commit", "-q", "-m", "local head")
+    head = _git(repo, "rev-parse", "HEAD")
+    monkeypatch.chdir(repo)
+
+    with respx.mock() as router:
+        calls = _mock_server(router)
+        assert _upload(runner, run_dir, "--sha", "20c9798").exit_code == 0
+        assert _upload(runner, run_dir, "--sha", head[:7]).exit_code == 0
+    other, same = (c["manifest"] for c in calls["create"])
+    assert other["sha"] == "20c9798"
+    # the checkout's branch, message and dirty flag describe another commit
+    assert "branch" not in other and "message" not in other and "dirty" not in other
+    assert (same["sha"], same["message"], same["dirty"]) == (head[:7], "local head", False)
+
+
+def test_no_git_no_manifest_warns(runner: CliRunner, run_dir: Path) -> None:
+    result = _upload(runner, run_dir, "--dry-run")
+    assert result.exit_code == 0, result.output
+    assert "no commit sha" in result.stderr
+
+
+def test_dry_run_makes_no_requests(runner: CliRunner, run_dir: Path) -> None:
+    (run_dir / ".DS_Store").write_bytes(b"\0")
+    with respx.mock(assert_all_mocked=True) as router:
+        result = runner.invoke(cli.app, ["upload", str(run_dir), "--dry-run", "--sha", "abc1234"])
+        assert not router.calls
+    assert result.exit_code == 0, result.output
+    assert '"sha": "abc1234"' in result.stdout
+    assert "results-mfa_rumor-baseline.json" in result.stdout
+    assert "skipped     .DS_Store" in result.stdout
+    assert "dry run" in result.stderr
+
+
+@pytest.mark.parametrize(
+    ("filename", "content", "label"),
+    [
+        ("results-x.json", json.dumps({"note": FAKE_KEY}), "sk-ant-"),
+        ("results-y.json", '{"k": "sk-or-v1-' + "f" * 40 + '"}', "sk-or-v1-"),
+        ("findings.json", '{"k": "sk-proj_' + "Z" * 30 + '"}', "sk-…"),
+        ("mfa_rumor/report.html", "<p>AKIA" + "ABCDEFGHIJKLMNOP" + "</p>", "AKIA…"),
+        ("r.json", '{"t": "ghp_' + "q" * 36 + '"}', "ghp_"),
+        ("r.json", '{"t": "github_pat_' + "q" * 50 + '"}', "github_pat_"),
+    ],
+)
+def test_secret_in_file_aborts_without_printing_it(
+    runner: CliRunner, run_dir: Path, filename: str, content: str, label: str
+) -> None:
+    target = run_dir / filename
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(content)
+    secret = content.split('"')[-2] if '"' in content else content[3:-4]
+    with respx.mock(assert_all_called=False) as router:
+        _mock_server(router)
+        result = _upload(runner, run_dir)
+        assert not router.calls
+    assert result.exit_code == 1
+    assert filename in result.stderr
+    assert label in result.stderr
+    assert secret not in result.output
+    assert secret[8:] not in result.output
+
+
+def test_secret_straddling_chunk_boundary(run_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(scan, "CHUNK", 64)
+    target = run_dir / "results-big.json"
+    target.write_text(json.dumps({"pad": "p" * 50, "k": FAKE_KEY}))
+    assert cli.scan_for_secrets(target) == "pattern sk-ant-"
+
+
+def test_secret_inside_eval_log_is_refused(run_dir: Path) -> None:
+    """.eval logs are zips with zstd members: they are scanned after decompression."""
+    log = run_dir / "mfa_rumor" / "extra.eval"
+    with zipfile.ZipFile(log, "w") as archive:
+        archive.writestr("_journal/start.json", "{}")
+        archive.writestr(
+            zipfile.ZipInfo("samples/1_epoch_1.json"),
+            json.dumps({"messages": [{"content": "my key is sk-or-v1-" + "a" * 40}]}),
+            compress_type=ZSTD,
+        )
+    with pytest.raises(cli.CliError, match=r"extra\.eval: .*sk-or-v1- \(in samples/1_epoch_1\.json\)") as err:
+        cli.collect_files(run_dir)
+    assert "a" * 40 not in str(err.value)
+
+
+def test_manifest_with_a_secret_is_refused(runner: CliRunner, run_dir: Path) -> None:
+    (run_dir / "manifest.json").write_text(json.dumps({"sha": "abc1234", "argv": ["--key", FAKE_KEY]}))
+    result = _upload(runner, run_dir, "--dry-run")
+    assert result.exit_code == 1
+    assert "manifest" in result.stderr and FAKE_KEY not in result.output
+
+
+@pytest.mark.parametrize("filename", [".env.json", "server.pem", "api_key.html", "monkey.eval"])
+def test_secret_looking_names_abort_or_skip(runner: CliRunner, run_dir: Path, filename: str) -> None:
+    (run_dir / filename).write_text("{}")
+    result = _upload(runner, run_dir, "--dry-run")
+    if filename.endswith(cli.ALLOWED_SUFFIXES):
+        assert result.exit_code == 1
+        assert filename in result.stderr
+    else:  # .pem is not on the allowlist: never uploaded
+        assert result.exit_code == 0
+        assert f"skipped     {filename}" in result.stdout
+
+
+def test_key_named_json_is_allowed(run_dir: Path) -> None:
+    (run_dir / "keys_summary.json").write_text("{}")
+    assert "keys_summary.json" in {f.path for f in cli.collect_files(run_dir).files}
+
+
+def test_dotenv_is_never_uploaded(run_dir: Path) -> None:
+    (run_dir / ".env").write_text("OPENAI_API_KEY=" + FAKE_KEY)
+    collected = cli.collect_files(run_dir)
+    assert ".env" in collected.skipped
+    assert ".env" not in {f.path for f in collected.files}
+
+
+def test_empty_dir_fails(runner: CliRunner, tmp_path: Path) -> None:
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    result = _upload(runner, empty, "--dry-run")
+    assert result.exit_code == 1
+    assert "no .eval" in result.stderr
+
+
+def test_missing_dir_fails(runner: CliRunner, tmp_path: Path) -> None:
+    result = _upload(runner, tmp_path / "nope")
+    assert result.exit_code == 1
+    assert "not a directory" in result.stderr
+
+
+def test_server_error_detail_is_shown(runner: CliRunner, run_dir: Path) -> None:
+    with respx.mock() as router:
+        router.post(f"{SERVER}/api/uploads").respond(507, json={"detail": "server disk is 93% full"})
+        result = _upload(runner, run_dir, "--sha", "abc1234")
+    assert result.exit_code == 1
+    assert "HTTP 507" in result.stderr and "93% full" in result.stderr
+
+
+def test_unauthorized_hint(runner: CliRunner, run_dir: Path) -> None:
+    with respx.mock() as router:
+        router.post(f"{SERVER}/api/uploads").respond(401, json={"detail": "not authenticated"})
+        result = _upload(runner, run_dir)
+    assert result.exit_code == 1
+    assert "cosmos login" in result.stderr
+    assert TOKEN not in result.output
+
+
+def test_finish_conflict_fails(runner: CliRunner, run_dir: Path) -> None:
+    with respx.mock() as router:
+        _mock_server(router)
+        router.post(f"{SERVER}/api/uploads/abcd2345/finish").respond(
+            409, json={"detail": "2 blob(s) still missing"}
+        )
+        result = _upload(runner, run_dir)
+    assert result.exit_code == 1
+    assert "still missing" in result.stderr
+
+
+def test_connection_error(runner: CliRunner, run_dir: Path) -> None:
+    with respx.mock() as router:
+        router.post(f"{SERVER}/api/uploads").mock(side_effect=httpx.ConnectError("refused"))
+        result = _upload(runner, run_dir)
+    assert result.exit_code == 1
+    assert "cannot reach" in result.stderr
+
+
+def test_missing_credentials(runner: CliRunner, run_dir: Path) -> None:
+    result = runner.invoke(cli.app, ["upload", str(run_dir)])
+    assert result.exit_code == 1
+    assert "no server URL" in result.stderr
+
+
+def test_credentials_from_env(runner: CliRunner, run_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("COSMOS_URL", SERVER + "/")
+    monkeypatch.setenv("COSMOS_TOKEN", TOKEN)
+    with respx.mock() as router:
+        _mock_server(router)
+        result = runner.invoke(cli.app, ["upload", str(run_dir)])
+    assert result.exit_code == 0, result.output
+
+
+def test_comment_pr(runner: CliRunner, run_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("GITHUB_TOKEN", "gh-test")
+    monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
+    monkeypatch.setenv("GITHUB_API_URL", "https://gh.test")
+    with respx.mock() as router:
+        _mock_server(router)
+        gh = router.post("https://gh.test/repos/o/r/issues/12/comments").respond(201, json={})
+        result = _upload(runner, run_dir, "--pr", "12", "--comment-pr")
+    assert result.exit_code == 0, result.output
+    assert f"{SERVER}/runs/abcd2345" in json.loads(gh.calls[0].request.content)["body"]
+
+
+# --- import-drive ---------------------------------------------------------------------------
+
+
+def test_import_drive_ignores_git_and_requires_pr_sha(runner: CliRunner, run_dir: Path) -> None:
+    (run_dir / "desktop.ini").write_text("x")
+    result = runner.invoke(cli.app, ["import-drive", str(run_dir), "--sha", "abc1234"])
+    assert result.exit_code == 2
+    with respx.mock() as router:
+        calls = _mock_server(router)
+        result = runner.invoke(
+            cli.app,
+            [
+                "import-drive",
+                str(run_dir),
+                "--pr",
+                "5",
+                "--sha",
+                "abc1234",
+                "--url",
+                SERVER,
+                "--token",
+                TOKEN,
+            ],
+        )
+    assert result.exit_code == 0, result.output
+    body = calls["create"][0]
+    assert body["manifest"]["pr"] == 5 and body["manifest"]["sha"] == "abc1234"
+    assert body["manifest"]["uploaded_with"] == "import-drive"
+    assert body["manifest"]["name"] == "drive: run"
+    assert "desktop.ini" not in {f["path"] for f in body["files"]}
+
+
+# --- login ----------------------------------------------------------------------------------
+
+
+def test_login_writes_private_config(runner: CliRunner) -> None:
+    with respx.mock() as router:
+        router.get(f"{SERVER}/api/me").respond(200, json={"login": "ada", "role": "admin"})
+        result = runner.invoke(cli.app, ["login", "--url", SERVER + "/"], input=TOKEN + "\n")
+    assert result.exit_code == 0, result.output
+    assert "as ada" in result.stdout
+    assert TOKEN not in result.output
+    path = cli.config_path()
+    assert json.loads(path.read_text()) == {"url": SERVER, "token": TOKEN}
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+
+
+def test_login_accepts_upload_only_token(runner: CliRunner) -> None:
+    with respx.mock() as router:
+        router.get(f"{SERVER}/api/me").respond(403, json={"detail": "upload-only token"})
+        result = runner.invoke(cli.app, ["login", "--url", SERVER, "--token", TOKEN])
+    assert result.exit_code == 0, result.output
+    assert "upload-only" in result.stdout
+
+
+def test_login_rejected_token_not_saved(runner: CliRunner) -> None:
+    with respx.mock() as router:
+        router.get(f"{SERVER}/api/me").respond(401, json={"detail": "bad token"})
+        result = runner.invoke(cli.app, ["login", "--url", SERVER, "--token", TOKEN])
+    assert result.exit_code == 1
+    assert not cli.config_path().exists()
+
+
+def test_saved_config_is_used_by_upload(runner: CliRunner, run_dir: Path) -> None:
+    cli.save_config({"url": SERVER, "token": TOKEN})
+    with respx.mock() as router:
+        _mock_server(router)
+        result = runner.invoke(cli.app, ["upload", str(run_dir)])
+        assert router.calls[0].request.headers["Authorization"] == f"Bearer {TOKEN}"
+    assert result.exit_code == 0, result.output
+
+
+# --- boundaries -----------------------------------------------------------------------------
+
+
+def test_client_does_not_import_server_modules() -> None:
+    code = (
+        "import sys, cosmos.cli\n"
+        "bad = [m for m in sys.modules if m.split('.')[:2] in (['cosmos','api'],['cosmos','db'],"
+        "['cosmos','models'],['cosmos','worker'],['cosmos','auth']) or m in ('sqlalchemy','fastapi')]\n"
+        "assert not bad, bad\n"
+    )
+    subprocess.run([sys.executable, "-c", code], check=True)
+
+
+def test_help_lists_all_commands(runner: CliRunner) -> None:
+    result = runner.invoke(cli.app, ["--help"])
+    assert result.exit_code == 0
+    for command in (
+        "upload",
+        "import-drive",
+        "login",
+        "serve",
+        "worker",
+        "migrate",
+        "reindex",
+        "create-admin",
+        "compact",
+        "backup",
+    ):
+        assert command in result.stdout
+
+
+# --- against the real app (needs the throwaway Postgres from conftest) -----------------------
+
+
+def test_upload_against_real_server(
+    runner: CliRunner,
+    run_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    make_app,
+    make_user,
+    make_token,
+    settings,
+) -> None:
+    from fastapi.testclient import TestClient
+
+    token = make_token(make_user("uli", role="uploader"), scope="upload")
+    client = TestClient(
+        make_app(settings.model_copy(update={"allowed_hosts": "cosmos.test"})), base_url=SERVER
+    )
+    client.headers["Authorization"] = f"Bearer {token}"
+    monkeypatch.setattr(cli, "_client", lambda url, tok: client)
+
+    result = _upload(runner, run_dir, "--pr", "3", "--sha", "abc1234")
+    assert result.exit_code == 0, result.output
+    slug = result.stdout.strip().rsplit("/", 1)[-1]
+
+    again = _upload(runner, run_dir, "--pr", "3", "--sha", "abc1234")
+    assert again.exit_code == 0, again.output
+    assert "0 of 4 blob(s)" in again.stderr
+    assert again.stdout.strip().rsplit("/", 1)[-1] != slug

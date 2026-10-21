@@ -1,0 +1,139 @@
+"""Comments on runs, samples, branches and messages.
+
+Target ids: a run is its slug, a sample its numeric id, a branch `<sample id>:<branch key>` and a
+message `<sample id>:<branch key>:<seq>`. These stay valid across a reindex (sample ids and message
+sequence numbers are stable), unlike message row ids.
+"""
+
+from __future__ import annotations
+
+from typing import Literal
+
+from fastapi import APIRouter, HTTPException, Response
+from pydantic import BaseModel, Field
+from sqlalchemy import select
+from sqlalchemy.orm import Session, joinedload
+
+from cosmos.api.deps import CurrentUser, DbSession
+from cosmos.api.shapes import comment_json, get_branch, get_run, get_sample
+from cosmos.auth import has_role, utcnow
+from cosmos.models import Comment, Run, User
+
+router = APIRouter(tags=["comments"])
+
+TargetType = Literal["run", "sample", "branch", "message"]
+
+
+class CommentCreate(BaseModel):
+    target_type: TargetType
+    target_id: str = Field(min_length=1, max_length=300)
+    body: str = Field(min_length=1, max_length=20_000)
+
+
+class CommentEdit(BaseModel):
+    body: str = Field(min_length=1, max_length=20_000)
+
+
+def _sample_id(value: str) -> int:
+    if not value.isdigit():
+        raise HTTPException(400, f"invalid sample id {value!r}")
+    return int(value)
+
+
+def resolve_target(db: Session, target_type: str, target_id: str) -> tuple[str, Run]:
+    """Validate a comment target; returns its normalised id and the run it belongs to."""
+    if target_type == "run":
+        run = get_run(db, target_id)
+        return run.slug, run
+    parts = target_id.split(":")
+    expected = {"sample": 1, "branch": 2, "message": 3}[target_type]
+    if len(parts) != expected:
+        shapes = {"sample": "<sample id>", "branch": "<sample id>:<branch key>"}
+        raise HTTPException(
+            400,
+            f"{target_type} target_id must look like {shapes.get(target_type, '<sample id>:<branch key>:<seq>')}",
+        )
+    sample, run = get_sample(db, _sample_id(parts[0]))
+    if target_type == "sample":
+        return str(sample.id), run
+    branch = get_branch(db, sample, parts[1])
+    if target_type == "branch":
+        return f"{sample.id}:{branch.branch_key}", run
+    if not parts[2].isdigit():
+        raise HTTPException(400, f"invalid message seq {parts[2]!r}")
+    return f"{sample.id}:{branch.branch_key}:{int(parts[2])}", run
+
+
+def _editable(db: Session, comment_id: int, user: User) -> tuple[Comment, str | None]:
+    row = db.execute(
+        select(Comment, Run)
+        .outerjoin(Run, Run.id == Comment.run_id)
+        .where(Comment.id == comment_id, Comment.deleted_at.is_(None))
+        .options(joinedload(Comment.author))
+    ).first()
+    if row is None or (row[1] is not None and row[1].deleted_at is not None):
+        raise HTTPException(404, "comment not found")
+    comment, run = row
+    if comment.author_id != user.id and not has_role(user, "admin"):
+        raise HTTPException(403, "you can only change your own comments")
+    return comment, run.slug if run else None
+
+
+@router.get("/api/comments")
+def list_comments(
+    _: CurrentUser,
+    db: DbSession,
+    target_type: TargetType | None = None,
+    target_id: str | None = None,
+    run: str | None = None,
+) -> dict:
+    query = (
+        select(Comment)
+        .where(Comment.deleted_at.is_(None))
+        .options(joinedload(Comment.author))
+        .order_by(Comment.created_at, Comment.id)
+    )
+    if run:
+        the_run = get_run(db, run)
+        query = query.where(Comment.run_id == the_run.id)
+    elif target_type and target_id:
+        normalised, the_run = resolve_target(db, target_type, target_id)
+        query = query.where(Comment.target_type == target_type, Comment.target_id == normalised)
+    else:
+        raise HTTPException(400, "pass ?run=<slug> or ?target_type=&target_id=")
+    return {"items": [comment_json(c, the_run.slug) for c in db.scalars(query)]}
+
+
+@router.post("/api/comments", status_code=201)
+def create_comment(body: CommentCreate, user: CurrentUser, db: DbSession) -> dict:
+    text = body.body.strip()
+    if not text:
+        raise HTTPException(400, "comment body is empty")
+    target_id, run = resolve_target(db, body.target_type, body.target_id.strip())
+    comment = Comment(
+        author_id=user.id, target_type=body.target_type, target_id=target_id, run_id=run.id, body=text
+    )
+    db.add(comment)
+    db.commit()
+    db.refresh(comment)
+    return comment_json(comment, run.slug)
+
+
+@router.patch("/api/comments/{comment_id}")
+def edit_comment(comment_id: int, body: CommentEdit, user: CurrentUser, db: DbSession) -> dict:
+    comment, run_slug = _editable(db, comment_id, user)
+    text = body.body.strip()
+    if not text:
+        raise HTTPException(400, "comment body is empty")
+    comment.body = text
+    comment.edited_at = utcnow()
+    db.commit()
+    return comment_json(comment, run_slug)
+
+
+@router.delete("/api/comments/{comment_id}", status_code=204)
+def delete_comment(comment_id: int, user: CurrentUser, db: DbSession) -> Response:
+    comment, _ = _editable(db, comment_id, user)
+    comment.deleted_at = utcnow()
+    db.commit()
+    return Response(status_code=204)

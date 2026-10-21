@@ -1,0 +1,116 @@
+"""Runtime configuration, read from `COSMOS_*` environment variables."""
+
+from __future__ import annotations
+
+import logging
+from functools import lru_cache
+from pathlib import Path
+from typing import Literal
+from urllib.parse import urlsplit
+
+from pydantic import model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+log = logging.getLogger(__name__)
+
+DEV_SECRET_KEY = "cosmos-dev-insecure-secret-key"
+
+
+def _split_logins(value: str) -> frozenset[str]:
+    return frozenset(item.strip().lower() for item in value.split(",") if item.strip())
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_prefix="COSMOS_", extra="ignore")
+
+    database_url: str = "postgresql+psycopg://cosmos:cosmos@db:5432/cosmos"
+    public_url: str = "http://localhost:8000"
+    secret_key: str = ""
+
+    github_client_id: str = ""
+    github_client_secret: str = ""
+    github_url: str = "https://github.com"
+    github_api_url: str = "https://api.github.com"
+    access_repo: str = ""
+    allowed_logins: str = ""
+    admin_logins: str = ""
+
+    storage: Literal["disk", "s3"] = "disk"
+    blob_dir: Path = Path("/data/blobs")
+    s3_bucket: str = ""
+    s3_endpoint: str = ""
+    s3_prefix: str = ""
+
+    retention_days: int = 90
+    max_log_mb: int = 512
+    """Largest uncompressed size of one `.eval` log: bigger uploads are refused, and never parsed."""
+    disk_warn_pct: float = 70.0
+    disk_refuse_pct: float = 90.0
+
+    dev_login: bool = False
+    web_dist: Path | None = None
+    session_days: int = 30
+    allowed_hosts: str = ""
+    """Extra Host header values accepted besides PUBLIC_URL's host and localhost (comma list)."""
+
+    @model_validator(mode="after")
+    def _check(self) -> Settings:
+        self.public_url = _normalise_url(self.public_url)
+        if not self.secret_key:
+            if self.is_https or self.github_client_id or not self.dev_login:
+                raise ValueError(
+                    "COSMOS_SECRET_KEY is required (generate one with `openssl rand -hex 32`); "
+                    "only a local COSMOS_DEV_LOGIN instance without GitHub OAuth may run without it"
+                )
+            log.warning("COSMOS_SECRET_KEY is not set; using an insecure development key (dev login only)")
+            self.secret_key = DEV_SECRET_KEY
+        return self
+
+    @property
+    def is_https(self) -> bool:
+        return urlsplit(self.public_url).scheme == "https"
+
+    @property
+    def public_host(self) -> str:
+        """`host[:port]` of PUBLIC_URL, lower-cased."""
+        return urlsplit(self.public_url).netloc
+
+    @property
+    def trusted_hosts(self) -> list[str]:
+        """Host header values the app answers to: PUBLIC_URL's host, loopback names, ALLOWED_HOSTS."""
+        hosts = {urlsplit(self.public_url).hostname or "localhost", "localhost", "127.0.0.1"}
+        hosts |= {h.strip().lower() for h in self.allowed_hosts.split(",") if h.strip()}
+        return sorted(hosts)
+
+    @property
+    def allowed_login_set(self) -> frozenset[str]:
+        return _split_logins(self.allowed_logins)
+
+    @property
+    def admin_login_set(self) -> frozenset[str]:
+        return _split_logins(self.admin_logins)
+
+    @property
+    def dev_login_enabled(self) -> bool:
+        return self.dev_login and not self.is_https
+
+    @property
+    def max_log_bytes(self) -> int:
+        return self.max_log_mb * 1024 * 1024
+
+    def run_url(self, slug: str) -> str:
+        return f"{self.public_url}/runs/{slug}"
+
+
+def _normalise_url(url: str) -> str:
+    """Strip the trailing slash and lower-case the scheme and host."""
+    parts = urlsplit(url.strip().rstrip("/"))
+    if not parts.scheme or not parts.netloc:
+        return url.strip().rstrip("/")
+    return parts._replace(scheme=parts.scheme.lower(), netloc=parts.netloc.lower()).geturl()
+
+
+@lru_cache
+def get_settings() -> Settings:
+    """Process-wide settings loaded from the environment (cached)."""
+    return Settings()

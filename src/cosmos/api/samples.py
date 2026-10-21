@@ -1,0 +1,256 @@
+"""Sample page: detail, branch transcripts, auditor events and branch diffs.
+
+Samples whose message rows were compacted are re-parsed from their stored `.eval` when opened.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+from difflib import SequenceMatcher
+from itertools import pairwise
+from typing import Annotated, Any, Literal
+
+from fastapi import APIRouter, HTTPException, Query
+from sqlalchemy import Select, func, select
+from sqlalchemy.orm import Session
+
+from cosmos.api.deps import BlobStoreDep, CurrentUser, DbSession
+from cosmos.api.shapes import (
+    auditor_turn_json,
+    branch_summary,
+    get_branch,
+    get_sample,
+    intervention_counts,
+    intervention_json,
+    message_json,
+    sample_summary,
+)
+from cosmos.ingest.load import RehydrateError, rehydrate_sample
+from cosmos.models import AuditorTurn, Branch, Intervention, Message, Sample
+from cosmos.storage import BlobStore
+
+log = logging.getLogger(__name__)
+router = APIRouter(tags=["samples"])
+
+Kind = Literal["chat", "channel"]
+DiffStatus = Literal["same", "changed", "left_only", "right_only"]
+MAX_MESSAGES = 2000
+
+
+def _restore(db: Session, store: BlobStore, sample: Sample, *, required: bool) -> None:
+    """Re-parse a compacted sample's messages; with `required`, failure is a 409."""
+    if not sample.compacted:
+        return
+    try:
+        rehydrate_sample(db, store, sample.id)
+    except RehydrateError as exc:
+        log.warning("could not restore compacted sample %s: %s", sample.id, exc)
+        if required:
+            raise HTTPException(
+                409, f"the messages of this sample were compacted and could not be restored: {exc}"
+            ) from exc
+    db.refresh(sample)
+
+
+@router.get("/api/samples/{sample_id}")
+def sample_detail(sample_id: int, _: CurrentUser, db: DbSession, store: BlobStoreDep) -> dict:
+    sample, run = get_sample(db, sample_id)
+    _restore(db, store, sample, required=False)
+    branches = db.scalars(select(Branch).where(Branch.sample_id == sample.id).order_by(Branch.idx)).all()
+    counts = dict(
+        db.execute(
+            select(Message.branch_key, func.count())
+            .where(Message.sample_fk == sample.id)
+            .group_by(Message.branch_key)
+        ).all()
+    )
+    return {
+        **sample_summary(
+            sample, run.slug, len(branches), intervention_counts(db, [sample.id]).get(sample.id)
+        ),
+        "agents": sample.agents,
+        "models": sample.models,
+        "scores": sample.scores,
+        "results": sample.results,
+        "branches": [branch_summary(b, counts.get(b.branch_key, 0)) for b in branches],
+        "eval_file": sample.eval_file,
+        "compacted": sample.compacted,
+        "seat": sample.seat,
+    }
+
+
+def _messages(sample: Sample, key: str, kind: Kind | None) -> Select[tuple[Message]]:
+    query = select(Message).where(Message.sample_fk == sample.id, Message.branch_key == key)
+    if kind:
+        query = query.where(Message.kind == kind)
+    return query
+
+
+@router.get("/api/samples/{sample_id}/branches/{key}/messages")
+def branch_messages(
+    sample_id: int,
+    key: str,
+    _: CurrentUser,
+    db: DbSession,
+    store: BlobStoreDep,
+    kind: Kind | None = None,
+    offset: Annotated[int, Query(ge=0)] = 0,
+    limit: Annotated[int, Query(ge=1, le=MAX_MESSAGES)] = 500,
+) -> dict:
+    sample, _run = get_sample(db, sample_id)
+    get_branch(db, sample, key)
+    _restore(db, store, sample, required=True)
+    query = _messages(sample, key, kind)
+    total = db.scalar(select(func.count()).select_from(query.subquery()))
+    rows = db.scalars(query.order_by(Message.seq, Message.id).offset(offset).limit(limit))
+    return {"items": [message_json(m) for m in rows], "total": total}
+
+
+@router.get("/api/samples/{sample_id}/branches/{key}/events")
+def branch_events(
+    sample_id: int, key: str, _: CurrentUser, db: DbSession, include_replayed: bool = False
+) -> dict:
+    sample, _run = get_sample(db, sample_id)
+    get_branch(db, sample, key)
+    interventions = select(Intervention).where(
+        Intervention.sample_fk == sample.id, Intervention.branch_key == key
+    )
+    if not include_replayed:
+        interventions = interventions.where(Intervention.replayed.is_(False))
+    turns = select(AuditorTurn).where(AuditorTurn.sample_fk == sample.id, AuditorTurn.branch_key == key)
+    return {
+        "interventions": [
+            intervention_json(r)
+            for r in db.scalars(interventions.order_by(Intervention.sequence, Intervention.id))
+        ],
+        "auditor_turns": [auditor_turn_json(t) for t in db.scalars(turns.order_by(AuditorTurn.id))],
+    }
+
+
+# --- diff -----------------------------------------------------------------------------------
+
+
+def _diff_key(message: Message) -> tuple[Any, ...]:
+    calls = [
+        (c.get("function"), json.dumps(c.get("arguments"), sort_keys=True, default=str))
+        for c in message.tool_calls or []
+        if isinstance(c, dict)
+    ]
+    return (message.role, message.author, message.sender, message.content, tuple(calls))
+
+
+def diff_rows(
+    left: list[Message], right: list[Message]
+) -> list[tuple[Message | None, Message | None, DiffStatus]]:
+    """Align two transcripts (longest matching blocks); unmatched stretches pair up as `changed`."""
+    matcher = SequenceMatcher(
+        None, [_diff_key(m) for m in left], [_diff_key(m) for m in right], autojunk=False
+    )
+    rows: list[tuple[Message | None, Message | None, DiffStatus]] = []
+    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+        if tag == "equal":
+            rows.extend(
+                (left[i], right[j], "same") for i, j in zip(range(i1, i2), range(j1, j2), strict=True)
+            )
+            continue
+        for offset in range(max(i2 - i1, j2 - j1)):
+            a = left[i1 + offset] if i1 + offset < i2 else None
+            b = right[j1 + offset] if j1 + offset < j2 else None
+            rows.append((a, b, "changed" if a and b else "left_only" if a else "right_only"))
+    return rows
+
+
+def lineage(branches: dict[str, Branch], key: str) -> list[str]:
+    """Branch keys from the root down to `key`, following `parent_key`."""
+    path: list[str] = []
+    while key in branches and key not in path:
+        path.append(key)
+        key = branches[key].parent_key or ""
+    return path[::-1]
+
+
+def divergence(
+    branches: dict[str, Branch], a: str, b: str, live_ops: list[Intervention]
+) -> tuple[int | None, list[Intervention]]:
+    """Where `a` and `b` diverge, and the ops in `b`'s history from there on.
+
+    The fork point is the smallest fork revision on the paths from their lowest common ancestor down
+    to either branch (not just `b`'s own fork revision, which is wrong when `b` is a grandchild). Each
+    op is listed from the branch where it was live: ancestors on `b`'s path contribute the ops they
+    made before the next branch on that path forked from them.
+    """
+    path_a, path_b = lineage(branches, a), lineage(branches, b)
+    common = 0
+    while common < min(len(path_a), len(path_b)) and path_a[common] == path_b[common]:
+        common += 1
+    below = path_a[common:] + path_b[common:]
+    forks = [branches[k].fork_revision for k in below if branches[k].fork_revision is not None]
+    fork = min(forks) if forks else None
+    history = path_b[max(common - 1, 0) :]
+    bounds = {key: branches[child].fork_revision for key, child in pairwise(history)}
+    ops = [
+        op
+        for op in live_ops
+        if op.branch_key in history
+        and (fork is None or op.revision >= fork)
+        and (bounds.get(op.branch_key) is None or op.revision < bounds[op.branch_key])
+    ]
+    return fork, ops
+
+
+def _live_ops(db: Session, sample: Sample) -> list[Intervention]:
+    return list(
+        db.scalars(
+            select(Intervention)
+            .where(
+                Intervention.sample_fk == sample.id,
+                Intervention.outcome == "applied",
+                Intervention.replayed.is_(False),
+            )
+            .order_by(Intervention.revision, Intervention.sequence, Intervention.id)
+        )
+    )
+
+
+@router.get("/api/samples/{sample_id}/diff")
+def branch_diff(
+    sample_id: int,
+    _: CurrentUser,
+    db: DbSession,
+    store: BlobStoreDep,
+    a: str | None = None,
+    b: str | None = None,
+    kind: Kind = "channel",
+) -> dict:
+    sample, _run = get_sample(db, sample_id)
+    branches = {br.branch_key: br for br in db.scalars(select(Branch).where(Branch.sample_id == sample.id))}
+    if b is None:
+        b = max(branches.values(), key=lambda br: br.idx).branch_key if branches else "branch-0"
+    if a is None:
+        a = (branches[b].parent_key if b in branches else None) or "branch-0"
+    for key in (a, b):
+        if key not in branches:
+            raise HTTPException(404, f"branch {key} not found")
+    _restore(db, store, sample, required=True)
+    left = db.scalars(_messages(sample, a, kind).order_by(Message.seq, Message.id)).all()
+    right = db.scalars(_messages(sample, b, kind).order_by(Message.seq, Message.id)).all()
+    rows = diff_rows(list(left), list(right))
+    common_prefix = next((i for i, row in enumerate(rows) if row[2] != "same"), len(rows))
+
+    fork, ops = divergence(branches, a, b, _live_ops(db, sample))
+    return {
+        "a": a,
+        "b": b,
+        "fork_revision": fork,
+        "common_prefix": common_prefix,
+        "rows": [
+            {
+                "left": message_json(left_message) if left_message else None,
+                "right": message_json(right_message) if right_message else None,
+                "status": status,
+            }
+            for left_message, right_message, status in rows
+        ],
+        "interventions": [intervention_json(r) for r in ops],
+    }

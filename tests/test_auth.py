@@ -1,0 +1,497 @@
+from __future__ import annotations
+
+import re
+from datetime import timedelta
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+import httpx
+import pytest
+import respx
+from fastapi.testclient import TestClient
+from sqlalchemy import func, select
+
+from cosmos import auth
+from cosmos.config import Settings
+from cosmos.models import ApiToken, User, WebSession
+
+GH = "https://github.com"
+API = "https://api.github.com"
+
+
+def start_login(client: TestClient, next_url: str = "/runs/abc") -> str:
+    response = client.get("/auth/login", params={"next": next_url}, follow_redirects=False)
+    assert response.status_code == 302
+    return parse_qs(urlparse(response.headers["location"]).query)["state"][0]
+
+
+def mock_github(router: respx.MockRouter, login: str = "octo", repo_status: int | None = 200) -> respx.Route:
+    router.post(f"{GH}/login/oauth/access_token").respond(json={"access_token": "gho_secret_token"})
+    router.get(f"{API}/user").respond(
+        json={"login": login, "id": 42, "name": "Octo Cat", "avatar_url": "https://a/x"}
+    )
+    return router.get(f"{API}/repos/org/repo").respond(repo_status or 200)
+
+
+@pytest.fixture
+def repo_settings(settings: Settings) -> Settings:
+    return settings.model_copy(update={"access_repo": "org/repo"})
+
+
+@pytest.fixture
+def repo_client(make_app, repo_settings: Settings):
+    with TestClient(make_app(repo_settings)) as client:
+        yield client
+
+
+def test_login_redirects_to_github_with_state_cookie(client: TestClient):
+    response = client.get("/auth/login", params={"next": "//evil.example"}, follow_redirects=False)
+    assert response.status_code == 302
+    url = urlparse(response.headers["location"])
+    query = parse_qs(url.query)
+    assert f"{url.scheme}://{url.netloc}{url.path}" == f"{GH}/login/oauth/authorize"
+    assert query["scope"] == ["read:user"]
+    assert query["redirect_uri"] == ["http://testserver/auth/callback"]
+    assert auth.STATE_COOKIE in response.cookies
+
+
+def test_login_requests_repo_scope_when_access_repo_set(repo_client: TestClient):
+    response = repo_client.get("/auth/login", follow_redirects=False)
+    assert parse_qs(urlparse(response.headers["location"]).query)["scope"] == ["repo"]
+
+
+def test_callback_with_repo_access_creates_session(repo_client: TestClient, db, repo_settings: Settings):
+    state = start_login(repo_client)
+    with respx.mock(assert_all_called=True) as router:
+        repo_route = mock_github(router)
+        response = repo_client.get(
+            "/auth/callback", params={"code": "c", "state": state}, follow_redirects=False
+        )
+    assert response.status_code == 302, response.text
+    assert response.headers["location"] == "/runs/abc"
+    assert repo_route.called
+    assert "HttpOnly" in response.headers["set-cookie"]
+    assert repo_client.get("/api/me").json() == {
+        "login": "octo",
+        "name": "Octo Cat",
+        "avatar_url": "https://a/x",
+        "role": "uploader",
+    }
+    user = db.scalar(select(User).where(User.login == "octo"))
+    assert user.gh_token_enc and "gho_secret_token" not in user.gh_token_enc
+    assert auth.decrypt_token(repo_settings, user.gh_token_enc) == "gho_secret_token"
+    assert user.access_checked_at is not None
+
+
+def test_callback_without_repo_access_is_refused(repo_client: TestClient, db):
+    state = start_login(repo_client)
+    with respx.mock() as router:
+        mock_github(router, repo_status=404)
+        response = repo_client.get(
+            "/auth/callback", params={"code": "c", "state": state}, follow_redirects=False
+        )
+    assert response.status_code == 403
+    assert db.scalar(select(func.count()).select_from(User)) == 0
+
+
+def test_callback_rejects_bad_state(repo_client: TestClient):
+    start_login(repo_client)
+    response = repo_client.get(
+        "/auth/callback", params={"code": "c", "state": "forged"}, follow_redirects=False
+    )
+    assert response.status_code == 400
+
+
+def test_allowed_and_admin_logins_skip_repo_check(make_app, repo_settings: Settings):
+    custom = repo_settings.model_copy(update={"allowed_logins": "friend", "admin_logins": "Boss"})
+    for login, role in (("friend", "uploader"), ("boss", "admin")):
+        with TestClient(make_app(custom)) as client:
+            state = start_login(client)
+            with respx.mock(assert_all_called=False) as router:
+                repo_route = mock_github(router, login=login, repo_status=404)
+                response = client.get(
+                    "/auth/callback", params={"code": "c", "state": state}, follow_redirects=False
+                )
+            assert response.status_code == 302
+            assert not repo_route.called
+            assert client.get("/api/me").json()["role"] == role
+
+
+def test_no_access_repo_and_not_listed_is_refused(client: TestClient):
+    state = start_login(client)
+    with respx.mock(assert_all_called=False) as router:
+        mock_github(router)
+        response = client.get("/auth/callback", params={"code": "c", "state": state}, follow_redirects=False)
+    assert response.status_code == 403
+
+
+def test_github_failure_is_502(repo_client: TestClient):
+    state = start_login(repo_client)
+    with respx.mock() as router:
+        router.post(f"{GH}/login/oauth/access_token").mock(side_effect=httpx.ConnectError("down"))
+        response = repo_client.get(
+            "/auth/callback", params={"code": "c", "state": state}, follow_redirects=False
+        )
+    assert response.status_code == 502
+
+
+def _logged_in_with_stale_check(client, db, settings) -> User:
+    client.get("/auth/dev-login", params={"login": "octo"}, follow_redirects=False)
+    user = db.scalar(select(User).where(User.login == "octo"))
+    user.gh_token_enc = auth.encrypt_token(settings, "gho_x")
+    user.access_checked_at = auth.utcnow() - timedelta(hours=2)
+    db.commit()
+    return user
+
+
+def test_hourly_recheck_revokes_session_on_lost_access(repo_client, db, repo_settings):
+    user = _logged_in_with_stale_check(repo_client, db, repo_settings)
+    with respx.mock() as router:
+        router.get(f"{API}/repos/org/repo").respond(404)
+        assert repo_client.get("/api/me").status_code == 401
+    assert db.scalar(select(func.count()).select_from(WebSession).where(WebSession.user_id == user.id)) == 0
+    assert repo_client.get("/api/me").status_code == 401
+
+
+def test_hourly_recheck_refreshes_timestamp(repo_client, db, repo_settings):
+    user = _logged_in_with_stale_check(repo_client, db, repo_settings)
+    with respx.mock() as router:
+        route = router.get(f"{API}/repos/org/repo").respond(200)
+        assert repo_client.get("/api/me").status_code == 200
+        assert repo_client.get("/api/me").status_code == 200
+    assert route.call_count == 1
+    db.refresh(user)
+    assert auth.utcnow() - user.access_checked_at < timedelta(minutes=1)
+
+
+def test_dev_login_disabled(make_app, settings: Settings):
+    for update in ({"dev_login": False}, {"public_url": "https://cosmos.example"}):
+        custom = settings.model_copy(update=update)
+        with TestClient(make_app(custom), base_url=custom.public_url) as client:
+            assert client.get("/auth/dev-login", params={"login": "x"}).status_code == 404
+
+
+def test_dev_login_and_logout(uploader_client: TestClient, db):
+    assert uploader_client.get("/api/me").json()["login"] == "uli"
+    assert uploader_client.post("/auth/logout").status_code == 204
+    assert db.scalar(select(func.count()).select_from(WebSession)) == 0
+    assert uploader_client.get("/api/me").status_code == 401
+
+
+def test_tampered_session_cookie_rejected(client: TestClient, db, settings: Settings):
+    client.get("/auth/dev-login", params={"login": "uli"}, follow_redirects=False)
+    session_id = db.scalar(select(WebSession.id))
+    client.cookies.set(auth.SESSION_COOKIE, f"{session_id}.forgedmac")
+    assert client.get("/api/me").status_code == 401
+    client.cookies.set(auth.SESSION_COOKIE, auth.sign(settings, "session", session_id))
+    assert client.get("/api/me").status_code == 200
+
+
+def test_expired_session_rejected(uploader_client: TestClient, db):
+    db.execute(WebSession.__table__.update().values(expires_at=auth.utcnow() - timedelta(seconds=1)))
+    db.commit()
+    assert uploader_client.get("/api/me").status_code == 401
+
+
+def test_disabled_user_refused(uploader_client: TestClient, db):
+    db.execute(User.__table__.update().values(disabled=True))
+    db.commit()
+    assert uploader_client.get("/api/me").status_code == 403
+
+
+def test_api_token_lifecycle(uploader_client: TestClient, client: TestClient, db):
+    response = uploader_client.post("/api/tokens", json={"name": "laptop", "scope": "full"})
+    assert response.status_code == 201
+    token = response.json()["token"]
+    assert re.fullmatch(r"cos_[a-z0-9]{8}_[a-z0-9]{32}", token)
+    row = db.scalar(select(ApiToken))
+    assert row.token_hash == auth.hash_token(token) and token not in row.token_hash
+
+    headers = {"Authorization": f"Bearer {token}"}
+    assert client.get("/api/me", headers=headers).json()["login"] == "uli"
+    listed = uploader_client.get("/api/tokens").json()["items"]
+    assert [t["name"] for t in listed] == ["laptop"] and "token" not in listed[0]
+    db.refresh(row)
+    assert row.last_used_at is not None
+
+    assert uploader_client.delete(f"/api/tokens/{row.id}").status_code == 204
+    assert client.get("/api/me", headers=headers).status_code == 401
+    assert uploader_client.get("/api/tokens").json()["items"] == []
+
+
+def test_upload_scope_token_limited_to_uploads(make_user, make_token, client: TestClient):
+    token = make_token(make_user("ci", "uploader"), scope="upload")
+    headers = {"Authorization": f"Bearer {token}"}
+    assert client.get("/api/me", headers=headers).status_code == 403
+    assert client.get("/api/tokens", headers=headers).status_code == 403
+    body = {"manifest": {}, "files": [{"path": "a.json", "sha256": "0" * 64, "size": 2}]}
+    assert client.post("/api/uploads", json=body, headers=headers).status_code == 201
+
+
+def test_invalid_bearer_token(client: TestClient):
+    for token in ("garbage", "cos_abcdefgh_" + "x" * 32):
+        assert client.get("/api/me", headers={"Authorization": f"Bearer {token}"}).status_code == 401
+
+
+def test_roles(viewer_client: TestClient, new_client):
+    assert viewer_client.post("/api/tokens", json={"name": "ci", "scope": "upload"}).status_code == 403
+    assert viewer_client.post("/api/tokens", json={"name": "read"}).status_code == 201
+    body = {"manifest": {}, "files": [{"path": "a.json", "sha256": "0" * 64, "size": 2}]}
+    assert viewer_client.post("/api/uploads", json=body).status_code == 403
+    assert viewer_client.get("/api/admin/users").status_code == 403
+
+
+def test_cannot_revoke_someone_elses_token(uploader_client: TestClient, new_client):
+    token_id = uploader_client.post("/api/tokens", json={"name": "mine"}).json()["id"]
+    other = new_client("mallory", "uploader")
+    assert other.delete(f"/api/tokens/{token_id}").status_code == 404
+    admin = new_client("ada", "admin")
+    assert admin.delete(f"/api/tokens/{token_id}").status_code == 204
+
+
+def test_validation_errors_have_string_detail(uploader_client: TestClient):
+    response = uploader_client.post("/api/tokens", json={"name": ""})
+    assert response.status_code == 422
+    assert isinstance(response.json()["detail"], str)
+
+
+def test_healthz_and_security_headers(client: TestClient):
+    response = client.get("/healthz")
+    assert response.json() == {"ok": True}
+    assert response.headers["x-frame-options"] == "DENY"
+    assert response.headers["referrer-policy"] == "same-origin"
+    assert "frame-ancestors 'none'" in response.headers["content-security-policy"]
+
+
+def test_spa_served_with_fallback(make_app, settings: Settings, tmp_path):
+    dist = tmp_path / "dist"
+    (dist / "assets").mkdir(parents=True)
+    (dist / "index.html").write_text("<html>cosmos</html>")
+    (dist / "assets" / "app.js").write_text("console.log(1)")
+    with TestClient(make_app(settings.model_copy(update={"web_dist": dist}))) as client:
+        page = client.get("/runs/abc12345")
+        assert page.status_code == 200 and "cosmos" in page.text
+        assert "script-src 'self'" in page.headers["content-security-policy"]
+        assert page.headers["x-frame-options"] == "DENY"
+        assert client.get("/assets/app.js").text == "console.log(1)"
+        assert client.get("/").text == "<html>cosmos</html>"
+        assert client.get("/../../etc/passwd").text == "<html>cosmos</html>"
+        missing = client.get("/api/does-not-exist")
+        assert missing.status_code == 404 and missing.json() == {"detail": "Not Found"}
+        assert client.get("/auth/nope").status_code == 404
+        assert client.get("/api/me").status_code == 401
+        assert client.get("/healthz").json() == {"ok": True}
+
+
+def test_spa_index_has_no_inline_scripts():
+    """The SPA is served with script-src 'self', which blocks inline <script> blocks in index.html."""
+    index = (Path(__file__).resolve().parents[1] / "web" / "index.html").read_text()
+    scripts = re.findall(r"<script\b([^>]*)>(.*?)</script>", index, flags=re.DOTALL)
+    assert scripts and all("src=" in attrs and not body.strip() for attrs, body in scripts)
+
+
+def test_api_schema_needs_login_and_has_no_cdn_doc_pages(client: TestClient, viewer_client: TestClient):
+    assert client.get("/api/docs").status_code == 404
+    assert client.get("/api/openapi.json").status_code == 401
+    assert viewer_client.get("/api/openapi.json").json()["info"]["title"] == "cosmos"
+
+
+# --- access policy on every request -----------------------------------------------------------
+
+
+def _session_client(app, db, settings: Settings, user: User) -> TestClient:
+    client = TestClient(app)
+    client.cookies.set(auth.SESSION_COOKIE, auth.create_session(db, settings, user))
+    db.commit()
+    return client
+
+
+def test_allowlist_only_instance_revokes_users_removed_from_the_list(make_app, settings, db, make_token):
+    custom = settings.model_copy(update={"dev_login": False, "allowed_logins": "alice"})
+    app = make_app(custom)
+    carol = auth.upsert_user(db, custom, "carol", github_id=7)
+    carol.gh_token_enc = auth.encrypt_token(custom, "gho_carol")
+    token = make_token(carol)
+    session = _session_client(app, db, custom, carol)
+    with TestClient(app) as anon:
+        assert anon.get("/api/me", headers={"Authorization": f"Bearer {token}"}).status_code == 401
+    assert session.get("/api/me").status_code == 401
+    db.refresh(carol)
+    assert carol.gh_token_enc is None
+    assert db.scalar(select(func.count()).select_from(WebSession)) == 0
+
+    alice = auth.upsert_user(db, custom, "alice", github_id=8)
+    assert _session_client(app, db, custom, alice).get("/api/me").status_code == 200
+
+
+def test_missing_or_undecryptable_github_token_requires_a_new_login(make_app, settings, db, make_token):
+    custom = settings.model_copy(update={"dev_login": False, "access_repo": "org/repo"})
+    app = make_app(custom)
+    octo = auth.upsert_user(db, custom, "octo", github_id=42)
+    octo.gh_token_enc = auth.encrypt_token(custom.model_copy(update={"secret_key": "old-key"}), "gho_x")
+    octo.access_checked_at = auth.utcnow()
+    db.commit()
+    headers = {"Authorization": f"Bearer {make_token(octo)}"}
+    with respx.mock(assert_all_called=False) as router, TestClient(app) as client:
+        route = router.get(f"{API}/repos/org/repo").respond(200)
+        response = client.get("/api/me", headers=headers)
+        assert response.status_code == 401 and "log in with GitHub again" in response.json()["detail"]
+        octo.gh_token_enc = None
+        db.commit()
+        assert client.get("/api/me", headers=headers).status_code == 401
+        assert not route.called
+        octo.gh_token_enc = auth.encrypt_token(custom, "gho_x")
+        db.commit()
+        assert client.get("/api/me", headers=headers).status_code == 200
+
+
+def test_lost_repo_access_forgets_the_github_token(repo_client, db, repo_settings):
+    user = _logged_in_with_stale_check(repo_client, db, repo_settings)
+    with respx.mock() as router:
+        router.get(f"{API}/repos/org/repo").respond(404)
+        assert repo_client.get("/api/me").status_code == 401
+    db.refresh(user)
+    assert user.gh_token_enc is None and user.access_checked_at is None
+
+
+def test_disabling_a_user_forgets_the_github_token(admin_client, db, settings, make_user):
+    bob = make_user("bob", gh_token_enc=auth.encrypt_token(settings, "gho_bob"))
+    assert admin_client.patch(f"/api/admin/users/{bob.id}", json={"disabled": True}).status_code == 200
+    db.refresh(bob)
+    assert bob.gh_token_enc is None
+
+
+def test_logout_forgets_the_github_token_when_nothing_else_uses_it(uploader_client, db, settings, make_token):
+    user = db.scalar(select(User).where(User.login == "uli"))
+    user.gh_token_enc = auth.encrypt_token(settings, "gho_uli")
+    db.commit()
+    token = make_token(user)
+    assert uploader_client.post("/auth/logout").status_code == 204
+    db.refresh(user)
+    assert user.gh_token_enc is not None  # the API token still needs the access re-check
+    db.execute(
+        ApiToken.__table__.update()
+        .where(ApiToken.prefix == token.split("_")[1])
+        .values(revoked_at=auth.utcnow())
+    )
+    db.commit()
+    dev_client = TestClient(uploader_client.app)
+    dev_client.get("/auth/dev-login", params={"login": "uli"}, follow_redirects=False)
+    assert dev_client.post("/auth/logout").status_code == 204
+    db.refresh(user)
+    assert user.gh_token_enc is None
+
+
+# --- users are matched by GitHub id -----------------------------------------------------------
+
+
+def _github_login(client: TestClient, login: str, github_id: int):
+    state = start_login(client)
+    with respx.mock(assert_all_called=False) as router:
+        router.post(f"{GH}/login/oauth/access_token").respond(json={"access_token": "gho_t"})
+        router.get(f"{API}/user").respond(json={"login": login, "id": github_id, "name": None})
+        return client.get("/auth/callback", params={"code": "c", "state": state}, follow_redirects=False)
+
+
+def test_reregistered_login_does_not_inherit_the_old_account(make_app, settings, db):
+    custom = settings.model_copy(update={"allowed_logins": "dana"})
+    with TestClient(make_app(custom)) as client:
+        assert _github_login(client, "dana", 1).status_code == 302
+        old = db.scalar(select(User).where(User.login == "dana"))
+        old.role = "admin"
+        db.commit()
+        # the original account renamed itself; someone else registered "dana"
+        assert _github_login(client, "dana", 2).status_code == 302
+        assert client.get("/api/me").json()["role"] == "uploader"
+    db.refresh(old)
+    assert old.login == "dana~1" and old.role == "admin"
+    new = db.scalar(select(User).where(User.login == "dana"))
+    assert new.github_id == 2 and new.id != old.id
+
+
+def test_renamed_account_keeps_its_row(make_app, settings, db):
+    custom = settings.model_copy(update={"allowed_logins": "erin,erin2"})
+    with TestClient(make_app(custom)) as client:
+        assert _github_login(client, "erin", 5).status_code == 302
+        first = db.scalar(select(User).where(User.login == "erin"))
+        assert _github_login(client, "erin2", 5).status_code == 302
+    db.refresh(first)
+    assert first.login == "erin2"
+    assert db.scalar(select(func.count()).select_from(User)) == 1
+
+
+def test_precreated_admin_is_adopted_on_first_github_login(make_app, settings, db):
+    auth.upsert_user(db, settings, "fran", role="admin")
+    db.commit()
+    custom = settings.model_copy(update={"allowed_logins": "fran"})
+    with TestClient(make_app(custom)) as client:
+        assert _github_login(client, "fran", 9).status_code == 302
+        assert client.get("/api/me").json()["role"] == "admin"
+    assert db.scalar(select(User.github_id).where(User.login == "fran")) == 9
+
+
+# --- configuration, hosts and CSRF ------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"public_url": "HTTPS://cosmos.example"},
+        {"github_client_id": "id"},
+        {"dev_login": False},
+    ],
+)
+def test_secret_key_required_outside_local_dev_login(fields):
+    base = {"dev_login": True, "github_client_id": "", "public_url": "http://localhost:8000"}
+    with pytest.raises(ValueError, match="COSMOS_SECRET_KEY is required"):
+        Settings(_env_file=None, secret_key="", **{**base, **fields})
+    dev = Settings(_env_file=None, secret_key="", **base)
+    assert dev.secret_key and dev.dev_login_enabled
+    assert Settings(_env_file=None, secret_key="k", public_url="HTTPS://Cosmos.Example/").public_url == (
+        "https://cosmos.example"
+    )
+
+
+def test_unknown_host_is_refused(client: TestClient):
+    assert (
+        client.get(
+            "/auth/dev-login", params={"login": "x"}, headers={"host": "rebind.attacker.example:8000"}
+        ).status_code
+        == 400
+    )
+    assert client.get("/healthz", headers={"host": "127.0.0.1:8000"}).status_code == 200
+
+
+def test_cross_origin_cookie_writes_are_refused(admin_client: TestClient, make_token, db):
+    evil = {"origin": "https://evil.danhelo.com"}
+    assert admin_client.post("/api/tokens", json={"name": "x"}, headers=evil).status_code == 403
+    assert admin_client.post("/auth/logout", headers={"sec-fetch-site": "same-site"}).status_code == 403
+    assert (
+        admin_client.post(
+            "/api/tokens", json={"name": "x"}, headers={"origin": "http://testserver"}
+        ).status_code
+        == 201
+    )
+    assert (
+        admin_client.post(
+            "/api/tokens", json={"name": "y"}, headers={"sec-fetch-site": "same-origin"}
+        ).status_code
+        == 201
+    )
+    assert admin_client.get("/api/me", headers=evil).status_code == 200
+    token = make_token(db.scalar(select(User).where(User.login == "ada")))
+    bearer = {"Authorization": f"Bearer {token}", **evil}
+    assert (
+        TestClient(admin_client.app).post("/api/tokens", json={"name": "z"}, headers=bearer).status_code
+        == 201
+    )
+
+
+def test_signed_out_page_and_html_login_fallback(make_app, settings):
+    custom = settings.model_copy(update={"github_client_id": ""})
+    with TestClient(make_app(custom)) as client:
+        page = client.get("/auth/signed-out")
+        assert page.status_code == 200 and "Signed out" in page.text and "/auth/dev-login" in page.text
+        html = client.get("/auth/login", params={"next": "/runs/x"}, headers={"accept": "text/html"})
+        assert html.status_code == 503 and "next=%2Fruns%2Fx" in html.text
+        assert client.get("/auth/login").json()["detail"].startswith("GitHub login is not configured")

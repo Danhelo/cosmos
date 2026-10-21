@@ -1,0 +1,110 @@
+# cosmos stack: web (API + SPA), worker (parse jobs), db (Postgres 17), named volumes for db and blobs.
+# All configuration comes from deploy/.env (copy .env.example). No host ports are published by default:
+#   local laptop:     docker compose -f docker-compose.yml -f docker-compose.local.yml up -d   (-> 127.0.0.1:8000)
+#   no reverse proxy: docker compose --profile caddy up -d                                      (-> 80/443, auto TLS)
+#   behind a proxy (Traefik/Coolify, nginx...): route your domain to service `web`, port 8000.
+
+x-cosmos: &cosmos
+  # Built from source by default. To run a released image instead, set in .env:
+  #   COSMOS_IMAGE=ghcr.io/danhelo/cosmos:<version>  and  COSMOS_PULL_POLICY=always
+  image: ${COSMOS_IMAGE:-cosmos:local}
+  pull_policy: ${COSMOS_PULL_POLICY:-build}
+  build:
+    context: ..
+    dockerfile: deploy/Dockerfile
+    args:
+      # false skips the apt install of postgresql-client (pg_dump for `cosmos backup`).
+      INSTALL_PG_CLIENT: ${COSMOS_INSTALL_PG_CLIENT:-true}
+  restart: unless-stopped
+  init: true
+  depends_on:
+    db:
+      condition: service_healthy
+  volumes:
+    - blobs:/data/blobs
+  logging: &logging
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
+  environment:
+    COSMOS_DATABASE_URL: postgresql+psycopg://cosmos:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@db:5432/cosmos
+    COSMOS_PUBLIC_URL: ${COSMOS_PUBLIC_URL:-http://localhost:8000}
+    COSMOS_ALLOWED_HOSTS: ${COSMOS_ALLOWED_HOSTS:-}
+    COSMOS_SECRET_KEY: ${COSMOS_SECRET_KEY:-}
+    COSMOS_GITHUB_CLIENT_ID: ${COSMOS_GITHUB_CLIENT_ID:-}
+    COSMOS_GITHUB_CLIENT_SECRET: ${COSMOS_GITHUB_CLIENT_SECRET:-}
+    COSMOS_ACCESS_REPO: ${COSMOS_ACCESS_REPO:-}
+    COSMOS_ALLOWED_LOGINS: ${COSMOS_ALLOWED_LOGINS:-}
+    COSMOS_ADMIN_LOGINS: ${COSMOS_ADMIN_LOGINS:-}
+    COSMOS_STORAGE: ${COSMOS_STORAGE:-disk}
+    COSMOS_BLOB_DIR: /data/blobs
+    COSMOS_S3_BUCKET: ${COSMOS_S3_BUCKET:-}
+    COSMOS_S3_ENDPOINT: ${COSMOS_S3_ENDPOINT:-}
+    COSMOS_S3_PREFIX: ${COSMOS_S3_PREFIX:-}
+    AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
+    AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
+    AWS_DEFAULT_REGION: ${AWS_DEFAULT_REGION:-}
+    COSMOS_RETENTION_DAYS: ${COSMOS_RETENTION_DAYS:-90}
+    COSMOS_DISK_WARN_PCT: ${COSMOS_DISK_WARN_PCT:-70}
+    COSMOS_DISK_REFUSE_PCT: ${COSMOS_DISK_REFUSE_PCT:-90}
+    COSMOS_MAX_LOG_MB: ${COSMOS_MAX_LOG_MB:-512}
+    COSMOS_DEV_LOGIN: ${COSMOS_DEV_LOGIN:-false}
+    COSMOS_MIGRATE_ON_START: ${COSMOS_MIGRATE_ON_START:-true}
+    COSMOS_DB_WAIT_SECONDS: ${COSMOS_DB_WAIT_SECONDS:-60}
+
+services:
+  web:
+    <<: *cosmos
+    command: ["serve"]
+    expose:
+      - "8000"
+
+  worker:
+    <<: *cosmos
+    command: ["worker"]
+    mem_limit: 1g
+    stop_grace_period: 30s
+    healthcheck:
+      disable: true
+
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: cosmos
+      POSTGRES_DB: cosmos
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      - db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U cosmos -d cosmos"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    logging: *logging
+
+  caddy:
+    image: caddy:2-alpine
+    profiles: ["caddy"]
+    restart: unless-stopped
+    depends_on:
+      - web
+    environment:
+      COSMOS_DOMAIN: ${COSMOS_DOMAIN:-localhost}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    logging: *logging
+
+volumes:
+  db:
+  blobs:
+  caddy_data:
+  caddy_config:
