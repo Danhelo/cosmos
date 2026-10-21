@@ -77,7 +77,14 @@ def sample_detail(sample_id: int, _: CurrentUser, db: DbSession, store: BlobStor
         "eval_file": sample.eval_file,
         "compacted": sample.compacted,
         "seat": sample.seat,
+        "timelines": [{"name": t.get("name"), "description": t.get("description")} for t in sample.timelines],
     }
+
+
+@router.get("/api/samples/{sample_id}/timelines")
+def sample_timelines(sample_id: int, _: CurrentUser, db: DbSession) -> dict:
+    sample, _run = get_sample(db, sample_id)
+    return {"items": sample.timelines}
 
 
 def _messages(sample: Sample, key: str, kind: Kind | None) -> Select[tuple[Message]]:

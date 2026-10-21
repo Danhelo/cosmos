@@ -132,6 +132,51 @@ export interface SampleDetail extends Omit<SampleSummary, "branches"> {
   branches: BranchSummary[];
   /** The agent whose seat the auditor holds, when known. */
   seat?: string | null;
+  /** Inspect timelines saved on the sample (ma-auto-evals registers `auditor`); fetched with `api.timelines`. */
+  timelines?: TimelineInfo[];
+}
+
+export interface TimelineInfo {
+  name: string;
+  description: string;
+}
+
+/** One event of a timeline, reduced to what finds it: an orbit_audit record, a model call or a tool call. */
+export interface TimelineEventNode {
+  type: "event";
+  event: string | null;
+  uuid: string | null;
+  at: string | null;
+  /** orbit_audit record kind, e.g. `orbit_audit_intervention`, with its branch and revision. */
+  record?: string;
+  branch?: string | null;
+  revision?: number | null;
+  op?: string;
+  outcome?: string;
+  sequence?: number;
+  replayed?: boolean;
+  action?: string;
+  id?: string;
+  model?: string | null;
+  tokens?: number | null;
+  function?: string;
+}
+
+export interface TimelineSpanNode {
+  type: "span";
+  id: string;
+  name: string;
+  span_type: string | null;
+  start: string | null;
+  end: string | null;
+  items: TimelineNode[];
+  branches?: TimelineSpanNode[];
+}
+
+export type TimelineNode = TimelineSpanNode | TimelineEventNode;
+
+export interface Timeline extends TimelineInfo {
+  root: TimelineSpanNode;
 }
 
 export interface ToolCall {
@@ -373,6 +418,7 @@ export const api = {
     get<Page<Message>>(`/api/samples/${id}/branches/${enc(branch)}/messages`, query),
   events: (id: number | string, branch: string, includeReplayed = false) =>
     get<BranchEvents>(`/api/samples/${id}/branches/${enc(branch)}/events`, { include_replayed: includeReplayed }),
+  timelines: (id: number | string) => get<{ items: Timeline[] }>(`/api/samples/${id}/timelines`),
   diff: (id: number | string, query: Query) => get<DiffResult>(`/api/samples/${id}/diff`, query),
 
   interventions: (query: Query) => get<AuditPage>("/api/interventions", query),

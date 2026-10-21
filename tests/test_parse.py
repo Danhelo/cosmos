@@ -287,6 +287,33 @@ def test_level0_seat_turns_and_posts(rollback):
     ]
 
 
+def test_auditor_timeline_is_kept_with_references_to_its_records(rollback):
+    by = {s.condition: s for s in rollback.samples}
+    assert by["plain"].timelines == []  # an unaudited sample registers none
+    assert [t["name"] for t in by["l0"].timelines] == ["auditor"]  # Inspect's "default" is left out
+    [timeline] = by["l1"].timelines
+    lanes = timeline["root"]["items"]
+    assert [lane["id"] for lane in lanes] == ["branch-0", "branch-1"]
+    assert lanes[1]["name"] == "branch-1 (forked from branch-0 @ r17)"
+    wake = next(n for n in lanes[1]["items"] if n["type"] == "span")
+    assert wake["name"] == "r17 · pm · generation — replace_generation applied"
+    assert wake["start"] and wake["end"] >= wake["start"]
+    model, turn, op = wake["items"]
+    assert model["event"] == "model" and model["model"] == "mockllm/auditor"
+    assert (turn["record"], turn["branch"], turn["revision"]) == ("orbit_audit_auditor_turn", "branch-1", 17)
+    applied = {(i.branch, i.sequence) for i in by["l1"].interventions if not i.replayed}
+    assert (op["op"], op["outcome"]) == ("replace_generation", "applied")
+    assert (op["branch"], op["sequence"]) in applied
+    assert {(t.branch, t.revision) for t in by["l1"].auditor_turns} >= {("branch-1", 17)}
+    # a branch record names the branch it starts, wherever its span puts it
+    started = lanes[1]["items"][0]
+    assert (started["record"], started["action"], started["id"]) == (
+        "orbit_audit_branch",
+        "started",
+        "branch-1",
+    )
+
+
 def test_plain_log_gets_a_synthetic_branch_0(rollback):
     sample = only(rollback, "plain")
     assert sample.interventions == [] and sample.auditor_turns == []

@@ -160,6 +160,7 @@ const routes: [string, RegExp, Handler][] = [
       };
     },
   ],
+  ["GET", /^\/api\/samples\/(\d+)\/timelines$/, (m) => (fx.mockSample(Number(m[1])) ? { items: fx.mockTimelines(Number(m[1])) } : notFound("sample"))],
   ["GET", /^\/api\/samples\/(\d+)\/diff$/, (m, q) => diff(Number(m[1]), q)],
   ["GET", /^\/api\/interventions$/, (_, q) => audit(q)],
   ["GET", /^\/api\/search$/, (_, q) => search(q)],

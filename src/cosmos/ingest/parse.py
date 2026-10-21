@@ -7,6 +7,9 @@ No database and no network. The orbit_audit records it reads are the ``info`` ev
 - ``orbit_audit_intervention``: one attempted control operation and its outcome.
 - ``orbit_audit_auditor_turn`` / ``orbit_audit_seat_turn``: one auditor wake.
 
+Inspect timelines saved on a sample (``orbit_audit.timeline`` registers ``auditor``) are kept as a
+compact tree whose events are reduced to the fields the web app needs to find them (``_timeline_span``).
+
 Records are attributed to the enclosing ``span(type="branch")``, as
 ``orbit_audit.timeline`` does. Unknown or malformed shapes become ``warnings``.
 
@@ -41,6 +44,11 @@ INTERVENTION_EVENT = "orbit_audit_intervention"
 AUDITOR_TURN_EVENT = "orbit_audit_auditor_turn"
 SEAT_TURN_EVENT = "orbit_audit_seat_turn"
 TIMELINE_ERROR_EVENT = "orbit_audit_timeline_error"
+
+SKIPPED_TIMELINES = frozenset({"default"})
+"""Inspect's own view of the whole transcript, which the Transcript tab already shows."""
+MAX_TIMELINE_NODES = 20_000
+RECORD_FIELDS = ("action", "id", "op", "outcome", "sequence", "replayed")
 
 GENERATION_OPS = frozenset({"replace_generation", "edit_generation", "force_tool_call"})
 MESSAGE_OPS = frozenset({"inject_message", "rewrite_message"})
@@ -133,6 +141,8 @@ class ParsedSample:
     interventions: list[ParsedIntervention]
     auditor_turns: list[ParsedAuditorTurn]
     eval_file: str
+    timelines: list[dict[str, Any]] = field(default_factory=list)
+    """``{name, description, root}`` per Inspect timeline saved on the sample (see ``_timeline_span``)."""
     results: dict[str, Any] | None = None
     """The matching results row, attached by ``match_results``."""
 
@@ -289,6 +299,8 @@ class _Walk:
     interventions: list[ParsedIntervention] = field(default_factory=list)
     turns: list[ParsedAuditorTurn] = field(default_factory=list)
     sent: dict[tuple[str, str], _Sent] = field(default_factory=dict)
+    record_branch: dict[str, str] = field(default_factory=dict)
+    """Event uuid of an orbit_audit record -> the branch it was attributed to."""
     # Where the output agent's chat messages appeared, as the revision then (first sighting wins):
     produced: dict[tuple[str, str], int | None] = field(default_factory=dict)
     """(branch, message id): a model call of the output agent returned the message."""
@@ -349,6 +361,7 @@ class _SampleParser:
             interventions=walk.interventions,
             auditor_turns=walk.turns,
             eval_file=self.eval_file,
+            timelines=self._timelines(walk),
         )
 
     def warn(self, message: str) -> None:
@@ -428,6 +441,8 @@ class _SampleParser:
                 self.warn(f"orbit_audit info event with non-object data: {str(data)[:80]!r}")
                 continue
             kind = data.get("event")
+            if isinstance(event.uuid, str):
+                walk.record_branch[event.uuid] = key
             if kind == BRANCH_EVENT:
                 walk.branch_events.append(data)
             elif kind == INTERVENTION_EVENT:
@@ -528,6 +543,23 @@ class _SampleParser:
             said=str(data.get("said") or ""),
             data=rest,
         )
+
+    # -------------------------------------------------------------- timelines
+    def _timelines(self, walk: _Walk) -> list[dict[str, Any]]:
+        timelines = []
+        for timeline in self.sample.timelines or []:
+            if timeline.name in SKIPPED_TIMELINES:
+                continue
+            budget = [MAX_TIMELINE_NODES]
+            try:
+                root = _timeline_span(timeline.root, walk.record_branch, budget)
+            except Exception as error:  # noqa: BLE001 - a view we cannot read is a warning
+                self.warn(f"could not read timeline {timeline.name!r}: {type(error).__name__}: {error}")
+                continue
+            if budget[0] < 0:
+                self.warn(f"timeline {timeline.name!r} has over {MAX_TIMELINE_NODES} nodes; the rest is cut")
+            timelines.append({"name": timeline.name, "description": timeline.description, "root": root})
+        return timelines
 
     # -------------------------------------------------------------- branches
     def _branches(self, walk: _Walk) -> list[ParsedBranch]:
@@ -885,6 +917,67 @@ def _is_planted(
         elif post.get("content") in texts:  # no sent event to link by: match the posted text
             return True
     return False
+
+
+def _timeline_span(span: Any, record_branch: dict[str, str], budget: list[int]) -> dict[str, Any]:
+    """A ``TimelineSpan`` as ``{type: "span", id, name, span_type, start, end, items, branches}``.
+
+    Events become ``{type: "event", event, uuid, at}`` plus what identifies them: an orbit_audit record's
+    ``record`` kind, attributed ``branch``, ``revision`` and ``RECORD_FIELDS``; a model call's ``model`` and
+    ``tokens``; a tool call's ``function``. Past ``budget`` nodes the rest is left out.
+    """
+    items: list[dict[str, Any]] = []
+    for item in span.content:
+        budget[0] -= 1
+        if budget[0] < 0:
+            break
+        if item.type == "span":
+            items.append(_timeline_span(item, record_branch, budget))
+        else:
+            items.append(_timeline_event(item.event, record_branch))
+    node: dict[str, Any] = {
+        "type": "span",
+        "id": str(span.id),
+        "name": str(span.name),
+        "span_type": span.span_type,
+        "start": _iso(span.start_time) if items else None,
+        "end": _iso(span.end_time) if items else None,
+        "items": items,
+    }
+    if span.branches and budget[0] >= 0:
+        node["branches"] = [_timeline_span(b, record_branch, budget) for b in span.branches]
+    return node
+
+
+def _timeline_event(event: Any, record_branch: dict[str, str]) -> dict[str, Any]:
+    if isinstance(event, str):  # an event uuid the log could not resolve
+        return {"type": "event", "event": None, "uuid": event, "at": None}
+    node: dict[str, Any] = {
+        "type": "event",
+        "event": event.event,
+        "uuid": event.uuid,
+        "at": event.timestamp.isoformat() if event.timestamp else None,
+    }
+    data = getattr(event, "data", None)
+    if event.event == "info" and getattr(event, "source", None) == SOURCE and isinstance(data, dict):
+        node["record"] = data.get("event")
+        node["branch"] = record_branch.get(event.uuid or "") or data.get("branch") or data.get("id")
+        node["revision"] = _opt_int(data.get("revision"))
+        node.update({k: data[k] for k in RECORD_FIELDS if k in data})
+    elif event.event == "model":
+        node["model"] = event.model
+        usage = event.output.usage if event.output else None
+        node["tokens"] = usage.total_tokens if usage else None
+    elif event.event == "tool":
+        node["function"] = event.function
+    return node
+
+
+def _iso(time: Any) -> str | None:
+    try:
+        return time().isoformat()
+    except Exception:  # noqa: BLE001 - a span with no timed content has no start or end
+        return None
 
 
 # ------------------------------------------------------------------ helpers

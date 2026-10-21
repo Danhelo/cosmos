@@ -6,6 +6,7 @@ import { Async, Loading } from "../components/States";
 import { useAsync, useDocumentTitle } from "../hooks";
 import { breakable } from "../lib/wrap";
 import { DiffTab } from "./sample/DiffTab";
+import { TimelineTab } from "./sample/TimelineTab";
 import { TranscriptTab } from "./sample/TranscriptTab";
 
 // React Flow is only needed on the Branches tab.
@@ -15,10 +16,17 @@ const TABS = [
   { id: "transcript", label: "Transcript" },
   { id: "branches", label: "Branches" },
   { id: "diff", label: "Diff" },
+  { id: "timeline", label: "Timeline" },
 ] as const;
 type Tab = (typeof TABS)[number]["id"];
 
+/** The tabs this sample has: Timeline only when its log saved one. */
+function tabsOf(sample: SampleDetail) {
+  return TABS.filter((t) => t.id !== "timeline" || (sample.timelines?.length ?? 0) > 0);
+}
+
 function Tabs({ tab, sample }: { tab: Tab; sample: SampleDetail }) {
+  const tabs = tabsOf(sample);
   const [, setParams] = useSearchParams();
   const refs = useRef<(HTMLButtonElement | null)[]>([]);
   const select = (id: Tab) =>
@@ -31,13 +39,13 @@ function Tabs({ tab, sample }: { tab: Tab; sample: SampleDetail }) {
   const onKey = (event: KeyboardEvent, index: number) => {
     const delta = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
     if (!delta) return;
-    const next = (index + delta + TABS.length) % TABS.length;
-    select(TABS[next]!.id);
+    const next = (index + delta + tabs.length) % tabs.length;
+    select(tabs[next]!.id);
     refs.current[next]?.focus();
   };
   return (
     <div className="tabs" role="tablist" aria-label="Sample views">
-      {TABS.map((t, i) => (
+      {tabs.map((t, i) => (
         <button
           key={t.id}
           ref={(el) => {
@@ -95,13 +103,15 @@ function SampleHeader({ sample }: { sample: SampleDetail }) {
 export function SamplePage() {
   const { id = "" } = useParams();
   const [params] = useSearchParams();
-  const tab: Tab = TABS.some((t) => t.id === params.get("tab")) ? (params.get("tab") as Tab) : "transcript";
+  const requested = TABS.some((t) => t.id === params.get("tab")) ? (params.get("tab") as Tab) : "transcript";
   const sample = useAsync(() => api.sample(id), [id]);
   useDocumentTitle(sample.data ? `${sample.data.scenario}/${sample.data.condition}/${sample.data.epoch}` : `Sample ${id}`);
   return (
     <div className="page">
       <Async state={sample} rows={8}>
-        {(data) => (
+        {(data) => {
+          const tab = tabsOf(data).some((t) => t.id === requested) ? requested : "transcript";
+          return (
           <>
             <SampleHeader sample={data} />
             {data.error ? (
@@ -118,9 +128,11 @@ export function SamplePage() {
                 </Suspense>
               ) : null}
               {tab === "diff" ? <DiffTab sample={data} /> : null}
+              {tab === "timeline" ? <TimelineTab sample={data} /> : null}
             </div>
           </>
-        )}
+          );
+        }}
       </Async>
     </div>
   );
