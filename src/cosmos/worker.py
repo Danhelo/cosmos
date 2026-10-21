@@ -1,0 +1,307 @@
+"""Background worker: parse uploaded runs into the derived tables, reindex, and apply retention.
+
+`run_worker` claims `parse` jobs, materialises the run's stored files in a temp folder that mirrors
+the uploaded paths, runs the parser, loads the result and marks the run `ready` (or `failed` with the
+error). Uploaded blobs and `run_files` are never touched, so a failed run can always be reindexed.
+"""
+
+from __future__ import annotations
+
+import logging
+import signal
+import tempfile
+import threading
+import zipfile
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from pathlib import Path, PurePosixPath
+
+from sqlalchemy import delete, exists, func, not_, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session, sessionmaker
+
+from cosmos import jobs
+from cosmos.auth import utcnow
+from cosmos.config import Settings
+from cosmos.db import make_engine, make_sessionmaker
+from cosmos.ingest.load import compact_samples, load_run
+from cosmos.ingest.parse import ParsedRun, parse_run_dir
+from cosmos.models import Blob, Commit, Job, Run, RunFile, Sample
+from cosmos.scan import TooLarge, scan_file, zip_declared_size
+from cosmos.storage import BlobStore, fetch_blob, make_blob_store
+
+log = logging.getLogger(__name__)
+
+POLL_SECONDS = 2.0
+STALE_AFTER = timedelta(minutes=30)
+STALE_CHECK_EVERY = timedelta(minutes=1)
+PARSED_SUFFIXES = (".eval", ".json")
+MAIN_BRANCHES = ("main", "master")
+DELETE_GRACE = timedelta(days=30)
+"""Soft-deleted runs are purged for good after this long."""
+ORPHAN_BLOB_GRACE = timedelta(days=1)
+REINDEXABLE = ("queued", "parsing", "ready", "failed")
+MAX_ERROR = 10_000
+
+
+class ParseFailure(Exception):
+    """The run's files could not be turned into any samples."""
+
+
+class SecretFound(ParseFailure):
+    """A stored file contains a secret: the run is failed and nothing of it stays loaded."""
+
+
+@contextmanager
+def _sessions(settings: Settings) -> Iterator[sessionmaker[Session]]:
+    engine = make_engine(settings.database_url)
+    try:
+        yield make_sessionmaker(engine)
+    finally:
+        engine.dispose()
+
+
+# --- one job --------------------------------------------------------------------------------
+
+
+def materialize_run(
+    db: Session, store: BlobStore, run: Run, dest: Path, *, max_log_bytes: int | None = None
+) -> list[str]:
+    """Write the run's parseable files under `dest` at their uploaded paths; returns those paths.
+
+    Every file must have passed the secret scan (blobs stored before scanning covered `.eval` logs
+    are scanned here), and no log may expand to more than `max_log_bytes`: the parser loads a whole
+    log into memory, so an oversized one would kill the worker instead of failing the run.
+    """
+    rows = db.execute(
+        select(RunFile.path, Blob)
+        .join(Blob, Blob.sha256 == RunFile.sha256)
+        .where(RunFile.run_id == run.id)
+        .order_by(RunFile.path)
+    ).all()
+    root = dest.resolve()
+    written = []
+    for path, blob in rows:
+        if PurePosixPath(path).suffix.lower() not in PARSED_SUFFIXES:
+            continue
+        if blob.storage_key is None:
+            raise ParseFailure(f"{path}: the file was announced but never uploaded")
+        target = (root / path).resolve()
+        if not target.is_relative_to(root):
+            raise ParseFailure(f"{path}: invalid stored path")
+        fetch_blob(store, blob.storage_key, target)
+        _check_file(path, target, blob, max_log_bytes)
+        written.append(path)
+    return written
+
+
+def _check_file(path: str, local: Path, blob: Blob, max_log_bytes: int | None) -> None:
+    try:
+        if blob.scanned_at is None:
+            if (hit := scan_file(local, max_unzipped=max_log_bytes)) is not None:
+                raise SecretFound(f"{path}: contains a secret matching {hit.describe()}; not loaded")
+            blob.scanned_at = utcnow()
+        elif max_log_bytes is not None and path.lower().endswith(".eval"):
+            if (size := zip_declared_size(local)) > max_log_bytes:
+                raise TooLarge(f"declares {size} uncompressed bytes, more than {max_log_bytes}")
+    except TooLarge as exc:
+        raise ParseFailure(f"{path}: the log {exc} (COSMOS_MAX_LOG_MB); not parsed") from None
+    except zipfile.BadZipFile:
+        pass  # the parser reports unreadable logs as warnings
+
+
+def _check_parse(parsed: ParsedRun, paths: list[str]) -> None:
+    logs = [p for p in paths if p.lower().endswith(".eval")]
+    if logs and not parsed.samples:
+        detail = "\n".join(parsed.warnings[:20]) or "the logs contain no samples"
+        raise ParseFailure(f"none of the {len(logs)} .eval file(s) could be parsed:\n{detail}")
+
+
+def process_job(db: Session, store: BlobStore, job: Job, *, max_log_bytes: int | None = None) -> bool:
+    """Parse and load the job's run. Returns True on success; failures are recorded on the run.
+
+    A failed reindex of a `ready` run keeps it `ready` (its previous rows are untouched) and records
+    the error as `summary.reindex_error` instead.
+    """
+    run = db.get(Run, job.run_id) if job.run_id is not None else None
+    if run is None or run.deleted_at is not None:
+        jobs.finish(db, job.id)
+        return True
+    run_id, slug = run.id, run.slug
+    was_ready = run.status == "ready"
+    if not was_ready:  # a reindex of a ready run keeps serving the old rows meanwhile
+        run.status = "parsing"
+    db.commit()
+    try:
+        with tempfile.TemporaryDirectory(dir=store.staging_dir(), prefix="parse-") as tmp:
+            paths = materialize_run(db, store, run, Path(tmp), max_log_bytes=max_log_bytes)
+            db.commit()  # end the read transaction; parsing can take a while
+            parsed = parse_run_dir(tmp)
+        _check_parse(parsed, paths)
+        result = load_run(db, run, parsed)
+        run.status = "ready"
+        run.error = None
+        run.ready_at = run.ready_at or utcnow()
+        db.commit()
+    except Exception as exc:
+        db.rollback()
+        if isinstance(exc, ParseFailure):
+            message = str(exc)
+            log.warning("run %s failed: %s", slug, message)
+        else:
+            message = f"{type(exc).__name__}: {exc}"
+            log.exception("parsing run %s failed", slug)
+        transient = isinstance(exc, OSError)  # storage hiccups are retried, parse errors are not
+        run = db.get(Run, run_id, populate_existing=True)
+        requeued = jobs.fail(db, job.id, message, retry=transient)
+        if run is not None:
+            if isinstance(exc, SecretFound):
+                db.execute(delete(Sample).where(Sample.run_id == run_id))
+                run.status, run.error = "failed", message[:MAX_ERROR]
+            elif was_ready:
+                run.summary = {**(run.summary or {}), "reindex_error": message[:MAX_ERROR]}
+            else:
+                run.status = "queued" if requeued else "failed"
+                run.error = message[:MAX_ERROR]
+            db.commit()
+        return False
+    jobs.finish(db, job.id)
+    log.info(
+        "run %s ready: %d samples, %d messages, %d interventions, %d warnings",
+        slug,
+        result.samples,
+        result.messages,
+        result.interventions,
+        len(result.warnings),
+    )
+    return True
+
+
+# --- the loop -------------------------------------------------------------------------------
+
+
+def run_worker(
+    settings: Settings,
+    *,
+    once: bool = False,
+    poll_interval: float = POLL_SECONDS,
+    stop: threading.Event | None = None,
+) -> int:
+    """Process parse jobs until stopped (SIGTERM/SIGINT or `stop`), or with `once` until the queue is
+    empty. Returns the number of jobs processed."""
+    stop = stop or threading.Event()
+    if not once and threading.current_thread() is threading.main_thread():
+        for sig in (signal.SIGTERM, signal.SIGINT):
+            signal.signal(sig, lambda *_: stop.set())
+    store = make_blob_store(settings)
+    processed = 0
+    last_stale_check: datetime | None = None
+    with _sessions(settings) as sessions:
+        while not stop.is_set():
+            now = utcnow()
+            if last_stale_check is None or now - last_stale_check >= STALE_CHECK_EVERY:
+                with sessions() as db:
+                    if requeued := jobs.requeue_stale(db, STALE_AFTER):
+                        log.warning("requeued %d stale job(s)", requeued)
+                last_stale_check = now
+            with sessions() as db:
+                job = jobs.claim(db, [jobs.PARSE])
+                if job is None:
+                    if once:
+                        break
+                    stop.wait(poll_interval)
+                    continue
+                log.info("job %d: parsing run %s", job.id, job.run_id)
+                process_job(db, store, job, max_log_bytes=settings.max_log_bytes)
+                processed += 1
+    return processed
+
+
+# --- maintenance ----------------------------------------------------------------------------
+
+
+def reindex(settings: Settings, slug: str | None = None) -> int:
+    """Queue a re-parse of every stored run (or the run `slug`). Returns the number of runs queued."""
+    with _sessions(settings) as sessions, sessions() as db:
+        query = select(Run).where(Run.deleted_at.is_(None)).order_by(Run.id)
+        if slug is not None:
+            run = db.scalar(query.where(Run.slug == slug))
+            if run is None:
+                raise LookupError(f"run {slug} not found")
+            if run.status not in REINDEXABLE:
+                raise LookupError(f"run {slug} is still {run.status}")
+            runs = [run]
+        else:
+            runs = list(db.scalars(query.where(Run.status.in_(REINDEXABLE))))
+        for run in runs:
+            jobs.enqueue(db, jobs.PARSE, run.id)
+            if run.status == "failed":
+                run.status = "queued"
+        db.commit()
+        return len(runs)
+
+
+@dataclass
+class CompactResult:
+    runs_compacted: int = 0
+    samples_compacted: int = 0
+    runs_purged: int = 0
+    blobs_deleted: int = 0
+    bytes_freed: int = 0
+
+
+def compact(settings: Settings, now: datetime | None = None) -> CompactResult:
+    """Retention (docs/design.md):
+
+    - ready runs older than RETENTION_DAYS that are unpinned and not on a main branch drop their message
+      rows (re-parsed when a sample is opened);
+    - runs soft-deleted more than 30 days ago are removed, then blobs no run references are deleted.
+    """
+    now = now or utcnow()
+    result = CompactResult()
+    store = make_blob_store(settings)
+    with _sessions(settings) as sessions, sessions() as db:
+        branch = func.coalesce(Commit.branch, Run.manifest["branch"].astext, "")
+        old = db.scalars(
+            select(Run.id)
+            .outerjoin(Commit, Commit.id == Run.commit_id)
+            .where(
+                Run.deleted_at.is_(None),
+                Run.pinned.is_(False),
+                Run.status == "ready",
+                Run.created_at < now - timedelta(days=settings.retention_days),
+                not_(branch.in_(MAIN_BRANCHES)),
+                exists().where(Sample.run_id == Run.id, Sample.compacted.is_(False)),
+            )
+        ).all()
+        result.samples_compacted = compact_samples(db, list(old))
+        result.runs_compacted = len(old)
+        db.commit()
+
+        purged = db.execute(delete(Run).where(Run.deleted_at < now - DELETE_GRACE).returning(Run.slug)).all()
+        result.runs_purged = len(purged)
+        db.commit()
+
+        orphaned = (
+            delete(Blob)
+            .where(
+                Blob.created_at < now - ORPHAN_BLOB_GRACE,
+                ~exists().where(RunFile.sha256 == Blob.sha256),
+            )
+            .returning(Blob.storage_key, Blob.size)
+        )
+        try:
+            removed = db.execute(orphaned).all()
+            db.commit()
+        except IntegrityError:  # an upload claimed one of them meanwhile; try again next time
+            db.rollback()
+            removed = []
+        for storage_key, size in removed:
+            if storage_key:
+                store.delete(storage_key)
+            result.blobs_deleted += 1
+            result.bytes_freed += size
+    log.info("compaction: %s", result)
+    return result

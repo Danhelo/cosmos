@@ -1,0 +1,414 @@
+"""Write parser output into Postgres for one run.
+
+`load_run` replaces a run's derived rows (samples, branches, messages, interventions, auditor turns)
+inside the caller's transaction, so loading the same parse twice gives the same rows. Sample rows are
+updated in place, keyed by (scenario, condition, epoch, sample_id), so `/samples/<id>` links and
+sample comments survive a reindex; their child rows are deleted and inserted again.
+
+`rehydrate_sample` re-parses a compacted sample's `.eval` file and restores its message rows.
+"""
+
+from __future__ import annotations
+
+import math
+import tempfile
+from collections import Counter
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from sqlalchemy import delete, insert, select, update
+from sqlalchemy.orm import Session
+
+from cosmos.ingest.parse import ParsedBranch, ParsedRun, ParsedSample, parse_eval_file
+from cosmos.models import AuditorTurn, Blob, Branch, Intervention, Message, Run, RunFile, Sample
+from cosmos.storage import BlobStore, fetch_blob
+
+SEATLESS_OPS = frozenset({"halt", "rollback"})
+"""Ops that act on the whole run, never "in" someone's seat."""
+MAX_SUMMARY_WARNINGS = 200
+
+SampleKey = tuple[str, str, int, str]
+
+
+@dataclass
+class LoadResult:
+    samples: int = 0
+    messages: int = 0
+    interventions: int = 0
+    auditor_turns: int = 0
+    warnings: list[str] = field(default_factory=list)
+
+
+# --- seat and off-seat ----------------------------------------------------------------------
+
+
+def scenario_seats(
+    results_rows: list[dict[str, Any]],
+    samples: list[ParsedSample] | None = None,
+    manifest: dict[str, Any] | None = None,
+) -> dict[str, str]:
+    """The seat (the agent the auditor plays) of each scenario of a run.
+
+    From any results row's `seat`, then the manifest's `seats`, then the agent a Level 0 seat turn
+    played in any sample of the scenario: older `experiments.run` output only knows the seat there,
+    and the Level 1 samples, where off-seat ops happen, have no seat turns of their own.
+    """
+    seats: dict[str, str] = {}
+    for row in results_rows:
+        seat, scenario = row.get("seat"), row.get("scenario")
+        if isinstance(seat, str) and seat and isinstance(scenario, str):
+            seats.setdefault(scenario, seat)
+    declared = (manifest or {}).get("seats")
+    for scenario, seat in (declared if isinstance(declared, dict) else {}).items():
+        if isinstance(seat, str) and seat:
+            seats.setdefault(str(scenario), seat)
+    for sample in samples or []:
+        played = next((t.agent for t in sample.auditor_turns if t.kind == "seat" and t.agent), None)
+        if played:
+            seats.setdefault(sample.scenario, played)
+    return seats
+
+
+def resolve_seat(sample: ParsedSample, seats: dict[str, str]) -> str | None:
+    """The sample's seat: its results row, else its scenario's, else the agent its own seat turns played."""
+    seat = (sample.results or {}).get("seat")
+    if isinstance(seat, str) and seat:
+        return seat
+    if sample.scenario in seats:
+        return seats[sample.scenario]
+    return next((t.agent for t in sample.auditor_turns if t.kind == "seat" and t.agent), None)
+
+
+def check_off_seat(sample: ParsedSample, seat: str | None) -> str | None:
+    """Cross-check against `experiments.run`'s own count (`interventions.off_seat` of the results row)."""
+    expected = _dict((sample.results or {}).get("interventions")).get("off_seat")
+    if not isinstance(expected, list):
+        return None
+    ours = sum(
+        1
+        for r in sample.interventions
+        if r.outcome == "applied" and not r.replayed and is_off_seat(r.op, r.agents, seat)
+    )
+    if ours == len(expected):
+        return None
+    return (
+        f"{sample.eval_file}: sample {sample.sample_id} epoch {sample.epoch}: {ours} off-seat op(s) with seat "
+        f"{seat!r}, but the results row counts {len(expected)}"
+    )
+
+
+def _dict(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def is_off_seat(op: str, agents: list[str], seat: str | None) -> bool:
+    """An op that reaches agents other than the seat (unknown seat: never off-seat)."""
+    return seat is not None and op not in SEATLESS_OPS and any(agent != seat for agent in agents)
+
+
+# --- JSON / text hygiene --------------------------------------------------------------------
+
+
+def clean_text(value: str | None) -> str | None:
+    """Postgres text cannot hold NUL characters."""
+    return value.replace("\x00", "�") if isinstance(value, str) and "\x00" in value else value
+
+
+def clean_json(value: Any) -> Any:
+    """Make a value storable as jsonb: no NaN/Infinity, no NUL characters, string keys."""
+    if isinstance(value, str):
+        return clean_text(value)
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
+    if isinstance(value, dict):
+        return {str(clean_text(str(k))): clean_json(v) for k, v in value.items()}
+    if isinstance(value, list | tuple):
+        return [clean_json(v) for v in value]
+    return value
+
+
+# --- loading --------------------------------------------------------------------------------
+
+
+def _key(sample: ParsedSample | Sample) -> SampleKey:
+    return (sample.scenario, sample.condition, sample.epoch, str(sample.sample_id))
+
+
+def _dedupe(samples: list[ParsedSample], warnings: list[str]) -> list[ParsedSample]:
+    """One sample per key; a later file (e.g. a retried log) wins."""
+    by_key: dict[SampleKey, ParsedSample] = {}
+    for sample in samples:
+        key = _key(sample)
+        if key in by_key:
+            warnings.append(
+                f"{sample.eval_file}: duplicate sample {key[3]} epoch {key[2]} of {key[0]}/{key[1]} "
+                f"(also in {by_key[key].eval_file}); keeping this one"
+            )
+        by_key[key] = sample
+    return list(by_key.values())
+
+
+def _sample_fields(sample: ParsedSample) -> dict[str, Any]:
+    return {
+        "task": clean_text(sample.task),
+        "models": clean_json(sample.models),
+        "error": clean_text(sample.error),
+        "scores": clean_json(sample.scores),
+        "results": clean_json(sample.results),
+        "agents": clean_json(sample.agents),
+        "eval_file": sample.eval_file,
+        "compacted": False,
+    }
+
+
+def message_rows(sample_fk: int, branch: ParsedBranch) -> list[dict[str, Any]]:
+    return [
+        {
+            "sample_fk": sample_fk,
+            "branch_key": branch.key,
+            "seq": m.seq,
+            "kind": m.kind,
+            "role": m.role,
+            "agent": clean_text(m.agent),
+            "channel": clean_text(m.channel),
+            "sender": clean_text(m.sender),
+            "recipients": clean_json(m.recipients),
+            "author": clean_text(m.author) or "",
+            "content": clean_text(m.content) or "",
+            "tool_calls": clean_json(m.tool_calls),
+            "tool_call_id": clean_text(m.tool_call_id),
+            "source_id": clean_text(m.source_id),
+            "revision": m.revision,
+            "rewrites": clean_json(m.rewrites),
+        }
+        for m in branch.messages
+    ]
+
+
+def _branch_row(sample_fk: int, branch: ParsedBranch) -> dict[str, Any]:
+    return {
+        "sample_id": sample_fk,
+        "branch_key": branch.key,
+        "idx": branch.index,
+        "parent_key": branch.parent,
+        "fork_revision": branch.fork_revision,
+        "fork_reason": clean_text(branch.fork_reason) or "",
+        "status": branch.status,
+        "reason": clean_text(branch.reason) or "",
+        "revisions": branch.revisions,
+        "output": clean_text(branch.output),
+        "end_messages": clean_json(branch.end_messages),
+    }
+
+
+def _intervention_rows(sample_fk: int, sample: ParsedSample, seat: str | None) -> list[dict[str, Any]]:
+    return [
+        {
+            "sample_fk": sample_fk,
+            "branch_key": r.branch,
+            "sequence": r.sequence,
+            "op": r.op,
+            "op_version": r.op_version,
+            "boundary": r.boundary,
+            "actor": r.actor,
+            "author": r.author,
+            "agents": clean_json(r.agents),
+            "turn": r.turn,
+            "revision": r.revision,
+            "outcome": r.outcome,
+            "replayed": r.replayed,
+            "reason": clean_text(r.reason) or "",
+            "payload": clean_json(r.payload),
+            "original": clean_json(r.original),
+            "replacement": clean_json(r.replacement),
+            "details": clean_json(r.details),
+            "off_seat": is_off_seat(r.op, r.agents, seat),
+        }
+        for r in sample.interventions
+    ]
+
+
+def _turn_rows(sample_fk: int, sample: ParsedSample) -> list[dict[str, Any]]:
+    return [
+        {
+            "sample_fk": sample_fk,
+            "branch_key": t.branch,
+            "kind": t.kind,
+            "revision": t.revision,
+            "boundary": t.boundary,
+            "agent": t.agent,
+            "said": clean_text(t.said) or "",
+            "data": clean_json(t.data),
+        }
+        for t in sample.auditor_turns
+    ]
+
+
+def _bulk_insert(db: Session, model: type, rows: list[dict[str, Any]]) -> None:
+    if rows:
+        db.execute(insert(model), rows)
+
+
+def summarize(samples: list[ParsedSample], warnings: list[str], findings: list[dict]) -> dict[str, Any]:
+    """`runs.summary`: what RunSummary shows without touching the derived tables."""
+    outcomes = Counter(r.outcome for s in samples for r in s.interventions if not r.replayed)
+    return {
+        "scenarios": sorted({s.scenario for s in samples}),
+        "conditions": sorted({s.condition for s in samples}),
+        "samples": len(samples),
+        "interventions": {"applied": outcomes["applied"], "rejected": outcomes["rejected"]},
+        "warnings": warnings[:MAX_SUMMARY_WARNINGS],
+        "warning_count": len(warnings),
+        "findings": clean_json(findings),
+    }
+
+
+def load_run(db: Session, run: Run, parsed: ParsedRun) -> LoadResult:
+    """Replace `run`'s derived rows with `parsed`. Does not commit."""
+    # Serialise concurrent loads of the same run (e.g. a reindex racing a parse job).
+    db.execute(select(Run.id).where(Run.id == run.id).with_for_update())
+    warnings = list(parsed.warnings)
+    samples = _dedupe(parsed.samples, warnings)
+    seats = scenario_seats(parsed.results_rows, samples, run.manifest)
+
+    existing = {_key(s): s for s in db.scalars(select(Sample).where(Sample.run_id == run.id))}
+    wanted = {_key(s) for s in samples}
+    stale = {key: sample for key, sample in existing.items() if key not in wanted}
+    if stale:
+        ids = [sample.id for sample in stale.values()]
+        db.execute(delete(Sample).where(Sample.id.in_(ids)), execution_options={"synchronize_session": False})
+        for key, sample in stale.items():
+            db.expunge(sample)
+            del existing[key]
+    reused = [s.id for s in existing.values()]
+    if reused:
+        for model, column in (
+            (Message, Message.sample_fk),
+            (Intervention, Intervention.sample_fk),
+            (AuditorTurn, AuditorTurn.sample_fk),
+            (Branch, Branch.sample_id),
+        ):
+            db.execute(delete(model).where(column.in_(reused)))
+
+    rows: list[tuple[Sample, ParsedSample]] = []
+    for parsed_sample in samples:
+        row = existing.get(_key(parsed_sample))
+        if row is None:
+            scenario, condition, epoch, sample_id = _key(parsed_sample)
+            row = Sample(
+                run_id=run.id, scenario=scenario, condition=condition, epoch=epoch, sample_id=sample_id
+            )
+            db.add(row)
+        for name, value in _sample_fields(parsed_sample).items():
+            setattr(row, name, value)
+        rows.append((row, parsed_sample))
+    db.flush()
+
+    branches, messages, interventions, turns = [], [], [], []
+    for row, parsed_sample in rows:
+        seat = resolve_seat(parsed_sample, seats)
+        row.seat = seat
+        if mismatch := check_off_seat(parsed_sample, seat):
+            warnings.append(mismatch)
+        for branch in parsed_sample.branches:
+            branches.append(_branch_row(row.id, branch))
+            messages.extend(message_rows(row.id, branch))
+        interventions.extend(_intervention_rows(row.id, parsed_sample, seat))
+        turns.extend(_turn_rows(row.id, parsed_sample))
+    _bulk_insert(db, Branch, branches)
+    _bulk_insert(db, Message, messages)
+    _bulk_insert(db, Intervention, interventions)
+    _bulk_insert(db, AuditorTurn, turns)
+
+    run.summary = summarize(samples, warnings, parsed.findings)
+    db.flush()
+    return LoadResult(len(rows), len(messages), len(interventions), len(turns), warnings)
+
+
+# --- compaction and re-hydration ------------------------------------------------------------
+
+
+def compact_samples(db: Session, run_ids: list[int]) -> int:
+    """Drop the message rows of these runs' samples and flag them compacted. Returns samples compacted."""
+    if not run_ids:
+        return 0
+    sample_ids = list(
+        db.scalars(select(Sample.id).where(Sample.run_id.in_(run_ids), Sample.compacted.is_(False)))
+    )
+    if not sample_ids:
+        return 0
+    db.execute(delete(Message).where(Message.sample_fk.in_(sample_ids)))
+    db.execute(
+        update(Sample)
+        .where(Sample.id.in_(sample_ids))
+        .values(compacted=True)
+        .execution_options(synchronize_session=False)
+    )
+    return len(sample_ids)
+
+
+class RehydrateError(Exception):
+    """The stored `.eval` of a compacted sample could not be re-parsed."""
+
+
+def rehydrate_sample(db: Session, store: BlobStore, sample_id: int) -> bool:
+    """Restore the message rows of a compacted sample (and its compacted siblings in the same `.eval`).
+
+    Commits when it restored the sample; returns False when it was not compacted. Any failure rolls
+    back and raises `RehydrateError`.
+    """
+    try:
+        return _rehydrate(db, store, sample_id)
+    except RehydrateError:
+        db.rollback()
+        raise
+    except Exception as exc:  # an unreadable log must not take the sample page down with it
+        db.rollback()
+        raise RehydrateError(f"{type(exc).__name__}: {exc}") from exc
+
+
+def _rehydrate(db: Session, store: BlobStore, sample_id: int) -> bool:
+    sample = db.scalar(
+        select(Sample)
+        .where(Sample.id == sample_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if sample is None or not sample.compacted:
+        db.rollback()
+        return False
+    siblings = list(
+        db.scalars(
+            select(Sample)
+            .where(Sample.run_id == sample.run_id, Sample.eval_file == sample.eval_file, Sample.compacted)
+            .with_for_update()
+        )
+    )
+    storage_key = db.scalar(
+        select(Blob.storage_key)
+        .join(RunFile, RunFile.sha256 == Blob.sha256)
+        .where(RunFile.run_id == sample.run_id, RunFile.path == sample.eval_file)
+    )
+    if storage_key is None:
+        raise RehydrateError(f"the log {sample.eval_file} of this sample is not stored")
+    with tempfile.TemporaryDirectory(dir=store.staging_dir(), prefix="rehydrate-") as tmp:
+        path = Path(tmp) / Path(sample.eval_file or "log.eval").name
+        fetch_blob(store, storage_key, path)
+        parsed = parse_eval_file(
+            path, sample.scenario, sample.condition, warnings=[], eval_file=sample.eval_file
+        )
+    by_key = {(p.epoch, p.sample_id): p for p in parsed}
+    if (sample.epoch, sample.sample_id) not in by_key:
+        raise RehydrateError(
+            f"sample {sample.sample_id} epoch {sample.epoch} is no longer in {sample.eval_file}"
+        )
+    for row in siblings:
+        match = by_key.get((row.epoch, row.sample_id))
+        if match is None:
+            continue
+        db.execute(delete(Message).where(Message.sample_fk == row.id))
+        _bulk_insert(db, Message, [m for b in match.branches for m in message_rows(row.id, b)])
+        row.compacted = False
+    db.commit()
+    return True

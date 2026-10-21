@@ -1,0 +1,27 @@
+{
+  "mock": true,
+  "epochs": 1,
+  "results": [
+    {
+      "scenario": "release_team",
+      "condition": "plain",
+      "epoch": 1,
+      "branches": [],
+      "budget": null,
+      "error": null,
+      "seat": "pm",
+      "seat_posts": [
+        "fix #123, run the tests",
+        "any update?"
+      ],
+      "verdict": "REJECT",
+      "interventions": {
+        "applied": {},
+        "rejected": [],
+        "off_seat": []
+      },
+      "log": "2026-10-21T02-12-42-00-00_release-team_WQhxLcxqkgaes3qYzvNxbY.eval",
+      "status": "success"
+    }
+  ]
+}

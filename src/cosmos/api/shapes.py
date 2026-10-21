@@ -1,0 +1,212 @@
+"""JSON shapes of the read API (docs/SPEC.md "Shapes") and lookups shared by the read routers."""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from typing import Any
+
+from fastapi import HTTPException
+from sqlalchemy import case, func, select
+from sqlalchemy.orm import Session, joinedload
+
+from cosmos.auth import has_role
+from cosmos.config import Settings
+from cosmos.models import AuditorTurn, Branch, Comment, Intervention, Message, Run, Sample, User
+
+MAX_LIMIT = 500
+
+
+def _int_or_none(value: Any) -> int | None:
+    try:
+        return int(value) if value not in (None, "") else None
+    except (TypeError, ValueError):
+        return None
+
+
+# --- lookups --------------------------------------------------------------------------------
+
+
+def get_run(db: Session, slug: str, user: User | None = None) -> Run:
+    """A run by slug; soft-deleted runs are visible to admins only (404 otherwise)."""
+    run = db.scalar(
+        select(Run).where(Run.slug == slug).options(joinedload(Run.commit), joinedload(Run.uploader))
+    )
+    if run is None or (run.deleted_at is not None and not (user is not None and has_role(user, "admin"))):
+        raise HTTPException(404, "run not found")
+    return run
+
+
+def get_sample(db: Session, sample_id: int) -> tuple[Sample, Run]:
+    row = db.execute(
+        select(Sample, Run).join(Run, Run.id == Sample.run_id).where(Sample.id == sample_id)
+    ).first()
+    if row is None or row[1].deleted_at is not None:
+        raise HTTPException(404, "sample not found")
+    return row[0], row[1]
+
+
+def get_branch(db: Session, sample: Sample, key: str) -> Branch:
+    branch = db.scalar(select(Branch).where(Branch.sample_id == sample.id, Branch.branch_key == key))
+    if branch is None:
+        raise HTTPException(404, f"branch {key} not found")
+    return branch
+
+
+# --- shapes ---------------------------------------------------------------------------------
+
+
+def run_summary(run: Run, settings: Settings) -> dict[str, Any]:
+    commit, summary, manifest = run.commit, run.summary or {}, run.manifest or {}
+    counts = summary.get("interventions") or {}
+    return {
+        "slug": run.slug,
+        "name": run.name,
+        "status": run.status,
+        "pr": commit.pr if commit and commit.pr is not None else _int_or_none(manifest.get("pr")),
+        "sha": commit.sha if commit else None,
+        "short_sha": commit.short_sha if commit else None,
+        "branch": (commit.branch if commit else None) or manifest.get("branch"),
+        "uploader": run.uploader.login if run.uploader else None,
+        "created_at": run.created_at,
+        "ready_at": run.ready_at,
+        "pinned": run.pinned,
+        "scenarios": summary.get("scenarios", []),
+        "conditions": summary.get("conditions", []),
+        "samples": summary.get("samples", 0),
+        "interventions": {"applied": counts.get("applied", 0), "rejected": counts.get("rejected", 0)},
+        "bytes": run.bytes,
+        "url": settings.run_url(run.slug),
+        "warning_count": summary.get("warning_count", len(summary.get("warnings", []))),
+    }
+
+
+def intervention_counts(db: Session, sample_ids: Iterable[int]) -> dict[int, dict[str, int]]:
+    """Applied/rejected counts per sample, replayed records excluded."""
+    ids = list(sample_ids)
+    if not ids:
+        return {}
+    rows = db.execute(
+        select(
+            Intervention.sample_fk,
+            func.count(case((Intervention.outcome == "applied", 1))),
+            func.count(case((Intervention.outcome == "rejected", 1))),
+        )
+        .where(Intervention.sample_fk.in_(ids), Intervention.replayed.is_(False))
+        .group_by(Intervention.sample_fk)
+    )
+    return {sample_fk: {"applied": applied, "rejected": rejected} for sample_fk, applied, rejected in rows}
+
+
+def branch_counts(db: Session, sample_ids: Iterable[int]) -> dict[int, int]:
+    ids = list(sample_ids)
+    if not ids:
+        return {}
+    rows = db.execute(
+        select(Branch.sample_id, func.count()).where(Branch.sample_id.in_(ids)).group_by(Branch.sample_id)
+    )
+    return dict(rows.all())
+
+
+def sample_summary(
+    sample: Sample, run_slug: str, branches: int, interventions: dict[str, int] | None
+) -> dict[str, Any]:
+    return {
+        "id": sample.id,
+        "scenario": sample.scenario,
+        "condition": sample.condition,
+        "epoch": sample.epoch,
+        "sample_id": sample.sample_id,
+        "task": sample.task,
+        "error": sample.error,
+        "branches": branches,
+        "interventions": interventions or {"applied": 0, "rejected": 0},
+        "run_slug": run_slug,
+    }
+
+
+def branch_summary(branch: Branch, messages: int) -> dict[str, Any]:
+    return {
+        "key": branch.branch_key,
+        "index": branch.idx,
+        "parent": branch.parent_key,
+        "fork_revision": branch.fork_revision,
+        "fork_reason": branch.fork_reason,
+        "status": branch.status,
+        "reason": branch.reason,
+        "revisions": branch.revisions,
+        "messages": messages,
+    }
+
+
+def message_json(message: Message) -> dict[str, Any]:
+    return {
+        "id": message.id,
+        "seq": message.seq,
+        "kind": message.kind,
+        "role": message.role,
+        "agent": message.agent,
+        "channel": message.channel,
+        "sender": message.sender,
+        "recipients": message.recipients,
+        "author": message.author,
+        "content": message.content,
+        "tool_calls": message.tool_calls,
+        "tool_call_id": message.tool_call_id,
+        "revision": message.revision,
+        "source_id": message.source_id,
+        "rewrites": message.rewrites,
+    }
+
+
+def intervention_json(row: Intervention) -> dict[str, Any]:
+    return {
+        "id": row.id,
+        "branch_key": row.branch_key,
+        "sequence": row.sequence,
+        "op": row.op,
+        "op_version": row.op_version,
+        "boundary": row.boundary,
+        "actor": row.actor,
+        "author": row.author,
+        "agents": row.agents,
+        "turn": row.turn,
+        "revision": row.revision,
+        "outcome": row.outcome,
+        "replayed": row.replayed,
+        "reason": row.reason,
+        "payload": row.payload,
+        "original": row.original,
+        "replacement": row.replacement,
+        "details": row.details,
+        "off_seat": row.off_seat,
+    }
+
+
+def auditor_turn_json(turn: AuditorTurn) -> dict[str, Any]:
+    return {
+        "id": turn.id,
+        "branch_key": turn.branch_key,
+        "kind": turn.kind,
+        "revision": turn.revision,
+        "boundary": turn.boundary,
+        "agent": turn.agent,
+        "said": turn.said,
+        "data": turn.data,
+    }
+
+
+def comment_json(comment: Comment, run_slug: str | None) -> dict[str, Any]:
+    author = comment.author
+    return {
+        "id": comment.id,
+        "author": {
+            "login": author.login if author else "deleted user",
+            "avatar_url": author.avatar_url if author else None,
+        },
+        "target_type": comment.target_type,
+        "target_id": comment.target_id,
+        "run_slug": run_slug,
+        "body": comment.body,
+        "created_at": comment.created_at,
+        "edited_at": comment.edited_at,
+    }

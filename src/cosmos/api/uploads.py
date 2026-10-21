@@ -1,0 +1,347 @@
+"""Upload protocol: announce a run (manifest + file hashes), PUT missing blobs, finish to queue parsing."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import secrets
+import shutil
+import tempfile
+from base64 import b32encode
+from dataclasses import dataclass
+from pathlib import Path, PurePosixPath
+from typing import Any
+
+from fastapi import APIRouter, HTTPException, Request, Response
+from pydantic import BaseModel, Field
+from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
+
+from cosmos import jobs
+from cosmos.api.deps import BlobStoreDep
+from cosmos.auth import SettingsDep, UploadUser, utcnow
+from cosmos.config import Settings
+from cosmos.db import DbSession
+from cosmos.models import Blob, Commit, Run, RunFile, User
+from cosmos.scan import Hit, TooLarge, scan_file, scan_text
+from cosmos.storage import BlobStore, blob_key
+
+router = APIRouter(prefix="/api/uploads", tags=["uploads"])
+
+ALLOWED_SUFFIXES = (".eval", ".json", ".html")
+CONTENT_TYPES = {".eval": "application/zip", ".json": "application/json", ".html": "text/html"}
+
+
+class FileEntry(BaseModel):
+    path: str = Field(min_length=1, max_length=1024)
+    sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    size: int = Field(ge=0)
+
+
+class UploadCreate(BaseModel):
+    manifest: dict[str, Any] = Field(default_factory=dict)
+    files: list[FileEntry] = Field(min_length=1, max_length=50_000)
+
+
+# --- helpers --------------------------------------------------------------------------------
+
+
+def check_path(path: str) -> str:
+    """Validate an uploaded relative path; returns the normalised POSIX path or raises 400."""
+    pure = PurePosixPath(path)
+    if "\\" in path or pure.is_absolute() or any(part in ("", ".", "..") for part in path.split("/")):
+        raise HTTPException(400, f"invalid path {path!r}")
+    name = pure.name.lower()
+    if pure.suffix.lower() not in ALLOWED_SUFFIXES:
+        raise HTTPException(400, f"{path}: only {', '.join(ALLOWED_SUFFIXES)} files may be uploaded")
+    if name.startswith(".env") or name.endswith(".pem") or ("key" in name and pure.suffix.lower() != ".json"):
+        raise HTTPException(400, f"{path}: refusing a file that looks like a secret")
+    return str(pure)
+
+
+def file_kind(path: str) -> str:
+    name = PurePosixPath(path).name.lower()
+    if name == "manifest.json":
+        return "manifest"
+    if name.endswith(".eval"):
+        return "eval"
+    if name.endswith(".html"):
+        return "report"
+    if name.startswith("results"):
+        return "results"
+    if "findings" in name:
+        return "findings"
+    return "other"
+
+
+def new_slug() -> str:
+    return b32encode(secrets.token_bytes(5)).decode().lower()
+
+
+@dataclass
+class DiskUsage:
+    total: int
+    used: int
+    free: int
+
+    @property
+    def pct(self) -> float:
+        return round(self.used / self.total * 100, 2) if self.total else 0.0
+
+    def as_dict(self) -> dict[str, float | int]:
+        return {"total": self.total, "used": self.used, "free": self.free, "pct": self.pct}
+
+
+def disk_usage(path: Path) -> DiskUsage:
+    """Usage of the filesystem holding `path` (or its nearest existing ancestor)."""
+    path = Path(path).absolute()
+    while not path.exists() and path != path.parent:
+        path = path.parent
+    usage = shutil.disk_usage(path)
+    return DiskUsage(total=usage.total, used=usage.used, free=usage.free)
+
+
+def check_disk(settings: Settings) -> None:
+    usage = disk_usage(settings.blob_dir)
+    if usage.pct >= settings.disk_refuse_pct:
+        raise HTTPException(507, f"server disk is {usage.pct:.0f}% full; uploads are paused")
+
+
+def scan_for_secrets(path: Path, settings: Settings) -> Hit | None:
+    """The first secret in the file (zip members decompressed), or None; 413 for an oversized log."""
+    try:
+        return scan_file(path, max_unzipped=settings.max_log_bytes)
+    except TooLarge as exc:
+        raise HTTPException(
+            413, f"the log {exc}; this server parses logs up to {settings.max_log_mb} MB uncompressed"
+        ) from None
+
+
+def _refuse_secret(path: str, hit: Hit) -> HTTPException:
+    return HTTPException(422, f"{path}: contains a secret matching {hit.describe()}; refusing upload")
+
+
+def scan_stored_blobs(db: Session, store: BlobStore, settings: Settings, run: Run) -> None:
+    """Scan the run's stored blobs that were received before every file was scanned (dedup reuse)."""
+    rows = db.execute(
+        select(RunFile.path, Blob)
+        .join(Blob, Blob.sha256 == RunFile.sha256)
+        .where(RunFile.run_id == run.id, Blob.storage_key.is_not(None), Blob.scanned_at.is_(None))
+        .order_by(RunFile.path)
+    ).all()
+    done: set[str] = set()
+    for path, blob in rows:
+        if blob.sha256 in done:
+            continue
+        with store.local_file(blob.storage_key) as local:
+            hit = scan_for_secrets(local, settings)
+        if hit is not None:
+            raise _refuse_secret(path, hit)
+        blob.scanned_at = utcnow()
+        done.add(blob.sha256)
+
+
+def _int_or_none(value: Any, field: str) -> int | None:
+    if value in (None, ""):
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        raise HTTPException(400, f"manifest.{field} must be an integer") from None
+
+
+def _str_or_none(value: Any) -> str | None:
+    if value is None:
+        return None
+    return str(value).strip() or None
+
+
+def upsert_commit(db: Session, manifest: dict[str, Any]) -> Commit | None:
+    pr = _int_or_none(manifest.get("pr"), "pr")
+    sha = _str_or_none(manifest.get("sha"))
+    if sha is None:
+        return None
+    if not re.fullmatch(r"[0-9a-fA-F]{4,64}", sha):
+        raise HTTPException(400, "manifest.sha must be a hex git sha")
+    sha = sha.lower()
+    branch = _str_or_none(manifest.get("branch"))
+    message = _str_or_none(manifest.get("message") or manifest.get("commit_message"))
+    db.execute(
+        insert(Commit).values(sha=sha, short_sha=sha[:7]).on_conflict_do_nothing(index_elements=["sha"])
+    )
+    commit = db.scalars(select(Commit).where(Commit.sha == sha)).one()
+    commit.branch = commit.branch or branch
+    commit.pr = commit.pr if commit.pr is not None else pr
+    commit.message = commit.message or message
+    return commit
+
+
+def _run_for_upload(db: Session, slug: str, user: User) -> Run:
+    run = db.scalar(select(Run).where(Run.slug == slug, Run.deleted_at.is_(None)))
+    if run is None or (run.uploader_id != user.id and user.role != "admin"):
+        raise HTTPException(404, "upload not found")
+    return run
+
+
+def _missing(db: Session, run: Run) -> list[str]:
+    rows = db.scalars(
+        select(Blob.sha256)
+        .join(RunFile, RunFile.sha256 == Blob.sha256)
+        .where(RunFile.run_id == run.id, Blob.storage_key.is_(None))
+        .distinct()
+        .order_by(Blob.sha256)
+    )
+    return list(rows)
+
+
+# --- endpoints ------------------------------------------------------------------------------
+
+
+@router.post("", status_code=201)
+def create_upload(
+    body: UploadCreate,
+    user: UploadUser,
+    db: DbSession,
+    settings: SettingsDep,
+) -> dict:
+    check_disk(settings)
+    if label := scan_text(json.dumps(body.manifest, default=str)):
+        raise HTTPException(422, f"manifest: contains a secret matching pattern {label}; refusing upload")
+    files: dict[str, FileEntry] = {}
+    for entry in body.files:
+        path = check_path(entry.path)
+        if path in files:
+            raise HTTPException(400, f"duplicate path {path}")
+        files[path] = entry
+
+    sizes: dict[str, int] = {}
+    content_types: dict[str, str | None] = {}
+    for path, entry in files.items():
+        if sizes.setdefault(entry.sha256, entry.size) != entry.size:
+            raise HTTPException(400, f"{path}: same sha256 announced with different sizes")
+        content_types.setdefault(entry.sha256, CONTENT_TYPES.get(PurePosixPath(path).suffix.lower()))
+
+    commit = upsert_commit(db, body.manifest)
+    for sha, size in sizes.items():
+        db.execute(
+            insert(Blob)
+            .values(sha256=sha, size=size, content_type=content_types[sha])
+            .on_conflict_do_nothing(index_elements=["sha256"])
+        )
+    known = {b.sha256: b for b in db.scalars(select(Blob).where(Blob.sha256.in_(sizes)))}
+    for sha, size in sizes.items():
+        if known[sha].size != size:
+            raise HTTPException(400, f"blob {sha[:12]}… already exists with a different size")
+
+    slug = new_slug()
+    while db.scalar(select(Run.id).where(Run.slug == slug)) is not None:
+        slug = new_slug()
+    short = commit.short_sha if commit else None
+    name = _str_or_none(body.manifest.get("name")) or (
+        f"{commit.branch or 'detached'} @ {short}" if commit else f"run {slug}"
+    )
+    run = Run(
+        slug=slug,
+        commit_id=commit.id if commit else None,
+        uploader_id=user.id,
+        name=name,
+        status="uploading",
+        manifest=body.manifest,
+        bytes=sum(sizes.values()),
+    )
+    db.add(run)
+    db.flush()
+    for path, entry in files.items():
+        db.add(RunFile(run_id=run.id, path=path, sha256=entry.sha256, kind=file_kind(path)))
+    db.flush()
+    missing = _missing(db, run)
+    db.commit()
+    return {"run_slug": slug, "missing": missing, "url": settings.run_url(slug)}
+
+
+@router.put("/{slug}/blobs/{sha256}", status_code=204)
+async def put_blob(
+    slug: str,
+    sha256: str,
+    request: Request,
+    user: UploadUser,
+    db: DbSession,
+    settings: SettingsDep,
+    store: BlobStoreDep,
+) -> Response:
+    if not re.fullmatch(r"[0-9a-f]{64}", sha256):
+        raise HTTPException(400, "invalid sha256")
+
+    def load() -> tuple[Blob, list[str]]:
+        run = _run_for_upload(db, slug, user)
+        if run.status != "uploading":
+            raise HTTPException(409, f"run is {run.status}, not uploading")
+        paths = list(
+            db.scalars(select(RunFile.path).where(RunFile.run_id == run.id, RunFile.sha256 == sha256))
+        )
+        if not paths:
+            raise HTTPException(404, "this blob is not part of the upload")
+        blob = db.get(Blob, sha256)
+        assert blob is not None
+        return blob, paths
+
+    blob, paths = await run_in_threadpool(load)
+    if blob.storage_key is not None:
+        return Response(status_code=204)  # stored already; `finish` scans it if it never was
+    await run_in_threadpool(check_disk, settings)
+
+    fd, tmp_name = tempfile.mkstemp(dir=store.staging_dir(), prefix="upload-")
+    tmp = Path(tmp_name)
+    try:
+        digest = hashlib.sha256()
+        received = 0
+        with os.fdopen(fd, "wb") as fh:
+            async for chunk in request.stream():
+                received += len(chunk)
+                if received > blob.size:
+                    raise HTTPException(413, "body larger than the announced size")
+                digest.update(chunk)
+                fh.write(chunk)
+        if received != blob.size:
+            raise HTTPException(400, f"size mismatch: announced {blob.size}, received {received}")
+        if digest.hexdigest() != sha256:
+            raise HTTPException(400, "sha256 mismatch")
+        hit = await run_in_threadpool(scan_for_secrets, tmp, settings)
+        if hit is not None:
+            raise _refuse_secret(paths[0], hit)
+
+        def store_blob() -> None:
+            key = blob_key(sha256)
+            store.put_file(key, tmp)
+            blob.storage_key = key
+            blob.scanned_at = utcnow()
+            db.commit()
+
+        await run_in_threadpool(store_blob)
+    finally:
+        tmp.unlink(missing_ok=True)
+    return Response(status_code=204)
+
+
+@router.post("/{slug}/finish")
+def finish_upload(
+    slug: str,
+    user: UploadUser,
+    db: DbSession,
+    settings: SettingsDep,
+    store: BlobStoreDep,
+) -> dict:
+    run = _run_for_upload(db, slug, user)
+    if run.status == "uploading":
+        missing = _missing(db, run)
+        if missing:
+            raise HTTPException(409, f"{len(missing)} blob(s) still missing")
+        scan_stored_blobs(db, store, settings, run)
+        run.status = "queued"
+        jobs.enqueue(db, jobs.PARSE, run.id)
+        db.commit()
+    return {"run_slug": run.slug, "status": run.status, "url": settings.run_url(run.slug)}

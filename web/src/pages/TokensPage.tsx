@@ -1,0 +1,148 @@
+import { useState, type FormEvent } from "react";
+import { api, type ApiToken } from "../api";
+import { CopyButton } from "../components/CopyButton";
+import { Async, Empty } from "../components/States";
+import { useAsync, useDocumentTitle, useMe } from "../hooks";
+import { formatDate, timeAgo } from "../lib/format";
+
+export function TokensPage() {
+  useDocumentTitle("API tokens");
+  const me = useMe();
+  const tokens = useAsync(() => api.tokens(), []);
+  const [name, setName] = useState("");
+  const [scope, setScope] = useState<ApiToken["scope"]>("full");
+  const [created, setCreated] = useState<{ name: string; token: string }>();
+  const [error, setError] = useState<string>();
+  const [busy, setBusy] = useState(false);
+
+  const create = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!name.trim()) return;
+    setBusy(true);
+    setError(undefined);
+    try {
+      const res = await api.createToken(name.trim(), scope);
+      setCreated({ name: res.name, token: res.token });
+      setName("");
+      tokens.reload();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const revoke = async (token: ApiToken) => {
+    if (!window.confirm(`Revoke "${token.name}"? Anything using it stops working.`)) return;
+    try {
+      await api.revokeToken(token.id);
+      tokens.reload();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  return (
+    <div className="page page-narrow">
+      <div className="page-head">
+        <h1>API tokens</h1>
+      </div>
+      <p className="muted">
+        Tokens let the <code>cosmos</code> CLI and CI upload runs. A <strong>full</strong> token can do anything you can; an <strong>upload</strong> token can only upload.
+      </p>
+      <form className="panel token-form" onSubmit={create}>
+        <h2 className="panel-title">New token</h2>
+        <div className="filters">
+          <label className="field grow">
+            <span className="field-label">Name</span>
+            <input value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. laptop, ma-auto-evals CI" maxLength={100} required />
+          </label>
+          <label className="field">
+            <span className="field-label">Scope</span>
+            <select value={scope} onChange={(e) => setScope(e.target.value as ApiToken["scope"])}>
+              <option value="full">full</option>
+              <option value="upload" disabled={me?.role === "viewer"}>
+                upload
+              </option>
+            </select>
+          </label>
+          <button type="submit" className="btn btn-primary btn-small field-btn" disabled={busy || !name.trim()}>
+            {busy ? "Creating…" : "Create token"}
+          </button>
+        </div>
+        {error ? (
+          <p className="error-text" role="alert">
+            {error}
+          </p>
+        ) : null}
+        {created ? (
+          <div className="token-once" role="status">
+            <p>
+              <strong>{created.name}</strong>: copy this token now. It is not shown again.
+            </p>
+            <div className="token-value">
+              <code>{created.token}</code>
+              <CopyButton text={created.token} />
+            </div>
+            <p className="small muted">
+              Use it with <code>cosmos login --url {window.location.origin} --token …</code> or as <code>COSMOS_TOKEN</code> in CI.
+            </p>
+          </div>
+        ) : null}
+      </form>
+      <section className="panel" aria-labelledby="tokens-heading">
+        <h2 id="tokens-heading" className="panel-title">
+          Active tokens
+        </h2>
+        <Async state={tokens} rows={3}>
+          {({ items }) =>
+            items.length ? (
+              <div className="table-wrap">
+                <table className="table">
+                  <thead>
+                    <tr>
+                      <th scope="col">Name</th>
+                      <th scope="col" className="hide-sm">
+                        Token
+                      </th>
+                      <th scope="col">Scope</th>
+                      <th scope="col" className="hide-sm">
+                        Created
+                      </th>
+                      <th scope="col">Last used</th>
+                      <th scope="col">
+                        <span className="sr-only">Actions</span>
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {items.map((t) => (
+                      <tr key={t.id}>
+                        <td>{t.name}</td>
+                        <td className="mono small hide-sm">cos_{t.prefix}_…</td>
+                        <td>
+                          <span className="badge">{t.scope}</span>
+                        </td>
+                        <td className="small hide-sm" title={formatDate(t.created_at)}>
+                          {timeAgo(t.created_at)}
+                        </td>
+                        <td className="small">{t.last_used_at ? timeAgo(t.last_used_at) : <span className="muted">never</span>}</td>
+                        <td className="num">
+                          <button type="button" className="btn btn-danger btn-small" onClick={() => revoke(t)}>
+                            Revoke
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <Empty title="No tokens yet." />
+            )
+          }
+        </Async>
+      </section>
+    </div>
+  );
+}

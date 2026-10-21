@@ -1,0 +1,195 @@
+# Deploying cosmos on helos-cloud (Coolify)
+
+How the first cosmos server runs at `https://cosmos.danhelo.com` as its own Coolify project on helos-cloud.
+
+What this guide assumes about the box, and nothing more:
+
+- Coolify 4.4.6 manages it; its Traefik v3.6 proxy owns ports 80/443 and issues TLS certificates.
+- `ufw` allows only 22, 80 and 443. cosmos publishes no host ports, so nothing changes there.
+- About 89 GB of free disk, shared with other stacks.
+- Other stacks run their own Postgres. cosmos brings its own `db` container and never touches theirs.
+
+## 0. Before you start
+
+- The `Danhelo/cosmos` repository is on GitHub with this `deploy/` folder on `main`.
+- You can log into the Coolify dashboard as an admin, and SSH into the box for the backup step.
+- You control DNS for `danhelo.com`.
+
+## 1. DNS
+
+Create an `A` record `cosmos.danhelo.com` → the server's public IPv4 (and `AAAA` if the box has IPv6).
+If the zone is on Cloudflare, start with the record set to **DNS only** (grey cloud) so Traefik can
+complete the Let's Encrypt HTTP challenge; you can turn proxying on later with SSL mode **Full (strict)**.
+
+Check: `dig +short cosmos.danhelo.com` returns the server IP.
+
+## 2. GitHub OAuth app
+
+1. GitHub → **Settings → Developer settings → OAuth Apps → New OAuth App** (on Daniel's account).
+2. Fill in:
+   - Application name: `cosmos`
+   - Homepage URL: `https://cosmos.danhelo.com`
+   - Authorization callback URL: `https://cosmos.danhelo.com/auth/callback`
+3. **Register application**, then **Generate a new client secret**. Keep the client ID and secret for
+   step 5.
+
+Access works through `COSMOS_ACCESS_REPO=wlanderson0/ma-auto-evals`: anyone who can read that repository
+may log in, re-checked hourly. Because that repository is private, the GitHub consent screen asks each
+user for the `repo` scope; cosmos only uses it to call `GET /repos/wlanderson0/ma-auto-evals`.
+
+## 3. Create the Coolify project and resource
+
+1. **Projects → + Add**: name `cosmos`, description "eval sharing platform". Open its `production`
+   environment.
+2. **+ New → Private Repository (with GitHub App)** and pick the GitHub App source that can see
+   `Danhelo/cosmos` (if none can, add the repository to the app's installation on GitHub first). If the
+   repository is public you can use **Public Repository** with `https://github.com/Danhelo/cosmos` instead.
+3. Repository `Danhelo/cosmos`, branch `main`, **Build Pack: Docker Compose**.
+4. Set:
+   - **Base Directory:** `/deploy`
+   - **Docker Compose Location:** `/docker-compose.yml`
+
+   The base directory matters: Coolify runs compose with the base directory as the project directory, and
+   `docker-compose.yml` builds the image from `..` (the repo root) and reads `.env` from `deploy/`.
+5. **Continue**. Coolify parses the file and lists the services `web`, `worker`, `db` and `caddy`.
+
+## 4. Domain
+
+In the resource's **General** tab, under the services:
+
+- **web → Domains:** `https://cosmos.danhelo.com:8000`
+
+  The `:8000` suffix tells Coolify which container port to send traffic to; visitors still use 443.
+  Coolify generates the Traefik labels (router, TLS via Let's Encrypt, HTTP→HTTPS redirect) from this field.
+- **worker**, **db**, **caddy:** leave the domain empty.
+
+Do not use the `caddy` service on this box: it sits behind the `caddy` compose profile, so `docker compose
+up` (which Coolify runs) never starts it, and Traefik keeps 80/443. Do not add `ports:` to any service.
+
+Save.
+
+## 5. Environment variables
+
+In **Environment Variables**, Coolify has already listed every `${VAR}` it found in the compose file. Set
+these (mark the secrets as **Is Secret** where the UI offers it; leave **Build Variable** unchecked):
+
+| Variable | Value |
+| --- | --- |
+| `POSTGRES_PASSWORD` | `openssl rand -hex 24` (hex only: it goes into a URL) |
+| `COSMOS_PUBLIC_URL` | `https://cosmos.danhelo.com` |
+| `COSMOS_SECRET_KEY` | `openssl rand -hex 32` (required; changing it later logs everyone out) |
+| `COSMOS_GITHUB_CLIENT_ID` | from step 2 |
+| `COSMOS_GITHUB_CLIENT_SECRET` | from step 2 |
+| `COSMOS_ACCESS_REPO` | `wlanderson0/ma-auto-evals` |
+| `COSMOS_ADMIN_LOGINS` | `Danhelo` (comma-separate more logins) |
+| `COSMOS_DEV_LOGIN` | `false` |
+
+Leave the rest at their defaults (`COSMOS_STORAGE=disk`, `COSMOS_RETENTION_DAYS=90`,
+`COSMOS_DISK_WARN_PCT=70`, `COSMOS_DISK_REFUSE_PCT=90`, `COSMOS_MAX_LOG_MB=512`, `COSMOS_ALLOWED_HOSTS`
+empty: the host of `COSMOS_PUBLIC_URL` is accepted, and Traefik forwards the original Host header). No
+Traefik compress middleware is needed: the app gzips its own responses. Do not set `COMPOSE_PROJECT_NAME`, `COMPOSE_FILE`
+or `COSMOS_IMAGE` here: Coolify names the project after the resource UUID and builds the image from the
+repository. The full list with explanations is in `deploy/.env.example`.
+
+Note on the disk guard: the percentages are of the filesystem holding the blob volume, which is shared with
+the other stacks. With 89 GB free, 70% used will be reached by whatever fills the disk first, not only by
+cosmos; the admin page shows the numbers.
+
+## 6. Deploy
+
+Press **Deploy**. Coolify clones the repo, builds the image natively on the ARM64 box (`docker compose
+build`, a few minutes the first time) and starts the stack. Watch the deployment log; then:
+
+- `db` becomes healthy, `web` and `worker` run migrations (serialised by a Postgres advisory lock) and start.
+- `web` turns healthy via the image's `/healthz` check; `worker` has no health check (it serves no HTTP).
+
+Check from anywhere:
+
+```bash
+curl -fsS https://cosmos.danhelo.com/healthz      # {"ok":true}
+```
+
+Enable **Auto Deploy** (General → Advanced) if you want every push to `main` to redeploy; the GitHub App
+delivers the webhook.
+
+## 7. First admin
+
+Open `https://cosmos.danhelo.com`, **Log in with GitHub**, approve the app. Because `Danhelo` is in
+`COSMOS_ADMIN_LOGINS`, that account gets the admin role on login.
+
+Alternative, or to promote someone later without a redeploy: open the **Terminal** tab in Coolify, pick the
+`web` container and run
+
+```bash
+cosmos create-admin <github-login>
+```
+
+Then create an upload-scope token under **Settings → Tokens** for CI (see `docs/ci-upload.md`) and a
+personal token for `cosmos login`.
+
+## 8. Backups
+
+The stack's data lives in two Docker volumes Coolify created for the resource: `<uuid>_db` (Postgres) and
+`<uuid>_blobs` (uploaded files, the source of truth). `deploy/backup.sh` dumps the first and copies the
+second. Run it from root's cron on the host.
+
+1. SSH in and put the script somewhere stable:
+
+   ```bash
+   sudo mkdir -p /opt/cosmos
+   sudo curl -fsSL -o /opt/cosmos/backup.sh \
+     https://raw.githubusercontent.com/Danhelo/cosmos/main/deploy/backup.sh
+   sudo chmod 755 /opt/cosmos/backup.sh
+   ```
+
+   (For a private repository, copy `deploy/backup.sh` over with `scp` instead.) It needs `bash`, `flock`,
+   `rsync` and `docker` on the host, plus `rclone` if you use an rclone target.
+
+2. Find the compose project name Coolify uses (the resource UUID):
+
+   ```bash
+   docker ps --format '{{.Names}}' | grep -E '^(db|web)-'
+   docker inspect -f '{{index .Config.Labels "com.docker.compose.project"}}' <the db-... container>
+   ```
+
+3. Write the settings:
+
+   ```bash
+   sudo tee /etc/cosmos-backup.env >/dev/null <<'EOF'
+   BACKUP_COMPOSE_PROJECT=<uuid from step 2>
+   BACKUP_DIR=/var/backups/cosmos
+   BACKUP_KEEP=14
+   # Off-box target, once decided, e.g. rclone to Oracle Object Storage or rsync to another host:
+   #BACKUP_REMOTE=rclone:oci:cosmos-backups
+   #BACKUP_REMOTE=backup@other-host:/srv/backups/cosmos
+   EOF
+   sudo chmod 600 /etc/cosmos-backup.env
+   ```
+
+   Without `BACKUP_REMOTE` the script also mirrors the blobs into `/var/backups/cosmos/blobs`, which
+   doubles their disk use on the same disk the other stacks share. Until an off-box target exists, either
+   accept that while the blob volume is small (check with `du -sh` on the path from
+   `docker volume inspect -f '{{.Mountpoint}}' <uuid>_blobs`), or add `BACKUP_SKIP_BLOBS=true` to keep only
+   the (small) database dumps.
+
+4. Try it once, then schedule it nightly:
+
+   ```bash
+   sudo /opt/cosmos/backup.sh /etc/cosmos-backup.env
+   echo '17 3 * * * root /opt/cosmos/backup.sh /etc/cosmos-backup.env >> /var/log/cosmos-backup.log 2>&1' \
+     | sudo tee /etc/cron.d/cosmos-backup
+   ```
+
+Restore steps are in `docs/self-hosting.md` (Backups). The compose project UUID stays the same across
+redeploys, so the cron entry keeps working; it changes only if the resource is deleted and recreated.
+
+## Operations cheat sheet
+
+| Task | How |
+| --- | --- |
+| Logs | Coolify → resource → **Logs** (per service), or `docker logs -f web-<uuid>` |
+| Shell / admin commands | Coolify **Terminal** → `web` → `cosmos reindex`, `cosmos compact`, `cosmos create-admin X` |
+| Redeploy a fix | push to `main` (auto deploy) or **Redeploy** |
+| Roll back | redeploy an earlier commit (General → set the commit SHA, or revert on `main`) |
+| Disk use | cosmos **Admin** page; on the host `docker system df -v` |
+| Stop everything | Coolify → **Stop**; volumes and data stay |

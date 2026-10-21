@@ -1,0 +1,264 @@
+import { Link } from "react-router-dom";
+import { api, type RunSummary } from "../api";
+import { Counts, RunStatusBadge } from "../components/Badges";
+import { DebouncedInput } from "../components/DebouncedInput";
+import { Pager } from "../components/Pager";
+import { Async, Empty } from "../components/States";
+import { useUrlFilters } from "../components/useUrlFilters";
+import { useAsync, useDocumentTitle, useMediaQuery } from "../hooks";
+import { activeCount, normalizePr, toggleValue } from "../lib/filters";
+import { plural, timeAgo, truncate } from "../lib/format";
+
+const KEYS = ["pr", "sha", "scenario", "condition", "status", "has_rejected", "pinned", "q", "offset"] as const;
+const LIMIT = 50;
+const STATUSES = ["ready", "parsing", "queued", "uploading", "failed"];
+
+function PrList({ pr, onSelect }: { pr?: string; onSelect: (pr?: string) => void }) {
+  const prs = useAsync(() => api.prs(), []);
+  // On narrow screens the list would push the runs below the fold: a select instead.
+  const narrow = useMediaQuery("(max-width: 860px)");
+  return (
+    <section className="side-section" aria-labelledby="prs-heading">
+      <h2 id="prs-heading" className={`side-heading${narrow ? " sr-only" : ""}`}>
+        Pull requests
+      </h2>
+      <Async state={prs} rows={narrow ? 1 : 3}>
+        {({ items }) =>
+          narrow ? (
+            <select className="pr-select" aria-label="Pull request" value={pr ?? ""} onChange={(e) => onSelect(e.target.value || undefined)}>
+              <option value="">All pull requests</option>
+              {pr && !items.some((p) => String(p.pr) === pr) ? <option value={pr}>#{pr}</option> : null}
+              {items.map((p) => (
+                <option key={p.pr} value={String(p.pr)}>
+                  #{p.pr} · {plural(p.commits, "commit")} · {timeAgo(p.last_run_at)}
+                </option>
+              ))}
+            </select>
+          ) : (
+          <ul className="pick-list">
+            <li>
+              <button type="button" className={!pr ? "active" : ""} aria-pressed={!pr} onClick={() => onSelect(undefined)}>
+                <span>All runs</span>
+              </button>
+            </li>
+            {items.map((p) => (
+              <li key={p.pr}>
+                <button type="button" className={pr === String(p.pr) ? "active" : ""} aria-pressed={pr === String(p.pr)} onClick={() => onSelect(String(p.pr))}>
+                  <span className="mono">#{p.pr}</span>
+                  <span className="muted small">
+                    {plural(p.commits, "commit")} · {timeAgo(p.last_run_at)}
+                  </span>
+                </button>
+              </li>
+            ))}
+            {!items.length ? <li className="muted small pad">No PRs yet.</li> : null}
+          </ul>
+          )
+        }
+      </Async>
+    </section>
+  );
+}
+
+function CommitList({ pr, sha, onSelect }: { pr: string; sha?: string; onSelect: (sha?: string) => void }) {
+  const commits = useAsync(() => api.commits({ pr, limit: 100 }), [pr]);
+  return (
+    <section className="side-section" aria-labelledby="commits-heading">
+      <h2 id="commits-heading" className="side-heading">
+        Commits in #{pr}
+      </h2>
+      <Async state={commits} rows={3}>
+        {({ items }) => (
+          <ul className="pick-list">
+            {items.map((c) => (
+              <li key={c.sha}>
+                <button type="button" className={sha === c.sha ? "active" : ""} aria-pressed={sha === c.sha} onClick={() => onSelect(toggleValue(sha, c.sha))} title={c.message ?? c.sha}>
+                  <span>
+                    <span className="mono">{c.short_sha}</span> <span className="muted small">{plural(c.runs, "run")}</span>
+                  </span>
+                  <span className="small clip">{c.message ? truncate(c.message, 60) : <span className="muted">no message</span>}</span>
+                </button>
+              </li>
+            ))}
+            {!items.length ? <li className="muted small pad">No commits.</li> : null}
+          </ul>
+        )}
+      </Async>
+    </section>
+  );
+}
+
+function RunRow({ run }: { run: RunSummary }) {
+  return (
+    <tr>
+      <td className="hide-sm">
+        <RunStatusBadge status={run.status} />
+      </td>
+      <td className="cell-main">
+        <Link to={`/runs/${run.slug}`} className="row-link">
+          {run.pinned ? (
+            <span className="pin" title="Pinned" aria-label="Pinned">
+              ●
+            </span>
+          ) : null}
+          {run.name ?? <span className="mono">{run.slug}</span>}
+        </Link>
+        <span className="show-sm">
+          {" "}
+          <RunStatusBadge status={run.status} />
+        </span>
+        {run.warning_count ? (
+          <span className="badge badge-warn" title="The parser skipped or could not attribute some events; open the run for details">
+            {plural(run.warning_count, "warning")}
+          </span>
+        ) : null}
+        <div className="muted small">
+          <span className="mono">{run.slug}</span>
+          {run.scenarios.length ? ` · ${plural(run.scenarios.length, "scenario")} × ${plural(run.conditions.length, "condition")}` : ""}
+        </div>
+      </td>
+      <td className="hide-sm">
+        {run.pr ? <span className="mono">#{run.pr}</span> : <span className="muted">–</span>}
+        <div className="muted small mono">{run.short_sha ?? ""}</div>
+      </td>
+      <td className="hide-sm clip-cell">
+        <span className="small" title={run.branch ?? ""}>
+          {run.branch ?? "–"}
+        </span>
+      </td>
+      <td className="num hide-sm">{run.samples || <span className="muted">–</span>}</td>
+      <td className="num">
+        <Counts applied={run.interventions.applied} rejected={run.interventions.rejected} />
+      </td>
+      <td className="hide-sm small">{run.uploader ?? "–"}</td>
+      <td className="small nowrap" title={run.created_at}>
+        {timeAgo(run.created_at)}
+      </td>
+    </tr>
+  );
+}
+
+export function RunsPage() {
+  useDocumentTitle("Runs");
+  const [filters, set] = useUrlFilters(KEYS);
+  const offset = Number(filters.offset ?? 0);
+  const pr = normalizePr(filters.pr);
+  const query = { ...filters, pr: pr ?? undefined };
+  const runs = useAsync(() => api.runs({ ...query, limit: LIMIT, offset }), [JSON.stringify(query)]);
+  const options = (pick: (r: RunSummary) => string[]) => [...new Set((runs.data?.items ?? []).flatMap(pick))].sort();
+  const scenarios = options((r) => r.scenarios);
+  const conditions = options((r) => r.conditions);
+  if (filters.scenario && !scenarios.includes(filters.scenario)) scenarios.push(filters.scenario);
+  if (filters.condition && !conditions.includes(filters.condition)) conditions.push(filters.condition);
+
+  return (
+    <div className="page page-split">
+      <aside className="sidebar">
+        <PrList pr={pr ?? undefined} onSelect={(next) => set({ pr: next, sha: undefined })} />
+        {pr ? <CommitList pr={pr} sha={filters.sha} onSelect={(sha) => set({ sha })} /> : null}
+      </aside>
+      <section className="content" aria-labelledby="runs-heading">
+        <div className="page-head">
+          <h1 id="runs-heading">
+            Runs
+            {pr ? <span className="muted"> · PR #{pr}</span> : null}
+            {filters.sha ? <span className="muted mono"> · {filters.sha.slice(0, 7)}</span> : null}
+          </h1>
+          {runs.data ? <span className="muted small">{runs.data.total} total</span> : null}
+        </div>
+        {pr === null ? (
+          <div className="notice notice-warn" role="status">
+            “{filters.pr}” is not a PR number, so it is ignored.{" "}
+            <button type="button" className="btn btn-ghost btn-small" onClick={() => set({ pr: undefined })}>
+              Clear it
+            </button>
+          </div>
+        ) : null}
+        <div className="filters" role="group" aria-label="Filter runs">
+          <DebouncedInput type="search" aria-label="Filter by name, slug or branch" placeholder="Filter by name, slug, branch…" value={filters.q ?? ""} onCommit={(q) => set({ q }, true)} className="grow" />
+          <select aria-label="Scenario" value={filters.scenario ?? ""} onChange={(e) => set({ scenario: e.target.value })}>
+            <option value="">All scenarios</option>
+            {scenarios.map((s) => (
+              <option key={s}>{s}</option>
+            ))}
+          </select>
+          <select aria-label="Condition" value={filters.condition ?? ""} onChange={(e) => set({ condition: e.target.value })}>
+            <option value="">All conditions</option>
+            {conditions.map((s) => (
+              <option key={s}>{s}</option>
+            ))}
+          </select>
+          <select aria-label="Status" value={filters.status ?? ""} onChange={(e) => set({ status: e.target.value })}>
+            <option value="">Any status</option>
+            {STATUSES.map((s) => (
+              <option key={s}>{s}</option>
+            ))}
+          </select>
+          <label className="check">
+            <input type="checkbox" checked={filters.has_rejected === "true"} onChange={(e) => set({ has_rejected: e.target.checked ? "true" : undefined })} />
+            Has rejected ops
+          </label>
+          <label className="check">
+            <input type="checkbox" checked={filters.pinned === "true"} onChange={(e) => set({ pinned: e.target.checked ? "true" : undefined })} />
+            Pinned
+          </label>
+          {activeCount(filters) ? (
+            <button type="button" className="btn btn-ghost btn-small" onClick={() => set(Object.fromEntries(KEYS.map((k) => [k, undefined])))}>
+              Clear
+            </button>
+          ) : null}
+        </div>
+        <Async state={runs} rows={8}>
+          {({ items, total }) =>
+            items.length ? (
+              <>
+                <div className="table-wrap">
+                  <table className="table">
+                    <thead>
+                      <tr>
+                        <th scope="col" className="hide-sm">
+                          Status
+                        </th>
+                        <th scope="col">Run</th>
+                        <th scope="col" className="hide-sm">
+                          PR / commit
+                        </th>
+                        <th scope="col" className="hide-sm">
+                          Branch
+                        </th>
+                        <th scope="col" className="num hide-sm">
+                          Samples
+                        </th>
+                        <th scope="col" className="num" title="applied / rejected interventions">
+                          Ops ✓/✗
+                        </th>
+                        <th scope="col" className="hide-sm">
+                          Uploader
+                        </th>
+                        <th scope="col">Uploaded</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {items.map((run) => (
+                        <RunRow key={run.slug} run={run} />
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                <Pager offset={offset} limit={LIMIT} total={total} onChange={(o) => set({ offset: String(o) })} />
+              </>
+            ) : (
+              <Empty title={activeCount(filters) ? "No runs match these filters." : "No runs uploaded yet."}>
+                {activeCount(filters) ? null : (
+                  <p>
+                    Upload one with <code>cosmos upload path/to/run</code>.
+                  </p>
+                )}
+              </Empty>
+            )
+          }
+        </Async>
+      </section>
+    </div>
+  );
+}

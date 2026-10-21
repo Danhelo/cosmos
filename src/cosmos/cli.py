@@ -1,0 +1,677 @@
+"""`cosmos` command line: upload runs to a cosmos server, and run/administer the server itself.
+
+`upload`, `import-drive` and `login` are plain HTTP clients and never import server modules; the server
+commands import them lazily so the client works from a minimal install.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+from collections.abc import Iterator
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Annotated, Any, NoReturn
+
+import httpx
+import typer
+
+from cosmos.scan import scan_file, scan_text
+
+app = typer.Typer(
+    name="cosmos",
+    help="Share and browse ma-auto-evals runs.",
+    no_args_is_help=True,
+    add_completion=False,
+    pretty_exceptions_enable=False,
+)
+
+ALLOWED_SUFFIXES = (".eval", ".json", ".html")
+SKIPPED_DIRS = frozenset({".git", "__pycache__", "node_modules", ".venv"})
+CHUNK = 1024 * 1024
+TIMEOUT = httpx.Timeout(30.0, read=300.0, write=300.0)
+
+
+class CliError(Exception):
+    """A user-facing failure: printed as `error: <message>` and exits 1."""
+
+
+def _fail(message: str) -> NoReturn:
+    raise CliError(message)
+
+
+def _echo_err(message: str) -> None:
+    typer.echo(message, err=True)
+
+
+# --- config ---------------------------------------------------------------------------------
+
+
+def config_path() -> Path:
+    if env := os.environ.get("COSMOS_CONFIG"):
+        return Path(env).expanduser()
+    base = os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config"
+    return Path(base) / "cosmos" / "config.json"
+
+
+def load_config() -> dict[str, str]:
+    path = config_path()
+    try:
+        data = json.loads(path.read_text())
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError) as exc:
+        _fail(f"cannot read {path}: {exc}")
+    return {k: str(v) for k, v in data.items() if isinstance(v, str)} if isinstance(data, dict) else {}
+
+
+def save_config(data: dict[str, str]) -> Path:
+    """Write the config atomically with mode 0600 (the directory gets 0700)."""
+    path = config_path()
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    tmp = path.with_name(path.name + ".tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as fh:
+        json.dump(data, fh, indent=2)
+        fh.write("\n")
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, path)
+    return path
+
+
+def resolve_server(url: str | None, token: str | None) -> tuple[str, str]:
+    config = load_config()
+    url = url or os.environ.get("COSMOS_URL") or config.get("url")
+    token = token or os.environ.get("COSMOS_TOKEN") or config.get("token")
+    if not url:
+        _fail("no server URL: pass --url, set COSMOS_URL or run `cosmos login --url URL`")
+    if not token:
+        _fail("no API token: pass --token, set COSMOS_TOKEN or run `cosmos login`")
+    return url.rstrip("/"), token
+
+
+# --- collecting and checking files ----------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class LocalFile:
+    path: str  # POSIX path relative to the run dir
+    abspath: Path
+    size: int
+    sha256: str
+
+
+@dataclass
+class Collected:
+    files: list[LocalFile] = field(default_factory=list)
+    skipped: list[str] = field(default_factory=list)
+
+    @property
+    def total_bytes(self) -> int:
+        return sum(f.size for f in self.files)
+
+
+def looks_like_secret_file(name: str) -> bool:
+    """Names refused outright: `.env*`, `*.pem`, and anything with `key` in it that isn't JSON."""
+    lower = name.lower()
+    return (
+        lower.startswith(".env") or lower.endswith(".pem") or ("key" in lower and not lower.endswith(".json"))
+    )
+
+
+def scan_for_secrets(path: Path) -> str | None:
+    """Where and which secret pattern the file contains (`.eval` members decompressed), or None.
+
+    Never returns the matched text.
+    """
+    hit = scan_file(path)
+    return hit.describe() if hit else None
+
+
+def sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as fh:
+        while chunk := fh.read(CHUNK):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _walk(root: Path) -> Iterator[Path]:
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = sorted(d for d in dirnames if d not in SKIPPED_DIRS)
+        for name in sorted(filenames):
+            yield Path(dirpath) / name
+
+
+def collect_files(run_dir: Path) -> Collected:
+    """Pick uploadable files, refuse secret-looking names and scan text files for provider keys.
+
+    Raises CliError naming the file and the pattern; the secret itself is never included.
+    """
+    result = Collected()
+    for abspath in _walk(run_dir):
+        rel = abspath.relative_to(run_dir).as_posix()
+        if abspath.is_symlink() or not abspath.is_file():
+            result.skipped.append(rel)
+            continue
+        suffix = abspath.suffix.lower()
+        if looks_like_secret_file(abspath.name):
+            if suffix in ALLOWED_SUFFIXES:
+                _fail(f"{rel}: file name looks like a secret (.env*, *.pem, *key*); refusing to upload")
+            result.skipped.append(rel)
+            continue
+        if suffix not in ALLOWED_SUFFIXES:
+            result.skipped.append(rel)
+            continue
+        if (found := scan_for_secrets(abspath)) is not None:
+            _fail(f"{rel}: contains something matching secret {found}; refusing to upload")
+        result.files.append(LocalFile(rel, abspath, abspath.stat().st_size, sha256_file(abspath)))
+    return result
+
+
+# --- manifest -------------------------------------------------------------------------------
+
+
+def _git(args: list[str], cwd: Path) -> str | None:
+    try:
+        out = subprocess.run(
+            ["git", *args], cwd=cwd, capture_output=True, text=True, timeout=15, check=True
+        ).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return out or None
+
+
+def git_info(cwd: Path) -> dict[str, Any]:
+    """sha/branch/message/dirty of the git checkout at `cwd`; {} when it isn't one."""
+    sha = _git(["rev-parse", "HEAD"], cwd)
+    if sha is None:
+        return {}
+    info: dict[str, Any] = {"sha": sha}
+    branch = _git(["rev-parse", "--abbrev-ref", "HEAD"], cwd)
+    if branch and branch != "HEAD":
+        info["branch"] = branch
+    if message := _git(["log", "-1", "--format=%s"], cwd):
+        info["message"] = message
+    status = _git(["status", "--porcelain", "--untracked-files=no"], cwd)
+    info["dirty"] = bool(status)
+    return info
+
+
+def github_env_info() -> dict[str, Any]:
+    """PR number and head branch from GitHub Actions' environment, when present."""
+    info: dict[str, Any] = {}
+    if match := re.fullmatch(r"refs/pull/(\d+)/(?:merge|head)", os.environ.get("GITHUB_REF", "")):
+        info["pr"] = int(match.group(1))
+    if head := os.environ.get("GITHUB_HEAD_REF"):
+        info["branch"] = head
+    return info
+
+
+def read_manifest(run_dir: Path) -> dict[str, Any] | None:
+    path = run_dir / "manifest.json"
+    if not path.is_file():
+        return None
+    try:
+        data = json.loads(path.read_text())
+    except (OSError, ValueError) as exc:
+        _fail(f"manifest.json is not valid JSON: {exc}")
+    if not isinstance(data, dict):
+        _fail("manifest.json must contain a JSON object")
+    return data
+
+
+def _same_commit(a: str, b: str) -> bool:
+    """Whether two (possibly abbreviated) SHAs name the same commit."""
+    a, b = a.strip().lower(), b.strip().lower()
+    return bool(a and b) and (a.startswith(b) or b.startswith(a))
+
+
+def build_manifest(
+    run_dir: Path,
+    *,
+    pr: int | None,
+    sha: str | None,
+    branch: str | None,
+    name: str | None,
+    use_git: bool = True,
+    source: str = "cli",
+) -> dict[str, Any]:
+    """manifest.json if present, else (and to fill gaps) git in the cwd; explicit options always win."""
+    manifest = read_manifest(run_dir) or {}
+    fallback: dict[str, Any] = {}
+    if use_git and not (manifest.get("sha") and manifest.get("branch")):
+        fallback = git_info(Path.cwd())
+        wanted = sha or manifest.get("sha")
+        if fallback and wanted and not _same_commit(str(wanted), fallback["sha"]):
+            # The checkout is at another commit: its branch, message and dirty flag describe the wrong
+            # one. In CI the PR and head branch still come from GitHub's environment.
+            fallback = {}
+        if fallback or wanted:
+            fallback = {**fallback, **github_env_info()}
+    for key, value in fallback.items():
+        if manifest.get(key) in (None, ""):
+            manifest[key] = value
+    for key, value in (("pr", pr), ("sha", sha), ("branch", branch), ("name", name)):
+        if value is not None:
+            manifest[key] = value
+    manifest.setdefault("uploaded_with", source)
+    return manifest
+
+
+# --- HTTP -----------------------------------------------------------------------------------
+
+
+def _detail(response: httpx.Response) -> str:
+    try:
+        body = response.json()
+    except ValueError:
+        return response.text.strip()[:500] or response.reason_phrase
+    if isinstance(body, dict) and "detail" in body:
+        detail = body["detail"]
+        return detail if isinstance(detail, str) else json.dumps(detail)
+    return str(body)[:500]
+
+
+def _check(response: httpx.Response, action: str) -> httpx.Response:
+    if response.is_success:
+        return response
+    hint = {401: " (is your token valid? run `cosmos login`)", 403: " (your token lacks permission)"}
+    _fail(
+        f"{action} failed: HTTP {response.status_code}: {_detail(response)}{hint.get(response.status_code, '')}"
+    )
+
+
+def _client(url: str, token: str) -> httpx.Client:
+    return httpx.Client(
+        base_url=url,
+        headers={"Authorization": f"Bearer {token}", "User-Agent": "cosmos-cli"},
+        timeout=TIMEOUT,
+        follow_redirects=False,
+    )
+
+
+def _stream(path: Path, bar: Any) -> Iterator[bytes]:
+    with path.open("rb") as fh:
+        while chunk := fh.read(CHUNK):
+            bar.update(len(chunk))
+            yield chunk
+
+
+def upload_files(client: httpx.Client, manifest: dict[str, Any], files: list[LocalFile]) -> dict[str, Any]:
+    response = _check(
+        client.post(
+            "/api/uploads",
+            json={
+                "manifest": manifest,
+                "files": [{"path": f.path, "sha256": f.sha256, "size": f.size} for f in files],
+            },
+        ),
+        "creating the upload",
+    )
+    created = response.json()
+    slug = created["run_slug"]
+    by_hash = {f.sha256: f for f in files}
+    missing = [by_hash[h] for h in created.get("missing", []) if h in by_hash]
+    unknown = [h for h in created.get("missing", []) if h not in by_hash]
+    if unknown:
+        _fail(f"server asked for {len(unknown)} blob(s) this upload does not contain")
+
+    total = sum(f.size for f in missing)
+    _echo_err(f"run {slug}: {len(missing)} of {len(by_hash)} blob(s) to send ({_human(total)})")
+    if missing:
+        with typer.progressbar(length=total, label="uploading", file=sys.stderr) as bar:
+            for item in missing:
+                _check(
+                    client.put(
+                        f"/api/uploads/{slug}/blobs/{item.sha256}",
+                        content=_stream(item.abspath, bar),
+                        headers={
+                            "Content-Type": "application/octet-stream",
+                            "Content-Length": str(item.size),
+                        },
+                    ),
+                    f"uploading {item.path}",
+                )
+    return _check(client.post(f"/api/uploads/{slug}/finish"), "finishing the upload").json()
+
+
+def comment_on_pr(pr: int, run_url: str) -> None:
+    """Comment the run URL on the PR via the GitHub API (GITHUB_TOKEN + GITHUB_REPOSITORY)."""
+    token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
+    repo = os.environ.get("GITHUB_REPOSITORY")
+    if not token or not repo:
+        _echo_err("warning: --comment-pr needs GITHUB_TOKEN and GITHUB_REPOSITORY; not commenting")
+        return
+    api = os.environ.get("GITHUB_API_URL", "https://api.github.com").rstrip("/")
+    try:
+        response = httpx.post(
+            f"{api}/repos/{repo}/issues/{pr}/comments",
+            json={"body": f"cosmos run uploaded: {run_url}"},
+            headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"},
+            timeout=TIMEOUT,
+        )
+    except httpx.HTTPError as exc:
+        _echo_err(f"warning: could not comment on PR #{pr}: {exc}")
+        return
+    if not response.is_success:
+        _echo_err(f"warning: could not comment on PR #{pr}: HTTP {response.status_code}")
+
+
+def _human(n: int) -> str:
+    size = float(n)
+    for unit in ("B", "KB", "MB", "GB"):
+        if size < 1024 or unit == "GB":
+            return f"{size:.0f} {unit}" if unit == "B" else f"{size:.1f} {unit}"
+        size /= 1024
+    return f"{n} B"
+
+
+def do_upload(
+    run_dir: Path,
+    *,
+    pr: int | None,
+    sha: str | None,
+    branch: str | None,
+    name: str | None,
+    url: str | None,
+    token: str | None,
+    dry_run: bool,
+    comment_pr: bool,
+    use_git: bool = True,
+    source: str = "cli",
+) -> None:
+    if not run_dir.is_dir():
+        _fail(f"{run_dir} is not a directory")
+    run_dir = run_dir.resolve()
+    manifest = build_manifest(
+        run_dir, pr=pr, sha=sha, branch=branch, name=name, use_git=use_git, source=source
+    )
+    if label := scan_text(json.dumps(manifest, default=str)):
+        _fail(f"the manifest contains something matching secret pattern {label}; refusing to upload")
+    collected = collect_files(run_dir)
+    if not collected.files:
+        _fail(f"no {', '.join(ALLOWED_SUFFIXES)} files found under {run_dir}")
+    if not manifest.get("sha"):
+        _echo_err("warning: no commit sha (no manifest.json sha, no git checkout, no --sha)")
+
+    _echo_err(
+        f"{len(collected.files)} file(s), {_human(collected.total_bytes)}; skipped {len(collected.skipped)}"
+    )
+    if dry_run:
+        typer.echo(json.dumps({"manifest": manifest}, indent=2, default=str))
+        for f in collected.files:
+            typer.echo(f"  {f.sha256[:12]}  {f.size:>10}  {f.path}")
+        for rel in collected.skipped:
+            typer.echo(f"  skipped     {rel}")
+        _echo_err("dry run: nothing uploaded")
+        return
+
+    server, api_token = resolve_server(url, token)
+    try:
+        with _client(server, api_token) as client:
+            finished = upload_files(client, manifest, collected.files)
+    except httpx.HTTPError as exc:
+        _fail(f"cannot reach {server}: {exc.__class__.__name__}: {exc}")
+    run_url = finished.get("url") or f"{server}/runs/{finished['run_slug']}"
+    _echo_err(f"run {finished['run_slug']} is {finished.get('status', 'queued')}")
+    typer.echo(run_url)
+    if comment_pr:
+        if manifest.get("pr") in (None, ""):
+            _echo_err("warning: --comment-pr without a PR number; not commenting")
+        else:
+            comment_on_pr(int(manifest["pr"]), run_url)
+
+
+def _run(fn: Any, *args: Any, **kwargs: Any) -> None:
+    try:
+        fn(*args, **kwargs)
+    except CliError as exc:
+        _echo_err(f"error: {exc}")
+        raise typer.Exit(1) from None
+
+
+# --- client commands ------------------------------------------------------------------------
+
+UrlOpt = Annotated[str | None, typer.Option("--url", help="Server URL (default: COSMOS_URL or config).")]
+TokenOpt = Annotated[
+    str | None,
+    typer.Option("--token", help="API token (default: COSMOS_TOKEN or config).", show_default=False),
+]
+
+
+@app.command()
+def upload(
+    run_dir: Annotated[Path, typer.Argument(help="Run folder written by experiments.run.")],
+    pr: Annotated[int | None, typer.Option("--pr", help="Pull request number.")] = None,
+    sha: Annotated[str | None, typer.Option("--sha", help="Commit sha (default: manifest or git).")] = None,
+    branch: Annotated[str | None, typer.Option("--branch", help="Branch (default: manifest or git).")] = None,
+    name: Annotated[str | None, typer.Option("--name", help="Display name of the run.")] = None,
+    url: UrlOpt = None,
+    token: TokenOpt = None,
+    dry_run: Annotated[bool, typer.Option("--dry-run", help="Check and list files; upload nothing.")] = False,
+    comment_pr: Annotated[
+        bool, typer.Option("--comment-pr", help="Comment the run URL on the PR (GITHUB_TOKEN).")
+    ] = False,
+) -> None:
+    """Upload a run folder and print its URL."""
+    _run(
+        do_upload,
+        run_dir,
+        pr=pr,
+        sha=sha,
+        branch=branch,
+        name=name,
+        url=url,
+        token=token,
+        dry_run=dry_run,
+        comment_pr=comment_pr,
+    )
+
+
+@app.command("import-drive")
+def import_drive(
+    directory: Annotated[
+        Path, typer.Argument(help="Downloaded Drive folder: <scenario>/... + results-*.json.")
+    ],
+    pr: Annotated[int, typer.Option("--pr", help="Pull request number.")],
+    sha: Annotated[str, typer.Option("--sha", help="Commit sha the run was made from.")],
+    branch: Annotated[str | None, typer.Option("--branch")] = None,
+    name: Annotated[str | None, typer.Option("--name")] = None,
+    url: UrlOpt = None,
+    token: TokenOpt = None,
+    dry_run: Annotated[bool, typer.Option("--dry-run")] = False,
+) -> None:
+    """Upload a run downloaded from the old shared Drive folder."""
+    _run(
+        do_upload,
+        directory,
+        pr=pr,
+        sha=sha,
+        branch=branch,
+        name=name or f"drive: {directory.name}",
+        url=url,
+        token=token,
+        dry_run=dry_run,
+        comment_pr=False,
+        use_git=False,
+        source="import-drive",
+    )
+
+
+def do_login(url: str, token: str | None) -> None:
+    url = url.rstrip("/")
+    if not re.match(r"https?://", url):
+        _fail("--url must start with http:// or https://")
+    token = token or os.environ.get("COSMOS_TOKEN") or typer.prompt("API token", hide_input=True)
+    token = token.strip()
+    if not token:
+        _fail("empty token")
+    try:
+        with _client(url, token) as client:
+            response = client.get("/api/me")
+    except httpx.HTTPError as exc:
+        _fail(f"cannot reach {url}: {exc.__class__.__name__}: {exc}")
+    if response.status_code == 401:
+        _fail("the server rejected this token (HTTP 401)")
+    if response.status_code == 403:
+        who = "an upload-only token"
+    else:
+        _check(response, "checking the token")
+        who = response.json().get("login", "?")
+    path = save_config({"url": url, "token": token})
+    typer.echo(f"logged in to {url} as {who}; saved {path}")
+
+
+@app.command()
+def login(
+    url: Annotated[str, typer.Option("--url", help="cosmos server URL.")],
+    token: TokenOpt = None,
+) -> None:
+    """Store the server URL and an API token in ~/.config/cosmos/config.json (mode 0600)."""
+    _run(do_login, url, token)
+
+
+# --- server commands (lazy imports) ---------------------------------------------------------
+
+
+def _settings() -> Any:
+    from cosmos.config import get_settings
+
+    return get_settings()
+
+
+@app.command()
+def serve(
+    host: Annotated[str, typer.Option("--host")] = "0.0.0.0",
+    port: Annotated[int, typer.Option("--port")] = 8000,
+    workers: Annotated[int, typer.Option("--workers")] = 1,
+    reload: Annotated[bool, typer.Option("--reload", help="Development auto-reload.")] = False,
+) -> None:
+    """Run the web server (uvicorn)."""
+    import uvicorn
+
+    uvicorn.run(
+        "cosmos.api.app:create_app",
+        factory=True,
+        host=host,
+        port=port,
+        workers=workers,
+        reload=reload,
+        proxy_headers=True,
+        forwarded_allow_ips="*",
+    )
+
+
+@app.command()
+def worker(
+    once: Annotated[bool, typer.Option("--once", help="Process queued jobs, then exit.")] = False,
+) -> None:
+    """Run the background worker (parses uploaded runs)."""
+    import logging
+
+    from cosmos.worker import run_worker
+
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    processed = run_worker(_settings(), once=once)
+    if once:
+        typer.echo(f"processed {processed} job(s)")
+
+
+@app.command()
+def migrate() -> None:
+    """Upgrade the database schema to the latest version."""
+    from cosmos.migrations import upgrade
+
+    upgrade(_settings().database_url)
+    typer.echo("database is up to date")
+
+
+def do_reindex(slug: str | None) -> None:
+    from cosmos.worker import reindex as reindex_runs
+
+    try:
+        count = reindex_runs(_settings(), slug=slug)
+    except LookupError as exc:
+        _fail(str(exc))
+    typer.echo(f"queued {count} run(s) for reindexing; a running `cosmos worker` parses them")
+
+
+@app.command()
+def reindex(run: Annotated[str | None, typer.Option("--run", help="Only this run slug.")] = None) -> None:
+    """Re-parse stored runs (all, or one with --run) into the derived index."""
+    _run(do_reindex, run)
+
+
+@app.command("create-admin")
+def create_admin(login: Annotated[str, typer.Argument(help="GitHub login.")]) -> None:
+    """Create a user (or promote an existing one) with the admin role."""
+    from cosmos.auth import upsert_user
+    from cosmos.db import session_scope
+
+    settings = _settings()
+    with session_scope(settings.database_url) as db:
+        user = upsert_user(db, settings, login, role="admin")
+        user.disabled = False
+    typer.echo(f"{login} is an admin")
+
+
+@app.command()
+def compact() -> None:
+    """Retention: drop message rows of old unpinned non-main runs, purge runs deleted 30+ days ago."""
+    from cosmos.worker import compact as compact_runs
+
+    result = compact_runs(_settings())
+    typer.echo(
+        f"compacted {result.runs_compacted} run(s) ({result.samples_compacted} samples); "
+        f"purged {result.runs_purged} deleted run(s); "
+        f"removed {result.blobs_deleted} unused blob(s), {_human(result.bytes_freed)}"
+    )
+
+
+def _libpq_url(database_url: str) -> str:
+    return re.sub(r"^postgresql\+\w+://", "postgresql://", database_url)
+
+
+def do_backup(out_dir: Path) -> None:
+    from sqlalchemy import select
+
+    from cosmos.db import session_scope
+    from cosmos.models import Blob
+
+    settings = _settings()
+    out_dir.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+    dump = out_dir / f"cosmos-{stamp}.dump"
+    try:
+        subprocess.run(
+            ["pg_dump", "--format=custom", "--no-owner", f"--file={dump}", _libpq_url(settings.database_url)],
+            check=True,
+        )
+    except FileNotFoundError:
+        _fail("pg_dump not found on PATH")
+    except subprocess.CalledProcessError as exc:
+        _fail(f"pg_dump failed with exit code {exc.returncode}")
+    blob_list = out_dir / f"blobs-{stamp}.tsv"
+    with session_scope(settings.database_url) as db, blob_list.open("w") as fh:
+        fh.write("sha256\tsize\tstorage_key\n")
+        for blob in db.scalars(select(Blob).order_by(Blob.sha256)):
+            fh.write(f"{blob.sha256}\t{blob.size}\t{blob.storage_key or ''}\n")
+    typer.echo(f"wrote {dump} and {blob_list}")
+    if settings.storage == "disk":
+        typer.echo(f"copy blobs from {settings.blob_dir} (e.g. rsync -a) to complete the backup")
+
+
+@app.command()
+def backup(out_dir: Annotated[Path, typer.Argument(help="Directory for the dump and blob list.")]) -> None:
+    """pg_dump the database and write the list of blobs to OUT_DIR."""
+    _run(do_backup, out_dir)
+
+
+if __name__ == "__main__":
+    app()

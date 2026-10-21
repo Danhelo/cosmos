@@ -1,0 +1,130 @@
+from __future__ import annotations
+
+from datetime import timedelta
+
+from alembic.autogenerate import compare_metadata
+from alembic.migration import MigrationContext
+from sqlalchemy import Engine, select, text, update
+from sqlalchemy.orm import Session
+
+from cosmos import jobs
+from cosmos.models import Base, Job, Run
+
+
+def make_run(db: Session, slug: str) -> Run:
+    run = Run(slug=slug, name=slug, status="queued", manifest={})
+    db.add(run)
+    db.commit()
+    return run
+
+
+def test_migration_matches_models(engine: Engine):
+    with engine.connect() as conn:
+        assert compare_metadata(MigrationContext.configure(conn), Base.metadata) == []
+        generated = conn.execute(
+            text(
+                "SELECT is_generated FROM information_schema.columns WHERE table_name='messages' AND column_name='tsv'"
+            )
+        ).scalar()
+        assert generated == "ALWAYS"
+
+
+def test_enqueue_deduplicates_queued_jobs(db: Session):
+    run = make_run(db, "aaaaaaaa")
+    first = jobs.enqueue(db, jobs.PARSE, run.id)
+    assert jobs.enqueue(db, jobs.PARSE, run.id).id == first.id
+    db.commit()
+    claimed = jobs.claim(db)
+    assert claimed.id == first.id
+    assert jobs.enqueue(db, jobs.PARSE, run.id).id != first.id
+
+
+def test_claim_order_and_state(db: Session):
+    a = make_run(db, "aaaaaaaa")
+    b = make_run(db, "bbbbbbbb")
+    ja = jobs.enqueue(db, jobs.PARSE, a.id)
+    jb = jobs.enqueue(db, "reindex", b.id)
+    db.commit()
+
+    assert jobs.claim(db, kinds=["reindex"]).id == jb.id
+    job = jobs.claim(db)
+    assert job.id == ja.id and job.status == "running" and job.attempts == 1 and job.started_at is not None
+    assert jobs.claim(db) is None
+
+    jobs.finish(db, job.id)
+    done = db.get(Job, job.id, populate_existing=True)
+    assert done.status == "done" and done.finished_at is not None
+
+
+def test_skip_locked(engine: Engine, db: Session):
+    a = make_run(db, "aaaaaaaa")
+    b = make_run(db, "bbbbbbbb")
+    ja = jobs.enqueue(db, jobs.PARSE, a.id)
+    jb = jobs.enqueue(db, jobs.PARSE, b.id)
+    db.commit()
+
+    with Session(engine) as holder:
+        holder.execute(select(Job).where(Job.id == ja.id).with_for_update())  # another worker mid-claim
+        with Session(engine) as worker:
+            assert jobs.claim(worker).id == jb.id
+            assert jobs.claim(worker) is None
+        holder.rollback()
+    with Session(engine) as worker:
+        assert jobs.claim(worker).id == ja.id
+
+
+def test_fail_with_retry(db: Session):
+    run = make_run(db, "aaaaaaaa")
+    job_id = jobs.enqueue(db, jobs.PARSE, run.id).id
+    db.commit()
+    for attempt in range(1, jobs.MAX_ATTEMPTS + 1):
+        assert jobs.claim(db).attempts == attempt
+        requeued = jobs.fail(db, job_id, "boom", retry=True)
+        assert requeued is (attempt < jobs.MAX_ATTEMPTS)
+    job = db.get(Job, job_id, populate_existing=True)
+    assert job.status == "failed" and job.error == "boom" and job.finished_at is not None
+    assert jobs.claim(db) is None
+
+
+def test_fail_without_retry(db: Session):
+    job_id = jobs.enqueue(db, jobs.PARSE).id
+    db.commit()
+    jobs.claim(db)
+    assert jobs.fail(db, job_id, "bad input") is False
+    assert db.get(Job, job_id, populate_existing=True).status == "failed"
+
+
+def test_requeue_stale(db: Session):
+    job_id = jobs.enqueue(db, jobs.PARSE).id
+    db.commit()
+    jobs.claim(db)
+    assert jobs.requeue_stale(db, timedelta(minutes=30)) == 0
+    db.execute(update(Job).values(started_at=text("now() - interval '2 hours'")))
+    db.commit()
+    assert jobs.requeue_stale(db, timedelta(minutes=30)) == 1
+    assert jobs.claim(db).id == job_id
+
+
+def test_requeue_stale_gives_up_on_a_job_that_keeps_killing_its_worker(db: Session):
+    queued, ready = make_run(db, "aaaaaaaa"), make_run(db, "bbbbbbbb")
+    ready.status = "ready"
+    ready.summary = {"samples": 3}
+    db.commit()
+    ids = [jobs.enqueue(db, jobs.PARSE, run.id).id for run in (queued, ready)]
+    db.commit()
+    for _ in range(jobs.MAX_ATTEMPTS):
+        for _ in ids:
+            assert jobs.claim(db) is not None
+        db.execute(update(Job).values(started_at=text("now() - interval '2 hours'")))
+        db.commit()
+        requeued = jobs.requeue_stale(db, timedelta(minutes=30))
+    assert requeued == 0
+    assert jobs.claim(db) is None
+    failed = db.scalars(select(Job).where(Job.id.in_(ids)).execution_options(populate_existing=True)).all()
+    assert {(j.status, j.attempts) for j in failed} == {("failed", jobs.MAX_ATTEMPTS)}
+    assert "worker died" in failed[0].error
+    db.refresh(queued)
+    db.refresh(ready)
+    assert queued.status == "failed" and "worker died while processing this job (3 attempts)" in queued.error
+    assert ready.status == "ready" and "worker died" in ready.summary["reindex_error"]
+    assert ready.summary["samples"] == 3

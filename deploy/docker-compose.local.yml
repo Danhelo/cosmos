@@ -1,0 +1,7 @@
+# Opt-in override for running on your own machine: publishes the web service on 127.0.0.1:8000.
+#   docker compose -f docker-compose.yml -f docker-compose.local.yml up -d
+# (or set COMPOSE_FILE=docker-compose.yml:docker-compose.local.yml in .env and use plain `docker compose`).
+services:
+  web:
+    ports:
+      - "127.0.0.1:${COSMOS_LOCAL_PORT:-8000}:8000"

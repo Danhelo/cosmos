@@ -1,0 +1,47 @@
+"""The content scanner shared by the CLI and the server (cosmos.scan)."""
+
+from __future__ import annotations
+
+import pytest
+
+from cosmos.scan import scan_text
+
+KEY = "0123456789abcdefABCDEF0123456789"
+
+
+@pytest.mark.parametrize(
+    ("text", "label"),
+    [
+        (f"OPENROUTER_API_KEY=sk-or-v1-{KEY}", "sk-or-v1-"),
+        (f"key: sk-ant-api03-{KEY}", "sk-ant-"),
+        (f'"sk-proj-{KEY}"', "sk-…"),
+        ("AKIAABCDEFGHIJKLMNOP", "AKIA…"),
+        (f"ghp_{KEY}", "ghp_"),
+        (f"gho_{KEY}", "gho_/ghs_/ghu_/ghr_"),
+        (f"token hf_{KEY}", "hf_"),
+        ("-----BEGIN OPENSSH PRIVATE KEY-----", "PRIVATE KEY"),
+    ],
+)
+def test_finds_each_pattern(text: str, label: str) -> None:
+    assert scan_text(text) == label
+    assert scan_text(text.encode()) == label
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        f"run the task-{KEY} again",  # 'sk-' inside a word
+        f"ask-or-v1-{KEY}",
+        f"brush_{KEY}",
+        f"tchf_{KEY}",
+        "the risk-averse reviewer",
+        "",
+    ],
+)
+def test_ignores_lookalikes(text: str) -> None:
+    assert scan_text(text) is None
+
+
+def test_earliest_hit_wins_and_ties_go_to_the_specific_pattern() -> None:
+    assert scan_text(f"ghp_x then sk-or-v1-{KEY}") == "ghp_"
+    assert scan_text(f"sk-or-v1-{KEY} then ghp_x") == "sk-or-v1-"

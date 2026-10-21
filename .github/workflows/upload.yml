@@ -1,0 +1,175 @@
+# Reusable workflow: upload an eval run folder to a cosmos server and comment the run URL on the PR.
+# See docs/ci-upload.md for how a repository calls it. Runs only the cosmos CLI: no model keys involved.
+name: Upload run to cosmos
+
+on:
+  workflow_call:
+    inputs:
+      run-dir:
+        description: >-
+          Run folder to upload. With artifact-name it is relative to the downloaded artifact
+          (default: the artifact root); otherwise relative to the caller's checkout.
+        type: string
+        required: false
+        default: ""
+      artifact-name:
+        description: Name of an artifact (uploaded earlier in the calling workflow) holding the run folder.
+        type: string
+        required: false
+        default: ""
+      pr:
+        description: PR number to attach the run to and comment on (default the triggering pull request).
+        type: string
+        required: false
+        default: ""
+      name:
+        description: Display name of the run.
+        type: string
+        required: false
+        default: ""
+      sha:
+        description: Commit sha (default manifest.json, else the PR head / pushed sha).
+        type: string
+        required: false
+        default: ""
+      comment:
+        description: Comment the run URL on the PR.
+        type: boolean
+        required: false
+        default: true
+      cosmos-url:
+        description: >-
+          Server URL as a plain input, an alternative to the COSMOS_URL secret. Secret values are masked,
+          so the run-url output is only usable when the URL comes from this input.
+        type: string
+        required: false
+        default: ""
+      cosmos-repository:
+        description: Repository the cosmos CLI is installed from.
+        type: string
+        required: false
+        default: Danhelo/cosmos
+      cosmos-ref:
+        description: >-
+          Git ref of cosmos-repository to install the CLI from. Set it to the same tag or SHA as the
+          `uses:` line: a reusable workflow cannot see the ref it was called at, so the default is `main`.
+        type: string
+        required: false
+        default: ""
+    secrets:
+      COSMOS_URL:
+        description: Server URL, e.g. https://cosmos.example.org (or use the cosmos-url input).
+        required: false
+      COSMOS_TOKEN:
+        description: Upload-scope API token created in cosmos under Settings -> Tokens.
+        required: true
+    outputs:
+      run-url:
+        description: URL of the uploaded run (empty when the server URL came from a secret).
+        value: ${{ jobs.upload.outputs.run-url }}
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  upload:
+    name: Upload to cosmos
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      run-url: ${{ steps.upload.outputs.run-url }}
+    # The token is only in the env of the steps that need it, never in checkout, setup or the CLI install.
+    steps:
+      - name: Check configuration
+        id: config
+        env:
+          COSMOS_URL: ${{ inputs.cosmos-url || secrets.COSMOS_URL }}
+          COSMOS_TOKEN: ${{ secrets.COSMOS_TOKEN }}
+        run: |
+          if [ -z "$COSMOS_TOKEN" ] || [ -z "$COSMOS_URL" ]; then
+            echo "::notice::COSMOS_TOKEN or COSMOS_URL is not available (e.g. a fork PR); skipping the upload."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Check out the caller's repository
+        if: steps.config.outputs.skip != 'true' && inputs.artifact-name == ''
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download the run artifact
+        if: steps.config.outputs.skip != 'true' && inputs.artifact-name != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.artifact-name }}
+          path: cosmos-artifact
+
+      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
+        if: steps.config.outputs.skip != 'true'
+        with:
+          python-version: "3.12"
+
+      - name: Install the cosmos CLI
+        if: steps.config.outputs.skip != 'true'
+        env:
+          COSMOS_REPOSITORY: ${{ inputs.cosmos-repository }}
+          COSMOS_REF: ${{ inputs.cosmos-ref }}
+        run: |
+          if [ -z "$COSMOS_REF" ]; then
+            echo "::warning::cosmos-ref is not set, so the CLI comes from the unpinned main branch; set it to the tag or SHA of the uses: line."
+            COSMOS_REF=main
+          fi
+          uv tool install "cosmos-evals @ git+https://github.com/${COSMOS_REPOSITORY}@${COSMOS_REF}"
+
+      - name: Upload
+        id: upload
+        if: steps.config.outputs.skip != 'true'
+        env:
+          COSMOS_URL: ${{ inputs.cosmos-url || secrets.COSMOS_URL }}
+          COSMOS_TOKEN: ${{ secrets.COSMOS_TOKEN }}
+          RUN_DIR: ${{ inputs.run-dir }}
+          ARTIFACT: ${{ inputs.artifact-name }}
+          PR: ${{ inputs.pr || github.event.pull_request.number }}
+          NAME: ${{ inputs.name }}
+          SHA: ${{ inputs.sha }}
+          EVENT_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          EVENT_BRANCH: ${{ github.head_ref || github.ref_name }}
+        run: |
+          dir="${RUN_DIR:-.}"
+          if [ -n "$ARTIFACT" ]; then dir="cosmos-artifact/${RUN_DIR}"; fi
+          args=(upload "$dir")
+          if [ -n "$PR" ]; then args+=(--pr "$PR"); fi
+          if [ -n "$NAME" ]; then args+=(--name "$NAME"); fi
+          if [ -n "$SHA" ]; then
+            args+=(--sha "$SHA")
+          elif [ ! -f "$dir/manifest.json" ]; then
+            args+=(--sha "$EVENT_SHA" --branch "$EVENT_BRANCH")
+          fi
+          cosmos "${args[@]}" > "$RUNNER_TEMP/cosmos-upload.out"
+          url=$(tail -n 1 "$RUNNER_TEMP/cosmos-upload.out")
+          echo "run-url=$url" >> "$GITHUB_OUTPUT"
+          printf '%s\n' "$url" > "$RUNNER_TEMP/cosmos-run-url"
+          echo "### cosmos run uploaded" >> "$GITHUB_STEP_SUMMARY"
+          echo "$url" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Comment on the PR
+        if: steps.config.outputs.skip != 'true' && inputs.comment && (inputs.pr != '' || github.event.pull_request.number)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ inputs.pr || github.event.pull_request.number }}
+          NAME: ${{ inputs.name }}
+          SHA: ${{ inputs.sha || github.event.pull_request.head.sha || github.sha }}
+        run: |
+          url=$(cat "$RUNNER_TEMP/cosmos-run-url")
+          marker="<!-- cosmos-upload:${NAME:-run} -->"
+          body="${marker}"$'\n'"**cosmos run uploaded**${NAME:+ ($NAME)} for \`${SHA:0:7}\`: ${url}"
+          existing=$(gh api --paginate "repos/${GITHUB_REPOSITORY}/issues/${PR}/comments" \
+            | jq -r --arg marker "$marker" \
+              '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith($marker))) | .id' \
+            | tail -n 1)
+          if [ -n "$existing" ]; then
+            gh api --method PATCH "repos/${GITHUB_REPOSITORY}/issues/comments/${existing}" -f body="$body" >/dev/null
+          else
+            gh api --method POST "repos/${GITHUB_REPOSITORY}/issues/${PR}/comments" -f body="$body" >/dev/null
+          fi
