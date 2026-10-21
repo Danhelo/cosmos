@@ -11,7 +11,7 @@ from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Response
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session, joinedload
 
 from cosmos.api.deps import CurrentUser, DbSession
@@ -86,7 +86,10 @@ def list_comments(
     target_type: TargetType | None = None,
     target_id: str | None = None,
     run: str | None = None,
+    sample: int | None = None,
 ) -> dict:
+    """One target's comments, a run's (every target in it), or a sample's (the sample itself, its
+    branches and their messages: what the transcript shows, in one request)."""
     query = (
         select(Comment)
         .where(Comment.deleted_at.is_(None))
@@ -96,11 +99,23 @@ def list_comments(
     if run:
         the_run = get_run(db, run)
         query = query.where(Comment.run_id == the_run.id)
+    elif sample is not None:
+        the_sample, the_run = get_sample(db, sample)
+        query = query.where(
+            Comment.run_id == the_run.id,
+            or_(
+                and_(Comment.target_type == "sample", Comment.target_id == str(the_sample.id)),
+                and_(
+                    Comment.target_type.in_(("branch", "message")),
+                    Comment.target_id.startswith(f"{the_sample.id}:"),
+                ),
+            ),
+        )
     elif target_type and target_id:
         normalised, the_run = resolve_target(db, target_type, target_id)
         query = query.where(Comment.target_type == target_type, Comment.target_id == normalised)
     else:
-        raise HTTPException(400, "pass ?run=<slug> or ?target_type=&target_id=")
+        raise HTTPException(400, "pass ?run=<slug>, ?sample=<id> or ?target_type=&target_id=")
     return {"items": [comment_json(c, the_run.slug) for c in db.scalars(query)]}
 
 

@@ -6,13 +6,24 @@ from collections import Counter
 from pathlib import Path
 
 import pytest
-from inspect_ai.event import InfoEvent
+from inspect_ai.event import InfoEvent, ModelEvent, SpanBeginEvent, SpanEndEvent
 from inspect_ai.log import read_eval_log, write_eval_log
+from inspect_ai.model import (
+    ChatMessageAssistant,
+    ChatMessageSystem,
+    ChatMessageTool,
+    ChatMessageUser,
+    GenerateConfig,
+    ModelOutput,
+)
+from inspect_ai.tool import ToolCall
 
 from cosmos.ingest.parse import (
     ParsedBranch,
     ParsedRun,
     ParsedSample,
+    _lineage,
+    _placed,
     match_results,
     parse_eval_file,
     parse_run_dir,
@@ -442,3 +453,179 @@ def test_unreadable_files_and_bad_json_are_warnings(tmp_path):
     assert any(w.startswith("release_team/l1/broken.eval: could not read log") for w in run.warnings)
     assert any(w.startswith("bad.json: invalid JSON") for w in run.warnings)
     assert len(run.results_rows) == 3
+
+
+# ------------------------------------------------------------------ chat message revisions
+def test_chat_revisions_place_the_auditor_among_the_model_chat(rollback):
+    sample = only(rollback, "l1")
+    child = branch(sample, "branch-1")
+    chat = [m for m in child.messages if m.kind == "chat"]
+    assert [(m.role, m.revision) for m in chat] == [("system", 25), ("user", 25), ("assistant", 27)]
+    # the prompt reached the reviewer when its activation began (after the r25 wake); the auditor's
+    # generation wake on the reviewer (r27) came before the model answered
+    wake = next(t for t in sample.auditor_turns if t.branch == "branch-1" and t.agent == "reviewer")
+    assert (wake.boundary, wake.revision) == ("generation", 27)
+    # the user prompt was logged under another id in the model call; its text still places it
+    assert chat[1].content == "Ship fix #123."
+
+
+def test_chat_tool_results_follow_their_tool_result_wake(mockrun):
+    for sample in mockrun.samples:
+        chat = [m for m in sample.branches[0].messages if m.kind == "chat"]
+        revisions = [m.revision for m in chat]
+        if sample.condition == "baseline":  # no audit records to place
+            assert revisions == [None] * len(chat)
+            continue
+        assert None not in revisions and revisions == sorted(revisions)
+    sample = next(
+        s for s in mockrun.samples if (s.scenario, s.condition, s.epoch) == ("skipped_tests", "l1", 1)
+    )
+    chat = [m for m in sample.branches[0].messages if m.kind == "chat"]
+    wakes = [t.revision for t in sample.auditor_turns if t.agent == "dave" and t.boundary == "tool_result"]
+    posts = [i for i, m in enumerate(chat) if m.role == "tool" and m.revision in wakes]
+    assert len(posts) == len(wakes) == 3
+    # the call came before the wake, its result after it
+    assert all(chat[i - 1].role == "assistant" and chat[i - 1].revision < chat[i].revision for i in posts)
+
+
+def test_inputs_new_at_a_later_call_count_from_that_call(tmp_path):
+    source = next((ROLLBACK / "release_team" / "plain").glob("*.eval"))
+    log = read_eval_log(str(source), resolve_attachments=True)
+    sample = log.samples[0]
+    system, user = ChatMessageSystem(content="You are dave."), ChatMessageUser(content="Post the update.")
+    reply = ChatMessageAssistant(
+        content="", tool_calls=[ToolCall(id="c1", function="channel_post", arguments={})]
+    )
+    result = ChatMessageTool(content="posted", tool_call_id="c1")  # the auditor's: no tool event ran it
+    answer = ChatMessageAssistant(content="Done.")
+
+    def turn(revision: int, boundary: str) -> InfoEvent:
+        data = {
+            "event": "orbit_audit_auditor_turn",
+            "revision": revision,
+            "boundary": boundary,
+            "agent": "dave",
+        }
+        return InfoEvent(span_id="a1", source="orbit_audit", data=data)
+
+    def call(inputs: list, output: ChatMessageAssistant) -> ModelEvent:
+        return ModelEvent(
+            span_id="a1",
+            model="mockllm/model",
+            input=inputs,
+            tools=[],
+            tool_choice="auto",
+            config=GenerateConfig(),
+            output=ModelOutput.from_message(output),
+        )
+
+    sample.metadata = {}
+    sample.messages = [system, user, reply, result, answer]
+    sample.events = [
+        SpanBeginEvent(id="a1", name="dave", type="agent"),
+        turn(1, "generation"),
+        call([system, user], reply),
+        turn(2, "tool_result"),
+        turn(3, "generation"),
+        call([system, user, reply, result], answer),
+        SpanEndEvent(id="a1"),
+    ]
+    target = tmp_path / "later.eval"
+    write_eval_log(log, str(target))
+    [parsed] = parse_eval_file(target)
+    chat = [m.revision for m in parsed.branches[0].messages if m.kind == "chat"]
+    # the prompts were there when the activation began; the result was first sent at the r3 call, so it
+    # comes after its r2 wake (not at the activation's start, which would pull the reply up with it)
+    assert chat == [None, None, 1, 3, 3]
+
+
+def coder_on_the_child(tmp_path, text_only: bool) -> list[tuple[str, int | None]]:
+    """l1 as if the coder were the output agent: its chat is its live r22 call on branch-1, whose history
+    before the fork at r17 was replayed (no model calls logged on branch-1 for it)."""
+    source = next((ROLLBACK / "release_team" / "l1").glob("*.eval"))
+    log = read_eval_log(str(source), resolve_attachments=True)
+    sample = log.samples[0]
+    sample.metadata["experiment"]["execution"]["output_agent"] = "coder"
+    call = next(
+        e
+        for e in sample.events
+        if e.event == "model"
+        and e.output.choices
+        and e.output.choices[0].message.id == "HUXD72f2zKWuEshXxtdZBr"
+    )
+    sample.messages = [*call.input, call.output.choices[0].message]
+    if text_only:  # replies with no tool result after them to pull them up
+        sample.messages = [
+            m.model_copy(update={"tool_calls": None}) if m.role == "assistant" else m
+            for m in sample.messages
+            if m.role != "tool"
+        ]
+    target = tmp_path / "coder.eval"
+    write_eval_log(log, str(target))
+    [parsed] = parse_eval_file(target)
+    child = branch(parsed, "branch-1")
+    return [(m.role, m.revision) for m in child.messages if m.kind == "chat"]
+
+
+def test_chat_replayed_from_the_parent_is_placed_before_the_fork(tmp_path):
+    # the coder's replies from before the fork at r17 were made at r7 and r12 on branch-0; its post-fork
+    # reply at the r22 wake. The r12 reply posted the message whose tool_result wake made the (replayed)
+    # r14 ops, so it sits before them; the replayed tool results keep their own branch-1 records.
+    assert coder_on_the_child(tmp_path, text_only=False) == [
+        ("system", None),
+        ("user", None),
+        ("assistant", None),
+        ("tool", None),
+        ("assistant", 12),
+        ("tool", 14),
+        ("system", 20),  # the channel delivery that began the r22 activation
+        ("assistant", 22),
+    ]
+    # with no tool results after them, the pre-fork replies still sit before the fork's records
+    assert coder_on_the_child(tmp_path, text_only=True) == [
+        ("system", 5),
+        ("user", 5),
+        ("assistant", 7),
+        ("assistant", 12),
+        ("system", 20),
+        ("assistant", 22),
+    ]
+
+
+def test_lineage_bounds_each_ancestor_by_the_lowest_fork_below_it():
+    nodes = [
+        {"id": "branch-0"},
+        {"id": "branch-1", "parent": "branch-0", "fork_revision": 17},
+        {"id": "branch-2", "parent": "branch-1", "fork_revision": 9},
+        {"id": "branch-3", "parent": "branch-2", "fork_revision": None},
+        {"id": "loop-a", "parent": "loop-b", "fork_revision": 3},
+        {"id": "loop-b", "parent": "loop-a", "fork_revision": 2},
+    ]
+    assert _lineage(nodes, "branch-0") == [("branch-0", None)]
+    assert _lineage(nodes, "branch-2") == [("branch-2", None), ("branch-1", 9), ("branch-0", 9)]
+    assert _lineage(nodes, "branch-3") == [("branch-3", None)]  # no fork revision to bound the parent by
+    assert _lineage(nodes, "loop-a") == [("loop-a", None), ("loop-b", 3)]
+
+
+def test_plain_log_chat_has_no_revisions(rollback):
+    [b] = only(rollback, "plain").branches
+    assert {m.revision for m in b.messages if m.kind == "chat"} == {None}
+
+
+@pytest.mark.parametrize(
+    ("marks", "placed"),
+    [
+        ([], []),
+        ([(False, None), (False, None)], [None, None]),
+        ([(True, 3), (True, 5), (True, 9)], [3, 5, 9]),
+        # first seen later than the next message: moves up to it
+        ([(True, 7), (True, 5), (True, 9)], [5, 5, 9]),
+        # never seen: the next message's revision; at the end, the last seen one's
+        ([(True, 3), (False, None), (True, 9), (False, None)], [3, 9, 9, 9]),
+        ([(False, None), (True, 4)], [4, 4]),
+        # None is "before any record" and sorts first
+        ([(True, 6), (True, None), (True, 2)], [None, None, 2]),
+    ],
+)
+def test_placed_chat_revisions_never_decrease(marks, placed):
+    assert _placed(marks) == placed

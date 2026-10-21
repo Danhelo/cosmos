@@ -58,8 +58,10 @@ function eventRevision(item: EventItem): number | null {
 
 /**
  * Interleave branch events with messages: each event goes right before the first message whose
- * revision is >= the event's revision. Events with no revision, or a transcript without revisions
- * (chat view), go first; events past the last message go last.
+ * revision is >= the event's revision. A message's revision is the last one recorded before it
+ * appeared, for channel posts and model-chat messages alike (docs/SPEC.md, parse rules). Events with
+ * no revision, or a transcript without revisions (chat rows parsed before chat messages had one), go
+ * first; events past the last message go last.
  */
 export function interleave(messages: Message[], interventions: Intervention[], turns: AuditorTurn[]): TranscriptItem[] {
   const events: EventItem[] = [

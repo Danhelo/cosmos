@@ -11,6 +11,7 @@ import subprocess
 import sys
 import zipfile
 from pathlib import Path
+from typing import Any
 
 import httpx
 import pytest
@@ -285,7 +286,7 @@ def test_manifest_with_a_secret_is_refused(runner: CliRunner, run_dir: Path) -> 
     assert "manifest" in result.stderr and FAKE_KEY not in result.output
 
 
-@pytest.mark.parametrize("filename", [".env.json", "server.pem", "api_key.html", "monkey.eval"])
+@pytest.mark.parametrize("filename", [".env.json", "server.pem", "api_key.html", "openai-key.html"])
 def test_secret_looking_names_abort_or_skip(runner: CliRunner, run_dir: Path, filename: str) -> None:
     (run_dir / filename).write_text("{}")
     result = _upload(runner, run_dir, "--dry-run")
@@ -295,6 +296,14 @@ def test_secret_looking_names_abort_or_skip(runner: CliRunner, run_dir: Path, fi
     else:  # .pem is not on the allowlist: never uploaded
         assert result.exit_code == 0
         assert f"skipped     {filename}" in result.stdout
+
+
+@pytest.mark.parametrize(
+    "filename", ["2026-10-21T05-29-10+00-00_mfa-rumor_e7j7eSUEtnsH6TaKeYcXLvC.eval", "monkey.eval"]
+)
+def test_eval_logs_whose_name_spells_key_are_uploaded(run_dir: Path, filename: str) -> None:
+    (run_dir / filename).write_bytes(b"not a zip")
+    assert filename in {f.path for f in cli.collect_files(run_dir).files}
 
 
 def test_key_named_json_is_allowed(run_dir: Path) -> None:
@@ -349,6 +358,7 @@ def test_finish_conflict_fails(runner: CliRunner, run_dir: Path) -> None:
         result = _upload(runner, run_dir)
     assert result.exit_code == 1
     assert "still missing" in result.stderr
+    assert "run abcd2345 is kept: run the same command again to resume it" in result.stderr
 
 
 def test_connection_error(runner: CliRunner, run_dir: Path) -> None:
@@ -357,6 +367,31 @@ def test_connection_error(runner: CliRunner, run_dir: Path) -> None:
         result = _upload(runner, run_dir)
     assert result.exit_code == 1
     assert "cannot reach" in result.stderr
+    assert "resume" not in result.stderr
+
+
+@pytest.mark.parametrize(
+    ("put", "said"),
+    [
+        (
+            lambda request: httpx.Response(502, text="Bad Gateway"),
+            "uploading results-mfa_rumor-l0.json failed: HTTP 502",
+        ),
+        (httpx.ReadTimeout("timed out"), "the upload was interrupted: ReadTimeout: timed out"),
+    ],
+)
+def test_interrupted_upload_says_it_resumes(runner: CliRunner, run_dir: Path, put: Any, said: str) -> None:
+    only = _sha(run_dir / "results-mfa_rumor-l0.json")
+    with respx.mock() as router:
+        router.post(f"{SERVER}/api/uploads").respond(
+            201, json={"run_slug": "abcd2345", "missing": [only], "url": f"{SERVER}/runs/abcd2345"}
+        )
+        router.put(f"{SERVER}/api/uploads/abcd2345/blobs/{only}").mock(side_effect=put)
+        result = _upload(runner, run_dir, "--sha", "abc1234")
+    assert result.exit_code == 1
+    assert said in result.stderr
+    assert "cannot reach" not in result.stderr
+    assert "run abcd2345 is kept: run the same command again to resume it" in result.stderr
 
 
 def test_missing_credentials(runner: CliRunner, run_dir: Path) -> None:

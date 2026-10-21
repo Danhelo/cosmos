@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from fastapi.responses import StreamingResponse
 from sqlalchemy import func, or_, select
-from sqlalchemy.orm import joinedload
+from sqlalchemy.orm import Session, joinedload
 
 from cosmos.api.deps import AdminUser, BlobStoreDep, CurrentUser, DbSession, SettingsDep, require_role
 from cosmos.api.shapes import (
@@ -18,7 +19,9 @@ from cosmos.api.shapes import (
     run_summary,
     sample_summary,
 )
+from cosmos.api.uploads import stalled_uploads
 from cosmos.auth import has_role, utcnow
+from cosmos.config import Settings
 from cosmos.models import Blob, Commit, Run, RunFile, Sample, User
 from cosmos.scan import scan_file
 
@@ -51,6 +54,12 @@ def _escape_like(value: str) -> str:
 
 def _contains(value: str) -> str:
     return f"%{_escape_like(value)}%"
+
+
+def _summaries(db: Session, runs: Sequence[Run], settings: Settings) -> list[dict]:
+    """RunSummary of each run, with `stalled`: an upload that has received nothing for an hour."""
+    stalled = stalled_uploads(db, runs)
+    return [{**run_summary(run, settings), "stalled": run.id in stalled} for run in runs]
 
 
 # --- PRs and commits ------------------------------------------------------------------------
@@ -196,8 +205,8 @@ def list_runs(
         .order_by(Run.created_at.desc(), Run.id.desc())
         .limit(limit)
         .offset(offset)
-    )
-    return {"items": [run_summary(run, settings) for run in runs], "total": total}
+    ).all()
+    return {"items": _summaries(db, runs, settings), "total": total}
 
 
 @router.get("/api/runs/{slug}")
@@ -218,7 +227,7 @@ def run_detail(slug: str, user: CurrentUser, db: DbSession, settings: SettingsDe
     branches, interventions = branch_counts(db, ids), intervention_counts(db, ids)
     summary = run.summary or {}
     return {
-        **run_summary(run, settings),
+        **_summaries(db, [run], settings)[0],
         "manifest": run.manifest,
         "files": [{"path": path, "kind": kind, "size": size} for path, kind, size in files],
         "samples": [
@@ -236,7 +245,7 @@ def _set_pinned(slug: str, pinned: bool, db: DbSession, settings: SettingsDep) -
     run = get_run(db, slug)
     run.pinned = pinned
     db.commit()
-    return run_summary(run, settings)
+    return _summaries(db, [run], settings)[0]
 
 
 @router.post("/api/runs/{slug}/pin")
@@ -262,8 +271,12 @@ def delete_run(slug: str, _: AdminUser, db: DbSession) -> Response:
 def restore_run(slug: str, admin: AdminUser, db: DbSession, settings: SettingsDep) -> dict:
     run = get_run(db, slug, admin)
     run.deleted_at = None
+    if run.status == "uploading":
+        # Restoring an abandoned upload counts as activity: its uploader gets a full STALE_UPLOAD_HOURS
+        # to resume it before the sweep removes it again.
+        run.created_at = utcnow()
     db.commit()
-    return run_summary(run, settings)
+    return _summaries(db, [run], settings)[0]
 
 
 @router.get("/api/runs/{slug}/files/{path:path}")

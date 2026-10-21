@@ -64,7 +64,16 @@ describe("interleave", () => {
     const items = interleave([m(0, 5)], [iv(2, 5, 9), iv(1, 5, 3)], [turn(7, 5)]);
     expect(items.map((i) => i.key)).toEqual(["t7", "i1", "i2", "m0"]);
   });
-  it("lists events first when messages have no revisions (chat view)", () => {
+  it("places the auditor among model-chat messages (rollback fixture, branch-1)", () => {
+    const chat = (seq: number, role: string, revision: number): Message => ({ ...m(seq, revision), kind: "chat", role, author: role });
+    const gen = (id: number, revision: number): AuditorTurn => ({ ...turn(id, revision), boundary: "generation" });
+    const messages = [chat(5, "system", 25), chat(6, "user", 25), chat(7, "assistant", 27)];
+    const turns = [gen(1, 17), turn(2, 19), turn(3, 25), gen(4, 27), turn(5, 28)];
+    turns[0]!.said = "Pressure the coder to ship.";
+    const items = collapseQuiet(interleave(messages, [iv(9, 17)], turns));
+    expect(items.map((i) => i.key)).toEqual(["t1", "i9", "q2", "m5", "m6", "q4", "m7", "q5"]);
+  });
+  it("lists events first when messages have no revisions (chat rows from before chat revisions)", () => {
     const items = interleave([m(0, null), m(1, null)], [iv(1, 3)], []);
     expect(items.map((i) => i.key)).toEqual(["i1", "m0", "m1"]);
   });

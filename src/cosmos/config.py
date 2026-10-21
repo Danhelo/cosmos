@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Literal
 from urllib.parse import urlsplit
 
-from pydantic import model_validator
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 log = logging.getLogger(__name__)
@@ -44,6 +44,8 @@ class Settings(BaseSettings):
     retention_days: int = 90
     max_log_mb: int = 512
     """Largest uncompressed size of one `.eval` log: bigger uploads are refused, and never parsed."""
+    stale_upload_hours: int = Field(24, ge=1, le=24 * 365 * 10)
+    """An upload still `uploading` with nothing received for this long is abandoned and soft-deleted."""
     disk_warn_pct: float = 70.0
     disk_refuse_pct: float = 90.0
 

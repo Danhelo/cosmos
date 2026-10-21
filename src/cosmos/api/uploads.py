@@ -10,13 +10,15 @@ import secrets
 import shutil
 import tempfile
 from base64 import b32encode
+from collections.abc import Iterable
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 from pathlib import Path, PurePosixPath
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import ColumnElement, and_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
@@ -27,13 +29,15 @@ from cosmos.auth import SettingsDep, UploadUser, utcnow
 from cosmos.config import Settings
 from cosmos.db import DbSession
 from cosmos.models import Blob, Commit, Run, RunFile, User
-from cosmos.scan import Hit, TooLarge, scan_file, scan_text
+from cosmos.scan import Hit, TooLarge, scan_file, scan_text, secret_like_name
 from cosmos.storage import BlobStore, blob_key
 
 router = APIRouter(prefix="/api/uploads", tags=["uploads"])
 
 ALLOWED_SUFFIXES = (".eval", ".json", ".html")
 CONTENT_TYPES = {".eval": "application/zip", ".json": "application/json", ".html": "text/html"}
+STALLED_AFTER = timedelta(hours=1)
+"""An `uploading` run that has received nothing for this long is shown as stalled."""
 
 
 class FileEntry(BaseModel):
@@ -58,7 +62,7 @@ def check_path(path: str) -> str:
     name = pure.name.lower()
     if pure.suffix.lower() not in ALLOWED_SUFFIXES:
         raise HTTPException(400, f"{path}: only {', '.join(ALLOWED_SUFFIXES)} files may be uploaded")
-    if name.startswith(".env") or name.endswith(".pem") or ("key" in name and pure.suffix.lower() != ".json"):
+    if secret_like_name(name):
         raise HTTPException(400, f"{path}: refusing a file that looks like a secret")
     return str(pure)
 
@@ -180,11 +184,72 @@ def upsert_commit(db: Session, manifest: dict[str, Any]) -> Commit | None:
     return commit
 
 
-def _run_for_upload(db: Session, slug: str, user: User) -> Run:
-    run = db.scalar(select(Run).where(Run.slug == slug, Run.deleted_at.is_(None)))
+def _run_for_upload(
+    db: Session, slug: str, user: User, *, lock: Literal["key share", "no key update"] | None = None
+) -> Run:
+    query = select(Run).where(Run.slug == slug, Run.deleted_at.is_(None))
+    if lock is not None:
+        # Held until the request commits (for a PUT, until the blob has streamed in): the stale-upload
+        # sweep skips runs it cannot lock, so an upload that is receiving a blob is never abandoned.
+        # Blob PUTs share theirs; `finish` takes NO KEY UPDATE, so two finishes of one run take turns.
+        query = query.with_for_update(read=lock == "key share", key_share=True)
+    run = db.scalar(query)
     if run is None or (run.uploader_id != user.id and user.role != "admin"):
         raise HTTPException(404, "upload not found")
     return run
+
+
+def _unfinished_upload(
+    db: Session, user: User, manifest: dict[str, Any], files: dict[str, str]
+) -> Run | None:
+    """The user's still `uploading` run with exactly this manifest and these `{path: sha256}` files.
+
+    Re-running an interrupted `cosmos upload` resumes that run instead of leaving it behind. The resume
+    is upload activity: it moves `created_at` to now, so the run is neither stalled nor swept meanwhile.
+    """
+    candidates = db.scalars(
+        select(Run)
+        .where(
+            Run.uploader_id == user.id,
+            Run.status == "uploading",
+            Run.deleted_at.is_(None),
+            Run.manifest == manifest,
+        )
+        .order_by(Run.id.desc())
+        # Waits for a `finish` or stale-upload sweep of these runs to commit; the runs they finished or
+        # deleted then no longer match.
+        .with_for_update(key_share=True)
+    ).all()
+    for run in candidates:
+        announced = db.execute(select(RunFile.path, RunFile.sha256).where(RunFile.run_id == run.id))
+        if dict(announced.all()) == files:
+            run.created_at = utcnow()
+            return run
+    return None
+
+
+def idle_since(cutoff: datetime) -> ColumnElement[bool]:
+    """Runs still `uploading` that have seen no upload activity since `cutoff`.
+
+    A run has no updated_at; its activity is the announce or latest resume (`created_at`) and each blob
+    it receives (`blobs.scanned_at`, set when a PUT stores the blob). A blob shared with another run
+    counts for both, which can only make a run look more recent.
+    """
+    received = (
+        select(RunFile.run_id)
+        .join(Blob, Blob.sha256 == RunFile.sha256)
+        .where(RunFile.run_id == Run.id, Blob.scanned_at >= cutoff)
+    )
+    return and_(Run.status == "uploading", Run.created_at < cutoff, ~received.exists())
+
+
+def stalled_uploads(db: Session, runs: Iterable[Run], now: datetime | None = None) -> set[int]:
+    """Ids of the `uploading` runs among `runs` that have received nothing for STALLED_AFTER."""
+    ids = [run.id for run in runs if run.status == "uploading"]
+    if not ids:
+        return set()
+    cutoff = (now or utcnow()) - STALLED_AFTER
+    return set(db.scalars(select(Run.id).where(Run.id.in_(ids), idle_since(cutoff))))
 
 
 def _missing(db: Session, run: Run) -> list[str]:
@@ -204,6 +269,7 @@ def _missing(db: Session, run: Run) -> list[str]:
 @router.post("", status_code=201)
 def create_upload(
     body: UploadCreate,
+    response: Response,
     user: UploadUser,
     db: DbSession,
     settings: SettingsDep,
@@ -237,6 +303,13 @@ def create_upload(
         if known[sha].size != size:
             raise HTTPException(400, f"blob {sha[:12]}… already exists with a different size")
 
+    announced = {path: entry.sha256 for path, entry in files.items()}
+    if (run := _unfinished_upload(db, user, body.manifest, announced)) is not None:
+        missing = _missing(db, run)
+        db.commit()
+        response.status_code = 200
+        return {"run_slug": run.slug, "missing": missing, "url": settings.run_url(run.slug), "resumed": True}
+
     slug = new_slug()
     while db.scalar(select(Run.id).where(Run.slug == slug)) is not None:
         slug = new_slug()
@@ -260,7 +333,7 @@ def create_upload(
     db.flush()
     missing = _missing(db, run)
     db.commit()
-    return {"run_slug": slug, "missing": missing, "url": settings.run_url(slug)}
+    return {"run_slug": slug, "missing": missing, "url": settings.run_url(slug), "resumed": False}
 
 
 @router.put("/{slug}/blobs/{sha256}", status_code=204)
@@ -277,9 +350,7 @@ async def put_blob(
         raise HTTPException(400, "invalid sha256")
 
     def load() -> tuple[Blob, list[str]]:
-        run = _run_for_upload(db, slug, user)
-        if run.status != "uploading":
-            raise HTTPException(409, f"run is {run.status}, not uploading")
+        run = _run_for_upload(db, slug, user, lock="key share")
         paths = list(
             db.scalars(select(RunFile.path).where(RunFile.run_id == run.id, RunFile.sha256 == sha256))
         )
@@ -287,6 +358,10 @@ async def put_blob(
             raise HTTPException(404, "this blob is not part of the upload")
         blob = db.get(Blob, sha256)
         assert blob is not None
+        # A stored blob is a no-op even once the run is finished: two identical uploads share one run
+        # (the second resumes it), and the slower one must not fail because the faster one finished.
+        if run.status != "uploading" and blob.storage_key is None:
+            raise HTTPException(409, f"run is {run.status}, not uploading")
         return blob, paths
 
     blob, paths = await run_in_threadpool(load)
@@ -335,7 +410,7 @@ def finish_upload(
     settings: SettingsDep,
     store: BlobStoreDep,
 ) -> dict:
-    run = _run_for_upload(db, slug, user)
+    run = _run_for_upload(db, slug, user, lock="no key update")
     if run.status == "uploading":
         missing = _missing(db, run)
         if missing:

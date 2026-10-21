@@ -60,6 +60,8 @@ export interface RunSummary {
   url: string;
   /** Parse warnings recorded for the run (count only; RunDetail carries the list). */
   warning_count?: number;
+  /** Still `uploading` but nothing has arrived for an hour: the upload was probably interrupted. */
+  stalled?: boolean;
 }
 
 export interface RunFile {

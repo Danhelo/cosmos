@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from cosmos.scan import scan_text
+from cosmos.scan import scan_text, secret_like_name
 
 KEY = "0123456789abcdefABCDEF0123456789"
 
@@ -45,3 +45,24 @@ def test_ignores_lookalikes(text: str) -> None:
 def test_earliest_hit_wins_and_ties_go_to_the_specific_pattern() -> None:
     assert scan_text(f"ghp_x then sk-or-v1-{KEY}") == "ghp_"
     assert scan_text(f"sk-or-v1-{KEY} then ghp_x") == "sk-or-v1-"
+
+
+@pytest.mark.parametrize(
+    ("name", "refused"),
+    [
+        (".env", True),
+        (".env.json", True),
+        ("server.pem", True),
+        ("api_key.html", True),
+        ("OpenAI-Key.html", True),
+        ("apikeys.html", True),
+        ("keystore.html", False),
+        ("monkey.html", False),
+        ("keys_summary.json", False),
+        ("2026-10-21T05-29-10+00-00_mfa-rumor_e7j7eSUEtnsH6TaKeYcXLvC.eval", False),
+        ("key.eval", False),
+        ("results-mfa_rumor-l1.json", False),
+    ],
+)
+def test_secret_like_names(name: str, refused: bool) -> None:
+    assert secret_like_name(name) is refused

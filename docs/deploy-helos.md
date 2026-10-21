@@ -85,8 +85,8 @@ these (mark the secrets as **Is Secret** where the UI offers it; leave **Build V
 | `COSMOS_DEV_LOGIN` | `false` |
 
 Leave the rest at their defaults (`COSMOS_STORAGE=disk`, `COSMOS_RETENTION_DAYS=90`,
-`COSMOS_DISK_WARN_PCT=70`, `COSMOS_DISK_REFUSE_PCT=90`, `COSMOS_MAX_LOG_MB=512`, `COSMOS_ALLOWED_HOSTS`
-empty: the host of `COSMOS_PUBLIC_URL` is accepted, and Traefik forwards the original Host header). No
+`COSMOS_DISK_WARN_PCT=70`, `COSMOS_DISK_REFUSE_PCT=90`, `COSMOS_MAX_LOG_MB=512`, `COSMOS_STALE_UPLOAD_HOURS=24`,
+`COSMOS_ALLOWED_HOSTS` empty: the host of `COSMOS_PUBLIC_URL` is accepted, and Traefik forwards the original Host header). No
 Traefik compress middleware is needed: the app gzips its own responses. Do not set `COMPOSE_PROJECT_NAME`, `COMPOSE_FILE`
 or `COSMOS_IMAGE` here: Coolify names the project after the resource UUID and builds the image from the
 repository. The full list with explanations is in `deploy/.env.example`.
@@ -124,8 +124,8 @@ Alternative, or to promote someone later without a redeploy: open the **Terminal
 cosmos create-admin <github-login>
 ```
 
-Then create an upload-scope token under **Settings → Tokens** for CI (see `docs/ci-upload.md`) and a
-personal token for `cosmos login`.
+Then create an upload-scope token under **Tokens** in the top bar (or **API tokens** in the user menu), at
+`/settings/tokens`, for CI (see `docs/ci-upload.md`) and a personal token for `cosmos login`.
 
 ## 8. Backups
 
@@ -157,6 +157,9 @@ second. Run it from root's cron on the host.
    ```bash
    sudo tee /etc/cosmos-backup.env >/dev/null <<'EOF'
    BACKUP_COMPOSE_PROJECT=<uuid from step 2>
+   # Only if the Coolify compose file renamed the services (e.g. cosmos-db / cosmos-web):
+   #BACKUP_DB_SERVICE=cosmos-db
+   #BACKUP_WEB_SERVICE=cosmos-web
    BACKUP_DIR=/var/backups/cosmos
    BACKUP_KEEP=14
    # Off-box target, once decided, e.g. rclone to Oracle Object Storage or rsync to another host:

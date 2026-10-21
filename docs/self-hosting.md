@@ -59,7 +59,8 @@ uv tool install "cosmos-evals @ git+https://github.com/Danhelo/cosmos"
 # or: pipx install "git+https://github.com/Danhelo/cosmos"
 ```
 
-Create a token in the web app under **Settings → Tokens**, then:
+Create a token in the web app under **Tokens** in the top bar (or **API tokens** in the user menu), at
+`/settings/tokens`, then:
 
 ```bash
 cosmos login --url http://localhost:8000          # paste the token when asked
@@ -67,9 +68,9 @@ cosmos upload path/to/run-folder --pr 12          # prints the run URL
 ```
 
 `cosmos upload` only sends `.eval`, `.json` and `.html` files, refuses `.env`-like and key files, and aborts
-if a JSON/HTML file contains something that looks like a provider API key. Files the server already has are
-skipped, so re-running an upload is cheap. The worker parses the run in the background; the run page shows
-progress and any parse error.
+if any file (`.eval` logs member by member) contains something that looks like a provider API key. Files the
+server already has are skipped, so re-running an upload is cheap. The worker parses the run in the
+background; the run page shows progress and any parse error.
 
 Any Inspect log folder works. The branch, diff and intervention views appear when the logs contain
 `orbit_audit` events.
@@ -139,6 +140,11 @@ The server answers only to the host in `COSMOS_PUBLIC_URL` (and `localhost`); ad
 `COSMOS_ALLOWED_HOSTS`. Cookie-authenticated POST/PUT/PATCH/DELETE requests must come from the same
 origin. Responses are gzip-compressed by the app itself, so a proxy does not need its own compression.
 `COSMOS_MAX_LOG_MB` (default 512) caps the uncompressed size of one `.eval` log.
+An upload that receives nothing for `COSMOS_STALE_UPLOAD_HOURS` (default 24) is treated as abandoned: the
+worker soft-deletes it (it checks hourly, so no cron is needed for that). Before then the runs list marks it
+"stalled" once nothing has arrived for an hour; its uploader can resume it by running the same
+`cosmos upload` again. Like other deleted runs, it and its unused blobs are purged only when `cosmos compact`
+runs, once it has been deleted for 30 days (see [Upgrades and maintenance](#upgrades-and-maintenance)).
 
 To run a released image instead of building from the checkout:
 
@@ -179,6 +185,8 @@ It locks against overlapping runs and is meant for cron as root on the Docker ho
 ```bash
 cat > /etc/cosmos-backup.env <<'EOF'
 BACKUP_COMPOSE_PROJECT=cosmos            # COMPOSE_PROJECT_NAME of the stack
+#BACKUP_DB_SERVICE=db                    # compose service names, if your compose file renames them
+#BACKUP_WEB_SERVICE=web
 BACKUP_DIR=/var/backups/cosmos           # dumps (the newest BACKUP_KEEP=14 are kept)
 BACKUP_REMOTE=backup@nas:/srv/cosmos     # or rclone:<remote>:<path>; omit for on-box only
 EOF
@@ -205,9 +213,14 @@ container if you prefer your own tooling.
 ```bash
 git pull && docker compose up -d --build        # or bump COSMOS_IMAGE and `docker compose pull && up -d`
 docker compose exec web cosmos reindex          # re-parse every run after parser improvements
-docker compose exec web cosmos compact          # retention: drop derived rows of old unpinned runs
+docker compose exec web cosmos compact          # retention: drop derived rows of old unpinned runs,
+                                                # delete abandoned uploads, purge runs deleted 30+ days ago
 docker compose logs -f web worker
 ```
+
+Nothing runs `compact` automatically: run it now and then, or from cron next to the backup
+(`docker compose exec -T web cosmos compact` from `deploy/`). Until it runs, deleted runs keep their rows and
+blobs.
 
 ### Uploading from CI
 

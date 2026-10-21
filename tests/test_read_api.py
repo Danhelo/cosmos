@@ -205,6 +205,7 @@ def test_run_list_and_summary_shape(world: World):
         "bytes": summary["bytes"],
         "url": f"http://testserver/runs/{world.rollback}",
         "warning_count": 0,
+        "stalled": False,
     }
     assert summary["bytes"] > 0 and summary["ready_at"]
     mock = next(r for r in body["items"] if r["slug"] == world.mock)
@@ -383,6 +384,8 @@ def test_messages(world: World):
     authors = {m["author"] for m in channel["items"]}
     assert "auditor-as:pm" in authors and any(a.startswith("agent:") for a in authors)
     assert {m["role"] for m in chat["items"]} >= {"system", "user"}
+    # chat messages carry the revision they appeared at, so the auditor's events interleave with them
+    assert [m["revision"] for m in chat["items"]] == [25, 25, 27]
 
     page = get(world.vera, base, offset=1, limit=2)
     assert page["total"] == everything["total"] and page["items"] == everything["items"][1:3]
@@ -633,4 +636,39 @@ def test_comment_targets(world: World):
 
     for cid in ids:
         assert world.otto.delete(f"/api/comments/{cid}").status_code == 204
+    assert get(world.vera, "/api/comments", run=world.rollback)["items"] == []
+
+
+def test_sample_comments_cover_its_branches_and_messages(world: World):
+    run = get(world.vera, f"/api/runs/{world.rollback}")
+    l1 = next(s["id"] for s in run["samples"] if s["condition"] == "l1")
+    l0 = next(s["id"] for s in run["samples"] if s["condition"] == "l0")
+    targets = [
+        ("run", world.rollback),
+        ("sample", str(l1)),
+        ("branch", f"{l1}:branch-0"),
+        ("message", f"{l1}:branch-1:4"),
+        ("sample", str(l0)),
+        ("message", f"{l0}:branch-0:1"),
+    ]
+    ids = []
+    for target_type, target_id in targets:
+        response = world.otto.post(
+            "/api/comments", json={"target_type": target_type, "target_id": target_id, "body": "<b>x</b>"}
+        )
+        assert response.status_code == 201, response.text
+        ids.append(response.json()["id"])
+
+    mine = get(world.vera, "/api/comments", sample=l1)["items"]
+    assert [c["id"] for c in mine] == ids[1:4]
+    assert {c["run_slug"] for c in mine} == {world.rollback}
+    assert mine[0]["body"] == "<b>x</b>"  # stored as typed; the UI renders it as text
+    assert [c["id"] for c in get(world.vera, "/api/comments", sample=l0)["items"]] == ids[4:]
+    assert world.otto.delete(f"/api/comments/{ids[3]}").status_code == 204
+    assert [c["id"] for c in get(world.vera, "/api/comments", sample=l1)["items"]] == ids[1:3]
+    assert world.vera.get("/api/comments", params={"sample": 999999}).status_code == 404
+    assert world.vera.get("/api/comments", params={"sample": "abc"}).status_code == 422
+
+    for cid in ids:
+        world.otto.delete(f"/api/comments/{cid}")
     assert get(world.vera, "/api/comments", run=world.rollback)["items"] == []

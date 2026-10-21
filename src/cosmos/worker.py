@@ -18,11 +18,12 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path, PurePosixPath
 
-from sqlalchemy import delete, exists, func, not_, select
+from sqlalchemy import delete, exists, func, not_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
 from cosmos import jobs
+from cosmos.api.uploads import idle_since
 from cosmos.auth import utcnow
 from cosmos.config import Settings
 from cosmos.db import make_engine, make_sessionmaker
@@ -37,6 +38,8 @@ log = logging.getLogger(__name__)
 POLL_SECONDS = 2.0
 STALE_AFTER = timedelta(minutes=30)
 STALE_CHECK_EVERY = timedelta(minutes=1)
+UPLOAD_SWEEP_EVERY = timedelta(hours=1)
+"""How often the worker soft-deletes abandoned uploads (`remove_stale_uploads`)."""
 PARSED_SUFFIXES = (".eval", ".json")
 MAIN_BRANCHES = ("main", "master")
 DELETE_GRACE = timedelta(days=30)
@@ -198,6 +201,7 @@ def run_worker(
     store = make_blob_store(settings)
     processed = 0
     last_stale_check: datetime | None = None
+    last_upload_sweep: datetime | None = None
     with _sessions(settings) as sessions:
         while not stop.is_set():
             now = utcnow()
@@ -206,6 +210,10 @@ def run_worker(
                     if requeued := jobs.requeue_stale(db, STALE_AFTER):
                         log.warning("requeued %d stale job(s)", requeued)
                 last_stale_check = now
+            if last_upload_sweep is None or now - last_upload_sweep >= UPLOAD_SWEEP_EVERY:
+                with sessions() as db:
+                    remove_stale_uploads(db, settings.stale_upload_hours, now)
+                last_upload_sweep = now
             with sessions() as db:
                 job = jobs.claim(db, [jobs.PARSE])
                 if job is None:
@@ -243,10 +251,39 @@ def reindex(settings: Settings, slug: str | None = None) -> int:
         return len(runs)
 
 
+def remove_stale_uploads(db: Session, hours: int, now: datetime | None = None) -> int:
+    """Soft-delete runs still `uploading` with nothing received for `hours`: abandoned uploads.
+
+    Like an admin delete, they are purged with their unused blobs after DELETE_GRACE. A run whose
+    blob is streaming in right now is skipped (the PUT holds a lock on it). Returns the number removed.
+    """
+    now = now or utcnow()
+    cutoff = now - timedelta(hours=hours)
+    locked = db.scalars(
+        select(Run.id).where(Run.deleted_at.is_(None), idle_since(cutoff)).with_for_update(skip_locked=True)
+    ).all()
+    stale: list[int] = []
+    if locked:
+        # Checked again under the lock: the select's snapshot predates it, so it misses a blob that a
+        # PUT committed in between (a PUT only locks the run, so Postgres does not re-check the row).
+        stale = db.scalars(
+            update(Run)
+            .where(Run.id.in_(locked), idle_since(cutoff))
+            .values(deleted_at=now)
+            .returning(Run.id)
+            .execution_options(synchronize_session=False)
+        ).all()
+    if stale:
+        log.info("removed %d abandoned upload(s), idle for %d hours or more", len(stale), hours)
+    db.commit()
+    return len(stale)
+
+
 @dataclass
 class CompactResult:
     runs_compacted: int = 0
     samples_compacted: int = 0
+    uploads_removed: int = 0
     runs_purged: int = 0
     blobs_deleted: int = 0
     bytes_freed: int = 0
@@ -257,6 +294,7 @@ def compact(settings: Settings, now: datetime | None = None) -> CompactResult:
 
     - ready runs older than RETENTION_DAYS that are unpinned and not on a main branch drop their message
       rows (re-parsed when a sample is opened);
+    - uploads idle for STALE_UPLOAD_HOURS are soft-deleted (`remove_stale_uploads`);
     - runs soft-deleted more than 30 days ago are removed, then blobs no run references are deleted.
     """
     now = now or utcnow()
@@ -279,6 +317,8 @@ def compact(settings: Settings, now: datetime | None = None) -> CompactResult:
         result.samples_compacted = compact_samples(db, list(old))
         result.runs_compacted = len(old)
         db.commit()
+
+        result.uploads_removed = remove_stale_uploads(db, settings.stale_upload_hours, now)
 
         purged = db.execute(delete(Run).where(Run.deleted_at < now - DELETE_GRACE).returning(Run.slug)).all()
         result.runs_purged = len(purged)

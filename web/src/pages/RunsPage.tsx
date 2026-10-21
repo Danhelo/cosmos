@@ -8,6 +8,7 @@ import { useUrlFilters } from "../components/useUrlFilters";
 import { useAsync, useDocumentTitle, useMediaQuery } from "../hooks";
 import { activeCount, normalizePr, toggleValue } from "../lib/filters";
 import { plural, timeAgo, truncate } from "../lib/format";
+import { breakable } from "../lib/wrap";
 
 const KEYS = ["pr", "sha", "scenario", "condition", "status", "has_rejected", "pinned", "q", "offset"] as const;
 const LIMIT = 50;
@@ -92,7 +93,7 @@ function RunRow({ run }: { run: RunSummary }) {
   return (
     <tr>
       <td className="hide-sm">
-        <RunStatusBadge status={run.status} />
+        <RunStatusBadge status={run.status} stalled={run.stalled} />
       </td>
       <td className="cell-main">
         <Link to={`/runs/${run.slug}`} className="row-link">
@@ -101,11 +102,11 @@ function RunRow({ run }: { run: RunSummary }) {
               ●
             </span>
           ) : null}
-          {run.name ?? <span className="mono">{run.slug}</span>}
+          {run.name ? breakable(run.name) : <span className="mono">{run.slug}</span>}
         </Link>
         <span className="show-sm">
           {" "}
-          <RunStatusBadge status={run.status} />
+          <RunStatusBadge status={run.status} stalled={run.stalled} />
         </span>
         {run.warning_count ? (
           <span className="badge badge-warn" title="The parser skipped or could not attribute some events; open the run for details">
