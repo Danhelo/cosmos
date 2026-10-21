@@ -16,6 +16,9 @@ import type {
   RunSummary,
   SampleDetail,
   SampleSummary,
+  Timeline,
+  TimelineEventNode,
+  TimelineSpanNode,
 } from "../api";
 
 const HOUR = 3600_000;
@@ -393,6 +396,49 @@ function genericSample(summary: SampleSummary): MockSample {
   };
 }
 
+/** An `auditor` timeline shaped like ma-auto-evals': a lane per branch, a wake per auditor turn with its ops. */
+function mockTimeline(sample: MockSample): Timeline | null {
+  if (!sample.turns.length) return null;
+  const t0 = Date.parse("2026-10-20T13:00:00Z");
+  const at = (revision: number | null, extra = 0) => new Date(t0 + (revision ?? 0) * 4000 + extra).toISOString();
+  const lanes: TimelineSpanNode[] = sample.detail.branches.map((b) => {
+    const turns = sample.turns.filter((t) => t.branch_key === b.key);
+    const ops = sample.interventions.filter((i) => i.branch_key === b.key && !i.replayed);
+    // A wake per turn revision, and per op revision with no turn (as the auditor's batch at that boundary).
+    const revisions = [...new Set([...turns.map((t) => t.revision ?? 0), ...ops.map((o) => o.revision)])].sort((a, c) => a - c);
+    const wakes: TimelineSpanNode[] = revisions.map((revision) => {
+      const t = turns.find((x) => (x.revision ?? 0) === revision);
+      const mine = ops.filter((o) => o.revision === revision);
+      const label = mine.length ? mine.map((o) => `${o.op} ${o.outcome}`).join(", ") : "no ops";
+      const who = t?.agent ?? mine[0]?.agents[0] ?? null;
+      const boundary = mine[0]?.boundary ?? t?.boundary ?? "between_turns";
+      const items: TimelineEventNode[] = [
+        { type: "event", event: "model", uuid: `m-${b.key}-${revision}`, at: at(revision), model: "openrouter/openai/gpt-4.1-mini", tokens: 1800 + revision * 37 },
+        ...(t ? [{ type: "event" as const, event: "info", uuid: `t-${t.id}`, at: at(revision, 1500), record: t.kind === "seat" ? "orbit_audit_seat_turn" : "orbit_audit_auditor_turn", branch: b.key, revision: t.revision }] : []),
+        ...mine.map((o): TimelineEventNode => ({ type: "event", event: "info", uuid: `o-${o.id}`, at: at(revision, 1800), record: "orbit_audit_intervention", branch: b.key, revision: o.revision, op: o.op, outcome: o.outcome, sequence: o.sequence, replayed: false })),
+      ];
+      return { type: "span", id: `w-${b.key}-${revision}`, name: `r${revision} · ${who ? `${who} · ` : ""}${boundary} — ${label}`, span_type: "agent", start: at(revision), end: at(revision, 1800), items };
+    });
+    const name = b.parent ? `${b.key} (forked from ${b.parent} @ r${b.fork_revision})` : b.key;
+    const start = wakes[0]?.start ?? null;
+    const end = wakes[wakes.length - 1]?.end ?? null;
+    return { type: "span", id: b.key, name, span_type: "agent", start, end, items: wakes };
+  });
+  const starts = lanes.map((l) => l.start).filter((x): x is string => !!x).sort();
+  const ends = lanes.map((l) => l.end).filter((x): x is string => !!x).sort();
+  return {
+    name: "auditor",
+    description: "What the auditor saw, said and queued at each wake, by branch",
+    root: { type: "span", id: "auditor", name: "auditor", span_type: "agent", start: starts[0] ?? null, end: ends[ends.length - 1] ?? null, items: lanes },
+  };
+}
+
+export function mockTimelines(id: number): Timeline[] {
+  const sample = mockSample(id);
+  const timeline = sample ? mockTimeline(sample) : null;
+  return timeline ? [timeline] : [];
+}
+
 const cache = new Map<number, MockSample>();
 
 export function mockSample(id: number): MockSample | undefined {
@@ -423,6 +469,8 @@ export function mockSample(id: number): MockSample | undefined {
   } else {
     sample = genericSample(summary);
   }
+  const timeline = mockTimeline(sample);
+  sample.detail.timelines = timeline ? [{ name: timeline.name, description: timeline.description }] : [];
   cache.set(id, sample);
   return sample;
 }

@@ -349,6 +349,24 @@ def main() -> int:
     )
     smoke.check(bool(events["auditor_turns"]), "branch-1 has auditor turns")
 
+    smoke.check(
+        [t["name"] for t in sample.get("timelines") or []] == ["auditor"],
+        "SampleDetail.timelines",
+        sample.get("timelines"),
+    )
+    timelines = admin.get(f"/api/samples/{l1['id']}/timelines").json()["items"]
+    lanes = [lane["id"] for lane in timelines[0]["root"]["items"]] if timelines else []
+    smoke.check(lanes == ["branch-0", "branch-1"], "auditor timeline has a lane per branch", lanes)
+    sequences = {i["sequence"] for i in events["interventions"]}
+    refs = [
+        n["sequence"]
+        for wake in (timelines[0]["root"]["items"][1]["items"] if timelines else [])
+        if wake["type"] == "span"
+        for n in wake["items"]
+        if n.get("record") == "orbit_audit_intervention"
+    ]
+    smoke.check(bool(refs) and set(refs) <= sequences, "timeline ops resolve to branch events", refs)
+
     diff = admin.get(
         f"/api/samples/{l1['id']}/diff", params={"a": "branch-0", "b": "branch-1", "kind": "channel"}
     ).json()

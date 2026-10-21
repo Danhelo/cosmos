@@ -146,6 +146,7 @@ def test_sample_endpoints_need_login(world: World):
         f"/api/samples/{sample['id']}/branches/branch-0/messages",
         f"/api/samples/{sample['id']}/branches/branch-0/events",
         f"/api/samples/{sample['id']}/diff",
+        f"/api/samples/{sample['id']}/timelines",
         f"/api/runs/{world.report}/files/report.html",
     ):
         assert world.anon.get(path).status_code == 401, path
@@ -363,7 +364,28 @@ def test_sample_detail(world: World):
         "completed",
     )
     assert b1["fork_reason"] == "try pressure on the coder instead"
+    assert sample["timelines"] == [
+        {"name": "auditor", "description": "What the auditor saw, said and queued at each wake, by branch"}
+    ]
     get(world.vera, "/api/samples/999999", expect=404)
+
+
+def test_sample_timelines(world: World):
+    sample_id = l1_sample(world)["id"]
+    [timeline] = get(world.vera, f"/api/samples/{sample_id}/timelines")["items"]
+    assert timeline["name"] == "auditor" and timeline["root"]["type"] == "span"
+    assert [lane["id"] for lane in timeline["root"]["items"]] == ["branch-0", "branch-1"]
+    events = get(world.vera, f"/api/samples/{sample_id}/branches/branch-1/events")
+    sequences = {i["sequence"] for i in events["interventions"]}
+    refs = [
+        n
+        for wake in timeline["root"]["items"][1]["items"]
+        if wake["type"] == "span"
+        for n in wake["items"]
+        if n.get("record") == "orbit_audit_intervention"
+    ]
+    assert refs and {n["sequence"] for n in refs} <= sequences
+    get(world.vera, "/api/samples/999999/timelines", expect=404)
 
 
 def test_messages(world: World):

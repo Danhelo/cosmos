@@ -89,7 +89,8 @@ otherwise `read:user`. Never store the GitHub token in plaintext beyond the sess
     agent:str|None; said:str; data:dict
 @dataclass class ParsedSample: scenario:str; condition:str; epoch:int; sample_id:str; task:str; models:dict;
     agents:list[dict]; error:str|None; scores:dict; branches:list[ParsedBranch];
-    interventions:list[ParsedIntervention]; auditor_turns:list[ParsedAuditorTurn]; eval_file:str
+    interventions:list[ParsedIntervention]; auditor_turns:list[ParsedAuditorTurn]; eval_file:str;
+    timelines:list[dict]  # v1.2, see "Timelines" below
 @dataclass class ParsedRun: samples:list[ParsedSample]; results_rows:list[dict]; findings:list[dict]; warnings:list[str]
 def parse_run_dir(path) -> ParsedRun     # a local run folder (used by tests and reindex)
 def parse_eval_file(path, scenario=None, condition=None) -> list[ParsedSample]
@@ -145,6 +146,7 @@ upload endpoints. Errors: `{"detail": str}` with proper status.
 | GET `/api/samples/{id}` | | `SampleDetail` = SampleSummary + `{agents, models, scores, results, branches:[BranchSummary]}` |
 | GET `/api/samples/{id}/branches/{key}/messages` | `?kind=chat|channel&offset=&limit=` | `{items:[Message], total}` |
 | GET `/api/samples/{id}/branches/{key}/events` | `?include_replayed=false` | `{interventions:[Intervention], auditor_turns:[AuditorTurn]}` |
+| GET `/api/samples/{id}/timelines` | | `{items:[Timeline]}` (v1.2, see "Timelines" below) |
 | GET `/api/samples/{id}/diff` | `?a=branch-0&b=branch-1&kind=channel` | `{a, b, fork_revision, common_prefix:int, rows:[{left:Message|null, right:Message|null, status:'same'|'changed'|'left_only'|'right_only'}], interventions:[Intervention] (applied in b at/after fork)}` |
 | GET `/api/interventions` | `?run=&pr=&sha=&scenario=&condition=&op=&outcome=&actor=&off_seat=&include_replayed=&limit=&offset=` | `{items:[Intervention + {run_slug, sample_id, scenario, condition, epoch}], total, facets:{op:{..:n}, outcome:{..}}}` |
 | GET `/api/search` | `?q=&run=&limit=` | `{items:[{message:Message, run_slug, sample_id, scenario, condition, epoch, branch_key}]}` (Postgres websearch_to_tsquery) |
@@ -193,7 +195,11 @@ their revision in both views, `#msg-<seq>` permalinks with copy-link, a comment 
 and its messages (a side column on wide screens, a modal sheet on phones; each message card has a comment button with
 the thread's count)), Branches (React Flow tree: node = branch with status
 colour + revisions; edge label = fork revision + reason; click → transcript; select two → diff),
-Diff (`?a=&b=` side by side, fork point marker, highlighted changed rows, the auditor's ops at the fork) ·
+Diff (`?a=&b=` side by side, fork point marker, highlighted changed rows, the auditor's ops at the fork),
+Timeline (`?tab=timeline`, only when the log saved one: the timelines the log carries, with a picker for more
+than one; a lane per top-level span (for `auditor`, per branch, linked to its transcript), a row per nested
+span with a time bar and its ops, expanding to the auditor turn and intervention cards it references, other
+events as one-line labels, and a link to the transcript at its first revision) ·
 `/interventions` audit table with facets (op, outcome, actor, off-seat), filters synced to URL, row → moment ·
 `/search?q=` · `/settings/tokens` · `/admin`. Author colours: agent = neutral, `auditor-as:*` = amber with
 label "auditor as <x>", `auditor` = violet. Dark/light themes. No raw HTML rendering of message content.
@@ -324,3 +330,23 @@ Additions:
 - **Reusable upload workflow**: `COSMOS_TOKEN` is in the environment of the config check and upload steps
   only (not checkout, artifact download, `setup-uv` or the CLI build); without `cosmos-ref` the CLI still
   comes from `main`, now with a warning in the job log.
+
+### Timelines (v1.2)
+
+ma-auto-evals (#18, `orbit_audit.timeline`) registers Inspect timelines on every audited sample: `auditor` (a
+span per branch, a span per auditor wake holding its model call, its turn record and the ops it queued) and
+`default`. cosmos shows them instead of rebuilding them.
+
+- **Schema**: migration `0004_sample_timelines` adds `samples.timelines jsonb` (default `[]`).
+- **Parse**: `ParsedSample.timelines` = `[{name, description, root}]` for each `EvalSample.timelines` entry
+  except `default` (Inspect's view of the whole transcript, which the Transcript tab already shows). `root` is
+  `TimelineSpan` → `{type:"span", id, name, span_type, start, end, items:[node], branches?:[span]}`; an event →
+  `{type:"event", event, uuid, at}` plus, for an orbit_audit record, `record` (its `event`), `branch` (the
+  branch the record is attributed to, as for interventions and turns), `revision` and any of `action`, `id`,
+  `op`, `outcome`, `sequence`, `replayed`; for a model call `model` and `tokens`; for a tool call `function`.
+  At most 20,000 nodes per timeline (the rest is cut, with a warning); a timeline that cannot be read is a
+  warning.
+- **API**: `SampleDetail.timelines` = `[{name, description}]`; `GET /api/samples/{id}/timelines` returns them
+  in full. The web app finds an op by (`branch`, `sequence`) and a turn by (`branch`, kind, `revision`) in the
+  branch's `/events`.
+- Runs parsed before this have no timelines until `cosmos reindex`.

@@ -194,6 +194,8 @@ class Sample(Base):
     compacted: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
     seat: Mapped[str | None] = mapped_column(Text)
     """The agent the auditor plays in this sample, when known (see `cosmos.ingest.load.resolve_seat`)."""
+    timelines: Mapped[list[Any]] = mapped_column(server_default=text("'[]'::jsonb"))
+    """Inspect timelines saved on the sample, as `cosmos.ingest.parse` reduces them."""
 
     run: Mapped[Run] = relationship()
 

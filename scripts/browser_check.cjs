@@ -71,6 +71,7 @@ function pages(ids) {
     ["transcript-chat", `/samples/${s}?branch=branch-1&kind=chat`, "[id^=msg-]"],
     ["branches", `/samples/${s}?tab=branches`, ".react-flow__node"],
     ["diff", `/samples/${s}?tab=diff&a=branch-0&b=branch-1`, "main table, main .diff, main [class*=diff]"],
+    ["timeline", `/samples/${s}?tab=timeline`, ".timeline-lane .timeline-toggle"],
     ["interventions", "/interventions", "main table tbody tr"],
     ["interventions-rejected", "/interventions?outcome=rejected", "main table tbody tr"],
     ["search", `/search?q=${encodeURIComponent(ids.word)}`, "main mark"],

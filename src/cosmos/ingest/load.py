@@ -158,6 +158,7 @@ def _sample_fields(sample: ParsedSample) -> dict[str, Any]:
         "results": clean_json(sample.results),
         "agents": clean_json(sample.agents),
         "eval_file": sample.eval_file,
+        "timelines": clean_json(sample.timelines),
         "compacted": False,
     }
 
