@@ -19,7 +19,8 @@
 // Share links: turns sharing on in the fixtures' project, creates a link to the rollback l1 sample (with
 // comments) and one to the rollback run (with files), and opens both logged out at 1280 and 390, light and
 // dark: the read-only view behind its banner, no header navigation, no comment box, and no link on the page
-// that leads outside what was shared. Creates and revokes a link through the Share dialog at both widths.
+// that leads outside what was shared. Creates and revokes a link through the Share dialog at both widths, and a
+// range link through the branch's dialog (which needs both message numbers and lists the new range link).
 // At the end it revokes the links, checks that they show the plain 404 page, and turns sharing off again.
 "use strict";
 
@@ -271,6 +272,29 @@ async function shareDialog(page, ids, timings, name) {
   const revoke = dialog.getByRole("button", { name: `Revoke the link css_${made[1]}_…` });
   await revoke.click();
   await revoke.waitFor({ state: "detached", timeout: 10000 });
+  await dialog.getByRole("button", { name: "Done" }).click();
+  await dialog.waitFor({ state: "detached", timeout: 10000 });
+
+  // "Share branch" narrows a link to a range: it needs both message numbers, and the dialog then lists the
+  // new range link, so it can be revoked there.
+  await page.getByRole("button", { name: "Share branch" }).first().click();
+  await dialog.locator("form.share-form").waitFor({ timeout: 10000 });
+  await dialog.getByLabel("Only a range of messages").check();
+  const create = dialog.getByRole("button", { name: "Create link" });
+  await dialog.locator(".share-range-hint").waitFor({ timeout: 10000 });
+  if (await create.isEnabled()) throw new Error("the Share dialog creates a range with no message numbers");
+  await dialog.getByLabel("From #", { exact: true }).fill("2");
+  if (await create.isEnabled()) throw new Error("the Share dialog creates a range with one message number");
+  await page.screenshot({ path: path.join(OUT, `share-range-${name}.png`) });
+  await dialog.getByLabel("to #", { exact: true }).fill("5");
+  await create.click();
+  const rangeUrl = (await dialog.locator(".share-once .share-url").textContent()) ?? "";
+  const ranged = rangeUrl.match(/\/s\/css_([a-z0-9]{8})_[a-z0-9]{32}$/);
+  if (!ranged) throw new Error("the Share dialog shows no range link");
+  page.once("dialog", (d) => d.accept());
+  const revokeRange = dialog.getByRole("button", { name: `Revoke the link css_${ranged[1]}_…` });
+  await revokeRange.click({ timeout: 10000 });
+  await revokeRange.waitFor({ state: "detached", timeout: 10000 });
   await dialog.getByRole("button", { name: "Done" }).click();
   await dialog.waitFor({ state: "detached", timeout: 10000 });
   timings[`shareDialog@${name}`] = Date.now() - t0;

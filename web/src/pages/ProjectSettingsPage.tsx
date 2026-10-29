@@ -535,7 +535,11 @@ function SharingTab({ project, admin, onSaved }: { project: ProjectDetail; admin
           </label>
           {!daysOk ? <p className="form-row-wide error-text small">Enter a number of days from 1 to {MAX_SHARE_DAYS}.</p> : null}
         </fieldset>
-        <p className="small muted">Turning sharing off closes every link at once; links that have not expired or been revoked open again if it is turned back on.</p>
+        <p className="small muted">
+          Turning sharing off closes every link at once; links that have not expired or been revoked open again if it is turned back on. The days count from
+          each link&apos;s creation and apply to the links already made: lowering them, or no longer allowing links that never expire, shortens those links
+          at once (older ones expire), and raising them again does not lengthen them.
+        </p>
         {admin ? (
           <div className="form-actions">
             <button type="submit" className="btn btn-primary btn-small" disabled={!changed || !daysOk || save.busy}>

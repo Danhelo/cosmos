@@ -3918,6 +3918,10 @@ a.chip:hover {
 .share-range-bounds .filter-small {
   width: 72px;
 }
+.share-range-hint {
+  flex-basis: 100%;
+  margin: 0;
+}
 .share-actions {
   display: flex;
   justify-content: flex-end;

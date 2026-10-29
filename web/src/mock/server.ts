@@ -250,10 +250,27 @@ function withStatus(link: ShareLink): ShareLink {
 function shareTarget(type: ShareLink["target_type"], id: string): { run: RunSummary; sample: ShareLink["sample"] } {
   if (type === "run") return { run: fx.runs.find((r) => r.slug === id) ?? notFound("run"), sample: null };
   const [sampleId, branch, range] = id.split(":");
-  const detail = fx.mockSample(Number(sampleId))?.detail ?? notFound("sample");
+  const mock = fx.mockSample(Number(sampleId));
+  const detail = mock?.detail ?? notFound("sample");
   if (type !== "sample" && !detail.branches.some((b) => b.key === branch)) notFound(`branch ${branch}`);
-  if (type === "range" && !/^\d+-\d+$/.test(range ?? "")) fail(422, "a range target_id looks like <sample id>:<branch key>:<from seq>-<to seq>");
+  if (type === "range") {
+    const bounds = /^(\d+)-(\d+)$/.exec(range ?? "");
+    const [first, last] = bounds ? [Number(bounds[1]), Number(bounds[2])] : [1, 0];
+    if (first > last) fail(422, "a range target_id looks like <sample id>:<branch key>:<from seq>-<to seq>");
+    const held = mock?.branches.find((b) => b.summary.key === branch);
+    const messages = held ? [...held.channel, ...held.chat, ...(held.agent ?? [])] : [];
+    if (!messages.some((m) => m.seq >= first && m.seq <= last)) fail(422, `the range #${first} to #${last} holds none of ${branch}'s messages`);
+  }
   return { run: fx.runs.find((r) => r.slug === detail.run_slug) ?? notFound("run"), sample: fx.shareSample(detail.id) };
+}
+
+/** A lowered `max_days` shortens the project's live links, counted from their creation (as the server's). */
+function capShareLinks(slug: string, maxDays: number) {
+  for (const link of fx.shareLinks) {
+    if (link.project !== slug || withStatus(link).status !== "live") continue;
+    const cap = Date.parse(link.created_at) + maxDays * 86_400_000;
+    if (!link.expires_at || Date.parse(link.expires_at) > cap) link.expires_at = new Date(cap).toISOString();
+  }
 }
 
 function createShareLink(body: ShareLinkCreate) {
@@ -377,6 +394,9 @@ const routes: [string, RegExp, Handler][] = [
       if (patch.description !== undefined) row.description = patch.description.trim();
       if (patch.settings?.grid) checkGrid(patch.settings.grid);
       if (patch.settings) row.settings = { ...row.settings, ...patch.settings };
+      const sharing = patch.settings?.sharing;
+      // a key left out of `sharing` takes its default, as on the server
+      if (sharing && sharing.max_days !== null) capShareLinks(row.slug, sharing.max_days ?? 30);
       if ("quota_bytes" in patch) row.quota_bytes = patch.quota_bytes ?? null;
       return fx.projectDetail(row);
     },

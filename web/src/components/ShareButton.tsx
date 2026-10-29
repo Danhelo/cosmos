@@ -140,10 +140,16 @@ function ShareForm({ project, maxDays, targetType, targetId, rangeOf, onClose }:
   const [to, setTo] = useState("");
   const [created, setCreated] = useState<ShareLinkCreated | null>(null);
   const create = useAction();
-  const range = ranged && rangeOf ? rangeTargetId(rangeOf.sampleId, rangeOf.branch, Number(from), Number(to)) : null;
+  const hintId = useId();
+  const range = ranged && rangeOf ? rangeTargetId(rangeOf.sampleId, rangeOf.branch, from, to) : null;
   const type: ShareTarget = ranged && rangeOf ? "range" : targetType;
   const id = ranged && rangeOf ? range : targetId;
-  const links = useAsync(() => api.shareLinks({ target_type: targetType, target_id: targetId }), [targetType, targetId]);
+  // Both bounds typed but no range: it ends before it starts. One missing: the hint asks for both.
+  const unbounded = ranged && (from.trim() === "" || to.trim() === "");
+  const backwards = ranged && !unbounded && range === null;
+  // The live links of what was shared last (a range made from a branch's dialog), else of the dialog's target.
+  const listed = created ? { target_type: created.target_type, target_id: created.target_id } : { target_type: targetType, target_id: targetId };
+  const links = useAsync(() => api.shareLinks(listed), [listed.target_type, listed.target_id]);
   const filesLabel = FILES[type];
 
   const submit = async (event: FormEvent) => {
@@ -159,7 +165,8 @@ function ShareForm({ project, maxDays, targetType, targetId, rangeOf, onClose }:
         note: note.trim() || undefined,
       });
       setCreated(made);
-      links.reload();
+      // A range's links load as `listed` changes to it; the dialog's own target reloads to list the new link.
+      if (made.target_type === targetType && made.target_id === targetId) links.reload();
     });
   };
 
@@ -205,13 +212,18 @@ function ShareForm({ project, maxDays, targetType, targetId, rangeOf, onClose }:
               <span className="share-range-bounds">
                 <label className="field">
                   <span className="field-label">From #</span>
-                  <input inputMode="numeric" value={from} onChange={(e) => setFrom(e.target.value.replace(/\D/g, ""))} className="filter-small" aria-invalid={from !== "" && range === null ? true : undefined} />
+                  <input inputMode="numeric" value={from} onChange={(e) => setFrom(e.target.value.replace(/\D/g, ""))} className="filter-small" aria-invalid={backwards ? true : undefined} aria-describedby={unbounded ? hintId : undefined} />
                 </label>
                 <label className="field">
                   <span className="field-label">to #</span>
-                  <input inputMode="numeric" value={to} onChange={(e) => setTo(e.target.value.replace(/\D/g, ""))} className="filter-small" aria-invalid={to !== "" && range === null ? true : undefined} />
+                  <input inputMode="numeric" value={to} onChange={(e) => setTo(e.target.value.replace(/\D/g, ""))} className="filter-small" aria-invalid={backwards ? true : undefined} aria-describedby={unbounded ? hintId : undefined} />
                 </label>
               </span>
+            ) : null}
+            {unbounded ? (
+              <p id={hintId} className="small muted share-range-hint">
+                Enter the numbers (#) of the first and the last message to share.
+              </p>
             ) : null}
           </fieldset>
         ) : null}
@@ -239,7 +251,7 @@ function ShareForm({ project, maxDays, targetType, targetId, rangeOf, onClose }:
           <span className="field-label">Note (members only)</span>
           <input value={note} onChange={(e) => setNote(e.target.value)} maxLength={500} placeholder="Who it is for" />
         </label>
-        <Feedback error={create.error ?? (ranged && (from || to) && range === null ? "Enter a range: the first message's number, then the last's." : undefined)} />
+        <Feedback error={create.error ?? (backwards ? "Enter a range: the first message's number, then the last's." : undefined)} />
         <div className="share-actions">
           <button type="button" className="btn btn-ghost btn-small" onClick={onClose}>
             Cancel

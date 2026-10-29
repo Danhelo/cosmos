@@ -115,10 +115,19 @@ describe("targets", () => {
     expect(targetPath({ target_type: "range", target_id: "12:branch-1:3-6", run_slug: "r1" })).toBe("/samples/12?branch=branch-1#msg-3");
   });
   it("builds range ids from valid bounds only", () => {
-    expect(rangeTargetId(12, "branch-1", 3, 6)).toBe("12:branch-1:3-6");
-    expect(rangeTargetId(12, "branch-1", 4, 4)).toBe("12:branch-1:4-4");
-    expect(rangeTargetId(12, "branch-1", 6, 3)).toBeNull();
-    expect(rangeTargetId(12, "branch-1", Number.NaN, 3)).toBeNull();
-    expect(rangeTargetId(12, "branch-1", -1, 3)).toBeNull();
+    expect(rangeTargetId(12, "branch-1", "3", "6")).toBe("12:branch-1:3-6");
+    expect(rangeTargetId(12, "branch-1", "4", "4")).toBe("12:branch-1:4-4");
+    expect(rangeTargetId(12, "branch-1", "0", "2")).toBe("12:branch-1:0-2");
+    expect(rangeTargetId(12, "branch-1", " 07", "9 ")).toBe("12:branch-1:7-9");
+    expect(rangeTargetId(12, "branch-1", "6", "3")).toBeNull();
+    expect(rangeTargetId(12, "branch-1", "-1", "3")).toBeNull();
+    expect(rangeTargetId(12, "branch-1", "x", "3")).toBeNull();
+    expect(rangeTargetId(12, "branch-1", "1.5", "3")).toBeNull();
+  });
+  it("makes no range of empty bounds (not #0 to #0)", () => {
+    expect(rangeTargetId(12, "branch-1", "", "")).toBeNull();
+    expect(rangeTargetId(12, "branch-1", "", "5")).toBeNull();
+    expect(rangeTargetId(12, "branch-1", "3", "")).toBeNull();
+    expect(rangeTargetId(12, "branch-1", " ", "5")).toBeNull();
   });
 });

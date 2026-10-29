@@ -95,8 +95,13 @@ export function targetPath(link: { target_type: ShareTarget; target_id: string; 
   return link.target_type === "range" ? `/samples/${sample}?${query}#msg-${(range ?? "").split("-")[0]}` : `/samples/${sample}?${query}`;
 }
 
-/** A range's target id (`<sample>:<branch>:<from>-<to>`), or null when the bounds do not make a range. */
-export function rangeTargetId(sampleId: number, branch: string, from: number, to: number): string | null {
-  if (!Number.isInteger(from) || !Number.isInteger(to) || from < 0 || to < from) return null;
-  return `${sampleId}:${branch}:${from}-${to}`;
+/**
+ * A range's target id (`<sample>:<branch>:<from>-<to>`) from the message numbers typed in the Share dialog, or
+ * null when they do not make a range: either is missing or not a number, or the range ends before it starts.
+ */
+export function rangeTargetId(sampleId: number, branch: string, from: string, to: string): string | null {
+  const first = from.trim();
+  const last = to.trim();
+  if (!/^\d+$/.test(first) || !/^\d+$/.test(last) || Number(last) < Number(first)) return null;
+  return `${sampleId}:${branch}:${Number(first)}-${Number(last)}`;
 }
