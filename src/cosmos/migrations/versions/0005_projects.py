@@ -1,15 +1,21 @@
 """Projects: several teams on one server (docs/specs/01-projects.md).
 
-- `projects`, `project_repos`, `project_members`, `project_invites` and `project_requests`.
+- `projects`, `project_repos`, `project_members`, `project_role_overrides`, `project_invites` and
+  `project_requests`.
 - `project_id` on `runs`, `commits` and `comments` (not null) and on `api_tokens` (NULL: every project the
   user can open); `commits.sha` is unique per project instead of globally.
 - `users.role` becomes the site role (`user` or `site_admin`). The old enum (`viewer|uploader|admin`) is
   renamed `project_role` and now holds a member's role in a project.
 - The first project: its slug is the last part of `COSMOS_ACCESS_REPO` (or `default`), and it is linked to
-  that repo. Every existing run, commit and comment moves into it, existing upload tokens are bound to it,
-  and every user's old role becomes their role there: as a `repo` member (re-checked against the repo
-  like `access_checked_at` was) when ACCESS_REPO is set and the login is not in ALLOWED_LOGINS or
-  ADMIN_LOGINS, else as an explicit (`invite`) member. Old admins become site admins.
+  that repo. Every existing run, commit and comment moves into it and existing upload tokens are bound to
+  it.
+- Roles move without giving anyone more access than v1 gave, where it gave it from: logins in
+  ADMIN_LOGINS become site admins. Other users keep their old role in the first project only where v1
+  would still let them in: with ACCESS_REPO, as a `repo` member re-checked against the repo like
+  `access_checked_at` was (a v1 admin is a project admin there, no longer a site admin); for logins in
+  ALLOWED_LOGINS, through the allowlist itself, which still decides. A role other than v1's default
+  (`uploader`) is kept as a role override, so the repo check and the allowlist do not reset it. Users v1
+  refused (not listed, and no ACCESS_REPO) get nothing.
 
 The downgrade reverses this while the server has exactly one project, and refuses otherwise.
 
@@ -124,6 +130,33 @@ def upgrade() -> None:
     )
     op.create_index(op.f("ix_project_members_user_id"), "project_members", ["user_id"], unique=False)
     op.create_table(
+        "project_role_overrides",
+        sa.Column("project_id", sa.Integer(), nullable=False),
+        sa.Column("user_id", sa.Integer(), nullable=False),
+        sa.Column("role", project_role, nullable=False),
+        sa.Column("set_by", sa.Integer(), nullable=True),
+        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
+        sa.ForeignKeyConstraint(
+            ["project_id"],
+            ["projects.id"],
+            name=op.f("fk_project_role_overrides_project_id_projects"),
+            ondelete="CASCADE",
+        ),
+        sa.ForeignKeyConstraint(
+            ["set_by"], ["users.id"], name=op.f("fk_project_role_overrides_set_by_users"), ondelete="SET NULL"
+        ),
+        sa.ForeignKeyConstraint(
+            ["user_id"],
+            ["users.id"],
+            name=op.f("fk_project_role_overrides_user_id_users"),
+            ondelete="CASCADE",
+        ),
+        sa.PrimaryKeyConstraint("project_id", "user_id", name=op.f("pk_project_role_overrides")),
+    )
+    op.create_index(
+        op.f("ix_project_role_overrides_user_id"), "project_role_overrides", ["user_id"], unique=False
+    )
+    op.create_table(
         "project_invites",
         sa.Column("id", sa.Integer(), nullable=False),
         sa.Column("project_id", sa.Integer(), nullable=False),
@@ -211,26 +244,33 @@ def upgrade() -> None:
             sa.text("INSERT INTO project_repos (project_id, full_name) VALUES (:project, :repo)"),
             {"project": project_id, "repo": access_repo},
         )
+    admins, allowed = _logins("COSMOS_ADMIN_LOGINS"), _logins("COSMOS_ALLOWED_LOGINS")
+    params = {"project": project_id, "admins": admins, "allowed": allowed}
+    is_admin = "lower(login) = ANY(CAST(:admins AS text[]))"
+    is_allowed = "lower(login) = ANY(CAST(:allowed AS text[]))"
+    # v1 let listed logins in by the config, which keeps deciding; everyone else through ACCESS_REPO, if set.
+    by_repo = f"NOT {is_admin} AND NOT {is_allowed}" if access_repo else "FALSE"
     bind.execute(
         sa.text(
             "INSERT INTO project_members (project_id, user_id, role, source, checked_at) "
-            "SELECT :project, id, role, "
-            "  CASE WHEN :by_repo AND NOT lower(login) = ANY(CAST(:listed AS text[])) "
-            "    THEN 'repo'::member_source ELSE 'invite'::member_source END, "
-            "  CASE WHEN :by_repo THEN access_checked_at END "
-            "FROM users"
+            f"SELECT :project, id, role, 'repo', access_checked_at FROM users WHERE {by_repo}"
         ),
-        {
-            "project": project_id,
-            "by_repo": bool(access_repo),
-            "listed": _logins("COSMOS_ALLOWED_LOGINS", "COSMOS_ADMIN_LOGINS"),
-        },
+        params,
+    )
+    # A role the repo link or the allowlist would not give (v1's default was `uploader`) is kept.
+    bind.execute(
+        sa.text(
+            "INSERT INTO project_role_overrides (project_id, user_id, role) SELECT :project, id, role "
+            f"FROM users WHERE role <> 'uploader' AND ({by_repo} OR (NOT {is_admin} AND {is_allowed}))"
+        ),
+        params,
     )
     op.execute("CREATE TYPE user_role AS ENUM ('user', 'site_admin')")
     op.execute("ALTER TABLE users ALTER COLUMN role DROP DEFAULT")
-    op.execute(
-        "ALTER TABLE users ALTER COLUMN role TYPE user_role "
-        "USING (CASE WHEN role = 'admin' THEN 'site_admin' ELSE 'user' END)::user_role"
+    op.execute("ALTER TABLE users ALTER COLUMN role TYPE user_role USING 'user'::user_role")
+    bind.execute(
+        sa.text("UPDATE users SET role = 'site_admin' WHERE lower(login) = ANY(CAST(:admins AS text[]))"),
+        {"admins": admins},
     )
     op.execute("ALTER TABLE users ALTER COLUMN role SET DEFAULT 'user'")
 
@@ -270,7 +310,8 @@ def downgrade() -> None:
     op.execute("ALTER TABLE users ALTER COLUMN role TYPE text")
     op.execute(
         "UPDATE users SET role = CASE WHEN role = 'site_admin' THEN 'admin' ELSE coalesce("
-        "(SELECT m.role::text FROM project_members m WHERE m.user_id = users.id), 'uploader') END"
+        "(SELECT m.role::text FROM project_members m WHERE m.user_id = users.id), "
+        "(SELECT o.role::text FROM project_role_overrides o WHERE o.user_id = users.id), 'uploader') END"
     )
     op.execute("DROP TYPE user_role")
 
@@ -284,6 +325,8 @@ def downgrade() -> None:
     op.drop_index(op.f("ix_project_requests_requested_by"), table_name="project_requests")
     op.drop_table("project_requests")
     op.drop_table("project_invites")
+    op.drop_index(op.f("ix_project_role_overrides_user_id"), table_name="project_role_overrides")
+    op.drop_table("project_role_overrides")
     op.drop_index(op.f("ix_project_members_user_id"), table_name="project_members")
     op.drop_table("project_members")
     op.drop_table("project_repos")

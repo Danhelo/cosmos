@@ -32,16 +32,17 @@ class Settings(BaseSettings):
     github_url: str = "https://github.com"
     github_api_url: str = "https://api.github.com"
     access_repo: str = ""
-    """On the first start with no projects, the first project is linked to this repo."""
+    """Read by the migration to projects (0005), which creates the first project linked to this repo."""
     allowed_logins: str = ""
-    """Logins that may always open the first project, without a repo check."""
+    """Logins that may always open the first project (the one the migration created), without a repo
+    check; once that project is deleted they open nothing."""
     admin_logins: str = ""
     """Logins that get the site admin role when they log in."""
     access_check_minutes: int = Field(60, ge=1, le=1440)
     """How long a repo-access check (project membership through a linked repo) is trusted."""
     project_creation: Literal["approval", "admin", "open"] = "approval"
     """`approval`: anyone may request a project and a site admin approves it; `admin`: only site admins
-    create projects; `open`: requests are approved at once."""
+    create projects, and people without a project cannot sign in; `open`: requests are approved at once."""
     default_project_quota_gb: float = Field(20, ge=0)
     """Storage quota of a project without its own; 0 means unlimited."""
     admin_webhook_url: str = ""

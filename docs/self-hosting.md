@@ -111,17 +111,19 @@ open. **Site admins** run the server: they see every project and the admin pages
   OAuth scope, cosmos asks for `repo` while any repository is linked or anyone may request a project (and
   only `read:user` otherwise). If a repository belongs to an organisation with OAuth app restrictions, an
   org owner has to approve the app.
-- `COSMOS_ACCESS_REPO=owner/repo`: on a server with no projects yet, the first project is created from it
-  (its slug is the repository's name) and linked to it. An existing v1 server keeps every run in that first
-  project and every user keeps their role there.
-- `COSMOS_ALLOWED_LOGINS=alice,bob`: may always open the first project, whatever the repo says.
+- `COSMOS_ACCESS_REPO=owner/repo`: the database migration that introduced projects creates the first project
+  from it (its slug is the repository's name) and links it to it. An existing v1 server keeps every run in that
+  first project, and everyone v1 let in keeps their role there (v1 admins outside `COSMOS_ADMIN_LOGINS` as
+  project admins; promote them again on the **Admin** page if they should run the server).
+- `COSMOS_ALLOWED_LOGINS=alice,bob`: may always open the first project, whatever the repo says (and no
+  project once the first one is deleted).
 - `COSMOS_ADMIN_LOGINS=alice`: site admins. Site admins can promote others on the **Admin** page, or run
   `cosmos create-admin LOGIN`.
 - Users are matched by their numeric GitHub id, so a renamed or re-registered login cannot take over
   someone else's account.
 
-New projects: with `COSMOS_PROJECT_CREATION=approval` (the default) anyone who signs in may request a
-project at `/projects/new`, and a site admin approves or declines it on **Admin → Projects** (the header
+New projects: with `COSMOS_PROJECT_CREATION=approval` (the default) any GitHub account can sign in, and may
+request a project (three waiting at a time) at `/projects/new`, and a site admin approves or declines it on **Admin → Projects** (the header
 shows how many wait; set `COSMOS_ADMIN_WEBHOOK_URL` to also get a message per request, e.g. a Slack incoming
 webhook). `admin` lets only site admins create projects (on the same page, or `cosmos create-project SLUG
 --name N --repo owner/name`), and people without a project cannot sign in. `open` approves requests at once,

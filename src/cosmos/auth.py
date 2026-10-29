@@ -24,7 +24,7 @@ from sqlalchemy.orm import Session
 from cosmos import projects
 from cosmos.config import Settings
 from cosmos.db import DbSession
-from cosmos.github import GitHubError
+from cosmos.github import GitHubError, TokenRefused
 from cosmos.models import ApiToken, ProjectRepo, User, WebSession
 from cosmos.projects import Caller, is_site_admin, load_caller
 
@@ -284,9 +284,9 @@ def _ensure_access(db: Session, settings: Settings, user: User) -> None:
 
     Site admins always pass. Invites waiting for the user's login are accepted. Repo-based memberships
     are re-checked every ACCESS_CHECK_MINUTES with the user's stored GitHub token (which also finds
-    projects whose repos they can read now); a missing or undecryptable token (e.g. after a SECRET_KEY
-    rotation) while they hold repo-based memberships means "log in with GitHub again" rather than a free
-    pass. When only site admins create projects (PROJECT_CREATION=admin), someone left without any
+    projects whose repos they can read now); a missing, undecryptable (e.g. after a SECRET_KEY rotation) or
+    refused token while they hold repo-based memberships means "log in with GitHub again" rather than a
+    free pass. When only site admins create projects (PROJECT_CREATION=admin), someone left without any
     project is signed out; otherwise they stay signed in to request one.
     """
     if is_site_admin(settings, user):
@@ -294,21 +294,39 @@ def _ensure_access(db: Session, settings: Settings, user: User) -> None:
     if projects.accept_invites(db, user):
         db.commit()
     token = decrypt_token(settings, user.gh_token_enc)
-    if token is None:
-        if projects.has_repo_membership(db, user) and not settings.dev_login_enabled:
-            revoke_sessions(db, user.id)
-            db.commit()
-            raise HTTPException(401, "log in with GitHub again to confirm your access to its repositories")
-    elif access_is_stale(settings, user.access_checked_at):
-        try:
-            found = projects.check_repos(settings, token, projects.linked_repos(db))
-        except (GitHubError, httpx.HTTPError) as exc:
-            log.warning("access re-check for %s failed: %s", user.login, exc)
-        else:
-            projects.apply_repo_access(db, user, found)
-            db.commit()
+    if token is not None and access_is_stale(settings, user.access_checked_at):
+        token = _recheck_repos(db, settings, user, token)
+    if token is None and projects.has_repo_membership(db, user) and not settings.dev_login_enabled:
+        revoke_sessions(db, user.id)
+        db.commit()
+        raise HTTPException(401, "log in with GitHub again to confirm your access to its repositories")
     if settings.project_creation == "admin" and not projects.project_roles(db, settings, user):
         _deny(db, user, f"{user.login} no longer has access to any cosmos project")
+
+
+def _recheck_repos(db: Session, settings: Settings, user: User, token: str) -> str | None:
+    """Re-check the user's repo access and update their `repo` member rows. One request per user does it:
+    the user's row is locked, and requests that waited for it skip the check once it is fresh. Returns the
+    token, or None when GitHub refused it (then it is forgotten, and the member rows are kept for the
+    check after the next login). When GitHub cannot answer, the rows stay as they were."""
+    checked = db.scalar(select(User.access_checked_at).where(User.id == user.id).with_for_update())
+    if not access_is_stale(settings, checked):
+        db.commit()
+        return token
+    try:
+        found = projects.check_repos(settings, token, projects.linked_repos(db))
+    except TokenRefused:
+        log.info("GitHub refused the stored token of %s", user.login)
+        user.gh_token_enc = None
+        db.commit()
+        return None
+    except (GitHubError, httpx.HTTPError) as exc:
+        log.warning("access re-check for %s failed: %s", user.login, exc)
+        db.rollback()
+        return token
+    projects.apply_repo_access(db, user, found)
+    db.commit()
+    return token
 
 
 UNSAFE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})

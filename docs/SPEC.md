@@ -375,6 +375,11 @@ the site role, and the frontend's `/` is the project list.
   active default true, added_at)`, unique `(project_id, full_name)`. `installation_id` belongs to spec 02.
 - `project_members(project_id, user_id, role project_role viewer|uploader|admin, source member_source
   repo|invite, checked_at null, created_at)`, primary key `(project_id, user_id)`, index on `user_id`.
+- `project_role_overrides(project_id, user_id, role project_role, set_by → users null, created_at)`, primary key
+  `(project_id, user_id)`, index on `user_id`: the role a project admin set for a member who comes from a repo
+  link (and v1 roles the migration kept). It wins over the derived role and outlives the `repo` row; it never
+  grants access by itself. Not in spec 01, which kept the role on the member row: a `repo` row is a cache of
+  the live check and is removed when access goes, and an admin's choice must survive that.
 - `project_invites(id, project_id, github_login lower-cased, role, invited_by → users null, created_at,
   accepted_at null)`, unique `(project_id, github_login)`.
 - `project_requests(id, requested_by, slug, name, description, repos jsonb, installation_id null, reason,
@@ -383,32 +388,49 @@ the site role, and the frontend's `/` is the project list.
   project the user can open). `commits` is unique on `(project_id, sha)` instead of `sha`.
 - `users.role` is the site role, enum `user_role` = `user|site_admin` (default `user`). The old enum is
   renamed `project_role` and holds members' roles.
-- Upgrade: creates the first project (slug and name from the last part of `COSMOS_ACCESS_REPO`, or `default`;
-  linked to that repo), moves every run, commit and comment into it, binds existing upload tokens to it, maps
-  `admin` users to `site_admin` and writes every user's old role into the first project: as a `repo` member
-  (re-checked like `access_checked_at` was) when `ACCESS_REPO` is set and the login is in neither
-  `ALLOWED_LOGINS` nor `ADMIN_LOGINS`, else as an `invite` member. The downgrade reverses this while the server
-  has exactly one project and refuses otherwise. A server with no project at all (a fresh database) creates the
-  first one the same way on start (`projects.ensure_first_project`).
+- Upgrade: creates the first project (id 1; slug and name from the last part of `COSMOS_ACCESS_REPO`, or
+  `default`; linked to that repo), moves every run, commit and comment into it and binds existing upload tokens
+  to it. Roles move so that nobody gets in whom v1 would refuse: logins in `ADMIN_LOGINS` become `site_admin`
+  and everyone else `user` (a v1 `admin` outside `ADMIN_LOGINS` is a project admin of the first project, not a
+  site admin: v1 let them in only while they passed the repo check or were listed). With `ACCESS_REPO` set,
+  every user outside `ADMIN_LOGINS` and `ALLOWED_LOGINS` gets a `repo` member row with their old role, re-checked
+  like `access_checked_at` was. Logins in `ALLOWED_LOGINS` get no row: the allowlist keeps deciding, so taking
+  a login off it still locks it out. Without `ACCESS_REPO`, users who are not listed get nothing. An old role
+  other than v1's default `uploader` (a viewer, a v1 admin) is kept in `project_role_overrides`, so neither the
+  repo check nor the allowlist resets it. The downgrade reverses this while the server has exactly one project
+  and refuses otherwise. A fresh database gets its first project from this migration too; nothing creates one
+  later, so a server whose projects were all deleted and purged has none until a site admin makes one.
 
 ### Access rules
 
 - A user can open a project when they are a site admin, have an `invite` member row, can read an active repo
-  link of it (cached as a `repo` member row for `ACCESS_CHECK_MINUTES`), or, for the first (oldest live)
-  project only, are in `ALLOWED_LOGINS` (as `uploader` when they have no row). Site admins are `admin` in every
-  project. An `invite` row wins over the repo-derived role.
+  link of it (cached as a `repo` member row for `ACCESS_CHECK_MINUTES`), or, for the first project only (the
+  one the migration created, id 1), are in `ALLOWED_LOGINS` (as `uploader`, or their role override, when they
+  have no row). Once the first project is deleted, `ALLOWED_LOGINS` and dev logins without `?project=` open
+  nothing; they never move to the next oldest project. Site admins are `admin` in every project. An `invite`
+  row wins over the repo-derived role.
 - Repo-derived role: `settings.repo_role` (default `uploader`); `admin` for repo admins when
-  `settings.repo_admins_are_admins`. Repo membership is checked at login and re-checked on the next request
-  once `ACCESS_CHECK_MINUTES` have passed (which also finds newly linked projects); lost access removes the
-  `repo` row, never an `invite` row. Every GitHub question goes through one function,
-  `cosmos.github.repo_access`. A user with `repo` rows and no usable stored GitHub token must log in again (401).
+  `settings.repo_admins_are_admins`. It is derived again at every check, so a lost repo admin right or a changed
+  `repo_role` applies, unless a project admin set the member's role (`PATCH .../members/{id}` on a `repo`
+  member writes a role override), which wins. Changing `repo_role` or `repo_admins_are_admins` updates the
+  derived roles at once and re-checks those members at their next request. Repo membership is checked at
+  login and re-checked on the next request once `ACCESS_CHECK_MINUTES` have passed (which also finds newly
+  linked projects); one request per user runs the re-check (the user row is locked; requests that waited skip
+  it once it is fresh). Lost access (403 or 404) removes the `repo` row, never an `invite` row or a role
+  override. A 401 means GitHub refused the stored token: it is forgotten, the rows are kept, and a user with
+  `repo` rows must log in again (401), as with no usable token. A rate-limited answer (403 with
+  `x-ratelimit-remaining: 0` or `retry-after`, or 429) is a failed check, like GitHub being down: the rows stay
+  and the next request tries again. Every GitHub question goes through one function,
+  `cosmos.github.repo_access`.
 - A run, sample, branch, message, intervention, comment, file, search hit or project in a project the caller
   cannot open is a **404**, by id and by slug, so ids do not reveal which projects exist. A role too low in a
   project the caller can open is a 403.
 - API tokens may be bound to a project (`POST /api/tokens {name, scope, project?}`); a bound token sees only
   that project. Upload-scope tokens must be bound (422 otherwise); with `project` omitted a full token is
   unbound. Creating a token bound to a project needs `uploader` there for upload scope, else `viewer`.
-  `ApiToken` gains `project` (slug or null).
+  `ApiToken` gains `project` (slug or null). A bound token manages only its own project's tokens: a token it
+  creates is bound to the same project (`project` omitted included; another project is a 404), and
+  `GET /api/tokens` and `DELETE /api/tokens/{id}` see only tokens bound to that project (404 for the others).
 - Login: OAuth asks for `repo` when any repo link exists, `ACCESS_REPO` is set or `PROJECT_CREATION` is not
   `admin`, else `read:user`. The callback accepts pending invites and checks every linked repo. With
   `PROJECT_CREATION=admin` a user who can open no project and is not a site admin is refused with 403 "You
@@ -430,19 +452,19 @@ New endpoints (all need a login; `member` = can open the project):
 | Method + path | Who | Body / query | Response |
 | --- | --- | --- | --- |
 | GET `/api/projects` | any user | | `{items:[ProjectSummary]}`, oldest first |
-| POST `/api/projects` | site admin | `{slug, name, description?, repos?:[full_name] (≤20), quota_bytes?}` | 201 `ProjectDetail`; the caller is the first admin |
+| POST `/api/projects` | site admin | `{slug, name, description?, repos?:[full_name] (≤20), quota_bytes?}` | 201 `ProjectDetail`; the caller is the first admin (an `invite` member row, so they keep it without the site role) |
 | GET `/api/projects/{slug}` | member | | `ProjectDetail` |
-| PATCH `/api/projects/{slug}` | project admin | `{name?, description?, settings?, quota_bytes?}` | `ProjectDetail`; `settings` is merged and unknown keys are 422; `quota_bytes` (null = server default, 0 = unlimited) is site-admin only (403) |
+| PATCH `/api/projects/{slug}` | project admin | `{name?, description?, settings?, quota_bytes?}` | `ProjectDetail`; `settings` is merged and unknown keys are 422 (a new `repo_role` or `repo_admins_are_admins` re-derives the repo members' roles); `quota_bytes` (null = server default, 0 = unlimited) is site-admin only (403) |
 | DELETE `/api/projects/{slug}` | site admin | | 204; soft delete (the project and its runs disappear; purged by `cosmos compact` after 30 days) |
 | GET `/api/projects/{slug}/members` | member | | `{items:[Member], invites:[Invite]}` (open invites only) |
 | POST `/api/projects/{slug}/invites` | project admin | `{github_login, role=viewer}` | 201 `Invite`; someone who has signed in before gets the role at once (the invite is accepted), others when they first sign in; inviting again changes the role |
 | DELETE `/api/projects/{slug}/invites/{id}` | project admin | | 204 |
-| PATCH `/api/projects/{slug}/members/{user_id}` | project admin | `{role}` | `Member`; 400 for your own role |
-| DELETE `/api/projects/{slug}/members/{user_id}` | project admin | | 204; 409 for a `repo` member (unlink the repo or change their GitHub access) |
-| POST `/api/projects/{slug}/repos` | project admin | `{full_name}` (owner/name or a github.com URL) | 201 `{items:[Repo]}`; the caller must be able to read it (422), 409 when linked here already, 422 "X is already linked to project S" (or "to another project" when the caller cannot open S) |
-| DELETE `/api/projects/{slug}/repos` | project admin | `{full_name}` | `{items:[Repo]}`; 404 when not linked |
-| POST `/api/project-requests` | any user | `{slug, name, description?, repos?:[full_name], reason≤2000}` | 201 `ProjectRequest`; 403 when `PROJECT_CREATION=admin`; each repo must be readable by the requester and not linked to a project; 409 when the slug is taken or a pending request has it; in `open` mode it is approved at once (`note: "approved automatically"`) |
-| GET `/api/project-requests` | any user (own) / site admin (all) | `?status=pending\|approved\|declined` | `{items:[ProjectRequest]}`, newest first |
+| PATCH `/api/projects/{slug}/members/{user_id}` | project admin | `{role}` | `Member`; 400 for your own role; on a `repo` member the role is kept as an override (repo checks and settings changes do not reset it) |
+| DELETE `/api/projects/{slug}/members/{user_id}` | project admin | | 204; 409 for a `repo` member (unlink the repo or change their GitHub access); also drops their role override |
+| POST `/api/projects/{slug}/repos` | project admin | `{full_name}` (owner/name or a github.com URL) | 201 `{items:[Repo]}`; 409 when linked here already; the caller must be able to read it (422, checked first, so a repo they cannot read never shows whether it is linked), then 422 "X is already linked to project S" (or "to another project" when the caller cannot open S) |
+| DELETE `/api/projects/{slug}/repos` | project admin | `{full_name}` | `{items:[Repo]}`; 404 when not linked. With no link left the `repo` members are removed; otherwise they are re-checked at their next request and keep their row and role while they read another linked repo |
+| POST `/api/project-requests` | any user | `{slug, name, description?, repos?:[full_name], reason≤2000}` | 201 `ProjectRequest`; 403 when `PROJECT_CREATION=admin`; 409 when the slug is taken or a pending request has it; 429 when the caller already has 3 pending requests; each repo must be readable by the requester (checked first) and not linked to a project; in `open` mode it is approved at once (`note: "approved automatically"`) |
+| GET `/api/project-requests` | any user (own) / site admin (all) | `?status=pending\|approved\|declined&limit=100(≤500)&offset=0` | `{items:[ProjectRequest], total}`, newest first |
 | POST `/api/project-requests/{id}/approve` | site admin | `{slug?, name?, quota_bytes?}` | 201 `ProjectDetail`; creates the project with the requested repos, the requester its admin; 409 once decided |
 | POST `/api/project-requests/{id}/decline` | site admin | `{note?}` | `ProjectRequest`; 409 once decided; the same slug can be requested again |
 
@@ -471,23 +493,31 @@ Changed:
 - **Quotas**: a project's stored bytes count each blob once among its live runs. `POST /api/uploads` and blob
   `PUT` answer 507 "project <slug> is over its storage quota" when the new total would pass the project's
   quota (its own, else `DEFAULT_PROJECT_QUOTA_GB`; 0 = unlimited). The disk-wide percentages still apply.
+- **Shared blobs**: blobs stay stored once per sha256 for the whole server. An upload whose announced
+  `(sha256, size)` is already stored is not asked for those bytes, whichever project stored them, and its run
+  then serves them. So an uploader who knows the exact hash of another project's file learns that the server
+  holds it and can read it through their own run. This is accepted: full hashes are shown nowhere in the API or
+  the UI (the CLI prints 12 characters), so it takes the file's hash from outside cosmos, typically from someone
+  who had the file. Making a project prove it has the bytes (upload them once per project) would close it.
 - `/api/admin/*` is site-admin only. `stats` adds `per_run[].project` and `per_project:[{slug, name, bytes,
   runs, members, last_run_at, quota_bytes (effective; null = unlimited)}]`. Users: `role` is `user|site_admin`
   and each user has `projects:[{slug, role, source}]`; `PATCH {role: user|site_admin, disabled?}`; a site admin
   cannot demote or disable themselves (400), and a login in `ADMIN_LOGINS` cannot be demoted (400).
 - **Admin webhook**: with `ADMIN_WEBHOOK_URL` set, each pending request POSTs `{"text", "event":
   "project_request", "id", "slug", "requested_by"}` there in the background (best effort; failures are logged
-  without the URL). Requesters see the decision on `/projects/new` and their home page.
+  without the URL). Requesters see the decision on `/projects/new` and on their home page (`/`), which shows
+  their waiting and recently decided requests and, for someone with one project, shows a new decision once
+  before going straight to that project again.
 
 ### Configuration
 
 | Var | Default | Meaning |
 | --- | --- | --- |
-| `COSMOS_ACCESS_REPO` | `` | on a server with no projects (first start, or the migration), the first project is linked to this repo |
-| `COSMOS_ALLOWED_LOGINS` | `` | logins that may always open the first project (as `uploader` without a member row) |
+| `COSMOS_ACCESS_REPO` | `` | read by the migration to projects (0005), which creates the first project linked to this repo; changing it later changes nothing |
+| `COSMOS_ALLOWED_LOGINS` | `` | logins that may always open the first project (the one the migration created; as `uploader` without a member row); once it is deleted they open nothing |
 | `COSMOS_ADMIN_LOGINS` | `` | logins that are site admins |
 | `COSMOS_ACCESS_CHECK_MINUTES` | `60` | how long a repo-access check is trusted (1 to 1440) |
-| `COSMOS_PROJECT_CREATION` | `approval` | `approval`: anyone may request a project and a site admin approves it; `admin`: only site admins create projects (requests are refused, users without a project cannot sign in); `open`: requests are approved at once |
+| `COSMOS_PROJECT_CREATION` | `approval` | `approval`: anyone may request a project and a site admin approves it; `admin`: only site admins create projects (requests are refused, users without a project cannot sign in); `open`: requests are approved at once. In `approval` and `open` any GitHub account can sign in (seeing no project until it gets one), which v1 refused: set `admin` to keep sign-in closed |
 | `COSMOS_DEFAULT_PROJECT_QUOTA_GB` | `20` | storage quota of a project without its own (0 = unlimited) |
 | `COSMOS_ADMIN_WEBHOOK_URL` | `` | optional: gets a JSON message for every new project request |
 
@@ -504,9 +534,12 @@ Changed:
 
 ### Frontend routes
 
-- `/`: the caller's projects as cards (runs, last upload, storage, role), or a redirect to the only one. A
-  user with none sees how to join one and "Request a project". Old `/?pr=&sha=` links open in the current
-  project.
+- `/`: the caller's projects as cards (runs, last upload, storage, role), oldest first, or a redirect to the
+  only one. A user with none sees how to join one and "Request a project". The caller's waiting requests and
+  those decided in the last 30 days are listed above the cards (a decision not shown before is marked "new";
+  the ids shown are remembered in localStorage `cosmos.seenRequests`, read and written in try/catch), and a
+  user with one project is not redirected while there is such a new decision. Old `/?pr=&sha=` links open in
+  the current project.
 - `/p/:project` runs browser, `/p/:project/interventions`, `/p/:project/search`, `/p/:project/settings`
   (tabs `general`, `repos`, `members` with invites, `storage` with the quota) and `/p/:project/settings/:tab`.
   A project the caller cannot open shows "Project not found."
@@ -520,7 +553,12 @@ Changed:
   user menu holds Projects, API tokens and Sign out. The current project is the URL's, the open run's, else
   the last one opened (localStorage `cosmos.project`, read and written in try/catch), else the first.
 
-Projects change no parsing, so they need no `cosmos reindex` (the Inspect ingest below does).
+Projects change no parsing, so they need no `cosmos reindex` (the Inspect ingest below does). At deploy time:
+the migration reads `COSMOS_ACCESS_REPO`, `COSMOS_ALLOWED_LOGINS` and `COSMOS_ADMIN_LOGINS`, so they must be set
+as before when it runs; v1 admins outside `ADMIN_LOGINS` become project admins of the first project, and a
+site admin can promote them again on `/admin`. With the default `PROJECT_CREATION=approval` any GitHub account
+can now sign in and request a project (v1 refused everyone without repo access); set
+`COSMOS_PROJECT_CREATION=admin` to keep sign-in closed.
 
 ## v2: Inspect ingest and adapters
 

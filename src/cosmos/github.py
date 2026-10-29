@@ -13,6 +13,11 @@ class GitHubError(Exception):
     pass
 
 
+class TokenRefused(GitHubError):
+    """GitHub refused the token itself (401: revoked or expired): its user has to sign in again. This says
+    nothing about their access to a repository."""
+
+
 @dataclass(frozen=True)
 class RepoAccess:
     """What a user may do in a repository they can read."""
@@ -57,17 +62,30 @@ def fetch_github_user(settings: Settings, token: str) -> dict:
     return response.json()
 
 
+def rate_limited(response: httpx.Response) -> bool:
+    """A 403 or 429 that is GitHub's primary or secondary rate limit, not a refusal."""
+    return response.status_code == 429 or (
+        response.status_code == 403
+        and (response.headers.get("x-ratelimit-remaining") == "0" or "retry-after" in response.headers)
+    )
+
+
 def repo_access(settings: Settings, token: str, full_name: str) -> RepoAccess | None:
-    """How the token's user can use the repo `full_name`: None when they cannot read it (401/403/404).
+    """How the token's user can use the repo `full_name`: None when they cannot read it (403/404).
 
     This is the one place cosmos asks GitHub about repository access: project membership through repo
     links, adding a repo link and project requests all go through it, so the GitHub App
-    (docs/specs/02-github-app.md) replaces only this function. Raises GitHubError on other failures.
+    (docs/specs/02-github-app.md) replaces only this function. Raises TokenRefused on a 401 and
+    GitHubError on other failures, a rate limit included, so a failed check never reads as lost access.
     """
     response = httpx.get(
         f"{settings.github_api_url}/repos/{full_name}", headers=github_headers(token), timeout=15
     )
-    if response.status_code in (401, 403, 404):
+    if response.status_code == 401:
+        raise TokenRefused("GitHub refused the token (401)")
+    if rate_limited(response):
+        raise GitHubError(f"GitHub rate limit ({response.status_code})")
+    if response.status_code in (403, 404):
         return None
     if response.status_code != 200:
         raise GitHubError(f"GitHub /repos returned {response.status_code}")

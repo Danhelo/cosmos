@@ -239,12 +239,21 @@ def check_projects(
     smoke.status(r, 201, "POST /api/projects")
     smoke.shape(r.json(), PROJECT_DETAIL, "ProjectDetail")
     smoke.check(r.json().get("role") == "admin" and r.json().get("runs") == 0, "new project", r.json())
+    creators = [
+        (m["user"]["login"], m["role"]) for m in admin.get(f"/api/projects/{beta}/members").json()["items"]
+    ]
+    smoke.check(
+        creators == [("e2e-admin", "admin")], "the site admin who creates a project is its admin", creators
+    )
     smoke.status(admin.post("/api/projects", json=body), 409, "a taken project slug is a 409")
     smoke.status(admin.post("/api/projects", json={**body, "slug": "admin"}), 422, "a reserved slug is a 422")
     smoke.status(viewer.post("/api/projects", json={**body, "slug": f"{beta}-x"}), 403, "only site admins")
     listed = admin.get("/api/projects").json()["items"]
     smoke.shapes(listed, PROJECT_SUMMARY, "ProjectSummary")
     smoke.check({first, beta} <= {p["slug"] for p in listed}, "site admins list every project")
+    order = [p["slug"] for p in listed]
+    me_order = [p["slug"] for p in admin.get("/api/me").json()["projects"]]
+    smoke.check(order == me_order and order[0] == first and order[-1] == beta, "projects oldest first", order)
     seen = {p["slug"] for p in viewer.get("/api/projects").json()["items"]}
     smoke.check(first in seen and beta not in seen, "GET /api/projects lists the caller's projects", seen)
 
@@ -292,6 +301,25 @@ def check_projects(
         "a bound token opens only its project, without site admin rights",
         bound_me,
     )
+    r = bound.post("/api/tokens", json={"name": "smoke-escape"})
+    smoke.check(
+        r.status_code == 201 and r.json()["project"] == first, "a bound token makes only bound tokens"
+    )
+    escape_id = r.json()["id"]
+    child = smoke.client(headers={"Authorization": f"Bearer {r.json()['token']}"})
+    smoke.status(child.get(f"/api/projects/{beta}"), 404, "a token made with a bound token stays bound")
+    smoke.status(child.get("/api/admin/users"), 403, "... and has no site admin rights")
+    r = admin.post("/api/tokens", json={"name": "smoke-unbound"})
+    unbound_id = r.json()["id"]
+    listed_tokens = bound.get("/api/tokens").json()["items"]
+    smoke.check(
+        bool(listed_tokens) and all(t["project"] == first for t in listed_tokens),
+        "a bound token lists only its project's tokens",
+        [t["project"] for t in listed_tokens],
+    )
+    smoke.status(bound.delete(f"/api/tokens/{unbound_id}"), 404, "a bound token cannot revoke an unbound one")
+    for token_id in (escape_id, unbound_id):
+        smoke.status(admin.delete(f"/api/tokens/{token_id}"), 204, "revoke a smoke token")
 
     eval_path = next(f["path"] for f in run["files"] if f["kind"] == "eval")
     branch = sample["branches"][0]["key"]
@@ -442,8 +470,15 @@ def check_projects(
         smoke.check(admin.get("/api/me").json()["pending_requests"] >= 1, "site admins see pending requests")
         own = [x["id"] for x in member.get("/api/project-requests").json()["items"]]
         smoke.check(own == [first_request], "users list their own requests", own)
-        queue = admin.get("/api/project-requests", params={"status": "pending"}).json()["items"]
-        smoke.check(first_request in {x["id"] for x in queue}, "the site admin queue lists the request")
+        queue = admin.get("/api/project-requests", params={"status": "pending"}).json()
+        smoke.shape(queue, {"items", "total"}, "GET /api/project-requests")
+        smoke.check(
+            first_request in {x["id"] for x in queue["items"]}, "the site admin queue lists the request"
+        )
+        paged = admin.get("/api/project-requests", params={"limit": 1}).json()
+        smoke.check(
+            len(paged["items"]) == 1 and paged["total"] >= 1, "GET /api/project-requests?limit=", paged
+        )
         for action in ("approve", "decline"):
             r = member.post(f"/api/project-requests/{first_request}/{action}", json={})
             smoke.status(r, 403, f"only site admins {action}")

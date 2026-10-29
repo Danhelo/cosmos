@@ -375,9 +375,16 @@ now starts with its literal and is searched separately (0.16 s for the mockrun's
 - When GitHub is unreachable, the hourly repo-access re-check lets the request through (and retries later).
 - The run page of an unfinished (or stalled) upload links every announced file, and "Open report" its first
   `.html`, before they have arrived; a file not received yet opens as a 404 `file was never uploaded`.
-- Projects (v2): requesters learn of an approval or a decline only in the app (`/projects/new`, the home
-  page); the e-mail or bell notifications of specs 05 and 08 do not exist yet. Site admins get the header count
-  and, if set, `COSMOS_ADMIN_WEBHOOK_URL`.
+- Projects (v2): requesters learn of an approval or a decline only in the app (`/projects/new`, and the home
+  page, which shows a new decision once even to someone it would otherwise send straight into their only
+  project); the e-mail or bell notifications of specs 05 and 08 do not exist yet. Site admins get the header
+  count and, if set, `COSMOS_ADMIN_WEBHOOK_URL`.
+- Projects (v2): each stale access check asks GitHub about every repo linked on the server, one request per
+  distinct repo, inside the user's request (one request per user at a time does it). That is fine for a few
+  projects; the GitHub App of spec 02 replaces `repo_access` with installation lookups.
+- Projects (v2): blobs are shared across projects by sha256, so someone who knows the exact hash of another
+  project's file can confirm the server holds it and read it through a run of their own (SPEC.md "Shared
+  blobs"). Full hashes are not shown anywhere.
 - Projects (v2): a repo-based membership is re-checked on the user's next request after
   `COSMOS_ACCESS_CHECK_MINUTES`, so someone who stops using cosmos keeps their `repo` member row (and shows
   in the members list) until they come back; their access is still checked before anything is served.

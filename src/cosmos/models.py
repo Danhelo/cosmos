@@ -177,6 +177,23 @@ class ProjectMember(Base):
     project: Mapped[Project] = relationship()
 
 
+class ProjectRoleOverride(Base):
+    """The role a project admin set for someone whose access comes from a repo link (or, for v1 roles
+    the migration kept, from ALLOWED_LOGINS). It wins over the role the project's settings derive, and it
+    outlives the `repo` member row, which is only a cache of the live check: losing and regaining repo
+    access, or unlinking a repo, does not reset it. It never grants access by itself."""
+
+    __tablename__ = "project_role_overrides"
+
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), primary_key=True)
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), primary_key=True, index=True
+    )
+    role: Mapped[str] = mapped_column(_enum("project_role", PROJECT_ROLES))
+    set_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    created_at: Mapped[datetime] = _created()
+
+
 class ProjectInvite(Base):
     """An invitation of a GitHub login into a project; accepted when that login signs in."""
 

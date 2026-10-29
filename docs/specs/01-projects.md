@@ -180,7 +180,10 @@ defaults paragraph in `docs/deploy-helos.md`.
 ## Deploy notes
 
 The migration runs on start. Nothing else is needed for helos-cloud: `COSMOS_ACCESS_REPO` already names the
-repo, so the first project becomes `ma-auto-evals`.
+repo, so the first project becomes `ma-auto-evals`. Two things change for people (as built, see SPEC.md "v2:
+Projects"): v1 admins outside `COSMOS_ADMIN_LOGINS` become admins of that project, not site admins; and with
+the default `COSMOS_PROJECT_CREATION=approval` any GitHub account can sign in to request a project, where v1
+refused everyone without access to the repo. Set `COSMOS_PROJECT_CREATION=admin` to keep sign-in closed.
 
 ## Out of scope
 

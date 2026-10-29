@@ -2,10 +2,12 @@
 
 A user can open a project when they are a site admin, have an `invite` member row, can read one of its
 active repo links (checked with their GitHub token and cached as a `repo` member row), or, for the first
-project only, are listed in ALLOWED_LOGINS. Their role is the member row's (an invite wins over the
-repo-derived role), `admin` for site admins, and `uploader` for an allowlisted login without a row. An API
-token bound to a project sees only that project. Rows of a project the caller cannot open are a 404, never a
-403, so slugs and ids do not leak which projects exist.
+project only (the one the migration created), are listed in ALLOWED_LOGINS. Their role is `admin` for site
+admins, else the member row's: an invite's is explicit, and a repo link's is derived from the project's
+settings at every check unless a project admin set it (`ProjectRoleOverride`). An allowlisted login
+without a row is an `uploader` (or its override). An API token bound to a project sees only that project.
+Rows of a project the caller cannot open are a 404, never a 403, so slugs and ids do not leak which
+projects exist.
 
 GitHub is asked only through `cosmos.github.repo_access`.
 """
@@ -20,7 +22,7 @@ from typing import Any, Literal
 
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -33,6 +35,7 @@ from cosmos.models import (
     ProjectInvite,
     ProjectMember,
     ProjectRepo,
+    ProjectRoleOverride,
     Run,
     RunFile,
     User,
@@ -109,36 +112,16 @@ def slug_from_repo(access_repo: str) -> tuple[str, str]:
 
 # --- the first project ----------------------------------------------------------------------
 
+FIRST_PROJECT_ID = 1
+"""The project the migration to projects created, as the first row of the new table. ALLOWED_LOGINS and dev
+logins without `?project=` apply to it alone. Ids are never reused, so once it is deleted they apply to no
+project, never to the next oldest one, which belongs to another team."""
+
 
 def first_project(db: Session) -> Project | None:
-    """The oldest live project: the one ALLOWED_LOGINS and dev logins without `?project=` apply to."""
-    return db.scalar(select(Project).where(Project.deleted_at.is_(None)).order_by(Project.id).limit(1))
-
-
-def ensure_first_project(db: Session, settings: Settings) -> Project | None:
-    """On a server with no projects at all, create the first one, linked to ACCESS_REPO when set.
-
-    A real server gets its first project from the migration that introduced projects; this does the same
-    for tests that start from empty tables. Returns the project it created, or None. Safe to run from
-    several processes at once.
-    """
-    if db.scalar(select(Project.id).limit(1)) is not None:
-        return None
-    access_repo = settings.access_repo.strip().strip("/")
-    slug, name = slug_from_repo(access_repo)
-    project_id = db.scalar(
-        insert(Project)
-        .values(slug=slug, name=name)
-        .on_conflict_do_nothing(index_elements=["slug"])
-        .returning(Project.id)
-    )
-    if project_id is None:
-        db.rollback()
-        return None
-    if access_repo:
-        db.add(ProjectRepo(project_id=project_id, full_name=access_repo))
-    db.commit()
-    return db.get(Project, project_id)
+    """The first project (`FIRST_PROJECT_ID`) while it is live."""
+    project = db.get(Project, FIRST_PROJECT_ID)
+    return project if project is not None and project.deleted_at is None else None
 
 
 # --- roles ----------------------------------------------------------------------------------
@@ -171,7 +154,8 @@ def project_roles(db: Session, settings: Settings, user: User) -> dict[int, Open
     if user.login.lower() in settings.allowed_login_set:
         first = first_project(db)
         if first is not None and first.id not in opened:
-            opened = dict(sorted({**opened, first.id: Opened(first, ALLOWLIST_ROLE)}.items()))
+            role = role_override(db, first.id, user.id) or ALLOWLIST_ROLE
+            opened = dict(sorted({**opened, first.id: Opened(first, role)}.items()))
     return opened
 
 
@@ -253,6 +237,31 @@ def grant(db: Session, project_id: int, user_id: int, role: str) -> ProjectMembe
     return member
 
 
+def role_override(db: Session, project_id: int, user_id: int) -> str | None:
+    """The role a project admin set for the user in the project (`ProjectRoleOverride`), if any."""
+    return db.scalar(
+        select(ProjectRoleOverride.role).where(
+            ProjectRoleOverride.project_id == project_id, ProjectRoleOverride.user_id == user_id
+        )
+    )
+
+
+def set_role_override(db: Session, project_id: int, user_id: int, role: str, set_by: int | None) -> None:
+    """Keep `role` for the user in the project whatever their repo access derives (flushes)."""
+    db.execute(
+        insert(ProjectRoleOverride)
+        .values(project_id=project_id, user_id=user_id, role=role, set_by=set_by)
+        .on_conflict_do_update(
+            index_elements=["project_id", "user_id"], set_={"role": role, "set_by": set_by}
+        )
+    )
+
+
+def derived_role(prefs: ProjectSettings, access: RepoAccess) -> str:
+    """The role a repo link gives: `repo_role`, or `admin` for a repo admin when `repo_admins_are_admins`."""
+    return "admin" if access.admin and prefs.repo_admins_are_admins else prefs.repo_role
+
+
 def pending_invites(db: Session, login: str) -> list[ProjectInvite]:
     return list(
         db.scalars(
@@ -311,34 +320,67 @@ def check_repos(settings: Settings, token: str, links: Iterable[ProjectRepo]) ->
 def apply_repo_access(db: Session, user: User, found: dict[int, RepoAccess]) -> None:
     """Make the user's `repo` member rows match a fresh check (`check_repos`); flushes.
 
-    A new row gets the project's `repo_role` (`admin` for a repo admin when `repo_admins_are_admins`);
-    an existing row keeps the role a project admin gave it. Rows of projects the user can no longer read
-    are removed; `invite` rows are never touched.
+    Every row's role is derived again (`derived_role`), so a lost repo admin right or a changed
+    `repo_role` applies at the next check, unless a project admin set the role (`ProjectRoleOverride`),
+    which wins. Rows of projects the user can no longer read are removed; `invite` rows are never touched.
+    The user's row is locked first, so two requests that re-check the same user take turns.
     """
+    db.execute(select(User.id).where(User.id == user.id).with_for_update())
     now = utcnow()
     rows = {
         m.project_id: m for m in db.scalars(select(ProjectMember).where(ProjectMember.user_id == user.id))
     }
+    overrides = dict(
+        db.execute(
+            select(ProjectRoleOverride.project_id, ProjectRoleOverride.role).where(
+                ProjectRoleOverride.user_id == user.id
+            )
+        ).all()
+    )
     for project_id, row in rows.items():
         if row.source == "repo" and project_id not in found:
             db.delete(row)
     for project_id, access in found.items():
+        row = rows.get(project_id)
+        if row is not None and row.source != "repo":
+            continue
         project = db.get(Project, project_id)
         prefs = project_settings(project) if project is not None else ProjectSettings()
-        admin = access.admin and prefs.repo_admins_are_admins
-        row = rows.get(project_id)
+        role = overrides.get(project_id) or derived_role(prefs, access)
         if row is None:
-            role = "admin" if admin else prefs.repo_role
             db.add(
                 ProjectMember(
                     project_id=project_id, user_id=user.id, role=role, source="repo", checked_at=now
                 )
             )
-        elif row.source == "repo":
-            row.checked_at = now
-            if admin:
-                row.role = "admin"
+        else:
+            row.role, row.checked_at = role, now
     user.access_checked_at = now
+    db.flush()
+
+
+def rederive_repo_roles(db: Session, project: Project) -> None:
+    """After `repo_role` or `repo_admins_are_admins` changed: give the project's repo members whose role no
+    project admin set the role the new settings derive, and re-check them at their next request (only GitHub
+    knows who the repo admins are). Flushes."""
+    prefs = project_settings(project)
+    overridden = select(ProjectRoleOverride.user_id).where(ProjectRoleOverride.project_id == project.id)
+    derived = (
+        ProjectMember.project_id == project.id,
+        ProjectMember.source == "repo",
+        ProjectMember.user_id.not_in(overridden),
+    )
+    change = update(ProjectMember).where(*derived).values(role=prefs.repo_role)
+    if prefs.repo_admins_are_admins:
+        change = change.where(ProjectMember.role != "admin")
+    db.execute(change.execution_options(synchronize_session=False))
+    members = select(ProjectMember.user_id).where(*derived)
+    db.execute(
+        update(User)
+        .where(User.id.in_(members))
+        .values(access_checked_at=None)
+        .execution_options(synchronize_session=False)
+    )
     db.flush()
 
 

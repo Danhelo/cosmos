@@ -6,6 +6,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 
 import httpx
@@ -15,9 +17,11 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, select, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import DBAPIError
+from sqlalchemy.orm import Session
 from sqlalchemy.pool import NullPool
 
 from cosmos import auth, projects
+from cosmos.api.app import create_app
 from cosmos.github import RepoAccess
 from cosmos.migrations import downgrade, upgrade
 from cosmos.models import (
@@ -83,6 +87,8 @@ def test_site_admins_create_projects(admin_client: TestClient, uploader_client: 
         "effective_quota_bytes": 20 * 1024**3,
         "created_at": project["created_at"],
     }
+    members = admin_client.get("/api/projects/lab/members").json()["items"]
+    assert [(m["user"]["login"], m["role"], m["source"]) for m in members] == [("ada", "admin", "invite")]
     assert admin_client.post("/api/projects", json=body).status_code == 409
     for slug in ("admin", "new", "-x", "UPPER", "a", "x" * 40):
         response = admin_client.post("/api/projects", json={**body, "slug": slug, "repos": []})
@@ -92,12 +98,14 @@ def test_site_admins_create_projects(admin_client: TestClient, uploader_client: 
 
 
 def test_project_list_and_detail(uploader_client: TestClient, admin_client: TestClient, make_project):
-    make_project("hidden")
+    make_project("hidden", name="A hidden one")
     items = uploader_client.get("/api/projects").json()["items"]
     assert [(p["slug"], p["role"]) for p in items] == [("default", "uploader")]
     assert uploader_client.get("/api/projects/default").json()["role"] == "uploader"
     assert uploader_client.get("/api/projects/hidden").status_code == 404
-    assert {p["slug"] for p in admin_client.get("/api/projects").json()["items"]} == {"default", "hidden"}
+    listed = [p["slug"] for p in admin_client.get("/api/projects").json()["items"]]
+    assert listed == ["default", "hidden"]  # oldest first, as in /api/me
+    assert [p["slug"] for p in admin_client.get("/api/me").json()["projects"]] == listed
 
 
 def test_project_settings(new_client, admin_client: TestClient):
@@ -221,6 +229,32 @@ def test_dev_login_roles(new_client, make_project):
         assert response.status_code == 400
 
 
+def test_allowed_logins_open_the_first_project_and_no_other(make_app, settings, make_user, make_project, db):
+    """ALLOWED_LOGINS belong to the project the migration created; once it is deleted (or purged) they open
+    nothing, rather than the next oldest project, which is another team's."""
+    custom = settings.model_copy(update={"allowed_logins": "carol"})
+    make_project("team-b")
+    carol = make_user("carol", "user")
+    with TestClient(make_app(custom)) as client:
+        client.cookies.set(auth.SESSION_COOKIE, auth.create_session(db, custom, carol))
+        db.commit()
+        items = client.get("/api/projects").json()["items"]
+        assert [(p["slug"], p["role"]) for p in items] == [("default", "uploader")]
+
+        db.execute(text("UPDATE projects SET deleted_at = now() WHERE slug = 'default'"))
+        db.commit()
+        assert client.get("/api/projects").json()["items"] == []
+        assert client.get("/api/projects/team-b").status_code == 404
+        newcomer = TestClient(client.app)
+        dev_login = newcomer.get("/auth/dev-login", params={"login": "nina"}, follow_redirects=False)
+        assert dev_login.status_code == 302
+        assert newcomer.get("/api/me").json()["projects"] == []  # dev logins do not move either
+
+        db.execute(text("DELETE FROM projects WHERE slug = 'default'"))
+        db.commit()
+        assert client.get("/api/projects").json()["items"] == []
+
+
 def test_me_role_for_a_project(new_client, make_project):
     make_project("lab")
     client = new_client("mo", "viewer", "lab")
@@ -259,7 +293,8 @@ def test_repo_links(new_client, make_user, make_project, db, settings):
     assert missing.status_code == 404
 
 
-def test_adding_a_repo_checks_that_the_caller_can_read_it(make_app, settings, make_user, db):
+def test_adding_a_repo_checks_that_the_caller_can_read_it(make_app, settings, make_user, make_project, db):
+    make_project("acme", repos=("acme/private-evals",))
     custom = settings.model_copy(update={"dev_login": False})
     boss = make_user("boss", "admin", "default", gh_token_enc=auth.encrypt_token(custom, "gho_boss"))
     boss.access_checked_at = auth.utcnow()
@@ -279,6 +314,9 @@ def test_adding_a_repo_checks_that_the_caller_can_read_it(make_app, settings, ma
         )
         refused = client.post("/api/projects/default/repos", json={"full_name": "org/secret"})
         assert refused.status_code == 422 and "cannot read org/secret" in refused.json()["detail"]
+        router.get(f"{API}/repos/acme/private-evals").respond(404)
+        hidden = client.post("/api/projects/default/repos", json={"full_name": "acme/private-evals"})
+        assert hidden.status_code == 422 and "cannot read acme/private-evals" in hidden.json()["detail"]
         ok = client.post("/api/projects/default/repos", json={"full_name": "org/open"})
         assert ok.status_code == 201, ok.text
         assert ok.json()["items"][0] | {"added_at": None} == {
@@ -346,6 +384,157 @@ def test_new_repo_access_is_found_at_the_next_check(make_app, settings, make_use
     assert db.get(ProjectMember, (lab.id, user.id)).source == "repo"
 
 
+def test_repo_roles_follow_the_repo_and_the_settings(new_client, db, make_user, make_project):
+    """The role a repo link gives is derived again at every check, and when the settings change, unless
+    a project admin set it: that role wins, and outlives lost repo access."""
+    project = make_project("lab", repos=("org/lab",))
+    boss = new_client("boss", "admin", "lab")
+    boss.patch("/api/projects/lab", json={"settings": {"repo_admins_are_admins": True}})
+    rae, ron = make_user("rae", "user"), make_user("ron", "user")
+
+    def role(user) -> str | None:
+        db.expire_all()
+        member = db.get(ProjectMember, (project.id, user.id))
+        return member.role if member else None
+
+    def check(user, admin: bool) -> str | None:
+        db.expire_all()  # as in a new request: the settings the API changed
+        projects.apply_repo_access(db, user, {project.id: RepoAccess("org/lab", admin=admin)})
+        db.commit()
+        return role(user)
+
+    assert check(rae, admin=True) == "admin"
+    assert check(rae, admin=False) == "uploader"  # no longer a repo admin, no longer a project admin
+    assert check(ron, admin=False) == "uploader"
+
+    settings = {"repo_role": "viewer", "repo_admins_are_admins": False}
+    assert boss.patch("/api/projects/lab", json={"settings": settings}).status_code == 200
+    assert role(ron) == "viewer"  # at once, and re-checked at the next request
+    assert db.get(User, ron.id).access_checked_at is None
+    assert check(ron, admin=True) == "viewer"
+
+    boss.patch("/api/projects/lab", json={"settings": {"repo_admins_are_admins": True}})
+    assert check(rae, admin=True) == "admin"
+    assert boss.patch(f"/api/projects/lab/members/{rae.id}", json={"role": "viewer"}).status_code == 200
+    assert check(rae, admin=True) == "viewer"  # the project admin's choice wins over the repo admin right
+    boss.patch("/api/projects/lab", json={"settings": {"repo_role": "uploader"}})
+    assert (role(rae), role(ron)) == ("viewer", "uploader")
+    projects.apply_repo_access(db, rae, {})
+    db.commit()
+    assert role(rae) is None
+    assert check(rae, admin=True) == "viewer"  # access lost and regained: the role is still theirs
+
+
+def github(router, answers: dict[str, int]):
+    """Answer GET /repos/<name> for each linked repo with the status in `answers` (which a test may change);
+    returns the routes by name."""
+
+    def answer(name: str):
+        def respond(request: httpx.Request) -> httpx.Response:
+            status = answers[name]
+            return httpx.Response(status, json={"full_name": name} if status == 200 else {})
+
+        return respond
+
+    return {name: router.get(f"{API}/repos/{name}").mock(side_effect=answer(name)) for name in answers}
+
+
+def test_admin_set_roles_survive_unlinking_and_a_refused_token(
+    make_app, settings, make_user, make_project, db
+):
+    custom = settings.model_copy(update={"dev_login": False})
+    lab = make_project("lab", repos=("org/one", "org/two"))
+    boss = make_user("boss", "admin", "lab")
+    rex = make_user("rex", "user", gh_token_enc=auth.encrypt_token(custom, "gho_rex"))
+    db.add(ProjectMember(project_id=lab.id, user_id=rex.id, role="uploader", source="repo"))
+    rex.access_checked_at = auth.utcnow()
+    db.commit()
+    app = make_app(custom)
+    answers = {"org/one": 200, "org/two": 404}
+    with TestClient(app) as admin, TestClient(app) as client, respx.mock(assert_all_called=False) as router:
+        routes = github(router, answers)
+        admin.cookies.set(auth.SESSION_COOKIE, auth.create_session(db, custom, boss))
+        client.cookies.set(auth.SESSION_COOKIE, auth.create_session(db, custom, rex))
+        db.commit()
+        assert admin.patch(f"/api/projects/lab/members/{rex.id}", json={"role": "viewer"}).status_code == 200
+
+        # unlinking a repo rex does not read re-checks him; he keeps the row and its role
+        unlinked = admin.request("DELETE", "/api/projects/lab/repos", json={"full_name": "org/two"})
+        assert unlinked.status_code == 200
+        db.expire_all()
+        assert db.get(ProjectMember, (lab.id, rex.id)).role == "viewer"
+        assert client.get("/api/me").json()["projects"] == [{"slug": "lab", "name": "lab", "role": "viewer"}]
+        assert routes["org/one"].call_count == 1
+
+        # GitHub refuses the stored token (the grant was revoked): sign in again; the row is kept
+        db.execute(text("UPDATE users SET access_checked_at = NULL WHERE login = 'rex'"))
+        db.commit()
+        answers["org/one"] = 401
+        refused = client.get("/api/me")
+        assert refused.status_code == 401 and "log in with GitHub again" in refused.json()["detail"]
+        db.expire_all()
+        assert db.get(User, rex.id).gh_token_enc is None
+        assert db.get(ProjectMember, (lab.id, rex.id)).role == "viewer"
+
+        # back with a new token: still a viewer
+        answers["org/one"] = 200
+        db.get(User, rex.id).gh_token_enc = auth.encrypt_token(custom, "gho_rex2")
+        client.cookies.set(auth.SESSION_COOKIE, auth.create_session(db, custom, db.get(User, rex.id)))
+        db.commit()
+        assert client.get("/api/me").json()["projects"] == [{"slug": "lab", "name": "lab", "role": "viewer"}]
+
+        # the last link goes: nobody is a member through a repo any more
+        admin.request("DELETE", "/api/projects/lab/repos", json={"full_name": "org/one"})
+        db.expire_all()
+        assert db.get(ProjectMember, (lab.id, rex.id)) is None
+
+
+def test_a_rate_limited_check_keeps_the_memberships(make_app, settings, make_user, db):
+    db.add(ProjectRepo(project_id=1, full_name="org/repo"))
+    user = make_user("rob", "user", gh_token_enc=auth.encrypt_token(settings, "gho_rob"))
+    db.add(ProjectMember(project_id=1, user_id=user.id, role="uploader", source="repo"))
+    db.commit()
+    with TestClient(make_app(settings)) as client, respx.mock() as router:
+        client.cookies.set(auth.SESSION_COOKIE, auth.create_session(db, settings, user))
+        db.commit()
+        limited = router.get(f"{API}/repos/org/repo")
+        for headers in ({"x-ratelimit-remaining": "0"}, {"retry-after": "60"}):
+            limited.respond(403, headers=headers, json={"message": "API rate limit exceeded"})
+            me = client.get("/api/me").json()
+            assert me["projects"] == [{"slug": "default", "name": "default", "role": "uploader"}]
+        assert limited.call_count == 2
+    db.expire_all()
+    assert db.get(ProjectMember, (1, user.id)) is not None
+    assert db.get(User, user.id).access_checked_at is None  # checked again at the next request
+
+
+def test_parallel_requests_check_access_once(make_app, settings, make_user, make_project, db):
+    """A page fires several API calls at once; with a stale check they used to race on the new member
+    row (500s) and each asked GitHub about every linked repo."""
+    lab = make_project("lab", repos=("org/lab",))
+    user = make_user("pat", "user", gh_token_enc=auth.encrypt_token(settings, "gho_pat"))
+    app = make_app(settings)
+    cookie = auth.create_session(db, settings, user)
+    db.commit()
+
+    def slow(request: httpx.Request) -> httpx.Response:
+        time.sleep(0.3)
+        return httpx.Response(200, json={"full_name": "org/lab"})
+
+    def get(path: str) -> int:
+        with TestClient(app) as client:
+            client.cookies.set(auth.SESSION_COOKIE, cookie)
+            return client.get(path).status_code
+
+    with respx.mock() as router:
+        route = router.get(f"{API}/repos/org/lab").mock(side_effect=slow)
+        with ThreadPoolExecutor(3) as pool:
+            statuses = list(pool.map(get, ["/api/me", "/api/projects", "/api/runs"]))
+    assert statuses == [200, 200, 200]
+    assert route.call_count == 1
+    assert db.get(ProjectMember, (lab.id, user.id)).role == "uploader"
+
+
 # --- project requests -----------------------------------------------------------------------
 
 REQUEST = {"slug": "team-x", "name": "Team X", "repos": ["org/x"], "reason": "our evals"}
@@ -404,6 +593,28 @@ def test_decline_and_ask_again(uploader_client: TestClient, admin_client: TestCl
     assert statuses == ["pending", "declined"]
 
 
+def test_pending_requests_are_capped_and_the_list_is_paged(uploader_client: TestClient, admin_client):
+    for n in range(3):
+        assert (
+            uploader_client.post("/api/project-requests", json={**REQUEST, "slug": f"t-{n}"}).status_code
+            == 201
+        )
+    fourth = uploader_client.post("/api/project-requests", json={**REQUEST, "slug": "t-3"})
+    assert fourth.status_code == 429 and "3 project requests waiting" in fourth.json()["detail"]
+    page = admin_client.get("/api/project-requests", params={"limit": 2}).json()
+    assert ([r["slug"] for r in page["items"]], page["total"]) == (["t-2", "t-1"], 3)
+    rest = admin_client.get("/api/project-requests", params={"limit": 2, "offset": 2}).json()
+    assert [r["slug"] for r in rest["items"]] == ["t-0"]
+    assert admin_client.get("/api/project-requests", params={"limit": 501}).status_code == 422
+
+    first = page["items"][-1]["id"]
+    assert admin_client.post(f"/api/project-requests/{first}/decline", json={}).status_code == 200
+    again = uploader_client.post("/api/project-requests", json={**REQUEST, "slug": "t-3"})
+    assert again.status_code == 201  # a decision frees a place
+    mine = uploader_client.get("/api/project-requests", params={"status": "pending"}).json()
+    assert mine["total"] == 3
+
+
 def test_request_validation(uploader_client: TestClient, new_client, make_project, db):
     make_project("other", repos=("org/taken",))
     assert uploader_client.post("/api/project-requests", json={**REQUEST, "slug": "api"}).status_code == 422
@@ -424,7 +635,8 @@ def test_request_validation(uploader_client: TestClient, new_client, make_projec
     )
 
 
-def test_request_repos_must_be_readable(make_app, settings, make_user, db):
+def test_request_repos_must_be_readable(make_app, settings, make_user, make_project, db):
+    make_project("acme", repos=("acme/private-evals",))
     custom = settings.model_copy(update={"dev_login": False})
     user = make_user("gina", "user", gh_token_enc=auth.encrypt_token(custom, "gho_gina"))
     user.access_checked_at = auth.utcnow()
@@ -436,6 +648,13 @@ def test_request_repos_must_be_readable(make_app, settings, make_user, db):
         router.get(f"{API}/repos/org/y").respond(200, json={"full_name": "Org/Y"})
         refused = client.post("/api/project-requests", json=REQUEST)
         assert refused.status_code == 422 and "cannot read org/x" in refused.json()["detail"]
+        # a repo they cannot read answers the same whether another project links it or not
+        router.get(f"{API}/repos/acme/private-evals").respond(404)
+        hidden = client.post("/api/project-requests", json={**REQUEST, "repos": ["acme/private-evals"]})
+        assert hidden.status_code == 422
+        assert (
+            hidden.json()["detail"] == "you cannot read acme/private-evals on GitHub (or it does not exist)"
+        )
         ok = client.post("/api/project-requests", json={**REQUEST, "repos": ["org/y"]})
         assert ok.status_code == 201 and ok.json()["repos"] == ["Org/Y"]
         router.get(f"{API}/repos/org/z").mock(side_effect=httpx.ConnectError("down"))
@@ -573,7 +792,8 @@ def scratch_url(pg_url: str):
 
 V1_ROWS = """
 INSERT INTO users (login, role, access_checked_at) VALUES
-  ('ada', 'admin', now()), ('uli', 'uploader', now()), ('vera', 'viewer', NULL), ('friend', 'uploader', NULL);
+  ('ada', 'admin', now()), ('uli', 'uploader', now()), ('vera', 'viewer', NULL), ('friend', 'uploader', NULL),
+  ('boss', 'admin', now());
 INSERT INTO commits (sha, short_sha, pr) VALUES ('abc1234def', 'abc1234', 22);
 INSERT INTO runs (slug, name, status, commit_id, uploader_id) VALUES ('run00001', 'r', 'ready', 1, 2);
 INSERT INTO comments (author_id, target_type, target_id, run_id, body) VALUES (2, 'run', 'run00001', 1, 'hi');
@@ -582,16 +802,41 @@ INSERT INTO api_tokens (user_id, name, prefix, token_hash, scope) VALUES
 """
 
 
+def v1_server(url: str, rows: str):
+    """A database at revision 0004 holding `rows` (SQL statements); returns its engine."""
+    upgrade(url, "0004")
+    engine = create_engine(url, poolclass=NullPool)
+    with engine.begin() as conn:
+        for statement in rows.strip().split(";"):
+            if statement.strip():
+                conn.execute(text(statement))
+    return engine
+
+
+def members_of(conn) -> list[tuple]:
+    return conn.execute(
+        text(
+            "SELECT u.login, m.role::text, m.source::text, m.checked_at IS NOT NULL FROM project_members m "
+            "JOIN users u ON u.id = m.user_id ORDER BY u.login"
+        )
+    ).all()
+
+
+def overrides_of(conn) -> dict[str, str]:
+    return dict(
+        conn.execute(
+            text(
+                "SELECT u.login, o.role::text FROM project_role_overrides o JOIN users u ON u.id = o.user_id"
+            )
+        ).all()
+    )
+
+
 def test_migration_moves_a_v1_server_into_its_first_project(scratch_url: str, monkeypatch):
     monkeypatch.setenv("COSMOS_ACCESS_REPO", "Danhelo/ma-auto-evals")
     monkeypatch.setenv("COSMOS_ALLOWED_LOGINS", "friend")
-    monkeypatch.delenv("COSMOS_ADMIN_LOGINS", raising=False)
-    upgrade(scratch_url, "0004")
-    engine = create_engine(scratch_url, poolclass=NullPool)
-    with engine.begin() as conn:
-        for statement in V1_ROWS.strip().split(";"):
-            if statement.strip():
-                conn.execute(text(statement))
+    monkeypatch.setenv("COSMOS_ADMIN_LOGINS", "boss")
+    engine = v1_server(scratch_url, V1_ROWS)
 
     upgrade(scratch_url)
     with engine.connect() as conn:
@@ -602,19 +847,15 @@ def test_migration_moves_a_v1_server_into_its_first_project(scratch_url: str, mo
             (1, "Danhelo/ma-auto-evals")
         ]
         roles = dict(conn.execute(text("SELECT login, role::text FROM users")).all())
-        assert roles == {"ada": "site_admin", "uli": "user", "vera": "user", "friend": "user"}
-        members = conn.execute(
-            text(
-                "SELECT u.login, m.role::text, m.source::text, m.checked_at IS NOT NULL FROM project_members m "
-                "JOIN users u ON u.id = m.user_id ORDER BY u.login"
-            )
-        ).all()
-        assert members == [
+        assert roles == {"ada": "user", "uli": "user", "vera": "user", "friend": "user", "boss": "site_admin"}
+        # repo users stay re-checked against the repo, the allowlist still decides for friend, and roles
+        # other than v1's default survive the repo-derived role
+        assert members_of(conn) == [
             ("ada", "admin", "repo", True),
-            ("friend", "uploader", "invite", False),
             ("uli", "uploader", "repo", True),
             ("vera", "viewer", "repo", False),
         ]
+        assert overrides_of(conn) == {"ada": "admin", "vera": "viewer"}
         for table in ("runs", "commits", "comments"):
             assert conn.execute(text(f"SELECT DISTINCT project_id FROM {table}")).scalars().all() == [1]
         tokens = dict(conn.execute(text("SELECT name, project_id FROM api_tokens")).all())
@@ -623,7 +864,13 @@ def test_migration_moves_a_v1_server_into_its_first_project(scratch_url: str, mo
     downgrade(scratch_url, "0004")
     with engine.connect() as conn:
         roles = dict(conn.execute(text("SELECT login, role::text FROM users")).all())
-        assert roles == {"ada": "admin", "uli": "uploader", "vera": "viewer", "friend": "uploader"}
+        assert roles == {
+            "ada": "admin",
+            "uli": "uploader",
+            "vera": "viewer",
+            "friend": "uploader",
+            "boss": "admin",
+        }
         assert conn.execute(text("SELECT to_regclass('projects')")).scalar() is None
         assert conn.execute(text("SELECT count(*) FROM runs")).scalar() == 1
 
@@ -635,6 +882,74 @@ def test_migration_moves_a_v1_server_into_its_first_project(scratch_url: str, mo
     engine.dispose()
 
 
+def me_as(app, engine, login: str) -> httpx.Response:
+    """GET /api/me through a fresh web session of `login` on the app's database."""
+    with Session(engine) as db:
+        user = db.scalar(select(User).where(User.login == login))
+        cookie = auth.create_session(db, app.state.settings, user)
+        db.commit()
+    with TestClient(app) as client:
+        client.cookies.set(auth.SESSION_COOKIE, cookie)
+        return client.get("/api/me")
+
+
+def test_migration_keeps_out_whoever_v1_had_locked_out(scratch_url: str, settings, monkeypatch):
+    """A v1 admin who lost the repo is not a site admin after the migration, and still has to pass the
+    repo check: without a GitHub token they log in again, and GitHub's 404 removes them."""
+    custom = settings.model_copy(
+        update={"database_url": scratch_url, "access_repo": "org/evals", "dev_login": False}
+    )
+    token = auth.encrypt_token(custom, "gho_left")
+    monkeypatch.setenv("COSMOS_ACCESS_REPO", "org/evals")
+    monkeypatch.delenv("COSMOS_ALLOWED_LOGINS", raising=False)
+    monkeypatch.delenv("COSMOS_ADMIN_LOGINS", raising=False)
+    engine = v1_server(
+        scratch_url,
+        f"INSERT INTO users (login, role, gh_token_enc) VALUES ('gone', 'admin', NULL), ('left', 'admin', '{token}')",
+    )
+    upgrade(scratch_url)
+    app = create_app(custom)
+    try:
+        assert me_as(app, engine, "gone").status_code == 401
+        with respx.mock() as router:
+            router.get(f"{API}/repos/org/evals").respond(404)
+            me = me_as(app, engine, "left")
+        assert me.status_code == 200
+        assert (me.json()["site_role"], me.json()["projects"]) == ("user", [])
+    finally:
+        app.state.engine.dispose()
+        engine.dispose()
+
+
+def test_migration_leaves_allowed_logins_to_the_allowlist(scratch_url: str, settings, monkeypatch):
+    """Without ACCESS_REPO, v1 let in only listed logins: others get nothing, and taking a login off
+    ALLOWED_LOGINS later still locks it out, while its v1 role holds as long as it is listed."""
+    monkeypatch.delenv("COSMOS_ACCESS_REPO", raising=False)
+    monkeypatch.setenv("COSMOS_ALLOWED_LOGINS", "alice,al")
+    monkeypatch.delenv("COSMOS_ADMIN_LOGINS", raising=False)
+    engine = v1_server(
+        scratch_url,
+        "INSERT INTO users (login, role) VALUES ('mallory', 'uploader'), ('alice', 'viewer'), ('al', 'uploader')",
+    )
+    upgrade(scratch_url)
+    with engine.connect() as conn:
+        assert members_of(conn) == []
+        assert overrides_of(conn) == {"alice": "viewer"}
+    listed = settings.model_copy(update={"database_url": scratch_url, "allowed_logins": "alice,al"})
+    for custom, expected in (
+        (listed, {"mallory": [], "alice": [("default", "viewer")], "al": [("default", "uploader")]}),
+        (listed.model_copy(update={"allowed_logins": "al"}), {"alice": []}),
+    ):
+        app = create_app(custom)
+        try:
+            for login, projects_ in expected.items():
+                me = me_as(app, engine, login).json()
+                assert [(p["slug"], p["role"]) for p in me["projects"]] == projects_, login
+        finally:
+            app.state.engine.dispose()
+    engine.dispose()
+
+
 def test_migration_without_access_repo_names_the_first_project_default(scratch_url: str, monkeypatch):
     monkeypatch.delenv("COSMOS_ACCESS_REPO", raising=False)
     upgrade(scratch_url)
@@ -643,18 +958,6 @@ def test_migration_without_access_repo_names_the_first_project_default(scratch_u
         assert conn.execute(text("SELECT slug FROM projects")).scalars().all() == ["default"]
         assert conn.execute(text("SELECT count(*) FROM project_repos")).scalar() == 0
     engine.dispose()
-
-
-def test_ensure_first_project(db, settings):
-    db.execute(text("DELETE FROM projects"))
-    db.commit()
-    created = projects.ensure_first_project(db, settings.model_copy(update={"access_repo": "org/My_Evals"}))
-    assert (created.slug, created.name, [r.full_name for r in created.repos]) == (
-        "my-evals",
-        "My_Evals",
-        ["org/My_Evals"],
-    )
-    assert projects.ensure_first_project(db, settings) is None
 
 
 def test_rows_carry_their_project(db, uploader_client: TestClient):

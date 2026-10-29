@@ -37,7 +37,9 @@ Access works through projects: `COSMOS_ACCESS_REPO=wlanderson0/ma-auto-evals` ma
 `ma-auto-evals`, linked to that repository, so anyone who can read it can open the project, re-checked
 hourly. Because that repository is private, the GitHub consent screen asks each user for the `repo` scope;
 cosmos only uses it to call `GET /repos/<owner>/<name>` for the repositories linked to projects. Other teams
-request their own project at `/projects/new`, and a site admin approves it on **Admin → Projects**.
+request their own project at `/projects/new`, and a site admin approves it on **Admin → Projects**. With
+`COSMOS_PROJECT_CREATION=approval` (the default) that means any GitHub account can sign in and ask; set it to
+`admin` to keep sign-in to people who can open a project, as before projects.
 
 ## 3. Create the Coolify project and resource
 
