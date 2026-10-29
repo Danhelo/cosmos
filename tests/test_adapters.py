@@ -15,10 +15,19 @@ import zipfile
 from pathlib import Path
 
 import pytest
-from inspect_ai.event import InfoEvent, TimelineEvent
+from inspect_ai.event import InfoEvent, ModelEvent, SpanBeginEvent, SpanEndEvent, TimelineEvent, ToolEvent
 from inspect_ai.log import read_eval_log, read_eval_log_sample, write_eval_log
+from inspect_ai.model import (
+    ChatMessageAssistant,
+    ChatMessageSystem,
+    ChatMessageTool,
+    ChatMessageUser,
+    GenerateConfig,
+    ModelOutput,
+)
+from inspect_ai.tool import ToolCall
 
-from cosmos.ingest import adapters, load
+from cosmos.ingest import adapters, load, parse
 from cosmos.ingest.adapters.inspect_swarm import InspectSwarmAdapter
 from cosmos.ingest.parse import parse_run_dir, parse_sample, read_sample_store
 
@@ -399,6 +408,115 @@ def test_unknown_swarm_records_are_warnings():
     assert len(warnings) == 3  # the comm and result evidence the log is full of are known
     assert [a["name"] for a in parsed.adapters] == ["inspect_swarm", "agents"]
     assert [p["key"] for p in parsed.panels] == ["swarm.ledger", "swarm.metrics"]
+
+
+# ------------------------------------------------------------------ bounds
+def test_a_panel_over_the_cap_keeps_the_start_of_its_json(monkeypatch):
+    header = read_eval_log(str(SWARM_LOG), header_only=True)
+    sample = read_eval_log_sample(str(SWARM_LOG), "answer", 1, resolve_attachments=True)
+    monkeypatch.setattr(parse, "MAX_PANEL_BYTES", 300)
+    warnings: list[str] = []
+    parsed = parse_sample(header, sample, "swarm_quiz", "swarm", SWARM_LOG.name, warnings)
+    panels = {p["key"]: p for p in parsed.panels}
+    cut = panels["swarm.ledger"]
+    assert (cut["adapter"], cut["title"]) == ("inspect_swarm", "Swarm budget")  # the panel itself stays
+    assert cut["data"]["truncated"] is True and cut["data"]["bytes"] > 300
+    assert cut["data"]["start"].startswith('{"version": 1')
+    assert any("panel 'swarm.ledger' has" in w and "only the start is kept" in w for w in warnings)
+    assert len(warnings) == 2  # both swarm panels are over 300 bytes
+
+
+def test_task_args_over_4kb_are_left_out_of_the_facets(tmp_path):
+    log = read_eval_log(str(next(INSPECT.glob("*capitals*.eval"))))
+    log.eval.task_args = {"small": 1, "notes": "x" * 5000}
+    write_eval_log(log, str(tmp_path / "big.eval"))
+    big = parse_run_dir(tmp_path / "big.eval")
+    assert [s.facets["task_args"] for s in big.samples] == [{"truncated": True}] * 2
+    log.eval.task_args = {"small": 1, "notes": "x" * 3000}
+    write_eval_log(log, str(tmp_path / "small.eval"))
+    small = parse_run_dir(tmp_path / "small.eval")
+    assert small.samples[0].facets["task_args"] == {"small": 1, "notes": "x" * 3000}
+
+
+# ------------------------------------------------------------------ the generic agents adapter
+def _handoff_sample():
+    """The france sample as a react() agent ``main`` that hands off to ``researcher``, which answers it;
+    ``main`` then gives the final answer."""
+    log = next(INSPECT.glob("*capitals*.eval"))
+    header = read_eval_log(str(log), header_only=True)
+    sample = read_eval_log_sample(str(log), "france", 1, resolve_attachments=True)
+    system = ChatMessageSystem(content="You are main. Hand research off.")
+    user = ChatMessageUser(content="What is the capital of France?")
+    handoff = ChatMessageAssistant(
+        content="", tool_calls=[ToolCall(id="h1", function="transfer_to_researcher", arguments={})]
+    )
+    asked = ChatMessageUser(content="Find the capital of France.")
+    found = ChatMessageAssistant(content="Paris.")
+    result = ChatMessageTool(content="Paris.", tool_call_id="h1", function="transfer_to_researcher")
+    final = ChatMessageAssistant(content="The capital of France is Paris.")
+
+    def call(span: str, model: str, inputs: list, output: ChatMessageAssistant) -> ModelEvent:
+        return ModelEvent(
+            span_id=span,
+            model=model,
+            input=inputs,
+            tools=[],
+            tool_choice="auto",
+            config=GenerateConfig(),
+            output=ModelOutput.from_message(output),
+        )
+
+    sample.messages = [system, user, handoff, result, final]
+    sample.events = [
+        SpanBeginEvent(id="main", name="main", type="agent"),
+        call("main", "mockllm/alpha", [system, user], handoff),
+        SpanBeginEvent(id="researcher", parent_id="main", name="researcher", type="agent"),
+        call("researcher", "mockllm/beta", [asked], found),
+        SpanEndEvent(id="researcher"),
+        ToolEvent(
+            span_id="main",
+            id="h1",
+            function="transfer_to_researcher",
+            arguments={},
+            result="Paris.",
+            agent="researcher",
+        ),
+        call("main", "mockllm/alpha", [system, user, handoff, result], final),
+        SpanEndEvent(id="main"),
+    ]
+    return header, sample
+
+
+def test_agents_adapter_roster_handoff_and_answer():
+    header, sample = _handoff_sample()
+    warnings: list[str] = []
+    parsed = parse_sample(header, sample, None, None, "capitals.eval", warnings)
+    assert warnings == []
+    assert [a["name"] for a in parsed.adapters] == ["agents"]
+    assert parsed.agents == [
+        {"name": "main", "role": None, "model": "mockllm/alpha", "source": "agents", "is_answer": True},
+        {"name": "researcher", "role": "handoff", "model": "mockllm/beta", "source": "agents"},
+    ]
+    by_agent: dict[str, list] = {}
+    for message in parsed.agent_messages:
+        by_agent.setdefault(message.agent, []).append(message)
+    main, researcher = by_agent["main"], by_agent["researcher"]
+    assert [m.role for m in main] == ["system", "user", "assistant", "tool", "assistant"]
+    assert main[-1].content == "The capital of France is Paris." and main[-1].author == "agent:main"
+    assert [(m.role, m.content, m.author) for m in researcher] == [
+        ("user", "Find the capital of France.", "user"),
+        ("assistant", "Paris.", "agent:researcher"),
+    ]
+
+
+def test_agents_adapter_marks_the_agent_whose_reply_is_the_answer():
+    header, sample = _handoff_sample()
+    sample.messages = sample.messages[:-1] + [sample.events[3].output.choices[0].message]
+    parsed = parse_sample(header, sample, None, None, "capitals.eval", [])
+    assert [a["name"] for a in parsed.agents if a.get("is_answer")] == ["researcher"]
+    sample.messages = sample.messages[:2]  # no assistant reply: nobody's answer
+    parsed = parse_sample(header, sample, None, None, "capitals.eval", [])
+    assert not any(a.get("is_answer") for a in parsed.agents)
 
 
 def test_adapter_order():
