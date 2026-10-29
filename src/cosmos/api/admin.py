@@ -82,6 +82,13 @@ def stats(_: SiteAdmin, db: DbSession, settings: SettingsDep) -> dict:
     ids = [p.id for p in projects]
     usage = usage_bytes(db, ids)
     counts = project_counts(db, ids)
+    members = dict(
+        db.execute(
+            select(ProjectMember.project_id, func.count())
+            .where(ProjectMember.project_id.in_(ids))
+            .group_by(ProjectMember.project_id)
+        ).all()
+    )
     disk = disk_usage(settings.blob_dir)
     return {
         "runs": runs,
@@ -99,6 +106,8 @@ def stats(_: SiteAdmin, db: DbSession, settings: SettingsDep) -> dict:
                 "name": p.name,
                 "bytes": usage.get(p.id, 0),
                 "runs": counts.get(p.id, (0, None))[0],
+                "members": members.get(p.id, 0),
+                "last_run_at": counts.get(p.id, (0, None))[1],
                 "quota_bytes": effective_quota(settings, p),
             }
             for p in projects

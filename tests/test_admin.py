@@ -20,8 +20,17 @@ def test_stats(admin_client: TestClient, uploader_client: TestClient, upload_run
     assert stats["disk"] == {"total": 10**12, "used": 10**11, "free": 9 * 10**11, "pct": 10.0}
     assert stats["per_run"] == [{"slug": slug, "project": "default", "bytes": total}]
     assert stats["per_project"] == [
-        {"slug": "default", "name": "default", "bytes": total, "runs": 1, "quota_bytes": 20 * 1024**3}
+        {
+            "slug": "default",
+            "name": "default",
+            "bytes": total,
+            "runs": 1,
+            "members": 1,
+            "last_run_at": stats["per_project"][0]["last_run_at"],
+            "quota_bytes": 20 * 1024**3,
+        }
     ]
+    assert stats["per_project"][0]["last_run_at"]
     expected = round((0.7 * 10**12 - 10**11) / total, 1)
     assert stats["projected_months_to_warn"] == expected
 
