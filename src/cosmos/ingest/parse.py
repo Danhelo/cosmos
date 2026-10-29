@@ -1,9 +1,17 @@
 """Pure parser: Inspect logs and ``experiments.run`` JSON -> plain dataclasses.
 
 No database and no network. Every sample is read the same way (its scores, its chat as ``branch-0``,
-the Inspect timelines saved on it); the adapters in ``cosmos.ingest.adapters`` then add what the
-frameworks that wrote it record: Orbit's roster and channel posts, orbit_audit's branches,
-interventions and auditor turns. Unknown or malformed shapes become ``warnings``, never exceptions.
+the Inspect timelines saved on it, its facets, limit and store keys); the adapters in
+``cosmos.ingest.adapters`` then add what the frameworks that wrote it record: Orbit's roster and channel
+posts, orbit_audit's branches, interventions and auditor turns, inspect_swarm's members and budgets, any
+agent's own conversation. Unknown or malformed shapes become ``warnings``, never exceptions.
+
+A run is an ma-auto-evals run folder (``<scenario>/<condition>/*.eval`` plus results JSON), any folder of
+Inspect logs (``.eval`` or ``.json``, nested or flat, eval sets included) or a single log. Outside the
+ma-auto-evals layout a sample's scenario is its task and its condition its model (short form), unless
+the eval's metadata says otherwise (``metadata.cosmos = {scenario, condition}``).
+
+``.eval`` logs are read one sample at a time, so memory is bounded by the largest sample, not the log.
 
 Inspect timelines saved on a sample (``orbit_audit.timeline`` registers ``auditor``) are kept as a
 compact tree whose events are reduced to the fields the web app needs to find them (``_timeline_span``).
@@ -12,11 +20,18 @@ compact tree whose events are reduced to the fields the web app needs to find th
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Iterable, Sequence
+import re
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from pathlib import Path
 from typing import Any
 
-from inspect_ai.log import EvalLog, EvalSample, read_eval_log
+from inspect_ai.log import (
+    EvalLog,
+    EvalSample,
+    read_eval_log,
+    read_eval_log_sample,
+    read_eval_log_sample_summaries,
+)
 
 from cosmos.ingest.adapters import apply_adapters
 from cosmos.ingest.adapters.orbit_audit import _lineage, _placed  # noqa: F401 - re-exported for tests
@@ -28,6 +43,8 @@ from cosmos.ingest.output import (
     ParsedMessage,
     ParsedRun,
     ParsedSample,
+    as_dict,
+    brief,
 )
 
 __all__ = [
@@ -47,28 +64,44 @@ DEFAULT_CONDITION = "default"
 SKIPPED_TIMELINES = frozenset({"default"})
 """Inspect's own view of the whole transcript, which the Transcript tab already shows."""
 MAX_TIMELINE_NODES = 20_000
+MAX_PANEL_BYTES = 256 * 1024
+MAX_TASK_ARGS_BYTES = 4 * 1024
+INSPECT_JSON_HEAD = re.compile(rb'^\s*\{\s*"version"\s*:\s*\d+\s*,\s*"status"\s*:')
+"""How an Inspect ``.json`` log starts (``EvalLog`` serialised: version, status, eval, ...)."""
 
 
 # ------------------------------------------------------------------ entry points
 def parse_run_dir(path: str | Path) -> ParsedRun:
-    """Parse a local run folder: every ``*.eval`` below it and its results/findings JSON."""
+    """Parse a run: a local folder (every log below it and its results/findings JSON) or one log file."""
     root = Path(path)
     warnings: list[str] = []
+    if root.is_file():
+        logs, base, rows, findings = [root], root.parent, [], []
+    else:
+        logs, base = _log_files(root), root
+        rows, findings = _read_json_files(root, warnings, skip=set(logs))
     samples: list[ParsedSample] = []
-    for eval_path in sorted(root.rglob("*.eval")):
-        relative = eval_path.relative_to(root)
+    named_by_path = 0
+    for log_path in logs:
+        relative = log_path.relative_to(base)
         scenario, condition = _layout(relative)
         try:
-            samples.extend(
-                parse_eval_file(
-                    eval_path, scenario, condition, warnings=warnings, eval_file=relative.as_posix()
-                )
+            parsed, by_path = _parse_log(
+                log_path, scenario, condition, relative.as_posix(), warnings, results=bool(rows)
             )
         except Exception as error:  # noqa: BLE001 - an unreadable file must not hide the rest of the run
             warnings.append(f"{relative.as_posix()}: could not read log: {type(error).__name__}: {error}")
-    rows, findings = _read_json_files(root, warnings)
+            continue
+        samples.extend(parsed)
+        named_by_path += by_path
     match_results(samples, rows)
-    return ParsedRun(samples=samples, results_rows=rows, findings=findings, warnings=warnings)
+    if rows or (logs and named_by_path == len(logs)):
+        layout = "mae"
+    elif len(logs) == 1 and not findings and logs[0].parent == base:
+        layout = "single"
+    else:
+        layout = "inspect"
+    return ParsedRun(samples=samples, results_rows=rows, findings=findings, warnings=warnings, layout=layout)
 
 
 def parse_eval_file(
@@ -79,17 +112,76 @@ def parse_eval_file(
     warnings: list[str] | None = None,
     eval_file: str | None = None,
 ) -> list[ParsedSample]:
-    """Parse one ``.eval`` log into samples; problems are appended to ``warnings``."""
-    log = read_eval_log(str(path), resolve_attachments=True)
+    """Parse one log into samples (scenario: its task and condition ``default``, unless given); problems
+    are appended to ``warnings``."""
     sink = warnings if warnings is not None else []
     name = eval_file or Path(path).name
-    parsed = []
-    for sample in log.samples or []:
-        try:
-            parsed.append(parse_sample(log, sample, scenario, condition, name, sink))
-        except Exception as error:  # noqa: BLE001 - one odd sample is a warning, not a lost run
-            sink.append(f"{name}: sample {sample.id} epoch {sample.epoch}: {type(error).__name__}: {error}")
+    parsed, _ = _parse_log(Path(path), scenario, condition or DEFAULT_CONDITION, name, sink, results=True)
     return parsed
+
+
+def _parse_log(
+    path: Path,
+    scenario: str | None,
+    condition: str | None,
+    name: str,
+    warnings: list[str],
+    *,
+    results: bool,
+) -> tuple[list[ParsedSample], bool]:
+    """The samples of one log, and whether its folders named them (the ma-auto-evals layout).
+
+    ``scenario``/``condition``: from the ``<scenario>/<condition>/`` folders, if any. They name the samples
+    when the run has ma-auto-evals ``results`` (no folders: the task and ``default``), or when the scenario
+    folder is the task's name (an ma-auto-evals run without its results); any other log is named by its
+    task and model (``_grid_names``).
+    """
+    header, samples = _read_log(path)
+    by_path = results or (scenario is not None and scenario == header.eval.task)
+    if not by_path:
+        scenario, condition = _grid_names(header)
+    parsed = []
+    for sample in samples:
+        try:
+            parsed.append(parse_sample(header, sample, scenario, condition, name, warnings))
+        except Exception as error:  # noqa: BLE001 - one odd sample is a warning, not a lost run
+            warnings.append(
+                f"{name}: sample {sample.id} epoch {sample.epoch}: {type(error).__name__}: {error}"
+            )
+    return parsed, by_path
+
+
+def _read_log(path: Path) -> tuple[EvalLog, Iterator[EvalSample]]:
+    """A log's header and its samples, read one at a time from a ``.eval`` (a ``.json`` log is read whole,
+    and so is a ``.eval`` whose sample summaries cannot be read, such as an unfinished one)."""
+    if path.suffix.lower() == ".eval":
+        header = read_eval_log(str(path), header_only=True)
+        try:
+            summaries = read_eval_log_sample_summaries(str(path))
+        except Exception:  # noqa: BLE001 - Inspect's full read copes with what it can
+            summaries = None
+        if summaries:
+            return header, (
+                read_eval_log_sample(str(path), s.id, s.epoch, resolve_attachments=True) for s in summaries
+            )
+    log = read_eval_log(str(path), resolve_attachments=True)
+    return log, iter(log.samples or [])
+
+
+def _grid_names(log: EvalLog) -> tuple[str, str]:
+    """(scenario, condition) outside the ma-auto-evals layout: the task and the model's short name, unless
+    the eval's ``metadata.cosmos`` names them."""
+    override = as_dict(as_dict(log.eval.metadata).get("cosmos"))
+    scenario, condition = override.get("scenario"), override.get("condition")
+    return (
+        scenario if isinstance(scenario, str) and scenario else log.eval.task,
+        condition if isinstance(condition, str) and condition else short_model(log.eval.model),
+    )
+
+
+def short_model(model: str | None) -> str:
+    """``openai/gpt-4o`` -> ``gpt-4o``: the model's own name, without its provider path."""
+    return (model or "").rstrip("/").rsplit("/", 1)[-1] or DEFAULT_CONDITION
 
 
 def match_results(samples: Iterable[ParsedSample], results_rows: Sequence[dict[str, Any]]) -> None:
@@ -137,13 +229,35 @@ def _row_log(row: dict[str, Any]) -> str | None:
     return _basename(log) if isinstance(log, str) and log else None
 
 
-def _read_json_files(root: Path, warnings: list[str]) -> tuple[list[dict], list[dict]]:
-    """Results rows (deduplicated by key and log, per-condition files first) and headline findings."""
+def _log_files(root: Path) -> list[Path]:
+    """Every ``.eval`` log below ``root``, and every ``.json`` file that is an Inspect log."""
+    logs = [p for p in root.rglob("*") if p.is_file() and p.suffix.lower() == ".eval"]
+    logs += [p for p in root.rglob("*.json") if p.is_file() and _is_inspect_json(p)]
+    return sorted(logs)
+
+
+def _is_inspect_json(path: Path) -> bool:
+    try:
+        with path.open("rb") as fh:
+            return INSPECT_JSON_HEAD.match(fh.read(1024)) is not None
+    except OSError:
+        return False
+
+
+def _read_json_files(
+    root: Path, warnings: list[str], skip: set[Path] | None = None
+) -> tuple[list[dict], list[dict]]:
+    """Results rows (deduplicated by key and log, per-condition files first) and headline findings.
+
+    ``skip``: files that are logs, not results.
+    """
     rows: list[dict[str, Any]] = []
     seen: set[tuple[Any, ...]] = set()
     findings: list[dict[str, Any]] = []
     files = sorted(root.rglob("*.json"), key=lambda p: (p.name == "results.json", p.as_posix()))
     for json_path in files:
+        if skip and json_path in skip:
+            continue
         relative = json_path.relative_to(root).as_posix()
         try:
             data = json.loads(json_path.read_text(encoding="utf-8"))
@@ -204,10 +318,66 @@ def parse_sample(
         interventions=[],
         auditor_turns=[],
         eval_file=eval_file,
+        facets=facets(log),
+        limit=_limit(sample),
+        store_keys=sorted(str(key) for key in sample.store or {}),
     )
-    apply_adapters(ctx, out)
+    out.adapters = [{"name": a.name, "version": a.version} for a in apply_adapters(ctx, out)]
+    start = max((m.seq for m in out.chat_branch.messages), default=-1) + 1
+    for seq, message in enumerate(out.agent_messages, start):
+        message.seq = seq
+    out.panels = [_bounded_panel(ctx, panel) for panel in out.panels]
     out.timelines = _timelines(ctx)
     return out
+
+
+def facets(log: EvalLog) -> dict[str, Any]:
+    """What a sample can be grouped by, from its log's header (``ParsedSample.facets``)."""
+    spec = log.eval
+    solver = spec.solver or ", ".join(step.solver for step in (log.plan.steps if log.plan else []))
+    task_args = json.loads(json.dumps(spec.task_args or {}, default=str))
+    if len(json.dumps(task_args)) > MAX_TASK_ARGS_BYTES:
+        task_args = {"truncated": True}
+    return {
+        "task": spec.task,
+        "model": spec.model,
+        "model_roles": {role: config.model for role, config in (spec.model_roles or {}).items()},
+        "solver": solver or None,
+        "tags": [str(tag) for tag in spec.tags or []],
+        "task_args": task_args,
+        "eval_set_id": spec.eval_set_id,
+        "run_id": spec.run_id,
+    }
+
+
+def _limit(sample: EvalSample) -> dict[str, Any] | None:
+    """The limit that stopped the sample, with how much of it was used when Inspect reports that."""
+    if sample.limit is None:
+        return None
+    usage = (sample.model_usage or {}).values()
+    used = {
+        "token": sample.token_limit_usage or sum(u.total_tokens for u in usage) or None,
+        "message": len(sample.messages),
+        "turn": sample.turn_count,
+        "time": sample.total_time,
+        "working": sample.working_time,
+        "cost": sum(u.total_cost or 0 for u in usage) or None,
+    }.get(sample.limit.type)
+    return {
+        "type": sample.limit.type,
+        "limit": sample.limit.limit,
+        "used": used,
+        "reason": sample.limit.reason,
+    }
+
+
+def _bounded_panel(ctx: SampleContext, panel: dict[str, Any]) -> dict[str, Any]:
+    """A panel whose data is over MAX_PANEL_BYTES keeps the start of its JSON text only, with a warning."""
+    text = json.dumps(panel.get("data"), default=str)
+    if len(text) <= MAX_PANEL_BYTES:
+        return panel
+    ctx.warn(f"panel {panel.get('key')!r} has {len(text)} bytes of data; only the start is kept")
+    return {**panel, "data": {"truncated": True, "bytes": len(text), "start": text[:4096]}}
 
 
 def _models(log: EvalLog, sample: EvalSample) -> dict[str, Any]:
@@ -286,6 +456,9 @@ def _timeline_event(event: Any, annotators: Sequence[Annotator]) -> dict[str, An
             if (fields := annotate(event)) is not None:
                 node.update(fields)
                 break
+        else:  # a source no adapter knows: kept as a plain event
+            node["source"] = getattr(event, "source", None)
+            node["summary"] = brief(getattr(event, "data", None))
     elif event.event == "model":
         node["model"] = event.model
         usage = event.output.usage if event.output else None

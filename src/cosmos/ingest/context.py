@@ -44,6 +44,8 @@ class SampleContext:
     warnings: list[str]
     output_agent: str | None = None
     """Whose conversation ``sample.messages`` is, when an adapter knows (Orbit's output agent)."""
+    label: Label | None = None
+    """Who wrote a message, when the message itself says so (orbit_audit's author tag)."""
     record_branch: dict[str, str] = field(default_factory=dict)
     """Event uuid of a framework record -> the branch it was attributed to (orbit_audit)."""
     annotators: list[Callable[[Any], dict[str, Any] | None]] = field(default_factory=list)

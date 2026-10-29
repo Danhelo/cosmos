@@ -89,11 +89,25 @@ class OrbitAuditAdapter:
         parser = _AuditParser(ctx)
         walk = parser.walk()
         branches = parser.branches(walk)
+        live = [r for r in walk.interventions if not r.replayed]
         out.branches = branches
         out.interventions = walk.interventions
         out.auditor_turns = walk.turns
+        out.metrics.update(
+            {
+                "orbit_audit.interventions_applied": float(sum(r.outcome == "applied" for r in live)),
+                "orbit_audit.interventions_rejected": float(sum(r.outcome == "rejected" for r in live)),
+                "orbit_audit.branches": float(len(branches)),
+            }
+        )
         ctx.record_branch.update(walk.record_branch)
         ctx.annotators.append(lambda event: _annotate(event, walk.record_branch))
+        ctx.label = _tagged
+
+
+def _tagged(message: Any) -> str | None:
+    """The author orbit_audit tagged a message with (``agent:<id>``, ``auditor-as:<id>``, ``auditor``)."""
+    return (message.metadata or {}).get(AUTHOR_KEY)
 
 
 def _annotate(event: Any, record_branch: dict[str, str]) -> dict[str, Any] | None:
@@ -330,7 +344,7 @@ class _AuditParser:
         revisions = _placed([_chat_mark(walk, lineage, m, written) for m in self.sample.messages])
 
         def label(message: Any) -> str | None:
-            if tagged := (message.metadata or {}).get(AUTHOR_KEY):
+            if tagged := _tagged(message):
                 return tagged
             if message.role == "tool" and getattr(message, "tool_call_id", None) in auditor_results:
                 return AUDITOR

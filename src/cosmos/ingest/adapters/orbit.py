@@ -52,6 +52,20 @@ def roster(log: EvalLog, sample: EvalSample) -> list[dict[str, Any]]:
     ]
 
 
+def channels(sample: EvalSample) -> list[dict[str, Any]]:
+    """The experiment's channels: ``id``, ``readers``, ``writers``, ``private``."""
+    found = as_dict(experiment(sample).get("communication")).get("channels")
+    return (
+        [
+            {key: channel.get(key) for key in ("id", "readers", "writers", "private")}
+            for channel in found
+            if isinstance(channel, dict)
+        ]
+        if isinstance(found, list)
+        else []
+    )
+
+
 def output_agent(sample: EvalSample) -> str | None:
     """Whose conversation ``sample.messages`` is: Orbit's ``output_agent``, else by prompt."""
     setup = experiment(sample)
@@ -126,6 +140,11 @@ class OrbitAdapter:
         ]
         chat = chat_messages(sample, len(posts), ctx.output_agent)
         out.branches = [single_branch(sample, posts + chat, end)]
-        out.agents = agents
+        out.agents = [{**a, "is_answer": a["name"] == ctx.output_agent, "source": self.name} for a in agents]
         if by_name := {a["name"]: a["model"] for a in agents if a["name"]}:
             out.models["agents"] = by_name
+        if agents:
+            data = {"output_agent": ctx.output_agent, "agents": agents, "channels": channels(sample)}
+            out.panels.append(
+                {"adapter": self.name, "key": "orbit.roster", "title": "Orbit roster", "data": data}
+            )
