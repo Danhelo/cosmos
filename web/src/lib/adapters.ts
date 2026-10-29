@@ -99,6 +99,21 @@ const LIMIT_UNITS: Record<string, (n: number) => string> = {
   cost: (n) => `$${n.toFixed(2)}`,
 };
 
+export type StatusTone = "ok" | "bad" | "warn" | "idle";
+
+/**
+ * How an agent's status reads at a glance: `ok` when it finished with an answer (`submitted`, `completed`),
+ * `bad` when it failed (`errored`), `idle` when it was stopped or never answered (`stopped`, `cancelled`,
+ * `unsubmitted`), and `warn` for anything else, such as a limit (`member_limit:token`).
+ */
+export function statusTone(status: string): StatusTone {
+  const s = status.toLowerCase();
+  if (/error|fail/.test(s)) return "bad";
+  if (/^(submitted|completed?|done|success(ful)?)$/.test(s) || s.includes("answer")) return "ok";
+  if (/^(stopped|cancell?ed|unsubmitted|idle)$/.test(s)) return "idle";
+  return "warn";
+}
+
 /** "token limit: 3,200 of 3,000 tokens" for the limit that stopped a sample. */
 export function limitLabel(limit: LimitHit): string {
   const unit = LIMIT_UNITS[limit.type] ?? ((n: number) => n.toLocaleString());
@@ -112,7 +127,7 @@ export function formatMetric(key: string, value: number): string {
   if (!Number.isFinite(value)) return "–";
   const name = key.split(".").pop() ?? key;
   if (name.includes("cost")) return `$${value < 1 ? value.toFixed(4) : value.toFixed(2)}`;
-  if (name.includes("time")) return `${value < 10 ? value.toFixed(2) : Math.round(value).toLocaleString()} s`;
+  if (name.includes("time") || name.includes("clock")) return `${value < 10 ? value.toFixed(2) : Math.round(value).toLocaleString()} s`;
   return Number.isInteger(value) ? value.toLocaleString() : value.toFixed(3);
 }
 

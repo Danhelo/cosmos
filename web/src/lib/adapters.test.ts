@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Agent } from "../api";
-import { adapterBadges, adapterLabel, formatMetric, gridLabels, hasChannelPosts, isAudited, isLegacy, limitLabel, metricGroups, pickView, transcriptViews } from "./adapters";
+import { adapterBadges, adapterLabel, formatMetric, gridLabels, hasChannelPosts, isAudited, isLegacy, limitLabel, metricGroups, pickView, statusTone, transcriptViews } from "./adapters";
 
 const agent = (name: string, extra: Partial<Agent> = {}): Agent => ({ name, role: "member", model: null, ...extra });
 
@@ -96,12 +96,20 @@ describe("limits and metrics", () => {
     expect(limitLabel({ type: "custom", limit: 7, used: 8 })).toBe("custom limit: 8 of 7");
   });
 
+  it("reads an agent's status at a glance", () => {
+    expect(["submitted", "completed", "complete", "answer"].map(statusTone)).toEqual(["ok", "ok", "ok", "ok"]);
+    expect(["errored", "error", "failed"].map(statusTone)).toEqual(["bad", "bad", "bad"]);
+    expect(["stopped", "cancelled", "unsubmitted"].map(statusTone)).toEqual(["idle", "idle", "idle"]);
+    expect(["member_limit:token", "rolled_back", "running"].map(statusTone)).toEqual(["warn", "warn", "warn"]);
+  });
+
   it("formats metrics by name", () => {
     expect(formatMetric("swarm.cost", 0.01234)).toBe("$0.0123");
     expect(formatMetric("swarm.total_cost", 12.5)).toBe("$12.50");
     expect(formatMetric("swarm.running_time", 3.14159)).toBe("3.14 s");
     expect(formatMetric("swarm.running_time", 1234.5)).toBe("1,235 s");
     expect(formatMetric("swarm.tokens", 12345)).toBe("12,345");
+    expect(formatMetric("swarm.wall_clock", 0.4986)).toBe("0.50 s");
     expect(formatMetric("score", 0.5)).toBe("0.500");
     expect(formatMetric("x", Number.NaN)).toBe("–");
   });

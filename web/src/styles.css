@@ -2650,6 +2650,10 @@ input[type="checkbox"] {
 .status-bad {
   background: var(--st-error);
 }
+.status-idle {
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px var(--st-unknown);
+}
 
 /* Framework panels, metrics and the store in the side column */
 .panel-block > summary .badge {
@@ -2727,6 +2731,12 @@ input[type="checkbox"] {
   text-align: right;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
+}
+.panel-table .nowrap {
+  white-space: nowrap;
+}
+.panel-quiet {
+  margin: 4px 0 0;
 }
 .panel-row-mark td {
   background: color-mix(in srgb, var(--ok-bg) 70%, transparent);

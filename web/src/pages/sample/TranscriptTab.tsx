@@ -8,7 +8,7 @@ import { AuditorTurnCard, InterventionCard, QuietTurns, type OpFork, type OpTarg
 import { MessageCard } from "../../components/MessageCard";
 import { Empty, ErrorBox, Loading } from "../../components/States";
 import { useAsync, useMediaQuery } from "../../hooks";
-import { hasChannelPosts, isAudited, pickView, transcriptViews, type TranscriptView } from "../../lib/adapters";
+import { hasChannelPosts, isAudited, pickView, statusTone, transcriptViews, type TranscriptView } from "../../lib/adapters";
 import { parseAuthor } from "../../lib/authors";
 import { branchThreads, threadCount, type Thread } from "../../lib/comments";
 import { rollbackRevision, targetMessageId } from "../../lib/events";
@@ -145,8 +145,7 @@ function AnswerMark({ view }: { view: Pick<TranscriptView, "answer"> }) {
 
 function StatusDot({ status }: { status: string | null }) {
   if (!status) return null;
-  const tone = /complete|done|success|answer/.test(status) ? "ok" : /error|fail/.test(status) ? "bad" : "warn";
-  return <span className={`status-dot status-${tone}`} title={status} aria-label={status} />;
+  return <span className={`status-dot status-${statusTone(status)}`} role="img" title={status} aria-label={status} />;
 }
 
 /** The Agent picker: all of the chat, Orbit's channel posts, or one agent's own conversation. */

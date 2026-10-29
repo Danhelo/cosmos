@@ -8,6 +8,8 @@ export interface PanelTable {
   caption: string;
   columns: { key: string; label: string; numeric: boolean }[];
   rows: { key: string; cells: Cell[]; highlight?: boolean }[];
+  /** Labels of the columns left out because every row reads no, zero or nothing there. */
+  quiet: string[];
 }
 
 /** What the side column draws for a known panel: facts (label, value) and tables. */
@@ -35,17 +37,29 @@ export function cellText(value: unknown, column = ""): Cell {
   }
 }
 
-function table(caption: string, rows: Obj[], columns: [key: string, label: string][], highlight?: (row: Obj) => boolean): PanelTable | null {
+/** Cells that say nothing happened: a column of only these is left out of a swarm table. */
+const NOTHING = new Set(["–", "no", "0", "$0.0000", "0.00 s"]);
+
+interface TableOptions {
+  highlight?: (row: Obj) => boolean;
+  /** Leave out columns (but the first) where every row reads no, zero or nothing; their labels go to `quiet`. */
+  dropQuiet?: boolean;
+}
+
+function table(caption: string, rows: Obj[], columns: [key: string, label: string][], options: TableOptions = {}): PanelTable | null {
   if (!rows.length) return null;
   const numeric = (key: string) => rows.some((r) => typeof r[key] === "number");
+  const cells = rows.map((row) => columns.map(([key]) => cellText(row[key], key)));
+  const keep = columns.map((_, c) => !options.dropQuiet || c === 0 || cells.some((row) => !NOTHING.has(row[c]!)));
   return {
     caption,
-    columns: columns.map(([key, label]) => ({ key, label, numeric: numeric(key) })),
+    columns: columns.filter((_, c) => keep[c]).map(([key, label]) => ({ key, label, numeric: numeric(key) })),
     rows: rows.map((row, i) => ({
       key: String(row.name ?? row.member ?? row.id ?? i) + (row.channel ? `:${String(row.channel)}` : ""),
-      cells: columns.map(([key]) => cellText(row[key], key)),
-      highlight: highlight?.(row),
+      cells: cells[i]!.filter((_, c) => keep[c]),
+      highlight: options.highlight?.(row),
     })),
+    quiet: columns.filter((_, c) => !keep[c]).map(([, label]) => label),
   };
 }
 
@@ -53,27 +67,42 @@ function facts(data: Obj, keys: [key: string, label: string][]): [string, string
   return keys.filter(([key]) => data[key] !== undefined && data[key] !== null).map(([key, label]) => [label, cellText(data[key], key)]);
 }
 
+/** Columns a table shows only when some row has them (older records lack a few). */
+function present(rows: Obj[], columns: [key: string, label: string][]): [key: string, label: string][] {
+  return columns.filter(([key], i) => i === 0 || rows.some((row) => row[key] !== undefined));
+}
+
+/** inspect_swarm's ledger: why the swarm stopped, its totals and caps, and each member's share. */
 function ledger(data: Obj): PanelView {
-  const caps = isObj(data.caps) ? Object.entries(data.caps).map(([k, v]): [string, string] => [`cap · ${k}`, cellText(v, k)]) : [];
+  const caps = isObj(data.caps)
+    ? Object.entries(data.caps)
+        .filter(([, v]) => v !== null && v !== undefined)
+        .map(([k, v]): [string, string] => [`${k} cap`, cellText(v, k)])
+    : [];
+  const rows = list(data.members);
   const members = table(
     "Members",
-    list(data.members),
-    [
+    rows,
+    present(rows, [
       ["name", "member"],
       ["status", "status"],
-      ["bridged", "bridged"],
       ["calls", "calls"],
       ["tokens", "tokens"],
       ["cost", "cost"],
-    ],
-    (row) => row.name === data.ended_by,
+      ["bridged", "bridged"],
+    ]),
+    { highlight: (row) => row.name === (data.answer ?? data.ended_by), dropQuiet: true },
   );
   return {
     facts: [
       ...facts(data, [
         ["stop_reason", "stop reason"],
         ["ended_by", "ended by"],
-        ["total_complete", "members complete"],
+        ["answer", "answer"],
+        ["interrupted", "interrupted"],
+        ["total_complete", "usage complete"],
+        ["tokens", "tokens"],
+        ["cost", "cost"],
       ]),
       ...caps,
     ],
@@ -81,26 +110,48 @@ function ledger(data: Obj): PanelView {
   };
 }
 
+/** inspect_swarm's metrics: the totals, each member's time and spend, and its traffic per channel. */
 function swarmMetrics(data: Obj): PanelView {
   const totals = isObj(data.totals) ? Object.entries(data.totals).map(([k, v]): [string, string] => [k.replace(/_/g, " "), cellText(v, k)]) : [];
+  const flags = facts(data, [
+    ["never_acted", "never acted"],
+    ["tools_unwired", "tools unwired"],
+  ]);
+  const members = list(data.members);
+  const comm = list(data.comm);
+  // one channel (the usual case): name it once in the caption instead of on every row
+  const channels = new Set(comm.map((row) => row.channel));
+  const only = channels.size === 1 ? [...channels][0] : undefined;
   const tables = [
-    table("Per member", list(data.members), [
-      ["name", "member"],
-      ["tokens", "tokens"],
-      ["cost", "cost"],
-      ["running_time", "running time"],
-    ]),
-    table("Communication", list(data.comm), [
-      ["member", "member"],
-      ["channel", "channel"],
-      ["records", "records"],
-      ["reads", "reads"],
-      ["rejections", "rejected"],
-      ["waits", "waits"],
-      ["idle_time", "idle time"],
-    ]),
+    table(
+      "Per member",
+      members,
+      present(members, [
+        ["name", "member"],
+        ["tokens", "tokens"],
+        ["cost", "cost"],
+        ["running_time", "running"],
+        ["waits", "waits"],
+        ["idle_time", "idle"],
+      ]),
+      { dropQuiet: true },
+    ),
+    table(
+      typeof only === "string" ? `Communication · ${only}` : "Communication",
+      comm,
+      present(comm, [
+        ["member", "member"],
+        ...(only === undefined ? ([["channel", "channel"]] as [string, string][]) : []),
+        ["records", "writes"],
+        ["record_bytes", "bytes"],
+        ["reads", "reads"],
+        ["listings", "listings"],
+        ["rejections", "rejected"],
+      ]),
+      { dropQuiet: true },
+    ),
   ].filter((t): t is PanelTable => t !== null);
-  return { facts: totals, tables };
+  return { facts: [...totals, ...flags], tables };
 }
 
 function roster(data: Obj): PanelView {
@@ -112,7 +163,7 @@ function roster(data: Obj): PanelView {
       ["role", "role"],
       ["model", "model"],
     ],
-    (row) => row.name === data.output_agent,
+    { highlight: (row) => row.name === data.output_agent },
   );
   const channels = table("Channels", list(data.channels), [
     ["id", "channel"],

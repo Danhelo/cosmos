@@ -5,6 +5,9 @@ import { ErrorBox } from "../../components/States";
 import { adapterLabel, metricGroups } from "../../lib/adapters";
 import { panelView, type PanelTable } from "../../lib/panels";
 
+/** Cells up to this long stay on one line (names, statuses); longer ones wrap. */
+const SHORT = 24;
+
 function TableView({ table }: { table: PanelTable }) {
   return (
     <div className="panel-table-wrap">
@@ -23,7 +26,7 @@ function TableView({ table }: { table: PanelTable }) {
           {table.rows.map((row) => (
             <tr key={row.key} className={row.highlight ? "panel-row-mark" : undefined}>
               {row.cells.map((cell, i) => (
-                <td key={table.columns[i]!.key} className={table.columns[i]!.numeric ? "num" : undefined}>
+                <td key={table.columns[i]!.key} className={table.columns[i]!.numeric ? "num" : cell.length <= SHORT ? "nowrap" : undefined}>
                   {i === 0 ? <span className="mono">{cell}</span> : cell}
                   {i === 0 && row.highlight ? <span className="sr-only"> (marked)</span> : null}
                 </td>
@@ -32,6 +35,7 @@ function TableView({ table }: { table: PanelTable }) {
           ))}
         </tbody>
       </table>
+      {table.quiet.length ? <p className="panel-quiet small muted">None in any row: {table.quiet.join(", ")}</p> : null}
     </div>
   );
 }
