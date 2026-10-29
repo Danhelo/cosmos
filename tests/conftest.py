@@ -32,6 +32,14 @@ Helpers
                     POST /api/uploads, PUT of every missing blob, and finish (run ends up `queued`). `run_dir`
                     may be a single log, uploaded under its own name.
     mockrun_dir     Path of tests/fixtures/mockrun (real `experiments.run --mock` output).
+
+GitHub App
+    github          a FakeGitHub (tests/github_fake.py) answering every call to github.com, api.github.com
+                    and the Actions OIDC issuer (respx; nothing reaches the network), with the App's caches
+                    cleared before and after.
+    app_settings    `settings` with the fake's GitHub App configured (so COSMOS_GITHUB_AUTH is `app`).
+    github_sign_in  github_sign_in(client, github, login="octo"): sign in through /auth/login and the
+                    callback, as the fake's user `login` (a plain function).
 """
 
 from __future__ import annotations
@@ -47,10 +55,13 @@ import tempfile
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
+from urllib.parse import parse_qs, urlparse
 
 import pytest
+import respx
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from github_fake import FakeGitHub
 from sqlalchemy import Engine, create_engine, select, text
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import NullPool
@@ -426,3 +437,40 @@ def upload_run() -> Callable[..., str]:
 @pytest.fixture(scope="session")
 def mockrun_dir() -> Path:
     return FIXTURES / "mockrun"
+
+
+# --- GitHub App -----------------------------------------------------------------------------
+
+
+def _clear_github_caches() -> None:
+    from cosmos.github_app import client, oidc
+
+    client.clear_caches()
+    oidc.clear_caches()
+
+
+@pytest.fixture
+def github() -> Iterator[FakeGitHub]:
+    """A fake GitHub on a respx router; requests to any other host fail the test."""
+    _clear_github_caches()
+    fake = FakeGitHub()
+    with respx.mock(assert_all_called=False) as router:
+        fake.mount(router)
+        yield fake
+    _clear_github_caches()
+
+
+def github_sign_in(client: TestClient, github: FakeGitHub, login: str = "octo") -> None:
+    response = client.get("/auth/login", params={"next": "/"}, follow_redirects=False)
+    assert response.status_code == 302, response.text
+    state = parse_qs(urlparse(response.headers["location"]).query)["state"][0]
+    response = client.get(
+        "/auth/callback", params={"code": github.authorize(login), "state": state}, follow_redirects=False
+    )
+    assert response.status_code == 302, response.text
+
+
+@pytest.fixture
+def app_settings(settings: Settings, github: FakeGitHub) -> Settings:
+    """`settings` with the fake GitHub's App: its id, key, client and webhook secret, and its URLs."""
+    return settings.model_copy(update=github.settings())

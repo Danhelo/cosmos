@@ -201,7 +201,8 @@ def _sync_check(
 
 def comment_marker(project: str, name: str) -> str:
     """The hidden marker that finds the run's PR comment again: one per project and run name."""
-    safe = re.sub(r"[^A-Za-z0-9 ._/@()+=:-]+", "", " ".join(name.split()))[:100] or "run"
+    safe = re.sub(r"[^A-Za-z0-9 ._/@()+=:-]+", "", " ".join(name.split()))
+    safe = re.sub(r"-{2,}", "-", safe)[:100] or "run"  # nothing that could end the comment early
     return f"<!-- cosmos:run-comment:{project}:{safe} -->"
 
 
