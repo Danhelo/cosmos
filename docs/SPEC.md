@@ -603,8 +603,11 @@ behaviour.
   alike, `ParsedRun.logs` counts them) give no sample at all fails ("none of the N log file(s) could be
   parsed"); a re-parse that fails that way keeps a ready run's rows and sets `reindex_error`.
 - **Per-sample reading**: a `.eval` is read header first, then one sample at a time
-  (`read_eval_log_sample`), so memory is bounded by the largest sample; a `.json` log and an unfinished
-  `.eval` without sample summaries are read whole. A sample that cannot be read is a warning (`<log>: sample
+  (`read_eval_log_sample`), so Inspect's objects for a sample (its events, model calls and attachments) are
+  held only while that sample is parsed; a `.json` log and an unfinished `.eval` without sample summaries are
+  read whole. What the parser keeps of each sample to load it (its messages' text, timelines, panels) stays
+  until the whole run is parsed and loaded, so the worker's memory grows with the run's text, not with
+  Inspect's objects for every sample (the 300 MB test log stays under 1.5 GB). A sample that cannot be read is a warning (`<log>: sample
   <id> epoch <n>: could not read it: ...`) and the log's other samples are kept. `COSMOS_MAX_LOG_MB` still
   caps a log: a `.eval` by its uncompressed size, a `.json` by its size (see "Size cap").
 - **`ParsedSample` gains**: `adapters [{name, version}]`; `facets {task, model, model_roles, solver, tags,

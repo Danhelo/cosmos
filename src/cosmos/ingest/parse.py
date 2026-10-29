@@ -11,7 +11,9 @@ Inspect logs (``.eval`` or ``.json``, nested or flat, eval sets included) or a s
 ma-auto-evals layout a sample's scenario is its task and its condition its model (short form), unless
 the eval's metadata says otherwise (``metadata.cosmos = {scenario, condition}``).
 
-``.eval`` logs are read one sample at a time, so memory is bounded by the largest sample, not the log.
+``.eval`` logs are read one sample at a time, so Inspect's objects for a sample (events, model calls,
+attachments) are held only while it is parsed. What is kept of each sample for loading (its messages' text,
+timelines, panels) stays in ``ParsedRun`` until the run is loaded, so memory still grows with the run's text.
 
 Inspect timelines saved on a sample (``orbit_audit.timeline`` registers ``auditor``) are kept as a
 compact tree whose events are reduced to the fields the web app needs to find them (``_timeline_span``).
