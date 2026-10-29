@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { Me } from "../api";
+import type { Me, ProjectRequest } from "../api";
 import {
   bytesToGb,
   gbToBytes,
@@ -11,9 +11,11 @@ import {
   projectPath,
   quotaPct,
   quotaTone,
+  recentRequests,
   roleIn,
   slugify,
   slugProblem,
+  unseenDecisions,
 } from "./projects";
 
 const me = (fields: Partial<Me> = {}): Me => ({
@@ -124,5 +126,42 @@ describe("quotas", () => {
     expect(bytesToGb(null)).toBe("");
     expect(bytesToGb(20 * GB)).toBe("20");
     expect(bytesToGb(1.256 * GB)).toBe("1.26");
+  });
+});
+
+describe("request news on the home page", () => {
+  const NOW = Date.parse("2026-10-29T12:00:00Z");
+  const person = (login: string) => ({ id: login.length, login, name: null, avatar_url: null });
+  const request = (id: number, fields: Partial<ProjectRequest>): ProjectRequest => ({
+    id,
+    slug: `p-${id}`,
+    name: `P ${id}`,
+    description: "",
+    repos: [],
+    reason: "",
+    status: "pending",
+    requested_by: person("ada"),
+    decided_by: null,
+    decided_at: null,
+    note: null,
+    project: null,
+    installation_id: null,
+    created_at: "2026-09-01T00:00:00Z",
+    ...fields,
+  });
+  const items = [
+    request(1, {}),
+    request(2, { status: "approved", decided_at: "2026-10-28T12:00:00Z", project: "p-2" }),
+    request(3, { status: "declined", decided_at: "2026-09-01T12:00:00Z" }),
+    request(4, { requested_by: person("bob") }),
+  ];
+  it("keeps the caller's waiting requests and the ones decided lately", () => {
+    expect(recentRequests(items, "ada", NOW).map((r) => r.id)).toEqual([1, 2]);
+    expect(recentRequests(items, "bob", NOW).map((r) => r.id)).toEqual([4]);
+  });
+  it("shows a decision once", () => {
+    const recent = recentRequests(items, "ada", NOW);
+    expect(unseenDecisions(recent, new Set()).map((r) => r.id)).toEqual([2]);
+    expect(unseenDecisions(recent, new Set([2]))).toEqual([]);
   });
 });

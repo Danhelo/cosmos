@@ -79,7 +79,7 @@ export function RequestProjectPage() {
   const direct = siteAdmin;
   const title = direct ? "New project" : mode === "open" ? "Create a project" : "Request a project";
   useDocumentTitle(title);
-  const requests = useAsync(() => (me && !siteAdmin ? api.projectRequests() : Promise.resolve({ items: [] })), [me?.login, siteAdmin]);
+  const requests = useAsync(() => (me && !siteAdmin ? api.projectRequests() : Promise.resolve({ items: [], total: 0 })), [me?.login, siteAdmin]);
 
   const [name, setName] = useState("");
   const [slug, setSlug] = useState("");

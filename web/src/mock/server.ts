@@ -303,7 +303,7 @@ const routes: [string, RegExp, Handler][] = [
     },
   ],
 
-  ["GET", /^\/api\/project-requests$/, (_, q) => ({ items: fx.requests.filter((r) => matches(r.status, q.get("status") as RequestStatus | null)) })],
+  ["GET", /^\/api\/project-requests$/, (_, q) => page(fx.requests.filter((r) => matches(r.status, q.get("status") as RequestStatus | null)), q, 100)],
   [
     "POST",
     /^\/api\/project-requests$/,
@@ -312,6 +312,8 @@ const routes: [string, RegExp, Handler][] = [
       const slug = req.slug.trim();
       checkSlug(slug);
       if (fx.requests.some((r) => r.slug === slug && r.status === "pending")) fail(409, `a request for the project slug ${slug} is waiting already`);
+      const waiting = fx.requests.filter((r) => r.requested_by.id === fx.ME.id && r.status === "pending").length;
+      if (waiting >= 3) fail(429, `you have ${waiting} project requests waiting for a site admin; wait for a decision first`);
       const row = {
         id: nextRequestId++,
         slug,

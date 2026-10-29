@@ -1,10 +1,11 @@
+import { useEffect, useState } from "react";
 import { Link, Navigate, useSearchParams } from "react-router-dom";
-import { api, type ProjectSummary } from "../api";
+import { api, type ProjectRequest, type ProjectSummary } from "../api";
 import { ProjectAvatar, RequestStatusBadge, RoleBadge } from "../components/Projects";
 import { Async, Empty, Loading } from "../components/States";
 import { useAsync, useCurrentProject, useDocumentTitle, useMe } from "../hooks";
-import { formatBytes, plural, timeAgo } from "../lib/format";
-import { isSiteAdmin, projectPath } from "../lib/projects";
+import { formatBytes, formatDate, plural, timeAgo } from "../lib/format";
+import { isSiteAdmin, loadSeenRequests, projectPath, recentRequests, saveSeenRequests, unseenDecisions } from "../lib/projects";
 
 function ProjectCard({ project, current }: { project: ProjectSummary; current: boolean }) {
   return (
@@ -38,24 +39,29 @@ function ProjectCard({ project, current }: { project: ProjectSummary; current: b
   );
 }
 
-function MyRequests() {
-  const requests = useAsync(() => api.projectRequests(), []);
-  const items = requests.data?.items ?? [];
-  if (!items.length) return null;
+/** The caller's waiting and recently decided project requests; `fresh` marks decisions not shown before. */
+function RequestNews({ requests, fresh }: { requests: ProjectRequest[]; fresh: ReadonlySet<number> }) {
+  if (!requests.length) return null;
   return (
     <section className="panel" aria-labelledby="my-requests-heading">
       <h2 id="my-requests-heading" className="panel-title">
         Your project requests
       </h2>
       <ul className="request-mini-list">
-        {items.slice(0, 5).map((r) => (
-          <li key={r.id}>
-            <span>
+        {requests.slice(0, 5).map((r) => (
+          <li key={r.id} className={fresh.has(r.id) ? "request-news" : undefined}>
+            <ProjectAvatar slug={r.slug} name={r.name} size="sm" />
+            <span className="request-mini-name">
               <strong>{r.name}</strong> <span className="mono small muted">{r.slug}</span>
             </span>
             <RequestStatusBadge status={r.status} />
+            {fresh.has(r.id) ? <span className="badge badge-new">new</span> : null}
+            <span className="small muted push" title={formatDate(r.decided_at ?? r.created_at)}>
+              {r.decided_at ? `${r.status === "approved" ? "approved" : "declined"} ${timeAgo(r.decided_at)}` : `asked ${timeAgo(r.created_at)}`}
+            </span>
+            {r.note ? <q className="request-mini-note small">{r.note}</q> : null}
             {r.project ? (
-              <Link to={projectPath(r.project)} className="small">
+              <Link to={projectPath(r.project)} className="btn btn-small">
                 Open
               </Link>
             ) : null}
@@ -69,7 +75,7 @@ function MyRequests() {
   );
 }
 
-function NoProjects() {
+function NoProjects({ requests, fresh }: { requests: ProjectRequest[]; fresh: ReadonlySet<number> }) {
   const me = useMe()!;
   const canAsk = me.project_creation !== "admin" || isSiteAdmin(me);
   return (
@@ -110,7 +116,7 @@ function NoProjects() {
           </div>
         </div>
       </div>
-      <MyRequests />
+      <RequestNews requests={requests} fresh={fresh} />
     </div>
   );
 }
@@ -121,11 +127,24 @@ export function HomePage() {
   const { slug } = useCurrentProject();
   const [params] = useSearchParams();
   const projects = useAsync(() => api.projects(), []);
+  const requests = useAsync(() => api.projectRequests(undefined, 50), []);
+  const [seen] = useState(loadSeenRequests); // as it was when the page opened
+  const mine = me ? recentRequests(requests.data?.items ?? [], me.login) : [];
+  const fresh = new Set(unseenDecisions(mine, seen).map((r) => r.id));
+  const freshKey = [...fresh].join(",");
+  useEffect(() => {
+    if (freshKey) saveSeenRequests([...seen, ...freshKey.split(",").map(Number)]);
+  }, [freshKey, seen]);
   if (!me) return <div className="page"><Loading rows={6} /></div>;
   // Links from before projects (`/?pr=22&sha=…`) open in the current project.
   if (slug && [...params.keys()].length) return <Navigate to={projectPath(slug, `?${params.toString()}`)} replace />;
-  if (!me.projects.length) return <NoProjects />;
-  if (me.projects.length === 1) return <Navigate to={projectPath(me.projects[0]!.slug)} replace />;
+  if (!me.projects.length) return <NoProjects requests={mine} fresh={fresh} />;
+  if (me.projects.length === 1) {
+    // Straight into the only project, unless a site admin has decided one of the caller's requests since
+    // they last looked: the decision shows here once.
+    if (requests.loading && !requests.data) return <div className="page"><Loading rows={6} /></div>;
+    if (!fresh.size) return <Navigate to={projectPath(me.projects[0]!.slug)} replace />;
+  }
   return (
     <div className="page">
       <div className="page-head">
@@ -146,6 +165,7 @@ export function HomePage() {
           ) : null}
         </div>
       </div>
+      <RequestNews requests={mine} fresh={fresh} />
       <Async state={projects} rows={4}>
         {({ items }) =>
           items.length ? (

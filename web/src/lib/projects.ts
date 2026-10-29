@@ -1,6 +1,7 @@
-// Projects in the UI: paths, roles, slug rules (mirroring the server's), quotas, and the remembered
-// last project. Pure except loadLastProject/saveLastProject, which touch localStorage inside try/catch.
-import type { Me, ProjectRef, Role } from "../api";
+// Projects in the UI: paths, roles, slug rules (mirroring the server's), quotas, the remembered last
+// project and the request decisions already shown. Pure except the load/save functions at the end, which
+// touch localStorage inside try/catch.
+import type { Me, ProjectRef, ProjectRequest, Role } from "../api";
 
 export const ROLES: Role[] = ["viewer", "uploader", "admin"];
 const RANK: Record<Role, number> = { viewer: 0, uploader: 1, admin: 2 };
@@ -8,6 +9,10 @@ export const RESERVED_SLUGS = new Set(["api", "auth", "admin", "settings", "p", 
 const SLUG = /^[a-z0-9][a-z0-9-]{1,38}$/;
 const REPO = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const LAST_PROJECT_KEY = "cosmos.project";
+const SEEN_REQUESTS_KEY = "cosmos.seenRequests";
+const DAY = 24 * 60 * 60 * 1000;
+/** How long a decided request stays on the home page. */
+export const REQUEST_NEWS_DAYS = 30;
 
 /** Whether `role` is at least `wanted` (viewer < uploader < admin). */
 export function hasRole(role: Role | null | undefined, wanted: Role): boolean {
@@ -124,5 +129,38 @@ export function saveLastProject(slug: string): void {
     window.localStorage.setItem(LAST_PROJECT_KEY, slug);
   } catch {
     // storage blocked (private mode, policy): the project just isn't remembered
+  }
+}
+
+/** The caller's own requests worth showing on the home page: waiting ones, and ones decided in the last
+ * REQUEST_NEWS_DAYS (site admins list everyone's requests, hence the login). Newest first, as given. */
+export function recentRequests(requests: ProjectRequest[], login: string, now = Date.now()): ProjectRequest[] {
+  return requests.filter(
+    (r) =>
+      r.requested_by.login === login &&
+      (r.status === "pending" || (r.decided_at !== null && now - Date.parse(r.decided_at) < REQUEST_NEWS_DAYS * DAY)),
+  );
+}
+
+/** Decisions among `requests` the caller has not been shown yet. */
+export function unseenDecisions(requests: ProjectRequest[], seen: ReadonlySet<number>): ProjectRequest[] {
+  return requests.filter((r) => r.status !== "pending" && !seen.has(r.id));
+}
+
+/** Ids of the decided requests already shown on the home page (empty when storage is unavailable). */
+export function loadSeenRequests(): Set<number> {
+  try {
+    const stored: unknown = JSON.parse(window.localStorage.getItem(SEEN_REQUESTS_KEY) ?? "[]");
+    return new Set(Array.isArray(stored) ? stored.filter((id): id is number => typeof id === "number") : []);
+  } catch {
+    return new Set();
+  }
+}
+
+export function saveSeenRequests(ids: Iterable<number>): void {
+  try {
+    window.localStorage.setItem(SEEN_REQUESTS_KEY, JSON.stringify([...new Set(ids)].slice(-200)));
+  } catch {
+    // storage blocked: the decision shows again next time
   }
 }

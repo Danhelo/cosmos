@@ -150,8 +150,9 @@ function ReposTab({ project, admin, onChanged }: { project: ProjectDetail; admin
         Linked repositories <span className="muted small">{plural(project.repos.length, "repository", "repositories")}</span>
       </h2>
       <p className="small muted">
-        Anyone who can read a linked repository on GitHub can open this project, as <strong>{project.settings.repo_role}</strong>. Access is checked when they sign in and
-        again every hour.
+        Anyone who can read a linked repository on GitHub can open this project, as <strong>{project.settings.repo_role}</strong>
+        {project.settings.repo_admins_are_admins ? " (repository admins as admin)" : ""}. A role you set for one of them under Members stays
+        theirs. Access is checked when they sign in and again every hour.
       </p>
       {project.repos.length ? (
         <ul className="repo-list">

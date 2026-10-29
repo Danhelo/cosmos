@@ -594,6 +594,7 @@ export const api = {
   me: () => get<Me>("/api/me"),
   logout: () => request<void>("POST", "/auth/logout"),
 
+  /** The projects the caller can open, oldest first (as in `Me.projects`). */
   projects: () => get<{ items: ProjectSummary[] }>("/api/projects"),
   project: (slug: string) => get<ProjectDetail>(`/api/projects/${enc(slug)}`),
   createProject: (body: ProjectCreate & { quota_bytes?: number | null }) => request<ProjectDetail>("POST", "/api/projects", body),
@@ -614,7 +615,8 @@ export const api = {
   removeRepo: (slug: string, full_name: string) =>
     request<{ items: ProjectRepo[] }>("DELETE", `/api/projects/${enc(slug)}/repos`, { full_name }),
 
-  projectRequests: (status?: RequestStatus) => get<{ items: ProjectRequest[] }>("/api/project-requests", { status }),
+  /** Newest first: the caller's own, or every request for site admins (100 at a time unless `limit`). */
+  projectRequests: (status?: RequestStatus, limit?: number) => get<Page<ProjectRequest>>("/api/project-requests", { status, limit }),
   requestProject: (body: ProjectCreate & { reason: string }) => request<ProjectRequest>("POST", "/api/project-requests", body),
   approveRequest: (id: number, body: { slug?: string; name?: string; quota_bytes?: number | null } = {}) =>
     request<ProjectDetail>("POST", `/api/project-requests/${id}/approve`, body),

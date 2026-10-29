@@ -227,7 +227,16 @@ export function AdminProjectsPage() {
   const reloadMe = useReloadMe();
   const admin = isSiteAdmin(me);
   // Nothing is fetched until we know the viewer is a site admin (others would only collect 403s).
-  const requests = useAsync(() => (admin ? api.projectRequests() : NEVER()), [admin]);
+  const requests = useAsync(
+    () =>
+      admin
+        ? Promise.all([api.projectRequests("pending", 500), api.projectRequests(undefined, 50)]).then(([waiting, recent]) => ({
+            pending: waiting.items,
+            decided: recent.items.filter((r) => r.status !== "pending"),
+          }))
+        : NEVER(),
+    [admin],
+  );
   const stats = useAsync(() => (admin ? api.adminStats() : NEVER()), [admin]);
   if (me && !admin) return <div className="page"><Empty title="Site admins only." /></div>;
   const decided = () => {
@@ -235,7 +244,7 @@ export function AdminProjectsPage() {
     stats.reload();
     reloadMe();
   };
-  const pending = requests.data?.items.filter((r) => r.status === "pending") ?? [];
+  const pending = requests.data?.pending ?? [];
   return (
     <div className="page">
       <div className="page-head">
@@ -254,7 +263,7 @@ export function AdminProjectsPage() {
           Project requests {pending.length ? <span className="count-badge">{pending.length}</span> : null}
         </h2>
         <Async state={requests} rows={3}>
-          {({ items }) => (
+          {({ decided: recent }) => (
             <>
               {pending.length ? (
                 <ul className="request-cards">
@@ -273,7 +282,7 @@ export function AdminProjectsPage() {
                   </p>
                 </Empty>
               )}
-              <DecidedList items={items.filter((r) => r.status !== "pending")} />
+              <DecidedList items={recent} />
             </>
           )}
         </Async>

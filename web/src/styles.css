@@ -2896,6 +2896,28 @@ input[type="checkbox"] {
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+}
+.request-mini-list li.request-news {
+  background: var(--info-bg);
+  border-color: color-mix(in srgb, var(--accent) 35%, var(--border));
+}
+.request-mini-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.request-mini-note {
+  flex-basis: 100%;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+.badge-new {
+  background: var(--accent);
+  color: var(--accent-text);
 }
 
 /* settings pages and forms */
