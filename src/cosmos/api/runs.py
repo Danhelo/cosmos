@@ -24,7 +24,7 @@ from cosmos.api.shapes import (
 from cosmos.api.uploads import stalled_uploads
 from cosmos.auth import utcnow
 from cosmos.config import Settings
-from cosmos.health import auto_baseline, compare_runs, ensure_health
+from cosmos.health import NotComparable, comparison, ensure_health
 from cosmos.models import Blob, Commit, Run, RunFile, Sample
 from cosmos.scan import scan_file
 
@@ -333,21 +333,11 @@ def compare_run(
 ) -> dict:
     """The run against a baseline of its project: rows per (scenario, condition), regressions, conclusion."""
     head = get_run(db, slug, caller)
-    if head.status != "ready":
-        raise HTTPException(409, f"run {head.slug} is {head.status}; only ready runs are compared")
-    if base == "auto":
-        baseline = auto_baseline(db, head)
-    else:
-        baseline = get_run(db, base, caller)
-        if baseline.id == head.id:
-            raise HTTPException(422, "a run cannot be its own baseline")
-        if baseline.project_id != head.project_id:
-            raise HTTPException(422, "the baseline must be a run of the same project")
-        if baseline.status != "ready" or baseline.deleted_at is not None:
-            raise HTTPException(
-                409, f"run {baseline.slug} is {baseline.status}; only ready runs are compared"
-            )
-    result = compare_runs(db, head, baseline)
+    named = None if base == "auto" else get_run(db, base, caller)
+    try:
+        baseline, result = comparison(db, head, named)
+    except NotComparable as exc:
+        raise HTTPException(exc.status, str(exc)) from None
     head_summary, *base_summary = _summaries(db, [head, *([baseline] if baseline else [])], settings)
     return {
         "head": head_summary,

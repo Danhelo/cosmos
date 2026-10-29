@@ -16,12 +16,14 @@ from sqlalchemy.orm import Session
 from cosmos.auth import utcnow
 from cosmos.health import (
     HealthRules,
+    NotComparable,
     RegressionRule,
     SampleFacts,
     SamplePoint,
     auto_baseline,
     compare,
     compare_runs,
+    comparison,
     refresh_run_health,
     run_health,
     sample_flags,
@@ -515,6 +517,31 @@ def test_the_default_branch_comes_from_settings_then_repos(db: Session, parsed):
     db.get(Project, 1).settings = {"default_branch": "trunk"}
     db.commit()
     assert auto_baseline(db, head).slug == trunk.slug
+
+
+def test_comparison_picks_or_checks_the_baseline(db: Session, parsed, make_project):
+    """`comparison` is what the API and the MCP tools call once the access layer has resolved the runs."""
+    inspect = parsed["inspect"]
+    base = add_run(db, inspect, "seambase", name="nightly", age=timedelta(days=2))
+    head = add_run(db, inspect, "seamhead", name="nightly", branch="feature", age=timedelta(days=1))
+    picked, result = comparison(db, head)
+    assert picked.slug == base.slug and result["conclusion"] == "pass" and result["rows"]
+    assert comparison(db, head, base) == (base, result)
+    assert comparison(db, base) == (None, compare_runs(db, base, None))
+
+    theirs = add_run(db, inspect, "seamothr", project_id=make_project("seam").id, age=timedelta(days=3))
+    for other, status, words in ((head, 422, "own baseline"), (theirs, 422, "same project")):
+        with pytest.raises(NotComparable, match=words) as caught:
+            comparison(db, head, other)
+        assert caught.value.status == status
+    base.status = "failed"
+    db.commit()
+    with pytest.raises(NotComparable, match="only ready runs") as caught:
+        comparison(db, head, base)
+    assert caught.value.status == 409
+    with pytest.raises(NotComparable, match="seambase is failed") as caught:
+        comparison(db, base)
+    assert caught.value.status == 409
 
 
 # --- cache ----------------------------------------------------------------------------------

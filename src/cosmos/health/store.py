@@ -284,6 +284,37 @@ def compare_runs(db: Session, head: Run, base: Run | None) -> dict[str, Any]:
     return result
 
 
+class NotComparable(Exception):
+    """A comparison that cannot be made. `status` is what the HTTP API answers: 409 when a run is not ready,
+    422 for a baseline that cannot be one."""
+
+    def __init__(self, status: int, message: str) -> None:
+        super().__init__(message)
+        self.status = status
+
+
+def comparison(db: Session, head: Run, base: Run | None = None) -> tuple[Run | None, dict[str, Any]]:
+    """The head run against `base`, or against its auto baseline when `base` is None: `(the baseline or
+    None, {rows, regressions, conclusion})`. What `GET /api/runs/{slug}/compare` and the MCP tools
+    `get_health` and `compare_runs` return.
+
+    The caller resolves both runs through the access layer first (`cosmos.api.shapes.get_run`), so neither
+    can be outside the caller's projects; this checks that they are ready runs of one project, and raises
+    `NotComparable` otherwise.
+    """
+    if head.status != "ready":
+        raise NotComparable(409, f"run {head.slug} is {head.status}; only ready runs are compared")
+    if base is None:
+        return (baseline := auto_baseline(db, head)), compare_runs(db, head, baseline)
+    if base.id == head.id:
+        raise NotComparable(422, "a run cannot be its own baseline")
+    if base.project_id != head.project_id:
+        raise NotComparable(422, "the baseline must be a run of the same project")
+    if base.status != "ready" or base.deleted_at is not None:
+        raise NotComparable(409, f"run {base.slug} is {base.status}; only ready runs are compared")
+    return base, compare_runs(db, head, base)
+
+
 # --- check runs (docs/specs/02-github-app.md "Check runs and PR comments") ----------------------
 
 
