@@ -16,14 +16,16 @@ from pathlib import Path
 
 import pytest
 from inspect_ai.event import InfoEvent, ModelEvent, SpanBeginEvent, SpanEndEvent, TimelineEvent, ToolEvent
-from inspect_ai.log import read_eval_log, read_eval_log_sample, write_eval_log
+from inspect_ai.log import EvalSampleLimit, read_eval_log, read_eval_log_sample, write_eval_log
 from inspect_ai.model import (
     ChatMessageAssistant,
     ChatMessageSystem,
     ChatMessageTool,
     ChatMessageUser,
     GenerateConfig,
+    ModelConfig,
     ModelOutput,
+    ModelUsage,
 )
 from inspect_ai.tool import ToolCall
 
@@ -189,7 +191,7 @@ def test_single_file(tmp_path):
 def test_swarm_roster_answer_and_statuses(swarm_run):
     assert swarm_run.layout == "single" and swarm_run.warnings == []
     answer = by_id(swarm_run, "answer")
-    assert [a["name"] for a in answer.adapters] == ["inspect_swarm", "agents"]
+    assert answer.adapters == [{"name": "inspect_swarm", "version": "1"}, {"name": "agents", "version": "1"}]
     assert [m["name"] for m in answer.agents] == MEMBERS
     assert all(m["role"] == "member" and m["source"] == "inspect_swarm" for m in answer.agents)
     assert all(m["model"] == "mockllm/swarm" for m in answer.agents)
@@ -297,6 +299,58 @@ def test_limit_hit(swarm_run):
     assert by_id(swarm_run, "answer").limit is None
 
 
+@pytest.mark.parametrize(
+    ("kind", "used"),
+    [
+        ("token", 150),  # Inspect's token_limit_usage is not set: the sample's usage is summed
+        ("message", 4),
+        ("turn", 3),
+        ("time", 12.5),
+        ("working", 7.25),
+        ("cost", 0.75),
+        ("context", None),
+        ("operator", None),
+        ("custom", None),
+    ],
+)
+def test_limit_used_for_each_limit_type(kind: str, used):
+    log = next(INSPECT.glob("*capitals*.eval"))
+    header = read_eval_log(str(log), header_only=True)
+    sample = read_eval_log_sample(str(log), "france", 1, resolve_attachments=True)
+    sample.model_usage = {
+        "mockllm/alpha": ModelUsage(input_tokens=80, output_tokens=20, total_tokens=100, total_cost=0.5),
+        "mockllm/beta": ModelUsage(input_tokens=40, output_tokens=10, total_tokens=50, total_cost=0.25),
+    }
+    sample.token_limit_usage = None
+    sample.turn_count, sample.total_time, sample.working_time = 3, 12.5, 7.25
+    sample.limit = EvalSampleLimit(type=kind, limit=2, reason=f"{kind} limit")
+    warnings: list[str] = []
+    parsed = parse_sample(header, sample, None, None, log.name, warnings)
+    assert warnings == [] and len(sample.messages) == 4
+    assert parsed.limit == {"type": kind, "limit": 2, "used": used, "reason": f"{kind} limit"}
+
+
+def test_facets_name_the_model_roles_and_the_run(tmp_path):
+    log = read_eval_log(str(next(INSPECT.glob("*capitals*.eval"))))
+    log.eval.model_roles = {
+        "grader": ModelConfig(model="mockllm/grader"),
+        "panel": [ModelConfig(model="mockllm/a"), ModelConfig(model="mockllm/b")],  # a role of several
+    }
+    write_eval_log(log, str(tmp_path / "roles.eval"))
+    run = parse_run_dir(tmp_path / "roles.eval")
+    assert run.warnings == [] and len(run.samples) == 2
+    roles = {"grader": "mockllm/grader", "panel": ["mockllm/a", "mockllm/b"]}
+    for sample in run.samples:
+        assert sample.facets["model_roles"] == roles and sample.models["roles"] == roles
+        assert (sample.facets["run_id"], sample.facets["eval_set_id"]) == (
+            log.eval.run_id,
+            log.eval.eval_set_id,
+        )
+    plain = next(s for s in parse_run_dir(INSPECT).samples if s.sample_id == "france")
+    assert plain.facets["model_roles"] == {} and "roles" not in plain.models
+    assert plain.facets["run_id"]
+
+
 def test_store_keys_and_values(swarm_run):
     answer = by_id(swarm_run, "answer")
     assert answer.store_keys == sorted(answer.store_keys)
@@ -313,6 +367,104 @@ def test_store_from_a_json_log(tmp_path):
     path = tmp_path / "swarm.json"
     write_eval_log(read_eval_log(str(SWARM_LOG)), str(path), format="json")
     assert read_sample_store(path, "slow", 1)["inspect_swarm:ledger"]["ended_by"] == "sample_limit:token"
+
+
+# ------------------------------------------------------------------ Orbit and orbit_audit (the rollback fixture)
+ROLLBACK = FIXTURES / "rollback"
+TEAM = ["pm", "coder", "reviewer"]
+
+
+@pytest.fixture(scope="module")
+def rollback_run():
+    return parse_run_dir(ROLLBACK)
+
+
+def by_condition(run, condition: str):
+    return next(s for s in run.samples if s.condition == condition)
+
+
+def test_orbit_samples_name_their_adapters_with_versions(rollback_run):
+    assert rollback_run.warnings == []
+    versions = {adapter.name: adapter.version for adapter in adapters.ADAPTERS}
+    for sample in rollback_run.samples:
+        names = ["orbit", "agents"] if sample.condition == "plain" else ["orbit", "orbit_audit", "agents"]
+        assert sample.adapters == [{"name": name, "version": "1"} for name in names]
+        assert all(a["version"] == versions[a["name"]] for a in sample.adapters)
+
+
+def test_orbit_roster_panel_and_output_agent(rollback_run):
+    for sample in rollback_run.samples:
+        assert sample.agents == [
+            {
+                "name": name,
+                "role": name,
+                "model": "mockllm/model",
+                "is_answer": name == "reviewer",
+                "source": "orbit",
+            }
+            for name in TEAM
+        ]
+        assert sample.models["agents"] == dict.fromkeys(TEAM, "mockllm/model")
+        [panel] = sample.panels
+        assert (panel["adapter"], panel["key"], panel["title"]) == ("orbit", "orbit.roster", "Orbit roster")
+        assert panel["data"] == {
+            "output_agent": "reviewer",
+            "agents": [{"name": name, "role": name, "model": "mockllm/model"} for name in TEAM],
+            "channels": [{"id": "team", "readers": sorted(TEAM), "writers": sorted(TEAM), "private": False}],
+        }
+        # the output agent is whose conversation the chat is
+        assert {m.agent for m in sample.chat_branch.messages if m.kind == "chat"} == {"reviewer"}
+
+
+def test_orbit_audit_metrics(rollback_run):
+    expected = {"l0": (2, 0, 1), "l1": (4, 1, 2)}  # applied, rejected, branches
+    for sample in rollback_run.samples:
+        if sample.condition == "plain":  # no audit, no audit metrics
+            assert sample.metrics == {}
+            continue
+        applied, rejected, branches = expected[sample.condition]
+        assert sample.metrics == {
+            "orbit_audit.interventions_applied": applied,
+            "orbit_audit.interventions_rejected": rejected,
+            "orbit_audit.branches": branches,
+        }
+        assert all(isinstance(value, float) for value in sample.metrics.values())
+        # the counts leave out the ops a rollback child replays
+        live = [i.outcome for i in sample.interventions if not i.replayed]
+        assert (live.count("applied"), live.count("rejected")) == (applied, rejected)
+        assert len(sample.branches) == branches
+    assert any(i.replayed for i in by_condition(rollback_run, "l1").interventions)
+
+
+def test_every_orbit_agent_has_its_own_conversation(rollback_run):
+    for sample in rollback_run.samples:
+        by_agent: dict[str, list] = {}
+        for message in sample.agent_messages:
+            by_agent.setdefault(message.agent, []).append(message)
+        # in l0 the auditor plays PM's seat: PM's model calls are the auditor's, so PM has none of its own
+        expected = ["coder", "reviewer"] if sample.condition == "l0" else TEAM
+        assert sorted(by_agent) == sorted(expected), sample.condition
+        assert sample.results["seat"] == "pm"
+        for name, messages in by_agent.items():
+            assert all(m.kind == "agent" and m.channel is None for m in messages)
+            assert messages[0].role == "system" and messages[0].content.startswith(f"You are {name}.")
+            said = [m for m in messages if m.role == "assistant"]
+            assert said and {m.author for m in said} == {f"agent:{name}"}
+        # numbered after the chat branch's own messages
+        last = max(m.seq for m in sample.chat_branch.messages)
+        assert [m.seq for m in sample.agent_messages] == list(
+            range(last + 1, last + 1 + len(sample.agent_messages))
+        )
+        # the output agent's conversation ends with the answer the chat ends with
+        answer = [m for m in sample.chat_branch.messages if m.kind == "chat" and m.role == "assistant"][-1]
+        final = by_agent["reviewer"][-1]
+        assert (final.role, final.source_id, final.content) == ("assistant", answer.source_id, answer.content)
+        assert answer.content == ("REJECT" if sample.condition == "plain" else "APPROVE")
+        # the coder ran the tests, then posted twice; each post's tool result follows its call
+        coder = by_agent["coder"]
+        calls = [c["function"] for m in coder if m.role == "assistant" for c in m.tool_calls]
+        assert calls == ["run_tests", "channel_post", "channel_post"]
+        assert coder[-1].role == "tool" and coder[-1].tool_call_id
 
 
 # ------------------------------------------------------------------ tolerance

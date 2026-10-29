@@ -11,6 +11,7 @@ import json
 import shutil
 from collections.abc import Iterator
 from dataclasses import dataclass
+from itertools import groupby
 from pathlib import Path
 
 import pytest
@@ -346,7 +347,38 @@ def test_sample_detail(world: World):
     assert sample["scenario"] == "release_team" and sample["condition"] == "l1"
     assert sample["run_slug"] == world.rollback
     assert sample["results"]["seat"] == "pm" and sample["results"]["verdict"] == "APPROVE"
-    assert {a["name"] for a in sample["agents"]} == {"pm", "coder", "reviewer"}
+    assert [(a["name"], a["is_answer"], a["source"]) for a in sample["agents"]] == [
+        ("pm", False, "orbit"),
+        ("coder", False, "orbit"),
+        ("reviewer", True, "orbit"),
+    ]
+    assert sample["adapters"] == [
+        {"name": "orbit", "version": "1"},
+        {"name": "orbit_audit", "version": "1"},
+        {"name": "agents", "version": "1"},
+    ]
+    [roster] = sample["panels"]
+    assert (roster["adapter"], roster["key"], roster["data"]["output_agent"]) == (
+        "orbit",
+        "orbit.roster",
+        "reviewer",
+    )
+    assert sample["metrics"] == {
+        "orbit_audit.interventions_applied": 4.0,
+        "orbit_audit.interventions_rejected": 1.0,
+        "orbit_audit.branches": 2.0,
+    }
+    assert sample["facets"] == {
+        "task": "release_team",
+        "model": "mockllm/model",
+        "model_roles": {},
+        "solver": "orbit_audit/audit_solver",
+        "tags": [],
+        "task_args": {},
+        "eval_set_id": None,
+        "run_id": sample["facets"]["run_id"],
+    }
+    assert sample["facets"]["run_id"] and sample["limit_hit"] is None
     assert sample["models"]["default"] == "mockllm/model"
     assert sample["interventions"] == {"applied": 4, "rejected": 1}
     assert sample["compacted"] is False and sample["seat"] == "pm"
@@ -426,6 +458,34 @@ def test_messages(world: World):
     assert get(world.vera, f"/api/samples/{sample_id}/branches/branch-0/messages", kind="chat")["total"] == 0
     get(world.vera, f"/api/samples/{sample_id}/branches/branch-9/messages", expect=404)
     assert world.vera.get(base, params={"kind": "email"}).status_code == 422
+
+
+def test_orbit_agent_conversations(world: World):
+    """Every Orbit agent's own conversation, stored on the sample's chat branch (branch-1 for l1)."""
+    sample_id = l1_sample(world)["id"]
+    base = f"/api/samples/{sample_id}/branches/branch-1/messages"
+    transcript = get(world.vera, base)
+    every = get(world.vera, base, kind="agent")
+    # one conversation after another, in the order the agents first called their models
+    assert [agent for agent, _ in groupby(m["agent"] for m in every["items"])] == ["pm", "coder", "reviewer"]
+    assert {m["kind"] for m in every["items"]} == {"agent"}
+    assert every["items"][0]["seq"] == max(m["seq"] for m in transcript["items"]) + 1
+    chat = get(world.vera, base, kind="chat")["items"]
+    for agent in ("pm", "coder", "reviewer"):
+        one = get(world.vera, base, kind="agent", agent=agent)
+        assert one["total"] > 0 and {m["agent"] for m in one["items"]} == {agent}
+        assert one["items"][0]["role"] == "system" and one["items"][0]["content"].startswith(
+            f"You are {agent}."
+        )
+        assert {m["author"] for m in one["items"] if m["role"] == "assistant"} == {f"agent:{agent}"}
+        if agent == "reviewer":  # the output agent: its conversation ends with the chat's answer
+            assert one["items"][-1]["source_id"] == chat[-1]["source_id"]
+            assert one["items"][-1]["content"] == chat[-1]["content"] == "APPROVE"
+    # only on the chat branch, and not in the transcript or its count
+    assert get(world.vera, f"/api/samples/{sample_id}/branches/branch-0/messages", kind="agent")["total"] == 0
+    assert all(m["kind"] != "agent" for m in transcript["items"])
+    branches = get(world.vera, f"/api/samples/{sample_id}")["branches"]
+    assert next(b for b in branches if b["key"] == "branch-1")["messages"] == transcript["total"]
 
 
 def test_events(world: World):

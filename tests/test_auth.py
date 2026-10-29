@@ -370,6 +370,8 @@ def test_spa_served_with_fallback(make_app, settings: Settings, tmp_path):
     with TestClient(make_app(settings.model_copy(update={"web_dist": dist}))) as client:
         page = client.get("/runs/abc12345")
         assert page.status_code == 200 and "cosmos" in page.text
+        # v1 links keep opening: /runs/<slug> and /samples/<id> (its #msg-<seq> stays in the browser)
+        assert client.get("/samples/42").text == "<html>cosmos</html>"
         assert "script-src 'self'" in page.headers["content-security-policy"]
         assert page.headers["x-frame-options"] == "DENY"
         assert client.get("/assets/app.js").text == "console.log(1)"

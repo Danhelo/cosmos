@@ -1,7 +1,7 @@
 # 03 Inspect ingest and adapters
 
-Status: proposed · Depends on: nothing (the DB part rebases on [01](01-projects.md)) · Migration:
-`0006_ingest_adapters`
+Status: built (contract in [SPEC.md](../SPEC.md), "v2: Inspect ingest and adapters") · Depends on: nothing
+(the DB part rebases on [01](01-projects.md)) · Migration: `0006_ingest_adapters`
 
 ## Goal
 

@@ -1,9 +1,9 @@
 # cosmos v2 specs
 
-Proposed with Daniel on 2026-10-29 (brainstorm doc "cosmos: next features brainstorm"). Nothing here is built
-yet. Each file is one feature, written so it can be built as its own pull request by one agent or person, against
-`docs/SPEC.md` (the v1 contract) and `docs/design.md` (the agreed design). When a spec lands, its contract moves
-into SPEC.md in the same PR, as AGENTS.md requires.
+Proposed with Daniel on 2026-10-29 (brainstorm doc "cosmos: next features brainstorm"). Built so far: 01 and
+03 (wave 1); the others are proposed. Each file is one feature, written so it can be built as its own pull
+request by one agent or person, against `docs/SPEC.md` (the v1 contract) and `docs/design.md` (the agreed
+design). When a spec lands, its contract moves into SPEC.md in the same PR, as AGENTS.md requires.
 
 ## Why v2
 

@@ -13,7 +13,9 @@ from datetime import timedelta
 import httpx
 import pytest
 import respx
+from conftest import FIXTURES, dev_login, upload
 from fastapi.testclient import TestClient
+from pydantic import ValidationError
 from sqlalchemy import create_engine, select, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import DBAPIError
@@ -22,6 +24,7 @@ from sqlalchemy.pool import NullPool
 
 from cosmos import auth, projects
 from cosmos.api.app import create_app
+from cosmos.config import Settings
 from cosmos.github import RepoAccess
 from cosmos.migrations import downgrade, upgrade
 from cosmos.models import (
@@ -34,7 +37,7 @@ from cosmos.models import (
     Run,
     User,
 )
-from cosmos.worker import compact
+from cosmos.worker import compact, reindex, run_worker
 
 API = "https://api.github.com"
 
@@ -403,6 +406,20 @@ def test_access_is_rechecked_after_access_check_minutes(
     assert route.called is rechecked
 
 
+def test_access_check_minutes_is_1_to_1440(monkeypatch):
+    monkeypatch.delenv("COSMOS_ACCESS_CHECK_MINUTES", raising=False)
+    assert Settings(secret_key="x").access_check_minutes == 60
+    monkeypatch.setenv("COSMOS_ACCESS_CHECK_MINUTES", "1440")
+    assert Settings(secret_key="x").access_check_minutes == 1440
+    assert Settings(secret_key="x", access_check_minutes=1).access_check_minutes == 1
+    for minutes in (0, -1, 1441):
+        with pytest.raises(ValidationError):
+            Settings(secret_key="x", access_check_minutes=minutes)
+    monkeypatch.setenv("COSMOS_ACCESS_CHECK_MINUTES", "0")
+    with pytest.raises(ValidationError):
+        Settings(secret_key="x")
+
+
 def test_new_repo_access_is_found_at_the_next_check(make_app, settings, make_user, make_project, db):
     lab = make_project("lab", repos=("org/lab",))
     user = make_user("ria", "user", gh_token_enc=auth.encrypt_token(settings, "gho_ria"))
@@ -610,6 +627,41 @@ def test_request_and_approve(new_client, admin_client: TestClient, db):
     assert admin_client.get("/api/me").json()["pending_requests"] == 0
     assert uli.post("/api/project-requests", json=REQUEST).status_code == 409  # the slug is taken now
     assert admin_client.post("/api/project-requests/9999/approve", json={}).status_code == 404
+
+
+def test_approve_can_rename_the_slug_and_set_a_quota(uploader_client: TestClient, admin_client, db):
+    request = uploader_client.post("/api/project-requests", json=REQUEST).json()
+    path = f"/api/project-requests/{request['id']}/approve"
+    assert admin_client.post(path, json={"slug": "api"}).status_code == 422  # a reserved word
+    assert admin_client.post(path, json={"slug": "default"}).status_code == 409  # taken
+    assert admin_client.post(path, json={"quota_bytes": -1}).status_code == 422
+    approved = admin_client.post(path, json={"slug": " team-y ", "quota_bytes": 5_000_000})
+    assert approved.status_code == 201, approved.text
+    project = approved.json()
+    assert (project["slug"], project["name"], project["quota_bytes"]) == ("team-y", "Team X", 5_000_000)
+    assert db.scalar(select(Project.quota_bytes).where(Project.slug == "team-y")) == 5_000_000
+    assert db.scalar(select(Project.id).where(Project.slug == "team-x")) is None
+    mine = uploader_client.get("/api/project-requests").json()["items"][0]
+    assert (mine["status"], mine["slug"], mine["project"]) == ("approved", "team-x", "team-y")
+    assert uploader_client.get("/api/projects/team-y").json()["role"] == "admin"
+
+
+def test_approve_checks_again_that_the_repos_are_free(
+    uploader_client: TestClient, admin_client, make_project
+):
+    """A repo another project linked after the request was sent stops the approval; the request waits."""
+    request = uploader_client.post("/api/project-requests", json=REQUEST).json()
+    make_project("rival", repos=("Org/X",))
+    path = f"/api/project-requests/{request['id']}/approve"
+    refused = admin_client.post(path, json={})
+    assert refused.status_code == 422
+    assert refused.json()["detail"] == "Org/X is already linked to project rival"
+    assert uploader_client.get("/api/project-requests").json()["items"][0]["status"] == "pending"
+    assert admin_client.get("/api/projects/team-x").status_code == 404
+    # once the rival lets the repo go, the same request goes through
+    freed = admin_client.request("DELETE", "/api/projects/rival/repos", json={"full_name": "Org/X"})
+    assert freed.status_code == 200
+    assert admin_client.post(path, json={}).status_code == 201
 
 
 def test_decline_and_ask_again(uploader_client: TestClient, admin_client: TestClient):
@@ -989,6 +1041,84 @@ def test_migration_without_access_repo_names_the_first_project_default(scratch_u
         assert conn.execute(text("SELECT slug FROM projects")).scalars().all() == ["default"]
         assert conn.execute(text("SELECT count(*) FROM project_repos")).scalar() == 0
     engine.dispose()
+
+
+DATA_TABLES = (
+    "commits", "runs", "blobs", "run_files", "samples", "branches", "interventions", "auditor_turns", "comments",
+    "api_tokens",
+)  # fmt: skip
+
+
+def rows_of(conn) -> dict[str, int]:
+    """Row counts of the run data, with the messages counted by kind."""
+    counts = {table: conn.execute(text(f"SELECT count(*) FROM {table}")).scalar() for table in DATA_TABLES}
+    kinds = conn.execute(text("SELECT kind::text, count(*) FROM messages GROUP BY kind ORDER BY kind")).all()
+    return counts | {f"messages.{kind}": n for kind, n in kinds}
+
+
+def test_migration_of_a_server_holding_the_fixtures(scratch_url: str, settings, monkeypatch):
+    """The fixtures database (mockrun and rollback parsed, a comment, tokens, three users) goes back to v1
+    (0004) and up again: 0006's downgrade deletes the agents' conversations and the `agent` kind and keeps
+    every other row, 0005's restores the v1 roles; the upgrade puts every row in the one first project and
+    moves the roles again, and a reindex brings the conversations back."""
+    monkeypatch.setenv("COSMOS_ACCESS_REPO", "Danhelo/ma-auto-evals")
+    monkeypatch.setenv("COSMOS_ADMIN_LOGINS", "ada")
+    monkeypatch.delenv("COSMOS_ALLOWED_LOGINS", raising=False)
+    custom = settings.model_copy(update={"database_url": scratch_url})
+    upgrade(scratch_url)
+    app = create_app(custom)
+    with TestClient(app) as ada, TestClient(app) as uli, TestClient(app) as vera:
+        dev_login(ada, "ada", "admin")
+        dev_login(uli, "uli", "uploader")
+        dev_login(vera, "vera", "viewer")
+        rollback = upload(uli, FIXTURES / "rollback", {"sha": "6560a1f", "pr": 21})
+        upload(uli, FIXTURES / "mockrun", {"sha": "20c9798", "pr": 22})
+        assert run_worker(custom, once=True) == 2
+        comment = {"target_type": "run", "target_id": rollback, "body": "the reviewer gave in"}
+        assert vera.post("/api/comments", json=comment).status_code == 201
+        token = {"name": "ci", "scope": "upload", "project": "ma-auto-evals"}
+        assert uli.post("/api/tokens", json=token).status_code == 201
+    app.state.engine.dispose()
+    engine = create_engine(scratch_url, poolclass=NullPool)
+    try:
+        with engine.connect() as conn:
+            before = rows_of(conn)
+            sites = dict(conn.execute(text("SELECT login, role::text FROM users")).all())
+        assert before["samples"] == 39 and before["comments"] == 1 and before["api_tokens"] == 1
+        assert before["messages.agent"] > 0 and before["messages.chat"] > 0 and before["messages.channel"] > 0
+        assert sites == {"ada": "site_admin", "uli": "user", "vera": "user"}
+        without_agents = {key: n for key, n in before.items() if key != "messages.agent"}
+
+        downgrade(scratch_url, "0004")
+        with engine.connect() as conn:
+            assert rows_of(conn) == without_agents
+            kinds = conn.execute(text("SELECT unnest(enum_range(NULL::message_kind))::text")).scalars().all()
+            assert kinds == ["chat", "channel"]
+            roles = dict(conn.execute(text("SELECT login, role::text FROM users")).all())
+            assert roles == {"ada": "admin", "uli": "uploader", "vera": "viewer"}
+            assert conn.execute(text("SELECT to_regclass('projects')")).scalar() is None
+
+        upgrade(scratch_url)
+        with engine.connect() as conn:
+            assert rows_of(conn) == without_agents
+            assert conn.execute(text("SELECT id, slug FROM projects")).all() == [(1, "ma-auto-evals")]
+            for table in ("runs", "commits", "comments", "api_tokens"):
+                assert conn.execute(text(f"SELECT DISTINCT project_id FROM {table}")).scalars().all() == [1]
+            assert dict(conn.execute(text("SELECT login, role::text FROM users")).all()) == sites
+            assert [m[:3] for m in members_of(conn)] == [
+                ("uli", "uploader", "repo"),
+                ("vera", "viewer", "repo"),
+            ]
+            assert overrides_of(conn) == {"vera": "viewer"}
+            adapters = conn.execute(text("SELECT DISTINCT adapters::text FROM samples")).scalars().all()
+            assert adapters == ["[]"]  # until the runs are parsed again
+
+        assert reindex(custom) == 2 and run_worker(custom, once=True) == 2
+        with engine.connect() as conn:
+            assert rows_of(conn) == before
+            assert conn.execute(text("SELECT count(*) FROM samples WHERE adapters = '[]'")).scalar() == 0
+    finally:
+        engine.dispose()
 
 
 def test_rows_carry_their_project(db, uploader_client: TestClient):

@@ -19,12 +19,12 @@ uploads the Inspect eval set and the swarm log into the same project itself.
 | Step | Result |
 | --- | --- |
 | `ruff check .` / `ruff format --check .` | clean |
-| `uv run pytest -q` | **409 passed** (383 at the merge; the review fixes since added 26) |
+| `uv run pytest -q` | **428 passed** (383 at the merge; the review fixes added 26, the completeness pass below 19) |
 | `web`: `lint`, `test`, `build` | all pass; **109 vitest tests** (12 files); `index` 348.3 kB (107.8 kB gzip), CSS 55.9 kB (11.4 kB gzip) |
 | Upload the four fixtures with `cosmos upload --project default` | all `ready`, 0 warnings: mockrun 36 samples, rollback 3, the Inspect eval set 8 (`.eval-set-id` and `README.md` skipped), the swarm log 2 |
-| `scripts/smoke_stack.py` | **860 checks, 0 failed** |
+| `scripts/smoke_stack.py` | **904 checks, 0 failed** |
 | `scripts/browser_check.cjs` | **139 page loads** + click-throughs, **0 console errors, 0 failed API calls** |
-| Hand checks with curl (below) | **46 passed** |
+| Hand checks with curl (below) | **46 passed** (in the run before the completeness pass; the scripts ran again after it) |
 
 The last run (also on 2026-10-29, after the review fixes) uploaded all four fixtures with the CLI before the
 scripts ran. By hand, with curl: a user who is only in a second project gets a 404 for the first project's
@@ -54,6 +54,21 @@ the store values (`GET /api/samples/{id}/store`) and agent conversations (`?kind
 sample are 404s like every other sample endpoint, and `/api/runs?adapter=|task=|model=` stays inside the
 projects the caller can open (`tests/test_isolation.py`, and the second project in `smoke_stack.py`); the
 smoke and browser checks find the four fixtures in one project.
+
+A completeness pass then went through both specs' Contract and Acceptance lists and added tests where a clause
+had none: on the rollback fixture, the `orbit.roster` panel, Orbit's output agent as `is_answer`, every Orbit
+agent's own conversation (also through `?kind=agent&agent=`; in `l0`, where the auditor plays PM's seat, PM
+has none) and the orbit_audit metrics; the stored adapter versions; `limit.used` for every limit type; the
+`model_roles` and `run_id` facets; approving a request under another slug or with a quota, and approving it
+after its repo was linked to another project (422, the request stays pending); `COSMOS_ACCESS_CHECK_MINUTES`
+outside 1 to 1440; and the migration on a database holding the parsed mockrun and rollback fixtures with a
+comment, an upload token and three users. That database goes down to 0004 and up again: 0006's downgrade
+deletes only the agents' conversations, every row is in the first project after the upgrade, the roles move
+both ways, and a reindex brings the conversations back. `smoke_stack.py` now checks the orbit_audit metrics
+and each Orbit agent's conversation, and `browser_check.cjs` opens a v1 `/samples/<id>#msg-3` link cold. One
+bug turned up: Inspect lets a model role name several models (`model_roles: {role: [config, ...]}`), and an
+eval that did lost every sample to a warning (`'list' object has no attribute 'model'`). Such a role now lists
+its models in `facets.model_roles` and `models.roles`.
 
 ## v2: Projects
 

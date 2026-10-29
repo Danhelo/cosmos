@@ -612,12 +612,14 @@ behaviour.
   <id> epoch <n>: could not read it: ...`) and the log's other samples are kept. `COSMOS_MAX_LOG_MB` still
   caps a log: a `.eval` by its uncompressed size, a `.json` by its size (see "Size cap").
 - **`ParsedSample` gains**: `adapters [{name, version}]`; `facets {task, model, model_roles, solver, tags,
-  task_args, eval_set_id, run_id}` (`task_args` over 4 KB becomes `{truncated: true}`); `agent_messages`
-  (`ParsedMessage` with `kind = "agent"` and `agent`); `panels [{adapter, key, title, data}]` (a panel whose
-  JSON is over 256 KB keeps `{truncated: true, bytes, start}` with a warning); `metrics {dotted name:
-  float}`; `limit {type, limit, used, reason}` when an Inspect limit stopped the sample (`used` from the
-  sample's usage for token, message, turn, time, working and cost limits); `store_keys` (the store's keys,
-  not values). `agents` entries are `{name, role, model, status?, is_answer?, source}` from any adapter.
+  task_args, eval_set_id, run_id}` (`task_args` over 4 KB becomes `{truncated: true}`; `model_roles`, like
+  `models.roles`, maps each role to its model, or to the list of models of a role bound to several);
+  `agent_messages` (`ParsedMessage` with `kind = "agent"` and `agent`); `panels [{adapter, key, title,
+  data}]` (a panel whose JSON is over 256 KB keeps `{truncated: true, bytes, start}` with a warning);
+  `metrics {dotted name: float}`; `limit {type, limit, used, reason}` when an Inspect limit stopped the
+  sample (`used` from the sample's usage for token, message, turn, time, working and cost limits, else
+  null); `store_keys` (the store's keys, not values). `agents` entries are `{name, role, model, status?,
+  is_answer?, source}` from any adapter.
 - **Agent conversations** (`agents` adapter, and `inspect_swarm` for its members): each agent's own
   conversation is rebuilt from its last model call's input and output, then the tool results of that
   output's calls. Agents come from `span(type="agent")` (the innermost wins, so a handoff's events are the
@@ -734,4 +736,6 @@ behaviour.
 ### Deploy
 
 Existing runs get adapters, facets, panels, metrics, store keys and agent conversations only after
-`cosmos reindex`; until then their samples have the defaults and the UI treats them as before.
+`cosmos reindex`; until then their samples have the defaults and the UI treats them as before. The reindex
+also reads the samples of an eval that binds a model role to several models, which v1 (and wave 1 before
+this was fixed) dropped with a warning each.

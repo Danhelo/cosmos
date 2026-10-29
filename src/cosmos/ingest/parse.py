@@ -470,7 +470,7 @@ def facets(log: EvalLog) -> dict[str, Any]:
     return {
         "task": spec.task,
         "model": spec.model,
-        "model_roles": {role: config.model for role, config in (spec.model_roles or {}).items()},
+        "model_roles": _role_models(spec.model_roles),
         "solver": solver or None,
         "tags": [str(tag) for tag in spec.tags or []],
         "task_args": task_args,
@@ -509,11 +509,18 @@ def _bounded_panel(ctx: SampleContext, panel: dict[str, Any]) -> dict[str, Any]:
     return {**panel, "data": {"truncated": True, "bytes": len(text), "start": text[:4096]}}
 
 
+def _role_models(roles: dict[str, Any] | None) -> dict[str, str | list[str]]:
+    """Each model role's model, or its list of models when the role is bound to several."""
+    return {
+        role: [c.model for c in config] if isinstance(config, list) else config.model
+        for role, config in (roles or {}).items()
+    }
+
+
 def _models(log: EvalLog, sample: EvalSample) -> dict[str, Any]:
     models: dict[str, Any] = {"default": log.eval.model}
-    roles = log.eval.model_roles or {}
-    if roles:
-        models["roles"] = {role: config.model for role, config in roles.items()}
+    if roles := _role_models(log.eval.model_roles):
+        models["roles"] = roles
     if sample.model_usage:
         models["used"] = sorted(sample.model_usage)
     return models

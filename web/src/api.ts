@@ -199,7 +199,8 @@ export interface LimitHit {
 export interface Facets {
   task?: string | null;
   model?: string | null;
-  model_roles?: Record<string, string>;
+  /** A role bound to several models lists them. */
+  model_roles?: Record<string, string | string[]>;
   solver?: string | null;
   tags?: string[];
   task_args?: Record<string, unknown>;

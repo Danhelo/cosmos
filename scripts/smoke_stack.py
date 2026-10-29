@@ -622,7 +622,7 @@ def main() -> int:
         ({"pr": 22, "sha": "20c9798"}, FIXTURES / "mockrun", {"pr": 22, "sha": "20c9798"}),
         ({"pr": 21}, FIXTURES / "rollback", {"pr": 21, "sha": "6560a1f"}),
         ({"task": "arithmetic"}, FIXTURES / "inspect", {"name": "inspect fixture (eval set)"}),
-        ({"adapter": "inspect_swarm"}, swarm_log, {"name": "swarm fixture (synthetic)"}),
+        ({"adapter": "inspect_swarm"}, swarm_log, {"name": "swarm fixture (inspect_swarm log)"}),
     ):
         ensure_fixture(smoke, admin, bearer, find, path, options, first)
 
@@ -721,6 +721,22 @@ def main() -> int:
         "Orbit's output agent (reviewer: the chat is its conversation) is the answer",
         sample["agents"],
     )
+    audit = {
+        "orbit_audit.interventions_applied": 4,
+        "orbit_audit.interventions_rejected": 1,
+        "orbit_audit.branches": 2,
+    }
+    smoke.check(sample["metrics"] == audit, "rollback l1 has the orbit_audit metrics", sample["metrics"])
+    for agent in ("pm", "coder", "reviewer"):
+        own = admin.get(
+            f"/api/samples/{l1['id']}/branches/branch-1/messages", params={"kind": "agent", "agent": agent}
+        ).json()
+        smoke.shapes(own["items"], MESSAGE, f"Message (agent {agent})")
+        smoke.check(
+            own["total"] > 0 and {(m["kind"], m["agent"]) for m in own["items"]} == {("agent", agent)},
+            f"rollback l1: Orbit agent {agent} has its own conversation (?kind=agent&agent={agent})",
+            own["total"],
+        )
     smoke.shapes(sample["branches"], BRANCH_SUMMARY, "BranchSummary")
     smoke.check(sample.get("seat") == "pm", "SampleDetail.seat", sample.get("seat"))
     keys = [b["key"] for b in sample["branches"]]

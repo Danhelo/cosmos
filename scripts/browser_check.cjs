@@ -8,13 +8,13 @@
 // second project, `browser-check`, when it is missing, so the project switcher has a choice. Visits every
 // route in light and dark at 1280x800 and at 390x844 (the project list, both projects, the project settings
 // tabs, the request page and /admin/projects among them), saves a screenshot of each, opens the project
-// switcher and switches projects at both widths, clicks through the branch tree, diff and audit links,
-// comments on the rollback transcript (sample, branch, message) and jumps back to the message, checks the
-// model chat interleaves the auditor events, opens a swarm sample and switches agents, panels and store
-// values, checks the phone samples grid, side blocks and comment sheet, checks that no projects page scrolls
-// sideways on a phone, has a newcomer without a project (who cannot open the first project's runs) request
-// one that the site admin approves on /admin/projects, and exits 1 on any console error, page error or
-// failed API call.
+// switcher and switches projects at both widths, clicks through the branch tree, diff and audit links, opens a
+// v1 /samples/<id>#msg-3 link cold, comments on the rollback transcript (sample, branch, message) and jumps
+// back to the message, checks the model chat interleaves the auditor events, opens a swarm sample and
+// switches agents, panels and store values, checks the phone samples grid, side blocks and comment sheet,
+// checks that no projects page scrolls sideways on a phone, has a newcomer without a project (who cannot
+// open the first project's runs) request one that the site admin approves on /admin/projects, and exits 1
+// on any console error, page error or failed API call.
 "use strict";
 
 const fs = require("node:fs");
@@ -329,6 +329,16 @@ async function interactions(page, ids, timings) {
   await page.waitForURL(/#msg-\d+/, { timeout: 15000 });
   const hash = new URL(page.url()).hash;
   await page.waitForSelector(hash, { timeout: 10000 });
+
+  // A link shared before projects, opened cold: /samples/<id>#msg-3 stays put, scrolls to message 3 and
+  // highlights it.
+  await page.goto(`${BASE}/samples/${ids.mockSample}#msg-3`);
+  await page.waitForSelector("#msg-3 .msg-highlight", { timeout: 15000 });
+  if (new URL(page.url()).pathname !== `/samples/${ids.mockSample}`) throw new Error(`old link moved to ${page.url()}`);
+  const anchored = await page.locator("#msg-3").boundingBox();
+  if (!anchored || anchored.y + anchored.height < 0 || anchored.y > page.viewportSize().height) {
+    throw new Error("old #msg-3 link left the message off screen");
+  }
 
   // A replayed audit row opens the transcript with replayed ops shown, so the op is on the page.
   await page.goto(`${BASE}/p/${ids.project}/interventions?run=${ids.roll}&include_replayed=true&outcome=rejected`);

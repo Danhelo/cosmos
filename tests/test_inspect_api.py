@@ -74,7 +74,7 @@ def test_single_log_swarm_run(uploader_client: TestClient, runs: Runs):
     assert [f["path"] for f in run["files"]] == [SWARM_LOG.name]
     slow = next(s for s in run["samples"] if s["sample_id"] == "slow")
     assert slow["limit_hit"]["type"] == "token" and slow["limit_hit"]["limit"] == 3000
-    assert [a["name"] for a in slow["adapters"]] == ["inspect_swarm", "agents"]
+    assert slow["adapters"] == [{"name": "inspect_swarm", "version": "1"}, {"name": "agents", "version": "1"}]
 
     detail = swarm_sample(uploader_client, runs)
     assert [a["name"] for a in detail["agents"]] == MEMBERS

@@ -1,6 +1,7 @@
 # 01 Projects: several teams on one server
 
-Status: proposed · Depends on: nothing · Migration: `0005_projects`
+Status: built (contract in [SPEC.md](../SPEC.md), "v2: Projects") · Depends on: nothing · Migration:
+`0005_projects`
 
 ## Goal
 
