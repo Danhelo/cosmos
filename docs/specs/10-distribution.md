@@ -23,11 +23,30 @@ an organisation can run its own cosmos server in under an hour without reading o
 
 ### Upload action
 
-- A public repository `Danhelo/cosmos-action` (needed while `Danhelo/cosmos` is private) with a composite action:
-  inputs `run-dir`, `url`, `project`, `name`, `pr`, `sha`, `token` (optional; OIDC is used when absent and
-  `id-token: write` is granted), `cosmos-version` (pinned CLI version, default the action's own release).
-  Output `run-url`. It installs the CLI with `uv tool install cosmos-evals==<version>`.
-- `docs/ci-upload.md` documents it as the main path; `upload.yml` stays for token-based setups.
+- `Danhelo/cosmos` is public (decided 2026-10-29), so the action lives in it: `action/action.yml`, a composite
+  action used as `uses: Danhelo/cosmos/action@v2`. Inputs `run-dir`, `url`, `project`, `name`, `pr`, `sha`,
+  `token` (optional; OIDC is used when absent and `id-token: write` is granted), `cosmos-version` (pinned CLI
+  version, default the action's own release). Output `run-url`. It installs the CLI with
+  `uv tool install cosmos-evals==<version>`.
+- Release tags move a major tag (`v2`) so callers can pin `@v2` or an exact `@v2.x.y`.
+- The reusable workflow `upload.yml` now works from other repositories without copying it, since the repo is
+  public; it stays for token-based setups. `docs/ci-upload.md` documents the action as the main path.
+
+### Before the repository goes public
+
+A check of every commit (2026-10-29) found no real secrets: the only key-like strings are the scanner's own
+patterns and obviously fake test values. What becomes visible, for Daniel to accept or change first:
+
+- `docs/deploy-helos.md` and `docs/design.md` describe the helos-cloud server (Oracle ARM64 size, Coolify and
+  Traefik versions, the Coolify project and service names). Nothing in them grants access, but they say what
+  runs where.
+- Commit author emails: most commits use the GitHub noreply address; one (the v2 specs commit) carries a
+  personal address. Rewriting `main` to change it is Daniel's call; GitHub's "Block command line pushes that
+  expose my email" setting stops it happening again.
+- `tests/fixtures/` hold scripted mock transcripts only (no real model output).
+- Add `SECURITY.md` (how to report a vulnerability: GitHub private advisories) and `CONTRIBUTING.md` (points at
+  AGENTS.md, the CI commands and the spec process) in the same change that flips visibility.
+- Turn on secret scanning push protection and Dependabot alerts in the repository settings.
 
 ### First-run setup
 
@@ -63,18 +82,16 @@ created_at`), and environment variables still override them.
 
 - `pip install dist/cosmos_evals-*.whl` in a clean venv gives a working `cosmos upload --dry-run` without server
   dependencies.
-- The action runs in a test workflow of `cosmos-action` against a throwaway server (or the mock mode) with OIDC
-  and with a token.
+- The action runs in a test workflow in this repository against a throwaway server started in the job, with a
+  token (OIDC needs a real audience, so it is covered by the unit tests of [02](02-github-app.md)).
 - A fresh `docker compose up` with only `POSTGRES_PASSWORD` and `COSMOS_SECRET_KEY` reaches `/setup`, the code
   works once, and the manifest flow stores the App (tested with a fake GitHub).
 
 ## Deploy notes
 
-PyPI trusted publishing must be configured once for the `cosmos-evals` project. The `cosmos-action` repo must be
-created by Daniel.
+PyPI trusted publishing must be configured once for the `cosmos-evals` project. Making the repository public is
+done by Daniel in the GitHub settings, after the checklist above.
 
 ## Open questions
 
-- Make `Danhelo/cosmos` public instead of a separate action repo? Default: separate public action repo; making
-  cosmos itself public is Daniel's call.
 - PyPI name: `cosmos-evals`? (`cosmos` is taken.)
