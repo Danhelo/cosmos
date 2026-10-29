@@ -31,8 +31,8 @@ REPO = "Danhelo/cosmos"
 ISSUE_URL = "https://github.com/Danhelo/cosmos/issues/42"
 
 
-def png(width: int = 2, height: int = 2) -> bytes:
-    """A small valid PNG (grey pixels)."""
+def png(width: int = 2, height: int = 2, comment: bytes = b"") -> bytes:
+    """A small valid PNG (grey pixels), with a tEXt comment when given."""
 
     def chunk(kind: bytes, data: bytes) -> bytes:
         return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
@@ -42,6 +42,7 @@ def png(width: int = 2, height: int = 2) -> bytes:
     return (
         feedback.PNG_MAGIC
         + chunk(b"IHDR", header)
+        + (chunk(b"tEXt", b"Comment\0" + comment) if comment else b"")
         + chunk(b"IDAT", zlib.compress(rows))
         + chunk(b"IEND", b"")
     )
@@ -241,6 +242,7 @@ def test_screenshot_is_stored_and_shown_to_reporter_and_site_admins(
     report = db.get(Feedback, created["id"])
     blob = db.get(Blob, report.screenshot_sha256)
     assert blob.content_type == "image/png" and blob.size == len(image) and blob.storage_key
+    assert blob.scanned_at is not None
     url = uploader_client.get("/api/feedback/mine").json()["items"][0]["screenshot_url"]
     assert url == f"/api/feedback/{created['id']}/screenshot"
     for client in (uploader_client, admin_client):
@@ -266,6 +268,7 @@ def test_screenshot_is_stored_and_shown_to_reporter_and_site_admins(
         ("data:image/jpeg;base64," + b64(png()), 422),
         ("not base64 at all!", 422),
         (b64(feedback.PNG_MAGIC + b"\0" * feedback.MAX_SCREENSHOT_BYTES), 413),
+        (b64(png(comment=FAKE_KEY.encode())), 422),
     ],
 )
 def test_bad_screenshots_are_refused(uploader_client: TestClient, db: Session, screenshot: str, status: int):

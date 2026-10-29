@@ -190,7 +190,8 @@ def decode_screenshot(data: str) -> bytes:
 
 
 def store_screenshot(db: Session, store: BlobStore, png: bytes) -> str:
-    """Store a screenshot as a blob (deduplicated like run files); returns its sha256. Flushes."""
+    """Store a screenshot as a blob (deduplicated like run files); returns its sha256. Flushes. The caller
+    scanned the bytes for secrets, so the blob counts as scanned."""
     sha256 = hashlib.sha256(png).hexdigest()
     db.execute(
         insert(Blob)
@@ -203,6 +204,8 @@ def store_screenshot(db: Session, store: BlobStore, png: bytes) -> str:
         key = blob_key(sha256)
         store.put_bytes(key, png)
         blob.storage_key, blob.size = key, len(png)
+    if blob.scanned_at is None:
+        blob.scanned_at = utcnow()
     db.flush()
     return sha256
 

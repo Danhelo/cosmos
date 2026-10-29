@@ -3,7 +3,8 @@ sees their own reports and their status; site admins triage every report and can
 issue (`cosmos.feedback.forward`).
 
 A report's text and context are secret-scanned like uploads (422 naming the pattern). Its screenshot, a PNG,
-is not scanned as text, so it stays in cosmos: only the reporter and site admins can open it.
+has its bytes scanned like every blob the server receives, but a secret shown on screen is pixels a text scan
+cannot read: so the screenshot stays in cosmos, and only the reporter and site admins can open it.
 """
 
 from __future__ import annotations
@@ -181,6 +182,10 @@ def send_feedback(
             raise HTTPException(413, f"screenshot: {exc}") from None
         except feedback.ScreenshotError as exc:
             raise HTTPException(422, f"screenshot: {exc}") from None
+        if label := scan_text(png):
+            raise HTTPException(
+                422, f"screenshot: contains a secret matching pattern {label}; send it without the screenshot"
+            )
     _check_rate(db, caller.user)
 
     opened = caller.find(context["project"]) if context.get("project") else None
