@@ -30,6 +30,7 @@ ROUTERS = (
     "interventions",
     "comments",
     "search",
+    "feedback",
 )
 
 SPA_CSP = (

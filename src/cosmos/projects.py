@@ -89,6 +89,9 @@ class ProjectSettings(BaseModel):
     grid: GridSettings | None = None
     """The run page grid of every run in the project; None: the run layout's (Scenario x Condition for
     ma-auto-evals runs, Task x Model for other Inspect logs)."""
+    feedback_share_slug: bool = False
+    """GitHub issues made from feedback sent in this project name it (docs/specs/07-feedback.md); they may be
+    readable outside the project, so they leave the slug out by default."""
 
 
 def project_settings(project: Project) -> ProjectSettings:
