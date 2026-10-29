@@ -319,6 +319,16 @@ now starts with its literal and is searched separately (0.16 s for the mockrun's
 - When GitHub is unreachable, the hourly repo-access re-check lets the request through (and retries later).
 - The run page of an unfinished (or stalled) upload links every announced file, and "Open report" its first
   `.html`, before they have arrived; a file not received yet opens as a 404 `file was never uploaded`.
+- Inspect ingest (v2): search leaves the agents' own conversations out (they repeat what each agent was sent,
+  so every post would match once per reader); an agent's conversation is found through its transcript.
+- Inspect ingest (v2): this repository pins `inspect_ai` 0.3.263, while `inspect_swarm` needs 0.3.283 or
+  newer. The pinned version reads the committed swarm log (written by 0.3.286), but regenerating it with
+  `scripts/make_swarm_log.py` needs a separate environment, and only the weekly `compat.yml` job parses logs
+  with the latest releases.
+- Inspect ingest (v2): migration `0006_ingest_adapters` revises `0004` until spec 01's `0005` lands; the two
+  must be chained before both are on `main`.
+- Inspect ingest (v2): the run grid's labels follow the run's layout (Task × Model outside ma-auto-evals);
+  per-project grid settings wait for projects (spec 01).
 
 ## How to repeat
 

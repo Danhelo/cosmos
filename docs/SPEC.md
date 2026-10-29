@@ -14,8 +14,11 @@ src/cosmos/
   migrations/             # Alembic env + versions; `cosmos migrate` runs upgrade head
   storage.py              # BlobStore protocol; DiskBlobStore, S3BlobStore (boto3 optional extra)
   auth.py                 # GitHub OAuth, repo-access check, sessions, API tokens, role deps
+  logfiles.py             # recognise Inspect logs, read their eval spec (stdlib only; parser and CLI)
   ingest/
     parse.py              # PURE: .eval / results json -> dataclasses below. No DB, no network.
+    context.py, output.py # per-sample context the adapters share; the parse dataclasses
+    adapters/             # orbit, orbit_audit, inspect_swarm, agents (see "v2: Inspect ingest and adapters")
     load.py               # writes parse output into Postgres for one run (idempotent per run)
   jobs.py                 # Postgres job queue (enqueue, claim with FOR UPDATE SKIP LOCKED, finish/fail)
   worker.py               # `cosmos worker` loop: claim job -> parse+load -> mark run ready/failed
@@ -24,7 +27,7 @@ src/cosmos/
     routers: auth.py, runs.py, samples.py, interventions.py, comments.py, uploads.py, tokens.py, admin.py, search.py
   cli.py                  # Typer app `cosmos`: upload, import-drive, login, worker, migrate, serve, reindex, create-admin, backup
 web/                      # React + Vite + TypeScript SPA, `npm run build` -> web/dist
-tests/                    # pytest; tests/fixtures/mockrun = real `experiments.run --mock` output
+tests/                    # pytest; fixtures: mockrun, rollback, inspect, swarm (see "Tests")
 deploy/                   # Dockerfile, docker-compose.yml, Caddyfile, .env.example, coolify notes, backup.sh
 .github/workflows/        # ci.yml, release.yml (multi-arch GHCR), upload.yml (reusable upload workflow)
 ```
@@ -68,7 +71,7 @@ otherwise `read:user`. Never store the GitHub token in plaintext beyond the sess
 - `blobs(sha256 pk, size, content_type, storage_key, created_at)`; `run_files(run_id, path text, sha256 fk, kind enum eval|results|findings|report|manifest|other)` unique(run_id, path)
 - `samples(id, run_id, scenario, condition, epoch, sample_id text, task, models jsonb, error, scores jsonb, results jsonb (matching results row), agents jsonb (roster: name, role, model), eval_file text, compacted bool)` unique(run_id, scenario, condition, epoch, sample_id)
 - `branches(id, sample_id fk, branch_key text e.g. 'branch-0', idx, parent_key, fork_revision, fork_reason, status, reason, revisions, output, end_messages jsonb)` unique(sample_id, branch_key)
-- `messages(id, sample_fk, branch_key, seq, kind enum chat|channel, role, agent, channel, sender, recipients jsonb, author text, content text, tool_calls jsonb, tool_call_id, source_id text, revision int null, tsv tsvector generated)`; GIN index on tsv.
+- `messages(id, sample_fk, branch_key, seq, kind enum chat|channel|agent (v2), role, agent, channel, sender, recipients jsonb, author text, content text, tool_calls jsonb, tool_call_id, source_id text, revision int null, tsv tsvector generated)`; GIN index on tsv.
 - `interventions(id, sample_fk, branch_key, sequence, op, op_version, boundary, actor, author, agents jsonb, turn, revision, outcome, replayed bool, reason, payload jsonb, original jsonb, replacement jsonb, details jsonb)`
 - `auditor_turns(id, sample_fk, branch_key, kind enum auditor|seat, revision, boundary, agent, said text, data jsonb)`
 - `comments(id, author_id, target_type enum run|sample|branch|message, target_id text, run_id, body, created_at, edited_at, deleted_at)`
@@ -138,13 +141,14 @@ upload endpoints. Errors: `{"detail": str}` with proper status.
 | GET `/api/me` | | `{login,name,avatar_url,role}` |
 | GET `/api/commits` | `?pr=&branch=&q=&limit=&offset=` | `{items:[{sha,short_sha,branch,pr,message,runs:int,last_run_at}], total}` |
 | GET `/api/prs` | | `{items:[{pr, commits:int, last_run_at, latest_sha}]}` |
-| GET `/api/runs` | `?pr=&sha=&scenario=&condition=&status=&has_rejected=&pinned=&q=&limit=&offset=` | `{items:[RunSummary], total}` |
+| GET `/api/runs` | `?pr=&sha=&scenario=&condition=&status=&has_rejected=&pinned=&q=&adapter=&task=&model=&limit=&offset=` | `{items:[RunSummary], total}` |
 | GET `/api/runs/{slug}` | | `RunDetail` = RunSummary + `{manifest, files:[{path,kind,size}], samples:[SampleSummary], error}` |
 | POST `/api/runs/{slug}/pin` / DELETE same | | RunSummary |
 | DELETE `/api/runs/{slug}` (admin) | | 204 (soft delete) |
 | GET `/api/runs/{slug}/files/{path}` | | raw blob; `report` kind served with `Content-Security-Policy: sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:` |
 | GET `/api/samples/{id}` | | `SampleDetail` = SampleSummary + `{agents, models, scores, results, branches:[BranchSummary]}` |
-| GET `/api/samples/{id}/branches/{key}/messages` | `?kind=chat|channel&offset=&limit=` | `{items:[Message], total}` |
+| GET `/api/samples/{id}/branches/{key}/messages` | `?kind=chat|channel|agent&agent=&offset=&limit=` | `{items:[Message], total}` (no `kind`: the transcript; v2) |
+| GET `/api/samples/{id}/store` | `?key=` | one Inspect store value, raw JSON (v2) |
 | GET `/api/samples/{id}/branches/{key}/events` | `?include_replayed=false` | `{interventions:[Intervention], auditor_turns:[AuditorTurn]}` |
 | GET `/api/samples/{id}/timelines` | | `{items:[Timeline]}` (v1.2, see "Timelines" below) |
 | GET `/api/samples/{id}/diff` | `?a=branch-0&b=branch-1&kind=channel` | `{a, b, fork_revision, common_prefix:int, rows:[{left:Message|null, right:Message|null, status:'same'|'changed'|'left_only'|'right_only'}], interventions:[Intervention] (applied in b at/after fork)}` |
@@ -176,7 +180,8 @@ Run URLs printed and linked: `{PUBLIC_URL}/runs/{slug}`.
 
 - `cosmos login --url URL` stores `{url, token}` in `~/.config/cosmos/config.json` (0600); token prompted (hidden) or `--token`/`COSMOS_TOKEN` env.
 - `cosmos upload RUN_DIR [--pr N] [--sha S] [--branch B] [--name NAME] [--url URL] [--token T] [--dry-run] [--comment-pr]`
-  reads `RUN_DIR/manifest.json` if present, else git in cwd for sha/branch; allowlist `.eval .json .html`;
+  (`RUN_DIR` may also be a single `.eval`/`.json` log, v2)
+  reads `RUN_DIR/manifest.json` if present, else the logs' `eval.revision`, then git in cwd for sha/branch; allowlist `.eval .json .html`;
   refuses files named `.env*`, `*.pem`, or with `key`/`keys`/`apikey` as a word in a non-`.json`, non-`.eval` name
   (`cosmos.scan.secret_like_name`, shared with the server); scans every file's content (`.eval` members too, see
   "Review fixes") for `sk-[A-Za-z0-9_-]{20,}`, `sk-or-v1-`, `sk-ant-`, `AKIA[0-9A-Z]{16}`, `ghp_`, `github_pat_`;
@@ -209,9 +214,10 @@ label "auditor as <x>", `auditor` = violet. Dark/light themes. No raw HTML rende
 - `pytest -q` runs offline. DB tests use a throwaway Postgres: fixture starts one with `initdb`/`pg_ctl` from
   `PG_BIN` (default: the newest `/usr/lib/postgresql/*/bin`, else `initdb` on `PATH`) in a tmp dir on a free port, or uses
   `COSMOS_TEST_DATABASE_URL` if set. Skip DB tests cleanly if neither is available.
-- Fixtures: `tests/fixtures/mockrun` (real mock output, 6 scenarios × 3 conditions, no rollbacks) and
+- Fixtures: `tests/fixtures/mockrun` (real mock output, 6 scenarios × 3 conditions, no rollbacks),
   `tests/fixtures/rollback` (generated by `scripts/make_fixtures.py` from ma-auto-evals' offline scripted
-  policies so it contains ≥2 branches, applied + rejected interventions, auditor turns).
+  policies so it contains ≥2 branches, applied + rejected interventions, auditor turns), and since v2
+  `tests/fixtures/inspect` (a plain Inspect eval set) and `tests/fixtures/swarm` (a real `inspect_swarm` log).
 - Frontend: `npm run build` and `npm run test` (vitest for pure helpers) pass.
 
 ## v1 as built: additions to this contract
@@ -350,3 +356,142 @@ span per branch, a span per auditor wake holding its model call, its turn record
   in full. The web app finds an op by (`branch`, `sequence`) and a turn by (`branch`, kind, `revision`) in the
   branch's `/events`.
 - Runs parsed before this have no timelines until `cosmos reindex`.
+
+## v2: Inspect ingest and adapters
+
+Built from [`specs/03-inspect-ingest.md`](specs/03-inspect-ingest.md). cosmos opens any Inspect log, not only
+ma-auto-evals run folders; frameworks that write extra records are read by **adapters**. Everything above
+still holds for ma-auto-evals runs: the orbit_audit and Orbit parsing moved into adapters without a change in
+behaviour.
+
+### Parser and adapters
+
+- **Layout** (`cosmos.ingest`): `parse.py` reads every sample the same way (scores, its chat as `branch-0`,
+  its timelines, facets, limit and store keys); `adapters/` add each framework's view; `context.py` holds the
+  per-sample context adapters share, `output.py` the dataclasses; `cosmos.logfiles` recognises Inspect logs
+  and reads their eval spec without importing Inspect (shared with the CLI). `ingest/` stays pure.
+- **Adapter protocol** (`adapters/__init__.py`): `name`, `version`, `detect(log, sample) -> bool` (cheap:
+  metadata, store keys, event sources) and `apply(ctx, out)`. They run in the order `orbit`, `orbit_audit`,
+  `inspect_swarm`, `agents`; several can apply to one sample. An exception inside an adapter is a warning
+  naming it (`adapter <name> failed: ...`) and the sample keeps what the others produced.
+- **Info events**: an unknown `source` is kept as a timeline event (`source` and a `summary`, the start of its
+  data), never a warning. Unknown records from a known source (`orbit_audit`, `inspect_swarm`) are warnings.
+- **Run layouts** (`ParsedRun.layout`): `mae` (`<scenario>/<condition>/*.eval`, or any run with results
+  rows), `inspect` (any folder of Inspect logs, `.eval` or `.json`, nested or flat, eval sets with
+  `logs.json` included) and `single` (one log, uploaded as a file). A `.json` file is a log when it starts like
+  one (`{"version": n, "status": ...`); other JSON files are results or findings as before. Outside `mae`,
+  `scenario` = the task and `condition` = the model's short name (`openai/gpt-4o` → `gpt-4o`), unless the
+  eval's `metadata.cosmos = {scenario, condition}` says otherwise.
+- **Per-sample reading**: a `.eval` is read header first, then one sample at a time
+  (`read_eval_log_sample`), so memory is bounded by the largest sample; a `.json` log and an unfinished
+  `.eval` without sample summaries are read whole. `COSMOS_MAX_LOG_MB` still caps a log.
+- **`ParsedSample` gains**: `adapters [{name, version}]`; `facets {task, model, model_roles, solver, tags,
+  task_args, eval_set_id, run_id}` (`task_args` over 4 KB becomes `{truncated: true}`); `agent_messages`
+  (`ParsedMessage` with `kind = "agent"` and `agent`); `panels [{adapter, key, title, data}]` (a panel whose
+  JSON is over 256 KB keeps `{truncated: true, bytes, start}` with a warning); `metrics {dotted name:
+  float}`; `limit {type, limit, used, reason}` when an Inspect limit stopped the sample (`used` from the
+  sample's usage for token, message, turn, time, working and cost limits); `store_keys` (the store's keys,
+  not values). `agents` entries are `{name, role, model, status?, is_answer?, source}` from any adapter.
+- **Agent conversations** (`agents` adapter, and `inspect_swarm` for its members): each agent's own
+  conversation is rebuilt from its last model call's input and output, then the tool results of that
+  output's calls. Agents come from `span(type="agent")` (the innermost wins, so a handoff's events are the
+  sub-agent's; the auditor's own calls are nobody's). Conversations are built only when the sample has two
+  agents or more (one agent's conversation is the chat). The `agents` adapter fills in only what the
+  adapters before it left empty, and marks as `is_answer` the agent whose conversation ends with the sample's
+  last assistant message. Authors: `agent:<name>` for the agent's own output, else the role.
+- **orbit / orbit_audit**: as before; Orbit's output agent is `is_answer`, Orbit adds the `orbit.roster`
+  panel (`{output_agent, agents, channels}`), orbit_audit the metrics `orbit_audit.interventions_applied`,
+  `.interventions_rejected` and `.branches`.
+- **inspect_swarm** (format `version` 1, checked against `inspect_swarm` 0.2.1 on `inspect_ai` 0.3.286; the
+  shapes are documented at the top of `adapters/inspect_swarm.py`):
+  - members, in roster order, from the store records `inspect_swarm:result` (`members[{name, role, state,
+    status, submitted, time, ...}]`, `final{mode, member, reason, provisional}`), `inspect_swarm:ledger` and
+    `inspect_swarm:metrics`, else from the info events of the same `type`; a member's `status` is how it
+    ended (`submitted`, `unsubmitted`, `stopped`, `cancelled`, `errored`, `member_limit:<type>`, ...), and
+    `final.member` is the `is_answer` member;
+  - each member's own conversation and model from its timeline (named after the member);
+  - panels `swarm.ledger` (`{version, caps, stop_reason, ended_by, interrupted, total_complete, tokens, cost,
+    answer, members[{name, status, bridged, cancelled, calls, tokens, cost}]}`) and `swarm.metrics`
+    (`{totals{tokens, cost, wall_clock, steps_to_answer, longest_member_steps}, never_acted?,
+    tools_unwired?, members[{name, tokens, cost, running_time, waits, idle_time}], comm[{member, channel,
+    records, record_bytes, reads, listings, rejections}]}`);
+  - metrics `swarm.<total>` for each numeric total;
+  - timeline events from `inspect_swarm` carry `summary` (`sent on shared_memory`, `react-2 submitted`,
+    `answer: react-2`) and `member`;
+  - the evidence events (`type` `result` and `comm`) are read, not warned about; another store key or event
+    `type` with the `inspect_swarm` prefix or source, or a record `version` other than 1, is a warning.
+
+### Database (`0006_ingest_adapters`)
+
+- `samples` adds `adapters jsonb default '[]'`, `facets jsonb default '{}'`, `panels jsonb default '[]'`,
+  `metrics jsonb default '{}'`, `limit_hit jsonb null` and `store_keys jsonb default '[]'`.
+- `message_kind` gains `agent`. Agent conversations are stored on the sample's chat branch, after its chat and
+  channel messages (`seq` continues), with `messages.agent` naming the agent. The downgrade deletes the
+  `agent` rows and drops the value.
+- `runs.summary` adds `adapters` (`{name: samples}`) and `layout` (`mae|inspect|single`; missing = `mae`).
+- `down_revision` is `"0004"` while spec 01's `0005_projects` is built in parallel; it moves to `"0005"`
+  when that lands (a TODO in the migration says so).
+
+### API
+
+- `RunSummary` adds `adapters` and `layout`; `SampleSummary` adds `adapters`, `facets` (`task` and `model`
+  only) and `limit_hit`; `SampleDetail` adds `facets` (all of them), `panels`, `metrics` and `store_keys`.
+- `GET /api/samples/{id}/branches/{key}/messages`: `kind` is `chat|channel|agent`, plus `?agent=<name>`.
+  Without `kind` the endpoint returns the transcript (chat and channel), not the agents' conversations;
+  `kind=agent` without `agent` returns every agent's. `BranchSummary.messages` counts the transcript only.
+  The diff endpoint's `kind` stays `chat|channel`.
+- `GET /api/samples/{id}/store?key=` (any logged-in user): one value of the sample's Inspect store, read from
+  its stored log, as raw JSON. 404 for a key not in `store_keys` or not in the log (or no stored log), 409 when
+  the log cannot be read, 413 over 1 MB, 403 when the value matches a secret pattern (the detail names the
+  pattern, never the match), 422 without `key`.
+- `GET /api/runs` adds `?adapter=` (runs with a sample read by it), `?task=` and `?model=` (runs with a
+  sample of that task or model; the model matches the full name or the short one, `alpha` for
+  `mockllm/alpha`).
+- `GET /api/search` leaves agent conversations out (they repeat what each agent was sent).
+
+### CLI and manifest
+
+- `cosmos upload PATH`: `PATH` is a run folder (ma-auto-evals output or any folder of Inspect logs) or a single
+  `.eval`/`.json` log, uploaded under its own name. A file that is not an Inspect log is refused.
+- `cosmos.manifest/2` (what the CLI writes when there is no `manifest.json`) adds the optional `project`,
+  `framework` (`[{name, version}]`), `name`, `notes` and `origin`; `cosmos.manifest/1` stays valid. Without a
+  manifest sha, the CLI takes `sha` and `origin` (without any user or token in the URL) from the logs'
+  `eval.revision` when every log names the same commit, then git in the working directory; `framework`
+  comes from the logs' `eval.packages` when the manifest names none. `--pr` stays a flag.
+
+### Frontend
+
+- Transcript tab: an **Agent** picker when the roster has two agents or more: "All (chat)", "Channel posts"
+  (Orbit samples), then one pill per agent with a status dot (submitted or completed: done; errored: failed;
+  stopped, cancelled or unsubmitted: idle; anything else: warning) and a star on the answer member or Orbit's
+  output agent; with more than seven entries it is a select. `?kind=agent&agent=<name>` opens an agent's own conversation.
+  Auditor turns and interventions show only on samples orbit_audit read (or parsed before adapters).
+- Side column: a block per panel (`swarm.ledger`, `swarm.metrics`, `orbit.roster` as facts and tables, with
+  the answer member's or output agent's row marked; swarm tables leave out columns where every row reads no or
+  zero and name them under the table; an unknown panel or a cut one as a JSON tree, text only), a metrics block
+  grouped by prefix, and a **Store** block listing keys, each loading its value on click.
+- Timeline tab: a swarm member's timeline (a chain of single spans down to the member's agent span) is one
+  run of model calls, tool calls and swarm events, ordered by when each began, with span markers and state
+  changes left out.
+- Run page and runs list: adapter badges; the samples grid is "Task × Model" for `inspect` and `single` runs
+  ("Scenario × Condition" for `mae`); the runs list filters by framework (`?adapter=`). Sample page: a badge
+  for the limit that stopped the sample.
+
+### Fixtures and checks
+
+- `tests/fixtures/inspect`: an eval set (`logs.json`, `eval-set.json`) of two tasks on two scripted `mockllm`
+  models, no framework records (`scripts/make_inspect_fixtures.py`, in this repository's environment).
+- `tests/fixtures/swarm`: a real `inspect_swarm` 0.2.1 log, three `react()` members on a scripted `mockllm`
+  model: sample `answer` (react-2 submits after reading the board) and `slow` (stopped by a 3,000 token
+  limit). `scripts/make_swarm_log.py` writes it; it needs `inspect_swarm`, which needs `inspect_ai >=
+  0.3.283`, newer than this repository's pin, so it runs in a separate environment (see the fixture's README).
+- `scripts/smoke_stack.py` uploads all four fixtures (mockrun, rollback, inspect, swarm) and checks the shapes
+  above; `scripts/browser_check.cjs` opens a swarm sample, switches agents and reads a store value.
+- `.github/workflows/compat.yml` (weekly and manual) installs the latest `inspect_ai` and `inspect_swarm`,
+  writes a fresh swarm log and parses it with the committed fixtures (`scripts/compat_check.py`), failing when
+  a format changed.
+
+### Deploy
+
+Existing runs get adapters, facets, panels, metrics, store keys and agent conversations only after
+`cosmos reindex`; until then their samples have the defaults and the UI treats them as before.
