@@ -310,13 +310,13 @@ def inbox_item(report_id: int, _: SiteAdmin, db: DbSession) -> dict:
 
 
 @router.patch("/api/admin/feedback/{report_id}")
-def triage(report_id: int, body: FeedbackPatch, _: SiteAdmin, db: DbSession) -> dict:
+def triage(report_id: int, body: FeedbackPatch, caller: SiteAdmin, db: DbSession) -> dict:
     """Change the status (the reporter is notified) or the site admins' note."""
     report = _report(db, report_id)
     if body.status is not None and body.status != report.status:
         old = report.status
         report.status = body.status
-        feedback.notify_status_change(db, report, old)
+        feedback.notify_status_change(db, report, old, caller.user.id)
     if "admin_note" in body.model_fields_set:
         report.admin_note = (body.admin_note or "").strip() or None
     report.updated_at = utcnow()

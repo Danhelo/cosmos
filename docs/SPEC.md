@@ -803,7 +803,8 @@ PNG at the device pixel ratio (at most 2, retried at 1 when over 5 MB), shown as
   (422). A secret shown on screen is pixels no text scan reads, so the screenshot is never forwarded anywhere.
 - 10 reports per user per rolling hour (429 with `Retry-After`).
 - A status change sets the report's `unread` for its reporter and calls the status notifier when one is
-  installed (`cosmos.feedback.set_status_notifier`, for spec 08's bell).
+  installed (`cosmos.feedback.set_status_notifier`, for spec 08's bell), unless the reporter is the site admin
+  who made the change.
 - `/api/me` adds `version` (the server's), `feedback_updates` (the caller's `unread` reports) and
   `new_feedback` (reports still `new`; site admins only, else null).
 - Project settings add `feedback_share_slug` (bool, default false), set on the General tab.

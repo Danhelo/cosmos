@@ -412,8 +412,11 @@ def set_status_notifier(notifier: StatusNotifier | None) -> None:
     _status_notifier = notifier
 
 
-def notify_status_change(db: Session, report: Feedback, old_status: str) -> None:
-    """The report's status changed: show it as updated to its reporter and notify them."""
+def notify_status_change(db: Session, report: Feedback, old_status: str, actor_id: int | None = None) -> None:
+    """The report's status changed: show it as updated to its reporter and notify them, unless the reporter
+    is the site admin who changed it."""
+    if actor_id is not None and actor_id == report.user_id:
+        return
     report.reporter_unread = True
     if _status_notifier is not None:
         _status_notifier(db, report, old_status)

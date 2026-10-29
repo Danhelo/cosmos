@@ -580,7 +580,7 @@ const routes: [string, RegExp, Handler][] = [
       if (patch.status && !FEEDBACK_STATUSES.includes(patch.status)) fail(422, "status: one of new, triaged, planned, done, wontfix");
       if (patch.status && patch.status !== report.status) {
         report.status = patch.status;
-        report.unread = true; // the reporter hears of it
+        report.unread = report.user.login !== fx.ME.login; // the reporter hears of it, unless it was them
       }
       if ("admin_note" in patch) report.admin_note = patch.admin_note?.trim() || null;
       report.updated_at = now();

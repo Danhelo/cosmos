@@ -335,6 +335,11 @@ def test_status_change_notifies_the_reporter(
     uploader_client.post("/api/feedback/mine/read", json={})
     assert uploader_client.get("/api/feedback/mine").json()["unread"] == 0
 
+    own = send(admin_client, "an admin's own report")["id"]
+    admin_client.patch(f"/api/admin/feedback/{own}", json={"status": "done"})
+    assert len(notified) == 2, "nobody is told about their own change"
+    assert admin_client.get("/api/me").json()["feedback_updates"] == 0
+
 
 def test_reporters_see_only_their_own(uploader_client: TestClient, viewer_client: TestClient):
     send(uploader_client, "mine")
