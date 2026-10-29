@@ -1,9 +1,30 @@
 import { useState } from "react";
-import { Link } from "react-router-dom";
-import { api, type AdminUser, type Role } from "../api";
+import { Link, NavLink } from "react-router-dom";
+import { api, type AdminUser, type SiteRole } from "../api";
 import { Async, Empty } from "../components/States";
 import { useAsync, useDocumentTitle, useMe } from "../hooks";
 import { formatBytes, formatMonths, timeAgo } from "../lib/format";
+import { isSiteAdmin, projectPath } from "../lib/projects";
+
+/** Tabs between the admin pages; `pending` is the number of project requests waiting. */
+export function AdminNav({ pending }: { pending: number }) {
+  return (
+    <nav className="tabs tabs-compact" aria-label="Admin sections">
+      <NavLink to="/admin" end>
+        Overview
+      </NavLink>
+      <NavLink to="/admin/projects">
+        Projects
+        {pending ? (
+          <span className="count-badge">
+            {pending}
+            <span className="sr-only"> waiting</span>
+          </span>
+        ) : null}
+      </NavLink>
+    </nav>
+  );
+}
 
 function DiskBar({ pct, warn, refuse }: { pct: number; warn: number; refuse: number }) {
   const tone = pct >= refuse ? "danger" : pct >= warn ? "warn" : "ok";
@@ -22,7 +43,7 @@ function UserRow({ user, onSaved }: { user: AdminUser; onSaved: () => void }) {
   const me = useMe();
   const [error, setError] = useState<string>();
   const self = me?.login === user.login;
-  const patch = async (body: { role?: Role; disabled?: boolean }) => {
+  const patch = async (body: { role?: SiteRole; disabled?: boolean }) => {
     setError(undefined);
     try {
       await api.patchUser(user.id, body);
@@ -39,11 +60,25 @@ function UserRow({ user, onSaved }: { user: AdminUser; onSaved: () => void }) {
         {error ? <div className="error-text small">{error}</div> : null}
       </td>
       <td>
-        <select aria-label={`Role for ${user.login}`} value={user.role} disabled={self} onChange={(e) => patch({ role: e.target.value as Role })}>
-          <option value="viewer">viewer</option>
-          <option value="uploader">uploader</option>
-          <option value="admin">admin</option>
+        <select aria-label={`Site role for ${user.login}`} value={user.role} disabled={self} onChange={(e) => patch({ role: e.target.value as SiteRole })}>
+          <option value="user">user</option>
+          <option value="site_admin">site admin</option>
         </select>
+      </td>
+      <td className="hide-sm">
+        {user.projects?.length ? (
+          <ul className="chip-list">
+            {user.projects.map((p) => (
+              <li key={p.slug}>
+                <Link to={projectPath(p.slug, "/settings/members")} className="chip" title={p.source === "repo" ? "through a linked repository" : "invited"}>
+                  <span className="mono">{p.slug}</span> <span className="muted">{p.role}</span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <span className="muted small">{user.role === "site_admin" ? "all (site admin)" : "none"}</span>
+        )}
       </td>
       <td className="small hide-sm">{user.access_checked_at ? timeAgo(user.access_checked_at) : <span className="muted">never</span>}</td>
       <td className="small hide-sm">{timeAgo(user.created_at)}</td>
@@ -59,15 +94,18 @@ function UserRow({ user, onSaved }: { user: AdminUser; onSaved: () => void }) {
 export function AdminPage() {
   useDocumentTitle("Admin");
   const me = useMe();
-  const admin = me?.role === "admin";
-  // Nothing is fetched until we know the viewer is an admin (others would only collect 403s).
+  const admin = isSiteAdmin(me);
+  // Nothing is fetched until we know the viewer is a site admin (others would only collect 403s).
   const stats = useAsync(() => (admin ? api.adminStats() : new Promise<never>(() => undefined)), [admin]);
   const users = useAsync(() => (admin ? api.adminUsers() : new Promise<never>(() => undefined)), [admin]);
-  if (me && !admin) return <div className="page"><Empty title="Admins only." /></div>;
+  if (me && !admin) return <div className="page"><Empty title="Site admins only." /></div>;
   return (
     <div className="page">
       <div className="page-head">
-        <h1>Admin</h1>
+        <div>
+          <h1>Admin</h1>
+          <AdminNav pending={me?.pending_requests ?? 0} />
+        </div>
       </div>
       <div className="admin-grid">
         <section className="panel" aria-labelledby="storage-heading">
@@ -113,9 +151,12 @@ export function AdminPage() {
                         const max = s.per_run[0]?.bytes || 1;
                         return (
                           <li key={r.slug}>
-                            <Link to={`/runs/${r.slug}`} className="mono small">
-                              {r.slug}
-                            </Link>
+                            <span className="bytes-name">
+                              <Link to={`/runs/${r.slug}`} className="mono small">
+                                {r.slug}
+                              </Link>
+                              {r.project ? <span className="small muted"> · {r.project}</span> : null}
+                            </span>
                             <span className="bytes-bar" aria-hidden="true">
                               <span style={{ width: `${(r.bytes / max) * 100}%` }} />
                             </span>
@@ -144,7 +185,10 @@ export function AdminPage() {
                     <thead>
                       <tr>
                         <th scope="col">User</th>
-                        <th scope="col">Role</th>
+                        <th scope="col">Site role</th>
+                        <th scope="col" className="hide-sm">
+                          Projects
+                        </th>
                         <th scope="col" className="hide-sm">
                           Access checked
                         </th>

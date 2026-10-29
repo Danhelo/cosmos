@@ -1,0 +1,75 @@
+import { Link } from "react-router-dom";
+import type { ProjectRequest, Role } from "../api";
+import { useMe } from "../hooks";
+import { formatBytes } from "../lib/format";
+import { projectPath, quotaPct, quotaTone } from "../lib/projects";
+
+const HUES = [222, 262, 158, 32, 340, 196, 12, 288];
+
+function hue(slug: string): number {
+  let h = 0;
+  for (const ch of slug) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  return HUES[h % HUES.length]!;
+}
+
+/** A project's initial on a colour derived from its slug, so projects are easy to tell apart. */
+export function ProjectAvatar({ slug, name, size = "md" }: { slug: string; name?: string; size?: "sm" | "md" | "lg" }) {
+  const letter = (name || slug).trim().charAt(0).toUpperCase() || "?";
+  return (
+    <span className={`project-avatar project-avatar-${size}`} style={{ ["--hue" as string]: hue(slug) }} aria-hidden="true">
+      {letter}
+    </span>
+  );
+}
+
+const ROLE_HINT: Record<Role, string> = {
+  viewer: "Can read runs and comment",
+  uploader: "Can upload runs, pin them and comment",
+  admin: "Manages the project's settings, members and runs",
+};
+
+export function RoleBadge({ role }: { role: Role }) {
+  return (
+    <span className={`badge role-badge role-${role}`} title={ROLE_HINT[role]}>
+      {role}
+    </span>
+  );
+}
+
+const STATUS_LABEL: Record<ProjectRequest["status"], string> = { pending: "waiting for review", approved: "approved", declined: "declined" };
+
+export function RequestStatusBadge({ status }: { status: ProjectRequest["status"] }) {
+  return <span className={`badge request-${status}`}>{STATUS_LABEL[status]}</span>;
+}
+
+/** Storage used against the quota (or just the bytes when unlimited). */
+export function UsageBar({ bytes, quota, compact = false }: { bytes: number; quota: number | null | undefined; compact?: boolean }) {
+  const pct = quotaPct(bytes, quota);
+  const label = pct === null ? `${formatBytes(bytes)} · no quota` : `${formatBytes(bytes)} of ${formatBytes(quota ?? 0)}`;
+  return (
+    <div className={`usage${compact ? " usage-compact" : ""}`}>
+      {pct !== null ? (
+        <div className="usage-track" role="meter" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(pct)} aria-label={`Storage: ${label}`}>
+          <div className={`usage-fill usage-${quotaTone(pct)}`} style={{ width: `${Math.max(pct, bytes ? 1 : 0)}%` }} />
+        </div>
+      ) : null}
+      <span className="usage-label small muted">{label}</span>
+    </div>
+  );
+}
+
+/** "Project / ..." breadcrumb start for pages outside /p/ (runs and samples keep global URLs). */
+export function ProjectCrumb({ slug }: { slug: string | undefined }) {
+  const me = useMe();
+  if (!slug) return null;
+  const name = me?.projects.find((p) => p.slug === slug)?.name ?? slug;
+  return (
+    <>
+      <Link to={projectPath(slug)} className="crumb-project">
+        <ProjectAvatar slug={slug} name={name} size="sm" />
+        {name}
+      </Link>
+      {" / "}
+    </>
+  );
+}
