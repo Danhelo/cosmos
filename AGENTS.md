@@ -31,7 +31,8 @@ web/                 React 18 + Vite + TypeScript app (see web/README.md)
   src/mock/          fixtures and an in-browser API for mock mode
 deploy/              Dockerfile, entrypoint.sh, docker-compose*.yml, Caddyfile, .env.example, backup.sh
 scripts/             make_fixtures.py, make_inspect_fixtures.py, make_swarm_log.py, compat_check.py,
-                     smoke_stack.py (API smoke test), browser_check.cjs (Playwright check)
+                     smoke_stack.py (API smoke test), browser_check.cjs (Playwright check),
+                     github_app_check.py (the GitHub App end to end, against tests/github_fake.py)
 tests/               pytest; conftest.py documents the shared fixtures
 tests/fixtures/      mockrun and rollback run folders, inspect (an Inspect eval set) and swarm (one log)
 docs/                design, SPEC, self-hosting, deploy-helos, ci-upload, verification; specs/ holds the v2 feature specs

@@ -12,14 +12,21 @@ copy of the rollback fixture, and the checks make sure that nobody outside it ca
 the stack: a few users, tokens, comments, the fixtures it had to upload and two small extra runs (one
 soft-deleted again at the end), and two extra projects that are soft-deleted at the end. Exits 1 if any
 check fails.
+
+The GitHub App endpoints (docs/SPEC.md "v2: GitHub App") are checked with or without an App on the server:
+the webhook's refusals, the setup page's API, repo CI settings and the refusal of CI tokens. When
+COSMOS_GITHUB_WEBHOOK_SECRET is set here too (the same as the server's), signed deliveries are sent as well.
 """
 
 from __future__ import annotations
 
 import argparse
+import base64
 import hashlib
+import hmac
 import io
 import json
+import os
 import sys
 import time
 import zipfile
@@ -36,8 +43,9 @@ FIXTURES = Path(__file__).resolve().parent.parent / "tests" / "fixtures"
 RUN_SUMMARY = {
     "slug", "project", "name", "status", "pr", "sha", "short_sha", "branch", "uploader", "created_at",
     "ready_at", "pinned", "scenarios", "conditions", "samples", "interventions", "bytes", "url", "adapters",
-    "layout",
+    "layout", "source",
 }  # fmt: skip
+CI_SOURCE = {"via", "repository", "workflow", "run_id", "run_attempt", "actor", "event", "pr", "url"}
 SAMPLE_SUMMARY = {
     "id", "project", "scenario", "condition", "epoch", "sample_id", "task", "error", "branches",
     "interventions", "adapters", "facets", "limit_hit",
@@ -69,7 +77,12 @@ ME = {
 }  # fmt: skip
 TOKEN = {"id", "name", "prefix", "scope", "project", "created_at", "last_used_at", "revoked_at"}
 PROJECT_SUMMARY = {"slug", "name", "description", "role", "runs", "last_run_at", "bytes", "url"}
-PROJECT_DETAIL = PROJECT_SUMMARY | {"repos", "settings", "quota_bytes", "effective_quota_bytes", "created_at"}
+PROJECT_DETAIL = PROJECT_SUMMARY | {
+    "repos", "settings", "quota_bytes", "effective_quota_bytes", "created_at", "github_app",
+}  # fmt: skip
+REPO = {"full_name", "default_branch", "active", "app_installed", "ci", "added_at"}
+REPO_CI_DEFAULTS = {"upload": True, "check_run": True, "comment": False, "pin_on_merge": True}
+INSTALLATION_SETUP = {"installation", "repos", "projects", "can_create", "project_creation"}
 PROJECT_REQUEST = {
     "id", "slug", "name", "description", "repos", "reason", "status", "requested_by", "decided_by",
     "decided_at", "note", "project", "installation_id", "created_at",
@@ -457,6 +470,7 @@ def check_projects(
     smoke.check(
         r.status_code == 201 and [x["full_name"] for x in r.json()["items"]] == [repo], "POST repo", r.text
     )
+    check_repo_ci(smoke, admin, member, beta, repo)
     r = admin.post(f"/api/projects/{first}/repos", json={"full_name": repo})
     smoke.check(r.status_code == 422 and beta in r.text, "a repo links to one project only", r.text[:200])
     r = admin.request("DELETE", f"/api/projects/{beta}/repos", json={"full_name": repo})
@@ -515,6 +529,146 @@ def check_projects(
     smoke.status(admin.delete(f"/api/tokens/{bound_id}"), 204, "revoke the bound token")
 
 
+def check_repo_ci(smoke: Smoke, admin: httpx.Client, member: httpx.Client, slug: str, repo: str) -> None:
+    """A repo link's CI settings: the defaults, a partial PATCH, and its refusals."""
+    items = admin.get(f"/api/projects/{slug}").json()["repos"]
+    smoke.shapes(items, REPO, "Repo")
+    smoke.check(items[0]["ci"] == REPO_CI_DEFAULTS, "a new repo link has the default CI settings", items)
+    url = f"/api/projects/{slug}/repos"
+    r = admin.patch(url, json={"full_name": repo.upper(), "ci": {"comment": True, "upload": False}})
+    smoke.check(
+        r.status_code == 200
+        and r.json()["items"][0]["ci"] == {**REPO_CI_DEFAULTS, "comment": True, "upload": False},
+        "PATCH /api/projects/{slug}/repos changes only the given CI settings",
+        r.text[:200],
+    )
+    r = admin.patch(url, json={"full_name": repo, "ci": {"upload": True}})
+    smoke.check(
+        r.status_code == 200 and r.json()["items"][0]["ci"] == {**REPO_CI_DEFAULTS, "comment": True},
+        "PATCH repo CI keeps the settings it is not given",
+        r.text[:200],
+    )
+    for body, what in (
+        ({"full_name": repo, "ci": {"nope": True}}, "an unknown CI key"),
+        ({"full_name": repo, "ci": {"upload": "yes"}}, "a CI value that is not a boolean"),
+    ):
+        smoke.status(admin.patch(url, json=body), 422, f"PATCH repo CI with {what} is a 422")
+    r = admin.patch(url, json={"full_name": "smoke-org/not-linked", "ci": {"comment": True}})
+    smoke.status(r, 404, "PATCH repo CI of a repo not linked there is a 404")
+    r = member.patch(url, json={"full_name": repo, "ci": {"comment": False}})
+    smoke.status(r, 403, "only project admins change repo CI settings")
+
+
+def sign(secret: str, body: bytes) -> str:
+    return "sha256=" + hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
+
+
+def check_github_app(
+    smoke: Smoke,
+    anon: httpx.Client,
+    admin: httpx.Client,
+    viewer: httpx.Client,
+    first: str,
+    runs: list[dict[str, Any]],
+) -> None:
+    """The GitHub App's contract, with or without an App on the server: sign-in, the webhook, the setup
+    page's API, `RunSummary.source` and CI tokens."""
+    app = admin.get(f"/api/projects/{first}").json().get("github_app")
+    smoke.check(app is None or set(app) == {"slug", "install_url"}, "ProjectDetail.github_app", app)
+    location = anon.get("/auth/login").headers.get("location", "")
+    if app is not None:
+        smoke.check(
+            "client_id=" in location and "scope=" not in location,
+            "with the App, /auth/login asks for no scope",
+            location,
+        )
+
+    # sources: token uploads are `cli`, GitHub Actions ones `ci` with their workflow run
+    for run in runs:
+        source = run.get("source") or {}
+        if source.get("via") == "ci":
+            smoke.shape(source, CI_SOURCE, "RunSummary.source (ci)")
+        else:
+            smoke.check(source == {"via": "cli"}, "RunSummary.source of a token upload", source)
+
+    # the webhook: the signature authenticates it
+    hook = "/api/github/webhook"
+    secret = os.environ.get("COSMOS_GITHUB_WEBHOOK_SECRET", "")
+    body = json.dumps({"action": "edited", "repository": {"id": 1, "full_name": "smoke/x"}}).encode()
+    delivery = f"smoke-{time.time_ns()}"
+    headers = {
+        "X-GitHub-Event": "repository",
+        "X-GitHub-Delivery": delivery,
+        "content-type": "application/json",
+    }
+    r = anon.post(hook, content=body, headers=headers)
+    smoke.check(
+        r.status_code == 401 if secret else r.status_code in (401, 503),
+        "an unsigned webhook is refused (503 without a webhook secret)",
+        f"-> {r.status_code}",
+    )
+    r = anon.post(hook, content=body, headers={**headers, "X-Hub-Signature-256": "sha256=" + "0" * 64})
+    smoke.check(r.status_code in (401, 503), "a webhook with a wrong signature is refused", r.status_code)
+    if secret:
+        signed = {**headers, "X-Hub-Signature-256": sign(secret, body)}
+        r = anon.post(hook, content=body, headers=signed)
+        smoke.check(r.status_code == 202 and r.json() == {"status": "queued"}, "a signed webhook", r.text)
+        r = anon.post(hook, content=body, headers=signed)
+        smoke.check(
+            r.status_code == 202 and r.json() == {"status": "duplicate"},
+            "a redelivery is a duplicate",
+            r.text,
+        )
+        ping = {**signed, "X-GitHub-Event": "ping", "X-GitHub-Delivery": f"{delivery}-ping"}
+        r = anon.post(hook, content=body, headers=ping)
+        smoke.check(r.status_code == 202 and r.json() == {"status": "ignored"}, "a ping is ignored", r.text)
+        no_id = {k: v for k, v in signed.items() if k != "X-GitHub-Delivery"}
+        smoke.status(anon.post(hook, content=body, headers=no_id), 400, "a webhook without a delivery id")
+        junk = b"not json"
+        r = anon.post(
+            hook,
+            content=junk,
+            headers={
+                **signed,
+                "X-GitHub-Delivery": f"{delivery}-junk",
+                "X-Hub-Signature-256": sign(secret, junk),
+            },
+        )
+        smoke.status(r, 400, "a signed webhook that is not JSON")
+
+    # the setup page's API
+    smoke.status(anon.get("/api/github/installations/1"), 401, "the setup page's API needs a login")
+    r = admin.get("/api/github/installations/2147483000")
+    smoke.status(r, 404, "an unknown installation (or no App) is a 404")
+    link = "/api/github/installations/1/link"
+    smoke.status(
+        viewer.post(link, json={"project": first, "repos": ["smoke/x"]}), 403, "linking needs a project admin"
+    )
+    smoke.status(
+        admin.post(link, json={"project": "no-such-project", "repos": ["smoke/x"]}),
+        404,
+        "linking to an unknown project is a 404",
+    )
+    smoke.status(admin.post(link, json={"project": first, "repos": []}), 422, "linking no repos is a 422")
+
+    # CI tokens: GitHub Actions OIDC JWTs and upload tokens open the upload endpoints only
+    header = base64url(json.dumps({"alg": "RS256", "typ": "JWT", "kid": "smoke-unknown"}).encode())
+    jwt = f"{header}.{base64url(b'{}')}.{base64url(b'not a signature')}"
+    for token, what in ((jwt, "a forged OIDC token"), ("cos_up_" + "x" * 40, "a made-up upload token")):
+        ci = smoke.client(headers={"Authorization": f"Bearer {token}"})
+        r = ci.post("/api/uploads", json={"files": [file_entry(b"[]")]})
+        smoke.check(
+            r.status_code == (401 if app is not None else 403),
+            f"POST /api/uploads refuses {what} (403 without an App)",
+            f"-> {r.status_code} {r.text[:200]}",
+        )
+        smoke.status(ci.get("/api/runs"), 401, f"{what} opens no read endpoint")
+
+
+def base64url(data: bytes) -> str:
+    return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--url", default="http://localhost:8000")
@@ -529,9 +683,9 @@ def main() -> int:
     smoke.check(anon.get("/api/runs").json().get("detail") is not None, "401 has a string detail")
     r = anon.get("/auth/login", params={"next": "/runs/x"})
     smoke.check(
-        (r.status_code == 302 and "github.com/login/oauth/authorize" in r.headers.get("location", ""))
+        (r.status_code == 302 and "/login/oauth/authorize?" in r.headers.get("location", ""))
         or (r.status_code == 503 and "not configured" in r.json()["detail"]),
-        "GET /auth/login redirects to GitHub (503 when no OAuth app is configured)",
+        "GET /auth/login redirects to GitHub (503 when no GitHub sign-in is configured)",
         f"-> {r.status_code} {r.headers.get('location')}",
     )
     r = anon.get("/auth/login", headers={"Accept": "text/html"})
@@ -1063,6 +1217,7 @@ def main() -> int:
 
     # --- projects ----------------------------------------------------------------------------
     check_projects(smoke, admin, viewer, upload_only, first, mock["slug"], word)
+    check_github_app(smoke, anon, admin, viewer, first, runs["items"])
 
     smoke.status(uploader.delete(f"/api/tokens/{upload_token_id}"), 204, "DELETE /api/tokens/{id}")
     smoke.status(upload_only.post("/api/uploads", json={"files": []}), 401, "revoked token is refused")

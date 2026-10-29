@@ -6,8 +6,11 @@ installations and its users) and the Actions OIDC issuer (its JWKS, and a token 
 
 Tests mount it on a respx router (`fake.mount(router)`). `python tests/github_fake.py --port N --state DIR`
 serves it over HTTP for an end-to-end stack: point COSMOS_GITHUB_URL, COSMOS_GITHUB_API_URL and
-COSMOS_OIDC_ISSUER at it; it writes the App's private key and its settings to DIR, and `GET /_fake/state`
-shows what the App did (check runs, comments, issues).
+COSMOS_OIDC_ISSUER at it; it writes the App's private key and its settings to DIR (`DIR/env`, to source),
+`POST /_fake/<step>` sets up its world (`add_repo`, `add_user`, `install`, `add_pull`, `add_commit`, and
+`authorize`, which returns the `code` GitHub would send a user's browser back with), `GET /_fake/state` shows
+what the App did (check runs, comments, issues), and `GET /oidc/_fake/id-token?repo=&audience=&claims=` hands
+out OIDC tokens like `ACTIONS_ID_TOKEN_REQUEST_URL` (bearer `fake-request-token`).
 """
 
 from __future__ import annotations
@@ -127,7 +130,7 @@ class FakeGitHub:
             "login": login,
             "id": user_id or next(self._ids),
             "name": login.title(),
-            "avatar_url": f"https://avatars.example/{login}",
+            "avatar_url": None,  # GitHub's are on avatars.githubusercontent.com; a browser check loads none
             "reads": {name.lower() for name in reads},
         }
 
@@ -547,6 +550,7 @@ def serve(port: int, state_dir: Path) -> None:
         "add_commit": lambda body: fake.commits.__setitem__(
             (body["repo"].lower(), body["sha"].lower()), body["message"]
         ),
+        "authorize": lambda body: {"code": fake.authorize(body["login"])},
     }
 
     class Handler(BaseHTTPRequestHandler):
