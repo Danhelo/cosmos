@@ -19,7 +19,7 @@ Requirements: Docker Engine 24+ with the Compose plugin (v2.24+), about 1.5 GB R
 
 ## 1. Quick start on your machine
 
-This runs cosmos on `http://localhost:8000` with a development login, so you do not need a GitHub OAuth app.
+This runs cosmos on `http://localhost:8000` with a development login, so you do not need a GitHub App.
 
 ```bash
 git clone https://github.com/Danhelo/cosmos.git
@@ -90,13 +90,77 @@ inside the compose network; something in front must terminate TLS. Pick one:
   and keep `X-Forwarded-Proto` / `X-Forwarded-For` headers (cosmos trusts them for https detection).
 - **Coolify:** see [`deploy-helos.md`](deploy-helos.md) for a full walk-through.
 
-### GitHub OAuth app
+### GitHub App
 
-1. GitHub → **Settings → Developer settings → OAuth Apps → New OAuth App** (or the same under an
-   organisation's settings).
-2. Homepage URL: `https://cosmos.example.org`.
-   Authorization callback URL: `https://cosmos.example.org/auth/callback`.
-3. Register, then **Generate a new client secret**. Copy the client ID and secret.
+People sign in with GitHub through a **GitHub App** that you register once for your server. Unlike an
+OAuth app, it asks for little and only on repositories where it is installed: cosmos never holds a token that
+can read or write every private repository someone can see. The same App lets GitHub Actions upload runs
+without a stored secret and puts a `cosmos` check on each uploaded commit (see [`ci-upload.md`](ci-upload.md)).
+
+1. GitHub → **Settings → Developer settings → GitHub Apps → New GitHub App** (or the same under an
+   organisation's settings, if the organisation should own it).
+2. Fill in:
+   - **GitHub App name**: e.g. `cosmos-example`. Its URL name (the "slug", as in
+     `github.com/apps/cosmos-example`) is `COSMOS_GITHUB_APP_SLUG`.
+   - **Homepage URL**: `https://cosmos.example.org`.
+   - **Callback URL**: `https://cosmos.example.org/auth/callback`. Tick **Expire user authorization tokens**
+     and **Request user authorization (OAuth) during installation**: GitHub then sends people back to the
+     callback URL after they install the App, and cosmos forwards them to its setup page, `/github/setup`.
+     GitHub leaves the **Setup URL** field off in that case; tick **Redirect on update** so changing an
+     installation's repositories also comes back. (Without user authorization during installation, set the
+     Setup URL to `https://cosmos.example.org/github/setup` instead.)
+   - **Webhook**: active, URL `https://cosmos.example.org/api/github/webhook`, and a secret
+     (`openssl rand -hex 32`), which is `COSMOS_GITHUB_WEBHOOK_SECRET`.
+3. **Repository permissions**: Metadata read-only (always on), Checks read and write, Pull requests read and
+   write (the PR head commit, and the optional PR comment), Contents read-only (commit messages and default
+   branches; without it, a run's commit message comes only from its manifest). **Account permissions**:
+   none. Feedback forwarding to GitHub issues, when the server uses it, also needs Issues read and write.
+4. **Subscribe to events**: Pull request, Check run and Repository. GitHub sends the `installation` and
+   `installation_repositories` events to every App without a subscription.
+5. **Where can this GitHub App be installed?**: "Any account" if other people's repositories should use your
+   server, else "Only on this account".
+6. Create it. On its page, note the **App ID** and the **Client ID**, **Generate a new client secret**, and
+   **Generate a private key** (a `.pem` file download).
+
+Then set (see [Configure](#configure)):
+
+```bash
+COSMOS_GITHUB_APP_ID=123456
+COSMOS_GITHUB_APP_SLUG=cosmos-example
+COSMOS_GITHUB_CLIENT_ID=Iv23li...
+COSMOS_GITHUB_CLIENT_SECRET=...
+COSMOS_GITHUB_WEBHOOK_SECRET=...
+COSMOS_GITHUB_APP_PRIVATE_KEY_FILE=/run/secrets/cosmos-app.pem   # mounted into web and worker
+# or the PEM itself: COSMOS_GITHUB_APP_PRIVATE_KEY="-----BEGIN RSA PRIVATE KEY-----\n...\n-----END RSA PRIVATE KEY-----\n"
+```
+
+With `COSMOS_GITHUB_APP_ID` set the server signs people in through the App (`COSMOS_GITHUB_AUTH` defaults to
+`app`). The private key must reach both `web` and `worker` (the worker posts check runs); with the `_FILE`
+form, mount the file into both, e.g. with a compose override. After the first start, run `cosmos
+github-sync` once (`docker compose exec web cosmos github-sync`): it reads every installation of the App, so
+links made before the webhook was set up get theirs too.
+
+**Installing it.** Whoever owns a repository installs the App on it from `https://github.com/apps/<slug>`
+(the project settings page links there for every linked repository without it). GitHub then sends them to
+`/github/setup`, which lists the installation's repositories they can read and links them to a project they
+administer, or fills in a new project request with them. A repository the App is not installed on cannot be
+linked, and its readers do not become project members.
+
+**GitHub Enterprise Server:** set `COSMOS_GITHUB_URL`, `COSMOS_GITHUB_API_URL` and
+`COSMOS_OIDC_ISSUER=https://<host>/_services/token`.
+
+#### Moving from the OAuth app
+
+v1 servers used an OAuth app with the `repo` scope. `COSMOS_GITHUB_AUTH=oauth` keeps that (with
+`COSMOS_GITHUB_CLIENT_ID` and `_SECRET` being the OAuth app's, as before) while you set the App up; the App can
+already be installed and used for CI uploads and check runs in that mode. To switch: register the App, set the
+variables above with the App's client id and secret, install it on every linked repository (or links lose
+their members), run `cosmos github-sync`, then remove `COSMOS_GITHUB_AUTH=oauth`. Everyone whose access comes
+from a repository signs in once more; delete the old OAuth app afterwards.
+
+To keep the OAuth app instead: GitHub → **Settings → Developer settings → OAuth Apps → New OAuth App**,
+callback URL `https://cosmos.example.org/auth/callback`, then **Generate a new client secret**, and set
+`COSMOS_GITHUB_AUTH=oauth` with its client id and secret.
 
 ### Projects and who can log in
 
@@ -107,10 +171,11 @@ open. **Site admins** run the server: they see every project and the admin pages
 - Someone can open a project when they can read one of its linked repositories (checked at login and
   re-checked every `COSMOS_ACCESS_CHECK_MINUTES`, default 60; losing access removes them), when a project
   admin invited their GitHub login (in the project's **Settings → Members**; it works before they ever
-  signed in), or when they are a site admin. Because a private repository is only visible with the `repo`
-  OAuth scope, cosmos asks for `repo` while any repository is linked or anyone may request a project (and
-  only `read:user` otherwise). If a repository belongs to an organisation with OAuth app restrictions, an
-  org owner has to approve the app.
+  signed in), or when they are a site admin. With the GitHub App, "can read a linked repository" also needs
+  the App installed on it. With `COSMOS_GITHUB_AUTH=oauth`, since a private repository is only visible with
+  the `repo` OAuth scope, cosmos asks for `repo` while any repository is linked or anyone may request a
+  project (and only `read:user` otherwise); if a repository belongs to an organisation with OAuth app
+  restrictions, an org owner has to approve the app.
 - `COSMOS_ACCESS_REPO=owner/repo`: the database migration that introduced projects creates the first project
   from it (its slug is the repository's name) and links it to it. An existing v1 server keeps every run in that
   first project, and everyone v1 let in keeps their role there (v1 admins outside `COSMOS_ADMIN_LOGINS` as
@@ -142,8 +207,12 @@ In `deploy/.env` (every variable is documented in [`deploy/.env.example`](../dep
 POSTGRES_PASSWORD=<openssl rand -hex 24>
 COSMOS_PUBLIC_URL=https://cosmos.example.org
 COSMOS_SECRET_KEY=<openssl rand -hex 32>
+COSMOS_GITHUB_APP_ID=...                 # the GitHub App, see above
+COSMOS_GITHUB_APP_SLUG=...
+COSMOS_GITHUB_APP_PRIVATE_KEY_FILE=...
 COSMOS_GITHUB_CLIENT_ID=...
 COSMOS_GITHUB_CLIENT_SECRET=...
+COSMOS_GITHUB_WEBHOOK_SECRET=...
 COSMOS_ACCESS_REPO=your-org/your-evals-repo
 COSMOS_ADMIN_LOGINS=your-login
 COSMOS_DEV_LOGIN=false
@@ -151,8 +220,9 @@ COSMOS_DEV_LOGIN=false
 ```
 
 `COSMOS_SECRET_KEY` is required (the server refuses to start without it) unless the instance is a local
-`COSMOS_DEV_LOGIN=true` one without GitHub OAuth; it signs session cookies and encrypts the stored GitHub
-tokens. Dev login is always refused on an https URL.
+`COSMOS_DEV_LOGIN=true` one without GitHub sign-in; it signs session cookies and CI upload tokens, and
+encrypts the stored GitHub tokens. Dev login is always refused on an https URL. The App's private key, client
+secret and webhook secret are never logged.
 
 The server answers only to the host in `COSMOS_PUBLIC_URL` (and `localhost`); add other names to
 `COSMOS_ALLOWED_HOSTS`. Cookie-authenticated POST/PUT/PATCH/DELETE requests must come from the same
@@ -243,7 +313,10 @@ blobs.
 
 ### Uploading from CI
 
-A reusable GitHub Actions workflow uploads a run folder and comments the run URL on the PR; see
+With the GitHub App installed on a repository, its workflows upload with their GitHub Actions OIDC token (no
+stored secret), and the App adds a `cosmos` check run to each uploaded commit and, if a project admin turns
+it on, a comment on the pull request. Each linked repository's options are under the project's **Settings →
+Repositories**. Servers without the App use an upload token and the reusable workflow. See
 [`ci-upload.md`](ci-upload.md).
 
 ## Troubleshooting
@@ -251,9 +324,16 @@ A reusable GitHub Actions workflow uploads a run folder and comments the run URL
 - **`web` never becomes healthy:** `docker compose logs web`. Most often the database password changed
   after the `db` volume was created (Postgres keeps the first password) or `COSMOS_SECRET_KEY` is missing
   with an https public URL.
-- **GitHub says the redirect URI is not associated:** the OAuth app's callback must be exactly
-  `${COSMOS_PUBLIC_URL}/auth/callback`.
+- **GitHub says the redirect URI is not associated:** the App's (or OAuth app's) callback URL must be
+  exactly `${COSMOS_PUBLIC_URL}/auth/callback`.
 - **Logged in users bounce back to login, or see no projects:** they cannot read any linked repository and
-  have no invite (with `COSMOS_PROJECT_CREATION=admin` they are refused at login), or an org restricts the
-  OAuth app. Invite them in the project's settings, or link a repository they can read.
+  have no invite (with `COSMOS_PROJECT_CREATION=admin` they are refused at login), the GitHub App is not
+  installed on the repository (the project's **Settings → Repositories** says so), or, with the OAuth app,
+  an org restricts it. Invite them in the project's settings, or link a repository they can read.
+- **Webhooks fail in the App's "Advanced" tab:** 503 means `COSMOS_GITHUB_WEBHOOK_SECRET` is not set, 401
+  that it differs from the App's webhook secret. Missed deliveries can be redelivered from there; `cosmos
+  github-sync` also catches up on installations.
+- **CI uploads get 403 "this repository is not set up for cosmos uploads":** the repository is not linked to a
+  project, the App is not installed on it, or "Uploads from Actions" is off in the project's repository
+  settings.
 - **Runs stay `queued`:** the worker is not running or crashed; `docker compose logs worker`.

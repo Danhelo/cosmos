@@ -381,7 +381,9 @@ now starts with its literal and is searched separately (0.16 s for the mockrun's
   count and, if set, `COSMOS_ADMIN_WEBHOOK_URL`.
 - Projects (v2): each stale access check asks GitHub about every repo linked on the server, one request per
   distinct repo, inside the user's request (one request per user at a time does it). That is fine for a few
-  projects; the GitHub App of spec 02 replaces `repo_access` with installation lookups.
+  projects. The GitHub App (spec 02) keeps this shape: the user's App token is asked per repo (GitHub answers
+  404 for repos without the App, so those cost a request too), and a public repo adds the App's own
+  installation check, cached 10 minutes per process.
 - Projects (v2): blobs are shared across projects by sha256, so someone who knows the exact hash of another
   project's file can confirm the server holds it and read it through a run of their own (SPEC.md "Shared
   blobs"). Full hashes are not shown anywhere.
@@ -394,6 +396,24 @@ now starts with its literal and is searched separately (0.16 s for the mockrun's
   unfinished upload holds its share until it finishes or is removed as abandoned (`COSMOS_STALE_UPLOAD_HOURS`).
   Two uploads announced at the same moment can both pass the announce check; their blob PUTs then see the
   combined total and answer 507 if it is over.
+- GitHub App (v2): checked only against a fake GitHub (`tests/github_fake.py`, as respx routes in pytest and
+  as an HTTP server in the end-to-end run) built from GitHub's documented API: no real App registration,
+  installation, user authorization, Actions OIDC token, check run or webhook delivery has been through it.
+  Register a test App and run one workflow before switching cosmos.danhelo.com to `COSMOS_GITHUB_AUTH=app`.
+- GitHub App (v2): the installation-token, JWKS and "is the App installed" caches live in each process
+  (`web` and `worker` each fetch their own), and are lost on restart; that costs a few GitHub requests, not
+  correctness.
+- GitHub App (v2): the user token's refresh commits inside the request that needed it (GitHub retires the old
+  refresh token, so the new pair must be stored even if the request then fails); during the repo-access
+  re-check that commit also releases the user row's lock early, so a second request of the same user can
+  start its own re-check meanwhile. Both re-checks reach the same result.
+- GitHub App (v2): a webhook delivery whose handler fails is kept with its error and handled again only when
+  GitHub redelivers it (by hand, or through the API); nothing retries it on its own. `cosmos github-sync`
+  repairs installations and repo links, not pins or check reruns.
+- GitHub App (v2): the check run summary has no health flags or baseline comparison until run health (spec
+  06) is merged: `cosmos.github_app.checks.summarize` then gains them, the conclusion included.
+- GitHub App (v2): `docs/ci-upload.md` shows `uses: Danhelo/cosmos/action@v2`, which spec 10 adds; until it
+  is merged and tagged, workflows use the CLI step shown there.
 - Inspect ingest (v2): search leaves the agents' own conversations out (they repeat what each agent was sent,
   so every post would match once per reader); an agent's conversation is found through its transcript.
 - Inspect ingest (v2): this repository pins `inspect_ai` 0.3.263, while `inspect_swarm` needs 0.3.283 or
