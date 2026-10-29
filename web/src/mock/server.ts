@@ -1,6 +1,7 @@
 // In-browser stand-in for the cosmos API, used when VITE_MOCK=1.
-import { ApiError, type AuditRow, type Comment, type DiffRow, type GridKey, type GridSettings, type Message, type ProjectCreate, type ProjectSettings, type RequestStatus, type Role, type RunSummary } from "../api";
+import { ApiError, type AuditRow, type Comment, type CompareSide, type DiffRow, type GridKey, type GridSettings, type Message, type ProjectCreate, type ProjectSettings, type Reproduce, type RequestStatus, type Role, type RunSummary } from "../api";
 import { rowStatus } from "../lib/diff";
+import { defaultBranch } from "../lib/tree";
 import { normalizeRepo, slugProblem } from "../lib/projects";
 import * as fx from "./fixtures";
 import { inspectSummaries, storeValue } from "./inspect";
@@ -82,6 +83,77 @@ function diff(id: number, query: URLSearchParams) {
   };
 }
 
+/** Rows aligned by position, as `diff` does (the server aligns them like a text diff). */
+function alignRows(left: Message[], right: Message[]) {
+  let prefix = 0;
+  while (prefix < left.length && prefix < right.length && rowStatus(left[prefix]!, right[prefix]!) === "same") prefix += 1;
+  const rows: DiffRow[] = [];
+  for (let i = 0; i < Math.max(left.length, right.length); i += 1) {
+    const l: Message | null = left[i] ?? null;
+    const r: Message | null = right[i] ?? null;
+    rows.push({ left: l, right: r, status: rowStatus(l, r) });
+  }
+  return { rows, common_prefix: prefix };
+}
+
+/** `/api/compare/samples`: any two transcripts; each side lists its own applied ops (its branch's and its ancestors'). */
+function compare(query: URLSearchParams) {
+  const kind = (query.get("kind") ?? "chat") as "chat" | "channel" | "agent";
+  if (!["chat", "channel", "agent"].includes(kind)) fail(422, "kind: chat, channel or agent");
+  const agent = kind === "agent" ? (query.get("agent") ?? fail(422, "kind=agent compares one agent's conversations: pass agent=<name>")) : null;
+  const sides = (["a", "b"] as const).map((name) => {
+    const [id = "", key] = (query.get(name) ?? "").trim().split(":");
+    if (!/^\d+$/.test(id)) fail(422, `${name} must look like <sample id> or <sample id>:<branch key>`);
+    const sample = fx.mockSample(Number(id)) ?? notFound("sample");
+    const branchKey = key || defaultBranch(sample.detail.branches) || "branch-0";
+    const branch = sample.branches.find((b) => b.summary.key === branchKey) ?? notFound(`branch ${branchKey}`);
+    const messages = kind === "agent" ? (branch.agent ?? []).filter((m) => m.agent === agent) : branch[kind];
+    const lineage: string[] = [];
+    for (let k: string | null = branchKey; k && !lineage.includes(k); k = sample.detail.branches.find((b) => b.key === k)?.parent ?? null) lineage.push(k);
+    const ops = sample.interventions.filter((i) => lineage.includes(i.branch_key) && i.outcome === "applied" && !i.replayed);
+    const { branches: _list, agents: _a, models: _m, scores: _s, results: _r, panels: _p, metrics: _x, store_keys: _k, timelines: _t, ...summary } = sample.detail;
+    const side: CompareSide = { ...summary, branches: sample.detail.branches.length, branch: branchKey };
+    return { messages, ops, side };
+  });
+  const [a, b] = sides as [(typeof sides)[0], (typeof sides)[0]];
+  return {
+    a: `${a.side.id}:${a.side.branch}`,
+    b: `${b.side.id}:${b.side.branch}`,
+    kind,
+    agent,
+    fork_revision: null,
+    ...alignRows(a.messages, b.messages),
+    interventions: { a: a.ops, b: b.ops },
+    samples: { a: a.side, b: b.side },
+  };
+}
+
+const KEY_NOTE = "Set your model API keys yourself: cosmos never shows model arguments or environment variables, which can hold secrets.";
+
+/** `/api/runs/{slug}/reproduce` and `/api/samples/{id}/reproduce`, built as the server builds them from what the mock has. */
+function reproduce(slug: string, sampleId?: number): Reproduce {
+  const run = fx.runDetail(slug) ?? notFound("run");
+  const sample = sampleId === undefined ? undefined : run.samples.find((s) => s.id === sampleId);
+  const checkout = run.sha ? [`git checkout ${run.sha}`] : [];
+  if (run.layout === "inspect" || run.layout === "single") {
+    const specs = (sample ? [sample] : run.samples).map((s) => `inspect eval ${s.facets?.task ?? s.task} --model ${s.facets?.model ?? "mockllm/model"}${sample ? ` --sample-id ${s.sample_id} --epochs 1` : ""}`);
+    return {
+      lines: [...checkout, ...new Set(specs)],
+      notes: [...(sample ? ["Runs one epoch of this cell; models sample anew, so the transcript can differ."] : []), KEY_NOTE],
+    };
+  }
+  const cells = sample ? [[sample.scenario, sample.condition, "1"]] : run.scenarios.map((s) => [s, run.conditions.join(","), "2"]);
+  return {
+    lines: [...checkout, ...cells.map(([scenario, conditions, epochs]) => `uv run python -m experiments.run --scenario ${scenario} --conditions ${conditions} --epochs ${epochs}`)],
+    notes: [
+      "The run was uploaded without the manifest experiments.run writes, so its exact command line is unknown: this is the ma-auto-evals runner for the run's scenarios and conditions.",
+      ...(sample ? ["Runs one epoch of this cell; models sample anew, so the transcript can differ."] : []),
+      "This is a live run: it calls real models and costs money.",
+      KEY_NOTE,
+    ],
+  };
+}
+
 function audit(query: URLSearchParams) {
   const keys = ["run", "scenario", "condition", "op", "outcome", "actor"] as const;
   const field: Record<(typeof keys)[number], keyof AuditRow> = { run: "run_slug", scenario: "scenario", condition: "condition", op: "op", outcome: "outcome", actor: "actor" };
@@ -135,7 +207,7 @@ function search(query: URLSearchParams) {
   return { items: hits.slice(0, limit), total: hits.length, limit };
 }
 
-/** `?sample=`: the sample's own comments and those on its branches and their messages. */
+/** `?sample=`: the sample's own comments and those on its branches, their messages and ranges of them. */
 function onSample(comment: Comment, sample: string): boolean {
   return comment.target_type === "sample" ? comment.target_id === sample : comment.target_type !== "run" && comment.target_id.startsWith(`${sample}:`);
 }
@@ -408,6 +480,16 @@ const routes: [string, RegExp, Handler][] = [
   ],
   ["GET", /^\/api\/samples\/(\d+)\/timelines$/, (m) => (fx.mockSample(Number(m[1])) ? { items: fx.mockTimelines(Number(m[1])) } : notFound("sample"))],
   ["GET", /^\/api\/samples\/(\d+)\/diff$/, (m, q) => diff(Number(m[1]), q)],
+  ["GET", /^\/api\/compare\/samples$/, (_, q) => compare(q)],
+  ["GET", /^\/api\/runs\/([^/]+)\/reproduce$/, (m) => reproduce(m[1]!)],
+  [
+    "GET",
+    /^\/api\/samples\/(\d+)\/reproduce$/,
+    (m) => {
+      const sample = fx.mockSample(Number(m[1])) ?? notFound("sample");
+      return reproduce(sample.detail.run_slug ?? "", sample.detail.id);
+    },
+  ],
   [
     "GET",
     /^\/api\/samples\/(\d+)\/store$/,

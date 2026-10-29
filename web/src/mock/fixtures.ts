@@ -121,7 +121,7 @@ export const richSamples: SampleSummary[] = SCENARIOS.flatMap((scenario) =>
         scenario,
         condition,
         epoch,
-        sample_id: `${scenario}-${epoch}`,
+        sample_id: "1",
         task: scenario.replace("_", "-"),
         error: scenario === "codename_vote" && condition === "l0" && epoch === 2 ? "RuntimeError: provider returned 502 after 3 retries" : null,
         branches: id === RICH_SAMPLE_ID ? 3 : id === sampleId("mfa_rumor", "l1", 2) ? 2 : 1,
