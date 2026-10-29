@@ -1,0 +1,662 @@
+"""Projects (docs/specs/01-projects.md): list, create, settings, members and invites, repo links, and the
+project requests site admins approve.
+
+Who may do what: any user lists the projects they can open and may ask for a new one; members read a
+project; its admins change it; site admins create, delete and approve. A project the caller cannot open is
+a 404, like its runs.
+"""
+
+from __future__ import annotations
+
+import logging
+from typing import Any, Literal
+
+import httpx
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Response
+from pydantic import BaseModel, Field, ValidationError
+from sqlalchemy import delete, func, select, update
+from sqlalchemy.orm import Session, joinedload
+
+from cosmos.auth import CallerDep, SettingsDep, SiteAdmin, decrypt_token, utcnow
+from cosmos.config import Settings
+from cosmos.db import DbSession
+from cosmos.github import GitHubError, RepoAccess, repo_access
+from cosmos.models import Project, ProjectInvite, ProjectMember, ProjectRepo, ProjectRequest, User
+from cosmos.projects import (
+    ROLE_RANK,
+    Caller,
+    ProjectSettings,
+    effective_quota,
+    grant,
+    normalise_repo,
+    project_counts,
+    project_settings,
+    slug_problem,
+    usage_bytes,
+)
+
+log = logging.getLogger(__name__)
+router = APIRouter(tags=["projects"])
+
+MAX_REPOS = 20
+LOGIN_PATTERN = r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$"
+Role = Literal["viewer", "uploader", "admin"]
+
+
+class ProjectCreate(BaseModel):
+    slug: str = Field(min_length=1, max_length=100)
+    name: str = Field(min_length=1, max_length=100)
+    description: str = Field("", max_length=2000)
+    repos: list[str] = Field(default_factory=list, max_length=MAX_REPOS)
+    quota_bytes: int | None = Field(None, ge=0)
+
+
+class ProjectPatch(BaseModel):
+    name: str | None = Field(None, min_length=1, max_length=100)
+    description: str | None = Field(None, max_length=2000)
+    settings: dict[str, Any] | None = None
+    quota_bytes: int | None = Field(None, ge=0)
+    """Site admins only; null means the server default, 0 unlimited."""
+
+
+class RequestCreate(BaseModel):
+    slug: str = Field(min_length=1, max_length=100)
+    name: str = Field(min_length=1, max_length=100)
+    description: str = Field("", max_length=2000)
+    repos: list[str] = Field(default_factory=list, max_length=MAX_REPOS)
+    reason: str = Field("", max_length=2000)
+
+
+class RequestApprove(BaseModel):
+    slug: str | None = Field(None, min_length=1, max_length=100)
+    name: str | None = Field(None, min_length=1, max_length=100)
+    quota_bytes: int | None = Field(None, ge=0)
+
+
+class RequestDecline(BaseModel):
+    note: str | None = Field(None, max_length=2000)
+
+
+class InviteCreate(BaseModel):
+    github_login: str = Field(pattern=LOGIN_PATTERN)
+    role: Role = "viewer"
+
+
+class MemberPatch(BaseModel):
+    role: Role
+
+
+class RepoBody(BaseModel):
+    full_name: str = Field(min_length=3, max_length=300)
+
+
+# --- shapes ---------------------------------------------------------------------------------
+
+
+def _person(user: User | None) -> dict | None:
+    if user is None:
+        return None
+    return {"id": user.id, "login": user.login, "name": user.name, "avatar_url": user.avatar_url}
+
+
+def _repo_json(repo: ProjectRepo) -> dict:
+    return {
+        "full_name": repo.full_name,
+        "default_branch": repo.default_branch,
+        "active": repo.active,
+        "app_installed": repo.installation_id is not None,
+        "added_at": repo.added_at,
+    }
+
+
+def summaries(db: Session, settings: Settings, opened: list[tuple[Project, str]]) -> list[dict]:
+    """`ProjectSummary` of each (project, caller's role)."""
+    ids = [project.id for project, _ in opened]
+    counts, usage = project_counts(db, ids), usage_bytes(db, ids)
+    return [
+        {
+            "slug": project.slug,
+            "name": project.name,
+            "description": project.description,
+            "role": role,
+            "runs": counts.get(project.id, (0, None))[0],
+            "last_run_at": counts.get(project.id, (0, None))[1],
+            "bytes": usage.get(project.id, 0),
+            "url": settings.project_url(project.slug),
+        }
+        for project, role in opened
+    ]
+
+
+def detail(db: Session, settings: Settings, project: Project, role: str) -> dict:
+    """`ProjectDetail`: the summary plus repos, settings and quota."""
+    db.refresh(project)
+    (summary,) = summaries(db, settings, [(project, role)])
+    return {
+        **summary,
+        "repos": [_repo_json(repo) for repo in project.repos],
+        "settings": project_settings(project).model_dump(),
+        "quota_bytes": project.quota_bytes,
+        "effective_quota_bytes": effective_quota(settings, project),
+        "created_at": project.created_at,
+    }
+
+
+def _request_json(row: ProjectRequest) -> dict:
+    project = row.project if row.project is not None and row.project.deleted_at is None else None
+    return {
+        "id": row.id,
+        "slug": row.slug,
+        "name": row.name,
+        "description": row.description,
+        "repos": list(row.repos or []),
+        "reason": row.reason,
+        "status": row.status,
+        "requested_by": _person(row.requester),
+        "decided_by": _person(row.decider),
+        "decided_at": row.decided_at,
+        "note": row.note,
+        "project": project.slug if project else None,
+        "installation_id": row.installation_id,
+        "created_at": row.created_at,
+    }
+
+
+def _member_json(member: ProjectMember) -> dict:
+    return {
+        "user": _person(member.user),
+        "role": member.role,
+        "source": member.source,
+        "checked_at": member.checked_at,
+        "created_at": member.created_at,
+    }
+
+
+def _invite_json(invite: ProjectInvite) -> dict:
+    return {
+        "id": invite.id,
+        "github_login": invite.github_login,
+        "role": invite.role,
+        "invited_by": invite.inviter.login if invite.inviter else None,
+        "created_at": invite.created_at,
+        "accepted_at": invite.accepted_at,
+    }
+
+
+# --- checks ---------------------------------------------------------------------------------
+
+
+def _repo_names(names: list[str]) -> list[str]:
+    """Normalised `owner/name`s without duplicates (case-insensitive); 422 on a malformed one."""
+    seen: dict[str, str] = {}
+    for name in names:
+        try:
+            repo = normalise_repo(name)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        seen.setdefault(repo.lower(), repo)
+    return list(seen.values())
+
+
+def readable(settings: Settings, user: User, repos: list[str]) -> dict[str, RepoAccess]:
+    """Check that `user` can read each repo on GitHub (with their stored token); 422 naming the first one
+    they cannot. A dev-login user without a GitHub token is trusted (local instances only)."""
+    if not repos:
+        return {}
+    token = decrypt_token(settings, user.gh_token_enc)
+    if token is None:
+        if settings.dev_login_enabled:
+            return {repo: RepoAccess(repo) for repo in repos}
+        raise HTTPException(
+            422, "sign in with GitHub again so cosmos can check that you can read these repositories"
+        )
+    found: dict[str, RepoAccess] = {}
+    for repo in repos:
+        try:
+            access = repo_access(settings, token, repo)
+        except (GitHubError, httpx.HTTPError) as exc:
+            log.warning("repo check for %s failed: %s", repo, exc)
+            raise HTTPException(502, "GitHub did not answer; try again in a minute") from exc
+        if access is None:
+            raise HTTPException(422, f"you cannot read {repo} on GitHub (or it does not exist)")
+        found[repo] = access
+    return found
+
+
+def check_unlinked(db: Session, caller: Caller, repos: list[str], project_id: int | None = None) -> None:
+    """422 when a repo is linked to another live project; the project is named only if the caller can
+    open it."""
+    if not repos:
+        return
+    rows = db.execute(
+        select(ProjectRepo.full_name, Project.id, Project.slug)
+        .join(Project, Project.id == ProjectRepo.project_id)
+        .where(
+            func.lower(ProjectRepo.full_name).in_([r.lower() for r in repos]),
+            ProjectRepo.active.is_(True),
+            Project.deleted_at.is_(None),
+        )
+    ).all()
+    for full_name, other_id, other_slug in rows:
+        if other_id == project_id:
+            continue
+        if caller.find(other_slug) is not None:
+            raise HTTPException(422, f"{full_name} is already linked to project {other_slug}")
+        raise HTTPException(422, f"{full_name} is already linked to another project")
+
+
+def _check_slug(db: Session, slug: str) -> None:
+    if problem := slug_problem(slug):
+        raise HTTPException(422, problem)
+    if db.scalar(select(Project.id).where(Project.slug == slug)) is not None:
+        raise HTTPException(409, f"the project slug {slug} is taken")
+
+
+def create_project(
+    db: Session,
+    *,
+    slug: str,
+    name: str,
+    description: str = "",
+    repos: dict[str, RepoAccess] | None = None,
+    created_by: int | None = None,
+    quota_bytes: int | None = None,
+    installation_id: int | None = None,
+) -> Project:
+    """Insert a project with its repo links (flushed, not committed)."""
+    _check_slug(db, slug)
+    project = Project(
+        slug=slug,
+        name=name.strip(),
+        description=description.strip(),
+        created_by=created_by,
+        quota_bytes=quota_bytes,
+        settings={},
+    )
+    db.add(project)
+    db.flush()
+    for full_name, access in (repos or {}).items():
+        db.add(
+            ProjectRepo(
+                project_id=project.id,
+                full_name=access.full_name or full_name,
+                github_repo_id=access.github_repo_id,
+                default_branch=access.default_branch,
+                installation_id=installation_id,
+            )
+        )
+    db.flush()
+    return project
+
+
+def _approve(db: Session, row: ProjectRequest, decider: User | None, **override: Any) -> Project:
+    """Create the requested project, make the requester its admin and mark the request approved."""
+    project = create_project(
+        db,
+        slug=override.get("slug") or row.slug,
+        name=override.get("name") or row.name,
+        description=row.description,
+        repos={repo: RepoAccess(repo) for repo in row.repos or []},
+        created_by=row.requested_by,
+        quota_bytes=override.get("quota_bytes"),
+        installation_id=row.installation_id,
+    )
+    grant(db, project.id, row.requested_by, "admin")
+    row.status, row.decided_by, row.decided_at, row.project_id = (
+        "approved",
+        decider and decider.id,
+        utcnow(),
+        project.id,
+    )
+    db.flush()
+    return project
+
+
+def _notify_admins(settings: Settings, text: str, payload: dict) -> None:
+    """One message per request to COSMOS_ADMIN_WEBHOOK_URL (Slack-compatible `text`); best effort."""
+    if not settings.admin_webhook_url:
+        return
+    try:
+        httpx.post(settings.admin_webhook_url, json={"text": text, **payload}, timeout=10)
+    except httpx.HTTPError as exc:
+        log.warning("admin webhook failed: %s", type(exc).__name__)
+
+
+def _plain(text: str) -> str:
+    """User text for a chat webhook: no `<...>` mentions or links."""
+    return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+# --- projects -------------------------------------------------------------------------------
+
+
+@router.get("/api/projects")
+def list_projects(caller: CallerDep, db: DbSession, settings: SettingsDep) -> dict:
+    opened = sorted(caller.opened.values(), key=lambda o: o.project.name.lower())
+    return {"items": summaries(db, settings, [(o.project, o.role) for o in opened])}
+
+
+@router.post("/api/projects", status_code=201)
+def new_project(body: ProjectCreate, caller: SiteAdmin, db: DbSession, settings: SettingsDep) -> dict:
+    slug = body.slug.strip()
+    _check_slug(db, slug)
+    repos = _repo_names(body.repos)
+    check_unlinked(db, caller, repos)
+    access = readable(settings, caller.user, repos)
+    project = create_project(
+        db,
+        slug=slug,
+        name=body.name,
+        description=body.description,
+        repos=access,
+        created_by=caller.user.id,
+        quota_bytes=body.quota_bytes,
+    )
+    db.commit()
+    return detail(db, settings, project, "admin")
+
+
+@router.get("/api/projects/{slug}")
+def get_project(slug: str, caller: CallerDep, db: DbSession, settings: SettingsDep) -> dict:
+    project = caller.project(slug)
+    return detail(db, settings, project, caller.role(project.id) or "viewer")
+
+
+@router.patch("/api/projects/{slug}")
+def patch_project(
+    slug: str, body: ProjectPatch, caller: CallerDep, db: DbSession, settings: SettingsDep
+) -> dict:
+    project = caller.project(slug, "admin")
+    if "quota_bytes" in body.model_fields_set:
+        if not caller.site_admin:
+            raise HTTPException(403, "only site admins change a project's quota")
+        project.quota_bytes = body.quota_bytes
+    if body.name is not None:
+        project.name = body.name.strip()
+    if body.description is not None:
+        project.description = body.description.strip()
+    if body.settings is not None:
+        merged = {**project_settings(project).model_dump(), **body.settings}
+        try:
+            prefs = ProjectSettings.model_validate(merged)
+        except ValidationError as exc:
+            problems = "; ".join(
+                f"settings.{'.'.join(str(p) for p in e['loc'])}: {e['msg']}" for e in exc.errors()
+            )
+            raise HTTPException(422, problems) from exc
+        project.settings = prefs.model_dump()
+    db.commit()
+    return detail(db, settings, project, caller.role(project.id) or "admin")
+
+
+@router.delete("/api/projects/{slug}", status_code=204)
+def delete_project(slug: str, caller: SiteAdmin, db: DbSession) -> Response:
+    """Soft delete: the project and its runs disappear at once and are purged after 30 days."""
+    project = caller.project(slug, "admin")
+    project.deleted_at = utcnow()
+    db.commit()
+    return Response(status_code=204)
+
+
+# --- members and invites --------------------------------------------------------------------
+
+
+@router.get("/api/projects/{slug}/members")
+def list_members(slug: str, caller: CallerDep, db: DbSession) -> dict:
+    project = caller.project(slug)
+    members = db.scalars(
+        select(ProjectMember)
+        .join(User, User.id == ProjectMember.user_id)
+        .where(ProjectMember.project_id == project.id)
+        .options(joinedload(ProjectMember.user))
+        .order_by(func.lower(User.login))
+    ).all()
+    members = sorted(members, key=lambda m: -ROLE_RANK[m.role])
+    invites = db.scalars(
+        select(ProjectInvite)
+        .where(ProjectInvite.project_id == project.id, ProjectInvite.accepted_at.is_(None))
+        .options(joinedload(ProjectInvite.inviter))
+        .order_by(ProjectInvite.github_login)
+    )
+    return {"items": [_member_json(m) for m in members], "invites": [_invite_json(i) for i in invites]}
+
+
+@router.post("/api/projects/{slug}/invites", status_code=201)
+def invite(slug: str, body: InviteCreate, caller: CallerDep, db: DbSession) -> dict:
+    """Invite a GitHub login; someone who has signed in before becomes a member at once."""
+    project = caller.project(slug, "admin")
+    login = body.github_login.lower()
+    row = db.scalar(
+        select(ProjectInvite).where(
+            ProjectInvite.project_id == project.id, ProjectInvite.github_login == login
+        )
+    )
+    if row is None:
+        row = ProjectInvite(project_id=project.id, github_login=login)
+        db.add(row)
+    row.role, row.invited_by, row.accepted_at, row.created_at = body.role, caller.user.id, None, utcnow()
+    user = db.scalar(select(User).where(func.lower(User.login) == login))
+    if user is not None:
+        if user.id == caller.user.id and not caller.site_admin:
+            raise HTTPException(400, "you cannot change your own role")
+        grant(db, project.id, user.id, body.role)
+        row.accepted_at = utcnow()
+    db.commit()
+    db.refresh(row)
+    return _invite_json(row)
+
+
+@router.delete("/api/projects/{slug}/invites/{invite_id}", status_code=204)
+def cancel_invite(slug: str, invite_id: int, caller: CallerDep, db: DbSession) -> Response:
+    project = caller.project(slug, "admin")
+    row = db.get(ProjectInvite, invite_id)
+    if row is None or row.project_id != project.id or row.accepted_at is not None:
+        raise HTTPException(404, "invite not found")
+    db.delete(row)
+    db.commit()
+    return Response(status_code=204)
+
+
+def _member(db: Session, project: Project, user_id: int, caller: Caller) -> ProjectMember:
+    member = db.get(ProjectMember, (project.id, user_id))
+    if member is None:
+        raise HTTPException(404, "member not found")
+    if user_id == caller.user.id and not caller.site_admin:
+        raise HTTPException(400, "you cannot change your own role")
+    return member
+
+
+@router.patch("/api/projects/{slug}/members/{user_id}")
+def patch_member(slug: str, user_id: int, body: MemberPatch, caller: CallerDep, db: DbSession) -> dict:
+    project = caller.project(slug, "admin")
+    member = _member(db, project, user_id, caller)
+    member.role = body.role
+    db.commit()
+    db.refresh(member)
+    return _member_json(member)
+
+
+@router.delete("/api/projects/{slug}/members/{user_id}", status_code=204)
+def remove_member(slug: str, user_id: int, caller: CallerDep, db: DbSession) -> Response:
+    project = caller.project(slug, "admin")
+    member = _member(db, project, user_id, caller)
+    if member.source == "repo":
+        raise HTTPException(
+            409, "members from a repo link cannot be removed: change their role, or remove the repo link"
+        )
+    login = member.user.login.lower()
+    db.delete(member)
+    db.execute(
+        delete(ProjectInvite).where(
+            ProjectInvite.project_id == project.id, ProjectInvite.github_login == login
+        )
+    )
+    db.commit()
+    return Response(status_code=204)
+
+
+# --- repo links -----------------------------------------------------------------------------
+
+
+def _repos(db: Session, project: Project) -> dict:
+    db.refresh(project)
+    return {"items": [_repo_json(repo) for repo in project.repos]}
+
+
+@router.post("/api/projects/{slug}/repos", status_code=201)
+def add_repo(slug: str, body: RepoBody, caller: CallerDep, db: DbSession, settings: SettingsDep) -> dict:
+    project = caller.project(slug, "admin")
+    (full_name,) = _repo_names([body.full_name])
+    check_unlinked(db, caller, [full_name], project.id)
+    existing = db.scalar(
+        select(ProjectRepo).where(
+            ProjectRepo.project_id == project.id, func.lower(ProjectRepo.full_name) == full_name.lower()
+        )
+    )
+    if existing is not None and existing.active:
+        raise HTTPException(409, f"{existing.full_name} is linked already")
+    access = readable(settings, caller.user, [full_name])[full_name]
+    if existing is None:
+        existing = ProjectRepo(project_id=project.id, full_name=access.full_name or full_name)
+        db.add(existing)
+    existing.active = True
+    existing.github_repo_id = access.github_repo_id or existing.github_repo_id
+    existing.default_branch = access.default_branch or existing.default_branch
+    db.commit()
+    return _repos(db, project)
+
+
+@router.delete("/api/projects/{slug}/repos")
+def remove_repo(slug: str, body: RepoBody, caller: CallerDep, db: DbSession) -> dict:
+    """Unlink a repo. Its readers lose their repo-based membership; those who can read another of the
+    project's repos get it back at their next access check, which this forces."""
+    project = caller.project(slug, "admin")
+    row = db.scalar(
+        select(ProjectRepo).where(
+            ProjectRepo.project_id == project.id,
+            func.lower(ProjectRepo.full_name) == body.full_name.strip().lower(),
+        )
+    )
+    if row is None:
+        raise HTTPException(404, "repo link not found")
+    db.delete(row)
+    readers = db.scalars(
+        delete(ProjectMember)
+        .where(ProjectMember.project_id == project.id, ProjectMember.source == "repo")
+        .returning(ProjectMember.user_id)
+    ).all()
+    if readers:
+        db.execute(update(User).where(User.id.in_(readers)).values(access_checked_at=None))
+    db.commit()
+    return _repos(db, project)
+
+
+# --- project requests -----------------------------------------------------------------------
+
+
+@router.post("/api/project-requests", status_code=201)
+def request_project(
+    body: RequestCreate,
+    caller: CallerDep,
+    db: DbSession,
+    settings: SettingsDep,
+    background: BackgroundTasks,
+) -> dict:
+    """Ask for a project. PROJECT_CREATION=open approves it at once; `admin` refuses requests."""
+    if settings.project_creation == "admin":
+        raise HTTPException(403, "only site admins create projects on this server")
+    slug = body.slug.strip()
+    _check_slug(db, slug)
+    pending = db.scalar(
+        select(ProjectRequest.id).where(ProjectRequest.slug == slug, ProjectRequest.status == "pending")
+    )
+    if pending is not None:
+        raise HTTPException(409, f"a request for the project slug {slug} is waiting already")
+    repos = _repo_names(body.repos)
+    check_unlinked(db, caller, repos)
+    access = readable(settings, caller.user, repos)
+    row = ProjectRequest(
+        requested_by=caller.user.id,
+        slug=slug,
+        name=body.name.strip(),
+        description=body.description.strip(),
+        repos=[access[repo].full_name or repo for repo in repos],
+        reason=body.reason.strip(),
+        status="pending",
+    )
+    db.add(row)
+    db.flush()
+    if settings.project_creation == "open":
+        _approve(db, row, None)
+        row.note = "approved automatically"
+    db.commit()
+    db.refresh(row)
+    if row.status == "pending":
+        text = (
+            f"cosmos: {_plain(caller.user.login)} asks for the project {_plain(row.slug)} "
+            f"({_plain(row.name)}). Review it at {settings.public_url}/admin/projects"
+        )
+        background.add_task(
+            _notify_admins,
+            settings,
+            text,
+            {"event": "project_request", "id": row.id, "slug": row.slug, "requested_by": caller.user.login},
+        )
+    return _request_json(row)
+
+
+@router.get("/api/project-requests")
+def list_requests(
+    caller: CallerDep,
+    db: DbSession,
+    status: Literal["pending", "approved", "declined"] | None = None,
+) -> dict:
+    """Site admins see every request, other users their own; newest first."""
+    query = select(ProjectRequest).options(
+        joinedload(ProjectRequest.requester),
+        joinedload(ProjectRequest.decider),
+        joinedload(ProjectRequest.project),
+    )
+    if not caller.site_admin:
+        query = query.where(ProjectRequest.requested_by == caller.user.id)
+    if status is not None:
+        query = query.where(ProjectRequest.status == status)
+    rows = db.scalars(query.order_by(ProjectRequest.created_at.desc(), ProjectRequest.id.desc()))
+    return {"items": [_request_json(row) for row in rows]}
+
+
+def _pending(db: Session, request_id: int) -> ProjectRequest:
+    row = db.get(ProjectRequest, request_id, with_for_update=True)
+    if row is None:
+        raise HTTPException(404, "request not found")
+    if row.status != "pending":
+        raise HTTPException(409, f"the request is {row.status} already")
+    return row
+
+
+@router.post("/api/project-requests/{request_id}/approve", status_code=201)
+def approve_request(
+    request_id: int, body: RequestApprove, caller: SiteAdmin, db: DbSession, settings: SettingsDep
+) -> dict:
+    row = _pending(db, request_id)
+    check_unlinked(db, caller, list(row.repos or []))
+    project = _approve(
+        db,
+        row,
+        caller.user,
+        slug=body.slug and body.slug.strip(),
+        name=body.name,
+        quota_bytes=body.quota_bytes,
+    )
+    db.commit()
+    return detail(db, settings, project, "admin")
+
+
+@router.post("/api/project-requests/{request_id}/decline")
+def decline_request(request_id: int, body: RequestDecline, caller: SiteAdmin, db: DbSession) -> dict:
+    row = _pending(db, request_id)
+    row.status, row.decided_by, row.decided_at = "declined", caller.user.id, utcnow()
+    row.note = body.note.strip() if body.note and body.note.strip() else None
+    db.commit()
+    db.refresh(row)
+    return _request_json(row)

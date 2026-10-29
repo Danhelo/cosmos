@@ -1,32 +1,97 @@
-import { Route, Routes } from "react-router-dom";
-import { api } from "./api";
+import { useCallback, useMemo, useState } from "react";
+import { Link, Navigate, Outlet, Route, Routes, useLocation, useParams } from "react-router-dom";
+import { api, type Me } from "./api";
 import { Layout } from "./components/Layout";
-import { MeContext, useAsync } from "./hooks";
+import { Empty, Loading } from "./components/States";
+import { MeContext, ProjectContext, ReloadMeContext, useAsync, useCurrentProject, useDocumentTitle, useEnterProject, useMe } from "./hooks";
+import { loadLastProject, pickProject, projectFromPath, projectPath, roleIn, saveLastProject } from "./lib/projects";
 import { AdminPage } from "./pages/AdminPage";
+import { AdminProjectsPage } from "./pages/AdminProjectsPage";
+import { HomePage } from "./pages/HomePage";
 import { InterventionsPage } from "./pages/InterventionsPage";
 import { NotFound } from "./pages/NotFound";
+import { ProjectSettingsPage } from "./pages/ProjectSettingsPage";
+import { RequestProjectPage } from "./pages/RequestProjectPage";
 import { RunPage } from "./pages/RunPage";
 import { RunsPage } from "./pages/RunsPage";
 import { SamplePage } from "./pages/SamplePage";
 import { SearchPage } from "./pages/SearchPage";
 import { TokensPage } from "./pages/TokensPage";
 
+/** `/p/:project/*`: only for projects the caller can open (the API would 404 anyway). */
+function ProjectGate() {
+  const { project = "" } = useParams();
+  const me = useMe();
+  const role = roleIn(me, project);
+  useEnterProject(role ? project : undefined);
+  useDocumentTitle(me && !role ? "Project not found" : "");
+  if (!me) return <div className="page"><Loading rows={6} /></div>;
+  if (!role) {
+    return (
+      <div className="page page-narrow">
+        <Empty title="Project not found.">
+          <p>It does not exist, or you are not a member. A project admin can invite you.</p>
+          <p>
+            <Link to="/">See your projects</Link>
+          </p>
+        </Empty>
+      </div>
+    );
+  }
+  return <Outlet />;
+}
+
+/** `/interventions` and `/search` without a project: the current project's page, same query. */
+function ToCurrentProject({ page }: { page: "interventions" | "search" }) {
+  const me = useMe();
+  const location = useLocation();
+  const { slug } = useCurrentProject();
+  if (!me) return <div className="page"><Loading rows={6} /></div>;
+  if (!slug) return <Navigate to="/" replace />;
+  return <Navigate to={projectPath(slug, `/${page}${location.search}`)} replace />;
+}
+
 export function App() {
-  const me = useAsync(() => api.me(), []);
+  const initial = useAsync(() => api.me(), []);
+  const [fresh, setFresh] = useState<Me>();
+  const me = fresh ?? initial.data;
+  const reloadMe = useCallback(() => api.me().then(setFresh, () => undefined), []);
+  const location = useLocation();
+  const [last, setLast] = useState(loadLastProject);
+  const enter = useCallback((slug: string) => {
+    setLast((prev) => (prev === slug ? prev : slug));
+    saveLastProject(slug);
+  }, []);
+  const inPath = projectFromPath(location.pathname);
+  const slug = me ? (roleIn(me, inPath) ? inPath : pickProject(me.projects, last)?.slug) : (inPath ?? last ?? undefined);
+  const project = useMemo(() => ({ slug, enter }), [slug, enter]);
   return (
-    <MeContext.Provider value={me.data}>
-      <Routes>
-        <Route element={<Layout />}>
-          <Route index element={<RunsPage />} />
-          <Route path="runs/:slug" element={<RunPage />} />
-          <Route path="samples/:id" element={<SamplePage />} />
-          <Route path="interventions" element={<InterventionsPage />} />
-          <Route path="search" element={<SearchPage />} />
-          <Route path="settings/tokens" element={<TokensPage />} />
-          <Route path="admin" element={<AdminPage />} />
-          <Route path="*" element={<NotFound />} />
-        </Route>
-      </Routes>
+    <MeContext.Provider value={me}>
+      <ReloadMeContext.Provider value={reloadMe}>
+        <ProjectContext.Provider value={project}>
+          <Routes>
+            <Route element={<Layout />}>
+              <Route index element={<HomePage />} />
+              <Route path="p/:project" element={<ProjectGate />}>
+                <Route index element={<RunsPage />} />
+                <Route path="interventions" element={<InterventionsPage />} />
+                <Route path="search" element={<SearchPage />} />
+                <Route path="settings" element={<ProjectSettingsPage />} />
+                <Route path="settings/:tab" element={<ProjectSettingsPage />} />
+              </Route>
+              <Route path="projects/new" element={<RequestProjectPage />} />
+              <Route path="runs/:slug" element={<RunPage />} />
+              <Route path="samples/:id" element={<SamplePage />} />
+              <Route path="interventions" element={<ToCurrentProject page="interventions" />} />
+              <Route path="search" element={<ToCurrentProject page="search" />} />
+              <Route path="settings/tokens" element={<TokensPage />} />
+              <Route path="admin" element={<AdminPage />} />
+              <Route path="admin/projects" element={<AdminProjectsPage />} />
+              <Route path="*" element={<NotFound />} />
+            </Route>
+          </Routes>
+        </ProjectContext.Provider>
+      </ReloadMeContext.Provider>
     </MeContext.Provider>
   );
 }

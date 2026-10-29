@@ -1,9 +1,9 @@
 import { useState, type FormEvent } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, useParams, useSearchParams } from "react-router-dom";
 import { api, type SearchHit, type SearchResult } from "../api";
 import { AuthorChip } from "../components/Badges";
 import { Async, Empty } from "../components/States";
-import { useAsync, useDocumentTitle } from "../hooks";
+import { useAsync, useDocumentTitle, useMe } from "../hooks";
 import { headlineParts, highlightParts, snippet, type Part } from "../lib/highlight";
 import { plural } from "../lib/format";
 import { messageHref } from "../lib/links";
@@ -36,12 +36,18 @@ function ResultCount({ result, run }: { result: SearchResult; run: string }) {
 }
 
 export function SearchPage() {
+  const { project = "" } = useParams();
+  const me = useMe();
+  const projectName = me?.projects.find((p) => p.slug === project)?.name ?? project;
   const [params, setParams] = useSearchParams();
   const q = params.get("q") ?? "";
   const run = params.get("run") ?? "";
-  useDocumentTitle(q ? `Search: ${q}` : "Search");
+  useDocumentTitle(q ? `Search: ${q}` : `Search · ${projectName}`);
   const [draft, setDraft] = useState(q);
-  const results = useAsync(() => (q.trim() ? api.search({ q, run, limit: LIMIT }) : Promise.resolve<SearchResult>({ items: [] })), [q, run]);
+  const results = useAsync(
+    () => (q.trim() ? api.search({ q, run, project, limit: LIMIT }) : Promise.resolve<SearchResult>({ items: [] })),
+    [q, run, project],
+  );
   const submit = (event: FormEvent) => {
     event.preventDefault();
     const next = new URLSearchParams(params);
@@ -52,7 +58,10 @@ export function SearchPage() {
   return (
     <div className="page page-narrow">
       <div className="page-head">
-        <h1>Search</h1>
+        <div>
+          <p className="crumbs">{projectName}</p>
+          <h1>Search</h1>
+        </div>
       </div>
       <form className="filters" role="search" onSubmit={submit}>
         <label htmlFor="search-q" className="sr-only">
@@ -80,7 +89,7 @@ export function SearchPage() {
         ) : null}
       </form>
       {!q.trim() ? (
-        <Empty title="Search every message in every run.">
+        <Empty title={`Search every message in every run of ${projectName}.`}>
           <p>Full-text, websearch syntax: quotes for phrases, a leading minus to exclude.</p>
         </Empty>
       ) : (

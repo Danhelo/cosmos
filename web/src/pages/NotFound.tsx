@@ -7,7 +7,7 @@ export function NotFound() {
   return (
     <div className="page">
       <Empty title="Nothing at this address.">
-        <Link to="/">Back to runs</Link>
+        <Link to="/">Back to your projects</Link>
       </Empty>
     </div>
   );

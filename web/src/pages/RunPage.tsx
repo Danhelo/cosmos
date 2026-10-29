@@ -3,8 +3,10 @@ import { Link, useParams } from "react-router-dom";
 import { api, ApiError, type Finding, type RunDetail, type SampleSummary } from "../api";
 import { Counts, RunStatusBadge } from "../components/Badges";
 import { Comments } from "../components/Comments";
+import { ProjectCrumb } from "../components/Projects";
 import { Async, Empty, ErrorBox } from "../components/States";
-import { useAsync, useDocumentTitle, useMe } from "../hooks";
+import { useAsync, useDocumentTitle, useEnterProject, useMe } from "../hooks";
+import { projectPath } from "../lib/projects";
 import { formatBytes, formatDate, plural, pretty } from "../lib/format";
 import { provenance } from "../lib/provenance";
 import { breakable } from "../lib/wrap";
@@ -138,6 +140,8 @@ function PinButton({ run, onChange }: { run: RunDetail; onChange: () => void }) 
 
 function RunBody({ run, reload }: { run: RunDetail; reload: () => void }) {
   const me = useMe();
+  useEnterProject(run.project);
+  const runs = (query = "") => projectPath(run.project, query);
   const pending = run.status !== "ready" && run.status !== "failed";
   const stalled = pending && Boolean(run.stalled);
   // Only the uploader's own re-run resumes the upload; anyone else's starts a second run.
@@ -150,8 +154,8 @@ function RunBody({ run, reload }: { run: RunDetail; reload: () => void }) {
   }, [pending, stalled, reload]);
   const report = run.files.find((f) => f.kind === "report");
   const meta: [string, ReactNode][] = [
-    ["PR", run.pr ? <Link to={`/?pr=${run.pr}`}>#{run.pr}</Link> : "–"],
-    ["Commit", run.sha ? <Link className="mono" to={`/?pr=${run.pr ?? ""}&sha=${run.sha}`}>{run.short_sha ?? run.sha.slice(0, 7)}</Link> : "–"],
+    ["PR", run.pr ? <Link to={runs(`?pr=${run.pr}`)}>#{run.pr}</Link> : "–"],
+    ["Commit", run.sha ? <Link className="mono" to={runs(`?pr=${run.pr ?? ""}&sha=${run.sha}`)}>{run.short_sha ?? run.sha.slice(0, 7)}</Link> : "–"],
     ["Branch", run.branch ?? "–"],
     ["Uploader", run.uploader ?? "–"],
     ["Uploaded", formatDate(run.created_at)],
@@ -163,11 +167,12 @@ function RunBody({ run, reload }: { run: RunDetail; reload: () => void }) {
       <div className="page-head">
         <div>
           <p className="crumbs">
-            <Link to="/">Runs</Link>
+            <ProjectCrumb slug={run.project} />
+            <Link to={runs()}>Runs</Link>
             {run.pr ? (
               <>
                 {" / "}
-                <Link to={`/?pr=${run.pr}`}>PR #{run.pr}</Link>
+                <Link to={runs(`?pr=${run.pr}`)}>PR #{run.pr}</Link>
               </>
             ) : null}
             {" / "}
@@ -183,10 +188,10 @@ function RunBody({ run, reload }: { run: RunDetail; reload: () => void }) {
               Open report
             </a>
           ) : null}
-          <Link className="btn btn-small" to={`/interventions?run=${run.slug}`}>
+          <Link className="btn btn-small" to={runs(`/interventions?run=${encodeURIComponent(run.slug)}`)}>
             Interventions
           </Link>
-          <Link className="btn btn-small" to={`/search?run=${encodeURIComponent(run.slug)}`}>
+          <Link className="btn btn-small" to={runs(`/search?run=${encodeURIComponent(run.slug)}`)}>
             Search
           </Link>
           <PinButton run={run} onChange={reload} />

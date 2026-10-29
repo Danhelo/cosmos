@@ -3,7 +3,9 @@ import { Link, useParams, useSearchParams } from "react-router-dom";
 import { api, type SampleDetail } from "../api";
 import { Counts } from "../components/Badges";
 import { Async, Loading } from "../components/States";
-import { useAsync, useDocumentTitle } from "../hooks";
+import { ProjectCrumb } from "../components/Projects";
+import { useAsync, useDocumentTitle, useEnterProject } from "../hooks";
+import { projectPath } from "../lib/projects";
 import { breakable } from "../lib/wrap";
 import { DiffTab } from "./sample/DiffTab";
 import { TimelineTab } from "./sample/TimelineTab";
@@ -70,11 +72,13 @@ function Tabs({ tab, sample }: { tab: Tab; sample: SampleDetail }) {
 }
 
 function SampleHeader({ sample }: { sample: SampleDetail }) {
+  useEnterProject(sample.project);
   return (
     <div className="page-head sample-head">
       <div>
         <p className="crumbs">
-          <Link to="/">Runs</Link>
+          <ProjectCrumb slug={sample.project} />
+          <Link to={sample.project ? projectPath(sample.project) : "/"}>Runs</Link>
           {sample.run_slug ? (
             <>
               {" / "}

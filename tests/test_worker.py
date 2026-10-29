@@ -16,7 +16,7 @@ from typer.testing import CliRunner
 from cosmos import cli
 from cosmos.auth import utcnow
 from cosmos.config import Settings
-from cosmos.models import Blob, Job, Message, Run, RunFile, Sample
+from cosmos.models import Blob, Job, Message, Project, Run, RunFile, Sample, User
 from cosmos.worker import compact, reindex, run_worker
 
 ROLLBACK = Path(__file__).parent / "fixtures" / "rollback"
@@ -285,8 +285,24 @@ def test_cli_server_commands(uploader_client, upload_run, settings: Settings, db
     assert result.exit_code == 0 and "compacted 0 run" in result.output
 
     result = runner.invoke(cli.app, ["create-admin", "root"])
-    assert result.exit_code == 0, result.output
+    assert result.exit_code == 0 and "root is a site admin" in result.output, result.output
     assert db.scalar(select(func.count()).select_from(Run)) == 1
+    assert db.scalar(select(User.role).where(User.login == "root")) == "site_admin"
+
+    result = runner.invoke(
+        cli.app, ["create-project", "lab", "--name", "Lab", "--repo", "org/lab", "--repo", "org/lab"]
+    )
+    assert result.exit_code == 0 and "http://testserver/p/lab" in result.output, result.output
+    lab = db.scalar(select(Project).where(Project.slug == "lab"))
+    assert lab.name == "Lab" and [r.full_name for r in lab.repos] == ["org/lab"]
+    for args, said in (
+        (["create-project", "lab"], "taken"),
+        (["create-project", "admin"], "reserved"),
+        (["create-project", "lab2", "--repo", "org/lab"], "already linked to project lab"),
+        (["create-project", "lab3", "--repo", "nope"], "not a GitHub repository"),
+    ):
+        result = runner.invoke(cli.app, args)
+        assert result.exit_code == 1 and said in result.output, result.output
 
 
 def test_cli_backup(uploader_client, upload_run, settings: Settings, monkeypatch, tmp_path: Path):

@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type RefObject } from "react";
 import type { Me } from "./api";
 
 export interface AsyncState<T> {
@@ -33,6 +33,54 @@ export function useAsync<T>(load: () => Promise<T>, deps: readonly unknown[]): A
 
 export const MeContext = createContext<Me | undefined>(undefined);
 export const useMe = () => useContext(MeContext);
+
+/** Re-fetch `/api/me` (after something changes the caller's projects); resolves once the answer is in. */
+export const ReloadMeContext = createContext<() => Promise<void>>(() => Promise.resolve());
+export const useReloadMe = () => useContext(ReloadMeContext);
+
+export interface CurrentProject {
+  /** The project being looked at: the URL's, the run's, or the last one opened. */
+  slug: string | undefined;
+  enter: (slug: string) => void;
+}
+
+export const ProjectContext = createContext<CurrentProject>({ slug: undefined, enter: () => undefined });
+export const useCurrentProject = () => useContext(ProjectContext);
+
+/** Mark `slug` as the project being looked at (the switcher, the nav and the remembered last project). */
+export function useEnterProject(slug: string | undefined): void {
+  const { enter } = useCurrentProject();
+  useEffect(() => {
+    if (slug) enter(slug);
+  }, [slug, enter]);
+}
+
+/** Close a <details> menu on a click outside it, on Escape, and after following a link inside it. */
+export function useDismiss<T extends HTMLDetailsElement>(): RefObject<T> {
+  const ref = useRef<T>(null);
+  useEffect(() => {
+    const onClick = (event: MouseEvent) => {
+      const el = ref.current;
+      if (!el?.open) return;
+      const target = event.target as Node | null;
+      if (target && el.contains(target) && !(target instanceof Element && target.closest("a"))) return;
+      el.open = false;
+    };
+    const onKey = (event: KeyboardEvent) => {
+      const el = ref.current;
+      if (!el?.open || event.key !== "Escape") return;
+      el.open = false;
+      el.querySelector("summary")?.focus();
+    };
+    document.addEventListener("click", onClick);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("click", onClick);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, []);
+  return ref;
+}
 
 export function useDocumentTitle(title: string): void {
   useEffect(() => {

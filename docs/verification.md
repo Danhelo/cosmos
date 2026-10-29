@@ -4,8 +4,42 @@ What was run on 2026-10-21 to check that the parts of cosmos v1 work together, w
 repeat it. The v1 numbers are from its final run, after the review fixes (security, ingest and UX
 findings; see [Review fixes](#review-fixes)). Everything ran in a Linux sandbox (4 vCPU, 15.7 GiB RAM, Docker 29.9.1, amd64) whose outbound
 network goes through a TLS-intercepting egress proxy; the consequences are listed under
-[Sandbox limits](#sandbox-limits). [v1.1](#v11) comes first; the sections after it are the v1 run, except
-[Known gaps](#known-gaps-not-fixed) and [How to repeat](#how-to-repeat), which are kept current.
+[Sandbox limits](#sandbox-limits). [v2: Projects](#v2-projects) and [v1.1](#v11) come first; the sections
+after them are the v1 run, except [Known gaps](#known-gaps-not-fixed) and [How to repeat](#how-to-repeat),
+which are kept current.
+
+## v2: Projects
+
+[`docs/specs/01-projects.md`](specs/01-projects.md), checked on 2026-10-29 (contract in SPEC.md, "v2:
+Projects"). No Docker this time: a throwaway Postgres 16 cluster, `cosmos migrate`, `cosmos serve` and
+`cosmos worker` on the host with `COSMOS_DEV_LOGIN=true`, the fixtures uploaded with the CLI into the first
+project (`default`, made by migration 0005), then both scripts.
+
+| Step | Result |
+| --- | --- |
+| `ruff check .` / `ruff format --check src tests scripts` | clean |
+| `uv run pytest -q` | **341 passed** (the isolation matrix in `tests/test_isolation.py` among them) |
+| `web`: `lint`, `test`, `build` | all pass; **78 vitest tests** (10 files); `index` 324.1 kB (99.8 kB gzip), CSS 49.2 + 11.4 kB |
+| `scripts/smoke_stack.py` | **705 checks, 0 failed** |
+| `scripts/browser_check.cjs` | **85 page loads** + click-throughs, **0 console errors, 0 failed API calls** |
+
+New checks. `smoke_stack.py` creates a second project and uploads the rollback fixture into it with an upload
+token bound to it, as a member of that project only. A viewer of the first project and a full token bound to
+the first project (a site admin's) then get a 404 for the run, its files, the sample, messages, events,
+timelines, diff, its comments (by run, sample and target), the project and its members, and every list with
+`?project=` set to it; pinning it, commenting on it or editing its comment is a 404 too; their runs, PRs,
+commits, interventions and search hits are all the first project's; the interventions totals of the projects
+add up to the site admin's. Then: a bound token cannot upload to another project (422) and an unbound upload
+with several projects asks for `--project` (422); invites (someone who has signed in joins at once and loses
+the project at once when removed; an invite for a new login waits); member roles and settings need a project
+admin; a repo links to one project only; `quota_bytes: 1` makes the next upload a 507; a project request is
+listed for its requester and the site admins, declined with a note, requested again, approved (the requester
+becomes its admin) and cannot be approved twice; deleting the project hides it and its run from everyone.
+`browser_check.cjs` adds an empty project `browser-check` (and leaves it, so the switcher has a choice), visits
+the project list, both projects, the four settings tabs, `/projects/new`, `/admin/projects` and an unknown
+project, opens the switcher at 1280 and 390 (it lists both projects, marks the current one, fits the screen,
+closes when a project is picked, and switches both ways), and checks that no projects page scrolls sideways on
+a phone. A link from before projects, `/?pr=22`, opens the runs of the current project.
 
 ## v1.1
 
@@ -319,6 +353,18 @@ now starts with its literal and is searched separately (0.16 s for the mockrun's
 - When GitHub is unreachable, the hourly repo-access re-check lets the request through (and retries later).
 - The run page of an unfinished (or stalled) upload links every announced file, and "Open report" its first
   `.html`, before they have arrived; a file not received yet opens as a 404 `file was never uploaded`.
+- Projects (v2): requesters learn of an approval or a decline only in the app (`/projects/new`, the home
+  page); the e-mail or bell notifications of specs 05 and 08 do not exist yet. Site admins get the header count
+  and, if set, `COSMOS_ADMIN_WEBHOOK_URL`.
+- Projects (v2): a repo-based membership is re-checked on the user's next request after
+  `COSMOS_ACCESS_CHECK_MINUTES`, so someone who stops using cosmos keeps their `repo` member row (and shows
+  in the members list) until they come back; their access is still checked before anything is served.
+- Projects (v2): dev-login users have no GitHub token, so a dev-login instance trusts them for repo access
+  (linking a repo or requesting a project with repos skips the GitHub check). Dev login stays local only.
+- Projects (v2): the files an upload announces count against its project's quota from the announce on, so an
+  unfinished upload holds its share until it finishes or is removed as abandoned (`COSMOS_STALE_UPLOAD_HOURS`).
+  Two uploads announced at the same moment can both pass the announce check; their blob PUTs then see the
+  combined total and answer 507 if it is over.
 
 ## How to repeat
 
@@ -337,6 +383,7 @@ TOKEN=$(curl -b /tmp/cj -s -X POST -H 'content-type: application/json' \
   -d '{"name":"laptop","scope":"full"}' http://localhost:8000/api/tokens | python3 -c 'import json,sys;print(json.load(sys.stdin)["token"])')
 uv run cosmos upload tests/fixtures/mockrun --pr 22 --sha 20c9798 --url http://localhost:8000 --token "$TOKEN"
 uv run cosmos upload tests/fixtures/rollback --pr 21 --sha 6560a1f --url http://localhost:8000 --token "$TOKEN"
+# (on a stack with more than one project, add --project default to both uploads)
 uv run python scripts/smoke_stack.py --url http://localhost:8000
 
 # 5: browser check (screenshots into ./screens)

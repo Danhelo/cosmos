@@ -9,9 +9,9 @@ from fastapi import HTTPException
 from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session, joinedload
 
-from cosmos.auth import has_role
 from cosmos.config import Settings
-from cosmos.models import AuditorTurn, Branch, Comment, Intervention, Message, Run, Sample, User
+from cosmos.models import AuditorTurn, Branch, Comment, Intervention, Message, Run, Sample
+from cosmos.projects import Caller
 
 MAX_LIMIT = 500
 
@@ -26,21 +26,32 @@ def _int_or_none(value: Any) -> int | None:
 # --- lookups --------------------------------------------------------------------------------
 
 
-def get_run(db: Session, slug: str, user: User | None = None) -> Run:
-    """A run by slug; soft-deleted runs are visible to admins only (404 otherwise)."""
+def get_run(db: Session, slug: str, caller: Caller) -> Run:
+    """A run by slug in a project the caller can open (404 otherwise, as for an unknown slug).
+
+    Soft-deleted runs are visible to the project's admins only.
+    """
     run = db.scalar(
-        select(Run).where(Run.slug == slug).options(joinedload(Run.commit), joinedload(Run.uploader))
+        select(Run)
+        .where(Run.slug == slug)
+        .options(joinedload(Run.commit), joinedload(Run.uploader), joinedload(Run.project))
     )
-    if run is None or (run.deleted_at is not None and not (user is not None and has_role(user, "admin"))):
+    if run is None or not caller.can(run.project_id):
+        raise HTTPException(404, "run not found")
+    if run.deleted_at is not None and not caller.can(run.project_id, "admin"):
         raise HTTPException(404, "run not found")
     return run
 
 
-def get_sample(db: Session, sample_id: int) -> tuple[Sample, Run]:
+def get_sample(db: Session, sample_id: int, caller: Caller) -> tuple[Sample, Run]:
+    """A sample of a live run in a project the caller can open (404 otherwise)."""
     row = db.execute(
-        select(Sample, Run).join(Run, Run.id == Sample.run_id).where(Sample.id == sample_id)
+        select(Sample, Run)
+        .join(Run, Run.id == Sample.run_id)
+        .where(Sample.id == sample_id)
+        .options(joinedload(Run.project))
     ).first()
-    if row is None or row[1].deleted_at is not None:
+    if row is None or row[1].deleted_at is not None or not caller.can(row[1].project_id):
         raise HTTPException(404, "sample not found")
     return row[0], row[1]
 
@@ -60,6 +71,7 @@ def run_summary(run: Run, settings: Settings) -> dict[str, Any]:
     counts = summary.get("interventions") or {}
     return {
         "slug": run.slug,
+        "project": run.project.slug,
         "name": run.name,
         "status": run.status,
         "pr": commit.pr if commit and commit.pr is not None else _int_or_none(manifest.get("pr")),
@@ -108,7 +120,7 @@ def branch_counts(db: Session, sample_ids: Iterable[int]) -> dict[int, int]:
 
 
 def sample_summary(
-    sample: Sample, run_slug: str, branches: int, interventions: dict[str, int] | None
+    sample: Sample, run: Run, branches: int, interventions: dict[str, int] | None
 ) -> dict[str, Any]:
     return {
         "id": sample.id,
@@ -120,7 +132,8 @@ def sample_summary(
         "error": sample.error,
         "branches": branches,
         "interventions": interventions or {"applied": 0, "rejected": 0},
-        "run_slug": run_slug,
+        "run_slug": run.slug,
+        "project": run.project.slug,
     }
 
 
@@ -195,7 +208,7 @@ def auditor_turn_json(turn: AuditorTurn) -> dict[str, Any]:
     }
 
 
-def comment_json(comment: Comment, run_slug: str | None) -> dict[str, Any]:
+def comment_json(comment: Comment, run_slug: str | None, project: str) -> dict[str, Any]:
     author = comment.author
     return {
         "id": comment.id,
@@ -206,6 +219,7 @@ def comment_json(comment: Comment, run_slug: str | None) -> dict[str, Any]:
         "target_type": comment.target_type,
         "target_id": comment.target_id,
         "run_slug": run_slug,
+        "project": project,
         "body": comment.body,
         "created_at": comment.created_at,
         "edited_at": comment.edited_at,

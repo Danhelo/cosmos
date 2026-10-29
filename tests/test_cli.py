@@ -35,7 +35,15 @@ def runner() -> CliRunner:
 @pytest.fixture(autouse=True)
 def isolated_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("COSMOS_CONFIG", str(tmp_path / "config" / "cosmos" / "config.json"))
-    for var in ("COSMOS_URL", "COSMOS_TOKEN", "GITHUB_REF", "GITHUB_HEAD_REF", "GITHUB_TOKEN", "GH_TOKEN"):
+    for var in (
+        "COSMOS_URL",
+        "COSMOS_TOKEN",
+        "COSMOS_PROJECT",
+        "GITHUB_REF",
+        "GITHUB_HEAD_REF",
+        "GITHUB_TOKEN",
+        "GH_TOKEN",
+    ):
         monkeypatch.delenv(var, raising=False)
     nogit = tmp_path / "nogit"
     nogit.mkdir()
@@ -453,6 +461,71 @@ def test_import_drive_ignores_git_and_requires_pr_sha(runner: CliRunner, run_dir
     assert "desktop.ini" not in {f["path"] for f in body["files"]}
 
 
+# --- projects -------------------------------------------------------------------------------
+
+
+def _sent_project(runner: CliRunner, run_dir: Path, *extra: str) -> str | None:
+    with respx.mock() as router:
+        calls = _mock_server(router)
+        result = runner.invoke(cli.app, ["upload", str(run_dir), *extra])
+    assert result.exit_code == 0, result.output
+    return calls["create"][0]["manifest"].get("project")
+
+
+def test_upload_project_precedence(runner: CliRunner, run_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    cli.save_config({"url": SERVER, "token": TOKEN})
+    assert _sent_project(runner, run_dir) is None  # the server picks: the token's or the only one
+    cli.save_config({"url": SERVER, "token": TOKEN, "project": "from-config"})
+    assert _sent_project(runner, run_dir) == "from-config"
+    (run_dir / "manifest.json").write_text(json.dumps({"sha": "abc1234", "project": "from-manifest"}))
+    assert _sent_project(runner, run_dir) == "from-manifest"
+    monkeypatch.setenv("COSMOS_PROJECT", "from-env")
+    assert _sent_project(runner, run_dir) == "from-env"
+    assert _sent_project(runner, run_dir, "--project", "from-option") == "from-option"
+
+
+def test_import_drive_takes_a_project(runner: CliRunner, run_dir: Path) -> None:
+    with respx.mock() as router:
+        calls = _mock_server(router)
+        result = runner.invoke(
+            cli.app,
+            ["import-drive", str(run_dir), "--pr", "3", "--sha", "abc1234", "--project", "lab"]
+            + ["--url", SERVER, "--token", TOKEN],
+        )
+    assert result.exit_code == 0, result.output
+    assert calls["create"][0]["manifest"]["project"] == "lab"
+
+
+def test_ambiguous_project_error_is_shown(runner: CliRunner, run_dir: Path) -> None:
+    with respx.mock() as router:
+        router.post(f"{SERVER}/api/uploads").respond(
+            422, json={"detail": "say which project: --project (you can upload to a, b)"}
+        )
+        result = _upload(runner, run_dir)
+    assert result.exit_code == 1
+    assert "say which project: --project" in result.output
+
+
+def test_login_saves_a_default_project(runner: CliRunner) -> None:
+    me = {"login": "ada", "projects": [{"slug": "lab", "name": "Lab", "role": "uploader"}]}
+    with respx.mock() as router:
+        router.get(f"{SERVER}/api/me").respond(200, json=me)
+        result = runner.invoke(cli.app, ["login", "--url", SERVER, "--token", TOKEN, "--project", "lab"])
+    assert result.exit_code == 0, result.output
+    assert "(project lab)" in result.stdout
+    assert json.loads(cli.config_path().read_text()) == {"url": SERVER, "token": TOKEN, "project": "lab"}
+
+
+def test_login_refuses_a_project_the_token_cannot_open(runner: CliRunner) -> None:
+    me = {"login": "ada", "projects": [{"slug": "lab", "name": "Lab", "role": "uploader"}]}
+    with respx.mock() as router:
+        router.get(f"{SERVER}/api/me").respond(200, json=me)
+        result = runner.invoke(cli.app, ["login", "--url", SERVER, "--token", TOKEN, "--project", "other"])
+    assert result.exit_code == 1
+    assert "cannot open project other" in result.output
+    assert not cli.config_path().exists()
+
+
 # --- login ----------------------------------------------------------------------------------
 
 
@@ -518,6 +591,7 @@ def test_help_lists_all_commands(runner: CliRunner) -> None:
         "migrate",
         "reindex",
         "create-admin",
+        "create-project",
         "compact",
         "backup",
     ):

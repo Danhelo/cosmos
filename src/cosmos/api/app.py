@@ -19,7 +19,18 @@ from cosmos.config import Settings, get_settings
 from cosmos.db import make_engine, make_sessionmaker
 from cosmos.storage import make_blob_store
 
-ROUTERS = ("auth", "tokens", "uploads", "admin", "runs", "samples", "interventions", "comments", "search")
+ROUTERS = (
+    "auth",
+    "tokens",
+    "uploads",
+    "admin",
+    "projects",
+    "runs",
+    "samples",
+    "interventions",
+    "comments",
+    "search",
+)
 
 SPA_CSP = (
     "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "

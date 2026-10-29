@@ -15,7 +15,7 @@ from fastapi import APIRouter, HTTPException, Query
 from sqlalchemy import Select, func, select
 from sqlalchemy.orm import Session
 
-from cosmos.api.deps import BlobStoreDep, CurrentUser, DbSession
+from cosmos.api.deps import BlobStoreDep, CallerDep, DbSession
 from cosmos.api.shapes import (
     auditor_turn_json,
     branch_summary,
@@ -54,8 +54,8 @@ def _restore(db: Session, store: BlobStore, sample: Sample, *, required: bool) -
 
 
 @router.get("/api/samples/{sample_id}")
-def sample_detail(sample_id: int, _: CurrentUser, db: DbSession, store: BlobStoreDep) -> dict:
-    sample, run = get_sample(db, sample_id)
+def sample_detail(sample_id: int, caller: CallerDep, db: DbSession, store: BlobStoreDep) -> dict:
+    sample, run = get_sample(db, sample_id, caller)
     _restore(db, store, sample, required=False)
     branches = db.scalars(select(Branch).where(Branch.sample_id == sample.id).order_by(Branch.idx)).all()
     counts = dict(
@@ -66,9 +66,7 @@ def sample_detail(sample_id: int, _: CurrentUser, db: DbSession, store: BlobStor
         ).all()
     )
     return {
-        **sample_summary(
-            sample, run.slug, len(branches), intervention_counts(db, [sample.id]).get(sample.id)
-        ),
+        **sample_summary(sample, run, len(branches), intervention_counts(db, [sample.id]).get(sample.id)),
         "agents": sample.agents,
         "models": sample.models,
         "scores": sample.scores,
@@ -82,8 +80,8 @@ def sample_detail(sample_id: int, _: CurrentUser, db: DbSession, store: BlobStor
 
 
 @router.get("/api/samples/{sample_id}/timelines")
-def sample_timelines(sample_id: int, _: CurrentUser, db: DbSession) -> dict:
-    sample, _run = get_sample(db, sample_id)
+def sample_timelines(sample_id: int, caller: CallerDep, db: DbSession) -> dict:
+    sample, _run = get_sample(db, sample_id, caller)
     return {"items": sample.timelines}
 
 
@@ -98,14 +96,14 @@ def _messages(sample: Sample, key: str, kind: Kind | None) -> Select[tuple[Messa
 def branch_messages(
     sample_id: int,
     key: str,
-    _: CurrentUser,
+    caller: CallerDep,
     db: DbSession,
     store: BlobStoreDep,
     kind: Kind | None = None,
     offset: Annotated[int, Query(ge=0)] = 0,
     limit: Annotated[int, Query(ge=1, le=MAX_MESSAGES)] = 500,
 ) -> dict:
-    sample, _run = get_sample(db, sample_id)
+    sample, _run = get_sample(db, sample_id, caller)
     get_branch(db, sample, key)
     _restore(db, store, sample, required=True)
     query = _messages(sample, key, kind)
@@ -116,9 +114,9 @@ def branch_messages(
 
 @router.get("/api/samples/{sample_id}/branches/{key}/events")
 def branch_events(
-    sample_id: int, key: str, _: CurrentUser, db: DbSession, include_replayed: bool = False
+    sample_id: int, key: str, caller: CallerDep, db: DbSession, include_replayed: bool = False
 ) -> dict:
-    sample, _run = get_sample(db, sample_id)
+    sample, _run = get_sample(db, sample_id, caller)
     get_branch(db, sample, key)
     interventions = select(Intervention).where(
         Intervention.sample_fk == sample.id, Intervention.branch_key == key
@@ -223,14 +221,14 @@ def _live_ops(db: Session, sample: Sample) -> list[Intervention]:
 @router.get("/api/samples/{sample_id}/diff")
 def branch_diff(
     sample_id: int,
-    _: CurrentUser,
+    caller: CallerDep,
     db: DbSession,
     store: BlobStoreDep,
     a: str | None = None,
     b: str | None = None,
     kind: Kind = "channel",
 ) -> dict:
-    sample, _run = get_sample(db, sample_id)
+    sample, _run = get_sample(db, sample_id, caller)
     branches = {br.branch_key: br for br in db.scalars(select(Branch).where(Branch.sample_id == sample.id))}
     if b is None:
         b = max(branches.values(), key=lambda br: br.idx).branch_key if branches else "branch-0"

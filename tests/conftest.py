@@ -5,21 +5,28 @@ Database
                     cluster started with initdb/pg_ctl from `PG_BIN` (default: newest /usr/lib/postgresql/*/bin)
                     on a free port in a temp dir. DB tests are skipped when neither is available.
     engine          (session) SQLAlchemy engine for `pg_url`.
-    db              a Session for direct ORM access; all tables are truncated after the test.
+    db              a Session for direct ORM access; all tables are truncated after the test, and the first
+                    project (`DEFAULT_PROJECT`, "default", id 1) is created again, as the migration does.
 
 App
     settings        Settings for tests (dev login on, blobs in tmp_path, http public URL). Override fields
                     with `settings.model_copy(update={...})` and build your own app with `make_app`.
     make_app        factory: make_app(settings=None) -> FastAPI (truncation is handled for you).
     app / client    the app and an anonymous TestClient.
-    new_client      factory: new_client(login=None, role="uploader") -> TestClient, logged in via dev-login when
-                    `login` is given. Each client has its own cookie jar.
+    new_client      factory: new_client(login=None, role="uploader", project=None) -> TestClient, logged in via
+                    dev-login when `login` is given: `role` in `project` (default: the first project), and
+                    `role="admin"` without a project makes a site admin. Each client has its own cookie jar.
     viewer_client / uploader_client / admin_client
-                    TestClients logged in as "vera" (viewer), "uli" (uploader), "ada" (admin).
+                    TestClients logged in as "vera" (viewer), "uli" (uploader) in the first project, and "ada"
+                    (site admin).
 
 Helpers
-    make_user       factory: make_user(login="alice", role="uploader", **fields) -> User (committed).
-    make_token      factory: make_token(user, scope="full", name="test") -> plaintext token.
+    make_user       factory: make_user(login="alice", role="uploader", project=None, **fields) -> User
+                    (committed): `role` in `project` (default: the first project); "admin" without a project, or
+                    "site_admin", makes a site admin; "user" grants nothing.
+    make_project    factory: make_project(slug, name=None, repos=(), **fields) -> Project (committed).
+    make_token      factory: make_token(user, scope="full", name="test", project=None) -> plaintext token,
+                    bound to `project` (a slug); upload tokens are bound to the first project by default.
     bearer          bearer(token) -> {"Authorization": "Bearer ..."} headers.
     upload_run      factory: upload_run(client, run_dir, manifest=None, finish=True, headers=None) -> slug; drives
                     POST /api/uploads, PUT of every missing blob, and finish (run ends up `queued`).
@@ -43,14 +50,16 @@ from typing import Any
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from sqlalchemy import Engine, create_engine, text
+from sqlalchemy import Engine, create_engine, select, text
 from sqlalchemy.orm import Session
+from sqlalchemy.pool import NullPool
 
 from cosmos.api.app import create_app
 from cosmos.auth import create_api_token, upsert_user
 from cosmos.config import Settings
 from cosmos.migrations import upgrade
-from cosmos.models import Base, User
+from cosmos.models import PROJECT_ROLES, Base, Project, ProjectRepo, User
+from cosmos.projects import grant
 
 FIXTURES = Path(__file__).parent / "fixtures"
 UPLOAD_SUFFIXES = (".eval", ".json", ".html")
@@ -157,6 +166,7 @@ def pg_url() -> Iterator[str]:
             pytest.skip(f"could not start a temporary Postgres: {exc}")
     try:
         upgrade(url)
+        _truncate(create_engine(url, poolclass=NullPool))
         yield url
     finally:
         if cluster is not None:
@@ -170,10 +180,18 @@ def engine(pg_url: str) -> Iterator[Engine]:
     engine.dispose()
 
 
+DEFAULT_PROJECT = "default"
+"""Slug of the first project, which every test starts with (id 1)."""
+
+
 def _truncate(engine: Engine) -> None:
+    """Empty every table, then create the first project again (the migration makes one)."""
     tables = ", ".join(t.name for t in Base.metadata.sorted_tables)
     with engine.begin() as conn:
         conn.execute(text(f"TRUNCATE {tables} RESTART IDENTITY CASCADE"))
+        conn.execute(
+            text("INSERT INTO projects (slug, name) VALUES (:slug, :slug)"), {"slug": DEFAULT_PROJECT}
+        )
 
 
 @pytest.fixture
@@ -232,25 +250,33 @@ def app(make_app: Callable[..., FastAPI]) -> FastAPI:
     return make_app()
 
 
-def dev_login(client: TestClient, login: str, role: str | None = "uploader") -> None:
-    """Log `client` in through /auth/dev-login (creates the user with `role` or updates its role)."""
+def dev_login(
+    client: TestClient, login: str, role: str | None = "uploader", project: str | None = None
+) -> None:
+    """Log `client` in through /auth/dev-login: `role` in `project` (default: the first project);
+    `role="admin"` without a project makes a site admin."""
     params = {"login": login}
     if role:
         params["role"] = role
+    if project:
+        params["project"] = project
     response = client.get("/auth/dev-login", params=params, follow_redirects=False)
     assert response.status_code == 302, response.text
 
 
 @pytest.fixture
 def new_client(app: FastAPI) -> Iterator[Callable[..., TestClient]]:
-    """Factory: new_client(login=None, role="uploader") -> TestClient (logged in when `login` is given)."""
+    """Factory: new_client(login=None, role="uploader", project=None) -> TestClient (logged in when `login`
+    is given)."""
     clients: list[TestClient] = []
 
-    def factory(login: str | None = None, role: str | None = "uploader") -> TestClient:
+    def factory(
+        login: str | None = None, role: str | None = "uploader", project: str | None = None
+    ) -> TestClient:
         client = TestClient(app)
         clients.append(client)
         if login:
-            dev_login(client, login, role)
+            dev_login(client, login, role, project)
         return client
 
     yield factory
@@ -282,12 +308,22 @@ def admin_client(new_client: Callable[..., TestClient]) -> TestClient:
 # --- data helpers ---------------------------------------------------------------------------
 
 
+def project_id(db: Session, slug: str | None = None) -> int:
+    """Id of the project `slug` (default: the first project)."""
+    return db.scalars(select(Project.id).where(Project.slug == (slug or DEFAULT_PROJECT))).one()
+
+
 @pytest.fixture
 def make_user(db: Session, settings: Settings) -> Callable[..., User]:
-    """Factory: make_user(login="alice", role="uploader", **fields) -> committed User."""
+    """Factory: make_user(login="alice", role="uploader", project=None, **fields) -> committed User."""
 
-    def factory(login: str = "alice", role: str = "uploader", **fields: Any) -> User:
-        user = upsert_user(db, settings, login, role=role)
+    def factory(
+        login: str = "alice", role: str = "uploader", project: str | None = None, **fields: Any
+    ) -> User:
+        site_admin = role == "site_admin" or (role == "admin" and project is None)
+        user = upsert_user(db, settings, login, role="site_admin" if site_admin else "user")
+        if not site_admin and role in PROJECT_ROLES:
+            grant(db, project_id(db, project), user.id, role)
         for key, value in fields.items():
             setattr(user, key, value)
         db.commit()
@@ -297,11 +333,28 @@ def make_user(db: Session, settings: Settings) -> Callable[..., User]:
 
 
 @pytest.fixture
-def make_token(db: Session) -> Callable[..., str]:
-    """Factory: make_token(user, scope="full", name="test") -> plaintext API token."""
+def make_project(db: Session) -> Callable[..., Project]:
+    """Factory: make_project(slug, name=None, repos=(), **fields) -> committed Project."""
 
-    def factory(user: User, scope: str = "full", name: str = "test") -> str:
-        _, plaintext = create_api_token(db, user, name, scope)
+    def factory(slug: str, name: str | None = None, repos: tuple[str, ...] = (), **fields: Any) -> Project:
+        project = Project(slug=slug, name=name or slug, settings={}, **fields)
+        db.add(project)
+        db.flush()
+        for repo in repos:
+            db.add(ProjectRepo(project_id=project.id, full_name=repo))
+        db.commit()
+        return project
+
+    return factory
+
+
+@pytest.fixture
+def make_token(db: Session) -> Callable[..., str]:
+    """Factory: make_token(user, scope="full", name="test", project=None) -> plaintext API token."""
+
+    def factory(user: User, scope: str = "full", name: str = "test", project: str | None = None) -> str:
+        bound = project_id(db, project) if project or scope == "upload" else None
+        _, plaintext = create_api_token(db, user, name, scope, bound)
         db.commit()
         return plaintext
 

@@ -1,16 +1,113 @@
 // Typed client for the cosmos HTTP API (docs/SPEC.md "HTTP API").
 
 export type RunStatus = "uploading" | "queued" | "parsing" | "ready" | "failed";
+/** A member's role in one project. */
 export type Role = "viewer" | "uploader" | "admin";
+/** The server-wide role: site admins see every project and the admin pages. */
+export type SiteRole = "user" | "site_admin";
+export type ProjectCreation = "approval" | "admin" | "open";
 export type BranchStatus = "completed" | "rolled_back" | "replay_desync" | "budget_exhausted" | "error";
 export type MessageKind = "chat" | "channel";
 export type DiffStatus = "same" | "changed" | "left_only" | "right_only";
+
+export interface ProjectRef {
+  slug: string;
+  name: string;
+  role: Role;
+}
 
 export interface Me {
   login: string;
   name: string | null;
   avatar_url: string | null;
+  /** Role in `?project=` when asked, else the highest role in any project; null without a project. */
+  role: Role | null;
+  site_role: SiteRole;
+  /** Every project the caller can open, oldest first. */
+  projects: ProjectRef[];
+  project_creation: ProjectCreation;
+  /** Project requests waiting for a decision (site admins only, else null). */
+  pending_requests: number | null;
+}
+
+export interface ProjectSummary {
+  slug: string;
+  name: string;
+  description: string;
   role: Role;
+  runs: number;
+  last_run_at: string | null;
+  bytes: number;
+  url: string;
+}
+
+export interface ProjectRepo {
+  full_name: string;
+  default_branch: string | null;
+  active: boolean;
+  app_installed: boolean;
+  added_at?: string;
+}
+
+export interface ProjectSettings {
+  repo_role: "viewer" | "uploader";
+  repo_admins_are_admins: boolean;
+  default_branch: string | null;
+}
+
+export interface ProjectDetail extends ProjectSummary {
+  repos: ProjectRepo[];
+  settings: ProjectSettings;
+  /** The project's own quota; null means the server default. */
+  quota_bytes: number | null;
+  /** The quota that applies, in bytes; null means unlimited. */
+  effective_quota_bytes: number | null;
+  created_at: string;
+}
+
+export interface Person {
+  id: number;
+  login: string;
+  name: string | null;
+  avatar_url: string | null;
+}
+
+export interface ProjectMember {
+  user: Person;
+  role: Role;
+  /** `repo`: can read a linked repo (re-checked hourly); `invite`: added by a project admin. */
+  source: "repo" | "invite";
+  checked_at: string | null;
+  created_at: string;
+}
+
+export interface ProjectInvite {
+  id: number;
+  github_login: string;
+  role: Role;
+  invited_by: string | null;
+  created_at: string;
+  accepted_at: string | null;
+}
+
+export type RequestStatus = "pending" | "approved" | "declined";
+
+export interface ProjectRequest {
+  id: number;
+  slug: string;
+  name: string;
+  description: string;
+  repos: string[];
+  reason: string;
+  status: RequestStatus;
+  requested_by: Person;
+  decided_by: Person | null;
+  decided_at: string | null;
+  note: string | null;
+  /** The project an approved request created (while it exists). */
+  project: string | null;
+  installation_id: number | null;
+  created_at: string;
 }
 
 export interface Page<T> {
@@ -19,6 +116,7 @@ export interface Page<T> {
 }
 
 export interface Commit {
+  project: string;
   sha: string;
   short_sha: string;
   branch: string | null;
@@ -29,6 +127,7 @@ export interface Commit {
 }
 
 export interface PrSummary {
+  project: string;
   pr: number;
   commits: number;
   last_run_at: string | null;
@@ -42,6 +141,8 @@ export interface InterventionCounts {
 
 export interface RunSummary {
   slug: string;
+  /** Slug of the run's project. */
+  project: string;
   name: string | null;
   status: RunStatus;
   pr: number | null;
@@ -80,8 +181,8 @@ export interface SampleSummary {
   error: string | null;
   branches: number;
   interventions: InterventionCounts;
-  /** Not in the SPEC shape; shown as a breadcrumb when the server provides it. */
   run_slug?: string;
+  project?: string;
 }
 
 /** RunSummary with `samples` (a count there) replaced by the sample list. */
@@ -268,6 +369,7 @@ export interface DiffResult {
 }
 
 export interface AuditRow extends Intervention {
+  project: string;
   run_slug: string;
   sample_id: number;
   scenario: string;
@@ -282,6 +384,7 @@ export interface AuditPage extends Page<AuditRow> {
 
 export interface SearchHit {
   message: Message;
+  project: string;
   run_slug: string;
   sample_id: number;
   scenario: string;
@@ -304,6 +407,7 @@ export interface Comment {
   target_type: "run" | "sample" | "branch" | "message";
   target_id: string;
   run_slug: string | null;
+  project?: string;
   body: string;
   created_at: string;
   edited_at: string | null;
@@ -314,6 +418,8 @@ export interface ApiToken {
   name: string;
   prefix: string;
   scope: "full" | "upload";
+  /** The project the token is bound to; null: every project its owner can open. */
+  project: string | null;
   created_at: string;
   last_used_at: string | null;
   revoked_at: string | null;
@@ -326,7 +432,19 @@ export interface AdminStats {
   warn_pct?: number;
   refuse_pct?: number;
   projected_months_to_warn: number | null;
-  per_run: { slug: string; bytes: number }[];
+  per_run: { slug: string; project?: string; bytes: number }[];
+  per_project?: ProjectUsage[];
+}
+
+export interface ProjectUsage {
+  slug: string;
+  name: string;
+  bytes: number;
+  runs: number;
+  members?: number;
+  last_run_at?: string | null;
+  /** null: unlimited. */
+  quota_bytes: number | null;
 }
 
 export interface AdminUser {
@@ -334,10 +452,11 @@ export interface AdminUser {
   login: string;
   name: string | null;
   avatar_url: string | null;
-  role: Role;
+  role: SiteRole;
   disabled: boolean;
   created_at: string;
   access_checked_at: string | null;
+  projects?: { slug: string; role: Role; source: "repo" | "invite" }[];
 }
 
 export class ApiError extends Error {
@@ -402,11 +521,44 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
 const get = <T>(path: string, query?: Query) => request<T>("GET", withQuery(path, query));
 const enc = encodeURIComponent;
 
+export interface ProjectCreate {
+  slug: string;
+  name: string;
+  description?: string;
+  repos?: string[];
+}
+
 export const api = {
   me: () => get<Me>("/api/me"),
   logout: () => request<void>("POST", "/auth/logout"),
 
-  prs: () => get<{ items: PrSummary[] }>("/api/prs"),
+  projects: () => get<{ items: ProjectSummary[] }>("/api/projects"),
+  project: (slug: string) => get<ProjectDetail>(`/api/projects/${enc(slug)}`),
+  createProject: (body: ProjectCreate & { quota_bytes?: number | null }) => request<ProjectDetail>("POST", "/api/projects", body),
+  patchProject: (
+    slug: string,
+    body: { name?: string; description?: string; settings?: Partial<ProjectSettings>; quota_bytes?: number | null },
+  ) => request<ProjectDetail>("PATCH", `/api/projects/${enc(slug)}`, body),
+  deleteProject: (slug: string) => request<void>("DELETE", `/api/projects/${enc(slug)}`),
+  members: (slug: string) => get<{ items: ProjectMember[]; invites: ProjectInvite[] }>(`/api/projects/${enc(slug)}/members`),
+  invite: (slug: string, github_login: string, role: Role) =>
+    request<ProjectInvite>("POST", `/api/projects/${enc(slug)}/invites`, { github_login, role }),
+  cancelInvite: (slug: string, id: number) => request<void>("DELETE", `/api/projects/${enc(slug)}/invites/${id}`),
+  patchMember: (slug: string, userId: number, role: Role) =>
+    request<ProjectMember>("PATCH", `/api/projects/${enc(slug)}/members/${userId}`, { role }),
+  removeMember: (slug: string, userId: number) => request<void>("DELETE", `/api/projects/${enc(slug)}/members/${userId}`),
+  addRepo: (slug: string, full_name: string) =>
+    request<{ items: ProjectRepo[] }>("POST", `/api/projects/${enc(slug)}/repos`, { full_name }),
+  removeRepo: (slug: string, full_name: string) =>
+    request<{ items: ProjectRepo[] }>("DELETE", `/api/projects/${enc(slug)}/repos`, { full_name }),
+
+  projectRequests: (status?: RequestStatus) => get<{ items: ProjectRequest[] }>("/api/project-requests", { status }),
+  requestProject: (body: ProjectCreate & { reason: string }) => request<ProjectRequest>("POST", "/api/project-requests", body),
+  approveRequest: (id: number, body: { slug?: string; name?: string; quota_bytes?: number | null } = {}) =>
+    request<ProjectDetail>("POST", `/api/project-requests/${id}/approve`, body),
+  declineRequest: (id: number, note?: string) => request<ProjectRequest>("POST", `/api/project-requests/${id}/decline`, { note }),
+
+  prs: (project?: string) => get<{ items: PrSummary[] }>("/api/prs", { project }),
   commits: (query: Query) => get<Page<Commit>>("/api/commits", query),
   runs: (query: Query) => get<Page<RunSummary>>("/api/runs", query),
   run: (slug: string) => get<RunDetail>(`/api/runs/${enc(slug)}`),
@@ -431,13 +583,13 @@ export const api = {
   deleteComment: (id: number) => request<void>("DELETE", `/api/comments/${id}`),
 
   tokens: () => get<{ items: ApiToken[] }>("/api/tokens"),
-  createToken: (name: string, scope: ApiToken["scope"]) =>
-    request<ApiToken & { token: string }>("POST", "/api/tokens", { name, scope }),
+  createToken: (name: string, scope: ApiToken["scope"], project?: string | null) =>
+    request<ApiToken & { token: string }>("POST", "/api/tokens", { name, scope, project: project || undefined }),
   revokeToken: (id: number) => request<void>("DELETE", `/api/tokens/${id}`),
 
   adminStats: () => get<AdminStats>("/api/admin/stats"),
   adminUsers: () => get<{ items: AdminUser[] }>("/api/admin/users"),
-  patchUser: (id: number, body: { role?: Role; disabled?: boolean }) =>
+  patchUser: (id: number, body: { role?: SiteRole; disabled?: boolean }) =>
     request<AdminUser>("PATCH", `/api/admin/users/${id}`, body),
 };
 
