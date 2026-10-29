@@ -492,6 +492,8 @@ export function TranscriptTab({ sample }: { sample: SampleDetail }) {
     [threads, openMessageThread],
   );
   const bySeq = useMemo(() => new Map((messages?.items ?? []).map((m) => [m.seq, m])), [messages]);
+  // With agent conversations, seqs past the branch's transcript are theirs.
+  const transcriptSize = views.some((v) => v.kind === "agent") ? branch?.messages : undefined;
   const jumpTo = useCallback(
     async (seq: number) => {
       hideSheet();
@@ -506,7 +508,7 @@ export function TranscriptTab({ sample }: { sample: SampleDetail }) {
       const next = new URLSearchParams(location.search);
       next.delete("agent");
       let owner: string | null = null;
-      if (views.some((v) => v.kind === "agent")) {
+      if (transcriptSize !== undefined && seq >= transcriptSize) {
         try {
           const page = await api.messages(sample.id, branchKey, { kind: "agent", offset: 0, limit: MESSAGE_PAGE });
           owner = page.items.find((m) => m.seq === seq)?.agent ?? null;
@@ -522,7 +524,7 @@ export function TranscriptTab({ sample }: { sample: SampleDetail }) {
       }
       navigate({ search: `?${next.toString()}`, hash: `#msg-${seq}` });
     },
-    [hideSheet, loaded, bySeq, onAnchor, location.search, kind, navigate, views, sample.id, branchKey],
+    [hideSheet, loaded, bySeq, onAnchor, location.search, kind, navigate, transcriptSize, sample.id, branchKey],
   );
   const commentCount = threadCount(threads);
   const commentPanel = (onClose?: () => void) => (
@@ -538,7 +540,7 @@ export function TranscriptTab({ sample }: { sample: SampleDetail }) {
       messages={bySeq}
       kind={kind}
       loaded={Boolean(loaded)}
-      manyViews={views.length > 0}
+      transcriptSize={transcriptSize}
       agent={agent}
       onJump={jumpTo}
       drafts={drafts}

@@ -5,7 +5,7 @@ import { AuthorChip } from "../../components/Badges";
 import { CommentForm, CommentList } from "../../components/Comments";
 import { ErrorBox, Loading } from "../../components/States";
 import type { AsyncState } from "../../hooks";
-import { draftSeqs, sameThread, threadCount, threadTarget, type BranchThreads, type Thread } from "../../lib/comments";
+import { draftSeqs, elsewhereLabel, sameThread, threadCount, threadTarget, type BranchThreads, type Thread } from "../../lib/comments";
 import { plural } from "../../lib/format";
 import { branchHref, messageHref } from "../../lib/links";
 
@@ -124,8 +124,9 @@ export interface CommentPanelProps {
   messages: Map<number, Message>;
   kind: MessageKind;
   loaded: boolean;
-  /** The sample has an Agent picker: a message not in this view may be in any agent's conversation. */
-  manyViews?: boolean;
+  /** How many transcript messages (chat and channel) the branch has: seqs from there on are the agents' own
+   * conversations. Unknown: every message not in this view is in the other transcript view. */
+  transcriptSize?: number;
   /** Whose conversation the view shows (kind `agent`). */
   agent?: string | null;
   onJump: (seq: number) => void;
@@ -135,10 +136,10 @@ export interface CommentPanelProps {
   onClose?: () => void;
 }
 
-const VIEW_NAMES: Record<MessageKind, string> = { channel: "channel posts", chat: "model chat", agent: "an agent's conversation" };
+
 
 /** Comments on the sample, the branch being viewed and its messages, with one comment box open at a time. */
-export function CommentPanel({ id, sampleId, branchKey, state, threads, open, onOpen, focusToken, messages, kind, loaded, manyViews = false, agent = null, onJump, drafts, onDraft, onClose }: CommentPanelProps) {
+export function CommentPanel({ id, sampleId, branchKey, state, threads, open, onOpen, focusToken, messages, kind, loaded, transcriptSize, agent = null, onJump, drafts, onDraft, onClose }: CommentPanelProps) {
   const panelRef = useRef<HTMLElement>(null);
   const groupRef = useRef<HTMLHeadingElement>(null);
   const openRef = useRef<HTMLElement>(null);
@@ -229,15 +230,16 @@ export function CommentPanel({ id, sampleId, branchKey, state, threads, open, on
             seqs.map((seq) => {
               const thread: Thread = { type: "message", seq };
               const message = messages.get(seq);
-              // seqs run on from the channel posts into the model chat: one not here is in the other view
+              // seqs run on from the channel posts into the model chat (then the agents' conversations)
               const elsewhere = !message && loaded;
+              const inAgents = transcriptSize !== undefined && seq >= transcriptSize;
               return (
                 <ThreadBlock
                   key={seq}
                   heading={
                     <>
                       <a
-                        href={elsewhere ? messageHref(sampleId, branchKey, kind === "agent" ? "chat" : other, seq) : messageHref(sampleId, branchKey, kind, seq, agent)}
+                        href={elsewhere ? messageHref(sampleId, branchKey, inAgents ? "agent" : kind === "agent" ? "chat" : other, seq) : messageHref(sampleId, branchKey, kind, seq, agent)}
                         className="mono"
                         onClick={(e) => {
                           if (!plainClick(e)) return;
@@ -252,7 +254,7 @@ export function CommentPanel({ id, sampleId, branchKey, state, threads, open, on
                       {message ? (
                         <AuthorChip author={message.author} />
                       ) : elsewhere ? (
-                        <span className="muted small">{manyViews || kind === "agent" ? "in another view" : `in ${VIEW_NAMES[other]}`}</span>
+                        <span className="muted small">{elsewhereLabel(seq, kind, transcriptSize)}</span>
                       ) : null}
                     </>
                   }

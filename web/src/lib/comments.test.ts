@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Comment } from "../api";
-import { branchThreads, draftSeqs, messageTarget, sameThread, threadCount, threadTarget } from "./comments";
+import { branchThreads, draftSeqs, elsewhereLabel, messageTarget, sameThread, threadCount, threadTarget } from "./comments";
 
 let nextId = 1;
 const c = (target_type: Comment["target_type"], target_id: string): Comment => ({
@@ -63,5 +63,18 @@ describe("draftSeqs", () => {
     expect(draftSeqs(drafts, 7, "branch-1").sort((a, b) => a - b)).toEqual([3, 12]);
     expect(draftSeqs(drafts, 7, "branch-2")).toEqual([]);
     expect(draftSeqs({ "7:branch-1:3": "" }, 7, "branch-1")).toEqual([]);
+  });
+});
+
+describe("elsewhereLabel", () => {
+  it("names the view a commented message is in", () => {
+    // no agent conversations: the other transcript view
+    expect(elsewhereLabel(4, "chat")).toBe("in channel posts");
+    expect(elsewhereLabel(9, "channel")).toBe("in model chat");
+    // a branch with 12 transcript messages: from #12 on, the agents' own conversations
+    expect(elsewhereLabel(4, "chat", 12)).toBe("in channel posts");
+    expect(elsewhereLabel(15, "chat", 12)).toBe("in an agent's conversation");
+    expect(elsewhereLabel(4, "agent", 12)).toBe("in the transcript");
+    expect(elsewhereLabel(15, "agent", 12)).toBe("in another agent's conversation");
   });
 });

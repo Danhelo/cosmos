@@ -1,4 +1,4 @@
-import type { Comment } from "../api";
+import type { Comment, MessageKind } from "../api";
 
 // Comment target ids (docs/SPEC.md): a sample is its id, a branch `<sample id>:<branch key>`, a message
 // `<sample id>:<branch key>:<seq>`.
@@ -71,4 +71,17 @@ export function draftSeqs(drafts: Record<string, string>, sampleId: number, bran
     if (body && id.startsWith(prefix) && /^\d+$/.test(seq)) seqs.push(Number(seq));
   }
   return seqs;
+}
+
+const VIEW_NAMES: Record<MessageKind, string> = { channel: "channel posts", chat: "model chat", agent: "an agent's conversation" };
+
+/**
+ * Where a commented message that is not in the current view is. Seqs run from the channel posts into the
+ * model chat, then (from `transcriptSize`, the branch's transcript message count) into each agent's own
+ * conversation; without `transcriptSize` every other message is in the other transcript view.
+ */
+export function elsewhereLabel(seq: number, kind: MessageKind, transcriptSize?: number): string {
+  const inAgents = transcriptSize !== undefined && seq >= transcriptSize;
+  if (kind === "agent") return inAgents ? "in another agent's conversation" : "in the transcript";
+  return inAgents ? `in ${VIEW_NAMES.agent}` : `in ${VIEW_NAMES[kind === "chat" ? "channel" : "chat"]}`;
 }
