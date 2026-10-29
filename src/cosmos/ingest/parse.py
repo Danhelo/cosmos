@@ -105,7 +105,14 @@ def parse_run_dir(path: str | Path) -> ParsedRun:
         layout = "single"
     else:
         layout = "inspect"
-    return ParsedRun(samples=samples, results_rows=rows, findings=findings, warnings=warnings, layout=layout)
+    return ParsedRun(
+        samples=samples,
+        results_rows=rows,
+        findings=findings,
+        warnings=warnings,
+        layout=layout,
+        logs=len(logs),
+    )
 
 
 def parse_eval_file(

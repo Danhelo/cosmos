@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from inspect_ai.log import read_eval_log, write_eval_log
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 from typer.testing import CliRunner
@@ -16,10 +17,12 @@ from typer.testing import CliRunner
 from cosmos import cli
 from cosmos.auth import utcnow
 from cosmos.config import Settings
+from cosmos.ingest import parse
 from cosmos.models import Blob, Job, Message, Project, Run, RunFile, Sample, User
 from cosmos.worker import compact, reindex, run_worker
 
 ROLLBACK = Path(__file__).parent / "fixtures" / "rollback"
+SWARM_LOG = next((Path(__file__).parent / "fixtures" / "swarm").glob("*.eval"))
 
 
 def run_row(db: Session, slug: str) -> Run:
@@ -82,6 +85,43 @@ def test_unparseable_logs_fail_the_run_but_keep_the_upload(
     assert all(key and (settings.blob_dir / key).is_file() for key in stored)
     body = uploader_client.get(f"/api/runs/{slug}").json()
     assert body["status"] == "failed" and "could be parsed" in body["error"]
+
+
+def test_unparseable_json_logs_fail_the_run_too(
+    uploader_client: TestClient, upload_run, settings: Settings, db, tmp_path: Path
+):
+    run_dir = tmp_path / "logs"
+    run_dir.mkdir()
+    (run_dir / "broken.json").write_text('{"version": 2, "status": "success", "eval": {"task": "x", ')
+    (run_dir / "results.json").write_text(json.dumps({"note": "not a log"}))
+    slug = upload_run(uploader_client, run_dir, {})
+    run_worker(settings, once=True)
+    run = run_row(db, slug)
+    assert run.status == "failed"
+    assert "none of the 1 log file(s) could be parsed" in run.error and "broken.json" in run.error
+
+
+def test_failed_reindex_of_a_json_log_run_keeps_its_samples(
+    uploader_client: TestClient, upload_run, settings: Settings, db, tmp_path: Path, monkeypatch
+):
+    log = tmp_path / "swarm.json"
+    write_eval_log(read_eval_log(str(SWARM_LOG)), str(log), format="json")
+    slug = upload_run(uploader_client, log, {})
+    run_worker(settings, once=True)
+    run = run_row(db, slug)
+    assert run.status == "ready" and run.summary["samples"] == 2
+    ids = set(db.scalars(select(Sample.id).where(Sample.run_id == run.id)))
+
+    def unreadable(*args, **kwargs):
+        raise ValueError("a format this cosmos cannot read")
+
+    monkeypatch.setattr(parse, "read_eval_log", unreadable)
+    assert reindex(settings, slug=slug) == 1
+    run_worker(settings, once=True)
+    run = run_row(db, slug)
+    assert run.status == "ready" and run.error is None
+    assert "none of the 1 log file(s) could be parsed" in run.summary["reindex_error"]
+    assert set(db.scalars(select(Sample.id).where(Sample.run_id == run.id))) == ids
 
 
 def test_one_bad_log_is_a_warning(

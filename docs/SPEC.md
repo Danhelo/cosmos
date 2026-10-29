@@ -592,7 +592,9 @@ behaviour.
   `logs.json` included) and `single` (one log, uploaded as a file). A `.json` file is a log when it starts like
   one (`{"version": n, "status": ...`); other JSON files are results or findings as before. Outside `mae`,
   `scenario` = the task and `condition` = the model's short name (`openai/gpt-4o` → `gpt-4o`), unless the
-  eval's `metadata.cosmos = {scenario, condition}` says otherwise.
+  eval's `metadata.cosmos = {scenario, condition}` says otherwise. A run whose logs (`.eval` and `.json`
+  alike, `ParsedRun.logs` counts them) give no sample at all fails ("none of the N log file(s) could be
+  parsed"); a re-parse that fails that way keeps a ready run's rows and sets `reindex_error`.
 - **Per-sample reading**: a `.eval` is read header first, then one sample at a time
   (`read_eval_log_sample`), so memory is bounded by the largest sample; a `.json` log and an unfinished
   `.eval` without sample summaries are read whole. `COSMOS_MAX_LOG_MB` still caps a log: a `.eval` by its

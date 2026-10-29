@@ -119,11 +119,11 @@ def _check_file(path: str, local: Path, blob: Blob, max_log_bytes: int | None) -
         pass  # the parser reports unreadable logs as warnings
 
 
-def _check_parse(parsed: ParsedRun, paths: list[str]) -> None:
-    logs = [p for p in paths if p.lower().endswith(".eval")]
-    if logs and not parsed.samples:
+def _check_parse(parsed: ParsedRun) -> None:
+    """A run with logs (`.eval`, or `.json` Inspect logs) but not one sample from them failed to parse."""
+    if parsed.logs and not parsed.samples:
         detail = "\n".join(parsed.warnings[:20]) or "the logs contain no samples"
-        raise ParseFailure(f"none of the {len(logs)} .eval file(s) could be parsed:\n{detail}")
+        raise ParseFailure(f"none of the {parsed.logs} log file(s) could be parsed:\n{detail}")
 
 
 def process_job(db: Session, store: BlobStore, job: Job, *, max_log_bytes: int | None = None) -> bool:
@@ -143,10 +143,10 @@ def process_job(db: Session, store: BlobStore, job: Job, *, max_log_bytes: int |
     db.commit()
     try:
         with tempfile.TemporaryDirectory(dir=store.staging_dir(), prefix="parse-") as tmp:
-            paths = materialize_run(db, store, run, Path(tmp), max_log_bytes=max_log_bytes)
+            materialize_run(db, store, run, Path(tmp), max_log_bytes=max_log_bytes)
             db.commit()  # end the read transaction; parsing can take a while
             parsed = parse_run_dir(tmp)
-        _check_parse(parsed, paths)
+        _check_parse(parsed)
         result = load_run(db, run, parsed)
         run.status = "ready"
         run.error = None

@@ -134,6 +134,9 @@ class ParsedRun:
     layout: str = "mae"
     """``mae`` (ma-auto-evals: ``<scenario>/<condition>/*.eval`` plus results JSON), ``inspect`` (any Inspect
     log folder) or ``single`` (one log)."""
+    logs: int = 0
+    """How many log files the run holds (every ``.eval``, and each ``.json`` that starts like an Inspect log),
+    whether or not they could be read."""
 
 
 # ------------------------------------------------------------------ value helpers
