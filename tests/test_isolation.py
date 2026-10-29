@@ -237,6 +237,26 @@ def test_intervention_lists_and_facets_exclude_another_project(world: World, cal
     assert sum(everything["facets"]["op"].values()) == 2 * sum(mine["facets"]["op"].values())
 
 
+def test_framework_views_of_another_project_are_404(world: World, caller: Caller):
+    """The Inspect ingest views (docs/specs/03-inspect-ingest.md) follow the same rule: agent conversations
+    and store values of B's samples are 404s, and the framework filters on /api/runs never reach B."""
+    b_detail = world.ada.get(f"/api/samples/{world.b_sample}").json()
+    key = b_detail["store_keys"][0]
+    store = f"/api/samples/{world.b_sample}/store"
+    agents = f"/api/samples/{world.b_sample}/branches/branch-0/messages"
+    assert world.ada.get(store, params={"key": key}).status_code == 200
+    assert world.ada.get(agents, params={"kind": "agent"}).status_code == 200
+    assert caller.get(store, key=key).status_code == 404
+    assert caller.get(agents, kind="agent").status_code == 404
+    for agent in b_detail["agents"]:
+        assert caller.get(agents, kind="agent", agent=agent["name"]).status_code == 404
+    for params in ({"adapter": "orbit_audit"}, {"task": "release_team"}, {"model": "model"}):
+        runs = caller.get("/api/runs", **params).json()["items"]
+        assert [r["slug"] for r in runs] == [world.a_run], params
+    a_store = f"/api/samples/{world.a_sample}/store"
+    assert caller.get(a_store, key=key).status_code == 200
+
+
 def test_own_project_still_works(world: World, caller: Caller):
     run = caller.get(f"/api/runs/{world.a_run}").json()
     assert run["project"] == "default"
