@@ -18,7 +18,7 @@ import pytest
 from inspect_ai.event import InfoEvent, TimelineEvent
 from inspect_ai.log import read_eval_log, read_eval_log_sample, write_eval_log
 
-from cosmos.ingest import adapters
+from cosmos.ingest import adapters, load
 from cosmos.ingest.adapters.inspect_swarm import InspectSwarmAdapter
 from cosmos.ingest.parse import parse_run_dir, parse_sample, read_sample_store
 
@@ -98,6 +98,74 @@ def test_metadata_overrides_grid_names(tmp_path):
     write_eval_log(log, str(tmp_path / "one.eval"))
     run = parse_run_dir(tmp_path / "one.eval")
     assert {(s.scenario, s.condition) for s in run.samples} == {("maths", "v2")}
+
+
+def _variant(dest: Path, *, task_args=None, model=None, task_id=None, samples=None) -> Path:
+    """A copy of the arithmetic x alpha log with other eval settings (or only some of its samples)."""
+    logs = (read_eval_log(str(path)) for path in sorted(INSPECT.glob("*arithmetic*.eval")))
+    log = next(log for log in logs if log.eval.model == "mockllm/alpha")
+    if task_args is not None:
+        log.eval.task_args = task_args
+    log.eval.model = model or log.eval.model
+    log.eval.task_id = task_id or log.eval.task_id
+    if samples is not None:
+        log.samples = [s for s in log.samples if s.id in samples]
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    write_eval_log(log, str(dest))
+    return dest
+
+
+def _cells(run) -> dict[tuple[str, str], list[str]]:
+    cells: dict[tuple[str, str], list[str]] = {}
+    for s in run.samples:
+        cells.setdefault((s.scenario, s.condition), []).append(s.sample_id)
+    return {cell: sorted(ids) for cell, ids in cells.items()}
+
+
+def test_distinct_evals_with_the_same_task_and_short_model_are_kept_apart(tmp_path):
+    _variant(tmp_path / "logs" / "a.eval", task_args={"difficulty": "easy"}, task_id="easy")
+    _variant(
+        tmp_path / "logs" / "b.eval", task_args={"difficulty": "hard"}, model="other/alpha", task_id="hard"
+    )
+    run = parse_run_dir(tmp_path / "logs")
+    assert run.warnings == []
+    assert _cells(run) == {
+        ("arithmetic (difficulty=easy)", "mockllm/alpha"): ["add", "mul"],
+        ("arithmetic (difficulty=hard)", "other/alpha"): ["add", "mul"],
+    }
+    loaded = load._dedupe(run.samples, warnings := [])
+    assert len(loaded) == 4 and warnings == []
+
+
+def test_a_rerun_is_kept_beside_the_first_run_and_a_retry_replaces_it(tmp_path):
+    _variant(tmp_path / "logs" / "1.eval", task_id="first")
+    _variant(tmp_path / "logs" / "2.eval", task_id="second")  # `inspect eval` run again: another eval
+    _variant(
+        tmp_path / "logs" / "3.eval", task_id="first"
+    )  # `inspect eval-retry` (or an eval set) of the first
+    run = parse_run_dir(tmp_path / "logs")
+    assert run.warnings == []
+    cells = _cells(run)
+    assert cells == {
+        ("arithmetic", "alpha"): ["add", "add", "mul", "mul"],
+        ("arithmetic", "alpha (2)"): ["add", "mul"],
+    }
+    warnings: list[str] = []
+    kept = load._dedupe(run.samples, warnings)
+    assert sorted((s.condition, s.eval_file) for s in kept) == [
+        ("alpha", "3.eval"),
+        ("alpha", "3.eval"),
+        ("alpha (2)", "2.eval"),
+        ("alpha (2)", "2.eval"),
+    ]
+    assert len(warnings) == 2 and all("keeping this one" in w for w in warnings)
+
+
+def test_shards_of_one_eval_share_their_cell(tmp_path):
+    _variant(tmp_path / "logs" / "1.eval", task_id="shard-1", samples={"add"})
+    _variant(tmp_path / "logs" / "2.eval", task_id="shard-2", samples={"mul"})
+    run = parse_run_dir(tmp_path / "logs")
+    assert _cells(run) == {("arithmetic", "alpha"): ["add", "mul"]}
 
 
 def test_single_file(tmp_path):

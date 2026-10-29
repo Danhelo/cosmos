@@ -592,7 +592,14 @@ behaviour.
   `logs.json` included) and `single` (one log, uploaded as a file). A `.json` file is a log when it starts like
   one (`{"version": n, "status": ...`); other JSON files are results or findings as before. Outside `mae`,
   `scenario` = the task and `condition` = the model's short name (`openai/gpt-4o` → `gpt-4o`), unless the
-  eval's `metadata.cosmos = {scenario, condition}` says otherwise. A run whose logs (`.eval` and `.json`
+  eval's `metadata.cosmos = {scenario, condition}` says otherwise. Different evals of a run keep different
+  names (`keep_evals_apart`), since the samples of one (scenario, condition, epoch, id) are one sample and a
+  later log's replace an earlier's: a model whose short name another model of the run shares keeps its full
+  name; a task run with different `task_args` is named with them (`arithmetic (level=2)`, at most 80
+  characters of arguments); an eval still named like another whose sample ids it shares, and whose
+  `eval.task_id` differs (a retry, by `inspect eval-retry` or an eval set, keeps the task id and so still
+  replaces), gets `<condition> (2)`, `(3)`, ... in log path order. Shards of one eval (disjoint sample ids)
+  share their cell, and names from `metadata.cosmos` are left as given. A run whose logs (`.eval` and `.json`
   alike, `ParsedRun.logs` counts them) give no sample at all fails ("none of the N log file(s) could be
   parsed"); a re-parse that fails that way keeps a ready run's rows and sets `reindex_error`.
 - **Per-sample reading**: a `.eval` is read header first, then one sample at a time

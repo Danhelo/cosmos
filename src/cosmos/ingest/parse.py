@@ -20,7 +20,9 @@ compact tree whose events are reduced to the fields the web app needs to find th
 from __future__ import annotations
 
 import json
+from collections import defaultdict
 from collections.abc import Callable, Iterable, Iterator, Sequence
+from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -71,6 +73,7 @@ INFO_DESCRIPTION = "Info events from sources no adapter reads, in the order they
 MAX_TIMELINE_NODES = 20_000
 MAX_PANEL_BYTES = 256 * 1024
 MAX_TASK_ARGS_BYTES = 4 * 1024
+MAX_ARGS_LABEL = 80
 STORE_ONLY = frozenset({"events", "messages", "attachments", "timelines"})
 """Sample fields `read_sample_store` skips (timelines refer to events, so they go too)."""
 
@@ -87,18 +90,23 @@ def parse_run_dir(path: str | Path) -> ParsedRun:
         rows, findings = _read_json_files(root, warnings, skip=set(logs))
     samples: list[ParsedSample] = []
     named_by_path = 0
+    gridded: list[GridLog] = []
     for log_path in logs:
         relative = log_path.relative_to(base)
         scenario, condition = _layout(relative)
         try:
-            parsed, by_path = _parse_log(
+            parsed, grid = _parse_log(
                 log_path, scenario, condition, relative.as_posix(), warnings, results=bool(rows)
             )
         except Exception as error:  # noqa: BLE001 - an unreadable file must not hide the rest of the run
             warnings.append(f"{relative.as_posix()}: could not read log: {type(error).__name__}: {error}")
             continue
         samples.extend(parsed)
-        named_by_path += by_path
+        if grid is None:
+            named_by_path += 1
+        else:
+            gridded.append(grid)
+    keep_evals_apart(gridded)
     match_results(samples, rows)
     if rows or (logs and named_by_path == len(logs)):
         layout = "mae"
@@ -132,6 +140,21 @@ def parse_eval_file(
     return parsed
 
 
+@dataclass
+class GridLog:
+    """A log named by its task and model (outside the ma-auto-evals layout), with what tells its eval apart
+    from another's: `keep_evals_apart` renames its samples when another eval of the run has its names."""
+
+    samples: list[ParsedSample]
+    task: str
+    task_args: dict[str, Any]
+    model: str
+    task_id: str
+    """Inspect's id of the eval: a retry (``inspect eval-retry``, an eval set's) keeps it."""
+    named: bool
+    """``metadata.cosmos`` named its samples: they are left as named."""
+
+
 def _parse_log(
     path: Path,
     scenario: str | None,
@@ -140,8 +163,9 @@ def _parse_log(
     warnings: list[str],
     *,
     results: bool,
-) -> tuple[list[ParsedSample], bool]:
-    """The samples of one log, and whether its folders named them (the ma-auto-evals layout).
+) -> tuple[list[ParsedSample], GridLog | None]:
+    """The samples of one log, and how they were named: None when its folders named them (the ma-auto-evals
+    layout), else the `GridLog` that `keep_evals_apart` checks.
 
     ``scenario``/``condition``: from the ``<scenario>/<condition>/`` folders, if any. They name the samples
     when the run has ma-auto-evals ``results`` (no folders: the task and ``default``), or when the scenario
@@ -166,7 +190,13 @@ def _parse_log(
             parsed.append(parse_sample(header, sample, scenario, condition, name, warnings))
         except Exception as error:  # noqa: BLE001
             warnings.append(f"{name}: sample {sample_id} epoch {epoch}: {type(error).__name__}: {error}")
-    return parsed, by_path
+    if by_path:
+        return parsed, None
+    spec = header.eval
+    grid = GridLog(
+        parsed, spec.task, dict(spec.task_args or {}), spec.model, spec.task_id, bool(_cosmos_names(header))
+    )
+    return parsed, grid
 
 
 SampleReader = tuple[Any, int, Callable[[], EvalSample]]
@@ -228,12 +258,60 @@ def read_sample_store(path: str | Path, sample_id: str, epoch: int) -> dict[str,
 def _grid_names(log: EvalLog) -> tuple[str, str]:
     """(scenario, condition) outside the ma-auto-evals layout: the task and the model's short name, unless
     the eval's ``metadata.cosmos`` names them."""
+    named = _cosmos_names(log)
+    return named.get("scenario", log.eval.task), named.get("condition", short_model(log.eval.model))
+
+
+def _cosmos_names(log: EvalLog) -> dict[str, str]:
+    """The ``scenario`` and ``condition`` the eval's ``metadata.cosmos`` gives, if any."""
     override = as_dict(as_dict(log.eval.metadata).get("cosmos"))
-    scenario, condition = override.get("scenario"), override.get("condition")
-    return (
-        scenario if isinstance(scenario, str) and scenario else log.eval.task,
-        condition if isinstance(condition, str) and condition else short_model(log.eval.model),
+    return {
+        key: value
+        for key in ("scenario", "condition")
+        if isinstance(value := override.get(key), str) and value
+    }
+
+
+def keep_evals_apart(logs: Sequence[GridLog]) -> None:
+    """Give different evals of a run different grid names, so that no sample of one replaces another's
+    (samples are one when their scenario, condition, epoch and id are; the later log's win, which is what a
+    retry wants). Logs that ``metadata.cosmos`` names are left alone.
+
+    - a model whose short name another model of the run shares keeps its full name (``openai/gpt-4o``);
+    - a task run with different arguments is named with them (``arithmetic (level=2)``);
+    - an eval still named like another (different ``task_id``: not a retry of it) whose samples it shares,
+      such as a second ``inspect eval`` of the same task and model, gets ``<condition> (2)``, ``(3)``, ...
+      Shards of one eval (disjoint samples) stay together.
+    """
+    gridded = [log for log in logs if not log.named]
+    models: dict[str, set[str]] = defaultdict(set)
+    task_args: dict[str, set[str]] = defaultdict(set)
+    for log in gridded:
+        models[short_model(log.model)].add(log.model)
+        task_args[log.task].add(_args_label(log.task_args))
+    cells: dict[tuple[str, str], list[tuple[str, set[tuple[int, str]]]]] = defaultdict(list)
+    for log in gridded:
+        short = short_model(log.model)
+        condition = log.model if len(models[short]) > 1 else short
+        label = _args_label(log.task_args)
+        scenario = f"{log.task} ({label})" if len(task_args[log.task]) > 1 and label else log.task
+        keys = {(s.epoch, s.sample_id) for s in log.samples}
+        name, n = condition, 1
+        while any(task_id != log.task_id and keys & taken for task_id, taken in cells[(scenario, name)]):
+            n += 1
+            name = f"{condition} ({n})"
+        cells[(scenario, name)].append((log.task_id, keys))
+        for sample in log.samples:
+            sample.scenario, sample.condition = scenario, name
+
+
+def _args_label(task_args: dict[str, Any]) -> str:
+    """``level=2, mode=hard``: a task's arguments as a scenario's suffix (at most MAX_ARGS_LABEL chars)."""
+    label = ", ".join(
+        f"{key}={value if isinstance(value, str) else json.dumps(value, default=str)}"
+        for key, value in sorted(task_args.items())
     )
+    return label if len(label) <= MAX_ARGS_LABEL else f"{label[: MAX_ARGS_LABEL - 1]}…"
 
 
 def short_model(model: str | None) -> str:
