@@ -771,7 +771,7 @@ def main() -> int:
     smoke.check(bool(events["auditor_turns"]), "branch-1 has auditor turns")
 
     smoke.check(
-        [t["name"] for t in sample.get("timelines") or []] == ["auditor"],
+        [t["name"] for t in sample.get("timelines") or []] == ["auditor", "info"],
         "SampleDetail.timelines",
         sample.get("timelines"),
     )

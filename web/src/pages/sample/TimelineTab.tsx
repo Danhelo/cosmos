@@ -31,6 +31,7 @@ async function load(sample: SampleDetail): Promise<{ timelines: Timeline[]; even
  * Inspect timelines saved on the sample. ma-auto-evals registers `auditor`: one lane per branch and one
  * row per auditor wake, each holding the wake's model call, its turn record and the ops it queued.
  * inspect_swarm saves one timeline per member, shown as one run of its model calls, tool calls and records.
+ * The parser adds `info`: info events from sources no adapter reads, which no saved timeline holds.
  */
 export function TimelineTab({ sample }: { sample: SampleDetail }) {
   const state = useAsync(() => load(sample), [sample.id]);
@@ -40,7 +41,9 @@ export function TimelineTab({ sample }: { sample: SampleDetail }) {
         data.timelines.length ? (
           <TimelineView sample={sample} timelines={data.timelines} events={data.events} />
         ) : (
-          <Empty title="No timeline in this log">Audited samples logged by ma-auto-evals after #18 carry an auditor timeline; inspect_swarm samples carry one per member.</Empty>
+          <Empty title="No timeline in this log">
+            Audited samples logged by ma-auto-evals after #18 carry an auditor timeline; inspect_swarm samples carry one per member; info events from other sources make an info timeline.
+          </Empty>
         )
       }
     </Async>
@@ -99,8 +102,14 @@ function FlatLane({ name, span, events, ctx }: { name: string; span: TimelineSpa
           {agent?.status ? <span className="muted small"> · {agent.status}</span> : null}
         </span>
         <span className="muted small">
-          {plural(counts.model, "model call")} · {plural(counts.tool, "tool call")}
-          {counts.tokens ? ` · ${counts.tokens.toLocaleString()} tokens` : ""}
+          {counts.model || counts.tool ? (
+            <>
+              {plural(counts.model, "model call")} · {plural(counts.tool, "tool call")}
+              {counts.tokens ? ` · ${counts.tokens.toLocaleString()} tokens` : ""}
+            </>
+          ) : (
+            plural(events.length, "event")
+          )}
         </span>
       </header>
       <ol className="timeline-rows timeline-flat">

@@ -265,6 +265,54 @@ def test_unknown_info_sources_are_timeline_events_not_warnings():
     assert warnings == []
     nodes = [n for n in _walk(parsed.timelines[0]["root"]) if n.get("source") == "my_harness"]
     assert len(nodes) == 1 and "checkpoint" in nodes[0]["summary"]
+    # it is in a saved timeline, so it is not repeated in the info timeline
+    assert [t["name"] for t in parsed.timelines] == MEMBERS
+
+
+def test_unknown_info_sources_without_a_saved_timeline_get_the_info_timeline():
+    log = next(INSPECT.glob("*capitals*.eval"))
+    header = read_eval_log(str(log), header_only=True)
+    sample = read_eval_log_sample(str(log), "france", 1, resolve_attachments=True)
+    assert not sample.timelines  # a plain Inspect log saves none
+    sample.events.append(InfoEvent(source="my_harness", data={"note": "checkpoint", "step": 3}))
+    sample.events.append(InfoEvent(data="plain text, no source"))
+    warnings: list[str] = []
+    parsed = parse_sample(header, sample, None, None, log.name, warnings)
+    assert warnings == []
+    [timeline] = parsed.timelines
+    assert timeline["name"] == "info" and timeline["description"]
+    root = timeline["root"]
+    assert (root["type"], root["id"], root["name"]) == ("span", "info", "info")
+    assert root["start"] and root["end"] >= root["start"]
+    assert [(n["event"], n["source"], n["summary"]) for n in root["items"]] == [
+        ("info", "my_harness", '{"note": "checkpoint", "step": 3}'),
+        ("info", None, "plain text, no source"),
+    ]
+    assert all(n["type"] == "event" and n["uuid"] and n["at"] for n in root["items"])
+
+
+def test_info_timeline_leaves_out_the_adapters_records_and_avoids_saved_names():
+    header = read_eval_log(str(SWARM_LOG), header_only=True)
+    sample = read_eval_log_sample(str(SWARM_LOG), "answer", 1, resolve_attachments=True)
+    sample.timelines[0].name = "info"
+    sample.events.append(InfoEvent(source="my_harness", data="outside every member"))
+    parsed = parse_sample(header, sample, "swarm_quiz", "swarm", SWARM_LOG.name, [])
+    assert [t["name"] for t in parsed.timelines] == ["info", "react-2", "react-3", "info-2"]
+    # the swarm's own records stay in the member timelines; only the harness's event is added
+    assert [(n["source"], n["summary"]) for n in parsed.timelines[-1]["root"]["items"]] == [
+        ("my_harness", "outside every member")
+    ]
+
+
+def test_orbit_samples_keep_orbits_other_info_events_in_the_info_timeline():
+    run = parse_run_dir(FIXTURES / "rollback")
+    for sample in run.samples:
+        info = next(t for t in sample.timelines if t["name"] == "info")
+        sources = {n["source"] for n in info["root"]["items"]}
+        assert None in sources and "Orbit overview" in sources
+        # channel posts and audit records are read by the orbit and orbit_audit adapters
+        assert not sources & {"orbit.communication", "orbit_audit"}
+    assert run.warnings == []
 
 
 def test_unknown_swarm_records_are_warnings():

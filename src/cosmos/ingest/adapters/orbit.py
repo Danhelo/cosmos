@@ -134,6 +134,7 @@ class OrbitAdapter:
         sample = ctx.sample
         agents = roster(ctx.log, sample)
         ctx.output_agent = output_agent(sample)
+        ctx.sources.add(COMMUNICATION_SOURCE)  # the posts' own records, shown as the posts
         end = store_posts(sample)
         posts = [
             post_message(seq, post, f"agent:{post.get('sender')}", None, []) for seq, post in enumerate(end)

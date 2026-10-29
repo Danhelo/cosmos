@@ -393,6 +393,18 @@ function inspectSample(index: number): MockSampleLike {
     facets: { task, model: `mockllm/${model}` },
     limit_hit: null,
   };
+  // A harness's own info events (no adapter reads them): the parser keeps them as the `info` timeline.
+  const at = (ms: number) => new Date(Date.parse("2026-10-29T18:10:59Z") + ms).toISOString();
+  const info: TimelineEventNode[] =
+    task === "capitals"
+      ? [
+          { type: "event", event: "info", uuid: `info-${id}-1`, at: at(120), source: "my_harness", summary: `{"step": "lookup", "country": "${sampleId}"}` },
+          { type: "event", event: "info", uuid: `info-${id}-2`, at: at(840), source: null, summary: "atlas answered from cache" },
+        ]
+      : [];
+  const timelines: Timeline[] = info.length
+    ? [{ name: "info", description: "Info events from sources no adapter reads, in the order they were logged", root: { type: "span", id: "info", name: "info", span_type: null, start: info[0]!.at, end: info[info.length - 1]!.at, items: info } }]
+    : [];
   return {
     summary,
     detail: {
@@ -403,7 +415,7 @@ function inspectSample(index: number): MockSampleLike {
       results: null,
       branches: [{ key: "branch-0", index: 0, parent: null, fork_revision: null, fork_reason: "", status: "completed", reason: "", revisions: 0, messages: chat.length }],
       seat: null,
-      timelines: [],
+      timelines: timelines.map((t) => ({ name: t.name, description: t.description })),
       facets: { task, model: `mockllm/${model}`, model_roles: {}, solver: task === "capitals" ? "use_tools, generate" : "generate", tags: ["fixture"], task_args: task === "arithmetic" ? { level: 1 } : {}, eval_set_id: "XyZ3evalset", run_id: `run-${model}` },
       panels: [],
       metrics: {},
@@ -411,7 +423,7 @@ function inspectSample(index: number): MockSampleLike {
     },
     chat,
     agent: [],
-    timelines: [],
+    timelines,
   };
 }
 

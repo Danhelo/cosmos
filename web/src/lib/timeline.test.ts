@@ -68,6 +68,7 @@ describe("timeline helpers", () => {
     expect(long.endsWith("…")).toBe(true);
     expect(long.length).toBeLessThan(120);
     expect(eventLabel(ev({}))).toBe("info");
+    expect(eventLabel(ev({ source: null, summary: "Starting experiment" }))).toBe("info · Starting experiment");
     expect(eventLabel(ev({ source: "inspect_swarm", summary: "react-2 submitted", member: "react-2" }))).toBe("swarm · react-2 submitted");
   });
 

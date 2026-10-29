@@ -98,6 +98,7 @@ class InspectSwarmAdapter:
         out.panels += panels
         out.metrics.update(_metrics(metrics))
         ctx.annotators.append(_annotate)
+        ctx.sources.add(SOURCE)
 
     def _records(self, ctx: SampleContext) -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
         """The three records, from the store first, else from their info events; and what the ``result``

@@ -102,6 +102,7 @@ class OrbitAuditAdapter:
         )
         ctx.record_branch.update(walk.record_branch)
         ctx.annotators.append(lambda event: _annotate(event, walk.record_branch))
+        ctx.sources.update((SOURCE, orbit.COMMUNICATION_SOURCE))
         ctx.label = _tagged
 
 

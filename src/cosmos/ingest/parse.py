@@ -64,6 +64,9 @@ __all__ = [
 DEFAULT_CONDITION = "default"
 SKIPPED_TIMELINES = frozenset({"default"})
 """Inspect's own view of the whole transcript, which the Transcript tab already shows."""
+INFO_TIMELINE = "info"
+SUMMARY_CHARS = 160
+INFO_DESCRIPTION = "Info events from sources no adapter reads, in the order they were logged"
 MAX_TIMELINE_NODES = 20_000
 MAX_PANEL_BYTES = 256 * 1024
 MAX_TASK_ARGS_BYTES = 4 * 1024
@@ -410,6 +413,8 @@ def _models(log: EvalLog, sample: EvalSample) -> dict[str, Any]:
 
 # ------------------------------------------------------------------ timelines
 def _timelines(ctx: SampleContext) -> list[dict[str, Any]]:
+    """The timelines saved on the sample (but Inspect's ``default``), then the ``info`` timeline when info
+    events from a source no adapter reads are in none of them."""
     timelines = []
     for timeline in ctx.sample.timelines or []:
         if timeline.name in SKIPPED_TIMELINES:
@@ -423,7 +428,51 @@ def _timelines(ctx: SampleContext) -> list[dict[str, Any]]:
         if budget[0] < 0:
             ctx.warn(f"timeline {timeline.name!r} has over {MAX_TIMELINE_NODES} nodes; the rest is cut")
         timelines.append({"name": timeline.name, "description": timeline.description, "root": root})
+    if (info := _info_timeline(ctx, timelines)) is not None:
+        timelines.append(info)
     return timelines
+
+
+def _info_timeline(ctx: SampleContext, kept: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """Info events from sources no adapter reads (a harness's own ``transcript().info()``) that no kept
+    timeline holds, in the order they were logged: a plain Inspect log saves no timeline, and Inspect's
+    ``default`` one is left out, so without this they would be shown nowhere."""
+    shown = {node.get("uuid") for timeline in kept for node in _nodes(timeline["root"])}
+    events = [
+        event
+        for event in ctx.sample.events
+        if event.event == "info"
+        and getattr(event, "source", None) not in ctx.sources
+        and (event.uuid is None or event.uuid not in shown)
+    ]
+    if not events:
+        return None
+    if len(events) > MAX_TIMELINE_NODES:
+        ctx.warn(f"{len(events)} info events for the info timeline; only the first {MAX_TIMELINE_NODES} kept")
+        events = events[:MAX_TIMELINE_NODES]
+    items = [_timeline_event(event, ctx.annotators) for event in events]
+    times = [item["at"] for item in items if item["at"]]
+    taken = {timeline["name"] for timeline in kept}
+    name, n = INFO_TIMELINE, 1
+    while name in taken:  # a saved timeline of that name
+        n += 1
+        name = f"{INFO_TIMELINE}-{n}"
+    root = {
+        "type": "span",
+        "id": name,
+        "name": name,
+        "span_type": None,
+        "start": min(times, default=None),
+        "end": max(times, default=None),
+        "items": items,
+    }
+    return {"name": name, "description": INFO_DESCRIPTION, "root": root}
+
+
+def _nodes(node: dict[str, Any]) -> Iterator[dict[str, Any]]:
+    yield node
+    for child in (*node.get("items", ()), *node.get("branches", ())):
+        yield from _nodes(child)
 
 
 Annotator = Callable[[Any], dict[str, Any] | None]
@@ -475,8 +524,9 @@ def _timeline_event(event: Any, annotators: Sequence[Annotator]) -> dict[str, An
                 node.update(fields)
                 break
         else:  # a source no adapter knows: kept as a plain event
+            data = getattr(event, "data", None)
             node["source"] = getattr(event, "source", None)
-            node["summary"] = brief(getattr(event, "data", None))
+            node["summary"] = data[:SUMMARY_CHARS] if isinstance(data, str) else brief(data)
     elif event.event == "model":
         node["model"] = event.model
         usage = event.output.usage if event.output else None

@@ -50,6 +50,9 @@ class SampleContext:
     """Event uuid of a framework record -> the branch it was attributed to (orbit_audit)."""
     annotators: list[Callable[[Any], dict[str, Any] | None]] = field(default_factory=list)
     """Extra fields for an info event's timeline node, from the adapter that knows its source."""
+    sources: set[str] = field(default_factory=set)
+    """Info event sources whose events an adapter read as its framework's records. Info events from any
+    other source are generic: no saved timeline holding them, they go to the ``info`` timeline."""
     _events: list[tuple[Scope, Any]] | None = None
 
     @property

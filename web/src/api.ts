@@ -282,7 +282,10 @@ export interface SampleDetail extends Omit<SampleSummary, "branches"> {
   branches: BranchSummary[];
   /** The agent whose seat the auditor holds, when known. */
   seat?: string | null;
-  /** Inspect timelines saved on the sample (ma-auto-evals registers `auditor`); fetched with `api.timelines`. */
+  /**
+   * Inspect timelines saved on the sample (ma-auto-evals registers `auditor`), then `info` when info events
+   * from sources no adapter reads are in none of them; fetched with `api.timelines`.
+   */
   timelines?: TimelineInfo[];
   panels?: Panel[];
   /** Numbers the adapters derive, by dotted name (`swarm.tokens`, `orbit_audit.branches`). */
@@ -317,8 +320,8 @@ export interface TimelineEventNode {
   function?: string;
   /**
    * An info event's source and a one-line summary: for inspect_swarm, what happened (`sent on
-   * shared_memory`, `react-2 submitted`) and the member it concerns; for a source no adapter knows, the
-   * start of its data.
+   * shared_memory`, `react-2 submitted`) and the member it concerns; for a source no adapter knows (or
+   * none), the start of its data.
    */
   source?: string | null;
   summary?: string;

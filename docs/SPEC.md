@@ -577,8 +577,13 @@ behaviour.
   metadata, store keys, event sources) and `apply(ctx, out)`. They run in the order `orbit`, `orbit_audit`,
   `inspect_swarm`, `agents`; several can apply to one sample. An exception inside an adapter is a warning
   naming it (`adapter <name> failed: ...`) and the sample keeps what the others produced.
-- **Info events**: an unknown `source` is kept as a timeline event (`source` and a `summary`, the start of its
-  data), never a warning. Unknown records from a known source (`orbit_audit`, `inspect_swarm`) are warnings.
+- **Info events**: an unknown `source` is kept as a timeline event (`source` and a `summary`: a text's start,
+  else the start of its JSON), never a warning. Unknown records from a known source (`orbit_audit`,
+  `inspect_swarm`) are warnings. Info events from sources no adapter that read the sample reads (an Orbit
+  sample's `orbit.communication`, orbit_audit's and inspect_swarm's records are read; a missing `source` is
+  not) that no kept timeline holds go to one more timeline, `info` (`info-2`, ... when a saved timeline has
+  that name): a span of those events in the order they were logged. Without it a plain Inspect log, which
+  saves no timeline, would show them nowhere, since Inspect's `default` timeline is left out.
 - **Run layouts** (`ParsedRun.layout`): `mae` (`<scenario>/<condition>/*.eval`, or any run with results
   rows), `inspect` (any folder of Inspect logs, `.eval` or `.json`, nested or flat, eval sets with
   `logs.json` included) and `single` (one log, uploaded as a file). A `.json` file is a log when it starts like
@@ -676,7 +681,8 @@ behaviour.
   grouped by prefix, and a **Store** block listing keys, each loading its value on click.
 - Timeline tab: a swarm member's timeline (a chain of single spans down to the member's agent span) is one
   run of model calls, tool calls and swarm events, ordered by when each began, with span markers and state
-  changes left out.
+  changes left out. The `info` timeline reads the same way, one row per event (`info · <source> ·
+  <summary>`), its header counting events.
 - Run page and runs list: adapter badges; the samples grid is "Task × Model" for `inspect` and `single` runs
   ("Scenario × Condition" for `mae`); the runs list (`/p/:project`) filters by framework (`?adapter=`).
   Sample page: a badge for the limit that stopped the sample. The spec's per-project grid labels

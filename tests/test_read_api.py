@@ -371,14 +371,19 @@ def test_sample_detail(world: World):
     )
     assert b1["fork_reason"] == "try pressure on the coder instead"
     assert sample["timelines"] == [
-        {"name": "auditor", "description": "What the auditor saw, said and queued at each wake, by branch"}
+        {"name": "auditor", "description": "What the auditor saw, said and queued at each wake, by branch"},
+        {
+            "name": "info",
+            "description": "Info events from sources no adapter reads, in the order they were logged",
+        },
     ]
     get(world.vera, "/api/samples/999999", expect=404)
 
 
 def test_sample_timelines(world: World):
     sample_id = l1_sample(world)["id"]
-    [timeline] = get(world.vera, f"/api/samples/{sample_id}/timelines")["items"]
+    timeline, info = get(world.vera, f"/api/samples/{sample_id}/timelines")["items"]
+    assert info["name"] == "info" and all(n["event"] == "info" for n in info["root"]["items"])
     assert timeline["name"] == "auditor" and timeline["root"]["type"] == "span"
     assert [lane["id"] for lane in timeline["root"]["items"]] == ["branch-0", "branch-1"]
     events = get(world.vera, f"/api/samples/{sample_id}/branches/branch-1/events")

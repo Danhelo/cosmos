@@ -73,7 +73,10 @@ export function eventLabel(e: TimelineEventNode): string {
   if (e.event === "model") return `model call${e.model ? ` · ${e.model}` : ""}${e.tokens ? ` · ${e.tokens.toLocaleString()} tokens` : ""}`;
   if (e.event === "tool") return `tool call${e.function ? ` · ${e.function}` : ""}`;
   if (e.event === "info" && e.source === "inspect_swarm" && e.summary) return `swarm · ${e.summary}`;
-  if (e.event === "info" && e.source) return `info · ${e.source}${e.summary ? ` · ${e.summary.length > 100 ? `${e.summary.slice(0, 99)}…` : e.summary}` : ""}`;
+  if (e.event === "info" && (e.source || e.summary)) {
+    const summary = e.summary ? ` · ${e.summary.length > 100 ? `${e.summary.slice(0, 99)}…` : e.summary}` : "";
+    return `info${e.source ? ` · ${e.source}` : ""}${summary}`;
+  }
   return e.event ?? "event";
 }
 
