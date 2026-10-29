@@ -11,6 +11,7 @@ import respx
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 
+import cosmos
 from cosmos import auth
 from cosmos.config import Settings
 from cosmos.models import ApiToken, ProjectInvite, ProjectMember, ProjectRepo, User, WebSession
@@ -96,6 +97,9 @@ def test_callback_with_repo_access_creates_session(repo_client: TestClient, db, 
         "projects": [{"slug": "default", "name": "default", "role": "uploader"}],
         "project_creation": "approval",
         "pending_requests": None,
+        "version": cosmos.__version__,
+        "feedback_updates": 0,
+        "new_feedback": None,
     }
     user = db.scalar(select(User).where(User.login == "octo"))
     assert user.gh_token_enc and "gho_secret_token" not in user.gh_token_enc
