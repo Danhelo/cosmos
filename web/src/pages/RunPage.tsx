@@ -8,6 +8,7 @@ import { Async, Empty, ErrorBox } from "../components/States";
 import { useAsync, useDocumentTitle, useEnterProject, useMe } from "../hooks";
 import { adapterBadges, chipNames, gridAxes, gridValue, limitLabel } from "../lib/adapters";
 import { formatBytes, formatDate, plural, pretty, truncate } from "../lib/format";
+import { ciLabel } from "../lib/github";
 import { projectPath } from "../lib/projects";
 import { provenance } from "../lib/provenance";
 import { breakable } from "../lib/wrap";
@@ -177,6 +178,19 @@ function PinButton({ run, onChange }: { run: RunDetail; onChange: () => void }) 
   );
 }
 
+/** The GitHub Actions run that uploaded `run`, linked to it on GitHub. */
+function CiSourceLink({ run }: { run: RunDetail }) {
+  const label = ciLabel(run.source);
+  const url = run.source?.via === "ci" ? run.source.url : null;
+  return url ? (
+    <a href={url} target="_blank" rel="noopener noreferrer">
+      {label}
+    </a>
+  ) : (
+    <>{label}</>
+  );
+}
+
 function RunBody({ run, reload }: { run: RunDetail; reload: () => void }) {
   const me = useMe();
   useEnterProject(run.project);
@@ -201,6 +215,7 @@ function RunBody({ run, reload }: { run: RunDetail; reload: () => void }) {
     ["Commit", run.sha ? <Link className="mono" to={runs(`?pr=${run.pr ?? ""}&sha=${run.sha}`)}>{run.short_sha ?? run.sha.slice(0, 7)}</Link> : "–"],
     ["Branch", run.branch ?? "–"],
     ["Uploader", run.uploader ?? "–"],
+    ...(ciLabel(run.source) ? ([["Via", <CiSourceLink key="via" run={run} />]] as [string, ReactNode][]) : []),
     ["Uploaded", formatDate(run.created_at)],
     ["Size", formatBytes(run.bytes)],
     ...provenance(run.manifest).map(([k, v]): [string, ReactNode] => [k, k === "Working tree" && v !== "clean" ? <strong className="warn-text">{v}</strong> : v]),

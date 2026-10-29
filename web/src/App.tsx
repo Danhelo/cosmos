@@ -7,6 +7,7 @@ import { MeContext, ProjectContext, ReloadMeContext, useAsync, useCurrentProject
 import { loadLastProject, pickProject, projectFromPath, projectPath, roleIn, saveLastProject } from "./lib/projects";
 import { AdminPage } from "./pages/AdminPage";
 import { AdminProjectsPage } from "./pages/AdminProjectsPage";
+import { GitHubSetupPage } from "./pages/GitHubSetupPage";
 import { HomePage } from "./pages/HomePage";
 import { InterventionsPage } from "./pages/InterventionsPage";
 import { NotFound } from "./pages/NotFound";
@@ -80,6 +81,7 @@ export function App() {
                 <Route path="settings/:tab" element={<ProjectSettingsPage />} />
               </Route>
               <Route path="projects/new" element={<RequestProjectPage />} />
+              <Route path="github/setup" element={<GitHubSetupPage />} />
               <Route path="runs/:slug" element={<RunPage />} />
               <Route path="samples/:id" element={<SamplePage />} />
               <Route path="interventions" element={<ToCurrentProject page="interventions" />} />

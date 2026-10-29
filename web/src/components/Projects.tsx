@@ -58,6 +58,18 @@ export function UsageBar({ bytes, quota, compact = false }: { bytes: number; quo
   );
 }
 
+/** GitHub's repository glyph. */
+export function RepoIcon() {
+  return (
+    <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" className="repo-icon">
+      <path
+        fill="currentColor"
+        d="M2 2.5A2.5 2.5 0 0 1 4.5 0h8.75a.75.75 0 0 1 .75.75v12.5a.75.75 0 0 1-.75.75h-2.5a.75.75 0 0 1 0-1.5h1.75v-2h-8a1 1 0 0 0-.71 1.71.75.75 0 0 1-1.07 1.05A2.5 2.5 0 0 1 2 11.5Zm10.5-1h-8a1 1 0 0 0-1 1v6.71A2.5 2.5 0 0 1 4.5 9h8ZM5 12.25a.25.25 0 0 1 .25-.25h3.5a.25.25 0 0 1 .25.25v3.25a.25.25 0 0 1-.4.2l-1.45-1.09a.25.25 0 0 0-.3 0L5.4 15.7a.25.25 0 0 1-.4-.2Z"
+      />
+    </svg>
+  );
+}
+
 /** "Project / ..." breadcrumb start for pages outside /p/ (runs and samples keep global URLs). */
 export function ProjectCrumb({ slug }: { slug: string | undefined }) {
   const me = useMe();

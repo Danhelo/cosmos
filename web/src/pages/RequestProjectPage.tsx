@@ -1,11 +1,12 @@
 import { useState, type FormEvent } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { api, type ProjectRequest } from "../api";
 import { Feedback, useAction } from "../components/Forms";
 import { ProjectAvatar, RequestStatusBadge } from "../components/Projects";
 import { Async, Loading } from "../components/States";
 import { useAsync, useDocumentTitle, useMe, useReloadMe, type AsyncState } from "../hooks";
 import { formatDate, timeAgo } from "../lib/format";
+import { readPrefill } from "../lib/github";
 import { gbToBytes, isSiteAdmin, parseRepos, projectPath, slugify, slugProblem } from "../lib/projects";
 
 const REASON_MAX = 2000;
@@ -74,6 +75,8 @@ export function RequestProjectPage() {
   const me = useMe();
   const reloadMe = useReloadMe();
   const navigate = useNavigate();
+  const [params] = useSearchParams();
+  const [prefill] = useState(() => readPrefill(params));
   const siteAdmin = isSiteAdmin(me);
   const mode = me?.project_creation;
   const direct = siteAdmin;
@@ -85,7 +88,7 @@ export function RequestProjectPage() {
   const [slug, setSlug] = useState("");
   const [slugEdited, setSlugEdited] = useState(false);
   const [description, setDescription] = useState("");
-  const [reposText, setReposText] = useState("");
+  const [reposText, setReposText] = useState(prefill.repos.join("\n"));
   const [reason, setReason] = useState("");
   const [quota, setQuota] = useState("");
   const [touched, setTouched] = useState(false);
@@ -104,7 +107,9 @@ export function RequestProjectPage() {
     event.preventDefault();
     setTouched(true);
     if (!valid) return;
-    const body = { slug: effectiveSlug, name: name.trim(), description: description.trim(), repos };
+    // The setup page's installation, while the repositories are still the ones it offered.
+    const fromInstallation = prefill.installationId !== null && repos.every((r) => prefill.repos.some((p) => p.toLowerCase() === r.toLowerCase()));
+    const body = { slug: effectiveSlug, name: name.trim(), description: description.trim(), repos, installation_id: fromInstallation ? prefill.installationId : null };
     if (direct) {
       let created = "";
       const ok = await submit.run(async () => {
@@ -154,6 +159,11 @@ export function RequestProjectPage() {
         ) : null}
       </div>
 
+      {prefill.installationId !== null && !blocked ? (
+        <div className="notice" role="note">
+          The repositories come from the cosmos GitHub App installation you just set up. Once the project exists, their workflows can upload runs without a stored token.
+        </div>
+      ) : null}
       {blocked ? (
         <div className="notice" role="note">
           On this server only site admins create projects. Ask one to set up a project for your team, or ask a project admin to invite <code>{me.login}</code>.
