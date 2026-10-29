@@ -16,7 +16,7 @@ from typing import Annotated, Any, Literal
 
 import httpx
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Query, Response
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, ValidationError
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session, joinedload
 
@@ -115,10 +115,12 @@ class RepoBody(BaseModel):
 
 
 class RepoCIPatch(BaseModel):
-    upload: bool | None = None
-    check_run: bool | None = None
-    comment: bool | None = None
-    pin_on_merge: bool | None = None
+    model_config = ConfigDict(extra="forbid")
+
+    upload: StrictBool | None = None
+    check_run: StrictBool | None = None
+    comment: StrictBool | None = None
+    pin_on_merge: StrictBool | None = None
 
 
 class RepoPatch(BaseModel):

@@ -199,6 +199,19 @@ def test_oauth_mode_keeps_v1(make_app, settings, github):
     assert parse_qs(urlparse(response.headers["location"]).query)["scope"] == ["repo"]
 
 
+def test_empty_variables_mean_the_defaults(monkeypatch):
+    """deploy/docker-compose.yml passes `${COSMOS_GITHUB_AUTH:-}`: empty is unset, not an invalid mode."""
+    monkeypatch.setenv("COSMOS_DEV_LOGIN", "true")
+    monkeypatch.setenv("COSMOS_GITHUB_AUTH", "")
+    monkeypatch.setenv("COSMOS_GITHUB_APP_PRIVATE_KEY_FILE", " ")
+    monkeypatch.setenv("COSMOS_OIDC_ISSUER", "")
+    loaded = Settings()
+    assert loaded.github_auth is None and loaded.github_app_private_key_file is None
+    assert loaded.oidc_issuer == "https://token.actions.githubusercontent.com"
+    monkeypatch.setenv("COSMOS_GITHUB_AUTH", "oauth")
+    assert Settings().github_auth == "oauth"
+
+
 # --- the repo-access check ------------------------------------------------------------------
 
 
@@ -346,6 +359,17 @@ def test_a_delivery_that_fails_is_recorded_and_the_rest_still_run(app_client, ap
     assert rows["bad"].error == "RuntimeError: boom" and rows["bad"].processed_at is not None
     assert rows["good"].error is None and links(db) == {"org/evals": (False, INSTALLATION)}
 
+    # GitHub's "Redeliver" sends the same delivery id: the failed one is handled again, the good one is not.
+    monkeypatch.setitem(webhooks.HANDLERS, "repository", webhooks.on_repository)
+    again = deliver(app_client, "repository", {"action": "renamed"}, delivery="bad")
+    assert again.json() == {"status": "queued"}
+    good = deliver(app_client, "installation", installation_payload("suspend"), delivery="good")
+    assert good.json() == {"status": "duplicate"}
+    run_worker(app_settings, once=True)
+    db.expire_all()
+    bad = db.get(GitHubDelivery, "bad")
+    assert bad is not None and bad.error is None and bad.processed_at is not None
+
 
 def ci_run(db: Session, slug: str, pr: int, *, repository_id: int = 11, status: str = "ready") -> Run:
     commit = Commit(project_id=1, sha=slug.ljust(40, "0"), short_sha=slug[:7], pr=pr)
@@ -490,10 +514,8 @@ def test_repo_ci_settings(admin_client: TestClient, viewer_client: TestClient, d
         "items"
     ][0]["ci"] == {"upload": False, "check_run": True, "comment": True, "pin_on_merge": False}
     assert admin_client.patch(path, json={"full_name": "org/nope", "ci": {}}).status_code == 404
-    assert (
-        admin_client.patch(path, json={"full_name": "org/evals", "ci": {"upload": "maybe"}}).status_code
-        == 422
-    )
+    for bad in ({"upload": "maybe"}, {"upload": "true"}, {"upload": 1}, {"deploy": True}):
+        assert admin_client.patch(path, json={"full_name": "org/evals", "ci": bad}).status_code == 422, bad
     assert (
         viewer_client.patch(path, json={"full_name": "org/evals", "ci": {"upload": True}}).status_code == 403
     )

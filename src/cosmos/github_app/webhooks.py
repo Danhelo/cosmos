@@ -2,7 +2,7 @@
 
 A delivery is accepted only with a configured secret and a matching `X-Hub-Signature-256` (compared in
 constant time). Each `X-GitHub-Delivery` id is kept (the newest 10,000), so a redelivery is not handled
-twice. The endpoint answers 202 and queues a `github_event` job; the worker handles the waiting deliveries
+twice, unless handling it failed the first time. The endpoint answers 202 and queues a `github_event` job; the worker handles the waiting deliveries
 in the order they arrived. Handlers change only the database; GitHub calls they need (a check run asked
 to run again) are queued as `github_check` jobs.
 
@@ -19,7 +19,7 @@ import logging
 from collections.abc import Callable
 from typing import Any
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -45,18 +45,28 @@ def signature_ok(secret: str, body: bytes, header: str | None) -> bool:
 
 
 def record(db: Session, delivery: str, event: str, payload: dict[str, Any]) -> bool:
-    """Keep the delivery and queue its handling (committed). False for a delivery id seen before."""
+    """Keep the delivery and queue its handling (committed). False for a delivery id seen before, unless
+    handling it failed: GitHub's "Redeliver" sends the same id, and that one is handled again."""
     action = payload.get("action")
+    statement = insert(GitHubDelivery).values(
+        id=delivery,
+        event=event,
+        action=action if isinstance(action, str) else None,
+        payload=payload,
+    )
     inserted = db.scalar(
-        insert(GitHubDelivery)
-        .values(
-            id=delivery,
-            event=event,
-            action=action if isinstance(action, str) else None,
-            payload=payload,
-        )
-        .on_conflict_do_nothing(index_elements=["id"])
-        .returning(GitHubDelivery.seq)
+        statement.on_conflict_do_update(
+            index_elements=["id"],
+            set_={
+                "event": statement.excluded.event,
+                "action": statement.excluded.action,
+                "payload": statement.excluded.payload,
+                "received_at": func.now(),
+                "processed_at": None,
+                "error": None,
+            },
+            where=GitHubDelivery.error.is_not(None),
+        ).returning(GitHubDelivery.seq)
     )
     if inserted is None:
         db.rollback()
@@ -75,7 +85,7 @@ def record(db: Session, delivery: str, event: str, payload: dict[str, Any]) -> b
 
 def process_deliveries(db: Session) -> int:
     """Handle the deliveries waiting, oldest first; each one in its own transaction. A delivery that fails
-    is marked with its error and not tried again (GitHub can redeliver it by hand). Returns how many."""
+    is marked with its error and not tried again, until GitHub redelivers it (`record`). Returns how many."""
     handled = 0
     while True:
         rows = db.scalars(
