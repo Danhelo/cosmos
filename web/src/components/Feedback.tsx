@@ -166,7 +166,8 @@ function FeedbackDialog({ open, opened, onClose, onClosed }: { open: boolean; op
 
   const page = useRef({ location, slug, version: me?.version });
   page.current = { location, slug, version: me?.version };
-  useEffect(() => {
+  // A layout effect, so the dialog never shows the previous page's details, even for a frame.
+  useLayoutEffect(() => {
     if (!opened) return;
     const { location: at, slug: project, version } = page.current;
     setContext(collectContext(pageContext(at, project, factsFor(at.pathname)), environment(version)));
