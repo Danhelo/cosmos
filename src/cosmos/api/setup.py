@@ -178,7 +178,7 @@ def claim(body: Claim, request: Request, response: Response, db: DbSession, sett
     user = _caller(request, db, settings)
     if not setup.claim(db, settings, body.code):
         db.rollback()
-        raise HTTPException(403, "wrong or expired setup code (restart the server to print a new one)")
+        raise HTTPException(403, "wrong or expired setup code (`cosmos setup-code` prints a new one)")
     if user is not None:
         setup.promote(db, user)
         db.commit()

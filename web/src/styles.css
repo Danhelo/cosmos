@@ -3934,6 +3934,23 @@ a.chip:hover {
 .setup-step-waiting .setup-step-title {
   color: var(--muted);
 }
+.setup-commands {
+  list-style: none;
+  margin: 0 0 12px;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.setup-commands li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 12px;
+}
+.setup-commands li > .muted {
+  min-width: 9.5em;
+}
 .setup-code-form input {
   flex: 1 1 220px;
   max-width: 280px;

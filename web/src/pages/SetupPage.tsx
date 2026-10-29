@@ -72,9 +72,19 @@ function ClaimStep({ state, onState }: { state: SetupState; onState: (s: SetupSt
   return (
     <>
       <p className="small muted form-intro">
-        This server has no site admin yet. When it started, it printed a one-time setup code to its log, for example in{" "}
-        <Command text="docker compose logs web" />. The code works once and expires after 24 hours; <Command text="cosmos setup-code" /> prints a new one.
+        This server has no site admin yet. When it started, it printed a one-time setup code to its log. The code works once and
+        expires after 24 hours.
       </p>
+      <ul className="setup-commands small">
+        <li>
+          <span className="muted">Read the log</span>
+          <Command text="docker compose logs web" />
+        </li>
+        <li>
+          <span className="muted">Or print a new code</span>
+          <Command text="cosmos setup-code" />
+        </li>
+      </ul>
       <form className="inline-form setup-code-form" onSubmit={submit}>
         <label htmlFor="setup-code" className="sr-only">
           Setup code

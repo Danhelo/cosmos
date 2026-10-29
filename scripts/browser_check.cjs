@@ -243,6 +243,7 @@ async function setupPage(page, ids, timings, name) {
   if (await manifest.count()) await manifest.locator("summary").click();
   const wide = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
   if (wide > 0) throw new Error(`/setup scrolls sideways by ${wide}px`);
+  await page.evaluate(() => window.scrollTo(0, 0)); // keeps the sticky header at the top of the full-page shot
   await page.screenshot({ path: path.join(OUT, `setup-admin-${name}.png`), fullPage: true });
 
   const anon = await page.context().browser().newContext({
