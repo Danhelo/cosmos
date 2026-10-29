@@ -1,4 +1,5 @@
 import type { AuditorTurn, Intervention, Message } from "../api";
+import { parseRangeHash } from "./ranges";
 
 /**
  * The message an event at `revision` is best shown against: the first message posted at or after it,
@@ -99,7 +100,7 @@ export function interleave(messages: Message[], interventions: Intervention[], t
   return out;
 }
 
+/** The message a `#msg-<seq>` link points at; for a range link (`#msg-12-18`) its first message. */
 export function parseMessageHash(hash: string): number | null {
-  const m = /^#msg-(\d+)$/.exec(hash);
-  return m ? Number(m[1]) : null;
+  return parseRangeHash(hash)?.from ?? null;
 }

@@ -444,6 +444,30 @@ export interface DiffResult {
   interventions: Intervention[];
 }
 
+/** One side of a comparison: the sample (as in a run's sample list) and the branch compared. */
+export interface CompareSide extends SampleSummary {
+  branch: string;
+}
+
+/**
+ * Any two transcripts side by side (`/api/compare/samples`), aligned like the branch diff. `a` and `b` are
+ * `<sample id>:<branch key>`; two samples share no fork, so `fork_revision` is null and each side lists the
+ * applied ops that shaped its own transcript.
+ */
+export interface CompareResult extends Omit<DiffResult, "interventions" | "fork_revision"> {
+  kind: MessageKind;
+  agent: string | null;
+  fork_revision: null;
+  interventions: { a: Intervention[]; b: Intervention[] };
+  samples: { a: CompareSide; b: CompareSide };
+}
+
+/** How to run a run, or one sample, again: shell lines in order, and what to know first. */
+export interface Reproduce {
+  lines: string[];
+  notes: string[];
+}
+
 export interface AuditRow extends Intervention {
   project: string;
   run_slug: string;
@@ -480,7 +504,8 @@ export interface SearchResult {
 export interface Comment {
   id: number;
   author: { login: string; avatar_url: string | null };
-  target_type: "run" | "sample" | "branch" | "message";
+  /** `range`: messages `<from>` to `<to>` of a branch, `target_id` `<sample id>:<branch key>:<from>-<to>`. */
+  target_type: "run" | "sample" | "branch" | "message" | "range";
   target_id: string;
   run_slug: string | null;
   project?: string;
@@ -652,6 +677,10 @@ export const api = {
   /** One value of the sample's Inspect store, as raw JSON (at most 1 MB; never one with a secret). */
   storeValue: (id: number | string, key: string) => get<unknown>(`/api/samples/${id}/store`, { key }),
   diff: (id: number | string, query: Query) => get<DiffResult>(`/api/samples/${id}/diff`, query),
+  /** `a` and `b`: `<sample id>` (its adopted branch) or `<sample id>:<branch key>`. */
+  compare: (query: { a: string; b: string; kind?: MessageKind; agent?: string | null }) => get<CompareResult>("/api/compare/samples", query),
+  runReproduce: (slug: string) => get<Reproduce>(`/api/runs/${enc(slug)}/reproduce`),
+  sampleReproduce: (id: number | string) => get<Reproduce>(`/api/samples/${id}/reproduce`),
 
   interventions: (query: Query) => get<AuditPage>("/api/interventions", query),
   search: (query: Query) => get<SearchResult>("/api/search", query),

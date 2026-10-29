@@ -1,0 +1,172 @@
+// Keyboard shortcuts (docs/SPEC.md "v2: Reading tools"): which keys there are, what they do, and the pure
+// parts of handling them. `components/Shortcuts.tsx` listens for keys and runs the handlers pages register.
+
+export type Action =
+  | "message.next"
+  | "message.prev"
+  | "event.next"
+  | "event.prev"
+  | "branch.prev"
+  | "branch.next"
+  | "sample.next"
+  | "search"
+  | "comment"
+  | "highlight"
+  | "go.run"
+  | "go.search"
+  | "go.interventions"
+  | "help";
+
+export type ShortcutGroup = "Transcript" | "Samples" | "Go to" | "Help";
+
+export interface Shortcut {
+  /** What to press: each entry is one key, or a key sequence written with a space (`g r`). */
+  keys: string[];
+  action: Action;
+  label: string;
+  group: ShortcutGroup;
+}
+
+/** Every shortcut, in the order the `?` overlay lists them. */
+export const SHORTCUTS: Shortcut[] = [
+  { keys: ["j", "k"], action: "message.next", label: "Next / previous message", group: "Transcript" },
+  { keys: ["n", "p"], action: "event.next", label: "Next / previous auditor event or intervention", group: "Transcript" },
+  { keys: ["[", "]"], action: "branch.prev", label: "Previous / next branch", group: "Transcript" },
+  { keys: ["c"], action: "comment", label: "Comment on the focused message (or the selected range)", group: "Transcript" },
+  { keys: ["h"], action: "highlight", label: "Highlight the selected text", group: "Transcript" },
+  { keys: ["e"], action: "sample.next", label: "Next sample in the run grid with the same health level", group: "Samples" },
+  { keys: ["/"], action: "search", label: "Focus search", group: "Go to" },
+  { keys: ["g r"], action: "go.run", label: "Go to the run", group: "Go to" },
+  { keys: ["g s"], action: "go.search", label: "Go to search", group: "Go to" },
+  { keys: ["g i"], action: "go.interventions", label: "Go to interventions", group: "Go to" },
+  { keys: ["?"], action: "help", label: "Show or hide this help", group: "Help" },
+];
+
+const SINGLE: Record<string, Action> = {
+  j: "message.next",
+  k: "message.prev",
+  n: "event.next",
+  p: "event.prev",
+  "[": "branch.prev",
+  "]": "branch.next",
+  e: "sample.next",
+  "/": "search",
+  c: "comment",
+  h: "highlight",
+  "?": "help",
+};
+
+const SEQUENCES: Record<string, Action> = {
+  "g r": "go.run",
+  "g s": "go.search",
+  "g i": "go.interventions",
+};
+
+/** How long the second key of a sequence (`g r`) may take. */
+export const SEQUENCE_MS = 1500;
+
+export interface KeyStroke {
+  key: string;
+  ctrlKey?: boolean;
+  metaKey?: boolean;
+  altKey?: boolean;
+}
+
+/**
+ * A reader of keystrokes: each call takes one key press and returns the action it completes, if any. `g`
+ * starts a sequence; a second key that completes none is read on its own (so `g j` still moves on). Keys
+ * with Ctrl, Cmd or Alt are the browser's.
+ */
+export function createKeyReader(timeout = SEQUENCE_MS): (stroke: KeyStroke, now: number) => Action | null {
+  let pending: { key: string; at: number } | null = null;
+  return (stroke, now) => {
+    const started = pending;
+    pending = null;
+    if (stroke.ctrlKey || stroke.metaKey || stroke.altKey) return null;
+    if (started && now - started.at <= timeout) {
+      const action = SEQUENCES[`${started.key} ${stroke.key}`];
+      if (action) return action;
+    }
+    if (stroke.key === "g") {
+      pending = { key: "g", at: now };
+      return null;
+    }
+    return SINGLE[stroke.key] ?? null;
+  };
+}
+
+/** What a focused element is, as far as typing goes. */
+export interface FocusTarget {
+  tagName?: string;
+  type?: string;
+  isContentEditable?: boolean;
+}
+
+const TEXT_INPUTS = new Set(["", "text", "search", "email", "number", "password", "url", "tel", "date", "datetime-local", "month", "time", "week"]);
+
+/** Whether keys typed into `target` are text (shortcuts are ignored then). A checkbox or a button is not. */
+export function isTyping(target: FocusTarget | null | undefined): boolean {
+  if (!target) return false;
+  if (target.isContentEditable) return true;
+  const tag = (target.tagName ?? "").toUpperCase();
+  if (tag === "TEXTAREA" || tag === "SELECT") return true;
+  return tag === "INPUT" && TEXT_INPUTS.has((target.type ?? "").toLowerCase());
+}
+
+/**
+ * The index of the next entry of `matches` after `from` (`delta` 1) or before it (-1); null when there is
+ * none. From nowhere (`from` -1), forward starts at the top and backward at the bottom.
+ */
+export function step(matches: boolean[], from: number, delta: 1 | -1): number | null {
+  if (from < 0 && delta < 0) from = matches.length;
+  for (let i = from + delta; i >= 0 && i < matches.length; i += delta) {
+    if (matches[i]) return i;
+  }
+  return null;
+}
+
+/** The entry of `list` next to `current` (clamped at both ends; null when that would not move). */
+export function neighbour<T>(list: T[], current: T | null | undefined, delta: 1 | -1): T | null {
+  if (!list.length) return null;
+  const at = current === null || current === undefined ? -1 : list.indexOf(current);
+  if (at < 0) return delta > 0 ? list[0]! : list[list.length - 1]!;
+  const next = at + delta;
+  return next >= 0 && next < list.length ? list[next]! : null;
+}
+
+/** A sample as the `e` key sees it: its id and its health level (null when the server sends none). */
+export interface LevelledSample {
+  id: number;
+  level: string | null;
+}
+
+/**
+ * The sample `e` opens from `currentId`: the next one in grid order with the same health level, wrapping
+ * around; when the run has no health levels, simply the next sample. Null when there is none.
+ */
+export function nextSameLevel(order: LevelledSample[], currentId: number): number | null {
+  const at = order.findIndex((s) => s.id === currentId);
+  if (at < 0 || order.length < 2) return null;
+  const level = order[at]!.level;
+  for (let i = 1; i < order.length; i += 1) {
+    const s = order[(at + i) % order.length]!;
+    if (level === null || s.level === level) return s.id;
+  }
+  return null;
+}
+
+/** The event the transcript sends on `h`: whoever keeps highlights listens for it on `window`. */
+export const HIGHLIGHT_EVENT = "cosmos:highlight";
+
+/** What `h` asks to highlight: the selected text and the message(s) it is in. */
+export interface HighlightRequest {
+  sampleId: number;
+  branch: string;
+  kind: string;
+  agent: string | null;
+  /** The message the selection starts in, else the focused one. */
+  seqFrom: number | null;
+  seqTo: number | null;
+  /** The selected text (empty when nothing is selected). */
+  quote: string;
+}
