@@ -55,7 +55,7 @@ function SharedBanner({ info }: { info: SharedInfo }) {
       <svg className="shared-icon" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
         <path d="M6.5 9.5l3-3M7 4.5l1-1a2.5 2.5 0 013.5 3.5l-1 1M9 11.5l-1 1A2.5 2.5 0 014.5 9l1-1" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
       </svg>
-      <span>
+      <span className="shared-text">
         {info.shared_by ? (
           <>
             Shared by <strong>{info.shared_by}</strong>
@@ -72,7 +72,7 @@ function SharedBanner({ info }: { info: SharedInfo }) {
           "does not expire"
         )}
         {" · "}
-        read-only
+        <span className="nowrap">read-only</span>
       </span>
       <span className="muted shared-scope">{shareTargetLabel(info.target_type, info.target_id)}</span>
     </div>

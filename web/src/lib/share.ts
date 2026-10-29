@@ -69,11 +69,10 @@ export function expiryText(expiresAt: string | null, now: number = Date.now()): 
     const ago = Math.floor(-left / DAY);
     return ago < 1 ? "expired today" : `expired ${ago === 1 ? "1 day" : `${ago} days`} ago`;
   }
-  const days = Math.floor(left / DAY);
-  if (days < 1) {
-    const hours = Math.max(1, Math.round(left / 3_600_000));
-    return `expires in ${hours === 1 ? "1 hour" : `${hours} hours`}`;
-  }
+  // rounded, so a link made a moment ago for 7 days still "expires in 7 days"
+  const hours = Math.round(left / 3_600_000);
+  if (hours < 24) return `expires in ${hours <= 1 ? "1 hour" : `${hours} hours`}`;
+  const days = Math.round(left / DAY);
   return `expires in ${days === 1 ? "1 day" : `${days} days`}`;
 }
 

@@ -3998,6 +3998,11 @@ a.chip:hover {
   flex: none;
   color: var(--link);
 }
+/* next to the icon, wrapping inside itself on phones (instead of leaving the icon alone on a line) */
+.shared-text {
+  flex: 1 1 0;
+  min-width: 0;
+}
 .shared-scope {
   margin-left: auto;
   font-size: 12.5px;

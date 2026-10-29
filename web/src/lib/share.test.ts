@@ -91,6 +91,9 @@ describe("expiry", () => {
     const now = Date.parse("2026-10-10T12:00:00Z");
     expect(expiryText(null, now)).toBe("never expires");
     expect(expiryText("2026-10-17T12:00:00Z", now)).toBe("expires in 7 days");
+    expect(expiryText("2026-10-17T11:59:00Z", now)).toBe("expires in 7 days");
+    expect(expiryText("2026-10-11T11:50:00Z", now)).toBe("expires in 1 day");
+    expect(expiryText("2026-10-10T12:20:00Z", now)).toBe("expires in 1 hour");
     expect(expiryText("2026-10-11T13:00:00Z", now)).toBe("expires in 1 day");
     expect(expiryText("2026-10-10T15:00:00Z", now)).toBe("expires in 3 hours");
     expect(expiryText("2026-10-10T11:00:00Z", now)).toBe("expired today");
