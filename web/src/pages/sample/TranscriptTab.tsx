@@ -4,8 +4,10 @@ import { Link, useLocation, useNavigate, useSearchParams } from "react-router-do
 import { allMessages, api, MESSAGE_PAGE, type BranchEvents, type Intervention, type Message, type MessageKind, type Page, type SampleDetail } from "../../api";
 import { AuthorLegend } from "../../components/AuthorLegend";
 import { BranchStatusBadge, Counts } from "../../components/Badges";
+import { CopyButton } from "../../components/CopyButton";
 import { AuditorTurnCard, InterventionCard, QuietTurns, type OpFork, type OpTarget } from "../../components/EventCards";
 import { MessageCard } from "../../components/MessageCard";
+import { useShortcutHelp, useShortcuts } from "../../components/Shortcuts";
 import { Empty, ErrorBox, Loading } from "../../components/States";
 import { useAsync, useMediaQuery } from "../../hooks";
 import { hasChannelPosts, isAudited, pickView, statusTone, transcriptViews, type TranscriptView } from "../../lib/adapters";
@@ -13,7 +15,9 @@ import { parseAuthor } from "../../lib/authors";
 import { branchThreads, threadCount, type Thread } from "../../lib/comments";
 import { rollbackRevision, targetMessageId } from "../../lib/events";
 import { plural, pretty } from "../../lib/format";
-import { branchHref } from "../../lib/links";
+import { HIGHLIGHT_EVENT, neighbour, step, type HighlightRequest } from "../../lib/keys";
+import { branchHref, rangeHref } from "../../lib/links";
+import { extendRange, inRange, isSpan, parseRangeHash, rangeHash, rangeLabel, seqsInRange, type MessageRange } from "../../lib/ranges";
 import { collapseQuiet, interleave, messageForRevision, parseMessageHash, type TranscriptItem } from "../../lib/revisions";
 import { defaultBranch } from "../../lib/tree";
 import { CommentPanel, MessageCommentButton } from "./CommentPanel";
@@ -23,10 +27,6 @@ import { MetricsBlock, PanelBlocks, StoreBlock } from "./SideBlocks";
 const MAX_PILLS = 7;
 
 const NO_EVENTS: BranchEvents = { interventions: [], auditor_turns: [] };
-
-function isTyping(target: EventTarget | null): boolean {
-  return target instanceof HTMLElement && (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName));
-}
 
 /** The seat agent: the sample's own field, else the results row's. */
 function seatOf(sample: SampleDetail): string | null {
@@ -38,20 +38,24 @@ function seatOf(sample: SampleDetail): string | null {
 interface ListProps {
   items: TranscriptItem[];
   highlightSeq: number | null;
+  /** The selected range of messages (`#msg-<from>-<to>`), outlined as one band. */
+  range: MessageRange | null;
+  /** The auditor event `n` / `p` moved to (its item key): outlined, scrolled to and focused. */
+  cursor: string | null;
   /** Bumped to scroll to `highlightSeq` again (a jump to the message already highlighted). */
   scrollKey: number;
   /** A jump that should also move keyboard focus to this message once it is drawn. */
   focusSeq: number | null;
   onFocused: () => void;
   permalink: (seq: number) => string;
-  onAnchor: (seq: number) => void;
+  onAnchor: (seq: number, extend: boolean) => void;
   seat: string | null;
   opContext: (iv: Intervention) => { target: OpTarget | null; forks: OpFork[] };
   noteFor: (message: Message) => ReactNode;
   actionsFor: (message: Message) => ReactNode;
 }
 
-function VirtualTranscript({ items, highlightSeq, scrollKey, focusSeq, onFocused, permalink, onAnchor, seat, opContext, noteFor, actionsFor }: ListProps) {
+function VirtualTranscript({ items, highlightSeq, range, cursor, scrollKey, focusSeq, onFocused, permalink, onAnchor, seat, opContext, noteFor, actionsFor }: ListProps) {
   const listRef = useRef<HTMLDivElement>(null);
   const [margin, setMargin] = useState(0);
   useLayoutEffect(() => {
@@ -86,6 +90,32 @@ function VirtualTranscript({ items, highlightSeq, scrollKey, focusSeq, onFocused
   }, [highlightSeq, scrollKey, items, virtualizer]);
 
   useEffect(() => {
+    if (cursor === null) return;
+    const index = items.findIndex((it) => it.key === cursor);
+    if (index < 0) return;
+    virtualizer.scrollToIndex(index, { align: "center" });
+    const t = setTimeout(() => {
+      virtualizer.scrollToIndex(index, { align: "center" });
+      listRef.current?.querySelector<HTMLElement>(`[data-key="${cursor}"]`)?.focus({ preventScroll: true });
+    }, 120);
+    return () => clearTimeout(t);
+  }, [cursor, items, virtualizer]);
+
+  // A range is one band from its first to its last message, events between them included.
+  const span = isSpan(range) ? range : null;
+  const band = useMemo(() => {
+    if (!span) return null;
+    const inside = (it: TranscriptItem) => it.type === "message" && inRange(span, it.message.seq);
+    const first = items.findIndex(inside);
+    if (first < 0) return null;
+    let last = first;
+    items.forEach((it, i) => {
+      if (inside(it)) last = i;
+    });
+    return { first, last };
+  }, [items, span]);
+
+  useEffect(() => {
     if (focusSeq === null || focusSeq !== highlightSeq) return;
     // after the scroll has settled and the row is drawn
     const t = setTimeout(() => {
@@ -101,19 +131,30 @@ function VirtualTranscript({ items, highlightSeq, scrollKey, focusSeq, onFocused
     <div ref={listRef} className="vlist" style={{ height: virtualizer.getTotalSize() }}>
       {virtualizer.getVirtualItems().map((row) => {
         const item = items[row.index]!;
+        const inBand = band !== null && row.index >= band.first && row.index <= band.last;
+        const classes = [
+          "vrow",
+          inBand ? "vrow-range" : "",
+          inBand && row.index === band.first ? "vrow-range-first" : "",
+          inBand && row.index === band.last ? "vrow-range-last" : "",
+          item.key === cursor ? "vrow-cursor" : "",
+        ];
         return (
           <div
             key={row.key}
             data-index={row.index}
+            data-key={item.key}
             ref={virtualizer.measureElement}
-            className="vrow"
+            className={classes.filter(Boolean).join(" ")}
             id={item.type === "message" ? `msg-${item.message.seq}` : undefined}
+            tabIndex={item.key === cursor ? -1 : undefined}
             style={{ transform: `translateY(${row.start - virtualizer.options.scrollMargin}px)` }}
           >
             {item.type === "message" ? (
               <MessageCard
                 message={item.message}
-                highlighted={item.message.seq === highlightSeq}
+                highlighted={!span && item.message.seq === highlightSeq}
+                inRange={span !== null && inRange(span, item.message.seq)}
                 permalink={() => permalink(item.message.seq)}
                 onAnchor={onAnchor}
                 note={noteFor(item.message)}
@@ -129,6 +170,27 @@ function VirtualTranscript({ items, highlightSeq, scrollKey, focusSeq, onFocused
           </div>
         );
       })}
+    </div>
+  );
+}
+
+/** The selected range of messages: its link, a comment on it, and a way out. */
+function RangeBar({ range, shown, comments, link, onComment, onClear }: { range: MessageRange; shown: number; comments: number; link: () => string; onComment: () => void; onClear: () => void }) {
+  const size = range.to - range.from + 1;
+  return (
+    <div className="range-bar" role="region" aria-label="Selected messages">
+      <span className="range-bar-label">
+        <strong className="mono">{rangeLabel(range)}</strong> selected
+        <span className="muted"> · {shown === size ? plural(size, "message") : `${shown} of ${size} messages in this view`}</span>
+      </span>
+      <span className="push" />
+      <CopyButton text={link} label="Copy link" className="range-copy" />
+      <button type="button" className="btn btn-small" onClick={onComment}>
+        {comments ? `Comments (${comments})` : "Comment"}
+      </button>
+      <button type="button" className="btn btn-ghost btn-small" onClick={onClear} aria-label="Clear the selection">
+        Clear
+      </button>
     </div>
   );
 }
@@ -360,15 +422,36 @@ export function TranscriptTab({ sample }: { sample: SampleDetail }) {
     return collapseQuiet(interleave(messages.items, showReplayed ? events.interventions : ownOps, events.auditor_turns));
   }, [messages, events, ownOps, showEvents, showReplayed]);
 
-  const highlightSeq = parseMessageHash(location.hash);
-  const onAnchor = useCallback((seq: number) => navigate({ search: location.search, hash: `#msg-${seq}` }, { replace: true }), [navigate, location.search]);
+  // `#msg-12` focuses message 12; `#msg-12-18` selects messages 12 to 18 (and scrolls to 12).
+  const range = useMemo(() => parseRangeHash(location.hash), [location.hash]);
+  const span = isSpan(range) ? range : null;
+  const highlightSeq = range?.from ?? null;
+  const rangeRef = useRef(range);
+  rangeRef.current = range;
+  // Where a Shift-click extends the selection from: the message last clicked, else the range's first.
+  const anchorSeq = useRef<number | null>(null);
+  const onAnchor = useCallback(
+    (seq: number, extend = false) => {
+      const current = rangeRef.current;
+      const start = anchorSeq.current !== null && inRange(current, anchorSeq.current) ? anchorSeq.current : (current?.from ?? null);
+      if (extend && start !== null && start !== seq) {
+        anchorSeq.current = start;
+        navigate({ search: location.search, hash: rangeHash(extendRange(start, seq)) }, { replace: true });
+        return;
+      }
+      anchorSeq.current = seq;
+      navigate({ search: location.search, hash: `#msg-${seq}` }, { replace: true });
+    },
+    [navigate, location.search],
+  );
+  const linkTo = useCallback((r: MessageRange) => `${window.location.origin}${rangeHref(sample.id, branchKey, kind, r, agent)}`, [branchKey, kind, agent, sample.id]);
+  // A message's Copy link copies the selected range's link when the message is in it.
   const permalink = useCallback(
     (seq: number) => {
-      const q = new URLSearchParams({ branch: branchKey, kind });
-      if (agent) q.set("agent", agent);
-      return `${window.location.origin}/samples/${sample.id}?${q.toString()}#msg-${seq}`;
+      const current = rangeRef.current;
+      return linkTo(isSpan(current) && inRange(current, seq) ? current : { from: seq, to: seq });
     },
-    [branchKey, kind, agent, sample.id],
+    [linkTo],
   );
   const pickAgentView = useCallback((view: TranscriptView) => setParam({ kind: view.kind, agent: view.agent }), [setParam]);
   const openAgent = useCallback((name: string) => setParam({ kind: "agent", agent: name }), [setParam]);
@@ -378,7 +461,7 @@ export function TranscriptTab({ sample }: { sample: SampleDetail }) {
     (iv: Intervention): { target: OpTarget | null; forks: OpFork[] } => {
       const id = targetMessageId(iv.payload);
       const message = id ? bySource.get(id) : undefined;
-      const target = message ? { seq: message.seq, author: message.author, href: `#msg-${message.seq}`, onOpen: () => onAnchor(message.seq) } : null;
+      const target = message ? { seq: message.seq, author: message.author, href: `#msg-${message.seq}`, onOpen: () => onAnchor(message.seq, false) } : null;
       let forks: OpFork[] = [];
       if (iv.op === "rollback" && iv.outcome === "applied") {
         const to = rollbackRevision(iv.payload ?? {}, iv.details ?? {});
@@ -420,22 +503,6 @@ export function TranscriptTab({ sample }: { sample: SampleDetail }) {
   // the panel beside the transcript; phones open it as a modal sheet over the page.
   const wide = useMediaQuery("(min-width: 1000px)");
   const [sheetOpen, setSheetOpen] = useState(false);
-
-  // j / k step through messages.
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (sheetOpen || event.metaKey || event.ctrlKey || event.altKey || isTyping(event.target)) return;
-      if (event.key !== "j" && event.key !== "k") return;
-      const seqs = items.flatMap((it) => (it.type === "message" ? [it.message.seq] : []));
-      if (!seqs.length) return;
-      const at = highlightSeq === null ? -1 : seqs.indexOf(highlightSeq);
-      const next = event.key === "j" ? Math.min(seqs.length - 1, at + 1) : Math.max(0, at - 1);
-      event.preventDefault();
-      onAnchor(seqs[next]!);
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [items, highlightSeq, onAnchor, sheetOpen]);
 
   const comments = useAsync(() => api.comments({ sample: sample.id }), [sample.id]);
   const threads = useMemo(() => branchThreads(comments.data?.items ?? [], sample.id, branchKey), [comments.data, sample.id, branchKey]);
@@ -482,14 +549,15 @@ export function TranscriptTab({ sample }: { sample: SampleDetail }) {
     if (sheetWasOpen.current && !sheetOpen) sheetTrigger.current?.focus({ preventScroll: true });
     sheetWasOpen.current = sheetOpen;
   }, [sheetOpen, wide]);
-  const openMessageThread = useCallback(
-    (seq: number) => {
-      setOpened({ branch: branchKey, thread: { type: "message", seq } });
+  const showThread = useCallback(
+    (thread: Thread) => {
+      setOpened({ branch: branchKey, thread });
       setFocusToken((t) => t + 1);
       if (!wide) showSheet();
     },
     [branchKey, wide, showSheet],
   );
+  const openMessageThread = useCallback((seq: number) => showThread({ type: "message", seq }), [showThread]);
   const actionsFor = useCallback(
     (message: Message) => <MessageCommentButton seq={message.seq} count={threads.messages.get(message.seq)?.length ?? 0} onOpen={openMessageThread} />,
     [threads, openMessageThread],
@@ -497,13 +565,16 @@ export function TranscriptTab({ sample }: { sample: SampleDetail }) {
   const bySeq = useMemo(() => new Map((messages?.items ?? []).map((m) => [m.seq, m])), [messages]);
   // With agent conversations, seqs past the branch's transcript are theirs.
   const transcriptSize = views.some((v) => v.kind === "agent") ? branch?.messages : undefined;
+  /** Go to message `seq` (to messages `seq` to `to`, a range), in whichever view has it. */
   const jumpTo = useCallback(
-    async (seq: number) => {
+    async (seq: number, to?: number) => {
+      const hash = rangeHash(extendRange(seq, to ?? seq));
       hideSheet();
       setScrollKey((k) => k + 1);
       setJumpFocus(seq);
+      anchorSeq.current = seq;
       if (!loaded || bySeq.has(seq)) {
-        onAnchor(seq);
+        navigate({ search: location.search, hash }, { replace: true });
         return;
       }
       // A message of another view: seqs run on from the channel posts into the model chat, then into
@@ -525,10 +596,81 @@ export function TranscriptTab({ sample }: { sample: SampleDetail }) {
       } else {
         next.set("kind", kind === "chat" ? "channel" : "chat");
       }
-      navigate({ search: `?${next.toString()}`, hash: `#msg-${seq}` });
+      navigate({ search: `?${next.toString()}`, hash });
     },
-    [hideSheet, loaded, bySeq, onAnchor, location.search, kind, navigate, transcriptSize, sample.id, branchKey],
+    [hideSheet, loaded, bySeq, location.search, kind, navigate, transcriptSize, sample.id, branchKey],
   );
+
+  // Keyboard: j / k messages, n / p auditor events, [ / ] branches, c comment, h highlight (?: all keys).
+  // `cursor` is the event n / p moved to; a message link or j / k puts the cursor back on the messages.
+  const [cursor, setCursor] = useState<string | null>(null);
+  useEffect(() => setCursor(null), [location.hash, viewKey]);
+  const position = () => {
+    const atCursor = cursor === null ? -1 : items.findIndex((it) => it.key === cursor);
+    if (atCursor >= 0) return atCursor;
+    return highlightSeq === null ? -1 : items.findIndex((it) => it.type === "message" && it.message.seq === highlightSeq);
+  };
+  const moveMessage = (delta: 1 | -1) => {
+    const i = step(
+      items.map((it) => it.type === "message"),
+      position(),
+      delta,
+    );
+    const item = i === null ? null : items[i];
+    if (item?.type !== "message") return;
+    setScrollKey((k) => k + 1);
+    onAnchor(item.message.seq, false);
+  };
+  const moveEvent = (delta: 1 | -1) => {
+    const i = step(
+      items.map((it) => it.type !== "message"),
+      position(),
+      delta,
+    );
+    if (i !== null) setCursor(items[i]!.key);
+  };
+  const moveBranch = (delta: 1 | -1) => {
+    const keys = [...sample.branches].sort((x, y) => x.index - y.index).map((b) => b.key);
+    const next = neighbour(keys, branchKey, delta);
+    if (next) setParam({ branch: next });
+  };
+  const highlight = () => {
+    const selection = window.getSelection();
+    const quote = selection?.toString().trim() ?? "";
+    const seqOf = (node: Node | null | undefined) => {
+      const el = node instanceof Element ? node : node?.parentElement;
+      const row = el?.closest<HTMLElement>(".vrow[id^=msg-]");
+      return row ? parseMessageHash(`#${row.id}`) : null;
+    };
+    const ends = quote ? [seqOf(selection?.anchorNode), seqOf(selection?.focusNode)].filter((x): x is number => x !== null) : [];
+    const detail: HighlightRequest = {
+      sampleId: sample.id,
+      branch: branchKey,
+      kind,
+      agent,
+      seqFrom: ends.length ? Math.min(...ends) : (range?.from ?? null),
+      seqTo: ends.length ? Math.max(...ends) : (range?.to ?? null),
+      quote,
+    };
+    window.dispatchEvent(new CustomEvent<HighlightRequest>(HIGHLIGHT_EVENT, { detail }));
+  };
+  useShortcuts(
+    {
+      "message.next": () => moveMessage(1),
+      "message.prev": () => moveMessage(-1),
+      "event.next": () => moveEvent(1),
+      "event.prev": () => moveEvent(-1),
+      "branch.next": () => moveBranch(1),
+      "branch.prev": () => moveBranch(-1),
+      comment: () => {
+        if (span) showThread({ type: "range", ...span });
+        else if (highlightSeq !== null && bySeq.has(highlightSeq)) openMessageThread(highlightSeq);
+      },
+      highlight,
+    },
+    !sheetOpen,
+  );
+  const openHelp = useShortcutHelp();
   const commentCount = threadCount(threads);
   const commentPanel = (onClose?: () => void) => (
     <CommentPanel
@@ -596,9 +738,9 @@ export function TranscriptTab({ sample }: { sample: SampleDetail }) {
             </button>
           ) : null}
           <span className="push" />
-          <span className="muted small hide-sm" title="Press j / k to step through messages">
-            j / k to step
-          </span>
+          <button type="button" className="link-button muted small hide-sm" onClick={openHelp} title="Keyboard shortcuts">
+            <kbd>j</kbd> <kbd>k</kbd> to step · <kbd>?</kbd> all keys
+          </button>
         </div>
         {views.length ? <AgentPicker views={views} current={currentView} onPick={pickAgentView} /> : null}
         {branch ? (
@@ -660,10 +802,25 @@ export function TranscriptTab({ sample }: { sample: SampleDetail }) {
                 Showing the first {messages.items.length.toLocaleString()} of {messages.total.toLocaleString()} messages; loading the rest and the auditor events…
               </p>
             ) : null}
+            {span ? (
+              <RangeBar
+                range={span}
+                shown={seqsInRange(
+                  messages.items.map((m) => m.seq),
+                  span,
+                ).length}
+                comments={threads.ranges.get(`${span.from}-${span.to}`)?.comments.length ?? 0}
+                link={() => linkTo(span)}
+                onComment={() => showThread({ type: "range", ...span })}
+                onClear={() => navigate({ search: location.search, hash: "" }, { replace: true })}
+              />
+            ) : null}
             <VirtualTranscript
               key={viewKey}
               items={items}
               highlightSeq={highlightSeq}
+              range={range}
+              cursor={cursor}
               scrollKey={scrollKey}
               focusSeq={jumpFocus}
               onFocused={clearJumpFocus}

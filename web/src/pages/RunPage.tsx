@@ -1,13 +1,18 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import { api, ApiError, type Finding, type GridSettings, type RunDetail, type RunLayout, type SampleSummary } from "../api";
 import { Counts, RunStatusBadge } from "../components/Badges";
 import { Comments } from "../components/Comments";
 import { ProjectCrumb } from "../components/Projects";
+import { ReproduceButton } from "../components/Reproduce";
+import { runShortcuts, useShortcuts } from "../components/Shortcuts";
 import { Async, Empty, ErrorBox } from "../components/States";
 import { useAsync, useDocumentTitle, useEnterProject, useMe } from "../hooks";
-import { adapterBadges, chipNames, gridAxes, gridValue, limitLabel } from "../lib/adapters";
+import { adapterBadges, chipNames, gridAxes, limitLabel } from "../lib/adapters";
+import { sampleTitle } from "../lib/compare";
 import { formatBytes, formatDate, plural, pretty, truncate } from "../lib/format";
+import { sampleGrid } from "../lib/grid";
+import { compareHref } from "../lib/links";
 import { projectPath } from "../lib/projects";
 import { provenance } from "../lib/provenance";
 import { breakable } from "../lib/wrap";
@@ -15,10 +20,11 @@ import { breakable } from "../lib/wrap";
 /** One sample in a grid cell. ma-auto-evals cells hold epochs (with branches and ops); any other run's
  * cells hold a task's samples, named by their id. On a project's own grid a chip also names the scenario
  * or condition the axes do not show. */
-function SampleChip({ s, generic, epochs, names }: { s: SampleSummary; generic: boolean; epochs: boolean; names: string[] }) {
+function SampleChip({ s, generic, epochs, names, pick }: { s: SampleSummary; generic: boolean; epochs: boolean; names: string[]; pick?: Pick }) {
   const title = `${s.scenario} / ${s.condition}: ${s.sample_id} epoch ${s.epoch}${s.error ? `: ${s.error}` : ""}${s.limit_hit ? ` (stopped: ${limitLabel(s.limit_hit)})` : ""}`;
-  return (
-    <Link to={`/samples/${s.id}`} className={`sample-chip${s.error ? " sample-error" : ""}${s.limit_hit ? " sample-limit" : ""}`} title={title}>
+  const classes = `sample-chip${s.error ? " sample-error" : ""}${s.limit_hit ? " sample-limit" : ""}`;
+  const body = (
+    <>
       {names.length ? <span className="mono chip-names">{truncate(names.join(" · "), 28)}</span> : null}
       {generic ? (
         <>
@@ -30,21 +36,36 @@ function SampleChip({ s, generic, epochs, names }: { s: SampleSummary; generic: 
       )}
       {s.branches > 1 ? <span className="chip-branches">{s.branches} br</span> : null}
       {s.error ? <span className="chip-err">error</span> : s.limit_hit ? <span className="chip-limit">{s.limit_hit.type} limit</span> : generic ? null : <Counts {...s.interventions} />}
+    </>
+  );
+  if (pick) {
+    // Picking two samples to compare: the chip is a checkbox.
+    const checked = pick.selected.includes(s.id);
+    return (
+      <label className={`${classes} chip-pick${checked ? " chip-picked" : ""}`} title={title}>
+        <input type="checkbox" checked={checked} disabled={!checked && pick.selected.length >= 2} onChange={() => pick.toggle(s.id)} aria-label={`Compare ${sampleTitle(s)}${generic ? ` (${s.sample_id})` : ""}`} />
+        {body}
+      </label>
+    );
+  }
+  return (
+    <Link to={`/samples/${s.id}`} className={classes} title={title}>
+      {body}
     </Link>
   );
 }
 
-function SampleGrid({ samples, layout, grid }: { samples: SampleSummary[]; layout?: RunLayout; grid?: GridSettings | null }) {
+/** Two samples picked on the grid to compare. */
+interface Pick {
+  selected: number[];
+  toggle: (id: number) => void;
+}
+
+function SampleGrid({ samples, layout, grid, pick }: { samples: SampleSummary[]; layout?: RunLayout; grid?: GridSettings | null; pick?: Pick }) {
   if (!samples.length) return <Empty title="This run has no samples." />;
-  const axes = gridAxes(layout, grid);
+  const { axes, rows, cols, cell } = sampleGrid(samples, layout, grid);
   const generic = layout === "inspect" || layout === "single";
   const epochs = samples.some((s) => s.epoch > 1);
-  const rows = [...new Set(samples.map((s) => gridValue(s, axes.rows.key)))].sort();
-  const cols = [...new Set(samples.map((s) => gridValue(s, axes.cols.key)))].sort((a, b) => (a === "baseline" ? -1 : b === "baseline" ? 1 : a.localeCompare(b)));
-  const cell = (row: string, col: string) =>
-    samples
-      .filter((s) => gridValue(s, axes.rows.key) === row && gridValue(s, axes.cols.key) === col)
-      .sort((a, b) => a.scenario.localeCompare(b.scenario) || a.condition.localeCompare(b.condition) || a.epoch - b.epoch || a.sample_id.localeCompare(b.sample_id));
   return (
     <div className="table-wrap">
       <table className="table grid-table">
@@ -70,7 +91,7 @@ function SampleGrid({ samples, layout, grid }: { samples: SampleSummary[]; layou
                 <td key={col}>
                   <div className="sample-chips">
                     {cell(row, col).map((s) => (
-                      <SampleChip key={s.id} s={s} generic={generic} epochs={epochs} names={axes.custom ? chipNames(s, axes) : []} />
+                      <SampleChip key={s.id} s={s} generic={generic} epochs={epochs} names={axes.custom ? chipNames(s, axes) : []} pick={pick} />
                     ))}
                     {!cell(row, col).length ? <span className="muted">–</span> : null}
                   </div>
@@ -177,9 +198,46 @@ function PinButton({ run, onChange }: { run: RunDetail; onChange: () => void }) 
   );
 }
 
+/** Pick two samples of the grid and open them on the compare page. */
+function ComparePicker({ picking, selected, onStart, onCancel }: { picking: boolean; selected: SampleSummary[]; onStart: () => void; onCancel: () => void }) {
+  const navigate = useNavigate();
+  if (!picking) {
+    return (
+      <button type="button" className="btn btn-ghost btn-small" onClick={onStart} title="Tick two samples of the grid to see their transcripts side by side">
+        Compare two…
+      </button>
+    );
+  }
+  const [a, b] = selected;
+  return (
+    <div className="pick-bar" role="status">
+      <span className="small">
+        {a && b ? (
+          <>
+            <span className="mono">{sampleTitle(a)}</span> <span className="muted">and</span> <span className="mono">{sampleTitle(b)}</span>
+          </>
+        ) : (
+          `Tick two samples to compare (${selected.length} of 2)`
+        )}
+      </span>
+      <button type="button" className="btn btn-primary btn-small" disabled={!a || !b} onClick={() => a && b && navigate(compareHref(String(a.id), String(b.id)))}>
+        Compare
+      </button>
+      <button type="button" className="btn btn-ghost btn-small" onClick={onCancel}>
+        Cancel
+      </button>
+    </div>
+  );
+}
+
 function RunBody({ run, reload }: { run: RunDetail; reload: () => void }) {
   const me = useMe();
+  const navigate = useNavigate();
   useEnterProject(run.project);
+  useShortcuts(runShortcuts(navigate, run.project, run.slug));
+  const [picking, setPicking] = useState(false);
+  const [picked, setPicked] = useState<number[]>([]);
+  const pick = picking ? { selected: picked, toggle: (id: number) => setPicked((ids) => (ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id].slice(-2))) } : undefined;
   // The project's grid (settings.grid), else the run layout's; a project that cannot be read keeps the default.
   const project = useAsync(() => api.project(run.project), [run.project]);
   const grid = project.data?.settings.grid ?? null;
@@ -241,6 +299,7 @@ function RunBody({ run, reload }: { run: RunDetail; reload: () => void }) {
           <Link className="btn btn-small" to={runs(`/search?run=${encodeURIComponent(run.slug)}`)}>
             Search
           </Link>
+          {run.status === "ready" ? <ReproduceButton run={run.slug} /> : null}
           <PinButton run={run} onChange={reload} />
         </div>
       </div>
@@ -276,20 +335,33 @@ function RunBody({ run, reload }: { run: RunDetail; reload: () => void }) {
       ) : null}
       <div className="run-layout">
         <section className="panel" aria-labelledby="samples-heading">
-          <h2 id="samples-heading" className="panel-title">
-            Samples{" "}
-            {run.samples.length ? (
-              <span className="muted small">
-                {plural(run.samples.length, "sample")} ·{" "}
-                {!axes.custom && (run.layout ?? "mae") === "mae" ? "each cell: epoch, branches, ops applied/rejected" : `${axes.rows.label.toLowerCase()} × ${axes.cols.label.toLowerCase()}; each cell: its samples`}
-              </span>
+          <div className="panel-title-row">
+            <h2 id="samples-heading" className="panel-title">
+              Samples{" "}
+              {run.samples.length ? (
+                <span className="muted small">
+                  {plural(run.samples.length, "sample")} ·{" "}
+                  {!axes.custom && (run.layout ?? "mae") === "mae" ? "each cell: epoch, branches, ops applied/rejected" : `${axes.rows.label.toLowerCase()} × ${axes.cols.label.toLowerCase()}; each cell: its samples`}
+                </span>
+              ) : null}
+            </h2>
+            {run.status === "ready" && run.samples.length > 1 ? (
+              <ComparePicker
+                picking={picking}
+                selected={picked.map((id) => run.samples.find((s) => s.id === id)).filter((s): s is SampleSummary => s !== undefined)}
+                onStart={() => setPicking(true)}
+                onCancel={() => {
+                  setPicking(false);
+                  setPicked([]);
+                }}
+              />
             ) : null}
-          </h2>
+          </div>
           {run.status === "ready" ? (
             project.loading && !project.data ? (
               <p className="muted small">Loading the grid…</p>
             ) : (
-              <SampleGrid samples={run.samples} layout={run.layout} grid={grid} />
+              <SampleGrid samples={run.samples} layout={run.layout} grid={grid} pick={pick} />
             )
           ) : (
             <p className="muted small">
@@ -315,7 +387,8 @@ function RunBody({ run, reload }: { run: RunDetail; reload: () => void }) {
 export function RunPage() {
   const { slug = "" } = useParams();
   const run = useAsync(() => api.run(slug), [slug]);
-  useDocumentTitle(run.error instanceof ApiError && run.error.status === 404 ? "Run not found" : `Run ${slug}`);
+  // As the server titles the page for link previews: the run's name, else its slug.
+  useDocumentTitle(run.error instanceof ApiError && run.error.status === 404 ? "Run not found" : run.data?.slug === slug && run.data.name ? run.data.name : `Run ${slug}`);
   return (
     <div className="page">
       <Async state={run} rows={8}>

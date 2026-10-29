@@ -54,17 +54,20 @@ function Rewrites({ rewrites }: { rewrites: Rewrite[] }) {
 export interface MessageCardProps {
   message: Message;
   highlighted?: boolean;
+  /** Inside the selected range of messages (`#msg-<from>-<to>`). */
+  inRange?: boolean;
   compact?: boolean;
-  /** Absolute link to this message; shows a copy-link button when set. */
+  /** Absolute link to this message (or to the selected range it is in); shows a copy-link button when set. */
   permalink?: () => string;
-  onAnchor?: (seq: number) => void;
+  /** The message's `#seq` link was clicked; `extend` (a Shift-click) extends the selection to it. */
+  onAnchor?: (seq: number, extend: boolean) => void;
   /** Extra controls shown at the end of the header. */
   actions?: ReactNode;
   /** A short context line under the header (e.g. where a replayed post came from). */
   note?: ReactNode;
 }
 
-export const MessageCard = memo(function MessageCard({ message, highlighted, compact, permalink, onAnchor, actions, note }: MessageCardProps) {
+export const MessageCard = memo(function MessageCard({ message, highlighted, inRange, compact, permalink, onAnchor, actions, note }: MessageCardProps) {
   const [expanded, setExpanded] = useState(false);
   const author = parseAuthor(message.author);
   const rewrites = message.rewrites ?? [];
@@ -72,18 +75,18 @@ export const MessageCard = memo(function MessageCard({ message, highlighted, com
   const content = long && !expanded ? `${message.content.slice(0, CLAMP)}…` : message.content;
   const label = `Message ${message.seq} by ${author.label}${rewrites.length ? ", rewritten by the auditor for some recipients" : ""}`;
   return (
-    <article className={`msg msg-${author.tone}${rewrites.length ? " msg-rewritten" : ""}${highlighted ? " msg-highlight" : ""}${compact ? " msg-compact" : ""}`} aria-label={label}>
+    <article className={`msg msg-${author.tone}${rewrites.length ? " msg-rewritten" : ""}${highlighted ? " msg-highlight" : ""}${inRange ? " msg-in-range" : ""}${compact ? " msg-compact" : ""}`} aria-label={label}>
       <header className="msg-head">
         <a
           className="msg-seq mono"
           href={`#msg-${message.seq}`}
           onClick={(e) => {
-            if (onAnchor) {
+            if (onAnchor && !e.metaKey && !e.ctrlKey && !e.altKey) {
               e.preventDefault();
-              onAnchor(message.seq);
+              onAnchor(message.seq, e.shiftKey);
             }
           }}
-          title="Link to this message"
+          title={onAnchor ? "Link to this message; Shift-click another message's link to select the messages between" : "Link to this message"}
         >
           #{message.seq}
         </a>
@@ -94,7 +97,7 @@ export const MessageCard = memo(function MessageCard({ message, highlighted, com
             r{message.revision}
           </span>
         ) : null}
-        {permalink ? <CopyButton text={permalink} label="Copy link" className="msg-copy" icon /> : null}
+        {permalink ? <CopyButton text={permalink} label={inRange ? "Copy range link" : "Copy link"} className="msg-copy" icon /> : null}
         {actions}
       </header>
       {note ? <p className="msg-note small">{note}</p> : null}

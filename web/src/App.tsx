@@ -7,6 +7,7 @@ import { MeContext, ProjectContext, ReloadMeContext, useAsync, useCurrentProject
 import { loadLastProject, pickProject, projectFromPath, projectPath, roleIn, saveLastProject } from "./lib/projects";
 import { AdminPage } from "./pages/AdminPage";
 import { AdminProjectsPage } from "./pages/AdminProjectsPage";
+import { ComparePage } from "./pages/ComparePage";
 import { HomePage } from "./pages/HomePage";
 import { InterventionsPage } from "./pages/InterventionsPage";
 import { NotFound } from "./pages/NotFound";
@@ -82,6 +83,7 @@ export function App() {
               <Route path="projects/new" element={<RequestProjectPage />} />
               <Route path="runs/:slug" element={<RunPage />} />
               <Route path="samples/:id" element={<SamplePage />} />
+              <Route path="compare" element={<ComparePage />} />
               <Route path="interventions" element={<ToCurrentProject page="interventions" />} />
               <Route path="search" element={<ToCurrentProject page="search" />} />
               <Route path="settings/tokens" element={<TokensPage />} />

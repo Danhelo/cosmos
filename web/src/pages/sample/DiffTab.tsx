@@ -1,56 +1,17 @@
 import { useState } from "react";
-import { Link, useSearchParams } from "react-router-dom";
-import { api, type DiffRow, type Message, type MessageKind, type SampleDetail } from "../../api";
+import { useSearchParams } from "react-router-dom";
+import { api, type MessageKind, type SampleDetail } from "../../api";
 import { BranchStatusBadge } from "../../components/Badges";
+import { DiffRowView, type OpenLink } from "../../components/DiffRows";
 import { InterventionCard } from "../../components/EventCards";
-import { MessageCard } from "../../components/MessageCard";
 import { Async, Empty } from "../../components/States";
 import { useAsync } from "../../hooks";
-import { effectiveStatus, splitAtFork, STATUS_LABEL, summarize } from "../../lib/diff";
+import { splitAtFork, summarize } from "../../lib/diff";
 import { plural } from "../../lib/format";
 import { messageHref } from "../../lib/links";
 import { defaultDiffPair } from "../../lib/tree";
 
 const PREFIX_TAIL = 2;
-
-function Side({ message, side, sampleId, branch, kind }: { message: Message | null; side: "A" | "B"; sampleId: number; branch: string; kind: MessageKind }) {
-  return (
-    <div className={`diff-cell diff-${side.toLowerCase()}`}>
-      <span className="diff-side-label">{side}</span>
-      {message ? (
-        <MessageCard
-          message={message}
-          compact
-          actions={
-            <Link className="small" to={messageHref(sampleId, branch, kind, message.seq)} title={`Open #${message.seq} in the ${branch} transcript`}>
-              open
-            </Link>
-          }
-        />
-      ) : (
-        <div className="diff-blank">no message</div>
-      )}
-    </div>
-  );
-}
-
-function Row({ row, ...rest }: { row: DiffRow; sampleId: number; a: string; b: string; kind: MessageKind }) {
-  const status = effectiveStatus(row);
-  return (
-    <div className={`diff-row diff-${status}`}>
-      {/* narrow screens hide the gutter; this carries the row status there instead */}
-      <div className="diff-row-status small">
-        <span aria-hidden="true">{status === "same" ? "=" : status === "changed" ? "≠" : status === "left_only" ? "‹" : "›"}</span> {STATUS_LABEL[status]}
-      </div>
-      <Side message={row.left} side="A" sampleId={rest.sampleId} branch={rest.a} kind={rest.kind} />
-      <div className="diff-gutter" title={STATUS_LABEL[status]}>
-        <span className="sr-only">{STATUS_LABEL[status]}</span>
-        <span aria-hidden="true">{status === "same" ? "=" : status === "changed" ? "≠" : status === "left_only" ? "‹" : "›"}</span>
-      </div>
-      <Side message={row.right} side="B" sampleId={rest.sampleId} branch={rest.b} kind={rest.kind} />
-    </div>
-  );
-}
 
 export function DiffTab({ sample }: { sample: SampleDetail }) {
   const [params, setParams] = useSearchParams();
@@ -109,7 +70,10 @@ export function DiffTab({ sample }: { sample: SampleDetail }) {
           const { prefix, rest } = splitAtFork(result.rows, result.common_prefix);
           const hidden = showPrefix ? 0 : Math.max(0, prefix.length - PREFIX_TAIL);
           const counts = summarize(rest);
-          const rowProps = { sampleId: sample.id, a: result.a, b: result.b, kind };
+          const open =
+            (branch: string): OpenLink =>
+            (message) => ({ href: messageHref(sample.id, branch, kind, message.seq), title: `Open #${message.seq} in the ${branch} transcript` });
+          const rowProps = { openA: open(result.a), openB: open(result.b) };
           return (
             <>
               <div className="diff-heads">
@@ -130,7 +94,7 @@ export function DiffTab({ sample }: { sample: SampleDetail }) {
                 </button>
               ) : null}
               {prefix.slice(hidden).map((row, i) => (
-                <Row key={`p${i}`} row={row} {...rowProps} />
+                <DiffRowView key={`p${i}`} row={row} {...rowProps} />
               ))}
               <div className="fork-marker" role="separator" aria-label={`Fork point at revision ${result.fork_revision ?? "unknown"}`}>
                 <div className="fork-line">
@@ -151,7 +115,7 @@ export function DiffTab({ sample }: { sample: SampleDetail }) {
                 )}
               </div>
               {rest.map((row, i) => (
-                <Row key={`r${i}`} row={row} {...rowProps} />
+                <DiffRowView key={`r${i}`} row={row} {...rowProps} />
               ))}
               {!rest.length ? <p className="muted small">No messages after the fork.</p> : null}
             </>

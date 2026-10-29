@@ -67,7 +67,7 @@ export function SearchPage() {
         <label htmlFor="search-q" className="sr-only">
           Search query
         </label>
-        <input id="search-q" type="search" className="grow" placeholder={'Words, "a phrase", -exclude'} value={draft} onChange={(e) => setDraft(e.target.value)} autoFocus />
+        <input id="search-q" type="search" data-shortcut="search" className="grow" placeholder={'Words, "a phrase", -exclude'} value={draft} onChange={(e) => setDraft(e.target.value)} autoFocus />
         <button type="submit" className="btn btn-primary btn-small">
           Search
         </button>
