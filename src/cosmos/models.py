@@ -1,4 +1,4 @@
-"""ORM models for every cosmos table (see docs/SPEC.md, migration 0001_initial).
+"""ORM models for every cosmos table (see docs/SPEC.md; migrations in cosmos/migrations/versions).
 
 Enum columns are native Postgres enums mapped to plain `str` values; the allowed values are the
 tuples below.
@@ -27,7 +27,10 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB, TSVECTOR
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
-USER_ROLES = ("viewer", "uploader", "admin")
+SITE_ROLES = ("user", "site_admin")
+PROJECT_ROLES = ("viewer", "uploader", "admin")
+MEMBER_SOURCES = ("repo", "invite")
+REQUEST_STATUSES = ("pending", "approved", "declined")
 TOKEN_SCOPES = ("full", "upload")
 RUN_STATUSES = ("uploading", "queued", "parsing", "ready", "failed")
 FILE_KINDS = ("eval", "results", "findings", "report", "manifest", "other")
@@ -75,7 +78,9 @@ class User(Base):
     github_id: Mapped[int | None] = mapped_column(BigInteger)
     name: Mapped[str | None] = mapped_column(Text)
     avatar_url: Mapped[str | None] = mapped_column(Text)
-    role: Mapped[str] = mapped_column(_enum("user_role", USER_ROLES), server_default="uploader")
+    role: Mapped[str] = mapped_column(_enum("user_role", SITE_ROLES), server_default="user")
+    """The site role: `site_admin` runs the server (admin pages, every project); roles in a project are
+    `ProjectMember.role`."""
     gh_token_enc: Mapped[str | None] = mapped_column(Text)
     access_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = _created()
@@ -94,8 +99,12 @@ class ApiToken(Base):
     created_at: Mapped[datetime] = _created()
     last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    project_id: Mapped[int | None] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    """The project a token is bound to: it sees only that one. NULL: every project its user can open
+    (upload-scope tokens are always bound)."""
 
     user: Mapped[User] = relationship()
+    project: Mapped[Project | None] = relationship()
 
 
 class WebSession(Base):
@@ -109,11 +118,117 @@ class WebSession(Base):
     user: Mapped[User] = relationship()
 
 
-class Commit(Base):
-    __tablename__ = "commits"
+class Project(Base):
+    """A team's space: its runs, comments, members, repo links and settings (docs/specs/01-projects.md)."""
+
+    __tablename__ = "projects"
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    sha: Mapped[str] = mapped_column(Text, unique=True)
+    slug: Mapped[str] = mapped_column(Text, unique=True)
+    name: Mapped[str] = mapped_column(Text)
+    description: Mapped[str] = mapped_column(Text, server_default="")
+    created_at: Mapped[datetime] = _created()
+    created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    settings: Mapped[dict[str, Any]] = mapped_column(server_default=text("'{}'::jsonb"))
+    quota_bytes: Mapped[int | None] = mapped_column(BigInteger)
+    """Storage quota; NULL means COSMOS_DEFAULT_PROJECT_QUOTA_GB."""
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    repos: Mapped[list[ProjectRepo]] = relationship(
+        back_populates="project", order_by="ProjectRepo.full_name", cascade="all, delete-orphan"
+    )
+
+
+class ProjectRepo(Base):
+    """A GitHub repository linked to a project: whoever can read it is a member."""
+
+    __tablename__ = "project_repos"
+    __table_args__ = (UniqueConstraint("project_id", "full_name"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"))
+    full_name: Mapped[str] = mapped_column(Text)
+    github_repo_id: Mapped[int | None] = mapped_column(BigInteger)
+    default_branch: Mapped[str | None] = mapped_column(Text)
+    installation_id: Mapped[int | None] = mapped_column(BigInteger)
+    """The GitHub App installation that covers the repo (docs/specs/02-github-app.md)."""
+    active: Mapped[bool] = mapped_column(Boolean, server_default=text("true"))
+    added_at: Mapped[datetime] = _created()
+
+    project: Mapped[Project] = relationship(back_populates="repos")
+
+
+class ProjectMember(Base):
+    """A user's role in a project. `repo` rows cache the live repo-access check (`checked_at`); `invite`
+    rows are explicit grants and win over the repo-derived role."""
+
+    __tablename__ = "project_members"
+
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), primary_key=True)
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), primary_key=True, index=True
+    )
+    role: Mapped[str] = mapped_column(_enum("project_role", PROJECT_ROLES))
+    source: Mapped[str] = mapped_column(_enum("member_source", MEMBER_SOURCES))
+    checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = _created()
+
+    user: Mapped[User] = relationship()
+    project: Mapped[Project] = relationship()
+
+
+class ProjectInvite(Base):
+    """An invitation of a GitHub login into a project; accepted when that login signs in."""
+
+    __tablename__ = "project_invites"
+    __table_args__ = (UniqueConstraint("project_id", "github_login"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"))
+    github_login: Mapped[str] = mapped_column(Text)
+    """Lower-cased."""
+    role: Mapped[str] = mapped_column(_enum("project_role", PROJECT_ROLES))
+    invited_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    created_at: Mapped[datetime] = _created()
+    accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    inviter: Mapped[User | None] = relationship()
+
+
+class ProjectRequest(Base):
+    """A team asking for a project; a site admin approves or declines it."""
+
+    __tablename__ = "project_requests"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    requested_by: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    slug: Mapped[str] = mapped_column(Text)
+    name: Mapped[str] = mapped_column(Text)
+    description: Mapped[str] = mapped_column(Text, server_default="")
+    repos: Mapped[list[Any]] = mapped_column(server_default=text("'[]'::jsonb"))
+    installation_id: Mapped[int | None] = mapped_column(BigInteger)
+    reason: Mapped[str] = mapped_column(Text, server_default="")
+    status: Mapped[str] = mapped_column(
+        _enum("project_request_status", REQUEST_STATUSES), server_default="pending"
+    )
+    decided_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    note: Mapped[str | None] = mapped_column(Text)
+    project_id: Mapped[int | None] = mapped_column(ForeignKey("projects.id", ondelete="SET NULL"))
+    created_at: Mapped[datetime] = _created()
+
+    requester: Mapped[User] = relationship(foreign_keys=[requested_by])
+    decider: Mapped[User | None] = relationship(foreign_keys=[decided_by])
+    project: Mapped[Project | None] = relationship()
+
+
+class Commit(Base):
+    __tablename__ = "commits"
+    __table_args__ = (UniqueConstraint("project_id", "sha"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    sha: Mapped[str] = mapped_column(Text)
     short_sha: Mapped[str] = mapped_column(Text)
     branch: Mapped[str | None] = mapped_column(Text)
     pr: Mapped[int | None] = mapped_column(Integer, index=True)
@@ -126,6 +241,7 @@ class Run(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     slug: Mapped[str] = mapped_column(Text, unique=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
     commit_id: Mapped[int | None] = mapped_column(ForeignKey("commits.id", ondelete="SET NULL"), index=True)
     uploader_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     name: Mapped[str] = mapped_column(Text, server_default="")
@@ -140,6 +256,7 @@ class Run(Base):
     summary: Mapped[dict[str, Any]] = mapped_column(server_default=text("'{}'::jsonb"))
     """Derived counts written by `cosmos.ingest.load`: scenarios, conditions, samples, interventions."""
 
+    project: Mapped[Project] = relationship()
     commit: Mapped[Commit | None] = relationship()
     uploader: Mapped[User | None] = relationship()
     files: Mapped[list[RunFile]] = relationship(back_populates="run", order_by="RunFile.path")
@@ -295,6 +412,7 @@ class Comment(Base):
     __table_args__ = (Index("ix_comments_target_type_target_id", "target_type", "target_id"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
     author_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     target_type: Mapped[str] = mapped_column(_enum("comment_target", COMMENT_TARGETS))
     target_id: Mapped[str] = mapped_column(Text)

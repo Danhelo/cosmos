@@ -32,8 +32,20 @@ class Settings(BaseSettings):
     github_url: str = "https://github.com"
     github_api_url: str = "https://api.github.com"
     access_repo: str = ""
+    """On the first start with no projects, the first project is linked to this repo."""
     allowed_logins: str = ""
+    """Logins that may always open the first project, without a repo check."""
     admin_logins: str = ""
+    """Logins that get the site admin role when they log in."""
+    access_check_minutes: int = Field(60, ge=1, le=1440)
+    """How long a repo-access check (project membership through a linked repo) is trusted."""
+    project_creation: Literal["approval", "admin", "open"] = "approval"
+    """`approval`: anyone may request a project and a site admin approves it; `admin`: only site admins
+    create projects; `open`: requests are approved at once."""
+    default_project_quota_gb: float = Field(20, ge=0)
+    """Storage quota of a project without its own; 0 means unlimited."""
+    admin_webhook_url: str = ""
+    """Optional: gets a JSON message (`{"text": ...}`) for every new project request."""
 
     storage: Literal["disk", "s3"] = "disk"
     blob_dir: Path = Path("/data/blobs")
@@ -100,8 +112,16 @@ class Settings(BaseSettings):
     def max_log_bytes(self) -> int:
         return self.max_log_mb * 1024 * 1024
 
+    @property
+    def default_quota_bytes(self) -> int | None:
+        """The default project quota in bytes; None when unlimited."""
+        return int(self.default_project_quota_gb * 1024**3) or None
+
     def run_url(self, slug: str) -> str:
         return f"{self.public_url}/runs/{slug}"
+
+    def project_url(self, slug: str) -> str:
+        return f"{self.public_url}/p/{slug}"
 
 
 def _normalise_url(url: str) -> str:
