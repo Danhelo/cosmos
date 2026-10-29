@@ -96,11 +96,24 @@ def _declares_full_paths(router: APIRouter) -> bool:
     return all(p == "/api" or p.startswith(("/api/", "/auth/")) for p in paths)
 
 
+CHECKOUT_WEB = Path(__file__).resolve().parents[3] / "web" / "dist"
+"""`web/dist` of the checkout the server runs from."""
+PACKAGED_WEB = Path(__file__).resolve().parents[1] / "web"
+"""The web app inside an installed `cosmos-evals` package: the release copies `web/dist` there."""
+
+
 def _default_web_dist() -> Path | None:
-    for candidate in (Path.cwd() / "web" / "dist", Path(__file__).resolve().parents[3] / "web" / "dist"):
+    for candidate in (Path.cwd() / "web" / "dist", CHECKOUT_WEB, PACKAGED_WEB):
         if (candidate / "index.html").is_file():
             return candidate
     return None
+
+
+def web_dist(settings: Settings) -> Path | None:
+    """The built web app the server serves: COSMOS_WEB_DIST, else `web/dist` of the working directory or
+    the checkout, else the one in the installed package. None when there is none (the API still works)."""
+    dist = settings.web_dist or _default_web_dist()
+    return dist if dist is not None and (dist / "index.html").is_file() else None
 
 
 def _mount_spa(app: FastAPI, dist: Path) -> None:
@@ -148,8 +161,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     for name in ROUTERS:
         _include(app, name)
 
-    dist = settings.web_dist or _default_web_dist()
-    if dist is not None and (dist / "index.html").is_file():
+    if (dist := web_dist(settings)) is not None:
         _mount_spa(app, dist)
 
     app.add_middleware(SecurityHeaders, github_url=settings.github_url)

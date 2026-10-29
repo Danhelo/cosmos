@@ -2977,7 +2977,8 @@ input[type="checkbox"] {
   margin-top: 14px;
 }
 .form-panel fieldset,
-.request-decision fieldset {
+.request-decision fieldset,
+.setup-step fieldset {
   min-width: 0;
   margin: 0;
   padding: 0;
@@ -3951,6 +3952,9 @@ a.chip:hover {
 .setup-commands li > .muted {
   min-width: 9.5em;
 }
+.setup-commands .command {
+  justify-content: flex-start;
+}
 .setup-code-form input {
   flex: 1 1 220px;
   max-width: 280px;
@@ -3987,6 +3991,9 @@ a.chip:hover {
 }
 .setup-sign-in .inline-form {
   margin-top: 0;
+}
+.setup-replace {
+  white-space: normal;
 }
 .setup-projects {
   list-style: none;

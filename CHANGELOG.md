@@ -20,7 +20,7 @@ v2 turns cosmos from one team's server into something any lab can install and ru
   conversations; panels, metrics, limits and store values on the sample page.
 - **Distribution** ([spec 10](docs/specs/10-distribution.md)):
   - the CLI on PyPI as `cosmos-evals` (`uv tool install cosmos-evals`), without the server's dependencies;
-    the server is `cosmos-evals[server]`;
+    the server is `cosmos-evals[server]`, and the package includes the built web app;
   - `cosmos --version` and `cosmos doctor` (checks the config, the server and its version, the token and where
     an upload would go);
   - the upload action, `uses: Danhelo/cosmos/action@v2`, with a token or GitHub's OIDC token;

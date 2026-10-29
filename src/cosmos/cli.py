@@ -156,14 +156,17 @@ def resolve_server(url: str | None, token: str | None) -> tuple[str, str]:
     return url.rstrip("/"), token
 
 
-def resolve_project(project: str | None, manifest: dict[str, Any]) -> str | None:
+def resolve_project(
+    project: str | None, manifest: dict[str, Any], config: dict[str, Any] | None = None
+) -> str | None:
     """The project to upload to: --project, else COSMOS_PROJECT, else manifest.json's `project`, else the
-    config's (`cosmos login --project`). None lets the server pick (the token's or the only one)."""
+    config's (`cosmos login --project`; `config`: the file as already read). None lets the server pick (the
+    token's or the only one)."""
     for value in (
         project,
         os.environ.get("COSMOS_PROJECT"),
         manifest.get("project"),
-        load_config().get("project"),
+        (load_config() if config is None else config).get("project"),
     ):
         if isinstance(value, str) and value.strip():
             return value.strip()
@@ -821,16 +824,19 @@ def do_doctor(url: str | None, token: str | None, project: str | None) -> None:
     access = "upload-only" if who.get("scope") == "upload" else "full access"
     reach = f"bound to project {bound}" if bound else "every project you can open"
     report.line("ok", "token", f"{who.get('login')}, {access}, {reach} (from {token_from})")
-    _check_project(report, who, project)
+    _check_project(report, who, project, config)
     if report.failed:
         report.stop()
 
 
-def _check_project(report: Checklist, who: dict[str, Any], project: str | None) -> None:
-    """Where `cosmos upload` would send a run, as the server will decide it."""
+def _check_project(
+    report: Checklist, who: dict[str, Any], project: str | None, config: dict[str, Any]
+) -> None:
+    """Where `cosmos upload` would send a run, as the server will decide it. `config`: the config file as
+    `do_doctor` read it (empty when it could not), so an unreadable file is reported once, not raised."""
     roles = {p.get("slug"): p.get("role") for p in who.get("projects") or [] if isinstance(p, dict)}
     uploadable = [slug for slug, role in roles.items() if role in ("uploader", "admin")]
-    chosen = resolve_project(project, {})
+    chosen = resolve_project(project, {}, config)
     bound = who.get("project")
     if chosen:
         if bound and chosen != bound:
@@ -927,7 +933,16 @@ def serve(
     """Run the web server (uvicorn). A server without a site admin prints a first-run setup code."""
     import uvicorn
 
-    announce_setup(_settings())
+    from cosmos.api.app import web_dist
+
+    settings = _settings()
+    if web_dist(settings) is None:
+        _echo_err(
+            "warning: no web app found, so the API works but every page answers 404. Set COSMOS_WEB_DIST "
+            "to a built web/dist (cd web && npm ci && npm run build), or install a cosmos-evals release, "
+            "which includes it."
+        )
+    announce_setup(settings)
     uvicorn.run(
         "cosmos.api.app:create_app",
         factory=True,

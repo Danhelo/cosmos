@@ -6,6 +6,7 @@ __pycache__/
 !.env.example
 web/node_modules/
 web/dist/
+/src/cosmos/web/
 .pytest_cache/
 .ruff_cache/
 /data/

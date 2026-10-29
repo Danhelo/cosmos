@@ -44,6 +44,9 @@ a {{ color: #4b3fd1; }}
 
 
 NO_ACCESS_TITLE = "You don't have access to any cosmos project"
+INSTALL_LANDING = "/setup?github_app=installed"
+"""Where GitHub's redirect after installing the App lands (see `callback`). TODO(integrator): spec 02's
+`/github/setup?installation_id=&setup_action=` page, which links the installed repositories to projects."""
 
 
 def _page(title: str, body: str, status_code: int = 200) -> HTMLResponse:
@@ -135,7 +138,14 @@ def callback(
     settings: SettingsDep,
     code: str = "",
     state: str = "",
+    installation_id: int | None = None,
 ) -> Response:
+    if not state and installation_id is not None:
+        # Installing the App, which requests user authorization on install (the manifest's
+        # `request_oauth_on_install`), makes GitHub ignore the setup URL and send the browser here, with a code
+        # but without the state a sign-in from cosmos carries. The code is not used, since without a state it
+        # could be anyone's: the landing page signs in properly.
+        return RedirectResponse(INSTALL_LANDING, status_code=302)
     decoded = auth.decode_state(settings, request.cookies.get(auth.STATE_COOKIE))
     if decoded is None or not state or not secrets.compare_digest(decoded[0], state):
         raise HTTPException(400, "invalid OAuth state; please try logging in again")

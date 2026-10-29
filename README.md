@@ -129,7 +129,8 @@ with no backend. See [`web/README.md`](web/README.md).
 
 The package is published as `cosmos-evals`: the plain install is the CLI, and the server's dependencies
 come with the `server` extra (`pip install 'cosmos-evals[server]'`; `uv sync` installs them through the dev
-group, and the image installs them too). `cosmos --help` lists the server commands under their own heading:
+group, and the image installs them too). Release packages include the built web app; a server run from a
+checkout serves `web/dist` once it is built (`cosmos serve` warns when there is no web app). `cosmos --help` lists the server commands under their own heading:
 `serve`, `worker`, `migrate`, `reindex`, `create-admin`, `create-project`, `setup-code`, `backup` and
 `compact` (retention: compacts old unpinned non-main runs, soft-deletes abandoned uploads, purges runs deleted
 30+ days ago). Releases follow [`CHANGELOG.md`](CHANGELOG.md).

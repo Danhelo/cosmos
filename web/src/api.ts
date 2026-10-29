@@ -76,8 +76,9 @@ export interface SetupState {
   github_app?: SetupGithubApp;
   manifest?: Record<string, unknown>;
   storage?: SetupStorage;
-  /** Site admins only (null for a browser that only entered the code). */
-  projects?: { slug: string; name: string; runs: number; url: string }[] | null;
+  /** Site admins only (null for a browser that only entered the code). `placeholder`: the empty project the
+   * database migration made (no runs, repo links or invites, never renamed), which the setup offers to replace. */
+  projects?: { slug: string; name: string; runs: number; url: string; placeholder: boolean }[] | null;
   contact_email?: string | null;
 }
 

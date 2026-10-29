@@ -59,6 +59,11 @@ build-backend = "hatchling.build"
 [tool.hatch.version]
 path = "src/cosmos/__init__.py"
 
+[tool.hatch.build]
+# The built web app: the release workflow copies web/dist to src/cosmos/web before `uv build`, so
+# `cosmos serve` from `cosmos-evals[server]` serves the pages too. Git ignores it, so it is named here.
+artifacts = ["/src/cosmos/web/"]
+
 [tool.hatch.build.targets.wheel]
 packages = ["src/cosmos"]
 

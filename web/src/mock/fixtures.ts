@@ -794,7 +794,7 @@ export function setupState(): SetupState {
     github_app: setup.app,
     manifest: SETUP_MANIFEST,
     storage: setupStorage(),
-    projects: liveProjects().map((p) => ({ slug: p.slug, name: p.name, runs: usage(p.slug).runs, url: `http://localhost:8000/p/${p.slug}` })),
+    projects: liveProjects().map((p) => ({ slug: p.slug, name: p.name, runs: usage(p.slug).runs, url: `http://localhost:8000/p/${p.slug}`, placeholder: false })),
     contact_email: setup.contact_email,
   };
 }

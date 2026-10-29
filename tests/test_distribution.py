@@ -362,8 +362,15 @@ def test_doctor_unreadable_config(runner: CliRunner) -> None:
     path.write_text("{not json")
     result, _ = _doctor(runner, "--url", SERVER, "--token", TOKEN)
     assert result.exit_code == 1
-    assert _lines(result)["config"].startswith(f"fail cannot read {path}")
-    assert _lines(result)["token"].startswith("ok ada")
+    lines = _lines(result)
+    assert lines["config"].startswith(f"fail cannot read {path}")
+    assert lines["token"].startswith("ok ada")
+    # Every check still reports (the file is not read again), and the summary counts the one failure.
+    assert lines["project"] == "ok uploads go to lab, the only project you can upload to"
+    assert result.stderr == "error: 1 check(s) failed\n"
+
+    result, _ = _doctor(runner, "--url", SERVER, "--token", TOKEN, "--project", "lab")
+    assert _lines(result)["project"] == "ok uploads go to lab (uploader)"
 
 
 # --- the upload action and the release workflow ---------------------------------------------
@@ -414,20 +421,56 @@ def test_action_test_workflow_uses_the_local_action_with_a_token() -> None:
     assert workflow["permissions"] == {"contents": "read"}
 
 
+def _runs(job: dict) -> str:
+    return "\n".join(step.get("run", "") for step in job["steps"])
+
+
 def test_release_publishes_with_trusted_publishing_and_moves_the_major_tag() -> None:
     workflow = _yaml(".github/workflows/release.yml")
     # PyYAML reads the `on` key as True.
     assert workflow[True]["push"]["tags"] == ["v*.*.*"]
     jobs = workflow["jobs"]
-    assert jobs["pypi"]["permissions"] == {"contents": "read", "id-token": "write"}
+    assert jobs["pypi"]["permissions"] == {"id-token": "write"}
     assert jobs["pypi"]["environment"]["name"] == "pypi"
-    runs = "\n".join(step.get("run", "") for step in jobs["pypi"]["steps"])
-    assert "uv build" in runs and "uv publish --trusted-publishing always" in runs
+    assert "uv publish --trusted-publishing always" in _runs(jobs["pypi"])
     assert "secrets." not in json.dumps(jobs["pypi"])  # no stored PyPI token
     assert jobs["major-tag"]["needs"] == ["image", "pypi"]
     assert jobs["major-tag"]["permissions"] == {"contents": "write"}
     # Everything else in the workflow stays read-only.
     assert workflow["permissions"] == {"contents": "read"}
+
+
+def test_release_publishes_nothing_when_the_tag_and_version_differ() -> None:
+    """The tag check gates the image and the package alike, so a forgotten version bump publishes neither."""
+    jobs = _yaml(".github/workflows/release.yml")["jobs"]
+    check = _runs(jobs["check"])
+    assert "__version__" in check and "CHANGELOG.md" in check and "exit 1" in check
+    assert jobs["image"]["needs"] == ["check"]
+    assert jobs["build"]["needs"] == ["check"]
+    assert jobs["pypi"]["needs"] == ["build"]
+
+
+def test_only_the_publish_step_can_mint_the_pypi_token() -> None:
+    """Building runs third-party code (the build backend, the CLI's dependencies), so it happens in a job
+    without `id-token`; the publishing job only downloads the files and uploads them."""
+    jobs = _yaml(".github/workflows/release.yml")["jobs"]
+    minting = [name for name, job in jobs.items() if "id-token" in (job.get("permissions") or {})]
+    assert minting == ["pypi"]
+    build = _runs(jobs["build"])
+    assert "uv build" in build and "uv pip install" in build and "cosmos upload --dry-run" in build
+    assert "cp -R web/dist src/cosmos/web" in build  # the server extra serves the pages too
+    publish = jobs["pypi"]["steps"]
+    assert [step.get("uses", "").split("@")[0] for step in publish] == [
+        "actions/download-artifact",
+        "astral-sh/setup-uv",
+        "",
+    ]
+    assert _runs(jobs["pypi"]).strip() == "uv publish --trusted-publishing always dist/*"
+    assert not any(step.get("uses", "").startswith("actions/checkout") for step in publish)
+    for job in jobs.values():
+        for step in job["steps"]:
+            if "uses" in step:
+                assert re.fullmatch(r"[\w./-]+@[0-9a-f]{40}", step["uses"]), step["uses"]
 
 
 def test_changelog_has_the_current_release() -> None:

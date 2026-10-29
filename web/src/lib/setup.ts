@@ -19,7 +19,8 @@ export function setupStepStates(state: SetupState, check?: StorageCheck): SetupS
     claim: state.can_setup || !state.open ? "done" : "todo",
     app: state.github_app?.source ? "done" : state.sign_in.dev ? "optional" : "todo",
     signIn: state.user?.site_admin ? "done" : canSignIn ? "todo" : "waiting",
-    project: state.projects?.length ? "done" : state.projects ? "todo" : "waiting",
+    // The empty project the database migration made is still to do: the step offers to replace it.
+    project: state.projects?.some((p) => !p.placeholder) ? "done" : state.projects ? "todo" : "waiting",
     storage: check?.ok ? "done" : "todo",
     contact: state.contact_email ? "done" : "optional",
   };

@@ -37,7 +37,8 @@ from sqlalchemy.orm import Session
 from cosmos import site_secrets
 from cosmos.config import Settings
 from cosmos.github import GitHubError
-from cosmos.models import User
+from cosmos.models import ProjectInvite, ProjectRepo, Run, User
+from cosmos.projects import first_project
 
 TTL = timedelta(hours=24)
 CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
@@ -104,8 +105,10 @@ class Secret:
         return utcnow() < self.expires_at and hmac.compare_digest(self.digest, _digest(value))
 
 
-def _load(db: Session, settings: Settings, key: str) -> Secret | None:
-    raw = site_secrets.get(db, key, settings)
+def _load(db: Session, settings: Settings, key: str, lock: bool = False) -> Secret | None:
+    """The stored code or grant; `lock`: hold its row until the transaction ends (a second claim of the
+    same code waits, then finds it gone)."""
+    raw = site_secrets.get(db, key, settings, lock=lock)
     try:
         data = json.loads(raw) if raw else None
         return Secret(str(data["sha256"]), datetime.fromisoformat(data["expires_at"])) if data else None
@@ -140,8 +143,9 @@ def new_code(db: Session, settings: Settings) -> str | None:
 
 def claim(db: Session, settings: Settings, code: str) -> bool:
     """Use the setup code: True (and the code is gone) when it is the current one and has not expired.
-    The caller then promotes the signed-in user or issues a grant, and commits."""
-    stored = _load(db, settings, CODE_KEY)
+    The caller then promotes the signed-in user or issues a grant, and commits. The code's row stays locked
+    until then, so of two claims at once the second waits and finds no code."""
+    stored = _load(db, settings, CODE_KEY, lock=True)
     if stored is None or not stored.matches(normalise_code(code)):
         return False
     site_secrets.remove(db, CODE_KEY)
@@ -177,6 +181,25 @@ def redeem(db: Session, settings: Settings, cookie: str | None, user: User) -> b
         return False
     promote(db, user)
     return True
+
+
+def placeholder_project(db: Session) -> int | None:
+    """The id of the first project while it is still the empty one the database migration made (named
+    after its slug, no description, settings, creator, runs, repo links or invites), else None. The setup's
+    "first project" step offers to replace it. Members do not count: signing in adds them."""
+    project = first_project(db)
+    if (
+        project is None
+        or project.created_by is not None
+        or project.name != project.slug
+        or project.description
+        or project.settings
+    ):
+        return None
+    for table in (Run, ProjectRepo, ProjectInvite):
+        if db.scalar(select(table.id).where(table.project_id == project.id).limit(1)) is not None:
+            return None
+    return project.id
 
 
 # --- the GitHub App -------------------------------------------------------------------------

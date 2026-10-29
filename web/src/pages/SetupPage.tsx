@@ -18,6 +18,7 @@ const STATUS_LABEL: Record<StepStatus, string> = { done: "Done", todo: "To do", 
 /** What GitHub's redirect back from the App manifest flow means (`?github_app=`). */
 const APP_OUTCOME: Record<string, { ok: boolean; text: string }> = {
   created: { ok: true, text: "GitHub created the App and cosmos stored its keys. Install it on your repositories, then sign in with it." },
+  installed: { ok: true, text: "GitHub installed the App on the repositories you chose." },
   denied: { ok: false, text: "GitHub came back to a browser that may no longer run the setup. Enter the setup code again, or sign in as a site admin." },
   expired: {
     ok: false,
@@ -82,9 +83,13 @@ function ClaimStep({ state, onState }: { state: SetupState; onState: (s: SetupSt
         </li>
         <li>
           <span className="muted">Or print a new code</span>
-          <Command text="cosmos setup-code" />
+          <Command text="docker compose exec web cosmos setup-code" />
         </li>
       </ul>
+      <p className="small muted">
+        Not on Docker? The code is in the output of <code>cosmos serve</code>, and <code>cosmos setup-code</code> prints a new one where the server
+        runs.
+      </p>
       <form className="inline-form setup-code-form" onSubmit={submit}>
         <label htmlFor="setup-code" className="sr-only">
           Setup code
@@ -300,9 +305,12 @@ function ProjectStep({ state, onCreated }: { state: SetupState; onCreated: () =>
   const [name, setName] = useState("");
   const [slug, setSlug] = useState("");
   const [slugEdited, setSlugEdited] = useState(false);
+  const [replace, setReplace] = useState(true);
   const create = useAction();
   if (!state.projects) return <p className="muted">Sign in first: the site admin creates the first project.</p>;
-  if (state.projects.length) {
+  // The migration's empty project does not count as the first project; the form below offers to replace it.
+  const placeholder = state.projects.find((p) => p.placeholder);
+  if (state.projects.some((p) => !p.placeholder)) {
     return (
       <>
         <ul className="setup-projects">
@@ -326,12 +334,23 @@ function ProjectStep({ state, onCreated }: { state: SetupState; onCreated: () =>
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (!name.trim() || problem) return;
-    const ok = await create.run(() => api.createProject({ slug: effective, name: name.trim() }));
-    if (ok) onCreated();
+    let created = false;
+    const ok = await create.run(async () => {
+      await api.createProject({ slug: effective, name: name.trim() });
+      created = true;
+      if (placeholder && replace) await api.deleteProject(placeholder.slug);
+    });
+    if (ok || created) onCreated();
   };
   return (
     <form onSubmit={submit} noValidate>
       <p className="small muted form-intro">Runs live in projects. Link repositories and invite people in the project's settings later.</p>
+      {placeholder ? (
+        <p className="small muted form-intro">
+          When it created its database, cosmos made an empty project, <span className="mono">{placeholder.slug}</span>. Create your first project in
+          its place, or keep it and give it a name in its <Link to={`/p/${placeholder.slug}/settings`}>settings</Link>.
+        </p>
+      ) : null}
       <fieldset className="form-grid" disabled={create.busy}>
         <label className="form-row">
           <span className="form-label">Name</span>
@@ -357,6 +376,12 @@ function ProjectStep({ state, onCreated }: { state: SetupState; onCreated: () =>
           </span>
           {effective && problem ? <span className="field-error">{problem}</span> : null}
         </label>
+        {placeholder ? (
+          <label className="check form-row-wide setup-replace">
+            <input type="checkbox" checked={replace} onChange={(e) => setReplace(e.target.checked)} />
+            Delete the empty project <span className="mono">{placeholder.slug}</span>
+          </label>
+        ) : null}
       </fieldset>
       <div className="form-actions">
         <button type="submit" className="btn btn-primary" disabled={create.busy || !name.trim() || Boolean(problem)}>

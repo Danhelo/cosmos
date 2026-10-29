@@ -2,9 +2,12 @@ name: Release
 
 # A version tag (vX.Y.Z, matching __version__ in src/cosmos/__init__.py) publishes a release:
 #
+#   check      the tag, __version__ and CHANGELOG.md agree; nothing is published unless they do
 #   image      the multi-arch server image to GHCR
-#   pypi       the cosmos-evals sdist and wheel to PyPI, with trusted publishing (no API token): the PyPI
-#              project trusts this workflow in the `pypi` environment
+#   build      the cosmos-evals sdist and wheel (with the built web app), checked in a clean venv
+#   pypi       publishes them to PyPI with trusted publishing (no API token): the PyPI project trusts this
+#              workflow in the `pypi` environment. Only this job can mint the OIDC token, and it runs no
+#              build or third-party package code
 #   major-tag  moves the major tag (v2) to the release, so `uses: Danhelo/cosmos/action@v2` gets it
 #
 # Tags are pushed by the maintainer; the workflow only ever moves the major tag.
@@ -26,8 +29,35 @@ env:
   UV_NO_ENV_FILE: "1"
 
 jobs:
+  check:
+    name: Check the tag, the version and the changelog agree
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          if [[ "$GITHUB_REF" != refs/tags/v* ]]; then
+            echo "$GITHUB_REF is not a version tag: only the image is built (tagged by commit)"
+            exit 0
+          fi
+          version="$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' src/cosmos/__init__.py)"
+          if [ "v$version" != "$TAG" ]; then
+            echo "::error::tag $TAG does not match __version__ $version in src/cosmos/__init__.py"
+            exit 1
+          fi
+          if ! grep -q "^## \[$version\]" CHANGELOG.md; then
+            echo "::error::CHANGELOG.md has no '## [$version]' section"
+            exit 1
+          fi
+
   image:
     name: Build and push multi-arch image
+    needs: [check]
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
@@ -73,37 +103,26 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-  pypi:
-    name: Publish cosmos-evals to PyPI
+  build:
+    name: Build the cosmos-evals sdist and wheel
+    needs: [check]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    environment:
-      name: pypi
-      url: https://pypi.org/project/cosmos-evals/
-    permissions:
-      contents: read
-      id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
       - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
         with:
           python-version: "3.12"
-      - name: Check the tag, the version and the changelog agree
-        env:
-          TAG: ${{ github.ref_name }}
+      - name: Build the web app into the package
         run: |
-          version="$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' src/cosmos/__init__.py)"
-          if [ "v$version" != "$TAG" ]; then
-            echo "::error::tag $TAG does not match __version__ $version in src/cosmos/__init__.py"
-            exit 1
-          fi
-          if ! grep -q "^## \[$version\]" CHANGELOG.md; then
-            echo "::error::CHANGELOG.md has no '## [$version]' section"
-            exit 1
-          fi
+          (cd web && npm ci --no-audit --no-fund && npm run build)
+          cp -R web/dist src/cosmos/web
       - name: Build the sdist and wheel
         run: uv build
       - name: Check the wheel installs without the server extra
@@ -116,8 +135,38 @@ jobs:
             echo "::error::the base wheel pulled in the server dependencies"
             exit 1
           fi
+          if ! unzip -l dist/*.whl | grep -q "cosmos/web/index.html"; then
+            echo "::error::the wheel has no web app"
+            exit 1
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
+
+  pypi:
+    name: Publish cosmos-evals to PyPI
+    needs: [build]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: pypi
+      url: https://pypi.org/project/cosmos-evals/
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist/
+      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
+        with:
+          enable-cache: false
       - name: Publish
-        run: uv publish --trusted-publishing always
+        run: uv publish --trusted-publishing always dist/*
 
   major-tag:
     name: Move the major tag

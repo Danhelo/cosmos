@@ -67,10 +67,15 @@ def _decrypt(settings: Settings, row: SiteSecret) -> str | None:
         return None
 
 
-def get(db: Session, name: str, settings: Settings | None = None) -> str | None:
+def get(db: Session, name: str, settings: Settings | None = None, lock: bool = False) -> str | None:
     """The value stored under `name`, decrypted; None when there is none or it cannot be decrypted (it was
-    stored under another SECRET_KEY). `settings` defaults to the process's own (`get_settings()`)."""
-    row = db.get(SiteSecret, name)
+    stored under another SECRET_KEY). `settings` defaults to the process's own (`get_settings()`). `lock`:
+    read it with SELECT ... FOR UPDATE, which waits for a transaction that changes or deletes it."""
+    if lock:
+        locked = select(SiteSecret).where(SiteSecret.name == name).with_for_update()
+        row = db.scalar(locked.execution_options(populate_existing=True))
+    else:
+        row = db.get(SiteSecret, name)
     return None if row is None else _decrypt(settings or get_settings(), row)
 
 

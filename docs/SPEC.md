@@ -144,7 +144,7 @@ upload endpoints. Errors: `{"detail": str}` with proper status.
 | Method + path | Body / query | Response |
 | --- | --- | --- |
 | GET `/auth/login` (no auth) | `?next=` | 302 to GitHub |
-| GET `/auth/callback` (no auth) | `code,state` | sets cookie, 302 to next |
+| GET `/auth/callback` (no auth) | `code,state` | sets cookie, 302 to next (v2: see "Sign-in changes" in "v2: Distribution") |
 | POST `/auth/logout` | | 204 |
 | GET `/api/me` | | `{login,name,avatar_url,role}` |
 | GET `/api/commits` | `?pr=&branch=&q=&limit=&offset=` | `{items:[{sha,short_sha,branch,pr,message,runs:int,last_run_at}], total}` |
@@ -763,6 +763,11 @@ setup that registers the GitHub App, and versions the CLI and server compare.
   psycopg, Alembic, pydantic and pydantic-settings, cryptography, python-multipart and `inspect_ai` (the parser
   reads logs with Inspect, so it ships with the server). `[s3]` adds boto3 as before. `uv sync` still installs
   everything (the `dev` group includes `cosmos-evals[server]`); the image syncs `--extra server --extra s3`.
+- A release's sdist and wheel carry the built web app as `cosmos/web` (the release copies `web/dist` to
+  `src/cosmos/web`, which git ignores and hatch names as an artifact), so `cosmos serve` from
+  `cosmos-evals[server]` serves the pages. The server serves `COSMOS_WEB_DIST`, else `web/dist` of the working
+  directory or the checkout, else the package's `cosmos/web`; with none of them the API works, every page is a
+  404, and `cosmos serve` prints a warning saying so.
 - Server commands (`serve`, `worker`, `migrate`, `reindex`, `create-admin`, `create-project`, `setup-code`,
   `compact`, `backup`) are listed under "Server commands" in `--help`. Without the extra they exit 1 with
   ``error: `cosmos <command>` is a server command, and this install has no server (missing ...): pip install
@@ -777,10 +782,11 @@ setup that registers the GitHub App, and versions the CLI and server compare.
     a newer CLI than this one.
   - `token`: `GET /api/whoami` with the token: its login, `full access` or `upload-only`, and its bound
     project; 401 fails; 404 (a server without `/api/whoami`) warns and ends the checks.
-  - `project`: where `cosmos upload` would go, as the server decides it. A project from `--project` or
-    `COSMOS_PROJECT` must be the token's bound project (if it has one), one the caller can open, with role
-    `uploader` or `admin`; else the bound project; else the only project the caller can upload to. Several
-    such projects warn (pass `--project`); none fails.
+  - `project`: where `cosmos upload` would go, as the server decides it. A project from `--project`,
+    `COSMOS_PROJECT` or the config file (as read for the `config` line: an unreadable file counts as empty)
+    must be the token's bound project (if it has one), one the caller can open, with role `uploader` or
+    `admin`; else the bound project; else the only project the caller can upload to. Several such projects warn
+    (pass `--project`); none fails.
 
 ### Versions
 
@@ -797,12 +803,17 @@ setup that registers the GitHub App, and versions the CLI and server compare.
 
 ### Release, CI and the upload action
 
-- `release.yml` runs on `v*.*.*` tags. `image` builds and pushes the image as before. `pypi` (environment
-  `pypi`, `id-token: write`, no stored token) checks the tag against `__version__` and that `CHANGELOG.md` has
-  a `## [<version>]` section, runs `uv build`, installs the wheel alone and runs `cosmos --version` and
-  `cosmos upload --dry-run tests/fixtures/rollback`, then publishes with `uv publish --trusted-publishing
-  always`. `major-tag` (after both, `contents: write`) force-moves `vN` to a stable `vN.x.y` when it is the
-  newest `vN.*.*`, so a backport does not move it back. Only the maintainer pushes version tags.
+- `release.yml` runs on `v*.*.*` tags. `check` first: the tag must equal `v` + `__version__` and
+  `CHANGELOG.md` must have a `## [<version>]` section, and every other job needs it, so a mismatched tag
+  publishes nothing (run by hand on a branch, it passes and only the image is built, tagged by commit).
+  `image` builds and pushes the image as before. `build` builds the web app into the package, runs `uv
+  build`, installs the wheel alone and runs `cosmos --version` and `cosmos upload --dry-run
+  tests/fixtures/rollback`, checks the wheel has `cosmos/web/index.html`, and keeps `dist/` as an artifact.
+  `pypi` (environment `pypi`, permissions `id-token: write` only, no stored token, no checkout) downloads that
+  artifact and runs only `uv publish --trusted-publishing always`: no job that builds or runs package code can
+  mint the PyPI token. `major-tag` (after `image` and `pypi`, `contents: write`) force-moves `vN` to a stable
+  `vN.x.y` when it is the newest `vN.*.*`, so a backport does not move it back. Only the maintainer pushes
+  version tags.
 - `ci.yml` gains a `cli` job: `uv build`, the wheel alone in a Python 3.11 venv, no server module importable,
   `cosmos --version`, `cosmos upload --dry-run tests/fixtures/rollback`, and `cosmos migrate` failing with the
   extra's hint.
@@ -828,19 +839,26 @@ setup that registers the GitHub App, and versions the CLI and server compare.
   `cosmos setup-code` prints a new one (exit 1 when the server is not open). A code is 16 characters of
   `ABCDEFGHJKLMNPQRSTUVWXYZ23456789`, shown as `XXXX-XXXX-XXXX-XXXX` and accepted in any case with any
   separators. It is stored as a SHA-256 digest (`site_secrets` `setup_code`), works once, expires after 24
-  hours, and each new code replaces the last.
+  hours, and each new code replaces the last. A claim reads the code with `SELECT ... FOR UPDATE` and deletes
+  it in the same transaction, so of two claims at once the second waits and then finds no code (403).
 - `/api/setup` (none of these answer 401, so the page works before anyone can sign in; every write checks the
   Origin like the other cookie-authenticated writes). **Setup authority** is a signed-in site admin, or the
-  browser holding the grant below.
+  browser holding the grant below. Site admin means the access layer's (`Caller.site_admin`): a session or a
+  full-scope token that is not bound to a project. A site admin's token bound to a project has no setup
+  authority, sees no `projects`, and its setup writes and claims answer 403, as an upload-scope token's do.
   - `GET /api/setup` → `SetupState {open, can_setup, user: {login, site_admin} | null, sign_in: {github,
     dev}}`; with setup authority also `github_app {source: "environment" | "setup" | null, app_id, slug, name,
     owner, html_url, install_url, created_at, unreadable}`, `manifest` (the App manifest below), `storage
     {backend, location, disk: {total, used, free, pct} | null, warn_pct, refuse_pct}`, `projects [{slug, name,
-    runs, url}]` (site admins; null for a browser with only the grant) and `contact_email`.
+    runs, url, placeholder}]` (the projects the site admin opens, oldest first; null for a browser with only
+    the grant) and `contact_email`. `placeholder` is true for the first project while it is still the empty
+    one the database migration made: named after its slug, no description, settings or creator, and no runs
+    (deleted ones included), repo links or invites. Members do not count, since signing in adds them.
   - `POST /api/setup/claim {code}` → `SetupState`. 409 when the server is not open, 403 for a wrong or
-    expired code. A signed-in caller becomes the site admin at once. Anyone else gets the **grant**: the
-    `cosmos_setup` cookie (HttpOnly, SameSite=Lax, path `/`, until the code would have expired; stored as a
-    digest). The next sign-in in that browser, by GitHub (also under `PROJECT_CREATION=admin`) or dev login,
+    expired code, or for a token bound to a project (the code is then not spent). A signed-in caller becomes
+    the site admin at once. Anyone else gets the **grant**: the `cosmos_setup` cookie (HttpOnly,
+    SameSite=Lax, path `/`; it and its stored digest expire 24 hours after the claim, however old the code
+    was). The next sign-in in that browser, by GitHub (also under `PROJECT_CREATION=admin`) or dev login,
     makes that user the site admin, spends the grant and lands on `/setup`.
   - `POST /api/setup/github-app {owner?}` → `{action, manifest}`: the page POSTs the form field `manifest`
     (the manifest as a JSON string) to `action`, `{GITHUB_URL}/settings/apps/new?state=S` or
@@ -857,7 +875,11 @@ setup that registers the GitHub App, and versions the CLI and server compare.
     the `storage` fields plus `{ok, detail, checked_at}`. `PUT /api/setup/contact {email}` stores the
     operator's address (empty removes it; 422 for something that is not an address) → `SetupState`.
 - Sign-in changes: `GET /auth/login` from a browser, on an open server without GitHub sign-in, redirects to
-  `/setup` (scripts still get the 503). The no-access page (`PROJECT_CREATION=admin`, no project) links the
+  `/setup` (scripts still get the 503). `GET /auth/callback` with `installation_id` and no `state` is GitHub's
+  redirect after someone installs the App: the manifest asks for user authorization on install, so GitHub
+  ignores the setup URL and sends the browser to the callback URL. It redirects to
+  `/setup?github_app=installed` without using the code (without a state it could be anyone's) and sets no
+  cookie; spec 02's `/github/setup` page takes this redirect over when it is built. The no-access page (`PROJECT_CREATION=admin`, no project) links the
   contact address and, while the server is open, points at `/setup`. A site admin can sign in before any
   project exists.
 - The SPA's CSP adds `form-action 'self' {GITHUB_URL}` for the manifest form.
@@ -870,8 +892,9 @@ keeps them equal; `/setup` sends the same with the server's `PUBLIC_URL`): priva
 `check_run`, `pull_request`, `repository` (a manifest cannot list `installation` and
 `installation_repositories`, which every App receives); `redirect_url` `{URL}/api/setup/github-app/callback`,
 callback URL `{URL}/auth/callback`, setup URL `{URL}/github/setup` (on update), webhook
-`{URL}/api/github/webhook`, and user authorization requested on install. The name is `cosmos (<host>)`, cut to
-34 characters.
+`{URL}/api/github/webhook`, and user authorization requested on install (as spec 02 asks; GitHub then ignores
+the setup URL after an install and sends the browser to the callback URL, which forwards it, see "Sign-in
+changes"). The name is `cosmos (<host>)`, cut to 34 characters.
 
 ### Database (`0014_site_secrets`)
 
@@ -894,14 +917,18 @@ callback URL `{URL}/auth/callback`, setup URL `{URL}/github/setup` (on update), 
 
 - `/setup` stands outside the signed-in app (it never calls `/api/me`, whose 401 would start a sign-in): a
   header with the logo and theme switch, then numbered steps, each badged Done, To do, Waiting or Optional:
-  **Claim this server** (the code form, and where the code is printed), **GitHub App** (create it on GitHub,
-  for an optional organisation, with the manifest shown as text; or the stored App's name, owner, id and age,
-  "Install on repositories", "App settings on GitHub" and "Forget this App"; or that the environment configures
-  sign-in; the outcome of `?github_app=` as a notice), **Sign in** (GitHub, or dev login where enabled, both
-  back to `/setup`), **First project** (site admins: create one; then the list), **Storage** (store,
-  location, disk use against the warn and refuse marks, and the check), **Contact email** (optional). Without
-  setup authority and with the server set up it says so and offers sign-in. Site admins reach it from the user
-  menu ("Server setup"); the menu also shows the server version.
+  **Claim this server** (the code form, and where the code is printed: `docker compose logs web`, `docker
+  compose exec web cosmos setup-code`, and for other installs the `cosmos serve` output and `cosmos
+  setup-code`), **GitHub App** (create it on GitHub, for an optional organisation, with the manifest shown as
+  text; or the stored App's name, owner, id and age, "Install on repositories", "App settings on GitHub" and
+  "Forget this App"; or that the environment configures sign-in; the outcome of `?github_app=` (`created`,
+  `installed`, `denied`, `expired`, `failed`) as a notice), **Sign in** (GitHub, or dev login where enabled,
+  both back to `/setup`), **First project** (site admins: create one, To do while the only project is the
+  `placeholder`; the form then says the migration made it, links its settings for keeping and renaming it,
+  and deletes it after creating the new one unless "Delete the empty project" is unticked; then the list),
+  **Storage** (store, location, disk use against the warn and refuse marks, and the check), **Contact email**
+  (optional). Without setup authority and with the server set up it says so and offers sign-in. Site admins
+  reach it from the user menu ("Server setup"); the menu also shows the server version.
 
 ### Deploy
 

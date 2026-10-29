@@ -83,6 +83,7 @@ SETUP_APP = {
     "unreadable",
 }
 SETUP_STORAGE = {"backend", "location", "disk", "warn_pct", "refuse_pct"}
+SETUP_PROJECT = {"slug", "name", "runs", "url", "placeholder"}
 TOKEN = {"id", "name", "prefix", "scope", "project", "created_at", "last_used_at", "revoked_at"}
 PROJECT_SUMMARY = {"slug", "name", "description", "role", "runs", "last_run_at", "bytes", "url"}
 PROJECT_DETAIL = PROJECT_SUMMARY | {"repos", "settings", "quota_bytes", "effective_quota_bytes", "created_at"}
@@ -607,6 +608,12 @@ def check_distribution(
         manifest,
     )
     smoke.check(first in {p["slug"] for p in state.get("projects") or []}, "setup lists the projects")
+    smoke.shapes(state.get("projects") or [], SETUP_PROJECT, "SetupState.projects")
+    smoke.check(
+        not any(p.get("placeholder") for p in state.get("projects") or [] if p.get("runs")),
+        "a project with runs is no placeholder",
+        state.get("projects"),
+    )
     r = admin.post("/api/setup/storage-check")
     smoke.status(r, 200, "POST /api/setup/storage-check")
     smoke.check(r.json().get("ok") is True and r.json().get("detail") is None, "the blob store works", r.text)
@@ -637,6 +644,20 @@ def check_distribution(
         admin.post("/api/setup/storage-check", headers={"Origin": "https://evil.example"}),
         403,
         "cross-origin setup write is refused",
+    )
+    smoke.status(uploader.delete("/api/setup/github-app"), 403, "forgetting the App needs setup authority")
+    smoke.status(
+        admin.delete("/api/setup/github-app", headers={"Origin": "https://evil.example"}),
+        403,
+        "cross-origin DELETE /api/setup/github-app is refused",
+    )
+    r = admin.delete("/api/setup/github-app")
+    smoke.status(r, 200, "DELETE /api/setup/github-app")
+    smoke.shape(r.json(), SETUP_DETAIL, "DELETE /api/setup/github-app")
+    smoke.check(
+        (r.json().get("github_app") or {}).get("source") in ("environment", None),
+        "after forgetting the stored App, sign-in comes from the environment or nowhere",
+        r.json().get("github_app"),
     )
     r = anon.get("/setup")
     smoke.check(r.status_code == 200 and "<div id=" in r.text, "GET /setup serves the app")

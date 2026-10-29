@@ -144,10 +144,12 @@ The code works once and expires after 24 hours. Lost it? Restart `web`, or print
    with your URL); you confirm on GitHub, and cosmos stores the new App's id, private key, client secret and
    webhook secret in its database, encrypted with `COSMOS_SECRET_KEY`. Name an organisation to register it
    there (you need to own it). Then **Install on repositories** for the repositories whose people and CI should
-   reach cosmos.
+   reach cosmos; GitHub sends you back to `/setup`.
 3. **Sign in** with GitHub. You are now the site admin; more admins: `cosmos create-admin LOGIN`, or the
    **Admin** page.
 4. **First project:** runs live in projects. Create one; link repositories and invite people in its settings.
+   A new database already has an empty project, `default`: creating yours deletes it (untick the box to keep
+   both), or keep it and rename it in its settings.
 5. **Storage:** check that the blob store keeps a file (it writes, reads back and deletes a small one).
 6. **Contact email** (optional): shown to people who sign in but cannot open any project yet.
 

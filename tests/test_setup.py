@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import json
 import logging
+import re
+import threading
 from datetime import timedelta
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
@@ -12,13 +14,19 @@ from urllib.parse import parse_qs, urlparse
 import pytest
 import respx
 from fastapi.testclient import TestClient
-from sqlalchemy import select, text
+from sqlalchemy import Engine, select, text
+from sqlalchemy.orm import Session
 from test_auth import API, GH, mock_github, start_login
+from typer.testing import CliRunner
 
-from cosmos import MIN_CLI_VERSION, __version__, setup, site_secrets
+import cosmos
+from cosmos import MIN_CLI_VERSION, __version__, cli, setup, site_secrets
+from cosmos.api import app as app_module
+from cosmos.api import setup as setup_api
+from cosmos.auth import sign
 from cosmos.cli import announce_setup
 from cosmos.config import Settings
-from cosmos.models import SiteSecret, User
+from cosmos.models import ProjectInvite, ProjectRepo, SiteSecret, User
 
 MANIFEST_FILE = Path(__file__).resolve().parents[1] / "deploy" / "github-app-manifest.json"
 FAKE_PEM = "fake-pem: not-a-real-key"
@@ -105,6 +113,39 @@ def test_an_expired_code_is_refused(new_client, db, settings: Settings, monkeypa
     monkeypatch.setattr(setup, "TTL", timedelta(seconds=-1))
     expired = setup.new_code(db, settings)
     assert claim(new_client("uli"), expired).status_code == 403
+
+
+def test_of_two_claims_at_once_only_one_gets_the_code(db, engine: Engine, settings: Settings) -> None:
+    """Two requests with the code at the same moment: the second waits for the first and finds no code,
+    so only one person becomes the site admin (or gets the grant)."""
+    code = setup.new_code(db, settings)
+    with Session(engine) as first, Session(engine) as second:
+        assert setup.claim(first, settings, code)  # not committed yet: the code's row stays locked
+        outcome: dict[str, bool] = {}
+        waiting = threading.Thread(target=lambda: outcome.update(second=setup.claim(second, settings, code)))
+        waiting.start()
+        waiting.join(timeout=1)
+        assert waiting.is_alive()  # the second claim waits for the first one's transaction
+        first.commit()
+        waiting.join(timeout=10)
+        second.rollback()
+    assert outcome == {"second": False}
+    assert db.get(SiteSecret, setup.CODE_KEY) is None
+
+
+def test_the_grant_lasts_a_day_from_the_claim(make_app, fresh: Settings, db, monkeypatch) -> None:
+    """SPEC: the grant cookie lives 24 hours from the claim, however old the code was."""
+    code = setup.new_code(db, fresh)
+    later = setup.utcnow() + timedelta(hours=23)
+    monkeypatch.setattr(setup, "utcnow", lambda: later)
+    monkeypatch.setattr(setup_api, "utcnow", lambda: later)
+    with TestClient(make_app(fresh)) as browser:
+        response = claim(browser, code)
+    assert response.status_code == 200, response.text
+    max_age = re.search(r"Max-Age=(\d+)", response.headers["set-cookie"])
+    assert max_age is not None and int(max_age.group(1)) == int(setup.TTL.total_seconds())
+    stored = setup._load(db, fresh, setup.GRANT_KEY)
+    assert stored is not None and stored.expires_at == later + setup.TTL
 
 
 def test_without_sign_in_the_code_grants_this_browser(make_app, fresh: Settings, code: str, db) -> None:
@@ -195,6 +236,20 @@ def test_a_site_admin_signs_in_before_any_project_exists(make_app, settings: Set
             )
         assert response.status_code == 302 and response.headers["location"] == "/projects/new"
         assert browser.get("/api/me").json()["site_role"] == "site_admin"
+
+
+def test_installing_the_app_lands_on_the_setup_page(client: TestClient) -> None:
+    """With user authorization on install, GitHub ignores the setup URL and sends the browser to the
+    callback URL with a code and no state. It lands on /setup; the code is not used (nobody signs in)."""
+    with respx.mock():  # any request to GitHub would fail the test
+        response = client.get(
+            "/auth/callback",
+            params={"code": "c", "installation_id": "42", "setup_action": "install"},
+            follow_redirects=False,
+        )
+    assert response.status_code == 302 and response.headers["location"] == "/setup?github_app=installed"
+    assert "set-cookie" not in response.headers
+    assert client.get("/auth/callback", params={"code": "c"}).status_code == 400  # a sign-in needs its state
 
 
 def test_browsers_of_a_new_server_are_sent_to_setup(make_app, fresh: Settings) -> None:
@@ -375,6 +430,107 @@ def test_only_site_admins_see_the_projects_step(new_client) -> None:
     assert uli["open"] is False and uli["can_setup"] is False and "projects" not in uli
 
 
+def test_a_token_bound_to_a_project_has_no_setup_authority(
+    client: TestClient, db, settings: Settings, make_user, make_project, make_token, bearer
+) -> None:
+    """A site admin's token bound to one project acts in that project only: no setup steps, no list of the
+    other projects, and none of the setup's writes (the access layer's `site_admin` is False for it)."""
+    root = make_user("root", "site_admin")
+    make_project("secret-beta")
+    whole = bearer(make_token(root))
+    assert [p["slug"] for p in client.get("/api/setup", headers=whole).json()["projects"]] == [
+        "default",
+        "secret-beta",
+    ]
+
+    bound = bearer(make_token(root, project="default"))
+    assert [p["slug"] for p in client.get("/api/projects", headers=bound).json()["items"]] == ["default"]
+    state = client.get("/api/setup", headers=bound).json()
+    assert state["can_setup"] is False and "projects" not in state and "github_app" not in state
+    assert state["user"] == {"login": "root", "site_admin": False}
+    assert (
+        client.put("/api/setup/contact", json={"email": "x@evil.example"}, headers=bound).status_code == 403
+    )
+    assert client.post("/api/setup/storage-check", headers=bound).status_code == 403
+    assert client.post("/api/setup/github-app", json={}, headers=bound).status_code == 403
+    site_secrets.put(db, settings, {"github_client_id": "stored-id"})
+    db.commit()
+    assert client.delete("/api/setup/github-app", headers=bound).status_code == 403
+
+    # Even with a valid state cookie, GitHub's redirect stores no App for it.
+    client.cookies.set(setup_api.APP_STATE_COOKIE, sign(settings, "setup-app", "the-state"))
+    with respx.mock(assert_all_called=False) as router:
+        conversion = router.post(f"{API}/app-manifests/c/conversions").respond(201, json=FAKE_APP)
+        back = client.get(
+            "/api/setup/github-app/callback",
+            params={"code": "c", "state": "the-state"},
+            headers=bound,
+            follow_redirects=False,
+        )
+    assert back.headers["location"] == "/setup?github_app=denied" and not conversion.called
+    assert site_secrets.get(db, "github_client_id", settings) == "stored-id"
+    assert site_secrets.get(db, setup.CONTACT_KEY, settings) is None
+
+
+def test_a_bound_token_cannot_claim_the_server(
+    client: TestClient, db, settings: Settings, make_user, make_token, bearer
+) -> None:
+    uli = make_user("uli", "uploader")
+    code = setup.new_code(db, settings)
+    response = client.post(
+        "/api/setup/claim", json={"code": code}, headers=bearer(make_token(uli, project="default"))
+    )
+    assert response.status_code == 403
+    assert db.scalar(select(User.role).where(User.login == "uli")) == "user"
+    assert setup.claim(db, settings, code)  # the code was not spent
+
+
+def test_the_migrations_empty_project_is_a_placeholder(new_client, db) -> None:
+    """The project the migration made counts as the "first project" step's to-do until someone uses it."""
+    admin = new_client("ada", "admin")
+    assert admin.get("/api/setup").json()["projects"] == [
+        {
+            "slug": "default",
+            "name": "default",
+            "runs": 0,
+            "url": "http://testserver/p/default",
+            "placeholder": True,
+        }
+    ]
+    new_client("uli", "uploader")  # signing in adds a member: still the placeholder
+    assert setup.placeholder_project(db) == 1
+
+    # What the step does: create the first project, then delete the empty one.
+    assert admin.post("/api/projects", json={"slug": "evals", "name": "Evals"}).status_code == 201
+    assert admin.delete("/api/projects/default").status_code == 204
+    assert admin.get("/api/setup").json()["projects"] == [
+        {
+            "slug": "evals",
+            "name": "Evals",
+            "runs": 0,
+            "url": "http://testserver/p/evals",
+            "placeholder": False,
+        }
+    ]
+
+
+@pytest.mark.parametrize("change", ["rename", "describe", "repo", "invite"])
+def test_a_used_first_project_is_no_placeholder(new_client, db, change: str) -> None:
+    admin = new_client("ada", "admin")
+    if change == "rename":
+        assert admin.patch("/api/projects/default", json={"name": "Evals"}).status_code == 200
+    elif change == "describe":
+        assert admin.patch("/api/projects/default", json={"description": "Our evals"}).status_code == 200
+    elif change == "repo":
+        db.add(ProjectRepo(project_id=1, full_name="lab/evals"))
+        db.commit()
+    else:
+        db.add(ProjectInvite(project_id=1, github_login="vera", role="viewer"))
+        db.commit()
+    assert setup.placeholder_project(db) is None
+    assert admin.get("/api/setup").json()["projects"][0]["placeholder"] is False
+
+
 # --- versions, CSP, manifest file ---------------------------------------------------------------
 
 
@@ -413,6 +569,34 @@ def test_spa_csp_lets_setup_post_the_manifest_to_github(make_app, settings: Sett
     with TestClient(make_app(settings.model_copy(update={"web_dist": dist}))) as client:
         csp = client.get("/setup").headers["content-security-policy"]
     assert "form-action 'self' https://github.com;" in csp
+
+
+def test_an_installed_package_serves_its_own_web_app(
+    make_app, settings: Settings, tmp_path: Path, monkeypatch
+) -> None:
+    """`pip install 'cosmos-evals[server]'` has no checkout: the release puts the web app in the package."""
+    packaged = tmp_path / "site-packages" / "cosmos" / "web"
+    packaged.mkdir(parents=True)
+    (packaged / "index.html").write_text("<html>packaged cosmos</html>")
+    assert app_module.PACKAGED_WEB == Path(cosmos.__file__).resolve().parent / "web"
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(app_module, "CHECKOUT_WEB", tmp_path / "no-checkout")
+    monkeypatch.setattr(app_module, "PACKAGED_WEB", packaged)
+    with TestClient(make_app(settings.model_copy(update={"web_dist": None}))) as client:
+        assert "packaged cosmos" in client.get("/setup").text
+
+
+def test_serve_warns_when_it_has_no_web_app(settings: Settings, monkeypatch) -> None:
+    import uvicorn
+
+    started: list[str] = []
+    monkeypatch.setattr(cli, "_settings", lambda: settings)  # its web_dist has no index.html
+    monkeypatch.setattr(cli, "announce_setup", lambda _: None)
+    monkeypatch.setattr(uvicorn, "run", lambda target, **_: started.append(target))
+    result = CliRunner().invoke(cli.app, ["serve"])
+    assert result.exit_code == 0, result.output
+    assert "no web app found" in result.stderr and "COSMOS_WEB_DIST" in result.stderr
+    assert started == ["cosmos.api.app:create_app"]
 
 
 def test_deploy_manifest_is_the_one_setup_posts() -> None:

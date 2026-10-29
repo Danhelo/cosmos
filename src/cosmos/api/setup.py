@@ -2,8 +2,10 @@
 
 Anyone may read whether the server is open and claim it with the setup code `cosmos serve` printed. The
 steps themselves (register the GitHub App, check storage, set a contact address) need *setup authority*: a
-site admin, or the browser that entered the code (its grant cookie, see `cosmos.setup`). Creating the
-first project is the ordinary `POST /api/projects`, so it needs a signed-in site admin.
+site admin, or the browser that entered the code (its grant cookie, see `cosmos.setup`). Who is a site admin
+comes from the access layer (`load_caller`), so an API token bound to a project never is one here, even when
+its owner is. Creating the first project is the ordinary `POST /api/projects`, so it needs a signed-in site
+admin.
 
 None of these answer 401, so the setup page works before anyone can sign in.
 """
@@ -30,8 +32,8 @@ from cosmos.auth import check_same_origin, optional_auth, sign, unsign, utcnow
 from cosmos.config import Settings
 from cosmos.db import DbSession
 from cosmos.github import GitHubError
-from cosmos.models import Project, Run, SiteSecret, User
-from cosmos.projects import is_site_admin
+from cosmos.models import Run, SiteSecret
+from cosmos.projects import Caller, load_caller
 from cosmos.storage import BlobStore
 
 log = logging.getLogger(__name__)
@@ -58,24 +60,27 @@ class Contact(BaseModel):
     email: Annotated[str | None, Field(max_length=254)] = None
 
 
-def _caller(request: Request, db: Session, settings: Settings) -> User | None:
-    """The signed-in user, if any. A session the access check refuses counts as nobody, not as a 401."""
+def _caller(request: Request, db: Session, settings: Settings) -> Caller | None:
+    """The signed-in caller and the projects they can open, if any. A session the access check refuses
+    counts as nobody, not as a 401; so does an upload-scope token."""
     try:
         ctx = optional_auth(request, db, settings)
     except HTTPException:
         db.rollback()
         return None
-    return ctx.user if ctx is not None and ctx.scope == "full" else None
+    if ctx is None or ctx.scope != "full":
+        return None
+    return load_caller(db, settings, ctx.user, ctx.project_id)
 
 
 def _authority(
     request: Request, db: Session, settings: Settings, grant: str | None = None
-) -> tuple[User | None, bool, bool]:
-    """(user, site admin, may run the setup steps)."""
-    user = _caller(request, db, settings)
-    admin = user is not None and is_site_admin(settings, user)
+) -> tuple[Caller | None, bool, bool]:
+    """(caller, site admin, may run the setup steps). A token bound to a project is no site admin."""
+    caller = _caller(request, db, settings)
+    admin = caller is not None and caller.site_admin
     granted = setup.has_grant(db, settings, grant or request.cookies.get(setup.GRANT_COOKIE))
-    return user, admin, admin or granted
+    return caller, admin, admin or granted
 
 
 def _require_authority(request: Request, db: Session, settings: Settings) -> None:
@@ -125,18 +130,25 @@ def _storage(settings: Settings) -> dict[str, Any]:
     }
 
 
-def _projects(db: Session, settings: Settings) -> list[dict[str, Any]]:
-    runs = (
-        select(func.count(Run.id))
-        .where(Run.project_id == Project.id, Run.deleted_at.is_(None))
-        .scalar_subquery()
-    )
+def _projects(db: Session, settings: Settings, caller: Caller) -> list[dict[str, Any]]:
+    """The projects the site admin opens (every live one), oldest first. `placeholder` marks the empty one
+    the database migration made, which the "first project" step offers to replace."""
     rows = db.execute(
-        select(Project.slug, Project.name, runs).where(Project.deleted_at.is_(None)).order_by(Project.id)
+        select(Run.project_id, func.count(Run.id))
+        .where(Run.project_id.in_(caller.project_ids), Run.deleted_at.is_(None))
+        .group_by(Run.project_id)
     )
+    counts = {project_id: count for project_id, count in rows}
+    placeholder = setup.placeholder_project(db)
     return [
-        {"slug": slug, "name": name, "runs": count, "url": settings.project_url(slug)}
-        for slug, name, count in rows
+        {
+            "slug": opened.project.slug,
+            "name": opened.project.name,
+            "runs": counts.get(project_id, 0),
+            "url": settings.project_url(opened.project.slug),
+            "placeholder": project_id == placeholder,
+        }
+        for project_id, opened in caller.opened.items()
     ]
 
 
@@ -145,11 +157,11 @@ def setup_state(
 ) -> dict[str, Any]:
     """`SetupState`: what the setup page shows. The steps' details only to callers with setup authority.
     `grant`: a grant issued by this request (its cookie arrives with the next one)."""
-    user, admin, authority = _authority(request, db, settings, grant)
+    caller, admin, authority = _authority(request, db, settings, grant)
     state: dict[str, Any] = {
         "open": setup.is_open(db, settings),
         "can_setup": authority,
-        "user": {"login": user.login, "site_admin": admin} if user is not None else None,
+        "user": {"login": caller.user.login, "site_admin": admin} if caller is not None else None,
         "sign_in": {"github": bool(settings.github_client_id), "dev": settings.dev_login_enabled},
     }
     if authority:
@@ -157,7 +169,7 @@ def setup_state(
             github_app=_github_app(db, request),
             manifest=setup.github_app_manifest(settings.public_url),
             storage=_storage(settings),
-            projects=_projects(db, settings) if admin else None,
+            projects=_projects(db, settings, caller) if admin and caller is not None else None,
             contact_email=site_secrets.get(db, setup.CONTACT_KEY, settings),
         )
     return state
@@ -175,14 +187,16 @@ def claim(body: Claim, request: Request, response: Response, db: DbSession, sett
     check_same_origin(request, settings)
     if not setup.is_open(db, settings):
         raise HTTPException(409, "this server has a site admin already; sign in instead")
-    user = _caller(request, db, settings)
+    caller = _caller(request, db, settings)
+    if caller is not None and caller.token_project_id is not None:
+        raise HTTPException(403, "a token bound to a project cannot set up the server")
     if not setup.claim(db, settings, body.code):
         db.rollback()
         raise HTTPException(403, "wrong or expired setup code (`cosmos setup-code` prints a new one)")
-    if user is not None:
-        setup.promote(db, user)
+    if caller is not None:
+        setup.promote(db, caller.user)
         db.commit()
-        log.info("first-run setup: %s is the site admin", user.login)
+        log.info("first-run setup: %s is the site admin", caller.user.login)
         response.delete_cookie(setup.GRANT_COOKIE, path="/")
     else:
         grant, expires_at = setup.issue_grant(db, settings)
