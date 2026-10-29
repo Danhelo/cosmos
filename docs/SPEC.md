@@ -735,3 +735,160 @@ behaviour.
 
 Existing runs get adapters, facets, panels, metrics, store keys and agent conversations only after
 `cosmos reindex`; until then their samples have the defaults and the UI treats them as before.
+
+## v2: Run health
+
+Built from [`specs/06-health.md`](specs/06-health.md). Every run and sample says whether its results can be
+trusted (`clean`, `notice` or `dirty`) and what is wrong when not, and a run can be compared with a baseline,
+so a PR shows "2 regressions vs main" instead of a bare link.
+
+### Flags, levels and rules (`cosmos.health`)
+
+- **Package**: `rules.py` (flag severities, regression rules, `HealthRules`), `flags.py` (pure:
+  `sample_flags`, `sample_health(facts, rules)`, `run_health(samples, warnings, rules)`), `compare.py` (pure:
+  `compare(base, head, rules)`), `store.py` (the database side: facts, stored health, baseline, cached
+  comparisons, `check_summary`). Only `store.py` touches the database, and only the run's own project.
+- **Flags per sample**, each with a count and a default severity:
+
+  | Flag | Default | Raised by |
+  | --- | --- | --- |
+  | `error` | dirty | `samples.error` |
+  | `limit` | dirty | `samples.limit_hit` (token, time, message, cost, ... limit) |
+  | `incomplete_score` | dirty | a score whose value is `"incomplete"` (any case), or a scorer the task declares (`facets.scorers`) without a score |
+  | `parse_warning` | dirty | parse warnings that name the sample (`<log>: sample <id> epoch <n>: ...`) |
+  | `results_missing` | notice | an `mae` run's sample without a results row |
+  | `rejected_ops` | notice | rejected interventions, replayed records left out |
+  | `off_seat` | notice | applied off-seat interventions, replayed records left out |
+  | `auditor_refused` | notice | auditor turns (`kind = auditor`) whose `data.refused` is set and not empty |
+  | `adapter:inspect_swarm:capped` | dirty | a `swarm.ledger` panel whose `stop_reason` is `swarm_cap` or `swarm_time` |
+  | `adapter:inspect_swarm:total_incomplete` | notice | a `swarm.ledger` panel with `total_complete = false` |
+
+  Any other `adapter:<adapter>:<flag>` (lower case, digits, `_ . -`) is a valid name for a project's rules and
+  counts as a notice by default.
+- **Levels**: a sample is `dirty` with any flag of severity `dirty`, else `notice` with any `notice` flag,
+  else `clean`; `ignore`d flags do not count. A run takes its worst sample's level; its run-level parse
+  warnings (those that name no loaded sample) weigh what `parse_warning` weighs.
+- **Rules** (`projects.settings.health`, validated by `HealthRules`; extra keys are refused):
+  `{flags: {name: dirty|notice|ignore}, regressions: [rule] | null}`. `flags` keeps only severities that
+  differ from the default (an unknown flag name is a 422); `regressions: null` (or left out) means the default
+  rules, `[]` means none, at most 50. A rule is `{metric, scenario?, condition?, direction: up|down,
+  threshold >= 0, relative = false, level: notice|fail}`; `metric`, `scenario` and `condition` are globs
+  (`fnmatch`, case-sensitive, at most 200 characters). Defaults: `dirty_rate` up at all → fail;
+  `interventions.off_seat` up at all → notice; `score.*` up by more than 20% relative → notice; `score.*`
+  down by more than 20% relative → notice. Stored rules that no longer validate count as the defaults.
+
+### Comparison
+
+- **Baseline** (`auto_baseline`): `?base=<slug>` names one (same project, ready, not deleted, not the run
+  itself), or `auto`: the latest ready run of the project, created before the head, whose branch (its commit's,
+  else its manifest's) is a default branch, with the same `name` when the head has one, sharing at least one
+  (scenario, condition) with the head. Default branches: the project's `settings.default_branch`, else its
+  active linked repos' default branches, else `main` and `master`. None found: no comparison.
+- **Rows**: one per (scenario, condition) of either run, sorted; each has `cells`, one per metric, in this
+  order: `samples`, `dirty_rate` (share of dirty samples), `score.<scorer>` (a numeric value's mean;
+  booleans as 0/1, Inspect's `C`/`I`/`P`/`N` as 1/0/0.5/0, `yes`/`true`/`no`/`false` as 1/0) and
+  `score.<scorer>.<field>` (each numeric field of a dict value), `metric.<name>` (each `samples.metrics`
+  key's mean), `interventions.applied|rejected|off_seat` (ops per sample, on samples orbit_audit read).
+  A cell is `{metric, base, head, delta, n: {base, head}}`: `n` is how many samples each side's value is the
+  mean of; a side without the metric (or without samples in that cell) has `null` and `n = 0`; `delta` is
+  `head - base` when both are numbers. Values are rounded to 9 places.
+- **Regressions**: every (rule, cell) where both values are numbers, the metric and the cell match the
+  rule's globs and the value moved in the rule's direction by more than its threshold (relative: as a
+  fraction of `|base|`; any move from a base of 0 counts as infinitely far). Each is `{rule, scenario,
+  condition, metric, base, head, delta, n, level, small_sample}`. With fewer than 3 samples on either side
+  (`small_sample`) a `fail` rule raises a `notice`. Sorted fails first, then by scenario, condition, metric.
+  `conclusion` is `fail` with any fail, `notice` with any regression, else `pass`; without a baseline there
+  are no regressions and the rows carry the head's values only.
+- **Cache**: `run_comparisons` keeps one result per (head, base) with the rules' digest; a different digest
+  recomputes it, and refreshing either run's health (reindex, rules change, `cosmos health`) deletes it.
+
+### Database (`0009_health`)
+
+- `samples.health jsonb not null default '{}'`: `{level, flags: {name: count}, severity: {name:
+  dirty|notice}, ignored?: {name: count}}`; index `ix_samples_run_id_health_level` on `(run_id,
+  (health ->> 'level'))`.
+- `runs.health jsonb not null default '{}'`: `{level, samples: {clean, notice, dirty}, flags: {name:
+  samples that have it}, severity, ignored?, warnings}` (`warnings`: run-level parse warnings; `severity` also
+  names `parse_warning` when only those count). `{}` means not computed yet.
+- `run_comparisons(run_id, base_run_id, rules_hash, result jsonb, computed_at)`, primary key `(run_id,
+  base_run_id)`, both foreign keys to `runs` with `on delete cascade`, index on `base_run_id`.
+- `facets.scorers` (new parser output: the scorers the eval declares) feeds `incomplete_score`.
+- It revises `0006_ingest_adapters` for now; the wave 2 integration re-chains it after the other wave 2
+  migrations.
+
+### When health is computed
+
+- At load (`cosmos.ingest.load`), with all of the run's parse warnings.
+- By a `health` job per ready run of a project when its rules change (`PUT .../health-rules`, or a `PATCH
+  /api/projects/{slug}` that changes `settings.health`); the worker claims `parse` and `health` jobs.
+  Recomputing reads the stored rows only (warning counts come from the stored health), so no re-parse.
+- `cosmos health --all | --project SLUG | --run SLUG` recomputes in place and prints `recomputed the health
+  of N run(s)`; without an option it exits with an error.
+- Lazily: a ready run whose `health` is `{}` (loaded before `0009`) is computed the first time its detail,
+  samples, comparison or check summary is read.
+
+### API
+
+- `RunSummary.health = {level, samples: {clean, notice, dirty}} | null` (null until computed or while not
+  ready); `SampleSummary.health = {level, flags} | null`.
+- `RunDetail.health` and `SampleDetail.health` are the stored objects above (or null).
+- `GET /api/runs?health=clean|notice|dirty`: runs at that level (422 for another value).
+- `GET /api/runs/{slug}/samples?health=&scenario=&condition=&limit=&offset=` → `{items: [SampleSummary],
+  total}`, ordered by scenario, condition, epoch and sample id; `limit` up to 500 (the default).
+- `GET /api/runs/{slug}/compare?base=auto|<slug>` (any member of the run's project) → `{head: RunSummary,
+  base: RunSummary | null, auto: bool, rows, regressions, conclusion}`. 409 when the head or the named base is
+  not ready (or the base is deleted); 422 when the base is the head or a run of another project; 404 when
+  either run is in a project the caller cannot open.
+- `GET /api/projects/{slug}/health-rules` (any member) → `{flags: {name: severity} (every known flag and
+  every flag the project set), regressions (the rules in force), overrides (the project's own severities),
+  custom_regressions: bool, defaults: {flags, regressions}}`.
+- `PUT /api/projects/{slug}/health-rules` (project admin; body `{flags?, regressions?}` as above) stores
+  the rules in `settings.health`, queues the recompute and returns the GET shape plus `recomputing: <runs
+  queued>`. `ProjectSettings` gains `health` (null: the defaults), which `PATCH /api/projects/{slug}` also
+  accepts.
+
+### Check runs (seam for spec 02)
+
+`cosmos.health.check_summary(db, run, *, settings=None) -> {title, summary_markdown, conclusion}` is what the
+GitHub App's check run shows for a run, from its auto comparison:
+
+- title `N regressions vs <base branch, else slug>` when any rule fired, else `N samples · clean` (or `·
+  2 dirty · 1 notice`); a failed parse is `parse failed`, an unfinished run `run <status>`;
+- conclusion `failure` for a failed parse or a `fail` comparison, `neutral` for a `notice` comparison, a run
+  that is not clean, or an unfinished run, else `success`;
+- the Markdown has the sample counts and run level, a per-cell table of levels, the flags table, and the
+  baseline with its regressions table (`Level`, scenario, condition, metric, base, head, Δ, `n` as `6 → 6`;
+  at most 40 rows), with links to the run and the comparison when `settings` is given. User text is escaped,
+  so a scenario name cannot inject Markdown.
+
+### Frontend
+
+- Badges: `clean` (green, a circle with a check), `notice` (amber, a triangle) and `dirty` (red, an
+  octagon with a cross), always with the word; a bar of clean / notice / dirty sample counts.
+- Runs list (`/p/:project`): a Health column (badge, bar and the counts that are not clean; on phones the
+  badge replaces the "ready" status) and a "health" filter (`?health=`).
+- Run page: the badge by the title, a **Compare** button, and a Health panel (level, counts and bar, every
+  flag with its severity, how many samples have it and chips linking to them; run-level parse warnings link
+  to the warnings; flags the rules ignore listed below), with "Compare with baseline" and "Rules" links. The
+  grid marks each cell with its worst sample's level (a coloured edge for notice and dirty) and each chip that
+  is not clean; a segmented filter (`?health=`) shows one level's samples.
+- Sample page: the badge under the title, and a Health block at the top of the side column (Transcript tab):
+  each flag with what it points to: the error, the limit, the scores block, the run's warnings, each rejected
+  or off-seat op (linked to its moment; the rest on the interventions page, filtered), the swarm ledger.
+- `/runs/:slug/compare?base=`: a baseline picker (auto, or any ready run of the project), base and head cards
+  with their health, a verdict ("2 regressions vs main", or "no baseline"), the regressions on top (rule in
+  words, values, Δ, `n`, "fewer than 3 samples: notice only"), then the cells grouped by scenario ×
+  condition with base, head, Δ (arrow, sign, `pp` for the dirty rate, relative change) and `n`; rows where a
+  rule fired are tinted. With a baseline only changed values show unless `?cells=all` ("Show unchanged
+  values").
+- Project settings: a **Health rules** tab (`/p/:project/settings/health`): a table of flags with their
+  default and a severity select (read-only for non-admins), and the regression rules as editable cards (each
+  read back as a sentence), "Add a rule", "Use the defaults" and "Save rules"; saving says how many runs are
+  being recomputed.
+
+### Deploy
+
+Run the `0009_health` migration (the entrypoint does), then `cosmos health --all` to fill in health for
+existing runs without re-parsing (otherwise each run is computed the first time it is opened). Runs parsed
+before `0009` have no `facets.scorers`, so a declared scorer that left no score is caught only after `cosmos
+reindex`. The worker must be running for a rules change to take effect.
