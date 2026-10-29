@@ -567,8 +567,10 @@ def b_calls(world: World) -> list[tuple[str, dict[str, Any]]]:
         ("get_branch_tree", {"sample": b}),
         ("get_branch_diff", {"sample": b}),
         ("list_interventions", {"project": "beta"}),
+        ("list_interventions", {"run": run}),
         ("get_timeline", {"sample": b}),
         ("search", {"q": "ship it", "project": "beta"}),
+        ("search", {"q": "ship it", "run": run}),
         ("list_comments", {"run": run}),
         ("list_comments", {"sample": b}),
         ("list_comments", {"target_type": "sample", "target_id": str(b)}),
@@ -589,9 +591,7 @@ def test_project_isolation_through_every_tool(world: World, who: str):
             "projects": ok(await session.call_tool("list_projects", {})),
             "runs": ok(await session.call_tool("list_runs", {"limit": 50})),
             "ops": ok(await session.call_tool("list_interventions", {"limit": 100})),
-            "ops_b_run": ok(await session.call_tool("list_interventions", {"run": world.b_run})),
             "search": ok(await session.call_tool("search", {"q": "ship it", "limit": 50})),
-            "search_b_run": ok(await session.call_tool("search", {"q": "ship it", "run": world.b_run})),
         }
 
     found = with_session(world.app, token, script)
@@ -600,7 +600,6 @@ def test_project_isolation_through_every_tool(world: World, who: str):
     assert [p["slug"] for p in found["projects"]["items"]] == ["default"]
     assert world.b_run not in {r["slug"] for r in found["runs"]["items"]}
     assert all(op["project"] == "default" for op in found["ops"]["items"])
-    assert found["ops_b_run"]["items"] == [] and found["search_b_run"]["items"] == []
     assert {h["project"] for h in found["search"]["items"]} == {"default"}
     with Session(world.engine) as db:
         assert db.scalar(select(Comment).where(Comment.body == "hello")) is None

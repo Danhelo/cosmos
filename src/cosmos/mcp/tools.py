@@ -894,6 +894,8 @@ def list_interventions(
     cursor: str | None = None,
 ) -> Paged:
     offset = decode_cursor("list_interventions", cursor).get("o", 0)
+    if run:
+        get_run(ctx.db, run, ctx.caller)  # a run the caller cannot open is "not found", not an empty list
     found = interventions_api.list_interventions(
         caller=ctx.caller,
         db=ctx.db,
@@ -1041,6 +1043,8 @@ def get_timeline(
 def search(
     ctx: ToolContext, q: str, project: str | None = None, run: str | None = None, limit: int = 20
 ) -> dict[str, Any]:
+    if run:
+        get_run(ctx.db, run, ctx.caller)  # as in list_interventions
     found = search_api.search(caller=ctx.caller, db=ctx.db, q=q, project=project, run=run, limit=limit)
     items = []
     for hit in found["items"]:
