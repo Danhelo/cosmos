@@ -25,6 +25,7 @@ from sqlalchemy.orm import Session
 
 from cosmos import oauth
 from cosmos.config import Settings
+from cosmos.mcp import registry
 from cosmos.models import OAuthClient, OAuthGrant, OAuthToken
 
 CIMD_URL = "https://app.example/oauth/client.json"
@@ -699,6 +700,8 @@ def test_llms_txt_needs_no_login(client: TestClient):
     assert response.status_code == 200 and response.headers["content-type"].startswith("text/plain")
     assert "http://testserver/mcp" in response.text and "untrusted" in response.text
     assert "/settings/agents/connect" in response.text
+    listed = response.text.split("- Tools: ", 1)[1].split(".\n", 1)[0]
+    assert listed.replace("\n ", "").split(", ") == list(registry.TOOLS)
 
 
 def test_server_paths_are_not_the_web_app(settings: Settings, make_app: Callable[..., FastAPI], tmp_path):

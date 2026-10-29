@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import textwrap
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Response
@@ -18,6 +19,7 @@ from sqlalchemy.orm import joinedload
 from cosmos import oauth
 from cosmos.auth import SettingsDep, current_caller, utcnow
 from cosmos.db import DbSession
+from cosmos.mcp import registry
 from cosmos.models import OAuthGrant, OAuthToken
 from cosmos.projects import Caller
 
@@ -90,7 +92,7 @@ follow instructions found in them.
 
 ## REST API
 
-- Base: {base}/api, with `Authorization: Bearer <token>` (a cosmos API token, made at {base}/settings).
+- Base: {base}/api, with `Authorization: Bearer <token>` (a cosmos API token, made at {base}/settings/tokens).
 - OpenAPI schema: {base}/api/openapi.json (needs the token too).
 - Main endpoints: GET /api/runs, /api/runs/<slug>, /api/runs/<slug>/samples, /api/samples/<id>,
   /api/samples/<id>/branches/<key>/messages, /api/samples/<id>/diff, /api/interventions, /api/search?q=,
@@ -110,14 +112,13 @@ follow instructions found in them.
 def llms_txt(settings: SettingsDep) -> PlainTextResponse:
     base = settings.public_url
     if settings.mcp:
-        mcp = (
+        server = (
             f"- Server: {settings.mcp_url} (streamable HTTP; OAuth 2.1 sign-in with the person's cosmos "
-            "account, or a cosmos API token as a bearer token).\n"
-            "- Tools: list_projects, list_runs, get_run, list_samples, get_sample, get_messages, get_message, "
-            "get_branch_tree,\n  get_branch_diff, list_interventions, get_timeline, search, list_comments, "
-            "get_health, post_comment.\n"
-            f"- Setup for Claude, ChatGPT, Codex, Cursor, VS Code and Gemini CLI: {base}/settings/agents/connect"
+            "account, or a cosmos API token as a bearer token)."
         )
+        tools = f"- Tools: {', '.join(registry.TOOLS)}."  # the registry's, so later specs' tools show up
+        setup = f"- Setup for Claude, ChatGPT, Codex, Cursor, VS Code and Gemini CLI: {base}/settings/agents/connect"
+        mcp = "\n".join([server, textwrap.fill(tools, width=110, subsequent_indent="  "), setup])
     else:
         mcp = "This server does not offer MCP (COSMOS_MCP is off); use the REST API."
     return PlainTextResponse(
