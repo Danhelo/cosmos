@@ -677,10 +677,13 @@ behaviour.
   `.eval`/`.json` log, uploaded under its own name. A file that is not an Inspect log is refused.
 - `cosmos.manifest/2` (what the CLI writes when there is no `manifest.json`) adds the optional `project` (the
   upload's project, as in "v2: Projects"; the CLI fills it from `--project` and the other sources there),
-  `framework` (`[{name, version}]`), `name`, `notes` and `origin`; `cosmos.manifest/1` stays valid. Without a
+  `framework` (`[{name, version?}]`), `name`, `notes` and `origin`; `cosmos.manifest/1` stays valid. Without a
   manifest sha, the CLI takes `sha` and `origin` (without any user or token in the URL) from the logs'
   `eval.revision` when every log names the same commit, then git in the working directory; `framework`
-  comes from the logs' `eval.packages` when the manifest names none. `--pr` stays a flag.
+  comes from the logs when the manifest names none: the packages Inspect recorded (`eval.packages`: Inspect
+  and the task's package, with versions), then the package of every solver they ran from another package
+  (a plan step or `eval.solver` named `<package>/<solver>`: `inspect_swarm/swarm` gives `{name:
+  "inspect_swarm"}`, without a version, since Inspect does not record one). `--pr` stays a flag.
 
 ### Frontend
 

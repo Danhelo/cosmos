@@ -16,6 +16,7 @@ from typing import Any
 import httpx
 import pytest
 import respx
+from inspect_ai.log import read_eval_log, write_eval_log
 from typer.testing import CliRunner
 
 from cosmos import cli, scan
@@ -243,8 +244,22 @@ def test_sha_and_origin_from_the_logs(runner: CliRunner, run_dir: Path) -> None:
     manifest = json.loads(result.stdout[: result.stdout.rindex("}") + 1])["manifest"]
     assert manifest["schema"] == "cosmos.manifest/2"
     assert (manifest["sha"], manifest["origin"]) == (LOG_SHA, LOG_ORIGIN)
-    assert manifest["framework"] == [{"name": "inspect_ai", "version": "0.3.263"}]
+    # Inspect's own version, and ma-auto-evals' solver (`orbit_audit/audit_solver`), whose version it does not record
+    assert manifest["framework"] == [{"name": "inspect_ai", "version": "0.3.263"}, {"name": "orbit_audit"}]
     assert "no commit sha" not in result.stderr
+
+
+def test_frameworks_name_the_packages_of_the_solvers_a_log_ran(tmp_path: Path) -> None:
+    swarm = next((FIXTURE.parent / "swarm").glob("*.eval"))
+    as_json = tmp_path / "swarm.json"
+    write_eval_log(read_eval_log(str(swarm)), str(as_json), format="json")
+    expected = [{"name": "inspect_ai", "version": "0.3.286"}, {"name": "inspect_swarm"}]
+    assert cli.log_frameworks([swarm]) == expected
+    assert cli.log_frameworks([as_json]) == expected
+    # built-in solvers name no package; a package Inspect recorded keeps its version
+    assert cli.log_frameworks(sorted(INSPECT_LOGS.glob("*.eval"))) == [
+        {"name": "inspect_ai", "version": "0.3.263"}
+    ]
 
 
 def test_logs_revision_loses_to_options_and_manifest(runner: CliRunner, run_dir: Path) -> None:

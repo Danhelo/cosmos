@@ -1108,6 +1108,8 @@ def check_inspect_ingest(smoke: Smoke, admin: httpx.Client, viewer: httpx.Client
         (swarm["layout"], swarm["adapters"]),
     )
     smoke.check(len(swarm["files"]) == 1, "a single log uploads one file", swarm["files"])
+    frameworks = [f.get("name") for f in (swarm["manifest"] or {}).get("framework") or []]
+    smoke.check("inspect_swarm" in frameworks, "manifest framework names the swarm's package", frameworks)
     slow = next((s for s in swarm["samples"] if s["sample_id"] == "slow"), None)
     smoke.check(
         bool(slow) and (slow["limit_hit"] or {}).get("type") == "token",

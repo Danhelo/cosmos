@@ -22,7 +22,7 @@ from urllib.parse import urlsplit, urlunsplit
 import httpx
 import typer
 
-from cosmos.logfiles import eval_spec, is_log
+from cosmos.logfiles import eval_spec, is_log, log_head, solvers
 from cosmos.scan import scan_file, scan_text, secret_like_name
 
 app = typer.Typer(
@@ -275,13 +275,23 @@ def log_revision(logs: list[Path]) -> dict[str, str] | None:
 
 
 def log_frameworks(logs: list[Path]) -> list[dict[str, str]]:
-    """``[{name, version}]``: the packages Inspect recorded in the logs (``eval.packages``)."""
-    seen: dict[tuple[str, str], None] = {}
+    """``[{name, version?}]``: the packages Inspect recorded in the logs (``eval.packages``: Inspect and the
+    task's package), and the package of any solver they ran from another one (``inspect_swarm/swarm``),
+    which has no ``version`` unless Inspect recorded that package too."""
+    versions: dict[str, set[str]] = {}
     for log in logs:
-        packages = (eval_spec(log) or {}).get("packages")
+        head = log_head(log) or {}
+        packages = head["eval"].get("packages") if head else None
         for package, version in (packages if isinstance(packages, dict) else {}).items():
-            seen[(str(package), str(version))] = None
-    return [{"name": package, "version": version} for package, version in sorted(seen)]
+            versions.setdefault(str(package), set()).add(str(version))
+        for solver in solvers(head):
+            if "/" in solver:
+                versions.setdefault(solver.split("/", 1)[0], set())
+    return [
+        {"name": package, "version": version} if version is not None else {"name": package}
+        for package in sorted(versions)
+        for version in sorted(versions[package]) or [None]
+    ]
 
 
 def build_manifest(
