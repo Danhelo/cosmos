@@ -165,6 +165,24 @@ worker soft-deletes it (it checks hourly, so no cron is needed for that). Before
 `cosmos upload` again. Like other deleted runs, it and its unused blobs are purged only when `cosmos compact`
 runs, once it has been deleted for 30 days (see [Upgrades and maintenance](#upgrades-and-maintenance)).
 
+### Agents (MCP)
+
+cosmos serves an MCP server at `<COSMOS_PUBLIC_URL>/mcp`, so Claude, ChatGPT, Codex, Claude Code, Cursor,
+VS Code and Gemini CLI can read runs as the person who connects them; each user finds the steps on
+**Connect an agent** in the user menu. cosmos is its own OAuth authorization server for it, so there is
+nothing to set up beyond these, all optional:
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `COSMOS_MCP` | `true` | serve `/mcp`, the OAuth endpoints and the consent page; `false` turns them off |
+| `COSMOS_OAUTH_DCR` | `true` | let clients register themselves (dynamic client registration, 10 an hour per IP) |
+| `COSMOS_RATE_LIMIT_PER_MINUTE` | `600` | requests per user per minute, API and MCP together, per server process (`0`: no limit; uploads are not counted) |
+
+Agents' tokens are bound to `<COSMOS_PUBLIC_URL>/mcp`, so `COSMOS_PUBLIC_URL` must be exactly the URL people
+use; changing it later disconnects every agent. Behind a reverse proxy, forward `X-Forwarded-For` so the
+registration limit counts real client addresses. The OAuth metadata, token and registration endpoints, `/mcp`
+and `/llms.txt` answer cross-origin requests (they take no cookies), so browser-based clients work.
+
 To run a released image instead of building from the checkout:
 
 ```bash
