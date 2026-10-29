@@ -541,6 +541,39 @@ def test_bugs_become_issues_automatically_when_configured(forwarding, github: Fa
     assert len(github.calls) == 1
 
 
+def test_issue_creator_seam(uploader_client: TestClient, db: Session, settings: Settings):
+    """Spec 02's `create_issue(db, repo_full_name, title, body)` plugs in as it is; one that takes `labels`
+    gets them."""
+    report = db.get(Feedback, send(uploader_client, "Dark mode for the diff\nplease", kind="idea")["id"])
+    settings = settings.model_copy(update={"feedback_repo": REPO})
+    plain: list[tuple] = []
+    labelled: list[tuple] = []
+
+    def create_issue(db, repo_full_name, title, body):
+        plain.append((repo_full_name, title))
+        return f"https://github.com/{repo_full_name}/issues/1"
+
+    def create_labelled(db, repo_full_name, title, body, labels=()):
+        labelled.append((repo_full_name, title, list(labels)))
+        return f"https://github.com/{repo_full_name}/issues/2"
+
+    try:
+        feedback.set_issue_creator(create_issue)
+        assert feedback.forward(db, settings, report) == feedback.Forwarded(
+            "created", f"https://github.com/{REPO}/issues/1"
+        )
+        assert plain == [(REPO, issue_title(report))]
+        report.github_issue_url = None
+        feedback.set_issue_creator(create_labelled)
+        assert feedback.forward(db, settings, report).outcome == "created"
+        assert labelled == [(REPO, issue_title(report), ["feedback", report.kind])]
+        feedback.set_issue_creator(None)
+        report.github_issue_url = None
+        assert feedback.forward(db, settings, report) == feedback.Forwarded("not_configured")
+    finally:
+        feedback.set_issue_creator(None)
+
+
 def test_issue_title():
     report = Feedback(kind="question", body="\n\n   \n")
     assert issue_title(report) == "Question report"

@@ -2,9 +2,10 @@
 GitHub issue a site admin makes from it, and the two seams other specs plug into.
 
 - GitHub issues: `forward(db, settings, report)` opens one on COSMOS_FEEDBACK_REPO through the function
-  installed with `set_issue_creator` (the GitHub App of docs/specs/02-github-app.md, which can write issues
-  where it is installed). Without that function or without FEEDBACK_REPO forwarding is off: `forward`
-  answers `not_configured`, and the admin's "Create GitHub issue" button is hidden.
+  installed with `set_issue_creator`: the GitHub App's `create_issue(db, repo_full_name, title, body)` of
+  docs/specs/02-github-app.md, which can write issues where the App is installed. Without that function or
+  without FEEDBACK_REPO forwarding is off: `forward` answers `not_configured`, and the admin's "Create
+  GitHub issue" button is hidden.
 - Status changes: `notify_status_change(db, report, old_status)` marks the report updated for its reporter
   (counted in `/api/me` and shown on "My feedback") and calls the function installed with
   `set_status_notifier` (the notifications of docs/specs/08-researcher-ux.md), if any.
@@ -20,6 +21,7 @@ from __future__ import annotations
 import base64
 import binascii
 import hashlib
+import inspect
 import logging
 import re
 from collections.abc import Callable, Sequence
@@ -207,19 +209,40 @@ def store_screenshot(db: Session, store: BlobStore, png: bytes) -> str:
 
 # --- GitHub issues --------------------------------------------------------------------------
 
-IssueCreator = Callable[[Session, str, str, str, Sequence[str]], "str | None"]
-"""`(db, repo_full_name, title, body, labels) -> issue URL`, or None when GitHub did not create it."""
+IssueCreator = Callable[..., "str | None"]
+"""`create_issue(db, repo_full_name, title, body) -> issue URL`, or None when GitHub did not create it (spec
+02's). One that also takes a `labels` keyword is given the issue's labels: `feedback` and the kind."""
 
-_issue_creator: IssueCreator | None = None
+_Opener = Callable[[Session, str, str, str, Sequence[str]], "str | None"]
+
+_issue_creator: _Opener | None = None
 
 
 def set_issue_creator(creator: IssueCreator | None) -> None:
     """Install the function that opens GitHub issues (the GitHub App's), or None to turn forwarding off."""
     global _issue_creator
-    _issue_creator = creator
+    if creator is None:
+        _issue_creator = None
+        return
+    labelled = _takes_labels(creator)
+
+    def opener(db: Session, repo: str, title: str, body: str, labels: Sequence[str]) -> str | None:
+        if labelled:
+            return creator(db, repo, title, body, labels=list(labels))
+        return creator(db, repo, title, body)
+
+    _issue_creator = opener
 
 
-def issue_creator(settings: Settings) -> IssueCreator | None:
+def _takes_labels(fn: Callable[..., Any]) -> bool:
+    try:
+        params = inspect.signature(fn).parameters.values()
+    except (TypeError, ValueError):
+        return False
+    return any(p.name == "labels" or p.kind is inspect.Parameter.VAR_KEYWORD for p in params)
+
+
+def issue_creator(settings: Settings) -> _Opener | None:
     """The function that opens issues on FEEDBACK_REPO, or None while forwarding is off."""
     return _issue_creator if settings.feedback_repo else None
 
