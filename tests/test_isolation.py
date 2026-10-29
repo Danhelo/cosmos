@@ -280,6 +280,43 @@ def test_a_bound_token_sees_only_its_project(world: World):
     ]
 
 
+def test_a_bound_token_cannot_make_or_manage_tokens_beyond_its_project(world: World):
+    """A token bound to A makes only tokens bound to A, and lists and revokes only those: a leaked CI token
+    cannot become the owner's full access, nor a site admin's."""
+    bound = {"Authorization": f"Bearer {world.bo_token}"}
+    unbound = world.bo.post("/api/tokens", json={"name": "everything"}).json()
+    for_beta = world.bo.post("/api/tokens", json={"name": "beta-only", "project": "beta"}).json()
+    made = world.anon.post("/api/tokens", json={"name": "escape"}, headers=bound)
+    assert made.status_code == 201 and made.json()["project"] == "default", made.text
+    escaped = {"Authorization": f"Bearer {made.json()['token']}"}
+    assert world.anon.get("/api/projects/beta", headers=escaped).status_code == 404
+    assert world.anon.get(f"/api/runs/{world.b_run}", headers=escaped).status_code == 404
+    other = world.anon.post("/api/tokens", json={"name": "b", "project": "beta"}, headers=bound)
+    assert other.status_code == 404
+
+    listed = world.anon.get("/api/tokens", headers=bound).json()["items"]
+    assert {t["project"] for t in listed} == {"default"}
+    assert {"everything", "beta-only"}.isdisjoint(t["name"] for t in listed)
+    for token in (unbound, for_beta):
+        assert world.anon.delete(f"/api/tokens/{token['id']}", headers=bound).status_code == 404
+    names = {t["name"] for t in world.bo.get("/api/tokens").json()["items"]}
+    assert {"everything", "beta-only", "escape"} <= names  # the session still sees and manages them all
+    for token in (unbound, for_beta, made.json()):
+        assert world.bo.delete(f"/api/tokens/{token['id']}").status_code == 204
+
+    # a site admin's bound token: no site admin rights, and none for the tokens it makes either
+    admin_bound = world.ada.post("/api/tokens", json={"name": "ada-a", "project": "default"}).json()
+    as_admin = {"Authorization": f"Bearer {admin_bound['token']}"}
+    assert world.anon.get("/api/admin/users", headers=as_admin).status_code == 403
+    child = world.anon.post("/api/tokens", json={"name": "ada-escape"}, headers=as_admin).json()
+    assert child["project"] == "default"
+    as_child = {"Authorization": f"Bearer {child['token']}"}
+    assert world.anon.get("/api/admin/users", headers=as_child).status_code == 403
+    assert world.anon.get("/api/projects/beta", headers=as_child).status_code == 404
+    for token in (child, admin_bound):
+        assert world.ada.delete(f"/api/tokens/{token['id']}").status_code == 204
+
+
 def test_site_admins_see_every_project(world: World):
     runs = world.ada.get("/api/runs", params={"status": "ready"}).json()
     assert {(r["slug"], r["project"]) for r in runs["items"]} == {
