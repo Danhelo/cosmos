@@ -9,8 +9,11 @@ export function momentHref(sampleId: number, branch: string, revision: number | 
   return `/samples/${sampleId}?${q.toString()}`;
 }
 
-export function messageHref(sampleId: number, branch: string, kind: string, seq: number): string {
-  return `/samples/${sampleId}?${new URLSearchParams({ branch, kind }).toString()}#msg-${seq}`;
+/** Link to message #seq in a view of the transcript; `agent` names whose conversation (`kind` agent). */
+export function messageHref(sampleId: number, branch: string, kind: string, seq: number, agent?: string | null): string {
+  const q = new URLSearchParams({ branch, kind });
+  if (kind === "agent" && agent) q.set("agent", agent);
+  return `/samples/${sampleId}?${q.toString()}#msg-${seq}`;
 }
 
 export function branchHref(sampleId: number, branch: string): string {

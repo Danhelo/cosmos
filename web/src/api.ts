@@ -3,7 +3,10 @@
 export type RunStatus = "uploading" | "queued" | "parsing" | "ready" | "failed";
 export type Role = "viewer" | "uploader" | "admin";
 export type BranchStatus = "completed" | "rolled_back" | "replay_desync" | "budget_exhausted" | "error";
-export type MessageKind = "chat" | "channel";
+/** `agent`: one agent's own conversation (what its model saw and said), asked for with `agent=<name>`. */
+export type MessageKind = "chat" | "channel" | "agent";
+/** How the run's folder was laid out: an ma-auto-evals run, any folder of Inspect logs, or one log. */
+export type RunLayout = "mae" | "inspect" | "single";
 export type DiffStatus = "same" | "changed" | "left_only" | "right_only";
 
 export interface Me {
@@ -62,6 +65,43 @@ export interface RunSummary {
   warning_count?: number;
   /** Still `uploading` but nothing has arrived for an hour: the upload was probably interrupted. */
   stalled?: boolean;
+  /** Samples each adapter read (`orbit_audit`, `orbit`, `inspect_swarm`, `agents`). */
+  adapters?: Record<string, number>;
+  layout?: RunLayout;
+}
+
+/** An adapter that read a sample, and its version. */
+export interface AdapterRef {
+  name: string;
+  version: string;
+}
+
+/** The Inspect limit that stopped a sample: `used` when Inspect reports it. */
+export interface LimitHit {
+  type: string;
+  limit: number | null;
+  used: number | null;
+  reason?: string | null;
+}
+
+/** What a sample can be grouped by; SampleSummary carries `task` and `model` only. */
+export interface Facets {
+  task?: string | null;
+  model?: string | null;
+  model_roles?: Record<string, string>;
+  solver?: string | null;
+  tags?: string[];
+  task_args?: Record<string, unknown>;
+  eval_set_id?: string | null;
+  run_id?: string | null;
+}
+
+/** A framework view for the sample page's side column: a table by `key`, else a JSON tree. */
+export interface Panel {
+  adapter: string;
+  key: string;
+  title: string;
+  data: unknown;
 }
 
 export interface RunFile {
@@ -82,6 +122,9 @@ export interface SampleSummary {
   interventions: InterventionCounts;
   /** Not in the SPEC shape; shown as a breadcrumb when the server provides it. */
   run_slug?: string;
+  adapters?: AdapterRef[];
+  facets?: Facets;
+  limit_hit?: LimitHit | null;
 }
 
 /** RunSummary with `samples` (a count there) replaced by the sample list. */
@@ -109,6 +152,12 @@ export interface Agent {
   name: string;
   role?: string | null;
   model?: string | null;
+  /** A swarm member's status (`completed`, `stopped`, ...). */
+  status?: string | null;
+  /** The member whose output is the answer (swarm), or Orbit's output agent. */
+  is_answer?: boolean;
+  /** The adapter that recorded this roster entry. */
+  source?: string;
 }
 
 export interface BranchSummary {
@@ -134,6 +183,11 @@ export interface SampleDetail extends Omit<SampleSummary, "branches"> {
   seat?: string | null;
   /** Inspect timelines saved on the sample (ma-auto-evals registers `auditor`); fetched with `api.timelines`. */
   timelines?: TimelineInfo[];
+  panels?: Panel[];
+  /** Numbers the adapters derive, by dotted name (`swarm.tokens`, `orbit_audit.branches`). */
+  metrics?: Record<string, number>;
+  /** Keys of the sample's Inspect store; each value is fetched with `api.storeValue`. */
+  store_keys?: string[];
 }
 
 export interface TimelineInfo {
@@ -160,6 +214,9 @@ export interface TimelineEventNode {
   model?: string | null;
   tokens?: number | null;
   function?: string;
+  /** An info event from a source no adapter knows, with the start of its data. */
+  source?: string | null;
+  summary?: string;
 }
 
 export interface TimelineSpanNode {
@@ -419,6 +476,8 @@ export const api = {
   events: (id: number | string, branch: string, includeReplayed = false) =>
     get<BranchEvents>(`/api/samples/${id}/branches/${enc(branch)}/events`, { include_replayed: includeReplayed }),
   timelines: (id: number | string) => get<{ items: Timeline[] }>(`/api/samples/${id}/timelines`),
+  /** One value of the sample's Inspect store, as raw JSON (at most 1 MB; never one with a secret). */
+  storeValue: (id: number | string, key: string) => get<unknown>(`/api/samples/${id}/store`, { key }),
   diff: (id: number | string, query: Query) => get<DiffResult>(`/api/samples/${id}/diff`, query),
 
   interventions: (query: Query) => get<AuditPage>("/api/interventions", query),
@@ -452,13 +511,14 @@ export async function allMessages(
   branch: string,
   kind: MessageKind,
   onFirstPage?: (page: Page<Message>) => void,
+  agent?: string | null,
 ): Promise<Page<Message>> {
   const limit = MESSAGE_PAGE;
-  const first = await api.messages(id, branch, { kind, offset: 0, limit });
+  const first = await api.messages(id, branch, { kind, agent, offset: 0, limit });
   if (first.items.length < limit || first.items.length >= first.total) return first;
   onFirstPage?.(first);
   const offsets: number[] = [];
   for (let offset = limit; offset < first.total; offset += limit) offsets.push(offset);
-  const rest = await Promise.all(offsets.map((offset) => api.messages(id, branch, { kind, offset, limit })));
+  const rest = await Promise.all(offsets.map((offset) => api.messages(id, branch, { kind, agent, offset, limit })));
   return { items: [...first.items, ...rest.flatMap((page) => page.items)], total: first.total };
 }

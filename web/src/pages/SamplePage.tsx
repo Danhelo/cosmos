@@ -4,6 +4,7 @@ import { api, type SampleDetail } from "../api";
 import { Counts } from "../components/Badges";
 import { Async, Loading } from "../components/States";
 import { useAsync, useDocumentTitle } from "../hooks";
+import { adapterBadges, isAudited, limitLabel } from "../lib/adapters";
 import { breakable } from "../lib/wrap";
 import { DiffTab } from "./sample/DiffTab";
 import { TimelineTab } from "./sample/TimelineTab";
@@ -69,7 +70,35 @@ function Tabs({ tab, sample }: { tab: Tab; sample: SampleDetail }) {
   );
 }
 
+/** Adapter badges, the model and the limit that stopped the sample, under its title. */
+export function SampleTags({ sample }: { sample: Pick<SampleDetail, "adapters" | "facets" | "limit_hit"> }) {
+  const badges = adapterBadges(sample.adapters);
+  const model = sample.facets?.model;
+  if (!badges.length && !model && !sample.limit_hit) return null;
+  return (
+    <div className="sample-tags">
+      {badges.map((b) => (
+        <span key={b.name} className={`badge adapter-badge adapter-${b.name}`} title={b.hint}>
+          {b.label}
+        </span>
+      ))}
+      {model ? (
+        <span className="badge model-badge mono" title={model}>
+          {model.split("/").slice(-1)[0]}
+        </span>
+      ) : null}
+      {sample.limit_hit ? (
+        <span className="badge limit-badge" title={sample.limit_hit.reason ?? undefined}>
+          stopped · {limitLabel(sample.limit_hit)}
+        </span>
+      ) : null}
+    </div>
+  );
+}
+
 function SampleHeader({ sample }: { sample: SampleDetail }) {
+  // ops only mean something where orbit_audit may have acted (or the run predates adapters)
+  const audited = isAudited(sample);
   return (
     <div className="page-head sample-head">
       <div>
@@ -93,8 +122,15 @@ function SampleHeader({ sample }: { sample: SampleDetail }) {
           <span className="muted"> / epoch {sample.epoch}</span>
         </h1>
         <p className="muted small">
-          {sample.task} · {sample.sample_id} · ops <Counts {...sample.interventions} />
+          {sample.task} · {sample.sample_id}
+          {audited ? (
+            <>
+              {" "}
+              · ops <Counts {...sample.interventions} />
+            </>
+          ) : null}
         </p>
+        <SampleTags sample={sample} />
       </div>
     </div>
   );

@@ -38,4 +38,20 @@ describe("provenance", () => {
     expect(provenance({ dirty: false })).toEqual([["Working tree", "clean"]]);
     expect(provenance(null)).toEqual([]);
   });
+
+  it("shows manifest v2's frameworks, repository and notes", () => {
+    expect(
+      provenance({
+        schema: "cosmos.manifest/2",
+        framework: [{ name: "inspect_ai", version: "0.3.263" }, { name: "inspect_swarm" }, { version: "1" }, "junk"],
+        origin: "https://github.com/danhelo/cosmos.git",
+        notes: "  first swarm run  ",
+      }),
+    ).toEqual([
+      ["Framework", "inspect_ai 0.3.263, inspect_swarm"],
+      ["Repository", "github.com/danhelo/cosmos"],
+      ["Notes", "first swarm run"],
+    ]);
+    expect(provenance({ framework: [], origin: "", notes: " " })).toEqual([]);
+  });
 });

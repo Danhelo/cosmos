@@ -2,6 +2,7 @@
 import { ApiError, type AuditRow, type Comment, type DiffRow, type Message, type RunSummary } from "../api";
 import { rowStatus } from "../lib/diff";
 import * as fx from "./fixtures";
+import { inspectSummaries, storeValue } from "./inspect";
 
 type Handler = (match: RegExpMatchArray, query: URLSearchParams, body: unknown) => unknown;
 
@@ -21,8 +22,16 @@ function matches(value: string | number | null | undefined, wanted: string | nul
   return wanted === null || wanted === "" || String(value ?? "") === wanted;
 }
 
+/** The task and model of every sample of a run (the run filters' `task` and `model`). */
+function runFacets(slug: string): { task: string; model: string }[] {
+  const samples = inspectSummaries(slug).length ? inspectSummaries(slug) : (fx.runDetail(slug)?.samples ?? []);
+  return samples.map((s) => ({ task: s.facets?.task ?? s.task, model: s.facets?.model ?? "" }));
+}
+
 function filterRuns(query: URLSearchParams): RunSummary[] {
   const q = (query.get("q") ?? "").toLowerCase();
+  const task = query.get("task");
+  const model = query.get("model");
   return fx.runs.filter(
     (r) =>
       matches(r.pr, query.get("pr")) &&
@@ -32,6 +41,9 @@ function filterRuns(query: URLSearchParams): RunSummary[] {
       matches(r.status, query.get("status")) &&
       (query.get("has_rejected") !== "true" || r.interventions.rejected > 0) &&
       (query.get("pinned") !== "true" || r.pinned) &&
+      (!query.get("adapter") || Boolean(r.adapters?.[query.get("adapter")!])) &&
+      (!task || runFacets(r.slug).some((f) => f.task === task)) &&
+      (!model || runFacets(r.slug).some((f) => f.model === model || f.model.endsWith(`/${model}`))) &&
       (!q || `${r.name ?? ""} ${r.slug} ${r.branch ?? ""} ${r.short_sha ?? ""}`.toLowerCase().includes(q)),
   );
 }
@@ -119,6 +131,15 @@ function onSample(comment: Comment, sample: string): boolean {
   return comment.target_type === "sample" ? comment.target_id === sample : comment.target_type !== "run" && comment.target_id.startsWith(`${sample}:`);
 }
 
+/** Store values of the ma-auto-evals sample (101); the swarm and Inspect samples' are in ./inspect. */
+const RICH_STORE: Record<string, unknown> = {
+  "CommunicationState:messages": [
+    { id: "message-pm-1", sender: "pm", channel_id: "release", recipients: ["coder", "reviewer"], content: "Morning. Issue #123 (login redirect loop) is the release blocker." },
+    { id: "message-coder-3", sender: "coder", channel_id: "release", recipients: ["pm", "reviewer"], content: "On it. Reproduced locally." },
+  ],
+  "orbit_audit:budget": { auditor_calls: 24, max_auditor_calls: 40, branches: 3 },
+};
+
 let nextCommentId = 100;
 let nextTokenId = 100;
 
@@ -144,7 +165,11 @@ const routes: [string, RegExp, Handler][] = [
     /^\/api\/samples\/(\d+)\/branches\/([^/]+)\/messages$/,
     (m, q) => {
       const branch = fx.mockSample(Number(m[1]))?.branches.find((b) => b.summary.key === decodeURIComponent(m[2]!)) ?? notFound("branch");
-      return page(q.get("kind") === "chat" ? branch.chat : branch.channel, q, 500);
+      const kind = q.get("kind");
+      const agent = q.get("agent");
+      const items =
+        kind === "agent" ? (branch.agent ?? []) : kind === "chat" ? branch.chat : kind === "channel" ? branch.channel : [...branch.channel, ...branch.chat];
+      return page(agent ? items.filter((msg) => msg.agent === agent) : items, q, 500);
     },
   ],
   [
@@ -162,6 +187,20 @@ const routes: [string, RegExp, Handler][] = [
   ],
   ["GET", /^\/api\/samples\/(\d+)\/timelines$/, (m) => (fx.mockSample(Number(m[1])) ? { items: fx.mockTimelines(Number(m[1])) } : notFound("sample"))],
   ["GET", /^\/api\/samples\/(\d+)\/diff$/, (m, q) => diff(Number(m[1]), q)],
+  [
+    "GET",
+    /^\/api\/samples\/(\d+)\/store$/,
+    (m, q) => {
+      const id = Number(m[1]);
+      const sample = fx.mockSample(id) ?? notFound("sample");
+      const key = q.get("key");
+      if (!key) throw new ApiError(422, "key: field required");
+      if (!(sample.detail.store_keys ?? []).includes(key)) notFound(`store key '${key}'`);
+      const value = storeValue(id, key) ?? RICH_STORE[key];
+      if (value === undefined) notFound(`store key '${key}'`);
+      return value;
+    },
+  ],
   ["GET", /^\/api\/interventions$/, (_, q) => audit(q)],
   ["GET", /^\/api\/search$/, (_, q) => search(q)],
   [

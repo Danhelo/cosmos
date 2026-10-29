@@ -106,6 +106,9 @@ describe("links", () => {
     expect(momentHref(7, "branch-1", 18)).toBe("/samples/7?branch=branch-1&rev=18");
     expect(momentHref(7, "branch-1", null)).toBe("/samples/7?branch=branch-1");
     expect(messageHref(7, "branch-1", "channel", 4)).toBe("/samples/7?branch=branch-1&kind=channel#msg-4");
+    expect(messageHref(7, "main", "agent", 12, "researcher")).toBe("/samples/7?branch=main&kind=agent&agent=researcher#msg-12");
+    // the agent only goes with the agent kind
+    expect(messageHref(7, "main", "chat", 3, "researcher")).toBe("/samples/7?branch=main&kind=chat#msg-3");
     expect(branchHref(7, "branch-1")).toBe("/samples/7?branch=branch-1");
   });
   it("turns on the Replayed toggle for a replayed op", () => {

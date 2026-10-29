@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AuditorTurn, Intervention, TimelineEventNode, TimelineSpanNode } from "../api";
-import { barOf, eventLabel, firstMoment, opCounts, RecordIndex, timeRange } from "./timeline";
+import { barOf, eventCounts, eventLabel, firstMoment, isFlat, offsetLabel, opCounts, RecordIndex, timeRange } from "./timeline";
 
 const ev = (extra: Partial<TimelineEventNode>): TimelineEventNode => ({ type: "event", event: "info", uuid: null, at: null, ...extra });
 const span = (start: string | null, end: string | null, items: TimelineSpanNode["items"] = []): TimelineSpanNode => ({
@@ -59,5 +59,39 @@ describe("timeline helpers", () => {
     expect(eventLabel(ev({ event: "model", model: "openai/gpt-4.1", tokens: 1234 }))).toBe("model call · openai/gpt-4.1 · 1,234 tokens");
     expect(eventLabel(ev({ record: "orbit_audit_branch", id: "branch-1", action: "finished" }))).toBe("branch-1 finished");
     expect(eventLabel(ev({ event: "tool", function: "channel_post" }))).toBe("tool call · channel_post");
+  });
+
+  it("labels an info event from a source no adapter knows, cutting long data", () => {
+    expect(eventLabel(ev({ source: "my_harness", summary: '{"step": 3}' }))).toBe('info · my_harness · {"step": 3}');
+    expect(eventLabel(ev({ source: "my_harness" }))).toBe("info · my_harness");
+    const long = eventLabel(ev({ source: "x", summary: "a".repeat(150) }));
+    expect(long.endsWith("…")).toBe(true);
+    expect(long.length).toBeLessThan(120);
+    expect(eventLabel(ev({}))).toBe("info");
+  });
+
+  it("tells an agent's flat timeline from lanes of spans, and counts its calls", () => {
+    const flat = span("2026-10-20T13:00:00Z", "2026-10-20T13:00:30Z", [
+      ev({ event: "model", tokens: 1200 }),
+      ev({ event: "tool", function: "think" }),
+      ev({ event: "model", tokens: 300 }),
+      ev({ event: "model" }),
+    ]);
+    expect(isFlat(flat)).toBe(true);
+    expect(isFlat(span("a", "b", [flat]))).toBe(false);
+    expect(isFlat(span("a", "b"))).toBe(false);
+    expect(eventCounts(flat)).toEqual({ model: 3, tool: 1, tokens: 1500 });
+    expect(eventCounts(span("a", "b", [flat]))).toEqual({ model: 3, tool: 1, tokens: 1500 });
+  });
+
+  it("gives an event's offset from the start of its timeline", () => {
+    const range = timeRange(span("2026-10-20T13:00:00Z", "2026-10-20T13:10:00Z"));
+    expect(offsetLabel("2026-10-20T13:00:01.250Z", range)).toBe("+1.25 s");
+    expect(offsetLabel("2026-10-20T13:00:42Z", range)).toBe("+42.0 s");
+    expect(offsetLabel("2026-10-20T13:05:00Z", range)).toBe("+300 s");
+    expect(offsetLabel("2026-10-20T12:59:00Z", range)).toBe("+0.00 s");
+    expect(offsetLabel(null, range)).toBeNull();
+    expect(offsetLabel("2026-10-20T13:00:01Z", null)).toBeNull();
+    expect(offsetLabel("not a time", range)).toBeNull();
   });
 });

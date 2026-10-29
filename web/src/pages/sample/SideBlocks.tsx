@@ -1,0 +1,146 @@
+import { useState } from "react";
+import { api, type Panel, type SampleDetail } from "../../api";
+import { JsonTree } from "../../components/JsonTree";
+import { ErrorBox } from "../../components/States";
+import { adapterLabel, metricGroups } from "../../lib/adapters";
+import { panelView, type PanelTable } from "../../lib/panels";
+
+function TableView({ table }: { table: PanelTable }) {
+  return (
+    <div className="panel-table-wrap">
+      <table className="panel-table">
+        <caption>{table.caption}</caption>
+        <thead>
+          <tr>
+            {table.columns.map((c) => (
+              <th key={c.key} scope="col" className={c.numeric ? "num" : undefined}>
+                {c.label}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {table.rows.map((row) => (
+            <tr key={row.key} className={row.highlight ? "panel-row-mark" : undefined}>
+              {row.cells.map((cell, i) => (
+                <td key={table.columns[i]!.key} className={table.columns[i]!.numeric ? "num" : undefined}>
+                  {i === 0 ? <span className="mono">{cell}</span> : cell}
+                  {i === 0 && row.highlight ? <span className="sr-only"> (marked)</span> : null}
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function PanelBody({ panel }: { panel: Panel }) {
+  const view = panelView(panel);
+  if (!view) return <JsonTree value={panel.data} />;
+  return (
+    <>
+      {view.facts.length ? (
+        <dl className="facts">
+          {view.facts.map(([k, v]) => (
+            <div key={k}>
+              <dt>{k}</dt>
+              <dd>{v}</dd>
+            </div>
+          ))}
+        </dl>
+      ) : null}
+      {view.tables.map((t) => (
+        <TableView key={t.caption} table={t} />
+      ))}
+    </>
+  );
+}
+
+/** One collapsible block per framework panel (swarm budget, swarm metrics, Orbit roster, ...). */
+export function PanelBlocks({ panels, wide }: { panels: Panel[]; wide: boolean }) {
+  return (
+    <>
+      {panels.map((panel, i) => (
+        <details key={`${panel.key}-${wide}`} open={wide && i < 2} className="side-block panel-block">
+          <summary>
+            {panel.title || panel.key} <span className="badge adapter-badge">{adapterLabel(panel.adapter)}</span>
+          </summary>
+          <PanelBody panel={panel} />
+        </details>
+      ))}
+    </>
+  );
+}
+
+export function MetricsBlock({ metrics, wide }: { metrics: SampleDetail["metrics"]; wide: boolean }) {
+  const groups = metricGroups(metrics);
+  if (!groups.length) return null;
+  return (
+    <details open={wide} key={`metrics-${wide}`} className="side-block">
+      <summary>Metrics</summary>
+      {groups.map(([group, rows]) => (
+        <div key={group} className="metric-group">
+          {group ? <p className="metric-group-name">{adapterLabel(group)}</p> : null}
+          <ul className="kv-list">
+            {rows.map(([name, value]) => (
+              <li key={name}>
+                <span>{name}</span>
+                <span className="mono small">{value}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ))}
+    </details>
+  );
+}
+
+type Loaded = { state: "loading" } | { state: "done"; value: unknown } | { state: "error"; error: Error };
+
+/** The sample's Inspect store: its keys, each value fetched from the log on demand. */
+export function StoreBlock({ sample }: { sample: SampleDetail }) {
+  const keys = sample.store_keys ?? [];
+  const [values, setValues] = useState<Record<string, Loaded>>({});
+  if (!keys.length) return null;
+  const load = async (key: string) => {
+    setValues((v) => ({ ...v, [key]: { state: "loading" } }));
+    try {
+      const value = await api.storeValue(sample.id, key);
+      setValues((v) => ({ ...v, [key]: { state: "done", value } }));
+    } catch (error) {
+      setValues((v) => ({ ...v, [key]: { state: "error", error: error instanceof Error ? error : new Error(String(error)) } }));
+    }
+  };
+  const hide = (key: string) =>
+    setValues((v) => {
+      const next = { ...v };
+      delete next[key];
+      return next;
+    });
+  return (
+    <details className="side-block store-block">
+      <summary>Store ({keys.length})</summary>
+      <ul className="store-keys">
+        {keys.map((key) => {
+          const loaded = values[key];
+          return (
+            <li key={key}>
+              <button type="button" className="store-key" aria-expanded={Boolean(loaded)} onClick={() => (loaded ? hide(key) : load(key))}>
+                <span aria-hidden="true">{loaded ? "▾" : "▸"}</span> <span className="mono">{key}</span>
+              </button>
+              {loaded?.state === "loading" ? <p className="muted small">Reading the log…</p> : null}
+              {loaded?.state === "error" ? <ErrorBox error={loaded.error} title="Couldn't read this value." onRetry={() => load(key)} /> : null}
+              {loaded?.state === "done" ? (
+                <div className="store-value">
+                  <JsonTree value={loaded.value} />
+                </div>
+              ) : null}
+            </li>
+          );
+        })}
+      </ul>
+    </details>
+  );
+}

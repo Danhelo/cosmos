@@ -72,5 +72,30 @@ export function eventLabel(e: TimelineEventNode): string {
   if (e.record) return e.record.replace(/^orbit_audit_/, "").replace(/_/g, " ");
   if (e.event === "model") return `model call${e.model ? ` · ${e.model}` : ""}${e.tokens ? ` · ${e.tokens.toLocaleString()} tokens` : ""}`;
   if (e.event === "tool") return `tool call${e.function ? ` · ${e.function}` : ""}`;
+  if (e.event === "info" && e.source) return `info · ${e.source}${e.summary ? ` · ${e.summary.length > 100 ? `${e.summary.slice(0, 99)}…` : e.summary}` : ""}`;
   return e.event ?? "event";
+}
+
+/** Whether a timeline is one flat run of events (an agent's own timeline), not lanes of spans. */
+export function isFlat(span: TimelineSpanNode): boolean {
+  return span.items.length > 0 && span.items.every((n) => n.type === "event");
+}
+
+/** Model calls, tool calls and model tokens recorded anywhere inside a span. */
+export function eventCounts(span: TimelineSpanNode): { model: number; tool: number; tokens: number } {
+  const all = events(span);
+  return {
+    model: all.filter((e) => e.event === "model").length,
+    tool: all.filter((e) => e.event === "tool").length,
+    tokens: all.reduce((sum, e) => sum + (e.event === "model" && typeof e.tokens === "number" ? e.tokens : 0), 0),
+  };
+}
+
+/** "+1.25 s": when an event happened, from the start of its timeline. */
+export function offsetLabel(at: string | null, range: [number, number] | null): string | null {
+  if (!at || !range) return null;
+  const ms = Date.parse(at) - range[0];
+  if (!Number.isFinite(ms)) return null;
+  const s = Math.max(0, ms) / 1000;
+  return `+${s < 10 ? s.toFixed(2) : s < 100 ? s.toFixed(1) : Math.round(s).toLocaleString()} s`;
 }

@@ -124,6 +124,10 @@ export interface CommentPanelProps {
   messages: Map<number, Message>;
   kind: MessageKind;
   loaded: boolean;
+  /** The sample has an Agent picker: a message not in this view may be in any agent's conversation. */
+  manyViews?: boolean;
+  /** Whose conversation the view shows (kind `agent`). */
+  agent?: string | null;
   onJump: (seq: number) => void;
   drafts: Record<string, string>;
   onDraft: (targetId: string, body: string) => void;
@@ -131,10 +135,10 @@ export interface CommentPanelProps {
   onClose?: () => void;
 }
 
-const VIEW_NAMES: Record<MessageKind, string> = { channel: "channel posts", chat: "model chat" };
+const VIEW_NAMES: Record<MessageKind, string> = { channel: "channel posts", chat: "model chat", agent: "an agent's conversation" };
 
 /** Comments on the sample, the branch being viewed and its messages, with one comment box open at a time. */
-export function CommentPanel({ id, sampleId, branchKey, state, threads, open, onOpen, focusToken, messages, kind, loaded, onJump, drafts, onDraft, onClose }: CommentPanelProps) {
+export function CommentPanel({ id, sampleId, branchKey, state, threads, open, onOpen, focusToken, messages, kind, loaded, manyViews = false, agent = null, onJump, drafts, onDraft, onClose }: CommentPanelProps) {
   const panelRef = useRef<HTMLElement>(null);
   const groupRef = useRef<HTMLHeadingElement>(null);
   const openRef = useRef<HTMLElement>(null);
@@ -233,7 +237,7 @@ export function CommentPanel({ id, sampleId, branchKey, state, threads, open, on
                   heading={
                     <>
                       <a
-                        href={messageHref(sampleId, branchKey, elsewhere ? other : kind, seq)}
+                        href={elsewhere ? messageHref(sampleId, branchKey, kind === "agent" ? "chat" : other, seq) : messageHref(sampleId, branchKey, kind, seq, agent)}
                         className="mono"
                         onClick={(e) => {
                           if (!plainClick(e)) return;
@@ -245,7 +249,11 @@ export function CommentPanel({ id, sampleId, branchKey, state, threads, open, on
                       >
                         #{seq}
                       </a>
-                      {message ? <AuthorChip author={message.author} /> : elsewhere ? <span className="muted small">in {VIEW_NAMES[other]}</span> : null}
+                      {message ? (
+                        <AuthorChip author={message.author} />
+                      ) : elsewhere ? (
+                        <span className="muted small">{manyViews || kind === "agent" ? "in another view" : `in ${VIEW_NAMES[other]}`}</span>
+                      ) : null}
                     </>
                   }
                   subject={`message #${seq}`}
