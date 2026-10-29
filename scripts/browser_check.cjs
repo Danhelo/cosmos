@@ -3,11 +3,15 @@
 //   NODE_PATH=$(npm root -g) PLAYWRIGHT_BROWSERS_PATH=/opt/pw-browsers \
 //     node scripts/browser_check.cjs --url http://localhost:8000 --out /tmp/screens
 //
-// Needs the mockrun (PR 22) and rollback (PR 21) fixtures uploaded and ready. Visits every route in
-// light and dark at 1280x800 and in light at 390x844, saves a screenshot of each, clicks through the
-// branch tree, diff and audit links, comments on the rollback transcript (sample, branch, message) and
-// jumps back to the message, checks the model chat interleaves the auditor events, checks the phone
-// samples grid and comment sheet, and exits 1 on any console error, page error or failed API call.
+// Needs the mockrun (PR 22) and rollback (PR 21) fixtures uploaded and ready, in one project. Creates an
+// empty second project, `browser-check`, when it is missing, so the project switcher has a choice. Visits
+// every route in light and dark at 1280x800 and in light at 390x844 (the project list, both projects, the
+// project settings tabs, the request page and /admin/projects among them), saves a screenshot of each,
+// opens the project switcher and switches projects at both widths, clicks through the branch tree, diff
+// and audit links, comments on the rollback transcript (sample, branch, message) and jumps back to the
+// message, checks the model chat interleaves the auditor events, checks the phone samples grid and
+// comment sheet, checks that no projects page scrolls sideways on a phone, and exits 1 on any console
+// error, page error or failed API call.
 "use strict";
 
 const fs = require("node:fs");
@@ -26,6 +30,8 @@ const CONFIGS = [
   { name: "dark-1280", viewport: { width: 1280, height: 800 }, colorScheme: "dark" },
   { name: "light-390", viewport: { width: 390, height: 844 }, colorScheme: "light", isMobile: true, hasTouch: true },
 ];
+
+const SECOND = "browser-check";
 
 const problems = [];
 
@@ -55,14 +61,35 @@ async function discover(context) {
   const word = chat.items
     .flatMap((m) => m.content.split(/\s+/))
     .find((w) => /^[A-Za-z]{6,}$/.test(w));
-  return { mock: mock.slug, roll: roll.slug, mockSample: mockSample.id, rollSample: rollSample.id, word };
+  if (mock.project !== roll.project) throw new Error("upload both fixtures to the same project");
+  return {
+    project: mock.project,
+    mock: mock.slug,
+    roll: roll.slug,
+    mockSample: mockSample.id,
+    rollSample: rollSample.id,
+    word,
+  };
+}
+
+/** The empty second project (the dev login is a site admin); a 409 means it exists already. */
+async function secondProject(context) {
+  const r = await context.request.post(`${BASE}/api/projects`, {
+    data: { slug: SECOND, name: "Browser check", description: "An empty second project for the switcher." },
+    headers: { Origin: BASE },
+  });
+  if (r.status() !== 201 && r.status() !== 409) throw new Error(`POST /api/projects -> ${r.status()}`);
 }
 
 function pages(ids) {
   const s = ids.rollSample;
+  const p = `/p/${ids.project}`;
   return [
-    ["runs", "/", "table.table tbody tr"],
-    ["runs-pr", "/?pr=22", "table.table tbody tr"],
+    ["projects", "/", "ul.project-grid .project-card"],
+    ["project-empty", `/p/${SECOND}`, "main .empty-title"],
+    ["runs", p, "table.table tbody tr"],
+    ["runs-pr", `${p}?pr=22`, "table.table tbody tr"],
+    ["runs-old-link", "/?pr=22", "table.table tbody tr"],
     ["run-mockrun", `/runs/${ids.mock}`, "main h1"],
     ["run-rollback", `/runs/${ids.roll}`, "main h1"],
     ["transcript-mockrun", `/samples/${ids.mockSample}`, "[id^=msg-]"],
@@ -72,13 +99,67 @@ function pages(ids) {
     ["branches", `/samples/${s}?tab=branches`, ".react-flow__node"],
     ["diff", `/samples/${s}?tab=diff&a=branch-0&b=branch-1`, "main table, main .diff, main [class*=diff]"],
     ["timeline", `/samples/${s}?tab=timeline`, ".timeline-lane .timeline-toggle"],
-    ["interventions", "/interventions", "main table tbody tr"],
-    ["interventions-rejected", "/interventions?outcome=rejected", "main table tbody tr"],
-    ["search", `/search?q=${encodeURIComponent(ids.word)}`, "main mark"],
+    ["interventions", `${p}/interventions`, "main table tbody tr"],
+    ["interventions-rejected", `${p}/interventions?outcome=rejected`, "main table tbody tr"],
+    ["search", `${p}/search?q=${encodeURIComponent(ids.word)}`, "main mark"],
+    ["project-settings", `${p}/settings`, "main .tabs a.active"],
+    ["project-repos", `${p}/settings/repos`, "section[aria-labelledby=repos-heading]"],
+    ["project-members", `${p}/settings/members`, "section[aria-labelledby=members-heading] table tbody tr"],
+    ["project-storage", `${p}/settings/storage`, "section[aria-labelledby=storage-heading]"],
+    ["project-new", "/projects/new", "main h1"],
+    ["admin-projects", "/admin/projects", "main h1"],
     ["tokens", "/settings/tokens", "main h1"],
     ["admin", "/admin", "main h1"],
+    ["project-notfound", "/p/no-such-project", "main .empty-title"],
     ["notfound", "/no/such/page", "main .empty-title"],
   ];
+}
+
+// The project switcher lists every project, marks the current one, fits the screen, and switches.
+async function switcher(page, ids, timings, name) {
+  const t0 = Date.now();
+  const open = async () => {
+    await page.locator(".switcher > summary").click();
+    await page.locator(".switcher-menu").waitFor({ timeout: 10000 });
+  };
+  await page.goto(`${BASE}/p/${ids.project}`);
+  await settle(page, "table.table tbody tr");
+  await open();
+  const menu = page.locator(".switcher-menu");
+  const slugs = await menu.locator(".switcher-list li .mono").allTextContents();
+  if (!slugs.includes(ids.project) || !slugs.includes(SECOND)) throw new Error(`switcher lists ${slugs.join(", ")}`);
+  const current = await menu.locator("a[aria-current=true] .mono").textContent();
+  if (current !== ids.project) throw new Error(`switcher marks ${current} as current, not ${ids.project}`);
+  const box = await menu.boundingBox();
+  if (!box || box.x < 0 || box.x + box.width > page.viewportSize().width + 0.5) {
+    throw new Error(`switcher menu leaves the screen: ${JSON.stringify(box)}`);
+  }
+  const wide = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  if (wide > 0) throw new Error(`the open switcher scrolls the page sideways by ${wide}px`);
+  await page.screenshot({ path: path.join(OUT, `switcher-${name}.png`) });
+
+  await menu.locator(`a[href='/p/${SECOND}']`).click();
+  await page.waitForURL(new RegExp(`/p/${SECOND}$`), { timeout: 10000 });
+  await settle(page, "main .empty-title");
+  if (await page.locator(".switcher").getAttribute("open")) throw new Error("switcher stays open after a switch");
+  const label = await page.locator(".switcher > summary").getAttribute("aria-label");
+  if (!label.includes("Browser check")) throw new Error(`switcher shows ${label} after switching`);
+  await open();
+  await menu.locator(`a[href='/p/${ids.project}']`).click();
+  await page.waitForURL(new RegExp(`/p/${ids.project}$`), { timeout: 10000 });
+  await settle(page, "table.table tbody tr");
+  timings[`switcher@${name}`] = Date.now() - t0;
+}
+
+// Phones: the projects pages do not scroll sideways.
+async function phoneProjects(page, ids) {
+  const p = `/p/${ids.project}`;
+  for (const url of ["/", p, `${p}/settings`, `${p}/settings/repos`, `${p}/settings/members`, `${p}/settings/storage`, "/projects/new", "/admin/projects"]) {
+    await page.goto(`${BASE}${url}`);
+    await settle(page, "main h1, main .empty-title, main table");
+    const wide = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    if (wide > 0) throw new Error(`${url} scrolls sideways by ${wide}px`);
+  }
 }
 
 function watch(page, label) {
@@ -124,7 +205,7 @@ async function interactions(page, ids, timings) {
   await settle(page, "main");
 
   // Audit row -> the transcript moment (#msg-<seq>) highlighted.
-  await page.goto(`${BASE}/interventions?run=${ids.roll}&op=rewrite_message`);
+  await page.goto(`${BASE}/p/${ids.project}/interventions?run=${ids.roll}&op=rewrite_message`);
   await settle(page, "main table tbody tr");
   await page.locator("main table tbody tr a").first().click();
   await page.waitForURL(/#msg-\d+/, { timeout: 15000 });
@@ -132,7 +213,7 @@ async function interactions(page, ids, timings) {
   await page.waitForSelector(hash, { timeout: 10000 });
 
   // A replayed audit row opens the transcript with replayed ops shown, so the op is on the page.
-  await page.goto(`${BASE}/interventions?run=${ids.roll}&include_replayed=true&outcome=rejected`);
+  await page.goto(`${BASE}/p/${ids.project}/interventions?run=${ids.roll}&include_replayed=true&outcome=rejected`);
   await settle(page, "main table tbody tr");
   await page.locator("main table tbody tr", { hasText: "replayed" }).first().locator("a").first().click();
   await page.waitForURL(/replayed=1/, { timeout: 15000 });
@@ -156,10 +237,11 @@ async function interactions(page, ids, timings) {
   await page.waitForURL(/\/samples\/\d+/, { timeout: 10000 });
   await settle(page, "main");
 
-  // An unknown run: a "Back to runs" link and no pointless Retry (on an unwatched page: the 404 is expected).
+  // An unknown run: a "Back to your projects" link and no pointless Retry (on an unwatched page: the 404 is
+  // expected).
   const lost = await page.context().newPage();
   await lost.goto(`${BASE}/runs/nosuchrun`);
-  await lost.getByRole("link", { name: "Back to runs" }).waitFor({ timeout: 10000 });
+  await lost.getByRole("link", { name: "Back to your projects" }).waitFor({ timeout: 10000 });
   if (await lost.getByRole("button", { name: "Retry" }).count()) throw new Error("404 page offers Retry");
   await lost.close();
 
@@ -294,6 +376,7 @@ async function phone(page, ids) {
   const setup = await browser.newContext();
   await login(setup);
   const ids = await discover(setup);
+  await secondProject(setup);
   await setup.close();
   console.log("targets", JSON.stringify(ids));
 
@@ -316,12 +399,12 @@ async function phone(page, ids) {
     }
     // interactions() signs out, so it goes last
     const checks = {
-      "light-1280": [comments, chatOrder, interactions],
-      "light-390": [phone],
+      "light-1280": [switcher, comments, chatOrder, interactions],
+      "light-390": [switcher, phoneProjects, phone],
     };
     for (const check of checks[name] ?? []) {
       try {
-        await check(page, ids, timings);
+        await check(page, ids, timings, name);
       } catch (err) {
         problems.push(`${check.name}@${name}: ${err.message.split("\n")[0]}`);
         await page.screenshot({ path: path.join(OUT, `${check.name}-failure-${name}.png`) });
