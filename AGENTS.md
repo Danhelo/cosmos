@@ -31,7 +31,7 @@ deploy/              Dockerfile, entrypoint.sh, docker-compose*.yml, Caddyfile, 
 scripts/             make_fixtures.py, smoke_stack.py (API smoke test), browser_check.cjs (Playwright check)
 tests/               pytest; conftest.py documents the shared fixtures
 tests/fixtures/      mockrun and rollback run folders
-docs/                design, SPEC, self-hosting, deploy-helos, ci-upload, verification
+docs/                design, SPEC, self-hosting, deploy-helos, ci-upload, verification; specs/ holds the v2 feature specs
 .github/workflows/   ci.yml, release.yml (image to GHCR), upload.yml (reusable upload workflow)
 ```
 
