@@ -8,12 +8,14 @@ from pathlib import Path
 
 from fastapi import APIRouter, FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
+from starlette.responses import Response
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from cosmos import __version__
+from cosmos.api.previews import head_tags, render_index
 from cosmos.auth import CurrentUser
 from cosmos.config import Settings, get_settings
 from cosmos.db import make_engine, make_sessionmaker
@@ -27,6 +29,8 @@ ROUTERS = (
     "projects",
     "runs",
     "samples",
+    "compare",
+    "reproduce",
     "interventions",
     "comments",
     "search",
@@ -39,6 +43,8 @@ SPA_CSP = (
     "form-action 'self'; object-src 'none'"
 )
 API_CSP = "default-src 'none'; frame-ancestors 'none'"
+SPA_VARY = "Cookie, Authorization"
+"""Pages are titled for whoever asks (`previews.head_tags`), so a cache must keep one copy per caller."""
 # Stored run files (HTML reports) are embedded in the SPA's sandboxed iframe.
 FRAMEABLE = re.compile(r"^/api/runs/[^/]+/files/")
 
@@ -94,20 +100,22 @@ def _default_web_dist() -> Path | None:
     return None
 
 
-def _mount_spa(app: FastAPI, dist: Path) -> None:
+def _mount_spa(app: FastAPI, dist: Path, settings: Settings) -> None:
     dist = dist.resolve()
-    index = dist / "index.html"
+    template = (dist / "index.html").read_text(encoding="utf-8")
 
     @app.get("/{path:path}", include_in_schema=False)
-    def spa(path: str) -> FileResponse:
+    def spa(path: str, request: Request) -> Response:
         if path == "api" or path.startswith(("api/", "auth/")):
             raise HTTPException(404, "Not Found")
         if path:
             candidate = (dist / path).resolve()
-            if candidate.is_relative_to(dist) and candidate.is_file():
+            if candidate.is_relative_to(dist) and candidate.is_file() and candidate.name != "index.html":
                 cache = "public, max-age=31536000, immutable" if path.startswith("assets/") else "no-cache"
                 return FileResponse(candidate, headers={"Cache-Control": cache})
-        return FileResponse(index, headers={"Cache-Control": "no-cache"})
+        # The page's title and link preview depend on who asks (docs/specs/08-researcher-ux.md, 8.2).
+        page = render_index(template, head_tags(request, settings))
+        return HTMLResponse(page, headers={"Cache-Control": "private, no-cache", "Vary": SPA_VARY})
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -141,7 +149,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     dist = settings.web_dist or _default_web_dist()
     if dist is not None and (dist / "index.html").is_file():
-        _mount_spa(app, dist)
+        _mount_spa(app, dist, settings)
 
     app.add_middleware(SecurityHeaders)
     # Stored .eval files are zips and are skipped by content type; JSON pages compress about 10x.
