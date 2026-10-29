@@ -1,5 +1,6 @@
 // Fixture data for VITE_MOCK=1, shaped exactly like the HTTP API responses in docs/SPEC.md.
 import type {
+  AdminFeedbackReport,
   AdminStats,
   AdminUser,
   ApiToken,
@@ -611,7 +612,7 @@ export interface MockProject {
   deleted?: boolean;
 }
 
-const projectSettings = (repo_role: ProjectSettings["repo_role"] = "viewer"): ProjectSettings => ({ repo_role, repo_admins_are_admins: true, default_branch: null, grid: null });
+const projectSettings = (repo_role: ProjectSettings["repo_role"] = "viewer"): ProjectSettings => ({ repo_role, repo_admins_are_admins: true, default_branch: null, grid: null, feedback_share_slug: false });
 
 export const projects: MockProject[] = [
   {
@@ -739,8 +740,125 @@ export function me(): Me {
     projects: liveProjects().map((p) => ({ slug: p.slug, name: p.name, role: ROLE })),
     project_creation: "approval",
     pending_requests: requests.filter((r) => r.status === "pending").length,
+    version: "0.1.0",
+    feedback_updates: feedback.filter((f) => f.user.login === ME.login && f.unread).length,
+    new_feedback: feedback.filter((f) => f.status === "new").length,
   };
 }
+
+// ---------------------------------------------------------------- feedback
+
+/** A stand-in screenshot: a sketch of a transcript page (mock mode only; the server serves real PNGs). */
+const SKETCH = `<svg xmlns="http://www.w3.org/2000/svg" width="640" height="400" viewBox="0 0 640 400">
+<rect width="640" height="400" fill="#f6f7f9"/><rect width="640" height="34" fill="#fff"/><rect y="34" width="640" height="1" fill="#dde1e7"/>
+<circle cx="20" cy="17" r="6" fill="none" stroke="#8a6fe8" stroke-width="2"/><rect x="34" y="12" width="52" height="10" rx="3" fill="#1c2129"/>
+<rect x="110" y="12" width="90" height="10" rx="3" fill="#c5cbd4"/><rect x="560" y="10" width="64" height="14" rx="7" fill="#e6e9ee"/>
+<rect x="20" y="52" width="230" height="14" rx="3" fill="#1c2129"/><rect x="20" y="74" width="150" height="9" rx="3" fill="#9099a6"/>
+<g fill="#fff" stroke="#dde1e7"><rect x="20" y="100" width="410" height="70" rx="6"/><rect x="20" y="180" width="410" height="90" rx="6"/><rect x="20" y="280" width="410" height="70" rx="6"/><rect x="446" y="100" width="174" height="250" rx="6"/></g>
+<rect x="20" y="180" width="4" height="90" fill="#d99a1e"/><g fill="#c5cbd4"><rect x="36" y="114" width="120" height="8" rx="3"/><rect x="36" y="132" width="360" height="7" rx="3"/><rect x="36" y="146" width="300" height="7" rx="3"/>
+<rect x="36" y="194" width="140" height="8" rx="3"/><rect x="36" y="212" width="370" height="7" rx="3"/><rect x="36" y="226" width="340" height="7" rx="3"/><rect x="36" y="240" width="250" height="7" rx="3"/>
+<rect x="36" y="294" width="110" height="8" rx="3"/><rect x="36" y="312" width="330" height="7" rx="3"/><rect x="460" y="116" width="90" height="8" rx="3"/><rect x="460" y="136" width="140" height="7" rx="3"/><rect x="460" y="150" width="120" height="7" rx="3"/></g>
+<circle cx="350" cy="228" r="34" fill="none" stroke="#cc3340" stroke-width="3"/></svg>`;
+const SCREENSHOT = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(SKETCH)}`;
+
+const UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36";
+
+export const feedbackForwarding = { repo: "Danhelo/cosmos", available: true, auto: false };
+
+export const feedback: AdminFeedbackReport[] = [
+  {
+    id: 7,
+    kind: "bug",
+    body: "The Diff tab stays empty for branch-2\n\nOn sample release_pressure/l1/1, picking branch-2 on the Diff tab shows the spinner and then nothing. branch-1 works. Happens every time since this morning's run.",
+    status: "new",
+    project: MAIN,
+    context: {
+      path: `/samples/${RICH_SAMPLE_ID}`,
+      query: "?tab=diff&b=branch-2",
+      project: MAIN,
+      run: RICH_RUN,
+      sample: RICH_SAMPLE_ID,
+      tab: "diff",
+      app_version: "9e98af1",
+      server_version: "0.1.0",
+      user_agent: UA,
+      viewport: { width: 1440, height: 900 },
+      pixel_ratio: 2,
+      theme: "light",
+      errors: [
+        { kind: "api", method: "GET", path: `/api/samples/${RICH_SAMPLE_ID}/diff?a=branch-0&b=branch-2&kind=channel`, status: 500, message: "500 Internal Server Error", at: ago(2) },
+        { kind: "rejection", message: "TypeError: Cannot read properties of undefined (reading 'rows')", frame: "DiffTab (https://cosmos.example/assets/index-3f9a.js:1:88213)", at: ago(2) },
+      ],
+    },
+    screenshot_url: SCREENSHOT,
+    github_issue_url: null,
+    unread: false,
+    created_at: ago(2),
+    updated_at: ago(2),
+    admin_note: null,
+    user: person("wlanderson0"),
+  },
+  {
+    id: 6,
+    kind: "idea",
+    body: "Pin a message to the run page\n\nWhen a sample has the one message that explains a failure, I would like to pin it so the run page shows it under the grid.",
+    status: "planned",
+    project: MAIN,
+    context: { path: `/samples/${RICH_SAMPLE_ID}`, hash: "#msg-12", project: MAIN, run: RICH_RUN, sample: RICH_SAMPLE_ID, message: 12, tab: "transcript", app_version: "20c9798", server_version: "0.1.0", viewport: { width: 1280, height: 800 }, pixel_ratio: 1, theme: "dark" },
+    screenshot_url: null,
+    github_issue_url: null,
+    unread: true,
+    created_at: ago(30),
+    updated_at: ago(1),
+    admin_note: "Goes with the run page work in v2.",
+    user: ME,
+  },
+  {
+    id: 5,
+    kind: "question",
+    body: "How do I give our CI an upload token for one project only?",
+    status: "triaged",
+    project: null,
+    context: { path: "/settings/tokens", app_version: "20c9798", server_version: "0.1.0", user_agent: UA, viewport: { width: 390, height: 844 }, pixel_ratio: 3, theme: "light" },
+    screenshot_url: null,
+    github_issue_url: null,
+    unread: false,
+    created_at: ago(50),
+    updated_at: ago(40),
+    admin_note: "Answered in the CLI docs: an upload token is always bound to one project.",
+    user: person("mira-k"),
+  },
+  {
+    id: 4,
+    kind: "bug",
+    body: "Search forgets the query after going back\n\nSearch, open a hit, press Back: the box is empty and the results are gone.",
+    status: "done",
+    project: RED,
+    context: { path: "/p/red-team/search", query: "?q=rumour", project: RED, app_version: "a1b2c3d", server_version: "0.1.0", user_agent: UA, viewport: { width: 1280, height: 720 }, pixel_ratio: 1, theme: "dark" },
+    screenshot_url: null,
+    github_issue_url: "https://github.com/Danhelo/cosmos/issues/41",
+    unread: false,
+    created_at: ago(120),
+    updated_at: ago(70),
+    admin_note: null,
+    user: ME,
+  },
+  {
+    id: 3,
+    kind: "idea",
+    body: "Could cosmos run the evals too, not only show them?",
+    status: "wontfix",
+    project: RED,
+    context: { path: "/p/red-team", project: RED, server_version: "0.1.0", viewport: { width: 1920, height: 1080 }, pixel_ratio: 1, theme: "light" },
+    screenshot_url: null,
+    github_issue_url: null,
+    unread: false,
+    created_at: ago(300),
+    updated_at: ago(290),
+    admin_note: "Out of scope: cosmos shares runs, ma-auto-evals runs them.",
+    user: person("guest-reader"),
+  },
+];
 
 export function adminStats(): AdminStats {
   return {

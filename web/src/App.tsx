@@ -5,10 +5,12 @@ import { Layout } from "./components/Layout";
 import { Empty, Loading } from "./components/States";
 import { MeContext, ProjectContext, ReloadMeContext, useAsync, useCurrentProject, useDocumentTitle, useEnterProject, useMe } from "./hooks";
 import { loadLastProject, pickProject, projectFromPath, projectPath, roleIn, saveLastProject } from "./lib/projects";
+import { AdminFeedbackPage } from "./pages/AdminFeedbackPage";
 import { AdminPage } from "./pages/AdminPage";
 import { AdminProjectsPage } from "./pages/AdminProjectsPage";
 import { HomePage } from "./pages/HomePage";
 import { InterventionsPage } from "./pages/InterventionsPage";
+import { MyFeedbackPage } from "./pages/MyFeedbackPage";
 import { NotFound } from "./pages/NotFound";
 import { ProjectSettingsPage } from "./pages/ProjectSettingsPage";
 import { RequestProjectPage } from "./pages/RequestProjectPage";
@@ -85,8 +87,11 @@ export function App() {
               <Route path="interventions" element={<ToCurrentProject page="interventions" />} />
               <Route path="search" element={<ToCurrentProject page="search" />} />
               <Route path="settings/tokens" element={<TokensPage />} />
+              <Route path="settings/feedback" element={<MyFeedbackPage />} />
               <Route path="admin" element={<AdminPage />} />
               <Route path="admin/projects" element={<AdminProjectsPage />} />
+              <Route path="admin/feedback" element={<AdminFeedbackPage />} />
+              <Route path="admin/feedback/:id" element={<AdminFeedbackPage />} />
               <Route path="*" element={<NotFound />} />
             </Route>
           </Routes>
