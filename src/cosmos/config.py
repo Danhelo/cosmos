@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Literal
 from urllib.parse import urlsplit
 
-from pydantic import Field, model_validator
+from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 log = logging.getLogger(__name__)
@@ -27,10 +27,26 @@ class Settings(BaseSettings):
     public_url: str = "http://localhost:8000"
     secret_key: str = ""
 
+    github_auth: Literal["app", "oauth"] | None = None
+    """Which login flow is used: `app` (the GitHub App, docs/specs/02-github-app.md) or `oauth` (v1's OAuth
+    app). Unset: `app` when a GitHub App id is configured, else `oauth`."""
     github_client_id: str = ""
-    github_client_secret: str = ""
+    """The OAuth app's client id, or the GitHub App's when the App is used."""
+    github_client_secret: SecretStr = SecretStr("")
+    github_app_id: str = ""
+    github_app_slug: str = ""
+    """The App's URL name (github.com/apps/<slug>), for install links."""
+    github_app_private_key: SecretStr = SecretStr("")
+    """PEM of the App's private key (for installation tokens); `github_app_private_key_file` instead."""
+    github_app_private_key_file: Path | None = None
+    github_webhook_secret: SecretStr = SecretStr("")
+    """HMAC secret of the App's webhooks; webhooks are refused without it."""
     github_url: str = "https://github.com"
     github_api_url: str = "https://api.github.com"
+    oidc_audience: str = ""
+    """The `aud` GitHub Actions OIDC tokens must carry to upload; empty: PUBLIC_URL."""
+    oidc_issuer: str = "https://token.actions.githubusercontent.com"
+    """Issuer of the CI OIDC tokens (GitHub Enterprise Server: https://<host>/_services/token)."""
     access_repo: str = ""
     """Read by the migration to projects (0005), which creates the first project linked to this repo."""
     allowed_logins: str = ""
@@ -72,8 +88,9 @@ class Settings(BaseSettings):
     @model_validator(mode="after")
     def _check(self) -> Settings:
         self.public_url = _normalise_url(self.public_url)
+        self.oidc_issuer = self.oidc_issuer.strip().rstrip("/")
         if not self.secret_key:
-            if self.is_https or self.github_client_id or not self.dev_login:
+            if self.is_https or self.github_client_id or self.github_app_id or not self.dev_login:
                 raise ValueError(
                     "COSMOS_SECRET_KEY is required (generate one with `openssl rand -hex 32`); "
                     "only a local COSMOS_DEV_LOGIN instance without GitHub OAuth may run without it"
@@ -118,6 +135,11 @@ class Settings(BaseSettings):
     def default_quota_bytes(self) -> int | None:
         """The default project quota in bytes; None when unlimited."""
         return int(self.default_project_quota_gb * 1024**3) or None
+
+    @property
+    def ci_audience(self) -> str:
+        """The `aud` a GitHub Actions OIDC token must carry: OIDC_AUDIENCE, else PUBLIC_URL."""
+        return self.oidc_audience.strip() or self.public_url
 
     def run_url(self, slug: str) -> str:
         return f"{self.public_url}/runs/{slug}"

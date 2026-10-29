@@ -1,5 +1,6 @@
-"""Authentication: GitHub OAuth, the per-request access check, web sessions, API tokens and the
-dependencies that say who is calling (`Caller`: which projects they can open, with which role)."""
+"""Authentication: signing in with GitHub (the GitHub App or the OAuth app), the user's GitHub tokens, the
+per-request access check, web sessions, API tokens and the dependencies that say who is calling (`Caller`:
+which projects they can open, with which role)."""
 
 from __future__ import annotations
 
@@ -13,7 +14,7 @@ import string
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Literal, NoReturn
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import urlsplit
 
 import httpx
 from cryptography.fernet import Fernet, InvalidToken
@@ -25,6 +26,8 @@ from cosmos import projects
 from cosmos.config import Settings
 from cosmos.db import DbSession
 from cosmos.github import GitHubError, TokenRefused
+from cosmos.github_app import login as github_login
+from cosmos.github_app.credentials import auth_mode
 from cosmos.models import ApiToken, ProjectRepo, User, WebSession
 from cosmos.projects import Caller, is_site_admin, load_caller
 
@@ -61,7 +64,11 @@ def unsign(settings: Settings, purpose: str, signed: str | None) -> str | None:
 
 
 def _fernet(settings: Settings) -> Fernet:
-    key = hashlib.sha256(f"cosmos:gh-token:{settings.secret_key}".encode()).digest()
+    """The key GitHub tokens are stored with. It depends on the login flow: a token the OAuth app issued
+    does not decrypt once the GitHub App signs people in (nor the other way), so switching
+    COSMOS_GITHUB_AUTH has everyone who needs a token sign in again instead of keeping a `repo`-scope one."""
+    purpose = "gh-app-token" if auth_mode(settings) == "app" else "gh-token"
+    key = hashlib.sha256(f"cosmos:{purpose}:{settings.secret_key}".encode()).digest()
     return Fernet(base64.urlsafe_b64encode(key))
 
 
@@ -86,7 +93,8 @@ class LoginConflict(Exception):
 
 
 def oauth_scope(db: Session, settings: Settings) -> str:
-    """`repo` (needed to see private repos) when a repo link or a project request may need it."""
+    """The OAuth app's scope: `repo` (needed to see private repos) when a repo link or a project request may
+    need it. The GitHub App asks for none: its permissions are set when it is registered."""
     linked = db.scalar(select(ProjectRepo.id).where(ProjectRepo.active.is_(True)).limit(1)) is not None
     if linked or settings.access_repo or settings.project_creation != "admin":
         return "repo"
@@ -94,16 +102,73 @@ def oauth_scope(db: Session, settings: Settings) -> str:
 
 
 def authorize_url(settings: Settings, state: str, scope: str) -> str:
-    query = urlencode(
-        {
-            "client_id": settings.github_client_id,
-            "redirect_uri": f"{settings.public_url}/auth/callback",
-            "scope": scope,
-            "state": state,
-            "allow_signup": "false",
-        }
-    )
-    return f"{settings.github_url}/login/oauth/authorize?{query}"
+    return github_login.authorize_url(settings, state, scope)
+
+
+# --- the user's GitHub tokens ---------------------------------------------------------------
+
+REFRESH_BEFORE = timedelta(minutes=5)
+"""A GitHub App user token is refreshed when it expires within this."""
+
+
+def _due(expires_at: datetime | None, margin: timedelta = timedelta(0)) -> bool:
+    return expires_at is not None and expires_at - margin <= utcnow()
+
+
+def store_user_tokens(settings: Settings, user: User, tokens: github_login.UserTokens) -> None:
+    """Keep the user's GitHub tokens, encrypted (not committed)."""
+    user.gh_token_enc = encrypt_token(settings, tokens.access_token)
+    user.gh_token_expires_at = tokens.expires_at
+    user.gh_refresh_enc = encrypt_token(settings, tokens.refresh_token) if tokens.refresh_token else None
+    user.gh_refresh_expires_at = tokens.refresh_expires_at
+
+
+def forget_user_tokens(user: User) -> None:
+    user.gh_token_enc = user.gh_refresh_enc = None
+    user.gh_token_expires_at = user.gh_refresh_expires_at = None
+
+
+def has_user_token(settings: Settings, user: User) -> bool:
+    """Whether the user has a GitHub token cosmos can use, now or after a refresh."""
+    if decrypt_token(settings, user.gh_token_enc) is not None and not _due(user.gh_token_expires_at):
+        return True
+    return decrypt_token(settings, user.gh_refresh_enc) is not None and not _due(user.gh_refresh_expires_at)
+
+
+def user_token(db: Session, settings: Settings, user: User) -> str | None:
+    """The user's GitHub access token, refreshed first when it expires within five minutes; None when there
+    is none to use.
+
+    One request refreshes: the user's row is locked, and a request that waited for it uses the new token.
+    The new pair is committed at once, because GitHub retires the old refresh token. Raises TokenRefused
+    when GitHub refuses the refresh (the tokens are forgotten and that is committed: the user signs in
+    again), GitHubError or httpx.HTTPError when it cannot answer (nothing changes; a later request tries).
+    """
+    token = decrypt_token(settings, user.gh_token_enc)
+    if token is not None and not _due(user.gh_token_expires_at, REFRESH_BEFORE):
+        return token
+    if decrypt_token(settings, user.gh_refresh_enc) is None:
+        return token if token is not None and not _due(user.gh_token_expires_at) else None
+    db.refresh(user, with_for_update=True)
+    token = decrypt_token(settings, user.gh_token_enc)
+    if token is not None and not _due(user.gh_token_expires_at, REFRESH_BEFORE):
+        return token  # refreshed by the request we waited for
+    refresh = decrypt_token(settings, user.gh_refresh_enc)
+    try:
+        if refresh is None or _due(user.gh_refresh_expires_at):
+            raise TokenRefused("the GitHub refresh token expired")
+        tokens = github_login.refresh_tokens(settings, refresh)
+    except TokenRefused:
+        log.info("GitHub refused to refresh the token of %s", user.login)
+        forget_user_tokens(user)
+        db.commit()
+        raise
+    except (GitHubError, httpx.HTTPError):
+        db.rollback()
+        raise
+    store_user_tokens(settings, user, tokens)
+    db.commit()
+    return tokens.access_token
 
 
 def is_listed(settings: Settings, login: str) -> bool:
@@ -196,9 +261,9 @@ def revoke_sessions(db: Session, user_id: int) -> None:
 
 
 def revoke_access(db: Session, user: User) -> None:
-    """End every web session and forget the stored GitHub token (it has `repo` scope)."""
+    """End every web session and forget the stored GitHub tokens."""
     revoke_sessions(db, user.id)
-    user.gh_token_enc = None
+    forget_user_tokens(user)
     user.access_checked_at = None
 
 
@@ -284,19 +349,20 @@ def _ensure_access(db: Session, settings: Settings, user: User) -> None:
 
     Site admins always pass. Invites waiting for the user's login are accepted. Repo-based memberships
     are re-checked every ACCESS_CHECK_MINUTES with the user's stored GitHub token (which also finds
-    projects whose repos they can read now); a missing, undecryptable (e.g. after a SECRET_KEY rotation) or
-    refused token while they hold repo-based memberships means "log in with GitHub again" rather than a
-    free pass. When only site admins create projects (PROJECT_CREATION=admin), someone left without any
-    project is signed out; otherwise they stay signed in to request one.
+    projects whose repos they can read now); a missing, undecryptable (e.g. after a SECRET_KEY rotation or
+    a switch of COSMOS_GITHUB_AUTH), refused or unrefreshable token while they hold repo-based memberships
+    means "log in with GitHub again" rather than a free pass. When only site admins create projects
+    (PROJECT_CREATION=admin), someone left without any project is signed out; otherwise they stay signed
+    in to request one.
     """
     if is_site_admin(settings, user):
         return
     if projects.accept_invites(db, user):
         db.commit()
-    token = decrypt_token(settings, user.gh_token_enc)
-    if token is not None and access_is_stale(settings, user.access_checked_at):
-        token = _recheck_repos(db, settings, user, token)
-    if token is None and projects.has_repo_membership(db, user) and not settings.dev_login_enabled:
+    usable = has_user_token(settings, user)
+    if usable and access_is_stale(settings, user.access_checked_at):
+        usable = _recheck_repos(db, settings, user)
+    if not usable and projects.has_repo_membership(db, user) and not settings.dev_login_enabled:
         revoke_sessions(db, user.id)
         db.commit()
         raise HTTPException(401, "log in with GitHub again to confirm your access to its repositories")
@@ -304,29 +370,33 @@ def _ensure_access(db: Session, settings: Settings, user: User) -> None:
         _deny(db, user, f"{user.login} no longer has access to any cosmos project")
 
 
-def _recheck_repos(db: Session, settings: Settings, user: User, token: str) -> str | None:
+def _recheck_repos(db: Session, settings: Settings, user: User) -> bool:
     """Re-check the user's repo access and update their `repo` member rows. One request per user does it:
-    the user's row is locked, and requests that waited for it skip the check once it is fresh. Returns the
-    token, or None when GitHub refused it (then it is forgotten, and the member rows are kept for the
-    check after the next login). When GitHub cannot answer, the rows stay as they were."""
+    the user's row is locked, and requests that waited for it skip the check once it is fresh. The token
+    is refreshed first when it is about to expire. Returns False when GitHub refused the token or its
+    refresh (then it is forgotten, and the member rows are kept for the check after the next login). When
+    GitHub cannot answer, the rows stay as they were."""
     checked = db.scalar(select(User.access_checked_at).where(User.id == user.id).with_for_update())
     if not access_is_stale(settings, checked):
         db.commit()
-        return token
+        return True
     try:
+        token = user_token(db, settings, user)
+        if token is None:
+            raise TokenRefused("no usable GitHub token")
         found = projects.check_repos(settings, token, projects.linked_repos(db))
     except TokenRefused:
         log.info("GitHub refused the stored token of %s", user.login)
-        user.gh_token_enc = None
+        forget_user_tokens(user)
         db.commit()
-        return None
+        return False
     except (GitHubError, httpx.HTTPError) as exc:
         log.warning("access re-check for %s failed: %s", user.login, exc)
         db.rollback()
-        return token
+        return True
     projects.apply_repo_access(db, user, found)
     db.commit()
-    return token
+    return True
 
 
 UNSAFE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
