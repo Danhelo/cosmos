@@ -762,15 +762,23 @@ This changes design.md's v1 "no public share links".
 ### Rules
 
 - Creating a link needs `uploader` in the target's project and `sharing.enabled` (403 otherwise, naming the
-  settings to change); a target the caller cannot see is a 404, a malformed `target_id` a 422.
-  `expires_in_days` (default 7, or `max_days` when that is shorter) must be at most `max_days` (422); `null`
-  (never expires) is allowed only while `max_days` is null. Revoking needs the link's creator or a project
-  admin (403 for other members, 404 outside the project); it is immediate and idempotent.
+  settings to change); a target the caller cannot see is a 404, a malformed `target_id` a 422, and so is a
+  range that holds none of its branch's messages (of any kind; a compacted sample's messages are restored to
+  check, 409 when they cannot be). `expires_in_days` (default 7, or `max_days` when that is shorter) must be
+  at most `max_days` (422); `null` (never expires) is allowed only while `max_days` is null. Revoking needs the
+  link's creator or a project admin (403 for other members, 404 outside the project); it is immediate and
+  idempotent.
+- `max_days` counts from each link's creation and holds for the links already made: a PATCH of
+  `settings.sharing` with a `max_days` shortens the project's live links to `created_at + max_days` at once
+  (one older than that expires), so lowering it, or setting it where it was null, leaves no link outliving
+  the new cap; raising it again does not lengthen them. Creating a link reads the settings under a share lock
+  on the project row, so a link made during such a PATCH is capped as well.
 - A link **opens** while it is neither revoked nor expired, its project is live with `sharing.enabled`, and
   its run (and sample and branch) still exist. Otherwise every shared endpoint answers 404 `{"detail": "This
   link is no longer available"}`, the same for every reason, and `/s/<token>` is a plain HTML page saying
   so. Turning sharing off closes the project's links without revoking them: those still live open again if it
-  is turned back on.
+  is turned back on. Deleting a run (`DELETE /api/runs/{slug}`, or the sweep of abandoned uploads) revokes its
+  live links instead, so restoring the run does not reopen them; they then list as revoked.
 - What a link **reaches**, enforced by the access layer (`Caller.share`, a `ShareScope`; `get_run`,
   `get_sample` and `get_branch` in `api/shapes.py` check `reaches_run`, `reaches_sample` and
   `reaches_branch`), never by the routes alone:
@@ -785,14 +793,18 @@ This changes design.md's v1 "no public share links".
     A share-link visitor is a viewer of the link's project with no user, and `Caller.project_ids` is empty
     for them, so every list endpoint stays closed to them too.
 - `include_comments`: the shared comments endpoint answers 404 without it. Comments keep their authors'
-  GitHub logins; `avatar_url` is null. `include_files`: the run's stored files (run links only) and a
-  sample's store values (`store_keys` is empty without it). The note is shown to members only.
+  GitHub logins; `avatar_url` is null. `include_files`: the run's stored files (run links only: a `.eval`
+  and the run's reports hold its other samples too, so a sample, branch or range link would reach past its
+  target; spec 09 lists this under "Open questions") and a sample's store values (`store_keys` is empty
+  without it). The note is shown to members only.
 - Shared requests are rate-limited per client IP address (`COSMOS_SHARE_RATE_PER_MINUTE`, a sliding minute,
   per server process): 429 with `Retry-After`. The `/s/<token>` page counts too.
 - Views: `GET /api/shared/{token}` (the page loads it once) counts a view at most once per IP address and link
   an hour (per server process) and sets `last_viewed_at`.
-- Tokens are never logged: uvicorn's access and error logs blank the secret part (`css_<prefix>_…`). The
-  creating response is the only one that holds a token.
+- Tokens are never logged: uvicorn's access and error logs blank the secret part (`css_<prefix>_…`) of
+  anything that starts like a token (`css_`, eight letters or digits, `_`, then letters or digits, in any
+  case), so a link cut short, re-cased or run on into other text is blanked too. The creating response is the
+  only one that holds a token.
 
 ### API
 
@@ -840,10 +852,12 @@ This changes design.md's v1 "no public share links".
   is off, and the dialog then points them to the Sharing settings; for other members it is hidden then. The
   dialog (a bottom sheet below 720 px) offers the expiry (1, 7, 30, 90, 365 days up to `max_days`, "Never
   expires" when allowed), include comments, include files (not for branches), a note; then shows the link once
-  with a Copy button, and lists the target's live links with views and Revoke.
+  with a Copy button, and lists the target's live links with views and Revoke (after a range is shared from a
+  branch's dialog, that range's links). A range needs both message numbers, the first not after the last.
 - Project settings tab **Sharing** (`/p/:project/settings/sharing`): on/off, the longest life in days or
-  "Also allow links that never expire" (admins), and the project's links with their target, creator, expiry,
-  views, flags and note, Revoke where allowed, and "Show expired and revoked".
+  "Also allow links that never expire" (admins; the tab says that the days count from each link's creation and
+  that lowering them shortens the links already made), and the project's links with their target, creator,
+  expiry, views, flags and note, Revoke where allowed, and "Show expired and revoked".
 - **`/s/:token/*`**: the app with the router's basename `/s/<token>`, so in-app links keep the token. A bare
   header (logo, project name, theme toggle; no navigation, no account), a banner "Shared by <login> · expires
   <date> · read-only" with what the link shows, then the run page (run links) or the sample page in read-only
