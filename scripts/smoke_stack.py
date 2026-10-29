@@ -10,7 +10,8 @@ Uses the four fixtures in the server's first project, uploading any that is not 
 Every SPEC endpoint is called and its response checked against the SPEC shapes. A second project gets a
 copy of the rollback fixture, and the checks make sure that nobody outside it can see it. Side effects on
 the stack: a few users, tokens, comments, the fixtures it had to upload and two small extra runs (one
-soft-deleted again at the end), and two extra projects that are soft-deleted at the end. Exits 1 if any
+soft-deleted again at the end), two extra projects that are soft-deleted at the end, and a few share links,
+all revoked again (sharing in the first project is left off). Share tokens are never printed. Exits 1 if any
 check fails.
 """
 
@@ -20,6 +21,7 @@ import argparse
 import hashlib
 import io
 import json
+import re
 import sys
 import time
 import zipfile
@@ -76,6 +78,21 @@ PROJECT_REQUEST = {
 }  # fmt: skip
 MEMBER = {"user", "role", "source", "checked_at", "created_at"}
 INVITE = {"id", "github_login", "role", "invited_by", "created_at", "accepted_at"}
+SHARE_LINK = {
+    "id", "project", "target_type", "target_id", "run_slug", "run_name", "sample", "prefix", "created_by",
+    "created_at", "expires_at", "revoked_at", "include_comments", "include_files", "views", "last_viewed_at",
+    "note", "status", "can_revoke",
+}  # fmt: skip
+SHARED_INFO = {
+    "target_type", "target_id", "project", "expires_at", "created_at", "shared_by", "run_slug", "sample_id",
+    "branch", "range", "include_comments", "include_files",
+}  # fmt: skip
+SHARED_HEADERS = {
+    "x-robots-tag": "noindex, nofollow",
+    "referrer-policy": "no-referrer",
+    "cache-control": "private, no-store",
+}
+SHARE_GONE = "This link is no longer available"
 ROLLBACK = Path(__file__).resolve().parent.parent / "tests" / "fixtures" / "rollback"
 FAKE_KEY = "sk-or-v1-" + "0123456789abcdef" * 4
 REPORT_CSP = (
@@ -513,6 +530,244 @@ def check_projects(
     smoke.check(member.get("/api/me").json()["projects"] == [], "its members lose it")
     smoke.status(member.delete(f"/api/tokens/{beta_token_id}"), 204, "revoke the member's token")
     smoke.status(admin.delete(f"/api/tokens/{bound_id}"), 204, "revoke the bound token")
+
+
+def share_link(smoke: Smoke, client: httpx.Client, body: dict[str, Any], name: str) -> tuple[int, str]:
+    """Create a share link; returns its id and token (never printed)."""
+    r = client.post("/api/share-links", json=body)
+    if not smoke.status(r, 201, f"POST /api/share-links ({name})"):
+        return 0, "css_00000000_" + "0" * 32
+    return r.json()["id"], r.json()["token"]
+
+
+def check_share_links(
+    smoke: Smoke,
+    admin: httpx.Client,
+    viewer: httpx.Client,
+    uploader: httpx.Client,
+    first: str,
+    roll_slug: str,
+    mock_slug: str,
+) -> None:
+    """Share links (docs/SPEC.md, "v2: Share links"): sharing is off by default and only project admins turn
+    it on; uploaders create links; someone without an account opens exactly the link's target and gets the
+    same 404 for everything else; the headers; views; revoking. Leaves sharing turned off."""
+    anon = smoke.client()
+    project_url = f"/api/projects/{first}"
+    roll = admin.get(f"/api/runs/{roll_slug}").json()
+    l1, plain = (next(s for s in roll["samples"] if s["condition"] == c) for c in ("l1", "plain"))
+    mock_sample = admin.get(f"/api/runs/{mock_slug}").json()["samples"][0]
+    eval_path = next(f["path"] for f in roll["files"] if f["kind"] == "eval")
+    sample_body = {"target_type": "sample", "target_id": str(l1["id"]), "include_comments": True}
+
+    # who may share, and the project's limits
+    sharing = admin.get(project_url).json()["settings"].get("sharing")
+    smoke.check(sharing == {"enabled": False, "max_days": 30}, "sharing is off by default", sharing)
+    r = uploader.post("/api/share-links", json=sample_body)
+    smoke.check(
+        r.status_code == 403 and "turned off" in r.text, "no share links while sharing is off", r.text
+    )
+    on = {"settings": {"sharing": {"enabled": True, "max_days": 30}}}
+    smoke.status(viewer.patch(project_url, json=on), 403, "only project admins turn sharing on")
+    r = admin.patch(project_url, json=on)
+    smoke.check(
+        r.status_code == 200 and r.json()["settings"]["sharing"] == on["settings"]["sharing"],
+        "PATCH settings.sharing",
+        r.text[:200],
+    )
+    too_long = {"settings": {"sharing": {"enabled": True, "max_days": 366}}}
+    smoke.status(admin.patch(project_url, json=too_long), 422, "sharing.max_days is at most 365")
+    smoke.status(viewer.post("/api/share-links", json=sample_body), 403, "viewers cannot create share links")
+    r = uploader.post("/api/share-links", json={**sample_body, "expires_in_days": 31})
+    smoke.status(r, 422, "a link cannot outlive the project's max_days")
+    r = uploader.post("/api/share-links", json={**sample_body, "expires_in_days": None})
+    smoke.status(r, 422, "a link that never expires needs max_days null")
+    r = uploader.post("/api/share-links", json={"target_type": "sample", "target_id": "999999"})
+    smoke.status(r, 404, "sharing an unknown sample is a 404")
+    r = uploader.post("/api/share-links", json={"target_type": "branch", "target_id": str(l1["id"])})
+    smoke.status(r, 422, "a malformed target_id is a 422")
+
+    # a sample link with comments
+    r = uploader.post("/api/share-links", json={**sample_body, "note": "smoke"})
+    smoke.status(r, 201, "POST /api/share-links")
+    created = r.json() if r.status_code == 201 else {}
+    smoke.shape(created, SHARE_LINK | {"url", "token"}, "POST /api/share-links")
+    token = created.get("token", "")
+    smoke.check(
+        re.fullmatch(r"css_[a-z0-9]{8}_[a-z0-9]{32}", token) is not None
+        and token.split("_")[1] == created.get("prefix"),
+        "share token format",
+    )
+    smoke.check(created.get("url", "").endswith(f"/s/{token}"), "the link's url opens /s/<token>")
+    smoke.check(
+        created.get("status") == "live"
+        and created.get("can_revoke") is True
+        and created.get("note") == "smoke",
+        "a new link is live and its creator can revoke it",
+    )
+    smoke.check(created.get("expires_at") is not None, "a link without expires_in_days still expires")
+    listed = uploader.get("/api/share-links", params={"project": first}).json()["items"]
+    smoke.shapes(listed, SHARE_LINK, "ShareLink")
+    smoke.check(
+        created.get("id") in {link["id"] for link in listed}
+        and all("token" not in link and "url" not in link for link in listed),
+        "GET /api/share-links lists the link without its token",
+    )
+    r = uploader.get("/api/share-links", params={"target_type": "sample", "target_id": str(l1["id"])})
+    smoke.check(
+        created.get("id") in {link["id"] for link in r.json()["items"]}, "GET /api/share-links?target_id="
+    )
+    smoke.status(viewer.get("/api/share-links", params={"project": first}), 403, "viewers do not list links")
+    smoke.check(not viewer.get("/api/share-links").json()["items"], "a viewer's /api/share-links is empty")
+
+    shared = f"/api/shared/{token}"
+    r = anon.get(shared)
+    smoke.status(r, 200, "GET /api/shared/{token} without an account")
+    info = r.json() if r.status_code == 200 else {}
+    smoke.shape(info, SHARED_INFO, "SharedInfo")
+    smoke.check(
+        info.get("target_type") == "sample"
+        and info.get("sample_id") == l1["id"]
+        and info.get("shared_by") == "e2e-uploader"
+        and bool((info.get("project") or {}).get("name")),
+        "SharedInfo names the sample, the project and who shared it",
+        {k: info.get(k) for k in ("target_type", "sample_id", "shared_by")},
+    )
+    for header, value in SHARED_HEADERS.items():
+        smoke.check(r.headers.get(header) == value, f"shared responses send {header}", r.headers.get(header))
+    smoke.check("set-cookie" not in r.headers, "shared responses set no cookie")
+
+    detail = anon.get(f"{shared}/samples/{l1['id']}")
+    smoke.status(detail, 200, "a sample link opens its sample")
+    sample = detail.json() if detail.status_code == 200 else {"branches": [], "store_keys": []}
+    smoke.shape(sample, SAMPLE_DETAIL, "shared SampleDetail")
+    keys = [b["key"] for b in sample["branches"]]
+    smoke.check(keys[:2] == ["branch-0", "branch-1"], "a sample link shows every branch", keys)
+    smoke.check(sample["store_keys"] == [], "store keys are files: hidden without include_files")
+    for key in keys[:2]:
+        page = anon.get(f"{shared}/samples/{l1['id']}/branches/{key}/messages")
+        smoke.check(
+            page.status_code == 200 and page.json()["items"], f"shared messages of {key}", page.text[:200]
+        )
+        smoke.shapes(page.json().get("items", []), MESSAGE, "shared Message")
+    for path, params in (
+        (f"/samples/{l1['id']}/branches/branch-1/events", {}),
+        (f"/samples/{l1['id']}/timelines", {}),
+        (f"/samples/{l1['id']}/diff", {"kind": "chat"}),
+    ):
+        smoke.status(anon.get(f"{shared}{path}", params=params), 200, f"shared GET {path}")
+    r = anon.get(f"{shared}/comments", params={"sample": l1["id"]})
+    smoke.status(r, 200, "a link with comments lists the sample's comments")
+    found = r.json().get("items", []) if r.status_code == 200 else []
+    smoke.shapes(found, COMMENT, "shared Comment")
+    smoke.check(
+        bool(found) and all(c["author"]["avatar_url"] is None for c in found),
+        "shared comments keep the logins and hide the avatars",
+        len(found),
+    )
+    smoke.check(
+        all(c["target_id"].split(":")[0] == str(l1["id"]) for c in found),
+        "shared comments stay on the sample",
+    )
+
+    outside: list[tuple[str, dict[str, Any]]] = [
+        (f"/runs/{roll_slug}", {}),
+        (f"/runs/{roll_slug}/files/{eval_path}", {}),
+        (f"/runs/{mock_slug}", {}),
+        (f"/samples/{plain['id']}", {}),
+        (f"/samples/{plain['id']}/branches/branch-0/messages", {}),
+        (f"/samples/{mock_sample['id']}", {}),
+        (f"/samples/{l1['id']}/store", {"key": "x"}),
+        ("/comments", {"run": roll_slug}),
+        ("/comments", {"sample": plain["id"]}),
+    ]
+    for path, params in outside:
+        r = anon.get(f"{shared}{path}", params=params)
+        smoke.status(r, 404, f"a sample link: GET {path} {params} is a 404")
+    smoke.status(anon.get(f"/api/samples/{l1['id']}"), 401, "the private API still needs an account")
+    bearer = smoke.client(headers={"Authorization": f"Bearer {token}"})
+    smoke.status(bearer.get("/api/me"), 401, "a share token is not an API token")
+    bearer.close()
+
+    # the page: index.html with the shared headers; anything unknown is the plain 404 page
+    for path in (f"/s/{token}", f"/s/{token}/samples/{l1['id']}"):
+        r = anon.get(path)
+        smoke.check(r.status_code == 200 and "<div id=" in r.text, "GET /s/<token> serves the app")
+        smoke.check(r.headers.get("x-robots-tag") == "noindex, nofollow", "/s/ pages are not indexed")
+    tampered = token[:-1] + ("a" if token[-1] != "a" else "b")
+    r = anon.get(f"/s/{tampered}")
+    smoke.check(
+        r.status_code == 404 and SHARE_GONE in r.text and "text/html" in r.headers.get("content-type", ""),
+        "an unknown link is the plain 404 page",
+        r.status_code,
+    )
+    r = anon.get(f"/api/shared/{tampered}")
+    smoke.check(r.status_code == 404 and r.json().get("detail") == SHARE_GONE, "an unknown token is a 404")
+    smoke.check(r.headers.get("cache-control") == "private, no-store", "a 404 is not cached either")
+
+    views = {link["id"]: link["views"] for link in uploader.get("/api/share-links").json()["items"]}
+    smoke.check(
+        views.get(created.get("id"), 0) >= 1, "opening a link counts a view", views.get(created.get("id"))
+    )
+
+    # a run link with files reaches the run and its samples, not another run
+    run_id, run_token = share_link(
+        smoke, uploader, {"target_type": "run", "target_id": roll_slug, "include_files": True}, "run"
+    )
+    shared_run = f"/api/shared/{run_token}"
+    r = anon.get(f"{shared_run}/runs/{roll_slug}")
+    smoke.status(r, 200, "a run link opens its run")
+    smoke.shape(r.json(), RUN_SUMMARY | {"manifest", "files", "samples", "error"}, "shared RunDetail")
+    r = anon.get(f"{shared_run}/runs/{roll_slug}/files/{eval_path}")
+    smoke.check(r.status_code == 200 and r.content[:2] == b"PK", "a run link with files serves its .eval")
+    smoke.status(anon.get(f"{shared_run}/samples/{plain['id']}"), 200, "a run link opens the run's samples")
+    for path in (f"/runs/{mock_slug}", f"/samples/{mock_sample['id']}"):
+        smoke.status(anon.get(f"{shared_run}{path}"), 404, f"a run link: GET {path} is a 404")
+
+    # a branch link reaches one branch
+    branch_id, branch_token = share_link(
+        smoke, uploader, {"target_type": "branch", "target_id": f"{l1['id']}:branch-1"}, "branch"
+    )
+    shared_branch = f"/api/shared/{branch_token}/samples/{l1['id']}"
+    r = anon.get(shared_branch)
+    smoke.check(
+        r.status_code == 200 and [b["key"] for b in r.json()["branches"]] == ["branch-1"],
+        "a branch link's sample lists only its branch",
+    )
+    smoke.status(
+        anon.get(f"{shared_branch}/branches/branch-1/messages"), 200, "a branch link reads its branch"
+    )
+    for path in ("/branches/branch-0/messages", "/timelines", "/diff"):
+        smoke.status(anon.get(f"{shared_branch}{path}"), 404, f"a branch link: GET {path} is a 404")
+
+    # revoking: a viewer cannot, the creator can, and the link stops opening at once
+    smoke.status(viewer.delete(f"/api/share-links/{created.get('id')}"), 403, "a viewer cannot revoke a link")
+    for link_id in (created.get("id"), run_id, branch_id):
+        smoke.status(uploader.delete(f"/api/share-links/{link_id}"), 204, "DELETE /api/share-links/{id}")
+    smoke.status(uploader.delete(f"/api/share-links/{created.get('id')}"), 204, "revoking twice is a no-op")
+    for path in ("", f"/samples/{l1['id']}"):
+        r = anon.get(f"{shared}{path}")
+        smoke.check(
+            r.status_code == 404 and r.json().get("detail") == SHARE_GONE,
+            f"a revoked link: GET {path or '/'}",
+        )
+    r = anon.get(f"/s/{token}")
+    smoke.check(r.status_code == 404 and SHARE_GONE in r.text, "a revoked link's page is the 404 page")
+    every = uploader.get("/api/share-links", params={"project": first, "status": "all"}).json()["items"]
+    states = {link["id"]: link["status"] for link in every}
+    smoke.check(states.get(created.get("id")) == "revoked", "?status=all lists revoked links", states)
+    live = uploader.get("/api/share-links", params={"project": first}).json()["items"]
+    smoke.check(created.get("id") not in {link["id"] for link in live}, "revoked links leave the live list")
+
+    # turning sharing off closes every link of the project (without revoking it)
+    last_id, last = share_link(
+        smoke, uploader, {"target_type": "run", "target_id": roll_slug}, "before turning sharing off"
+    )
+    off = {"settings": {"sharing": {"enabled": False, "max_days": 30}}}
+    smoke.status(admin.patch(project_url, json=off), 200, "turn sharing off again")
+    smoke.status(anon.get(f"/api/shared/{last}"), 404, "turning sharing off closes the project's links")
+    smoke.status(uploader.delete(f"/api/share-links/{last_id}"), 204, "revoke the last smoke link")
+    anon.close()
 
 
 def main() -> int:
@@ -1063,6 +1318,9 @@ def main() -> int:
 
     # --- projects ----------------------------------------------------------------------------
     check_projects(smoke, admin, viewer, upload_only, first, mock["slug"], word)
+
+    # --- share links -------------------------------------------------------------------------
+    check_share_links(smoke, admin, viewer, uploader, first, roll["slug"], mock["slug"])
 
     smoke.status(uploader.delete(f"/api/tokens/{upload_token_id}"), 204, "DELETE /api/tokens/{id}")
     smoke.status(upload_only.post("/api/uploads", json={"files": []}), 401, "revoked token is refused")
