@@ -72,7 +72,9 @@ and model, and `inspect_swarm` logs show each member's conversation, budget and 
 branch from the folder's `manifest.json`, else the commit from the logs' git revision, else both from the git
 checkout in the current directory, unless that checkout is at another commit than the manifest or `--sha` names.
 The PR comes from the manifest or, in GitHub
-Actions, from the pull request ref. `--pr`, `--sha`, `--branch` and `--name` override them. It sends only
+Actions, from the pull request ref. `--pr`, `--sha`, `--branch` and `--name` override them. On a server with
+several projects, `--project SLUG` (or `COSMOS_PROJECT`, or `cosmos login --project`) says where the run goes;
+a token bound to a project, or being able to upload to one project only, picks it for you. It sends only
 `.eval`, `.json` and `.html` files, refuses key-like file names, and stops before sending anything if a file
 contains something that looks like a provider API key. Files the server already has are skipped. If an upload
 is cut off, run the same command again to resume it. An upload that receives nothing for

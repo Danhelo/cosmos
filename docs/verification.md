@@ -4,9 +4,31 @@ What was run on 2026-10-21 to check that the parts of cosmos v1 work together, w
 repeat it. The v1 numbers are from its final run, after the review fixes (security, ingest and UX
 findings; see [Review fixes](#review-fixes)). Everything ran in a Linux sandbox (4 vCPU, 15.7 GiB RAM, Docker 29.9.1, amd64) whose outbound
 network goes through a TLS-intercepting egress proxy; the consequences are listed under
-[Sandbox limits](#sandbox-limits). [v2: Projects](#v2-projects) and [v1.1](#v11) come first; the sections
-after them are the v1 run, except [Known gaps](#known-gaps-not-fixed) and [How to repeat](#how-to-repeat),
-which are kept current.
+[Sandbox limits](#sandbox-limits). [v2 wave 1](#v2-wave-1-projects-and-inspect-ingest), [v2:
+Projects](#v2-projects) and [v1.1](#v11) come first; the sections after them are the v1 run, except [Known
+gaps](#known-gaps-not-fixed) and [How to repeat](#how-to-repeat), which are kept current.
+
+## v2 wave 1: projects and Inspect ingest
+
+Specs [01](specs/01-projects.md) and [03](specs/03-inspect-ingest.md) together, checked on 2026-10-29 after
+merging both (contracts in SPEC.md, "v2: Projects" and "v2: Inspect ingest and adapters"). Same setup as
+below: a throwaway Postgres 16 cluster, `cosmos migrate` (0005 then 0006), `cosmos serve` and `cosmos worker`
+with `COSMOS_DEV_LOGIN=true`, mockrun and rollback uploaded with the CLI into the first project; `smoke_stack.py`
+uploads the Inspect eval set and the swarm log into the same project itself.
+
+| Step | Result |
+| --- | --- |
+| `ruff check .` / `ruff format --check .` | clean |
+| `uv run pytest -q` | **383 passed** |
+| `web`: `lint`, `test`, `build` | all pass; **103 vitest tests** (12 files); `index` 343.1 kB (105.9 kB gzip), CSS 55.2 + 11.4 kB |
+| `scripts/smoke_stack.py` | **856 checks, 0 failed** |
+| `scripts/browser_check.cjs` | **103 page loads** + click-throughs, **0 console errors, 0 failed API calls** |
+
+Where the specs meet: `RunSummary` and `SampleSummary` carry `project` and the adapter fields side by side;
+the store values (`GET /api/samples/{id}/store`) and agent conversations (`?kind=agent`) of another project's
+sample are 404s like every other sample endpoint, and `/api/runs?adapter=|task=|model=` stays inside the
+projects the caller can open (`tests/test_isolation.py`, and the second project in `smoke_stack.py`); the
+smoke and browser checks find the four fixtures in one project.
 
 ## v2: Projects
 
@@ -393,6 +415,7 @@ TOKEN=$(curl -b /tmp/cj -s -X POST -H 'content-type: application/json' \
 uv run cosmos upload tests/fixtures/mockrun --pr 22 --sha 20c9798 --url http://localhost:8000 --token "$TOKEN"
 uv run cosmos upload tests/fixtures/rollback --pr 21 --sha 6560a1f --url http://localhost:8000 --token "$TOKEN"
 # (on a stack with more than one project, add --project default to both uploads)
+# smoke_stack.py uploads the inspect and swarm fixtures into the same project when they are missing
 uv run python scripts/smoke_stack.py --url http://localhost:8000
 
 # 5: browser check (screenshots into ./screens)

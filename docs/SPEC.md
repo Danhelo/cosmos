@@ -520,7 +520,7 @@ Changed:
   user menu holds Projects, API tokens and Sign out. The current project is the URL's, the open run's, else
   the last one opened (localStorage `cosmos.project`, read and written in try/catch), else the first.
 
-Parsing is unchanged, so no `cosmos reindex` is needed.
+Projects change no parsing, so they need no `cosmos reindex` (the Inspect ingest below does).
 
 ## v2: Inspect ingest and adapters
 
@@ -640,8 +640,10 @@ behaviour.
   run of model calls, tool calls and swarm events, ordered by when each began, with span markers and state
   changes left out.
 - Run page and runs list: adapter badges; the samples grid is "Task × Model" for `inspect` and `single` runs
-  ("Scenario × Condition" for `mae`); the runs list filters by framework (`?adapter=`). Sample page: a badge
-  for the limit that stopped the sample.
+  ("Scenario × Condition" for `mae`); the runs list (`/p/:project`) filters by framework (`?adapter=`).
+  Sample page: a badge for the limit that stopped the sample. The spec's per-project grid labels
+  (`settings.grid`) are not built yet: the grid follows the run's layout, and project settings refuse `grid`
+  as an unknown key.
 
 ### Fixtures and checks
 
