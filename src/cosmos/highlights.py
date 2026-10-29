@@ -23,6 +23,7 @@ from datetime import datetime
 from typing import Any, Literal
 
 from fastapi import HTTPException
+from pydantic_core import to_jsonable_python
 from sqlalchemy import Select, delete, func, or_, select
 from sqlalchemy.orm import Session, joinedload
 
@@ -614,13 +615,13 @@ def export_csv(items: list[dict[str, Any]]) -> str:
 
 
 def _iso(value: Any) -> Any:
-    return value.isoformat() if isinstance(value, datetime) else value
+    """A time as the API writes it (`2026-10-29T12:00:00Z`)."""
+    return to_jsonable_python(value) if isinstance(value, datetime) else value
 
 
 def export_jsonl(items: list[dict[str, Any]]) -> str:
-    return "".join(
-        json.dumps({k: _iso(v) for k, v in item.items()}, ensure_ascii=False) + "\n" for item in items
-    )
+    """One highlight per line, each as `GET /api/highlights` lists it."""
+    return "".join(json.dumps(to_jsonable_python(item), ensure_ascii=False) + "\n" for item in items)
 
 
 def export(

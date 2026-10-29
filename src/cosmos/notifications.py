@@ -71,6 +71,7 @@ news (your runs, confirmed highlights)."""
 IMMEDIATE = frozenset({"mention"})
 """Emailed within a minute; the other kinds wait for the daily digest."""
 IMMEDIATE_WINDOW = timedelta(hours=1)
+"""A mention older than this when the worker gets to it goes in the digest instead."""
 DIGEST_WINDOW = timedelta(days=7)
 """How far back emails reach: a worker that was down, or emails just turned on, do not mail old news."""
 MENTION = re.compile(r"(?<![A-Za-z0-9_@./+-])@([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))(?![A-Za-z0-9-])")
@@ -178,19 +179,30 @@ def mentioned_logins(body: str) -> list[str]:
     return list(seen)
 
 
-def _excerpt(text: str, limit: int) -> str:
-    text = " ".join(text.split())
+def _cut(text: str, limit: int) -> str:
+    text = text.strip()
     return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
+
+
+def _excerpt(text: str, limit: int) -> str:
+    """One line of the text, cut at `limit` characters."""
+    return _cut(" ".join(text.split()), limit)
+
+
+def run_label(name: str | None, slug: str) -> str:
+    """`run <name>` (`run release check`), without saying "run" twice for a default name (`run k7q2m4xa`)."""
+    name = name or slug
+    return name if name.lower().startswith("run ") else f"run {name}"
 
 
 def comment_place(db: Session, comment: Comment, run: Run) -> tuple[str, str]:
     """(where, path): a short description of what the comment is on, and the page that shows it."""
     if comment.target_type == "run":
-        return f"run {run.name or run.slug}", run_path(run.slug)
+        return run_label(run.name, run.slug), run_path(run.slug)
     parts = comment.target_id.split(":")
     sample = db.get(Sample, int(parts[0]))
     if sample is None:
-        return f"run {run.name or run.slug}", run_path(run.slug)
+        return run_label(run.name, run.slug), run_path(run.slug)
     cell = f"{sample.scenario} / {sample.condition} / epoch {sample.epoch}"
     if comment.target_type == "sample":
         return cell, sample_path(sample.id)
@@ -233,7 +245,7 @@ def comment_posted(db: Session, settings: Settings, comment: Comment, run: Run) 
             if user.id in done or not can_open(db, settings, user, comment.project_id):
                 continue
             done.add(user.id)
-            payload = {**base, "body": _excerpt(comment.body, MAX_BODY)}
+            payload = {**base, "body": _cut(comment.body, MAX_BODY)}
             if row := notify(db, user.id, comment.project_id, "mention", payload, path):
                 created.append(row)
     earlier = db.scalars(
@@ -284,7 +296,7 @@ def run_finished(db: Session, settings: Settings, run: Run) -> Notification | No
 
 def run_webhook_text(settings: Settings, run: Run, health: str | None = None) -> str:
     """The chat message for a finished run: its name, its health when known, and its link."""
-    name = run.name or run.slug
+    label = _plain(run_label(run.name, run.slug))
     if run.status == "failed":
         state = "failed"
     else:
@@ -292,7 +304,7 @@ def run_webhook_text(settings: Settings, run: Run, health: str | None = None) ->
         state = f"is ready ({samples} sample{'' if samples == 1 else 's'}" + (
             f", {health})" if health else ")"
         )
-    return f"cosmos: run {_plain(name)} {state}: {settings.run_url(run.slug)}"
+    return f"cosmos: {label} {state}: {settings.run_url(run.slug)}"
 
 
 def _plain(text: str) -> str:
@@ -357,21 +369,25 @@ def text_line(row: Notification) -> str:
     """One line saying what happened, for emails (no transcript text)."""
     p = row.payload or {}
     where = p.get("where") or ""
-    run = p.get("run_name") or p.get("run_slug") or ""
+    run = run_label(p.get("run_name"), p.get("run_slug") or "")
     match row.kind:
         case "mention":
             return f"@{p.get('author')} mentioned you on {where}"
         case "reply":
             return f"@{p.get('author')} replied in a thread you wrote in, on {where}"
         case "run_ready":
-            return f"Your run {run} failed" if p.get("status") == "failed" else f"Your run {run} is ready"
+            return f"Your {run} failed" if p.get("status") == "failed" else f"Your {run} is ready"
         case "highlight_confirmed":
             return f"@{p.get('confirmed_by')} confirmed your highlight on {where}"
         case "saved_search":
             hits = p.get("hits", 0)
-            return f"Your saved search “{p.get('name')}” has {hits} new hit{'' if hits == 1 else 's'} in run {run}"
+            return (
+                f"Your saved search “{p.get('name')}” has {hits} new hit{'' if hits == 1 else 's'} in {run}"
+            )
         case "regression":
-            return f"Run {run} has a regression" + (f": {p['summary']}" if p.get("summary") else "")
+            return f"{run[:1].upper()}{run[1:]} has a regression" + (
+                f": {p['summary']}" if p.get("summary") else ""
+            )
         case "feedback_status":
             return f"Your feedback is now {p.get('status', 'updated')}" + (
                 f": {p['title']}" if p.get("title") else ""
@@ -442,7 +458,8 @@ def send_due_mail(db: Session, settings: Settings, now: datetime | None = None) 
             if prefs[(r.kind, "email")] and (r.project_id is None or r.project_id in opened)
         ]
         now_due = [r for r in wanted if r.kind in IMMEDIATE and r.created_at >= now - IMMEDIATE_WINDOW]
-        digest = [r for r in wanted if r.kind not in IMMEDIATE and r.created_at < cutoff]
+        # a mention the worker missed (it was down for longer than IMMEDIATE_WINDOW) waits for the digest
+        digest = [r for r in wanted if r not in now_due and r.created_at < cutoff]
         for batch, is_digest in ((now_due, False), (digest, True)):
             if batch and _mail(settings, user, batch, is_digest):
                 for row in batch:

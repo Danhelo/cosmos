@@ -148,7 +148,9 @@ def process_job(
         return True
     run_id, slug = run.id, run.slug
     was_ready = run.status == "ready"
-    first_ready, first_error = run.ready_at is None, run.error is None
+    # A run is announced once: when it is first ready, or when it first fails (a retried job's earlier
+    # attempt left its error on the run without announcing it; a reindex of a failed run does not again).
+    first_ready, first_error = run.ready_at is None, run.error is None or job.attempts > 1
     if not was_ready:  # a reindex of a ready run keeps serving the old rows meanwhile
         run.status = "parsing"
     db.commit()
