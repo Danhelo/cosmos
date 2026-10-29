@@ -9,7 +9,7 @@ import { ProjectAvatar, RoleBadge } from "./Projects";
 const THEME_LABEL: Record<ThemeChoice, string> = { system: "Auto", light: "Light", dark: "Dark" };
 const MOCK = import.meta.env.VITE_MOCK === "1";
 
-function ThemeToggle() {
+export function ThemeToggle() {
   const [theme, setTheme] = useState<ThemeChoice>(loadTheme);
   const cycle = () => {
     const next = nextTheme(theme);
@@ -22,6 +22,20 @@ function ThemeToggle() {
       <span className="theme-label">{THEME_LABEL[theme]}</span>
       <span className="sr-only"> theme, click to change</span>
     </button>
+  );
+}
+
+/** The logo, linking home. */
+export function Brand() {
+  return (
+    <Link to="/" className="brand" aria-label="cosmos home">
+      <svg viewBox="0 0 16 16" width="18" height="18" aria-hidden="true">
+        <circle cx="8" cy="8" r="5.5" fill="none" stroke="currentColor" strokeWidth="1.6" />
+        <circle cx="8" cy="8" r="1.8" fill="currentColor" />
+      </svg>
+      <span className="brand-name">cosmos</span>
+      {MOCK ? <span className="badge mock-badge">mock</span> : null}
+    </Link>
   );
 }
 
@@ -118,9 +132,11 @@ function UserMenu() {
         <div className="menu-meta">
           {me.name ?? me.login}
           {isSiteAdmin(me) ? " · site admin" : ""}
+          {me.version ? <span className="menu-version">cosmos {me.version}</span> : null}
         </div>
         <Link to="/">Projects</Link>
         <Link to="/settings/tokens">API tokens</Link>
+        {isSiteAdmin(me) ? <Link to="/setup">Server setup</Link> : null}
         <button type="button" onClick={logout}>
           Sign out
         </button>
@@ -141,14 +157,7 @@ export function Layout() {
       </a>
       <header className="topbar">
         <div className="topbar-start">
-          <Link to="/" className="brand" aria-label="cosmos home">
-            <svg viewBox="0 0 16 16" width="18" height="18" aria-hidden="true">
-              <circle cx="8" cy="8" r="5.5" fill="none" stroke="currentColor" strokeWidth="1.6" />
-              <circle cx="8" cy="8" r="1.8" fill="currentColor" />
-            </svg>
-            <span className="brand-name">cosmos</span>
-            {MOCK ? <span className="badge mock-badge">mock</span> : null}
-          </Link>
+          <Brand />
           <span className="topbar-slash" aria-hidden="true">
             /
           </span>

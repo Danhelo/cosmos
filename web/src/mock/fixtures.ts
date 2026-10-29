@@ -25,6 +25,9 @@ import type {
   RunSummary,
   SampleDetail,
   SampleSummary,
+  SetupGithubApp,
+  SetupState,
+  SetupStorage,
   Timeline,
   TimelineEventNode,
   TimelineSpanNode,
@@ -739,6 +742,8 @@ export function me(): Me {
     projects: liveProjects().map((p) => ({ slug: p.slug, name: p.name, role: ROLE })),
     project_creation: "approval",
     pending_requests: requests.filter((r) => r.status === "pending").length,
+    version: "2.0.0.dev0",
+    min_cli: "2.0.0",
   };
 }
 
@@ -752,5 +757,44 @@ export function adminStats(): AdminStats {
     projected_months_to_warn: 38.5,
     per_run: runs.map((r) => ({ slug: r.slug, project: r.project, bytes: r.bytes })).sort((a, b) => b.bytes - a.bytes),
     per_project: liveProjects().map((p) => ({ slug: p.slug, name: p.name, ...usage(p.slug), members: members[p.slug]?.length ?? 0, quota_bytes: effectiveQuota(p) })),
+  };
+}
+
+/** The first-run setup as a site admin sees it after the code: no GitHub App registered yet. */
+export const setup: { app: SetupGithubApp; contact_email: string | null } = {
+  app: { source: null, app_id: null, slug: null, name: null, owner: null, html_url: null, install_url: null, created_at: null, unreadable: false },
+  contact_email: null,
+};
+
+export const SETUP_MANIFEST = {
+  name: "cosmos (localhost)",
+  url: "http://localhost:8000",
+  description: "Sign-in and CI uploads for the cosmos server at http://localhost:8000.",
+  public: false,
+  redirect_url: "http://localhost:8000/api/setup/github-app/callback",
+  callback_urls: ["http://localhost:8000/auth/callback"],
+  setup_url: "http://localhost:8000/github/setup",
+  setup_on_update: true,
+  request_oauth_on_install: true,
+  hook_attributes: { url: "http://localhost:8000/api/github/webhook", active: true },
+  default_permissions: { metadata: "read", contents: "read", checks: "write", pull_requests: "write" },
+  default_events: ["check_run", "pull_request", "repository"],
+};
+
+export function setupStorage(): SetupStorage {
+  return { backend: "disk", location: "/data/blobs", disk: adminStats().disk, warn_pct: 70, refuse_pct: 90 };
+}
+
+export function setupState(): SetupState {
+  return {
+    open: false,
+    can_setup: true,
+    user: { login: ME.login, site_admin: true },
+    sign_in: { github: true, dev: false },
+    github_app: setup.app,
+    manifest: SETUP_MANIFEST,
+    storage: setupStorage(),
+    projects: liveProjects().map((p) => ({ slug: p.slug, name: p.name, runs: usage(p.slug).runs, url: `http://localhost:8000/p/${p.slug}` })),
+    contact_email: setup.contact_email,
   };
 }

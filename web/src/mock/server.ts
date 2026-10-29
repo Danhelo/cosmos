@@ -471,6 +471,46 @@ const routes: [string, RegExp, Handler][] = [
       if (t) t.revoked_at = new Date().toISOString();
     },
   ],
+  ["GET", /^\/api\/setup$/, () => fx.setupState()],
+  ["POST", /^\/api\/setup\/claim$/, () => fail(409, "this server has a site admin already; sign in instead")],
+  [
+    "POST",
+    /^\/api\/setup\/github-app$/,
+    (_, _q, body) => {
+      // No GitHub here: register the App at once, as GitHub's redirect back would.
+      const owner = (body as { owner?: string } | undefined)?.owner ?? fx.ME.login;
+      Object.assign(fx.setup.app, {
+        source: "setup",
+        app_id: "424242",
+        slug: "cosmos-localhost",
+        name: "cosmos (localhost)",
+        owner,
+        html_url: "https://github.com/apps/cosmos-localhost",
+        install_url: "https://github.com/apps/cosmos-localhost/installations/new",
+        created_at: now(),
+      });
+      return { action: "https://github.com/settings/apps/new?state=mock", manifest: JSON.stringify(fx.SETUP_MANIFEST) };
+    },
+  ],
+  [
+    "DELETE",
+    /^\/api\/setup\/github-app$/,
+    () => {
+      Object.assign(fx.setup.app, { source: null, app_id: null, slug: null, name: null, owner: null, html_url: null, install_url: null, created_at: null });
+      return fx.setupState();
+    },
+  ],
+  ["POST", /^\/api\/setup\/storage-check$/, () => ({ ...fx.setupStorage(), ok: true, detail: null, checked_at: now() })],
+  [
+    "PUT",
+    /^\/api\/setup\/contact$/,
+    (_, _q, body) => {
+      const email = ((body as { email?: string } | undefined)?.email ?? "").trim();
+      if (email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) fail(422, "email: not an email address");
+      fx.setup.contact_email = email || null;
+      return fx.setupState();
+    },
+  ],
   ["GET", /^\/api\/admin\/stats$/, () => fx.adminStats()],
   ["GET", /^\/api\/admin\/users$/, () => ({ items: fx.adminUsers })],
   [

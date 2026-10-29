@@ -31,6 +31,54 @@ export interface Me {
   project_creation: ProjectCreation;
   /** Project requests waiting for a decision (site admins only, else null). */
   pending_requests: number | null;
+  /** The server's version, and the oldest `cosmos` CLI it supports. */
+  version?: string;
+  min_cli?: string;
+}
+
+/** Where sign-in's GitHub App (or OAuth app) comes from: environment variables, or the setup's manifest flow. */
+export interface SetupGithubApp {
+  source: "environment" | "setup" | null;
+  app_id: string | null;
+  slug: string | null;
+  name: string | null;
+  owner: string | null;
+  html_url: string | null;
+  install_url: string | null;
+  created_at: string | null;
+  /** An App was stored under another COSMOS_SECRET_KEY and cannot be read: register it again. */
+  unreadable: boolean;
+}
+
+export interface SetupStorage {
+  backend: "disk" | "s3";
+  location: string;
+  /** Disk usage of the blob directory (disk storage only). */
+  disk: { total: number; used: number; free: number; pct: number } | null;
+  warn_pct: number;
+  refuse_pct: number;
+}
+
+export interface StorageCheck extends SetupStorage {
+  ok: boolean;
+  detail: string | null;
+  checked_at: string;
+}
+
+/** `GET /api/setup`: the first-run setup. The steps' details only come with `can_setup`. */
+export interface SetupState {
+  /** No site admin yet: the setup code from the server log claims the server. */
+  open: boolean;
+  /** A site admin, or the browser that entered the setup code. */
+  can_setup: boolean;
+  user: { login: string; site_admin: boolean } | null;
+  sign_in: { github: boolean; dev: boolean };
+  github_app?: SetupGithubApp;
+  manifest?: Record<string, unknown>;
+  storage?: SetupStorage;
+  /** Site admins only (null for a browser that only entered the code). */
+  projects?: { slug: string; name: string; runs: number; url: string }[] | null;
+  contact_email?: string | null;
 }
 
 export interface ProjectSummary {
@@ -665,6 +713,15 @@ export const api = {
   createToken: (name: string, scope: ApiToken["scope"], project?: string | null) =>
     request<ApiToken & { token: string }>("POST", "/api/tokens", { name, scope, project: project || undefined }),
   revokeToken: (id: number) => request<void>("DELETE", `/api/tokens/${id}`),
+
+  setup: () => get<SetupState>("/api/setup"),
+  claimSetup: (code: string) => request<SetupState>("POST", "/api/setup/claim", { code }),
+  /** Start GitHub's App manifest flow: post `manifest` to `action` from the browser. */
+  startGithubApp: (owner?: string) =>
+    request<{ action: string; manifest: string }>("POST", "/api/setup/github-app", { owner: owner || undefined }),
+  forgetGithubApp: () => request<SetupState>("DELETE", "/api/setup/github-app"),
+  checkStorage: () => request<StorageCheck>("POST", "/api/setup/storage-check"),
+  setContact: (email: string) => request<SetupState>("PUT", "/api/setup/contact", { email }),
 
   adminStats: () => get<AdminStats>("/api/admin/stats"),
   adminUsers: () => get<{ items: AdminUser[] }>("/api/admin/users"),

@@ -16,6 +16,7 @@ import { RunPage } from "./pages/RunPage";
 import { RunsPage } from "./pages/RunsPage";
 import { SamplePage } from "./pages/SamplePage";
 import { SearchPage } from "./pages/SearchPage";
+import { SetupPage } from "./pages/SetupPage";
 import { TokensPage } from "./pages/TokensPage";
 
 /** `/p/:project/*`: only for projects the caller can open (the API would 404 anyway). */
@@ -51,7 +52,14 @@ function ToCurrentProject({ page }: { page: "interventions" | "search" }) {
   return <Navigate to={projectPath(slug, `/${page}${location.search}`)} replace />;
 }
 
+/** `/setup` stands alone: it works before anyone can sign in, so it never asks for `/api/me` (whose 401
+ * would send the browser to the sign-in it is setting up). */
 export function App() {
+  const { pathname } = useLocation();
+  return pathname === "/setup" ? <SetupPage /> : <SignedInApp />;
+}
+
+function SignedInApp() {
   const initial = useAsync(() => api.me(), []);
   const [fresh, setFresh] = useState<Me>();
   const me = fresh ?? initial.data;
