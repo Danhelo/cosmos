@@ -4,9 +4,68 @@ What was run on 2026-10-21 to check that the parts of cosmos v1 work together, w
 repeat it. The v1 numbers are from its final run, after the review fixes (security, ingest and UX
 findings; see [Review fixes](#review-fixes)). Everything ran in a Linux sandbox (4 vCPU, 15.7 GiB RAM, Docker 29.9.1, amd64) whose outbound
 network goes through a TLS-intercepting egress proxy; the consequences are listed under
-[Sandbox limits](#sandbox-limits). [v2 wave 1](#v2-wave-1-projects-and-inspect-ingest), [v2:
-Projects](#v2-projects) and [v1.1](#v11) come first; the sections after them are the v1 run, except [Known
-gaps](#known-gaps-not-fixed) and [How to repeat](#how-to-repeat), which are kept current.
+[Sandbox limits](#sandbox-limits). [v2: MCP server](#v2-mcp-server), [v2 wave
+1](#v2-wave-1-projects-and-inspect-ingest), [v2: Projects](#v2-projects) and [v1.1](#v11) come first; the
+sections after them are the v1 run, except [Known gaps](#known-gaps-not-fixed) and [How to
+repeat](#how-to-repeat), which are kept current.
+
+## v2: MCP server
+
+[`docs/specs/04-mcp-server.md`](specs/04-mcp-server.md), checked on 2026-10-29 (contract in SPEC.md, "v2: MCP
+server"). Same setup as the projects check: a throwaway Postgres 16 cluster, `cosmos migrate` (to 0008),
+`cosmos serve` and `cosmos worker` on the host with `COSMOS_DEV_LOGIN=true`, the four fixtures uploaded with
+the CLI into the first project, then the three scripts.
+
+| Step | Result |
+| --- | --- |
+| `ruff check .` / `ruff format --check .` | clean |
+| `uv run pytest -q` | **476 passed** (`tests/test_oauth.py`, and `tests/test_mcp.py` through the SDK's own client over the ASGI app) |
+| `web`: `lint`, `test`, `build` | all pass; **117 vitest tests** (13 files); `index` 363.5 kB (112.0 kB gzip), CSS 59.4 + 11.4 kB |
+| `scripts/smoke_stack.py` | **926 checks, 0 failed** |
+| `scripts/browser_check.cjs` | **159 page loads** + click-throughs, **0 console errors, 0 failed API calls** |
+| `scripts/mcp_oauth_check.py` | **56 checks, 0 failed** |
+
+New checks. `smoke_stack.py` reads both metadata documents, gets the `401` with `resource_metadata` from `/mcp`
+without a token (and `invalid_token` with an unknown one), registers a public client, sends `/oauth/authorize`
+without a session to sign-in and with an unregistered redirect to an error page, signs in, reads and approves
+the consent request (another user and an API token are 403), exchanges the code with PKCE (JSON is 415, a
+wrong verifier `invalid_grant`), calls `list_runs` and `post_comment` with the OAuth token (the comment shows
+`via` on the REST API, which itself refuses the OAuth token), refreshes (the refresh token rotates), lists and
+revokes the grant (another user sees nothing and gets a 404), and checks that the revoked tokens, the grant's
+refresh token and the used code no longer work. With a full API token it calls `initialize` (JSON, no
+`Mcp-Session-Id`), `tools/list` (the 15 SPEC tools, each with a title and an output schema, only
+`post_comment` not read-only) and `get_run`; an upload token is 403, `GET /mcp` 405, CORS preflights on
+`/oauth/token` are answered and `/llms.txt` names the MCP URL. `mcp_oauth_check.py` follows a client's
+discovery from the `401` header to both metadata documents, has two CIMD `client_id`s on local addresses
+refused before any fetch, registers a client, connects a viewer of the first project with a dev-login session
+cookie
+(`initialize` on 2025-11-25, `tools/list` without `post_comment` for a read-only grant, `list_runs`,
+`get_run`, `list_samples`, `get_messages`, `search`, and `post_comment` refused for the missing scope;
+refresh rotation, and a reused refresh token revoking the grant), then a member of another project only,
+whose token lists only that project, finds no runs, and gets "not found" from `get_run`, `list_samples`,
+`get_sample`, `get_messages`, `get_branch_tree`, `get_branch_diff`, `get_timeline`, `list_interventions`,
+`search`, `list_comments` and `get_health` on the first project's run and sample. `browser_check.cjs` opens the connect page for every client at 1280 and 390
+(no sideways scroll on a phone), Connected apps and the empty consent page, then connects an agent through
+the real consent page in each theme and width: Deny answers `access_denied` with `state` and `iss`, Allow a
+code that the token endpoint exchanges, a comment posted over MCP shows "via Browser check agent" on the run
+page, and revoking the app on Connected apps makes `/mcp` answer 401.
+
+### Real clients
+
+The clients could not be connected from the build sandbox: it has no public URL and no accounts for them.
+Check each against a deployed server whose `COSMOS_PUBLIC_URL` is the URL used below, and put the date in the
+last column. For each: the consent page names the app and the redirect host, the tools are listed, a read tool
+answers (for example "list the latest runs in cosmos"), the app shows on **Connected apps**, and **Revoke**
+there disconnects it (the next call fails and the app asks to sign in again).
+
+| Client | How to connect | Also check | Last checked |
+| --- | --- | --- | --- |
+| Claude custom connector (claude.ai or Desktop) | Settings, Connectors, Add custom connector, `{PUBLIC_URL}/mcp` | redirect host `claude.ai`; read tools run without a confirmation prompt | not yet |
+| Claude Code | `claude mcp add --transport http cosmos {PUBLIC_URL}/mcp`, then `/mcp`, Authenticate | the consent page warns about the loopback redirect (any port); the `--header "Authorization: Bearer $COSMOS_TOKEN"` variant with an API token | not yet |
+| ChatGPT developer mode | Settings, Apps, Advanced settings, developer mode; create a connector with OAuth | read tools run without confirmation; `post_comment` asks first and the comment shows "via ChatGPT" | not yet |
+| Codex CLI (OAuth) | `[mcp_servers.cosmos] url = "{PUBLIC_URL}/mcp"` in `~/.codex/config.toml`, `codex mcp login cosmos` | loopback redirect; refresh after an hour without signing in again | not yet |
+| Codex CLI (bearer) | the same with `bearer_token_env_var = "COSMOS_TOKEN"` and a full API token | a token bound to one project sees only that project | not yet |
+| Cursor | `~/.cursor/mcp.json` with `{"mcpServers": {"cosmos": {"url": "{PUBLIC_URL}/mcp"}}}`, Connect in Settings, MCP | the private-use or loopback redirect it registers is accepted | not yet |
 
 ## v2 wave 1: projects and Inspect ingest
 
@@ -403,6 +462,14 @@ now starts with its literal and is searched separately (0.16 s for the mockrun's
 - Inspect ingest (v2): a project's `settings.grid` groups the run page grid by `scenario`, `condition`, `task`
   or `model` only; other facets (solver, tags, task args) are not grid keys, and the runs list still counts
   scenarios and conditions.
+- MCP (v2): no real MCP client has been connected yet; see [Real clients](#real-clients) for the list to
+  check against a deployed server.
+- MCP (v2): the MCP SDK pinned here (`mcp` 1.30, the newest 1.x) speaks protocol revisions up to 2025-11-25.
+  The 2026-07-28 revision (no `initialize` handshake, `server/discover`) needs the 2.x SDK, a separate change.
+- MCP (v2): the per-user rate limit (`COSMOS_RATE_LIMIT_PER_MINUTE`) and the registration limit (10 an hour per
+  address) are kept in each server process's memory, so they reset on restart and multiply with `--workers`.
+- MCP (v2): client logos from metadata documents are not shown (the app's CSP keeps images same-origin); the
+  consent page and Connected apps show an initial instead.
 
 ## How to repeat
 
@@ -424,6 +491,7 @@ uv run cosmos upload tests/fixtures/rollback --pr 21 --sha 6560a1f --url http://
 # (on a stack with more than one project, add --project default to both uploads)
 # smoke_stack.py uploads the inspect and swarm fixtures into the same project when they are missing
 uv run python scripts/smoke_stack.py --url http://localhost:8000
+uv run python scripts/mcp_oauth_check.py --url http://localhost:8000
 
 # 5: browser check (screenshots into ./screens)
 NODE_PATH=$(npm root -g) PLAYWRIGHT_BROWSERS_PATH=/opt/pw-browsers \
