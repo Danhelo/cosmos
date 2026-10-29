@@ -625,30 +625,33 @@ wheels = [
 
 [[package]]
 name = "cosmos-evals"
-version = "0.1.0"
 source = { editable = "." }
 dependencies = [
-    { name = "alembic" },
-    { name = "cryptography" },
-    { name = "fastapi" },
     { name = "httpx" },
-    { name = "inspect-ai" },
-    { name = "psycopg", extra = ["binary"] },
-    { name = "pydantic" },
-    { name = "pydantic-settings" },
-    { name = "python-multipart" },
-    { name = "sqlalchemy" },
     { name = "typer" },
-    { name = "uvicorn", extra = ["standard"] },
+    { name = "zipfile-zstd", marker = "python_full_version < '3.14'" },
 ]
 
 [package.optional-dependencies]
 s3 = [
     { name = "boto3" },
 ]
+server = [
+    { name = "alembic" },
+    { name = "cryptography" },
+    { name = "fastapi" },
+    { name = "inspect-ai" },
+    { name = "psycopg", extra = ["binary"] },
+    { name = "pydantic" },
+    { name = "pydantic-settings" },
+    { name = "python-multipart" },
+    { name = "sqlalchemy" },
+    { name = "uvicorn", extra = ["standard"] },
+]
 
 [package.dev-dependencies]
 dev = [
+    { name = "cosmos-evals", extra = ["server"] },
     { name = "pytest" },
     { name = "respx" },
     { name = "ruff" },
@@ -656,24 +659,26 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "alembic", specifier = ">=1.13" },
+    { name = "alembic", marker = "extra == 'server'", specifier = ">=1.13" },
     { name = "boto3", marker = "extra == 's3'", specifier = ">=1.34" },
-    { name = "cryptography", specifier = ">=42" },
-    { name = "fastapi", specifier = ">=0.115" },
+    { name = "cryptography", marker = "extra == 'server'", specifier = ">=42" },
+    { name = "fastapi", marker = "extra == 'server'", specifier = ">=0.115" },
     { name = "httpx", specifier = ">=0.27" },
-    { name = "inspect-ai", specifier = "==0.3.263" },
-    { name = "psycopg", extras = ["binary"], specifier = ">=3.2" },
-    { name = "pydantic", specifier = ">=2.7" },
-    { name = "pydantic-settings", specifier = ">=2.3" },
-    { name = "python-multipart", specifier = ">=0.0.9" },
-    { name = "sqlalchemy", specifier = ">=2.0.30" },
+    { name = "inspect-ai", marker = "extra == 'server'", specifier = "==0.3.263" },
+    { name = "psycopg", extras = ["binary"], marker = "extra == 'server'", specifier = ">=3.2" },
+    { name = "pydantic", marker = "extra == 'server'", specifier = ">=2.7" },
+    { name = "pydantic-settings", marker = "extra == 'server'", specifier = ">=2.3" },
+    { name = "python-multipart", marker = "extra == 'server'", specifier = ">=0.0.9" },
+    { name = "sqlalchemy", marker = "extra == 'server'", specifier = ">=2.0.30" },
     { name = "typer", specifier = ">=0.12" },
-    { name = "uvicorn", extras = ["standard"], specifier = ">=0.30" },
+    { name = "uvicorn", extras = ["standard"], marker = "extra == 'server'", specifier = ">=0.30" },
+    { name = "zipfile-zstd", marker = "python_full_version < '3.14'", specifier = ">=0.0.4" },
 ]
-provides-extras = ["s3"]
+provides-extras = ["s3", "server"]
 
 [package.metadata.requires-dev]
 dev = [
+    { name = "cosmos-evals", extras = ["server"] },
     { name = "pytest", specifier = ">=8" },
     { name = "respx", specifier = ">=0.21" },
     { name = "ruff", specifier = ">=0.5" },

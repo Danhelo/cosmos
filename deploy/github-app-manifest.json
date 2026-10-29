@@ -1,0 +1,28 @@
+{
+  "name": "cosmos (cosmos.example.org)",
+  "url": "https://cosmos.example.org",
+  "description": "Sign-in, CI uploads and check runs for the cosmos server at https://cosmos.example.org",
+  "public": false,
+  "redirect_url": "https://cosmos.example.org/api/setup/github-app/callback",
+  "callback_urls": [
+    "https://cosmos.example.org/auth/callback"
+  ],
+  "setup_url": "https://cosmos.example.org/github/setup",
+  "setup_on_update": true,
+  "request_oauth_on_install": true,
+  "hook_attributes": {
+    "url": "https://cosmos.example.org/api/github/webhook",
+    "active": true
+  },
+  "default_permissions": {
+    "metadata": "read",
+    "contents": "read",
+    "checks": "write",
+    "pull_requests": "write"
+  },
+  "default_events": [
+    "check_run",
+    "pull_request",
+    "repository"
+  ]
+}

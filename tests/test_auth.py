@@ -11,7 +11,7 @@ import respx
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 
-from cosmos import auth
+from cosmos import MIN_CLI_VERSION, __version__, auth
 from cosmos.config import Settings
 from cosmos.models import ApiToken, ProjectInvite, ProjectMember, ProjectRepo, User, WebSession
 
@@ -96,6 +96,8 @@ def test_callback_with_repo_access_creates_session(repo_client: TestClient, db, 
         "projects": [{"slug": "default", "name": "default", "role": "uploader"}],
         "project_creation": "approval",
         "pending_requests": None,
+        "version": __version__,
+        "min_cli": MIN_CLI_VERSION,
     }
     user = db.scalar(select(User).where(User.login == "octo"))
     assert user.gh_token_enc and "gho_secret_token" not in user.gh_token_enc
@@ -356,7 +358,7 @@ def test_validation_errors_have_string_detail(uploader_client: TestClient):
 
 def test_healthz_and_security_headers(client: TestClient):
     response = client.get("/healthz")
-    assert response.json() == {"ok": True}
+    assert response.json() == {"ok": True, "version": __version__, "min_cli": MIN_CLI_VERSION}
     assert response.headers["x-frame-options"] == "DENY"
     assert response.headers["referrer-policy"] == "same-origin"
     assert "frame-ancestors 'none'" in response.headers["content-security-policy"]
@@ -379,7 +381,7 @@ def test_spa_served_with_fallback(make_app, settings: Settings, tmp_path):
         assert missing.status_code == 404 and missing.json() == {"detail": "Not Found"}
         assert client.get("/auth/nope").status_code == 404
         assert client.get("/api/me").status_code == 401
-        assert client.get("/healthz").json() == {"ok": True}
+        assert client.get("/healthz").json()["ok"] is True
 
 
 def test_spa_index_has_no_inline_scripts():
@@ -590,7 +592,8 @@ def test_cross_origin_cookie_writes_are_refused(admin_client: TestClient, make_t
     )
 
 
-def test_signed_out_page_and_html_login_fallback(make_app, settings):
+def test_signed_out_page_and_html_login_fallback(make_app, settings, make_user):
+    make_user("root", "site_admin")  # set up already: without one, browsers go to /setup instead
     custom = settings.model_copy(update={"github_client_id": ""})
     with TestClient(make_app(custom)) as client:
         page = client.get("/auth/signed-out")

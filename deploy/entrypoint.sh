@@ -47,7 +47,8 @@ case "$1" in
         fi
         exec cosmos "$@"
         ;;
-    upload | import-drive | login | migrate | reindex | create-admin | compact | backup | --help)
+    upload | import-drive | login | doctor | migrate | reindex | create-admin | create-project | setup-code \
+        | compact | backup | --help | --version)
         exec cosmos "$@"
         ;;
     *)

@@ -160,7 +160,7 @@ def test_ingest_adapters_migration_round_trip(engine: Engine, pg_url: str):
         migrations.upgrade(url)
         columns, kinds = state()
         assert added <= columns and kinds == ["chat", "channel", "agent"]
-        migrations.downgrade(url, "-1")
+        migrations.downgrade(url, "0005")
         columns, kinds = state()
         assert not added & columns and kinds == ["chat", "channel"]
         migrations.upgrade(url)

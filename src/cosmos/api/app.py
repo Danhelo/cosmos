@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib
 import re
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
@@ -13,7 +14,7 @@ from starlette.middleware.gzip import GZipMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from cosmos import __version__
+from cosmos import MIN_CLI_VERSION, __version__
 from cosmos.auth import CurrentUser
 from cosmos.config import Settings, get_settings
 from cosmos.db import make_engine, make_sessionmaker
@@ -30,24 +31,29 @@ ROUTERS = (
     "interventions",
     "comments",
     "search",
+    "setup",
 )
 
 SPA_CSP = (
     "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
     "img-src 'self' data: https://avatars.githubusercontent.com; font-src 'self' data:; "
     "connect-src 'self'; frame-src 'self'; frame-ancestors 'none'; base-uri 'self'; "
-    "form-action 'self'; object-src 'none'"
+    "form-action 'self' {github}; object-src 'none'"
 )
+"""`{github}`: GitHub's origin, where `/setup` posts the App manifest (GitHub's App manifest flow)."""
 API_CSP = "default-src 'none'; frame-ancestors 'none'"
 # Stored run files (HTML reports) are embedded in the SPA's sandboxed iframe.
 FRAMEABLE = re.compile(r"^/api/runs/[^/]+/files/")
 
 
 class SecurityHeaders:
-    """Adds CSP, X-Frame-Options, Referrer-Policy and nosniff; keeps a CSP the route already set."""
+    """Adds CSP, X-Frame-Options, Referrer-Policy and nosniff; keeps a CSP the route already set. API
+    responses also say the server's version and the oldest CLI it supports, which the CLI warns about."""
 
-    def __init__(self, app: ASGIApp) -> None:
+    def __init__(self, app: ASGIApp, github_url: str = "https://github.com") -> None:
         self.app = app
+        parts = urlsplit(github_url)
+        self.spa_csp = SPA_CSP.format(github=f"{parts.scheme}://{parts.netloc}")
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
@@ -65,8 +71,11 @@ class SecurityHeaders:
                     b"x-frame-options": b"SAMEORIGIN" if frameable else b"DENY",
                     b"referrer-policy": b"same-origin",
                     b"x-content-type-options": b"nosniff",
-                    b"content-security-policy": (API_CSP if is_api else SPA_CSP).encode(),
+                    b"content-security-policy": (API_CSP if is_api else self.spa_csp).encode(),
                 }
+                if is_api:
+                    extra[b"x-cosmos-version"] = __version__.encode()
+                    extra[b"x-cosmos-min-cli"] = MIN_CLI_VERSION.encode()
                 headers += [(k, v) for k, v in extra.items() if k not in present]
                 message["headers"] = headers
             await send(message)
@@ -130,7 +139,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/healthz", include_in_schema=False)
     def healthz() -> dict:
-        return {"ok": True}
+        return {"ok": True, "version": __version__, "min_cli": MIN_CLI_VERSION}
 
     @app.get("/api/openapi.json", include_in_schema=False)
     def openapi_schema(_: CurrentUser) -> dict:
@@ -143,7 +152,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     if dist is not None and (dist / "index.html").is_file():
         _mount_spa(app, dist)
 
-    app.add_middleware(SecurityHeaders)
+    app.add_middleware(SecurityHeaders, github_url=settings.github_url)
     # Stored .eval files are zips and are skipped by content type; JSON pages compress about 10x.
     app.add_middleware(GZipMiddleware, minimum_size=1024, compresslevel=6)
     # Only answer to our own host names: a DNS-rebound page must not reach a local instance.

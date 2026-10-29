@@ -21,7 +21,7 @@ from fastapi import Depends, HTTPException, Request, Response
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
-from cosmos import projects
+from cosmos import projects, site_secrets
 from cosmos.config import Settings
 from cosmos.db import DbSession
 from cosmos.github import GitHubError, TokenRefused
@@ -263,7 +263,9 @@ class AuthContext:
 
 
 def get_settings(request: Request) -> Settings:
-    return request.app.state.settings
+    """The app's settings, with the GitHub App the first-run setup stored filled in where the environment
+    leaves it empty (`cosmos.site_secrets`)."""
+    return site_secrets.current(request.app.state)
 
 
 SettingsDep = Annotated[Settings, Depends(get_settings)]
