@@ -410,8 +410,9 @@ now starts with its literal and is searched separately (0.16 s for the mockrun's
   the avatar); the bell of spec 08 does not exist yet (`cosmos.feedback.set_status_notifier` is its seam), and
   the `?` help overlay that should list the Feedback button is spec 08's too.
 - Feedback (v2): the screenshot is drawn from the page's DOM by `html-to-image`, not captured by the browser:
-  images from other origins (GitHub avatars) are left out, canvas-free pages look right, and a very long page
-  takes a moment, since every element's computed style is copied. It shows the visible part of the page only.
+  images from other origins (GitHub avatars) are left out, a sticky header scrolled out of view is not in it,
+  and a long transcript takes a moment, since every element's computed style is copied. It shows the visible
+  part of the page only.
 - Feedback (v2): the rate limit counts reports per user per rolling hour in the database; a site admin is
   limited like everyone else.
 
