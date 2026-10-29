@@ -319,6 +319,18 @@ now starts with its literal and is searched separately (0.16 s for the mockrun's
 - When GitHub is unreachable, the hourly repo-access re-check lets the request through (and retries later).
 - The run page of an unfinished (or stalled) upload links every announced file, and "Open report" its first
   `.html`, before they have arrived; a file not received yet opens as a 404 `file was never uploaded`.
+- Projects (v2): requesters learn of an approval or a decline only in the app (`/projects/new`, the home
+  page); the e-mail or bell notifications of specs 05 and 08 do not exist yet. Site admins get the header count
+  and, if set, `COSMOS_ADMIN_WEBHOOK_URL`.
+- Projects (v2): a repo-based membership is re-checked on the user's next request after
+  `COSMOS_ACCESS_CHECK_MINUTES`, so someone who stops using cosmos keeps their `repo` member row (and shows
+  in the members list) until they come back; their access is still checked before anything is served.
+- Projects (v2): dev-login users have no GitHub token, so a dev-login instance trusts them for repo access
+  (linking a repo or requesting a project with repos skips the GitHub check). Dev login stays local only.
+- Projects (v2): the files an upload announces count against its project's quota from the announce on, so an
+  unfinished upload holds its share until it finishes or is removed as abandoned (`COSMOS_STALE_UPLOAD_HOURS`).
+  Two uploads announced at the same moment can both pass the announce check; their blob PUTs then see the
+  combined total and answer 507 if it is over.
 
 ## How to repeat
 

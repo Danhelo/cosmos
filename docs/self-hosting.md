@@ -43,8 +43,8 @@ docker compose up -d --build
 docker compose ps          # web should become "healthy"
 ```
 
-Log in by opening `http://localhost:8000/auth/dev-login?login=<your-github-login>`, then make yourself an
-admin:
+Log in by opening `http://localhost:8000/auth/dev-login?login=<your-github-login>`, then make yourself a
+site admin (or log in with `&role=admin` straight away):
 
 ```bash
 docker compose exec web cosmos create-admin <your-github-login>
@@ -59,12 +59,11 @@ uv tool install "cosmos-evals @ git+https://github.com/Danhelo/cosmos"
 # or: pipx install "git+https://github.com/Danhelo/cosmos"
 ```
 
-Create a token in the web app under **Tokens** in the top bar (or **API tokens** in the user menu), at
-`/settings/tokens`, then:
+Create a token in the web app under **API tokens** in the user menu, at `/settings/tokens`, then:
 
 ```bash
-cosmos login --url http://localhost:8000          # paste the token when asked
-cosmos upload path/to/run-folder --pr 12          # prints the run URL
+cosmos login --url http://localhost:8000          # paste the token when asked; --project SLUG to pick one
+cosmos upload path/to/run-folder --pr 12          # prints the run URL; --project SLUG when you have several
 ```
 
 `cosmos upload` only sends `.eval`, `.json` and `.html` files, refuses `.env`-like and key files, and aborts
@@ -99,22 +98,39 @@ inside the compose network; something in front must terminate TLS. Pick one:
    Authorization callback URL: `https://cosmos.example.org/auth/callback`.
 3. Register, then **Generate a new client secret**. Copy the client ID and secret.
 
-### Who can log in
+### Projects and who can log in
 
-- `COSMOS_ACCESS_REPO=owner/repo`: anyone who can read that repository may log in. Access is checked at
-  login and re-checked hourly; losing access ends the session and revokes the user's sessions (API tokens
-  stop working too, until they log in again with access). Because a private repository is only
-  visible with the `repo` OAuth scope, cosmos asks for `repo` when this is set (and only `read:user`
-  otherwise). If the repository belongs to an organisation with OAuth app restrictions, an org owner has
-  to approve the app.
-- `COSMOS_ALLOWED_LOGINS=alice,bob`: always allowed, whatever the repo says. Without
-  `COSMOS_ACCESS_REPO`, this list is the whole allowlist and is enforced on every request: removing a
-  login locks that user out (web sessions and API tokens) at their next request.
+Runs live in **projects**, one per team. Each project has members with a role (`viewer`, `uploader` or
+`admin`), linked GitHub repositories, settings and a storage quota, and nobody sees a project they cannot
+open. **Site admins** run the server: they see every project and the admin pages, and approve new projects.
+
+- Someone can open a project when they can read one of its linked repositories (checked at login and
+  re-checked every `COSMOS_ACCESS_CHECK_MINUTES`, default 60; losing access removes them), when a project
+  admin invited their GitHub login (in the project's **Settings → Members**; it works before they ever
+  signed in), or when they are a site admin. Because a private repository is only visible with the `repo`
+  OAuth scope, cosmos asks for `repo` while any repository is linked or anyone may request a project (and
+  only `read:user` otherwise). If a repository belongs to an organisation with OAuth app restrictions, an
+  org owner has to approve the app.
+- `COSMOS_ACCESS_REPO=owner/repo`: on a server with no projects yet, the first project is created from it
+  (its slug is the repository's name) and linked to it. An existing v1 server keeps every run in that first
+  project and every user keeps their role there.
+- `COSMOS_ALLOWED_LOGINS=alice,bob`: may always open the first project, whatever the repo says.
+- `COSMOS_ADMIN_LOGINS=alice`: site admins. Site admins can promote others on the **Admin** page, or run
+  `cosmos create-admin LOGIN`.
 - Users are matched by their numeric GitHub id, so a renamed or re-registered login cannot take over
   someone else's account.
-- `COSMOS_ADMIN_LOGINS=alice`: get the admin role when they log in.
 
-New users start as `uploader`; admins can change roles on the **Admin** page.
+New projects: with `COSMOS_PROJECT_CREATION=approval` (the default) anyone who signs in may request a
+project at `/projects/new`, and a site admin approves or declines it on **Admin → Projects** (the header
+shows how many wait; set `COSMOS_ADMIN_WEBHOOK_URL` to also get a message per request, e.g. a Slack incoming
+webhook). `admin` lets only site admins create projects (on the same page, or `cosmos create-project SLUG
+--name N --repo owner/name`), and people without a project cannot sign in. `open` approves requests at once,
+for a server inside one organisation. Each project's storage is capped at its own quota, else
+`COSMOS_DEFAULT_PROJECT_QUOTA_GB` (default 20, 0 = unlimited); uploads over it are refused with 507.
+
+When someone can upload to several projects, `cosmos upload` needs `--project SLUG` (or `COSMOS_PROJECT`,
+`project` in the run's `manifest.json`, or `cosmos login --project SLUG`); a token bound to a project uploads
+there.
 
 ### Configure
 
@@ -234,6 +250,7 @@ A reusable GitHub Actions workflow uploads a run folder and comments the run URL
   with an https public URL.
 - **GitHub says the redirect URI is not associated:** the OAuth app's callback must be exactly
   `${COSMOS_PUBLIC_URL}/auth/callback`.
-- **Logged in users bounce back to login:** they lack read access to `COSMOS_ACCESS_REPO`, or an org
-  restricts the OAuth app.
+- **Logged in users bounce back to login, or see no projects:** they cannot read any linked repository and
+  have no invite (with `COSMOS_PROJECT_CREATION=admin` they are refused at login), or an org restricts the
+  OAuth app. Invite them in the project's settings, or link a repository they can read.
 - **Runs stay `queued`:** the worker is not running or crashed; `docker compose logs worker`.

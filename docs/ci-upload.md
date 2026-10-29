@@ -13,8 +13,9 @@ earlier step, wrote.
 
 ## One-time setup
 
-1. In cosmos, open **Tokens** in the top bar (or **API tokens** in the user menu), at `/settings/tokens`, and
-   create a token with scope **upload**. It can only call the upload endpoints.
+1. In cosmos, open **API tokens** in the user menu, at `/settings/tokens`, and create a token with scope
+   **upload** for the project the runs belong to. It can only call the upload endpoints, and only uploads to
+   that project (no `--project` needed).
 2. In the calling repository (e.g. `wlanderson0/ma-auto-evals`) → **Settings → Secrets and variables →
    Actions**, add:
    - `COSMOS_URL` = `https://cosmos.danhelo.com`
