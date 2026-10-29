@@ -443,6 +443,20 @@ now starts with its literal and is searched separately (0.16 s for the mockrun's
 - Inspect ingest (v2): a project's `settings.grid` groups the run page grid by `scenario`, `condition`, `task`
   or `model` only; other facets (solver, tags, task args) are not grid keys, and the runs list still counts
   scenarios and conditions.
+- Researcher experience (v2, spec 08 parts 8.3, 8.7, 8.8): the project chat webhook checks that its host
+  resolves only to public addresses, then httpx resolves it again to connect, so a host whose DNS answer
+  changes in between (DNS rebinding) could still reach an internal address once; the request is a POST of a
+  run's name and link, with no redirects followed and no response read.
+- Researcher experience (v2): `regression` and `feedback_status` notifications exist as kinds, preferences and
+  email lines, but nothing sends them until specs 06 and 07 call `notifications.notify`; agent-proposed
+  highlights show `agent-<id>` until spec 05's `agents` table gives `agent_handles` a handle; the MCP tools
+  `add_highlight` and `list_highlights` are spec 04's to wire to `cosmos.highlights`.
+- Researcher experience (v2): a run is announced (uploader notification, chat webhook, saved searches) once,
+  when it is first ready or first fails. A reindex of a failed run that fails on a storage error, is retried
+  and fails again announces the failure a second time.
+- Researcher experience (v2): a saved search with `notify` counts the hits in each new run, not hits that
+  are new since the last check; a reindex does not check again. The digest hour is one UTC hour for everyone,
+  and notifications are kept forever (nothing prunes them yet).
 
 ## How to repeat
 

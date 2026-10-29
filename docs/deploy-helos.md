@@ -91,7 +91,8 @@ these (mark the secrets as **Is Secret** where the UI offers it; leave **Build V
 Leave the rest at their defaults (`COSMOS_STORAGE=disk`, `COSMOS_RETENTION_DAYS=90`,
 `COSMOS_DISK_WARN_PCT=70`, `COSMOS_DISK_REFUSE_PCT=90`, `COSMOS_MAX_LOG_MB=512`, `COSMOS_STALE_UPLOAD_HOURS=24`,
 `COSMOS_ACCESS_CHECK_MINUTES=60`, `COSMOS_PROJECT_CREATION=approval`, `COSMOS_DEFAULT_PROJECT_QUOTA_GB=20`,
-`COSMOS_ADMIN_WEBHOOK_URL` empty,
+`COSMOS_ADMIN_WEBHOOK_URL` empty, `COSMOS_SMTP_URL` and `COSMOS_MAIL_FROM` empty (no notification emails; set
+both to send them), `COSMOS_MAIL_DIGEST_HOUR=7`,
 `COSMOS_ALLOWED_HOSTS` empty: the host of `COSMOS_PUBLIC_URL` is accepted, and Traefik forwards the original Host header). No
 Traefik compress middleware is needed: the app gzips its own responses. Do not set `COMPOSE_PROJECT_NAME`, `COMPOSE_FILE`
 or `COSMOS_IMAGE` here: Coolify names the project after the resource UUID and builds the image from the

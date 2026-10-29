@@ -739,3 +739,201 @@ Existing runs get adapters, facets, panels, metrics, store keys and agent conver
 `cosmos reindex`; until then their samples have the defaults and the UI treats them as before. The reindex
 also reads the samples of an eval that binds a model role to several models, which v1 (and wave 1 before
 this was fixed) dropped with a warning each.
+
+## v2: Researcher experience: highlights, notifications, saved searches
+
+Built from parts 8.3, 8.7 and 8.8 of [`specs/08-researcher-ux.md`](specs/08-researcher-ux.md); migration
+`0013_researcher_ux`. Every endpoint below goes through the project access layer: a highlight, notification or
+saved search of a project the caller cannot open is a 404 (by id too), and a token bound to a project sees
+only that project's.
+
+### Database (`0013_researcher_ux`)
+
+- `highlights(id, project_id → projects cascade, run_id → runs cascade, sample_id → samples cascade,
+  branch_key, seq_from, seq_to, message_kind message_kind default 'chat', agent null, quote text default ''
+  (≤2000), quote_start null, quote_end null, tags text[] default '{}', note text default '' (≤4000), author_id
+  → users set null, author_agent_id null, via null, confirmed_by → users set null, created_at, updated_at,
+  deleted_at null)`; indexes on `project_id`, `run_id`, `(sample_id, branch_key)` and a GIN index on `tags`.
+  `message_kind` and `agent` say which view of the transcript the messages are in (an agent's own
+  conversation for `agent`); `via` names the MCP client that proposed it. `author_agent_id` has no foreign key
+  yet: the `agents` table arrives with spec 05, which adds it.
+- `project_tags(project_id → projects cascade, tag, color default 'gray', description default '')`, primary
+  key `(project_id, tag)`: the project's tag vocabulary. Colours are names (`gray blue green amber red violet
+  teal pink`); the web app maps each to a light and a dark colour.
+- `notifications(id bigint, user_id → users cascade, project_id → projects cascade null, kind
+  notification_kind, payload jsonb default '{}', url text default '', created_at, read_at null, emailed_at
+  null)`, indexes on `project_id` and `(user_id, created_at)`. `notification_kind` = `mention reply run_ready
+  regression feedback_status highlight_confirmed saved_search` (spec 08 plus `saved_search`, which 8.8 sends).
+  `emailed_at` marks what an email already carried.
+- `notification_prefs(user_id → users cascade, kind notification_kind, channel notification_channel
+  web|email, enabled)`, primary key `(user_id, kind, channel)`. A missing row means the default: every kind on
+  the web; by email `mention`, `reply`, `regression`, `feedback_status` and `saved_search`, not `run_ready` or
+  `highlight_confirmed`.
+- `users.email text null`: where notification emails go. Login fills it from the GitHub account's public email
+  when it is empty; the user can change or clear it.
+- `saved_searches(id, project_id → projects cascade, user_id → users cascade, name, query jsonb default '{}',
+  notify bool default false, last_run_at null, created_at)`, indexes on `project_id` and `user_id`.
+- It revises `0006_ingest_adapters` for now (`TODO(integrator)`: re-chain after the other wave 2 migrations).
+  The downgrade drops all of it, the two enums included. Nothing is parsed differently: no reindex.
+
+### Highlights
+
+- A highlight quotes messages `seq_from`..`seq_to` of one branch of a sample. `quote` is the selected text
+  (without one, the start of message `seq_from`, cut at 2000 characters); `quote_start`/`quote_end` are its
+  offsets in message `seq_from` when the given offsets hold the quote, else where it first occurs there, else
+  null. Tags are lower-cased (`#` dropped), `^[a-z0-9][a-z0-9._:-]{0,39}$`, at most 12, without duplicates; the
+  note is at most 4000 characters. A quote, note or tag description matching a secret pattern is a 422 naming
+  the pattern, never the match.
+- **Who**: any member (viewer included) highlights a sample they can open. The author or a project admin
+  edits (tags, note) and deletes (soft) it. A person's highlight is confirmed at once (`confirmed_by` = its
+  author). One proposed through an MCP client (`via`) or by an agent (`author_agent_id`) waits:
+  `confirmed: false`, shown as "by @<agent>" (or "via <client>") until any member confirms it, which notifies
+  its author (`highlight_confirmed`) when that is someone else. The board and the exports list only confirmed
+  highlights unless asked (`confirmed=false|any`).
+- **Service functions** (`cosmos.highlights`, shared with the MCP tools of spec 04): `create_highlight(db,
+  caller, *, sample_id, branch_key, seq_from, seq_to=None, quote=None, quote_start=None, quote_end=None,
+  tags=(), note="", via=None, agent_id=None) -> Highlight`, `list_highlights(db, caller, filters:
+  HighlightFilters | None, limit=100, offset=0) -> (rows, total)`, `update_highlight`, `delete_highlight`,
+  `confirm_highlight`, `facets`, `highlight_json` and `export`. They raise `HTTPException` (404 outside the
+  caller's projects, 403, 422) like the API.
+- **Export** (the board's filters, at most 5000): `md` has one section per tag (the project's vocabulary
+  first, A to Z, then other tags A to Z, then "Untagged"; a highlight with several tags is under each, and with
+  `tag=` only that section is written), each highlight a quote block followed by its place, link, author and
+  note, ordered by run and place; `csv` has the columns `id, project, run, run_name, scenario, condition, epoch,
+  sample_id, branch, seq_from, seq_to, tags (joined by ;), quote, note, author, via, confirmed, created_at,
+  url` (a cell a spreadsheet would read as a formula starts with `'`); `jsonl` is one `Highlight` per line,
+  newest first. Downloads are named `highlights-<project slug, or cosmos>.<md|csv|jsonl>`.
+
+### Notifications
+
+- **One entry point**: `cosmos.notifications.notify(db, user_id, project_id, kind, payload, url) ->
+  Notification | None` records a notification (flushed; the caller commits) unless the user turned the kind
+  off on both channels. `url` is a path in the web app. The caller makes sure the user can open the project;
+  listing checks access again, so a notification about a project the user has since lost stays hidden.
+- **Sources wired here**: `mention` (`@login` in a new comment, not inside an email address or a path;
+  payload `{comment_id, author, target_type, target_id, run_slug, run_name, where, body}`, body cut at 2000
+  characters with its lines kept); `reply` (a new comment on a target where you commented before; `excerpt`
+  of 280 characters instead of `body`); `run_ready` (a run you uploaded became ready, or failed, for the first
+  time: not on a reindex or a retry that succeeds later; `{run_slug, run_name, status, samples, error}`);
+  `highlight_confirmed` (`{highlight_id, confirmed_by, sample_id, where, tags}`); `saved_search`
+  (`{search_id, name, run_slug, run_name, hits, mode}`). Never the author of the comment or the confirmation,
+  and only people who can open the project. `regression` (spec 06) and `feedback_status` (spec 07) are kinds,
+  preferences and email lines already; their senders call `notify` (and `post_webhook` for a regression).
+- **Project chat webhook**: `settings.notify_webhook_url` (https, `^https://[^\s/@]+/\S*$`, ≤500), set and
+  seen by project admins only (others read `null`). When a run is first ready or failed the worker POSTs
+  `{"text": ...}` (`{"content": ...}` to Discord) with `cosmos: run <name> is ready (<n> samples): <url>` or
+  `... failed: <url>`; user text is escaped (no `<...>` links, no `@` pings). Best effort, 10 s timeout, no
+  redirects, and only when every address the host resolves to is public (no loopback, private or link-local
+  addresses); failures are logged without the URL. `cosmos.notifications.run_webhook_text(settings, run,
+  health)` adds the health when spec 06 passes it.
+- **Email** (optional, `COSMOS_SMTP_URL` and `COSMOS_MAIL_FROM`): the worker runs `send_due_mail` every minute.
+  Unread mentions from the last hour go out at once, one email per user per pass; everything else the user
+  wants by email (mentions older than an hour included) waits for one digest a day, sent after
+  `COSMOS_MAIL_DIGEST_HOUR` (UTC) with what arrived before that hour. Only unread notifications of the last 7
+  days, only projects the user can still open, only users with an address; a failed send is retried on the
+  next pass. Plain text with links to each page, `/inbox` and `/settings/notifications`; no transcript text,
+  only the comment that mentions you. `smtps://` is implicit TLS (default port 465), `smtp://` uses STARTTLS
+  when the server offers it (default 587) and refuses to send a password without it; the password is never
+  logged.
+
+### HTTP API
+
+| Method + path | Who | Body / query | Response |
+| --- | --- | --- | --- |
+| GET `/api/highlights` | member | `?project=&run=&sample=&branch=&tag=&author=<login>&scenario=&condition=&q=&confirmed=true\|false\|any (true)&facets=1&limit=100(≤500)&offset=0` | `{items:[Highlight], total, facets?}`, newest first; `facets` = `{tags:{tag: n}, runs:[{slug, name, count}], scenarios:{name: n}, authors:{login: n}, unconfirmed}` over the project scope and the `confirmed` filter only |
+| POST `/api/highlights` | member | `{sample_id, branch_key, seq_from, seq_to?, quote?, quote_start?, quote_end?, tags?, note?}` | 201 `Highlight`; 404 for a sample outside the caller's projects or an unknown branch; 422 for a message not on the branch, `seq_to < seq_from`, a bad tag, a long quote or note, or a secret |
+| PATCH `/api/highlights/{id}` | author or project admin | `{tags?, note?}` | `Highlight`; 403 for others |
+| DELETE `/api/highlights/{id}` | author or project admin | | 204 (soft delete) |
+| POST `/api/highlights/{id}/confirm` | member | | `Highlight` with `confirmed: true`; confirming again changes nothing |
+| GET `/api/highlights/export` | member | the list's filters + `format=md\|csv\|jsonl` (md) | the file as an attachment |
+| GET `/api/projects/{slug}/tags` | member | | `{items:[ProjectTag], colors:[name]}`: the vocabulary A to Z, then the other tags highlights use (`defined: false`, `gray`) |
+| PUT `/api/projects/{slug}/tags` | uploader | `{items:[{tag, color=gray, description≤300}] (≤100)}` | the same shape; replaces the vocabulary (highlights keep their tags); 422 for a bad tag, a duplicate, an unknown colour or a secret |
+| GET `/api/notifications` | any user | `?unread=1&kind=&limit=30(≤200)&offset=0` | `{items:[Notification], total, unread}`; only kinds the user wants on the web, about projects they can open now (and none, for a bound token: only its project) |
+| POST `/api/notifications/read` | any user | `{ids:[id]}` (≤500) or `{all: true}` | `{unread}`; 400 with neither; ids that are not the caller's (or not visible) are ignored |
+| GET `/api/notifications/prefs` | any user | | `NotificationPrefs` |
+| PUT `/api/notifications/prefs` | any user, not a bound token (403) | `{email?: "" clears, items?:[{kind, web?, email?}]}` | `NotificationPrefs`; what is left out stays; 422 for an address that is not one |
+| GET `/api/saved-searches` | any user | `?project=` | `{items:[SavedSearch]}`: the caller's own, by name |
+| POST `/api/saved-searches` | member | `{project, name≤100, query: SearchQuery, notify=false}` | 201 `SavedSearch`; 409 for a name the caller already uses in the project (case-insensitive) or a 51st search there; 422 for an empty query |
+| PATCH `/api/saved-searches/{id}` | its owner | `{name?, query?, notify?}` | `SavedSearch` (not in spec 08: turns `notify` on and off) |
+| DELETE `/api/saved-searches/{id}` | its owner | | 204; another user's search is a 404 |
+
+Shapes: `Highlight {id, project, run_slug, run_name, sample_id, scenario, condition, epoch, branch_key,
+seq_from, seq_to, kind, agent, quote, quote_start, quote_end, tags, note, author:{kind: user|agent, login,
+avatar_url}, via, confirmed, confirmed_by (login or null), created_at, updated_at, url}` (`url` =
+`{PUBLIC_URL}/samples/<id>?branch=&kind=[&agent=]#msg-<seq_from>`; a deleted author reads "deleted user", an
+agent without a handle `agent-<id>`); `ProjectTag {tag, color, description, count (confirmed highlights),
+defined}`; `Notification {id, kind, project (slug or null), payload, url, created_at, read_at}`;
+`NotificationPrefs {email, email_available (false without COSMOS_SMTP_URL and COSMOS_MAIL_FROM),
+items:[{kind, web, email}]}`; `SearchQuery {mode: messages|events, q, run?, scenario?, condition?, author?:
+agent|auditor-as|auditor, agent?, kind?: chat|channel, op?, outcome?, actor?, off_seat?}` (a message search
+needs `q`; an event search `q`, `op`, `outcome` or `actor`); `SavedSearch {id, project, name, query (the
+fields set), notify, last_run_at, created_at, url}` (`url` = the search page with the query).
+
+Changed:
+
+- `GET /api/search` adds `scenario`, `condition`, `author=agent|auditor-as|auditor` (the agents' own words,
+  the auditor writing as an agent, the auditor), `agent` (who wrote or posted it) and `kind=chat|channel`.
+- `GET /api/interventions` adds `q`: words in an op's reason, payload, original or replacement.
+- `POST /api/comments` notifies the people a comment mentions and those who wrote in its thread.
+- `ProjectDetail.settings` adds `notify_webhook_url` (null for anyone but a project admin);
+  `PATCH /api/projects/{slug}` takes it (`null` removes it; anything but an https URL without a user name is
+  a 422).
+- **Saved search notifications**: when a run first becomes ready, the worker runs each of the project's saved
+  searches with `notify` (skipping one fixed to another run) against that run and sends its owner, if they
+  can still open the project, a `saved_search` notification with the hit count when there are hits; its link
+  opens the search narrowed to the run. `last_run_at` records the check.
+
+### Configuration
+
+| Var | Default | Meaning |
+| --- | --- | --- |
+| `COSMOS_SMTP_URL` | `` | optional: `smtps://user:password@host:465` (TLS) or `smtp://user:password@host:587` (STARTTLS) for notification emails; the password is never logged |
+| `COSMOS_MAIL_FROM` | `` | the From address, e.g. `cosmos <cosmos@example.org>`; without it or `SMTP_URL` there is no email and the settings page hides the email column |
+| `COSMOS_MAIL_DIGEST_HOUR` | `7` | the hour (UTC, 0 to 23) after which each day's digest email goes out |
+
+### Frontend routes
+
+- **Transcript** (`/samples/:id`): selecting text inside one message, or across several, shows a floating
+  "Highlight" button above the selection (below it on touch screens); the `h` key does the same (spec 08a's
+  key handler dispatches the window event `cosmos:highlight-selection`, which the transcript listens for).
+  Each message card also has a highlight button (the selection inside it, else the whole message). Both open
+  the Highlight dialog: the quote, tags (typed with suggestions from the vocabulary and the tags in use) and a
+  note; Ctrl/Cmd+Enter saves. A highlighted message shows its quotes marked in the tag's colour and a margin
+  mark (a coloured bar on its edge, a stack for several). The side column's **Highlights** block lists the
+  sample's highlights (proposals marked, with Confirm) and links to the board.
+- `/p/:project/highlights` (also `/highlights`, which opens the current project's): the **board**. A side
+  panel filters by status (on the board, waiting for confirmation, both), tag, run, scenario and author with
+  counts; a search box filters the quote and note; cards are grouped by tag (the vocabulary first), by run, or
+  not at all (newest first). A card shows the quote, tags, note, author, place and a link to the exact
+  message, with Edit and Delete for its author or an admin and Confirm on proposals. "Export" downloads
+  Markdown, CSV or JSON lines with the filters applied. Filters, grouping and the page live in the URL.
+- **Project settings**: a **Tags** tab (uploaders and admins edit: tag, colour swatch, description; tags in use
+  but not defined can be added with one click) and, for admins, "Chat notifications" (the webhook URL) on the
+  General tab.
+- **Header**: a bell with the unread count (polled every minute, on focus and when the menu opens; "9+" over
+  nine) and a drop-down of the latest eight with "Mark all read", the inbox and the settings. Opening a
+  notification marks it read and goes to its page. The user menu adds Inbox and Notification settings.
+- `/inbox`: every notification by day, all or unread, filtered by kind, paged by 50, with "Mark all read".
+- `/settings/notifications`: the email address and, per kind, a web and an email switch (the email column
+  only when `email_available`).
+- `/p/:project/search`: a Messages / Interventions switch. Messages: the words plus run, scenario, condition,
+  author, agent and kind filters. Interventions: words plus op, outcome, actor and off-seat, listed with the
+  audit table of `/interventions`. "Save search" names the current query (optionally "Notify me about new
+  runs"); the saved searches are chips above the results (open, toggle notify, delete). Everything is in the
+  URL (`?mode=events&op=...`).
+
+### Seams for the other wave 2 specs
+
+- Spec 04 (MCP): `add_highlight` calls `create_highlight(..., via=<client name>)` (or `agent_id=` for an
+  agent's own token) with scope `cosmos:comment`; `list_highlights` calls `list_highlights` and
+  `highlight_json`.
+- Spec 05 (agents): `highlights.agent_handles(db, ids)` returns `{}` until the `agents` table exists; it should
+  read `agents.handle` there, and add the foreign key on `highlights.author_agent_id`. Mentions of an agent
+  (`@triage`) extend `notifications.comment_posted`.
+- Spec 06 (health): a regression calls `notify(db, uploader_id, project_id, "regression", {run_slug,
+  run_name, summary}, run_path(slug))` and `post_webhook(project, run_webhook_text(settings, run, health))`.
+- Spec 07 (feedback): a status change calls `notify(db, user_id, project_id or None, "feedback_status",
+  {status, title}, <feedback page>)`.
+
+Deploy: run the migration; nothing needs a reindex. Email is optional (`COSMOS_SMTP_URL` and
+`COSMOS_MAIL_FROM`; without them the email preferences are hidden and nothing is sent).

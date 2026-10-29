@@ -134,6 +134,25 @@ When someone can upload to several projects, `cosmos upload` needs `--project SL
 `project` in the run's `manifest.json`, or `cosmos login --project SLUG`); a token bound to a project uploads
 there.
 
+### Notifications
+
+Everyone gets notifications in the app (the bell in the header and `/inbox`): mentions (`@login` in a
+comment), replies in threads they wrote in, their runs becoming ready or failing, their highlights being
+confirmed and new hits of saved searches. Each person chooses what they get on **Notification settings**.
+
+Email is optional. Set `COSMOS_SMTP_URL` (`smtps://user:password@smtp.example.org:465` for implicit TLS, or
+`smtp://user:password@smtp.example.org:587` for STARTTLS) and `COSMOS_MAIL_FROM` (`cosmos
+<cosmos@example.org>`); without both, nothing is emailed and the settings page hides the email column. The
+worker sends mentions within a minute and everything else as one digest a day after
+`COSMOS_MAIL_DIGEST_HOUR` (UTC, default 7). Emails are plain text with links and never carry transcript
+text, only the comment that mentions you. A user's address starts as their public GitHub email and can be
+changed on the settings page. The password is never logged; cosmos refuses to send it over a connection
+without TLS.
+
+A project admin can also set a Slack or Discord incoming webhook under **Settings → General → Chat
+notifications**: cosmos posts there when a run of the project is ready or fails to parse. Only public https
+hosts are called.
+
 ### Configure
 
 In `deploy/.env` (every variable is documented in [`deploy/.env.example`](../deploy/.env.example)):
