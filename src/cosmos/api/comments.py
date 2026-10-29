@@ -1,8 +1,9 @@
-"""Comments on runs, samples, branches and messages.
+"""Comments on runs, samples, branches, messages and ranges of messages.
 
-Target ids: a run is its slug, a sample its numeric id, a branch `<sample id>:<branch key>` and a
-message `<sample id>:<branch key>:<seq>`. These stay valid across a reindex (sample ids and message
-sequence numbers are stable), unlike message row ids. A comment belongs to its run's project: callers who
+Target ids: a run is its slug, a sample its numeric id, a branch `<sample id>:<branch key>`, a
+message `<sample id>:<branch key>:<seq>` and a range `<sample id>:<branch key>:<from>-<to>` (messages
+`from` to `to`, both included). These stay valid across a reindex (sample ids and message sequence numbers
+are stable), unlike message row ids. A comment belongs to its run's project: callers who
 cannot open that project get a 404 for it, and its project's admins may edit or delete it.
 """
 
@@ -23,7 +24,15 @@ from cosmos.projects import Caller
 
 router = APIRouter(tags=["comments"])
 
-TargetType = Literal["run", "sample", "branch", "message"]
+TargetType = Literal["run", "sample", "branch", "message", "range"]
+SAMPLE_PARTS = ("branch", "message", "range")
+"""Target types whose ids start with `<sample id>:`, listed under the sample."""
+TARGET_SHAPES = {
+    "sample": "<sample id>",
+    "branch": "<sample id>:<branch key>",
+    "message": "<sample id>:<branch key>:<seq>",
+    "range": "<sample id>:<branch key>:<from>-<to>",
+}
 
 
 class CommentCreate(BaseModel):
@@ -48,22 +57,29 @@ def resolve_target(db: Session, target_type: str, target_id: str, caller: Caller
         run = get_run(db, target_id, caller)
         return run.slug, run
     parts = target_id.split(":")
-    expected = {"sample": 1, "branch": 2, "message": 3}[target_type]
+    expected = {"sample": 1, "branch": 2, "message": 3, "range": 3}[target_type]
     if len(parts) != expected:
-        shapes = {"sample": "<sample id>", "branch": "<sample id>:<branch key>"}
-        raise HTTPException(
-            400,
-            f"{target_type} target_id must look like {shapes.get(target_type, '<sample id>:<branch key>:<seq>')}",
-        )
+        raise HTTPException(400, f"{target_type} target_id must look like {TARGET_SHAPES[target_type]}")
     sample, run = get_sample(db, _sample_id(parts[0]), caller)
     if target_type == "sample":
         return str(sample.id), run
     branch = get_branch(db, sample, parts[1])
     if target_type == "branch":
         return f"{sample.id}:{branch.branch_key}", run
+    if target_type == "range":
+        low, high = _range(parts[2])
+        return f"{sample.id}:{branch.branch_key}:{low}-{high}", run
     if not parts[2].isdigit():
         raise HTTPException(400, f"invalid message seq {parts[2]!r}")
     return f"{sample.id}:{branch.branch_key}:{int(parts[2])}", run
+
+
+def _range(value: str) -> tuple[int, int]:
+    """`from-to` as two message seqs, lowest first (`18-12` is the same range as `12-18`)."""
+    low, dash, high = value.partition("-")
+    if not dash or not low.isdigit() or not high.isdigit():
+        raise HTTPException(400, f"invalid message range {value!r}: use <from>-<to>, e.g. 12-18")
+    return min(int(low), int(high)), max(int(low), int(high))
 
 
 def _editable(db: Session, comment_id: int, caller: Caller) -> tuple[Comment, str | None, str]:
@@ -96,7 +112,7 @@ def list_comments(
     sample: int | None = None,
 ) -> dict:
     """One target's comments, a run's (every target in it), or a sample's (the sample itself, its
-    branches and their messages: what the transcript shows, in one request)."""
+    branches, their messages and ranges of them: what the transcript shows, in one request)."""
     query = (
         select(Comment)
         .where(Comment.deleted_at.is_(None))
@@ -113,7 +129,7 @@ def list_comments(
             or_(
                 and_(Comment.target_type == "sample", Comment.target_id == str(the_sample.id)),
                 and_(
-                    Comment.target_type.in_(("branch", "message")),
+                    Comment.target_type.in_(SAMPLE_PARTS),
                     Comment.target_id.startswith(f"{the_sample.id}:"),
                 ),
             ),

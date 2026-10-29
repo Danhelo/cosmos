@@ -36,7 +36,7 @@ RUN_STATUSES = ("uploading", "queued", "parsing", "ready", "failed")
 FILE_KINDS = ("eval", "results", "findings", "report", "manifest", "other")
 MESSAGE_KINDS = ("chat", "channel", "agent")
 AUDITOR_TURN_KINDS = ("auditor", "seat")
-COMMENT_TARGETS = ("run", "sample", "branch", "message")
+COMMENT_TARGETS = ("run", "sample", "branch", "message", "range")
 JOB_STATUSES = ("queued", "running", "done", "failed")
 
 # Text search configuration of `messages.tsv`; query it with websearch_to_tsquery('english', q).

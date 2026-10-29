@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import timedelta
 
 import pytest
@@ -160,7 +162,7 @@ def test_ingest_adapters_migration_round_trip(engine: Engine, pg_url: str):
         migrations.upgrade(url)
         columns, kinds = state()
         assert added <= columns and kinds == ["chat", "channel", "agent"]
-        migrations.downgrade(url, "-1")
+        migrations.downgrade(url, "0005")
         columns, kinds = state()
         assert not added & columns and kinds == ["chat", "channel"]
         migrations.upgrade(url)
@@ -169,3 +171,55 @@ def test_ingest_adapters_migration_round_trip(engine: Engine, pg_url: str):
         scratch.dispose()
         with admin.connect() as conn:
             conn.execute(text(f"DROP DATABASE IF EXISTS {name}"))
+
+
+@contextmanager
+def scratch_database(engine: Engine, pg_url: str, name: str) -> Iterator[Engine]:
+    """An empty database next to the test one, dropped afterwards; skips when the role cannot create one."""
+    admin = engine.execution_options(isolation_level="AUTOCOMMIT")
+    try:
+        with admin.connect() as conn:
+            conn.execute(text(f"DROP DATABASE IF EXISTS {name}"))
+            conn.execute(text(f"CREATE DATABASE {name}"))
+    except DBAPIError as exc:  # a COSMOS_TEST_DATABASE_URL role without CREATEDB
+        pytest.skip(f"cannot create a scratch database: {type(exc.orig).__name__}")
+    scratch = create_engine(make_url(pg_url).set(database=name))
+    try:
+        yield scratch
+    finally:
+        scratch.dispose()
+        with admin.connect() as conn:
+            conn.execute(text(f"DROP DATABASE IF EXISTS {name}"))
+
+
+def test_comment_ranges_migration_round_trip(engine: Engine, pg_url: str):
+    """0015 adds the `range` comment target; its downgrade deletes range comments and drops the value."""
+    with scratch_database(engine, pg_url, "cosmos_migration_0015") as scratch:
+        url = scratch.url.render_as_string(hide_password=False)
+
+        def targets() -> list[str]:
+            with scratch.connect() as conn:
+                query = text("SELECT unnest(enum_range(NULL::comment_target))::text")
+                return list(conn.execute(query).scalars())
+
+        def add(target_type: str, target_id: str) -> None:
+            with scratch.begin() as conn:
+                conn.execute(
+                    text(
+                        "INSERT INTO comments (project_id, target_type, target_id, body) "
+                        "VALUES (1, :type, :id, 'x')"
+                    ),
+                    {"type": target_type, "id": target_id},
+                )
+
+        migrations.upgrade(url)
+        assert targets() == ["run", "sample", "branch", "message", "range"]
+        add("range", "1:branch-0:2-4")
+        add("message", "1:branch-0:3")
+        migrations.downgrade(url, "0006")
+        assert targets() == ["run", "sample", "branch", "message"]
+        with scratch.connect() as conn:
+            left = conn.execute(text("SELECT target_type::text, target_id FROM comments")).all()
+        assert [tuple(row) for row in left] == [("message", "1:branch-0:3")]
+        migrations.upgrade(url)
+        assert targets()[-1] == "range"
