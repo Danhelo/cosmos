@@ -197,6 +197,15 @@ def test_swarm_member_timelines_and_conversations(swarm_run):
     timeline = answer.timelines[0]
     events = [n for n in _walk(timeline["root"]) if n.get("type") == "event"]
     assert {"model", "tool"} <= {n["event"] for n in events}
+    # the swarm's own events read as one line each, not as raw records
+    react2_events = [n for n in _walk(answer.timelines[1]["root"]) if n.get("source") == "inspect_swarm"]
+    assert [n["summary"] for n in react2_events] == [
+        "sent on shared_memory",
+        "delivered on shared_memory",
+        "read on shared_memory",
+        "react-2 submitted",
+    ]
+    assert {n["member"] for n in react2_events} == {"react-2"}
 
 
 def test_limit_hit(swarm_run):

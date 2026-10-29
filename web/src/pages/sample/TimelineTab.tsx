@@ -7,7 +7,7 @@ import { Async, Empty } from "../../components/States";
 import { useAsync } from "../../hooks";
 import { branchHref, momentHref } from "../../lib/links";
 import { plural } from "../../lib/format";
-import { barOf, BRANCH_RECORD, eventCounts, eventLabel, firstMoment, isFlat, offsetLabel, opCounts, RecordIndex, timeRange } from "../../lib/timeline";
+import { barOf, BRANCH_RECORD, eventCounts, eventLabel, firstMoment, flatLane, offsetLabel, opCounts, RecordIndex, timeRange } from "../../lib/timeline";
 
 interface Ctx {
   sample: SampleDetail;
@@ -30,7 +30,7 @@ async function load(sample: SampleDetail): Promise<{ timelines: Timeline[]; even
 /**
  * Inspect timelines saved on the sample. ma-auto-evals registers `auditor`: one lane per branch and one
  * row per auditor wake, each holding the wake's model call, its turn record and the ops it queued.
- * inspect_swarm saves one timeline per member: a flat run of its model and tool calls.
+ * inspect_swarm saves one timeline per member, shown as one run of its model calls, tool calls and records.
  */
 export function TimelineTab({ sample }: { sample: SampleDetail }) {
   const state = useAsync(() => load(sample), [sample.id]);
@@ -55,6 +55,7 @@ function TimelineView({ sample, timelines, events }: { sample: SampleDetail; tim
     [sample, events, timeline],
   );
   const lanes = timeline.root.items;
+  const flat = flatLane(timeline.root);
   const answer = new Set(sample.agents.filter((a) => a.is_answer).map((a) => a.name));
   const unit = timeline.name === "auditor" ? "wake" : "span";
   return (
@@ -77,8 +78,8 @@ function TimelineView({ sample, timelines, events }: { sample: SampleDetail; tim
         )}
         <span className="muted small">{timeline.description}</span>
       </div>
-      {isFlat(timeline.root) ? (
-        <FlatLane span={timeline.root} ctx={ctx} />
+      {flat ? (
+        <FlatLane name={timeline.name} span={flat.span} events={flat.events} ctx={ctx} />
       ) : (
         lanes.map((node, i) => (node.type === "span" ? <Lane key={node.id} span={node} ctx={ctx} unit={unit} /> : <EventRow key={node.uuid ?? i} event={node} ctx={ctx} />))
       )}
@@ -86,27 +87,29 @@ function TimelineView({ sample, timelines, events }: { sample: SampleDetail; tim
   );
 }
 
-/** An agent's own timeline: its model and tool calls in order, with when each happened. */
-function FlatLane({ span, ctx }: { span: TimelineSpanNode; ctx: Ctx }) {
+/** An agent's own timeline: its model calls, tool calls and swarm records in order, with when each happened. */
+function FlatLane({ name, span, events, ctx }: { name: string; span: TimelineSpanNode; events: TimelineEventNode[]; ctx: Ctx }) {
   const counts = eventCounts(span);
+  const agent = ctx.sample.agents.find((a) => a.name === name);
   return (
-    <section className="timeline-lane" aria-label={span.name}>
+    <section className="timeline-lane" aria-label={name}>
       <header className="timeline-lane-head">
-        <span className="mono">{span.name}</span>
+        <span>
+          <span className="mono">{name}</span>
+          {agent?.status ? <span className="muted small"> · {agent.status}</span> : null}
+        </span>
         <span className="muted small">
           {plural(counts.model, "model call")} · {plural(counts.tool, "tool call")}
           {counts.tokens ? ` · ${counts.tokens.toLocaleString()} tokens` : ""}
         </span>
       </header>
       <ol className="timeline-rows timeline-flat">
-        {span.items.map((node, i) =>
-          node.type === "event" ? (
-            <li key={node.uuid ?? i} className={`timeline-flat-row timeline-kind-${node.event ?? "event"}`}>
-              <span className="timeline-at mono small muted">{offsetLabel(node.at, ctx.range) ?? ""}</span>
-              <EventRow event={node} ctx={ctx} />
-            </li>
-          ) : null,
-        )}
+        {events.map((node, i) => (
+          <li key={node.uuid ?? i} className={`timeline-flat-row timeline-kind-${node.event ?? "event"}`}>
+            <span className="timeline-at mono small muted">{offsetLabel(node.at, ctx.range) ?? ""}</span>
+            <EventRow event={node} ctx={ctx} />
+          </li>
+        ))}
       </ol>
     </section>
   );

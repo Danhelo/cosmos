@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AuditorTurn, Intervention, TimelineEventNode, TimelineSpanNode } from "../api";
-import { barOf, eventCounts, eventLabel, firstMoment, isFlat, offsetLabel, opCounts, RecordIndex, timeRange } from "./timeline";
+import { barOf, eventCounts, eventLabel, firstMoment, flatLane, offsetLabel, opCounts, RecordIndex, timeRange } from "./timeline";
 
 const ev = (extra: Partial<TimelineEventNode>): TimelineEventNode => ({ type: "event", event: "info", uuid: null, at: null, ...extra });
 const span = (start: string | null, end: string | null, items: TimelineSpanNode["items"] = []): TimelineSpanNode => ({
@@ -68,6 +68,7 @@ describe("timeline helpers", () => {
     expect(long.endsWith("…")).toBe(true);
     expect(long.length).toBeLessThan(120);
     expect(eventLabel(ev({}))).toBe("info");
+    expect(eventLabel(ev({ source: "inspect_swarm", summary: "react-2 submitted", member: "react-2" }))).toBe("swarm · react-2 submitted");
   });
 
   it("tells an agent's flat timeline from lanes of spans, and counts its calls", () => {
@@ -77,11 +78,44 @@ describe("timeline helpers", () => {
       ev({ event: "model", tokens: 300 }),
       ev({ event: "model" }),
     ]);
-    expect(isFlat(flat)).toBe(true);
-    expect(isFlat(span("a", "b", [flat]))).toBe(false);
-    expect(isFlat(span("a", "b"))).toBe(false);
+    expect(flatLane(flat)).toEqual({ span: flat, events: flat.items });
+    expect(flatLane(span("a", "b"))).toBeNull();
     expect(eventCounts(flat)).toEqual({ model: 3, tool: 1, tokens: 1500 });
     expect(eventCounts(span("a", "b", [flat]))).toEqual({ model: 3, tool: 1, tokens: 1500 });
+  });
+
+  it("unwraps a swarm member's timeline: root, then its agent span, with tool spans opened in place", () => {
+    const tool: TimelineSpanNode = { ...span("a", "b", [ev({ event: "info", source: "inspect_swarm", summary: "sent on board" })]), span_type: "tool" };
+    const agent = span("a", "b", [
+      ev({ event: "model", tokens: 100 }),
+      ev({ event: "span_begin" }),
+      tool,
+      ev({ event: "span_end" }),
+      ev({ event: "tool", function: "board" }),
+      ev({ event: "state" }),
+    ]);
+    const root: TimelineSpanNode = { ...span("a", "b", [agent]), name: "main", span_type: null };
+    const lane = flatLane(root)!;
+    expect(lane.span).toBe(agent);
+    expect(lane.events.map((e) => e.event)).toEqual(["model", "info", "tool"]);
+    // lanes of spans stay lanes: several spans, or a chain that ends in a span that is not an agent's
+    expect(flatLane({ ...root, items: [agent, agent] })).toBeNull();
+    expect(flatLane({ ...root, items: [{ ...agent, span_type: "branch" }] })).toBeNull();
+    expect(flatLane({ ...root, items: [{ ...agent, items: [span("a", "b")] }] })).toBeNull();
+  });
+
+  it("orders a member's events by when each began, once every time is known", () => {
+    const at = (s: number) => `2026-10-29T19:09:50.${String(s).padStart(3, "0")}Z`;
+    const agent = span(at(0), at(500), [
+      ev({ event: "model", at: at(19), uuid: "m" }),
+      ev({ event: "info", at: at(374), uuid: "sent" }),
+      ev({ event: "tool", at: at(311), uuid: "t" }),
+      ev({ event: "model", at: at(390), uuid: "m2" }),
+    ]);
+    expect(flatLane(agent)!.events.map((e) => e.uuid)).toEqual(["m", "t", "sent", "m2"]);
+    // one event without a time: the log's order stands
+    const partial = span(at(0), at(500), [...agent.items.slice(0, 3), ev({ event: "model", at: null, uuid: "x" })]);
+    expect(flatLane(partial)!.events.map((e) => e.uuid)).toEqual(["m", "sent", "t", "x"]);
   });
 
   it("gives an event's offset from the start of its timeline", () => {

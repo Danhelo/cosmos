@@ -214,9 +214,14 @@ export interface TimelineEventNode {
   model?: string | null;
   tokens?: number | null;
   function?: string;
-  /** An info event from a source no adapter knows, with the start of its data. */
+  /**
+   * An info event's source and a one-line summary: for inspect_swarm, what happened (`sent on
+   * shared_memory`, `react-2 submitted`) and the member it concerns; for a source no adapter knows, the
+   * start of its data.
+   */
   source?: string | null;
   summary?: string;
+  member?: string | null;
 }
 
 export interface TimelineSpanNode {

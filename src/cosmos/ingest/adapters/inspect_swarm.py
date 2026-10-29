@@ -97,6 +97,7 @@ class InspectSwarmAdapter:
         out.agent_messages += conversations
         out.panels += panels
         out.metrics.update(_metrics(metrics))
+        ctx.annotators.append(_annotate)
 
     def _records(self, ctx: SampleContext) -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
         """The three records, from the store first, else from their info events; and what the ``result``
@@ -131,6 +132,26 @@ class InspectSwarmAdapter:
             else:
                 ctx.warn(f"unknown inspect_swarm event: {brief(getattr(event, 'data', None))}")
         return records, evidence
+
+
+def _annotate(event: Any) -> dict[str, Any] | None:
+    """Timeline fields of an inspect_swarm event: its source and a one-line ``summary`` of what happened
+    (``sent on shared_memory``, ``react-2 submitted``, ``answer: react-2``) instead of the raw record."""
+    data = getattr(event, "data", None)
+    if getattr(event, "source", None) != SOURCE or not isinstance(data, dict):
+        return None
+    kind, sub = _record_kind(data), data.get("kind")
+    if kind == "comm":
+        summary = f"{sub or 'comm'} on {data.get('channel') or 'a channel'}"
+        if data.get("rejected"):
+            summary += " (rejected)"
+    elif kind == "result" and sub == "final":
+        summary = f"answer: {data['member']}" if data.get("member") else "no answer"
+    elif kind == "result":
+        summary = f"{data.get('member') or 'member'} {data.get('status') or 'finished'}"
+    else:
+        summary = str(kind or "record")
+    return {"source": SOURCE, "summary": summary, "member": data.get("member")}
 
 
 def _check_version(ctx: SampleContext, what: str, record: dict[str, Any]) -> None:
