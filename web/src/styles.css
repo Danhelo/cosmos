@@ -1080,6 +1080,9 @@ input[type="checkbox"] {
 .sample-error {
   border-color: color-mix(in srgb, var(--danger) 45%, transparent);
 }
+.chip-names {
+  color: var(--muted);
+}
 .chip-err {
   color: var(--danger);
   font-weight: 600;

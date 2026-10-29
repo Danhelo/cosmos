@@ -52,10 +52,20 @@ export interface ProjectRepo {
   added_at?: string;
 }
 
+/** What a run page grid groups samples by: their names, or the task and model they ran (their facets). */
+export type GridKey = "scenario" | "condition" | "task" | "model";
+
+export interface GridSettings {
+  rows: GridKey;
+  cols: GridKey;
+}
+
 export interface ProjectSettings {
   repo_role: "viewer" | "uploader";
   repo_admins_are_admins: boolean;
   default_branch: string | null;
+  /** The run page grid of the project's runs; null: the run layout's (Scenario × Condition, or Task × Model). */
+  grid?: GridSettings | null;
 }
 
 export interface ProjectDetail extends ProjectSummary {

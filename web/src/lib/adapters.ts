@@ -1,4 +1,4 @@
-import type { AdapterRef, Agent, LimitHit, MessageKind, RunLayout, SampleDetail } from "../api";
+import type { AdapterRef, Agent, Facets, GridKey, GridSettings, LimitHit, MessageKind, RunLayout, SampleDetail } from "../api";
 
 /** The order adapters run in (docs/SPEC.md), which is also the order their badges show. */
 export const ADAPTER_ORDER = ["orbit", "orbit_audit", "inspect_swarm", "agents"];
@@ -34,8 +34,63 @@ export function adapterBadges(adapters: Record<string, number> | AdapterRef[] | 
 }
 
 /** Row and column names of a run's sample grid: ma-auto-evals runs are scenarios × conditions. */
-export function gridLabels(layout: RunLayout | undefined): { rows: string; cols: string } {
-  return !layout || layout === "mae" ? { rows: "Scenario", cols: "Condition" } : { rows: "Task", cols: "Model" };
+export function gridLabels(layout: RunLayout | undefined, grid?: GridSettings | null): { rows: string; cols: string } {
+  const axes = gridAxes(layout, grid);
+  return { rows: axes.rows.label, cols: axes.cols.label };
+}
+
+export interface GridAxis {
+  key: GridKey;
+  label: string;
+}
+
+export const GRID_KEYS: GridKey[] = ["scenario", "condition", "task", "model"];
+const GRID_LABELS: Record<GridKey, string> = { scenario: "Scenario", condition: "Condition", task: "Task", model: "Model" };
+
+export function gridLabel(key: GridKey): string {
+  return GRID_LABELS[key];
+}
+
+/**
+ * The rows and columns of a run's sample grid: the project's (`settings.grid`), else the run layout's. Both
+ * defaults group by the samples' names; outside ma-auto-evals those are the task and the model's short name,
+ * so they are labelled Task × Model.
+ */
+export function gridAxes(layout: RunLayout | undefined, grid?: GridSettings | null): { rows: GridAxis; cols: GridAxis; custom: boolean } {
+  if (grid && grid.rows !== grid.cols && GRID_KEYS.includes(grid.rows) && GRID_KEYS.includes(grid.cols)) {
+    return { rows: { key: grid.rows, label: GRID_LABELS[grid.rows] }, cols: { key: grid.cols, label: GRID_LABELS[grid.cols] }, custom: true };
+  }
+  const mae = !layout || layout === "mae";
+  return { rows: { key: "scenario", label: mae ? "Scenario" : "Task" }, cols: { key: "condition", label: mae ? "Condition" : "Model" }, custom: false };
+}
+
+/** What the grid reads of a sample (`SampleSummary`; the server sends `task` null when no log named it). */
+export interface GridSample {
+  scenario: string;
+  condition: string;
+  task?: string | null;
+  facets?: Facets;
+}
+
+/** A sample's value on a grid axis. A sample parsed before adapters has no facets: its scenario and condition stand in. */
+export function gridValue(s: GridSample, key: GridKey): string {
+  if (key === "task") return s.facets?.task || s.task || s.scenario;
+  if (key === "model") return s.facets?.model || s.condition;
+  return key === "scenario" ? s.scenario : s.condition;
+}
+
+/**
+ * What a sample's grid chip names besides its id and epoch: its scenario and condition when the grid groups
+ * by something else and they say more than the axes do (`l1` on a Scenario × Model grid; not `alpha` beside
+ * the model `mockllm/alpha`).
+ */
+export function chipNames(s: GridSample, axes: { rows: GridAxis; cols: GridAxis }): string[] {
+  const shown = [gridValue(s, axes.rows.key), gridValue(s, axes.cols.key)];
+  const keys = [axes.rows.key, axes.cols.key];
+  return (["scenario", "condition"] as const)
+    .filter((key) => !keys.includes(key))
+    .map((key) => gridValue(s, key))
+    .filter((name) => !shown.some((value) => value === name || value.endsWith(`/${name}`)));
 }
 
 /** One entry of the Transcript tab's Agent picker. */

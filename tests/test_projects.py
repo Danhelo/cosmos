@@ -82,7 +82,12 @@ def test_site_admins_create_projects(admin_client: TestClient, uploader_client: 
                 "added_at": project["repos"][0]["added_at"],
             }
         ],
-        "settings": {"repo_role": "uploader", "repo_admins_are_admins": False, "default_branch": None},
+        "settings": {
+            "repo_role": "uploader",
+            "repo_admins_are_admins": False,
+            "default_branch": None,
+            "grid": None,
+        },
         "quota_bytes": None,
         "effective_quota_bytes": 20 * 1024**3,
         "created_at": project["created_at"],
@@ -108,6 +113,27 @@ def test_project_list_and_detail(uploader_client: TestClient, admin_client: Test
     assert [p["slug"] for p in admin_client.get("/api/me").json()["projects"]] == listed
 
 
+def test_project_grid_setting(new_client, uploader_client: TestClient):
+    boss = new_client("boss", "admin", "default")
+    grid = {"rows": "task", "cols": "model"}
+    saved = boss.patch("/api/projects/default", json={"settings": {"grid": grid}})
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["settings"]["grid"] == grid and saved.json()["settings"]["repo_role"] == "uploader"
+    # any member reads it (the run page lays out its grid with it)
+    assert uploader_client.get("/api/projects/default").json()["settings"]["grid"] == grid
+    for bad in (
+        {"rows": "task", "cols": "task"},
+        {"rows": "task"},
+        {"rows": "solver", "cols": "model"},
+        {"rows": "task", "cols": "model", "extra": 1},
+    ):
+        refused = boss.patch("/api/projects/default", json={"settings": {"grid": bad}})
+        assert refused.status_code == 422 and "settings.grid" in refused.json()["detail"], bad
+    assert boss.get("/api/projects/default").json()["settings"]["grid"] == grid
+    reset = boss.patch("/api/projects/default", json={"settings": {"grid": None}})
+    assert reset.json()["settings"]["grid"] is None
+
+
 def test_project_settings(new_client, admin_client: TestClient):
     boss = new_client("boss", "admin", "default")
     member = new_client("mia", "uploader", "default")
@@ -119,7 +145,12 @@ def test_project_settings(new_client, admin_client: TestClient):
     assert changed.status_code == 200, changed.text
     assert changed.json()["name"] == "Default team" and changed.json()["settings"]["repo_role"] == "viewer"
     more = boss.patch("/api/projects/default", json={"settings": {"repo_admins_are_admins": True}}).json()
-    assert more["settings"] == {"repo_role": "viewer", "repo_admins_are_admins": True, "default_branch": None}
+    assert more["settings"] == {
+        "repo_role": "viewer",
+        "repo_admins_are_admins": True,
+        "default_branch": None,
+        "grid": None,
+    }
     typo = boss.patch("/api/projects/default", json={"settings": {"repo_rol": "viewer"}})
     assert typo.status_code == 422 and "repo_rol" in typo.json()["detail"]
     bad = boss.patch("/api/projects/default", json={"settings": {"repo_role": "admin"}})

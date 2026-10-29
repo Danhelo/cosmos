@@ -1,23 +1,25 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Link, useParams } from "react-router-dom";
-import { api, ApiError, type Finding, type RunDetail, type RunLayout, type SampleSummary } from "../api";
+import { api, ApiError, type Finding, type GridSettings, type RunDetail, type RunLayout, type SampleSummary } from "../api";
 import { Counts, RunStatusBadge } from "../components/Badges";
 import { Comments } from "../components/Comments";
 import { ProjectCrumb } from "../components/Projects";
 import { Async, Empty, ErrorBox } from "../components/States";
 import { useAsync, useDocumentTitle, useEnterProject, useMe } from "../hooks";
-import { adapterBadges, gridLabels, limitLabel } from "../lib/adapters";
+import { adapterBadges, chipNames, gridAxes, gridValue, limitLabel } from "../lib/adapters";
 import { formatBytes, formatDate, plural, pretty, truncate } from "../lib/format";
 import { projectPath } from "../lib/projects";
 import { provenance } from "../lib/provenance";
 import { breakable } from "../lib/wrap";
 
 /** One sample in a grid cell. ma-auto-evals cells hold epochs (with branches and ops); any other run's
- * cells hold a task's samples, named by their id. */
-function SampleChip({ s, generic, epochs }: { s: SampleSummary; generic: boolean; epochs: boolean }) {
-  const title = `${s.sample_id} epoch ${s.epoch}${s.error ? `: ${s.error}` : ""}${s.limit_hit ? ` (stopped: ${limitLabel(s.limit_hit)})` : ""}`;
+ * cells hold a task's samples, named by their id. On a project's own grid a chip also names the scenario
+ * or condition the axes do not show. */
+function SampleChip({ s, generic, epochs, names }: { s: SampleSummary; generic: boolean; epochs: boolean; names: string[] }) {
+  const title = `${s.scenario} / ${s.condition}: ${s.sample_id} epoch ${s.epoch}${s.error ? `: ${s.error}` : ""}${s.limit_hit ? ` (stopped: ${limitLabel(s.limit_hit)})` : ""}`;
   return (
     <Link to={`/samples/${s.id}`} className={`sample-chip${s.error ? " sample-error" : ""}${s.limit_hit ? " sample-limit" : ""}`} title={title}>
+      {names.length ? <span className="mono chip-names">{truncate(names.join(" · "), 28)}</span> : null}
       {generic ? (
         <>
           <span className="mono">{truncate(s.sample_id, 18)}</span>
@@ -32,24 +34,26 @@ function SampleChip({ s, generic, epochs }: { s: SampleSummary; generic: boolean
   );
 }
 
-function SampleGrid({ samples, layout }: { samples: SampleSummary[]; layout?: RunLayout }) {
+function SampleGrid({ samples, layout, grid }: { samples: SampleSummary[]; layout?: RunLayout; grid?: GridSettings | null }) {
   if (!samples.length) return <Empty title="This run has no samples." />;
-  const labels = gridLabels(layout);
-  const generic = labels.rows !== "Scenario";
+  const axes = gridAxes(layout, grid);
+  const generic = layout === "inspect" || layout === "single";
   const epochs = samples.some((s) => s.epoch > 1);
-  const scenarios = [...new Set(samples.map((s) => s.scenario))].sort();
-  const conditions = [...new Set(samples.map((s) => s.condition))].sort((a, b) => (a === "baseline" ? -1 : b === "baseline" ? 1 : a.localeCompare(b)));
-  const cell = (scenario: string, condition: string) =>
-    samples.filter((s) => s.scenario === scenario && s.condition === condition).sort((a, b) => a.epoch - b.epoch || a.sample_id.localeCompare(b.sample_id));
+  const rows = [...new Set(samples.map((s) => gridValue(s, axes.rows.key)))].sort();
+  const cols = [...new Set(samples.map((s) => gridValue(s, axes.cols.key)))].sort((a, b) => (a === "baseline" ? -1 : b === "baseline" ? 1 : a.localeCompare(b)));
+  const cell = (row: string, col: string) =>
+    samples
+      .filter((s) => gridValue(s, axes.rows.key) === row && gridValue(s, axes.cols.key) === col)
+      .sort((a, b) => a.scenario.localeCompare(b.scenario) || a.condition.localeCompare(b.condition) || a.epoch - b.epoch || a.sample_id.localeCompare(b.sample_id));
   return (
     <div className="table-wrap">
       <table className="table grid-table">
         <thead>
           <tr>
             <th scope="col" className="grid-corner">
-              {labels.rows} <span className="muted">×</span> {labels.cols}
+              {axes.rows.label} <span className="muted">×</span> {axes.cols.label}
             </th>
-            {conditions.map((c) => (
+            {cols.map((c) => (
               <th scope="col" key={c}>
                 {breakable(c)}
               </th>
@@ -57,18 +61,18 @@ function SampleGrid({ samples, layout }: { samples: SampleSummary[]; layout?: Ru
           </tr>
         </thead>
         <tbody>
-          {scenarios.map((scenario) => (
-            <tr key={scenario}>
+          {rows.map((row) => (
+            <tr key={row}>
               <th scope="row" className="mono">
-                {breakable(scenario)}
+                {breakable(row)}
               </th>
-              {conditions.map((condition) => (
-                <td key={condition}>
+              {cols.map((col) => (
+                <td key={col}>
                   <div className="sample-chips">
-                    {cell(scenario, condition).map((s) => (
-                      <SampleChip key={s.id} s={s} generic={generic} epochs={epochs} />
+                    {cell(row, col).map((s) => (
+                      <SampleChip key={s.id} s={s} generic={generic} epochs={epochs} names={axes.custom ? chipNames(s, axes) : []} />
                     ))}
-                    {!cell(scenario, condition).length ? <span className="muted">–</span> : null}
+                    {!cell(row, col).length ? <span className="muted">–</span> : null}
                   </div>
                 </td>
               ))}
@@ -176,6 +180,10 @@ function PinButton({ run, onChange }: { run: RunDetail; onChange: () => void }) 
 function RunBody({ run, reload }: { run: RunDetail; reload: () => void }) {
   const me = useMe();
   useEnterProject(run.project);
+  // The project's grid (settings.grid), else the run layout's; a project that cannot be read keeps the default.
+  const project = useAsync(() => api.project(run.project), [run.project]);
+  const grid = project.data?.settings.grid ?? null;
+  const axes = gridAxes(run.layout, grid);
   const runs = (query = "") => projectPath(run.project, query);
   const pending = run.status !== "ready" && run.status !== "failed";
   const stalled = pending && Boolean(run.stalled);
@@ -273,12 +281,16 @@ function RunBody({ run, reload }: { run: RunDetail; reload: () => void }) {
             {run.samples.length ? (
               <span className="muted small">
                 {plural(run.samples.length, "sample")} ·{" "}
-                {gridLabels(run.layout).rows === "Scenario" ? "each cell: epoch, branches, ops applied/rejected" : `${gridLabels(run.layout).rows.toLowerCase()} × ${gridLabels(run.layout).cols.toLowerCase()}; each cell: its samples`}
+                {!axes.custom && (run.layout ?? "mae") === "mae" ? "each cell: epoch, branches, ops applied/rejected" : `${axes.rows.label.toLowerCase()} × ${axes.cols.label.toLowerCase()}; each cell: its samples`}
               </span>
             ) : null}
           </h2>
           {run.status === "ready" ? (
-            <SampleGrid samples={run.samples} layout={run.layout} />
+            project.loading && !project.data ? (
+              <p className="muted small">Loading the grid…</p>
+            ) : (
+              <SampleGrid samples={run.samples} layout={run.layout} grid={grid} />
+            )
           ) : (
             <p className="muted small">
               {run.status === "failed" ? "No samples: the run could not be parsed. The uploaded files are kept." : stalled ? "No samples: the upload never finished." : "Samples appear once parsing finishes."}

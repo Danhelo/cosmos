@@ -1,10 +1,11 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { NavLink, useNavigate, useParams } from "react-router-dom";
-import { api, type ProjectDetail, type ProjectMember, type Role } from "../api";
+import { api, type GridKey, type GridSettings, type ProjectDetail, type ProjectMember, type Role } from "../api";
 import { Feedback, ReadOnly, useAction } from "../components/Forms";
 import { ProjectAvatar, RoleBadge, UsageBar } from "../components/Projects";
 import { Async, Empty } from "../components/States";
 import { useAsync, useDocumentTitle, useMe, useReloadMe } from "../hooks";
+import { GRID_KEYS, gridLabel } from "../lib/adapters";
 import { formatBytes, formatDate, plural, timeAgo } from "../lib/format";
 import { bytesToGb, gbToBytes, hasRole, isSiteAdmin, normalizeRepo, projectPath, ROLES } from "../lib/projects";
 
@@ -27,14 +28,22 @@ function GeneralTab({ project, admin, onSaved }: { project: ProjectDetail; admin
   const [repoRole, setRepoRole] = useState(project.settings.repo_role);
   const [repoAdmins, setRepoAdmins] = useState(project.settings.repo_admins_are_admins);
   const [branch, setBranch] = useState(project.settings.default_branch ?? "");
+  const [gridRows, setGridRows] = useState<GridKey | "">(project.settings.grid?.rows ?? "");
+  const [gridCols, setGridCols] = useState<GridKey | "">(project.settings.grid?.cols ?? "");
   const save = useAction();
   const remove = useAction();
+  // Both axes chosen: the project's grid; either left on the default: every run keeps its layout's grid.
+  const grid: GridSettings | null = gridRows && gridCols ? { rows: gridRows, cols: gridCols } : null;
+  const gridClash = grid !== null && grid.rows === grid.cols;
+  const savedGrid = project.settings.grid ?? null;
   const changed =
     name.trim() !== project.name ||
     description.trim() !== project.description ||
     repoRole !== project.settings.repo_role ||
     repoAdmins !== project.settings.repo_admins_are_admins ||
-    (branch.trim() || null) !== project.settings.default_branch;
+    (branch.trim() || null) !== project.settings.default_branch ||
+    grid?.rows !== savedGrid?.rows ||
+    grid?.cols !== savedGrid?.cols;
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -43,7 +52,7 @@ function GeneralTab({ project, admin, onSaved }: { project: ProjectDetail; admin
         api.patchProject(project.slug, {
           name: name.trim(),
           description: description.trim(),
-          settings: { repo_role: repoRole, repo_admins_are_admins: repoAdmins, default_branch: branch.trim() || null },
+          settings: { repo_role: repoRole, repo_admins_are_admins: repoAdmins, default_branch: branch.trim() || null, grid },
         }),
       "Saved.",
     );
@@ -97,9 +106,40 @@ function GeneralTab({ project, admin, onSaved }: { project: ProjectDetail; admin
             Repository admins become project admins
           </label>
         </fieldset>
+        <h3 className="sub-heading">Run grid</h3>
+        <p className="muted small">
+          How a run page groups its samples. By default ma-auto-evals runs show Scenario × Condition and other Inspect runs Task × Model; choose both
+          axes to use one grid for every run of the project.
+        </p>
+        <fieldset disabled={!admin || save.busy} className="form-grid">
+          <label className="form-row">
+            <span className="form-label">Rows</span>
+            <select value={gridRows} onChange={(e) => setGridRows(e.target.value as GridKey | "")}>
+              <option value="">the run's default</option>
+              {GRID_KEYS.map((key) => (
+                <option key={key} value={key}>
+                  {gridLabel(key)}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="form-row">
+            <span className="form-label">Columns</span>
+            <select value={gridCols} onChange={(e) => setGridCols(e.target.value as GridKey | "")}>
+              <option value="">the run's default</option>
+              {GRID_KEYS.map((key) => (
+                <option key={key} value={key}>
+                  {gridLabel(key)}
+                </option>
+              ))}
+            </select>
+          </label>
+          {gridClash ? <p className="form-row-wide error-text small">Rows and columns must group by different things.</p> : null}
+          {!gridClash && Boolean(gridRows) !== Boolean(gridCols) ? <p className="form-row-wide muted small">Choose both axes, or the runs keep their default grid.</p> : null}
+        </fieldset>
         {admin ? (
           <div className="form-actions">
-            <button type="submit" className="btn btn-primary btn-small" disabled={!changed || save.busy || !name.trim()}>
+            <button type="submit" className="btn btn-primary btn-small" disabled={!changed || save.busy || !name.trim() || gridClash}>
               {save.busy ? "Saving…" : "Save changes"}
             </button>
             <Feedback error={save.error} done={save.done} />

@@ -457,7 +457,7 @@ New endpoints (all need a login; `member` = can open the project):
 | GET `/api/projects` | any user | | `{items:[ProjectSummary]}`, oldest first |
 | POST `/api/projects` | site admin | `{slug, name, description?, repos?:[full_name] (≤20), quota_bytes?}` | 201 `ProjectDetail`; the caller is the first admin (an `invite` member row, so they keep it without the site role) |
 | GET `/api/projects/{slug}` | member | | `ProjectDetail` |
-| PATCH `/api/projects/{slug}` | project admin | `{name?, description?, settings?, quota_bytes?}` | `ProjectDetail`; `settings` is merged and unknown keys are 422 (a new `repo_role` or `repo_admins_are_admins` re-derives the repo members' roles); `quota_bytes` (null = server default, 0 = unlimited) is site-admin only (403) |
+| PATCH `/api/projects/{slug}` | project admin | `{name?, description?, settings?, quota_bytes?}` | `ProjectDetail`; `settings` is merged and unknown keys are 422 (a new `repo_role` or `repo_admins_are_admins` re-derives the repo members' roles; a `grid` whose `rows` and `cols` are the same key, or not one of `scenario`, `condition`, `task`, `model`, is 422); `quota_bytes` (null = server default, 0 = unlimited) is site-admin only (403) |
 | DELETE `/api/projects/{slug}` | site admin | | 204; soft delete (the project and its runs disappear; purged by `cosmos compact` after 30 days) |
 | GET `/api/projects/{slug}/members` | member | | `{items:[Member], invites:[Invite]}` (open invites only) |
 | POST `/api/projects/{slug}/invites` | project admin | `{github_login, role=viewer}` | 201 `Invite`; someone who has signed in before gets the role at once (the invite is accepted), others when they first sign in; inviting again changes the role |
@@ -473,7 +473,8 @@ New endpoints (all need a login; `member` = can open the project):
 
 Shapes: `ProjectSummary {slug, name, description, role (the caller's), runs, last_run_at, bytes, url}` (`url` =
 `{PUBLIC_URL}/p/{slug}`); `ProjectDetail` = summary + `{repos:[Repo], settings:{repo_role,
-repo_admins_are_admins, default_branch}, quota_bytes, effective_quota_bytes (null = unlimited), created_at}`;
+repo_admins_are_admins, default_branch, grid}, quota_bytes, effective_quota_bytes (null = unlimited),
+created_at}`, where `grid` is null or `{rows, cols}` (the run page grid, see "Inspect ingest");
 `Repo {full_name, default_branch, active, app_installed, added_at}`; `Member {user:{id, login, name,
 avatar_url}, role, source, checked_at, created_at}`; `Invite {id, github_login, role, invited_by (login),
 created_at, accepted_at}`; `ProjectRequest {id, slug, name, description, repos, reason, status,
@@ -705,10 +706,14 @@ behaviour.
   changes left out. The `info` timeline reads the same way, one row per event (`info · <source> ·
   <summary>`), its header counting events.
 - Run page and runs list: adapter badges; the samples grid is "Task × Model" for `inspect` and `single` runs
-  ("Scenario × Condition" for `mae`); the runs list (`/p/:project`) filters by framework (`?adapter=`).
-  Sample page: a badge for the limit that stopped the sample. The spec's per-project grid labels
-  (`settings.grid`) are not built yet: the grid follows the run's layout, and project settings refuse `grid`
-  as an unknown key.
+  ("Scenario × Condition" for `mae`), both grouping by the samples' `scenario` and `condition`, unless the
+  project sets `settings.grid = {rows, cols}`: two different keys of `scenario`, `condition`, `task` (the
+  sample's `facets.task`) and `model` (`facets.model`; a sample parsed before adapters has no facets, so its
+  `scenario` and `condition` stand in). That grid applies to every run of the project; a chip then also names
+  the scenario or condition the axes do not show, unless an axis already says it. Project admins choose it on
+  the General settings tab ("Run grid"); leaving either axis on the run's default keeps the layout's grid. The
+  runs list's scenario and condition counts are unchanged. The runs list (`/p/:project`) filters by framework
+  (`?adapter=`). Sample page: a badge for the limit that stopped the sample.
 
 ### Fixtures and checks
 

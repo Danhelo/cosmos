@@ -21,7 +21,7 @@ from datetime import UTC, datetime
 from typing import Any, Literal
 
 from fastapi import HTTPException
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 from sqlalchemy import func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
@@ -55,6 +55,26 @@ def utcnow() -> datetime:
     return datetime.now(UTC)
 
 
+GridKey = Literal["scenario", "condition", "task", "model"]
+"""What a run page grid can group samples by: their names, or the task and model they ran
+(`SampleSummary.facets`)."""
+
+
+class GridSettings(BaseModel):
+    """The run page's sample grid (docs/specs/03-inspect-ingest.md): its rows and its columns."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    rows: GridKey
+    cols: GridKey
+
+    @model_validator(mode="after")
+    def _two_keys(self) -> GridSettings:
+        if self.rows == self.cols:
+            raise ValueError("rows and cols must group by different keys")
+        return self
+
+
 class ProjectSettings(BaseModel):
     """`projects.settings`. Later specs add their own keys; unknown keys are refused so typos show."""
 
@@ -66,6 +86,9 @@ class ProjectSettings(BaseModel):
     """Repo admins become project admins."""
     default_branch: str | None = Field(None, min_length=1, max_length=255)
     """Overrides the repos' default branch (used by run health, docs/specs/06-health.md)."""
+    grid: GridSettings | None = None
+    """The run page grid of every run in the project; None: the run layout's (Scenario x Condition for
+    ma-auto-evals runs, Task x Model for other Inspect logs)."""
 
 
 def project_settings(project: Project) -> ProjectSettings:

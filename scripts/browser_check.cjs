@@ -388,6 +388,23 @@ async function swarm(page, ids) {
   await settle(page, ".grid-table");
   const corner = (await page.locator(".grid-corner").innerText()).replace(/\s+/g, " ").trim();
   if (corner !== "Task × Model") throw new Error(`Inspect run grid is labelled ${corner}`);
+
+  // The project's own grid (settings.grid) replaces the layout's on every run of the project.
+  const patchGrid = async (grid) => {
+    const r = await page.context().request.patch(`${BASE}/api/projects/${ids.project}`, { data: { settings: { grid } }, headers: { Origin: BASE } });
+    if (!r.ok()) throw new Error(`PATCH settings.grid -> ${r.status()}`);
+  };
+  await patchGrid({ rows: "model", cols: "task" });
+  try {
+    await page.reload();
+    await settle(page, ".grid-table");
+    const custom = (await page.locator(".grid-corner").innerText()).replace(/\s+/g, " ").trim();
+    if (custom !== "Model × Task") throw new Error(`with settings.grid the Inspect run grid is labelled ${custom}`);
+    const rows = await page.locator(".grid-table tbody th").allInnerTexts();
+    if (!rows.length || !rows.every((row) => row.includes("/"))) throw new Error(`the grid's rows are not full model names: ${rows.join(", ")}`);
+  } finally {
+    await patchGrid(null);
+  }
 }
 
 // Phones: the samples grid wraps scenario names between segments, never mid-word, and the page does not

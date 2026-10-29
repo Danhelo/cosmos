@@ -611,7 +611,7 @@ export interface MockProject {
   deleted?: boolean;
 }
 
-const projectSettings = (repo_role: ProjectSettings["repo_role"] = "viewer"): ProjectSettings => ({ repo_role, repo_admins_are_admins: true, default_branch: null });
+const projectSettings = (repo_role: ProjectSettings["repo_role"] = "viewer"): ProjectSettings => ({ repo_role, repo_admins_are_admins: true, default_branch: null, grid: null });
 
 export const projects: MockProject[] = [
   {

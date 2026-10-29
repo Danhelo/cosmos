@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Agent } from "../api";
-import { adapterBadges, adapterLabel, formatMetric, gridLabels, hasChannelPosts, isAudited, isLegacy, limitLabel, metricGroups, pickView, statusTone, transcriptViews } from "./adapters";
+import { adapterBadges, adapterLabel, chipNames, formatMetric, gridAxes, gridLabels, gridValue, hasChannelPosts, isAudited, isLegacy, limitLabel, metricGroups, pickView, statusTone, transcriptViews } from "./adapters";
 
 const agent = (name: string, extra: Partial<Agent> = {}): Agent => ({ name, role: "member", model: null, ...extra });
 
@@ -34,6 +34,44 @@ describe("adapter badges", () => {
     expect(gridLabels(undefined)).toEqual({ rows: "Scenario", cols: "Condition" });
     expect(gridLabels("inspect")).toEqual({ rows: "Task", cols: "Model" });
     expect(gridLabels("single")).toEqual({ rows: "Task", cols: "Model" });
+  });
+
+  it("lays the grid out by the project's settings.grid when it names two different keys", () => {
+    expect(gridLabels("mae", { rows: "task", cols: "model" })).toEqual({ rows: "Task", cols: "Model" });
+    expect(gridLabels("inspect", { rows: "model", cols: "scenario" })).toEqual({ rows: "Model", cols: "Scenario" });
+    expect(gridAxes("mae", { rows: "scenario", cols: "model" })).toEqual({
+      rows: { key: "scenario", label: "Scenario" },
+      cols: { key: "model", label: "Model" },
+      custom: true,
+    });
+    // no grid, or one the server would refuse: the layout's own (which groups by the names)
+    for (const grid of [null, undefined, { rows: "task", cols: "task" } as const]) {
+      expect(gridAxes("inspect", grid)).toEqual({ rows: { key: "scenario", label: "Task" }, cols: { key: "condition", label: "Model" }, custom: false });
+    }
+  });
+
+  it("reads a sample's value on each grid key, falling back to its names before adapters", () => {
+    const sample = { scenario: "release_team", condition: "l1", task: "orbit_audit_task", facets: { task: "release_team", model: "openrouter/a/model-x" } };
+    expect(gridValue(sample, "scenario")).toBe("release_team");
+    expect(gridValue(sample, "condition")).toBe("l1");
+    expect(gridValue(sample, "task")).toBe("release_team");
+    expect(gridValue(sample, "model")).toBe("openrouter/a/model-x");
+    const legacy = { scenario: "capitals", condition: "beta", task: undefined, facets: undefined };
+    expect(gridValue(legacy, "task")).toBe("capitals");
+    expect(gridValue(legacy, "model")).toBe("beta");
+    expect(gridValue({ ...legacy, task: "capitals_task" }, "task")).toBe("capitals_task");
+  });
+
+  it("names on a chip the scenario or condition its grid does not show, unless the axes already say it", () => {
+    const axes = (rows: "scenario" | "condition" | "task" | "model", cols: "scenario" | "condition" | "task" | "model") => gridAxes("mae", { rows, cols });
+    const sample = { scenario: "release_team", condition: "l1", task: "release_team", facets: { task: "release_team", model: "mockllm/alpha" } };
+    expect(chipNames(sample, axes("scenario", "model"))).toEqual(["l1"]);
+    expect(chipNames(sample, axes("task", "model"))).toEqual(["l1"]);
+    expect(chipNames(sample, axes("condition", "model"))).toEqual(["release_team"]);
+    expect(chipNames(sample, axes("scenario", "condition"))).toEqual([]);
+    // an Inspect sample's condition is its model's short name: the model column says it already
+    expect(chipNames({ ...sample, condition: "alpha" }, axes("task", "model"))).toEqual([]);
+    expect(chipNames({ ...sample, scenario: "other" }, axes("task", "model"))).toEqual(["other", "l1"]);
   });
 });
 

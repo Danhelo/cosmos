@@ -1,5 +1,5 @@
 // In-browser stand-in for the cosmos API, used when VITE_MOCK=1.
-import { ApiError, type AuditRow, type Comment, type DiffRow, type Message, type ProjectCreate, type ProjectSettings, type RequestStatus, type Role, type RunSummary } from "../api";
+import { ApiError, type AuditRow, type Comment, type DiffRow, type GridKey, type GridSettings, type Message, type ProjectCreate, type ProjectSettings, type RequestStatus, type Role, type RunSummary } from "../api";
 import { rowStatus } from "../lib/diff";
 import { normalizeRepo, slugProblem } from "../lib/projects";
 import * as fx from "./fixtures";
@@ -184,7 +184,7 @@ function createProject(body: ProjectCreate & { quota_bytes?: number | null }, ad
     name: body.name.trim(),
     description: (body.description ?? "").trim(),
     repos: repos.map((full_name) => ({ full_name, default_branch: "main", active: true, app_installed: false, added_at: now() })),
-    settings: { repo_role: "viewer", repo_admins_are_admins: true, default_branch: null },
+    settings: { repo_role: "viewer", repo_admins_are_admins: true, default_branch: null, grid: null },
     quota_bytes: body.quota_bytes ?? null,
     created_at: now(),
   };
@@ -192,6 +192,14 @@ function createProject(body: ProjectCreate & { quota_bytes?: number | null }, ad
   fx.members[slug] = [{ user: admin, role: "admin", source: "invite", checked_at: null, created_at: now() }];
   fx.invites[slug] = [];
   return row;
+}
+
+/** As the server's GridSettings: two different keys of the four, and nothing else. */
+function checkGrid(grid: GridSettings) {
+  const keys: GridKey[] = ["scenario", "condition", "task", "model"];
+  if (Object.keys(grid).some((key) => key !== "rows" && key !== "cols")) fail(422, "settings.grid: extra inputs are not permitted");
+  if (!keys.includes(grid.rows) || !keys.includes(grid.cols)) fail(422, `settings.grid: rows and cols are each one of ${keys.join(", ")}`);
+  if (grid.rows === grid.cols) fail(422, "settings.grid: rows and cols must group by different keys");
 }
 
 function pendingRequest(id: string) {
@@ -219,6 +227,7 @@ const routes: [string, RegExp, Handler][] = [
       const patch = body as { name?: string; description?: string; settings?: Partial<ProjectSettings>; quota_bytes?: number | null };
       if (patch.name !== undefined) row.name = patch.name.trim() || fail(422, "the name cannot be empty");
       if (patch.description !== undefined) row.description = patch.description.trim();
+      if (patch.settings?.grid) checkGrid(patch.settings.grid);
       if (patch.settings) row.settings = { ...row.settings, ...patch.settings };
       if ("quota_bytes" in patch) row.quota_bytes = patch.quota_bytes ?? null;
       return fx.projectDetail(row);

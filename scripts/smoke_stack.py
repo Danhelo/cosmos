@@ -441,6 +441,17 @@ def check_projects(
     )
     r = admin.patch(f"/api/projects/{beta}", json={"settings": {"nope": 1}})
     smoke.status(r, 422, "an unknown setting is a 422")
+    grid = {"rows": "task", "cols": "model"}
+    r = admin.patch(f"/api/projects/{beta}", json={"settings": {"grid": grid}})
+    smoke.check(
+        r.status_code == 200 and r.json()["settings"]["grid"] == grid, "PATCH settings.grid", r.text[:200]
+    )
+    r = admin.patch(f"/api/projects/{beta}", json={"settings": {"grid": {"rows": "task", "cols": "task"}}})
+    smoke.status(r, 422, "a grid with the same rows and cols is a 422")
+    r = admin.patch(f"/api/projects/{beta}", json={"settings": {"grid": None}})
+    smoke.check(
+        r.status_code == 200 and r.json()["settings"]["grid"] is None, "reset settings.grid", r.text[:200]
+    )
     repo = f"smoke-org/{beta}"
     r = admin.post(f"/api/projects/{beta}/repos", json={"full_name": repo})
     smoke.check(
