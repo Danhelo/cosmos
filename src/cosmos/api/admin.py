@@ -1,4 +1,4 @@
-"""Admin endpoints: storage stats and user management."""
+"""Site admin endpoints: storage stats (per project too) and user management."""
 
 from __future__ import annotations
 
@@ -10,9 +10,10 @@ from pydantic import BaseModel
 from sqlalchemy import func, select
 
 from cosmos.api.uploads import disk_usage
-from cosmos.auth import AdminUser, SettingsDep, revoke_access, utcnow
+from cosmos.auth import SettingsDep, SiteAdmin, revoke_access, utcnow
 from cosmos.db import DbSession
-from cosmos.models import Blob, Run, User
+from cosmos.models import Blob, Project, ProjectMember, Run, User
+from cosmos.projects import effective_quota, is_site_admin, project_counts, usage_bytes
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
 
@@ -21,21 +22,35 @@ PER_RUN_LIMIT = 500
 
 
 class UserPatch(BaseModel):
-    role: Literal["viewer", "uploader", "admin"] | None = None
+    role: Literal["user", "site_admin"] | None = None
     disabled: bool | None = None
 
 
-def _user_json(user: User) -> dict:
+def _user_json(user: User, site_admin: bool, memberships: list[dict]) -> dict:
     return {
         "id": user.id,
         "login": user.login,
         "name": user.name,
         "avatar_url": user.avatar_url,
-        "role": user.role,
+        "role": "site_admin" if site_admin else "user",
         "disabled": user.disabled,
         "created_at": user.created_at,
         "access_checked_at": user.access_checked_at,
+        "projects": memberships,
     }
+
+
+def _memberships(db: DbSession, user_ids: list[int]) -> dict[int, list[dict]]:
+    rows = db.execute(
+        select(ProjectMember.user_id, Project.slug, ProjectMember.role, ProjectMember.source)
+        .join(Project, Project.id == ProjectMember.project_id)
+        .where(ProjectMember.user_id.in_(user_ids), Project.deleted_at.is_(None))
+        .order_by(Project.slug)
+    )
+    found: dict[int, list[dict]] = {}
+    for user_id, slug, role, source in rows:
+        found.setdefault(user_id, []).append({"slug": slug, "role": role, "source": source})
+    return found
 
 
 def projected_months_to_warn(used: int, total: int, warn_pct: float, bytes_per_month: int) -> float | None:
@@ -49,18 +64,24 @@ def projected_months_to_warn(used: int, total: int, warn_pct: float, bytes_per_m
 
 
 @router.get("/stats")
-def stats(_: AdminUser, db: DbSession, settings: SettingsDep) -> dict:
+def stats(_: SiteAdmin, db: DbSession, settings: SettingsDep) -> dict:
     stored = Blob.storage_key.is_not(None)
     blobs_bytes = db.scalar(select(func.coalesce(func.sum(Blob.size), 0)).where(stored))
     since = utcnow() - timedelta(days=GROWTH_WINDOW_DAYS)
     growth = db.scalar(select(func.coalesce(func.sum(Blob.size), 0)).where(stored, Blob.created_at >= since))
-    runs = db.scalar(select(func.count()).select_from(Run).where(Run.deleted_at.is_(None)))
+    live = Run.deleted_at.is_(None), Run.project.has(Project.deleted_at.is_(None))
+    runs = db.scalar(select(func.count()).select_from(Run).where(*live))
     per_run = db.execute(
-        select(Run.slug, Run.bytes)
-        .where(Run.deleted_at.is_(None))
+        select(Run.slug, Project.slug, Run.bytes)
+        .join(Project, Project.id == Run.project_id)
+        .where(*live)
         .order_by(Run.bytes.desc(), Run.id.desc())
         .limit(PER_RUN_LIMIT)
     )
+    projects = list(db.scalars(select(Project).where(Project.deleted_at.is_(None)).order_by(Project.slug)))
+    ids = [p.id for p in projects]
+    usage = usage_bytes(db, ids)
+    counts = project_counts(db, ids)
     disk = disk_usage(settings.blob_dir)
     return {
         "runs": runs,
@@ -71,27 +92,42 @@ def stats(_: AdminUser, db: DbSession, settings: SettingsDep) -> dict:
         "projected_months_to_warn": projected_months_to_warn(
             disk.used, disk.total, settings.disk_warn_pct, int(growth or 0) * 30 // GROWTH_WINDOW_DAYS
         ),
-        "per_run": [{"slug": slug, "bytes": size} for slug, size in per_run],
+        "per_run": [{"slug": slug, "project": project, "bytes": size} for slug, project, size in per_run],
+        "per_project": [
+            {
+                "slug": p.slug,
+                "name": p.name,
+                "bytes": usage.get(p.id, 0),
+                "runs": counts.get(p.id, (0, None))[0],
+                "quota_bytes": effective_quota(settings, p),
+            }
+            for p in projects
+        ],
     }
 
 
 @router.get("/users")
-def list_users(_: AdminUser, db: DbSession) -> dict:
-    return {"items": [_user_json(u) for u in db.scalars(select(User).order_by(User.login))]}
+def list_users(_: SiteAdmin, db: DbSession, settings: SettingsDep) -> dict:
+    users = list(db.scalars(select(User).order_by(User.login)))
+    memberships = _memberships(db, [u.id for u in users])
+    return {"items": [_user_json(u, is_site_admin(settings, u), memberships.get(u.id, [])) for u in users]}
 
 
 @router.patch("/users/{user_id}")
-def patch_user(user_id: int, body: UserPatch, admin: AdminUser, db: DbSession) -> dict:
+def patch_user(user_id: int, body: UserPatch, admin: SiteAdmin, db: DbSession, settings: SettingsDep) -> dict:
     user = db.get(User, user_id)
     if user is None:
         raise HTTPException(404, "user not found")
-    if user.id == admin.id and (body.disabled or (body.role is not None and body.role != "admin")):
-        raise HTTPException(400, "admins cannot demote or disable themselves")
+    if user.id == admin.user.id and (body.disabled or body.role == "user"):
+        raise HTTPException(400, "site admins cannot demote or disable themselves")
     if body.role is not None:
+        if body.role == "user" and user.login.lower() in settings.admin_login_set:
+            raise HTTPException(400, f"{user.login} is a site admin through COSMOS_ADMIN_LOGINS")
         user.role = body.role
     if body.disabled is not None:
         user.disabled = body.disabled
         if body.disabled:
             revoke_access(db, user)
     db.commit()
-    return _user_json(user)
+    memberships = _memberships(db, [user.id])
+    return _user_json(user, is_site_admin(settings, user), memberships.get(user.id, []))

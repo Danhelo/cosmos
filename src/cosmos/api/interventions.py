@@ -1,7 +1,7 @@
 """Intervention audit across runs, with facet counts.
 
 Each facet is counted with every filter applied except its own, so the counts show what picking
-another value of that facet would give.
+another value of that facet would give. Only projects the caller can open are counted.
 """
 
 from __future__ import annotations
@@ -11,7 +11,7 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Query
 from sqlalchemy import ColumnElement, Select, func, or_, select
 
-from cosmos.api.deps import CurrentUser, DbSession
+from cosmos.api.deps import CallerDep, DbSession
 from cosmos.api.shapes import MAX_LIMIT, intervention_json
 from cosmos.models import Commit, Intervention, Run, Sample
 
@@ -40,8 +40,9 @@ def _facet_key(value: Any) -> str:
 
 @router.get("/api/interventions")
 def list_interventions(
-    _: CurrentUser,
+    caller: CallerDep,
     db: DbSession,
+    project: str | None = None,
     run: str | None = None,
     pr: int | None = None,
     sha: str | None = None,
@@ -55,7 +56,7 @@ def list_interventions(
     limit: Annotated[int, Query(ge=1, le=MAX_LIMIT)] = 100,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> dict:
-    common: list[ColumnElement[bool]] = []
+    common: list[ColumnElement[bool]] = [Run.project_id.in_(caller.scope(project))]
     if not include_replayed:
         common.append(Intervention.replayed.is_(False))
     if run:
@@ -74,7 +75,14 @@ def list_interventions(
     where = [*common, *facet_filters.values()]
     rows_query = _joined(
         select(
-            Intervention, Run.slug, Sample.id, Sample.scenario, Sample.condition, Sample.epoch, Sample.seat
+            Intervention,
+            Run.project_id,
+            Run.slug,
+            Sample.id,
+            Sample.scenario,
+            Sample.condition,
+            Sample.epoch,
+            Sample.seat,
         )
     ).where(*where)
     total = db.scalar(_joined(select(func.count(Intervention.id))).where(*where))
@@ -96,6 +104,7 @@ def list_interventions(
     items = [
         {
             **intervention_json(record),
+            "project": caller.slug(project_id),
             "run_slug": slug,
             "sample_id": sample_id,
             "scenario": sample_scenario,
@@ -103,7 +112,7 @@ def list_interventions(
             "epoch": epoch,
             "seat": seat,
         }
-        for record, slug, sample_id, sample_scenario, sample_condition, epoch, seat in rows
+        for record, project_id, slug, sample_id, sample_scenario, sample_condition, epoch, seat in rows
     ]
 
     facets: dict[str, dict[str, int]] = {}

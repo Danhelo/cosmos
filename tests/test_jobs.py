@@ -12,7 +12,7 @@ from cosmos.models import Base, Job, Run
 
 
 def make_run(db: Session, slug: str) -> Run:
-    run = Run(slug=slug, name=slug, status="queued", manifest={})
+    run = Run(slug=slug, name=slug, status="queued", manifest={}, project_id=1)
     db.add(run)
     db.commit()
     return run

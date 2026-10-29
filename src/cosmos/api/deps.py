@@ -2,12 +2,14 @@
 
 Prefer the `Annotated` aliases in handler signatures:
 
-    from cosmos.api.deps import AdminUser, BlobStoreDep, CurrentUser, DbSession, SettingsDep
+    from cosmos.api.deps import BlobStoreDep, CallerDep, DbSession, SettingsDep
 
     @router.get("/api/things")
-    def things(user: CurrentUser, db: DbSession) -> dict: ...
+    def things(caller: CallerDep, db: DbSession) -> dict: ...
 
-`require_role("uploader")` builds a role check for other roles; `optional_auth` yields None for anonymous calls.
+`CallerDep` is a `cosmos.projects.Caller`: the user and the projects they can open, with their role in each
+(`caller.require(project_id, "uploader")`, `caller.scope(slug)`). `SiteAdmin` is a site admin caller,
+`UploadCaller` also accepts upload-scope tokens, and `optional_auth` yields None for anonymous calls.
 """
 
 from __future__ import annotations
@@ -17,18 +19,19 @@ from typing import Annotated
 from fastapi import Depends, Request
 
 from cosmos.auth import (
-    AdminUser,
     AuthContext,
+    CallerDep,
     CurrentUser,
     SettingsDep,
-    UploadUser,
+    SiteAdmin,
+    UploadCaller,
     current_auth,
+    current_caller,
     current_user,
     get_settings,
-    has_role,
     optional_auth,
-    require_role,
-    require_upload,
+    require_site_admin,
+    upload_caller,
 )
 from cosmos.db import DbSession, get_db
 from cosmos.storage import BlobStore
@@ -41,20 +44,21 @@ def get_blob_store(request: Request) -> BlobStore:
 BlobStoreDep = Annotated[BlobStore, Depends(get_blob_store)]
 
 __all__ = [
-    "AdminUser",
     "AuthContext",
     "BlobStoreDep",
+    "CallerDep",
     "CurrentUser",
     "DbSession",
     "SettingsDep",
-    "UploadUser",
+    "SiteAdmin",
+    "UploadCaller",
     "current_auth",
+    "current_caller",
     "current_user",
     "get_blob_store",
     "get_db",
     "get_settings",
-    "has_role",
     "optional_auth",
-    "require_role",
-    "require_upload",
+    "require_site_admin",
+    "upload_caller",
 ]

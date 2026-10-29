@@ -11,7 +11,7 @@ from typing import Annotated
 from fastapi import APIRouter, Query
 from sqlalchemy import Text, cast, func, literal, literal_column, select
 
-from cosmos.api.deps import CurrentUser, DbSession
+from cosmos.api.deps import CallerDep, DbSession
 from cosmos.api.shapes import message_json
 from cosmos.models import TSV_CONFIG, TSV_MAX_CHARS, Message, Run, Sample
 
@@ -26,12 +26,14 @@ HEADLINE_OPTIONS = (
 
 @router.get("/api/search")
 def search(
-    _: CurrentUser,
+    caller: CallerDep,
     db: DbSession,
     q: str = "",
+    project: str | None = None,
     run: str | None = None,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
 ) -> dict:
+    ids = caller.scope(project)
     if not q.strip():
         return {"items": [], "total": 0, "limit": limit}
     tsquery = func.websearch_to_tsquery(TSV_CONFIG, q)
@@ -39,7 +41,7 @@ def search(
         select(Message.id)
         .join(Sample, Sample.id == Message.sample_fk)
         .join(Run, Run.id == Sample.run_id)
-        .where(Run.deleted_at.is_(None), Message.tsv.op("@@")(tsquery))
+        .where(Run.deleted_at.is_(None), Run.project_id.in_(ids), Message.tsv.op("@@")(tsquery))
     )
     if run:
         matches = matches.where(Run.slug == run)
@@ -58,7 +60,16 @@ def search(
     )
     headline = func.ts_headline(TSV_CONFIG, document, tsquery, HEADLINE_OPTIONS)
     rows = db.execute(
-        select(Message, Run.slug, Sample.id, Sample.scenario, Sample.condition, Sample.epoch, headline)
+        select(
+            Message,
+            Run.project_id,
+            Run.slug,
+            Sample.id,
+            Sample.scenario,
+            Sample.condition,
+            Sample.epoch,
+            headline,
+        )
         .join(top, top.c.id == Message.id)
         .join(Sample, Sample.id == Message.sample_fk)
         .join(Run, Run.id == Sample.run_id)
@@ -68,6 +79,7 @@ def search(
         "items": [
             {
                 "message": message_json(message),
+                "project": caller.slug(project_id),
                 "run_slug": slug,
                 "sample_id": sample_id,
                 "scenario": scenario,
@@ -76,7 +88,7 @@ def search(
                 "branch_key": message.branch_key,
                 "headline": snippet,
             }
-            for message, slug, sample_id, scenario, condition, epoch, snippet in rows
+            for message, project_id, slug, sample_id, scenario, condition, epoch, snippet in rows
         ],
         "total": total,
         "limit": limit,

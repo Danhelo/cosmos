@@ -95,6 +95,20 @@ def resolve_server(url: str | None, token: str | None) -> tuple[str, str]:
     return url.rstrip("/"), token
 
 
+def resolve_project(project: str | None, manifest: dict[str, Any]) -> str | None:
+    """The project to upload to: --project, else COSMOS_PROJECT, else manifest.json's `project`, else the
+    config's (`cosmos login --project`). None lets the server pick (the token's or the only one)."""
+    for value in (
+        project,
+        os.environ.get("COSMOS_PROJECT"),
+        manifest.get("project"),
+        load_config().get("project"),
+    ):
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return None
+
+
 # --- collecting and checking files ----------------------------------------------------------
 
 
@@ -385,6 +399,7 @@ def do_upload(
     comment_pr: bool,
     use_git: bool = True,
     source: str = "cli",
+    project: str | None = None,
 ) -> None:
     if not run_dir.is_dir():
         _fail(f"{run_dir} is not a directory")
@@ -392,6 +407,8 @@ def do_upload(
     manifest = build_manifest(
         run_dir, pr=pr, sha=sha, branch=branch, name=name, use_git=use_git, source=source
     )
+    if (chosen := resolve_project(project, manifest)) is not None:
+        manifest["project"] = chosen
     if label := scan_text(json.dumps(manifest, default=str)):
         _fail(f"the manifest contains something matching secret pattern {label}; refusing to upload")
     collected = collect_files(run_dir)
@@ -443,6 +460,13 @@ TokenOpt = Annotated[
     str | None,
     typer.Option("--token", help="API token (default: COSMOS_TOKEN or config).", show_default=False),
 ]
+ProjectOpt = Annotated[
+    str | None,
+    typer.Option(
+        "--project",
+        help="Project slug (default: COSMOS_PROJECT, manifest.json, config, or the token's project).",
+    ),
+]
 
 
 @app.command()
@@ -454,6 +478,7 @@ def upload(
     name: Annotated[str | None, typer.Option("--name", help="Display name of the run.")] = None,
     url: UrlOpt = None,
     token: TokenOpt = None,
+    project: ProjectOpt = None,
     dry_run: Annotated[bool, typer.Option("--dry-run", help="Check and list files; upload nothing.")] = False,
     comment_pr: Annotated[
         bool, typer.Option("--comment-pr", help="Comment the run URL on the PR (GITHUB_TOKEN).")
@@ -471,6 +496,7 @@ def upload(
         token=token,
         dry_run=dry_run,
         comment_pr=comment_pr,
+        project=project,
     )
 
 
@@ -485,6 +511,7 @@ def import_drive(
     name: Annotated[str | None, typer.Option("--name")] = None,
     url: UrlOpt = None,
     token: TokenOpt = None,
+    project: ProjectOpt = None,
     dry_run: Annotated[bool, typer.Option("--dry-run")] = False,
 ) -> None:
     """Upload a run downloaded from the old shared Drive folder."""
@@ -501,10 +528,11 @@ def import_drive(
         comment_pr=False,
         use_git=False,
         source="import-drive",
+        project=project,
     )
 
 
-def do_login(url: str, token: str | None) -> None:
+def do_login(url: str, token: str | None, project: str | None = None) -> None:
     url = url.rstrip("/")
     if not re.match(r"https?://", url):
         _fail("--url must start with http:// or https://")
@@ -523,18 +551,29 @@ def do_login(url: str, token: str | None) -> None:
         who = "an upload-only token"
     else:
         _check(response, "checking the token")
-        who = response.json().get("login", "?")
-    path = save_config({"url": url, "token": token})
-    typer.echo(f"logged in to {url} as {who}; saved {path}")
+        me = response.json()
+        who = me.get("login", "?")
+        visible = [p.get("slug") for p in me.get("projects") or [] if isinstance(p, dict)]
+        if project and isinstance(me.get("projects"), list) and project not in visible:
+            _fail(f"{who} cannot open project {project} (projects: {', '.join(visible) or 'none'})")
+    config = {"url": url, "token": token}
+    if project:
+        config["project"] = project
+    path = save_config(config)
+    where = f" (project {project})" if project else ""
+    typer.echo(f"logged in to {url} as {who}{where}; saved {path}")
 
 
 @app.command()
 def login(
     url: Annotated[str, typer.Option("--url", help="cosmos server URL.")],
     token: TokenOpt = None,
+    project: Annotated[
+        str | None, typer.Option("--project", help="Default project for `cosmos upload`.")
+    ] = None,
 ) -> None:
-    """Store the server URL and an API token in ~/.config/cosmos/config.json (mode 0600)."""
-    _run(do_login, url, token)
+    """Store the server URL, an API token and a default project in ~/.config/cosmos/config.json (0600)."""
+    _run(do_login, url, token, project)
 
 
 # --- server commands (lazy imports) ---------------------------------------------------------
@@ -610,27 +649,83 @@ def reindex(run: Annotated[str | None, typer.Option("--run", help="Only this run
 
 @app.command("create-admin")
 def create_admin(login: Annotated[str, typer.Argument(help="GitHub login.")]) -> None:
-    """Create a user (or promote an existing one) with the admin role."""
+    """Create a user (or promote an existing one) with the site admin role."""
     from cosmos.auth import upsert_user
     from cosmos.db import session_scope
 
     settings = _settings()
     with session_scope(settings.database_url) as db:
-        user = upsert_user(db, settings, login, role="admin")
+        user = upsert_user(db, settings, login, role="site_admin")
         user.disabled = False
-    typer.echo(f"{login} is an admin")
+    typer.echo(f"{login} is a site admin")
+
+
+def do_create_project(slug: str, name: str | None, repos: list[str], description: str) -> None:
+    from sqlalchemy import func, select
+
+    from cosmos.db import session_scope
+    from cosmos.github import RepoAccess
+    from cosmos.models import Project, ProjectRepo
+    from cosmos.projects import normalise_repo, slug_problem
+
+    if problem := slug_problem(slug):
+        _fail(problem)
+    try:
+        names = list(dict.fromkeys(normalise_repo(repo) for repo in repos))
+    except ValueError as exc:
+        _fail(str(exc))
+    settings = _settings()
+    with session_scope(settings.database_url) as db:
+        if db.scalar(select(Project.id).where(Project.slug == slug)) is not None:
+            _fail(f"the project slug {slug} is taken")
+        for repo in names:
+            other = db.scalar(
+                select(Project.slug)
+                .join(ProjectRepo, ProjectRepo.project_id == Project.id)
+                .where(
+                    func.lower(ProjectRepo.full_name) == repo.lower(),
+                    ProjectRepo.active.is_(True),
+                    Project.deleted_at.is_(None),
+                )
+            )
+            if other is not None:
+                _fail(f"{repo} is already linked to project {other}")
+        from cosmos.api.projects import create_project as insert_project
+
+        insert_project(
+            db,
+            slug=slug,
+            name=name or slug,
+            description=description,
+            repos={repo: RepoAccess(repo) for repo in names},
+        )
+    typer.echo(f"created project {slug}: {settings.project_url(slug)}")
+
+
+@app.command("create-project")
+def create_project(
+    slug: Annotated[str, typer.Argument(help="URL name: lower-case letters, digits and dashes.")],
+    name: Annotated[str | None, typer.Option("--name", help="Display name (default: the slug).")] = None,
+    repo: Annotated[
+        list[str] | None, typer.Option("--repo", help="Link a GitHub repo (owner/name); repeatable.")
+    ] = None,
+    description: Annotated[str, typer.Option("--description")] = "",
+) -> None:
+    """Create a project; readers of its linked repos become members. Invite others on its settings page."""
+    _run(do_create_project, slug, name, repo or [], description)
 
 
 @app.command()
 def compact() -> None:
-    """Retention: compact old unpinned non-main runs, delete abandoned uploads, purge deleted runs."""
+    """Retention: compact old unpinned non-main runs, delete abandoned uploads, purge deleted runs and
+    projects."""
     from cosmos.worker import compact as compact_runs
 
     result = compact_runs(_settings())
     typer.echo(
         f"compacted {result.runs_compacted} run(s) ({result.samples_compacted} samples); "
         f"deleted {result.uploads_removed} abandoned upload(s); "
-        f"purged {result.runs_purged} deleted run(s); "
+        f"purged {result.runs_purged} deleted run(s) and {result.projects_purged} deleted project(s); "
         f"removed {result.blobs_deleted} unused blob(s), {_human(result.bytes_freed)}"
     )
 

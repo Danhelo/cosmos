@@ -14,14 +14,13 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
-from conftest import dev_login, upload
+from conftest import _truncate, dev_login, upload
 from fastapi.testclient import TestClient
-from sqlalchemy import Engine, text
+from sqlalchemy import Engine
 
 from cosmos.api.app import create_app
 from cosmos.api.runs import REPORT_CSP
 from cosmos.config import Settings
-from cosmos.models import Base
 from cosmos.worker import run_worker
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -43,15 +42,6 @@ class World:
     mock: str
     report: str
     upload_token: str
-
-
-def _truncate(engine: Engine) -> None:
-    with engine.begin() as conn:
-        conn.execute(
-            text(
-                f"TRUNCATE {', '.join(t.name for t in Base.metadata.sorted_tables)} RESTART IDENTITY CASCADE"
-            )
-        )
 
 
 @pytest.fixture(scope="module")
@@ -87,7 +77,9 @@ def world(pg_url: str, engine: Engine, tmp_path_factory: pytest.TempPathFactory)
     mock = upload(uli, FIXTURES / "mockrun", {"sha": SHA_B, "branch": "main", "pr": 8, "message": "Mock run"})
     report = upload(uli, with_report, {"sha": SHA_A, "pr": 7, "name": "rollback with report"})
     assert run_worker(settings, once=True) == 3
-    token = uli.post("/api/tokens", json={"name": "ci", "scope": "upload"}).json()["token"]
+    token = uli.post("/api/tokens", json={"name": "ci", "scope": "upload", "project": "default"}).json()[
+        "token"
+    ]
     try:
         yield World(
             settings,
@@ -166,6 +158,7 @@ def test_commits(world: World):
     assert body["total"] == 2
     first = body["items"][0]
     assert first == {
+        "project": "default",
         "sha": SHA_A,
         "short_sha": SHA_A[:7],
         "branch": "feature/rollback",
@@ -189,6 +182,7 @@ def test_run_list_and_summary_shape(world: World):
     summary = next(r for r in body["items"] if r["slug"] == world.rollback)
     assert summary == {
         "slug": world.rollback,
+        "project": "default",
         "name": "feature/rollback @ a1b2c3d",
         "status": "ready",
         "pr": 7,
@@ -266,7 +260,8 @@ def test_run_detail(world: World):
     l1 = run["samples"][1]
     assert l1["interventions"] == {"applied": 4, "rejected": 1}
     assert set(l1) == {
-        "id", "scenario", "condition", "epoch", "sample_id", "task", "error", "branches", "interventions", "run_slug"
+        "id", "scenario", "condition", "epoch", "sample_id", "task", "error", "branches", "interventions", "run_slug",
+        "project",
     }  # fmt: skip
     assert l1["run_slug"] == world.report and l1["sample_id"] == "ship-123" and l1["epoch"] == 1
 
@@ -555,7 +550,7 @@ def test_search(world: World):
     assert all("ship" in h["message"]["content"].lower() for h in hits)
     hit = hits[0]
     assert set(hit) == {
-        "message", "run_slug", "sample_id", "scenario", "condition", "epoch", "branch_key", "headline",
+        "message", "project", "run_slug", "sample_id", "scenario", "condition", "epoch", "branch_key", "headline",
     }  # fmt: skip
     assert "\x01" in hit["headline"] and "\x02" in hit["headline"]
     assert {world.rollback, world.report} <= {h["run_slug"] for h in hits}

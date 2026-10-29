@@ -1,4 +1,5 @@
-"""Authentication: GitHub OAuth, repo-access checks, web sessions, API tokens and role dependencies."""
+"""Authentication: GitHub OAuth, the per-request access check, web sessions, API tokens and the
+dependencies that say who is calling (`Caller`: which projects they can open, with which role)."""
 
 from __future__ import annotations
 
@@ -20,20 +21,19 @@ from fastapi import Depends, HTTPException, Request, Response
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
+from cosmos import projects
 from cosmos.config import Settings
 from cosmos.db import DbSession
-from cosmos.models import USER_ROLES, ApiToken, User, WebSession
+from cosmos.github import GitHubError
+from cosmos.models import ApiToken, ProjectRepo, User, WebSession
+from cosmos.projects import Caller, is_site_admin, load_caller
 
 log = logging.getLogger(__name__)
 
 SESSION_COOKIE = "cosmos_session"
 STATE_COOKIE = "cosmos_oauth_state"
 STATE_MAX_AGE = 600
-ACCESS_RECHECK = timedelta(hours=1)
 TOKEN_ALPHABET = string.ascii_lowercase + string.digits
-ROLE_RANK = {role: rank for rank, role in enumerate(USER_ROLES)}
-
-Role = Literal["viewer", "uploader", "admin"]
 
 
 def utcnow() -> datetime:
@@ -81,24 +81,24 @@ def decrypt_token(settings: Settings, encrypted: str | None) -> str | None:
 # --- GitHub ---------------------------------------------------------------------------------
 
 
-class GitHubError(Exception):
-    pass
-
-
 class LoginConflict(Exception):
     """A renamed GitHub account's new login is held by a cosmos user not linked to any GitHub account."""
 
 
-def oauth_scope(settings: Settings) -> str:
-    return "repo" if settings.access_repo else "read:user"
+def oauth_scope(db: Session, settings: Settings) -> str:
+    """`repo` (needed to see private repos) when a repo link or a project request may need it."""
+    linked = db.scalar(select(ProjectRepo.id).where(ProjectRepo.active.is_(True)).limit(1)) is not None
+    if linked or settings.access_repo or settings.project_creation != "admin":
+        return "repo"
+    return "read:user"
 
 
-def authorize_url(settings: Settings, state: str) -> str:
+def authorize_url(settings: Settings, state: str, scope: str) -> str:
     query = urlencode(
         {
             "client_id": settings.github_client_id,
             "redirect_uri": f"{settings.public_url}/auth/callback",
-            "scope": oauth_scope(settings),
+            "scope": scope,
             "state": state,
             "allow_signup": "false",
         }
@@ -106,53 +106,8 @@ def authorize_url(settings: Settings, state: str) -> str:
     return f"{settings.github_url}/login/oauth/authorize?{query}"
 
 
-def _github_headers(token: str) -> dict[str, str]:
-    return {
-        "Authorization": f"Bearer {token}",
-        "Accept": "application/vnd.github+json",
-        "X-GitHub-Api-Version": "2022-11-28",
-    }
-
-
-def exchange_code(settings: Settings, code: str) -> str:
-    response = httpx.post(
-        f"{settings.github_url}/login/oauth/access_token",
-        data={
-            "client_id": settings.github_client_id,
-            "client_secret": settings.github_client_secret,
-            "code": code,
-            "redirect_uri": f"{settings.public_url}/auth/callback",
-        },
-        headers={"Accept": "application/json"},
-        timeout=15,
-    )
-    token = response.json().get("access_token") if response.status_code == 200 else None
-    if not token:
-        raise GitHubError("GitHub did not return an access token")
-    return token
-
-
-def fetch_github_user(settings: Settings, token: str) -> dict:
-    response = httpx.get(f"{settings.github_api_url}/user", headers=_github_headers(token), timeout=15)
-    if response.status_code != 200:
-        raise GitHubError(f"GitHub /user returned {response.status_code}")
-    return response.json()
-
-
-def check_repo_access(settings: Settings, token: str) -> bool:
-    """True when the token can read `ACCESS_REPO`; False on 401/403/404. Raises on other failures."""
-    response = httpx.get(
-        f"{settings.github_api_url}/repos/{settings.access_repo}", headers=_github_headers(token), timeout=15
-    )
-    if response.status_code == 200:
-        return True
-    if response.status_code in (401, 403, 404):
-        return False
-    raise GitHubError(f"GitHub /repos returned {response.status_code}")
-
-
 def is_listed(settings: Settings, login: str) -> bool:
-    """Logins in ALLOWED_LOGINS or ADMIN_LOGINS are always allowed, without a repo check."""
+    """Logins in ALLOWED_LOGINS (the first project) or ADMIN_LOGINS (site admins) need no repo check."""
     login = login.lower()
     return login in settings.allowed_login_set or login in settings.admin_login_set
 
@@ -170,7 +125,8 @@ def upsert_user(
     avatar_url: str | None = None,
     role: str | None = None,
 ) -> User:
-    """Create or refresh a user. New users get `role` or `uploader`; ADMIN_LOGINS are promoted to admin.
+    """Create or refresh a user. `role` is the site role (`user`, the default, or `site_admin`);
+    ADMIN_LOGINS are promoted to site admin.
 
     With `github_id` (a GitHub login) the account is matched by its numeric id, because logins can be
     renamed and re-registered: a row that holds this login for another GitHub account is renamed out
@@ -186,7 +142,7 @@ def upsert_user(
         else:
             raise LoginConflict(f"login {login} is taken by another cosmos user; ask an admin to remove it")
     if user is None:
-        user = User(login=login, role=role or "uploader", disabled=False)
+        user = User(login=login, role=role or "user", disabled=False)
         db.add(user)
     else:
         user.login = login
@@ -199,7 +155,7 @@ def upsert_user(
     if avatar_url is not None:
         user.avatar_url = avatar_url
     if login.lower() in settings.admin_login_set:
-        user.role = "admin"
+        user.role = "site_admin"
     db.flush()
     return user
 
@@ -257,14 +213,24 @@ def _random(n: int) -> str:
     return "".join(secrets.choice(TOKEN_ALPHABET) for _ in range(n))
 
 
-def create_api_token(db: Session, user: User, name: str, scope: str = "full") -> tuple[ApiToken, str]:
-    """Create a token `cos_<prefix8>_<secret32>`; returns the row and the plaintext (shown once)."""
+def create_api_token(
+    db: Session, user: User, name: str, scope: str = "full", project_id: int | None = None
+) -> tuple[ApiToken, str]:
+    """Create a token `cos_<prefix8>_<secret32>`, bound to `project_id` when given; returns the row and
+    the plaintext (shown once)."""
     while True:
         prefix = _random(8)
         if db.scalar(select(ApiToken.id).where(ApiToken.prefix == prefix)) is None:
             break
     plaintext = f"cos_{prefix}_{_random(32)}"
-    row = ApiToken(user_id=user.id, name=name, prefix=prefix, token_hash=hash_token(plaintext), scope=scope)
+    row = ApiToken(
+        user_id=user.id,
+        name=name,
+        prefix=prefix,
+        token_hash=hash_token(plaintext),
+        scope=scope,
+        project_id=project_id,
+    )
     db.add(row)
     db.flush()
     return row, plaintext
@@ -287,11 +253,13 @@ def lookup_api_token(db: Session, token: str) -> ApiToken | None:
 
 @dataclass
 class AuthContext:
-    """Who is calling and how: `via` is "session" or "token"; `scope` is the token scope or "full"."""
+    """Who is calling and how: `via` is "session" or "token"; `scope` is the token scope or "full";
+    `project_id` is the project a token is bound to."""
 
     user: User
     via: Literal["session", "token"]
     scope: str = "full"
+    project_id: int | None = None
 
 
 def get_settings(request: Request) -> Settings:
@@ -307,40 +275,40 @@ def _deny(db: Session, user: User, detail: str) -> NoReturn:
     raise HTTPException(401, detail)
 
 
+def access_is_stale(settings: Settings, checked: datetime | None) -> bool:
+    return checked is None or utcnow() - checked >= timedelta(minutes=settings.access_check_minutes)
+
+
 def _ensure_access(db: Session, settings: Settings, user: User) -> None:
     """Checked on every request, for sessions and API tokens alike.
 
-    Listed logins always pass. Without ACCESS_REPO nobody else may use the instance (except on a dev
-    login instance, where anyone can log in as anyone anyway). With ACCESS_REPO, repo access is
-    re-checked hourly with the user's stored GitHub token; a missing or undecryptable token (e.g. after
-    a SECRET_KEY rotation) means "log in with GitHub again" rather than a free pass.
+    Site admins always pass. Invites waiting for the user's login are accepted. Repo-based memberships
+    are re-checked every ACCESS_CHECK_MINUTES with the user's stored GitHub token (which also finds
+    projects whose repos they can read now); a missing or undecryptable token (e.g. after a SECRET_KEY
+    rotation) while they hold repo-based memberships means "log in with GitHub again" rather than a free
+    pass. When only site admins create projects (PROJECT_CREATION=admin), someone left without any
+    project is signed out; otherwise they stay signed in to request one.
     """
-    if is_listed(settings, user.login):
+    if is_site_admin(settings, user):
         return
-    if not settings.access_repo:
-        if settings.dev_login_enabled:
-            return
-        _deny(db, user, f"{user.login} is not allowed on this cosmos instance")
+    if projects.accept_invites(db, user):
+        db.commit()
     token = decrypt_token(settings, user.gh_token_enc)
     if token is None:
-        if settings.dev_login_enabled:
-            return
-        revoke_sessions(db, user.id)
-        db.commit()
-        raise HTTPException(401, f"log in with GitHub again to confirm access to {settings.access_repo}")
-    checked = user.access_checked_at
-    if checked is not None and utcnow() - checked < ACCESS_RECHECK:
-        return
-    try:
-        allowed = check_repo_access(settings, token)
-    except (GitHubError, httpx.HTTPError) as exc:
-        log.warning("access re-check for %s failed: %s", user.login, exc)
-        return
-    if allowed:
-        user.access_checked_at = utcnow()
-        db.commit()
-        return
-    _deny(db, user, f"{user.login} no longer has access to {settings.access_repo}")
+        if projects.has_repo_membership(db, user) and not settings.dev_login_enabled:
+            revoke_sessions(db, user.id)
+            db.commit()
+            raise HTTPException(401, "log in with GitHub again to confirm your access to its repositories")
+    elif access_is_stale(settings, user.access_checked_at):
+        try:
+            found = projects.check_repos(settings, token, projects.linked_repos(db))
+        except (GitHubError, httpx.HTTPError) as exc:
+            log.warning("access re-check for %s failed: %s", user.login, exc)
+        else:
+            projects.apply_repo_access(db, user, found)
+            db.commit()
+    if settings.project_creation == "admin" and not projects.project_roles(db, settings, user):
+        _deny(db, user, f"{user.login} no longer has access to any cosmos project")
 
 
 UNSAFE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
@@ -373,7 +341,7 @@ def _authenticate(request: Request, db: Session, settings: Settings) -> AuthCont
             raise HTTPException(401, "invalid or revoked API token")
         row.last_used_at = utcnow()
         db.commit()
-        return AuthContext(user=row.user, via="token", scope=row.scope)
+        return AuthContext(user=row.user, via="token", scope=row.scope, project_id=row.project_id)
 
     session_id = unsign(settings, "session", request.cookies.get(SESSION_COOKIE))
     if session_id is None:
@@ -410,33 +378,35 @@ def current_user(ctx: Annotated[AuthContext, Depends(current_auth)]) -> User:
     return ctx.user
 
 
-def has_role(user: User, role: str) -> bool:
-    return ROLE_RANK[user.role] >= ROLE_RANK[role]
+def current_caller(
+    ctx: Annotated[AuthContext, Depends(current_auth)], db: DbSession, settings: SettingsDep
+) -> Caller:
+    """The caller of a normal (non-upload) endpoint and the projects they can open."""
+    if ctx.scope != "full":
+        raise HTTPException(403, "this token may only be used for uploads")
+    return load_caller(db, settings, ctx.user, ctx.project_id)
 
 
-def require_role(role: Role):
-    """Dependency factory: `Depends(require_role("admin"))` returns the user if their role is high enough."""
-
-    def dependency(user: Annotated[User, Depends(current_user)]) -> User:
-        if not has_role(user, role):
-            raise HTTPException(403, f"requires {role} role")
-        return user
-
-    return dependency
+def upload_caller(
+    ctx: Annotated[AuthContext, Depends(current_auth)], db: DbSession, settings: SettingsDep
+) -> Caller:
+    """The caller of an upload endpoint: a session or a token of either scope."""
+    return load_caller(db, settings, ctx.user, ctx.project_id)
 
 
-def require_upload(ctx: Annotated[AuthContext, Depends(current_auth)]) -> User:
-    """Upload endpoints: a session or any token (full or upload scope) of a user with uploader role."""
-    if not has_role(ctx.user, "uploader"):
-        raise HTTPException(403, "requires uploader role")
-    return ctx.user
+def require_site_admin(caller: Annotated[Caller, Depends(current_caller)]) -> Caller:
+    if not caller.site_admin:
+        raise HTTPException(403, "requires the site admin role")
+    return caller
 
 
 CurrentUser = Annotated[User, Depends(current_user)]
 """Any logged-in user (session or full-scope token)."""
-UploadUser = Annotated[User, Depends(require_upload)]
-"""Uploader or admin, via session or a token of either scope."""
-AdminUser = Annotated[User, Depends(require_role("admin"))]
+CallerDep = Annotated[Caller, Depends(current_caller)]
+"""Any logged-in user (session or full-scope token), with the projects they can open."""
+UploadCaller = Annotated[Caller, Depends(upload_caller)]
+"""Any logged-in user, via session or a token of either scope; upload endpoints check the project role."""
+SiteAdmin = Annotated[Caller, Depends(require_site_admin)]
 
 
 # --- OAuth state ----------------------------------------------------------------------------

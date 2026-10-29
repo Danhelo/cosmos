@@ -1,4 +1,10 @@
-"""Login, logout, OAuth callback, dev login and `/api/me`."""
+"""Login, logout, OAuth callback, dev login and `/api/me`.
+
+Signing in needs access to a project (a readable linked repo, an invite or ALLOWED_LOGINS), a pending invite,
+or the site admin role. When anyone may ask for a project (PROJECT_CREATION `approval` or `open`) a user
+without one signs in too and lands on the request form; with `admin` they get the "You don't have access to
+any cosmos project" page.
+"""
 
 from __future__ import annotations
 
@@ -11,13 +17,14 @@ from urllib.parse import urlencode
 import httpx
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 from fastapi.responses import HTMLResponse, RedirectResponse
-from sqlalchemy import exists, select
+from sqlalchemy import exists, func, select
 
-from cosmos import auth
-from cosmos.auth import CurrentUser, SettingsDep
+from cosmos import auth, github, projects
+from cosmos.auth import CallerDep, SettingsDep
 from cosmos.config import Settings
 from cosmos.db import DbSession
-from cosmos.models import USER_ROLES, ApiToken, User, WebSession
+from cosmos.models import PROJECT_ROLES, ApiToken, Project, ProjectRequest, User, WebSession
+from cosmos.projects import ROLE_RANK
 
 log = logging.getLogger(__name__)
 router = APIRouter(tags=["auth"])
@@ -36,8 +43,7 @@ a {{ color: #4b3fd1; }}
 <body><main><h1>{title}</h1>{body}</main></body></html>"""
 
 
-def _user_json(user: User) -> dict:
-    return {"login": user.login, "name": user.name, "avatar_url": user.avatar_url, "role": user.role}
+NO_ACCESS_TITLE = "You don't have access to any cosmos project"
 
 
 def _page(title: str, body: str, status_code: int = 200) -> HTMLResponse:
@@ -61,6 +67,22 @@ def _dev_login_hint(settings: Settings, next_url: str) -> str:
     )
 
 
+def _no_access(request: Request, login: str) -> Response:
+    """The login refusal for someone who can open no project (PROJECT_CREATION=admin)."""
+    detail = f"{NO_ACCESS_TITLE} ({login})"
+    if not _wants_html(request):
+        raise HTTPException(403, detail)
+    who = html.escape(login)
+    body = (
+        f"<p>You are signed in to GitHub as <strong>{who}</strong>, but no cosmos project lets you in yet."
+        " To get access, either:</p><ul>"
+        f"<li>ask a project admin to invite your GitHub login <code>{who}</code>, or</li>"
+        "<li>ask for read access to a GitHub repository linked to a project.</li></ul>"
+        '<p>Then <a href="/auth/login?next=/">sign in again</a>.</p>'
+    )
+    return _page(NO_ACCESS_TITLE, body, 403)
+
+
 @router.get("/auth/signed-out", include_in_schema=False)
 def signed_out(settings: SettingsDep) -> HTMLResponse:
     """Where "Sign out" lands: deliberately does not start a new login."""
@@ -71,7 +93,7 @@ def signed_out(settings: SettingsDep) -> HTMLResponse:
 
 
 @router.get("/auth/login")
-def login(request: Request, settings: SettingsDep, next: str | None = None) -> Response:
+def login(request: Request, db: DbSession, settings: SettingsDep, next: str | None = None) -> Response:
     if not settings.github_client_id:
         if _wants_html(request):
             body = "<p>GitHub login is not configured on this cosmos instance.</p>"
@@ -79,7 +101,8 @@ def login(request: Request, settings: SettingsDep, next: str | None = None) -> R
         hint = "; for local use open /auth/dev-login?login=<name>" if settings.dev_login_enabled else ""
         raise HTTPException(503, f"GitHub login is not configured{hint}")
     state = secrets.token_urlsafe(24)
-    response = RedirectResponse(auth.authorize_url(settings, state), status_code=302)
+    scope = auth.oauth_scope(db, settings)
+    response = RedirectResponse(auth.authorize_url(settings, state, scope), status_code=302)
     response.set_cookie(
         auth.STATE_COOKIE,
         auth.encode_state(settings, state, auth.safe_next(next)),
@@ -99,7 +122,7 @@ def callback(
     settings: SettingsDep,
     code: str = "",
     state: str = "",
-) -> RedirectResponse:
+) -> Response:
     decoded = auth.decode_state(settings, request.cookies.get(auth.STATE_COOKIE))
     if decoded is None or not state or not secrets.compare_digest(decoded[0], state):
         raise HTTPException(400, "invalid OAuth state; please try logging in again")
@@ -108,20 +131,13 @@ def callback(
     next_url = decoded[1]
 
     try:
-        token = auth.exchange_code(settings, code)
-        gh_user = auth.fetch_github_user(settings, token)
+        token = github.exchange_code(settings, code)
+        gh_user = github.fetch_github_user(settings, token)
         login_name = str(gh_user["login"])
-        if auth.is_listed(settings, login_name):
-            allowed, checked = True, False
-        elif settings.access_repo:
-            allowed, checked = auth.check_repo_access(settings, token), True
-        else:
-            allowed, checked = False, False
-    except (auth.GitHubError, httpx.HTTPError, KeyError) as exc:
+        found = projects.check_repos(settings, token, projects.linked_repos(db))
+    except (github.GitHubError, httpx.HTTPError, KeyError) as exc:
         log.warning("GitHub login failed: %s", exc)
         raise HTTPException(502, "GitHub login failed") from exc
-    if not allowed:
-        raise HTTPException(403, f"{login_name} does not have access to this cosmos instance")
 
     try:
         user = auth.upsert_user(
@@ -138,13 +154,17 @@ def callback(
     if user.disabled:
         db.rollback()
         raise HTTPException(403, "account disabled")
+    projects.apply_repo_access(db, user, found)
+    projects.accept_invites(db, user)
+    opened = projects.project_roles(db, settings, user)
+    if not opened and settings.project_creation == "admin":
+        db.rollback()
+        return _no_access(request, login_name)
     user.gh_token_enc = auth.encrypt_token(settings, token)
-    if checked:
-        user.access_checked_at = auth.utcnow()
     cookie = auth.create_session(db, settings, user)
     db.commit()
 
-    response = RedirectResponse(next_url, status_code=302)
+    response = RedirectResponse(next_url if opened else "/projects/new", status_code=302)
     auth.set_session_cookie(response, settings, cookie)
     response.delete_cookie(auth.STATE_COOKIE, path="/auth")
     return response
@@ -156,16 +176,35 @@ def dev_login(
     db: DbSession,
     settings: SettingsDep,
     role: str | None = None,
+    project: str | None = None,
+    site_admin: bool = False,
     next: str | None = None,
 ) -> RedirectResponse:
-    """Local/test login without GitHub; only when COSMOS_DEV_LOGIN is on and PUBLIC_URL is not https."""
+    """Local/test login without GitHub; only when COSMOS_DEV_LOGIN is on and PUBLIC_URL is not https.
+
+    `role` (viewer, uploader, admin) is granted in `project`, or in the first project when no project is
+    named; `role=admin` without a project, or `site_admin=true`, makes the user a site admin instead. A new
+    user who names neither gets `uploader` in the first project, as in v1.
+    """
     if not settings.dev_login_enabled:
         raise HTTPException(404, "Not Found")
-    if role is not None and role not in USER_ROLES:
-        raise HTTPException(400, f"role must be one of {', '.join(USER_ROLES)}")
-    user = auth.upsert_user(db, settings, login, role=role)
+    if role is not None and role not in PROJECT_ROLES:
+        raise HTTPException(400, f"role must be one of {', '.join(PROJECT_ROLES)}")
+    target = None
+    if project is not None:
+        target = db.scalar(select(Project).where(Project.slug == project, Project.deleted_at.is_(None)))
+        if target is None:
+            raise HTTPException(400, f"no project {project}")
+    promote = site_admin or (role == "admin" and project is None)
+    site_role = "site_admin" if promote else ("user" if role is not None and project is None else None)
+    user = auth.upsert_user(db, settings, login, role=site_role)
     if user.disabled:
         raise HTTPException(403, "account disabled")
+    if not promote:
+        target = target or projects.first_project(db)
+        has_any = projects.project_roles(db, settings, user)
+        if target is not None and (role is not None or not has_any):
+            projects.grant(db, target.id, user.id, role or projects.ALLOWLIST_ROLE)
     cookie = auth.create_session(db, settings, user)
     db.commit()
     response = RedirectResponse(auth.safe_next(next), status_code=302)
@@ -200,5 +239,30 @@ def _still_in_use(db: DbSession, user: User) -> bool:
 
 
 @router.get("/api/me")
-def me(user: CurrentUser) -> dict:
-    return _user_json(user)
+def me(caller: CallerDep, db: DbSession, settings: SettingsDep, project: str | None = None) -> dict:
+    """The caller, their site role and the projects they can open. `role` is their role in `?project=`
+    (null when they cannot open it), else their highest role in any project (null when none)."""
+    user = caller.user
+    opened = list(caller.opened.values())
+    if project is not None:
+        found = caller.find(project)
+        role = found.role if found else None
+    elif opened:
+        role = max((o.role for o in opened), key=ROLE_RANK.__getitem__)
+    else:
+        role = None
+    pending = None
+    if caller.site_admin:
+        pending = db.scalar(
+            select(func.count()).select_from(ProjectRequest).where(ProjectRequest.status == "pending")
+        )
+    return {
+        "login": user.login,
+        "name": user.name,
+        "avatar_url": user.avatar_url,
+        "role": role,
+        "site_role": "site_admin" if caller.site_admin else "user",
+        "projects": [{"slug": o.project.slug, "name": o.project.name, "role": o.role} for o in opened],
+        "project_creation": settings.project_creation,
+        "pending_requests": pending,
+    }

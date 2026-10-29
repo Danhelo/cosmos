@@ -1,0 +1,395 @@
+"""Projects and who can open them (docs/specs/01-projects.md "Access rules").
+
+A user can open a project when they are a site admin, have an `invite` member row, can read one of its
+active repo links (checked with their GitHub token and cached as a `repo` member row), or, for the first
+project only, are listed in ALLOWED_LOGINS. Their role is the member row's (an invite wins over the
+repo-derived role), `admin` for site admins, and `uploader` for an allowlisted login without a row. An API
+token bound to a project sees only that project. Rows of a project the caller cannot open are a 404, never a
+403, so slugs and ids do not leak which projects exist.
+
+GitHub is asked only through `cosmos.github.repo_access`.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Iterable
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from typing import Any, Literal
+
+from fastapi import HTTPException
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from sqlalchemy import func, select
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.orm import Session
+
+from cosmos.config import Settings
+from cosmos.github import RepoAccess, repo_access
+from cosmos.models import (
+    PROJECT_ROLES,
+    Blob,
+    Project,
+    ProjectInvite,
+    ProjectMember,
+    ProjectRepo,
+    Run,
+    RunFile,
+    User,
+)
+
+SLUG_PATTERN = r"^[a-z0-9][a-z0-9-]{1,38}$"
+RESERVED_SLUGS = frozenset({"api", "auth", "admin", "settings", "p", "s", "runs", "samples", "new"})
+REPO_PATTERN = r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"
+ROLE_RANK = {role: rank for rank, role in enumerate(PROJECT_ROLES)}
+ALLOWLIST_ROLE = "uploader"
+"""The first project's role for an ALLOWED_LOGINS login without a member row (v1's default role)."""
+
+ProjectRole = Literal["viewer", "uploader", "admin"]
+
+
+def utcnow() -> datetime:
+    return datetime.now(UTC)
+
+
+class ProjectSettings(BaseModel):
+    """`projects.settings`. Later specs add their own keys; unknown keys are refused so typos show."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    repo_role: Literal["viewer", "uploader"] = "uploader"
+    """The role of people who join through a repo link."""
+    repo_admins_are_admins: bool = False
+    """Repo admins become project admins."""
+    default_branch: str | None = Field(None, min_length=1, max_length=255)
+    """Overrides the repos' default branch (used by run health, docs/specs/06-health.md)."""
+
+
+def project_settings(project: Project) -> ProjectSettings:
+    """The project's settings with defaults filled in; stored values that no longer validate are ignored."""
+    stored = project.settings if isinstance(project.settings, dict) else {}
+    known = {key: value for key, value in stored.items() if key in ProjectSettings.model_fields}
+    try:
+        return ProjectSettings.model_validate(known)
+    except ValidationError:
+        return ProjectSettings()
+
+
+# --- names ----------------------------------------------------------------------------------
+
+
+def slug_problem(slug: str) -> str | None:
+    """Why `slug` cannot name a project, or None."""
+    if not re.fullmatch(SLUG_PATTERN, slug):
+        return (
+            "a project slug is 2 to 39 lower-case letters, digits and dashes, starting with a letter or digit"
+        )
+    if slug in RESERVED_SLUGS:
+        return f"{slug!r} is reserved"
+    return None
+
+
+def normalise_repo(full_name: str) -> str:
+    """`owner/name` from what a user typed (a github.com URL works too); raises ValueError."""
+    value = full_name.strip().removesuffix(".git").strip("/")
+    value = re.sub(r"^(https?://)?(www\.)?github\.com/", "", value, flags=re.IGNORECASE)
+    if not re.fullmatch(REPO_PATTERN, value) or len(value) > 200:
+        raise ValueError(f"{full_name!r} is not a GitHub repository (owner/name)")
+    return value
+
+
+def slug_from_repo(access_repo: str) -> tuple[str, str]:
+    """(slug, name) of the first project: the repo's name when it makes a valid slug, else `default`."""
+    name = access_repo.strip().strip("/").rsplit("/", 1)[-1]
+    slug = re.sub(r"[^a-z0-9-]+", "-", name.lower()).strip("-")[:39].rstrip("-")
+    if slug_problem(slug) is not None:
+        return "default", "default"
+    return slug, name
+
+
+# --- the first project ----------------------------------------------------------------------
+
+
+def first_project(db: Session) -> Project | None:
+    """The oldest live project: the one ALLOWED_LOGINS and dev logins without `?project=` apply to."""
+    return db.scalar(select(Project).where(Project.deleted_at.is_(None)).order_by(Project.id).limit(1))
+
+
+def ensure_first_project(db: Session, settings: Settings) -> Project | None:
+    """On a server with no projects at all, create the first one, linked to ACCESS_REPO when set.
+
+    The migration that introduced projects does this too; this covers an empty database later on (and
+    tests). Returns the project it created, or None. Safe to run from several processes at once.
+    """
+    if db.scalar(select(Project.id).limit(1)) is not None:
+        return None
+    access_repo = settings.access_repo.strip().strip("/")
+    slug, name = slug_from_repo(access_repo)
+    project_id = db.scalar(
+        insert(Project)
+        .values(slug=slug, name=name)
+        .on_conflict_do_nothing(index_elements=["slug"])
+        .returning(Project.id)
+    )
+    if project_id is None:
+        db.rollback()
+        return None
+    if access_repo:
+        db.add(ProjectRepo(project_id=project_id, full_name=access_repo))
+    db.commit()
+    return db.get(Project, project_id)
+
+
+# --- roles ----------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Opened:
+    """A project the caller can open, with their role in it."""
+
+    project: Project
+    role: str
+
+
+def is_site_admin(settings: Settings, user: User) -> bool:
+    return user.role == "site_admin" or user.login.lower() in settings.admin_login_set
+
+
+def project_roles(db: Session, settings: Settings, user: User) -> dict[int, Opened]:
+    """Every live project the user can open, by id (oldest first), with their role in it."""
+    if is_site_admin(settings, user):
+        projects = db.scalars(select(Project).where(Project.deleted_at.is_(None)).order_by(Project.id))
+        return {p.id: Opened(p, "admin") for p in projects}
+    rows = db.execute(
+        select(Project, ProjectMember.role)
+        .join(ProjectMember, ProjectMember.project_id == Project.id)
+        .where(ProjectMember.user_id == user.id, Project.deleted_at.is_(None))
+        .order_by(Project.id)
+    )
+    opened = {project.id: Opened(project, role) for project, role in rows}
+    if user.login.lower() in settings.allowed_login_set:
+        first = first_project(db)
+        if first is not None and first.id not in opened:
+            opened = dict(sorted({**opened, first.id: Opened(first, ALLOWLIST_ROLE)}.items()))
+    return opened
+
+
+def has_role(role: str | None, wanted: str) -> bool:
+    return role is not None and ROLE_RANK[role] >= ROLE_RANK[wanted]
+
+
+@dataclass
+class Caller:
+    """Who is calling and which projects they can open (a bound API token: only its own)."""
+
+    user: User
+    site_admin: bool
+    """Site admin, and not limited to one project by a bound token."""
+    opened: dict[int, Opened]
+    token_project_id: int | None = None
+
+    @property
+    def project_ids(self) -> list[int]:
+        return list(self.opened)
+
+    def role(self, project_id: int) -> str | None:
+        opened = self.opened.get(project_id)
+        return opened.role if opened else None
+
+    def can(self, project_id: int, role: str = "viewer") -> bool:
+        return has_role(self.role(project_id), role)
+
+    def find(self, slug: str) -> Opened | None:
+        return next((o for o in self.opened.values() if o.project.slug == slug), None)
+
+    def project(self, slug: str, role: str = "viewer") -> Project:
+        """The project `slug`: 404 when the caller cannot open it, 403 when their role is too low."""
+        opened = self.find(slug)
+        if opened is None:
+            raise HTTPException(404, "project not found")
+        self.require(opened.project.id, role)
+        return opened.project
+
+    def require(self, project_id: int, role: str, missing: str = "not found") -> None:
+        """404 (`missing`) when the caller cannot open the project, 403 when their role is too low."""
+        opened = self.opened.get(project_id)
+        if opened is None:
+            raise HTTPException(404, missing)
+        if not has_role(opened.role, role):
+            raise HTTPException(403, f"requires the {role} role in project {opened.project.slug}")
+
+    def scope(self, slug: str | None) -> list[int]:
+        """Project ids a list endpoint covers: `?project=<slug>` alone, else every project the caller opens."""
+        if slug:
+            return [self.project(slug).id]
+        return self.project_ids
+
+    def slug(self, project_id: int) -> str:
+        return self.opened[project_id].project.slug
+
+
+def load_caller(db: Session, settings: Settings, user: User, token_project_id: int | None = None) -> Caller:
+    opened = project_roles(db, settings, user)
+    site_admin = is_site_admin(settings, user)
+    if token_project_id is not None:
+        opened = {pid: o for pid, o in opened.items() if pid == token_project_id}
+        site_admin = False
+    return Caller(user=user, site_admin=site_admin, opened=opened, token_project_id=token_project_id)
+
+
+# --- members --------------------------------------------------------------------------------
+
+
+def grant(db: Session, project_id: int, user_id: int, role: str) -> ProjectMember:
+    """Give the user an explicit (`invite`) role in the project; it replaces a repo-derived one."""
+    member = db.get(ProjectMember, (project_id, user_id))
+    if member is None:
+        member = ProjectMember(project_id=project_id, user_id=user_id, role=role, source="invite")
+        db.add(member)
+    else:
+        member.role, member.source, member.checked_at = role, "invite", None
+    db.flush()
+    return member
+
+
+def pending_invites(db: Session, login: str) -> list[ProjectInvite]:
+    return list(
+        db.scalars(
+            select(ProjectInvite)
+            .join(Project, Project.id == ProjectInvite.project_id)
+            .where(
+                ProjectInvite.github_login == login.lower(),
+                ProjectInvite.accepted_at.is_(None),
+                Project.deleted_at.is_(None),
+            )
+            .order_by(ProjectInvite.id)
+        )
+    )
+
+
+def accept_invites(db: Session, user: User) -> int:
+    """Turn the invites waiting for the user's login into member rows. Returns how many (flushed)."""
+    invites = pending_invites(db, user.login)
+    now = utcnow()
+    for invite in invites:
+        grant(db, invite.project_id, user.id, invite.role)
+        invite.accepted_at = now
+    return len(invites)
+
+
+def linked_repos(db: Session, project_id: int | None = None) -> list[ProjectRepo]:
+    """Active repo links of live projects (or of one project)."""
+    query = (
+        select(ProjectRepo)
+        .join(Project, Project.id == ProjectRepo.project_id)
+        .where(ProjectRepo.active.is_(True), Project.deleted_at.is_(None))
+        .order_by(ProjectRepo.project_id, ProjectRepo.id)
+    )
+    if project_id is not None:
+        query = query.where(ProjectRepo.project_id == project_id)
+    return list(db.scalars(query))
+
+
+def check_repos(settings: Settings, token: str, links: Iterable[ProjectRepo]) -> dict[int, RepoAccess]:
+    """The projects whose linked repos the token's user can read: {project id: their best access}.
+
+    Each repo is asked about once. Raises GitHubError or httpx.HTTPError when GitHub cannot answer.
+    """
+    answers: dict[str, RepoAccess | None] = {}
+    found: dict[int, RepoAccess] = {}
+    for link in links:
+        key = link.full_name.lower()
+        if key not in answers:
+            answers[key] = repo_access(settings, token, link.full_name)
+        access = answers[key]
+        if access is not None and (link.project_id not in found or access.admin):
+            found[link.project_id] = access
+    return found
+
+
+def apply_repo_access(db: Session, user: User, found: dict[int, RepoAccess]) -> None:
+    """Make the user's `repo` member rows match a fresh check (`check_repos`); flushes.
+
+    A new row gets the project's `repo_role` (`admin` for a repo admin when `repo_admins_are_admins`);
+    an existing row keeps the role a project admin gave it. Rows of projects the user can no longer read
+    are removed; `invite` rows are never touched.
+    """
+    now = utcnow()
+    rows = {
+        m.project_id: m for m in db.scalars(select(ProjectMember).where(ProjectMember.user_id == user.id))
+    }
+    for project_id, row in rows.items():
+        if row.source == "repo" and project_id not in found:
+            db.delete(row)
+    for project_id, access in found.items():
+        project = db.get(Project, project_id)
+        prefs = project_settings(project) if project is not None else ProjectSettings()
+        admin = access.admin and prefs.repo_admins_are_admins
+        row = rows.get(project_id)
+        if row is None:
+            role = "admin" if admin else prefs.repo_role
+            db.add(
+                ProjectMember(
+                    project_id=project_id, user_id=user.id, role=role, source="repo", checked_at=now
+                )
+            )
+        elif row.source == "repo":
+            row.checked_at = now
+            if admin:
+                row.role = "admin"
+    user.access_checked_at = now
+    db.flush()
+
+
+def has_repo_membership(db: Session, user: User) -> bool:
+    return (
+        db.scalar(
+            select(ProjectMember.project_id)
+            .where(ProjectMember.user_id == user.id, ProjectMember.source == "repo")
+            .limit(1)
+        )
+        is not None
+    )
+
+
+# --- usage and quotas -----------------------------------------------------------------------
+
+
+def usage_bytes(db: Session, project_ids: Iterable[int]) -> dict[int, int]:
+    """Stored bytes per project: each blob counted once per project whose live runs reference it."""
+    ids = list(project_ids)
+    if not ids:
+        return {}
+    referenced = (
+        select(Run.project_id, RunFile.sha256)
+        .join(RunFile, RunFile.run_id == Run.id)
+        .where(Run.project_id.in_(ids), Run.deleted_at.is_(None))
+        .distinct()
+        .subquery()
+    )
+    rows = db.execute(
+        select(referenced.c.project_id, func.coalesce(func.sum(Blob.size), 0))
+        .join(Blob, Blob.sha256 == referenced.c.sha256)
+        .group_by(referenced.c.project_id)
+    )
+    return {project_id: int(total) for project_id, total in rows}
+
+
+def effective_quota(settings: Settings, project: Project) -> int | None:
+    """The project's quota in bytes (its own, else the server default); None when unlimited (0)."""
+    if project.quota_bytes is not None:
+        return project.quota_bytes or None
+    return settings.default_quota_bytes
+
+
+def project_counts(db: Session, project_ids: Iterable[int]) -> dict[int, tuple[int, Any]]:
+    """{project id: (live runs, last upload time)}."""
+    ids = list(project_ids)
+    if not ids:
+        return {}
+    rows = db.execute(
+        select(Run.project_id, func.count(Run.id), func.max(Run.created_at))
+        .where(Run.project_id.in_(ids), Run.deleted_at.is_(None))
+        .group_by(Run.project_id)
+    )
+    return {project_id: (runs, last) for project_id, runs, last in rows}

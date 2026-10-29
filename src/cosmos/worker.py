@@ -29,7 +29,7 @@ from cosmos.config import Settings
 from cosmos.db import make_engine, make_sessionmaker
 from cosmos.ingest.load import compact_samples, load_run
 from cosmos.ingest.parse import ParsedRun, parse_run_dir
-from cosmos.models import Blob, Commit, Job, Run, RunFile, Sample
+from cosmos.models import Blob, Commit, Job, Project, Run, RunFile, Sample
 from cosmos.scan import TooLarge, scan_file, zip_declared_size
 from cosmos.storage import BlobStore, fetch_blob, make_blob_store
 
@@ -43,7 +43,7 @@ UPLOAD_SWEEP_EVERY = timedelta(hours=1)
 PARSED_SUFFIXES = (".eval", ".json")
 MAIN_BRANCHES = ("main", "master")
 DELETE_GRACE = timedelta(days=30)
-"""Soft-deleted runs are purged for good after this long."""
+"""Soft-deleted runs and projects are purged for good after this long."""
 ORPHAN_BLOB_GRACE = timedelta(days=1)
 REINDEXABLE = ("queued", "parsing", "ready", "failed")
 MAX_ERROR = 10_000
@@ -285,6 +285,7 @@ class CompactResult:
     samples_compacted: int = 0
     uploads_removed: int = 0
     runs_purged: int = 0
+    projects_purged: int = 0
     blobs_deleted: int = 0
     bytes_freed: int = 0
 
@@ -295,7 +296,8 @@ def compact(settings: Settings, now: datetime | None = None) -> CompactResult:
     - ready runs older than RETENTION_DAYS that are unpinned and not on a main branch drop their message
       rows (re-parsed when a sample is opened);
     - uploads idle for STALE_UPLOAD_HOURS are soft-deleted (`remove_stale_uploads`);
-    - runs soft-deleted more than 30 days ago are removed, then blobs no run references are deleted.
+    - runs and projects soft-deleted more than 30 days ago are removed (a project with all its runs,
+      comments and tokens), then blobs no run references are deleted.
     """
     now = now or utcnow()
     result = CompactResult()
@@ -322,6 +324,10 @@ def compact(settings: Settings, now: datetime | None = None) -> CompactResult:
 
         purged = db.execute(delete(Run).where(Run.deleted_at < now - DELETE_GRACE).returning(Run.slug)).all()
         result.runs_purged = len(purged)
+        gone = db.execute(
+            delete(Project).where(Project.deleted_at < now - DELETE_GRACE).returning(Project.slug)
+        ).all()
+        result.projects_purged = len(gone)
         db.commit()
 
         orphaned = (
