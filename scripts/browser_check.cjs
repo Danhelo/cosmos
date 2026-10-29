@@ -6,14 +6,15 @@
 // Needs the four fixtures uploaded and ready, in one project: mockrun (PR 22), rollback (PR 21), the
 // Inspect eval set and the swarm log (scripts/smoke_stack.py uploads any that is missing). Creates an empty
 // second project, `browser-check`, when it is missing, so the project switcher has a choice. Visits every
-// route in light and dark at 1280x800 and in light at 390x844 (the project list, both projects, the project
-// settings tabs, the request page and /admin/projects among them), saves a screenshot of each, opens the
-// project switcher and switches projects at both widths, clicks through the branch tree, diff and audit
-// links, comments on the rollback transcript (sample, branch, message) and jumps back to the message, checks
-// the model chat interleaves the auditor events, opens a swarm sample and switches agents, panels and store
-// values, checks the phone samples grid and comment sheet, checks that no projects page scrolls sideways on
-// a phone, and exits 1 on any console
-// error, page error or failed API call.
+// route in light and dark at 1280x800 and at 390x844 (the project list, both projects, the project settings
+// tabs, the request page and /admin/projects among them), saves a screenshot of each, opens the project
+// switcher and switches projects at both widths, clicks through the branch tree, diff and audit links,
+// comments on the rollback transcript (sample, branch, message) and jumps back to the message, checks the
+// model chat interleaves the auditor events, opens a swarm sample and switches agents, panels and store
+// values, checks the phone samples grid, side blocks and comment sheet, checks that no projects page scrolls
+// sideways on a phone, has a newcomer without a project (who cannot open the first project's runs) request
+// one that the site admin approves on /admin/projects, and exits 1 on any console error, page error or
+// failed API call.
 "use strict";
 
 const fs = require("node:fs");
@@ -31,6 +32,7 @@ const CONFIGS = [
   { name: "light-1280", viewport: { width: 1280, height: 800 }, colorScheme: "light" },
   { name: "dark-1280", viewport: { width: 1280, height: 800 }, colorScheme: "dark" },
   { name: "light-390", viewport: { width: 390, height: 844 }, colorScheme: "light", isMobile: true, hasTouch: true },
+  { name: "dark-390", viewport: { width: 390, height: 844 }, colorScheme: "dark", isMobile: true, hasTouch: true },
 ];
 
 const SECOND = "browser-check";
@@ -179,6 +181,12 @@ async function phoneProjects(page, ids) {
     const wide = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     if (wide > 0) throw new Error(`${url} scrolls sideways by ${wide}px`);
   }
+  // The empty project's upload command wraps between its words, never inside `--project`.
+  await page.goto(`${BASE}/p/${SECOND}`);
+  await settle(page, "main .empty-title");
+  await page.locator("main .command code").waitFor({ timeout: 10000 });
+  const broken = await brokenWords(page, "main .command code .nowrap");
+  if (broken.length) throw new Error(`the upload command breaks mid-word: ${broken.join(", ")}`);
 }
 
 function watch(page, label) {
@@ -193,11 +201,102 @@ function watch(page, label) {
   });
 }
 
+/** The words (text without spaces) under `selector` that the layout breaks over more than one line. */
+async function brokenWords(page, selector) {
+  return page.$$eval(selector, (els) =>
+    els.flatMap((el) => {
+      const bad = [];
+      const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        if (!node.textContent.trim() || /\s/.test(node.textContent)) continue;
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        if (new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size > 1) bad.push(node.textContent);
+      }
+      return bad;
+    }),
+  );
+}
+
 async function settle(page, selector) {
   await page.waitForLoadState("networkidle");
   await page.waitForSelector(selector, { timeout: 15000 });
   await page.waitForFunction(() => !document.querySelector(".skeleton"), null, { timeout: 15000 });
   await page.waitForTimeout(300);
+}
+
+// A newcomer without any project: the welcome page, no way into the first project's runs, then a project
+// request on /projects/new that the site admin (this page) approves on /admin/projects; the newcomer then
+// sees the decision on the home page and opens the new, empty project. The project is deleted again.
+async function requestFlow(page, ids, timings, name) {
+  const t0 = Date.now();
+  const stamp = `${name.replace(/\D/g, "")}-${Date.now() % 1000000}`;
+  const login = `newcomer-${stamp}`;
+  const projectName = `Team ${stamp}`;
+  const slug = `team-${stamp}`;
+  const admin = page.context().request;
+  const sameOrigin = { headers: { Origin: BASE } };
+  const { name: _, ...options } = CONFIGS.find((c) => c.name === name);
+  const context = await page.context().browser().newContext(options);
+  try {
+    // Joined the empty second project and removed again: signed in, in no project at all.
+    const r = await context.request.get(`${BASE}/auth/dev-login?login=${login}&role=viewer&project=${SECOND}`);
+    if (!r.ok()) throw new Error(`dev-login ${login} -> ${r.status()}`);
+    const members = await (await admin.get(`${BASE}/api/projects/${SECOND}/members`)).json();
+    const id = members.items.find((m) => m.user.login === login).user.id;
+    const removed = await admin.delete(`${BASE}/api/projects/${SECOND}/members/${id}`, sameOrigin);
+    if (removed.status() !== 204) throw new Error(`removing ${login} -> ${removed.status()}`);
+
+    // Not a member: the first project's run, sample and project page are not found (on an unwatched page,
+    // since those 404s are expected).
+    const outside = await context.newPage();
+    for (const [url, text] of [[`/runs/${ids.roll}`, "Back to your projects"], [`/samples/${ids.rollSample}`, "Back to your projects"], [`/p/${ids.project}`, "See your projects"]]) {
+      await outside.goto(`${BASE}${url}`);
+      await outside.getByRole("link", { name: text }).waitFor({ timeout: 10000 });
+      if (await outside.locator("[id^=msg-], .grid-table").count()) throw new Error(`${login} sees ${url}`);
+    }
+    await outside.close();
+
+    const newcomer = await context.newPage();
+    watch(newcomer, `${name}/newcomer`);
+    await newcomer.goto(`${BASE}/`);
+    await settle(newcomer, ".hero h1");
+    await newcomer.screenshot({ path: path.join(OUT, `welcome-${name}.png`), fullPage: true });
+    await newcomer.locator(".hero").getByRole("link", { name: "Request a project" }).click();
+    await newcomer.waitForURL(/\/projects\/new$/, { timeout: 10000 });
+    await settle(newcomer, "main form");
+    await newcomer.getByLabel("Name", { exact: true }).fill(projectName);
+    await newcomer.getByLabel(/Why does your team need it/).fill("Nightly red-team evals, shared with the team.");
+    await newcomer.getByRole("button", { name: "Send request" }).click();
+    const mine = newcomer.locator(".request-item", { hasText: projectName });
+    await mine.locator(".request-pending").waitFor({ timeout: 10000 });
+    await newcomer.screenshot({ path: path.join(OUT, `request-sent-${name}.png`), fullPage: true });
+
+    await page.goto(`${BASE}/admin/projects`);
+    await settle(page, "main h1");
+    const card = page.locator(".request-card", { hasText: projectName });
+    await card.waitFor({ timeout: 10000 });
+    await page.screenshot({ path: path.join(OUT, `request-queue-${name}.png`), fullPage: true });
+    await card.getByRole("button", { name: "Approve…" }).click();
+    await card.getByRole("button", { name: "Create the project" }).click();
+    await card.waitFor({ state: "detached", timeout: 10000 });
+    await page.locator("details.decided").getByText(projectName).first().waitFor({ state: "attached", timeout: 10000 });
+
+    // The newcomer's home page shows the decision once, with the project to open.
+    await newcomer.goto(`${BASE}/`);
+    await settle(newcomer, "main h1");
+    await newcomer.locator(".request-news", { hasText: projectName }).waitFor({ timeout: 10000 });
+    await newcomer.screenshot({ path: path.join(OUT, `request-approved-${name}.png`), fullPage: true });
+    await newcomer.locator(".project-card", { hasText: projectName }).click();
+    await newcomer.waitForURL(new RegExp(`/p/${slug}$`), { timeout: 10000 });
+    await settle(newcomer, "main .empty-title");
+    const label = await newcomer.locator(".switcher > summary").getAttribute("aria-label");
+    if (!label || !label.includes(projectName)) throw new Error(`the switcher shows ${label} in the new project`);
+  } finally {
+    await context.close();
+    await admin.delete(`${BASE}/api/projects/${slug}`, sameOrigin);
+  }
+  timings[`requestFlow@${name}`] = Date.now() - t0;
 }
 
 async function interactions(page, ids, timings) {
@@ -409,22 +508,10 @@ async function swarm(page, ids) {
 
 // Phones: the samples grid wraps scenario names between segments, never mid-word, and the page does not
 // scroll sideways; the transcript's comments open as a sheet, from the toolbar and from a message.
-async function phone(page, ids) {
+async function phone(page, ids, timings, name) {
   await page.goto(`${BASE}/runs/${ids.mock}`);
   await settle(page, ".grid-table");
-  const broken = await page.$$eval(".grid-table th", (cells) =>
-    cells.flatMap((th) => {
-      const bad = [];
-      const walker = document.createTreeWalker(th, NodeFilter.SHOW_TEXT);
-      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-        if (!node.textContent.trim() || /\s/.test(node.textContent)) continue;
-        const range = document.createRange();
-        range.selectNodeContents(node);
-        if (new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size > 1) bad.push(node.textContent);
-      }
-      return bad;
-    }),
-  );
+  const broken = await brokenWords(page, ".grid-table th");
   if (broken.length) throw new Error(`samples grid breaks mid-word: ${broken.join(", ")}`);
   const wide = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
   if (wide > 0) throw new Error(`run page scrolls sideways by ${wide}px`);
@@ -434,7 +521,7 @@ async function phone(page, ids) {
   const sheet = page.locator("dialog.comment-sheet");
   await page.getByRole("button", { name: /^Comments/ }).click();
   await sheet.locator(".thread").first().waitFor({ timeout: 10000 });
-  await page.screenshot({ path: path.join(OUT, "transcript-comments-sheet-light-390.png") });
+  await page.screenshot({ path: path.join(OUT, `transcript-comments-sheet-${name}.png`) });
   await page.keyboard.press("Escape");
   await sheet.waitFor({ state: "hidden", timeout: 10000 });
 
@@ -451,6 +538,26 @@ async function phone(page, ids) {
   await settle(page, ".agent-picker");
   const sideways = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
   if (sideways > 0) throw new Error(`swarm transcript scrolls sideways by ${sideways}px`);
+
+  // The side blocks sit two to a row while closed; an opened one takes the whole row, so the swarm ledger's
+  // tables fit and the store keys do not break mid-word.
+  for (const block of [page.locator("details.panel-block").first(), page.locator("details.store-block")]) {
+    await block.locator("summary").click();
+  }
+  await page.locator("details.panel-block[open] .panel-table").first().waitFor({ timeout: 10000 });
+  const fit = await page.evaluate(() => {
+    const side = document.querySelector(".transcript-side").getBoundingClientRect().width;
+    const open = [...document.querySelectorAll(".transcript-side > details[open]")];
+    return {
+      narrow: open.filter((d) => d.getBoundingClientRect().width < side - 1).map((d) => d.querySelector("summary").textContent),
+      clipped: [...document.querySelectorAll(".transcript-side > details[open] .panel-table-wrap")].filter((w) => w.scrollWidth > w.clientWidth + 1).length,
+    };
+  });
+  if (fit.narrow.length) throw new Error(`open side blocks share their row: ${fit.narrow.join(", ")}`);
+  if (fit.clipped) throw new Error(`${fit.clipped} panel table(s) do not fit an open block`);
+  const keys = await brokenWords(page, ".store-key .mono");
+  if (keys.length) throw new Error(`store keys break mid-word: ${keys.join(", ")}`);
+  await page.screenshot({ path: path.join(OUT, `swarm-side-blocks-${name}.png`), fullPage: true });
 }
 
 (async () => {
@@ -483,8 +590,9 @@ async function phone(page, ids) {
     }
     // interactions() signs out, so it goes last
     const checks = {
-      "light-1280": [switcher, comments, chatOrder, swarm, interactions],
-      "light-390": [switcher, phoneProjects, phone],
+      "light-1280": [switcher, comments, chatOrder, swarm, requestFlow, interactions],
+      "light-390": [switcher, phoneProjects, phone, requestFlow],
+      "dark-390": [switcher, phone],
     };
     for (const check of checks[name] ?? []) {
       try {

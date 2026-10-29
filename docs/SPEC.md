@@ -700,7 +700,9 @@ behaviour.
 - Side column: a block per panel (`swarm.ledger`, `swarm.metrics`, `orbit.roster` as facts and tables, with
   the answer member's or output agent's row marked; swarm tables leave out columns where every row reads no or
   zero and name them under the table; an unknown panel or a cut one as a JSON tree, text only), a metrics block
-  grouped by prefix, and a **Store** block listing keys, each loading its value on click.
+  grouped by prefix, and a **Store** block listing keys, each loading its value on click. The Agents block
+  shows only when the sample has a roster (or an auditor seat). Below 1000 px the blocks sit above the
+  transcript, closed and two to a row; an opened block takes the whole row.
 - Timeline tab: a swarm member's timeline (a chain of single spans down to the member's agent span) is one
   run of model calls, tool calls and swarm events, ordered by when each began, with span markers and state
   changes left out. The `info` timeline reads the same way, one row per event (`info · <source> ·

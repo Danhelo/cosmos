@@ -5,7 +5,7 @@ import { useDocumentTitle } from "../hooks";
 export function NotFound() {
   useDocumentTitle("Not found");
   return (
-    <div className="page">
+    <div className="page page-narrow">
       <Empty title="Nothing at this address.">
         <Link to="/">Back to your projects</Link>
       </Empty>

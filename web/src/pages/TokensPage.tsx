@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { api, type ApiToken } from "../api";
+import { Command } from "../components/Command";
 import { CopyButton } from "../components/CopyButton";
 import { Async, Empty } from "../components/States";
 import { useAsync, useCurrentProject, useDocumentTitle, useMe } from "../hooks";
@@ -104,7 +105,7 @@ export function TokensPage() {
               <CopyButton text={created.token} />
             </div>
             <p className="small muted">
-              Use it with <code>cosmos login --url {window.location.origin} --token …</code> or as <code>COSMOS_TOKEN</code> in CI.{" "}
+              Use it with <Command text={`cosmos login --url ${window.location.origin} --token …`} copy={false} /> or as <code>COSMOS_TOKEN</code> in CI.{" "}
               {created.project ? (
                 <>
                   Uploads with it go to <strong>{created.project}</strong>.

@@ -44,9 +44,9 @@ describe("tree helpers", () => {
 
 describe("format", () => {
   it("formats bytes", () => {
-    expect(formatBytes(512)).toBe("512 B");
-    expect(formatBytes(1536)).toBe("1.5 KB");
-    expect(formatBytes(6_120_000)).toBe("5.8 MB");
+    expect(formatBytes(512)).toBe("512\u00a0B");
+    expect(formatBytes(1536)).toBe("1.5\u00a0KB");
+    expect(formatBytes(6_120_000)).toBe("5.8\u00a0MB");
     expect(formatBytes(null)).toBe("–");
   });
   it("formats projected durations and plurals", () => {

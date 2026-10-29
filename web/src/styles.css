@@ -1844,6 +1844,10 @@ input[type="checkbox"] {
     grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
     align-items: start;
   }
+  /* closed blocks sit side by side; an open one takes the whole row, so its tables and values have room */
+  .transcript-side > details[open] {
+    grid-column: 1 / -1;
+  }
 }
 
 @media (max-width: 860px) {
@@ -3819,4 +3823,21 @@ a.chip:hover {
   .agent-pill {
     transition: none;
   }
+}
+
+/* ------------------------------------------------------------------ commands */
+
+.command {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 4px 6px;
+  max-width: 100%;
+}
+.command code {
+  padding: 2px 6px;
+  line-height: 1.6;
+  overflow-wrap: normal;
+  color: var(--text);
 }

@@ -1,6 +1,7 @@
 import { Link, useParams } from "react-router-dom";
 import { api, type RunSummary } from "../api";
 import { Counts, RunStatusBadge } from "../components/Badges";
+import { Command } from "../components/Command";
 import { DebouncedInput } from "../components/DebouncedInput";
 import { Pager } from "../components/Pager";
 import { Async, Empty } from "../components/States";
@@ -273,9 +274,12 @@ export function RunsPage() {
             ) : (
               <Empty title={activeCount(filters) ? "No runs match these filters." : "No runs uploaded yet."}>
                 {activeCount(filters) ? null : (
-                  <p>
-                    Upload one with <code>cosmos upload path/to/run --project {project}</code>.
-                  </p>
+                  <>
+                    <p>Upload a run folder or an Inspect log with</p>
+                    <p>
+                      <Command text={`cosmos upload path/to/run --project ${project}`} />
+                    </p>
+                  </>
                 )}
               </Empty>
             )

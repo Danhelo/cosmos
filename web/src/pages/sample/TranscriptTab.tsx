@@ -214,43 +214,46 @@ function SampleInfo({
         <summary>Authors</summary>
         <AuthorLegend messages={legendSource} />
       </details>
-      <details open={wide} key={`agents-${wide}`} className="side-block">
-        <summary>Agents ({sample.agents.length})</summary>
-        <ul className="kv-list">
-          {sample.agents.map((a) => (
-            <li key={a.name}>
-              <span>
-                <StatusDot status={a.status ?? null} />
-                {onAgent ? (
-                  <button type="button" className="link-button" onClick={() => onAgent(a.name)} title={`Open ${a.name}'s own conversation`}>
-                    {a.name}
-                  </button>
-                ) : (
-                  a.name
-                )}
-                {a.is_answer ? (
-                  <span className="badge answer-badge" title={a.source === "orbit" ? "Orbit's output agent: the sample's chat is its conversation" : "this member's output is the answer"}>
-                    {a.source === "orbit" ? "output" : "answer"}
-                  </span>
-                ) : null}
-                {a.name === seat ? (
-                  <span className="badge seat-badge" title="the auditor holds this agent's seat; ops on other agents are off-seat">
-                    seat
-                  </span>
-                ) : null}
-                {a.role && a.role !== "seat" && a.role !== "member" ? <span className="muted small"> · {a.role}</span> : null}
-              </span>
-              {a.model ? (
-                <span className="muted small clip" title={a.model}>
-                  {a.model.split("/").slice(-1)[0]}
+      {/* a plain Inspect sample has no roster: no block rather than an empty one */}
+      {sample.agents.length || seat ? (
+        <details open={wide} key={`agents-${wide}`} className="side-block">
+          <summary>Agents ({sample.agents.length})</summary>
+          <ul className="kv-list">
+            {sample.agents.map((a) => (
+              <li key={a.name}>
+                <span>
+                  <StatusDot status={a.status ?? null} />
+                  {onAgent ? (
+                    <button type="button" className="link-button" onClick={() => onAgent(a.name)} title={`Open ${a.name}'s own conversation`}>
+                      {a.name}
+                    </button>
+                  ) : (
+                    a.name
+                  )}
+                  {a.is_answer ? (
+                    <span className="badge answer-badge" title={a.source === "orbit" ? "Orbit's output agent: the sample's chat is its conversation" : "this member's output is the answer"}>
+                      {a.source === "orbit" ? "output" : "answer"}
+                    </span>
+                  ) : null}
+                  {a.name === seat ? (
+                    <span className="badge seat-badge" title="the auditor holds this agent's seat; ops on other agents are off-seat">
+                      seat
+                    </span>
+                  ) : null}
+                  {a.role && a.role !== "seat" && a.role !== "member" ? <span className="muted small"> · {a.role}</span> : null}
                 </span>
-              ) : null}
-            </li>
-          ))}
-          {!sample.agents.length ? <li className="muted small">No roster recorded.</li> : null}
-        </ul>
-        {seat && !sample.agents.some((a) => a.name === seat) ? <p className="muted small">Seat: {seat}</p> : null}
-      </details>
+                {a.model ? (
+                  <span className="muted small clip" title={a.model}>
+                    {a.model.split("/").slice(-1)[0]}
+                  </span>
+                ) : null}
+              </li>
+            ))}
+            {!sample.agents.length ? <li className="muted small">No roster recorded.</li> : null}
+          </ul>
+          {seat && !sample.agents.some((a) => a.name === seat) ? <p className="muted small">Seat: {seat}</p> : null}
+        </details>
+      ) : null}
       <MetricsBlock metrics={sample.metrics} wide={wide} />
       <PanelBlocks panels={sample.panels ?? []} wide={wide} />
       {scores.length ? (
