@@ -22,7 +22,8 @@ Helpers
     make_token      factory: make_token(user, scope="full", name="test") -> plaintext token.
     bearer          bearer(token) -> {"Authorization": "Bearer ..."} headers.
     upload_run      factory: upload_run(client, run_dir, manifest=None, finish=True, headers=None) -> slug; drives
-                    POST /api/uploads, PUT of every missing blob, and finish (run ends up `queued`).
+                    POST /api/uploads, PUT of every missing blob, and finish (run ends up `queued`). `run_dir`
+                    may be a single log, uploaded under its own name.
     mockrun_dir     Path of tests/fixtures/mockrun (real `experiments.run --mock` output).
 """
 
@@ -319,7 +320,9 @@ def bearer_fixture() -> Callable[[str], dict[str, str]]:
 
 
 def collect_files(run_dir: Path) -> dict[str, bytes]:
-    """Uploadable files of a run folder, keyed by relative POSIX path."""
+    """Uploadable files of a run folder, keyed by relative POSIX path (a single log: by its name)."""
+    if run_dir.is_file():
+        return {run_dir.name: run_dir.read_bytes()}
     return {
         p.relative_to(run_dir).as_posix(): p.read_bytes()
         for p in sorted(run_dir.rglob("*"))
@@ -338,7 +341,9 @@ def upload(
     files = collect_files(run_dir)
     if manifest is None:
         manifest_path = run_dir / "manifest.json"
-        manifest = json.loads(manifest_path.read_text()) if manifest_path.exists() else {}
+        manifest = (
+            json.loads(manifest_path.read_text()) if run_dir.is_dir() and manifest_path.exists() else {}
+        )
     by_sha = {hashlib.sha256(data).hexdigest(): data for data in files.values()}
     body = {
         "manifest": manifest,
