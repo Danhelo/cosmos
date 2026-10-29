@@ -1,8 +1,17 @@
-name: Release image
+name: Release
+
+# A version tag (vX.Y.Z, matching __version__ in src/cosmos/__init__.py) publishes a release:
+#
+#   image      the multi-arch server image to GHCR
+#   pypi       the cosmos-evals sdist and wheel to PyPI, with trusted publishing (no API token): the PyPI
+#              project trusts this workflow in the `pypi` environment
+#   major-tag  moves the major tag (v2) to the release, so `uses: Danhelo/cosmos/action@v2` gets it
+#
+# Tags are pushed by the maintainer; the workflow only ever moves the major tag.
 
 on:
   push:
-    tags: ["v*"]
+    tags: ["v*.*.*"]
   workflow_dispatch:
 
 permissions:
@@ -14,6 +23,7 @@ concurrency:
 
 env:
   IMAGE: ghcr.io/danhelo/cosmos
+  UV_NO_ENV_FILE: "1"
 
 jobs:
   image:
@@ -62,3 +72,81 @@ jobs:
           sbom: true
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+  pypi:
+    name: Publish cosmos-evals to PyPI
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: pypi
+      url: https://pypi.org/project/cosmos-evals/
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
+        with:
+          python-version: "3.12"
+      - name: Check the tag, the version and the changelog agree
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version="$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' src/cosmos/__init__.py)"
+          if [ "v$version" != "$TAG" ]; then
+            echo "::error::tag $TAG does not match __version__ $version in src/cosmos/__init__.py"
+            exit 1
+          fi
+          if ! grep -q "^## \[$version\]" CHANGELOG.md; then
+            echo "::error::CHANGELOG.md has no '## [$version]' section"
+            exit 1
+          fi
+      - name: Build the sdist and wheel
+        run: uv build
+      - name: Check the wheel installs without the server extra
+        run: |
+          uv venv /tmp/cli
+          uv pip install --python /tmp/cli/bin/python dist/*.whl
+          /tmp/cli/bin/cosmos --version
+          /tmp/cli/bin/cosmos upload --dry-run tests/fixtures/rollback
+          if /tmp/cli/bin/python -c "import fastapi" 2>/dev/null; then
+            echo "::error::the base wheel pulled in the server dependencies"
+            exit 1
+          fi
+      - name: Publish
+        run: uv publish --trusted-publishing always
+
+  major-tag:
+    name: Move the major tag
+    needs: [image, pypi]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Point the major tag at this release
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          # Stable releases only (no pre-releases), and only the newest release of the major version, so
+          # a backport release does not move v2 back.
+          if ! [[ "$TAG" =~ ^v([0-9]+)\.[0-9]+\.[0-9]+$ ]]; then
+            echo "$TAG is a pre-release: the major tag stays where it is"
+            exit 0
+          fi
+          major="v${BASH_REMATCH[1]}"
+          newest="$(git tag --list "$major.*.*" | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1)"
+          if [ "$newest" != "$TAG" ]; then
+            echo "$newest is newer than $TAG: $major stays where it is"
+            exit 0
+          fi
+          git tag --force "$major" "$GITHUB_SHA"
+          git push --force origin "refs/tags/$major"
+          echo "$major now points at $TAG"
