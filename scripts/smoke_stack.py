@@ -1,13 +1,14 @@
 """End-to-end API smoke test against a running cosmos stack with COSMOS_DEV_LOGIN=true.
 
-Expects the two fixtures to be uploaded and ready already (see docs/verification.md):
-`tests/fixtures/mockrun` on PR 22 and `tests/fixtures/rollback` on PR 21.
+Uses the four fixtures, uploading any that is not there yet the way `cosmos upload` would (see
+docs/verification.md): `tests/fixtures/mockrun` on PR 22 (sha 20c9798), `tests/fixtures/rollback` on PR 21,
+the Inspect eval set `tests/fixtures/inspect` and the single swarm log in `tests/fixtures/swarm`.
 
     uv run python scripts/smoke_stack.py --url http://localhost:8000
 
 Every SPEC endpoint is called and its response checked against the SPEC shapes. Side effects on the
-stack: a few users, tokens, comments and two small extra runs (one soft-deleted again at the end).
-Exits 1 if any check fails.
+stack: a few users, tokens, comments, the fixtures it had to upload and two small extra runs (one
+soft-deleted again at the end). Exits 1 if any check fails.
 """
 
 from __future__ import annotations
@@ -20,25 +21,27 @@ import sys
 import time
 import zipfile
 from collections.abc import Iterable
+from pathlib import Path
 from typing import Any
 
 import httpx
 
+from cosmos.cli import build_manifest, collect_files
+from cosmos.logfiles import is_log
+
+FIXTURES = Path(__file__).resolve().parent.parent / "tests" / "fixtures"
 RUN_SUMMARY = {
     "slug", "name", "status", "pr", "sha", "short_sha", "branch", "uploader", "created_at", "ready_at",
-    "pinned", "scenarios", "conditions", "samples", "interventions", "bytes", "url",
+    "pinned", "scenarios", "conditions", "samples", "interventions", "bytes", "url", "adapters", "layout",
 }  # fmt: skip
 SAMPLE_SUMMARY = {
-    "id",
-    "scenario",
-    "condition",
-    "epoch",
-    "sample_id",
-    "task",
-    "error",
-    "branches",
-    "interventions",
-}
+    "id", "scenario", "condition", "epoch", "sample_id", "task", "error", "branches", "interventions",
+    "adapters", "facets", "limit_hit",
+}  # fmt: skip
+SAMPLE_DETAIL = SAMPLE_SUMMARY | {
+    "agents", "models", "scores", "results", "branches", "panels", "metrics", "store_keys",
+}  # fmt: skip
+SWARM_MEMBERS = ["react-1", "react-2", "react-3"]
 BRANCH_SUMMARY = {
     "key", "index", "parent", "fork_revision", "fork_reason", "status", "reason", "revisions", "messages",
 }  # fmt: skip
@@ -114,6 +117,43 @@ def upload_files(
     smoke.check({"run_slug", "missing", "url", "resumed"} <= body.keys(), "upload response shape", body)
     smoke.check(body.get("resumed") is (expected == 200), "upload `resumed` flag", body.get("resumed"))
     return body["run_slug"], body["missing"]
+
+
+def upload_fixture(smoke: Smoke, client: httpx.Client, path: Path, options: dict[str, Any]) -> str:
+    """Upload a fixture folder or single log as `cosmos upload` does (no git); returns the run slug."""
+    collected = collect_files(path)
+    logs = [f.abspath for f in collected.files if is_log(f.abspath)]
+    manifest = build_manifest(
+        path,
+        pr=options.get("pr"),
+        sha=options.get("sha"),
+        branch=None,
+        name=options.get("name"),
+        use_git=False,
+        source="smoke",
+        logs=logs,
+    )
+    slug, missing = upload_files(
+        smoke, client, manifest, {f.path: f.abspath.read_bytes() for f in collected.files}
+    )
+    for f in collected.files:
+        if f.sha256 in missing:
+            r = client.put(f"/api/uploads/{slug}/blobs/{f.sha256}", content=f.abspath.read_bytes())
+            smoke.status(r, 204, f"PUT fixture blob {f.path}")
+    smoke.status(client.post(f"/api/uploads/{slug}/finish"), 200, f"finish fixture upload {path.name}")
+    return slug
+
+
+def ensure_fixture(
+    smoke: Smoke, admin: httpx.Client, uploader: httpx.Client, find: dict[str, Any], path: Path, options: dict
+) -> None:
+    """Upload a fixture unless a ready run of it is there already (`find`: the run filters that pick it)."""
+    if admin.get("/api/runs", params={**find, "status": "ready"}).json()["items"]:
+        return
+    slug = upload_fixture(smoke, uploader, path, options)
+    run = wait_ready(admin, slug, 120)
+    smoke.check(run["status"] == "ready", f"fixture {path.name} uploaded and ready", run.get("error"))
+    smoke.check(not run.get("warnings"), f"fixture {path.name} parses without warnings", run.get("warnings"))
 
 
 def wait_ready(client: httpx.Client, slug: str, seconds: float = 60) -> dict:
@@ -200,6 +240,16 @@ def main() -> int:
         "bogus token is a 401",
     )
 
+    # --- fixtures --------------------------------------------------------------------------
+    swarm_log = next((FIXTURES / "swarm").glob("*.eval"))
+    for find, path, options in (
+        ({"pr": 22, "sha": "20c9798"}, FIXTURES / "mockrun", {"pr": 22, "sha": "20c9798"}),
+        ({"pr": 21}, FIXTURES / "rollback", {"pr": 21, "sha": "6560a1f"}),
+        ({"task": "arithmetic"}, FIXTURES / "inspect", {"name": "inspect fixture (eval set)"}),
+        ({"adapter": "inspect_swarm"}, swarm_log, {"name": "swarm fixture (synthetic)"}),
+    ):
+        ensure_fixture(smoke, admin, bearer, find, path, options)
+
     # --- PRs, commits, runs ----------------------------------------------------------------
     prs = admin.get("/api/prs").json()["items"]
     smoke.shapes(prs, {"pr", "commits", "last_run_at", "latest_sha"}, "PR row")
@@ -279,8 +329,19 @@ def main() -> int:
     roll_detail = admin.get(f"/api/runs/{roll['slug']}").json()
     l1 = next(s for s in roll_detail["samples"] if s["condition"] == "l1")
     sample = admin.get(f"/api/samples/{l1['id']}").json()
-    smoke.shape(
-        sample, SAMPLE_SUMMARY | {"agents", "models", "scores", "results", "branches"}, "SampleDetail"
+    smoke.shape(sample, SAMPLE_DETAIL, "SampleDetail")
+    smoke.check(
+        {"orbit", "orbit_audit", "agents"} <= {a["name"] for a in sample["adapters"]},
+        "rollback l1 was read by the orbit, orbit_audit and agents adapters",
+        sample["adapters"],
+    )
+    smoke.check(
+        any(p["key"] == "orbit.roster" for p in sample["panels"]), "rollback l1 has the Orbit roster panel"
+    )
+    smoke.check(
+        [a["name"] for a in sample["agents"] if a.get("is_answer")] == ["pm"],
+        "Orbit's output agent is the answer",
+        sample["agents"],
     )
     smoke.shapes(sample["branches"], BRANCH_SUMMARY, "BranchSummary")
     smoke.check(sample.get("seat") == "pm", "SampleDetail.seat", sample.get("seat"))
@@ -390,6 +451,9 @@ def main() -> int:
         admin.get(f"/api/samples/{l1['id']}/diff", params={"kind": "chat"}).status_code == 200,
         "diff ?kind=chat",
     )
+
+    # --- Inspect ingest (v2) ----------------------------------------------------------------
+    check_inspect_ingest(smoke, admin, viewer, roll)
 
     # --- interventions ---------------------------------------------------------------------
     audit = admin.get("/api/interventions", params={"limit": 500}).json()
@@ -597,6 +661,125 @@ def main() -> int:
     for failure in smoke.failures:
         print(f"  FAIL {failure}")
     return 1 if smoke.failures else 0
+
+
+def check_inspect_ingest(smoke: Smoke, admin: httpx.Client, viewer: httpx.Client, roll: dict) -> None:
+    """The generic Inspect fixture (Task x Model grid) and the swarm fixture (agents, panels, store)."""
+    found = admin.get("/api/runs", params={"task": "arithmetic", "status": "ready"}).json()["items"]
+    swarms = admin.get("/api/runs", params={"adapter": "inspect_swarm", "status": "ready"}).json()["items"]
+    if not smoke.check(bool(found) and bool(swarms), "the inspect and swarm fixture runs are ready"):
+        return
+    inspect = admin.get(f"/api/runs/{found[-1]['slug']}").json()
+    smoke.shape(inspect, RUN_SUMMARY | {"manifest", "files", "samples", "error"}, "RunDetail (Inspect)")
+    smoke.check(
+        inspect["layout"] == "inspect" and inspect["adapters"] == {},
+        "eval set: layout inspect, no adapters",
+        (inspect["layout"], inspect["adapters"]),
+    )
+    smoke.check(
+        inspect["scenarios"] == ["arithmetic", "capitals"] and inspect["conditions"] == ["alpha", "beta"],
+        "eval set grid is task x model",
+        (inspect["scenarios"], inspect["conditions"]),
+    )
+    smoke.check(
+        len(inspect["samples"]) == 8 and not inspect["warnings"], "eval set has 8 samples, no warnings"
+    )
+    smoke.shapes(inspect["samples"], SAMPLE_SUMMARY, "SampleSummary (Inspect)")
+    smoke.check(
+        all(set(s["facets"]) == {"task", "model"} for s in inspect["samples"]),
+        "SampleSummary.facets carries task and model",
+    )
+    manifest = inspect["manifest"] or {}
+    smoke.check(manifest.get("schema") == "cosmos.manifest/2", "manifest v2 written", manifest.get("schema"))
+    smoke.check(
+        any(f.get("name") == "inspect_ai" for f in manifest.get("framework") or []),
+        "manifest framework from the logs",
+        manifest.get("framework"),
+    )
+    smoke.check(bool(inspect["sha"]), "sha from the logs' eval.revision", inspect["sha"])
+
+    swarm = admin.get(f"/api/runs/{swarms[-1]['slug']}").json()
+    smoke.check(
+        swarm["layout"] == "single" and swarm["adapters"].get("inspect_swarm") == 2,
+        "single swarm log: layout single, read by inspect_swarm",
+        (swarm["layout"], swarm["adapters"]),
+    )
+    smoke.check(len(swarm["files"]) == 1, "a single log uploads one file", swarm["files"])
+    slow = next((s for s in swarm["samples"] if s["sample_id"] == "slow"), None)
+    smoke.check(
+        bool(slow) and (slow["limit_hit"] or {}).get("type") == "token",
+        "the token-capped sample has limit_hit",
+        slow and slow["limit_hit"],
+    )
+    answer = next(s for s in swarm["samples"] if s["sample_id"] == "answer")
+    detail = admin.get(f"/api/samples/{answer['id']}").json()
+    smoke.shape(detail, SAMPLE_DETAIL, "SampleDetail (swarm)")
+    smoke.check([a["name"] for a in detail["agents"]] == SWARM_MEMBERS, "swarm roster", detail["agents"])
+    smoke.check(
+        [a["name"] for a in detail["agents"] if a.get("is_answer")] == ["react-2"]
+        and all(a.get("status") for a in detail["agents"]),
+        "swarm members carry statuses and the answer member",
+        detail["agents"],
+    )
+    smoke.check(
+        [p["key"] for p in detail["panels"]] == ["swarm.ledger", "swarm.metrics"],
+        "swarm ledger and metrics panels",
+        [p["key"] for p in detail["panels"]],
+    )
+    smoke.check(detail["metrics"].get("swarm.tokens", 0) > 0, "swarm metrics", detail["metrics"])
+    smoke.check(
+        [t["name"] for t in detail.get("timelines") or []] == SWARM_MEMBERS,
+        "member timelines",
+        detail.get("timelines"),
+    )
+
+    base = f"/api/samples/{detail['id']}/branches/branch-0/messages"
+    transcript = admin.get(base).json()
+    smoke.check(
+        transcript["total"] == detail["branches"][0]["messages"]
+        and {m["kind"] for m in transcript["items"]} <= {"chat", "channel"},
+        "messages without ?kind= are the transcript, not the agents' conversations",
+    )
+    for member in SWARM_MEMBERS:
+        own = admin.get(base, params={"kind": "agent", "agent": member}).json()
+        smoke.shapes(own["items"], MESSAGE, "Message (agent)")
+        smoke.check(
+            own["total"] > 0 and all(m["kind"] == "agent" and m["agent"] == member for m in own["items"]),
+            f"messages ?kind=agent&agent={member}",
+        )
+    hits = admin.get("/api/search", params={"q": '"You are react-1"', "run": swarm["slug"]}).json()
+    smoke.check(hits["total"] == 0, "search leaves the agents' own conversations out", hits["total"])
+
+    store = f"/api/samples/{detail['id']}/store"
+    smoke.check("inspect_swarm:ledger" in detail["store_keys"], "store keys listed", detail["store_keys"])
+    r = viewer.get(store, params={"key": "inspect_swarm:result"})
+    smoke.check(
+        r.status_code == 200 and (r.json().get("final") or {}).get("member") == "react-2",
+        "GET /store?key= returns the raw value",
+        r.text[:200],
+    )
+    smoke.status(admin.get(store, params={"key": "no-such-key"}), 404, "unknown store key is a 404")
+    smoke.status(admin.get(store), 422, "store without ?key= is a 422")
+
+    def slugs(**params: Any) -> set[str]:
+        return {
+            run["slug"] for run in admin.get("/api/runs", params={**params, "limit": 100}).json()["items"]
+        }
+
+    for params, inside, outside in (
+        ({"adapter": "inspect_swarm"}, swarm["slug"], inspect["slug"]),
+        ({"adapter": "orbit_audit"}, roll["slug"], swarm["slug"]),
+        ({"task": "capitals"}, inspect["slug"], swarm["slug"]),
+        ({"model": "alpha"}, inspect["slug"], swarm["slug"]),
+        ({"model": "mockllm/swarm"}, swarm["slug"], inspect["slug"]),
+    ):
+        found_slugs = slugs(**params)
+        smoke.check(
+            inside in found_slugs and outside not in found_slugs,
+            f"GET /api/runs {params}",
+            sorted(found_slugs),
+        )
+    smoke.check(roll.get("layout") == "mae", "ma-auto-evals runs keep the mae layout", roll.get("layout"))
 
 
 if __name__ == "__main__":
