@@ -75,8 +75,9 @@ def materialize_run(
     """Write the run's parseable files under `dest` at their uploaded paths; returns those paths.
 
     Every file must have passed the secret scan (blobs stored before scanning covered `.eval` logs
-    are scanned here), and no log may expand to more than `max_log_bytes`: the parser loads a whole
-    log into memory, so an oversized one would kill the worker instead of failing the run.
+    are scanned here), and no log may expand to more than `max_log_bytes`: the parser reads a `.eval`
+    one sample at a time, but a single huge sample (or a `.json` log, read whole) would still kill the
+    worker instead of failing the run.
     """
     rows = db.execute(
         select(RunFile.path, Blob)

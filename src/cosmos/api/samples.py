@@ -1,17 +1,21 @@
-"""Sample page: detail, branch transcripts, auditor events and branch diffs.
+"""Sample page: detail, branch transcripts, agent conversations, auditor events, branch diffs and store
+values.
 
-Samples whose message rows were compacted are re-parsed from their stored `.eval` when opened.
+Samples whose message rows were compacted are re-parsed from their stored `.eval` when opened. Store values
+are read from the stored log on demand and secret-scanned before they are returned.
 """
 
 from __future__ import annotations
 
 import json
 import logging
+import tempfile
 from difflib import SequenceMatcher
 from itertools import pairwise
+from pathlib import Path
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Response
 from sqlalchemy import Select, func, select
 from sqlalchemy.orm import Session
 
@@ -26,16 +30,22 @@ from cosmos.api.shapes import (
     message_json,
     sample_summary,
 )
-from cosmos.ingest.load import RehydrateError, rehydrate_sample
-from cosmos.models import AuditorTurn, Branch, Intervention, Message, Sample
-from cosmos.storage import BlobStore
+from cosmos.ingest.load import RehydrateError, clean_json, rehydrate_sample
+from cosmos.ingest.parse import read_sample_store
+from cosmos.models import AuditorTurn, Blob, Branch, Intervention, Message, RunFile, Sample
+from cosmos.scan import scan_text
+from cosmos.storage import BlobStore, fetch_blob
 
 log = logging.getLogger(__name__)
 router = APIRouter(tags=["samples"])
 
-Kind = Literal["chat", "channel"]
+Kind = Literal["chat", "channel", "agent"]
+DiffKind = Literal["chat", "channel"]
 DiffStatus = Literal["same", "changed", "left_only", "right_only"]
 MAX_MESSAGES = 2000
+MAX_STORE_VALUE_BYTES = 1024 * 1024
+TRANSCRIPT_KINDS = ("chat", "channel")
+"""What a branch's transcript holds: an agent's own conversation is asked for by name (`kind=agent`)."""
 
 
 def _restore(db: Session, store: BlobStore, sample: Sample, *, required: bool) -> None:
@@ -61,7 +71,7 @@ def sample_detail(sample_id: int, _: CurrentUser, db: DbSession, store: BlobStor
     counts = dict(
         db.execute(
             select(Message.branch_key, func.count())
-            .where(Message.sample_fk == sample.id)
+            .where(Message.sample_fk == sample.id, Message.kind.in_(TRANSCRIPT_KINDS))
             .group_by(Message.branch_key)
         ).all()
     )
@@ -78,6 +88,10 @@ def sample_detail(sample_id: int, _: CurrentUser, db: DbSession, store: BlobStor
         "compacted": sample.compacted,
         "seat": sample.seat,
         "timelines": [{"name": t.get("name"), "description": t.get("description")} for t in sample.timelines],
+        "facets": sample.facets,
+        "panels": sample.panels,
+        "metrics": sample.metrics,
+        "store_keys": sample.store_keys,
     }
 
 
@@ -87,10 +101,49 @@ def sample_timelines(sample_id: int, _: CurrentUser, db: DbSession) -> dict:
     return {"items": sample.timelines}
 
 
-def _messages(sample: Sample, key: str, kind: Kind | None) -> Select[tuple[Message]]:
+@router.get("/api/samples/{sample_id}/store")
+def sample_store_value(
+    sample_id: int, key: str, _: CurrentUser, db: DbSession, store: BlobStoreDep
+) -> Response:
+    """One value of the sample's Inspect store, read from its stored log: raw JSON, at most 1 MB, never one
+    that matches a secret pattern."""
+    sample, _run = get_sample(db, sample_id)
+    if key not in (sample.store_keys or []):
+        raise HTTPException(404, f"store key {key!r} not found")
+    storage_key = db.scalar(
+        select(Blob.storage_key)
+        .join(RunFile, RunFile.sha256 == Blob.sha256)
+        .where(RunFile.run_id == sample.run_id, RunFile.path == sample.eval_file)
+    )
+    if storage_key is None:
+        raise HTTPException(404, "the log of this sample is not stored")
+    try:
+        with tempfile.TemporaryDirectory(dir=store.staging_dir(), prefix="store-") as tmp:
+            path = Path(tmp) / Path(sample.eval_file or "log.eval").name
+            fetch_blob(store, storage_key, path)
+            values = read_sample_store(path, sample.sample_id, sample.epoch)
+    except Exception as exc:  # an unreadable log is the log's problem, not a server error
+        log.warning("could not read the store of sample %s: %s: %s", sample.id, type(exc).__name__, exc)
+        raise HTTPException(409, "the store of this sample could not be read from its log") from exc
+    if values is None or key not in values:
+        raise HTTPException(404, f"store key {key!r} not found in the log")
+    text = json.dumps(clean_json(values[key]), default=str)
+    if len(text) > MAX_STORE_VALUE_BYTES:
+        raise HTTPException(413, f"store value {key!r} is {len(text)} bytes; at most 1 MB is served")
+    if (label := scan_text(text)) is not None:
+        raise HTTPException(
+            403, f"store value {key!r}: contains a secret matching pattern {label}; not served"
+        )
+    return Response(text, media_type="application/json")
+
+
+def _messages(
+    sample: Sample, key: str, kind: Kind | None, agent: str | None = None
+) -> Select[tuple[Message]]:
     query = select(Message).where(Message.sample_fk == sample.id, Message.branch_key == key)
-    if kind:
-        query = query.where(Message.kind == kind)
+    query = query.where(Message.kind == kind) if kind else query.where(Message.kind.in_(TRANSCRIPT_KINDS))
+    if agent:
+        query = query.where(Message.agent == agent)
     return query
 
 
@@ -102,13 +155,14 @@ def branch_messages(
     db: DbSession,
     store: BlobStoreDep,
     kind: Kind | None = None,
+    agent: str | None = None,
     offset: Annotated[int, Query(ge=0)] = 0,
     limit: Annotated[int, Query(ge=1, le=MAX_MESSAGES)] = 500,
 ) -> dict:
     sample, _run = get_sample(db, sample_id)
     get_branch(db, sample, key)
     _restore(db, store, sample, required=True)
-    query = _messages(sample, key, kind)
+    query = _messages(sample, key, kind, agent)
     total = db.scalar(select(func.count()).select_from(query.subquery()))
     rows = db.scalars(query.order_by(Message.seq, Message.id).offset(offset).limit(limit))
     return {"items": [message_json(m) for m in rows], "total": total}
@@ -228,7 +282,7 @@ def branch_diff(
     store: BlobStoreDep,
     a: str | None = None,
     b: str | None = None,
-    kind: Kind = "channel",
+    kind: DiffKind = "channel",
 ) -> dict:
     sample, _run = get_sample(db, sample_id)
     branches = {br.branch_key: br for br in db.scalars(select(Branch).where(Branch.sample_id == sample.id))}

@@ -14,6 +14,8 @@ from cosmos.config import Settings
 from cosmos.models import AuditorTurn, Branch, Comment, Intervention, Message, Run, Sample, User
 
 MAX_LIMIT = 500
+SUMMARY_FACETS = ("task", "model")
+"""The facets every SampleSummary carries; SampleDetail has them all."""
 
 
 def _int_or_none(value: Any) -> int | None:
@@ -77,6 +79,8 @@ def run_summary(run: Run, settings: Settings) -> dict[str, Any]:
         "bytes": run.bytes,
         "url": settings.run_url(run.slug),
         "warning_count": summary.get("warning_count", len(summary.get("warnings", []))),
+        "adapters": summary.get("adapters", {}),
+        "layout": summary.get("layout", "mae"),
     }
 
 
@@ -121,6 +125,9 @@ def sample_summary(
         "branches": branches,
         "interventions": interventions or {"applied": 0, "rejected": 0},
         "run_slug": run_slug,
+        "adapters": sample.adapters or [],
+        "facets": {key: (sample.facets or {}).get(key) for key in SUMMARY_FACETS},
+        "limit_hit": sample.limit_hit,
     }
 
 

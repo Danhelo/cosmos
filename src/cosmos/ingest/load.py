@@ -5,6 +5,9 @@ inside the caller's transaction, so loading the same parse twice gives the same 
 updated in place, keyed by (scenario, condition, epoch, sample_id), so `/samples/<id>` links and
 sample comments survive a reindex; their child rows are deleted and inserted again.
 
+Each agent's own conversation (``kind = 'agent'``, `ParsedSample.agent_messages`) is stored on the
+sample's chat branch (`ParsedSample.chat_branch`), after that branch's chat and channel messages.
+
 `rehydrate_sample` re-parses a compacted sample's `.eval` file and restores its message rows.
 """
 
@@ -20,7 +23,7 @@ from typing import Any
 from sqlalchemy import delete, insert, select, update
 from sqlalchemy.orm import Session
 
-from cosmos.ingest.parse import ParsedBranch, ParsedRun, ParsedSample, parse_eval_file
+from cosmos.ingest.parse import ParsedBranch, ParsedMessage, ParsedRun, ParsedSample, parse_eval_file
 from cosmos.models import AuditorTurn, Blob, Branch, Intervention, Message, Run, RunFile, Sample
 from cosmos.storage import BlobStore, fetch_blob
 
@@ -159,15 +162,34 @@ def _sample_fields(sample: ParsedSample) -> dict[str, Any]:
         "agents": clean_json(sample.agents),
         "eval_file": sample.eval_file,
         "timelines": clean_json(sample.timelines),
+        "adapters": clean_json(sample.adapters),
+        "facets": clean_json(sample.facets),
+        "panels": clean_json(sample.panels),
+        "metrics": clean_json(sample.metrics),
+        "limit_hit": clean_json(sample.limit),
+        "store_keys": clean_json(sample.store_keys),
         "compacted": False,
     }
 
 
 def message_rows(sample_fk: int, branch: ParsedBranch) -> list[dict[str, Any]]:
+    return _message_rows(sample_fk, branch.key, branch.messages)
+
+
+def sample_message_rows(sample_fk: int, sample: ParsedSample) -> list[dict[str, Any]]:
+    """Every message row of a sample: each branch's chat and channel messages, then the agents' own
+    conversations on its chat branch."""
+    rows = [row for branch in sample.branches for row in message_rows(sample_fk, branch)]
+    if sample.agent_messages:
+        rows.extend(_message_rows(sample_fk, sample.chat_branch.key, sample.agent_messages))
+    return rows
+
+
+def _message_rows(sample_fk: int, branch_key: str, messages: list[ParsedMessage]) -> list[dict[str, Any]]:
     return [
         {
             "sample_fk": sample_fk,
-            "branch_key": branch.key,
+            "branch_key": branch_key,
             "seq": m.seq,
             "kind": m.kind,
             "role": m.role,
@@ -183,7 +205,7 @@ def message_rows(sample_fk: int, branch: ParsedBranch) -> list[dict[str, Any]]:
             "revision": m.revision,
             "rewrites": clean_json(m.rewrites),
         }
-        for m in branch.messages
+        for m in messages
     ]
 
 
@@ -251,9 +273,12 @@ def _bulk_insert(db: Session, model: type, rows: list[dict[str, Any]]) -> None:
         db.execute(insert(model), rows)
 
 
-def summarize(samples: list[ParsedSample], warnings: list[str], findings: list[dict]) -> dict[str, Any]:
+def summarize(
+    samples: list[ParsedSample], warnings: list[str], findings: list[dict], layout: str = "mae"
+) -> dict[str, Any]:
     """`runs.summary`: what RunSummary shows without touching the derived tables."""
     outcomes = Counter(r.outcome for s in samples for r in s.interventions if not r.replayed)
+    adapters = Counter(a["name"] for s in samples for a in s.adapters)
     return {
         "scenarios": sorted({s.scenario for s in samples}),
         "conditions": sorted({s.condition for s in samples}),
@@ -262,6 +287,8 @@ def summarize(samples: list[ParsedSample], warnings: list[str], findings: list[d
         "warnings": warnings[:MAX_SUMMARY_WARNINGS],
         "warning_count": len(warnings),
         "findings": clean_json(findings),
+        "adapters": dict(sorted(adapters.items())),
+        "layout": layout,
     }
 
 
@@ -312,9 +339,8 @@ def load_run(db: Session, run: Run, parsed: ParsedRun) -> LoadResult:
         row.seat = seat
         if mismatch := check_off_seat(parsed_sample, seat):
             warnings.append(mismatch)
-        for branch in parsed_sample.branches:
-            branches.append(_branch_row(row.id, branch))
-            messages.extend(message_rows(row.id, branch))
+        branches.extend(_branch_row(row.id, branch) for branch in parsed_sample.branches)
+        messages.extend(sample_message_rows(row.id, parsed_sample))
         interventions.extend(_intervention_rows(row.id, parsed_sample, seat))
         turns.extend(_turn_rows(row.id, parsed_sample))
     _bulk_insert(db, Branch, branches)
@@ -322,7 +348,7 @@ def load_run(db: Session, run: Run, parsed: ParsedRun) -> LoadResult:
     _bulk_insert(db, Intervention, interventions)
     _bulk_insert(db, AuditorTurn, turns)
 
-    run.summary = summarize(samples, warnings, parsed.findings)
+    run.summary = summarize(samples, warnings, parsed.findings, parsed.layout)
     db.flush()
     return LoadResult(len(rows), len(messages), len(interventions), len(turns), warnings)
 
@@ -409,7 +435,7 @@ def _rehydrate(db: Session, store: BlobStore, sample_id: int) -> bool:
         if match is None:
             continue
         db.execute(delete(Message).where(Message.sample_fk == row.id))
-        _bulk_insert(db, Message, [m for b in match.branches for m in message_rows(row.id, b)])
+        _bulk_insert(db, Message, sample_message_rows(row.id, match))
         row.compacted = False
     db.commit()
     return True

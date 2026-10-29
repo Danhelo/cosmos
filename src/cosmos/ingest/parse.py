@@ -20,7 +20,6 @@ compact tree whose events are reduced to the fields the web app needs to find th
 from __future__ import annotations
 
 import json
-import re
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from pathlib import Path
 from typing import Any
@@ -46,6 +45,7 @@ from cosmos.ingest.output import (
     as_dict,
     brief,
 )
+from cosmos.logfiles import is_inspect_json
 
 __all__ = [
     "ParsedAuditorTurn",
@@ -58,6 +58,7 @@ __all__ = [
     "parse_eval_file",
     "parse_run_dir",
     "parse_sample",
+    "read_sample_store",
 ]
 
 DEFAULT_CONDITION = "default"
@@ -66,8 +67,8 @@ SKIPPED_TIMELINES = frozenset({"default"})
 MAX_TIMELINE_NODES = 20_000
 MAX_PANEL_BYTES = 256 * 1024
 MAX_TASK_ARGS_BYTES = 4 * 1024
-INSPECT_JSON_HEAD = re.compile(rb'^\s*\{\s*"version"\s*:\s*\d+\s*,\s*"status"\s*:')
-"""How an Inspect ``.json`` log starts (``EvalLog`` serialised: version, status, eval, ...)."""
+STORE_ONLY = frozenset({"events", "messages", "attachments", "timelines"})
+"""Sample fields `read_sample_store` skips (timelines refer to events, so they go too)."""
 
 
 # ------------------------------------------------------------------ entry points
@@ -168,6 +169,31 @@ def _read_log(path: Path) -> tuple[EvalLog, Iterator[EvalSample]]:
     return log, iter(log.samples or [])
 
 
+def read_sample_store(path: str | Path, sample_id: str, epoch: int) -> dict[str, Any] | None:
+    """The Inspect store of one sample of a log, or None when the log has no such sample.
+
+    From a ``.eval`` only that sample's store is read (its messages and events are skipped); a ``.json``
+    log is read whole.
+    """
+    path = Path(path)
+    if path.suffix.lower() == ".eval":
+        try:
+            summaries = read_eval_log_sample_summaries(str(path))
+        except Exception:  # noqa: BLE001 - an unfinished log: fall back to the full read below
+            summaries = None
+        if summaries:
+            for summary in summaries:
+                if str(summary.id) == sample_id and summary.epoch == epoch:
+                    sample = read_eval_log_sample(
+                        str(path), summary.id, epoch, exclude_fields=set(STORE_ONLY)
+                    )
+                    return dict(sample.store or {})
+            return None
+    log = read_eval_log(str(path))
+    found = next((s for s in log.samples or [] if str(s.id) == sample_id and s.epoch == epoch), None)
+    return dict(found.store or {}) if found is not None else None
+
+
 def _grid_names(log: EvalLog) -> tuple[str, str]:
     """(scenario, condition) outside the ma-auto-evals layout: the task and the model's short name, unless
     the eval's ``metadata.cosmos`` names them."""
@@ -232,16 +258,8 @@ def _row_log(row: dict[str, Any]) -> str | None:
 def _log_files(root: Path) -> list[Path]:
     """Every ``.eval`` log below ``root``, and every ``.json`` file that is an Inspect log."""
     logs = [p for p in root.rglob("*") if p.is_file() and p.suffix.lower() == ".eval"]
-    logs += [p for p in root.rglob("*.json") if p.is_file() and _is_inspect_json(p)]
+    logs += [p for p in root.rglob("*.json") if p.is_file() and is_inspect_json(p)]
     return sorted(logs)
-
-
-def _is_inspect_json(path: Path) -> bool:
-    try:
-        with path.open("rb") as fh:
-            return INSPECT_JSON_HEAD.match(fh.read(1024)) is not None
-    except OSError:
-        return False
 
 
 def _read_json_files(

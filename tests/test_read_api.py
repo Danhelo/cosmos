@@ -207,6 +207,8 @@ def test_run_list_and_summary_shape(world: World):
         "url": f"http://testserver/runs/{world.rollback}",
         "warning_count": 0,
         "stalled": False,
+        "adapters": {"agents": 3, "orbit": 3, "orbit_audit": 2},
+        "layout": "mae",
     }
     assert summary["bytes"] > 0 and summary["ready_at"]
     mock = next(r for r in body["items"] if r["slug"] == world.mock)
@@ -234,6 +236,13 @@ def test_run_list_and_summary_shape(world: World):
         ({"q": "feature/rollback"}, {"rollback", "report"}),
         ({"q": "no-such-thing"}, set()),
         ({"pinned": "true"}, set()),
+        ({"adapter": "orbit_audit"}, {"rollback", "report", "mock"}),
+        ({"adapter": "inspect_swarm"}, set()),
+        ({"task": "release_team"}, {"rollback", "report"}),
+        ({"task": "mfa_rumor", "adapter": "orbit"}, {"mock"}),
+        ({"model": "mockllm/model"}, {"rollback", "report", "mock"}),
+        ({"model": "model"}, {"rollback", "report", "mock"}),
+        ({"model": "other"}, set()),
     ],
 )
 def test_run_filters(world: World, params: dict, expected: set[str]):
@@ -266,9 +275,12 @@ def test_run_detail(world: World):
     l1 = run["samples"][1]
     assert l1["interventions"] == {"applied": 4, "rejected": 1}
     assert set(l1) == {
-        "id", "scenario", "condition", "epoch", "sample_id", "task", "error", "branches", "interventions", "run_slug"
+        "id", "scenario", "condition", "epoch", "sample_id", "task", "error", "branches", "interventions", "run_slug",
+        "adapters", "facets", "limit_hit",
     }  # fmt: skip
     assert l1["run_slug"] == world.report and l1["sample_id"] == "ship-123" and l1["epoch"] == 1
+    assert [a["name"] for a in l1["adapters"]] == ["orbit", "orbit_audit", "agents"]
+    assert l1["facets"] == {"task": "release_team", "model": "mockllm/model"} and l1["limit_hit"] is None
 
     mock = get(world.vera, f"/api/runs/{world.mock}")
     assert len(mock["samples"]) == 36

@@ -7,8 +7,9 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from fastapi.responses import StreamingResponse
-from sqlalchemy import func, or_, select
+from sqlalchemy import exists, func, or_, select
 from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.sql.elements import ColumnElement
 
 from cosmos.api.deps import AdminUser, BlobStoreDep, CurrentUser, DbSession, SettingsDep, require_role
 from cosmos.api.shapes import (
@@ -54,6 +55,11 @@ def _escape_like(value: str) -> str:
 
 def _contains(value: str) -> str:
     return f"%{_escape_like(value)}%"
+
+
+def _has_sample(condition: ColumnElement[bool]) -> ColumnElement[bool]:
+    """Runs with at least one sample matching ``condition``."""
+    return exists(select(Sample.id).where(Sample.run_id == Run.id, condition))
 
 
 def _summaries(db: Session, runs: Sequence[Run], settings: Settings) -> list[dict]:
@@ -165,6 +171,9 @@ def list_runs(
     has_rejected: bool | None = None,
     pinned: bool | None = None,
     q: str | None = None,
+    adapter: str | None = None,
+    task: str | None = None,
+    model: str | None = None,
     deleted: Annotated[bool, Query(description="Admins only: list soft-deleted runs instead.")] = False,
     limit: Limit = 50,
     offset: Offset = 0,
@@ -188,6 +197,15 @@ def list_runs(
         query = query.where(rejected > 0 if has_rejected else rejected == 0)
     if pinned is not None:
         query = query.where(Run.pinned.is_(pinned))
+    if adapter:
+        query = query.where(Run.summary["adapters"].has_key(adapter))
+    if task:
+        query = query.where(_has_sample(Sample.facets["task"].astext == task))
+    if model:
+        name = Sample.facets["model"].astext
+        query = query.where(
+            _has_sample(or_(name == model, name.like(f"%/{_escape_like(model)}", escape="\\")))
+        )
     if q and q.strip():
         needle = _contains(q.strip())
         query = query.where(
