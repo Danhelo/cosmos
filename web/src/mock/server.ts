@@ -471,6 +471,19 @@ const routes: [string, RegExp, Handler][] = [
       if (t) t.revoked_at = new Date().toISOString();
     },
   ],
+  ["GET", /^\/api\/oauth\/grants$/, () => ({ items: fx.grants })],
+  [
+    "DELETE",
+    /^\/api\/oauth\/grants\/(\d+)$/,
+    (m) => {
+      const i = fx.grants.findIndex((g) => g.id === Number(m[1]));
+      if (i < 0) notFound("connected app");
+      fx.grants.splice(i, 1);
+    },
+  ],
+  ["GET", /^\/api\/oauth\/consent$/, (_, q) => (q.get("request") === "expired" ? fail(400, "this authorization request expired; start again") : fx.consentDetails())],
+  // A real answer sends the browser to the app (its redirect URI with a code); the mock stays in the app.
+  ["POST", /^\/api\/oauth\/consent$/, (_, _q, body) => ({ redirect: (body as { approve: boolean }).approve ? "/settings/connected-apps" : "/" })],
   ["GET", /^\/api\/admin\/stats$/, () => fx.adminStats()],
   ["GET", /^\/api\/admin\/users$/, () => ({ items: fx.adminUsers })],
   [

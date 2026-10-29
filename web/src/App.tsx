@@ -7,6 +7,9 @@ import { MeContext, ProjectContext, ReloadMeContext, useAsync, useCurrentProject
 import { loadLastProject, pickProject, projectFromPath, projectPath, roleIn, saveLastProject } from "./lib/projects";
 import { AdminPage } from "./pages/AdminPage";
 import { AdminProjectsPage } from "./pages/AdminProjectsPage";
+import { ConnectAgentPage } from "./pages/ConnectAgentPage";
+import { ConnectedAppsPage } from "./pages/ConnectedAppsPage";
+import { ConsentPage } from "./pages/ConsentPage";
 import { HomePage } from "./pages/HomePage";
 import { InterventionsPage } from "./pages/InterventionsPage";
 import { NotFound } from "./pages/NotFound";
@@ -85,6 +88,9 @@ export function App() {
               <Route path="interventions" element={<ToCurrentProject page="interventions" />} />
               <Route path="search" element={<ToCurrentProject page="search" />} />
               <Route path="settings/tokens" element={<TokensPage />} />
+              <Route path="settings/agents/connect" element={<ConnectAgentPage />} />
+              <Route path="settings/connected-apps" element={<ConnectedAppsPage />} />
+              <Route path="oauth/consent" element={<ConsentPage />} />
               <Route path="admin" element={<AdminPage />} />
               <Route path="admin/projects" element={<AdminProjectsPage />} />
               <Route path="*" element={<NotFound />} />

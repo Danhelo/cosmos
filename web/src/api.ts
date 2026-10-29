@@ -486,6 +486,48 @@ export interface Comment {
   body: string;
   created_at: string;
   edited_at: string | null;
+  /** The app that posted it for its author over MCP ("Codex"); null for comments made on the site. */
+  via?: string | null;
+}
+
+export interface OAuthClientInfo {
+  name: string;
+  /** An https URL (a Client ID Metadata Document) or the id cosmos gave a registered app. */
+  client_id: string;
+  /** `cimd`: identified by its metadata document's URL; `dcr`: registered itself (its name is unverified). */
+  kind: "cimd" | "dcr";
+  logo_uri: string | null;
+}
+
+export interface OAuthScope {
+  name: string;
+  description: string;
+}
+
+/** What the consent page shows for an authorization request (`GET /api/oauth/consent`). */
+export interface ConsentDetails {
+  client: OAuthClientInfo & { client_uri: string | null; host: string | null };
+  redirect_uri: string;
+  /** The host (or scheme) the browser goes back to. */
+  redirect_host: string;
+  /** The answer goes to a program on this computer (http://localhost or 127.0.0.1). */
+  loopback: boolean;
+  /** Every redirect the app registered is a loopback one. */
+  loopback_only: boolean;
+  scopes: OAuthScope[];
+  projects: { slug: string; name: string; role: Role }[];
+  resource: string;
+  user: { login: string; name: string | null; avatar_url: string | null };
+}
+
+/** An app the user connected over OAuth (`GET /api/oauth/grants`). */
+export interface OAuthGrant {
+  id: number;
+  client: OAuthClientInfo;
+  redirect_hosts: string[];
+  scopes: string[];
+  created_at: string;
+  last_used_at: string | null;
 }
 
 export interface ApiToken {
@@ -665,6 +707,14 @@ export const api = {
   createToken: (name: string, scope: ApiToken["scope"], project?: string | null) =>
     request<ApiToken & { token: string }>("POST", "/api/tokens", { name, scope, project: project || undefined }),
   revokeToken: (id: number) => request<void>("DELETE", `/api/tokens/${id}`),
+
+  /** The apps the user connected over OAuth (MCP clients), newest first. */
+  grants: () => get<{ items: OAuthGrant[] }>("/api/oauth/grants"),
+  revokeGrant: (id: number) => request<void>("DELETE", `/api/oauth/grants/${id}`),
+  consent: (requestToken: string) => get<ConsentDetails>("/api/oauth/consent", { request: requestToken }),
+  /** Approve or deny; the answer is the URL to send the browser to (the app's redirect URI). */
+  answerConsent: (requestToken: string, approve: boolean) =>
+    request<{ redirect: string }>("POST", "/api/oauth/consent", { request: requestToken, approve }),
 
   adminStats: () => get<AdminStats>("/api/admin/stats"),
   adminUsers: () => get<{ items: AdminUser[] }>("/api/admin/users"),
