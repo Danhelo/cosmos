@@ -38,6 +38,8 @@ MESSAGE_KINDS = ("chat", "channel", "agent")
 AUDITOR_TURN_KINDS = ("auditor", "seat")
 COMMENT_TARGETS = ("run", "sample", "branch", "message")
 JOB_STATUSES = ("queued", "running", "done", "failed")
+OAUTH_CLIENT_KINDS = ("cimd", "dcr")
+OAUTH_TOKEN_KINDS = ("access", "refresh")
 
 # Text search configuration of `messages.tsv`; query it with websearch_to_tsquery('english', q).
 TSV_CONFIG = "english"
@@ -451,7 +453,96 @@ class Comment(Base):
     edited_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
+    via: Mapped[str | None] = mapped_column(Text)
+    """The app that posted it for its author, when not the web app: an OAuth client's name ("Codex") or an
+    API token's, for comments posted over MCP."""
+    oauth_grant_id: Mapped[int | None] = mapped_column(
+        ForeignKey("oauth_grants.id", ondelete="SET NULL"), index=True
+    )
+    """The OAuth grant it was posted with (its comments are rate-limited per grant)."""
+
     author: Mapped[User | None] = relationship()
+
+
+class OAuthClient(Base):
+    """An app that asked for access to `/mcp`: identified by a Client ID Metadata Document (`cimd`, its
+    `client_id` is the document's https URL and the row caches the document) or registered (`dcr`)."""
+
+    __tablename__ = "oauth_clients"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    client_id: Mapped[str] = mapped_column(Text, unique=True)
+    kind: Mapped[str] = mapped_column(_enum("oauth_client_kind", OAUTH_CLIENT_KINDS))
+    name: Mapped[str] = mapped_column(Text, server_default="")
+    logo_uri: Mapped[str | None] = mapped_column(Text)
+    redirect_uris: Mapped[list[Any]] = mapped_column(server_default=text("'[]'::jsonb"))
+    application_type: Mapped[str] = mapped_column(Text, server_default="web")
+    client_metadata: Mapped[dict[str, Any]] = mapped_column("metadata", server_default=text("'{}'::jsonb"))
+    """The document or registration as the client sent it (minus any secret)."""
+    secret_hash: Mapped[str | None] = mapped_column(Text)
+    """sha256 of a registered confidential client's secret; NULL for public clients."""
+    created_at: Mapped[datetime] = _created()
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    fetched_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    """CIMD: when the document was last fetched."""
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    """CIMD: the document is fetched again after this (its HTTP cache lifetime, at most 24 hours)."""
+
+
+class OAuthCode(Base):
+    """An authorization code: single use, 10 minutes. A used code keeps its row until it expires, so a
+    replay is recognised and revokes the grant it gave."""
+
+    __tablename__ = "oauth_codes"
+
+    code_hash: Mapped[str] = mapped_column(Text, primary_key=True)
+    client_id: Mapped[int] = mapped_column(ForeignKey("oauth_clients.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    redirect_uri: Mapped[str | None] = mapped_column(Text)
+    """The `redirect_uri` the authorization request named (NULL when it named none); the token request
+    must repeat it."""
+    code_challenge: Mapped[str] = mapped_column(Text)
+    scope: Mapped[str] = mapped_column(Text)
+    resource: Mapped[str] = mapped_column(Text)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    grant_id: Mapped[int | None] = mapped_column(ForeignKey("oauth_grants.id", ondelete="SET NULL"))
+
+
+class OAuthGrant(Base):
+    """What a user allowed an app: its scopes on the resource (`{PUBLIC_URL}/mcp`). Revoking it ends every
+    token issued under it."""
+
+    __tablename__ = "oauth_grants"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    client_id: Mapped[int] = mapped_column(ForeignKey("oauth_clients.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    scope: Mapped[str] = mapped_column(Text)
+    resource: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = _created()
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    client: Mapped[OAuthClient] = relationship()
+    user: Mapped[User] = relationship()
+
+
+class OAuthToken(Base):
+    """An access (`coa_`, 1 hour) or refresh (`cor_`, 30 days) token of a grant, stored hashed. A refresh
+    token is rotated on every use: `replaced_by` is its successor's hash, and presenting it again revokes the
+    grant."""
+
+    __tablename__ = "oauth_tokens"
+
+    token_hash: Mapped[str] = mapped_column(Text, primary_key=True)
+    grant_id: Mapped[int] = mapped_column(ForeignKey("oauth_grants.id", ondelete="CASCADE"), index=True)
+    kind: Mapped[str] = mapped_column(_enum("oauth_token_kind", OAUTH_TOKEN_KINDS))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    replaced_by: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = _created()
+
+    grant: Mapped[OAuthGrant] = relationship()
 
 
 class Job(Base):

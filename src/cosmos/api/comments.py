@@ -127,24 +127,40 @@ def list_comments(
     return {"items": [comment_json(c, the_run.slug, project) for c in db.scalars(query)]}
 
 
-@router.post("/api/comments", status_code=201)
-def create_comment(body: CommentCreate, caller: CallerDep, db: DbSession) -> dict:
-    text = body.body.strip()
+def add_comment(
+    db: Session,
+    caller: Caller,
+    target_type: str,
+    target_id: str,
+    body: str,
+    *,
+    via: str | None = None,
+    grant_id: int | None = None,
+) -> dict:
+    """Post a comment as the caller (commits); `via` names the app that posted it for them (MCP)."""
+    text = body.strip()
     if not text:
         raise HTTPException(400, "comment body is empty")
-    target_id, run = resolve_target(db, body.target_type, body.target_id.strip(), caller)
+    normalised, run = resolve_target(db, target_type, target_id.strip(), caller)
     comment = Comment(
         project_id=run.project_id,
         author_id=caller.user.id,
-        target_type=body.target_type,
-        target_id=target_id,
+        target_type=target_type,
+        target_id=normalised,
         run_id=run.id,
         body=text,
+        via=via,
+        oauth_grant_id=grant_id,
     )
     db.add(comment)
     db.commit()
     db.refresh(comment)
     return comment_json(comment, run.slug, run.project.slug)
+
+
+@router.post("/api/comments", status_code=201)
+def create_comment(body: CommentCreate, caller: CallerDep, db: DbSession) -> dict:
+    return add_comment(db, caller, body.target_type, body.target_id, body.body)
 
 
 @router.patch("/api/comments/{comment_id}")

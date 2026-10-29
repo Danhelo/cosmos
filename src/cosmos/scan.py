@@ -31,6 +31,9 @@ SECRET_PATTERNS: dict[str, bytes] = {
     "hf_": rb"hf_(?<![A-Za-z0-9]hf_)[A-Za-z0-9]{30,}",
     "AIza…": rb"AIza[0-9A-Za-z_-]{35}",
     "PRIVATE KEY": rb"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----",
+    # cosmos's own OAuth tokens for MCP clients (cosmos.oauth): access `coa_`, refresh `cor_`.
+    "coa_": rb"coa_(?<![A-Za-z0-9]coa_)[a-z0-9]{40}",
+    "cor_": rb"cor_(?<![A-Za-z0-9]cor_)[a-z0-9]{40}",
 }
 _COMPILED = [(label, re.compile(pattern)) for label, pattern in SECRET_PATTERNS.items()]
 

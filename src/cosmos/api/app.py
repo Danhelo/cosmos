@@ -17,6 +17,8 @@ from cosmos import __version__
 from cosmos.auth import CurrentUser
 from cosmos.config import Settings, get_settings
 from cosmos.db import make_engine, make_sessionmaker
+from cosmos.oauth import MetadataFetcher
+from cosmos.ratelimit import RateLimiter
 from cosmos.storage import make_blob_store
 
 ROUTERS = (
@@ -30,7 +32,12 @@ ROUTERS = (
     "interventions",
     "comments",
     "search",
+    "connect",
 )
+MCP_ROUTERS = ("oauth",)
+"""Mounted only with COSMOS_MCP on (with `/mcp` itself)."""
+FULL_PATH_PREFIXES = ("/api/", "/auth/", "/oauth/", "/.well-known/")
+FULL_PATHS = ("/llms.txt",)
 
 SPA_CSP = (
     "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
@@ -39,6 +46,9 @@ SPA_CSP = (
     "form-action 'self'; object-src 'none'"
 )
 API_CSP = "default-src 'none'; frame-ancestors 'none'"
+# Server endpoints outside /api and /auth; /oauth/consent is a page of the web app.
+SERVER_PATHS = ("/oauth/", "/.well-known/", "/mcp", "/llms.txt")
+SPA_PATHS = ("/oauth/consent",)
 # Stored run files (HTML reports) are embedded in the SPA's sandboxed iframe.
 FRAMEABLE = re.compile(r"^/api/runs/[^/]+/files/")
 
@@ -56,6 +66,7 @@ class SecurityHeaders:
         path: str = scope["path"]
         frameable = bool(FRAMEABLE.match(path))
         is_api = path.startswith(("/api/", "/auth/")) or path == "/healthz"
+        is_api = is_api or (path.startswith(SERVER_PATHS) and not path.startswith(SPA_PATHS))
 
         async def send_with_headers(message: Message) -> None:
             if message["type"] == "http.response.start":
@@ -74,6 +85,50 @@ class SecurityHeaders:
         await self.app(scope, receive, send_with_headers)
 
 
+# Endpoints that agents, MCP clients and their browser-based tools call from any origin. None of them reads
+# cookies: they take a bearer token, a client's credentials or nothing.
+CORS_PATHS = ("/.well-known/", "/oauth/token", "/oauth/register", "/oauth/revoke", "/mcp", "/llms.txt")
+CORS_HEADERS = [
+    (b"access-control-allow-origin", b"*"),
+    (
+        b"access-control-expose-headers",
+        b"WWW-Authenticate, Mcp-Session-Id, Mcp-Protocol-Version, Retry-After",
+    ),
+]
+CORS_PREFLIGHT = [
+    *CORS_HEADERS,
+    (b"access-control-allow-methods", b"GET, POST, OPTIONS"),
+    (
+        b"access-control-allow-headers",
+        b"Authorization, Content-Type, Accept, Mcp-Protocol-Version, Mcp-Session-Id, Last-Event-ID",
+    ),
+    (b"access-control-max-age", b"86400"),
+]
+
+
+class PublicCors:
+    """CORS for the public, cookie-less endpoints (`CORS_PATHS`): any origin; preflights are answered here."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http" or not scope["path"].startswith(CORS_PATHS):
+            await self.app(scope, receive, send)
+            return
+        if scope["method"] == "OPTIONS":
+            await send({"type": "http.response.start", "status": 204, "headers": CORS_PREFLIGHT})
+            await send({"type": "http.response.body", "body": b""})
+            return
+
+        async def send_with_cors(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                message["headers"] = [*message.get("headers", []), *CORS_HEADERS]
+            await send(message)
+
+        await self.app(scope, receive, send_with_cors)
+
+
 def _include(app: FastAPI, module_name: str) -> None:
     router: APIRouter = importlib.import_module(f"cosmos.api.{module_name}").router
     app.include_router(router, prefix="" if _declares_full_paths(router) else "/api")
@@ -84,7 +139,7 @@ def _declares_full_paths(router: APIRouter) -> bool:
     if router.prefix.startswith(("/api", "/auth")):
         return True
     paths = [route.path for route in router.routes if isinstance(getattr(route, "path", None), str)]
-    return all(p == "/api" or p.startswith(("/api/", "/auth/")) for p in paths)
+    return all(p == "/api" or p in FULL_PATHS or p.startswith(FULL_PATH_PREFIXES) for p in paths)
 
 
 def _default_web_dist() -> Path | None:
@@ -100,7 +155,9 @@ def _mount_spa(app: FastAPI, dist: Path) -> None:
 
     @app.get("/{path:path}", include_in_schema=False)
     def spa(path: str) -> FileResponse:
-        if path == "api" or path.startswith(("api/", "auth/")):
+        if path in ("api", "mcp") or path.startswith(("api/", "auth/", ".well-known/", "mcp/")):
+            raise HTTPException(404, "Not Found")
+        if path.startswith("oauth/") and path != "oauth/consent":
             raise HTTPException(404, "Not Found")
         if path:
             candidate = (dist / path).resolve()
@@ -119,6 +176,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.engine = make_engine(settings.database_url)
     app.state.sessionmaker = make_sessionmaker(app.state.engine)
     app.state.blob_store = make_blob_store(settings)
+    app.state.rate_limiter = RateLimiter(settings.rate_limit_per_minute, 60)
+    app.state.registration_limiter = RateLimiter(10, 3600)
+    app.state.oauth_fetcher = MetadataFetcher()
 
     @app.exception_handler(RequestValidationError)
     async def validation_error(_: Request, exc: RequestValidationError) -> JSONResponse:
@@ -136,13 +196,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def openapi_schema(_: CurrentUser) -> dict:
         return app.openapi()
 
-    for name in ROUTERS:
+    for name in ROUTERS + (MCP_ROUTERS if settings.mcp else ()):
         _include(app, name)
+    if settings.mcp:
+        from cosmos.mcp.server import McpEndpoint  # the MCP SDK is imported only when /mcp is served
+
+        app.add_route("/mcp", McpEndpoint(app.state), include_in_schema=False)
 
     dist = settings.web_dist or _default_web_dist()
     if dist is not None and (dist / "index.html").is_file():
         _mount_spa(app, dist)
 
+    app.add_middleware(PublicCors)
     app.add_middleware(SecurityHeaders)
     # Stored .eval files are zips and are skipped by content type; JSON pages compress about 10x.
     app.add_middleware(GZipMiddleware, minimum_size=1024, compresslevel=6)

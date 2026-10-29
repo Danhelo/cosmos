@@ -228,6 +228,7 @@ def comment_json(comment: Comment, run_slug: str | None, project: str) -> dict[s
         "run_slug": run_slug,
         "project": project,
         "body": comment.body,
+        "via": comment.via,
         "created_at": comment.created_at,
         "edited_at": comment.edited_at,
     }

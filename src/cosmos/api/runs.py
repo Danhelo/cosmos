@@ -7,7 +7,7 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, HTTPException, Query, Response
 from fastapi.responses import StreamingResponse
-from sqlalchemy import and_, exists, func, or_, select
+from sqlalchemy import Select, and_, exists, func, or_, select
 from sqlalchemy.orm import Session, joinedload
 from sqlalchemy.sql.elements import ColumnElement
 
@@ -24,6 +24,7 @@ from cosmos.api.uploads import stalled_uploads
 from cosmos.auth import utcnow
 from cosmos.config import Settings
 from cosmos.models import Blob, Commit, Run, RunFile, Sample
+from cosmos.projects import Caller
 from cosmos.scan import scan_file
 
 router = APIRouter(tags=["runs"])
@@ -62,7 +63,7 @@ def _has_sample(condition: ColumnElement[bool]) -> ColumnElement[bool]:
     return exists(select(Sample.id).where(Sample.run_id == Run.id, condition))
 
 
-def _summaries(db: Session, runs: Sequence[Run], settings: Settings) -> list[dict]:
+def run_summaries(db: Session, runs: Sequence[Run], settings: Settings) -> list[dict]:
     """RunSummary of each run, with `stalled`: an upload that has received nothing for an hour."""
     stalled = stalled_uploads(db, runs)
     return [{**run_summary(run, settings), "stalled": run.id in stalled} for run in runs]
@@ -171,29 +172,25 @@ def list_commits(
 # --- runs -----------------------------------------------------------------------------------
 
 
-@router.get("/api/runs")
-def list_runs(
-    caller: CallerDep,
-    db: DbSession,
-    settings: SettingsDep,
-    project: ProjectSlug = None,
+def run_query(
+    caller: Caller,
+    *,
+    project: str | None = None,
     pr: int | None = None,
     sha: str | None = None,
+    branch: str | None = None,
     scenario: str | None = None,
     condition: str | None = None,
-    status: RunStatus | None = None,
+    status: str | None = None,
     has_rejected: bool | None = None,
     pinned: bool | None = None,
     q: str | None = None,
     adapter: str | None = None,
     task: str | None = None,
     model: str | None = None,
-    deleted: Annotated[
-        bool, Query(description="Project admins: list the soft-deleted runs of their projects instead.")
-    ] = False,
-    limit: Limit = 50,
-    offset: Offset = 0,
-) -> dict:
+    deleted: bool = False,
+) -> Select[tuple[Run]]:
+    """The runs `GET /api/runs` lists (newest first), for the caller's projects; the MCP tools add to it."""
     ids = caller.scope(project)
     if deleted:
         ids = [project_id for project_id in ids if caller.can(project_id, "admin")]
@@ -205,6 +202,13 @@ def list_runs(
         query = query.where(or_(Commit.pr == pr, Run.manifest["pr"].astext == str(pr)))
     if sha and sha.strip():
         query = query.where(Commit.sha.startswith(sha.strip().lower()))
+    if branch:
+        query = query.where(
+            or_(
+                Commit.branch == branch,
+                and_(Commit.branch.is_(None), Run.manifest["branch"].astext == branch),
+            )
+        )
     if scenario:
         query = query.where(Run.summary.contains({"scenarios": [scenario]}))
     if condition:
@@ -236,14 +240,63 @@ def list_runs(
                 Commit.message.ilike(needle, escape="\\"),
             )
         )
-    total = db.scalar(select(func.count()).select_from(query.subquery()))
+    return query.order_by(Run.created_at.desc(), Run.id.desc())
+
+
+def page_runs(db: Session, query: Select[tuple[Run]], limit: int, offset: int) -> tuple[list[Run], int]:
+    """One page of `query` (with each run's commit, uploader and project loaded) and the total count."""
+    total = db.scalar(select(func.count()).select_from(query.order_by(None).subquery())) or 0
     runs = db.scalars(
         query.options(joinedload(Run.commit), joinedload(Run.uploader), joinedload(Run.project))
-        .order_by(Run.created_at.desc(), Run.id.desc())
         .limit(limit)
         .offset(offset)
     ).all()
-    return {"items": _summaries(db, runs, settings), "total": total}
+    return list(runs), total
+
+
+@router.get("/api/runs")
+def list_runs(
+    caller: CallerDep,
+    db: DbSession,
+    settings: SettingsDep,
+    project: ProjectSlug = None,
+    pr: int | None = None,
+    sha: str | None = None,
+    branch: str | None = None,
+    scenario: str | None = None,
+    condition: str | None = None,
+    status: RunStatus | None = None,
+    has_rejected: bool | None = None,
+    pinned: bool | None = None,
+    q: str | None = None,
+    adapter: str | None = None,
+    task: str | None = None,
+    model: str | None = None,
+    deleted: Annotated[
+        bool, Query(description="Project admins: list the soft-deleted runs of their projects instead.")
+    ] = False,
+    limit: Limit = 50,
+    offset: Offset = 0,
+) -> dict:
+    query = run_query(
+        caller,
+        project=project,
+        pr=pr,
+        sha=sha,
+        branch=branch,
+        scenario=scenario,
+        condition=condition,
+        status=status,
+        has_rejected=has_rejected,
+        pinned=pinned,
+        q=q,
+        adapter=adapter,
+        task=task,
+        model=model,
+        deleted=deleted,
+    )
+    runs, total = page_runs(db, query, limit, offset)
+    return {"items": run_summaries(db, runs, settings), "total": total}
 
 
 @router.get("/api/runs/{slug}")
@@ -264,7 +317,7 @@ def run_detail(slug: str, caller: CallerDep, db: DbSession, settings: SettingsDe
     branches, interventions = branch_counts(db, ids), intervention_counts(db, ids)
     summary = run.summary or {}
     return {
-        **_summaries(db, [run], settings)[0],
+        **run_summaries(db, [run], settings)[0],
         "manifest": run.manifest,
         "files": [{"path": path, "kind": kind, "size": size} for path, kind, size in files],
         "samples": [sample_summary(s, run, branches.get(s.id, 0), interventions.get(s.id)) for s in samples],
@@ -281,7 +334,7 @@ def _set_pinned(slug: str, pinned: bool, caller: CallerDep, db: DbSession, setti
     caller.require(run.project_id, "uploader")
     run.pinned = pinned
     db.commit()
-    return _summaries(db, [run], settings)[0]
+    return run_summaries(db, [run], settings)[0]
 
 
 @router.post("/api/runs/{slug}/pin")
@@ -314,7 +367,7 @@ def restore_run(slug: str, caller: CallerDep, db: DbSession, settings: SettingsD
         # to resume it before the sweep removes it again.
         run.created_at = utcnow()
     db.commit()
-    return _summaries(db, [run], settings)[0]
+    return run_summaries(db, [run], settings)[0]
 
 
 @router.get("/api/runs/{slug}/files/{path:path}")
