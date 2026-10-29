@@ -111,7 +111,7 @@ export function RequestProjectPage() {
         created = (await api.createProject({ ...body, quota_bytes: quotaBytes })).slug;
       });
       if (ok) {
-        reloadMe();
+        await reloadMe();
         navigate(projectPath(created, "/settings"));
       }
       return;
@@ -122,7 +122,7 @@ export function RequestProjectPage() {
     }, "Request sent. A site admin reviews it; you will see the answer below and on your home page.");
     if (!ok || !result) return;
     if (result.status === "approved" && result.project) {
-      reloadMe();
+      await reloadMe();
       navigate(projectPath(result.project));
       return;
     }

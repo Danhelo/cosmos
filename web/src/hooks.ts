@@ -34,8 +34,8 @@ export function useAsync<T>(load: () => Promise<T>, deps: readonly unknown[]): A
 export const MeContext = createContext<Me | undefined>(undefined);
 export const useMe = () => useContext(MeContext);
 
-/** Re-fetch `/api/me` (after something changes the caller's projects). */
-export const ReloadMeContext = createContext<() => void>(() => undefined);
+/** Re-fetch `/api/me` (after something changes the caller's projects); resolves once the answer is in. */
+export const ReloadMeContext = createContext<() => Promise<void>>(() => Promise.resolve());
 export const useReloadMe = () => useContext(ReloadMeContext);
 
 export interface CurrentProject {

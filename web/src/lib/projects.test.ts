@@ -42,7 +42,7 @@ describe("project roles", () => {
     expect(roleIn(me(), "alpha")).toBe("uploader");
     expect(roleIn(me(), "beta")).toBe("viewer");
     expect(roleIn(me(), "gamma")).toBeNull();
-    expect(roleIn(me({ site_role: "site_admin" }), "gamma")).toBe("admin");
+    expect(roleIn(me({ site_role: "site_admin" }), "gamma")).toBeNull();
     expect(roleIn(undefined, "alpha")).toBeNull();
     expect(roleIn(me(), undefined)).toBeNull();
   });

@@ -21,9 +21,8 @@ export function isSiteAdmin(me: Me | undefined): boolean {
 /** The caller's role in `slug` (site admins are admins everywhere). */
 export function roleIn(me: Me | undefined, slug: string | undefined): Role | null {
   if (!me || !slug) return null;
-  const found = me.projects.find((p) => p.slug === slug);
-  if (found) return found.role;
-  return isSiteAdmin(me) ? "admin" : null;
+  // Site admins get every live project in `me.projects`, as admin.
+  return me.projects.find((p) => p.slug === slug)?.role ?? null;
 }
 
 /** `/p/<slug><rest>`; `rest` starts with `/` or `?` (or is empty). */

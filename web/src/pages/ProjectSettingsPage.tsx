@@ -55,7 +55,7 @@ function GeneralTab({ project, admin, onSaved }: { project: ProjectDetail; admin
   const destroy = async () => {
     if (!window.confirm(`Delete the project “${project.name}”? Its runs and comments disappear at once and are removed for good after 30 days.`)) return;
     if (await remove.run(() => api.deleteProject(project.slug))) {
-      reloadMe();
+      await reloadMe();
       navigate("/");
     }
   };

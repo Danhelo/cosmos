@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useState } from "react";
 import { Link, Navigate, Outlet, Route, Routes, useLocation, useParams } from "react-router-dom";
-import { api } from "./api";
+import { api, type Me } from "./api";
 import { Layout } from "./components/Layout";
 import { Empty, Loading } from "./components/States";
 import { MeContext, ProjectContext, ReloadMeContext, useAsync, useCurrentProject, useDocumentTitle, useEnterProject, useMe } from "./hooks";
@@ -52,7 +52,10 @@ function ToCurrentProject({ page }: { page: "interventions" | "search" }) {
 }
 
 export function App() {
-  const me = useAsync(() => api.me(), []);
+  const initial = useAsync(() => api.me(), []);
+  const [fresh, setFresh] = useState<Me>();
+  const me = fresh ?? initial.data;
+  const reloadMe = useCallback(() => api.me().then(setFresh, () => undefined), []);
   const location = useLocation();
   const [last, setLast] = useState(loadLastProject);
   const enter = useCallback((slug: string) => {
@@ -60,11 +63,11 @@ export function App() {
     saveLastProject(slug);
   }, []);
   const inPath = projectFromPath(location.pathname);
-  const slug = me.data ? (roleIn(me.data, inPath) ? inPath : pickProject(me.data.projects, last)?.slug) : (inPath ?? last ?? undefined);
+  const slug = me ? (roleIn(me, inPath) ? inPath : pickProject(me.projects, last)?.slug) : (inPath ?? last ?? undefined);
   const project = useMemo(() => ({ slug, enter }), [slug, enter]);
   return (
-    <MeContext.Provider value={me.data}>
-      <ReloadMeContext.Provider value={me.reload}>
+    <MeContext.Provider value={me}>
+      <ReloadMeContext.Provider value={reloadMe}>
         <ProjectContext.Provider value={project}>
           <Routes>
             <Route element={<Layout />}>
