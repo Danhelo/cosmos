@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable, Iterable, Iterator, Sequence
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -152,19 +153,30 @@ def _parse_log(
     if not by_path:
         scenario, condition = _grid_names(header)
     parsed = []
-    for sample in samples:
+    for sample_id, epoch, read in samples:
+        # One odd sample is a warning, not a lost log: reading it is guarded too.
+        try:
+            sample = read()
+        except Exception as error:  # noqa: BLE001
+            warnings.append(
+                f"{name}: sample {sample_id} epoch {epoch}: could not read it: {type(error).__name__}: {error}"
+            )
+            continue
         try:
             parsed.append(parse_sample(header, sample, scenario, condition, name, warnings))
-        except Exception as error:  # noqa: BLE001 - one odd sample is a warning, not a lost run
-            warnings.append(
-                f"{name}: sample {sample.id} epoch {sample.epoch}: {type(error).__name__}: {error}"
-            )
+        except Exception as error:  # noqa: BLE001
+            warnings.append(f"{name}: sample {sample_id} epoch {epoch}: {type(error).__name__}: {error}")
     return parsed, by_path
 
 
-def _read_log(path: Path) -> tuple[EvalLog, Iterator[EvalSample]]:
-    """A log's header and its samples, read one at a time from a ``.eval`` (a ``.json`` log is read whole,
-    and so is a ``.eval`` whose sample summaries cannot be read, such as an unfinished one)."""
+SampleReader = tuple[Any, int, Callable[[], EvalSample]]
+"""A sample's id and epoch, and how to read it."""
+
+
+def _read_log(path: Path) -> tuple[EvalLog, list[SampleReader]]:
+    """A log's header and its samples, each read when asked for: one at a time from a ``.eval`` (a ``.json``
+    log is read whole, and so is a ``.eval`` whose sample summaries cannot be read, such as an unfinished
+    one)."""
     if path.suffix.lower() == ".eval":
         header = read_eval_log(str(path), header_only=True)
         try:
@@ -172,11 +184,20 @@ def _read_log(path: Path) -> tuple[EvalLog, Iterator[EvalSample]]:
         except Exception:  # noqa: BLE001 - Inspect's full read copes with what it can
             summaries = None
         if summaries:
-            return header, (
-                read_eval_log_sample(str(path), s.id, s.epoch, resolve_attachments=True) for s in summaries
-            )
+            return header, [
+                (
+                    s.id,
+                    s.epoch,
+                    partial(read_eval_log_sample, str(path), s.id, s.epoch, resolve_attachments=True),
+                )
+                for s in summaries
+            ]
     log = read_eval_log(str(path), resolve_attachments=True)
-    return log, iter(log.samples or [])
+    return log, [(s.id, s.epoch, partial(_itself, s)) for s in log.samples or []]
+
+
+def _itself(sample: EvalSample) -> EvalSample:
+    return sample
 
 
 def read_sample_store(path: str | Path, sample_id: str, epoch: int) -> dict[str, Any] | None:

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import shutil
+import zipfile
 from collections import Counter
 from pathlib import Path
 
@@ -481,6 +482,22 @@ def test_unreadable_files_and_bad_json_are_warnings(tmp_path):
     assert any(w.startswith("release_team/l1/broken.eval: could not read log") for w in run.warnings)
     assert any(w.startswith("bad.json: invalid JSON") for w in run.warnings)
     assert len(run.results_rows) == 3
+
+
+def test_an_unreadable_sample_is_a_warning_and_its_log_keeps_the_others(tmp_path):
+    source = next((FIXTURES / "inspect").glob("*capitals*.eval"))
+    damaged = tmp_path / "logs" / "capitals.eval"
+    damaged.parent.mkdir()
+    with zipfile.ZipFile(source) as original, zipfile.ZipFile(damaged, "w") as copy:
+        for info in original.infolist():
+            data = original.read(info)
+            if info.filename == "samples/japan_epoch_1.json":
+                data = data[: len(data) // 2]  # cut mid-sample
+            copy.writestr(info.filename, data)
+    run = parse_run_dir(damaged.parent)
+    assert [s.sample_id for s in run.samples] == ["france"]
+    [warning] = run.warnings
+    assert warning.startswith("capitals.eval: sample japan epoch 1: could not read it: ")
 
 
 # ------------------------------------------------------------------ chat message revisions

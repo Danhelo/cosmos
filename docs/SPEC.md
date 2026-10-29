@@ -597,8 +597,9 @@ behaviour.
   parsed"); a re-parse that fails that way keeps a ready run's rows and sets `reindex_error`.
 - **Per-sample reading**: a `.eval` is read header first, then one sample at a time
   (`read_eval_log_sample`), so memory is bounded by the largest sample; a `.json` log and an unfinished
-  `.eval` without sample summaries are read whole. `COSMOS_MAX_LOG_MB` still caps a log: a `.eval` by its
-  uncompressed size, a `.json` by its size (see "Size cap").
+  `.eval` without sample summaries are read whole. A sample that cannot be read is a warning (`<log>: sample
+  <id> epoch <n>: could not read it: ...`) and the log's other samples are kept. `COSMOS_MAX_LOG_MB` still
+  caps a log: a `.eval` by its uncompressed size, a `.json` by its size (see "Size cap").
 - **`ParsedSample` gains**: `adapters [{name, version}]`; `facets {task, model, model_roles, solver, tags,
   task_args, eval_set_id, run_id}` (`task_args` over 4 KB becomes `{truncated: true}`); `agent_messages`
   (`ParsedMessage` with `kind = "agent"` and `agent`); `panels [{adapter, key, title, data}]` (a panel whose
