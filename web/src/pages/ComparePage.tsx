@@ -1,3 +1,4 @@
+import { Fragment } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { api, ApiError, type CompareCell, type Comparison, type Regression, type RunSummary } from "../api";
 import { ConclusionBadge, HealthBadge, HealthBar, HealthCounts, HealthIcon } from "../components/Health";
@@ -23,6 +24,21 @@ import {
 } from "../lib/health";
 import { projectPath } from "../lib/projects";
 import { breakable } from "../lib/wrap";
+
+/** A metric's label that wraps after a `.`, `_` or `-` (orbit_audit. / interventions_applied), never mid-word. */
+function metricName(metric: string) {
+  const parts = metricLabel(metric).split(".");
+  return parts.map((part, i) => (
+    <Fragment key={i}>
+      {breakable(part)}
+      {i < parts.length - 1 ? (
+        <>
+          .<wbr />
+        </>
+      ) : null}
+    </Fragment>
+  ));
+}
 
 function runTitle(run: RunSummary) {
   return run.name ? breakable(run.name) : <span className="mono">{run.slug}</span>;
@@ -126,7 +142,7 @@ function RegressionList({ regressions }: { regressions: Regression[] }) {
               {r.level}
             </span>
             <span className="regression-what">
-              <span className="regression-metric">{breakable(metricLabel(r.metric))}</span>
+              <span className="regression-metric">{metricName(r.metric)}</span>
               <span className="regression-cell mono small">
                 {breakable(r.scenario)} / {breakable(r.condition)}
               </span>
@@ -232,7 +248,7 @@ function CompareTable({ cmp, changedOnly }: { cmp: Comparison; changedOnly: bool
                       <th scope="row" className="compare-metric" title={hits ? hits.map((r) => `${r.level}: ${ruleText(r.rule)}`).join("\n") : cell.metric}>
                         {level ? <HealthIcon level={level === "fail" ? "dirty" : "notice"} /> : null}
                         {kind === "Scores" || kind === "Metrics" ? <span className="metric-kind">{kind === "Scores" ? "score" : "metric"}</span> : null}
-                        <span className={kind === "Metrics" ? "mono small" : undefined}>{breakable(metricLabel(cell.metric))}</span>
+                        <span className={kind === "Metrics" ? "mono small" : undefined}>{metricName(cell.metric)}</span>
                         {hits ? <span className="sr-only">: {hits.map((r) => `${r.level}, ${ruleText(r.rule)}`).join("; ")}</span> : null}
                       </th>
                       {based ? <td className="num">{formatValue(cell.metric, cell.base)}</td> : null}
