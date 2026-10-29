@@ -1249,6 +1249,26 @@ def check_feedback(smoke: Smoke, admin: httpx.Client, viewer: httpx.Client, firs
     smoke.status(reporter.post("/api/feedback/mine/read", json={}), 204, "POST /api/feedback/mine/read")
     smoke.check(reporter.get("/api/feedback/mine").json()["unread"] == 0, "marked read")
 
+    # A report from no project: its text 5000 characters once trimmed, its page a path to another site.
+    loose = {"path": "/\\evil.example/login", "theme": "dark"}
+    r = reporter.post("/api/feedback", json={"kind": "question", "body": "y" * 5000 + "\n", "context": loose})
+    smoke.status(r, 201, "the 5000-character limit counts the trimmed text")
+    loose_id = r.json().get("id")
+    stored = next((f for f in reporter.get("/api/feedback/mine").json()["items"] if f["id"] == loose_id), {})
+    smoke.check(
+        stored.get("context") == {"theme": "dark"}, "a page path that leaves the site is dropped", stored
+    )
+    r = reporter.post("/api/tokens", json={"name": "smoke-feedback", "project": first})
+    if smoke.status(r, 201, "the reporter's token bound to a project"):
+        bound = smoke.client(headers={"Authorization": f"Bearer {r.json()['token']}"})
+        listed = bound.get("/api/feedback/mine").json()
+        smoke.check(
+            [f["id"] for f in listed["items"]] == [report_id] and listed["total"] == 1,
+            "a bound token sees only the reports sent from its project",
+            listed,
+        )
+        smoke.status(reporter.delete(f"/api/tokens/{r.json()['id']}"), 204, "revoke the reporter's token")
+
     r = admin.post(f"/api/admin/feedback/{report_id}/issue")
     if forwarding.get("available"):
         smoke.check(r.status_code in (201, 502), "POST /api/admin/feedback/{id}/issue", r.text[:200])

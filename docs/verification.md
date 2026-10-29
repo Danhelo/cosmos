@@ -403,9 +403,14 @@ now starts with its literal and is searched separately (0.16 s for the mockrun's
 - Inspect ingest (v2): a project's `settings.grid` groups the run page grid by `scenario`, `condition`, `task`
   or `model` only; other facets (solver, tags, task args) are not grid keys, and the runs list still counts
   scenarios and conditions.
-- Feedback (v2): GitHub issues need spec 02's GitHub App. Until its `create_issue` is installed with
-  `cosmos.feedback.set_issue_creator`, forwarding is off whatever `COSMOS_FEEDBACK_REPO` says (the inbox hides
-  the button and `/issue` answers 409); the tests use a fake creator, and no issue has been opened on GitHub.
+- Feedback (v2): GitHub issues need spec 02's GitHub App. Until its `create_issue` and the check that the App
+  is installed on the repo are installed with `cosmos.feedback.set_issue_creator`, forwarding is off whatever
+  `COSMOS_FEEDBACK_REPO` says (the inbox hides the button and `/issue` answers 409); the tests use a fake
+  creator, and no issue has been opened on GitHub.
+- Feedback (v2): an issue hides project slugs found in error texts by the list of projects, so a slug of a
+  project that no longer exists stays in an error message (paths and queries that name a project are hidden
+  whatever the name), and a slug that is also a common word (`default`, `main`) is hidden in error texts
+  wherever it stands alone.
 - Feedback (v2): reporters learn of a status change on **My feedback** (the user menu's count and the dot on
   the avatar); the bell of spec 08 does not exist yet (`cosmos.feedback.set_status_notifier` is its seam), and
   the `?` help overlay that should list the Feedback button is spec 08's too.

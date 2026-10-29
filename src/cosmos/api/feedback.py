@@ -4,7 +4,8 @@ issue (`cosmos.feedback.forward`).
 
 A report's text and context are secret-scanned like uploads (422 naming the pattern). Its screenshot, a PNG,
 has its bytes scanned like every blob the server receives, but a secret shown on screen is pixels a text scan
-cannot read: so the screenshot stays in cosmos, and only the reporter and site admins can open it.
+cannot read: so the screenshot stays in cosmos, and only the reporter and site admins can open it. A token
+bound to a project reaches only its user's reports sent from that project (`cosmos.feedback.own_reports`).
 """
 
 from __future__ import annotations
@@ -41,7 +42,8 @@ Status = Literal["new", "triaged", "planned", "done", "wontfix"]
 
 class FeedbackCreate(BaseModel):
     kind: Kind
-    body: str = Field(min_length=1, max_length=feedback.MAX_BODY)
+    body: str = Field(min_length=1)
+    """At most MAX_BODY characters once trimmed (checked by the handler)."""
     context: dict[str, Any] = Field(default_factory=dict)
     screenshot: str | None = None
     """A base64 PNG (or a `data:image/png;base64,` URL) of the page, at most 5 MB."""
@@ -91,11 +93,11 @@ def admin_json(report: Feedback) -> dict[str, Any]:
     }
 
 
-def forwarding_json(settings: Settings) -> dict[str, Any]:
+def forwarding_json(db: Session, settings: Settings) -> dict[str, Any]:
     """Whether reports can become GitHub issues here, and where."""
     return {
         "repo": settings.feedback_repo or None,
-        "available": feedback.issue_creator(settings) is not None,
+        "available": feedback.forwarding_available(db, settings),
         "auto": settings.feedback_auto_issue,
     }
 
@@ -160,6 +162,8 @@ def send_feedback(
     text = body.body.strip()
     if not text:
         raise HTTPException(422, "body: write what happened, or what you would like")
+    if len(text) > feedback.MAX_BODY:
+        raise HTTPException(422, f"body: at most {feedback.MAX_BODY} characters, this is {len(text)}")
     try:
         context = feedback.FeedbackContext.model_validate(body.context).stored()
     except ValidationError as exc:
@@ -199,7 +203,7 @@ def send_feedback(
     )
     db.add(report)
     db.commit()
-    if settings.feedback_auto_issue and report.kind == "bug" and feedback.issue_creator(settings):
+    if settings.feedback_auto_issue and report.kind == "bug" and feedback.forwarding_configured(settings):
         background.add_task(_forward_new_bug, request.app.state.sessionmaker, settings, report.id)
     return {"id": report.id}
 
@@ -213,12 +217,12 @@ def my_feedback(
 ) -> dict:
     """The caller's reports, newest first, with their status; `unread` counts those whose status changed
     since the caller last marked them read."""
-    mine = Feedback.user_id == caller.user.id
-    total = db.scalar(select(func.count()).select_from(Feedback).where(mine))
-    unread = db.scalar(select(func.count()).select_from(Feedback).where(mine, Feedback.reporter_unread))
+    mine = feedback.own_reports(caller)
+    total = db.scalar(select(func.count()).select_from(Feedback).where(*mine))
+    unread = db.scalar(select(func.count()).select_from(Feedback).where(*mine, Feedback.reporter_unread))
     rows = db.scalars(
         select(Feedback)
-        .where(mine)
+        .where(*mine)
         .options(joinedload(Feedback.project))
         .order_by(Feedback.created_at.desc(), Feedback.id.desc())
         .limit(limit)
@@ -230,7 +234,7 @@ def my_feedback(
 @router.post("/api/feedback/mine/read", status_code=204)
 def mark_read(body: MarkRead, caller: CallerDep, db: DbSession) -> Response:
     """Mark the caller's reports (all, or `ids`) as read: their status changes are seen."""
-    change = update(Feedback).where(Feedback.user_id == caller.user.id, Feedback.reporter_unread)
+    change = update(Feedback).where(*feedback.own_reports(caller), Feedback.reporter_unread)
     if body.ids is not None:
         change = change.where(Feedback.id.in_(body.ids))
     db.execute(change.values(reporter_unread=False))
@@ -241,8 +245,11 @@ def mark_read(body: MarkRead, caller: CallerDep, db: DbSession) -> Response:
 @router.get("/api/feedback/{report_id}/screenshot")
 def screenshot(report_id: int, caller: CallerDep, db: DbSession, store: BlobStoreDep) -> Response:
     """The report's screenshot, for its reporter and site admins (404 for anyone else)."""
-    report = db.get(Feedback, report_id)
-    if report is None or (report.user_id != caller.user.id and not caller.site_admin):
+    query = select(Feedback).where(Feedback.id == report_id)
+    if not caller.site_admin:
+        query = query.where(*feedback.own_reports(caller))
+    report = db.scalar(query)
+    if report is None:
         raise HTTPException(404, "feedback not found")
     blob = db.get(Blob, report.screenshot_sha256) if report.screenshot_sha256 else None
     if blob is None or blob.storage_key is None:
@@ -300,7 +307,7 @@ def inbox(
         "items": [admin_json(r) for r in rows],
         "total": total,
         "facets": facets,
-        "forwarding": forwarding_json(settings),
+        "forwarding": forwarding_json(db, settings),
     }
 
 
@@ -326,8 +333,8 @@ def triage(report_id: int, body: FeedbackPatch, caller: SiteAdmin, db: DbSession
 
 @router.post("/api/admin/feedback/{report_id}/issue", status_code=201)
 def create_issue(report_id: int, _: SiteAdmin, db: DbSession, settings: SettingsDep) -> dict:
-    """Open a GitHub issue for the report on COSMOS_FEEDBACK_REPO; 409 without the GitHub App or when it has
-    one already, 502 when GitHub did not create it."""
+    """Open a GitHub issue for the report on COSMOS_FEEDBACK_REPO; 409 without the GitHub App there or when
+    it has one already, 502 when GitHub did not create it."""
     report = _report(db, report_id)
     result = feedback.forward(db, settings, report)
     if result.outcome == "not_configured":

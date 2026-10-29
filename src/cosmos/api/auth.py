@@ -23,6 +23,7 @@ from cosmos import __version__, auth, github, projects
 from cosmos.auth import CallerDep, SettingsDep
 from cosmos.config import Settings
 from cosmos.db import DbSession
+from cosmos.feedback import own_reports
 from cosmos.models import PROJECT_ROLES, ApiToken, Feedback, Project, ProjectRequest, User, WebSession
 from cosmos.projects import ROLE_RANK
 
@@ -260,9 +261,7 @@ def me(caller: CallerDep, db: DbSession, settings: SettingsDep, project: str | N
         )
         new_feedback = db.scalar(select(func.count()).select_from(Feedback).where(Feedback.status == "new"))
     updates = db.scalar(
-        select(func.count())
-        .select_from(Feedback)
-        .where(Feedback.user_id == user.id, Feedback.reporter_unread)
+        select(func.count()).select_from(Feedback).where(*own_reports(caller), Feedback.reporter_unread)
     )
     return {
         "login": user.login,

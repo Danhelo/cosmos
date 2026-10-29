@@ -60,10 +60,17 @@ export function headline(body: string, limit = 80): string {
   return splitHeadline(body, limit).title;
 }
 
+/**
+ * A path on this site: not `//host` or `/\host`, which browsers read as another site, and no backslash, space
+ * or control character anywhere (browsers drop tabs and newlines, so `/<tab>/host` is `//host`). The server
+ * keeps only such paths too; this guards reports stored before it did.
+ */
+const APP_PATH = /^\/(?![/\\])[^\\\s\u0000-\u001f\u007f]*$/;
+
 /** The page a report was sent from, as an in-app link (`undefined` when it is not one of cosmos' paths). */
 export function pageLink(context: FeedbackContext): string | undefined {
   const path = context.path;
-  if (!path || !path.startsWith("/") || path.startsWith("//")) return undefined;
+  if (!path || !APP_PATH.test(path)) return undefined;
   const query = context.query?.startsWith("?") ? context.query : "";
   const hash = context.hash && /^#msg-\d{1,9}$/.test(context.hash) ? context.hash : "";
   return `${path}${query}${hash}`;

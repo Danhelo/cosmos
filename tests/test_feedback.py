@@ -4,7 +4,9 @@ status notifications, GitHub issues through a fake issue creator, screenshots an
 from __future__ import annotations
 
 import base64
+import re
 import struct
+import threading
 import zlib
 from collections.abc import Callable, Iterator
 from datetime import timedelta
@@ -16,13 +18,14 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import Engine, create_engine, func, make_url, select, text, update
 from sqlalchemy.exc import DBAPIError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, sessionmaker
 
 from cosmos import feedback, migrations
 from cosmos.auth import utcnow
 from cosmos.config import Settings
 from cosmos.feedback import FeedbackContext, issue_title
 from cosmos.models import Blob, Feedback, Message, Run, Sample
+from cosmos.projects import grant
 from cosmos.worker import compact, run_worker
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -59,23 +62,33 @@ def send(client: TestClient, body: str = "The diff tab is empty", kind: str = "b
 
 
 class FakeGitHub:
-    """Stands in for the GitHub App's issue creator (docs/specs/02-github-app.md)."""
+    """Stands in for the GitHub App's issue creator and its check (docs/specs/02-github-app.md)."""
 
     def __init__(self, answer: str | None = ISSUE_URL, fail: bool = False) -> None:
         self.calls: list[dict] = []
         self.answer, self.fail = answer, fail
+        self.installed: bool | None = True
+        """What the check answers; None: it raises, as when GitHub does not answer."""
 
-    def __call__(self, db: Session, repo: str, title: str, body: str, labels: list[str]) -> str | None:
+    def __call__(
+        self, db: Session, settings: Settings, repo: str, title: str, body: str, labels: list[str]
+    ) -> str | None:
         self.calls.append({"repo": repo, "title": title, "body": body, "labels": list(labels)})
         if self.fail:
             raise ConnectionError("GitHub is down")
         return self.answer
+
+    def check(self, db: Session, settings: Settings, repo: str) -> bool:
+        if self.installed is None:
+            raise ConnectionError("GitHub is down")
+        return self.installed
 
 
 @pytest.fixture
 def github(monkeypatch: pytest.MonkeyPatch) -> FakeGitHub:
     fake = FakeGitHub()
     monkeypatch.setattr(feedback, "_issue_creator", fake)
+    monkeypatch.setattr(feedback, "_issue_check", fake.check)
     return fake
 
 
@@ -141,6 +154,46 @@ def test_send_feedback_keeps_the_context(uploader_client: TestClient, db: Sessio
     assert item["id"] == created["id"] and item["status"] == "new" and item["project"] == "default"
     assert item["context"] == stored and item["screenshot_url"] is None and item["unread"] is False
     assert "admin_note" not in item and "user" not in item
+
+
+def test_the_body_limit_counts_the_trimmed_text(uploader_client: TestClient, db: Session):
+    created = send(uploader_client, "  " + "x" * feedback.MAX_BODY + "\n\n")
+    assert db.get(Feedback, created["id"]).body == "x" * feedback.MAX_BODY
+    over = uploader_client.post(
+        "/api/feedback", json={"kind": "bug", "body": " " + "x" * (feedback.MAX_BODY + 1)}
+    )
+    assert over.status_code == 422
+    assert (
+        over.json()["detail"]
+        == f"body: at most {feedback.MAX_BODY} characters, this is {feedback.MAX_BODY + 1}"
+    )
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/\\evil.example/login",
+        "//evil.example/login",
+        "/\t/evil.example",
+        "/a\\b",
+        "/a b",
+        "https://evil.example/",
+        "",
+        7,
+    ],
+)
+def test_a_page_path_that_could_leave_the_site_is_dropped(path):
+    """The inbox links to the page a report came from; a path browsers would read as another site's is not
+    kept (`/\\host` and `/<tab>/host` are `//host` to them)."""
+    assert "path" not in FeedbackContext.model_validate({"path": path}).stored()
+
+
+def test_a_page_path_of_the_site_is_kept():
+    assert FeedbackContext.model_validate({"path": "/p/default/search"}).stored() == {
+        "path": "/p/default/search"
+    }
+    long = FeedbackContext.model_validate({"path": "/runs/" + "a" * 600}).stored()["path"]
+    assert len(long) == 500 and long.endswith("…")
 
 
 def test_hash_other_than_a_message_and_bad_values_are_dropped():
@@ -341,6 +394,53 @@ def test_status_change_notifies_the_reporter(
     assert admin_client.get("/api/me").json()["feedback_updates"] == 0
 
 
+def test_a_bound_token_sees_only_its_projects_reports(
+    client: TestClient, admin_client: TestClient, make_project, make_user, make_token, bearer, db: Session
+):
+    """A token bound to a project reaches only its user's reports sent from that project: not the reports,
+    page details or screenshots of their other projects (docs/specs/01-projects.md)."""
+    beta = make_project("beta")
+    bo = make_user("bo")  # an uploader in the first project
+    grant(db, beta.id, bo.id, "viewer")
+    db.commit()
+    unbound, bound = bearer(make_token(bo)), bearer(make_token(bo, project="default"))
+
+    def report(body: str, context: dict) -> int:
+        response = client.post(
+            "/api/feedback",
+            json={"kind": "bug", "body": body, "context": context, "screenshot": b64(png())},
+            headers=unbound,
+        )
+        assert response.status_code == 201, response.text
+        return response.json()["id"]
+
+    in_beta = report(
+        "the beta plan", {"project": "beta", "path": "/p/beta/search", "query": "?q=secret+plan"}
+    )
+    in_default = report("a bug in default", {"project": "default"})
+    nowhere = report("no page details", {})
+    for report_id in (in_beta, in_default, nowhere):
+        admin_client.patch(f"/api/admin/feedback/{report_id}", json={"status": "triaged"})
+
+    assert client.get("/api/projects/beta", headers=bound).status_code == 404
+    mine = client.get("/api/feedback/mine", headers=bound)
+    assert [item["id"] for item in mine.json()["items"]] == [in_default]
+    assert mine.json()["total"] == 1 and mine.json()["unread"] == 1
+    assert "beta" not in mine.text and "secret" not in mine.text
+    assert client.get("/api/me", headers=bound).json()["feedback_updates"] == 1
+    assert client.get(f"/api/feedback/{in_default}/screenshot", headers=bound).status_code == 200
+    for other in (in_beta, nowhere):
+        assert client.get(f"/api/feedback/{other}/screenshot", headers=bound).status_code == 404
+    admin_bound = bearer(make_token(make_user("root", "site_admin"), project="default"))
+    assert client.get(f"/api/feedback/{in_default}/screenshot", headers=admin_bound).status_code == 404
+
+    assert client.post("/api/feedback/mine/read", json={"ids": [in_beta]}, headers=bound).status_code == 204
+    assert client.post("/api/feedback/mine/read", json={}, headers=bound).status_code == 204
+    assert client.get("/api/me", headers=bound).json()["feedback_updates"] == 0
+    assert client.get("/api/me", headers=unbound).json()["feedback_updates"] == 2
+    assert client.get("/api/feedback/mine", headers=unbound).json()["total"] == 3
+
+
 def test_reporters_see_only_their_own(uploader_client: TestClient, viewer_client: TestClient):
     send(uploader_client, "mine")
     send(viewer_client, "theirs")
@@ -401,16 +501,23 @@ def test_issue_needs_the_github_app(
     # No FEEDBACK_REPO: even with an issue creator, forwarding is off.
     response = admin_client.post(f"/api/admin/feedback/{report}/issue")
     assert response.status_code == 409 and "COSMOS_FEEDBACK_REPO" in response.json()["detail"]
-    # FEEDBACK_REPO but no App to create issues with.
-    monkeypatch.setattr(feedback, "_issue_creator", None)
+    # FEEDBACK_REPO and the App's issue creator, but the App is not configured or not installed there.
     ada = forwarding("ada", "admin")
-    assert ada.get("/api/admin/feedback").json()["forwarding"] == {
-        "repo": REPO,
-        "available": False,
-        "auto": False,
-    }
+    github.installed = False
+    unavailable = {"repo": REPO, "available": False, "auto": False}
+    assert ada.get("/api/admin/feedback").json()["forwarding"] == unavailable
     assert ada.post(f"/api/admin/feedback/{report}/issue").status_code == 409
     assert github.calls == []
+    # GitHub does not answer the check: the button stays, and the attempt is a 502 to retry.
+    github.installed, github.answer = None, None
+    assert ada.get("/api/admin/feedback").json()["forwarding"]["available"] is True
+    assert ada.post(f"/api/admin/feedback/{report}/issue").status_code == 502
+    assert len(github.calls) == 1
+    # FEEDBACK_REPO but no App to create issues with.
+    feedback.set_issue_creator(None, available=github.check)
+    assert ada.get("/api/admin/feedback").json()["forwarding"] == unavailable
+    assert ada.post(f"/api/admin/feedback/{report}/issue").status_code == 409
+    assert len(github.calls) == 1
 
 
 def test_issue_through_a_fake_github_has_no_transcript_text(
@@ -475,8 +582,8 @@ def test_issue_through_a_fake_github_has_no_transcript_text(
         f"| Page | `/samples/{sample.id}?branch=branch-1&q=…&tab=transcript#msg-4` |\n"
         "| App version | `9e98af1` |\n"
         "| Server version | `0.1.0` |\n"
-        "| Browser | Mozilla/5.0 (X11; Linux x86_64) Chrome/130.0 |\n"
-        "| Screen | 1280×800 @2x, dark theme |\n"
+        "| Browser | `Mozilla/5.0 (X11; Linux x86_64) Chrome/130.0` |\n"
+        "| Screen | `1280×800 @2x, dark theme` |\n"
         "\n"
         "#### Errors\n"
         "\n"
@@ -522,6 +629,58 @@ def test_issue_names_the_project_only_when_it_allows_it(forwarding, github: Fake
     assert "| Project | `default` |" in second["body"]
 
 
+def test_issue_names_no_project_that_does_not_share_its_slug(
+    forwarding, github: FakeGitHub, make_project, db: Session
+):
+    """The browser's error buffer outlives page changes, so a report's errors can come from any project's
+    pages: an issue names a project only when that project shares its slug, wherever the slug appears."""
+    make_project("secret-team")
+    team = make_project("team")
+    make_project("open").settings = {"feedback_share_slug": True}
+    db.commit()
+    uli = forwarding("uli", "uploader", "team")
+    ada = forwarding("ada", "admin")
+    elsewhere = [
+        {"kind": "api", "method": "GET", "path": "/api/projects/secret-team/members?x=1", "status": 500},
+        {"kind": "api", "method": "PATCH", "path": "/api/projects/gone-team", "status": 404},  # not a project
+        {"kind": "rejection", "message": "ApiError: project secret-team not found"},
+        {"kind": "error", "message": "TypeError: x", "frame": "f (http://testserver/p/secret-team/x.js:1:2)"},
+        {"kind": "api", "method": "GET", "path": "/api/projects/open/members", "status": 403},
+    ]
+    in_team = {"path": "/p/team/search", "query": "?q=plan", "project": "team", "errors": elsewhere}
+    # "Looking at" removed: no project, but the page and an error still name it.
+    removed = {
+        "path": "/p/team/settings",
+        "errors": [{"kind": "api", "method": "GET", "path": "/api/projects/team/members", "status": 403}],
+    }
+
+    def issue(body: str, context: dict) -> str:
+        report = send(uli, body, context=context)["id"]
+        assert ada.post(f"/api/admin/feedback/{report}/issue").status_code == 201
+        return github.calls[-1]["body"]
+
+    home = issue("sent from home", {"path": "/", "errors": elsewhere})
+    hidden = issue("sent from team", in_team)
+    settings_page = issue("sent from team's settings", removed)
+    team.settings = {"feedback_share_slug": True}
+    db.commit()
+    shared = issue("sent from team, which shares its slug now", in_team)
+
+    for body in (home, hidden, shared):
+        assert "secret-team" not in body and "gone-team" not in body
+        assert "- api: `GET /api/projects/<project>/members → 500`" in body
+        assert "- api: `PATCH /api/projects/<project> → 404`" in body
+        assert "- rejection: `ApiError: project <project> not found`" in body
+        assert "- error: `TypeError: x` at `f (http://testserver/p/<project>/x.js:1:2)`" in body
+        assert "- api: `GET /api/projects/open/members → 403`" in body  # open shares its slug
+    assert "| Page | `/p/<project>/search?q=…` |" in hidden and "| Project |" not in hidden
+    assert "| Page | `/p/<project>/settings` |" in settings_page
+    assert "- api: `GET /api/projects/<project>/members → 403`" in settings_page
+    for body in (hidden, settings_page):
+        assert "team" not in body.partition("### Context")[2]
+    assert "| Page | `/p/team/search?q=…` |" in shared and "| Project | `team` |" in shared
+
+
 def test_issue_failures_keep_the_report_open(forwarding, github: FakeGitHub, db: Session):
     uli = forwarding("uli")
     ada = forwarding("ada", "admin")
@@ -550,36 +709,102 @@ def test_bugs_become_issues_automatically_when_configured(forwarding, github: Fa
 
 
 def test_issue_creator_seam(uploader_client: TestClient, db: Session, settings: Settings):
-    """Spec 02's `create_issue(db, repo_full_name, title, body)` plugs in as it is; one that takes `labels`
-    gets them."""
+    """Spec 02's `create_issue(db, settings, repo_full_name, title, body, labels=())` plugs in as it is, with
+    a check that the App is configured and installed on the repo."""
     report = db.get(Feedback, send(uploader_client, "Dark mode for the diff\nplease", kind="idea")["id"])
     settings = settings.model_copy(update={"feedback_repo": REPO})
-    plain: list[tuple] = []
-    labelled: list[tuple] = []
+    opened: list[tuple] = []
+    installed = {REPO: False}
 
-    def create_issue(db, repo_full_name, title, body):
-        plain.append((repo_full_name, title))
-        return f"https://github.com/{repo_full_name}/issues/1"
+    def create_issue(db, settings, repo_full_name, title, body, labels=()):
+        opened.append((repo_full_name, title, list(labels)))
+        return f"https://github.com/{repo_full_name}/issues/{len(opened)}"
 
-    def create_labelled(db, repo_full_name, title, body, labels=()):
-        labelled.append((repo_full_name, title, list(labels)))
-        return f"https://github.com/{repo_full_name}/issues/2"
+    def app_installed(db, settings, repo_full_name):
+        return installed[repo_full_name]
 
     try:
-        feedback.set_issue_creator(create_issue)
+        feedback.set_issue_creator(create_issue, available=app_installed)
+        assert feedback.forwarding_configured(settings)
+        assert not feedback.forwarding_available(db, settings)
+        assert feedback.forward(db, settings, report) == feedback.Forwarded("not_configured")
+        installed[REPO] = True
         assert feedback.forward(db, settings, report) == feedback.Forwarded(
             "created", f"https://github.com/{REPO}/issues/1"
         )
-        assert plain == [(REPO, issue_title(report))]
+        assert opened == [(REPO, issue_title(report), ["feedback", "idea"])]
         report.github_issue_url = None
-        feedback.set_issue_creator(create_labelled)
+        feedback.set_issue_creator(create_issue)  # without a check, the creator is enough
         assert feedback.forward(db, settings, report).outcome == "created"
-        assert labelled == [(REPO, issue_title(report), ["feedback", report.kind])]
-        feedback.set_issue_creator(None)
+        feedback.set_issue_creator(None, available=app_installed)
         report.github_issue_url = None
+        assert not feedback.forwarding_configured(settings)
         assert feedback.forward(db, settings, report) == feedback.Forwarded("not_configured")
     finally:
         feedback.set_issue_creator(None)
+
+
+def test_mentions_and_links_in_the_page_details_stay_inert(settings: Settings):
+    """Every value the browser sent is inline code in the issue, where GitHub neither mentions nor links."""
+    report = Feedback(
+        id=7,
+        kind="bug",
+        body="cc @octocat",
+        context={
+            "user_agent": "Mozilla/5.0 cc @octocat @github/security [details](https://evil.example)",
+            "theme": "@torvalds",
+            "viewport": {"width": 1, "height": 1},
+            "errors": [{"kind": "@kind-person", "message": "@someone broke it"}],
+        },
+    )
+    body = feedback.issue_body(settings, report)
+    assert "| Browser | `Mozilla/5.0 cc @octocat @github/security [details](https://evil.example)` |" in body
+    assert "| Screen | `1×1, @torvalds theme` |" in body
+    assert "- error: `@someone broke it`" in body
+    outside_code = re.sub(r"`[^`]*`", "", body)
+    assert re.search(r"@[A-Za-z0-9]", outside_code) is None
+    assert outside_code.count("](") == 1  # the link back to the report in cosmos
+
+
+def test_two_forwards_of_one_report_open_one_issue(
+    uploader_client: TestClient, engine: Engine, settings: Settings, monkeypatch: pytest.MonkeyPatch
+):
+    """Two site admins (or one and the automatic forward) at once: the second waits for the first's issue."""
+    report_id = send(uploader_client)["id"]
+    settings = settings.model_copy(update={"feedback_repo": REPO})
+    started, release = threading.Event(), threading.Event()
+    opened: list[str] = []
+
+    def slow_github(db, settings, repo, title, body, labels):
+        opened.append(title)
+        started.set()
+        release.wait(10)
+        return ISSUE_URL
+
+    monkeypatch.setattr(feedback, "_issue_creator", slow_github)
+    sessions = sessionmaker(engine, expire_on_commit=False)
+    outcomes: dict[str, feedback.Forwarded] = {}
+
+    def forward(name: str) -> None:
+        with sessions() as db:
+            outcomes[name] = feedback.forward(db, settings, db.get(Feedback, report_id))
+            db.commit()
+
+    first = threading.Thread(target=forward, args=("first",))
+    first.start()
+    assert started.wait(10)
+    second = threading.Thread(target=forward, args=("second",))
+    second.start()
+    second.join(0.5)
+    assert second.is_alive() and opened == ["The diff tab is empty"]  # waiting for the first's lock
+    release.set()
+    first.join(10)
+    second.join(10)
+    assert outcomes == {
+        "first": feedback.Forwarded("created", ISSUE_URL),
+        "second": feedback.Forwarded("exists", ISSUE_URL),
+    }
+    assert opened == ["The diff tab is empty"]
 
 
 def test_issue_title():

@@ -760,9 +760,11 @@ site admins triage every report in one inbox and can turn one into a GitHub issu
 Collected in the browser, listed part by part in the dialog before sending, each part removable (a whole
 group, or one error at a time); "Include page details" off sends `{}`. Keys, all optional:
 
-- `path`, `query`, `hash` (only a message permalink `#msg-N`); `project` (the `/p/<slug>` of the page, or on
-  run and sample pages the run's project), `run` (slug), `sample` (id), `branch`, `message` (seq) and `tab` on
-  run and sample pages;
+- `path` (kept only when it is a path of this site: it starts with one `/`, never `//` or `/\`, and has no
+  backslash, whitespace or control character, so the inbox's link to the page cannot lead to another site),
+  `query`, `hash` (only a message permalink `#msg-N`); `project` (the `/p/<slug>` of the page, or on run and
+  sample pages the run's project), `run` (slug), `sample` (id), `branch`, `message` (seq) and `tab` on run and
+  sample pages;
 - `app_version` (`VITE_COSMOS_VERSION` baked into the build: the build arg, else `git rev-parse --short HEAD`
   at build time; a 40-hex sha is shortened to 7) and `server_version` (`version` of `/api/me`);
 - `user_agent`, `viewport {width, height}`, `pixel_ratio`, `theme` (`light` or `dark` as shown);
@@ -794,9 +796,14 @@ PNG at the device pixel ratio (at most 2, retried at 1 when over 5 MB), shown as
 - A report: `{id, kind, body, status, project (slug or null), context, screenshot_url
   (/api/feedback/{id}/screenshot or null), github_issue_url, unread, created_at, updated_at}`, newest first.
   An admin report adds `admin_note` and `user {id, login, name, avatar_url}`; the reporter never sees the note.
+- A token bound to a project reaches only its user's reports sent from that project (`project_id` is that
+  project): `/api/feedback/mine` and its counts, `/mine/read` and the screenshots (404 for any other report),
+  and `feedback_updates` of `/api/me`. A site admin's bound token is no site admin, so it gets the same.
 - `facets`: `{status: {each status: n}, kind: {each kind: n}, project: {slug: n}}`, each counted with the
   other filters applied but not its own. `forwarding`: `{repo (COSMOS_FEEDBACK_REPO or null), available
-  (issues can be created: the repo is set and the GitHub App's issue creator is installed), auto}`.
+  (issues can be created: the repo is set, the GitHub App's issue creator is installed, and its check says the
+  App is configured and installed on the repo; a check GitHub does not answer counts as available, and the
+  attempt then answers 502), auto}`.
 - `screenshot` is a base64 PNG or a `data:image/png;base64,` URL: 422 when it is not a PNG or not base64, 413
   over 5 MB. `body` and `context` are secret-scanned (422 `body: contains a secret matching pattern X; …` or
   `context: the page details contain a secret matching pattern X; …`), and so are the screenshot's bytes
@@ -811,11 +818,17 @@ PNG at the device pixel ratio (at most 2, retried at 1 when over 5 MB), shown as
 
 ### GitHub forwarding
 
-`cosmos.feedback.forward(db, settings, report)` opens the issue through the function installed with
-`cosmos.feedback.set_issue_creator`: the GitHub App's `create_issue(db, repo_full_name, title, body) -> url |
-None` of [`specs/02`](specs/02-github-app.md) (a creator that also takes a `labels` keyword gets them). It
-answers `created`, `exists`, `not_configured` (no `COSMOS_FEEDBACK_REPO` or no creator installed) or `failed`
-(the creator raised or returned None; the report stays without an issue and can be retried).
+`cosmos.feedback.forward(db, settings, report)` opens the issue through the functions installed with
+`cosmos.feedback.set_issue_creator(creator, available=check)`. `creator(db, settings, repo_full_name, title,
+body, labels) -> url | None` is the GitHub App's `create_issue` of [`specs/02`](specs/02-github-app.md) as it
+is (`cosmos.github_app.issues.create_issue`); `check(db, settings, repo_full_name) -> bool` says whether the
+App is configured and installed on the repo (with spec 02: `github_credentials(settings, db).app and
+client.app_installed(settings, repo_full_name, db=db)`), and may raise when GitHub does not answer. Without a
+check, an installed creator is enough. `forward` answers `created`, `exists`, `not_configured` (no
+`COSMOS_FEEDBACK_REPO`, no creator installed, or the check says no) or `failed` (the creator raised or
+returned None; the report stays without an issue and can be retried). It locks the report's row until the
+caller's transaction ends, so two forwards of one report at once (two site admins, or one and the automatic
+forward) open one issue: the second finds it and answers `exists`.
 
 - Automatic for `bug` reports when `COSMOS_FEEDBACK_AUTO_ISSUE=true`, after the 201 (a background task);
   otherwise a site admin's "Create GitHub issue". Without forwarding the button is hidden and `/issue` is 409.
@@ -823,12 +836,19 @@ answers `created`, `exists`, `not_configured` (no `COSMOS_FEEDBACK_REPO` or no c
   Labels: `feedback` and the kind.
 - Body: the text (GitHub @-mentions defused with a zero-width space), a "Context" table (kind, page, project
   when shared, app and server version, browser, screen), "Errors" (`api: METHOD /path → status` without the
-  query; `error: message at frame`), and `Sent from cosmos: [feedback #id](PUBLIC_URL/admin/feedback/id)`.
+  query; `error: message at frame`, or `rejection: …`), and `Sent from cosmos: [feedback
+  #id](PUBLIC_URL/admin/feedback/id)`. Every value the browser sent (page, versions, browser, screen, error
+  texts) is inline code, where GitHub neither mentions anyone nor links.
   The page's query shows values only for view switches (`tab`, `kind`, `branch`, `a`, `b`, `status`,
   `outcome`, `op`, `actor`, `off_seat`, `include_replayed`, `pinned`, `has_rejected`, `adapter`, `limit`,
   `offset`); other keys appear as `key=…`. It never includes transcript text, comment text, run names or the
-  screenshot. Unless the project's `settings.feedback_share_slug` is true, its slug is replaced by
-  `<project>` everywhere (the `/p/<slug>` path, error lines) and the Project row is left out.
+  screenshot. A project's slug appears only when that project's `settings.feedback_share_slug` is true, and
+  the Project row only for the report's own project then. The error ring buffer outlives page changes, so the
+  errors can come from any project's pages: in the page and the error lines, a project named where a path or
+  query names one (`/p/<slug>`, `/api/projects/<slug>`, `project=<slug>`) becomes `<project>` unless it is a
+  project that shares its slug, and the slugs of every project that does not (deleted ones too) and of the
+  context's project unless it shares become `<project>` wherever they stand alone. A slug that names no
+  project any more is hidden only where a path or query names it.
 
 ### Configuration
 
@@ -866,4 +886,6 @@ workflow the tag or commit) is the app version reports carry.
 
 New tables only: no `cosmos reindex`. Optional: set `COSMOS_FEEDBACK_REPO` once the GitHub App is installed
 on that repository with Issues write, and `COSMOS_VERSION` (or the build arg) when building the image, so
-reports name the app version.
+reports name the app version. On the helos server (Coolify, [`deploy-helos.md`](deploy-helos.md)) the image
+is built on the box from a checkout without `.git`, so `COSMOS_VERSION` must be a **Build Variable** there,
+set to the commit being deployed; otherwise reports from cosmos.danhelo.com carry no app version.

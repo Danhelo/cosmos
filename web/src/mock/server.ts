@@ -237,7 +237,7 @@ function sendFeedback(body: unknown) {
   const trimmed = (text ?? "").trim();
   if (!FEEDBACK_KINDS.includes(kind)) fail(422, "kind: one of bug, idea, question");
   if (!trimmed) fail(422, "body: write what happened, or what you would like");
-  if (trimmed.length > 5000) fail(422, "body: at most 5000 characters");
+  if (trimmed.length > 5000) fail(422, `body: at most 5000 characters, this is ${trimmed.length}`);
   // The server's secret scan, in miniature (a GitHub token is enough to show the answer).
   if (/gh[pousr]_[A-Za-z0-9]{36}/.test(trimmed)) fail(422, "body: contains a secret matching pattern github_token; remove it and send again");
   const projectSlug = context?.project && fx.liveProjects().some((p) => p.slug === context.project) ? context.project : null;

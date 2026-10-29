@@ -200,8 +200,10 @@ describe("preview and removal", () => {
     expect(splitHeadline(long)).toEqual({ title: `${long.slice(0, 79)}…`, rest: long });
     expect(pageLink({ path: "/samples/5", query: "?tab=diff", hash: "#msg-3" })).toBe("/samples/5?tab=diff#msg-3");
     expect(pageLink({ path: "/runs/a", hash: "#elsewhere" })).toBe("/runs/a");
-    expect(pageLink({ path: "//evil.example/x" })).toBeUndefined();
-    expect(pageLink({ path: "https://evil.example/" })).toBeUndefined();
+    expect(pageLink({ path: "/p/default/search", query: "?q=x" })).toBe("/p/default/search?q=x");
+    for (const path of ["//evil.example/x", "/\\evil.example/login", "/\t/evil.example", "/a\\b", "/a b", "https://evil.example/"]) {
+      expect(pageLink({ path }), path).toBeUndefined();
+    }
     expect(pageLink({})).toBeUndefined();
   });
 

@@ -2,18 +2,19 @@
 GitHub issue a site admin makes from it, and the two seams other specs plug into.
 
 - GitHub issues: `forward(db, settings, report)` opens one on COSMOS_FEEDBACK_REPO through the function
-  installed with `set_issue_creator`: the GitHub App's `create_issue(db, repo_full_name, title, body)` of
-  docs/specs/02-github-app.md, which can write issues where the App is installed. Without that function or
-  without FEEDBACK_REPO forwarding is off: `forward` answers `not_configured`, and the admin's "Create
-  GitHub issue" button is hidden.
+  installed with `set_issue_creator`: the GitHub App's `create_issue(db, settings, repo_full_name, title,
+  body, labels)` of docs/specs/02-github-app.md as it is, with a check that the App is configured and
+  installed on the repo (`available`). Without FEEDBACK_REPO, without that function, or while the check says
+  no, forwarding is off: `forward` answers `not_configured`, and the admin's "Create GitHub issue" button is
+  hidden.
 - Status changes: `notify_status_change(db, report, old_status)` marks the report updated for its reporter
   (counted in `/api/me` and shown on "My feedback") and calls the function installed with
   `set_status_notifier` (the notifications of docs/specs/08-researcher-ux.md), if any.
 
 An issue may be readable by people outside the project, so it carries the reporter's text and the technical
-part of the context only: never transcript or comment text, run names or the screenshot, and the project's
-slug only when the project allows it (`settings.feedback_share_slug`). The context holds ids, not names,
-and nothing here looks a name up.
+part of the context only: never transcript or comment text, run names or the screenshot, and no project's
+slug but the report's own, and that one only when the project allows it (`settings.feedback_share_slug`).
+The context holds ids, not names, and nothing here looks a name up.
 """
 
 from __future__ import annotations
@@ -21,21 +22,21 @@ from __future__ import annotations
 import base64
 import binascii
 import hashlib
-import inspect
 import logging
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Annotated, Any, Literal
 from urllib.parse import parse_qsl, urlsplit
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field
+from sqlalchemy import ColumnElement, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from cosmos.config import Settings
-from cosmos.models import Blob, Feedback
-from cosmos.projects import project_settings, utcnow
+from cosmos.models import Blob, Feedback, Project
+from cosmos.projects import Caller, project_settings, utcnow
 from cosmos.storage import BlobStore, blob_key
 
 log = logging.getLogger(__name__)
@@ -75,6 +76,19 @@ def _whole(value: Any) -> int | None:
     except (TypeError, ValueError):
         return None
     return number if number >= 0 else None
+
+
+APP_PATH = re.compile(r"/(?![/\\])[^\\\s\x00-\x1f\x7f]*")
+"""A path on this site. Not `//host` or `/\\host`, which browsers read as another site, and no backslash,
+space or control character anywhere (browsers drop tabs and newlines, so `/<tab>/host` is `//host`)."""
+
+
+def _app_path(value: Any) -> str | None:
+    """The page's path when it is one of this site's (`APP_PATH`), cut to 500 characters; else None, so the
+    inbox never links to another site."""
+    if not isinstance(value, str) or not APP_PATH.fullmatch(value):
+        return None
+    return value if len(value) <= 500 else value[:499] + "…"
 
 
 def _message_hash(value: Any) -> str | None:
@@ -131,7 +145,7 @@ class FeedbackContext(BaseModel):
 
     model_config = ConfigDict(extra="ignore")
 
-    path: Annotated[str | None, cut_to(500)] = None
+    path: Annotated[str | None, BeforeValidator(_app_path)] = None
     query: Annotated[str | None, cut_to(2000)] = None
     hash: Annotated[str | None, BeforeValidator(_message_hash)] = None
     project: Annotated[str | None, cut_to(100)] = None
@@ -210,44 +224,60 @@ def store_screenshot(db: Session, store: BlobStore, png: bytes) -> str:
     return sha256
 
 
+# --- the reporter's reports -----------------------------------------------------------------
+
+
+def own_reports(caller: Caller) -> list[ColumnElement[bool]]:
+    """Where-clauses of the caller's own reports: all of them, or with a token bound to a project only those
+    sent from that project (a bound token sees nothing of its user's other projects)."""
+    clauses = [Feedback.user_id == caller.user.id]
+    if caller.token_project_id is not None:
+        clauses.append(Feedback.project_id == caller.token_project_id)
+    return clauses
+
+
 # --- GitHub issues --------------------------------------------------------------------------
 
-IssueCreator = Callable[..., "str | None"]
-"""`create_issue(db, repo_full_name, title, body) -> issue URL`, or None when GitHub did not create it (spec
-02's). One that also takes a `labels` keyword is given the issue's labels: `feedback` and the kind."""
+IssueCreator = Callable[[Session, Settings, str, str, str, Sequence[str]], "str | None"]
+"""`create_issue(db, settings, repo_full_name, title, body, labels) -> issue URL`, or None when GitHub did not
+create it: spec 02's `cosmos.github_app.issues.create_issue` as it is."""
 
-_Opener = Callable[[Session, str, str, str, Sequence[str]], "str | None"]
+IssueCheck = Callable[[Session, Settings, str], bool]
+"""`(db, settings, repo_full_name) -> bool`: whether issues can be opened on the repo now, that is the GitHub
+App is configured and installed there. It may raise when GitHub does not answer."""
 
-_issue_creator: _Opener | None = None
-
-
-def set_issue_creator(creator: IssueCreator | None) -> None:
-    """Install the function that opens GitHub issues (the GitHub App's), or None to turn forwarding off."""
-    global _issue_creator
-    if creator is None:
-        _issue_creator = None
-        return
-    labelled = _takes_labels(creator)
-
-    def opener(db: Session, repo: str, title: str, body: str, labels: Sequence[str]) -> str | None:
-        if labelled:
-            return creator(db, repo, title, body, labels=list(labels))
-        return creator(db, repo, title, body)
-
-    _issue_creator = opener
+_issue_creator: IssueCreator | None = None
+_issue_check: IssueCheck | None = None
 
 
-def _takes_labels(fn: Callable[..., Any]) -> bool:
-    try:
-        params = inspect.signature(fn).parameters.values()
-    except (TypeError, ValueError):
+def set_issue_creator(creator: IssueCreator | None, available: IssueCheck | None = None) -> None:
+    """Install the function that opens GitHub issues (the GitHub App's) and the check that it can, or None to
+    turn forwarding off. Without a check an installed creator is taken to be able to."""
+    global _issue_creator, _issue_check
+    _issue_creator = creator
+    _issue_check = available if creator is not None else None
+
+
+def forwarding_configured(settings: Settings) -> bool:
+    """FEEDBACK_REPO is set and an issue creator is installed. Asks nobody: `forwarding_available` asks the
+    creator's check too."""
+    return bool(settings.feedback_repo) and _issue_creator is not None
+
+
+def forwarding_available(db: Session, settings: Settings) -> bool:
+    """Whether reports can become issues now: forwarding is configured and the check says the App can open
+    issues on FEEDBACK_REPO. A check that raises (GitHub did not answer) counts as yes, so the attempt is made,
+    ends `failed` and can be retried."""
+    if not forwarding_configured(settings):
         return False
-    return any(p.name == "labels" or p.kind is inspect.Parameter.VAR_KEYWORD for p in params)
-
-
-def issue_creator(settings: Settings) -> _Opener | None:
-    """The function that opens issues on FEEDBACK_REPO, or None while forwarding is off."""
-    return _issue_creator if settings.feedback_repo else None
+    if _issue_check is None:
+        return True
+    try:
+        return bool(_issue_check(db, settings, settings.feedback_repo))
+    except Exception as exc:  # noqa: BLE001 - the check asks GitHub: down, rate-limited
+        repo = settings.feedback_repo
+        log.warning("could not check whether issues can be opened on %s: %s", repo, type(exc).__name__)
+        return True
 
 
 ForwardOutcome = Literal["created", "exists", "not_configured", "failed"]
@@ -260,16 +290,23 @@ class Forwarded:
 
 
 def forward(db: Session, settings: Settings, report: Feedback) -> Forwarded:
-    """Open a GitHub issue for the report on FEEDBACK_REPO and remember its URL (flushes)."""
+    """Open a GitHub issue for the report on FEEDBACK_REPO and remember its URL (flushes). The report's row
+    stays locked until the caller's transaction ends, so a second forward of it (another site admin, or the
+    automatic one) waits and then finds the issue instead of opening another."""
+    db.scalar(
+        select(Feedback)
+        .where(Feedback.id == report.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
     if report.github_issue_url:
         return Forwarded("exists", report.github_issue_url)
-    creator = issue_creator(settings)
-    if creator is None:
+    creator = _issue_creator
+    if creator is None or not forwarding_available(db, settings):
         return Forwarded("not_configured")
-    share = report.project is not None and project_settings(report.project).feedback_share_slug
-    title, body = issue_title(report), issue_body(settings, report, share_project=share)
+    title, body = issue_title(report), issue_body(settings, report, projects=slug_sharing(db))
     try:
-        url = creator(db, settings.feedback_repo, title, body, issue_labels(report))
+        url = creator(db, settings, settings.feedback_repo, title, body, issue_labels(report))
     except Exception as exc:  # noqa: BLE001 - the creator talks to GitHub: down, rate-limited, no App
         log.warning("feedback %s: the GitHub issue was not created: %s", report.id, type(exc).__name__)
         return Forwarded("failed")
@@ -293,6 +330,16 @@ def issue_title(report: Feedback) -> str:
     return first if len(first) <= ISSUE_TITLE_CHARS else first[: ISSUE_TITLE_CHARS - 1].rstrip() + "…"
 
 
+def shares_slug(project: Project) -> bool:
+    """Whether issues made from feedback may name the project (`settings.feedback_share_slug`)."""
+    return project_settings(project).feedback_share_slug
+
+
+def slug_sharing(db: Session) -> dict[str, bool]:
+    """Every project's slug, deleted projects' too, and whether issues may name it."""
+    return {project.slug: shares_slug(project) for project in db.scalars(select(Project))}
+
+
 SHOWN_QUERY_KEYS = frozenset(
     {
         "tab", "kind", "branch", "a", "b", "status", "outcome", "op", "actor", "off_seat",
@@ -302,27 +349,35 @@ SHOWN_QUERY_KEYS = frozenset(
 """Query parameters whose values an issue shows: view switches, never names or search text (the others
 appear as `key=…`)."""
 
+PROJECT_AT = re.compile(r"(/api/projects/|/p/|[?&]project=)([\w.~%-]+)")
+"""Where a path or a query names a project, whatever the name: the error ring buffer outlives page changes,
+so a report's errors can come from any project's pages, even one that no longer exists."""
 
-def issue_body(settings: Settings, report: Feedback, *, share_project: bool) -> str:
+
+def issue_body(settings: Settings, report: Feedback, *, projects: Mapping[str, bool] | None = None) -> str:
     """The issue text: the report, a "Context" table of its technical details, its errors, and a link to it in
-    cosmos. Everything that could name the project is redacted unless `share_project`."""
+    cosmos. `projects` is `slug_sharing`. A slug is in it only when its project shares it: any other is
+    `<project>` where a path or query names a project (`PROJECT_AT`), and the slugs of the projects that do
+    not share it (the context's project among them) are `<project>` wherever they appear."""
     context = report.context if isinstance(report.context, dict) else {}
-    slugs = {s for s in (context.get("project"), report.project and report.project.slug) if s}
-    redact = (lambda text: text) if share_project else _redactor(slugs)
+    own = report.project if report.project is not None and shares_slug(report.project) else None
+    projects = {**(projects or {}), **({own.slug: True} if own else {})}
+    shared = {slug for slug, shares in projects.items() if shares}
+    hidden = {slug for slug in (*projects, context.get("project")) if slug and slug not in shared}
+    redact = _redactor({str(slug) for slug in hidden}, shared)
 
     rows: list[tuple[str, str]] = [("Kind", report.kind)]
     if path := context.get("path"):
-        page = _page(str(path), context.get("query"), context.get("hash"), share_project)
-        rows.append(("Page", _code(redact(page))))
-    if share_project and report.project is not None:
-        rows.append(("Project", _code(report.project.slug)))
+        rows.append(("Page", _code(redact(_page(str(path), context.get("query"), context.get("hash"))))))
+    if own:
+        rows.append(("Project", _code(own.slug)))
     for key, label in (("app_version", "App version"), ("server_version", "Server version")):
         if value := context.get(key):
             rows.append((label, _code(str(value))))
     if agent := context.get("user_agent"):
-        rows.append(("Browser", _cell(str(agent))))
+        rows.append(("Browser", _code(str(agent))))
     if screen := _screen(context):
-        rows.append(("Screen", screen))
+        rows.append(("Screen", _code(screen)))
 
     lines = [_defuse(report.body.strip()), "", "### Context", "", "| | |", "| --- | --- |"]
     lines += [f"| {label} | {value} |" for label, value in rows]
@@ -338,19 +393,21 @@ def issue_body(settings: Settings, report: Feedback, *, share_project: bool) -> 
     return "\n".join(lines) + "\n"
 
 
-def _redactor(slugs: set[str]) -> Callable[[str], str]:
-    if not slugs:
-        return lambda text: text
-    words = "|".join(re.escape(slug) for slug in sorted(slugs, key=len, reverse=True))
-    pattern = re.compile(rf"(?<![\w-])(?:{words})(?![\w-])")
-    return lambda text: pattern.sub("<project>", text)
+def _redactor(hidden: set[str], shared: set[str]) -> Callable[[str], str]:
+    """`<project>` for each project a path or query names but those in `shared`, then for the `hidden` slugs
+    wherever they stand alone (not as part of a longer name, nor the `<project>` already put in)."""
+    words = "|".join(re.escape(slug) for slug in sorted(hidden, key=len, reverse=True))
+    pattern = re.compile(rf"(?<![\w<-])(?:{words})(?![\w>-])") if words else None
+
+    def redact(text: str) -> str:
+        text = PROJECT_AT.sub(lambda m: m[0] if m[2] in shared else m[1] + "<project>", text)
+        return pattern.sub("<project>", text) if pattern else text
+
+    return redact
 
 
-def _page(path: str, query: Any, anchor: Any, share_project: bool) -> str:
-    """The page's path, its query reduced to what SHOWN_QUERY_KEYS shows, and its message anchor;
-    `/p/<project>` unless shared."""
-    if not share_project:
-        path = re.sub(r"^/p/[^/?#]+", "/p/<project>", path)
+def _page(path: str, query: Any, anchor: Any) -> str:
+    """The page's path, its query reduced to what SHOWN_QUERY_KEYS shows, and its message anchor."""
     params = parse_qsl(str(query or "").lstrip("?"), keep_blank_values=True)
     shown = [f"{key}={value}" if key in SHOWN_QUERY_KEYS else f"{key}=…" for key, value in params]
     return path + ("?" + "&".join(shown) if shown else "") + (anchor if isinstance(anchor, str) else "")
@@ -366,24 +423,26 @@ def _screen(context: dict[str, Any]) -> str | None:
         parts.append(size)
     if theme := context.get("theme"):
         parts.append(f"{theme} theme")
-    return _cell(", ".join(parts)) if parts else None
+    return ", ".join(parts) if parts else None
 
 
 def _error_line(error: dict[str, Any], redact: Callable[[str], str]) -> str:
-    kind = str(error.get("kind") or "error")
+    kind = error.get("kind")
     if kind == "api":
         path = urlsplit(str(error.get("path") or "")).path  # no query: it can hold search text
         status = error.get("status")
         call = f"{error.get('method') or ''} {path} → {status if status else 'no answer'}".strip()
         return f"api: {_code(redact(call))}"
-    line = f"{kind}: {_code(redact(str(error.get('message') or '')))}"
+    label = kind if kind in ("error", "rejection") else "error"  # the kind is the browser's text too
+    line = f"{label}: {_code(redact(str(error.get('message') or '')))}"
     if frame := error.get("frame"):
         line += f" at {_code(redact(str(frame)))}"
     return line
 
 
 def _code(text: str) -> str:
-    """Inline code for a table cell or list item: one line, no backticks or pipes that end it early."""
+    """Inline code for a table cell or list item: one line, no backticks or pipes that end it early. Inside
+    it GitHub neither links nor mentions anyone, so it holds every value the browser sent."""
     return "`" + _cell(text.replace("`", "'")) + "`"
 
 
