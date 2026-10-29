@@ -1,13 +1,15 @@
 import { useWindowVirtualizer } from "@tanstack/react-virtual";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
-import { allMessages, api, MESSAGE_PAGE, type BranchEvents, type Intervention, type Message, type MessageKind, type Page, type SampleDetail } from "../../api";
+import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
+import { ScopedLink, useAppHref } from "../../components/ScopedLink";
+import { ShareButton } from "../../components/ShareButton";
+import { allMessages, MESSAGE_PAGE, type BranchEvents, type Intervention, type Message, type MessageKind, type Page, type SampleDetail } from "../../api";
 import { AuthorLegend } from "../../components/AuthorLegend";
 import { BranchStatusBadge, Counts } from "../../components/Badges";
 import { AuditorTurnCard, InterventionCard, QuietTurns, type OpFork, type OpTarget } from "../../components/EventCards";
 import { MessageCard } from "../../components/MessageCard";
 import { Empty, ErrorBox, Loading } from "../../components/States";
-import { useAsync, useMediaQuery } from "../../hooks";
+import { useAsync, useMediaQuery, useReader, useShare } from "../../hooks";
 import { hasChannelPosts, isAudited, pickView, statusTone, transcriptViews, type TranscriptView } from "../../lib/adapters";
 import { parseAuthor } from "../../lib/authors";
 import { branchThreads, threadCount, type Thread } from "../../lib/comments";
@@ -49,9 +51,11 @@ interface ListProps {
   opContext: (iv: Intervention) => { target: OpTarget | null; forks: OpFork[] };
   noteFor: (message: Message) => ReactNode;
   actionsFor: (message: Message) => ReactNode;
+  /** The messages a shared range outlines. */
+  inRange?: (seq: number) => boolean;
 }
 
-function VirtualTranscript({ items, highlightSeq, scrollKey, focusSeq, onFocused, permalink, onAnchor, seat, opContext, noteFor, actionsFor }: ListProps) {
+function VirtualTranscript({ items, highlightSeq, scrollKey, focusSeq, onFocused, permalink, onAnchor, seat, opContext, noteFor, actionsFor, inRange }: ListProps) {
   const listRef = useRef<HTMLDivElement>(null);
   const [margin, setMargin] = useState(0);
   useLayoutEffect(() => {
@@ -114,6 +118,7 @@ function VirtualTranscript({ items, highlightSeq, scrollKey, focusSeq, onFocused
               <MessageCard
                 message={item.message}
                 highlighted={item.message.seq === highlightSeq}
+                inRange={inRange?.(item.message.seq)}
                 permalink={() => permalink(item.message.seq)}
                 onAnchor={onAnchor}
                 note={noteFor(item.message)}
@@ -288,7 +293,14 @@ export function TranscriptTab({ sample }: { sample: SampleDetail }) {
   const [params] = useSearchParams();
   const navigate = useNavigate();
   const location = useLocation();
-  const branchKey = params.get("branch") ?? defaultBranch(sample.branches) ?? "branch-0";
+  // On a shared page: read through the link, comments read-only (and only when the link includes them).
+  const share = useShare();
+  const reader = useReader();
+  const appHref = useAppHref();
+  const writes = !share;
+  const showComments = !share || share.info.include_comments;
+  const branchKey = params.get("branch") ?? share?.info.branch ?? defaultBranch(sample.branches) ?? "branch-0";
+  const sharedRange = share?.info.range && share.info.branch === branchKey ? share.info.range : null;
   // More than one agent: an Agent picker (all of the chat, Orbit's channel posts, each agent's own
   // conversation) instead of the chat/channel switch.
   const views = useMemo(() => transcriptViews(sample), [sample]);
@@ -314,8 +326,8 @@ export function TranscriptTab({ sample }: { sample: SampleDetail }) {
   const [firstPage, setFirstPage] = useState<{ key: string; page: Page<Message> } | null>(null);
   const state = useAsync(async () => {
     const [messages, events] = await Promise.all([
-      allMessages(sample.id, branchKey, kind, (page) => setFirstPage({ key: viewKey, page }), agent),
-      api.events(sample.id, branchKey, true),
+      allMessages(sample.id, branchKey, kind, (page) => setFirstPage({ key: viewKey, page }), agent, reader),
+      reader.events(sample.id, branchKey, true),
     ]);
     return { messages, events, key: viewKey };
   }, [viewKey]);
@@ -366,9 +378,9 @@ export function TranscriptTab({ sample }: { sample: SampleDetail }) {
     (seq: number) => {
       const q = new URLSearchParams({ branch: branchKey, kind });
       if (agent) q.set("agent", agent);
-      return `${window.location.origin}/samples/${sample.id}?${q.toString()}#msg-${seq}`;
+      return `${window.location.origin}${appHref(`/samples/${sample.id}?${q.toString()}#msg-${seq}`)}`;
     },
-    [branchKey, kind, agent, sample.id],
+    [branchKey, kind, agent, sample.id, appHref],
   );
   const pickAgentView = useCallback((view: TranscriptView) => setParam({ kind: view.kind, agent: view.agent }), [setParam]);
   const openAgent = useCallback((name: string) => setParam({ kind: "agent", agent: name }), [setParam]);
@@ -401,9 +413,9 @@ export function TranscriptTab({ sample }: { sample: SampleDetail }) {
       return (
         <>
           Replayed from{" "}
-          <Link to={branchHref(sample.id, parent)} className="mono">
+          <ScopedLink to={branchHref(sample.id, parent)} className="mono">
             {parent}
-          </Link>{" "}
+          </ScopedLink>{" "}
           (before the fork at r{forkRevision}).{" "}
           {!showReplayed && replayedOps ? (
             <button type="button" className="link-button" onClick={() => setParam({ replayed: "1" }, { keepHash: true })}>
@@ -437,7 +449,7 @@ export function TranscriptTab({ sample }: { sample: SampleDetail }) {
     return () => window.removeEventListener("keydown", onKey);
   }, [items, highlightSeq, onAnchor, sheetOpen]);
 
-  const comments = useAsync(() => api.comments({ sample: sample.id }), [sample.id]);
+  const comments = useAsync(() => (showComments ? reader.comments({ sample: sample.id }) : Promise.resolve({ items: [] })), [sample.id, showComments, reader]);
   const threads = useMemo(() => branchThreads(comments.data?.items ?? [], sample.id, branchKey), [comments.data, sample.id, branchKey]);
   const [opened, setOpened] = useState<{ branch: string; thread: Thread | null }>({ branch: branchKey, thread: null });
   const openThread = opened.branch === branchKey ? opened.thread : null;
@@ -491,8 +503,13 @@ export function TranscriptTab({ sample }: { sample: SampleDetail }) {
     [branchKey, wide, showSheet],
   );
   const actionsFor = useCallback(
-    (message: Message) => <MessageCommentButton seq={message.seq} count={threads.messages.get(message.seq)?.length ?? 0} onOpen={openMessageThread} />,
-    [threads, openMessageThread],
+    (message: Message) => {
+      const count = threads.messages.get(message.seq)?.length ?? 0;
+      // read-only: only threads that have comments open
+      if (!showComments || (!writes && !count)) return null;
+      return <MessageCommentButton seq={message.seq} count={count} onOpen={openMessageThread} />;
+    },
+    [threads, openMessageThread, showComments, writes],
   );
   const bySeq = useMemo(() => new Map((messages?.items ?? []).map((m) => [m.seq, m])), [messages]);
   // With agent conversations, seqs past the branch's transcript are theirs.
@@ -513,7 +530,7 @@ export function TranscriptTab({ sample }: { sample: SampleDetail }) {
       let owner: string | null = null;
       if (transcriptSize !== undefined && seq >= transcriptSize) {
         try {
-          const page = await api.messages(sample.id, branchKey, { kind: "agent", offset: 0, limit: MESSAGE_PAGE });
+          const page = await reader.messages(sample.id, branchKey, { kind: "agent", offset: 0, limit: MESSAGE_PAGE });
           owner = page.items.find((m) => m.seq === seq)?.agent ?? null;
         } catch {
           owner = null; // fall back to the chat/channel switch
@@ -527,8 +544,17 @@ export function TranscriptTab({ sample }: { sample: SampleDetail }) {
       }
       navigate({ search: `?${next.toString()}`, hash: `#msg-${seq}` });
     },
-    [hideSheet, loaded, bySeq, onAnchor, location.search, kind, navigate, transcriptSize, sample.id, branchKey],
+    [hideSheet, loaded, bySeq, onAnchor, location.search, kind, navigate, transcriptSize, sample.id, branchKey, reader],
   );
+  // A shared range opens on its first message: when that is in the other view (the chat, an agent's own
+  // conversation), go there once.
+  const landed = useRef(false);
+  useEffect(() => {
+    if (!sharedRange || landed.current || !loaded) return;
+    landed.current = true;
+    if (highlightSeq === sharedRange.from && !bySeq.has(sharedRange.from)) void jumpTo(sharedRange.from);
+  }, [sharedRange, loaded, highlightSeq, bySeq, jumpTo]);
+  const inRange = useCallback((seq: number) => sharedRange !== null && seq >= sharedRange.from && seq <= sharedRange.to, [sharedRange]);
   const commentCount = threadCount(threads);
   const commentPanel = (onClose?: () => void) => (
     <CommentPanel
@@ -549,6 +575,7 @@ export function TranscriptTab({ sample }: { sample: SampleDetail }) {
       drafts={drafts}
       onDraft={setDraft}
       onClose={onClose}
+      readOnly={!writes}
     />
   );
 
@@ -590,7 +617,7 @@ export function TranscriptTab({ sample }: { sample: SampleDetail }) {
               </label>
             </>
           ) : null}
-          {!wide ? (
+          {!wide && showComments ? (
             <button type="button" className="btn btn-small" aria-haspopup="dialog" aria-expanded={sheetOpen} onClick={() => (sheetOpen ? hideSheet() : showSheet())}>
               Comments{commentCount ? ` (${commentCount})` : ""}
             </button>
@@ -608,9 +635,9 @@ export function TranscriptTab({ sample }: { sample: SampleDetail }) {
             {parent ? (
               <span className="muted">
                 forked from{" "}
-                <Link to={branchHref(sample.id, parent)} className="mono">
+                <ScopedLink to={branchHref(sample.id, parent)} className="mono">
                   {parent}
-                </Link>{" "}
+                </ScopedLink>{" "}
                 at r{branch.fork_revision ?? "?"}
                 {branch.fork_reason ? `: ${branch.fork_reason}` : ""}
               </span>
@@ -618,12 +645,17 @@ export function TranscriptTab({ sample }: { sample: SampleDetail }) {
               <span className="muted">root branch</span>
             )}
             {branch.reason ? <span className="muted">· ended: {branch.reason}</span> : null}
+            {sharedRange ? (
+              <span className="badge range-badge" title="The messages this link was shared for are outlined">
+                shared #{sharedRange.from}–#{sharedRange.to}
+              </span>
+            ) : null}
             {children.map((child) => (
               <span key={child.key} className="nowrap">
                 →{" "}
-                <Link to={branchHref(sample.id, child.key)} className="mono">
+                <ScopedLink to={branchHref(sample.id, child.key)} className="mono">
                   {child.key}
-                </Link>{" "}
+                </ScopedLink>{" "}
                 <span className="muted">forked at r{child.fork_revision ?? "?"}</span>
               </span>
             ))}
@@ -646,6 +678,9 @@ export function TranscriptTab({ sample }: { sample: SampleDetail }) {
                   </>
                 ) : null}
               </span>
+            ) : null}
+            {!share && sample.project ? (
+              <ShareButton project={sample.project} targetType="branch" targetId={`${sample.id}:${branch.key}`} rangeOf={{ sampleId: sample.id, branch: branch.key }} label="Share branch" />
             ) : null}
           </div>
         ) : null}
@@ -673,6 +708,7 @@ export function TranscriptTab({ sample }: { sample: SampleDetail }) {
               opContext={opContext}
               noteFor={noteFor}
               actionsFor={actionsFor}
+              inRange={sharedRange ? inRange : undefined}
             />
           </>
         ) : !loaded ? (
@@ -692,9 +728,9 @@ export function TranscriptTab({ sample }: { sample: SampleDetail }) {
         )}
       </div>
       <SampleInfo sample={sample} seat={seat} legendSource={messages?.items ?? []} wide={wide} onAgent={views.length ? openAgent : undefined}>
-        {wide ? commentPanel() : null}
+        {wide && showComments ? commentPanel() : null}
       </SampleInfo>
-      {!wide ? (
+      {!wide && showComments ? (
         // Kept mounted while closed (hidden by the browser); Escape and a tap on the backdrop close it.
         <dialog
           ref={sheetRef}

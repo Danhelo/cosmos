@@ -62,9 +62,11 @@ export interface MessageCardProps {
   actions?: ReactNode;
   /** A short context line under the header (e.g. where a replayed post came from). */
   note?: ReactNode;
+  /** In the range of messages a share link was made for (outlined). */
+  inRange?: boolean;
 }
 
-export const MessageCard = memo(function MessageCard({ message, highlighted, compact, permalink, onAnchor, actions, note }: MessageCardProps) {
+export const MessageCard = memo(function MessageCard({ message, highlighted, compact, permalink, onAnchor, actions, note, inRange }: MessageCardProps) {
   const [expanded, setExpanded] = useState(false);
   const author = parseAuthor(message.author);
   const rewrites = message.rewrites ?? [];
@@ -72,7 +74,7 @@ export const MessageCard = memo(function MessageCard({ message, highlighted, com
   const content = long && !expanded ? `${message.content.slice(0, CLAMP)}…` : message.content;
   const label = `Message ${message.seq} by ${author.label}${rewrites.length ? ", rewritten by the auditor for some recipients" : ""}`;
   return (
-    <article className={`msg msg-${author.tone}${rewrites.length ? " msg-rewritten" : ""}${highlighted ? " msg-highlight" : ""}${compact ? " msg-compact" : ""}`} aria-label={label}>
+    <article className={`msg msg-${author.tone}${rewrites.length ? " msg-rewritten" : ""}${highlighted ? " msg-highlight" : ""}${inRange ? " msg-in-range" : ""}${compact ? " msg-compact" : ""}`} aria-label={inRange ? `${label} (in the shared range)` : label}>
       <header className="msg-head">
         <a
           className="msg-seq mono"

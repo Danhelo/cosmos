@@ -1,11 +1,12 @@
 import { useState } from "react";
-import { Link, useSearchParams } from "react-router-dom";
-import { api, type DiffRow, type Message, type MessageKind, type SampleDetail } from "../../api";
+import { useSearchParams } from "react-router-dom";
+import { ScopedLink } from "../../components/ScopedLink";
+import type { DiffRow, Message, MessageKind, SampleDetail } from "../../api";
 import { BranchStatusBadge } from "../../components/Badges";
 import { InterventionCard } from "../../components/EventCards";
 import { MessageCard } from "../../components/MessageCard";
 import { Async, Empty } from "../../components/States";
-import { useAsync } from "../../hooks";
+import { useAsync, useReader } from "../../hooks";
 import { effectiveStatus, splitAtFork, STATUS_LABEL, summarize } from "../../lib/diff";
 import { plural } from "../../lib/format";
 import { messageHref } from "../../lib/links";
@@ -22,9 +23,9 @@ function Side({ message, side, sampleId, branch, kind }: { message: Message | nu
           message={message}
           compact
           actions={
-            <Link className="small" to={messageHref(sampleId, branch, kind, message.seq)} title={`Open #${message.seq} in the ${branch} transcript`}>
+            <ScopedLink className="small" to={messageHref(sampleId, branch, kind, message.seq)} title={`Open #${message.seq} in the ${branch} transcript`}>
               open
-            </Link>
+            </ScopedLink>
           }
         />
       ) : (
@@ -59,7 +60,8 @@ export function DiffTab({ sample }: { sample: SampleDetail }) {
   const b = params.get("b") ?? fallback?.[1];
   const kind: MessageKind = params.get("kind") === "chat" ? "chat" : "channel";
   const [showPrefix, setShowPrefix] = useState(false);
-  const diff = useAsync(() => (a && b ? api.diff(sample.id, { a, b, kind }) : Promise.resolve(null)), [sample.id, a, b, kind]);
+  const reader = useReader();
+  const diff = useAsync(() => (a && b ? reader.diff(sample.id, { a, b, kind }) : Promise.resolve(null)), [sample.id, a, b, kind, reader]);
 
   if (sample.branches.length < 2) return <Empty title="This sample has a single branch, so there is nothing to diff." />;
   const set = (patch: Record<string, string>) =>

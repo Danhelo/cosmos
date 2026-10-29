@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, type MouseEvent, type ReactNode, type RefObject } from "react";
-import { Link } from "react-router-dom";
+import { ScopedLink, useAppHref } from "../../components/ScopedLink";
 import type { Comment, Message, MessageKind } from "../../api";
 import { AuthorChip } from "../../components/Badges";
 import { CommentForm, CommentList } from "../../components/Comments";
@@ -54,9 +54,11 @@ interface ThreadProps {
   onDraft: (targetId: string, body: string) => void;
   /** Message threads sit under the "Messages" heading. */
   level?: "h3" | "h4";
+  /** A shared page: the comments only, no box. */
+  readOnly?: boolean;
 }
 
-function ThreadBlock({ heading, subject, items, thread, open, onOpen, onCancel, target, onChanged, focusRef, drafts, onDraft, level: Title = "h3" }: ThreadProps) {
+function ThreadBlock({ heading, subject, items, thread, open, onOpen, onCancel, target, onChanged, focusRef, drafts, onDraft, level: Title = "h3", readOnly = false }: ThreadProps) {
   const titleRef = useRef<HTMLHeadingElement>(null);
   const commentButton = useRef<HTMLButtonElement>(null);
   // Cancel puts focus back on the button that opened the box.
@@ -74,7 +76,7 @@ function ThreadBlock({ heading, subject, items, thread, open, onOpen, onCancel, 
         <Title className="thread-title" tabIndex={-1} ref={titleRef}>
           {heading}
         </Title>
-        {!open ? (
+        {!open && !readOnly ? (
           <button
             ref={commentButton}
             type="button"
@@ -87,7 +89,7 @@ function ThreadBlock({ heading, subject, items, thread, open, onOpen, onCancel, 
         ) : null}
       </div>
       <CommentList items={items} onChanged={onChanged} empty="No comments yet." onEmptied={() => titleRef.current?.focus()} />
-      {open ? (
+      {open && !readOnly ? (
         <CommentForm
           targetType={target.target_type}
           targetId={target.target_id}
@@ -134,13 +136,16 @@ export interface CommentPanelProps {
   onDraft: (targetId: string, body: string) => void;
   /** Phones: the panel is a sheet with a Close button. */
   onClose?: () => void;
+  /** A shared page: comments are shown, never written. */
+  readOnly?: boolean;
 }
 
 
 
 /** Comments on the sample, the branch being viewed and its messages, with one comment box open at a time. */
-export function CommentPanel({ id, sampleId, branchKey, state, threads, open, onOpen, focusToken, messages, kind, loaded, transcriptSize, agent = null, onJump, drafts, onDraft, onClose }: CommentPanelProps) {
+export function CommentPanel({ id, sampleId, branchKey, state, threads, open, onOpen, focusToken, messages, kind, loaded, transcriptSize, agent = null, onJump, drafts, onDraft, onClose, readOnly = false }: CommentPanelProps) {
   const panelRef = useRef<HTMLElement>(null);
+  const appHref = useAppHref();
   const groupRef = useRef<HTMLHeadingElement>(null);
   const openRef = useRef<HTMLElement>(null);
   // Message threads: those with comments, those with an unposted draft, and the open one.
@@ -190,7 +195,7 @@ export function CommentPanel({ id, sampleId, branchKey, state, threads, open, on
 
   const other: MessageKind = kind === "chat" ? "channel" : "chat";
   const total = threadCount(threads);
-  const common = { onOpen, onChanged, focusRef: openRef, drafts, onDraft };
+  const common = { onOpen, onChanged, focusRef: openRef, drafts, onDraft, readOnly };
   return (
     <section id={id} className="comment-panel" aria-labelledby={`${id}-title`} ref={panelRef}>
       <div className="comment-panel-head">
@@ -239,7 +244,7 @@ export function CommentPanel({ id, sampleId, branchKey, state, threads, open, on
                   heading={
                     <>
                       <a
-                        href={elsewhere ? messageHref(sampleId, branchKey, inAgents ? "agent" : kind === "agent" ? "chat" : other, seq) : messageHref(sampleId, branchKey, kind, seq, agent)}
+                        href={appHref(elsewhere ? messageHref(sampleId, branchKey, inAgents ? "agent" : kind === "agent" ? "chat" : other, seq) : messageHref(sampleId, branchKey, kind, seq, agent))}
                         className="mono"
                         onClick={(e) => {
                           if (!plainClick(e)) return;
@@ -272,7 +277,7 @@ export function CommentPanel({ id, sampleId, branchKey, state, threads, open, on
               );
             })
           ) : (
-            <p className="muted small">No message comments yet. Each message has a comment button next to its link button.</p>
+            <p className="muted small">{readOnly ? "No message comments." : "No message comments yet. Each message has a comment button next to its link button."}</p>
           )}
           {threads.elsewhere.size ? (
             <p className="muted small comment-elsewhere">
@@ -280,9 +285,9 @@ export function CommentPanel({ id, sampleId, branchKey, state, threads, open, on
               {[...threads.elsewhere].map(([key, n], i) => (
                 <span key={key}>
                   {i ? ", " : ""}
-                  <Link to={branchHref(sampleId, key)} className="mono">
+                  <ScopedLink to={branchHref(sampleId, key)} className="mono">
                     {key}
-                  </Link>{" "}
+                  </ScopedLink>{" "}
                   ({plural(n, "comment")})
                 </span>
               ))}

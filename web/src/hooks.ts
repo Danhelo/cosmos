@@ -1,5 +1,5 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type RefObject } from "react";
-import type { Me } from "./api";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { api, sharedReader, type Me, type Reader, type SharedInfo } from "./api";
 
 export interface AsyncState<T> {
   data: T | undefined;
@@ -33,6 +33,25 @@ export function useAsync<T>(load: () => Promise<T>, deps: readonly unknown[]): A
 
 export const MeContext = createContext<Me | undefined>(undefined);
 export const useMe = () => useContext(MeContext);
+
+/** A page opened through a share link (`/s/<token>`): read-only, limited to what the link shows. */
+export interface Share {
+  token: string;
+  info: SharedInfo;
+  /** The app's root on this page (`/s/<token>`): what in-app paths are prefixed with outside the router. */
+  base: string;
+}
+
+export const ShareContext = createContext<Share | null>(null);
+/** The share link this page was opened through, or null for members. */
+export const useShare = () => useContext(ShareContext);
+
+/** Where the run and sample pages read from: the API, or the share link's endpoints. */
+export function useReader(): Reader {
+  const share = useShare();
+  const token = share?.token;
+  return useMemo(() => (token ? sharedReader(token) : api), [token]);
+}
 
 /** Re-fetch `/api/me` (after something changes the caller's projects); resolves once the answer is in. */
 export const ReloadMeContext = createContext<() => Promise<void>>(() => Promise.resolve());

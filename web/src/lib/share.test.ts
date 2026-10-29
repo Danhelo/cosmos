@@ -1,0 +1,121 @@
+import { describe, expect, it } from "vitest";
+import type { SharedInfo } from "../api";
+import { defaultExpiry, expiryChoices, expiryText, inShareScope, landingPath, rangeTargetId, sharedToken, shareTargetLabel, targetPath } from "./share";
+
+const TOKEN = "css_abcd1234_0123456789abcdefghijklmnopqrstuv";
+
+function info(patch: Partial<SharedInfo>): SharedInfo {
+  return {
+    target_type: "sample",
+    target_id: "12",
+    project: { name: "Lab", grid: null },
+    expires_at: null,
+    created_at: "2026-10-01T00:00:00Z",
+    shared_by: "ana",
+    run_slug: null,
+    sample_id: 12,
+    branch: null,
+    range: null,
+    include_comments: false,
+    include_files: false,
+    ...patch,
+  };
+}
+
+const run = info({ target_type: "run", target_id: "r1", run_slug: "r1", sample_id: null });
+const sample = info({});
+const branch = info({ target_type: "branch", target_id: "12:branch-1", branch: "branch-1" });
+const range = info({ target_type: "range", target_id: "12:branch-1:3-6", branch: "branch-1", range: { from: 3, to: 6 } });
+
+describe("sharedToken", () => {
+  it("reads the token of a shared page", () => {
+    expect(sharedToken(`/s/${TOKEN}`)).toBe(TOKEN);
+    expect(sharedToken(`/s/${TOKEN}/samples/12`)).toBe(TOKEN);
+    expect(sharedToken("/samples/12")).toBeNull();
+    expect(sharedToken("/settings/tokens")).toBeNull();
+    expect(sharedToken("/s/")).toBeNull();
+  });
+});
+
+describe("landingPath", () => {
+  it("opens the run, the sample, the branch or the range's first message", () => {
+    expect(landingPath(run)).toBe("/runs/r1");
+    expect(landingPath(sample)).toBe("/samples/12");
+    expect(landingPath(branch)).toBe("/samples/12?branch=branch-1");
+    expect(landingPath(range)).toBe("/samples/12?branch=branch-1#msg-3");
+  });
+});
+
+describe("inShareScope", () => {
+  it("lets a run link reach the run and its samples only", () => {
+    expect(inShareScope(run, "/runs/r1")).toBe(true);
+    expect(inShareScope(run, "/samples/40?branch=branch-2#msg-3")).toBe(true);
+    expect(inShareScope(run, "/runs/r2")).toBe(false);
+    expect(inShareScope(run, "/p/lab")).toBe(false);
+    expect(inShareScope(run, "/p/lab/interventions?run=r1")).toBe(false);
+    expect(inShareScope(run, "/search?q=x")).toBe(false);
+  });
+  it("keeps a sample or range link on its sample", () => {
+    for (const scope of [sample, range]) {
+      expect(inShareScope(scope, "/samples/12")).toBe(true);
+      expect(inShareScope(scope, "/samples/12?branch=branch-0&kind=chat#msg-4")).toBe(true);
+      expect(inShareScope(scope, "/samples/13")).toBe(false);
+      expect(inShareScope(scope, "/samples/120")).toBe(false);
+      expect(inShareScope(scope, "/runs/r1")).toBe(false);
+    }
+  });
+  it("keeps a branch link on its branch", () => {
+    expect(inShareScope(branch, "/samples/12?branch=branch-1#msg-2")).toBe(true);
+    expect(inShareScope(branch, "/samples/12")).toBe(true);
+    expect(inShareScope(branch, "/samples/12?branch=branch-0")).toBe(false);
+    expect(inShareScope(branch, "/samples/13?branch=branch-1")).toBe(false);
+  });
+  it("never reaches another site", () => {
+    expect(inShareScope(run, "https://example.com/runs/r1")).toBe(false);
+    expect(inShareScope(run, "//example.com/runs/r1")).toBe(false);
+  });
+});
+
+describe("expiry", () => {
+  it("offers lives up to the project's cap, and never only without one", () => {
+    expect(expiryChoices(30).map((c) => c.days)).toEqual([1, 7, 30]);
+    expect(expiryChoices(10).map((c) => c.days)).toEqual([1, 7, 10]);
+    expect(expiryChoices(1).map((c) => c.days)).toEqual([1]);
+    expect(expiryChoices(null).map((c) => c.days)).toEqual([1, 7, 30, 90, 365, null]);
+    expect(expiryChoices(null).at(-1)?.label).toBe("Never expires");
+    expect(defaultExpiry(30)).toBe(7);
+    expect(defaultExpiry(3)).toBe(3);
+    expect(defaultExpiry(null)).toBe(7);
+  });
+  it("says when a link expires", () => {
+    const now = Date.parse("2026-10-10T12:00:00Z");
+    expect(expiryText(null, now)).toBe("never expires");
+    expect(expiryText("2026-10-17T12:00:00Z", now)).toBe("expires in 7 days");
+    expect(expiryText("2026-10-11T13:00:00Z", now)).toBe("expires in 1 day");
+    expect(expiryText("2026-10-10T15:00:00Z", now)).toBe("expires in 3 hours");
+    expect(expiryText("2026-10-10T11:00:00Z", now)).toBe("expired today");
+    expect(expiryText("2026-10-07T11:00:00Z", now)).toBe("expired 3 days ago");
+  });
+});
+
+describe("targets", () => {
+  it("names what a link shows", () => {
+    expect(shareTargetLabel("run", "r1")).toBe("run r1");
+    expect(shareTargetLabel("sample", "12")).toBe("sample 12");
+    expect(shareTargetLabel("branch", "12:branch-1")).toBe("branch-1 of sample 12");
+    expect(shareTargetLabel("range", "12:branch-1:3-6")).toBe("messages #3–#6 on branch-1 of sample 12");
+  });
+  it("opens a link's target as a member's page", () => {
+    expect(targetPath({ target_type: "run", target_id: "r1", run_slug: "r1" })).toBe("/runs/r1");
+    expect(targetPath({ target_type: "sample", target_id: "12", run_slug: "r1" })).toBe("/samples/12");
+    expect(targetPath({ target_type: "branch", target_id: "12:branch-1", run_slug: "r1" })).toBe("/samples/12?branch=branch-1");
+    expect(targetPath({ target_type: "range", target_id: "12:branch-1:3-6", run_slug: "r1" })).toBe("/samples/12?branch=branch-1#msg-3");
+  });
+  it("builds range ids from valid bounds only", () => {
+    expect(rangeTargetId(12, "branch-1", 3, 6)).toBe("12:branch-1:3-6");
+    expect(rangeTargetId(12, "branch-1", 4, 4)).toBe("12:branch-1:4-4");
+    expect(rangeTargetId(12, "branch-1", 6, 3)).toBeNull();
+    expect(rangeTargetId(12, "branch-1", Number.NaN, 3)).toBeNull();
+    expect(rangeTargetId(12, "branch-1", -1, 3)).toBeNull();
+  });
+});

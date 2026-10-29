@@ -9,7 +9,21 @@ import { ProjectAvatar, RoleBadge } from "./Projects";
 const THEME_LABEL: Record<ThemeChoice, string> = { system: "Auto", light: "Light", dark: "Dark" };
 const MOCK = import.meta.env.VITE_MOCK === "1";
 
-function ThemeToggle() {
+/** The cosmos mark and name (the header's home link; plain on a shared page). */
+export function Brand() {
+  return (
+    <>
+      <svg viewBox="0 0 16 16" width="18" height="18" aria-hidden="true">
+        <circle cx="8" cy="8" r="5.5" fill="none" stroke="currentColor" strokeWidth="1.6" />
+        <circle cx="8" cy="8" r="1.8" fill="currentColor" />
+      </svg>
+      <span className="brand-name">cosmos</span>
+      {MOCK ? <span className="badge mock-badge">mock</span> : null}
+    </>
+  );
+}
+
+export function ThemeToggle() {
   const [theme, setTheme] = useState<ThemeChoice>(loadTheme);
   const cycle = () => {
     const next = nextTheme(theme);
@@ -142,12 +156,7 @@ export function Layout() {
       <header className="topbar">
         <div className="topbar-start">
           <Link to="/" className="brand" aria-label="cosmos home">
-            <svg viewBox="0 0 16 16" width="18" height="18" aria-hidden="true">
-              <circle cx="8" cy="8" r="5.5" fill="none" stroke="currentColor" strokeWidth="1.6" />
-              <circle cx="8" cy="8" r="1.8" fill="currentColor" />
-            </svg>
-            <span className="brand-name">cosmos</span>
-            {MOCK ? <span className="badge mock-badge">mock</span> : null}
+            <Brand />
           </Link>
           <span className="topbar-slash" aria-hidden="true">
             /

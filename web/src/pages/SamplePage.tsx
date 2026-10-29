@@ -1,10 +1,12 @@
 import { lazy, Suspense, useRef, type KeyboardEvent } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
-import { api, type SampleDetail } from "../api";
+import type { SampleDetail } from "../api";
 import { Counts } from "../components/Badges";
 import { Async, Loading } from "../components/States";
 import { ProjectCrumb } from "../components/Projects";
-import { useAsync, useDocumentTitle, useEnterProject } from "../hooks";
+import { ScopedLink } from "../components/ScopedLink";
+import { ShareButton } from "../components/ShareButton";
+import { useAsync, useDocumentTitle, useEnterProject, useReader, useShare } from "../hooks";
 import { adapterBadges, isAudited, limitLabel } from "../lib/adapters";
 import { projectPath } from "../lib/projects";
 import { breakable } from "../lib/wrap";
@@ -23,13 +25,14 @@ const TABS = [
 ] as const;
 type Tab = (typeof TABS)[number]["id"];
 
-/** The tabs this sample has: Timeline only when its log saved one. */
-function tabsOf(sample: SampleDetail) {
+/** The tabs this sample has: Timeline only when its log saved one; one branch shared alone: its transcript. */
+function tabsOf(sample: SampleDetail, oneBranch = false) {
+  if (oneBranch) return TABS.filter((t) => t.id === "transcript");
   return TABS.filter((t) => t.id !== "timeline" || (sample.timelines?.length ?? 0) > 0);
 }
 
-function Tabs({ tab, sample }: { tab: Tab; sample: SampleDetail }) {
-  const tabs = tabsOf(sample);
+function Tabs({ tab, sample, oneBranch }: { tab: Tab; sample: SampleDetail; oneBranch: boolean }) {
+  const tabs = tabsOf(sample, oneBranch);
   const [, setParams] = useSearchParams();
   const refs = useRef<(HTMLButtonElement | null)[]>([]);
   const select = (id: Tab) =>
@@ -100,20 +103,27 @@ export function SampleTags({ sample }: { sample: Pick<SampleDetail, "adapters" |
 
 function SampleHeader({ sample }: { sample: SampleDetail }) {
   useEnterProject(sample.project);
+  const share = useShare();
   // ops only mean something where orbit_audit may have acted (or the run predates adapters)
   const audited = isAudited(sample);
   return (
     <div className="page-head sample-head">
       <div>
         <p className="crumbs">
-          <ProjectCrumb slug={sample.project} />
-          <Link to={sample.project ? projectPath(sample.project) : "/"}>Runs</Link>
+          {share ? (
+            <span className="crumb-project">{share.info.project.name}</span>
+          ) : (
+            <>
+              <ProjectCrumb slug={sample.project} />
+              <Link to={sample.project ? projectPath(sample.project) : "/"}>Runs</Link>
+            </>
+          )}
           {sample.run_slug ? (
             <>
               {" / "}
-              <Link to={`/runs/${sample.run_slug}`} className="mono">
+              <ScopedLink to={`/runs/${sample.run_slug}`} className="mono">
                 {sample.run_slug}
-              </Link>
+              </ScopedLink>
             </>
           ) : null}
           {" / "}
@@ -136,6 +146,11 @@ function SampleHeader({ sample }: { sample: SampleDetail }) {
         </p>
         <SampleTags sample={sample} />
       </div>
+      {!share && sample.project ? (
+        <div className="head-actions">
+          <ShareButton project={sample.project} targetType="sample" targetId={String(sample.id)} />
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -144,13 +159,15 @@ export function SamplePage() {
   const { id = "" } = useParams();
   const [params] = useSearchParams();
   const requested = TABS.some((t) => t.id === params.get("tab")) ? (params.get("tab") as Tab) : "transcript";
-  const sample = useAsync(() => api.sample(id), [id]);
+  const reader = useReader();
+  const oneBranch = useShare()?.info.target_type === "branch";
+  const sample = useAsync(() => reader.sample(id), [id, reader]);
   useDocumentTitle(sample.data ? `${sample.data.scenario}/${sample.data.condition}/${sample.data.epoch}` : `Sample ${id}`);
   return (
     <div className="page">
       <Async state={sample} rows={8}>
         {(data) => {
-          const tab = tabsOf(data).some((t) => t.id === requested) ? requested : "transcript";
+          const tab = tabsOf(data, oneBranch).some((t) => t.id === requested) ? requested : "transcript";
           return (
           <>
             <SampleHeader sample={data} />
@@ -159,7 +176,7 @@ export function SamplePage() {
                 <strong>Sample error:</strong> <span className="mono small">{data.error}</span>
               </div>
             ) : null}
-            <Tabs tab={tab} sample={data} />
+            <Tabs tab={tab} sample={data} oneBranch={oneBranch} />
             <div role="tabpanel" id={`panel-${tab}`} aria-labelledby={`tab-${tab}`} className="tab-panel">
               {tab === "transcript" ? <TranscriptTab sample={data} /> : null}
               {tab === "branches" ? (
