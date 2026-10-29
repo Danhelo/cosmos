@@ -13,10 +13,14 @@
 // model chat interleaves the auditor events, opens a swarm sample and switches agents, panels and store
 // values, checks the phone samples grid, side blocks and comment sheet, checks that no projects page scrolls
 // sideways on a phone, has a newcomer without a project (who cannot open the first project's runs) request
-// one that the site admin approves on /admin/projects, and exits 1 on any console error, page error or
-// failed API call.
+// one that the site admin approves on /admin/projects, connects an agent over OAuth (dynamic registration, a
+// loopback redirect, PKCE: the consent page, Deny and Allow, the token exchange, a comment posted over MCP that
+// shows "via <app>" on the run page, revoking the app on Connected apps cuts its token off), checks that the
+// agent pages do not scroll sideways on a phone, and exits 1 on any console error, page error or failed API
+// call.
 "use strict";
 
+const crypto = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
 const { chromium } = require("playwright");
@@ -36,6 +40,9 @@ const CONFIGS = [
 ];
 
 const SECOND = "browser-check";
+// The OAuth client the agent check registers, and the loopback redirect it "listens" on (page.route answers).
+const AGENT = "Browser check agent";
+const REDIRECT = "http://127.0.0.1:33418/callback";
 
 const problems = [];
 
@@ -96,6 +103,15 @@ async function secondProject(context) {
   if (r.status() !== 201 && r.status() !== 409) throw new Error(`POST /api/projects -> ${r.status()}`);
 }
 
+/** A public OAuth client, registered as Claude Code or Codex registers itself (dynamic client registration). */
+async function registerAgent(context) {
+  const r = await context.request.post(`${BASE}/oauth/register`, {
+    data: { client_name: AGENT, redirect_uris: [REDIRECT], token_endpoint_auth_method: "none", grant_types: ["authorization_code", "refresh_token"], response_types: ["code"] },
+  });
+  if (r.status() !== 201) throw new Error(`POST /oauth/register -> ${r.status()}`);
+  return (await r.json()).client_id;
+}
+
 function pages(ids) {
   const s = ids.rollSample;
   const p = `/p/${ids.project}`;
@@ -130,6 +146,10 @@ function pages(ids) {
     ["project-new", "/projects/new", "main h1"],
     ["admin-projects", "/admin/projects", "main h1"],
     ["tokens", "/settings/tokens", "main h1"],
+    ["connect-agent", "/settings/agents/connect", ".client-guide .steps"],
+    ["connect-agent-codex", "/settings/agents/connect?client=codex", ".client-guide .snippet"],
+    ["connected-apps", "/settings/connected-apps", "main h1"],
+    ["consent-empty", "/oauth/consent", "main .empty-title"],
     ["admin", "/admin", "main h1"],
     ["project-notfound", "/p/no-such-project", "main .empty-title"],
     ["notfound", "/no/such/page", "main .empty-title"],
@@ -297,6 +317,120 @@ async function requestFlow(page, ids, timings, name) {
     await admin.delete(`${BASE}/api/projects/${slug}`, sameOrigin);
   }
   timings[`requestFlow@${name}`] = Date.now() - t0;
+}
+
+// Phones: the agent pages do not scroll sideways, whichever agent's guide is open.
+async function phoneAgents(page) {
+  for (const client of ["claude", "chatgpt", "claude-code", "codex", "cursor", "vscode", "gemini", "rest"]) {
+    await page.goto(`${BASE}/settings/agents/connect?client=${client}`);
+    await settle(page, ".client-guide .steps");
+    const selected = await page.locator(".client-picker [aria-selected=true]").getAttribute("id");
+    if (selected !== `client-tab-${client}`) throw new Error(`?client=${client} selects ${selected}`);
+    const wide = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    if (wide > 0) throw new Error(`the ${client} guide scrolls sideways by ${wide}px`);
+  }
+  for (const url of ["/settings/connected-apps", "/oauth/consent"]) {
+    await page.goto(`${BASE}${url}`);
+    await settle(page, "main h1, main .empty-title");
+    const wide = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    if (wide > 0) throw new Error(`${url} scrolls sideways by ${wide}px`);
+  }
+}
+
+/** One JSON-RPC request to /mcp with a bearer token. */
+async function mcp(http, token, id, method, params) {
+  return http.post(`${BASE}/mcp`, {
+    data: { jsonrpc: "2.0", id, method, params },
+    headers: { Authorization: `Bearer ${token}`, Accept: "application/json, text/event-stream", "Mcp-Protocol-Version": "2025-06-18" },
+  });
+}
+
+// An agent connects as Claude Code or Codex would: /oauth/authorize sends the signed-in user to the consent
+// page, Deny and Allow answer the loopback redirect (with state and iss), the code and the PKCE verifier get
+// an access token, a comment posted over MCP shows "via <app>" on the run page, and revoking the app on
+// Connected apps makes /mcp refuse its token.
+async function oauthConsent(page, ids, timings, name) {
+  const t0 = Date.now();
+  const http = page.context().request;
+  const verifier = crypto.randomBytes(32).toString("base64url");
+  const state = crypto.randomBytes(8).toString("hex");
+  const authorize = `${BASE}/oauth/authorize?${new URLSearchParams({
+    response_type: "code",
+    client_id: ids.agent,
+    redirect_uri: REDIRECT,
+    code_challenge: crypto.createHash("sha256").update(verifier).digest("base64url"),
+    code_challenge_method: "S256",
+    scope: "cosmos:read cosmos:comment",
+    state,
+    resource: `${BASE}/mcp`,
+  })}`;
+  const answer = async (button) => {
+    await page.goto(authorize);
+    await page.waitForURL(/\/oauth\/consent\?request=/, { timeout: 10000 });
+    await settle(page, ".consent .consent-actions");
+    const title = await page.locator("#consent-title").innerText();
+    if (!title.includes(AGENT)) throw new Error(`the consent page asks about ${title}`);
+    if (!(await page.locator(".consent .notice-warn").count())) throw new Error("no loopback warning on the consent page");
+    const scopes = await page.locator(".consent-scopes code").allInnerTexts();
+    if (scopes.join(" ") !== "cosmos:read cosmos:comment") throw new Error(`the consent page lists scopes ${scopes.join(" ")}`);
+    if (!(await page.locator(".consent-projects li", { hasText: "Browser check" }).count())) throw new Error("the consent page leaves out a project");
+    const wide = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    if (wide > 0) throw new Error(`the consent page scrolls sideways by ${wide}px`);
+    if (button === "Allow") await page.screenshot({ path: path.join(OUT, `consent-${name}.png`), fullPage: true });
+    await page.getByRole("button", { name: button, exact: true }).click();
+    await page.waitForURL((url) => url.href.startsWith(REDIRECT), { timeout: 10000 });
+    const params = new URL(page.url()).searchParams;
+    if (params.get("state") !== state || params.get("iss") !== BASE) throw new Error(`${button} answers with state ${params.get("state")}, iss ${params.get("iss")}`);
+    return params;
+  };
+  // The app's loopback listener.
+  await page.route(`${REDIRECT}**`, (route) => route.fulfill({ status: 200, contentType: "text/plain", body: "You can close this window." }));
+  try {
+    if (name === "light-1280") {
+      const denied = await answer("Deny");
+      if (denied.get("error") !== "access_denied" || denied.get("code")) throw new Error(`Deny answers ${denied}`);
+    }
+    const code = (await answer("Allow")).get("code");
+    if (!code) throw new Error("Allow answers without a code");
+    const exchanged = await http.post(`${BASE}/oauth/token`, {
+      form: { grant_type: "authorization_code", code, redirect_uri: REDIRECT, client_id: ids.agent, code_verifier: verifier, resource: `${BASE}/mcp` },
+    });
+    if (!exchanged.ok()) throw new Error(`POST /oauth/token -> ${exchanged.status()}`);
+    const token = (await exchanged.json()).access_token;
+    if (!/^coa_[a-z0-9]{40}$/.test(token)) throw new Error("the access token has the wrong shape");
+
+    const init = await mcp(http, token, 1, "initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: AGENT, version: "1" } });
+    if (!init.ok() || (await init.json()).result.serverInfo.name !== "cosmos") throw new Error(`initialize -> ${init.status()}`);
+    const body = `browser check ${name}: posted over MCP at ${new Date().toISOString().slice(11, 19)}`;
+    const posted = await mcp(http, token, 2, "tools/call", { name: "post_comment", arguments: { target_type: "run", target_id: ids.roll, body } });
+    const result = (await posted.json()).result;
+    if (!posted.ok() || result.isError || result.structuredContent.comment.via !== AGENT) throw new Error(`post_comment -> ${posted.status()} ${JSON.stringify(result).slice(0, 200)}`);
+
+    await page.goto(`${BASE}/runs/${ids.roll}`);
+    await settle(page, "main h1");
+    const comment = page.locator(".comment", { hasText: body });
+    await comment.waitFor({ timeout: 10000 });
+    const via = await comment.locator(".comment-via").innerText();
+    if (via !== `via ${AGENT}`) throw new Error(`the run page shows "${via}" on the MCP comment`);
+    await comment.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: path.join(OUT, `comment-via-${name}.png`) });
+
+    await page.goto(`${BASE}/settings/connected-apps`);
+    await settle(page, ".apps-table tbody tr");
+    const row = page.locator(".apps-table tbody tr", { hasText: AGENT });
+    if ((await row.count()) !== 1) throw new Error(`Connected apps lists the agent ${await row.count()} times`);
+    const wide = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    if (wide > 0) throw new Error(`Connected apps scrolls sideways by ${wide}px`);
+    await page.screenshot({ path: path.join(OUT, `connected-apps-agent-${name}.png`), fullPage: true });
+    page.once("dialog", (dialog) => dialog.accept());
+    await row.getByRole("button", { name: `Revoke ${AGENT}` }).click();
+    await row.waitFor({ state: "detached", timeout: 10000 });
+    const refused = await mcp(http, token, 3, "tools/list", {});
+    if (refused.status() !== 401) throw new Error(`a revoked app's token -> ${refused.status()}`);
+  } finally {
+    await page.unroute(`${REDIRECT}**`);
+  }
+  timings[`oauthConsent@${name}`] = Date.now() - t0;
 }
 
 async function interactions(page, ids, timings) {
@@ -568,6 +702,7 @@ async function phone(page, ids, timings, name) {
   await login(setup);
   const ids = await discover(setup);
   await secondProject(setup);
+  ids.agent = await registerAgent(setup);
   await setup.close();
   console.log("targets", JSON.stringify(ids));
 
@@ -590,9 +725,10 @@ async function phone(page, ids, timings, name) {
     }
     // interactions() signs out, so it goes last
     const checks = {
-      "light-1280": [switcher, comments, chatOrder, swarm, requestFlow, interactions],
-      "light-390": [switcher, phoneProjects, phone, requestFlow],
-      "dark-390": [switcher, phone],
+      "light-1280": [switcher, comments, chatOrder, swarm, requestFlow, oauthConsent, interactions],
+      "dark-1280": [oauthConsent],
+      "light-390": [switcher, phoneProjects, phone, requestFlow, phoneAgents, oauthConsent],
+      "dark-390": [switcher, phone, phoneAgents, oauthConsent],
     };
     for (const check of checks[name] ?? []) {
       try {

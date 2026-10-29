@@ -10,22 +10,26 @@ Uses the four fixtures in the server's first project, uploading any that is not 
 Every SPEC endpoint is called and its response checked against the SPEC shapes. A second project gets a
 copy of the rollback fixture, and the checks make sure that nobody outside it can see it. Side effects on
 the stack: a few users, tokens, comments, the fixtures it had to upload and two small extra runs (one
-soft-deleted again at the end), and two extra projects that are soft-deleted at the end. Exits 1 if any
-check fails.
+soft-deleted again at the end), two extra projects that are soft-deleted at the end, and two OAuth clients
+(one with a revoked grant). The MCP checks walk the OAuth flow (register, authorize, consent, token, refresh,
+revoke) and call `/mcp` with an OAuth token and an API token. Exits 1 if any check fails.
 """
 
 from __future__ import annotations
 
 import argparse
+import base64
 import hashlib
 import io
 import json
+import secrets
 import sys
 import time
 import zipfile
 from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
+from urllib.parse import parse_qs, urlsplit
 
 import httpx
 
@@ -63,6 +67,7 @@ SEARCH_HIT = {
 }  # fmt: skip
 COMMENT = {
     "id", "author", "target_type", "target_id", "run_slug", "project", "body", "created_at", "edited_at",
+    "via",
 }  # fmt: skip
 ME = {
     "login", "name", "avatar_url", "role", "site_role", "projects", "project_creation", "pending_requests",
@@ -76,6 +81,29 @@ PROJECT_REQUEST = {
 }  # fmt: skip
 MEMBER = {"user", "role", "source", "checked_at", "created_at"}
 INVITE = {"id", "github_login", "role", "invited_by", "created_at", "accepted_at"}
+RESOURCE_METADATA = {
+    "resource", "authorization_servers", "scopes_supported", "bearer_methods_supported", "resource_name",
+    "resource_documentation",
+}  # fmt: skip
+SERVER_METADATA = {
+    "issuer", "authorization_endpoint", "token_endpoint", "revocation_endpoint", "registration_endpoint",
+    "response_types_supported", "grant_types_supported", "code_challenge_methods_supported",
+    "token_endpoint_auth_methods_supported", "scopes_supported", "client_id_metadata_document_supported",
+    "authorization_response_iss_parameter_supported",
+}  # fmt: skip
+CONSENT = {
+    "client", "redirect_uri", "redirect_host", "loopback", "loopback_only", "scopes", "projects", "resource",
+    "user",
+}  # fmt: skip
+OAUTH_GRANT = {"id", "client", "redirect_hosts", "scopes", "created_at", "last_used_at"}
+OAUTH_TOKEN = {"access_token", "token_type", "expires_in", "scope", "iss"}
+MCP_TOOLS = {
+    "list_projects", "list_runs", "get_run", "list_samples", "get_sample", "get_messages", "get_message",
+    "get_branch_tree", "get_branch_diff", "list_interventions", "get_timeline", "search", "list_comments",
+    "get_health", "post_comment",
+}  # fmt: skip
+MCP_HEADERS = {"Accept": "application/json, text/event-stream", "Mcp-Protocol-Version": "2025-06-18"}
+LOOPBACK = "http://127.0.0.1:33419/callback"
 ROLLBACK = Path(__file__).resolve().parent.parent / "tests" / "fixtures" / "rollback"
 FAKE_KEY = "sk-or-v1-" + "0123456789abcdef" * 4
 REPORT_CSP = (
@@ -1061,6 +1089,9 @@ def main() -> int:
     smoke.check(fresh != secret_slug, "a deleted upload is not resumed: the same upload starts a new run")
     admin.delete(f"/api/runs/{fresh}")
 
+    # --- MCP and OAuth -----------------------------------------------------------------------
+    check_mcp(smoke, anon, full_token, upload_token, first, roll["slug"])
+
     # --- projects ----------------------------------------------------------------------------
     check_projects(smoke, admin, viewer, upload_only, first, mock["slug"], word)
 
@@ -1075,6 +1106,329 @@ def main() -> int:
     for failure in smoke.failures:
         print(f"  FAIL {failure}")
     return 1 if smoke.failures else 0
+
+
+def mcp_call(client: httpx.Client, token: str, method: str, params: dict | None = None) -> httpx.Response:
+    body = {"jsonrpc": "2.0", "id": 1, "method": method, "params": params or {}}
+    return client.post("/mcp", json=body, headers=MCP_HEADERS | {"Authorization": f"Bearer {token}"})
+
+
+def check_mcp(
+    smoke: Smoke, anon: httpx.Client, full_token: str, upload_token: str, first: str, run_slug: str
+) -> None:
+    """The OAuth metadata, the 401 challenge on /mcp, a public client's whole OAuth flow (register,
+    authorize, consent, code with PKCE, MCP calls, refresh, the grants list, revoke), API tokens on /mcp,
+    CORS on the public endpoints and /llms.txt."""
+    base = smoke.url
+    # --- metadata and the challenge ----------------------------------------------------------
+    for path in ("/.well-known/oauth-protected-resource/mcp", "/.well-known/oauth-protected-resource"):
+        r = anon.get(path)
+        smoke.status(r, 200, f"GET {path}")
+        smoke.shape(r.json(), RESOURCE_METADATA, "protected resource metadata")
+        smoke.check(r.json()["resource"] == f"{base}/mcp", f"{path} names {base}/mcp", r.json()["resource"])
+    for path in ("/.well-known/oauth-authorization-server", "/.well-known/openid-configuration"):
+        r = anon.get(path)
+        smoke.status(r, 200, f"GET {path}")
+        meta = r.json()
+        smoke.shape(meta, SERVER_METADATA, "authorization server metadata")
+        smoke.check(
+            meta["issuer"] == base and meta["code_challenge_methods_supported"] == ["S256"],
+            f"{path}: issuer and S256 only",
+            meta,
+        )
+    r = anon.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"}, headers=MCP_HEADERS)
+    smoke.status(r, 401, "POST /mcp without a token")
+    challenge = r.headers.get("www-authenticate", "")
+    smoke.check(
+        challenge.startswith("Bearer ")
+        and f'resource_metadata="{base}/.well-known/oauth-protected-resource/mcp"' in challenge
+        and 'scope="cosmos:read"' in challenge,
+        "the 401 points at the resource metadata",
+        challenge,
+    )
+    r = mcp_call(anon, "coa_" + "a" * 40, "tools/list")
+    smoke.check(
+        r.status_code == 401 and 'error="invalid_token"' in r.headers.get("www-authenticate", ""),
+        "an unknown OAuth token is invalid_token",
+        f"-> {r.status_code} {r.headers.get('www-authenticate')}",
+    )
+    r = anon.options(
+        "/oauth/token",
+        headers={"Origin": "https://claude.ai", "Access-Control-Request-Method": "POST"},
+    )
+    smoke.check(
+        r.status_code == 204 and r.headers.get("access-control-allow-origin") == "*",
+        "CORS preflight on /oauth/token",
+        f"-> {r.status_code} {dict(r.headers)}",
+    )
+    r = anon.get("/llms.txt")
+    smoke.check(
+        r.status_code == 200
+        and r.headers["content-type"].startswith("text/plain")
+        and f"{base}/mcp" in r.text,
+        "GET /llms.txt names the MCP URL",
+        r.status_code,
+    )
+
+    # --- API tokens on /mcp ----------------------------------------------------------------
+    bearer = smoke.client()
+    r = mcp_call(
+        bearer,
+        full_token,
+        "initialize",
+        {
+            "protocolVersion": "2025-06-18",
+            "capabilities": {},
+            "clientInfo": {"name": "smoke", "version": "1"},
+        },
+    )
+    smoke.check(
+        r.status_code == 200
+        and r.headers["content-type"].startswith("application/json")
+        and "mcp-session-id" not in r.headers
+        and r.json()["result"]["serverInfo"]["name"] == "cosmos",
+        "initialize with a full API token: JSON, no session",
+        f"-> {r.status_code} {r.text[:200]}",
+    )
+    tools = mcp_call(bearer, full_token, "tools/list").json()["result"]["tools"]
+    names = {t["name"] for t in tools}
+    smoke.check(names == MCP_TOOLS, "tools/list lists the SPEC tools", sorted(names ^ MCP_TOOLS))
+    smoke.check(
+        all(t["annotations"]["readOnlyHint"] is (t["name"] != "post_comment") for t in tools),
+        "only post_comment is not read-only",
+    )
+    smoke.check(
+        all(t.get("outputSchema") and t.get("title") for t in tools),
+        "every tool has a title and output schema",
+    )
+    r = mcp_call(bearer, full_token, "tools/call", {"name": "get_run", "arguments": {"run": run_slug}})
+    result = r.json().get("result", {})
+    smoke.check(
+        r.status_code == 200
+        and not result.get("isError")
+        and result["structuredContent"]["run"]["url"] == f"{base}/runs/{run_slug}",
+        "tools/call get_run with an API token",
+        r.text[:300],
+    )
+    r = mcp_call(bearer, full_token, "tools/call", {"name": "get_run", "arguments": {"run": "nosuchrun"}})
+    smoke.check(
+        r.status_code == 200 and r.json()["result"]["isError"] is True,
+        "an unknown run is a tool error, not a protocol error",
+        r.text[:200],
+    )
+    smoke.status(mcp_call(bearer, upload_token, "tools/list"), 403, "an upload token is refused on /mcp")
+    r = bearer.get("/mcp", headers={"Authorization": f"Bearer {full_token}"})
+    smoke.check(
+        r.status_code == 405 and r.headers.get("allow") == "POST",
+        "GET /mcp is 405 (stateless)",
+        r.status_code,
+    )
+
+    # --- a public client's OAuth flow ------------------------------------------------------------
+    r = anon.post(
+        "/oauth/register", json={"client_name": "smoke", "redirect_uris": ["http://evil.example/cb"]}
+    )
+    smoke.check(
+        r.status_code == 400 and r.json().get("error") == "invalid_redirect_uri",
+        "registering a plain-http redirect is refused",
+        r.text[:200],
+    )
+    r = anon.post(
+        "/oauth/register",
+        json={
+            "client_name": "Smoke agent",
+            "redirect_uris": [LOOPBACK],
+            "token_endpoint_auth_method": "none",
+            "grant_types": ["authorization_code", "refresh_token"],
+            "response_types": ["code"],
+        },
+    )
+    smoke.status(r, 201, "POST /oauth/register (public client)")
+    client_id = r.json()["client_id"]
+    smoke.check("client_secret" not in r.json(), "a public client gets no secret")
+
+    user = smoke.login("e2e-mcp", "viewer")
+    verifier = secrets.token_urlsafe(48)
+    state = secrets.token_hex(8)
+    authorize = {
+        "response_type": "code",
+        "client_id": client_id,
+        "redirect_uri": LOOPBACK,
+        "code_challenge": pkce_challenge(verifier),
+        "code_challenge_method": "S256",
+        "scope": "cosmos:read cosmos:comment offline_access",
+        "state": state,
+        "resource": f"{base}/mcp",
+    }
+    r = anon.get("/oauth/authorize", params=authorize)
+    smoke.check(
+        r.status_code == 302 and r.headers["location"].startswith("/auth/login?next="),
+        "authorize without a session goes to sign in",
+        r.headers.get("location"),
+    )
+    r = anon.get("/oauth/authorize", params=authorize | {"redirect_uri": "http://127.0.0.1:1/other"})
+    smoke.check(
+        r.status_code == 400 and "text/html" in r.headers["content-type"],
+        "an unregistered redirect_uri is an error page, not a redirect",
+        r.status_code,
+    )
+    r = user.get("/oauth/authorize", params=authorize)
+    location = r.headers.get("location", "")
+    smoke.check(
+        r.status_code == 302 and location.startswith("/oauth/consent?request="), "authorize -> consent"
+    )
+    request_token = parse_qs(urlsplit(location).query).get("request", [""])[0]
+    r = user.get("/api/oauth/consent", params={"request": request_token})
+    smoke.status(r, 200, "GET /api/oauth/consent")
+    details = r.json()
+    smoke.shape(details, CONSENT, "consent details")
+    smoke.check(
+        details["loopback"] is True
+        and [s["name"] for s in details["scopes"]] == ["cosmos:read", "cosmos:comment", "offline_access"]
+        and [p["slug"] for p in details["projects"]] == [first],
+        "consent shows the loopback redirect, the scopes and the user's projects",
+        details,
+    )
+    smoke.status(
+        smoke.login("e2e-mcp-other", "viewer").get("/api/oauth/consent", params={"request": request_token}),
+        403,
+        "another user cannot answer the request",
+    )
+    smoke.status(
+        bearer.get(
+            "/api/oauth/consent",
+            params={"request": request_token},
+            headers={"Authorization": f"Bearer {full_token}"},
+        ),
+        403,
+        "apps are approved in the browser, not with a token",
+    )
+    r = user.post("/api/oauth/consent", json={"request": request_token, "approve": True})
+    smoke.status(r, 200, "POST /api/oauth/consent (approve)")
+    answer = parse_qs(urlsplit(r.json()["redirect"]).query)
+    smoke.check(
+        r.json()["redirect"].startswith(LOOPBACK)
+        and answer.get("state") == [state]
+        and answer.get("iss") == [base]
+        and bool(answer.get("code")),
+        "approving answers the redirect with code, state and iss",
+        r.json(),
+    )
+    code = answer.get("code", [""])[0]
+    exchange = {
+        "grant_type": "authorization_code",
+        "code": code,
+        "redirect_uri": LOOPBACK,
+        "client_id": client_id,
+        "code_verifier": verifier,
+        "resource": f"{base}/mcp",
+    }
+    smoke.status(anon.post("/oauth/token", json=exchange), 415, "the token endpoint takes forms only")
+    r = anon.post("/oauth/token", data=exchange | {"code_verifier": secrets.token_urlsafe(48)})
+    smoke.check(
+        r.status_code == 400 and r.json().get("error") == "invalid_grant",
+        "a wrong PKCE verifier",
+        r.text[:200],
+    )
+    r = anon.post("/oauth/token", data=exchange)
+    smoke.status(r, 200, "POST /oauth/token (authorization_code)")
+    tokens = r.json()
+    smoke.shape(tokens, OAUTH_TOKEN | {"refresh_token"}, "token response")
+    smoke.check(
+        tokens["access_token"].startswith("coa_")
+        and tokens["refresh_token"].startswith("cor_")
+        and r.headers.get("cache-control") == "no-store",
+        "token formats and no-store",
+    )
+    access = tokens["access_token"]
+    smoke.status(
+        smoke.client(headers={"Authorization": f"Bearer {access}"}).get("/api/runs"),
+        401,
+        "OAuth tokens are for /mcp only, not the REST API",
+    )
+    r = mcp_call(bearer, access, "tools/call", {"name": "list_runs", "arguments": {"limit": 5}})
+    result = r.json().get("result", {})
+    smoke.check(
+        r.status_code == 200
+        and not result.get("isError")
+        and all(run["project"] == first for run in result["structuredContent"]["items"]),
+        "tools/call list_runs with the OAuth token sees the user's project",
+        r.text[:300],
+    )
+    body = "smoke: posted over MCP"
+    r = mcp_call(
+        bearer,
+        access,
+        "tools/call",
+        {"name": "post_comment", "arguments": {"target_type": "run", "target_id": run_slug, "body": body}},
+    )
+    posted = r.json().get("result", {}).get("structuredContent", {}).get("comment", {})
+    smoke.check(
+        posted.get("via") == "Smoke agent", "post_comment is marked with the app's name", r.text[:300]
+    )
+    listed = user.get("/api/comments", params={"target_type": "run", "target_id": run_slug}).json()["items"]
+    smoke.check(
+        any(c["body"] == body and c["via"] == "Smoke agent" for c in listed),
+        "the REST API shows the comment's via",
+    )
+    r = anon.post(
+        "/oauth/token",
+        data={
+            "grant_type": "refresh_token",
+            "refresh_token": tokens["refresh_token"],
+            "client_id": client_id,
+        },
+    )
+    smoke.status(r, 200, "POST /oauth/token (refresh_token)")
+    rotated = r.json()
+    smoke.check(
+        rotated.get("refresh_token") not in (None, tokens["refresh_token"]), "the refresh token rotates"
+    )
+    smoke.status(mcp_call(bearer, rotated["access_token"], "tools/list"), 200, "the refreshed access token")
+
+    grants = user.get("/api/oauth/grants")
+    smoke.status(grants, 200, "GET /api/oauth/grants")
+    items = grants.json()["items"]
+    smoke.shapes(items, OAUTH_GRANT, "OAuthGrant")
+    mine = next((g for g in items if g["client"]["client_id"] == client_id), None)
+    smoke.check(
+        mine is not None
+        and mine["redirect_hosts"] == ["127.0.0.1:33419"]
+        and mine["scopes"] == ["cosmos:read", "cosmos:comment", "offline_access"],
+        "the grant lists its app, redirect host and scopes",
+        items,
+    )
+    grant_id = mine["id"] if mine else 0
+    other = smoke.login("e2e-mcp-other", "viewer")
+    smoke.check(not other.get("/api/oauth/grants").json()["items"], "another user does not see the grant")
+    smoke.status(other.delete(f"/api/oauth/grants/{grant_id}"), 404, "another user cannot revoke the grant")
+    smoke.status(user.delete(f"/api/oauth/grants/{grant_id}"), 204, "DELETE /api/oauth/grants/{id}")
+    smoke.status(
+        mcp_call(bearer, rotated["access_token"], "tools/list"), 401, "a revoked grant's token is refused"
+    )
+    r = anon.post(
+        "/oauth/token",
+        data={
+            "grant_type": "refresh_token",
+            "refresh_token": rotated["refresh_token"],
+            "client_id": client_id,
+        },
+    )
+    smoke.check(
+        r.status_code == 400 and r.json().get("error") == "invalid_grant", "a revoked grant cannot refresh"
+    )
+    smoke.check(
+        not any(g["id"] == grant_id for g in user.get("/api/oauth/grants").json()["items"]),
+        "a revoked grant is not listed",
+    )
+    r = anon.post("/oauth/token", data=exchange)
+    smoke.check(r.status_code == 400 and "already used" in r.text, "a code works once", r.text[:200])
+    r = anon.post("/oauth/revoke", data={"token": "cor_" + "z" * 40, "client_id": client_id})
+    smoke.status(r, 200, "POST /oauth/revoke answers 200 for an unknown token")
+
+
+def pkce_challenge(verifier: str) -> str:
+    return base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
 
 
 def check_inspect_ingest(smoke: Smoke, admin: httpx.Client, viewer: httpx.Client, roll: dict) -> None:
