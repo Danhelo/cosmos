@@ -88,7 +88,8 @@ class SharingSettings(BaseModel):
     """Members with the uploader role may create links, and links open. Turning it off closes every link
     (they open again when it is turned back on, unless they expired or were revoked)."""
     max_days: int | None = Field(30, ge=1, le=MAX_SHARE_DAYS)
-    """The longest a new link may live; None: links may also never expire."""
+    """The longest a link may live, from its creation; it holds for the links already made too (a PATCH
+    shortens them, `cosmos.sharing.cap_links`). None: links may also never expire."""
 
 
 class ProjectSettings(BaseModel):

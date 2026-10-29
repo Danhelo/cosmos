@@ -586,6 +586,10 @@ def check_share_links(
     smoke.status(r, 404, "sharing an unknown sample is a 404")
     r = uploader.post("/api/share-links", json={"target_type": "branch", "target_id": str(l1["id"])})
     smoke.status(r, 422, "a malformed target_id is a 422")
+    empty_range = {"target_type": "range", "target_id": f"{l1['id']}:branch-1:900000-900001"}
+    smoke.status(
+        uploader.post("/api/share-links", json=empty_range), 422, "a range without messages is a 422"
+    )
 
     # a sample link with comments
     r = uploader.post("/api/share-links", json={**sample_body, "note": "smoke"})

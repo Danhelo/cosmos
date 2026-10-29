@@ -1,10 +1,10 @@
 """Share links (docs/specs/09-share-links.md): project members create, list and revoke them.
 
 Uploaders and admins of a project with sharing turned on (`settings.sharing.enabled`) create links to a run,
-a sample, a branch or a range of a branch's messages they can see. Each link expires within the project's
-`sharing.max_days`, or never where that is null. The token is in the 201 answer only; just its hash is
-stored. The project's uploaders list its links; the creator and the project's admins revoke them. What a
-link shows is `cosmos.api.shared`.
+a sample, a branch or a range of a branch's messages they can see (a range holds at least one of them). Each
+link expires within the project's `sharing.max_days`, or never where that is null. The token is in the 201
+answer only; just its hash is stored. The project's uploaders list its links; the creator and the project's
+admins revoke them. What a link shows is `cosmos.api.shared`.
 """
 
 from __future__ import annotations
@@ -14,14 +14,15 @@ from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Response
 from pydantic import BaseModel, Field
-from sqlalchemy import or_, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session, joinedload
 
-from cosmos.api.deps import CallerDep, DbSession, SettingsDep
+from cosmos.api.deps import BlobStoreDep, CallerDep, DbSession, SettingsDep
+from cosmos.api.samples import restore_messages
 from cosmos.api.shapes import get_branch, get_run, get_sample
-from cosmos.models import Run, Sample, ShareLink
+from cosmos.models import Message, Run, Sample, ShareLink
 from cosmos.projects import MAX_SHARE_DAYS, Caller, project_settings
-from cosmos.sharing import hash_token, link_state, new_token, parse_target, utcnow
+from cosmos.sharing import Target, hash_token, link_state, live_at, new_token, parse_target, utcnow
 
 router = APIRouter(tags=["share-links"])
 
@@ -118,18 +119,47 @@ def _expiry(requested: int | None, given: bool, max_days: int | None, project: s
     return utcnow() + timedelta(days=days) if days is not None else None
 
 
+def _holds_messages(db: Session, sample: Sample, target: Target) -> bool:
+    """Whether a range holds at least one message of its branch (any kind: an agent's view numbers its own)."""
+    return (
+        db.scalar(
+            select(Message.id)
+            .where(
+                Message.sample_fk == sample.id,
+                Message.branch_key == target.branch_key,
+                Message.seq.between(target.first, target.last),
+            )
+            .limit(1)
+        )
+        is not None
+    )
+
+
 @router.post("/api/share-links", status_code=201)
-def create_link(body: ShareLinkCreate, caller: CallerDep, db: DbSession, settings: SettingsDep) -> dict:
+def create_link(
+    body: ShareLinkCreate, caller: CallerDep, db: DbSession, store: BlobStoreDep, settings: SettingsDep
+) -> dict:
     """A link to something the caller can see, in a project where they upload and sharing is on."""
     target_id, run, sample = resolve(db, caller, body.target_type, body.target_id)
     caller.require(run.project_id, "uploader")
     project = run.project
+    # Read the settings under a share lock, so that a PATCH lowering `max_days` waits for this link and
+    # then caps it too (`cap_links`), or this link waits for the PATCH and sees the new cap.
+    db.refresh(project, with_for_update={"read": True})
     sharing = project_settings(project).sharing
     if not sharing.enabled:
         raise HTTPException(
             403,
             f"sharing is turned off in project {project.slug}; a project admin can turn it on in its settings",
         )
+    target = parse_target(body.target_type, target_id)
+    if target is not None and target.type == "range" and sample is not None:
+        restore_messages(db, store, settings, sample, required=True)
+        if not _holds_messages(db, sample, target):
+            raise HTTPException(
+                422,
+                f"the range #{target.first} to #{target.last} holds none of {target.branch_key}'s messages",
+            )
     given = "expires_in_days" in body.model_fields_set
     expires_at = _expiry(body.expires_in_days, given, sharing.max_days, project.slug)
     token, prefix = new_token(db)
@@ -180,9 +210,7 @@ def list_links(
         query = query.where(ShareLink.target_type == target_type, ShareLink.target_id == normalised)
     now = utcnow()
     if status == "live":
-        query = query.where(
-            ShareLink.revoked_at.is_(None), or_(ShareLink.expires_at.is_(None), ShareLink.expires_at > now)
-        )
+        query = query.where(live_at(now))
     links = db.scalars(
         query.options(joinedload(ShareLink.project), joinedload(ShareLink.run), joinedload(ShareLink.creator))
         .order_by(ShareLink.created_at.desc(), ShareLink.id.desc())

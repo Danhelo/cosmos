@@ -9,6 +9,10 @@ exist; otherwise it is "no longer available", the same for every reason.
 
 Tokens are never logged: `RedactShareTokens` blanks their secret part in uvicorn's access log, where the
 `/s/<token>` page and the `/api/shared/<token>/...` calls would otherwise show them.
+
+A link's life is capped by its project's `sharing.max_days`, counted from its creation: lowering the cap
+shortens the live links at once (`cap_links`). Deleting a run revokes its live links (`revoke_run_links`),
+so restoring the run does not reopen them.
 """
 
 from __future__ import annotations
@@ -24,9 +28,9 @@ import time
 from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import select, update
+from sqlalchemy import ColumnElement, and_, or_, select, update
 from sqlalchemy.orm import Session, joinedload
 
 from cosmos.models import Branch, Project, Run, Sample, ShareLink
@@ -34,6 +38,9 @@ from cosmos.projects import Caller, ShareScope, project_settings, share_caller
 
 TOKEN_ALPHABET = string.ascii_lowercase + string.digits
 TOKEN_PATTERN = re.compile(r"css_([a-z0-9]{8})_[a-z0-9]{32}")
+REDACT_PATTERN = re.compile(r"(css_[a-z0-9]{8}_)[a-z0-9]+", re.IGNORECASE)
+"""What logs blank: anything that starts like a token, so a link cut short, re-cased or run on into other
+text does not leave most of its secret in clear either."""
 GONE = "This link is no longer available"
 """What every shared endpoint answers (404) for a link that is unknown, expired, revoked, turned off, or
 whose run, sample or project was deleted."""
@@ -80,8 +87,9 @@ def find_link(db: Session, token: str) -> ShareLink | None:
 
 
 def redact(text: str) -> str:
-    """`text` with the secret part of every share token replaced (`css_<prefix>_…`)."""
-    return TOKEN_PATTERN.sub(r"css_\1_…", text)
+    """`text` with the secret part of every share token, or what looks like one, replaced
+    (`css_<prefix>_…`)."""
+    return REDACT_PATTERN.sub(r"\1…", text)
 
 
 class RedactShareTokens(logging.Filter):
@@ -194,6 +202,46 @@ def branch_exists(db: Session, sample_id: int, key: str) -> bool:
         db.scalar(select(Branch.id).where(Branch.sample_id == sample_id, Branch.branch_key == key))
         is not None
     )
+
+
+def live_at(now: datetime) -> ColumnElement[bool]:
+    """Links that are neither revoked nor expired at `now` (`link_state` says `live`)."""
+    return and_(
+        ShareLink.revoked_at.is_(None), or_(ShareLink.expires_at.is_(None), ShareLink.expires_at > now)
+    )
+
+
+def cap_links(db: Session, project_id: int, max_days: int, now: datetime | None = None) -> int:
+    """Shorten the project's live links to at most `max_days` from their creation (one older than that
+    expires at once), so that a lowered `sharing.max_days` holds for the links already made. Returns how many
+    changed; the caller commits."""
+    cap = ShareLink.created_at + timedelta(days=max_days)
+    changed = db.execute(
+        update(ShareLink)
+        .where(
+            ShareLink.project_id == project_id,
+            live_at(now or utcnow()),
+            or_(ShareLink.expires_at.is_(None), ShareLink.expires_at > cap),
+        )
+        .values(expires_at=cap)
+        .execution_options(synchronize_session=False)
+    )
+    return changed.rowcount or 0
+
+
+def revoke_run_links(db: Session, run_ids: list[int], now: datetime | None = None) -> int:
+    """Revoke the live links of runs being deleted, so that restoring a run does not reopen them. Returns how
+    many were revoked; the caller commits."""
+    if not run_ids:
+        return 0
+    now = now or utcnow()
+    revoked = db.execute(
+        update(ShareLink)
+        .where(ShareLink.run_id.in_(run_ids), live_at(now))
+        .values(revoked_at=now)
+        .execution_options(synchronize_session=False)
+    )
+    return revoked.rowcount or 0
 
 
 def count_view(db: Session, link: ShareLink) -> None:

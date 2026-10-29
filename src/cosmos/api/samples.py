@@ -50,7 +50,9 @@ TRANSCRIPT_KINDS = ("chat", "channel")
 """What a branch's transcript holds: an agent's own conversation is asked for by name (`kind=agent`)."""
 
 
-def _restore(db: Session, store: BlobStore, settings: Settings, sample: Sample, *, required: bool) -> None:
+def restore_messages(
+    db: Session, store: BlobStore, settings: Settings, sample: Sample, *, required: bool
+) -> None:
     """Re-parse a compacted sample's messages; with `required`, failure is a 409."""
     if not sample.compacted:
         return
@@ -70,7 +72,7 @@ def sample_detail(
     sample_id: int, caller: CallerDep, db: DbSession, store: BlobStoreDep, settings: SettingsDep
 ) -> dict:
     sample, run = get_sample(db, sample_id, caller)
-    _restore(db, store, settings, sample, required=False)
+    restore_messages(db, store, settings, sample, required=False)
     branches = db.scalars(select(Branch).where(Branch.sample_id == sample.id).order_by(Branch.idx)).all()
     counts = dict(
         db.execute(
@@ -170,7 +172,7 @@ def branch_messages(
 ) -> dict:
     sample, _run = get_sample(db, sample_id, caller)
     get_branch(db, sample, key, caller)
-    _restore(db, store, settings, sample, required=True)
+    restore_messages(db, store, settings, sample, required=True)
     query = _messages(sample, key, kind, agent)
     total = db.scalar(select(func.count()).select_from(query.subquery()))
     rows = db.scalars(query.order_by(Message.seq, Message.id).offset(offset).limit(limit))
@@ -303,7 +305,7 @@ def branch_diff(
     for key in (a, b):
         if key not in branches or not caller.reaches_branch(sample, key):
             raise HTTPException(404, f"branch {key} not found")
-    _restore(db, store, settings, sample, required=True)
+    restore_messages(db, store, settings, sample, required=True)
     left = db.scalars(_messages(sample, a, kind).order_by(Message.seq, Message.id)).all()
     right = db.scalars(_messages(sample, b, kind).order_by(Message.seq, Message.id)).all()
     rows = diff_rows(list(left), list(right))

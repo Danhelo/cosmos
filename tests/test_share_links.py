@@ -19,7 +19,7 @@ import pytest
 from conftest import _truncate, dev_login, upload
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from sqlalchemy import Engine, create_engine, select, text, update
+from sqlalchemy import Engine, create_engine, func, select, text, update
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
@@ -27,7 +27,8 @@ from sqlalchemy.orm import Session
 from cosmos import migrations
 from cosmos.api.app import create_app
 from cosmos.config import Settings
-from cosmos.models import ShareLink
+from cosmos.ingest.load import compact_samples
+from cosmos.models import Message, Run, Sample, ShareLink
 from cosmos.scan import scan_text
 from cosmos.sharing import (
     GONE,
@@ -38,7 +39,7 @@ from cosmos.sharing import (
     redact,
     utcnow,
 )
-from cosmos.worker import run_worker
+from cosmos.worker import remove_stale_uploads, run_worker
 
 FIXTURES = Path(__file__).parent / "fixtures"
 TOKEN = re.compile(r"css_[a-z0-9]{8}_[a-z0-9]{32}")
@@ -224,6 +225,13 @@ def test_creation_rules(world: World):
         world.boss.patch("/api/projects/default", json={"settings": {"sharing": {"enabled": True}}})
 
     # targets the caller cannot see, or that do not exist, are 404; malformed ids 422
+    with world.db() as db:
+        # the branch's last message of any kind (an agent's own conversation numbers on from the transcript)
+        last = db.scalar(
+            select(func.max(Message.seq)).where(
+                Message.sample_fk == world.sample, Message.branch_key == "branch-1"
+            )
+        )
     for target_type, target_id, status in [
         ("sample", str(world.beta_sample), 404),
         ("run", world.beta_run, 404),
@@ -236,9 +244,115 @@ def test_creation_rules(world: World):
         ("range", f"{world.sample}:branch-1:5-2", 422),
         ("range", f"{world.sample}:branch-1:5", 422),
         ("thread", str(world.sample), 422),
+        # a range holds at least one of its branch's messages
+        ("range", f"{world.sample}:branch-1:{last + 1}-{last + 400}", 422),
+        ("range", f"{world.sample}:branch-1:{last}-{last + 400}", 201),
     ]:
         made = world.anna.post("/api/share-links", json={"target_type": target_type, "target_id": target_id})
         assert made.status_code == status, (target_type, target_id, made.text)
+    empty = world.anna.post(
+        "/api/share-links",
+        json={"target_type": "range", "target_id": f"{world.sample}:branch-1:{last + 1}-{last + 400}"},
+    )
+    assert "holds none of branch-1's messages" in empty.json()["detail"]
+    # the role is checked first: a viewer gets the 403, not the range's 422
+    viewer = world.vic.post(
+        "/api/share-links",
+        json={"target_type": "range", "target_id": f"{world.sample}:branch-1:{last + 1}-{last + 400}"},
+    )
+    assert viewer.status_code == 403
+
+
+def test_range_of_a_compacted_sample(world: World):
+    """A compacted sample's messages are restored to check the range, as opening its transcript would."""
+    with world.db() as db:
+        run_id = db.scalar(select(Run.id).where(Run.slug == world.other_run))
+        assert compact_samples(db, [run_id]) == 3
+        db.commit()
+    made = world.anna.post(
+        "/api/share-links", json={"target_type": "range", "target_id": f"{world.other_sample}:branch-1:2-5"}
+    )
+    assert made.status_code == 201, made.text
+    with world.db() as db:
+        assert db.get(Sample, world.other_sample).compacted is False
+    outside = world.anna.post(
+        "/api/share-links",
+        json={"target_type": "range", "target_id": f"{world.other_sample}:branch-1:900-901"},
+    )
+    assert outside.status_code == 422
+
+
+def test_lowering_max_days_shortens_live_links(world: World):
+    """`max_days` caps every link's life from its creation: lowering it (or ending links that never expire)
+    shortens the live links at once; raising it again does not lengthen them."""
+
+    def sharing(max_days: int | None) -> None:
+        patched = world.boss.patch(
+            "/api/projects/default", json={"settings": {"sharing": {"enabled": True, "max_days": max_days}}}
+        )
+        assert patched.status_code == 200, patched.text
+
+    def row(link: dict) -> ShareLink:
+        with world.db() as db:
+            found = db.get(ShareLink, link["id"])
+            assert found is not None
+            return found
+
+    def made_days_ago(link: dict, days: int) -> None:
+        with world.db() as db:
+            db.execute(
+                update(ShareLink)
+                .where(ShareLink.id == link["id"])
+                .values(created_at=ShareLink.created_at - timedelta(days=days))
+            )
+            db.commit()
+
+    target = {"target_type": "sample", "target_id": str(world.sample)}
+    try:
+        sharing(None)
+        forever = world.share(**target, expires_in_days=None)
+        year = world.share(**target, expires_in_days=365)
+        old = world.share(**target, expires_in_days=None)
+        made_days_ago(old, 10)
+        expired = world.share(**target, expires_in_days=30)
+        with world.db() as db:
+            db.execute(
+                update(ShareLink)
+                .where(ShareLink.id == expired["id"])
+                .values(expires_at=utcnow() - timedelta(days=1))
+            )
+            db.commit()
+        was_expired = row(expired).expires_at
+        revoked = world.share(**target, expires_in_days=None)
+        assert world.anna.delete(f"/api/share-links/{revoked['id']}").status_code == 204
+        assert ok(shared(world, forever["token"]))["expires_at"] is None
+
+        sharing(7)
+        for link in (forever, year):
+            capped = row(link)
+            assert capped.expires_at == capped.created_at + timedelta(days=7)
+            info = ok(shared(world, link["token"]))
+            assert info["expires_at"] is not None
+        # older than the new cap: no longer available
+        assert row(old).expires_at == row(old).created_at + timedelta(days=7)
+        gone(shared(world, old["token"]))
+        gone(shared(world, old["token"], f"/samples/{world.sample}"))
+        listed = ok(world.boss.get("/api/share-links", params={"project": "default", "status": "all"}))
+        states = {item["id"]: item["status"] for item in listed["items"]}
+        assert states[old["id"]] == "expired" and states[forever["id"]] == "live"
+        live = ok(world.boss.get("/api/share-links", params={"project": "default"}))["items"]
+        assert old["id"] not in {item["id"] for item in live}
+        # links that already ended keep their own state
+        assert row(expired).expires_at == was_expired and states[expired["id"]] == "expired"
+        assert row(revoked).expires_at is None and states[revoked["id"]] == "revoked"
+
+        # raising the cap again does not lengthen them
+        sharing(30)
+        capped = row(forever)
+        assert capped.expires_at == capped.created_at + timedelta(days=7)
+        gone(shared(world, old["token"]))
+    finally:
+        world.boss.patch("/api/projects/default", json={"settings": {"sharing": {"enabled": True}}})
 
 
 def test_project_sharing_settings(world: World):
@@ -526,22 +640,85 @@ def test_turning_sharing_off_closes_every_link(world: World):
     ok(shared(world, token))
 
 
-def test_deleted_runs_close_their_links(world: World):
-    token = world.share(target_type="sample", target_id=str(world.other_sample))["token"]
-    run_token = world.share(target_type="run", target_id=world.other_run)["token"]
-    ok(shared(world, token))
+def test_deleted_runs_revoke_their_links(world: World):
+    """Deleting a run revokes its live links, so restoring it does not reopen them."""
+    sample = world.share(target_type="sample", target_id=str(world.other_sample))
+    run = world.share(target_type="run", target_id=world.other_run)
+    expired = world.share(target_type="run", target_id=world.other_run)
+    with world.db() as db:
+        db.execute(
+            update(ShareLink)
+            .where(ShareLink.id == expired["id"])
+            .values(expires_at=utcnow() - timedelta(seconds=1))
+        )
+        db.commit()
+    elsewhere = world.share(target_type="run", target_id=world.run)
+    ok(shared(world, sample["token"]))
     assert world.boss.delete(f"/api/runs/{world.other_run}").status_code == 204
     try:
-        gone(shared(world, token))
-        gone(shared(world, run_token, f"/runs/{world.other_run}"))
+        gone(shared(world, sample["token"]))
+        gone(shared(world, run["token"], f"/runs/{world.other_run}"))
         listed = world.boss.get("/api/share-links", params={"project": "default", "status": "all"}).json()
         assert world.other_run not in {item["run_slug"] for item in listed["items"]}
         # admins see a deleted run, but cannot share it
         made = world.boss.post("/api/share-links", json={"target_type": "run", "target_id": world.other_run})
         assert made.status_code == 404
+        # another run's links are not touched
+        ok(shared(world, elsewhere["token"]))
     finally:
         assert world.boss.post(f"/api/runs/{world.other_run}/restore").status_code == 200
-    ok(shared(world, token))
+    gone(shared(world, sample["token"]))
+    gone(shared(world, run["token"]))
+    listed = world.boss.get("/api/share-links", params={"project": "default", "status": "all"}).json()
+    states = {item["id"]: item["status"] for item in listed["items"]}
+    assert states[sample["id"]] == states[run["id"]] == "revoked"
+    assert states[expired["id"]] == "expired" and states[elsewhere["id"]] == "live"
+    # the restored run can be shared again
+    ok(shared(world, world.share(target_type="run", target_id=world.other_run)["token"]))
+
+
+def test_abandoned_uploads_revoke_their_links(world: World):
+    """The sweep of abandoned uploads is a soft delete too."""
+    with world.db() as db:
+        run_id = db.scalar(select(Run.id).where(Run.slug == world.other_run))
+    link = world.share(target_type="run", target_id=world.other_run)
+    with world.db() as db:
+        db.execute(update(Run).where(Run.id == run_id).values(status="uploading"))
+        db.commit()
+    try:
+        with world.db() as db:
+            assert remove_stale_uploads(db, 0) == 1
+        gone(shared(world, link["token"]))
+    finally:
+        with world.db() as db:
+            db.execute(update(Run).where(Run.id == run_id).values(status="ready", deleted_at=None))
+            db.commit()
+    gone(shared(world, link["token"]))
+    with world.db() as db:
+        assert db.get(ShareLink, link["id"]).revoked_at is not None
+
+
+def test_deleted_projects_close_their_links(world: World):
+    """A deleted project's links are no longer available, on the API and the page."""
+    beta = "/api/projects/beta"
+    assert world.ada.patch(beta, json={"settings": {"sharing": {"enabled": True}}}).status_code == 200
+    try:
+        run = world.share(world.bert, target_type="run", target_id=world.beta_run)
+        sample = world.share(world.bert, target_type="sample", target_id=str(world.beta_sample))
+        ok(shared(world, run["token"], f"/runs/{world.beta_run}"))
+        ok(shared(world, sample["token"], f"/samples/{world.beta_sample}"))
+        assert world.ada.delete(beta).status_code == 204
+        for token, path in ((run["token"], f"/runs/{world.beta_run}"), (sample["token"], "")):
+            gone(shared(world, token))
+            gone(shared(world, token, path))
+            page = world.anon.get(f"/s/{token}")
+            assert page.status_code == 404 and GONE in page.text
+            assert page.headers["content-type"].startswith("text/html")
+    finally:
+        with world.db() as db:
+            db.execute(text("UPDATE projects SET deleted_at = NULL WHERE slug = 'beta'"))
+            db.commit()
+        assert world.ada.patch(beta, json={"settings": {"sharing": {"enabled": False}}}).status_code == 200
 
 
 # --- the page, headers, limits and logs ----------------------------------------------------------
@@ -619,9 +796,12 @@ def test_tokens_are_not_logged(world: World, caplog: pytest.LogCaptureFixture):
         logging.getLogger("uvicorn.error").info(f"while serving /api/shared/{token}/runs/x")
         ok(shared(world, token, f"/runs/{world.run}"))
         gone(shared(world, token[:-1] + "0" if token[-1] != "0" else token[:-1] + "1"))
+        # a link that lost its last character, or was upper-cased on its way
+        access.info('%s - "%s %s HTTP/%s" %d', "1.2.3.4", "GET", f"/s/{token[:-1]}", "1.1", 404)
+        access.info('%s - "%s %s HTTP/%s" %d', "1.2.3.4", "GET", f"/s/{token.upper()}", "1.1", 404)
     # what the server logs (the test client's own httpx log has the URLs it requested)
     logged = "\n".join(r.getMessage() for r in caplog.records if not r.name.startswith(("httpx", "httpcore")))
-    assert secret not in logged
+    assert secret[:-1] not in logged and secret[:-1].upper() not in logged
     assert f"/s/css_{token[4:12]}_…" in logged
 
 
@@ -632,6 +812,13 @@ def test_redact():
     token = "css_abcdefgh_" + "0123456789abcdefghijklmnopqrstuv"
     assert redact(f"GET /s/{token}/samples/1 HTTP/1.1") == "GET /s/css_abcdefgh_…/samples/1 HTTP/1.1"
     assert redact("css_short_x") == "css_short_x"
+    # what is nearly a token is blanked too: a link cut short, re-cased or run on into other text
+    assert redact(f"GET /s/{token[:-1]} HTTP/1.1") == "GET /s/css_abcdefgh_… HTTP/1.1"
+    assert redact(f"GET /s/{token[:14]}") == "GET /s/css_abcdefgh_…"
+    assert redact(f"GET /s/{token.upper()}?x=1") == "GET /s/CSS_ABCDEFGH_…?x=1"
+    assert redact(f"GET /api/shared/{token}x9/runs") == "GET /api/shared/css_abcdefgh_…/runs"
+    assert redact(f"{token} and {token}") == "css_abcdefgh_… and css_abcdefgh_…"
+    assert redact("css_abcdefgh_") == "css_abcdefgh_"
 
 
 def test_scan_finds_share_tokens():
