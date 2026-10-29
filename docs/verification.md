@@ -403,6 +403,17 @@ now starts with its literal and is searched separately (0.16 s for the mockrun's
 - Inspect ingest (v2): a project's `settings.grid` groups the run page grid by `scenario`, `condition`, `task`
   or `model` only; other facets (solver, tags, task args) are not grid keys, and the runs list still counts
   scenarios and conditions.
+- Distribution (v2): the upload action, `action-test.yml` and the release jobs (PyPI publish, moving the major
+  tag) have not run on GitHub. Their YAML parses and is checked by tests, and the action's two scripts ran
+  locally against a real stack (install from the checkout, upload, `run-url`, the skip without credentials).
+  PyPI trusted publishing for `cosmos-evals` is not configured yet.
+- Distribution (v2): the GitHub App manifest flow is tested against a fake GitHub only. On real GitHub,
+  `request_oauth_on_install` makes GitHub ignore the manifest's `setup_url` (it sends the user through OAuth
+  to the callback URL instead), so the installation lands on `/auth/callback`, not `/github/setup`.
+- Distribution (v2): the sizing note in `self-hosting.md` uses the verification stacks' numbers; helos-cloud's
+  production numbers (runs per GB, parse times on the ARM box) are not in it yet.
+- Distribution (v2): every `cosmos serve` start on a server without a site admin replaces the setup code, so
+  with several web replicas only the newest code printed works.
 
 ## How to repeat
 

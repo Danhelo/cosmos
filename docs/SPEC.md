@@ -7,7 +7,8 @@ v1 contract; where they differ, they win.
 ## Repo layout
 
 ```
-pyproject.toml            # one uv project: package `cosmos` (src layout), Python >= 3.11
+pyproject.toml            # one uv project: package `cosmos` (src layout), Python >= 3.11; published as
+                          # `cosmos-evals` (the CLI) with the `server` extra (see "v2: Distribution")
 src/cosmos/
   config.py               # Settings (pydantic-settings), env prefix COSMOS_
   db.py                   # SQLAlchemy 2.0 engine/session factory (sync, psycopg 3)
@@ -15,6 +16,8 @@ src/cosmos/
   migrations/             # Alembic env + versions; `cosmos migrate` runs upgrade head
   storage.py              # BlobStore protocol; DiskBlobStore, S3BlobStore (boto3 optional extra)
   auth.py                 # GitHub OAuth, repo-access check, sessions, API tokens, role deps
+  setup.py                # first-run setup: the setup code, its grant, the GitHub App manifest flow (v2)
+  site_secrets.py         # values the server stores encrypted with SECRET_KEY; env vars win (v2)
   logfiles.py             # recognise Inspect logs, read their eval spec (stdlib only; parser and CLI)
   ingest/
     parse.py              # PURE: .eval / results json -> dataclasses below. No DB, no network.
@@ -25,12 +28,16 @@ src/cosmos/
   worker.py               # `cosmos worker` loop: claim job -> parse+load -> mark run ready/failed
   api/
     app.py                # create_app(settings) -> FastAPI; mounts routers + serves web/dist SPA
-    routers: auth.py, runs.py, samples.py, interventions.py, comments.py, uploads.py, tokens.py, admin.py, search.py
-  cli.py                  # Typer app `cosmos`: upload, import-drive, login, worker, migrate, serve, reindex, create-admin, backup
+    routers: auth.py, runs.py, samples.py, interventions.py, comments.py, uploads.py, tokens.py, admin.py, search.py,
+             setup.py (v2)
+  cli.py                  # Typer app `cosmos`: upload, import-drive, login, doctor; server commands: worker, migrate,
+                          # serve, reindex, create-admin, create-project, setup-code, compact, backup
 web/                      # React + Vite + TypeScript SPA, `npm run build` -> web/dist
 tests/                    # pytest; fixtures: mockrun, rollback, inspect, swarm (see "Tests")
 deploy/                   # Dockerfile, docker-compose.yml, Caddyfile, .env.example, coolify notes, backup.sh
-.github/workflows/        # ci.yml, release.yml (multi-arch GHCR), upload.yml (reusable upload workflow)
+action/                   # the upload action (`uses: Danhelo/cosmos/action@v2`): action.yml, install.sh, upload.sh
+.github/workflows/        # ci.yml, release.yml (GHCR image, PyPI, major tag), upload.yml (reusable upload workflow),
+                          # action-test.yml (the action against a throwaway server)
 ```
 
 Everything stays inside this repo root so it can later be moved under `cosmos/` in ma-auto-evals unchanged.
@@ -163,7 +170,7 @@ upload endpoints. Errors: `{"detail": str}` with proper status.
 | POST `/api/uploads/{slug}/finish` | | `{run_slug, status:'queued', url}` enqueues parse job; 409 if blobs missing |
 | GET `/api/admin/stats` (admin) | | `{runs, blobs_bytes, disk:{total,used,free,pct}, projected_months_to_warn, per_run:[{slug,bytes}]}` |
 | GET `/api/admin/users`, PATCH `/api/admin/users/{id}` | `{role?, disabled?}` | |
-| GET `/healthz` (no auth) | | `{ok:true}` |
+| GET `/healthz` (no auth) | | `{ok:true}`; v2: `{ok:true, version, min_cli}` (see "v2: Distribution") |
 
 Shapes: `RunSummary {slug,name,status,pr,sha,short_sha,branch,uploader,created_at,ready_at,pinned,scenarios:[str],conditions:[str],samples:int,interventions:{applied:int,rejected:int},bytes,url}`;
 `SampleSummary {id,scenario,condition,epoch,sample_id,task,error,branches:int,interventions:{applied,rejected}}`;
@@ -191,6 +198,8 @@ Run URLs printed and linked: `{PUBLIC_URL}/runs/{slug}`.
 - `cosmos import-drive DIR --pr N --sha S` same as upload for a downloaded Drive folder (layout `<scenario>/...` + `results-*.json`).
 - `cosmos serve` (uvicorn), `cosmos worker`, `cosmos migrate`, `cosmos reindex [--run SLUG]`, `cosmos create-admin LOGIN`,
   `cosmos compact` (retention), `cosmos backup OUT_DIR` (pg_dump + blob list).
+- v2: `cosmos --version`, `cosmos doctor` and `cosmos setup-code`; the server commands need
+  `cosmos-evals[server]` (see "v2: Distribution").
 
 ## Frontend routes (React Router)
 
@@ -484,7 +493,8 @@ created project while it exists, else null), installation_id, created_at}`.
 Changed:
 
 - `GET /api/me` → `{login, name, avatar_url, role, site_role, projects:[{slug, name, role}], project_creation,
-  pending_requests}`. `role` is the role in `?project=` (null when the caller cannot open it), else the
+  pending_requests, version, min_cli}` (the last two from "v2: Distribution"). `role` is the role in
+  `?project=` (null when the caller cannot open it), else the
   highest role in any project (null without one). `pending_requests` is the number of pending requests for
   site admins, else null.
 - `/api/runs`, `/api/commits`, `/api/prs`, `/api/interventions` and `/api/search` take `?project=<slug>` (404
@@ -551,6 +561,7 @@ Changed:
 - `/admin` (overview: storage, users with site roles and project memberships) and `/admin/projects` (request
   queue with Approve and Decline, every project's usage, quota, members and last upload), site admins only;
   the header's Admin link shows the pending count.
+- `/setup`: the first-run setup (see "v2: Distribution"), outside the signed-in app.
 - `/runs/:slug` and `/samples/:id` stay global; their breadcrumbs start with the project. `/interventions` and
   `/search` redirect to the current project's page, keeping the query.
 - Header: a project switcher next to the logo; Runs, Interventions and Settings of the current project; the
@@ -735,3 +746,167 @@ behaviour.
 
 Existing runs get adapters, facets, panels, metrics, store keys and agent conversations only after
 `cosmos reindex`; until then their samples have the defaults and the UI treats them as before.
+
+## v2: Distribution
+
+Built from [`specs/10-distribution.md`](specs/10-distribution.md): the CLI on PyPI, an upload action, a first-run
+setup that registers the GitHub App, and versions the CLI and server compare.
+
+### Package
+
+- One uv project, published as **`cosmos-evals`**; the command stays `cosmos`. The version is
+  `cosmos.__version__` (PEP 440, `2.0.0.dev0` until the release), read by hatchling; a release tag must equal
+  `v` + that version (`release.yml` checks).
+- The base install is the CLI: `httpx`, `typer` and `zipfile-zstd` (Python < 3.14). `upload`, `import-drive`,
+  `login` and `doctor` use only them and the pure modules `cosmos.scan` and `cosmos.logfiles`, so the secret
+  scan runs before anything is sent, as before. **`cosmos-evals[server]`** adds FastAPI, uvicorn, SQLAlchemy,
+  psycopg, Alembic, pydantic and pydantic-settings, cryptography, python-multipart and `inspect_ai` (the parser
+  reads logs with Inspect, so it ships with the server). `[s3]` adds boto3 as before. `uv sync` still installs
+  everything (the `dev` group includes `cosmos-evals[server]`); the image syncs `--extra server --extra s3`.
+- Server commands (`serve`, `worker`, `migrate`, `reindex`, `create-admin`, `create-project`, `setup-code`,
+  `compact`, `backup`) are listed under "Server commands" in `--help`. Without the extra they exit 1 with
+  ``error: `cosmos <command>` is a server command, and this install has no server (missing ...): pip install
+  'cosmos-evals[server]'`` instead of an import error.
+- `cosmos --version` prints `cosmos <version>`. The CLI sends `User-Agent: cosmos-cli/<version>`.
+- `cosmos doctor [--url] [--token] [--project]` prints the CLI and Python versions, then one line per check,
+  `<ok|warn|fail> <config|server|token|project> <text>`, and exits 1 when a check failed (it stops at the first
+  failure that later checks depend on). It never prints the token.
+  - `config`: the config file reads (fail otherwise) and is not readable by group or others (warn, "chmod 600").
+  - `server`: where the URL came from (the command line, `COSMOS_URL`, the config file); `/healthz` answers
+    `{ok: true}` (fail otherwise, and the token is never sent); warn when the server names no version, or wants
+    a newer CLI than this one.
+  - `token`: `GET /api/whoami` with the token: its login, `full access` or `upload-only`, and its bound
+    project; 401 fails; 404 (a server without `/api/whoami`) warns and ends the checks.
+  - `project`: where `cosmos upload` would go, as the server decides it. A project from `--project` or
+    `COSMOS_PROJECT` must be the token's bound project (if it has one), one the caller can open, with role
+    `uploader` or `admin`; else the bound project; else the only project the caller can upload to. Several
+    such projects warn (pass `--project`); none fails.
+
+### Versions
+
+- `GET /healthz` (no auth) → `{ok: true, version, min_cli}`; `GET /api/me` adds `version` and `min_cli`;
+  every `/api/*` response carries `X-Cosmos-Version` and `X-Cosmos-Min-Cli`. `min_cli` is
+  `cosmos.MIN_CLI_VERSION` (`2.0.0`): the oldest CLI the server supports.
+- When a response carries `X-Cosmos-Min-Cli` and the CLI's release is older (pre-release and dev parts are
+  ignored, so `2.0.0.dev0` counts as `2.0.0`), the CLI prints once per run: `warning: this cosmos CLI (<v>)
+  is older than the server supports (<min> or newer); upgrade it: uv tool upgrade cosmos-evals, or pip install
+  -U cosmos-evals`. The command carries on.
+- `GET /api/whoami` (a session or a token of either scope; upload-scope tokens cannot call `/api/me`) →
+  `{login, via, scope, project, projects:[{slug, name, role}], version, min_cli}`: `project` is the slug a
+  token is bound to (else null), `projects` the projects the caller can open with their role.
+
+### Release, CI and the upload action
+
+- `release.yml` runs on `v*.*.*` tags. `image` builds and pushes the image as before. `pypi` (environment
+  `pypi`, `id-token: write`, no stored token) checks the tag against `__version__` and that `CHANGELOG.md` has
+  a `## [<version>]` section, runs `uv build`, installs the wheel alone and runs `cosmos --version` and
+  `cosmos upload --dry-run tests/fixtures/rollback`, then publishes with `uv publish --trusted-publishing
+  always`. `major-tag` (after both, `contents: write`) force-moves `vN` to a stable `vN.x.y` when it is the
+  newest `vN.*.*`, so a backport does not move it back. Only the maintainer pushes version tags.
+- `ci.yml` gains a `cli` job: `uv build`, the wheel alone in a Python 3.11 venv, no server module importable,
+  `cosmos --version`, `cosmos upload --dry-run tests/fixtures/rollback`, and `cosmos migrate` failing with the
+  extra's hint.
+- **`action/action.yml`**, a composite action used as `uses: Danhelo/cosmos/action@v2`. Inputs: `run-dir`
+  (required), `url` (default `COSMOS_URL`), `project`, `name`, `pr`, `sha`, `token` and `cosmos-version`;
+  output `run-url` (empty when skipped). Steps: skip with a notice when there is no `token`, no `COSMOS_TOKEN`
+  and no OIDC (`ACTIONS_ID_TOKEN_REQUEST_URL`, absent on fork pull requests); `astral-sh/setup-uv` (pinned by
+  sha); `install.sh`: `uv tool install cosmos-evals==<cosmos-version, else the action's own __version__>`, or,
+  for a `.devN` version (the action used at a branch or commit), the CLI from the action's own checkout;
+  `upload.sh`: `cosmos upload <run-dir>` with `--pr` (input, else the triggering pull request), `--project`,
+  `--name`, `--sha` (input; else, without a `manifest.json`, the pull request's head or the pushed commit, with
+  `--branch`); `run-url` is the CLI's last line, also written to the step summary. Inputs reach the scripts
+  only through `env`, and the token is masked. Without a token the CLI uses GitHub's OIDC token ([02](specs/02-github-app.md)).
+- `.github/workflows/action-test.yml` starts Postgres and `cosmos serve` in the job, creates an upload token
+  through dev login, runs `uses: ./action` with it and checks the run parses to `ready` with its name and PR,
+  then runs the action again without credentials and checks it skipped.
+- The reusable workflow `upload.yml` stays for token setups; `docs/ci-upload.md` leads with the action.
+
+### First-run setup
+
+- A server is **open** while no enabled user is a site admin and `COSMOS_ADMIN_LOGINS` is empty. On an open
+  server `cosmos serve` stores a new **setup code** at start and prints it to stderr with `{PUBLIC_URL}/setup`;
+  `cosmos setup-code` prints a new one (exit 1 when the server is not open). A code is 16 characters of
+  `ABCDEFGHJKLMNPQRSTUVWXYZ23456789`, shown as `XXXX-XXXX-XXXX-XXXX` and accepted in any case with any
+  separators. It is stored as a SHA-256 digest (`site_secrets` `setup_code`), works once, expires after 24
+  hours, and each new code replaces the last.
+- `/api/setup` (none of these answer 401, so the page works before anyone can sign in; every write checks the
+  Origin like the other cookie-authenticated writes). **Setup authority** is a signed-in site admin, or the
+  browser holding the grant below.
+  - `GET /api/setup` → `SetupState {open, can_setup, user: {login, site_admin} | null, sign_in: {github,
+    dev}}`; with setup authority also `github_app {source: "environment" | "setup" | null, app_id, slug, name,
+    owner, html_url, install_url, created_at, unreadable}`, `manifest` (the App manifest below), `storage
+    {backend, location, disk: {total, used, free, pct} | null, warn_pct, refuse_pct}`, `projects [{slug, name,
+    runs, url}]` (site admins; null for a browser with only the grant) and `contact_email`.
+  - `POST /api/setup/claim {code}` → `SetupState`. 409 when the server is not open, 403 for a wrong or
+    expired code. A signed-in caller becomes the site admin at once. Anyone else gets the **grant**: the
+    `cosmos_setup` cookie (HttpOnly, SameSite=Lax, path `/`, until the code would have expired; stored as a
+    digest). The next sign-in in that browser, by GitHub (also under `PROJECT_CREATION=admin`) or dev login,
+    makes that user the site admin, spends the grant and lands on `/setup`.
+  - `POST /api/setup/github-app {owner?}` → `{action, manifest}`: the page POSTs the form field `manifest`
+    (the manifest as a JSON string) to `action`, `{GITHUB_URL}/settings/apps/new?state=S` or
+    `{GITHUB_URL}/organizations/<owner>/settings/apps/new?state=S`. `S` is also kept in the signed cookie
+    `cosmos_setup_app` (path `/api/setup`, one hour).
+  - `GET /api/setup/github-app/callback?code=&state=` (GitHub's redirect): with setup authority and the state
+    of the cookie, `POST {GITHUB_API_URL}/app-manifests/{code}/conversions` (201) and store the new App:
+    `github_app_id`, `github_app_slug`, `github_app_private_key` (its `pem`), `github_client_id`,
+    `github_client_secret`, `github_webhook_secret`, and `github_app_owner`, `github_app_name`,
+    `github_app_html_url` for the page. Then 302 to `/setup?github_app=created`, or `denied` (no authority),
+    `expired` (state missing or different) or `failed` (GitHub refused; nothing is stored).
+  - `DELETE /api/setup/github-app` forgets the stored App (an App from environment variables stays) →
+    `SetupState`. `POST /api/setup/storage-check` writes, reads back and deletes a `setup-check-<hex>` blob →
+    the `storage` fields plus `{ok, detail, checked_at}`. `PUT /api/setup/contact {email}` stores the
+    operator's address (empty removes it; 422 for something that is not an address) → `SetupState`.
+- Sign-in changes: `GET /auth/login` from a browser, on an open server without GitHub sign-in, redirects to
+  `/setup` (scripts still get the 503). The no-access page (`PROJECT_CREATION=admin`, no project) links the
+  contact address and, while the server is open, points at `/setup`. A site admin can sign in before any
+  project exists.
+- The SPA's CSP adds `form-action 'self' {GITHUB_URL}` for the manifest form.
+
+### GitHub App manifest
+
+`deploy/github-app-manifest.json` is `cosmos.setup.github_app_manifest("https://cosmos.example.org")` (a test
+keeps them equal; `/setup` sends the same with the server's `PUBLIC_URL`): private; permissions of
+[02](specs/02-github-app.md) (metadata read, contents read, checks write, pull requests write); events
+`check_run`, `pull_request`, `repository` (a manifest cannot list `installation` and
+`installation_repositories`, which every App receives); `redirect_url` `{URL}/api/setup/github-app/callback`,
+callback URL `{URL}/auth/callback`, setup URL `{URL}/github/setup` (on update), webhook
+`{URL}/api/github/webhook`, and user authorization requested on install. The name is `cosmos (<host>)`, cut to
+34 characters.
+
+### Database (`0014_site_secrets`)
+
+- `site_secrets (name text pk, value_enc text not null, created_at timestamptz not null default now())`.
+  Values are Fernet tokens under a key derived from `COSMOS_SECRET_KEY` (`sha256("cosmos:site-secret:" +
+  SECRET_KEY)`). A value that does not decrypt (the key changed) reads as missing, with a warning that names
+  it and never its value; `/setup` then reports the App as `unreadable` and offers to register it again.
+- Names: the GitHub App's, named after the `Settings` fields (`COSMOS_<NAME>`) they stand in for, plus
+  `github_app_owner`, `github_app_name`, `github_app_html_url`, `contact_email`, `setup_code` and
+  `setup_grant`.
+- **Environment variables win.** Request handlers get `Settings` with a stored App field filled in only where
+  the environment leaves it empty (`site_secrets.current`, read again every 30 seconds and right after the
+  setup stores or forgets an App); code outside a request calls `site_secrets.overlay(db, settings)` or
+  `site_secrets.get(db, name) -> str | None` (the stored value) and `site_secrets.resolve(db, settings, name)`
+  (the environment's, else the stored one).
+- `0014` revises `0006_ingest_adapters` on its branch; it is chained after the other v2 migrations when they
+  merge.
+
+### Frontend
+
+- `/setup` stands outside the signed-in app (it never calls `/api/me`, whose 401 would start a sign-in): a
+  header with the logo and theme switch, then numbered steps, each badged Done, To do, Waiting or Optional:
+  **Claim this server** (the code form, and where the code is printed), **GitHub App** (create it on GitHub,
+  for an optional organisation, with the manifest shown as text; or the stored App's name, owner, id and age,
+  "Install on repositories", "App settings on GitHub" and "Forget this App"; or that the environment configures
+  sign-in; the outcome of `?github_app=` as a notice), **Sign in** (GitHub, or dev login where enabled, both
+  back to `/setup`), **First project** (site admins: create one; then the list), **Storage** (store,
+  location, disk use against the warn and refuse marks, and the check), **Contact email** (optional). Without
+  setup authority and with the server set up it says so and offers sign-in. Site admins reach it from the user
+  menu ("Server setup"); the menu also shows the server version.
+
+### Deploy
+
+Migration `0014_site_secrets`; nothing to reindex and no new variables. A server without a site admin and
+without `COSMOS_ADMIN_LOGINS` prints a setup code at every start. Changing `COSMOS_SECRET_KEY` makes an App
+stored by the setup unreadable (register it again, or move it to environment variables first). PyPI trusted
+publishing must be configured once for `cosmos-evals` (publisher: this repository, workflow `release.yml`,
+environment `pypi`).

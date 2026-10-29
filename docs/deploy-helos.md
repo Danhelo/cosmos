@@ -25,6 +25,11 @@ Check: `dig +short cosmos.danhelo.com` returns the server IP.
 
 ## 2. GitHub OAuth app
 
+A new server can skip this step: leave `COSMOS_GITHUB_CLIENT_*` and `COSMOS_ADMIN_LOGINS` empty, and the
+first-run setup at `/setup` registers a GitHub App for it and makes you the site admin (see
+[`self-hosting.md`](self-hosting.md#first-run-setup)). `cosmos.danhelo.com` keeps the OAuth app below, set
+by environment variables, which always win over what the setup stores.
+
 1. GitHub → **Settings → Developer settings → OAuth Apps → New OAuth App** (on Daniel's account).
 2. Fill in:
    - Application name: `cosmos`
@@ -112,7 +117,7 @@ build`, a few minutes the first time) and starts the stack. Watch the deployment
 Check from anywhere:
 
 ```bash
-curl -fsS https://cosmos.danhelo.com/healthz      # {"ok":true}
+curl -fsS https://cosmos.danhelo.com/healthz      # {"ok":true,"version":"2.0.0","min_cli":"2.0.0"}
 ```
 
 Enable **Auto Deploy** (General → Advanced) if you want every push to `main` to redeploy; the GitHub App
@@ -199,6 +204,7 @@ redeploys, so the cron entry keeps working; it changes only if the resource is d
 | --- | --- |
 | Logs | Coolify → resource → **Logs** (per service), or `docker logs -f web-<uuid>` |
 | Shell / admin commands | Coolify **Terminal** → `web` → `cosmos reindex`, `cosmos compact`, `cosmos create-admin X` |
+| Which version runs | `curl -fsS https://cosmos.danhelo.com/healthz`, or the user menu; deploy notes per version in `CHANGELOG.md` |
 | Redeploy a fix | push to `main` (auto deploy) or **Redeploy** |
 | Roll back | redeploy an earlier commit (General → set the commit SHA, or revert on `main`) |
 | Disk use | cosmos **Admin** page; on the host `docker system df -v` |
