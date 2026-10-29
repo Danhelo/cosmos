@@ -48,6 +48,14 @@ class Settings(BaseSettings):
     admin_webhook_url: str = ""
     """Optional: gets a JSON message (`{"text": ...}`) for every new project request."""
 
+    smtp_url: str = ""
+    """Optional: `smtps://user:password@host:465` (TLS) or `smtp://user:password@host:587` (STARTTLS) for
+    notification emails; without it (or MAIL_FROM) there are none. The password is never logged."""
+    mail_from: str = ""
+    """The From address of notification emails, e.g. `cosmos <cosmos@example.org>`."""
+    mail_digest_hour: int = Field(7, ge=0, le=23)
+    """The hour (UTC) after which each day's digest email goes out."""
+
     storage: Literal["disk", "s3"] = "disk"
     blob_dir: Path = Path("/data/blobs")
     s3_bucket: str = ""
@@ -113,6 +121,11 @@ class Settings(BaseSettings):
     @property
     def max_log_bytes(self) -> int:
         return self.max_log_mb * 1024 * 1024
+
+    @property
+    def mail_enabled(self) -> bool:
+        """Notification emails are configured (an SMTP server and a From address)."""
+        return bool(self.smtp_url and self.mail_from)
 
     @property
     def default_quota_bytes(self) -> int | None:

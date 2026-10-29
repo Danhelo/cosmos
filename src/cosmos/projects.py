@@ -89,6 +89,9 @@ class ProjectSettings(BaseModel):
     grid: GridSettings | None = None
     """The run page grid of every run in the project; None: the run layout's (Scenario x Condition for
     ma-auto-evals runs, Task x Model for other Inspect logs)."""
+    notify_webhook_url: str | None = Field(None, max_length=500, pattern=r"^https://[^\s/@]+/\S*$")
+    """A Slack or Discord incoming webhook (https) told when a run is ready or failed
+    (docs/specs/08-researcher-ux.md "Notifications"); shown to project admins only."""
 
 
 def project_settings(project: Project) -> ProjectSettings:

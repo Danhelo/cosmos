@@ -154,6 +154,8 @@ def callback(
     if user.disabled:
         db.rollback()
         raise HTTPException(403, "account disabled")
+    if not user.email and isinstance(gh_user.get("email"), str) and "@" in gh_user["email"]:
+        user.email = gh_user["email"][:254]  # their public GitHub email, for notifications; editable
     projects.apply_repo_access(db, user, found)
     projects.accept_invites(db, user)
     opened = projects.project_roles(db, settings, user)

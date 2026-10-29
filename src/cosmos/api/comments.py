@@ -15,7 +15,8 @@ from pydantic import BaseModel, Field
 from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session, joinedload
 
-from cosmos.api.deps import CallerDep, DbSession
+from cosmos import notifications
+from cosmos.api.deps import CallerDep, DbSession, SettingsDep
 from cosmos.api.shapes import comment_json, get_branch, get_run, get_sample
 from cosmos.auth import utcnow
 from cosmos.models import Comment, Project, Run
@@ -128,7 +129,8 @@ def list_comments(
 
 
 @router.post("/api/comments", status_code=201)
-def create_comment(body: CommentCreate, caller: CallerDep, db: DbSession) -> dict:
+def create_comment(body: CommentCreate, caller: CallerDep, db: DbSession, settings: SettingsDep) -> dict:
+    """Post a comment; the people it mentions (`@login`) and those who wrote in its thread are notified."""
     text = body.body.strip()
     if not text:
         raise HTTPException(400, "comment body is empty")
@@ -142,6 +144,8 @@ def create_comment(body: CommentCreate, caller: CallerDep, db: DbSession) -> dic
         body=text,
     )
     db.add(comment)
+    db.flush()
+    notifications.comment_posted(db, settings, comment, run)
     db.commit()
     db.refresh(comment)
     return comment_json(comment, run.slug, run.project.slug)

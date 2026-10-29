@@ -1,4 +1,6 @@
-"""Full-text search over message content (Postgres `websearch_to_tsquery`).
+"""Full-text search over message content (Postgres `websearch_to_tsquery`), narrowed by run, scenario,
+condition, author (an agent's own words, the auditor writing as an agent, or the auditor), agent and message
+kind (docs/specs/08-researcher-ux.md "Saved searches").
 
 Transcripts only (chat and channel messages): the agents' own conversations repeat what they were sent, so
 they would list every post once per reader.
@@ -9,10 +11,11 @@ wrapped in U+0001 ... U+0002, so the client can mark them without rendering HTML
 
 from __future__ import annotations
 
-from typing import Annotated
+from dataclasses import dataclass
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Query
-from sqlalchemy import Text, cast, func, literal, literal_column, select
+from sqlalchemy import ColumnElement, Select, Text, cast, func, literal, literal_column, or_, select
 
 from cosmos.api.deps import CallerDep, DbSession
 from cosmos.api.shapes import message_json
@@ -27,6 +30,59 @@ HEADLINE_OPTIONS = (
 )
 
 
+AuthorFilter = Literal["agent", "auditor-as", "auditor"]
+KindFilter = Literal["chat", "channel"]
+
+
+@dataclass(frozen=True)
+class MessageFilters:
+    """What a message search can be narrowed by besides its words (saved searches store the same)."""
+
+    run: str | None = None
+    scenario: str | None = None
+    condition: str | None = None
+    author: AuthorFilter | None = None
+    """`agent`: the agents' own words; `auditor-as`: the auditor writing as an agent; `auditor`: the auditor."""
+    agent: str | None = None
+    """The agent who wrote the message (its chat) or posted it (its channel)."""
+    kind: KindFilter | None = None
+
+
+def author_clause(author: AuthorFilter) -> ColumnElement[bool]:
+    if author == "auditor":
+        return Message.author == "auditor"
+    return Message.author.startswith(f"{author}:", autoescape=True)
+
+
+def message_matches(project_ids: list[int], q: str, filters: MessageFilters) -> Select:
+    """The ids of the live transcript messages in `project_ids` that match `q` and `filters` (joined to their
+    sample and run)."""
+    clauses: list[ColumnElement[bool]] = [
+        Run.deleted_at.is_(None),
+        Run.project_id.in_(project_ids),
+        Message.kind != "agent",
+        Message.tsv.op("@@")(func.websearch_to_tsquery(TSV_CONFIG, q)),
+    ]
+    if filters.run:
+        clauses.append(Run.slug == filters.run)
+    if filters.scenario:
+        clauses.append(Sample.scenario == filters.scenario)
+    if filters.condition:
+        clauses.append(Sample.condition == filters.condition)
+    if filters.author:
+        clauses.append(author_clause(filters.author))
+    if filters.agent:
+        clauses.append(or_(Message.agent == filters.agent, Message.sender == filters.agent))
+    if filters.kind:
+        clauses.append(Message.kind == filters.kind)
+    return (
+        select(Message.id)
+        .join(Sample, Sample.id == Message.sample_fk)
+        .join(Run, Run.id == Sample.run_id)
+        .where(*clauses)
+    )
+
+
 @router.get("/api/search")
 def search(
     caller: CallerDep,
@@ -34,25 +90,19 @@ def search(
     q: str = "",
     project: str | None = None,
     run: str | None = None,
+    scenario: str | None = None,
+    condition: str | None = None,
+    author: AuthorFilter | None = None,
+    agent: str | None = None,
+    kind: KindFilter | None = None,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
 ) -> dict:
     ids = caller.scope(project)
     if not q.strip():
         return {"items": [], "total": 0, "limit": limit}
     tsquery = func.websearch_to_tsquery(TSV_CONFIG, q)
-    matches = (
-        select(Message.id)
-        .join(Sample, Sample.id == Message.sample_fk)
-        .join(Run, Run.id == Sample.run_id)
-        .where(
-            Run.deleted_at.is_(None),
-            Run.project_id.in_(ids),
-            Message.kind != "agent",
-            Message.tsv.op("@@")(tsquery),
-        )
-    )
-    if run:
-        matches = matches.where(Run.slug == run)
+    filters = MessageFilters(run, scenario, condition, author, agent or None, kind)
+    matches = message_matches(ids, q, filters)
     total = db.scalar(select(func.count()).select_from(matches.subquery()))
     top = (
         matches.add_columns(func.ts_rank(Message.tsv, tsquery).label("rank"), Run.created_at)

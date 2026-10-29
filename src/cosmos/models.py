@@ -24,7 +24,7 @@ from sqlalchemy import (
     func,
     text,
 )
-from sqlalchemy.dialects.postgresql import JSONB, TSVECTOR
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB, TSVECTOR
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 SITE_ROLES = ("user", "site_admin")
@@ -38,6 +38,16 @@ MESSAGE_KINDS = ("chat", "channel", "agent")
 AUDITOR_TURN_KINDS = ("auditor", "seat")
 COMMENT_TARGETS = ("run", "sample", "branch", "message")
 JOB_STATUSES = ("queued", "running", "done", "failed")
+NOTIFICATION_KINDS = (
+    "mention",
+    "reply",
+    "run_ready",
+    "regression",
+    "feedback_status",
+    "highlight_confirmed",
+    "saved_search",
+)
+NOTIFICATION_CHANNELS = ("web", "email")
 
 # Text search configuration of `messages.tsv`; query it with websearch_to_tsquery('english', q).
 TSV_CONFIG = "english"
@@ -85,6 +95,9 @@ class User(Base):
     access_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = _created()
     disabled: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
+    email: Mapped[str | None] = mapped_column(Text)
+    """Where notification emails go: the GitHub account's public email at first login, or what the user set
+    on their notification settings."""
 
 
 class ApiToken(Base):
@@ -467,3 +480,109 @@ class Job(Base):
     created_at: Mapped[datetime] = _created()
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class ProjectTag(Base):
+    """A tag of the project's highlight vocabulary (`auditor-leak`, `realism-break`, ...), with its colour."""
+
+    __tablename__ = "project_tags"
+
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), primary_key=True)
+    tag: Mapped[str] = mapped_column(Text, primary_key=True)
+    color: Mapped[str] = mapped_column(Text, server_default="gray")
+    description: Mapped[str] = mapped_column(Text, server_default="")
+
+
+class Highlight(Base):
+    """A quote from a transcript saved with tags and a note: the raw material of a write-up
+    (docs/specs/08-researcher-ux.md "Highlights board").
+
+    It points at messages `seq_from` to `seq_to` of a branch; `quote_start`/`quote_end` locate the quote in
+    the content of `seq_from` when it was found there verbatim. A person's highlight is confirmed by its
+    author at once; one proposed by an agent or an MCP client (`author_agent_id`, `via`) waits for a person
+    to confirm it (`confirmed_by` NULL until then).
+    """
+
+    __tablename__ = "highlights"
+    __table_args__ = (
+        Index("ix_highlights_sample_id_branch_key", "sample_id", "branch_key"),
+        Index("ix_highlights_tags", "tags", postgresql_using="gin"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    run_id: Mapped[int] = mapped_column(ForeignKey("runs.id", ondelete="CASCADE"), index=True)
+    sample_id: Mapped[int] = mapped_column(ForeignKey("samples.id", ondelete="CASCADE"))
+    branch_key: Mapped[str] = mapped_column(Text)
+    seq_from: Mapped[int] = mapped_column(Integer)
+    seq_to: Mapped[int] = mapped_column(Integer)
+    message_kind: Mapped[str] = mapped_column(_enum("message_kind", MESSAGE_KINDS), server_default="chat")
+    """The view `seq_from` is in, so a link opens the right one (also once the run's messages are compacted)."""
+    agent: Mapped[str | None] = mapped_column(Text)
+    """Whose own conversation `seq_from` is in (`message_kind` agent)."""
+    quote: Mapped[str] = mapped_column(Text, server_default="")
+    quote_start: Mapped[int | None] = mapped_column(Integer)
+    quote_end: Mapped[int | None] = mapped_column(Integer)
+    tags: Mapped[list[str]] = mapped_column(ARRAY(Text), server_default=text("'{}'::text[]"))
+    note: Mapped[str] = mapped_column(Text, server_default="")
+    author_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    author_agent_id: Mapped[int | None] = mapped_column(Integer)
+    """The agent that proposed it (docs/specs/05-agents.md); its foreign key comes with the `agents` table."""
+    via: Mapped[str | None] = mapped_column(Text)
+    """The MCP client or agent runner it came through, when not the web app."""
+    confirmed_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    created_at: Mapped[datetime] = _created()
+    updated_at: Mapped[datetime] = _created()
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    author: Mapped[User | None] = relationship(foreign_keys=[author_id])
+    confirmer: Mapped[User | None] = relationship(foreign_keys=[confirmed_by])
+
+
+class Notification(Base):
+    """Something a user should know about: a mention, a reply, their run is ready, ... (see `cosmos.notifications`)."""
+
+    __tablename__ = "notifications"
+    __table_args__ = (Index("ix_notifications_user_id_created_at", "user_id", "created_at"),)
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    project_id: Mapped[int | None] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    """NULL for notifications that belong to no project (a feedback report's status)."""
+    kind: Mapped[str] = mapped_column(_enum("notification_kind", NOTIFICATION_KINDS))
+    payload: Mapped[dict[str, Any]] = mapped_column(server_default=text("'{}'::jsonb"))
+    url: Mapped[str] = mapped_column(Text, server_default="")
+    """Path in the web app (`/samples/12?branch=branch-0#msg-3`)."""
+    created_at: Mapped[datetime] = _created()
+    read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    emailed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class NotificationPref(Base):
+    """A user's choice for one kind on one channel; without a row the default applies
+    (`cosmos.notifications.DEFAULT_PREFS`)."""
+
+    __tablename__ = "notification_prefs"
+
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    kind: Mapped[str] = mapped_column(_enum("notification_kind", NOTIFICATION_KINDS), primary_key=True)
+    channel: Mapped[str] = mapped_column(
+        _enum("notification_channel", NOTIFICATION_CHANNELS), primary_key=True
+    )
+    enabled: Mapped[bool] = mapped_column(Boolean)
+
+
+class SavedSearch(Base):
+    """A user's search in a project, run again by the worker on each new run when `notify` is set."""
+
+    __tablename__ = "saved_searches"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(Text)
+    query: Mapped[dict[str, Any]] = mapped_column(server_default=text("'{}'::jsonb"))
+    notify: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
+    last_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    """When the worker last ran it against a new run."""
+    created_at: Mapped[datetime] = _created()
