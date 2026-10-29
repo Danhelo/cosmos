@@ -154,6 +154,10 @@ def test_missing_blob_fails_cleanly(uploader_client: TestClient, upload_run, set
         run = run_row(db, slug)
     assert run.status == "failed" and "FileNotFoundError" in run.error
     assert db.scalar(select(Job.attempts).where(Job.run_id == run.id)) == 3
+    # its uploader hears of it once, when it failed for good (not at the retried attempts)
+    failed = uploader_client.get("/api/notifications").json()["items"]
+    assert [(n["kind"], n["payload"]["status"]) for n in failed] == [("run_ready", "failed")]
+    assert "FileNotFoundError" in failed[0]["payload"]["error"]
 
 
 def test_reindex(uploader_client: TestClient, upload_run, settings: Settings, db):

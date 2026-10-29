@@ -105,6 +105,27 @@ def test_callback_with_repo_access_creates_session(repo_client: TestClient, db, 
     assert member.source == "repo" and member.role == "uploader" and member.checked_at is not None
 
 
+def test_callback_keeps_the_public_github_email_for_notifications(repo_client: TestClient, db):
+    """The first login stores the account's public email (where notification emails go); later logins
+    leave the address the user chose alone."""
+    for email, expected in (
+        ("octo@example.org", "octo@example.org"),
+        ("new@example.org", "chosen@example.org"),
+    ):
+        state = start_login(repo_client)
+        with respx.mock() as router:
+            mock_github(router)
+            router.get(f"{API}/user").respond(json={"login": "octo", "id": 42, "name": None, "email": email})
+            response = repo_client.get(
+                "/auth/callback", params={"code": "c", "state": state}, follow_redirects=False
+            )
+        assert response.status_code == 302, response.text
+        user = db.scalar(select(User).where(User.login == "octo").execution_options(populate_existing=True))
+        assert user.email == expected
+        user.email = "chosen@example.org"
+        db.commit()
+
+
 def test_callback_without_any_project_is_refused_when_only_admins_create_projects(make_app, admin_mode, db):
     with TestClient(make_app(admin_mode)) as client:
         state = start_login(client)

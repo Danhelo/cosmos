@@ -169,3 +169,48 @@ def test_ingest_adapters_migration_round_trip(engine: Engine, pg_url: str):
         scratch.dispose()
         with admin.connect() as conn:
             conn.execute(text(f"DROP DATABASE IF EXISTS {name}"))
+
+
+def test_researcher_ux_migration_round_trip(engine: Engine, pg_url: str):
+    """0013 adds the highlights, notifications and saved searches tables and `users.email`; its downgrade
+    takes them and their enum types away again."""
+    name = "cosmos_migration_0013"
+    admin = engine.execution_options(isolation_level="AUTOCOMMIT")
+    try:
+        with admin.connect() as conn:
+            conn.execute(text(f"DROP DATABASE IF EXISTS {name}"))
+            conn.execute(text(f"CREATE DATABASE {name}"))
+    except DBAPIError as exc:
+        pytest.skip(f"cannot create a scratch database: {type(exc.orig).__name__}")
+    url = make_url(pg_url).set(database=name).render_as_string(hide_password=False)
+    scratch = create_engine(url)
+    tables = {"highlights", "project_tags", "notifications", "notification_prefs", "saved_searches"}
+
+    def state() -> tuple[set[str], bool, set[str]]:
+        with scratch.connect() as conn:
+            found = set(
+                conn.execute(text("SELECT tablename FROM pg_tables WHERE schemaname = 'public'")).scalars()
+            )
+            email = conn.execute(
+                text(
+                    "SELECT 1 FROM information_schema.columns WHERE table_name = 'users' AND column_name = 'email'"
+                )
+            ).first()
+            types = set(
+                conn.execute(
+                    text("SELECT typname FROM pg_type WHERE typtype = 'e' AND typname LIKE 'notification_%'")
+                ).scalars()
+            )
+        return found & tables, email is not None, types
+
+    try:
+        migrations.upgrade(url)
+        assert state() == (tables, True, {"notification_kind", "notification_channel"})
+        migrations.downgrade(url, "0006")
+        assert state() == (set(), False, set())
+        migrations.upgrade(url)
+        assert state()[0] == tables
+    finally:
+        scratch.dispose()
+        with admin.connect() as conn:
+            conn.execute(text(f"DROP DATABASE IF EXISTS {name}"))
