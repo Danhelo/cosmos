@@ -19,7 +19,7 @@ from fastapi import APIRouter, HTTPException, Query, Response
 from sqlalchemy import Select, func, select
 from sqlalchemy.orm import Session
 
-from cosmos.api.deps import BlobStoreDep, CallerDep, DbSession
+from cosmos.api.deps import BlobStoreDep, CallerDep, DbSession, SettingsDep
 from cosmos.api.shapes import (
     auditor_turn_json,
     branch_summary,
@@ -30,8 +30,10 @@ from cosmos.api.shapes import (
     message_json,
     sample_summary,
 )
+from cosmos.config import Settings
 from cosmos.ingest.load import RehydrateError, clean_json, rehydrate_sample
 from cosmos.ingest.parse import read_sample_store
+from cosmos.logfiles import read_whole
 from cosmos.models import AuditorTurn, Blob, Branch, Intervention, Message, RunFile, Sample
 from cosmos.scan import scan_text
 from cosmos.storage import BlobStore, fetch_blob
@@ -48,12 +50,12 @@ TRANSCRIPT_KINDS = ("chat", "channel")
 """What a branch's transcript holds: an agent's own conversation is asked for by name (`kind=agent`)."""
 
 
-def _restore(db: Session, store: BlobStore, sample: Sample, *, required: bool) -> None:
+def _restore(db: Session, store: BlobStore, settings: Settings, sample: Sample, *, required: bool) -> None:
     """Re-parse a compacted sample's messages; with `required`, failure is a 409."""
     if not sample.compacted:
         return
     try:
-        rehydrate_sample(db, store, sample.id)
+        rehydrate_sample(db, store, sample.id, max_log_bytes=settings.max_log_bytes)
     except RehydrateError as exc:
         log.warning("could not restore compacted sample %s: %s", sample.id, exc)
         if required:
@@ -64,9 +66,11 @@ def _restore(db: Session, store: BlobStore, sample: Sample, *, required: bool) -
 
 
 @router.get("/api/samples/{sample_id}")
-def sample_detail(sample_id: int, caller: CallerDep, db: DbSession, store: BlobStoreDep) -> dict:
+def sample_detail(
+    sample_id: int, caller: CallerDep, db: DbSession, store: BlobStoreDep, settings: SettingsDep
+) -> dict:
     sample, run = get_sample(db, sample_id, caller)
-    _restore(db, store, sample, required=False)
+    _restore(db, store, settings, sample, required=False)
     branches = db.scalars(select(Branch).where(Branch.sample_id == sample.id).order_by(Branch.idx)).all()
     counts = dict(
         db.execute(
@@ -101,20 +105,26 @@ def sample_timelines(sample_id: int, caller: CallerDep, db: DbSession) -> dict:
 
 @router.get("/api/samples/{sample_id}/store")
 def sample_store_value(
-    sample_id: int, key: str, caller: CallerDep, db: DbSession, store: BlobStoreDep
+    sample_id: int, key: str, caller: CallerDep, db: DbSession, store: BlobStoreDep, settings: SettingsDep
 ) -> Response:
     """One value of the sample's Inspect store, read from its stored log: raw JSON, at most 1 MB, never one
     that matches a secret pattern."""
     sample, _run = get_sample(db, sample_id, caller)
     if key not in (sample.store_keys or []):
         raise HTTPException(404, f"store key {key!r} not found")
-    storage_key = db.scalar(
-        select(Blob.storage_key)
+    stored = db.execute(
+        select(Blob.storage_key, Blob.size)
         .join(RunFile, RunFile.sha256 == Blob.sha256)
         .where(RunFile.run_id == sample.run_id, RunFile.path == sample.eval_file)
-    )
-    if storage_key is None:
+    ).first()
+    if stored is None or stored.storage_key is None:
         raise HTTPException(404, "the log of this sample is not stored")
+    storage_key = stored.storage_key
+    if read_whole(sample.eval_file or "") and stored.size > settings.max_log_bytes:
+        raise HTTPException(
+            413,
+            f"the log of this sample is over {settings.max_log_mb} MB (COSMOS_MAX_LOG_MB); it is not read",
+        )
     try:
         with tempfile.TemporaryDirectory(dir=store.staging_dir(), prefix="store-") as tmp:
             path = Path(tmp) / Path(sample.eval_file or "log.eval").name
@@ -152,6 +162,7 @@ def branch_messages(
     caller: CallerDep,
     db: DbSession,
     store: BlobStoreDep,
+    settings: SettingsDep,
     kind: Kind | None = None,
     agent: str | None = None,
     offset: Annotated[int, Query(ge=0)] = 0,
@@ -159,7 +170,7 @@ def branch_messages(
 ) -> dict:
     sample, _run = get_sample(db, sample_id, caller)
     get_branch(db, sample, key)
-    _restore(db, store, sample, required=True)
+    _restore(db, store, settings, sample, required=True)
     query = _messages(sample, key, kind, agent)
     total = db.scalar(select(func.count()).select_from(query.subquery()))
     rows = db.scalars(query.order_by(Message.seq, Message.id).offset(offset).limit(limit))
@@ -278,6 +289,7 @@ def branch_diff(
     caller: CallerDep,
     db: DbSession,
     store: BlobStoreDep,
+    settings: SettingsDep,
     a: str | None = None,
     b: str | None = None,
     kind: DiffKind = "channel",
@@ -291,7 +303,7 @@ def branch_diff(
     for key in (a, b):
         if key not in branches:
             raise HTTPException(404, f"branch {key} not found")
-    _restore(db, store, sample, required=True)
+    _restore(db, store, settings, sample, required=True)
     left = db.scalars(_messages(sample, a, kind).order_by(Message.seq, Message.id)).all()
     right = db.scalars(_messages(sample, b, kind).order_by(Message.seq, Message.id)).all()
     rows = diff_rows(list(left), list(right))

@@ -3,17 +3,22 @@ values and the run filters (docs/SPEC.md "v2: Inspect ingest and adapters")."""
 
 from __future__ import annotations
 
+import hashlib
 from dataclasses import dataclass
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
+from conftest import dev_login
 from fastapi.testclient import TestClient
-from sqlalchemy import select, update
+from inspect_ai.log import read_eval_log, write_eval_log
+from sqlalchemy import func, select, update
 
 from cosmos.api import samples as samples_api
+from cosmos.auth import utcnow
 from cosmos.config import Settings
-from cosmos.models import Message, Sample
-from cosmos.worker import run_worker
+from cosmos.models import Message, Run, Sample
+from cosmos.worker import compact, run_worker
 
 FIXTURES = Path(__file__).parent / "fixtures"
 SWARM_LOG = next((FIXTURES / "swarm").glob("*.eval"))
@@ -159,3 +164,64 @@ def test_agent_rows_are_stored_on_the_chat_branch(runs: Runs, db):
         ).all()
     )
     assert kinds == {"chat": "branch-0", "agent": "branch-0"}
+
+
+# ------------------------------------------------------------------ .json logs and COSMOS_MAX_LOG_MB
+@pytest.fixture
+def json_log(tmp_path: Path) -> Path:
+    """The swarm log in Inspect's .json format (read whole, so its size is what the log cap measures)."""
+    path = tmp_path / "swarm.json"
+    write_eval_log(read_eval_log(str(SWARM_LOG)), str(path), format="json")
+    return path
+
+
+def capped_client(make_app, settings: Settings) -> TestClient:
+    """An uploader on a server whose COSMOS_MAX_LOG_MB every .json log is over."""
+    client = TestClient(make_app(settings.model_copy(update={"max_log_mb": 0})))
+    dev_login(client, "uli")
+    return client
+
+
+def test_json_log_over_the_cap_is_refused_at_announce(make_app, settings: Settings, json_log: Path):
+    client = capped_client(make_app, settings)
+    data = json_log.read_bytes()
+    body = {"files": [{"path": json_log.name, "sha256": hashlib.sha256(data).hexdigest(), "size": len(data)}]}
+    response = client.post("/api/uploads", json=body)
+    assert response.status_code == 413
+    assert "swarm.json" in response.json()["detail"] and "0 MB" in response.json()["detail"]
+
+
+def test_json_log_over_the_cap_is_not_parsed(
+    uploader_client: TestClient, upload_run, settings: Settings, json_log: Path, db
+):
+    slug = upload_run(uploader_client, json_log, {})
+    run_worker(settings.model_copy(update={"max_log_mb": 0}), once=True)
+    db.expire_all()
+    run = db.scalar(select(Run).where(Run.slug == slug))
+    assert run.status == "failed" and "COSMOS_MAX_LOG_MB" in run.error and "swarm.json" in run.error
+    assert db.scalar(select(func.count()).select_from(Sample).where(Sample.run_id == run.id)) == 0
+
+
+def test_json_log_over_the_cap_is_not_read_again_by_the_web_server(
+    uploader_client: TestClient, upload_run, make_app, settings: Settings, json_log: Path, db
+):
+    """A .json log parsed before the cap was lowered: its store and its compacted messages are not read."""
+    slug = upload_run(uploader_client, json_log, {})
+    run_worker(settings, once=True)
+    run = get(uploader_client, f"/api/runs/{slug}")
+    assert run["status"] == "ready" and len(run["samples"]) == 2
+    sample = next(s for s in run["samples"] if s["sample_id"] == "answer")
+    path = f"/api/samples/{sample['id']}/store"
+    assert uploader_client.get(path, params={"key": "inspect_swarm:ledger"}).status_code == 200
+
+    capped = capped_client(make_app, settings)
+    refused = capped.get(path, params={"key": "inspect_swarm:ledger"})
+    assert refused.status_code == 413 and "COSMOS_MAX_LOG_MB" in refused.json()["detail"]
+
+    compact(settings, now=utcnow() + timedelta(days=settings.retention_days + 1))
+    detail = capped.get(f"/api/samples/{sample['id']}")
+    assert detail.status_code == 200 and detail.json()["compacted"] is True
+    messages = capped.get(f"/api/samples/{sample['id']}/branches/branch-0/messages")
+    assert messages.status_code == 409 and "COSMOS_MAX_LOG_MB" in messages.json()["detail"]
+    restored = uploader_client.get(f"/api/samples/{sample['id']}/branches/branch-0/messages")
+    assert restored.status_code == 200 and restored.json()["total"] > 0

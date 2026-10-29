@@ -157,7 +157,8 @@ tokens. Dev login is always refused on an https URL.
 The server answers only to the host in `COSMOS_PUBLIC_URL` (and `localhost`); add other names to
 `COSMOS_ALLOWED_HOSTS`. Cookie-authenticated POST/PUT/PATCH/DELETE requests must come from the same
 origin. Responses are gzip-compressed by the app itself, so a proxy does not need its own compression.
-`COSMOS_MAX_LOG_MB` (default 512) caps the uncompressed size of one `.eval` log.
+`COSMOS_MAX_LOG_MB` (default 512) caps the uncompressed size of one log: a `.eval` by what its members expand
+to, a `.json` file (read whole) by its size.
 An upload that receives nothing for `COSMOS_STALE_UPLOAD_HOURS` (default 24) is treated as abandoned: the
 worker soft-deletes it (it checks hourly, so no cron is needed for that). Before then the runs list marks it
 "stalled" once nothing has arrived for an hour; its uploader can resume it by running the same

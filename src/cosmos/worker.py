@@ -29,6 +29,7 @@ from cosmos.config import Settings
 from cosmos.db import make_engine, make_sessionmaker
 from cosmos.ingest.load import compact_samples, load_run
 from cosmos.ingest.parse import ParsedRun, parse_run_dir
+from cosmos.logfiles import read_whole
 from cosmos.models import Blob, Commit, Job, Project, Run, RunFile, Sample
 from cosmos.scan import TooLarge, scan_file, zip_declared_size
 from cosmos.storage import BlobStore, fetch_blob, make_blob_store
@@ -76,8 +77,8 @@ def materialize_run(
 
     Every file must have passed the secret scan (blobs stored before scanning covered `.eval` logs
     are scanned here), and no log may expand to more than `max_log_bytes`: the parser reads a `.eval`
-    one sample at a time, but a single huge sample (or a `.json` log, read whole) would still kill the
-    worker instead of failing the run.
+    one sample at a time, but a single huge sample (or a `.json` file, read whole, whose size is
+    therefore its uncompressed size) would still kill the worker instead of failing the run.
     """
     rows = db.execute(
         select(RunFile.path, Blob)
@@ -103,6 +104,8 @@ def materialize_run(
 
 def _check_file(path: str, local: Path, blob: Blob, max_log_bytes: int | None) -> None:
     try:
+        if max_log_bytes is not None and read_whole(path) and (size := local.stat().st_size) > max_log_bytes:
+            raise TooLarge(f"is {size} bytes, more than {max_log_bytes}, and a .json file is read whole")
         if blob.scanned_at is None:
             if (hit := scan_file(local, max_unzipped=max_log_bytes)) is not None:
                 raise SecretFound(f"{path}: contains a secret matching {hit.describe()}; not loaded")

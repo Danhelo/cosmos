@@ -56,7 +56,8 @@ class Settings(BaseSettings):
 
     retention_days: int = 90
     max_log_mb: int = 512
-    """Largest uncompressed size of one `.eval` log: bigger uploads are refused, and never parsed."""
+    """Largest uncompressed size of one log (a `.eval`'s members; a `.json` file's bytes, as it is read whole):
+    bigger uploads are refused, and never parsed."""
     stale_upload_hours: int = Field(24, ge=1, le=24 * 365 * 10)
     """An upload still `uploading` with nothing received for this long is abandoned and soft-deleted."""
     disk_warn_pct: float = 70.0

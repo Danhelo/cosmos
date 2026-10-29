@@ -23,6 +23,12 @@ SPEC_MEMBERS = ("_journal/start.json", "header.json")
 """`.eval` members holding the eval spec, smallest first."""
 
 
+def read_whole(path: str | Path) -> bool:
+    """Whether cosmos reads a stored file whole: any ``.json`` (an Inspect log, results or findings), unlike
+    a ``.eval``, which is read one sample at a time. Its size is what ``COSMOS_MAX_LOG_MB`` caps."""
+    return str(path).lower().endswith(".json")
+
+
 def is_log(path: Path) -> bool:
     """Whether a file is an Inspect log: any ``.eval``, and a ``.json`` that starts like one."""
     suffix = path.suffix.lower()

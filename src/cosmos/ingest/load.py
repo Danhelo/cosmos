@@ -24,6 +24,7 @@ from sqlalchemy import delete, insert, select, update
 from sqlalchemy.orm import Session
 
 from cosmos.ingest.parse import ParsedBranch, ParsedMessage, ParsedRun, ParsedSample, parse_eval_file
+from cosmos.logfiles import read_whole
 from cosmos.models import AuditorTurn, Blob, Branch, Intervention, Message, Run, RunFile, Sample
 from cosmos.storage import BlobStore, fetch_blob
 
@@ -379,14 +380,16 @@ class RehydrateError(Exception):
     """The stored `.eval` of a compacted sample could not be re-parsed."""
 
 
-def rehydrate_sample(db: Session, store: BlobStore, sample_id: int) -> bool:
+def rehydrate_sample(
+    db: Session, store: BlobStore, sample_id: int, *, max_log_bytes: int | None = None
+) -> bool:
     """Restore the message rows of a compacted sample (and its compacted siblings in the same `.eval`).
 
     Commits when it restored the sample; returns False when it was not compacted. Any failure rolls
-    back and raises `RehydrateError`.
+    back and raises `RehydrateError`, as does a `.json` log over `max_log_bytes` (it would be read whole).
     """
     try:
-        return _rehydrate(db, store, sample_id)
+        return _rehydrate(db, store, sample_id, max_log_bytes)
     except RehydrateError:
         db.rollback()
         raise
@@ -395,7 +398,7 @@ def rehydrate_sample(db: Session, store: BlobStore, sample_id: int) -> bool:
         raise RehydrateError(f"{type(exc).__name__}: {exc}") from exc
 
 
-def _rehydrate(db: Session, store: BlobStore, sample_id: int) -> bool:
+def _rehydrate(db: Session, store: BlobStore, sample_id: int, max_log_bytes: int | None) -> bool:
     sample = db.scalar(
         select(Sample)
         .where(Sample.id == sample_id)
@@ -412,13 +415,16 @@ def _rehydrate(db: Session, store: BlobStore, sample_id: int) -> bool:
             .with_for_update()
         )
     )
-    storage_key = db.scalar(
-        select(Blob.storage_key)
+    stored = db.execute(
+        select(Blob.storage_key, Blob.size)
         .join(RunFile, RunFile.sha256 == Blob.sha256)
         .where(RunFile.run_id == sample.run_id, RunFile.path == sample.eval_file)
-    )
-    if storage_key is None:
+    ).first()
+    if stored is None or stored.storage_key is None:
         raise RehydrateError(f"the log {sample.eval_file} of this sample is not stored")
+    storage_key = stored.storage_key
+    if max_log_bytes is not None and read_whole(sample.eval_file or "") and stored.size > max_log_bytes:
+        raise RehydrateError(f"the log {sample.eval_file} is over COSMOS_MAX_LOG_MB; it is not read")
     with tempfile.TemporaryDirectory(dir=store.staging_dir(), prefix="rehydrate-") as tmp:
         path = Path(tmp) / Path(sample.eval_file or "log.eval").name
         fetch_blob(store, storage_key, path)

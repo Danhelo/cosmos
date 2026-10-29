@@ -33,6 +33,7 @@ from cosmos.api.deps import BlobStoreDep
 from cosmos.auth import SettingsDep, UploadCaller, utcnow
 from cosmos.config import Settings
 from cosmos.db import DbSession
+from cosmos.logfiles import read_whole
 from cosmos.models import Blob, Commit, Project, Run, RunFile
 from cosmos.projects import Caller, effective_quota, has_role, usage_bytes
 from cosmos.scan import Hit, TooLarge, scan_file, scan_text, secret_like_name
@@ -340,6 +341,12 @@ def create_upload(
         path = check_path(entry.path)
         if path in files:
             raise HTTPException(400, f"duplicate path {path}")
+        if read_whole(path) and entry.size > settings.max_log_bytes:
+            raise HTTPException(
+                413,
+                f"{path}: {entry.size} bytes; this server parses logs up to {settings.max_log_mb} MB "
+                "uncompressed, and a .json file is read whole",
+            )
         files[path] = entry
 
     sizes: dict[str, int] = {}

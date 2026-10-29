@@ -158,7 +158,7 @@ upload endpoints. Errors: `{"detail": str}` with proper status.
 | GET/POST `/api/comments` | GET `?target_type=&target_id=`, `?run=` or `?sample=<id>` (the sample's own, its branches' and their messages' comments); POST `{target_type,target_id,body}` | Comment / `{items:[Comment]}` |
 | PATCH/DELETE `/api/comments/{id}` | own or admin | Comment / 204 |
 | GET/POST `/api/tokens`; DELETE `/api/tokens/{id}` | POST `{name, scope}` | POST returns `{token}` once |
-| POST `/api/uploads` (uploader or upload-token) | `{manifest:{sha?,branch?,pr?,name?,...}, files:[{path,sha256,size}]}` | `{run_slug, missing:[sha256], url, resumed}` creates run status `uploading` (201), or resumes the caller's still `uploading` run with the same manifest and files (200, `resumed: true`) |
+| POST `/api/uploads` (uploader or upload-token) | `{manifest:{sha?,branch?,pr?,name?,...}, files:[{path,sha256,size}]}` | `{run_slug, missing:[sha256], url, resumed}` creates run status `uploading` (201), or resumes the caller's still `uploading` run with the same manifest and files (200, `resumed: true`); 413 for a `.json` file over `COSMOS_MAX_LOG_MB` |
 | PUT `/api/uploads/{slug}/blobs/{sha256}` | raw body | 204 (verifies hash, refuses key patterns in json, refuses at disk >= refuse pct); a blob stored already is a no-op 204, also once the run is finished |
 | POST `/api/uploads/{slug}/finish` | | `{run_slug, status:'queued', url}` enqueues parse job; 409 if blobs missing |
 | GET `/api/admin/stats` (admin) | | `{runs, blobs_bytes, disk:{total,used,free,pct}, projected_months_to_warn, per_run:[{slug,bytes}]}` |
@@ -305,7 +305,10 @@ Additions:
   Blobs reused through dedup or uploaded before scanning existed (`scanned_at IS NULL`) are scanned at
   `finish` and by the worker; a hit fails the run without loading it.
 - **Size cap**: `COSMOS_MAX_LOG_MB` (default 512): a larger uncompressed `.eval` is refused at upload (413)
-  and never parsed.
+  and never parsed. A `.json` file (an Inspect log in v2, or results and findings) is read whole, so its own
+  size is capped: `POST /api/uploads` answers 413 when it announces a bigger one, the worker fails a run
+  that holds one (stored before the cap was lowered), and the web server reads neither the store values nor
+  the compacted messages of a sample whose `.json` log is over it.
 - **Jobs**: `requeue_stale` fails a stale job that reached `MAX_ATTEMPTS` (its run becomes `failed`, or keeps
   `ready` with `reindex_error`) instead of requeueing it forever.
 - **Abandoned uploads** (v1.1): a run's upload activity is its announce or latest resume (`created_at`) and each blob it receives
@@ -592,7 +595,8 @@ behaviour.
   eval's `metadata.cosmos = {scenario, condition}` says otherwise.
 - **Per-sample reading**: a `.eval` is read header first, then one sample at a time
   (`read_eval_log_sample`), so memory is bounded by the largest sample; a `.json` log and an unfinished
-  `.eval` without sample summaries are read whole. `COSMOS_MAX_LOG_MB` still caps a log.
+  `.eval` without sample summaries are read whole. `COSMOS_MAX_LOG_MB` still caps a log: a `.eval` by its
+  uncompressed size, a `.json` by its size (see "Size cap").
 - **`ParsedSample` gains**: `adapters [{name, version}]`; `facets {task, model, model_roles, solver, tags,
   task_args, eval_set_id, run_id}` (`task_args` over 4 KB becomes `{truncated: true}`); `agent_messages`
   (`ParsedMessage` with `kind = "agent"` and `agent`); `panels [{adapter, key, title, data}]` (a panel whose
@@ -648,10 +652,10 @@ behaviour.
   `kind=agent` without `agent` returns every agent's. `BranchSummary.messages` counts the transcript only.
   The diff endpoint's `kind` stays `chat|channel`.
 - `GET /api/samples/{id}/store?key=` (any member of the sample's project; 404 for anyone else, as for every
-  sample endpoint): one value of the sample's Inspect store, read from
-  its stored log, as raw JSON. 404 for a key not in `store_keys` or not in the log (or no stored log), 409 when
-  the log cannot be read, 413 over 1 MB, 403 when the value matches a secret pattern (the detail names the
-  pattern, never the match), 422 without `key`.
+  sample endpoint): one value of the sample's Inspect store, read from its stored log, as raw JSON. 404 for a
+  key not in `store_keys` or not in the log (or no stored log), 409 when the log cannot be read, 413 over 1 MB
+  (or when the log is a `.json` over `COSMOS_MAX_LOG_MB`), 403 when the value matches a secret pattern (the
+  detail names the pattern, never the match), 422 without `key`.
 - `GET /api/runs` adds `?adapter=` (runs with a sample read by it), `?task=` and `?model=` (runs with a
   sample of that task or model; the model matches the full name or the short one, `alpha` for
   `mockllm/alpha`). They combine with `?project=` like every other filter.
