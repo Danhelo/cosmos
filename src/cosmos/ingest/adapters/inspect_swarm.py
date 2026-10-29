@@ -1,24 +1,35 @@
 """inspect_swarm (Meridian): a swarm of members replaces the task's solver.
 
-Written against tests/fixtures/swarm, which is SYNTHETIC (scripts/make_inspect_fixtures.py): the real
-package needs a newer ``inspect_ai`` than cosmos pins. Check these shapes against a real log before
-relying on them. What the adapter reads, as the documentation describes it:
+Checked against a real log, ``inspect_swarm`` 0.2.1 on ``inspect_ai`` 0.3.286 (tests/fixtures/swarm,
+written by scripts/make_swarm_log.py; the weekly compat job parses a fresh one with the latest releases).
+The records it writes (format ``version`` 1), as this adapter reads them:
 
-- a timeline per member, named after it, holding that member's events (model calls, tool calls);
-- store ``inspect_swarm:result``: ``members[{name, status, state}]`` and which member's output is the
-  answer (``answer``; also read: ``answer_member``, or ``is_answer`` on a member);
-- store ``inspect_swarm:ledger``: ``version``, ``caps``, ``members[{name, status, bridged, meter, calls}]``
-  (``meter``: the member's ``tokens`` and ``cost``), ``stop_reason``, ``ended_by``, ``total_complete``;
-- store ``inspect_swarm:metrics``: swarm totals (``tokens``, ``cost``, ``running_time``,
-  ``steps_to_answer``; top level or under ``totals``) and per-member ``tokens``, ``cost``,
-  ``running_time`` and ``comm`` per channel (``records``, ``reads``, ``rejections``, ``waits``,
-  ``idle_time``); ``members`` is a list or an object keyed by name;
-- each of the three also as an info event with source ``inspect_swarm`` whose ``event`` names it (used
-  when the store lacks the key).
+- a timeline per member, named after it (description ``Swarm member``), holding that member's agent span:
+  its model calls and tool spans;
+- store ``inspect_swarm:result``: ``members[{name, role, state, status, submitted, time, sandbox,
+  gate_checks, gate_passes, first_pass_time}]`` in roster order and ``final{mode, member, reason,
+  provisional}``, ``member`` being the member whose output is the answer (``None`` without one). A
+  member's ``status`` is how it ended: ``submitted``, ``unsubmitted``, ``stopped``, ``cancelled``,
+  ``errored``, ``member_limit:<type>``, ...;
+- store ``inspect_swarm:ledger``: ``version``, ``budget``, ``caps`` (``cost``, ``tokens``, ``time``),
+  ``sample_limits``, ``members[{name, status, bridged, meter{usage{total_tokens, ...}, cost,
+  suspended_cost}, calls{calls, cache_replays, errored, no_usage, unpriced}, cancelled, ...}]``,
+  ``runtime``, ``final`` and ``swarm`` meters, ``calls``, ``stop_reason`` (why the swarm stopped its
+  members), ``ended_by`` (``sample_limit:<type>``, ``operator``, ``unknown`` or ``None``),
+  ``interrupted`` and ``total_complete`` (no call missing from its usage and cost);
+- store ``inspect_swarm:metrics``: ``tokens``, ``cost``, ``wall_clock``, ``steps_to_answer``,
+  ``longest_member_steps``, ``never_acted``, ``tools_unwired`` and ``members[{name, tokens, cost,
+  running_time, gate_checks, gate_passes, comm{<channel>: {records, record_bytes, rejections{<control>:
+  n}, reads, listings}}, waits, waits_by_outcome, wait_time, idle_time}]``;
+- info events with source ``inspect_swarm``: the ledger and the metrics again (``type`` ``ledger`` or
+  ``metrics`` and the record's fields; read when the store lacks the key), and evidence ``{version,
+  type, kind, member, span_id, ...}``: ``result`` (``member_result`` with the member's ``status``,
+  ``final`` with the chosen ``member``) and ``comm`` (``sent``, ``delivered``, ``read``, ``waited``: the
+  channels' traffic, which the metrics count).
 
-The filesystem channel shows up only as members' tool events. Anything else from inspect_swarm (another
-store key or info event, such as the shared-memory channel's records, whose shape is not documented
-yet) becomes a warning, never an exception.
+A store key or an info event ``type`` other than these, or a record version other than 1, is a warning,
+never an exception. Older field names are still read where they are unambiguous (an ``answer`` member
+name, ``meter.tokens``, a ``members`` object keyed by name, totals under ``totals``).
 """
 
 from __future__ import annotations
@@ -35,8 +46,11 @@ from cosmos.ingest.output import ParsedSample, as_dict, brief
 SOURCE = "inspect_swarm"
 PREFIX = f"{SOURCE}:"
 RECORDS = ("result", "ledger", "metrics")
-TOTALS = ("tokens", "cost", "running_time", "steps_to_answer")
-COMM_FIELDS = ("records", "reads", "rejections", "waits", "idle_time")
+EVIDENCE = frozenset({"result", "comm"})
+"""Info event types that are evidence, not records: the store and the metrics already sum them up."""
+VERSIONS = frozenset({1})
+TOTALS = ("tokens", "cost", "wall_clock", "steps_to_answer", "longest_member_steps")
+COMM_FIELDS = ("records", "record_bytes", "reads", "listings")
 
 
 class InspectSwarmAdapter:
@@ -49,19 +63,24 @@ class InspectSwarmAdapter:
         )
 
     def apply(self, ctx: SampleContext, out: ParsedSample) -> None:
-        records = self._records(ctx)
+        records, evidence = self._records(ctx)
         result, ledger, metrics = (records.get(kind, {}) for kind in RECORDS)
         members = _members(result, ledger, metrics, ctx)
-        answer = _answer(result)
+        answer = _answer(result, evidence)
         timelines = {t.name: t for t in ctx.sample.timelines or []}
         roster, conversations = [], []
         for name in members:
             events = _timeline_events(timelines[name].root) if name in timelines else []
-            status = _member(result, name).get("status") or _member(ledger, name).get("status")
+            status = (
+                _member(result, name).get("status")
+                or evidence.get(name)
+                or _member(ledger, name).get("status")
+            )
+            role = _member(result, name).get("role")
             roster.append(
                 {
                     "name": name,
-                    "role": "member",
+                    "role": role if isinstance(role, str) and role else "member",
                     "model": _main_model(events) or ctx.log.eval.model,
                     "status": status if isinstance(status, str) else None,
                     "is_answer": name == answer or _member(result, name).get("is_answer") is True,
@@ -71,16 +90,17 @@ class InspectSwarmAdapter:
             conversations += agent_messages(name, conversation(events), ctx.label)
         panels = []
         if ledger:
-            panels.append(_panel("swarm.ledger", "Swarm budget", _ledger_panel(ledger, members)))
+            panels.append(_panel("swarm.ledger", "Swarm budget", _ledger_panel(ledger, members, answer)))
         if metrics:
             panels.append(_panel("swarm.metrics", "Swarm metrics", _metrics_panel(metrics, members)))
         out.agents = roster
         out.agent_messages += conversations
         out.panels += panels
-        out.metrics.update(_metrics(ledger, metrics))
+        out.metrics.update(_metrics(metrics))
 
-    def _records(self, ctx: SampleContext) -> dict[str, dict[str, Any]]:
-        """The three documented records, from the store first, else from their info events."""
+    def _records(self, ctx: SampleContext) -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
+        """The three records, from the store first, else from their info events; and what the ``result``
+        evidence says: each member's ``status`` by name, and the chosen member under ``None``."""
         records: dict[str, dict[str, Any]] = {}
         for key, value in (ctx.sample.store or {}).items():
             if not str(key).startswith(PREFIX):
@@ -91,29 +111,40 @@ class InspectSwarmAdapter:
             elif not isinstance(value, dict):
                 ctx.warn(f"inspect_swarm store key {key!r} is not an object: {brief(value)}")
             else:
+                _check_version(ctx, key, value)
                 records[kind] = value
+        evidence: dict[Any, Any] = {}
         for _, event in ctx.events():
             if event.event != "info" or getattr(event, "source", None) != SOURCE:
                 continue
-            data = getattr(event, "data", None)
+            data = as_dict(getattr(event, "data", None))
             kind = _record_kind(data)
-            if kind is None:
-                ctx.warn(f"unknown inspect_swarm event: {brief(data)}")
-            elif kind not in records:
-                records[kind] = {k: v for k, v in as_dict(data).items() if k not in ("event", "type", "kind")}
-        return records
+            if kind in RECORDS:
+                if kind not in records:
+                    _check_version(ctx, f"{kind} event", data)
+                    records[kind] = {k: v for k, v in data.items() if k not in ("event", "type", "kind")}
+            elif kind in EVIDENCE:
+                if kind == "result" and data.get("kind") == "member_result" and data.get("member"):
+                    evidence[data["member"]] = data.get("status")
+                elif kind == "result" and data.get("kind") == "final":
+                    evidence[None] = data.get("member")
+            else:
+                ctx.warn(f"unknown inspect_swarm event: {brief(getattr(event, 'data', None))}")
+        return records, evidence
 
 
-def _record_kind(data: Any) -> str | None:
-    """``result``, ``ledger`` or ``metrics`` when an info event's data is one of those records."""
-    if not isinstance(data, dict):
-        return None
-    for field in ("event", "type", "kind"):
+def _check_version(ctx: SampleContext, what: str, record: dict[str, Any]) -> None:
+    version = record.get("version")
+    if version is not None and version not in VERSIONS:
+        ctx.warn(f"inspect_swarm {what} has format version {version!r}; this adapter reads version 1")
+
+
+def _record_kind(data: dict[str, Any]) -> str | None:
+    """An info event's ``type`` (``ledger``, ``metrics``, ``result``, ``comm``, ...), else None."""
+    for field in ("type", "event"):
         name = data.get(field)
         if isinstance(name, str):
-            name = name.removeprefix(PREFIX)
-            if name in RECORDS:
-                return name
+            return name.removeprefix(PREFIX)
     return None
 
 
@@ -134,7 +165,7 @@ def _member(record: dict[str, Any], name: str) -> dict[str, Any]:
 def _members(
     result: dict[str, Any], ledger: dict[str, Any], metrics: dict[str, Any], ctx: SampleContext
 ) -> list[str]:
-    """Member names in the order the records list them, then members only a timeline names."""
+    """Member names in roster order (as the records list them), then members only a timeline names."""
     names: dict[str, None] = {}
     for record in (result, ledger, metrics):
         for member in _member_list(record):
@@ -146,12 +177,12 @@ def _members(
     return list(names)
 
 
-def _answer(result: dict[str, Any]) -> str | None:
-    for key in ("answer", "answer_member"):
-        value = result.get(key)
+def _answer(result: dict[str, Any], evidence: dict[Any, Any]) -> str | None:
+    """The member whose output is the answer: ``final.member``, else the ``final`` evidence."""
+    for value in (as_dict(result.get("final")).get("member"), result.get("answer"), evidence.get(None)):
         if isinstance(value, dict):
             value = value.get("member") or value.get("name")
-        if isinstance(value, str):
+        if isinstance(value, str) and value:
             return value
     return None
 
@@ -180,55 +211,81 @@ def _panel(key: str, title: str, data: dict[str, Any]) -> dict[str, Any]:
     return {"adapter": SOURCE, "key": key, "title": title, "data": data}
 
 
-def _ledger_panel(ledger: dict[str, Any], names: list[str]) -> dict[str, Any]:
-    """Caps, why the swarm stopped, and per-member status, usage and calls."""
+def _ledger_panel(ledger: dict[str, Any], names: list[str], answer: str | None) -> dict[str, Any]:
+    """Caps, why the swarm stopped, and per-member status, model calls, tokens and cost."""
     rows = []
     for name in names:
         member = _member(ledger, name)
         if not member:
             continue
         meter = as_dict(member.get("meter"))
+        calls = member.get("calls")
         rows.append(
             {
                 "name": name,
                 "status": member.get("status"),
                 "bridged": member.get("bridged"),
-                "calls": member.get("calls"),
-                "tokens": meter.get("tokens"),
+                "cancelled": member.get("cancelled"),
+                "calls": as_dict(calls).get("calls") if isinstance(calls, dict) else calls,
+                "tokens": as_dict(meter.get("usage")).get("total_tokens", meter.get("tokens")),
                 "cost": meter.get("cost"),
             }
         )
+    swarm = as_dict(ledger.get("swarm"))
     return {
         "version": ledger.get("version"),
         "caps": as_dict(ledger.get("caps")),
         "stop_reason": ledger.get("stop_reason"),
         "ended_by": ledger.get("ended_by"),
+        "interrupted": ledger.get("interrupted"),
         "total_complete": ledger.get("total_complete"),
+        "tokens": as_dict(swarm.get("usage")).get("total_tokens"),
+        "cost": swarm.get("cost"),
+        "answer": answer,
         "members": rows,
     }
 
 
 def _totals(metrics: dict[str, Any]) -> dict[str, Any]:
-    nested = as_dict(metrics.get("totals")) or as_dict(metrics.get("swarm"))
+    nested = as_dict(metrics.get("totals"))
     return {key: nested.get(key, metrics.get(key)) for key in TOTALS}
 
 
+def _rejections(value: Any) -> Any:
+    """Rejected attempts: a count by control (summed), or a plain count."""
+    if isinstance(value, dict):
+        return sum(n for n in value.values() if isinstance(n, int | float) and not isinstance(n, bool))
+    return value
+
+
 def _metrics_panel(metrics: dict[str, Any], names: list[str]) -> dict[str, Any]:
-    """Swarm totals, per-member usage, and communication counts per member and channel."""
+    """Swarm totals, per-member usage and waits, and communication counts per member and channel."""
     rows, comm = [], []
     for name in names:
         member = _member(metrics, name)
         if not member:
             continue
-        rows.append({"name": name, **{key: member.get(key) for key in ("tokens", "cost", "running_time")}})
+        rows.append(
+            {
+                "name": name,
+                **{k: member.get(k) for k in ("tokens", "cost", "running_time", "waits", "idle_time")},
+            }
+        )
         for channel, counts in as_dict(member.get("comm")).items():
             counts = as_dict(counts)
-            comm.append({"member": name, "channel": str(channel), **{k: counts.get(k) for k in COMM_FIELDS}})
-    return {"totals": _totals(metrics), "members": rows, "comm": comm}
+            comm.append(
+                {
+                    "member": name,
+                    "channel": str(channel),
+                    **{k: counts.get(k) for k in COMM_FIELDS},
+                    "rejections": _rejections(counts.get("rejections")),
+                }
+            )
+    extra = {k: metrics.get(k) for k in ("never_acted", "tools_unwired") if metrics.get(k)}
+    return {"totals": _totals(metrics), **extra, "members": rows, "comm": comm}
 
 
-def _metrics(ledger: dict[str, Any], metrics: dict[str, Any]) -> dict[str, float]:
+def _metrics(metrics: dict[str, Any]) -> dict[str, float]:
     """Numbers worth comparing across runs: ``swarm.cost``, ``swarm.tokens``, ``swarm.steps_to_answer``..."""
     values = {f"swarm.{key}": _number(value) for key, value in _totals(metrics).items()}
-    values["swarm.members_complete"] = _number(ledger.get("total_complete"))
     return {key: value for key, value in values.items() if value is not None}

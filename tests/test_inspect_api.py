@@ -75,7 +75,12 @@ def test_single_log_swarm_run(uploader_client: TestClient, runs: Runs):
     assert [a["name"] for a in detail["agents"]] == MEMBERS
     assert [a["name"] for a in detail["agents"] if a["is_answer"]] == ["react-2"]
     assert [p["key"] for p in detail["panels"]] == ["swarm.ledger", "swarm.metrics"]
-    assert detail["metrics"]["swarm.tokens"] == 2400
+    assert detail["metrics"]["swarm.tokens"] == 1100
+    assert {a["name"]: a["status"] for a in detail["agents"]} == {
+        "react-1": "stopped",
+        "react-2": "submitted",
+        "react-3": "stopped",
+    }
     assert "inspect_swarm:ledger" in detail["store_keys"]
     assert [t["name"] for t in detail["timelines"]] == MEMBERS
     assert detail["facets"]["task"] == "swarm_quiz"
@@ -92,7 +97,8 @@ def test_agent_conversations(uploader_client: TestClient, runs: Runs):
     one = get(uploader_client, base, kind="agent", agent="react-2")
     assert one["total"] > 0 and {m["agent"] for m in one["items"]} == {"react-2"}
     assert one["items"][0]["role"] == "system" and one["items"][-1]["content"] == "42"
-    assert one["items"][-1]["author"] == "agent:react-2"
+    said = [m for m in one["items"] if m["role"] == "assistant"]
+    assert said and {m["author"] for m in said} == {"agent:react-2"}
     assert get(uploader_client, base, kind="agent", agent="nobody")["total"] == 0
     # search covers transcripts, not the agents' own conversations
     hits = get(uploader_client, "/api/search", q='"You are react-1"', run=runs.swarm)["items"]
@@ -104,7 +110,9 @@ def test_store_values(uploader_client: TestClient, client: TestClient, runs: Run
     path = f"/api/samples/{detail['id']}/store"
     ledger = uploader_client.get(path, params={"key": "inspect_swarm:ledger"})
     assert ledger.status_code == 200 and ledger.headers["content-type"].startswith("application/json")
-    assert ledger.json()["ended_by"] == "react-2"
+    assert ledger.json()["stop_reason"] == "submitted" and ledger.json()["total_complete"] is True
+    result = uploader_client.get(path, params={"key": "inspect_swarm:result"})
+    assert result.status_code == 200 and result.json()["final"]["member"] == "react-2"
     assert uploader_client.get(path, params={"key": "nope"}).status_code == 404
     assert uploader_client.get(path).status_code == 422
     assert client.get(path, params={"key": "inspect_swarm:ledger"}).status_code == 401

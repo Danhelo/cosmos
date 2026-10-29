@@ -1,7 +1,8 @@
 """Generic Inspect ingest and the framework adapters (docs/SPEC.md "v2: Inspect ingest and adapters").
 
-Fixtures: tests/fixtures/inspect (an eval set: two tasks x two mockllm models, no framework records) and
-tests/fixtures/swarm (one SYNTHETIC inspect_swarm-shaped log), both from scripts/make_inspect_fixtures.py.
+Fixtures: tests/fixtures/inspect (an eval set: two tasks x two mockllm models, no framework records; from
+scripts/make_inspect_fixtures.py) and tests/fixtures/swarm (a real inspect_swarm 0.2.1 log: three react()
+members on a scripted mockllm model; from scripts/make_swarm_log.py).
 """
 
 from __future__ import annotations
@@ -107,17 +108,21 @@ def test_single_file(tmp_path):
     assert {s.eval_file for s in run.samples} == {log.name}
 
 
-# ------------------------------------------------------------------ inspect_swarm (synthetic)
+# ------------------------------------------------------------------ inspect_swarm (a real log)
 def test_swarm_roster_answer_and_statuses(swarm_run):
     assert swarm_run.layout == "single" and swarm_run.warnings == []
     answer = by_id(swarm_run, "answer")
     assert [a["name"] for a in answer.adapters] == ["inspect_swarm", "agents"]
     assert [m["name"] for m in answer.agents] == MEMBERS
     assert all(m["role"] == "member" and m["source"] == "inspect_swarm" for m in answer.agents)
-    assert {m["name"]: m["status"] for m in answer.agents} == dict.fromkeys(MEMBERS, "completed")
+    assert all(m["model"] == "mockllm/swarm" for m in answer.agents)
+    # the first submission stops the swarm (leaderless): the others are stopped
+    statuses = {m["name"]: m["status"] for m in answer.agents}
+    assert statuses == {"react-1": "stopped", "react-2": "submitted", "react-3": "stopped"}
     assert [m["name"] for m in answer.agents if m["is_answer"]] == ["react-2"]
     slow = by_id(swarm_run, "slow")
-    assert {m["status"] for m in slow.agents} == {"stopped"} and not any(m["is_answer"] for m in slow.agents)
+    assert {m["status"] for m in slow.agents} <= {"cancelled", "errored", "stopped"}
+    assert not any(m["is_answer"] for m in slow.agents)
 
 
 def test_swarm_panels(swarm_run):
@@ -126,29 +131,51 @@ def test_swarm_panels(swarm_run):
     assert set(panels) == {"swarm.ledger", "swarm.metrics"}
     ledger = panels["swarm.ledger"]
     assert ledger["adapter"] == "inspect_swarm" and ledger["title"]
-    assert (ledger["data"]["stop_reason"], ledger["data"]["ended_by"]) == ("answer", "react-2")
-    assert [m["name"] for m in ledger["data"]["members"]] == MEMBERS
-    assert {"status", "bridged", "calls", "tokens", "cost"} <= set(ledger["data"]["members"][0])
+    data = ledger["data"]
+    assert (data["stop_reason"], data["ended_by"], data["answer"]) == ("submitted", None, "react-2")
+    assert data["total_complete"] is True and data["caps"]["tokens"] == 2850
+    assert data["tokens"] == 1100
+    rows = {m["name"]: m for m in data["members"]}
+    assert list(rows) == MEMBERS
+    assert rows["react-2"] == {
+        "name": "react-2",
+        "status": "submitted",
+        "bridged": False,
+        "cancelled": False,
+        "calls": 3,
+        "tokens": 300,
+        "cost": pytest.approx(0.0006),
+    }
     metrics = panels["swarm.metrics"]["data"]
-    assert metrics["totals"]["tokens"] == 2400
+    assert metrics["totals"]["tokens"] == 1100 and metrics["totals"]["steps_to_answer"] == 3
     assert [m["name"] for m in metrics["members"]] == MEMBERS
-    assert {"member", "channel", "records", "reads", "rejections", "waits", "idle_time"} <= set(
-        metrics["comm"][0]
-    )
+    assert {"tokens", "cost", "running_time", "waits", "idle_time"} <= set(metrics["members"][0])
+    comm = {row["member"]: row for row in metrics["comm"]}
+    assert comm["react-2"] == {
+        "member": "react-2",
+        "channel": "shared_memory",
+        "records": 1,
+        "record_bytes": 6,
+        "reads": 0,
+        "listings": 1,
+        "rejections": 0,
+    }
+    slow = {p["key"]: p["data"] for p in by_id(swarm_run, "slow").panels}
+    assert slow["swarm.ledger"]["ended_by"] == "sample_limit:token" and slow["swarm.ledger"]["answer"] is None
 
 
 def test_swarm_metrics_values(swarm_run):
     answer = by_id(swarm_run, "answer")
     assert answer.metrics == {
-        "swarm.tokens": 2400.0,
-        "swarm.cost": pytest.approx(0.0048),
-        "swarm.running_time": answer.metrics["swarm.running_time"],
-        "swarm.steps_to_answer": 5.0,
-        "swarm.members_complete": 3.0,
+        "swarm.tokens": 1100.0,
+        "swarm.cost": pytest.approx(0.0022),
+        "swarm.wall_clock": answer.metrics["swarm.wall_clock"],
+        "swarm.steps_to_answer": 3.0,
+        "swarm.longest_member_steps": 4.0,
     }
-    assert answer.metrics["swarm.running_time"] > 0
+    assert answer.metrics["swarm.wall_clock"] > 0
     slow = by_id(swarm_run, "slow")
-    assert "swarm.steps_to_answer" not in slow.metrics and slow.metrics["swarm.members_complete"] == 0
+    assert "swarm.steps_to_answer" not in slow.metrics and slow.metrics["swarm.tokens"] == 3200
 
 
 def test_swarm_member_timelines_and_conversations(swarm_run):
@@ -161,10 +188,12 @@ def test_swarm_member_timelines_and_conversations(swarm_run):
         assert seqs == list(range(last + 1, last + 1 + len(seqs)))
     answer = by_id(swarm_run, "answer")
     react2 = [m for m in answer.agent_messages if m.agent == "react-2"]
-    assert react2[0].role == "system" and react2[0].content == "You are react-2."
-    assert react2[-1].role == "assistant" and react2[-1].content == "42"
-    assert react2[-1].author == "agent:react-2"
-    assert any(m.role == "tool" for m in react2)
+    assert react2[0].role == "system" and react2[0].content.startswith("You are react-2,")
+    said = [m for m in react2 if m.role == "assistant"]
+    assert [c["function"] for m in said for c in m.tool_calls] == ["shared_memory", "shared_memory", "submit"]
+    assert all(m.author == "agent:react-2" for m in said)
+    assert react2[-1].role == "tool" and react2[-1].content == "42"
+    assert any("<peer_listing>" in m.content for m in react2 if m.role == "tool")
     timeline = answer.timelines[0]
     events = [n for n in _walk(timeline["root"]) if n.get("type") == "event"]
     assert {"model", "tool"} <= {n["event"] for n in events}
@@ -187,7 +216,7 @@ def test_store_keys_and_values(swarm_run):
     assert answer.store_keys == sorted(answer.store_keys)
     assert {"inspect_swarm:result", "inspect_swarm:ledger", "inspect_swarm:metrics"} <= set(answer.store_keys)
     store = read_sample_store(SWARM_LOG, "answer", 1)
-    assert store is not None and store["inspect_swarm:ledger"]["ended_by"] == "react-2"
+    assert store is not None and store["inspect_swarm:result"]["final"]["member"] == "react-2"
     assert read_sample_store(SWARM_LOG, "nope", 1) is None
     assert read_sample_store(SWARM_LOG, "answer", 2) is None
     numeric = next(INSPECT.glob("*arithmetic*.eval"))
@@ -197,7 +226,7 @@ def test_store_keys_and_values(swarm_run):
 def test_store_from_a_json_log(tmp_path):
     path = tmp_path / "swarm.json"
     write_eval_log(read_eval_log(str(SWARM_LOG)), str(path), format="json")
-    assert read_sample_store(path, "slow", 1)["inspect_swarm:ledger"]["stop_reason"] == "token_limit"
+    assert read_sample_store(path, "slow", 1)["inspect_swarm:ledger"]["ended_by"] == "sample_limit:token"
 
 
 # ------------------------------------------------------------------ tolerance
@@ -233,12 +262,18 @@ def test_unknown_swarm_records_are_warnings():
     header = read_eval_log(str(SWARM_LOG), header_only=True)
     sample = read_eval_log_sample(str(SWARM_LOG), "answer", 1, resolve_attachments=True)
     sample.store["inspect_swarm:memory"] = {"records": []}
-    sample.events.append(InfoEvent(source="inspect_swarm", data={"event": "inspect_swarm:memory_write"}))
+    sample.store["inspect_swarm:ledger"] = {**sample.store["inspect_swarm:ledger"], "version": 2}
+    sample.events.append(
+        InfoEvent(source="inspect_swarm", data={"version": 1, "type": "vote", "kind": "cast"})
+    )
     warnings: list[str] = []
     parsed = parse_sample(header, sample, "swarm_quiz", "swarm", SWARM_LOG.name, warnings)
-    assert any("unknown inspect_swarm store key" in w for w in warnings)
-    assert any("unknown inspect_swarm event" in w for w in warnings)
+    assert any("unknown inspect_swarm store key 'inspect_swarm:memory'" in w for w in warnings)
+    assert any('unknown inspect_swarm event: {"version": 1, "type": "vote"' in w for w in warnings)
+    assert any("format version 2" in w for w in warnings)
+    assert len(warnings) == 3  # the comm and result evidence the log is full of are known
     assert [a["name"] for a in parsed.adapters] == ["inspect_swarm", "agents"]
+    assert [p["key"] for p in parsed.panels] == ["swarm.ledger", "swarm.metrics"]
 
 
 def test_adapter_order():
