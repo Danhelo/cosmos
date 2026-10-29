@@ -478,7 +478,7 @@ export function inspectRunDetail(slug: string): RunDetail | undefined {
     schema: "cosmos.manifest/2",
     sha: summary.sha,
     origin: "https://github.com/danhelo/cosmos",
-    framework: [{ name: "inspect_ai", version: slug === SWARM_RUN ? "0.3.286" : "0.3.263" }],
+    framework: slug === SWARM_RUN ? [{ name: "inspect_ai", version: "0.3.286" }, { name: "inspect_swarm" }] : [{ name: "inspect_ai", version: "0.3.263" }],
     uploaded_with: "cli",
   };
   return { ...summary, manifest, files, samples: inspectSummaries(slug), error: null, warnings: [], findings: [] };
