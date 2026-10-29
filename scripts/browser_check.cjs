@@ -3,14 +3,16 @@
 //   NODE_PATH=$(npm root -g) PLAYWRIGHT_BROWSERS_PATH=/opt/pw-browsers \
 //     node scripts/browser_check.cjs --url http://localhost:8000 --out /tmp/screens
 //
-// Needs the mockrun (PR 22) and rollback (PR 21) fixtures uploaded and ready, in one project. Creates an
-// empty second project, `browser-check`, when it is missing, so the project switcher has a choice. Visits
-// every route in light and dark at 1280x800 and in light at 390x844 (the project list, both projects, the
-// project settings tabs, the request page and /admin/projects among them), saves a screenshot of each,
-// opens the project switcher and switches projects at both widths, clicks through the branch tree, diff
-// and audit links, comments on the rollback transcript (sample, branch, message) and jumps back to the
-// message, checks the model chat interleaves the auditor events, checks the phone samples grid and
-// comment sheet, checks that no projects page scrolls sideways on a phone, and exits 1 on any console
+// Needs the four fixtures uploaded and ready, in one project: mockrun (PR 22), rollback (PR 21), the
+// Inspect eval set and the swarm log (scripts/smoke_stack.py uploads any that is missing). Creates an empty
+// second project, `browser-check`, when it is missing, so the project switcher has a choice. Visits every
+// route in light and dark at 1280x800 and in light at 390x844 (the project list, both projects, the project
+// settings tabs, the request page and /admin/projects among them), saves a screenshot of each, opens the
+// project switcher and switches projects at both widths, clicks through the branch tree, diff and audit
+// links, comments on the rollback transcript (sample, branch, message) and jumps back to the message, checks
+// the model chat interleaves the auditor events, opens a swarm sample and switches agents, panels and store
+// values, checks the phone samples grid and comment sheet, checks that no projects page scrolls sideways on
+// a phone, and exits 1 on any console
 // error, page error or failed API call.
 "use strict";
 
@@ -62,6 +64,13 @@ async function discover(context) {
     .flatMap((m) => m.content.split(/\s+/))
     .find((w) => /^[A-Za-z]{6,}$/.test(w));
   if (mock.project !== roll.project) throw new Error("upload both fixtures to the same project");
+  const inProject = `project=${encodeURIComponent(mock.project)}&status=ready&limit=50`;
+  const [swarm] = (await getJson(context, `/api/runs?adapter=inspect_swarm&${inProject}`)).items.slice(-1);
+  const [inspect] = (await getJson(context, `/api/runs?task=arithmetic&${inProject}`)).items.slice(-1);
+  if (!swarm || !inspect) throw new Error("upload the inspect and swarm fixtures first (scripts/smoke_stack.py does)");
+  const swarmDetail = await getJson(context, `/api/runs/${swarm.slug}`);
+  const inspectDetail = await getJson(context, `/api/runs/${inspect.slug}`);
+  const swarmSample = swarmDetail.samples.find((s) => s.sample_id === "answer") ?? swarmDetail.samples[0];
   return {
     project: mock.project,
     mock: mock.slug,
@@ -69,6 +78,10 @@ async function discover(context) {
     mockSample: mockSample.id,
     rollSample: rollSample.id,
     word,
+    swarm: swarm.slug,
+    swarmSample: swarmSample.id,
+    inspect: inspect.slug,
+    inspectSample: inspectDetail.samples[0].id,
   };
 }
 
@@ -99,6 +112,12 @@ function pages(ids) {
     ["branches", `/samples/${s}?tab=branches`, ".react-flow__node"],
     ["diff", `/samples/${s}?tab=diff&a=branch-0&b=branch-1`, "main table, main .diff, main [class*=diff]"],
     ["timeline", `/samples/${s}?tab=timeline`, ".timeline-lane .timeline-toggle"],
+    ["run-inspect", `/runs/${ids.inspect}`, ".grid-table .sample-chip"],
+    ["run-swarm", `/runs/${ids.swarm}`, ".grid-table .sample-chip"],
+    ["transcript-inspect", `/samples/${ids.inspectSample}`, "[id^=msg-]"],
+    ["transcript-swarm", `/samples/${ids.swarmSample}`, ".agent-picker"],
+    ["transcript-swarm-agent", `/samples/${ids.swarmSample}?kind=agent&agent=react-1`, "[id^=msg-]"],
+    ["timeline-swarm", `/samples/${ids.swarmSample}?tab=timeline`, ".timeline-flat-row"],
     ["interventions", `${p}/interventions`, "main table tbody tr"],
     ["interventions-rejected", `${p}/interventions?outcome=rejected`, "main table tbody tr"],
     ["search", `${p}/search?q=${encodeURIComponent(ids.word)}`, "main mark"],
@@ -225,6 +244,8 @@ async function interactions(page, ids, timings) {
   await settle(page, "[id^=msg-]");
   await page.waitForSelector(".msg-rewrite", { timeout: 10000 });
   await page.waitForSelector(".event-quiet", { timeout: 10000 });
+  // the transcript is a virtual list: the rollback, its last row, is drawn once the page scrolls down to it
+  await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
   await page.locator(".event-op", { hasText: "rollback" }).getByRole("link", { name: "branch-1" }).click();
   await page.waitForURL(/branch=branch-1/, { timeout: 10000 });
 
@@ -329,6 +350,46 @@ async function chatOrder(page, ids) {
   await page.screenshot({ path: path.join(OUT, "transcript-chat-order-light-1280.png") });
 }
 
+// A swarm sample: the Agent picker switches between the whole chat and each member's own conversation
+// (the answer member starred), the panels draw tables, a store value loads on click; an Inspect run's grid
+// is Task x Model.
+async function swarm(page, ids) {
+  await page.goto(`${BASE}/samples/${ids.swarmSample}`);
+  await settle(page, "[id^=msg-]");
+  const picker = page.locator(".agent-picker");
+  const pills = (await picker.locator(".agent-pill").allInnerTexts()).map((t) => t.split("\n")[0].trim());
+  if (pills.join(",") !== "All (chat),react-1,react-2,react-3") throw new Error(`agent picker shows ${pills.join(", ")}`);
+  if (!(await picker.locator(".agent-pill", { hasText: "react-2" }).locator(".answer-mark").count())) {
+    throw new Error("the answer member is not starred");
+  }
+  for (const member of ["react-1", "react-3"]) {
+    await picker.locator(".agent-pill", { hasText: member }).click();
+    await page.waitForURL(new RegExp(`kind=agent&agent=${member}`), { timeout: 10000 });
+    await page.locator(".branch-strip", { hasText: `${member}'s own conversation` }).waitFor({ timeout: 10000 });
+    await settle(page, "[id^=msg-]");
+    const checked = await picker.locator("[aria-checked=true]").innerText();
+    if (!checked.startsWith(member)) throw new Error(`picked ${member}, ${checked} is checked`);
+  }
+  await page.screenshot({ path: path.join(OUT, "transcript-swarm-agent-light-1280.png"), fullPage: true });
+  await picker.locator(".agent-pill", { hasText: "All (chat)" }).click();
+  await page.waitForURL(/kind=chat/, { timeout: 10000 });
+  await settle(page, "[id^=msg-]");
+
+  const panels = page.locator("details.panel-block");
+  if ((await panels.count()) !== 2) throw new Error(`expected the ledger and metrics panels, got ${await panels.count()}`);
+  await panels.first().locator(".panel-table").first().waitFor({ timeout: 10000 });
+  const store = page.locator("details.store-block");
+  await store.locator("summary").click();
+  await store.getByRole("button", { name: /inspect_swarm:ledger/ }).click();
+  await store.locator(".store-value .json-node").first().waitFor({ timeout: 10000 });
+  await store.screenshot({ path: path.join(OUT, "store-value-light-1280.png") });
+
+  await page.goto(`${BASE}/runs/${ids.inspect}`);
+  await settle(page, ".grid-table");
+  const corner = (await page.locator(".grid-corner").innerText()).replace(/\s+/g, " ").trim();
+  if (corner !== "Task × Model") throw new Error(`Inspect run grid is labelled ${corner}`);
+}
+
 // Phones: the samples grid wraps scenario names between segments, never mid-word, and the page does not
 // scroll sideways; the transcript's comments open as a sheet, from the toolbar and from a message.
 async function phone(page, ids) {
@@ -367,6 +428,12 @@ async function phone(page, ids) {
   await thread.locator("textarea").waitFor({ timeout: 10000 });
   await sheet.getByRole("button", { name: "Close" }).click();
   await sheet.waitFor({ state: "hidden", timeout: 10000 });
+
+  // The swarm transcript's picker wraps instead of pushing the page sideways.
+  await page.goto(`${BASE}/samples/${ids.swarmSample}`);
+  await settle(page, ".agent-picker");
+  const sideways = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  if (sideways > 0) throw new Error(`swarm transcript scrolls sideways by ${sideways}px`);
 }
 
 (async () => {
@@ -399,7 +466,7 @@ async function phone(page, ids) {
     }
     // interactions() signs out, so it goes last
     const checks = {
-      "light-1280": [switcher, comments, chatOrder, interactions],
+      "light-1280": [switcher, comments, chatOrder, swarm, interactions],
       "light-390": [switcher, phoneProjects, phone],
     };
     for (const check of checks[name] ?? []) {

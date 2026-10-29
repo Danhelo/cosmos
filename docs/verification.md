@@ -365,6 +365,15 @@ now starts with its literal and is searched separately (0.16 s for the mockrun's
   unfinished upload holds its share until it finishes or is removed as abandoned (`COSMOS_STALE_UPLOAD_HOURS`).
   Two uploads announced at the same moment can both pass the announce check; their blob PUTs then see the
   combined total and answer 507 if it is over.
+- Inspect ingest (v2): search leaves the agents' own conversations out (they repeat what each agent was sent,
+  so every post would match once per reader); an agent's conversation is found through its transcript.
+- Inspect ingest (v2): this repository pins `inspect_ai` 0.3.263, while `inspect_swarm` needs 0.3.283 or
+  newer. The pinned version reads the committed swarm log (written by 0.3.286), but regenerating it with
+  `scripts/make_swarm_log.py` needs a separate environment, and only the weekly `compat.yml` job parses logs
+  with the latest releases.
+- Inspect ingest (v2): the run grid's labels follow the run's layout (Task × Model outside ma-auto-evals).
+  Spec 03's per-project grid setting (`settings.grid`) is not built yet, so project settings still refuse a
+  `grid` key as unknown.
 
 ## How to repeat
 

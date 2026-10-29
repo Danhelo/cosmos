@@ -1,5 +1,8 @@
 """Full-text search over message content (Postgres `websearch_to_tsquery`).
 
+Transcripts only (chat and channel messages): the agents' own conversations repeat what they were sent, so
+they would list every post once per reader.
+
 Each hit carries a `headline`: an excerpt from `ts_headline` in which the matched (stemmed) words are
 wrapped in U+0001 ... U+0002, so the client can mark them without rendering HTML.
 """
@@ -41,7 +44,12 @@ def search(
         select(Message.id)
         .join(Sample, Sample.id == Message.sample_fk)
         .join(Run, Run.id == Sample.run_id)
-        .where(Run.deleted_at.is_(None), Run.project_id.in_(ids), Message.tsv.op("@@")(tsquery))
+        .where(
+            Run.deleted_at.is_(None),
+            Run.project_id.in_(ids),
+            Message.kind != "agent",
+            Message.tsv.op("@@")(tsquery),
+        )
     )
     if run:
         matches = matches.where(Run.slug == run)

@@ -50,10 +50,11 @@ ingest/adapters/
 
 ```python
 class Adapter(Protocol):
-    name: str                      # "orbit_audit", "orbit", "inspect_swarm", "agents"
-    version: str                   # adapter version, stored on the sample
+    name: str  # "orbit_audit", "orbit", "inspect_swarm", "agents"
+    version: str  # adapter version, stored on the sample
+
     def detect(self, log: EvalLog, sample: EvalSample) -> bool: ...
-    def apply(self, ctx: SampleContext, out: ParsedSample) -> None: ...   # adds to out; never raises
+    def apply(self, ctx: SampleContext, out: ParsedSample) -> None: ...  # adds to out; never raises
 ```
 
 - `detect` is cheap (metadata, store keys, first info event source). Several adapters can apply to one sample

@@ -3394,3 +3394,404 @@ a.chip:hover {
     min-width: 0;
   }
 }
+
+/* ------------------------------------------------------------------ Inspect runs: adapters, agents, panels, store */
+
+/* Who read the run or sample: one badge per adapter, in run order. Amber stays the auditor's colour. */
+.sample-tags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin-top: 6px;
+}
+.sample-tags .badge {
+  margin-left: 0;
+}
+.adapter-badge {
+  background: var(--surface-3);
+  color: var(--text-2);
+}
+.adapter-orbit {
+  background: var(--violet-bg);
+  color: var(--violet-fg);
+}
+.adapter-orbit_audit {
+  background: var(--amber-bg);
+  color: var(--amber-fg);
+}
+.adapter-inspect_swarm {
+  background: var(--info-bg);
+  color: var(--link);
+}
+.adapter-agents {
+  background: var(--muted-bg);
+  color: var(--muted-fg);
+  box-shadow: inset 0 0 0 1px var(--muted-edge);
+}
+.model-badge {
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+  color: var(--text);
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: inline-block;
+  line-height: 19px;
+}
+.limit-badge {
+  background: var(--warn-bg);
+  color: var(--warn);
+}
+.layout-badge {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+  color: var(--text-2);
+}
+.answer-badge {
+  background: var(--ok-bg);
+  color: var(--ok);
+  margin-left: 6px;
+}
+
+/* Agent picker on the Transcript tab: the whole chat and channel posts, then one pill per agent. */
+.agent-picker {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: -4px 0 12px;
+}
+.agent-picker > .field-label {
+  margin-right: 2px;
+}
+.agent-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  padding: 2px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text-2);
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+  transition:
+    background 0.12s ease,
+    border-color 0.12s ease,
+    color 0.12s ease;
+}
+.agent-pill:hover {
+  border-color: var(--accent);
+  color: var(--text);
+}
+.agent-pill:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.agent-pill.active {
+  background: var(--info-bg);
+  border-color: var(--accent);
+  color: var(--text);
+  font-weight: 600;
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.agent-pill-all {
+  background: var(--surface-2);
+}
+/* a gap and a hairline between the transcript views and the agents */
+.agent-pill-all + .agent-pill:not(.agent-pill-all) {
+  position: relative;
+  margin-left: 13px;
+}
+.agent-pill-all + .agent-pill:not(.agent-pill-all)::before {
+  content: "";
+  position: absolute;
+  left: -11px;
+  top: 4px;
+  bottom: 4px;
+  width: 1px;
+  background: var(--border-strong);
+}
+.answer-mark {
+  color: var(--st-budget_exhausted);
+  font-size: 12px;
+  line-height: 1;
+}
+.status-dot {
+  display: inline-block;
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--st-unknown);
+  vertical-align: 1px;
+  margin-right: 5px;
+}
+.agent-pill .status-dot {
+  margin-right: 0;
+}
+.status-ok {
+  background: var(--st-completed);
+}
+.status-warn {
+  background: var(--st-replay_desync);
+}
+.status-bad {
+  background: var(--st-error);
+}
+.status-idle {
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px var(--st-unknown);
+}
+
+/* Framework panels, metrics and the store in the side column */
+.panel-block > summary .badge {
+  float: right;
+  font-weight: 500;
+  height: 17px;
+  font-size: 11px;
+}
+.facts {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 3px 12px;
+  margin: 0 0 8px;
+  font-size: 12.5px;
+}
+.facts > div {
+  display: contents;
+}
+.facts dt {
+  color: var(--muted);
+}
+.facts dd {
+  margin: 0;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.panel-table-wrap {
+  overflow-x: auto;
+  margin: 0 -10px 8px;
+  padding: 0 10px;
+}
+.panel-table-wrap:last-child {
+  margin-bottom: 0;
+}
+.panel-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+.panel-table caption {
+  text-align: left;
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+  padding: 4px 0;
+}
+.panel-table th,
+.panel-table td {
+  padding: 3px 6px;
+  text-align: left;
+  vertical-align: top;
+  border-bottom: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+.panel-table th:first-child,
+.panel-table td:first-child {
+  padding-left: 0;
+}
+.panel-table th:last-child,
+.panel-table td:last-child {
+  padding-right: 0;
+}
+.panel-table th {
+  font-weight: 600;
+  color: var(--text-2);
+  white-space: nowrap;
+}
+.panel-table tbody tr:last-child > * {
+  border-bottom: 0;
+}
+.panel-table .num {
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.panel-table .nowrap {
+  white-space: nowrap;
+}
+.panel-quiet {
+  margin: 4px 0 0;
+}
+.panel-row-mark td {
+  background: color-mix(in srgb, var(--ok-bg) 70%, transparent);
+}
+.panel-row-mark td:first-child {
+  box-shadow: inset 3px 0 0 var(--ok);
+  padding-left: 6px;
+}
+.metric-group + .metric-group {
+  margin-top: 10px;
+}
+.metric-group-name {
+  margin: 0 0 4px;
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+.store-keys {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.store-key {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  width: 100%;
+  padding: 3px 6px;
+  margin: 0 -6px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  font: inherit;
+  font-size: 12.5px;
+  color: var(--link);
+  text-align: left;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.store-key:hover {
+  background: var(--surface-2);
+}
+.store-key:focus-visible {
+  outline: 2px solid var(--focus);
+}
+.store-key [aria-hidden="true"] {
+  color: var(--muted);
+  font-size: 10px;
+  width: 10px;
+  flex: none;
+}
+.store-value {
+  margin: 4px 0 6px;
+  padding: 6px 8px;
+  max-height: 360px;
+  overflow: auto;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+}
+
+/* JSON tree: unknown panels and store values, all text */
+.json-node,
+.json-leaf {
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.json-node > summary {
+  cursor: pointer;
+  color: var(--text-2);
+}
+.json-node > summary:focus-visible {
+  outline: 2px solid var(--focus);
+  border-radius: 2px;
+}
+.json-children {
+  margin-left: 6px;
+  padding-left: 10px;
+  border-left: 1px solid var(--border);
+}
+.json-leaf {
+  padding-left: 14px;
+}
+.json-key {
+  color: var(--violet-fg);
+}
+.json-string {
+  color: var(--ok);
+  white-space: pre-wrap;
+}
+.json-number {
+  color: var(--link);
+}
+.json-boolean {
+  color: var(--warn);
+}
+.json-null {
+  color: var(--muted);
+  font-style: italic;
+}
+.json-children > .link-button {
+  margin: 2px 0 2px 14px;
+}
+
+/* Run grid: limit chips and the "Task × Model" corner */
+.grid-corner {
+  white-space: nowrap;
+}
+.sample-limit {
+  border-color: color-mix(in srgb, var(--warn) 45%, transparent);
+}
+.chip-limit {
+  color: var(--warn);
+  font-weight: 600;
+}
+
+/* An agent's own timeline: one row per model or tool call, with its offset from the start */
+.timeline-flat-row {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr);
+  align-items: baseline;
+  gap: 8px;
+  padding: 1px 0;
+  border-left: 2px solid transparent;
+}
+.timeline-at {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.timeline-kind-model {
+  border-left-color: var(--violet-edge);
+}
+.timeline-kind-tool {
+  border-left-color: var(--st-replay_desync);
+}
+.timeline-kind-info {
+  border-left-color: var(--muted-edge);
+}
+@media (max-width: 860px) {
+  /* the side blocks sit two to a row above the transcript: the title is enough there */
+  .panel-block > summary .badge {
+    display: none;
+  }
+}
+@media (max-width: 720px) {
+  .timeline-flat-row {
+    grid-template-columns: 48px minmax(0, 1fr);
+    gap: 6px;
+  }
+  .model-badge {
+    max-width: 180px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .agent-pill {
+    transition: none;
+  }
+}

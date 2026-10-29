@@ -17,10 +17,12 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Any, NoReturn
+from urllib.parse import urlsplit, urlunsplit
 
 import httpx
 import typer
 
+from cosmos.logfiles import eval_spec, is_log
 from cosmos.scan import scan_file, scan_text, secret_like_name
 
 app = typer.Typer(
@@ -32,6 +34,9 @@ app = typer.Typer(
 )
 
 ALLOWED_SUFFIXES = (".eval", ".json", ".html")
+LOG_SUFFIXES = (".eval", ".json")
+MANIFEST_SCHEMA = "cosmos.manifest/2"
+"""What the CLI writes when it builds a manifest; `cosmos.manifest/1` (ma-auto-evals) stays valid."""
 SKIPPED_DIRS = frozenset({".git", "__pycache__", "node_modules", ".venv"})
 CHUNK = 1024 * 1024
 TIMEOUT = httpx.Timeout(30.0, read=300.0, write=300.0)
@@ -157,11 +162,14 @@ def _walk(root: Path) -> Iterator[Path]:
 def collect_files(run_dir: Path) -> Collected:
     """Pick uploadable files, refuse secret-looking names and scan text files for provider keys.
 
+    ``run_dir`` may be a single log (``.eval`` or ``.json``): it is uploaded under its own name.
     Raises CliError naming the file and the pattern; the secret itself is never included.
     """
     result = Collected()
-    for abspath in _walk(run_dir):
-        rel = abspath.relative_to(run_dir).as_posix()
+    single = run_dir.is_file()
+    base = run_dir.parent if single else run_dir
+    for abspath in [run_dir] if single else _walk(run_dir):
+        rel = abspath.relative_to(base).as_posix()
         if abspath.is_symlink() or not abspath.is_file():
             result.skipped.append(rel)
             continue
@@ -221,7 +229,7 @@ def github_env_info() -> dict[str, Any]:
 
 def read_manifest(run_dir: Path) -> dict[str, Any] | None:
     path = run_dir / "manifest.json"
-    if not path.is_file():
+    if not run_dir.is_dir() or not path.is_file():
         return None
     try:
         data = json.loads(path.read_text())
@@ -238,6 +246,44 @@ def _same_commit(a: str, b: str) -> bool:
     return bool(a and b) and (a.startswith(b) or b.startswith(a))
 
 
+def _without_userinfo(url: str) -> str:
+    """A remote URL without any user or token in it (``https://user:token@host/...``)."""
+    parts = urlsplit(url)
+    if not parts.netloc or "@" not in parts.netloc:
+        return url
+    return urlunsplit(parts._replace(netloc=parts.netloc.rsplit("@", 1)[1]))
+
+
+def log_revision(logs: list[Path]) -> dict[str, str] | None:
+    """``{sha, origin?}`` from the logs' ``eval.revision`` when every log names the same git commit."""
+    commits: set[str] = set()
+    origins: set[str] = set()
+    for log in logs:
+        revision = (eval_spec(log) or {}).get("revision")
+        commit = revision.get("commit") if isinstance(revision, dict) else None
+        if not isinstance(commit, str) or not commit.strip():
+            return None
+        commits.add(commit.strip())
+        if isinstance(origin := revision.get("origin"), str) and origin:
+            origins.add(_without_userinfo(origin))
+    if not commits or any(not _same_commit(a, b) for a in commits for b in commits):
+        return None
+    found = {"sha": max(commits, key=len)}
+    if len(origins) == 1:
+        found["origin"] = origins.pop()
+    return found
+
+
+def log_frameworks(logs: list[Path]) -> list[dict[str, str]]:
+    """``[{name, version}]``: the packages Inspect recorded in the logs (``eval.packages``)."""
+    seen: dict[tuple[str, str], None] = {}
+    for log in logs:
+        packages = (eval_spec(log) or {}).get("packages")
+        for package, version in (packages if isinstance(packages, dict) else {}).items():
+            seen[(str(package), str(version))] = None
+    return [{"name": package, "version": version} for package, version in sorted(seen)]
+
+
 def build_manifest(
     run_dir: Path,
     *,
@@ -247,9 +293,22 @@ def build_manifest(
     name: str | None,
     use_git: bool = True,
     source: str = "cli",
+    logs: list[Path] | None = None,
 ) -> dict[str, Any]:
-    """manifest.json if present, else (and to fill gaps) git in the cwd; explicit options always win."""
+    """manifest.json if present, else (and to fill gaps) the logs' git revision, then git in the cwd;
+    explicit options always win.
+
+    ``logs``: the Inspect logs being uploaded. When they all name one commit (``eval.revision``) and
+    nothing else gives a sha, it becomes the run's ``sha`` and ``origin``; their packages become
+    ``framework`` when the manifest names none.
+    """
     manifest = read_manifest(run_dir) or {}
+    if not manifest:
+        manifest["schema"] = MANIFEST_SCHEMA
+    if logs and not (sha or manifest.get("sha")) and (revision := log_revision(logs)):
+        manifest.update(revision)
+    if logs and not manifest.get("framework") and (frameworks := log_frameworks(logs)):
+        manifest["framework"] = frameworks
     fallback: dict[str, Any] = {}
     if use_git and not (manifest.get("sha") and manifest.get("branch")):
         fallback = git_info(Path.cwd())
@@ -401,19 +460,23 @@ def do_upload(
     source: str = "cli",
     project: str | None = None,
 ) -> None:
-    if not run_dir.is_dir():
-        _fail(f"{run_dir} is not a directory")
+    if run_dir.is_file():
+        if run_dir.suffix.lower() not in LOG_SUFFIXES or eval_spec(run_dir) is None:
+            _fail(f"{run_dir} is not an Inspect log (.eval or .json)")
+    elif not run_dir.is_dir():
+        _fail(f"{run_dir} is not a directory or an Inspect log")
     run_dir = run_dir.resolve()
+    collected = collect_files(run_dir)
+    if not collected.files:
+        _fail(f"no {', '.join(ALLOWED_SUFFIXES)} files found under {run_dir}")
+    logs = [f.abspath for f in collected.files if is_log(f.abspath)]
     manifest = build_manifest(
-        run_dir, pr=pr, sha=sha, branch=branch, name=name, use_git=use_git, source=source
+        run_dir, pr=pr, sha=sha, branch=branch, name=name, use_git=use_git, source=source, logs=logs
     )
     if (chosen := resolve_project(project, manifest)) is not None:
         manifest["project"] = chosen
     if label := scan_text(json.dumps(manifest, default=str)):
         _fail(f"the manifest contains something matching secret pattern {label}; refusing to upload")
-    collected = collect_files(run_dir)
-    if not collected.files:
-        _fail(f"no {', '.join(ALLOWED_SUFFIXES)} files found under {run_dir}")
     if not manifest.get("sha"):
         _echo_err("warning: no commit sha (no manifest.json sha, no git checkout, no --sha)")
 
@@ -471,7 +534,12 @@ ProjectOpt = Annotated[
 
 @app.command()
 def upload(
-    run_dir: Annotated[Path, typer.Argument(help="Run folder written by experiments.run.")],
+    run_dir: Annotated[
+        Path,
+        typer.Argument(
+            help="Run folder (experiments.run output or any folder of Inspect logs) or one .eval/.json log."
+        ),
+    ],
     pr: Annotated[int | None, typer.Option("--pr", help="Pull request number.")] = None,
     sha: Annotated[str | None, typer.Option("--sha", help="Commit sha (default: manifest or git).")] = None,
     branch: Annotated[str | None, typer.Option("--branch", help="Branch (default: manifest or git).")] = None,
@@ -484,7 +552,7 @@ def upload(
         bool, typer.Option("--comment-pr", help="Comment the run URL on the PR (GITHUB_TOKEN).")
     ] = False,
 ) -> None:
-    """Upload a run folder and print its URL."""
+    """Upload a run folder or a single Inspect log and print its URL."""
     _run(
         do_upload,
         run_dir,

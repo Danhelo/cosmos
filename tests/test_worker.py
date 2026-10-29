@@ -210,7 +210,14 @@ def test_compaction_and_reparse_on_open(uploader_client: TestClient, upload_run,
     )
     assert compacted == {"l0": True, "l1": False, "plain": True}
     restored = db.scalar(select(func.count()).select_from(Message).where(Message.sample_fk == sample.id))
-    assert restored == l1_messages == sum(b["messages"] for b in detail["branches"])
+    assert restored == l1_messages
+    # Branch counts are transcripts only; the agents' own conversations come back too.
+    transcript = db.scalar(
+        select(func.count())
+        .select_from(Message)
+        .where(Message.sample_fk == sample.id, Message.kind != "agent")
+    )
+    assert 0 < transcript == sum(b["messages"] for b in detail["branches"]) < restored
 
 
 def test_messages_endpoint_reparses_too(uploader_client: TestClient, upload_run, settings: Settings, db):

@@ -170,6 +170,13 @@ def _git(cwd: Path, *args: str) -> str:
     ).stdout.strip()
 
 
+@pytest.fixture
+def unversioned_logs(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The run's logs name no git commit (``eval.revision``), as when Inspect ran outside a checkout."""
+    monkeypatch.setattr(cli, "log_revision", lambda logs: None)
+
+
+@pytest.mark.usefixtures("unversioned_logs")
 def test_git_fallback_without_manifest(
     runner: CliRunner, run_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -218,10 +225,81 @@ def test_git_fallback_skips_commit_details_for_another_sha(
     assert (same["sha"], same["message"], same["dirty"]) == (head[:7], "local head", False)
 
 
+@pytest.mark.usefixtures("unversioned_logs")
 def test_no_git_no_manifest_warns(runner: CliRunner, run_dir: Path) -> None:
     result = _upload(runner, run_dir, "--dry-run")
     assert result.exit_code == 0, result.output
     assert "no commit sha" in result.stderr
+
+
+LOG_SHA, LOG_ORIGIN = "6560a1f", "https://github.com/wlanderson0/ma-auto-evals"
+"""The git revision every mockrun log records."""
+INSPECT_LOGS = Path(__file__).parent / "fixtures" / "inspect"
+
+
+def test_sha_and_origin_from_the_logs(runner: CliRunner, run_dir: Path) -> None:
+    result = _upload(runner, run_dir, "--dry-run")
+    assert result.exit_code == 0, result.output
+    manifest = json.loads(result.stdout[: result.stdout.rindex("}") + 1])["manifest"]
+    assert manifest["schema"] == "cosmos.manifest/2"
+    assert (manifest["sha"], manifest["origin"]) == (LOG_SHA, LOG_ORIGIN)
+    assert manifest["framework"] == [{"name": "inspect_ai", "version": "0.3.263"}]
+    assert "no commit sha" not in result.stderr
+
+
+def test_logs_revision_loses_to_options_and_manifest(runner: CliRunner, run_dir: Path) -> None:
+    explicit = _upload(runner, run_dir, "--dry-run", "--sha", "abc1234")
+    assert '"sha": "abc1234"' in explicit.stdout and LOG_ORIGIN not in explicit.stdout
+    (run_dir / "manifest.json").write_text(json.dumps({"schema": "cosmos.manifest/1", "sha": "20c9798"}))
+    declared = _upload(runner, run_dir, "--dry-run")
+    assert '"sha": "20c9798"' in declared.stdout and '"cosmos.manifest/1"' in declared.stdout
+
+
+def test_logs_that_disagree_give_no_sha(
+    runner: CliRunner, run_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    shutil.copy(next(INSPECT_LOGS.glob("*.eval")), run_dir / "other.eval")  # another repository's commit
+    assert cli.log_revision(sorted(run_dir.rglob("*.eval"))) is None
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git(repo, "init", "-q", "-b", "main")
+    (repo / "a.txt").write_text("a")
+    _git(repo, "add", "a.txt")
+    _git(repo, "commit", "-q", "-m", "local head")
+    monkeypatch.chdir(repo)
+    result = _upload(runner, run_dir, "--dry-run")
+    assert f'"sha": "{_git(repo, "rev-parse", "HEAD")}"' in result.stdout  # then git, as before
+
+
+def test_log_revision_rules(tmp_path: Path) -> None:
+    logs = sorted(FIXTURE.rglob("*.eval"))
+    assert cli.log_revision(logs) == {"sha": LOG_SHA, "origin": LOG_ORIGIN}
+    assert cli.log_revision([]) is None
+    plain = tmp_path / "results.json"
+    plain.write_text("{}")
+    assert cli.log_revision([*logs, plain]) is None  # a log without a revision: no agreement
+    assert cli._without_userinfo("https://user:tok@github.com/o/r") == "https://github.com/o/r"
+    assert cli._without_userinfo("git@github.com:o/r.git") == "git@github.com:o/r.git"
+
+
+def test_upload_a_single_log(runner: CliRunner) -> None:
+    log = next(INSPECT_LOGS.glob("*.eval"))
+    with respx.mock() as router:
+        calls = _mock_server(router)
+        result = _upload(runner, log, "--pr", "5")
+    assert result.exit_code == 0, result.output
+    body = calls["create"][0]
+    assert [f["path"] for f in body["files"]] == [log.name]
+    assert body["manifest"]["pr"] == 5 and body["manifest"]["sha"]
+    assert body["manifest"]["origin"] == "https://github.com/danhelo/cosmos"
+
+
+def test_single_file_must_be_a_log(runner: CliRunner, run_dir: Path, tmp_path: Path) -> None:
+    results = _upload(runner, run_dir / "results-mfa_rumor-l0.json", "--dry-run")
+    assert results.exit_code == 1 and "not an Inspect log" in results.stderr
+    other = tmp_path / "notes.html"
+    other.write_text("<p>hi</p>")
+    assert "not an Inspect log" in _upload(runner, other, "--dry-run").stderr
 
 
 def test_dry_run_makes_no_requests(runner: CliRunner, run_dir: Path) -> None:

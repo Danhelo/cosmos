@@ -6,11 +6,12 @@ import { Pager } from "../components/Pager";
 import { Async, Empty } from "../components/States";
 import { useUrlFilters } from "../components/useUrlFilters";
 import { useAsync, useDocumentTitle, useMediaQuery, useMe } from "../hooks";
+import { adapterBadges, adapterLabel, ADAPTER_ORDER, gridLabels } from "../lib/adapters";
 import { activeCount, normalizePr, toggleValue } from "../lib/filters";
 import { plural, timeAgo, truncate } from "../lib/format";
 import { breakable } from "../lib/wrap";
 
-const KEYS = ["pr", "sha", "scenario", "condition", "status", "has_rejected", "pinned", "q", "offset"] as const;
+const KEYS = ["pr", "sha", "scenario", "condition", "adapter", "status", "has_rejected", "pinned", "q", "offset"] as const;
 const LIMIT = 50;
 const STATUSES = ["ready", "parsing", "queued", "uploading", "failed"];
 
@@ -113,9 +114,16 @@ function RunRow({ run }: { run: RunSummary }) {
             {plural(run.warning_count, "warning")}
           </span>
         ) : null}
+        {adapterBadges(run.adapters)
+          .filter((b) => b.name !== "agents")
+          .map((b) => (
+            <span key={b.name} className={`badge adapter-badge adapter-${b.name}`} title={b.hint}>
+              {b.label}
+            </span>
+          ))}
         <div className="muted small">
           <span className="mono">{run.slug}</span>
-          {run.scenarios.length ? ` · ${plural(run.scenarios.length, "scenario")} × ${plural(run.conditions.length, "condition")}` : ""}
+          {run.scenarios.length ? ` · ${plural(run.scenarios.length, gridLabels(run.layout).rows.toLowerCase())} × ${plural(run.conditions.length, gridLabels(run.layout).cols.toLowerCase())}` : ""}
         </div>
       </td>
       <td className="hide-sm">
@@ -193,6 +201,14 @@ export function RunsPage() {
             <option value="">All conditions</option>
             {conditions.map((s) => (
               <option key={s}>{s}</option>
+            ))}
+          </select>
+          <select aria-label="Framework" value={filters.adapter ?? ""} onChange={(e) => set({ adapter: e.target.value })}>
+            <option value="">Any framework</option>
+            {ADAPTER_ORDER.map((name) => (
+              <option key={name} value={name}>
+                {adapterLabel(name)}
+              </option>
             ))}
           </select>
           <select aria-label="Status" value={filters.status ?? ""} onChange={(e) => set({ status: e.target.value })}>

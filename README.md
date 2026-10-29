@@ -66,9 +66,12 @@ To stop, run `docker compose down` in `deploy/`. Add `-v` to delete the database
 
 ## Uploading runs
 
-`cosmos upload RUN_DIR` takes a folder written by ma-auto-evals' `experiments.run`. It takes the commit and
-branch from the folder's `manifest.json`, else from the git checkout in the current directory, unless that
-checkout is at another commit than the manifest or `--sha` names. The PR comes from the manifest or, in GitHub
+`cosmos upload RUN_DIR` takes a folder written by ma-auto-evals' `experiments.run`, any folder of Inspect logs
+(eval sets included) or a single `.eval` or `.json` log. Outside ma-auto-evals runs, samples are grouped by task
+and model, and `inspect_swarm` logs show each member's conversation, budget and metrics. It takes the commit and
+branch from the folder's `manifest.json`, else the commit from the logs' git revision, else both from the git
+checkout in the current directory, unless that checkout is at another commit than the manifest or `--sha` names.
+The PR comes from the manifest or, in GitHub
 Actions, from the pull request ref. `--pr`, `--sha`, `--branch` and `--name` override them. It sends only
 `.eval`, `.json` and `.html` files, refuses key-like file names, and stops before sending anything if a file
 contains something that looks like a provider API key. Files the server already has are skipped. If an upload

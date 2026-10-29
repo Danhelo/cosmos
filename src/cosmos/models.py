@@ -34,7 +34,7 @@ REQUEST_STATUSES = ("pending", "approved", "declined")
 TOKEN_SCOPES = ("full", "upload")
 RUN_STATUSES = ("uploading", "queued", "parsing", "ready", "failed")
 FILE_KINDS = ("eval", "results", "findings", "report", "manifest", "other")
-MESSAGE_KINDS = ("chat", "channel")
+MESSAGE_KINDS = ("chat", "channel", "agent")
 AUDITOR_TURN_KINDS = ("auditor", "seat")
 COMMENT_TARGETS = ("run", "sample", "branch", "message")
 JOB_STATUSES = ("queued", "running", "done", "failed")
@@ -313,6 +313,18 @@ class Sample(Base):
     """The agent the auditor plays in this sample, when known (see `cosmos.ingest.load.resolve_seat`)."""
     timelines: Mapped[list[Any]] = mapped_column(server_default=text("'[]'::jsonb"))
     """Inspect timelines saved on the sample, as `cosmos.ingest.parse` reduces them."""
+    adapters: Mapped[list[Any]] = mapped_column(server_default=text("'[]'::jsonb"))
+    """The adapters that read the sample: [{name, version}] (`cosmos.ingest.adapters`)."""
+    facets: Mapped[dict[str, Any]] = mapped_column(server_default=text("'{}'::jsonb"))
+    """What the sample can be grouped by: task, model, model_roles, solver, tags, task_args, ..."""
+    panels: Mapped[list[Any]] = mapped_column(server_default=text("'[]'::jsonb"))
+    """Framework views for the side column: [{adapter, key, title, data}]."""
+    metrics: Mapped[dict[str, Any]] = mapped_column(server_default=text("'{}'::jsonb"))
+    """Numbers the adapters derive, by dotted name (``swarm.tokens``, ``orbit_audit.branches``)."""
+    limit_hit: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    """The Inspect limit that stopped the sample: {type, limit, used, reason}."""
+    store_keys: Mapped[list[Any]] = mapped_column(server_default=text("'[]'::jsonb"))
+    """The keys of the sample's Inspect store (values are read from the log on demand)."""
 
     run: Mapped[Run] = relationship()
 
