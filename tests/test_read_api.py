@@ -203,6 +203,7 @@ def test_run_list_and_summary_shape(world: World):
         "stalled": False,
         "adapters": {"agents": 3, "orbit": 3, "orbit_audit": 2},
         "layout": "mae",
+        "source": {"via": "cli"},
     }
     assert summary["bytes"] > 0 and summary["ready_at"]
     mock = next(r for r in body["items"] if r["slug"] == world.mock)

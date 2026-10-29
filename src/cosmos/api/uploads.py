@@ -3,6 +3,10 @@
 A run goes to the project the token is bound to, else the one `manifest.project` names, else the only
 project the caller can upload to. The caller needs the uploader role there, and the project's storage
 quota must hold the new blobs.
+
+GitHub Actions upload with an OIDC token instead (`cosmos.github_app.oidc`): the run goes to the project
+that links the workflow's repository, its commit is checked against the workflow run, and `runs.source`
+records that run. Other uploads have `source = {"via": "cli"}`.
 """
 
 from __future__ import annotations
@@ -30,9 +34,11 @@ from starlette.concurrency import run_in_threadpool
 
 from cosmos import jobs
 from cosmos.api.deps import BlobStoreDep
-from cosmos.auth import SettingsDep, UploadCaller, utcnow
+from cosmos.auth import SettingsDep, utcnow
 from cosmos.config import Settings
 from cosmos.db import DbSession
+from cosmos.github_app.checks import queue_check
+from cosmos.github_app.oidc import CiCaller, UploadCaller, check_ci_run, ci_upload, issue_upload_token
 from cosmos.logfiles import read_whole
 from cosmos.models import Blob, Commit, Project, Run, RunFile
 from cosmos.projects import Caller, effective_quota, has_role, usage_bytes
@@ -252,14 +258,20 @@ def _run_for_upload(
         raise HTTPException(404, "upload not found")
     if run.uploader_id != caller.user.id and not caller.can(run.project_id, "admin"):
         raise HTTPException(404, "upload not found")
+    check_ci_run(caller, run)
     return run
 
 
 def _unfinished_upload(
-    db: Session, caller: Caller, project: Project, manifest: dict[str, Any], files: dict[str, str]
+    db: Session,
+    caller: Caller,
+    project: Project,
+    manifest: dict[str, Any],
+    files: dict[str, str],
+    source: dict[str, Any],
 ) -> Run | None:
-    """The caller's still `uploading` run in `project` with exactly this manifest and these
-    `{path: sha256}` files.
+    """The caller's still `uploading` run in `project` with exactly this manifest, source (a CI upload: the
+    same workflow run) and these `{path: sha256}` files.
 
     Re-running an interrupted `cosmos upload` resumes that run instead of leaving it behind. The resume
     is upload activity: it moves `created_at` to now, so the run is neither stalled nor swept meanwhile.
@@ -272,6 +284,7 @@ def _unfinished_upload(
             Run.status == "uploading",
             Run.deleted_at.is_(None),
             Run.manifest == manifest,
+            Run.source == source,
         )
         .order_by(Run.id.desc())
         # Waits for a `finish` or stale-upload sweep of these runs to commit; the runs they finished or
@@ -333,8 +346,11 @@ def create_upload(
     settings: SettingsDep,
 ) -> dict:
     project = upload_project(caller, body.manifest)
+    manifest, source = body.manifest, {"via": "cli"}
+    if isinstance(caller, CiCaller):
+        manifest, source = ci_upload(db, settings, caller, manifest)
     check_disk(settings)
-    if label := scan_text(json.dumps(body.manifest, default=str)):
+    if label := scan_text(json.dumps(manifest, default=str)):
         raise HTTPException(422, f"manifest: contains a secret matching pattern {label}; refusing upload")
     files: dict[str, FileEntry] = {}
     for entry in body.files:
@@ -357,7 +373,7 @@ def create_upload(
         content_types.setdefault(entry.sha256, CONTENT_TYPES.get(PurePosixPath(path).suffix.lower()))
 
     check_quota(db, settings, project, sizes)
-    commit = upsert_commit(db, body.manifest, project.id)
+    commit = upsert_commit(db, manifest, project.id)
     for sha, size in sizes.items():
         db.execute(
             insert(Blob)
@@ -370,17 +386,17 @@ def create_upload(
             raise HTTPException(400, f"blob {sha[:12]}… already exists with a different size")
 
     announced = {path: entry.sha256 for path, entry in files.items()}
-    if (run := _unfinished_upload(db, caller, project, body.manifest, announced)) is not None:
+    if (run := _unfinished_upload(db, caller, project, manifest, announced, source)) is not None:
         missing = _missing(db, run)
         db.commit()
         response.status_code = 200
-        return {"run_slug": run.slug, "missing": missing, "url": settings.run_url(run.slug), "resumed": True}
+        return _created(settings, caller, run, missing, resumed=True)
 
     slug = new_slug()
     while db.scalar(select(Run.id).where(Run.slug == slug)) is not None:
         slug = new_slug()
     short = commit.short_sha if commit else None
-    name = _str_or_none(body.manifest.get("name")) or (
+    name = _str_or_none(manifest.get("name")) or (
         f"{commit.branch or 'detached'} @ {short}" if commit else f"run {slug}"
     )
     run = Run(
@@ -390,7 +406,8 @@ def create_upload(
         uploader_id=caller.user.id,
         name=name,
         status="uploading",
-        manifest=body.manifest,
+        manifest=manifest,
+        source=source,
         bytes=sum(sizes.values()),
     )
     db.add(run)
@@ -399,8 +416,22 @@ def create_upload(
         db.add(RunFile(run_id=run.id, path=path, sha256=entry.sha256, kind=file_kind(path)))
     db.flush()
     missing = _missing(db, run)
+    queue_check(db, run)
     db.commit()
-    return {"run_slug": slug, "missing": missing, "url": settings.run_url(slug), "resumed": False}
+    return _created(settings, caller, run, missing, resumed=False)
+
+
+def _created(settings: Settings, caller: Caller, run: Run, missing: list[str], *, resumed: bool) -> dict:
+    """The answer of `POST /api/uploads`; a CI upload also gets the token that continues it."""
+    created: dict[str, Any] = {
+        "run_slug": run.slug,
+        "missing": missing,
+        "url": settings.run_url(run.slug),
+        "resumed": resumed,
+    }
+    if isinstance(caller, CiCaller):
+        created["upload_token"] = issue_upload_token(settings, run.slug, caller.ci)
+    return created
 
 
 @router.put("/{slug}/blobs/{sha256}", status_code=204)

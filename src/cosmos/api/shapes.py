@@ -93,7 +93,27 @@ def run_summary(run: Run, settings: Settings) -> dict[str, Any]:
         "warning_count": summary.get("warning_count", len(summary.get("warnings", []))),
         "adapters": summary.get("adapters", {}),
         "layout": summary.get("layout", "mae"),
+        "source": run_source(run, settings),
     }
+
+
+CI_SOURCE_KEYS = ("repository", "workflow", "run_id", "run_attempt", "actor", "event", "pr")
+
+
+def run_source(run: Run, settings: Settings) -> dict[str, Any]:
+    """How the run arrived: `{"via": "cli"}`, or for GitHub Actions the workflow run and its URL."""
+    source = run.source or {}
+    if source.get("via") != "ci":
+        return {"via": "cli"}
+    shown: dict[str, Any] = {"via": "ci", **{key: source.get(key) for key in CI_SOURCE_KEYS}}
+    repository, run_id = source.get("repository"), source.get("run_id")
+    url = None
+    if isinstance(repository, str) and repository and str(run_id or "").isdigit():
+        url = f"{settings.github_url}/{repository}/actions/runs/{run_id}"
+        if str(source.get("run_attempt") or "").isdigit() and str(source.get("run_attempt")) != "1":
+            url += f"/attempts/{source['run_attempt']}"
+    shown["url"] = url
+    return shown
 
 
 def intervention_counts(db: Session, sample_ids: Iterable[int]) -> dict[int, dict[str, int]]:

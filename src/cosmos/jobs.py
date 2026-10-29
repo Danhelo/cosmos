@@ -16,14 +16,17 @@ from sqlalchemy.orm import Session
 from cosmos.models import Job, Run
 
 PARSE = "parse"
+GITHUB_EVENT = "github_event"
+"""Handle the GitHub App webhook deliveries waiting (`cosmos.github_app.webhooks`)."""
+GITHUB_CHECK = "github_check"
+"""Bring a CI run's check run and PR comment up to date (`cosmos.github_app.checks`)."""
 MAX_ATTEMPTS = 3
 
 
 def enqueue(db: Session, kind: str, run_id: int | None = None) -> Job:
     """Queue a job, reusing an identical job that is still queued."""
-    existing = db.scalar(
-        select(Job).where(Job.kind == kind, Job.run_id == run_id, Job.status == "queued").limit(1)
-    )
+    same_run = Job.run_id.is_(None) if run_id is None else Job.run_id == run_id
+    existing = db.scalar(select(Job).where(Job.kind == kind, same_run, Job.status == "queued").limit(1))
     if existing is not None:
         return existing
     job = Job(kind=kind, run_id=run_id, status="queued", attempts=0)
@@ -75,8 +78,9 @@ def requeue_stale(
     """Put `running` jobs whose worker vanished (started before the cutoff) back in the queue.
 
     A job that already used `max_attempts` probably killed its worker (e.g. out of memory on a huge
-    log) and would do so forever: it fails instead, and so does its run unless the run is `ready`
-    (a reindex that died leaves the previous rows in place). Returns the number of jobs requeued.
+    log) and would do so forever: it fails instead, and so does its run (for a parse job) unless the run
+    is `ready` (a reindex that died leaves the previous rows in place). Returns the number of jobs
+    requeued.
     """
     stale = (Job.status == "running", Job.started_at < func.now() - older_than)
     dead = db.execute(
@@ -87,11 +91,11 @@ def requeue_stale(
             finished_at=func.now(),
             error=func.concat("the worker died while processing this job (", Job.attempts, " attempts)"),
         )
-        .returning(Job.run_id, Job.error)
+        .returning(Job.kind, Job.run_id, Job.error)
         .execution_options(synchronize_session=False)
     ).all()
-    for run_id, error in dead:
-        run = db.get(Run, run_id) if run_id is not None else None
+    for kind, run_id, error in dead:
+        run = db.get(Run, run_id) if run_id is not None and kind == PARSE else None
         if run is None:
             continue
         if run.status == "ready":

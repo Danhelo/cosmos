@@ -3,6 +3,9 @@
 `run_worker` claims `parse` jobs, materialises the run's stored files in a temp folder that mirrors
 the uploaded paths, runs the parser, loads the result and marks the run `ready` (or `failed` with the
 error). Uploaded blobs and `run_files` are never touched, so a failed run can always be reindexed.
+
+It also runs the GitHub App's jobs (`process_github_job`): `github_event` handles the webhook deliveries
+waiting, `github_check` brings a CI run's check run and PR comment up to date.
 """
 
 from __future__ import annotations
@@ -18,6 +21,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path, PurePosixPath
 
+import httpx
 from sqlalchemy import delete, exists, func, not_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
@@ -27,6 +31,9 @@ from cosmos.api.uploads import idle_since
 from cosmos.auth import utcnow
 from cosmos.config import Settings
 from cosmos.db import make_engine, make_sessionmaker
+from cosmos.github import GitHubError
+from cosmos.github_app import checks, webhooks
+from cosmos.github_app.client import AppNotConfigured
 from cosmos.ingest.load import compact_samples, load_run
 from cosmos.ingest.parse import ParsedRun, parse_run_dir
 from cosmos.logfiles import read_whole
@@ -151,6 +158,8 @@ def process_job(db: Session, store: BlobStore, job: Job, *, max_log_bytes: int |
         run.status = "ready"
         run.error = None
         run.ready_at = run.ready_at or utcnow()
+        if not was_ready:
+            checks.queue_check(db, run)
         db.commit()
     except Exception as exc:
         db.rollback()
@@ -172,6 +181,8 @@ def process_job(db: Session, store: BlobStore, job: Job, *, max_log_bytes: int |
             else:
                 run.status = "queued" if requeued else "failed"
                 run.error = message[:MAX_ERROR]
+            if run.status == "failed" and not was_ready:
+                checks.queue_check(db, run)
             db.commit()
         return False
     jobs.finish(db, job.id)
@@ -186,6 +197,31 @@ def process_job(db: Session, store: BlobStore, job: Job, *, max_log_bytes: int |
     return True
 
 
+def process_github_job(db: Session, settings: Settings, job: Job) -> bool:
+    """Run a `github_event` job (handle the webhook deliveries waiting) or a `github_check` job (sync the
+    run's check run and PR comment). GitHub not answering is retried; returns True on success."""
+    try:
+        if job.kind == jobs.GITHUB_EVENT:
+            handled = webhooks.process_deliveries(db)
+            log.info("job %d: handled %d GitHub webhook deliveries", job.id, handled)
+        else:
+            run = db.get(Run, job.run_id) if job.run_id is not None else None
+            if run is not None:
+                checks.sync_check_run(db, settings, run)
+    except (GitHubError, httpx.HTTPError) as exc:
+        db.rollback()
+        log.warning("job %d (%s) failed: %s", job.id, job.kind, exc)
+        jobs.fail(db, job.id, str(exc), retry=not isinstance(exc, AppNotConfigured))
+        return False
+    except Exception as exc:
+        db.rollback()
+        log.exception("job %d (%s) failed", job.id, job.kind)
+        jobs.fail(db, job.id, f"{type(exc).__name__}: {exc}")
+        return False
+    jobs.finish(db, job.id)
+    return True
+
+
 # --- the loop -------------------------------------------------------------------------------
 
 
@@ -196,8 +232,8 @@ def run_worker(
     poll_interval: float = POLL_SECONDS,
     stop: threading.Event | None = None,
 ) -> int:
-    """Process parse jobs until stopped (SIGTERM/SIGINT or `stop`), or with `once` until the queue is
-    empty. Returns the number of jobs processed."""
+    """Process jobs (parse and GitHub) until stopped (SIGTERM/SIGINT or `stop`), or with `once` until the
+    queue is empty. Returns the number of jobs processed."""
     stop = stop or threading.Event()
     if not once and threading.current_thread() is threading.main_thread():
         for sig in (signal.SIGTERM, signal.SIGINT):
@@ -219,14 +255,17 @@ def run_worker(
                     remove_stale_uploads(db, settings.stale_upload_hours, now)
                 last_upload_sweep = now
             with sessions() as db:
-                job = jobs.claim(db, [jobs.PARSE])
+                job = jobs.claim(db, [jobs.PARSE, jobs.GITHUB_EVENT, jobs.GITHUB_CHECK])
                 if job is None:
                     if once:
                         break
                     stop.wait(poll_interval)
                     continue
-                log.info("job %d: parsing run %s", job.id, job.run_id)
-                process_job(db, store, job, max_log_bytes=settings.max_log_bytes)
+                if job.kind == jobs.PARSE:
+                    log.info("job %d: parsing run %s", job.id, job.run_id)
+                    process_job(db, store, job, max_log_bytes=settings.max_log_bytes)
+                else:
+                    process_github_job(db, settings, job)
                 processed += 1
     return processed
 
