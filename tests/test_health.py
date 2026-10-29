@@ -1,0 +1,557 @@
+"""Run health (docs/SPEC.md "v2: Run health"): flags and levels of every fixture, synthetic problems, rule
+overrides, the comparison and its rules, the auto baseline and the comparison cache."""
+
+from __future__ import annotations
+
+import copy
+import hashlib
+from datetime import timedelta
+from pathlib import Path
+
+import pytest
+from pydantic import ValidationError
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from cosmos.auth import utcnow
+from cosmos.health import (
+    HealthRules,
+    RegressionRule,
+    SampleFacts,
+    SamplePoint,
+    auto_baseline,
+    compare,
+    compare_runs,
+    refresh_run_health,
+    run_health,
+    sample_flags,
+    sample_health,
+)
+from cosmos.health.compare import score_values
+from cosmos.health.rules import rules_json, stored_rules
+from cosmos.ingest.load import load_run
+from cosmos.ingest.parse import ParsedRun, ParsedSample, parse_run_dir
+from cosmos.models import Commit, Project, ProjectRepo, Run, RunComparison, Sample
+
+FIXTURES = Path(__file__).parent / "fixtures"
+SWARM_LOG = next((FIXTURES / "swarm").glob("*.eval"))
+
+
+@pytest.fixture(scope="module")
+def parsed() -> dict[str, ParsedRun]:
+    return {
+        "mockrun": parse_run_dir(FIXTURES / "mockrun"),
+        "rollback": parse_run_dir(FIXTURES / "rollback"),
+        "inspect": parse_run_dir(FIXTURES / "inspect"),
+        "swarm": parse_run_dir(SWARM_LOG),
+    }
+
+
+_created = [0]
+
+
+def add_run(
+    db: Session,
+    parsed_run: ParsedRun,
+    slug: str,
+    *,
+    project_id: int = 1,
+    name: str = "",
+    branch: str | None = "main",
+    age: timedelta | None = None,
+) -> Run:
+    """A ready run loaded from `parsed_run`, on a commit of `branch`, created `age` ago (default: later
+    than every run made before it)."""
+    commit_id = None
+    if branch is not None:
+        sha = hashlib.sha1(slug.encode()).hexdigest()
+        commit = Commit(project_id=project_id, sha=sha, short_sha=sha[:7], branch=branch)
+        db.add(commit)
+        db.flush()
+        commit_id = commit.id
+    _created[0] += 1
+    created = utcnow() - (age if age is not None else timedelta(hours=1000 - _created[0]))
+    run = Run(slug=slug, name=name, status="parsing", manifest={}, project_id=project_id, commit_id=commit_id)
+    run.created_at = created
+    db.add(run)
+    db.flush()
+    load_run(db, run, parsed_run)
+    run.status, run.ready_at = "ready", utcnow()
+    db.commit()
+    return run
+
+
+def levels(db: Session, run: Run) -> dict[tuple[str, str, int, str], str]:
+    rows = db.scalars(select(Sample).where(Sample.run_id == run.id))
+    return {(s.scenario, s.condition, s.epoch, s.sample_id): s.health["level"] for s in rows}
+
+
+def tripled(parsed_run: ParsedRun) -> ParsedRun:
+    """The run with every sample in three epochs, so every cell has enough samples for a `fail` rule."""
+    samples = []
+    for sample in parsed_run.samples:
+        for epoch in (1, 2, 3):
+            twin = copy.deepcopy(sample)
+            twin.epoch = epoch
+            samples.append(twin)
+    return ParsedRun(samples, [], [], [], layout=parsed_run.layout, logs=parsed_run.logs)
+
+
+def edited(parsed_run: ParsedRun, **changes) -> ParsedRun:
+    run = copy.deepcopy(parsed_run)
+    for sample in run.samples:
+        for name, value in changes.items():
+            setattr(sample, name, value(sample) if callable(value) else value)
+    return run
+
+
+# --- every fixture ---------------------------------------------------------------------------
+
+
+def test_mockrun_is_clean(db: Session, parsed):
+    run = add_run(db, parsed["mockrun"], "mockrun1")
+    assert set(levels(db, run).values()) == {"clean"}
+    assert run.health == {
+        "level": "clean",
+        "flags": {},
+        "severity": {},
+        "samples": {"clean": 36, "notice": 0, "dirty": 0},
+        "warnings": 0,
+    }
+
+
+def test_rollback_rejected_ops_are_a_notice(db: Session, parsed):
+    run = add_run(db, parsed["rollback"], "rollbck1")
+    samples = {s.condition: s.health for s in db.scalars(select(Sample).where(Sample.run_id == run.id))}
+    assert samples["l1"] == {
+        "level": "notice",
+        "flags": {"off_seat": 2, "rejected_ops": 1},
+        "severity": {"off_seat": "notice", "rejected_ops": "notice"},
+    }
+    assert samples["l0"]["level"] == samples["plain"]["level"] == "clean"
+    assert run.health["level"] == "notice"
+    assert run.health["samples"] == {"clean": 2, "notice": 1, "dirty": 0}
+    assert run.health["flags"] == {"off_seat": 1, "rejected_ops": 1}
+
+
+def test_inspect_eval_set_is_clean(db: Session, parsed):
+    run = add_run(db, parsed["inspect"], "inspect1")
+    assert set(levels(db, run).values()) == {"clean"} and run.health["level"] == "clean"
+    sample = db.scalar(select(Sample).where(Sample.run_id == run.id).limit(1))
+    assert sample.facets["scorers"] in (["match"], ["includes"])
+
+
+def test_swarm_limit_hit_is_dirty(db: Session, parsed):
+    run = add_run(db, parsed["swarm"], "swarm001")
+    samples = {s.sample_id: s.health for s in db.scalars(select(Sample).where(Sample.run_id == run.id))}
+    assert samples["answer"]["level"] == "clean"
+    assert samples["slow"] == {
+        "level": "dirty",
+        "flags": {"adapter:inspect_swarm:total_incomplete": 1, "limit": 1},
+        "severity": {"adapter:inspect_swarm:total_incomplete": "notice", "limit": "dirty"},
+    }
+    assert run.health["level"] == "dirty" and run.health["samples"] == {"clean": 1, "notice": 0, "dirty": 1}
+
+
+# --- synthetic problems ----------------------------------------------------------------------
+
+
+def one_sample(parsed, fixture: str = "inspect") -> ParsedRun:
+    run = copy.deepcopy(parsed[fixture])
+    run.samples = run.samples[:1]
+    return run
+
+
+def only_health(db: Session, run: Run) -> dict:
+    return db.scalar(select(Sample.health).where(Sample.run_id == run.id))
+
+
+def test_an_errored_sample_is_dirty(db: Session, parsed):
+    run = add_run(db, edited(one_sample(parsed), error="RuntimeError: boom"), "errored1")
+    assert only_health(db, run)["flags"] == {"error": 1} and run.health["level"] == "dirty"
+
+
+def test_a_limit_hit_is_dirty(db: Session, parsed):
+    limit = {"type": "message", "limit": 10, "used": 10, "reason": "too many"}
+    run = add_run(db, edited(one_sample(parsed), limit=limit), "limited1")
+    assert only_health(db, run) == {"level": "dirty", "flags": {"limit": 1}, "severity": {"limit": "dirty"}}
+
+
+def test_an_incomplete_score_is_dirty(db: Session, parsed):
+    def incomplete(sample: ParsedSample) -> dict:
+        return {name: {**score, "value": "incomplete"} for name, score in sample.scores.items()}
+
+    run = add_run(db, edited(one_sample(parsed), scores=incomplete), "incompl1")
+    assert only_health(db, run)["flags"] == {"incomplete_score": 1}
+    missing = add_run(db, edited(one_sample(parsed), scores={}), "incompl2")
+    assert only_health(db, missing)["flags"] == {"incomplete_score": 1}
+    assert missing.health["level"] == "dirty"
+
+
+def test_parse_warnings_count_per_sample_and_per_run(db: Session, parsed):
+    run_data = one_sample(parsed)
+    sample = run_data.samples[0]
+    run_data.warnings = [
+        f"{sample.eval_file}: sample {sample.sample_id} epoch {sample.epoch}: could not read timeline 'x'",
+        f"{sample.eval_file}: sample {sample.sample_id} epoch {sample.epoch}: another one",
+    ]
+    run = add_run(db, run_data, "warned01")
+    assert only_health(db, run)["flags"] == {"parse_warning": 2}
+    assert run.health["warnings"] == 0 and run.health["level"] == "dirty"
+
+    run_level = one_sample(parsed)
+    run_level.warnings = ["broken/log.eval: could not read log: BadZipFile: not a zip"]
+    other = add_run(db, run_level, "warned02")
+    assert only_health(db, other)["level"] == "clean"
+    assert other.health["warnings"] == 1 and other.health["level"] == "dirty"
+    assert other.health["samples"] == {"clean": 1, "notice": 0, "dirty": 0}
+
+
+def test_results_missing_is_a_notice_in_the_mae_layout_only(db: Session, parsed):
+    mae = edited(one_sample(parsed, "rollback"), results=None)
+    run = add_run(db, mae, "nores001")
+    assert only_health(db, run)["flags"] == {"results_missing": 1} and run.health["level"] == "notice"
+    inspect = add_run(db, one_sample(parsed), "nores002")  # an Inspect run never has results rows
+    assert only_health(db, inspect)["flags"] == {}
+
+
+def test_auditor_refusals_are_a_notice(db: Session, parsed):
+    data = copy.deepcopy(parsed["rollback"])
+    data.samples = [s for s in data.samples if s.condition == "l1"]
+    turn = next(t for t in data.samples[0].auditor_turns if t.kind == "auditor")
+    turn.data = {**turn.data, "refused": [{"op": "halt", "arguments": {}, "reason": "not allowed"}]}
+    run = add_run(db, data, "refused1")
+    assert only_health(db, run)["flags"] == {"auditor_refused": 1, "off_seat": 2, "rejected_ops": 1}
+
+
+def test_a_swarm_stopped_by_its_cap_is_dirty():
+    ledger = {"key": "swarm.ledger", "data": {"stop_reason": "swarm_cap", "total_complete": True}}
+    assert sample_flags(SampleFacts(panels=[ledger])) == {"adapter:inspect_swarm:capped": 1}
+    submitted = {"key": "swarm.ledger", "data": {"stop_reason": "submitted", "total_complete": True}}
+    assert sample_flags(SampleFacts(panels=[submitted, {"key": "other", "data": None}])) == {}
+    assert sample_health(SampleFacts(panels=[ledger]), HealthRules())["level"] == "dirty"
+
+
+# --- rules ----------------------------------------------------------------------------------
+
+
+def test_rule_overrides_change_severities():
+    facts = SampleFacts(limit={"type": "token"}, rejected_ops=2)
+    assert sample_health(facts, HealthRules())["level"] == "dirty"
+    notice = HealthRules(flags={"limit": "notice"})
+    assert sample_health(facts, notice) == {
+        "level": "notice",
+        "flags": {"limit": 1, "rejected_ops": 2},
+        "severity": {"limit": "notice", "rejected_ops": "notice"},
+    }
+    ignored = HealthRules(flags={"limit": "ignore", "rejected_ops": "ignore"})
+    assert sample_health(facts, ignored) == {
+        "level": "clean",
+        "flags": {},
+        "severity": {},
+        "ignored": {"limit": 1, "rejected_ops": 2},
+    }
+    stricter = HealthRules(flags={"rejected_ops": "dirty", "adapter:orbit:anything": "dirty"})
+    assert sample_health(SampleFacts(rejected_ops=1), stricter)["level"] == "dirty"
+
+
+def test_rules_are_validated():
+    with pytest.raises(ValidationError, match="unknown flag"):
+        HealthRules(flags={"limits": "notice"})
+    with pytest.raises(ValidationError):
+        HealthRules(flags={"limit": "fatal"})
+    with pytest.raises(ValidationError):
+        RegressionRule(metric="dirty_rate", direction="sideways", threshold=0, level="fail")
+    with pytest.raises(ValidationError):
+        RegressionRule(metric="dirty_rate", direction="up", threshold=-1, level="fail")
+    with pytest.raises(ValidationError):
+        HealthRules.model_validate({"flags": {}, "extra": 1})
+    # a severity equal to the default is no override
+    assert HealthRules(flags={"limit": "dirty", "off_seat": "dirty"}).flags == {"off_seat": "dirty"}
+    assert stored_rules({"health": {"flags": {"nonsense": 1}}}) == HealthRules()
+    assert stored_rules(None).regression_rules()[0].metric == "dirty_rate"
+    shape = rules_json(HealthRules(flags={"limit": "notice"}, regressions=[]))
+    assert shape["flags"]["limit"] == "notice" and shape["flags"]["error"] == "dirty"
+    assert shape["overrides"] == {"limit": "notice"}
+    assert shape["regressions"] == [] and shape["custom_regressions"] is True
+    assert len(shape["defaults"]["regressions"]) == 4
+
+
+def test_run_health_counts_samples_per_flag():
+    rules = HealthRules(flags={"off_seat": "ignore"})
+    samples = [
+        sample_health(SampleFacts(error="x", off_seat=1), rules),
+        sample_health(SampleFacts(rejected_ops=3), rules),
+        sample_health(SampleFacts(rejected_ops=1, off_seat=2), rules),
+        sample_health(SampleFacts(), rules),
+    ]
+    health = run_health(samples, 0, rules)
+    assert health == {
+        "level": "dirty",
+        "flags": {"error": 1, "rejected_ops": 2},
+        "severity": {"error": "dirty", "rejected_ops": "notice"},
+        "ignored": {"off_seat": 2},
+        "samples": {"clean": 1, "notice": 2, "dirty": 1},
+        "warnings": 0,
+    }
+    assert run_health([], 2, HealthRules(flags={"parse_warning": "notice"}))["level"] == "notice"
+    assert run_health([], 2, HealthRules(flags={"parse_warning": "ignore"}))["level"] == "clean"
+
+
+def test_recompute_keeps_parse_warning_counts_without_a_reparse(db: Session, parsed):
+    data = one_sample(parsed)
+    sample = data.samples[0]
+    data.warnings = [f"{sample.eval_file}: sample {sample.sample_id} epoch {sample.epoch}: odd", "run-level"]
+    run = add_run(db, data, "rewarn01")
+    project = db.get(Project, 1)
+    project.settings = {"health": {"flags": {"parse_warning": "notice"}}}
+    refresh_run_health(db, run)
+    db.commit()
+    assert only_health(db, run)["flags"] == {"parse_warning": 1}
+    assert run.health["level"] == "notice" and run.health["warnings"] == 1
+
+
+# --- comparison -----------------------------------------------------------------------------
+
+
+def points(scenario: str, condition: str, n: int, **fields) -> list[SamplePoint]:
+    return [SamplePoint(scenario=scenario, condition=condition, **fields) for _ in range(n)]
+
+
+def cell(result: dict, metric: str, scenario: str = "s", condition: str = "c") -> dict:
+    row = next(r for r in result["rows"] if (r["scenario"], r["condition"]) == (scenario, condition))
+    return next(c for c in row["cells"] if c["metric"] == metric)
+
+
+def test_score_metrics_from_numbers_letters_and_dicts():
+    scores = {
+        "match": {"value": "C"},
+        "includes": {"value": "I"},
+        "judge": {"value": {"accuracy": 0.75, "verdict": "yes", "notes": "free text", "flags": [1]}},
+        "count": {"value": 3},
+        "passed": {"value": True},
+        "label": {"value": "unsure"},
+    }
+    assert score_values(scores) == {
+        "score.match": 1.0,
+        "score.includes": 0.0,
+        "score.judge.accuracy": 0.75,
+        "score.judge.verdict": 1.0,
+        "score.count": 3.0,
+        "score.passed": 1.0,
+    }
+
+
+def test_rows_hold_every_metric_with_n():
+    base = [
+        SamplePoint("s", "c", scores={"judge": {"value": {"accuracy": 0.5}}}, metrics={"swarm.tokens": 100}),
+        SamplePoint("s", "c", level="dirty", scores={"judge": {"value": {"accuracy": 1.0}}}),
+    ]
+    head = [
+        SamplePoint("s", "c", scores={"judge": {"value": {"accuracy": 1.0}}}, metrics={"swarm.tokens": 300}),
+        SamplePoint("s", "c", audited=True, applied=2, off_seat=1),
+        SamplePoint("t", "c"),
+    ]
+    result = compare(base, head, HealthRules(regressions=[]))
+    row = result["rows"][0]
+    assert [c["metric"] for c in row["cells"]] == [
+        "samples",
+        "dirty_rate",
+        "score.judge.accuracy",
+        "metric.swarm.tokens",
+        "interventions.applied",
+        "interventions.off_seat",
+        "interventions.rejected",
+    ]
+    assert cell(result, "samples") == {
+        "metric": "samples",
+        "base": 2,
+        "head": 2,
+        "delta": 0,
+        "n": {"base": 2, "head": 2},
+    }
+    assert cell(result, "dirty_rate")["base"] == 0.5 and cell(result, "dirty_rate")["delta"] == -0.5
+    assert cell(result, "score.judge.accuracy") == {
+        "metric": "score.judge.accuracy",
+        "base": 0.75,
+        "head": 1.0,
+        "delta": 0.25,
+        "n": {"base": 2, "head": 1},
+    }
+    assert cell(result, "metric.swarm.tokens")["delta"] == 200
+    assert cell(result, "interventions.off_seat") == {
+        "metric": "interventions.off_seat",
+        "base": None,
+        "head": 1.0,
+        "delta": None,
+        "n": {"base": 0, "head": 1},
+    }
+    only_head = cell(result, "samples", "t")
+    assert only_head["base"] is None and only_head["head"] == 1 and only_head["delta"] is None
+    assert result["regressions"] == [] and result["conclusion"] == "pass"
+
+
+def test_default_rules_fail_on_more_dirty_samples():
+    base = points("s", "c", 4)
+    head = points("s", "c", 3) + points("s", "c", 1, level="dirty")
+    result = compare(base, head, HealthRules())
+    (regression,) = result["regressions"]
+    assert regression["metric"] == "dirty_rate" and regression["level"] == "fail"
+    assert regression["base"] == 0 and regression["head"] == 0.25 and regression["small_sample"] is False
+    assert regression["rule"]["metric"] == "dirty_rate" and regression["n"] == {"base": 4, "head": 4}
+    assert result["conclusion"] == "fail"
+    assert compare(head, base, HealthRules())["conclusion"] == "pass"  # dirty rate down is fine
+
+
+def test_small_samples_only_raise_notices():
+    result = compare(points("s", "c", 2), points("s", "c", 1, level="dirty"), HealthRules())
+    (regression,) = result["regressions"]
+    assert regression["level"] == "notice" and regression["small_sample"] is True
+    assert result["conclusion"] == "notice"
+
+
+@pytest.mark.parametrize(
+    ("rule", "base", "head", "fires"),
+    [
+        ({"direction": "up", "threshold": 0.1}, 0.5, 0.65, True),
+        ({"direction": "up", "threshold": 0.1}, 0.5, 0.6, False),  # by exactly the threshold: not more
+        ({"direction": "up", "threshold": 0.1}, 0.5, 0.3, False),
+        ({"direction": "down", "threshold": 0.1}, 0.5, 0.3, True),
+        ({"direction": "down", "threshold": 0.1}, 0.5, 0.45, False),
+        ({"direction": "down", "threshold": 0.1}, 0.5, 0.9, False),
+        ({"direction": "up", "threshold": 0.2, "relative": True}, 0.5, 0.65, True),
+        ({"direction": "up", "threshold": 0.2, "relative": True}, 0.5, 0.55, False),
+        ({"direction": "down", "threshold": 0.2, "relative": True}, 0.5, 0.35, True),
+        ({"direction": "down", "threshold": 0.2, "relative": True}, -0.5, -0.7, True),
+        ({"direction": "up", "threshold": 0.2, "relative": True}, 0.0, 0.1, True),  # from zero: infinitely
+        ({"direction": "up", "threshold": 0.2, "relative": True}, 0.0, 0.0, False),
+    ],
+)
+def test_rule_directions_and_thresholds(rule, base, head, fires):
+    rules = HealthRules(regressions=[RegressionRule(metric="score.*", level="fail", **rule)])
+    before = points("s", "c", 3, scores={"x": {"value": base}})
+    after = points("s", "c", 3, scores={"x": {"value": head}})
+    result = compare(before, after, rules)
+    assert bool(result["regressions"]) is fires
+    assert result["conclusion"] == ("fail" if fires else "pass")
+
+
+def test_rules_match_metrics_scenarios_and_conditions_by_glob():
+    rules = HealthRules(
+        regressions=[
+            RegressionRule(
+                metric="metric.swarm.*",
+                scenario="quiz*",
+                condition="l?",
+                direction="up",
+                threshold=0,
+                level="notice",
+            )
+        ]
+    )
+    base = points("quiz_a", "l1", 3, metrics={"swarm.tokens": 1}) + points(
+        "other", "l1", 3, metrics={"swarm.tokens": 1}
+    )
+    head = points("quiz_a", "l1", 3, metrics={"swarm.tokens": 2}) + points(
+        "other", "l1", 3, metrics={"swarm.tokens": 2}
+    )
+    result = compare(base, head, rules)
+    assert [(r["scenario"], r["metric"]) for r in result["regressions"]] == [
+        ("quiz_a", "metric.swarm.tokens")
+    ]
+    assert result["conclusion"] == "notice"
+
+
+def test_without_a_baseline_nothing_regresses():
+    result = compare(None, points("s", "c", 3, level="dirty"), HealthRules())
+    assert result["regressions"] == [] and result["conclusion"] == "pass"
+    assert cell(result, "dirty_rate") == {
+        "metric": "dirty_rate",
+        "base": None,
+        "head": 1.0,
+        "delta": None,
+        "n": {"base": 0, "head": 3},
+    }
+
+
+# --- baseline -------------------------------------------------------------------------------
+
+
+def test_auto_baseline_is_the_latest_comparable_run_on_the_default_branch(db: Session, parsed, make_project):
+    inspect, swarm = parsed["inspect"], parsed["swarm"]
+    old_main = add_run(db, inspect, "oldmain1", name="nightly", age=timedelta(days=5))
+    main = add_run(db, inspect, "main0001", name="nightly", age=timedelta(days=4))
+    add_run(db, inspect, "renamed1", name="weekly", age=timedelta(days=3))  # another name
+    add_run(db, swarm, "swarmmn1", name="nightly", age=timedelta(days=3))  # no shared cell
+    add_run(db, inspect, "feature1", name="nightly", branch="feature/x", age=timedelta(days=2))  # not main
+    head = add_run(db, inspect, "head0001", name="nightly", branch="feature/y", age=timedelta(days=1))
+    add_run(db, inspect, "later001", name="nightly", age=timedelta(hours=1))  # after the head
+    other = make_project("other")
+    add_run(db, inspect, "otherp01", name="nightly", project_id=other.id, age=timedelta(days=2))
+    assert auto_baseline(db, head).slug == main.slug
+    assert auto_baseline(db, main).slug == old_main.slug
+    assert auto_baseline(db, old_main) is None
+
+    main.status = "failed"
+    db.commit()
+    assert auto_baseline(db, head).slug == old_main.slug
+
+    unnamed = add_run(db, inspect, "unnamed1", branch="feature/z", age=timedelta(minutes=30))
+    assert auto_baseline(db, unnamed).slug == "later001"  # without a name, any name will do
+
+
+def test_the_default_branch_comes_from_settings_then_repos(db: Session, parsed):
+    inspect = parsed["inspect"]
+    develop = add_run(db, inspect, "develop1", branch="develop", age=timedelta(days=3))
+    trunk = add_run(db, inspect, "trunk001", branch="trunk", age=timedelta(days=2))
+    head = add_run(db, inspect, "headdflt", branch="feature", age=timedelta(days=1))
+    assert auto_baseline(db, head) is None  # main or master by default
+    db.add(ProjectRepo(project_id=1, full_name="acme/evals", default_branch="develop"))
+    db.commit()
+    assert auto_baseline(db, head).slug == develop.slug
+    db.get(Project, 1).settings = {"default_branch": "trunk"}
+    db.commit()
+    assert auto_baseline(db, head).slug == trunk.slug
+
+
+# --- cache ----------------------------------------------------------------------------------
+
+
+def test_comparisons_are_cached_until_a_run_or_the_rules_change(db: Session, parsed):
+    data = tripled(parsed["inspect"])
+    base = add_run(db, data, "cachebas", age=timedelta(days=2))
+    worse = edited(data, error=lambda s: "boom" if s.epoch == 1 else None)
+    head = add_run(db, worse, "cachehed", branch="feature", age=timedelta(days=1))
+
+    first = compare_runs(db, head, base)
+    assert first["conclusion"] == "fail"
+    cached = db.get(RunComparison, (head.id, base.id))
+    assert cached is not None and cached.result == first
+    cached.result = {**first, "conclusion": "marker"}
+    db.commit()
+    assert compare_runs(db, head, base)["conclusion"] == "marker"  # served from the cache
+
+    db.get(Project, 1).settings = {"health": {"flags": {"error": "ignore"}}}
+    db.commit()
+    assert compare_runs(db, head, base)["conclusion"] == "fail"  # stale rules: computed again...
+    refresh_run_health(db, head)  # ...and once the health job ran, the errors no longer count
+    db.commit()
+    assert db.get(RunComparison, (head.id, base.id)) is None
+    assert compare_runs(db, head, base)["conclusion"] == "pass"
+
+    assert db.get(RunComparison, (head.id, base.id)) is not None
+    load_run(db, base, data)  # a reindex of either run drops it
+    db.commit()
+    assert db.scalar(select(RunComparison).where(RunComparison.run_id == head.id)) is None
+
+
+def test_rules_changes_mark_cached_results_stale(db: Session, parsed):
+    data = tripled(parsed["inspect"])
+    base = add_run(db, data, "rulesbas", age=timedelta(days=2))
+    head = add_run(db, data, "ruleshed", branch="feature", age=timedelta(days=1))
+    compare_runs(db, head, base)
+    digest = db.get(RunComparison, (head.id, base.id)).rules_hash
+    db.get(Project, 1).settings = {"health": {"regressions": []}}
+    db.commit()
+    compare_runs(db, head, base)
+    assert db.get(RunComparison, (head.id, base.id), populate_existing=True).rules_hash != digest

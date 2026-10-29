@@ -315,14 +315,13 @@ def _level_counts(counts: dict[str, int]) -> str:
 
 def _cells_table(db: Session, run: Run) -> list[str]:
     rows = db.execute(
-        select(Sample.scenario, Sample.condition, Sample.health["level"].astext, func.count())
+        select(Sample.scenario, Sample.condition, Sample.health["level"].astext)
         .where(Sample.run_id == run.id)
-        .group_by(Sample.scenario, Sample.condition, Sample.health["level"].astext)
         .order_by(Sample.scenario, Sample.condition)
     )
     cells: dict[tuple[str, str], Counter[str]] = defaultdict(Counter)
-    for scenario, condition, level, count in rows:
-        cells[(scenario, condition)][level or "clean"] += count
+    for scenario, condition, level in rows:
+        cells[(scenario, condition)][level or "clean"] += 1
     lines = [
         "| Scenario | Condition | Samples | Clean | Notice | Dirty |",
         "| --- | --- | ---: | ---: | ---: | ---: |",
