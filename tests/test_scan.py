@@ -20,6 +20,8 @@ KEY = "0123456789abcdefABCDEF0123456789"
         (f"gho_{KEY}", "gho_/ghs_/ghu_/ghr_"),
         (f"token hf_{KEY}", "hf_"),
         ("-----BEGIN OPENSSH PRIVATE KEY-----", "PRIVATE KEY"),
+        ("Authorization: Bearer coa_" + "k3" * 20, "coa_"),
+        ('{"refresh_token": "cor_' + "9z" * 20 + '"}', "cor_"),
     ],
 )
 def test_finds_each_pattern(text: str, label: str) -> None:
@@ -35,6 +37,9 @@ def test_finds_each_pattern(text: str, label: str) -> None:
         f"brush_{KEY}",
         f"tchf_{KEY}",
         "the risk-averse reviewer",
+        "tacoa_" + "k3" * 20,  # 'coa_' inside a word
+        "coa_" + "k3" * 19,  # too short for a cosmos token
+        "cor_ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMN",  # cosmos tokens are lower case
         "",
     ],
 )
