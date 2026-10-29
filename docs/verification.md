@@ -403,6 +403,17 @@ now starts with its literal and is searched separately (0.16 s for the mockrun's
 - Inspect ingest (v2): a project's `settings.grid` groups the run page grid by `scenario`, `condition`, `task`
   or `model` only; other facets (solver, tags, task args) are not grid keys, and the runs list still counts
   scenarios and conditions.
+- Feedback (v2): GitHub issues need spec 02's GitHub App. Until its `create_issue` is installed with
+  `cosmos.feedback.set_issue_creator`, forwarding is off whatever `COSMOS_FEEDBACK_REPO` says (the inbox hides
+  the button and `/issue` answers 409); the tests use a fake creator, and no issue has been opened on GitHub.
+- Feedback (v2): reporters learn of a status change on **My feedback** (the user menu's count and the dot on
+  the avatar); the bell of spec 08 does not exist yet (`cosmos.feedback.set_status_notifier` is its seam), and
+  the `?` help overlay that should list the Feedback button is spec 08's too.
+- Feedback (v2): the screenshot is drawn from the page's DOM by `html-to-image`, not captured by the browser:
+  images from other origins (GitHub avatars) are left out, canvas-free pages look right, and a very long page
+  takes a moment, since every element's computed style is copied. It shows the visible part of the page only.
+- Feedback (v2): the rate limit counts reports per user per rolling hour in the database; a site admin is
+  limited like everyone else.
 
 ## How to repeat
 

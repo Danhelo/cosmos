@@ -735,3 +735,134 @@ behaviour.
 
 Existing runs get adapters, facets, panels, metrics, store keys and agent conversations only after
 `cosmos reindex`; until then their samples have the defaults and the UI treats them as before.
+
+## v2: Feedback
+
+Built from [`specs/07-feedback.md`](specs/07-feedback.md); migration `0010_feedback`. Anyone signed in can
+report a bug, share an idea or ask a question from any page, with the page's context, and follow its status;
+site admins triage every report in one inbox and can turn one into a GitHub issue.
+
+### Database (`0010_feedback`)
+
+- `feedback(id, project_id → projects null (SET NULL), user_id → users (CASCADE), kind feedback_kind
+  bug|idea|question, body text, context jsonb default '{}', screenshot_sha256 → blobs null, status
+  feedback_status new|triaged|planned|done|wontfix default new, admin_note text null, github_issue_url text
+  null, reporter_unread bool default false, created_at, updated_at)`; indexes on `project_id` and
+  `(user_id, created_at)`. `reporter_unread` is set when a site admin changes the status and cleared when the
+  reporter marks it read: it stands in for the notification bell of [`specs/08`](specs/08-researcher-ux.md)
+  until that exists.
+- `project_id` is the context's project only when the reporter can open it (else null; the context keeps
+  what was sent). Screenshots are blobs like run files (deduplicated by sha256, their bytes secret-scanned and
+  `scanned_at` set); `cosmos compact` keeps blobs a report uses.
+
+### The context
+
+Collected in the browser, listed part by part in the dialog before sending, each part removable (a whole
+group, or one error at a time); "Include page details" off sends `{}`. Keys, all optional:
+
+- `path`, `query`, `hash` (only a message permalink `#msg-N`); `project` (the `/p/<slug>` of the page, or on
+  run and sample pages the run's project), `run` (slug), `sample` (id), `branch`, `message` (seq) and `tab` on
+  run and sample pages;
+- `app_version` (`VITE_COSMOS_VERSION` baked into the build: the build arg, else `git rev-parse --short HEAD`
+  at build time; a 40-hex sha is shortened to 7) and `server_version` (`version` of `/api/me`);
+- `user_agent`, `viewport {width, height}`, `pixel_ratio`, `theme` (`light` or `dark` as shown);
+- `errors`: the last 5 entries of an in-memory ring buffer, oldest first, each `{kind: error|rejection|api,
+  message?, frame?, method?, path?, status?, at}`: `window` errors and unhandled rejections (message and the
+  first stack frame) and failed API calls (method, path, status, null when no answer came; 401s are not kept).
+  Messages and frames are cut to 300 characters. The buffer is cleared after a report that carried errors.
+
+The server drops unknown keys, cuts long values and ignores values of the wrong type, so a report is never
+refused for its context's shape.
+
+A screenshot is taken only when "Attach a screenshot" is ticked: `html-to-image`, loaded on demand (its own
+chunk), renders the visible part of the page without the dialog and without images from other origins, as a
+PNG at the device pixel ratio (at most 2, retried at 1 when over 5 MB), shown as a preview before sending.
+
+### API
+
+| Method + path | Who | Body / query | Response |
+| --- | --- | --- | --- |
+| POST `/api/feedback` | any signed-in user (not an upload token) | `{kind, body (1..5000 after trimming), context, screenshot?}` | 201 `{id}` |
+| GET `/api/feedback/mine` | any user | `?limit=100&offset=0` (limit ≤ 500) | `{items: [report], total, unread}` |
+| POST `/api/feedback/mine/read` | any user | `{ids?}` (omitted: all) | 204; the caller's reports stop being `unread` |
+| GET `/api/feedback/{id}/screenshot` | the reporter or a site admin (404 for anyone else) | | `image/png`, `Cache-Control: private` |
+| GET `/api/admin/feedback` | site admin | `?status=&kind=&project=&limit=50&offset=0` | `{items: [admin report], total, facets, forwarding}` |
+| GET `/api/admin/feedback/{id}` | site admin | | the admin report |
+| PATCH `/api/admin/feedback/{id}` | site admin | `{status?, admin_note? (≤ 5000; empty clears)}` | the admin report |
+| POST `/api/admin/feedback/{id}/issue` | site admin | | 201 `{url}`; 409 without forwarding or when it has one; 502 when GitHub did not create it |
+
+- A report: `{id, kind, body, status, project (slug or null), context, screenshot_url
+  (/api/feedback/{id}/screenshot or null), github_issue_url, unread, created_at, updated_at}`, newest first.
+  An admin report adds `admin_note` and `user {id, login, name, avatar_url}`; the reporter never sees the note.
+- `facets`: `{status: {each status: n}, kind: {each kind: n}, project: {slug: n}}`, each counted with the
+  other filters applied but not its own. `forwarding`: `{repo (COSMOS_FEEDBACK_REPO or null), available
+  (issues can be created: the repo is set and the GitHub App's issue creator is installed), auto}`.
+- `screenshot` is a base64 PNG or a `data:image/png;base64,` URL: 422 when it is not a PNG or not base64, 413
+  over 5 MB. `body` and `context` are secret-scanned (422 `body: contains a secret matching pattern X; …` or
+  `context: the page details contain a secret matching pattern X; …`), and so are the screenshot's bytes
+  (422). A secret shown on screen is pixels no text scan reads, so the screenshot is never forwarded anywhere.
+- 10 reports per user per rolling hour (429 with `Retry-After`).
+- A status change sets the report's `unread` for its reporter and calls the status notifier when one is
+  installed (`cosmos.feedback.set_status_notifier`, for spec 08's bell).
+- `/api/me` adds `version` (the server's), `feedback_updates` (the caller's `unread` reports) and
+  `new_feedback` (reports still `new`; site admins only, else null).
+- Project settings add `feedback_share_slug` (bool, default false), set on the General tab.
+
+### GitHub forwarding
+
+`cosmos.feedback.forward(db, settings, report)` opens the issue through the function installed with
+`cosmos.feedback.set_issue_creator`: the GitHub App's `create_issue(db, repo_full_name, title, body) -> url |
+None` of [`specs/02`](specs/02-github-app.md) (a creator that also takes a `labels` keyword gets them). It
+answers `created`, `exists`, `not_configured` (no `COSMOS_FEEDBACK_REPO` or no creator installed) or `failed`
+(the creator raised or returned None; the report stays without an issue and can be retried).
+
+- Automatic for `bug` reports when `COSMOS_FEEDBACK_AUTO_ISSUE=true`, after the 201 (a background task);
+  otherwise a site admin's "Create GitHub issue". Without forwarding the button is hidden and `/issue` is 409.
+- Title: the first non-empty line of the body (≤ 80 characters, "…" when cut; "<Kind> report" when empty).
+  Labels: `feedback` and the kind.
+- Body: the text (GitHub @-mentions defused with a zero-width space), a "Context" table (kind, page, project
+  when shared, app and server version, browser, screen), "Errors" (`api: METHOD /path → status` without the
+  query; `error: message at frame`), and `Sent from cosmos: [feedback #id](PUBLIC_URL/admin/feedback/id)`.
+  The page's query shows values only for view switches (`tab`, `kind`, `branch`, `a`, `b`, `status`,
+  `outcome`, `op`, `actor`, `off_seat`, `include_replayed`, `pinned`, `has_rejected`, `adapter`, `limit`,
+  `offset`); other keys appear as `key=…`. It never includes transcript text, comment text, run names or the
+  screenshot. Unless the project's `settings.feedback_share_slug` is true, its slug is replaced by
+  `<project>` everywhere (the `/p/<slug>` path, error lines) and the Project row is left out.
+
+### Configuration
+
+| Var | Default | Meaning |
+| --- | --- | --- |
+| `COSMOS_FEEDBACK_REPO` | `` | `owner/name` of the repository feedback issues go to (needs the GitHub App installed there with Issues write); empty: no issues |
+| `COSMOS_FEEDBACK_AUTO_ISSUE` | `false` | bug reports become issues as they arrive (with `FEEDBACK_REPO` and the App) |
+
+Build time: `VITE_COSMOS_VERSION` (the Dockerfile's build arg; compose passes `COSMOS_VERSION`, the release
+workflow the tag or commit) is the app version reports carry.
+
+### Frontend
+
+- Header: a **Feedback** button (icon and label; icon only below 1000 px), and on phones (≤ 720 px) a "Send
+  feedback" entry in the user menu instead. No keyboard shortcut. The user menu also has **My feedback** with
+  the count of updated reports, and the avatar a dot while there are any. The header's Admin badge counts
+  pending project requests plus new feedback.
+- The dialog (a centred card; a bottom sheet on phones): Bug / Idea / Question, the text (placeholder per
+  kind; Ctrl+Enter sends), "Include page details" with the list of what will be sent and a remove button per
+  part ("Put back" restores them), "Attach a screenshot" with its preview and size, Cancel and Send. The text
+  and kind survive closing the dialog; the page details are read afresh at each opening. Errors (secret found,
+  429, 413, no network) show in the dialog with the text kept. After sending: "Thanks, we got it", the report's
+  number, a link to My feedback, "Send another" and "Done".
+- `/settings/feedback` (**My feedback**): the caller's reports, newest first, with kind, headline, text,
+  status and what it means, the page it came from (a link), screenshot and GitHub issue links; reports whose
+  status changed since the last visit are marked "updated" for this visit and then marked read.
+- `/admin/feedback` and `/admin/feedback/:id` (site admins; the **Feedback** tab of Admin, with the count of
+  new reports): status and kind chips with counts, a project select, the list (kind, headline, reporter,
+  project, age, status); the chosen report beside it (one at a time below 1000 px, with "All feedback"):
+  text, the context as a table (the page as a link, errors with their frame), the screenshot, status buttons
+  (saved at once; the reporter is told), the admin note, and "Create GitHub issue" or the issue's link.
+- Mock mode: `fixtures.ts` has five reports and `server.ts` answers every endpoint above.
+
+### Deploy
+
+New tables only: no `cosmos reindex`. Optional: set `COSMOS_FEEDBACK_REPO` once the GitHub App is installed
+on that repository with Issues write, and `COSMOS_VERSION` (or the build arg) when building the image, so
+reports name the app version.
