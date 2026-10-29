@@ -735,3 +735,137 @@ behaviour.
 
 Existing runs get adapters, facets, panels, metrics, store keys and agent conversations only after
 `cosmos reindex`; until then their samples have the defaults and the UI treats them as before.
+
+## v2: Share links
+
+Built from [`specs/09-share-links.md`](specs/09-share-links.md); migration `0011_share_links`. A project admin
+can let members share one run, sample, branch or range of a transcript with people who have no account,
+through a read-only link that expires and can be revoked. Sharing is off until a project admin turns it on.
+This changes design.md's v1 "no public share links".
+
+### Database (`0011_share_links`)
+
+- `share_links(id, project_id → projects cascade (indexed), run_id → runs cascade (indexed), token_hash,
+  prefix unique, target_type share_target run|sample|branch|range, target_id, created_by → users set null,
+  created_at, expires_at null, revoked_at null, include_comments default false, include_files default false,
+  views default 0, last_viewed_at null, note null)`. `run_id` (not in spec 09) is the run the target belongs
+  to, so a purged run takes its links with it and lists join without parsing `target_id`.
+- `target_id`: a run's slug; `<sample id>`; `<sample id>:<branch key>`; `<sample id>:<branch key>:<from
+  seq>-<to seq>` (from ≤ to). It is stored normalised (the branch key as the sample has it).
+- Token: `css_<prefix8>_<secret32>` (lower-case letters and digits), in the URL `/s/<token>`. Only its sha256
+  is stored; the prefix finds the row and the hashes are compared in constant time. `scan.py` has the pattern
+  `css_`, so a token in an upload is refused like any other secret.
+- Project setting `settings.sharing = {enabled (default false), max_days (default 30, 1 to 365, or null)}`;
+  no schema change. A PATCH replaces `sharing` as a whole (a key left out takes its default).
+- It revises `0006_ingest_adapters` (to be re-chained after the other v2 migrations).
+
+### Rules
+
+- Creating a link needs `uploader` in the target's project and `sharing.enabled` (403 otherwise, naming the
+  settings to change); a target the caller cannot see is a 404, a malformed `target_id` a 422.
+  `expires_in_days` (default 7, or `max_days` when that is shorter) must be at most `max_days` (422); `null`
+  (never expires) is allowed only while `max_days` is null. Revoking needs the link's creator or a project
+  admin (403 for other members, 404 outside the project); it is immediate and idempotent.
+- A link **opens** while it is neither revoked nor expired, its project is live with `sharing.enabled`, and
+  its run (and sample and branch) still exist. Otherwise every shared endpoint answers 404 `{"detail": "This
+  link is no longer available"}`, the same for every reason, and `/s/<token>` is a plain HTML page saying
+  so. Turning sharing off closes the project's links without revoking them: those still live open again if it
+  is turned back on.
+- What a link **reaches**, enforced by the access layer (`Caller.share`, a `ShareScope`; `get_run`,
+  `get_sample` and `get_branch` in `api/shapes.py` check `reaches_run`, `reaches_sample` and
+  `reaches_branch`), never by the routes alone:
+  - run link: the run, its files and every sample of it with all their branches;
+  - sample link: that sample with every branch, its timelines and diff, not the run (no run page, no run
+    files);
+  - range link: as a sample link; the page lands on the range's first message and marks the range;
+  - branch link: that one branch's messages and events; not the other branches, the timelines, the diff, the
+    store, or the comments on the sample itself (its `SampleDetail.branches` lists only that branch,
+    `timelines` and `store_keys` are empty and `interventions` counts that branch's ops);
+  - nothing else of the project: no project by slug, no runs list, search, interventions, members or users.
+    A share-link visitor is a viewer of the link's project with no user, and `Caller.project_ids` is empty
+    for them, so every list endpoint stays closed to them too.
+- `include_comments`: the shared comments endpoint answers 404 without it. Comments keep their authors'
+  GitHub logins; `avatar_url` is null. `include_files`: the run's stored files (run links only) and a
+  sample's store values (`store_keys` is empty without it). The note is shown to members only.
+- Shared requests are rate-limited per client IP address (`COSMOS_SHARE_RATE_PER_MINUTE`, a sliding minute,
+  per server process): 429 with `Retry-After`. The `/s/<token>` page counts too.
+- Views: `GET /api/shared/{token}` (the page loads it once) counts a view at most once per IP address and link
+  an hour (per server process) and sets `last_viewed_at`.
+- Tokens are never logged: uvicorn's access and error logs blank the secret part (`css_<prefix>_…`). The
+  creating response is the only one that holds a token.
+
+### API
+
+| Method + path | Who | Body / query | Response |
+| --- | --- | --- | --- |
+| POST `/api/share-links` | uploader | `{target_type, target_id, expires_in_days? (1 to 365, null), include_comments?, include_files?, note? (≤500)}` | 201 `ShareLink` + `{url, token}` (shown once; `url` = `{PUBLIC_URL}/s/{token}`) |
+| GET `/api/share-links` | uploader | `?project=&target_type=&target_id=&status=live\|all` | `{items:[ShareLink]}`, newest first (at most 500), no tokens. Without `project`, the links of every project where the caller uploads; `target_type` and `target_id` go together (422 otherwise); `live` (default) leaves out revoked and expired links; links of deleted runs are left out |
+| DELETE `/api/share-links/{id}` | creator or project admin | | 204 |
+| GET `/api/shared/{token}` | anyone | | `SharedInfo`; counts a view |
+| GET `/api/shared/{token}/runs/{slug}` | anyone | | `RunDetail` (run links; `files` is empty without `include_files`) |
+| GET `/api/shared/{token}/runs/{slug}/files/{path}` | anyone | | as `GET /api/runs/{slug}/files/{path}` (run links with `include_files`) |
+| GET `/api/shared/{token}/samples/{id}` | anyone | | `SampleDetail` (trimmed for branch links, see Rules) |
+| GET `/api/shared/{token}/samples/{id}/branches/{key}/messages`, `.../events` | anyone | as the private endpoints | the same shapes |
+| GET `/api/shared/{token}/samples/{id}/timelines`, `.../diff` | anyone | as the private endpoints | the same shapes (not for branch links) |
+| GET `/api/shared/{token}/samples/{id}/store?key=` | anyone | | as the private endpoint, with `include_files` (not in spec 09: the store values come from the sample's log, so they are shared with the files) |
+| GET `/api/shared/{token}/comments` | anyone | `?run=`, `?sample=` or `?target_type=&target_id=` | `{items:[Comment]}` with `include_comments`, avatars null |
+
+- `ShareLink {id, project, target_type, target_id, run_slug, run_name, sample ({id, scenario, condition,
+  epoch, sample_id} or null for run links), prefix, created_by ({login, avatar_url} or null), created_at,
+  expires_at, revoked_at, include_comments, include_files, views, last_viewed_at, note, status
+  (live|expired|revoked), can_revoke}`.
+- `SharedInfo {target_type, target_id, project: {name, grid}, expires_at, created_at, shared_by (login or
+  null), run_slug (run links), sample_id, branch, range ({from, to} or null), include_comments,
+  include_files}`. Spec 09 lists the first four; the rest is what the page needs to lay itself out without
+  another call (`grid` is the project's run grid setting).
+- Everything outside the link's scope, and every endpoint above for a link that does not open, is a 404.
+  The token is not an API token (`Authorization: Bearer css_...` is a 401).
+- Headers on `/api/shared/*` and `/s/*`: `X-Robots-Tag: noindex, nofollow`, `Referrer-Policy: no-referrer`,
+  `Cache-Control: private, no-store` (they replace the route's own), with the usual CSP. Shared run files are
+  framed like the private ones.
+- `/s/{token}` and `/s/{token}/{path}` (no login): the app's `index.html` while the link opens, else the 404
+  page.
+
+### Configuration
+
+| Var | Default | Meaning |
+| --- | --- | --- |
+| `COSMOS_SHARE_RATE_PER_MINUTE` | `120` | requests one IP address may make through share links in any minute, per server process (1 to 100000) |
+
+### Frontend
+
+- **Share** button (members with `uploader`): on the run page (once ready), the sample page and the
+  transcript's branch strip ("Share branch", which can narrow the link to a range of message numbers: spec
+  08's range selection can open the same dialog with `targetType="range"`). Admins also see it while sharing
+  is off, and the dialog then points them to the Sharing settings; for other members it is hidden then. The
+  dialog (a bottom sheet below 720 px) offers the expiry (1, 7, 30, 90, 365 days up to `max_days`, "Never
+  expires" when allowed), include comments, include files (not for branches), a note; then shows the link once
+  with a Copy button, and lists the target's live links with views and Revoke.
+- Project settings tab **Sharing** (`/p/:project/settings/sharing`): on/off, the longest life in days or
+  "Also allow links that never expire" (admins), and the project's links with their target, creator, expiry,
+  views, flags and note, Revoke where allowed, and "Show expired and revoked".
+- **`/s/:token/*`**: the app with the router's basename `/s/<token>`, so in-app links keep the token. A bare
+  header (logo, project name, theme toggle; no navigation, no account), a banner "Shared by <login> · expires
+  <date> · read-only" with what the link shows, then the run page (run links) or the sample page in read-only
+  mode, read through `/api/shared/<token>/...`: no comment box, no pin, share, interventions or search links;
+  the transcript's comments (with `include_comments`) read-only; tabs a branch link does not reach are
+  hidden. A link that would leave the shared scope (another run, the project, a sample of another run, a
+  branch a branch link does not reach) is plain text. A path outside the scope says "This page is not part of
+  the shared link."; a link that does not open says "This link is no longer available."
+- Mock mode serves `/s/css_demo0001_0123456789abcdefghijklmnopqrstuv` (the rich sample with comments) and the
+  share-link endpoints.
+
+### Checks and deploy
+
+- `scripts/smoke_stack.py` checks the creation rules, the shapes, a sample, run and branch link's scope
+  (everything outside is a 404), the headers, views and revoking, and leaves sharing off.
+  `scripts/browser_check.cjs` opens a shared sample and a shared run logged out at 1280 and 390, light and
+  dark, and fails on any link that leads outside what was shared; it also creates and revokes a link through
+  the Share dialog.
+- Deploy: none. Sharing stays off until a project admin enables it; share links change no parsing, so no
+  `cosmos reindex`. The rate limit and the view counter live in each server process: with several web
+  processes, each allows `COSMOS_SHARE_RATE_PER_MINUTE`. The client IP is the one uvicorn reports: `cosmos
+  serve` trusts `X-Forwarded-For` from any peer (`forwarded_allow_ips="*"`), which is right behind the
+  deployment's proxy but lets a client that reaches uvicorn directly, or sends its own header through a proxy
+  that appends to it, choose the address it is counted under (see "Known gaps" in verification.md). A
+  reverse proxy's own access log holds full `/s/<token>` URLs.

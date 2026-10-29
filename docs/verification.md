@@ -382,6 +382,16 @@ now starts with its literal and is searched separately (0.16 s for the mockrun's
 - Projects (v2): each stale access check asks GitHub about every repo linked on the server, one request per
   distinct repo, inside the user's request (one request per user at a time does it). That is fine for a few
   projects; the GitHub App of spec 02 replaces `repo_access` with installation lookups.
+- Share links (v2): the per-IP rate limit (`COSMOS_SHARE_RATE_PER_MINUTE`) and the once-an-hour view count
+  live in each server process, so several web processes each allow the full rate and may count a visitor once
+  each, and a restart forgets both. The IP is uvicorn's client address, which `cosmos serve` takes from
+  `X-Forwarded-For` of any peer: a client can choose the address it is counted under by sending that header
+  (through a proxy that appends to it, or directly when uvicorn is reachable), so the limit slows casual
+  scraping, not a determined client. Tokens are 32 random characters, so guessing one is not the threat the
+  limit guards against.
+- Share links (v2): the link's token is in the page's URL (`/s/<token>/...`), so it is in the visitor's
+  browser history and in a reverse proxy's access log (cosmos's own logs blank it). `Referrer-Policy:
+  no-referrer` keeps it out of requests to other sites.
 - Projects (v2): blobs are shared across projects by sha256, so someone who knows the exact hash of another
   project's file can confirm the server holds it and read it through a run of their own (SPEC.md "Shared
   blobs"). Full hashes are not shown anywhere.
