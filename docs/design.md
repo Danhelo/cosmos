@@ -102,3 +102,16 @@ exist.
 - M1 Upload and read: CLI, CI upload workflow + PR comment, runs browser, transcript viewer. Drive retired.
 - M2 Branches: branch tree graph, branch diff, permalinks.
 - M3 Audit and discuss: intervention audit, comments and pins, backups and disk alerts, Drive backfill.
+
+## Amendments for v2 (proposed 2026-10-29)
+
+Agreed with Daniel in the thread "Brainstorm Cosmos next features"; they take effect when the v2 specs in
+[`docs/specs/`](specs/README.md) are approved.
+
+| Topic | Was | Now |
+| --- | --- | --- |
+| Audience | The team now; others self-host later | Anyone with Inspect logs. One server hosts several teams as projects; other organisations can still self-host ([01](specs/01-projects.md), [03](specs/03-inspect-ingest.md)) |
+| Login | GitHub OAuth app, access by repo | GitHub App with narrow permissions; access by read access to any repo linked to a project ([02](specs/02-github-app.md)) |
+| Uploads from CI | Upload-only token secret | GitHub Actions OIDC through the App; tokens stay for servers without it ([02](specs/02-github-app.md)) |
+| Privacy | No public share links | Still private by default; opt-in, expiring read-only share links per project ([09](specs/09-share-links.md)) |
+| Agents | None | Any agent reads cosmos over MCP; agents are project members you @-mention in comments, run by their owners with their own credentials ([04](specs/04-mcp-server.md), [05](specs/05-agents.md)) |
