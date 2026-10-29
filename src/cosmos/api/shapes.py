@@ -29,7 +29,8 @@ def _int_or_none(value: Any) -> int | None:
 
 
 def get_run(db: Session, slug: str, caller: Caller) -> Run:
-    """A run by slug in a project the caller can open (404 otherwise, as for an unknown slug).
+    """A run by slug in a project the caller can open, and that a share-link caller's link reaches (404
+    otherwise, as for an unknown slug).
 
     Soft-deleted runs are visible to the project's admins only.
     """
@@ -38,29 +39,38 @@ def get_run(db: Session, slug: str, caller: Caller) -> Run:
         .where(Run.slug == slug)
         .options(joinedload(Run.commit), joinedload(Run.uploader), joinedload(Run.project))
     )
-    if run is None or not caller.can(run.project_id):
+    if run is None or not caller.can(run.project_id) or not caller.reaches_run(run):
         raise HTTPException(404, "run not found")
     if run.deleted_at is not None and not caller.can(run.project_id, "admin"):
         raise HTTPException(404, "run not found")
     return run
 
 
-def get_sample(db: Session, sample_id: int, caller: Caller) -> tuple[Sample, Run]:
-    """A sample of a live run in a project the caller can open (404 otherwise)."""
+def get_sample(db: Session, sample_id: int, caller: Caller, *, whole: bool = False) -> tuple[Sample, Run]:
+    """A sample of a live run in a project the caller can open, and that a share-link caller's link reaches
+    (404 otherwise). `whole`: what spans all its branches (timelines, the store), which a branch link does
+    not reach."""
     row = db.execute(
         select(Sample, Run)
         .join(Run, Run.id == Sample.run_id)
         .where(Sample.id == sample_id)
         .options(joinedload(Run.project))
     ).first()
-    if row is None or row[1].deleted_at is not None or not caller.can(row[1].project_id):
+    if (
+        row is None
+        or row[1].deleted_at is not None
+        or not caller.can(row[1].project_id)
+        or not caller.reaches_sample(row[0], whole=whole)
+    ):
         raise HTTPException(404, "sample not found")
     return row[0], row[1]
 
 
-def get_branch(db: Session, sample: Sample, key: str) -> Branch:
+def get_branch(db: Session, sample: Sample, key: str, caller: Caller) -> Branch:
+    """A branch of a sample `get_sample` gave the caller (404 when it has none, or a share link does not
+    reach it)."""
     branch = db.scalar(select(Branch).where(Branch.sample_id == sample.id, Branch.branch_key == key))
-    if branch is None:
+    if branch is None or not caller.reaches_branch(sample, key):
         raise HTTPException(404, f"branch {key} not found")
     return branch
 

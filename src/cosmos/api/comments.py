@@ -58,7 +58,7 @@ def resolve_target(db: Session, target_type: str, target_id: str, caller: Caller
     sample, run = get_sample(db, _sample_id(parts[0]), caller)
     if target_type == "sample":
         return str(sample.id), run
-    branch = get_branch(db, sample, parts[1])
+    branch = get_branch(db, sample, parts[1], caller)
     if target_type == "branch":
         return f"{sample.id}:{branch.branch_key}", run
     if not parts[2].isdigit():

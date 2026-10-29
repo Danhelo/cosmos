@@ -30,6 +30,7 @@ SECRET_PATTERNS: dict[str, bytes] = {
     "gho_/ghs_/ghu_/ghr_": rb"gh[osur]_[A-Za-z0-9]{30,}",
     "hf_": rb"hf_(?<![A-Za-z0-9]hf_)[A-Za-z0-9]{30,}",
     "AIza…": rb"AIza[0-9A-Za-z_-]{35}",
+    "css_": rb"css_(?<![A-Za-z0-9]css_)[a-z0-9]{8}_[a-z0-9]{32}",
     "PRIVATE KEY": rb"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----",
 }
 _COMPILED = [(label, re.compile(pattern)) for label, pattern in SECRET_PATTERNS.items()]

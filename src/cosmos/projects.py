@@ -38,6 +38,7 @@ from cosmos.models import (
     ProjectRoleOverride,
     Run,
     RunFile,
+    Sample,
     User,
 )
 
@@ -54,6 +55,9 @@ ProjectRole = Literal["viewer", "uploader", "admin"]
 def utcnow() -> datetime:
     return datetime.now(UTC)
 
+
+MAX_SHARE_DAYS = 365
+"""The longest a share link may live, whatever a project allows."""
 
 GridKey = Literal["scenario", "condition", "task", "model"]
 """What a run page grid can group samples by: their names, or the task and model they ran
@@ -75,6 +79,18 @@ class GridSettings(BaseModel):
         return self
 
 
+class SharingSettings(BaseModel):
+    """Share links (docs/specs/09-share-links.md): off until a project admin turns them on."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool = False
+    """Members with the uploader role may create links, and links open. Turning it off closes every link
+    (they open again when it is turned back on, unless they expired or were revoked)."""
+    max_days: int | None = Field(30, ge=1, le=MAX_SHARE_DAYS)
+    """The longest a new link may live; None: links may also never expire."""
+
+
 class ProjectSettings(BaseModel):
     """`projects.settings`. Later specs add their own keys; unknown keys are refused so typos show."""
 
@@ -89,6 +105,8 @@ class ProjectSettings(BaseModel):
     grid: GridSettings | None = None
     """The run page grid of every run in the project; None: the run layout's (Scenario x Condition for
     ma-auto-evals runs, Task x Model for other Inspect logs)."""
+    sharing: SharingSettings = Field(default_factory=SharingSettings)
+    """Share links; replaced as a whole by a PATCH (keys left out take their defaults)."""
 
 
 def project_settings(project: Project) -> ProjectSettings:
@@ -186,19 +204,42 @@ def has_role(role: str | None, wanted: str) -> bool:
     return role is not None and ROLE_RANK[role] >= ROLE_RANK[wanted]
 
 
+@dataclass(frozen=True)
+class ShareScope:
+    """What a share link reaches (docs/specs/09-share-links.md): a run and its samples, one sample (a range
+    link lands on a range in it), or one branch of a sample. Nothing else of the project."""
+
+    link_id: int
+    run_id: int
+    sample_id: int | None = None
+    """None for a run link: every sample of the run."""
+    branch_key: str | None = None
+    """A branch link: no other branch of the sample, nor what spans them all (timelines, the store, the
+    sample's own comments)."""
+    comments: bool = False
+    files: bool = False
+    """The run's stored files (reports, raw logs) and the store values read from a sample's log."""
+
+
 @dataclass
 class Caller:
-    """Who is calling and which projects they can open (a bound API token: only its own)."""
+    """Who is calling and which projects they can open (a bound API token: only its own; a share link: its
+    target only, see `share`)."""
 
-    user: User
+    user: User | None
+    """None only for a share-link visitor, who reaches nothing but the shared endpoints."""
     site_admin: bool
     """Site admin, and not limited to one project by a bound token."""
     opened: dict[int, Opened]
     token_project_id: int | None = None
+    share: ShareScope | None = None
+    """Set for an anonymous visitor through a share link: a viewer of the link's project who reaches the
+    link's target and what is under it (`reaches_run`, `reaches_sample`, `reaches_branch`), and no project
+    by slug or in lists."""
 
     @property
     def project_ids(self) -> list[int]:
-        return list(self.opened)
+        return [] if self.share else list(self.opened)
 
     def role(self, project_id: int) -> str | None:
         opened = self.opened.get(project_id)
@@ -208,6 +249,8 @@ class Caller:
         return has_role(self.role(project_id), role)
 
     def find(self, slug: str) -> Opened | None:
+        if self.share:
+            return None
         return next((o for o in self.opened.values() if o.project.slug == slug), None)
 
     def project(self, slug: str, role: str = "viewer") -> Project:
@@ -234,6 +277,31 @@ class Caller:
 
     def slug(self, project_id: int) -> str:
         return self.opened[project_id].project.slug
+
+    # A member reaches everything of the projects they open; a share link only its target.
+
+    def reaches_run(self, run: Run) -> bool:
+        """The run itself: its page, its files and the comments on all of it."""
+        return self.share is None or (self.share.sample_id is None and self.share.run_id == run.id)
+
+    def reaches_sample(self, sample: Sample, *, whole: bool = False) -> bool:
+        """A sample of the run; `whole`: also what spans all its branches (timelines, the store)."""
+        share = self.share
+        if share is None:
+            return True
+        if share.run_id != sample.run_id or share.sample_id not in (None, sample.id):
+            return False
+        return not whole or share.branch_key is None
+
+    def reaches_branch(self, sample: Sample, key: str) -> bool:
+        share = self.share
+        return self.reaches_sample(sample) and (share is None or share.branch_key in (None, key))
+
+
+def share_caller(project: Project, scope: ShareScope) -> Caller:
+    """The caller behind a share link: no user, a viewer of the link's project only, limited to its target
+    (the lookups in `cosmos.api.shapes` check it)."""
+    return Caller(user=None, site_admin=False, opened={project.id: Opened(project, "viewer")}, share=scope)
 
 
 def load_caller(db: Session, settings: Settings, user: User, token_project_id: int | None = None) -> Caller:

@@ -47,6 +47,8 @@ class Settings(BaseSettings):
     """Storage quota of a project without its own; 0 means unlimited."""
     admin_webhook_url: str = ""
     """Optional: gets a JSON message (`{"text": ...}`) for every new project request."""
+    share_rate_per_minute: int = Field(120, ge=1, le=100_000)
+    """Requests one IP address may make through share links per minute (per server process)."""
 
     storage: Literal["disk", "s3"] = "disk"
     blob_dir: Path = Path("/data/blobs")
@@ -124,6 +126,9 @@ class Settings(BaseSettings):
 
     def project_url(self, slug: str) -> str:
         return f"{self.public_url}/p/{slug}"
+
+    def share_url(self, token: str) -> str:
+        return f"{self.public_url}/s/{token}"
 
 
 def _normalise_url(url: str) -> str:
