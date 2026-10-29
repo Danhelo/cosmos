@@ -129,7 +129,8 @@ def run_health(samples: Iterable[Mapping[str, Any]], warnings: int, rules: Healt
     """`runs.health` from its samples' health: the worst level (run-level parse warnings count as the
     `parse_warning` flag does), how many samples are at each level, and per flag how many samples have it.
 
-    `{level, samples: {clean, notice, dirty}, flags: {name: samples}, severity, ignored?, warnings}`.
+    `{level, samples: {clean, notice, dirty}, flags: {name: samples}, severity, ignored?, warnings}`;
+    `severity` also holds `parse_warning` when only the run-level warnings count.
     """
     levels: Counter[str] = Counter()
     flagged: Counter[str] = Counter()
@@ -137,9 +138,11 @@ def run_health(samples: Iterable[Mapping[str, Any]], warnings: int, rules: Healt
         levels[health.get("level") or "clean"] += 1
         flagged.update(name for name, count in stored_flags(health).items() if count)
     level = worst(levels)
+    weighed = weigh(dict(sorted(flagged.items())), rules)
     if warnings and rules.severity("parse_warning") != "ignore":
         level = worst((level, "dirty" if rules.severity("parse_warning") == "dirty" else "notice"))
-    weighed = weigh(dict(sorted(flagged.items())), rules)
+        # what the run-level warnings weigh, even when no sample has a warning of its own
+        weighed["severity"].setdefault("parse_warning", rules.severity("parse_warning"))
     return {
         **weighed,
         "level": level,

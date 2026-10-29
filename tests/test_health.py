@@ -205,6 +205,7 @@ def test_parse_warnings_count_per_sample_and_per_run(db: Session, parsed):
     assert only_health(db, other)["level"] == "clean"
     assert other.health["warnings"] == 1 and other.health["level"] == "dirty"
     assert other.health["samples"] == {"clean": 1, "notice": 0, "dirty": 0}
+    assert other.health["flags"] == {} and other.health["severity"] == {"parse_warning": "dirty"}
 
 
 def test_results_missing_is_a_notice_in_the_mae_layout_only(db: Session, parsed):
@@ -294,8 +295,10 @@ def test_run_health_counts_samples_per_flag():
         "samples": {"clean": 1, "notice": 2, "dirty": 1},
         "warnings": 0,
     }
-    assert run_health([], 2, HealthRules(flags={"parse_warning": "notice"}))["level"] == "notice"
-    assert run_health([], 2, HealthRules(flags={"parse_warning": "ignore"}))["level"] == "clean"
+    noticed = run_health([], 2, HealthRules(flags={"parse_warning": "notice"}))
+    assert noticed["level"] == "notice" and noticed["severity"] == {"parse_warning": "notice"}
+    ignored = run_health([], 2, HealthRules(flags={"parse_warning": "ignore"}))
+    assert ignored["level"] == "clean" and ignored["severity"] == {}
 
 
 def test_recompute_keeps_parse_warning_counts_without_a_reparse(db: Session, parsed):
