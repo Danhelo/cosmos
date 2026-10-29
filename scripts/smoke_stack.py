@@ -335,12 +335,12 @@ def main() -> int:
         "rollback l1 was read by the orbit, orbit_audit and agents adapters",
         sample["adapters"],
     )
+    roster = next((p["data"] for p in sample["panels"] if p["key"] == "orbit.roster"), None)
+    smoke.check(roster is not None, "rollback l1 has the Orbit roster panel")
     smoke.check(
-        any(p["key"] == "orbit.roster" for p in sample["panels"]), "rollback l1 has the Orbit roster panel"
-    )
-    smoke.check(
-        [a["name"] for a in sample["agents"] if a.get("is_answer")] == ["pm"],
-        "Orbit's output agent is the answer",
+        [a["name"] for a in sample["agents"] if a.get("is_answer")] == ["reviewer"]
+        and (roster or {}).get("output_agent") == "reviewer",
+        "Orbit's output agent (reviewer: the chat is its conversation) is the answer",
         sample["agents"],
     )
     smoke.shapes(sample["branches"], BRANCH_SUMMARY, "BranchSummary")

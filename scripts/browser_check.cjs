@@ -168,6 +168,8 @@ async function interactions(page, ids, timings) {
   await settle(page, "[id^=msg-]");
   await page.waitForSelector(".msg-rewrite", { timeout: 10000 });
   await page.waitForSelector(".event-quiet", { timeout: 10000 });
+  // the transcript is a virtual list: the rollback, its last row, is drawn once the page scrolls down to it
+  await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
   await page.locator(".event-op", { hasText: "rollback" }).getByRole("link", { name: "branch-1" }).click();
   await page.waitForURL(/branch=branch-1/, { timeout: 10000 });
 
