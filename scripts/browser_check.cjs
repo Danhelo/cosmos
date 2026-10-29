@@ -13,8 +13,8 @@
 // model chat interleaves the auditor events, opens a swarm sample and switches agents, panels and store
 // values, checks the phone samples grid, side blocks and comment sheet, checks that no projects page scrolls
 // sideways on a phone, has a newcomer without a project (who cannot open the first project's runs) request
-// one that the site admin approves on /admin/projects, and exits 1 on any console error, page error or
-// failed API call.
+// one that the site admin approves on /admin/projects, opens the first-run setup page (/setup) as the site
+// admin and signed out at every size, and exits 1 on any console error, page error or failed API call.
 "use strict";
 
 const fs = require("node:fs");
@@ -131,6 +131,7 @@ function pages(ids) {
     ["admin-projects", "/admin/projects", "main h1"],
     ["tokens", "/settings/tokens", "main h1"],
     ["admin", "/admin", "main h1"],
+    ["setup", "/setup", ".setup-steps .setup-step"],
     ["project-notfound", "/p/no-such-project", "main .empty-title"],
     ["notfound", "/no/such/page", "main .empty-title"],
   ];
@@ -223,6 +224,44 @@ async function settle(page, selector) {
   await page.waitForSelector(selector, { timeout: 15000 });
   await page.waitForFunction(() => !document.querySelector(".skeleton"), null, { timeout: 15000 });
   await page.waitForTimeout(300);
+}
+
+// /setup as the site admin: the six steps, the storage check and the manifest; signed out, the page says the
+// server is set up and offers sign-in without first bouncing through a 401 (it never asks for /api/me).
+async function setupPage(page, ids, timings, name) {
+  const t0 = Date.now();
+  await page.goto(`${BASE}/setup`);
+  await settle(page, ".setup-steps .setup-step");
+  const steps = await page.locator(".setup-step-title").allInnerTexts();
+  const want = ["Claim this server", "GitHub App", "Sign in", "First project", "Storage", "Contact email"];
+  if (steps.join("|") !== want.join("|")) throw new Error(`setup steps: ${steps.join(", ")}`);
+  const claim = await page.locator(".setup-step").first().innerText();
+  if (!claim.includes("You are the site admin")) throw new Error(`claim step says: ${claim}`);
+  await page.getByRole("button", { name: "Check storage" }).click();
+  await page.getByText("Wrote, read back and deleted a test file").waitFor({ timeout: 10000 });
+  const manifest = page.locator("details.setup-manifest");
+  if (await manifest.count()) await manifest.locator("summary").click();
+  const wide = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  if (wide > 0) throw new Error(`/setup scrolls sideways by ${wide}px`);
+  await page.screenshot({ path: path.join(OUT, `setup-admin-${name}.png`), fullPage: true });
+
+  const anon = await page.context().browser().newContext({
+    viewport: page.viewportSize(),
+    colorScheme: name.startsWith("dark") ? "dark" : "light",
+  });
+  try {
+    const signedOut = await anon.newPage();
+    watch(signedOut, `${name}/setup-signed-out`);
+    await signedOut.goto(`${BASE}/setup`);
+    await settle(signedOut, ".setup-closed");
+    if (new URL(signedOut.url()).pathname !== "/setup") throw new Error(`signed out, /setup went to ${signedOut.url()}`);
+    const text = await signedOut.locator(".setup-closed").innerText();
+    if (!text.includes("This server is set up")) throw new Error(`signed out /setup says: ${text}`);
+    await signedOut.screenshot({ path: path.join(OUT, `setup-signed-out-${name}.png`) });
+  } finally {
+    await anon.close();
+  }
+  timings[`setupPage@${name}`] = Date.now() - t0;
 }
 
 // A newcomer without any project: the welcome page, no way into the first project's runs, then a project
@@ -590,9 +629,10 @@ async function phone(page, ids, timings, name) {
     }
     // interactions() signs out, so it goes last
     const checks = {
-      "light-1280": [switcher, comments, chatOrder, swarm, requestFlow, interactions],
-      "light-390": [switcher, phoneProjects, phone, requestFlow],
-      "dark-390": [switcher, phone],
+      "light-1280": [switcher, comments, chatOrder, swarm, requestFlow, setupPage, interactions],
+      "dark-1280": [setupPage],
+      "light-390": [switcher, phoneProjects, phone, requestFlow, setupPage],
+      "dark-390": [switcher, phone, setupPage],
     };
     for (const check of checks[name] ?? []) {
       try {

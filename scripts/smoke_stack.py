@@ -66,7 +66,23 @@ COMMENT = {
 }  # fmt: skip
 ME = {
     "login", "name", "avatar_url", "role", "site_role", "projects", "project_creation", "pending_requests",
+    "version", "min_cli",
 }  # fmt: skip
+WHOAMI = {"login", "via", "scope", "project", "projects", "version", "min_cli"}
+SETUP_STATE = {"open", "can_setup", "user", "sign_in"}
+SETUP_DETAIL = SETUP_STATE | {"github_app", "manifest", "storage", "projects", "contact_email"}
+SETUP_APP = {
+    "source",
+    "app_id",
+    "slug",
+    "name",
+    "owner",
+    "html_url",
+    "install_url",
+    "created_at",
+    "unreadable",
+}
+SETUP_STORAGE = {"backend", "location", "disk", "warn_pct", "refuse_pct"}
 TOKEN = {"id", "name", "prefix", "scope", "project", "created_at", "last_used_at", "revoked_at"}
 PROJECT_SUMMARY = {"slug", "name", "description", "role", "runs", "last_run_at", "bytes", "url"}
 PROJECT_DETAIL = PROJECT_SUMMARY | {"repos", "settings", "quota_bytes", "effective_quota_bytes", "created_at"}
@@ -515,6 +531,122 @@ def check_projects(
     smoke.status(admin.delete(f"/api/tokens/{bound_id}"), 204, "revoke the bound token")
 
 
+def check_distribution(
+    smoke: Smoke,
+    anon: httpx.Client,
+    admin: httpx.Client,
+    uploader: httpx.Client,
+    bearer: httpx.Client,
+    upload_only: httpx.Client,
+    health: dict,
+    first: str,
+) -> None:
+    """v2 distribution: versions in /healthz, /api/me and the API headers, /api/whoami, and the first-run setup
+    endpoints on a server that has a site admin (dev login made one)."""
+    version, min_cli = health.get("version"), health.get("min_cli")
+    smoke.check(isinstance(version, str) and isinstance(min_cli, str), "healthz names version and min_cli")
+    r = admin.get("/api/me")
+    smoke.check(
+        r.json().get("version") == version and r.json().get("min_cli") == min_cli, "/api/me reports versions"
+    )
+    smoke.check(
+        r.headers.get("x-cosmos-version") == version and r.headers.get("x-cosmos-min-cli") == min_cli,
+        "API responses carry X-Cosmos-Version and X-Cosmos-Min-Cli",
+        dict(r.headers),
+    )
+
+    smoke.status(anon.get("/api/whoami"), 401, "GET /api/whoami without auth")
+    who = bearer.get("/api/whoami").json()
+    smoke.shape(who, WHOAMI, "GET /api/whoami")
+    smoke.check(
+        who.get("login") == "e2e-uploader" and who.get("scope") == "full" and who.get("project") is None,
+        "whoami of a full token",
+        who,
+    )
+    r = upload_only.get("/api/whoami")
+    smoke.status(r, 200, "an upload token may call /api/whoami")
+    smoke.check(
+        r.json().get("scope") == "upload" and r.json().get("project") == first,
+        "whoami of an upload token names its project",
+        r.text,
+    )
+
+    r = anon.get("/api/setup")
+    smoke.status(r, 200, "GET /api/setup without auth (never 401)")
+    state = r.json()
+    smoke.check(set(state) == SETUP_STATE, "anonymous setup state has no step details", sorted(state))
+    smoke.check(
+        state.get("open") is False and state.get("can_setup") is False and state.get("user") is None,
+        "a server with a site admin is not open",
+        state,
+    )
+    smoke.check(state.get("sign_in", {}).get("dev") is True, "setup state says dev login is on", state)
+    smoke.status(
+        anon.post("/api/setup/claim", json={"code": "AAAA-BBBB-CCCC-DDDD"}), 409, "claim when set up"
+    )
+    smoke.status(anon.post("/api/setup/storage-check"), 403, "storage check needs setup authority")
+    smoke.status(uploader.post("/api/setup/storage-check"), 403, "storage check is not for non-admins")
+    smoke.status(
+        uploader.put("/api/setup/contact", json={"email": "x@example.org"}), 403, "contact: admins only"
+    )
+
+    state = admin.get("/api/setup").json()
+    smoke.shape(state, SETUP_DETAIL, "GET /api/setup (site admin)")
+    smoke.shape(state.get("github_app"), SETUP_APP, "SetupState.github_app")
+    smoke.shape(state.get("storage"), SETUP_STORAGE, "SetupState.storage")
+    smoke.check(
+        state.get("can_setup") is True and (state.get("user") or {}).get("site_admin") is True,
+        "a site admin has setup authority",
+        state.get("user"),
+    )
+    manifest = state.get("manifest") or {}
+    smoke.check(
+        manifest.get("redirect_url") == f"{smoke.url}/api/setup/github-app/callback"
+        and manifest.get("hook_attributes", {}).get("url") == f"{smoke.url}/api/github/webhook",
+        "setup manifest points at this server",
+        manifest,
+    )
+    smoke.check(first in {p["slug"] for p in state.get("projects") or []}, "setup lists the projects")
+    r = admin.post("/api/setup/storage-check")
+    smoke.status(r, 200, "POST /api/setup/storage-check")
+    smoke.check(r.json().get("ok") is True and r.json().get("detail") is None, "the blob store works", r.text)
+    r = admin.post("/api/setup/github-app", json={})
+    smoke.status(r, 200, "POST /api/setup/github-app")
+    started = r.json()
+    smoke.check(
+        started.get("action", "").startswith("https://github.com/settings/apps/new?state=")
+        and json.loads(started.get("manifest", "{}")).get("redirect_url") == manifest.get("redirect_url"),
+        "the manifest form posts to GitHub",
+        started.get("action"),
+    )
+    smoke.status(
+        admin.post("/api/setup/github-app", json={"owner": "not a login!"}), 422, "organisation is checked"
+    )
+    r = admin.get("/api/setup/github-app/callback", params={"code": "c0de", "state": "not-the-state"})
+    smoke.check(
+        r.status_code == 302 and r.headers.get("location") == "/setup?github_app=expired",
+        "callback with a wrong state stores nothing",
+        f"-> {r.status_code} {r.headers.get('location')}",
+    )
+    smoke.status(admin.put("/api/setup/contact", json={"email": "nope"}), 422, "contact must be an address")
+    r = admin.put("/api/setup/contact", json={"email": "ops@example.org"})
+    smoke.check(r.status_code == 200 and r.json().get("contact_email") == "ops@example.org", "PUT contact")
+    r = admin.put("/api/setup/contact", json={"email": ""})
+    smoke.check(r.status_code == 200 and r.json().get("contact_email") is None, "empty contact removes it")
+    smoke.status(
+        admin.post("/api/setup/storage-check", headers={"Origin": "https://evil.example"}),
+        403,
+        "cross-origin setup write is refused",
+    )
+    r = anon.get("/setup")
+    smoke.check(r.status_code == 200 and "<div id=" in r.text, "GET /setup serves the app")
+    smoke.check(
+        "form-action 'self' https://github.com" in r.headers.get("content-security-policy", ""),
+        "the app's CSP lets the manifest form post to GitHub",
+        r.headers.get("content-security-policy"),
+    )
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--url", default="http://localhost:8000")
@@ -524,7 +656,10 @@ def main() -> int:
 
     # --- unauthenticated -------------------------------------------------------------------
     r = anon.get("/healthz")
-    smoke.check(r.status_code == 200 and r.json() == {"ok": True}, "GET /healthz", r.text)
+    health = r.json() if r.status_code == 200 else {}
+    smoke.check(
+        health.get("ok") is True and set(health) == {"ok", "version", "min_cli"}, "GET /healthz", r.text
+    )
     smoke.status(anon.get("/api/runs"), 401, "GET /api/runs without auth")
     smoke.check(anon.get("/api/runs").json().get("detail") is not None, "401 has a string detail")
     r = anon.get("/auth/login", params={"next": "/runs/x"})
@@ -608,6 +743,7 @@ def main() -> int:
         401,
         "bogus token is a 401",
     )
+    check_distribution(smoke, anon, admin, uploader, bearer, upload_only, health, first)
 
     # --- fixtures --------------------------------------------------------------------------
     swarm_log = next((FIXTURES / "swarm").glob("*.eval"))
