@@ -126,7 +126,7 @@ function RegressionList({ regressions }: { regressions: Regression[] }) {
               {r.level}
             </span>
             <span className="regression-what">
-              <span className="regression-metric">{metricLabel(r.metric)}</span>
+              <span className="regression-metric">{breakable(metricLabel(r.metric))}</span>
               <span className="regression-cell mono small">
                 {breakable(r.scenario)} / {breakable(r.condition)}
               </span>
@@ -158,9 +158,23 @@ function RegressionList({ regressions }: { regressions: Regression[] }) {
   );
 }
 
+/** How many samples a cell has on each side, or (without a baseline) in the head run. */
+function SampleCount({ n, based }: { n: CompareCell["n"]; based: boolean }) {
+  if (!based) return <span className="compare-n">{plural(n.head, "sample")}</span>;
+  return (
+    <span className="compare-n">
+      {n.base || "–"} → {n.head || "–"} samples
+      {!n.base ? <span className="badge">new in head</span> : !n.head ? <span className="badge">base only</span> : null}
+    </span>
+  );
+}
+
 function CompareTable({ cmp, changedOnly }: { cmp: Comparison; changedOnly: boolean }) {
   const fired = regressionsByCell(cmp.regressions);
   const rows = visibleRows(cmp.rows, changedOnly);
+  // without a baseline there is nothing to set against: the head's values and how many samples they come from
+  const based = Boolean(cmp.base);
+  const columns = based ? 5 : 3;
   if (!rows.length) return <Empty title={changedOnly ? "Nothing changed between the two runs." : "Nothing to compare: neither run has samples."} />;
   return (
     <div className="table-wrap compare-wrap">
@@ -168,16 +182,20 @@ function CompareTable({ cmp, changedOnly }: { cmp: Comparison; changedOnly: bool
         <thead>
           <tr>
             <th scope="col">Metric</th>
+            {based ? (
+              <th scope="col" className="num">
+                Base
+              </th>
+            ) : null}
             <th scope="col" className="num">
-              Base
+              {based ? "Head" : "Value"}
             </th>
-            <th scope="col" className="num">
-              Head
-            </th>
-            <th scope="col" className="num">
-              Δ
-            </th>
-            <th scope="col" className="num hide-sm" title="How many samples each side's value is taken from">
+            {based ? (
+              <th scope="col" className="num">
+                Δ
+              </th>
+            ) : null}
+            <th scope="col" className="num hide-sm" title={based ? "How many samples each side's value is taken from" : "How many samples the value is taken from"}>
               n
             </th>
           </tr>
@@ -189,18 +207,13 @@ function CompareTable({ cmp, changedOnly }: { cmp: Comparison; changedOnly: bool
           return (
             <tbody key={`${row.scenario}\u0000${row.condition}`} className="compare-group">
               <tr className="compare-group-row">
-                <th scope="colgroup" colSpan={5}>
+                <th scope="colgroup" colSpan={columns}>
                   <span className="compare-cell-name">
                     <span className="mono">{breakable(row.scenario)}</span>
                     <span className="muted"> / </span>
                     <span className="mono">{breakable(row.condition)}</span>
                   </span>
-                  {samples ? (
-                    <span className="compare-n">
-                      {samples.n.base ? samples.n.base : "–"} → {samples.n.head ? samples.n.head : "–"} samples
-                      {!samples.n.base ? <span className="badge">new in head</span> : !samples.n.head ? <span className="badge">base only</span> : null}
-                    </span>
-                  ) : null}
+                  {samples ? <SampleCount n={samples.n} based={based} /> : null}
                   {worst ? (
                     <span className={`badge regression-badge regression-badge-${worst}`}>
                       <HealthIcon level={worst === "fail" ? "dirty" : "notice"} />
@@ -219,17 +232,17 @@ function CompareTable({ cmp, changedOnly }: { cmp: Comparison; changedOnly: bool
                       <th scope="row" className="compare-metric" title={hits ? hits.map((r) => `${r.level}: ${ruleText(r.rule)}`).join("\n") : cell.metric}>
                         {level ? <HealthIcon level={level === "fail" ? "dirty" : "notice"} /> : null}
                         {kind === "Scores" || kind === "Metrics" ? <span className="metric-kind">{kind === "Scores" ? "score" : "metric"}</span> : null}
-                        <span className={kind === "Metrics" ? "mono small" : undefined}>{metricLabel(cell.metric)}</span>
+                        <span className={kind === "Metrics" ? "mono small" : undefined}>{breakable(metricLabel(cell.metric))}</span>
                         {hits ? <span className="sr-only">: {hits.map((r) => `${r.level}, ${ruleText(r.rule)}`).join("; ")}</span> : null}
                       </th>
-                      <td className="num">{formatValue(cell.metric, cell.base)}</td>
+                      {based ? <td className="num">{formatValue(cell.metric, cell.base)}</td> : null}
                       <td className="num strong">{formatValue(cell.metric, cell.head)}</td>
-                      <td className="num">
-                        <Delta cell={cell} fired={hits} />
-                      </td>
-                      <td className={`num hide-sm small${partial ? "" : " muted"}`}>
-                        {cell.n.base} → {cell.n.head}
-                      </td>
+                      {based ? (
+                        <td className="num">
+                          <Delta cell={cell} fired={hits} />
+                        </td>
+                      ) : null}
+                      <td className={`num hide-sm small${partial ? "" : " muted"}`}>{based ? `${cell.n.base} → ${cell.n.head}` : cell.n.head}</td>
                   </tr>
                 );
               })}
@@ -249,7 +262,7 @@ function BaselinePicker({ cmp, base, onChange }: { cmp: Comparison; base: string
     <label className="field baseline-picker">
       <span className="field-label">Baseline</span>
       <select value={base} onChange={(e) => onChange(e.target.value)} aria-describedby="baseline-hint">
-        <option value="auto">Auto: the latest comparable run on the default branch</option>
+        <option value="auto">Auto (latest on the default branch)</option>
         {options.map((r) => (
           <option key={r.slug} value={r.slug}>
             {truncate(r.name ?? r.slug, 48)} · {runRef(r)} · {timeAgo(r.created_at)}
@@ -313,7 +326,7 @@ function CompareBody({ cmp, base, onBase, changedOnly, onChangedOnly }: { cmp: C
         <h2 id="cells-heading" className="panel-title">
           Cells{" "}
           <span className="muted small">
-            {plural(cmp.rows.length, "scenario × condition", "scenarios × conditions")} · {changedOnly ? "the values that changed" : "every value"} · mean per sample, Δ = head − base
+            {plural(cmp.rows.length, "scenario × condition", "scenarios × conditions")} · {!cmp.base ? "the head run's values, mean per sample" : `${changedOnly ? "the values that changed" : "every value"} · mean per sample, Δ = head − base`}
           </span>
         </h2>
         <CompareTable cmp={cmp} changedOnly={changedOnly} />

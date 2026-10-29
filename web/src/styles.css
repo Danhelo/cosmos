@@ -4021,7 +4021,7 @@ a.chip:hover {
 }
 .flag-row {
   display: grid;
-  grid-template-columns: minmax(170px, 240px) 88px minmax(0, 1fr);
+  grid-template-columns: minmax(190px, 300px) 88px minmax(0, 1fr);
   align-items: baseline;
   gap: 4px 14px;
   padding: 8px 0;
@@ -4487,6 +4487,9 @@ a.chip:hover {
 }
 .health-rules .panel .table-wrap {
   margin: 10px -14px 0;
+}
+.health-rules p code {
+  white-space: nowrap;
 }
 .rules-table th[scope="row"] {
   font-weight: 400;
