@@ -4,9 +4,55 @@ What was run on 2026-10-21 to check that the parts of cosmos v1 work together, w
 repeat it. The v1 numbers are from its final run, after the review fixes (security, ingest and UX
 findings; see [Review fixes](#review-fixes)). Everything ran in a Linux sandbox (4 vCPU, 15.7 GiB RAM, Docker 29.9.1, amd64) whose outbound
 network goes through a TLS-intercepting egress proxy; the consequences are listed under
-[Sandbox limits](#sandbox-limits). [v2 wave 1](#v2-wave-1-projects-and-inspect-ingest), [v2:
-Projects](#v2-projects) and [v1.1](#v11) come first; the sections after them are the v1 run, except [Known
+[Sandbox limits](#sandbox-limits). [v2: GitHub App](#v2-github-app), [v2 wave
+1](#v2-wave-1-projects-and-inspect-ingest), [v2: Projects](#v2-projects) and [v1.1](#v11) come first; the sections after them are the v1 run, except [Known
 gaps](#known-gaps-not-fixed) and [How to repeat](#how-to-repeat), which are kept current.
+
+## v2: GitHub App
+
+[`docs/specs/02-github-app.md`](specs/02-github-app.md), checked on 2026-10-29 (contract in SPEC.md, "v2:
+GitHub App"). The host stack of [v2: Projects](#v2-projects) (a throwaway Postgres 16 cluster, `cosmos
+migrate` up to 0007, `cosmos serve` and `cosmos worker` with `COSMOS_DEV_LOGIN=true`), whose GitHub was the
+fake of `tests/github_fake.py` served over HTTP: github.com, the REST API and the Actions OIDC issuer, with an
+App key and an OIDC key it generates. Its env file set `COSMOS_GITHUB_APP_ID`, the private key file, the client
+id and secret, the webhook secret, `COSMOS_GITHUB_URL`, `COSMOS_GITHUB_API_URL` and `COSMOS_OIDC_ISSUER`, so
+the server ran in App mode. No real GitHub was involved (see [Known gaps](#known-gaps-not-fixed)).
+
+| Step | Result |
+| --- | --- |
+| `ruff check .` / `ruff format --check .` | clean |
+| `uv run pytest -q` | **481 passed** (72 in `tests/test_github_app.py` and `tests/test_github_ci.py`, against the fake as respx routes) |
+| `web`: `lint`, `test`, `build` | all pass; **115 vitest tests** (13 files); `index` 358.3 kB (110.5 kB gzip), CSS 56.8 + 11.5 kB |
+| `scripts/github_app_check.py` | **48 checks, 0 failed** |
+| `scripts/smoke_stack.py` | **948 checks, 0 failed** with the App; **899, 0 failed** on the same stack without one |
+| `scripts/browser_check.cjs` | **153 page loads** + click-throughs (143 without the App), **0 console errors, 0 failed API calls** |
+| server and worker logs | no GitHub token (`ghu_`, `ghr_`, `ghs_`), JWT, upload token, private key or fake secret in 1,709 lines |
+
+`github_app_check.py` installs the App on two repositories with a signed `installation` webhook, reads the
+setup page's API (the installation, its repositories, the projects the caller may link to), links one to the
+first project, links a third repository without the App the usual way (no installation), and turns the PR
+comment on. Then `cosmos upload` uploads the rollback fixture twice from pull request #5 with no cosmos token:
+it notices `ACTIONS_ID_TOKEN_REQUEST_URL`, sends the fake's OIDC token (merge sha) and continues with the
+upload token. The runs carry PR 5, the PR's head branch and head sha, the bot uploader `e2e-org/evals[ci]`,
+the commit message read through the App, and `source` with the workflow run's URL; each gets a `cosmos` check
+run, completed `success` with "3 samples" and the scenario × condition table; the PR has one comment, edited
+by the second run. A `check_run.rerequested` delivery recomputes the check. Refused: a repository linked
+nowhere (403), another audience (401), a manifest of another commit (422), an upload token or another
+workflow run's OIDC token on someone else's upload (403). A merged `pull_request` pins the PR's latest CI
+run; `installation_repositories` removed and added make the link inactive and active again; `repository`
+renamed renames it. Last, someone signs in through the App (no `scope`, code exchanged, `/user` and the repo
+check with the expiring user token) and is a member of the first project through the linked repository; the
+callback after an install with user authorization lands on `/github/setup`.
+
+`smoke_stack.py` checks with or without an App: `RunSummary.source`, `ProjectDetail.github_app`, `Repo.ci`
+defaults and `PATCH /api/projects/{slug}/repos` (partial, unknown key, non-boolean, unknown repo, below
+admin), the webhook's answers (unsigned, wrong signature; with the secret: queued, duplicate, ping ignored,
+no delivery id, not JSON), the setup API's 401/404/403/422, and CI bearers (a forged OIDC JWT and a made-up
+upload token: 401 with an App, 403 without, and 401 on read endpoints). `browser_check.cjs` adds
+`/github/setup` (empty, and the installation at four sizes), links a repository to the second project from
+the setup page, creates a project from `/projects/new?repos=&installation_id=` (the server checks the
+installation), toggles a repo's PR comment option and back, finds the install hint, and follows the CI run's
+"Via" link; no setup or settings page scrolls sideways on a phone.
 
 ## v2 wave 1: projects and Inspect ingest
 
@@ -451,4 +497,14 @@ NODE_PATH=$(npm root -g) PLAYWRIGHT_BROWSERS_PATH=/opt/pw-browsers \
 
 # 6
 docker stats --no-stream && (cd deploy && docker compose down -v)
+
+# 7: the GitHub App against the fake GitHub (on the host: Postgres, then serve and worker in this shell)
+uv run python tests/github_fake.py --port 9100 --state /tmp/fake-github &
+source /tmp/fake-github/env   # COSMOS_GITHUB_*, COSMOS_OIDC_ISSUER; with COSMOS_DEV_LOGIN=true and a SECRET_KEY
+uv run cosmos migrate && (uv run cosmos serve --port 8000 &) && (uv run cosmos worker &)
+# upload the fixtures as in 4, then
+uv run python scripts/github_app_check.py --url http://localhost:8000 --fake http://127.0.0.1:9100
+uv run python scripts/smoke_stack.py --url http://localhost:8000   # signs webhooks with the sourced secret
+BROWSER_CHECK_INSTALLATION=77 NODE_PATH=$(npm root -g) PLAYWRIGHT_BROWSERS_PATH=/opt/pw-browsers \
+  node scripts/browser_check.cjs --url http://localhost:8000 --out screens
 ```
