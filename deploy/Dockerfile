@@ -13,6 +13,9 @@ WORKDIR /web
 COPY web/package.json web/package-lock.json ./
 RUN --mount=type=cache,target=/root/.npm npm ci --no-audit --no-fund
 COPY web/ ./
+# The app version feedback reports carry (the build has no .git to read it from): a commit or a tag.
+ARG VITE_COSMOS_VERSION=""
+ENV VITE_COSMOS_VERSION=${VITE_COSMOS_VERSION}
 RUN npm run build
 
 # --- build: resolve the locked Python environment into /opt/venv ----------------------------
