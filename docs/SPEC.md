@@ -847,7 +847,12 @@ so a PR shows "2 regressions vs main" instead of a bare link.
   queued>`. `ProjectSettings` gains `health` (null: the defaults), which `PATCH /api/projects/{slug}` also
   accepts.
 
-### Check runs (seam for spec 02)
+### Seams for specs 02 and 04
+
+`cosmos.health.comparison(db, head, base=None) -> (baseline | None, {rows, regressions, conclusion})` is the
+comparison behind `GET /api/runs/{slug}/compare` and the MCP tools `get_health` (the auto comparison: `base`
+None) and `compare_runs(head, base?)`. The caller resolves both runs through the access layer first; it raises
+`NotComparable` (`status` 409 or 422, as above) for a run that is not ready or a baseline that cannot be one.
 
 `cosmos.health.check_summary(db, run, *, settings=None) -> {title, summary_markdown, conclusion}` is what the
 GitHub App's check run shows for a run, from its auto comparison:

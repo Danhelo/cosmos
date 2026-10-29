@@ -113,9 +113,9 @@ In `web/`, `npm run dev` serves the app on `http://localhost:5173` and proxies `
 `http://localhost:8000` (the stack above, for example). `npm run dev:mock` runs it against in-browser fixtures
 with no backend. See [`web/README.md`](web/README.md).
 
-`cosmos --help` lists the server commands: `serve`, `worker`, `migrate`, `reindex`, `create-admin`, `backup`
-and `compact` (retention: compacts old unpinned non-main runs, soft-deletes abandoned uploads, purges runs
-deleted 30+ days ago).
+`cosmos --help` lists the server commands: `serve`, `worker`, `migrate`, `reindex`, `health` (recomputes run
+health without re-parsing), `create-admin`, `backup` and `compact` (retention: compacts old unpinned non-main
+runs, soft-deletes abandoned uploads, purges runs deleted 30+ days ago).
 
 ## License
 

@@ -404,8 +404,7 @@ now starts with its literal and is searched separately (0.16 s for the mockrun's
   or `model` only; other facets (solver, tags, task args) are not grid keys, and the runs list still counts
   scenarios and conditions.
 - Run health (v2): the GitHub check run and the MCP tools `get_health` and `compare_runs` are not wired yet
-  (specs 02 and 04); `cosmos.health.check_summary`, `compare_runs` and `auto_baseline` are the seams they
-  call.
+  (specs 02 and 04); `cosmos.health.check_summary` and `cosmos.health.comparison` are the seams they call.
 - Run health (v2): runs parsed before `0009_health` have no `facets.scorers`, so a declared scorer that left
   no score at all is flagged only after `cosmos reindex`; `cosmos health --all` fills in everything else.
 - Run health (v2): a comparison with fewer than 3 samples on either side turns a `fail` rule into a notice,

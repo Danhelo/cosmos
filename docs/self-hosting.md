@@ -232,6 +232,7 @@ container if you prefer your own tooling.
 ```bash
 git pull && docker compose up -d --build        # or bump COSMOS_IMAGE and `docker compose pull && up -d`
 docker compose exec web cosmos reindex          # re-parse every run after parser improvements
+docker compose exec web cosmos health --all     # recompute run health without re-parsing (after 0009_health)
 docker compose exec web cosmos compact          # retention: drop derived rows of old unpinned runs,
                                                 # delete abandoned uploads, purge runs deleted 30+ days ago
 docker compose logs -f web worker
