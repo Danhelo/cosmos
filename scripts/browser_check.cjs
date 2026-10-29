@@ -13,8 +13,11 @@
 // model chat interleaves the auditor events, opens a swarm sample and switches agents, panels and store
 // values, checks the phone samples grid, side blocks and comment sheet, checks that no projects page scrolls
 // sideways on a phone, has a newcomer without a project (who cannot open the first project's runs) request
-// one that the site admin approves on /admin/projects, and exits 1 on any console error, page error or
-// failed API call.
+// one that the site admin approves on /admin/projects, checks run health (the runs list's badges and filter,
+// the run page's health panel and grid filter, a sample's health block, the comparison page and the Health
+// rules tab, with full-page screenshots of each in every configuration; a comparison with a regression when
+// the stack has a run whose auto baseline it regressed from), and exits 1 on any console error, page error
+// or failed API call.
 "use strict";
 
 const fs = require("node:fs");
@@ -73,6 +76,15 @@ async function discover(context) {
   const swarmDetail = await getJson(context, `/api/runs/${swarm.slug}`);
   const inspectDetail = await getJson(context, `/api/runs/${inspect.slug}`);
   const swarmSample = swarmDetail.samples.find((s) => s.sample_id === "answer") ?? swarmDetail.samples[0];
+  // a run whose comparison with its auto baseline has a regression, when the stack has one
+  let regressed = null;
+  for (const run of (await getJson(context, `/api/runs?${inProject}`)).items.slice(0, 25)) {
+    const cmp = await getJson(context, `/api/runs/${run.slug}/compare`);
+    if (cmp.base && cmp.regressions.length) {
+      regressed = run.slug;
+      break;
+    }
+  }
   return {
     project: mock.project,
     mock: mock.slug,
@@ -84,6 +96,7 @@ async function discover(context) {
     swarmSample: swarmSample.id,
     inspect: inspect.slug,
     inspectSample: inspectDetail.samples[0].id,
+    regressed,
   };
 }
 
@@ -127,6 +140,9 @@ function pages(ids) {
     ["project-repos", `${p}/settings/repos`, "section[aria-labelledby=repos-heading]"],
     ["project-members", `${p}/settings/members`, "section[aria-labelledby=members-heading] table tbody tr"],
     ["project-storage", `${p}/settings/storage`, "section[aria-labelledby=storage-heading]"],
+    ["project-health", `${p}/settings/health`, "section[aria-labelledby=flags-heading] table tbody tr"],
+    ["runs-dirty", `${p}?health=dirty`, "table.table tbody tr .health-badge.health-dirty:visible"],
+    ["compare-rollback", `/runs/${ids.roll}/compare`, ".verdict"],
     ["project-new", "/projects/new", "main h1"],
     ["admin-projects", "/admin/projects", "main h1"],
     ["tokens", "/settings/tokens", "main h1"],
@@ -506,6 +522,129 @@ async function swarm(page, ids) {
   }
 }
 
+/** The run health pages: [label, url, selector] (the comparison with a regression when there is one). */
+function healthPages(ids) {
+  return [
+    ["runs", `/p/${ids.project}`, "table.table tbody tr"],
+    ["run-rollback", `/runs/${ids.roll}`, ".health-panel .flag-row"],
+    ["run-swarm", `/runs/${ids.swarm}`, ".health-panel .flag-row"],
+    ["sample-rollback", `/samples/${ids.rollSample}`, ".health-block .flag-links a"],
+    ["compare-rollback", `/runs/${ids.roll}/compare`, ".verdict"],
+    ["compare-named", `/runs/${ids.roll}/compare?base=${ids.mock}&cells=all`, ".compare-table tbody tr"],
+    ...(ids.regressed ? [["compare-regression", `/runs/${ids.regressed}/compare`, ".regression"]] : []),
+    ["rules", `/p/${ids.project}/settings/health`, ".rule-edit"],
+  ];
+}
+
+// Every configuration: each run health page loads, does not scroll sideways, and gets a full-page screenshot.
+async function healthShots(page, ids, timings, name) {
+  for (const [label, url, selector] of healthPages(ids)) {
+    const t0 = Date.now();
+    await page.goto(`${BASE}${url}`);
+    await settle(page, selector);
+    timings[`health-${label}@${name}`] = Date.now() - t0;
+    const wide = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    if (wide > 0) throw new Error(`${url} scrolls sideways by ${wide}px`);
+    await page.screenshot({ path: path.join(OUT, `health-${label}-${name}.png`), fullPage: true });
+  }
+  if (!ids.regressed) console.log(`${name}: no run with a regression against its auto baseline; skipped that page`);
+}
+
+// Run health, clicked through: the runs list's badges and health filter, the run page's health panel and
+// level filter, a flagged sample's health block and its op links, the comparison (from the panel's link, the
+// baseline picker, unchanged values, a regression's tinted row) and the Health rules tab's editor.
+async function health(page, ids) {
+  const p = `/p/${ids.project}`;
+  await page.goto(`${BASE}${p}`);
+  await settle(page, "table.table tbody tr");
+  const badges = await page.locator("table.table tbody tr .health-cell .health-badge").allInnerTexts();
+  if (!badges.some((b) => b.includes("clean")) || !badges.some((b) => b.includes("dirty"))) {
+    throw new Error(`the runs list's health badges: ${badges.join(", ")}`);
+  }
+  await page.locator("select[aria-label=Health]").selectOption("dirty");
+  await page.waitForURL(/health=dirty/, { timeout: 10000 });
+  await settle(page, "table.table tbody tr .health-dirty");
+  const dirty = await page.locator("table.table tbody tr .health-cell .health-badge").allInnerTexts();
+  if (!dirty.length || dirty.some((b) => !b.includes("dirty"))) throw new Error(`?health=dirty lists ${dirty.join(", ")}`);
+
+  await page.goto(`${BASE}/runs/${ids.roll}`);
+  await settle(page, ".health-panel .flag-row");
+  const panel = page.locator(".health-panel");
+  const level = await panel.locator(".health-badge").first().innerText();
+  if (!level.includes("notice")) throw new Error(`the rollback's health panel says ${level}`);
+  const flags = (await panel.locator(".flag-row .flag-label").allInnerTexts()).join(", ");
+  if (!flags.includes("rejected ops") || !flags.includes("off-seat ops")) throw new Error(`health panel flags: ${flags}`);
+  await page.locator(".health-filter button", { hasText: "notice" }).click();
+  await page.waitForURL(/health=notice/, { timeout: 10000 });
+  const chips = await page.locator(".grid-table .sample-chip").count();
+  if (chips !== 1) throw new Error(`the grid's notice filter shows ${chips} samples, not 1`);
+  if (!(await page.locator(".grid-table .sample-chip.chip-notice").count())) throw new Error("the notice chip is not marked");
+
+  // a flagged sample: its health block links each rejected op to its moment
+  await panel.locator(".flag-sample").first().click();
+  await page.waitForURL(/\/samples\/\d+/, { timeout: 10000 });
+  await settle(page, ".health-block .flag-links a");
+  const op = page.locator(".health-block .flag-links a[href*='rev=']").first();
+  await op.waitFor({ timeout: 10000 });
+  await op.click();
+  await page.waitForURL(/[?&]rev=\d+/, { timeout: 10000 });
+
+  // the comparison: from the panel's link, then a baseline from the picker
+  await page.goto(`${BASE}/runs/${ids.roll}`);
+  await settle(page, ".health-panel");
+  await page.locator(".health-actions a", { hasText: /compare/i }).click();
+  await page.waitForURL(new RegExp(`/runs/${ids.roll}/compare`), { timeout: 10000 });
+  await settle(page, ".verdict");
+  if (await page.locator(".verdict.verdict-none").count()) {
+    const columns = await page.locator(".compare-table thead th").allInnerTexts();
+    if (columns.includes("Base") || columns.includes("Δ")) throw new Error(`without a baseline the table has ${columns.join(", ")}`);
+  }
+  const picker = page.locator(".baseline-picker select");
+  await picker.locator(`option[value='${ids.mock}']`).waitFor({ state: "attached", timeout: 10000 });
+  await picker.selectOption(ids.mock);
+  await page.waitForURL(new RegExp(`base=${ids.mock}`), { timeout: 10000 });
+  await settle(page, `.versus-base a[href='/runs/${ids.mock}']`);
+  if ((await page.locator(".versus-base .versus-auto").count()) !== 0) throw new Error("a picked baseline says it was picked automatically");
+
+  if (ids.regressed) {
+    await page.goto(`${BASE}/runs/${ids.regressed}/compare`);
+    await settle(page, ".regression");
+    if (!(await page.locator(".verdict.verdict-dirty, .verdict.verdict-notice").count())) throw new Error("a regression without a fail or notice verdict");
+    if (!(await page.locator(".compare-table tr.row-fail, .compare-table tr.row-notice").count())) throw new Error("no compare row is tinted for its regression");
+    const before = await page.locator(".compare-table tbody tr").count();
+    await page.getByLabel(/Show unchanged values/).check();
+    await page.waitForURL(/cells=all/, { timeout: 10000 });
+    await settle(page, ".compare-table");
+    const after = await page.locator(".compare-table tbody tr").count();
+    if (after <= before) throw new Error(`showing unchanged values: ${before} -> ${after} rows`);
+  }
+
+  // the Health rules tab: the flags table, the default rules, and an edit that enables Save
+  await page.goto(`${BASE}${p}/settings/health`);
+  await settle(page, ".rule-edit");
+  const flagRows = await page.locator("section[aria-labelledby=flags-heading] table tbody tr").count();
+  if (flagRows < 10) throw new Error(`the rules tab lists ${flagRows} flags`);
+  const cards = page.locator(".rule-edit");
+  const defaults = await cards.count();
+  if (defaults !== 4) throw new Error(`the default rules show ${defaults} cards, not 4`);
+  const save = page.getByRole("button", { name: "Save rules" });
+  if (!(await save.isDisabled())) throw new Error("Save rules is enabled before any change");
+  await page.getByRole("button", { name: "Add a rule" }).click();
+  if ((await cards.count()) !== defaults + 1) throw new Error("Add a rule adds no card");
+  if (await save.isDisabled()) throw new Error("Save rules stays disabled after a change");
+  await page.locator("select[aria-label='Severity of rejected ops']").selectOption("dirty");
+  if (!(await page.locator(".rules-table tr.row-changed").count())) throw new Error("a changed severity is not marked");
+  await page.screenshot({ path: path.join(OUT, "health-rules-edited-light-1280.png"), fullPage: true });
+}
+
+// Phones: the runs list's health badge stands in for the status badge.
+async function healthPhone(page, ids) {
+  await page.goto(`${BASE}/p/${ids.project}`);
+  await settle(page, "table.table tbody tr");
+  const shown = await page.locator("table.table tbody tr .health-badge:visible").count();
+  if (!shown) throw new Error("no health badge shows in the runs list on a phone");
+}
+
 // Phones: the samples grid wraps scenario names between segments, never mid-word, and the page does not
 // scroll sideways; the transcript's comments open as a sheet, from the toolbar and from a message.
 async function phone(page, ids, timings, name) {
@@ -590,9 +729,10 @@ async function phone(page, ids, timings, name) {
     }
     // interactions() signs out, so it goes last
     const checks = {
-      "light-1280": [switcher, comments, chatOrder, swarm, requestFlow, interactions],
-      "light-390": [switcher, phoneProjects, phone, requestFlow],
-      "dark-390": [switcher, phone],
+      "light-1280": [switcher, comments, chatOrder, swarm, healthShots, health, requestFlow, interactions],
+      "dark-1280": [healthShots],
+      "light-390": [switcher, phoneProjects, phone, healthShots, healthPhone, requestFlow],
+      "dark-390": [switcher, phone, healthShots],
     };
     for (const check of checks[name] ?? []) {
       try {

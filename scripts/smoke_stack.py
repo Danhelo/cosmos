@@ -10,8 +10,9 @@ Uses the four fixtures in the server's first project, uploading any that is not 
 Every SPEC endpoint is called and its response checked against the SPEC shapes. A second project gets a
 copy of the rollback fixture, and the checks make sure that nobody outside it can see it. Side effects on
 the stack: a few users, tokens, comments, the fixtures it had to upload and two small extra runs (one
-soft-deleted again at the end), and two extra projects that are soft-deleted at the end. Exits 1 if any
-check fails.
+soft-deleted again at the end), two extra projects that are soft-deleted at the end, and three runs for the
+run health checks (two copies of the rollback fixture and an unfinished upload, all soft-deleted again; the
+first project's health rules are changed and set back to the defaults). Exits 1 if any check fails.
 """
 
 from __future__ import annotations
@@ -36,11 +37,11 @@ FIXTURES = Path(__file__).resolve().parent.parent / "tests" / "fixtures"
 RUN_SUMMARY = {
     "slug", "project", "name", "status", "pr", "sha", "short_sha", "branch", "uploader", "created_at",
     "ready_at", "pinned", "scenarios", "conditions", "samples", "interventions", "bytes", "url", "adapters",
-    "layout",
+    "layout", "health",
 }  # fmt: skip
 SAMPLE_SUMMARY = {
     "id", "project", "scenario", "condition", "epoch", "sample_id", "task", "error", "branches",
-    "interventions", "adapters", "facets", "limit_hit",
+    "interventions", "adapters", "facets", "limit_hit", "health",
 }  # fmt: skip
 SAMPLE_DETAIL = SAMPLE_SUMMARY | {
     "agents", "models", "scores", "results", "branches", "panels", "metrics", "store_keys",
@@ -75,6 +76,11 @@ PROJECT_REQUEST = {
     "decided_at", "note", "project", "installation_id", "created_at",
 }  # fmt: skip
 MEMBER = {"user", "role", "source", "checked_at", "created_at"}
+HEALTH_LEVELS = {"clean", "notice", "dirty"}
+COMPARISON = {"head", "base", "auto", "rows", "regressions", "conclusion"}
+COMPARE_CELL = {"metric", "base", "head", "delta", "n"}
+REGRESSION_RULE = {"metric", "scenario", "condition", "direction", "threshold", "relative", "level"}
+HEALTH_RULES = {"flags", "regressions", "overrides", "custom_regressions", "defaults"}
 INVITE = {"id", "github_login", "role", "invited_by", "created_at", "accepted_at"}
 ROLLBACK = Path(__file__).resolve().parent.parent / "tests" / "fixtures" / "rollback"
 FAKE_KEY = "sk-or-v1-" + "0123456789abcdef" * 4
@@ -338,6 +344,10 @@ def check_projects(
         ("/api/comments", {"target_type": "sample", "target_id": str(l1["id"])}),
         (f"/api/projects/{beta}", {}),
         (f"/api/projects/{beta}/members", {}),
+        (f"/api/runs/{beta_slug}/samples", {}),
+        (f"/api/runs/{beta_slug}/compare", {}),
+        (f"/api/projects/{beta}/health-rules", {}),
+        (f"/api/runs/{first_run}/compare", {"base": beta_slug}),
         *((f"/api/{path}", {"project": beta}) for path in ("runs", "commits", "prs", "interventions")),
         ("/api/search", {"project": beta, "q": word}),
     ]
@@ -345,6 +355,11 @@ def check_projects(
         for path, params in hidden:
             smoke.status(client.get(path, params=params), 404, f"{name}: GET {path} {params} is a 404")
         smoke.status(client.post(f"/api/runs/{beta_slug}/pin"), 404, f"{name}: pin in another project")
+        smoke.status(
+            client.put(f"/api/projects/{beta}/health-rules", json={}),
+            404,
+            f"{name}: PUT health rules in another project",
+        )
         smoke.status(
             client.patch(f"/api/comments/{beta_comment}", json={"body": "x"}),
             404,
@@ -379,6 +394,12 @@ def check_projects(
         )
         seen = [p["slug"] for p in client.get("/api/projects").json()["items"]]
         smoke.check(beta not in seen, f"{name}: GET /api/projects", seen)
+
+    smoke.status(
+        admin.get(f"/api/runs/{first_run}/compare", params={"base": beta_slug}),
+        422,
+        "a baseline from another project is a 422, even for someone who can open both",
+    )
 
     # the facets and totals of /api/interventions add up per project
     every = [p["slug"] for p in admin.get("/api/projects").json()["items"]]
@@ -826,6 +847,9 @@ def main() -> int:
     # --- Inspect ingest (v2) ----------------------------------------------------------------
     check_inspect_ingest(smoke, admin, viewer, roll)
 
+    # --- run health (v2) --------------------------------------------------------------------
+    check_health(smoke, admin, viewer, bearer, first, mock, roll)
+
     # --- interventions ---------------------------------------------------------------------
     audit = admin.get("/api/interventions", params={"limit": 500}).json()
     smoke.check({"items", "total", "facets"} <= audit.keys(), "interventions shape")
@@ -1196,6 +1220,240 @@ def check_inspect_ingest(smoke: Smoke, admin: httpx.Client, viewer: httpx.Client
             sorted(found_slugs),
         )
     smoke.check(roll.get("layout") == "mae", "ma-auto-evals runs keep the mae layout", roll.get("layout"))
+
+
+def wait_level(client: httpx.Client, slug: str, level: str, seconds: float = 60) -> bool:
+    """Wait until the worker has recomputed the run's health to `level`."""
+    deadline = time.monotonic() + seconds
+    while True:
+        health = client.get(f"/api/runs/{slug}").json().get("health") or {}
+        if health.get("level") == level:
+            return True
+        if time.monotonic() > deadline:
+            return False
+        time.sleep(1)
+
+
+def check_health(
+    smoke: Smoke,
+    admin: httpx.Client,
+    viewer: httpx.Client,
+    uploader: httpx.Client,
+    first: str,
+    mock: dict,
+    roll: dict,
+) -> None:
+    """Run health (v2): levels on runs and samples, the health filters, the samples list, a comparison with
+    an auto and a named baseline, and the project's rules, whose change the worker applies to its runs."""
+    listed = admin.get("/api/runs", params={"project": first, "status": "ready", "limit": 200}).json()[
+        "items"
+    ]
+    smoke.check(
+        all((run["health"] or {}).get("level") in HEALTH_LEVELS for run in listed),
+        "every ready run has a health level",
+        [(run["slug"], run["health"]) for run in listed if not run["health"]],
+    )
+    for run in listed[:50]:
+        smoke.shape(run["health"], {"level", "samples"}, "RunSummary.health")
+    by_slug = {run["slug"]: run for run in listed}
+    smoke.check(
+        by_slug[mock["slug"]]["health"]
+        == {"level": "clean", "samples": {"clean": 36, "notice": 0, "dirty": 0}},
+        "the mockrun is clean",
+        by_slug[mock["slug"]]["health"],
+    )
+    smoke.check(
+        by_slug[roll["slug"]]["health"]
+        == {"level": "notice", "samples": {"clean": 2, "notice": 1, "dirty": 0}},
+        "the rollback's rejected and off-seat ops are a notice",
+        by_slug[roll["slug"]]["health"],
+    )
+    swarms = admin.get("/api/runs", params={"project": first, "adapter": "inspect_swarm", "status": "ready"})
+    smoke.check(
+        all(run["health"]["level"] == "dirty" for run in swarms.json()["items"]),
+        "the swarm run that hit its limit is dirty",
+    )
+    for level in sorted(HEALTH_LEVELS):
+        found = admin.get("/api/runs", params={"project": first, "health": level, "limit": 200}).json()[
+            "items"
+        ]
+        expected = {slug for slug, run in by_slug.items() if run["health"]["level"] == level}
+        smoke.check(
+            {run["slug"] for run in found} == expected, f"GET /api/runs?health={level}", len(expected)
+        )
+    smoke.status(admin.get("/api/runs", params={"health": "fine"}), 422, "GET /api/runs?health=fine is a 422")
+
+    detail = viewer.get(f"/api/runs/{roll['slug']}").json()
+    smoke.shape(detail["health"], {"level", "samples", "flags", "severity", "warnings"}, "RunDetail.health")
+    smoke.check(
+        detail["health"]["flags"] == {"off_seat": 1, "rejected_ops": 1}
+        and detail["health"]["severity"] == {"off_seat": "notice", "rejected_ops": "notice"},
+        "RunDetail.health counts the samples per flag, with their severity",
+        detail["health"],
+    )
+
+    # the samples list
+    samples_url = f"/api/runs/{mock['slug']}/samples"
+    every = viewer.get(samples_url).json()
+    smoke.check(
+        every["total"] == 36 and len(every["items"]) == 36, "GET /api/runs/{slug}/samples", every["total"]
+    )
+    smoke.shapes(every["items"], SAMPLE_SUMMARY, "GET /api/runs/{slug}/samples item")
+    order = [(s["scenario"], s["condition"], s["epoch"], s["sample_id"]) for s in every["items"]]
+    smoke.check(order == sorted(order), "samples ordered by scenario, condition, epoch, sample id")
+    page = viewer.get(samples_url, params={"limit": 5, "offset": 5}).json()
+    smoke.check(
+        page["total"] == 36 and [s["id"] for s in page["items"]] == [s["id"] for s in every["items"][5:10]],
+        "samples ?limit=&offset=",
+    )
+    cell = viewer.get(samples_url, params={"scenario": "mfa_rumor", "condition": "l1"}).json()
+    smoke.check(
+        cell["total"] == 2
+        and {(s["scenario"], s["condition"]) for s in cell["items"]} == {("mfa_rumor", "l1")},
+        "samples ?scenario=&condition=",
+        cell["total"],
+    )
+    roll_url = f"/api/runs/{roll['slug']}/samples"
+    notice = viewer.get(roll_url, params={"health": "notice"}).json()["items"]
+    smoke.check(
+        [s["condition"] for s in notice] == ["l1"]
+        and notice[0]["health"] == {"level": "notice", "flags": {"off_seat": 2, "rejected_ops": 1}},
+        "samples ?health=notice: the rollback's l1, with its flags",
+        notice,
+    )
+    smoke.check(
+        viewer.get(roll_url, params={"health": "clean"}).json()["total"] == 2, "samples ?health=clean"
+    )
+    smoke.status(viewer.get(roll_url, params={"health": "fine"}), 422, "samples ?health=fine is a 422")
+    smoke.status(viewer.get(roll_url, params={"limit": 501}), 422, "samples ?limit= is at most 500")
+    if notice:
+        sample = viewer.get(f"/api/samples/{notice[0]['id']}").json()
+        smoke.shape(sample["health"], {"level", "flags", "severity"}, "SampleDetail.health")
+
+    # a comparison: two copies of the rollback fixture, the older one on main
+    stamp = int(time.time() * 1000) % 1_000_000
+    name = f"smoke health {stamp}"
+    base = upload_dir(smoke, uploader, ROLLBACK, {"project": first, "name": name, "branch": "main"})
+    head = upload_dir(smoke, uploader, ROLLBACK, {"project": first, "name": name, "branch": f"smoke-{stamp}"})
+    smoke.check(
+        wait_ready(admin, base, 120)["status"] == wait_ready(admin, head, 120)["status"] == "ready",
+        "the comparison's runs are ready",
+    )
+    cmp = viewer.get(f"/api/runs/{head}/compare").json()
+    smoke.shape(cmp, COMPARISON, "Comparison")
+    smoke.shape(cmp["head"], RUN_SUMMARY, "Comparison.head")
+    smoke.check(
+        cmp["auto"] is True and (cmp["base"] or {}).get("slug") == base,
+        "?base=auto picks the latest earlier run of the same name on main",
+        (cmp["base"] or {}).get("slug"),
+    )
+    smoke.shapes(cmp["rows"], {"scenario", "condition", "cells"}, "Comparison row")
+    cells = [c for row in cmp["rows"] for c in row["cells"]]
+    smoke.shapes(cells, COMPARE_CELL, "Comparison cell")
+    smoke.check(
+        [(row["scenario"], row["condition"]) for row in cmp["rows"]]
+        == [("release_team", "l0"), ("release_team", "l1"), ("release_team", "plain")],
+        "one row per scenario and condition, sorted",
+    )
+    metrics = [c["metric"] for c in cmp["rows"][1]["cells"]] if len(cmp["rows"]) > 1 else []
+    smoke.check(
+        metrics[:2] == ["samples", "dirty_rate"] and "interventions.rejected" in metrics,
+        "cells in the SPEC order",
+        metrics,
+    )
+    smoke.check(
+        all(c["delta"] in (0, None) and c["n"]["base"] == c["n"]["head"] for c in cells),
+        "two copies of one run: nothing moved",
+    )
+    smoke.check(cmp["regressions"] == [] and cmp["conclusion"] == "pass", "no regressions: pass")
+    named = viewer.get(f"/api/runs/{head}/compare", params={"base": base}).json()
+    smoke.check(named["auto"] is False and named["rows"] == cmp["rows"], "?base=<slug> names the baseline")
+    alone = viewer.get(f"/api/runs/{base}/compare").json()
+    smoke.check(
+        alone["base"] is None
+        and alone["conclusion"] == "pass"
+        and all(c["base"] is None for row in alone["rows"] for c in row["cells"]),
+        "no earlier run on main: no baseline, the head's values only",
+    )
+    smoke.status(
+        viewer.get(f"/api/runs/{head}/compare", params={"base": head}), 422, "a run is not its own base"
+    )
+    smoke.status(
+        viewer.get(f"/api/runs/{head}/compare", params={"base": "zzzzzzzz"}),
+        404,
+        "an unknown baseline is a 404",
+    )
+    pending, _ = upload_files(
+        smoke, uploader, {"project": first, "name": f"smoke pending {stamp}"}, {"pending.json": b'{"x": 1}'}
+    )
+    smoke.status(admin.get(f"/api/runs/{pending}/compare"), 409, "comparing an unfinished run is a 409")
+    smoke.status(
+        admin.get(f"/api/runs/{head}/compare", params={"base": pending}),
+        409,
+        "an unfinished baseline is a 409",
+    )
+
+    # the project's rules
+    rules_url = f"/api/projects/{first}/health-rules"
+    rules = viewer.get(rules_url).json()
+    smoke.shape(rules, HEALTH_RULES, "GET health-rules")
+    smoke.shapes(rules["regressions"], REGRESSION_RULE, "RegressionRule")
+    defaults = rules["defaults"]
+    smoke.check(
+        defaults["flags"].get("error") == "dirty"
+        and defaults["flags"].get("rejected_ops") == "notice"
+        and len(defaults["regressions"]) == 4,
+        "the default rules",
+        defaults,
+    )
+    smoke.status(
+        viewer.put(rules_url, json={"flags": {"rejected_ops": "dirty"}}), 403, "viewers cannot set rules"
+    )
+    for body, what in (
+        ({"flags": {"no_such_flag": "dirty"}}, "an unknown flag"),
+        ({"flags": {"error": "loud"}}, "an unknown severity"),
+        ({"regressions": [{"metric": "x", "direction": "sideways", "threshold": 0}]}, "a bad direction"),
+        ({"regressions": [{"metric": "x", "direction": "up", "threshold": -1}]}, "a negative threshold"),
+        ({"flags": {}, "extra": 1}, "an unknown key"),
+    ):
+        smoke.status(admin.put(rules_url, json=body), 422, f"PUT health-rules with {what} is a 422")
+    custom = {"metric": "interventions.*", "direction": "up", "threshold": 0, "level": "fail"}
+    r = admin.put(rules_url, json={"flags": {"rejected_ops": "dirty"}, "regressions": [custom]})
+    smoke.status(r, 200, "PUT health-rules")
+    smoke.shape(r.json(), HEALTH_RULES | {"recomputing"}, "PUT health-rules")
+    smoke.check(
+        r.json().get("recomputing", 0) >= 1
+        and r.json().get("overrides") == {"rejected_ops": "dirty"}
+        and r.json().get("custom_regressions") is True
+        and r.json().get("flags", {}).get("rejected_ops") == "dirty",
+        "PUT health-rules stores the rules and queues a recompute",
+        r.text[:300],
+    )
+    stored = admin.get(f"/api/projects/{first}").json()["settings"].get("health") or {}
+    smoke.check(
+        stored.get("flags") == {"rejected_ops": "dirty"}, "ProjectSettings.health holds the rules", stored
+    )
+    smoke.check(wait_level(viewer, roll["slug"], "dirty"), "the worker recomputes the project's runs: dirty")
+    smoke.check(
+        viewer.get(f"/api/runs/{head}/compare").json()["regressions"] == [],
+        "the comparison is computed again under the new rules",
+    )
+    r = admin.patch(f"/api/projects/{first}", json={"settings": {"health": {"flags": {"limit": "notice"}}}})
+    smoke.status(r, 200, "PATCH settings.health")
+    smoke.check(
+        viewer.get(rules_url).json()["overrides"] == {"limit": "notice"},
+        "PATCH settings.health sets the rules",
+    )
+    smoke.check(wait_level(viewer, roll["slug"], "notice"), "... and the worker applies them too")
+    r = admin.put(rules_url, json={})
+    smoke.check(
+        r.status_code == 200 and r.json()["overrides"] == {} and r.json()["custom_regressions"] is False,
+        "PUT {} restores the default rules",
+        r.text[:200],
+    )
+    smoke.check(wait_level(viewer, roll["slug"], "notice"), "the rollback is a notice again")
+    for slug in (base, head, pending):
+        smoke.status(admin.delete(f"/api/runs/{slug}"), 204, "delete a run health smoke run")
 
 
 if __name__ == "__main__":
