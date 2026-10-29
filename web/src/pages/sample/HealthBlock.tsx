@@ -1,0 +1,111 @@
+import type { ReactNode } from "react";
+import { Link } from "react-router-dom";
+import { api, type Intervention, type SampleDetail } from "../../api";
+import { HealthBadge, HealthIcon, revealOnPage } from "../../components/Health";
+import { useAsync } from "../../hooks";
+import { limitLabel } from "../../lib/adapters";
+import { flagInfo, orderFlags, severityLevel } from "../../lib/health";
+import { momentHref } from "../../lib/links";
+import { projectPath } from "../../lib/projects";
+
+/** Ops linked one by one before the rest go to the interventions page. */
+const OPS_SHOWN = 4;
+
+function OnPage({ id, children }: { id: string; children: ReactNode }) {
+  return (
+    <a href={`#${id}`} onClick={(e) => revealOnPage(e, id)}>
+      {children}
+    </a>
+  );
+}
+
+/** The sample's ops of one kind on every branch (original ones, not replays), each linked to its moment. */
+function OpLinks({ sample, pick, all }: { sample: SampleDetail; pick: (op: Intervention) => boolean; all: string }) {
+  const keys = sample.branches.map((b) => b.key).join(",");
+  const ops = useAsync(
+    () => Promise.all(sample.branches.map((b) => api.events(sample.id, b.key))).then((events) => events.flatMap((e) => e.interventions).filter(pick)),
+    [sample.id, keys],
+  );
+  const shown = (ops.data ?? []).slice(0, OPS_SHOWN);
+  return (
+    <span className="flag-links">
+      {shown.map((op) => (
+        <Link key={op.id} to={momentHref(sample.id, op.branch_key, op.revision)} title={op.reason || op.op}>
+          {op.op} · {op.branch_key} r{op.revision}
+        </Link>
+      ))}
+      <Link to={all} className="muted">
+        {(ops.data?.length ?? 0) > OPS_SHOWN ? `all ${ops.data!.length}` : "on the interventions page"}
+      </Link>
+    </span>
+  );
+}
+
+/** Where each flag of a sample points: the error, the scores, the ops, the swarm ledger, the run's warnings. */
+function FlagDetail({ name, sample }: { name: string; sample: SampleDetail }) {
+  const interventions = (extra: string) =>
+    sample.project && sample.run_slug
+      ? projectPath(sample.project, `/interventions?${new URLSearchParams({ run: sample.run_slug, scenario: sample.scenario, condition: sample.condition }).toString()}&${extra}`)
+      : "";
+  switch (name) {
+    case "error":
+      return <OnPage id="sample-error">the error</OnPage>;
+    case "limit":
+      return <span>{sample.limit_hit ? limitLabel(sample.limit_hit) : "a sample limit"}</span>;
+    case "incomplete_score":
+      return Object.keys(sample.scores ?? {}).length ? <OnPage id="sample-scores">the scores</OnPage> : <span>no score recorded</span>;
+    case "parse_warning":
+      return sample.run_slug ? <Link to={`/runs/${sample.run_slug}#run-warnings`}>the run's warnings</Link> : null;
+    case "results_missing":
+      return <span>not in the run's results JSON</span>;
+    case "rejected_ops":
+      return <OpLinks sample={sample} pick={(op) => op.outcome === "rejected"} all={interventions("outcome=rejected")} />;
+    case "off_seat":
+      return <OpLinks sample={sample} pick={(op) => op.off_seat && op.outcome === "applied"} all={interventions("off_seat=true")} />;
+    case "auditor_refused":
+      return <span>shown as auditor turns in the transcript</span>;
+    default:
+      if (name.startsWith("adapter:inspect_swarm:") && sample.panels?.some((p) => p.key === "swarm.ledger")) return <OnPage id="panel-swarm.ledger">the swarm budget</OnPage>;
+      return null;
+  }
+}
+
+/** The top of the sample's side column: its health level and each flag, with a link to what raised it. */
+export function HealthBlock({ sample }: { sample: SampleDetail }) {
+  const health = sample.health;
+  if (!health) return null;
+  const flags = orderFlags(health.flags, health.severity);
+  const ignored = Object.keys(health.ignored ?? {});
+  return (
+    <section className={`side-block health-block health-block-${health.level}`} aria-labelledby="sample-health-heading">
+      <div className="health-block-head">
+        <h2 id="sample-health-heading" className="health-block-title">
+          Health
+        </h2>
+        <HealthBadge level={health.level} />
+        {!flags.length ? <span className="muted small">no flags</span> : null}
+      </div>
+      {flags.length ? (
+        <ul className="flag-list flag-list-compact" aria-label="Health flags">
+          {flags.map(([name, count]) => {
+            const info = flagInfo(name);
+            const level = severityLevel(health.severity[name]);
+            return (
+              <li key={name} className={`flag-row flag-${level}`}>
+                <span className="flag-what" title={info.hint}>
+                  <HealthIcon level={level} />
+                  <span className="flag-label">{info.label}</span>
+                  {count > 1 ? <span className="flag-times">×{count}</span> : null}
+                </span>
+                <span className="flag-detail small">
+                  <FlagDetail name={name} sample={sample} />
+                </span>
+              </li>
+            );
+          })}
+        </ul>
+      ) : null}
+      {ignored.length ? <p className="muted small health-ignored">Ignored by the project's rules: {ignored.map((name) => flagInfo(name).label).join(", ")}.</p> : null}
+    </section>
+  );
+}

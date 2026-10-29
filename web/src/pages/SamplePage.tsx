@@ -2,10 +2,12 @@ import { lazy, Suspense, useRef, type KeyboardEvent } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { api, type SampleDetail } from "../api";
 import { Counts } from "../components/Badges";
+import { HealthBadge } from "../components/Health";
 import { Async, Loading } from "../components/States";
 import { ProjectCrumb } from "../components/Projects";
 import { useAsync, useDocumentTitle, useEnterProject } from "../hooks";
 import { adapterBadges, isAudited, limitLabel } from "../lib/adapters";
+import { flagInfo } from "../lib/health";
 import { projectPath } from "../lib/projects";
 import { breakable } from "../lib/wrap";
 import { DiffTab } from "./sample/DiffTab";
@@ -72,13 +74,16 @@ function Tabs({ tab, sample }: { tab: Tab; sample: SampleDetail }) {
   );
 }
 
-/** Adapter badges, the model and the limit that stopped the sample, under its title. */
-export function SampleTags({ sample }: { sample: Pick<SampleDetail, "adapters" | "facets" | "limit_hit"> }) {
+/** The sample's health, adapter badges, the model and the limit that stopped the sample, under its title. */
+export function SampleTags({ sample }: { sample: Pick<SampleDetail, "adapters" | "facets" | "limit_hit" | "health"> }) {
   const badges = adapterBadges(sample.adapters);
   const model = sample.facets?.model;
-  if (!badges.length && !model && !sample.limit_hit) return null;
+  const health = sample.health;
+  if (!badges.length && !model && !sample.limit_hit && !health) return null;
+  const flags = Object.keys(health?.flags ?? {}).map((name) => flagInfo(name).label);
   return (
     <div className="sample-tags">
+      {health ? <HealthBadge level={health.level} title={flags.length ? `Health flags: ${flags.join(", ")}` : undefined} /> : null}
       {badges.map((b) => (
         <span key={b.name} className={`badge adapter-badge adapter-${b.name}`} title={b.hint}>
           {b.label}
@@ -155,7 +160,7 @@ export function SamplePage() {
           <>
             <SampleHeader sample={data} />
             {data.error ? (
-              <div className="error-box" role="alert">
+              <div className="error-box" role="alert" id="sample-error">
                 <strong>Sample error:</strong> <span className="mono small">{data.error}</span>
               </div>
             ) : null}

@@ -242,6 +242,7 @@ button {
 
 input[type="text"],
 input[type="search"],
+input[type="number"],
 input:not([type]),
 select,
 textarea {
@@ -3840,4 +3841,786 @@ a.chip:hover {
   line-height: 1.6;
   overflow-wrap: normal;
   color: var(--text);
+}
+
+/* ------------------------------------------------------------------ run health (clean / notice / dirty) */
+
+/* each level has a shape (circle with a check, triangle, octagon with a cross), so it never rests on colour */
+.health-icon {
+  flex-shrink: 0;
+  vertical-align: -2px;
+}
+.health-icon-clean {
+  color: var(--st-completed);
+}
+.health-icon-notice {
+  color: var(--amber-edge);
+}
+.health-icon-dirty {
+  color: var(--st-error);
+}
+.health-glyph {
+  stroke: var(--surface);
+}
+.health-glyph-dot {
+  fill: var(--surface);
+}
+.badge.health-badge {
+  gap: 5px;
+  font-weight: 600;
+  padding: 0 8px 0 5px;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 22%, transparent);
+}
+.badge.health-clean {
+  background: var(--ok-bg);
+  color: var(--ok);
+}
+.badge.health-notice {
+  background: var(--warn-bg);
+  color: var(--warn);
+}
+.badge.health-dirty {
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+.badge.health-badge-lg {
+  height: 24px;
+  padding: 0 10px 0 6px;
+  font-size: 13px;
+  gap: 6px;
+}
+.page-head h1 .health-badge {
+  margin-left: 4px;
+}
+
+/* how many samples are clean, notice and dirty, as one bar */
+.health-bar {
+  display: inline-flex;
+  gap: 1px;
+  width: 64px;
+  height: 6px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--surface-3);
+  vertical-align: middle;
+  flex-shrink: 0;
+}
+.health-bar-wide {
+  width: 100%;
+  max-width: 560px;
+  height: 8px;
+}
+.health-seg {
+  min-width: 3px;
+}
+.health-seg-clean {
+  background: var(--st-completed);
+}
+.health-seg-notice {
+  background: var(--amber-edge);
+}
+.health-seg-dirty {
+  background: var(--st-error);
+}
+.health-counts {
+  font-size: 11.5px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.health-count-clean {
+  color: var(--ok);
+}
+.health-count-notice {
+  color: var(--warn);
+  font-weight: 600;
+}
+.health-count-dirty {
+  color: var(--danger);
+  font-weight: 600;
+}
+.health-cell {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+}
+.health-cell-sub {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* the run page's Health panel */
+.health-panel {
+  margin-bottom: 16px;
+  box-shadow: inset 3px 0 0 var(--level-edge, var(--border));
+  padding-left: 17px;
+}
+.health-panel-clean {
+  --level-edge: var(--st-completed);
+}
+.health-panel-notice {
+  --level-edge: var(--amber-edge);
+}
+.health-panel-dirty {
+  --level-edge: var(--st-error);
+}
+.health-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px 24px;
+}
+.health-head-main {
+  flex: 1 1 320px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.health-title {
+  margin: 0;
+  font-size: 13px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.health-title .badge {
+  margin-left: 0;
+}
+.health-line {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 14px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.health-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.health-allclear {
+  margin: 12px 0 0;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--text-2);
+}
+.health-ignored {
+  margin: 8px 0 0;
+}
+.flag-list {
+  list-style: none;
+  margin: 12px 0 0;
+  padding: 0;
+  border-top: 1px solid var(--border);
+}
+.flag-row {
+  display: grid;
+  grid-template-columns: minmax(170px, 240px) 88px minmax(0, 1fr);
+  align-items: baseline;
+  gap: 4px 14px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border);
+}
+.flag-row:last-child {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+.flag-what {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 7px;
+  min-width: 0;
+}
+.flag-label {
+  font-weight: 600;
+}
+.flag-severity {
+  font-size: 10.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+.flag-count,
+.flag-times {
+  font-size: 12px;
+  color: var(--text-2);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.flag-samples,
+.flag-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  min-width: 0;
+}
+.flag-samples {
+  gap: 4px;
+}
+.flag-sample {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  padding: 1px 7px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--surface-2);
+  color: var(--text);
+  white-space: nowrap;
+}
+.flag-sample:hover {
+  border-color: var(--accent);
+  text-decoration: none;
+}
+.flag-sample.health-notice {
+  border-color: color-mix(in srgb, var(--amber-edge) 60%, var(--border));
+}
+.flag-sample.health-dirty {
+  border-color: color-mix(in srgb, var(--st-error) 55%, var(--border));
+}
+.panel-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  margin-bottom: 10px;
+}
+.panel-title-row .panel-title {
+  margin-bottom: 0;
+}
+.health-filter button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--text);
+}
+.health-filter button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.seg-count {
+  color: var(--muted);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* the run page grid: each cell's worst sample, and each chip's own level */
+.cell-health {
+  display: inline-flex;
+  align-items: center;
+  align-self: center;
+}
+.grid-table td.cell-notice {
+  box-shadow: inset 3px 0 0 var(--amber-edge);
+}
+.grid-table td.cell-dirty {
+  box-shadow: inset 3px 0 0 var(--st-error);
+  background: color-mix(in srgb, var(--danger-bg) 45%, transparent);
+}
+.chip-health {
+  display: inline-flex;
+}
+.sample-chip.chip-notice {
+  border-color: color-mix(in srgb, var(--amber-edge) 60%, var(--border));
+}
+.sample-chip.chip-dirty {
+  border-color: color-mix(in srgb, var(--st-error) 55%, var(--border));
+}
+
+/* the sample page's health block, at the top of the side column */
+.health-block {
+  padding: 9px 11px;
+}
+.health-block-notice {
+  box-shadow: inset 3px 0 0 var(--amber-edge);
+}
+.health-block-dirty {
+  box-shadow: inset 3px 0 0 var(--st-error);
+  border-color: color-mix(in srgb, var(--st-error) 35%, var(--border));
+}
+.health-block-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+}
+.health-block-head .badge {
+  margin-left: 0;
+}
+.health-block-title {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-2);
+}
+.flag-list-compact {
+  margin-top: 8px;
+}
+.flag-list-compact .flag-row {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+  padding: 6px 0;
+}
+.flag-detail {
+  padding-left: 19px;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+
+/* the comparison page */
+.compare-toolbar {
+  justify-content: space-between;
+}
+.baseline-picker {
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.baseline-picker select {
+  max-width: min(560px, 100%);
+}
+.versus {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: stretch;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.versus-card {
+  min-width: 0;
+  padding: 12px 14px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.versus-base {
+  box-shadow: inset 0 3px 0 var(--border-strong);
+}
+.versus-head {
+  box-shadow: inset 0 3px 0 var(--accent);
+}
+.versus-empty {
+  border-style: dashed;
+  background: transparent;
+}
+.versus-role {
+  margin: 0 0 4px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+}
+.versus-auto {
+  padding: 0 7px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-weight: 500;
+  text-transform: none;
+  letter-spacing: 0;
+}
+.versus-name {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.versus-ref {
+  margin: 3px 0 10px;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+.versus-health {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+.versus-health .badge {
+  margin-left: 0;
+}
+.versus-arrow {
+  align-self: center;
+  font-size: 20px;
+  color: var(--muted);
+}
+.verdict {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 16px;
+  padding: 12px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.verdict > div {
+  flex: 1;
+  min-width: 0;
+}
+.verdict .badge {
+  margin-left: 0;
+}
+.verdict-clean {
+  background: var(--ok-bg);
+  border-color: color-mix(in srgb, var(--st-completed) 35%, transparent);
+}
+.verdict-notice {
+  background: var(--warn-bg);
+  border-color: color-mix(in srgb, var(--amber-edge) 45%, transparent);
+}
+.verdict-dirty {
+  background: var(--danger-bg);
+  border-color: color-mix(in srgb, var(--st-error) 40%, transparent);
+}
+.verdict-none {
+  background: var(--surface-2);
+}
+.verdict-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 650;
+}
+.verdict-clean .verdict-title {
+  color: var(--ok);
+}
+.verdict-notice .verdict-title {
+  color: var(--warn);
+}
+.verdict-dirty .verdict-title {
+  color: var(--danger);
+}
+.verdict-sub {
+  margin: 2px 0 0;
+  color: var(--text-2);
+}
+.regression-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.regression {
+  display: grid;
+  grid-template-columns: 76px minmax(0, 1fr) auto;
+  grid-template-areas:
+    "level what values"
+    "level rule rule";
+  align-items: baseline;
+  gap: 3px 14px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: inset 3px 0 0 var(--edge, var(--border));
+}
+.regression-fail {
+  --edge: var(--st-error);
+}
+.regression-notice {
+  --edge: var(--amber-edge);
+}
+.regression-level {
+  grid-area: level;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+.regression-fail .regression-level {
+  color: var(--danger);
+}
+.regression-notice .regression-level {
+  color: var(--warn);
+}
+.regression-what {
+  grid-area: what;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+  min-width: 0;
+}
+.regression-metric {
+  font-weight: 600;
+}
+.regression-cell {
+  color: var(--text-2);
+}
+.regression-values {
+  grid-area: values;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.regression-rule {
+  grid-area: rule;
+  color: var(--text-2);
+}
+.small-sample {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 0 6px;
+  border-radius: 4px;
+  background: var(--surface-2);
+  color: var(--text-2);
+  white-space: nowrap;
+}
+.compare-panel {
+  margin-top: 16px;
+}
+.compare-table {
+  font-variant-numeric: tabular-nums;
+}
+.compare-table th.num,
+.compare-table td.num {
+  width: 1%;
+  padding-left: 14px;
+}
+.compare-group-row th {
+  background: var(--surface-2);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.compare-group-row .badge {
+  margin-left: 8px;
+}
+.compare-cell-name {
+  margin-right: 12px;
+}
+.compare-n {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.compare-metric {
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+.compare-metric .health-icon {
+  margin-right: 6px;
+}
+.metric-kind {
+  display: inline-block;
+  margin-right: 6px;
+  font-size: 10.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+}
+.compare-table tr.row-fail > * {
+  background: color-mix(in srgb, var(--danger-bg) 75%, transparent);
+}
+.compare-table tr.row-notice > * {
+  background: color-mix(in srgb, var(--warn-bg) 75%, transparent);
+}
+.compare-table tr.row-fail > th:first-child {
+  box-shadow: inset 3px 0 0 var(--st-error);
+}
+.compare-table tr.row-notice > th:first-child {
+  box-shadow: inset 3px 0 0 var(--amber-edge);
+}
+.regression-badge-fail.badge {
+  gap: 4px;
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+.regression-badge-notice.badge {
+  gap: 4px;
+  background: var(--warn-bg);
+  color: var(--warn);
+}
+.delta {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  white-space: nowrap;
+}
+.delta-arrow {
+  font-size: 9px;
+}
+.delta-fail {
+  color: var(--danger);
+  font-weight: 600;
+}
+.delta-notice {
+  color: var(--warn);
+  font-weight: 600;
+}
+.delta-good {
+  color: var(--ok);
+}
+.delta-neutral {
+  color: var(--text-2);
+}
+.delta-rel {
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--muted);
+}
+.strong {
+  font-weight: 600;
+}
+
+/* Settings › Health rules */
+.health-rules {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.health-rules .panel .table-wrap {
+  margin: 10px -14px 0;
+}
+.rules-table th[scope="row"] {
+  font-weight: 400;
+}
+.rules-table code {
+  overflow-wrap: anywhere;
+}
+.rules-table tr.row-changed > * {
+  background: color-mix(in srgb, var(--info-bg) 65%, transparent);
+}
+.badge-changed.badge {
+  background: var(--info-bg);
+  color: var(--link);
+}
+.badge.severity-ignore {
+  background: var(--surface-2);
+  color: var(--muted);
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+.rules-fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.rule-list {
+  list-style: none;
+  margin: 10px 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.rule-edit {
+  padding: 10px 12px 10px 15px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: inset 3px 0 0 var(--edge, var(--border));
+}
+.rule-fail {
+  --edge: var(--st-error);
+}
+.rule-notice {
+  --edge: var(--amber-edge);
+}
+.rule-sentence {
+  margin: 0 0 8px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+/* metric, moves, threshold, level; then scenario, condition, relative, remove */
+.rule-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 1fr);
+  align-items: end;
+  gap: 8px 12px;
+}
+.rule-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.rule-field input,
+.rule-field select {
+  width: 100%;
+}
+.input-suffix {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.rule-field-check {
+  padding-bottom: 7px;
+  white-space: normal;
+}
+.rule-remove {
+  justify-self: end;
+  margin-bottom: 2px;
+}
+.rule-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.rules-save {
+  margin-top: 0;
+}
+
+@media (max-width: 999px) {
+  .transcript-side > .health-block {
+    grid-column: 1 / -1;
+  }
+}
+@media (max-width: 720px) {
+  .flag-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .flag-samples {
+    grid-column: 1 / -1;
+  }
+  .versus {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+  }
+  .versus-arrow {
+    justify-self: center;
+    line-height: 1;
+    transform: rotate(90deg);
+  }
+  .regression {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "level" "what" "values" "rule";
+  }
+  .delta-rel {
+    display: none;
+  }
+  .verdict {
+    flex-wrap: wrap;
+  }
+  .rule-fields {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+  .rule-field-metric {
+    grid-column: 1 / -1;
+  }
+}
+@media (max-width: 480px) {
+  .health-filter .seg-word {
+    display: none;
+  }
+  .health-filter button {
+    padding: 3px 8px;
+  }
 }

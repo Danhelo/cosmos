@@ -12,6 +12,10 @@ export type MessageKind = "chat" | "channel" | "agent";
 /** How the run's folder was laid out: an ma-auto-evals run, any folder of Inspect logs, or one log. */
 export type RunLayout = "mae" | "inspect" | "single";
 export type DiffStatus = "same" | "changed" | "left_only" | "right_only";
+/** How far a run's or sample's results can be trusted (docs/SPEC.md "v2: Run health"). */
+export type HealthLevel = "clean" | "notice" | "dirty";
+/** What a flag weighs under a project's rules; `ignore`d flags do not count. */
+export type FlagSeverity = "dirty" | "notice" | "ignore";
 
 export interface ProjectRef {
   slug: string;
@@ -66,6 +70,8 @@ export interface ProjectSettings {
   default_branch: string | null;
   /** The run page grid of the project's runs; null: the run layout's (Scenario × Condition, or Task × Model). */
   grid?: GridSettings | null;
+  /** The project's health rules; null: the defaults (read them with `api.healthRules`). */
+  health?: HealthRulesInput | null;
 }
 
 export interface ProjectDetail extends ProjectSummary {
@@ -179,6 +185,122 @@ export interface RunSummary {
   /** Samples each adapter read (`orbit_audit`, `orbit`, `inspect_swarm`, `agents`). */
   adapters?: Record<string, number>;
   layout?: RunLayout;
+  /** Null until the run is ready. */
+  health?: RunHealthSummary | null;
+}
+
+export interface LevelCounts {
+  clean: number;
+  notice: number;
+  dirty: number;
+}
+
+/** `RunSummary.health`: the run's level and how many samples are at each level. */
+export interface RunHealthSummary {
+  level: HealthLevel;
+  samples: LevelCounts;
+}
+
+/** `RunDetail.health`: plus, per flag, how many samples have it. */
+export interface RunHealth extends RunHealthSummary {
+  flags: Record<string, number>;
+  severity: Record<string, Exclude<FlagSeverity, "ignore">>;
+  /** Flags the project's rules ignore, with how many samples have them. */
+  ignored?: Record<string, number>;
+  /** Run-level parse warnings (not attributed to a sample). */
+  warnings: number;
+}
+
+/** `SampleSummary.health`: the sample's level and its flags that count, with a count each. */
+export interface SampleHealthSummary {
+  level: HealthLevel;
+  flags: Record<string, number>;
+}
+
+export interface SampleHealth extends SampleHealthSummary {
+  severity: Record<string, Exclude<FlagSeverity, "ignore">>;
+  ignored?: Record<string, number>;
+}
+
+export type RuleLevel = "notice" | "fail";
+export type Conclusion = "pass" | "notice" | "fail";
+
+/** A metric of a (scenario, condition) cell that moved too far from the baseline's. */
+export interface RegressionRule {
+  /** A cell metric or a glob of them: `dirty_rate`, `samples`, `score.*`, `metric.<name>`, `interventions.off_seat`. */
+  metric: string;
+  scenario?: string | null;
+  condition?: string | null;
+  direction: "up" | "down";
+  threshold: number;
+  /** The threshold is a fraction of the baseline value (0.2 = 20%). */
+  relative?: boolean;
+  level: RuleLevel;
+}
+
+/** `settings.health` as stored and as `PUT /api/projects/{slug}/health-rules` takes it. */
+export interface HealthRulesInput {
+  /** Only the flags whose severity differs from the default. */
+  flags?: Record<string, FlagSeverity>;
+  /** null: the default rules; an empty list: none. */
+  regressions?: RegressionRule[] | null;
+}
+
+/** `GET /api/projects/{slug}/health-rules`. */
+export interface HealthRules {
+  /** The severity of every known flag, and of the adapter flags the project set. */
+  flags: Record<string, FlagSeverity>;
+  regressions: RegressionRule[];
+  overrides: Record<string, FlagSeverity>;
+  custom_regressions: boolean;
+  defaults: { flags: Record<string, FlagSeverity>; regressions: RegressionRule[] };
+  /** After a PUT: how many runs' health is being recomputed. */
+  recomputing?: number;
+}
+
+export interface SampleCounts {
+  base: number;
+  head: number;
+}
+
+/** One metric of a (scenario, condition) cell; `n` is how many samples each side's value is taken from. */
+export interface CompareCell {
+  metric: string;
+  base: number | null;
+  head: number | null;
+  delta: number | null;
+  n: SampleCounts;
+}
+
+export interface CompareRow {
+  scenario: string;
+  condition: string;
+  cells: CompareCell[];
+}
+
+export interface Regression {
+  rule: RegressionRule;
+  scenario: string;
+  condition: string;
+  metric: string;
+  base: number;
+  head: number;
+  delta: number | null;
+  n: SampleCounts;
+  level: RuleLevel;
+  /** Fewer than 3 samples on a side: a `fail` rule only raises a notice. */
+  small_sample: boolean;
+}
+
+/** `GET /api/runs/{slug}/compare`. */
+export interface Comparison {
+  head: RunSummary;
+  base: RunSummary | null;
+  /** The baseline was picked automatically (`base=auto`). */
+  auto: boolean;
+  rows: CompareRow[];
+  regressions: Regression[];
+  conclusion: Conclusion;
 }
 
 /** An adapter that read a sample, and its version. */
@@ -236,6 +358,8 @@ export interface SampleSummary {
   adapters?: AdapterRef[];
   facets?: Facets;
   limit_hit?: LimitHit | null;
+  /** Null while the run's health has not been computed. */
+  health?: SampleHealthSummary | null;
 }
 
 /** RunSummary with `samples` (a count there) replaced by the sample list. */
@@ -251,6 +375,7 @@ export interface RunDetail extends Omit<RunSummary, "samples"> {
   /** Headline findings (`{title, body}`) from the run's findings JSON. */
   findings?: Finding[];
   deleted_at?: string | null;
+  health?: RunHealth | null;
 }
 
 export interface Finding {
@@ -302,6 +427,7 @@ export interface SampleDetail extends Omit<SampleSummary, "branches"> {
   metrics?: Record<string, number>;
   /** Keys of the sample's Inspect store; each value is fetched with `api.storeValue`. */
   store_keys?: string[];
+  health?: SampleHealth | null;
 }
 
 export interface TimelineInfo {
@@ -627,6 +753,9 @@ export const api = {
     request<{ items: ProjectRepo[] }>("POST", `/api/projects/${enc(slug)}/repos`, { full_name }),
   removeRepo: (slug: string, full_name: string) =>
     request<{ items: ProjectRepo[] }>("DELETE", `/api/projects/${enc(slug)}/repos`, { full_name }),
+  healthRules: (slug: string) => get<HealthRules>(`/api/projects/${enc(slug)}/health-rules`),
+  /** Replaces the project's health rules and queues a recompute of its runs' health. */
+  putHealthRules: (slug: string, body: HealthRulesInput) => request<HealthRules>("PUT", `/api/projects/${enc(slug)}/health-rules`, body),
 
   /** Newest first: the caller's own, or every request for site admins (100 at a time unless `limit`). */
   projectRequests: (status?: RequestStatus, limit?: number) => get<Page<ProjectRequest>>("/api/project-requests", { status, limit }),
@@ -639,6 +768,10 @@ export const api = {
   commits: (query: Query) => get<Page<Commit>>("/api/commits", query),
   runs: (query: Query) => get<Page<RunSummary>>("/api/runs", query),
   run: (slug: string) => get<RunDetail>(`/api/runs/${enc(slug)}`),
+  /** The run's samples, filtered by `health`, `scenario` and `condition`. */
+  runSamples: (slug: string, query: Query = {}) => get<Page<SampleSummary>>(`/api/runs/${enc(slug)}/samples`, query),
+  /** The run against `base` (a run slug) or, by default, the latest comparable run on the default branch. */
+  compare: (slug: string, base = "auto") => get<Comparison>(`/api/runs/${enc(slug)}/compare`, { base }),
   pin: (slug: string, pinned: boolean) => request<RunSummary>(pinned ? "POST" : "DELETE", `/api/runs/${enc(slug)}/pin`),
   fileUrl: (slug: string, path: string) => `/api/runs/${enc(slug)}/files/${path.split("/").map(enc).join("/")}`,
 

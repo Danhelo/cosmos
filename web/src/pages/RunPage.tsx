@@ -1,24 +1,36 @@
-import { useEffect, useState, type ReactNode } from "react";
-import { Link, useParams } from "react-router-dom";
-import { api, ApiError, type Finding, type GridSettings, type RunDetail, type RunLayout, type SampleSummary } from "../api";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Link, useParams, useSearchParams } from "react-router-dom";
+import { api, ApiError, type Finding, type GridSettings, type HealthLevel, type RunDetail, type RunLayout, type SampleSummary } from "../api";
 import { Counts, RunStatusBadge } from "../components/Badges";
 import { Comments } from "../components/Comments";
+import { HealthBadge, HealthIcon } from "../components/Health";
 import { ProjectCrumb } from "../components/Projects";
 import { Async, Empty, ErrorBox } from "../components/States";
 import { useAsync, useDocumentTitle, useEnterProject, useMe } from "../hooks";
 import { adapterBadges, chipNames, gridAxes, gridValue, limitLabel } from "../lib/adapters";
 import { formatBytes, formatDate, plural, pretty, truncate } from "../lib/format";
+import { flagInfo, LEVELS, worstLevel } from "../lib/health";
 import { projectPath } from "../lib/projects";
 import { provenance } from "../lib/provenance";
 import { breakable } from "../lib/wrap";
+import { HealthFilter, HealthPanel } from "./run/HealthPanel";
 
 /** One sample in a grid cell. ma-auto-evals cells hold epochs (with branches and ops); any other run's
  * cells hold a task's samples, named by their id. On a project's own grid a chip also names the scenario
  * or condition the axes do not show. */
 function SampleChip({ s, generic, epochs, names }: { s: SampleSummary; generic: boolean; epochs: boolean; names: string[] }) {
-  const title = `${s.scenario} / ${s.condition}: ${s.sample_id} epoch ${s.epoch}${s.error ? `: ${s.error}` : ""}${s.limit_hit ? ` (stopped: ${limitLabel(s.limit_hit)})` : ""}`;
+  const level = s.health?.level;
+  const flags = Object.keys(s.health?.flags ?? {}).map((name) => flagInfo(name).label);
+  const health = level ? `\nhealth: ${level}${flags.length ? ` (${flags.join(", ")})` : ""}` : "";
+  const title = `${s.scenario} / ${s.condition}: ${s.sample_id} epoch ${s.epoch}${s.error ? `: ${s.error}` : ""}${s.limit_hit ? ` (stopped: ${limitLabel(s.limit_hit)})` : ""}${health}`;
   return (
-    <Link to={`/samples/${s.id}`} className={`sample-chip${s.error ? " sample-error" : ""}${s.limit_hit ? " sample-limit" : ""}`} title={title}>
+    <Link to={`/samples/${s.id}`} className={`sample-chip${s.error ? " sample-error" : ""}${s.limit_hit ? " sample-limit" : ""}${level && level !== "clean" ? ` chip-${level}` : ""}`} title={title}>
+      {level && level !== "clean" ? (
+        <span className="chip-health">
+          <HealthIcon level={level} />
+          <span className="sr-only">{level}</span>
+        </span>
+      ) : null}
       {names.length ? <span className="mono chip-names">{truncate(names.join(" · "), 28)}</span> : null}
       {generic ? (
         <>
@@ -34,7 +46,7 @@ function SampleChip({ s, generic, epochs, names }: { s: SampleSummary; generic: 
   );
 }
 
-function SampleGrid({ samples, layout, grid }: { samples: SampleSummary[]; layout?: RunLayout; grid?: GridSettings | null }) {
+function SampleGrid({ samples, layout, grid, level }: { samples: SampleSummary[]; layout?: RunLayout; grid?: GridSettings | null; level: HealthLevel | null }) {
   if (!samples.length) return <Empty title="This run has no samples." />;
   const axes = gridAxes(layout, grid);
   const generic = layout === "inspect" || layout === "single";
@@ -45,6 +57,7 @@ function SampleGrid({ samples, layout, grid }: { samples: SampleSummary[]; layou
     samples
       .filter((s) => gridValue(s, axes.rows.key) === row && gridValue(s, axes.cols.key) === col)
       .sort((a, b) => a.scenario.localeCompare(b.scenario) || a.condition.localeCompare(b.condition) || a.epoch - b.epoch || a.sample_id.localeCompare(b.sample_id));
+  const health = samples.some((s) => s.health);
   return (
     <div className="table-wrap">
       <table className="table grid-table">
@@ -66,16 +79,28 @@ function SampleGrid({ samples, layout, grid }: { samples: SampleSummary[]; layou
               <th scope="row" className="mono">
                 {breakable(row)}
               </th>
-              {cols.map((col) => (
-                <td key={col}>
-                  <div className="sample-chips">
-                    {cell(row, col).map((s) => (
-                      <SampleChip key={s.id} s={s} generic={generic} epochs={epochs} names={axes.custom ? chipNames(s, axes) : []} />
-                    ))}
-                    {!cell(row, col).length ? <span className="muted">–</span> : null}
-                  </div>
-                </td>
-              ))}
+              {cols.map((col) => {
+                const all = cell(row, col);
+                const shown = level ? all.filter((s) => s.health?.level === level) : all;
+                // the cell's worst sample, whatever the filter shows
+                const worst = health && all.length ? worstLevel(all.map((s) => s.health?.level)) : null;
+                return (
+                  <td key={col} className={worst && worst !== "clean" ? `cell-${worst}` : undefined}>
+                    <div className="sample-chips">
+                      {worst ? (
+                        <span className={`cell-health cell-health-${worst}`} title={`Worst sample: ${worst}`}>
+                          <HealthIcon level={worst} />
+                          <span className="sr-only">worst sample {worst}</span>
+                        </span>
+                      ) : null}
+                      {shown.map((s) => (
+                        <SampleChip key={s.id} s={s} generic={generic} epochs={epochs} names={axes.custom ? chipNames(s, axes) : []} />
+                      ))}
+                      {!shown.length ? <span className="muted">–</span> : null}
+                    </div>
+                  </td>
+                );
+              })}
             </tr>
           ))}
         </tbody>
@@ -102,9 +127,16 @@ function Files({ run }: { run: RunDetail }) {
 }
 
 function Warnings({ warnings }: { warnings: string[] }) {
+  const ref = useRef<HTMLDetailsElement>(null);
+  // a link to #run-warnings (from a sample's health flags) opens them once the run has loaded
+  useEffect(() => {
+    if (window.location.hash !== "#run-warnings" || !ref.current) return;
+    ref.current.open = true;
+    ref.current.scrollIntoView({ block: "center" });
+  }, []);
   if (!warnings.length) return null;
   return (
-    <details className="notice notice-warn run-warnings" role="status">
+    <details ref={ref} className="notice notice-warn run-warnings" role="status" id="run-warnings">
       <summary>
         <strong>{plural(warnings.length, "parse warning")}</strong>: some events were skipped or could not be attributed, so branch and authorship display may be incomplete.
       </summary>
@@ -196,6 +228,21 @@ function RunBody({ run, reload }: { run: RunDetail; reload: () => void }) {
     return () => clearInterval(t);
   }, [pending, stalled, reload]);
   const report = run.files.find((f) => f.kind === "report");
+  const [params, setParams] = useSearchParams();
+  const wanted = params.get("health");
+  const level = LEVELS.includes(wanted as HealthLevel) ? (wanted as HealthLevel) : null;
+  const setLevel = (next: HealthLevel | null) =>
+    setParams(
+      (prev) => {
+        const out = new URLSearchParams(prev);
+        if (next) out.set("health", next);
+        else out.delete("health");
+        return out;
+      },
+      { replace: true },
+    );
+  const levelCounts = Object.fromEntries(LEVELS.map((l) => [l, run.samples.filter((s) => s.health?.level === l).length])) as Record<HealthLevel, number>;
+  const compareHref = `/runs/${encodeURIComponent(run.slug)}/compare`;
   const meta: [string, ReactNode][] = [
     ["PR", run.pr ? <Link to={runs(`?pr=${run.pr}`)}>#{run.pr}</Link> : "–"],
     ["Commit", run.sha ? <Link className="mono" to={runs(`?pr=${run.pr ?? ""}&sha=${run.sha}`)}>{run.short_sha ?? run.sha.slice(0, 7)}</Link> : "–"],
@@ -223,6 +270,7 @@ function RunBody({ run, reload }: { run: RunDetail; reload: () => void }) {
           </p>
           <h1>
             {run.name ? breakable(run.name) : <span className="mono">{run.slug}</span>} <RunStatusBadge status={run.status} stalled={run.stalled} />
+            {run.health && run.status === "ready" ? <HealthBadge level={run.health.level} /> : null}
           </h1>
           <AdapterBadges run={run} />
         </div>
@@ -241,6 +289,11 @@ function RunBody({ run, reload }: { run: RunDetail; reload: () => void }) {
           <Link className="btn btn-small" to={runs(`/search?run=${encodeURIComponent(run.slug)}`)}>
             Search
           </Link>
+          {run.status === "ready" ? (
+            <Link className="btn btn-small" to={compareHref}>
+              Compare
+            </Link>
+          ) : null}
           <PinButton run={run} onChange={reload} />
         </div>
       </div>
@@ -274,22 +327,26 @@ function RunBody({ run, reload }: { run: RunDetail; reload: () => void }) {
           This run is <strong>{run.status}</strong>. The page refreshes when it is ready.
         </div>
       ) : null}
+      <HealthPanel run={run} compareHref={compareHref} rulesHref={runs("/settings/health")} />
       <div className="run-layout">
         <section className="panel" aria-labelledby="samples-heading">
-          <h2 id="samples-heading" className="panel-title">
-            Samples{" "}
-            {run.samples.length ? (
-              <span className="muted small">
-                {plural(run.samples.length, "sample")} ·{" "}
-                {!axes.custom && (run.layout ?? "mae") === "mae" ? "each cell: epoch, branches, ops applied/rejected" : `${axes.rows.label.toLowerCase()} × ${axes.cols.label.toLowerCase()}; each cell: its samples`}
-              </span>
-            ) : null}
-          </h2>
+          <div className="panel-title-row">
+            <h2 id="samples-heading" className="panel-title">
+              Samples{" "}
+              {run.samples.length ? (
+                <span className="muted small">
+                  {plural(run.samples.length, "sample")} ·{" "}
+                  {!axes.custom && (run.layout ?? "mae") === "mae" ? "each cell: epoch, branches, ops applied/rejected" : `${axes.rows.label.toLowerCase()} × ${axes.cols.label.toLowerCase()}; each cell: its samples`}
+                </span>
+              ) : null}
+            </h2>
+            {run.status === "ready" && run.health && run.samples.length ? <HealthFilter value={level} counts={levelCounts} onChange={setLevel} /> : null}
+          </div>
           {run.status === "ready" ? (
             project.loading && !project.data ? (
               <p className="muted small">Loading the grid…</p>
             ) : (
-              <SampleGrid samples={run.samples} layout={run.layout} grid={grid} />
+              <SampleGrid samples={run.samples} layout={run.layout} grid={grid} level={level} />
             )
           ) : (
             <p className="muted small">
