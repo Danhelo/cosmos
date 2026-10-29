@@ -687,7 +687,8 @@ behaviour.
 
 ### Frontend
 
-- Transcript tab: an **Agent** picker when the roster has two agents or more: "All (chat)", "Channel posts"
+- Transcript tab: an **Agent** picker when the roster has two agents or more (a sample parsed before adapters,
+  whose v1 Orbit roster has no conversations, keeps the chat/channel switch): "All (chat)", "Channel posts"
   (Orbit samples), then one pill per agent with a status dot (submitted or completed: done; errored: failed;
   stopped, cancelled or unsubmitted: idle; anything else: warning) and a star on the answer member or Orbit's
   output agent; with more than seven entries it is a select. `?kind=agent&agent=<name>` opens an agent's own conversation.

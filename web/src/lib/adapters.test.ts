@@ -51,6 +51,16 @@ describe("agent picker views", () => {
     ]);
   });
 
+  it("keeps the plain chat/channel switch on a sample parsed before adapters, whatever its roster", () => {
+    // v1's Orbit roster, no adapters and no facets: parsed before 0006 and not reindexed
+    const legacy = { adapters: undefined, facets: undefined, agents: [agent("pm", { role: "pm" }), agent("coder", { role: "coder" }), agent("reviewer", { role: "reviewer" })] };
+    expect(isLegacy(legacy)).toBe(true);
+    expect(transcriptViews(legacy)).toEqual([]);
+    expect(transcriptViews({ ...legacy, adapters: [], facets: {} })).toEqual([]);
+    // the same roster once reindexed (Orbit read it) gets the picker
+    expect(transcriptViews({ ...legacy, adapters: [{ name: "orbit", version: "1" }], facets: { task: "release_team" } }).length).toBe(5);
+  });
+
   it("leaves channel posts out where Orbit did not read the sample", () => {
     const views = transcriptViews({ adapters: [{ name: "inspect_swarm", version: "1" }], agents: [agent("a"), agent("b")], facets: { task: "swarm_quiz" } });
     expect(views.map((v) => v.id)).toEqual(["chat", "agent:a", "agent:b"]);
@@ -78,7 +88,7 @@ describe("agent picker views", () => {
   });
 
   it("finds the view a URL asks for", () => {
-    const views = transcriptViews({ adapters: [], agents: [agent("a"), agent("b")] });
+    const views = transcriptViews({ adapters: [{ name: "orbit", version: "1" }], facets: { task: "t" }, agents: [agent("a"), agent("b")] });
     expect(pickView(views, "agent", "b")?.id).toBe("agent:b");
     expect(pickView(views, "agent", "ghost")).toBeNull();
     expect(pickView(views, "channel", null)?.id).toBe("channel");

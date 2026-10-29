@@ -71,11 +71,12 @@ export function hasChannelPosts(sample: AdapterFields): boolean {
 
 /**
  * The Agent picker: "All (chat)", "Channel posts" (Orbit), then one entry per agent of the roster.
- * Empty when the roster has one agent or none: the page keeps its plain chat/channel switch then.
+ * Empty when the roster has one agent or none, or when the sample predates adapters (its Orbit roster has
+ * no conversations until `cosmos reindex`): the page keeps its plain chat/channel switch then.
  */
 export function transcriptViews(sample: Pick<SampleDetail, "agents" | "adapters" | "facets">): TranscriptView[] {
   const agents: Agent[] = sample.agents ?? [];
-  if (agents.length <= 1) return [];
+  if (agents.length <= 1 || isLegacy(sample)) return [];
   const views: TranscriptView[] = [{ id: "chat", label: "All (chat)", kind: "chat", agent: null, answer: false, status: null }];
   if (hasChannelPosts(sample)) views.push({ id: "channel", label: "Channel posts", kind: "channel", agent: null, answer: false, status: null });
   for (const a of agents) {
