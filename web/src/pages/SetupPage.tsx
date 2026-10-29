@@ -275,7 +275,7 @@ function SignInStep({ state }: { state: SetupState }) {
             <label htmlFor="setup-dev-login" className="sr-only">
               Login name
             </label>
-            <input id="setup-dev-login" name="login" value={login} onChange={(e) => setLogin(e.target.value)} placeholder="login" pattern="[A-Za-z0-9-]+" required />
+            <input id="setup-dev-login" name="login" value={login} onChange={(e) => setLogin(e.target.value)} placeholder="login" pattern={"[A-Za-z0-9\\-]+"} required />
             <button type="submit" className="btn">
               Dev login
             </button>
