@@ -7,9 +7,12 @@ import { MeContext, ProjectContext, ReloadMeContext, useAsync, useCurrentProject
 import { loadLastProject, pickProject, projectFromPath, projectPath, roleIn, saveLastProject } from "./lib/projects";
 import { AdminPage } from "./pages/AdminPage";
 import { AdminProjectsPage } from "./pages/AdminProjectsPage";
+import { HighlightsPage } from "./pages/HighlightsPage";
 import { HomePage } from "./pages/HomePage";
+import { InboxPage } from "./pages/InboxPage";
 import { InterventionsPage } from "./pages/InterventionsPage";
 import { NotFound } from "./pages/NotFound";
+import { NotificationSettingsPage } from "./pages/NotificationSettingsPage";
 import { ProjectSettingsPage } from "./pages/ProjectSettingsPage";
 import { RequestProjectPage } from "./pages/RequestProjectPage";
 import { RunPage } from "./pages/RunPage";
@@ -41,8 +44,8 @@ function ProjectGate() {
   return <Outlet />;
 }
 
-/** `/interventions` and `/search` without a project: the current project's page, same query. */
-function ToCurrentProject({ page }: { page: "interventions" | "search" }) {
+/** `/interventions`, `/search` and `/highlights` without a project: the current project's page, same query. */
+function ToCurrentProject({ page }: { page: "interventions" | "search" | "highlights" }) {
   const me = useMe();
   const location = useLocation();
   const { slug } = useCurrentProject();
@@ -76,6 +79,7 @@ export function App() {
                 <Route index element={<RunsPage />} />
                 <Route path="interventions" element={<InterventionsPage />} />
                 <Route path="search" element={<SearchPage />} />
+                <Route path="highlights" element={<HighlightsPage />} />
                 <Route path="settings" element={<ProjectSettingsPage />} />
                 <Route path="settings/:tab" element={<ProjectSettingsPage />} />
               </Route>
@@ -84,6 +88,9 @@ export function App() {
               <Route path="samples/:id" element={<SamplePage />} />
               <Route path="interventions" element={<ToCurrentProject page="interventions" />} />
               <Route path="search" element={<ToCurrentProject page="search" />} />
+              <Route path="highlights" element={<ToCurrentProject page="highlights" />} />
+              <Route path="inbox" element={<InboxPage />} />
+              <Route path="settings/notifications" element={<NotificationSettingsPage />} />
               <Route path="settings/tokens" element={<TokensPage />} />
               <Route path="admin" element={<AdminPage />} />
               <Route path="admin/projects" element={<AdminProjectsPage />} />

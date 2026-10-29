@@ -1,0 +1,368 @@
+// Highlights in the UI (docs/specs/08-researcher-ux.md "Highlights board"): tag chips and the tag box, the
+// highlight card the board and the transcript's side column share, and the dialog that saves or edits one.
+// Quotes, notes and tags are user text: rendered as text only.
+import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
+import { Link } from "react-router-dom";
+import { api, type Highlight, type HighlightCreate, type ProjectTag, type TagColor } from "../api";
+import { useAsync, useMe } from "../hooks";
+import { formatDate, timeAgo } from "../lib/format";
+import { highlightHref, MAX_NOTE, MAX_TAGS, normalizeTag, placeLabel, tagColor, tagSuggestions } from "../lib/highlights";
+import { hasRole, roleIn } from "../lib/projects";
+import { errorMessage } from "./Forms";
+
+/** A marker pen: the highlight icon wherever highlights are offered. */
+export function HighlighterIcon({ size = 14 }: { size?: number }) {
+  return (
+    <svg viewBox="0 0 16 16" width={size} height={size} aria-hidden="true" className="highlighter-icon">
+      <path d="M9.6 2.6l3.8 3.8-5.9 5.9H3.7v-3.8z" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" />
+      <path d="M2 14.2h6" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+      <path d="M7.4 4.8l3.8 3.8" stroke="currentColor" strokeWidth="1.4" />
+    </svg>
+  );
+}
+
+export function TagChip({ tag, color = "gray", count, onRemove, title }: { tag: string; color?: TagColor; count?: number; onRemove?: () => void; title?: string }) {
+  return (
+    <span className={`tag-chip tag-${color}`} title={title}>
+      <span className="tag-dot" aria-hidden="true" />
+      <span className="tag-name">{tag}</span>
+      {count !== undefined ? <span className="tag-count">{count}</span> : null}
+      {onRemove ? (
+        <button type="button" className="tag-remove" onClick={onRemove} aria-label={`Remove tag ${tag}`}>
+          ×
+        </button>
+      ) : null}
+    </span>
+  );
+}
+
+export function TagList({ tags, vocabulary }: { tags: readonly string[]; vocabulary?: readonly ProjectTag[] }) {
+  if (!tags.length) return null;
+  return (
+    <span className="tag-list">
+      {tags.map((tag) => {
+        const entry = vocabulary?.find((t) => t.tag === tag);
+        return <TagChip key={tag} tag={tag} color={tagColor(tag, vocabulary)} title={entry?.description || undefined} />;
+      })}
+    </span>
+  );
+}
+
+const tagCache = new Map<string, Promise<ProjectTag[]>>();
+
+/** The project's tags (its vocabulary, then the other tags in use), fetched once per page load. */
+export function useProjectTags(project: string | undefined, fresh = 0) {
+  return useAsync(() => {
+    if (!project) return Promise.resolve<ProjectTag[]>([]);
+    if (fresh || !tagCache.has(project)) {
+      tagCache.set(
+        project,
+        api.projectTags(project).then(
+          (r) => r.items,
+          (e: unknown) => {
+            tagCache.delete(project);
+            throw e;
+          },
+        ),
+      );
+    }
+    return tagCache.get(project)!;
+  }, [project, fresh]);
+}
+
+/** Forget the cached tags of a project (after its vocabulary or a highlight's tags changed). */
+export function forgetProjectTags(project: string): void {
+  tagCache.delete(project);
+}
+
+/** Tags as chips with a box to add more: Enter, comma or space adds what is typed; suggestions come from the project. */
+export function TagInput({ value, onChange, vocabulary, id }: { value: string[]; onChange: (tags: string[]) => void; vocabulary: readonly ProjectTag[]; id?: string }) {
+  const [typed, setTyped] = useState("");
+  const [problem, setProblem] = useState<string>();
+  /** The suggestion picked with the arrow keys; -1 while typing. */
+  const [active, setActive] = useState(-1);
+  const listId = useId();
+  const suggestions = tagSuggestions(vocabulary, typed, value, 6);
+  const full = value.length >= MAX_TAGS;
+  const add = (raw: string) => {
+    if (!raw.trim()) return;
+    const tag = normalizeTag(raw);
+    if (tag === null) {
+      setProblem(`“${raw.trim()}” is not a tag: lower-case letters, digits, - _ . : (up to 40)`);
+      return;
+    }
+    setProblem(undefined);
+    setTyped("");
+    setActive(-1);
+    if (!value.includes(tag) && !full) onChange([...value, tag]);
+  };
+  const onKey = (event: KeyboardEvent<HTMLInputElement>) => {
+    const step = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
+    if (step && suggestions.length) {
+      event.preventDefault();
+      setActive((a) => (a + step + suggestions.length + (a < 0 && step < 0 ? 1 : 0)) % suggestions.length);
+    } else if (event.key === "Enter" || event.key === "," || event.key === " " || event.key === "Tab") {
+      const pick = active >= 0 && suggestions[active] ? suggestions[active]!.tag : typed;
+      if (!pick.trim()) return; // Enter with nothing typed submits the form; Tab moves on
+      event.preventDefault();
+      add(pick);
+    } else if (event.key === "Escape" && active >= 0) {
+      event.preventDefault();
+      setActive(-1);
+    } else if (event.key === "Backspace" && !typed && value.length) {
+      onChange(value.slice(0, -1));
+    }
+  };
+  return (
+    <div className="tag-input-wrap">
+      <div className="tag-input" onClick={(e) => (e.currentTarget.querySelector("input") as HTMLInputElement | null)?.focus()}>
+        {value.map((tag) => (
+          <TagChip key={tag} tag={tag} color={tagColor(tag, vocabulary)} onRemove={() => onChange(value.filter((t) => t !== tag))} />
+        ))}
+        <input
+          id={id}
+          value={typed}
+          onChange={(e) => {
+            setTyped(e.target.value);
+            setActive(-1);
+            setProblem(undefined);
+          }}
+          onKeyDown={onKey}
+          onBlur={() => typed.trim() && add(typed)}
+          placeholder={full ? `${MAX_TAGS} tags at most` : value.length ? "Add a tag" : "auditor-leak, realism-break…"}
+          disabled={full}
+          role="combobox"
+          aria-expanded={suggestions.length > 0}
+          aria-controls={listId}
+          aria-autocomplete="list"
+          aria-activedescendant={active >= 0 && suggestions[active] ? `${listId}-${active}` : undefined}
+          autoComplete="off"
+          spellCheck={false}
+        />
+      </div>
+      {problem ? (
+        <p className="field-error" role="alert">
+          {problem}
+        </p>
+      ) : null}
+      <ul className="tag-suggestions" id={listId} role="listbox" aria-label="Tag suggestions">
+        {suggestions.map((t, i) => (
+          <li key={t.tag} id={`${listId}-${i}`} role="option" aria-selected={i === active}>
+            <button type="button" tabIndex={-1} className={i === active ? "active" : ""} onMouseDown={(e) => e.preventDefault()} onClick={() => add(t.tag)} title={t.description || undefined}>
+              <TagChip tag={t.tag} color={t.color} />
+              {t.count ? <span className="muted small">{t.count}</span> : null}
+            </button>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function Avatar({ login, url }: { login: string; url: string | null }) {
+  return url ? <img src={url} alt="" width={18} height={18} className="hl-avatar" /> : <span className="avatar-fallback hl-avatar" aria-hidden="true">{login.slice(0, 1).toUpperCase()}</span>;
+}
+
+export interface HighlightCardProps {
+  item: Highlight;
+  vocabulary?: readonly ProjectTag[];
+  /** Board cards name the run and link the message; transcript cards jump within the page. */
+  onOpen?: (h: Highlight) => void;
+  onEdit?: (h: Highlight) => void;
+  onChanged?: () => void;
+  compact?: boolean;
+  /** Extra line under the quote (e.g. where the board card comes from). */
+  context?: ReactNode;
+}
+
+/** One highlight: the quote, its tags and note, who saved it, and a link to the exact message. */
+export function HighlightCard({ item, vocabulary, onOpen, onEdit, onChanged, compact, context }: HighlightCardProps) {
+  const me = useMe();
+  const [error, setError] = useState<string>();
+  const [busy, setBusy] = useState(false);
+  const role = roleIn(me, item.project);
+  const mine = item.author.kind === "user" && item.author.login === me?.login;
+  const canEdit = mine || hasRole(role, "admin");
+  const act = async (action: () => Promise<unknown>) => {
+    setBusy(true);
+    setError(undefined);
+    try {
+      await action();
+      onChanged?.();
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const remove = () => {
+    if (window.confirm("Delete this highlight? It leaves the board and the exports.")) void act(() => api.deleteHighlight(item.id));
+  };
+  const color = item.tags.length ? tagColor(item.tags[0]!, vocabulary) : "gray";
+  const href = highlightHref(item);
+  return (
+    <article className={`hl-card tag-${color}${item.confirmed ? "" : " hl-proposal"}${compact ? " hl-card-compact" : ""}`} aria-label={`Highlight on ${placeLabel(item)}`}>
+      <blockquote className="hl-quote">{item.quote || <span className="muted">(no quote)</span>}</blockquote>
+      {context}
+      {item.tags.length || !item.confirmed ? (
+        <div className="hl-tags">
+          {!item.confirmed ? (
+            <span className="badge hl-proposed" title="Proposed by an agent or an MCP client: it counts on the board once a person confirms it">
+              waiting for confirmation
+            </span>
+          ) : null}
+          <TagList tags={item.tags} vocabulary={vocabulary} />
+        </div>
+      ) : null}
+      {item.note ? <p className="hl-note">{item.note}</p> : null}
+      <footer className="hl-foot small">
+        <span className="hl-by">
+          {item.author.kind === "agent" ? <span className="badge agent-badge">agent</span> : <Avatar login={item.author.login} url={item.author.avatar_url} />}
+          <strong>{item.author.login}</strong>
+          {item.via ? <span className="muted"> via {item.via}</span> : null}
+          <time className="muted" dateTime={item.created_at} title={formatDate(item.created_at)}>
+            {" · "}
+            {timeAgo(item.created_at)}
+          </time>
+        </span>
+        {onOpen ? (
+          <a
+            href={href}
+            className="mono hl-place"
+            onClick={(e) => {
+              if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+              e.preventDefault();
+              onOpen(item);
+            }}
+            title="Go to this message"
+          >
+            {item.branch_key} {item.seq_to !== item.seq_from ? `#${item.seq_from}–${item.seq_to}` : `#${item.seq_from}`}
+          </a>
+        ) : (
+          <Link to={href} className="mono hl-place" title="Open the message">
+            {placeLabel(item)}
+          </Link>
+        )}
+      </footer>
+      {canEdit || !item.confirmed ? (
+        <div className="hl-actions">
+          {!item.confirmed && me ? (
+            <button type="button" className="btn btn-small" disabled={busy} onClick={() => act(() => api.confirmHighlight(item.id))} title="It counts on the board once confirmed">
+              Confirm
+            </button>
+          ) : null}
+          {canEdit && onEdit ? (
+            <button type="button" className="btn btn-ghost btn-small" disabled={busy} onClick={() => onEdit(item)}>
+              Edit
+            </button>
+          ) : null}
+          {canEdit ? (
+            <button type="button" className="btn btn-ghost btn-small btn-danger" disabled={busy} onClick={remove}>
+              Delete
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+      {error ? (
+        <p className="error-text small" role="alert">
+          {error}
+        </p>
+      ) : null}
+    </article>
+  );
+}
+
+export type HighlightDraft = Omit<HighlightCreate, "tags" | "note"> & { place: string };
+
+/**
+ * The modal that saves a new highlight (`draft`) or edits one (`editing`). Ctrl/Cmd+Enter saves, Escape
+ * closes; focus goes back where it was.
+ */
+export function HighlightDialog({ project, draft, editing, onClose, onSaved }: { project: string; draft?: HighlightDraft; editing?: Highlight; onClose: () => void; onSaved: (h: Highlight) => void }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const tagsId = useId();
+  const noteId = useId();
+  const tags = useProjectTags(project);
+  const [chosen, setChosen] = useState<string[]>(editing?.tags ?? []);
+  const [note, setNote] = useState(editing?.note ?? "");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
+  const opener = useRef<Element | null>(null);
+  useLayoutEffect(() => {
+    opener.current = document.activeElement;
+    const dialog = ref.current;
+    if (dialog && !dialog.open) dialog.showModal();
+    return () => {
+      if (opener.current instanceof HTMLElement) opener.current.focus({ preventScroll: true });
+    };
+  }, []);
+  useEffect(() => {
+    ref.current?.querySelector<HTMLInputElement>(`[id="${tagsId}"]`)?.focus();
+  }, [tagsId]);
+  const quote = editing?.quote ?? draft?.quote ?? "";
+  const place = editing ? placeLabel(editing) : (draft?.place ?? "");
+  const save = async (event?: FormEvent) => {
+    event?.preventDefault();
+    if (busy) return;
+    setBusy(true);
+    setError(undefined);
+    try {
+      const saved = editing ? await api.patchHighlight(editing.id, { tags: chosen, note: note.trim() }) : await api.createHighlight({ ...draft!, tags: chosen, note: note.trim() });
+      forgetProjectTags(project);
+      onSaved(saved);
+    } catch (e) {
+      setError(errorMessage(e));
+      setBusy(false);
+    }
+  };
+  return (
+    <dialog
+      ref={ref}
+      className="hl-dialog"
+      aria-labelledby={`${noteId}-title`}
+      onCancel={(e) => {
+        e.preventDefault();
+        onClose();
+      }}
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <form className="hl-dialog-body" onSubmit={save} onKeyDown={(e) => e.key === "Enter" && (e.metaKey || e.ctrlKey) && void save()}>
+        <div className="hl-dialog-head">
+          <span className="hl-dialog-icon" aria-hidden="true">
+            <HighlighterIcon size={16} />
+          </span>
+          <div>
+            <h2 id={`${noteId}-title`}>{editing ? "Edit highlight" : "New highlight"}</h2>
+            <p className="muted small mono">{place}</p>
+          </div>
+        </div>
+        <blockquote className="hl-quote hl-dialog-quote">{quote || <span className="muted">The start of the message is quoted.</span>}</blockquote>
+        <label className="form-label" htmlFor={tagsId}>
+          Tags
+        </label>
+        <TagInput id={tagsId} value={chosen} onChange={setChosen} vocabulary={tags.data ?? []} />
+        <label className="form-label" htmlFor={noteId}>
+          Note
+        </label>
+        <textarea id={noteId} rows={3} maxLength={MAX_NOTE} value={note} onChange={(e) => setNote(e.target.value)} placeholder="Why it matters, what to check next…" />
+        {error ? (
+          <p className="error-text" role="alert">
+            {error}
+          </p>
+        ) : null}
+        <div className="hl-dialog-actions">
+          <span className="muted small hide-sm">Ctrl+Enter to save</span>
+          <span className="push" />
+          <button type="button" className="btn btn-ghost btn-small" onClick={onClose}>
+            Cancel
+          </button>
+          <button type="submit" className="btn btn-primary btn-small" disabled={busy}>
+            {busy ? "Saving…" : editing ? "Save changes" : "Save highlight"}
+          </button>
+        </div>
+      </form>
+    </dialog>
+  );
+}

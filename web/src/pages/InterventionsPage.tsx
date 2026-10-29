@@ -52,7 +52,7 @@ function Facet({ name, label, counts, fallback, active, onToggle }: { name: Key;
   );
 }
 
-function AuditTable({ rows }: { rows: AuditRow[] }) {
+export function AuditTable({ rows }: { rows: AuditRow[] }) {
   const navigate = useNavigate();
   return (
     <div className="table-wrap">

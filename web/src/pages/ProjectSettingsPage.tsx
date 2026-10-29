@@ -1,18 +1,23 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { NavLink, useNavigate, useParams } from "react-router-dom";
-import { api, type GridKey, type GridSettings, type ProjectDetail, type ProjectMember, type Role } from "../api";
+import { api, type GridKey, type GridSettings, type ProjectDetail, type ProjectMember, type ProjectTag, type Role, type TagColor } from "../api";
+import { forgetProjectTags, TagChip } from "../components/Highlights";
 import { Feedback, ReadOnly, useAction } from "../components/Forms";
 import { ProjectAvatar, RoleBadge, UsageBar } from "../components/Projects";
 import { Async, Empty } from "../components/States";
 import { useAsync, useDocumentTitle, useMe, useReloadMe } from "../hooks";
 import { GRID_KEYS, gridLabel } from "../lib/adapters";
 import { formatBytes, formatDate, plural, timeAgo } from "../lib/format";
+import { normalizeTag } from "../lib/highlights";
 import { bytesToGb, gbToBytes, hasRole, isSiteAdmin, normalizeRepo, projectPath, ROLES } from "../lib/projects";
+
+const WEBHOOK = /^https:\/\/[^\s/@]+\/\S*$/;
 
 const TABS = [
   { id: "general", label: "General" },
   { id: "repos", label: "Repositories" },
   { id: "members", label: "Members" },
+  { id: "tags", label: "Tags" },
   { id: "storage", label: "Storage" },
 ] as const;
 type Tab = (typeof TABS)[number]["id"];
@@ -30,6 +35,8 @@ function GeneralTab({ project, admin, onSaved }: { project: ProjectDetail; admin
   const [branch, setBranch] = useState(project.settings.default_branch ?? "");
   const [gridRows, setGridRows] = useState<GridKey | "">(project.settings.grid?.rows ?? "");
   const [gridCols, setGridCols] = useState<GridKey | "">(project.settings.grid?.cols ?? "");
+  const [webhook, setWebhook] = useState(project.settings.notify_webhook_url ?? "");
+  const webhookBad = webhook.trim() !== "" && !WEBHOOK.test(webhook.trim());
   const save = useAction();
   const remove = useAction();
   // Both axes chosen: the project's grid; either left on the default: every run keeps its layout's grid.
@@ -43,7 +50,8 @@ function GeneralTab({ project, admin, onSaved }: { project: ProjectDetail; admin
     repoAdmins !== project.settings.repo_admins_are_admins ||
     (branch.trim() || null) !== project.settings.default_branch ||
     grid?.rows !== savedGrid?.rows ||
-    grid?.cols !== savedGrid?.cols;
+    grid?.cols !== savedGrid?.cols ||
+    (admin && (webhook.trim() || null) !== (project.settings.notify_webhook_url ?? null));
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -52,7 +60,13 @@ function GeneralTab({ project, admin, onSaved }: { project: ProjectDetail; admin
         api.patchProject(project.slug, {
           name: name.trim(),
           description: description.trim(),
-          settings: { repo_role: repoRole, repo_admins_are_admins: repoAdmins, default_branch: branch.trim() || null, grid },
+          settings: {
+            repo_role: repoRole,
+            repo_admins_are_admins: repoAdmins,
+            default_branch: branch.trim() || null,
+            grid,
+            ...(admin ? { notify_webhook_url: webhook.trim() || null } : {}),
+          },
         }),
       "Saved.",
     );
@@ -138,8 +152,23 @@ function GeneralTab({ project, admin, onSaved }: { project: ProjectDetail; admin
           {!gridClash && Boolean(gridRows) !== Boolean(gridCols) ? <p className="form-row-wide muted small">Choose both axes, or the runs keep their default grid.</p> : null}
         </fieldset>
         {admin ? (
+          <>
+            <h3 className="sub-heading">Chat notifications</h3>
+            <p className="muted small">
+              A Slack or Discord incoming webhook: cosmos posts the run&apos;s name and link there when a run is ready or fails to parse. Only project admins see it.
+            </p>
+            <fieldset disabled={save.busy} className="form-grid">
+              <label className="form-row form-row-wide">
+                <span className="form-label">Webhook URL</span>
+                <input value={webhook} onChange={(e) => setWebhook(e.target.value)} placeholder="https://hooks.slack.com/services/…" maxLength={500} aria-invalid={webhookBad || undefined} spellCheck={false} />
+                {webhookBad ? <span className="field-error">An https URL, without a user name.</span> : null}
+              </label>
+            </fieldset>
+          </>
+        ) : null}
+        {admin ? (
           <div className="form-actions">
-            <button type="submit" className="btn btn-primary btn-small" disabled={!changed || save.busy || !name.trim() || gridClash}>
+            <button type="submit" className="btn btn-primary btn-small" disabled={!changed || save.busy || !name.trim() || gridClash || webhookBad}>
               {save.busy ? "Saving…" : "Save changes"}
             </button>
             <Feedback error={save.error} done={save.done} />
@@ -429,6 +458,122 @@ function MembersTab({ project, admin }: { project: ProjectDetail; admin: boolean
   );
 }
 
+// --- tags -----------------------------------------------------------------------------------
+
+type TagRow = Pick<ProjectTag, "tag" | "color" | "description"> & { key: number };
+
+function TagsTab({ project, editor }: { project: ProjectDetail; editor: boolean }) {
+  const loaded = useAsync(() => api.projectTags(project.slug), [project.slug]);
+  const [rows, setRows] = useState<TagRow[]>();
+  const [nextKey, setNextKey] = useState(1);
+  const save = useAction();
+  const vocabulary = loaded.data?.items.filter((t) => t.defined) ?? [];
+  const undefinedTags = loaded.data?.items.filter((t) => !t.defined) ?? [];
+  const colors: TagColor[] = loaded.data?.colors ?? ["gray"];
+  useEffect(() => {
+    if (loaded.data) setRows(loaded.data.items.filter((t) => t.defined).map((t, i) => ({ tag: t.tag, color: t.color, description: t.description, key: -1 - i })));
+  }, [loaded.data]);
+  const counts = new Map((loaded.data?.items ?? []).map((t) => [t.tag, t.count]));
+  const edit = (key: number, patch: Partial<TagRow>) => setRows((all) => all?.map((r) => (r.key === key ? { ...r, ...patch } : r)));
+  const add = (tag = "", color: TagColor = "gray") => {
+    setRows((all) => [...(all ?? []), { tag, color, description: "", key: nextKey }]);
+    setNextKey((k) => k + 1);
+  };
+  const problems = (rows ?? []).map((r, i, all) => {
+    const tag = normalizeTag(r.tag);
+    if (tag === null) return "letters, digits, - _ . : (up to 40)";
+    if (all.findIndex((o) => normalizeTag(o.tag) === tag) !== i) return "listed twice";
+    return null;
+  });
+  const dirty = JSON.stringify((rows ?? []).map(({ tag, color, description }) => [normalizeTag(tag), color, description.trim()])) !== JSON.stringify(vocabulary.map((t) => [t.tag, t.color, t.description]));
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    const items = (rows ?? []).map((r) => ({ tag: normalizeTag(r.tag)!, color: r.color, description: r.description.trim() }));
+    if (await save.run(() => api.putProjectTags(project.slug, items), "Saved.")) {
+      forgetProjectTags(project.slug);
+      loaded.reload();
+    }
+  };
+  return (
+    <form className="panel form-panel" onSubmit={submit} aria-labelledby="tags-heading">
+      <h2 id="tags-heading" className="panel-title">
+        Highlight tags
+      </h2>
+      <p className="small muted">
+        The project&apos;s vocabulary for highlights, such as <code>auditor-leak</code>, <code>realism-break</code>, <code>harness-bug</code> or <code>interesting</code>. Each tag
+        gets a colour on the board and a description that heads its section in the Markdown export. People can still use other tags; they show in gray.
+      </p>
+      {!editor ? <ReadOnly>Uploaders and admins edit the tags.</ReadOnly> : null}
+      {rows === undefined ? (
+        <Async state={loaded} rows={3}>
+          {() => null}
+        </Async>
+      ) : (
+        <fieldset disabled={!editor || save.busy}>
+          {rows.length ? (
+            <ul className="tag-editor">
+              {rows.map((row, i) => (
+                <li key={row.key}>
+                  <TagChip tag={normalizeTag(row.tag) ?? (row.tag || "new tag")} color={row.color} count={counts.get(normalizeTag(row.tag) ?? "")} />
+                  <label className="sr-only" htmlFor={`tag-${row.key}`}>
+                    Tag
+                  </label>
+                  <input id={`tag-${row.key}`} value={row.tag} onChange={(e) => edit(row.key, { tag: e.target.value })} placeholder="tag" maxLength={41} aria-invalid={problems[i] ? true : undefined} className="tag-editor-name mono" spellCheck={false} />
+                  <span className="tag-swatches" role="radiogroup" aria-label={`Colour of ${row.tag || "the new tag"}`}>
+                    {colors.map((color) => (
+                      <button key={color} type="button" role="radio" aria-checked={row.color === color} aria-label={color} title={color} className={`tag-swatch tag-${color}${row.color === color ? " active" : ""}`} onClick={() => edit(row.key, { color })} />
+                    ))}
+                  </span>
+                  <label className="sr-only" htmlFor={`desc-${row.key}`}>
+                    Description
+                  </label>
+                  <input id={`desc-${row.key}`} className="grow" value={row.description} onChange={(e) => edit(row.key, { description: e.target.value })} placeholder="What it means (optional)" maxLength={300} />
+                  <button type="button" className="btn btn-ghost btn-small btn-danger" onClick={() => setRows((all) => all?.filter((r) => r.key !== row.key))} aria-label={`Remove ${row.tag || "this tag"}`}>
+                    Remove
+                  </button>
+                  {problems[i] ? <span className="field-error tag-editor-error">{problems[i]}</span> : null}
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <Empty title="No tags yet.">{editor ? <p>Add the tags your team uses to sort findings.</p> : null}</Empty>
+          )}
+          {editor ? (
+            <div className="form-actions">
+              <button type="button" className="btn btn-small" onClick={() => add()}>
+                Add a tag
+              </button>
+              <button type="submit" className="btn btn-primary btn-small" disabled={!dirty || save.busy || problems.some(Boolean)}>
+                {save.busy ? "Saving…" : "Save tags"}
+              </button>
+              <Feedback error={save.error} done={save.done} />
+            </div>
+          ) : null}
+        </fieldset>
+      )}
+      {undefinedTags.length ? (
+        <>
+          <h3 className="sub-heading">Also in use</h3>
+          <p className="small muted">Tags on highlights that are not in the vocabulary{editor ? "; click one to add it" : ""}.</p>
+          <ul className="tag-in-use">
+            {undefinedTags.map((t) => (
+              <li key={t.tag}>
+                {editor && !(rows ?? []).some((r) => normalizeTag(r.tag) === t.tag) ? (
+                  <button type="button" className="tag-add" onClick={() => add(t.tag)} title={`Add ${t.tag} to the vocabulary`}>
+                    <TagChip tag={t.tag} count={t.count} />
+                  </button>
+                ) : (
+                  <TagChip tag={t.tag} count={t.count} />
+                )}
+              </li>
+            ))}
+          </ul>
+        </>
+      ) : null}
+    </form>
+  );
+}
+
 // --- storage --------------------------------------------------------------------------------
 
 function StorageTab({ project, onSaved }: { project: ProjectDetail; onSaved: () => void }) {
@@ -516,6 +661,7 @@ export function ProjectSettingsPage() {
                 {tab === "general" ? <GeneralTab key={p.slug} project={p} admin={admin} onSaved={project.reload} /> : null}
                 {tab === "repos" ? <ReposTab project={p} admin={admin} onChanged={project.reload} /> : null}
                 {tab === "members" ? <MembersTab project={p} admin={admin} /> : null}
+                {tab === "tags" ? <TagsTab project={p} editor={hasRole(p.role, "uploader")} /> : null}
                 {tab === "storage" ? <StorageTab project={p} onSaved={project.reload} /> : null}
               </div>
             </>
