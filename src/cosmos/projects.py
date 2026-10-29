@@ -118,8 +118,9 @@ def first_project(db: Session) -> Project | None:
 def ensure_first_project(db: Session, settings: Settings) -> Project | None:
     """On a server with no projects at all, create the first one, linked to ACCESS_REPO when set.
 
-    The migration that introduced projects does this too; this covers an empty database later on (and
-    tests). Returns the project it created, or None. Safe to run from several processes at once.
+    A real server gets its first project from the migration that introduced projects; this does the same
+    for tests that start from empty tables. Returns the project it created, or None. Safe to run from
+    several processes at once.
     """
     if db.scalar(select(Project.id).limit(1)) is not None:
         return None
