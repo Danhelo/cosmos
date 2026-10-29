@@ -725,6 +725,28 @@ def reindex(run: Annotated[str | None, typer.Option("--run", help="Only this run
     _run(do_reindex, run)
 
 
+def do_health(all_runs: bool, slug: str | None, project: str | None) -> None:
+    from cosmos.worker import recompute_health
+
+    if not (all_runs or slug or project):
+        _fail("say which runs: --all, --project SLUG or --run SLUG")
+    try:
+        count = recompute_health(_settings(), slug=slug, project=project)
+    except LookupError as exc:
+        _fail(str(exc))
+    typer.echo(f"recomputed the health of {count} run(s)")
+
+
+@app.command()
+def health(
+    all_runs: Annotated[bool, typer.Option("--all", help="Every ready run.")] = False,
+    run: Annotated[str | None, typer.Option("--run", help="Only this run slug.")] = None,
+    project: Annotated[str | None, typer.Option("--project", help="Only this project's runs.")] = None,
+) -> None:
+    """Recompute run health from the derived index, without re-parsing (fills it in for older runs)."""
+    _run(do_health, all_runs, run, project)
+
+
 @app.command("create-admin")
 def create_admin(login: Annotated[str, typer.Argument(help="GitHub login.")]) -> None:
     """Create a user (or promote an existing one) with the site admin role."""

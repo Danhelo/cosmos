@@ -2,7 +2,8 @@
 
 `run_worker` claims `parse` jobs, materialises the run's stored files in a temp folder that mirrors
 the uploaded paths, runs the parser, loads the result and marks the run `ready` (or `failed` with the
-error). Uploaded blobs and `run_files` are never touched, so a failed run can always be reindexed.
+error). Uploaded blobs and `run_files` are never touched, so a failed run can always be reindexed. It also
+claims `health` jobs, which recompute a ready run's health from its rows after its project's rules changed.
 """
 
 from __future__ import annotations
@@ -27,6 +28,7 @@ from cosmos.api.uploads import idle_since
 from cosmos.auth import utcnow
 from cosmos.config import Settings
 from cosmos.db import make_engine, make_sessionmaker
+from cosmos.health import refresh_run_health
 from cosmos.ingest.load import compact_samples, load_run
 from cosmos.ingest.parse import ParsedRun, parse_run_dir
 from cosmos.logfiles import read_whole
@@ -186,6 +188,28 @@ def process_job(db: Session, store: BlobStore, job: Job, *, max_log_bytes: int |
     return True
 
 
+def process_health_job(db: Session, job: Job) -> bool:
+    """Recompute the health of the job's run, if it is still ready. Returns True on success."""
+    try:
+        # Locked, so it takes turns with a load of the same run (which computes health too).
+        run = db.scalar(
+            select(Run)
+            .where(Run.id == job.run_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        if run is not None and run.deleted_at is None and run.status == "ready":
+            refresh_run_health(db, run)
+        db.commit()
+    except Exception as exc:
+        db.rollback()
+        log.exception("recomputing the health of run %s failed", job.run_id)
+        jobs.fail(db, job.id, f"{type(exc).__name__}: {exc}")
+        return False
+    jobs.finish(db, job.id)
+    return True
+
+
 # --- the loop -------------------------------------------------------------------------------
 
 
@@ -196,8 +220,8 @@ def run_worker(
     poll_interval: float = POLL_SECONDS,
     stop: threading.Event | None = None,
 ) -> int:
-    """Process parse jobs until stopped (SIGTERM/SIGINT or `stop`), or with `once` until the queue is
-    empty. Returns the number of jobs processed."""
+    """Process parse and health jobs until stopped (SIGTERM/SIGINT or `stop`), or with `once` until the
+    queue is empty. Returns the number of jobs processed."""
     stop = stop or threading.Event()
     if not once and threading.current_thread() is threading.main_thread():
         for sig in (signal.SIGTERM, signal.SIGINT):
@@ -219,14 +243,17 @@ def run_worker(
                     remove_stale_uploads(db, settings.stale_upload_hours, now)
                 last_upload_sweep = now
             with sessions() as db:
-                job = jobs.claim(db, [jobs.PARSE])
+                job = jobs.claim(db, [jobs.PARSE, jobs.HEALTH])
                 if job is None:
                     if once:
                         break
                     stop.wait(poll_interval)
                     continue
-                log.info("job %d: parsing run %s", job.id, job.run_id)
-                process_job(db, store, job, max_log_bytes=settings.max_log_bytes)
+                if job.kind == jobs.HEALTH:
+                    process_health_job(db, job)
+                else:
+                    log.info("job %d: parsing run %s", job.id, job.run_id)
+                    process_job(db, store, job, max_log_bytes=settings.max_log_bytes)
                 processed += 1
     return processed
 
@@ -253,6 +280,31 @@ def reindex(settings: Settings, slug: str | None = None) -> int:
                 run.status = "queued"
         db.commit()
         return len(runs)
+
+
+def recompute_health(settings: Settings, *, slug: str | None = None, project: str | None = None) -> int:
+    """Recompute the health of ready runs from their rows, without re-parsing: every one, the run `slug`
+    or the runs of the project `project`. Returns the number of runs."""
+    with _sessions(settings) as sessions, sessions() as db:
+        query = select(Run).where(Run.deleted_at.is_(None), Run.status == "ready").order_by(Run.id)
+        if slug is not None:
+            query = query.where(Run.slug == slug)
+            if db.scalar(select(Run.id).where(Run.slug == slug, Run.deleted_at.is_(None))) is None:
+                raise LookupError(f"run {slug} not found")
+        if project is not None:
+            project_id = db.scalar(
+                select(Project.id).where(Project.slug == project, Project.deleted_at.is_(None))
+            )
+            if project_id is None:
+                raise LookupError(f"project {project} not found")
+            query = query.where(Run.project_id == project_id)
+        ids = db.scalars(query.with_only_columns(Run.id)).all()
+        for run_id in ids:
+            run = db.scalar(select(Run).where(Run.id == run_id).with_for_update())
+            if run is not None:
+                refresh_run_health(db, run)
+            db.commit()
+        return len(ids)
 
 
 def remove_stale_uploads(db: Session, hours: int, now: datetime | None = None) -> int:

@@ -1,4 +1,5 @@
-"""Runs browser: PRs, commits, runs, run detail, pins, soft delete and stored files."""
+"""Runs browser: PRs, commits, runs, run detail and samples, pins, soft delete, stored files, and the
+comparison of a run with its baseline (docs/SPEC.md "v2: Run health")."""
 
 from __future__ import annotations
 
@@ -23,6 +24,7 @@ from cosmos.api.shapes import (
 from cosmos.api.uploads import stalled_uploads
 from cosmos.auth import utcnow
 from cosmos.config import Settings
+from cosmos.health import auto_baseline, compare_runs, ensure_health
 from cosmos.models import Blob, Commit, Run, RunFile, Sample
 from cosmos.scan import scan_file
 
@@ -31,6 +33,7 @@ router = APIRouter(tags=["runs"])
 Limit = Annotated[int, Query(ge=1, le=MAX_LIMIT)]
 Offset = Annotated[int, Query(ge=0)]
 RunStatus = Literal["uploading", "queued", "parsing", "ready", "failed"]
+HealthLevel = Literal["clean", "notice", "dirty"]
 ProjectSlug = Annotated[str | None, Query(description="Only this project (slug); default: every project.")]
 
 # Stored reports (experiments.report) draw their findings and charts with inline scripts. They run in a
@@ -188,6 +191,7 @@ def list_runs(
     adapter: str | None = None,
     task: str | None = None,
     model: str | None = None,
+    health: Annotated[HealthLevel | None, Query(description="Only runs whose health is this level.")] = None,
     deleted: Annotated[
         bool, Query(description="Project admins: list the soft-deleted runs of their projects instead.")
     ] = False,
@@ -225,6 +229,8 @@ def list_runs(
         query = query.where(
             _has_sample(or_(name == model, name.like(f"%/{_escape_like(model)}", escape="\\")))
         )
+    if health:
+        query = query.where(Run.health["level"].astext == health)
     if q and q.strip():
         needle = _contains(q.strip())
         query = query.where(
@@ -249,6 +255,7 @@ def list_runs(
 @router.get("/api/runs/{slug}")
 def run_detail(slug: str, caller: CallerDep, db: DbSession, settings: SettingsDep) -> dict:
     run = get_run(db, slug, caller)
+    ensure_health(db, run)
     files = db.execute(
         select(RunFile.path, RunFile.kind, Blob.size)
         .join(Blob, Blob.sha256 == RunFile.sha256)
@@ -273,6 +280,80 @@ def run_detail(slug: str, caller: CallerDep, db: DbSession, settings: SettingsDe
         "reindex_error": summary.get("reindex_error"),
         "findings": summary.get("findings", []),
         "deleted_at": run.deleted_at,
+        "health": run.health or None,
+    }
+
+
+@router.get("/api/runs/{slug}/samples")
+def run_samples(
+    slug: str,
+    caller: CallerDep,
+    db: DbSession,
+    health: Annotated[
+        HealthLevel | None, Query(description="Only samples whose health is this level.")
+    ] = None,
+    scenario: str | None = None,
+    condition: str | None = None,
+    limit: Limit = MAX_LIMIT,
+    offset: Offset = 0,
+) -> dict:
+    """The run's samples (`SampleSummary`), filtered by health level, scenario and condition."""
+    run = get_run(db, slug, caller)
+    ensure_health(db, run)
+    query = select(Sample).where(Sample.run_id == run.id)
+    if health:
+        query = query.where(Sample.health["level"].astext == health)
+    if scenario:
+        query = query.where(Sample.scenario == scenario)
+    if condition:
+        query = query.where(Sample.condition == condition)
+    total = db.scalar(select(func.count()).select_from(query.subquery()))
+    samples = db.scalars(
+        query.order_by(Sample.scenario, Sample.condition, Sample.epoch, Sample.sample_id)
+        .limit(limit)
+        .offset(offset)
+    ).all()
+    ids = [s.id for s in samples]
+    branches, interventions = branch_counts(db, ids), intervention_counts(db, ids)
+    return {
+        "items": [sample_summary(s, run, branches.get(s.id, 0), interventions.get(s.id)) for s in samples],
+        "total": total,
+    }
+
+
+@router.get("/api/runs/{slug}/compare")
+def compare_run(
+    slug: str,
+    caller: CallerDep,
+    db: DbSession,
+    settings: SettingsDep,
+    base: Annotated[
+        str, Query(description="`auto` (the latest comparable run on the default branch) or a run slug.")
+    ] = "auto",
+) -> dict:
+    """The run against a baseline of its project: rows per (scenario, condition), regressions, conclusion."""
+    head = get_run(db, slug, caller)
+    if head.status != "ready":
+        raise HTTPException(409, f"run {head.slug} is {head.status}; only ready runs are compared")
+    if base == "auto":
+        baseline = auto_baseline(db, head)
+    else:
+        baseline = get_run(db, base, caller)
+        if baseline.id == head.id:
+            raise HTTPException(422, "a run cannot be its own baseline")
+        if baseline.project_id != head.project_id:
+            raise HTTPException(422, "the baseline must be a run of the same project")
+        if baseline.status != "ready" or baseline.deleted_at is not None:
+            raise HTTPException(
+                409, f"run {baseline.slug} is {baseline.status}; only ready runs are compared"
+            )
+    result = compare_runs(db, head, baseline)
+    head_summary, *base_summary = _summaries(db, [head, *([baseline] if baseline else [])], settings)
+    return {
+        "head": head_summary,
+        "base": base_summary[0] if base_summary else None,
+        "auto": base == "auto",
+        **result,
     }
 
 

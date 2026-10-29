@@ -16,6 +16,8 @@ from sqlalchemy.orm import Session
 from cosmos.models import Job, Run
 
 PARSE = "parse"
+HEALTH = "health"
+"""Recompute a run's health from its rows (the project's rules changed); no re-parse."""
 MAX_ATTEMPTS = 3
 
 

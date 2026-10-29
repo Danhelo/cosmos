@@ -18,6 +18,22 @@ SUMMARY_FACETS = ("task", "model")
 """The facets every SampleSummary carries; SampleDetail has them all."""
 
 
+def run_health_summary(run: Run) -> dict[str, Any] | None:
+    """`RunSummary.health`: the run's level and samples per level; null until its health is computed."""
+    health = run.health or {}
+    if not health:
+        return None
+    return {"level": health.get("level", "clean"), "samples": health.get("samples") or {}}
+
+
+def sample_health_summary(sample: Sample) -> dict[str, Any] | None:
+    """`SampleSummary.health`: the sample's level and the flags that count; null until computed."""
+    health = sample.health or {}
+    if not health:
+        return None
+    return {"level": health.get("level", "clean"), "flags": health.get("flags") or {}}
+
+
 def _int_or_none(value: Any) -> int | None:
     try:
         return int(value) if value not in (None, "") else None
@@ -93,6 +109,7 @@ def run_summary(run: Run, settings: Settings) -> dict[str, Any]:
         "warning_count": summary.get("warning_count", len(summary.get("warnings", []))),
         "adapters": summary.get("adapters", {}),
         "layout": summary.get("layout", "mae"),
+        "health": run_health_summary(run),
     }
 
 
@@ -141,6 +158,7 @@ def sample_summary(
         "adapters": sample.adapters or [],
         "facets": {key: (sample.facets or {}).get(key) for key in SUMMARY_FACETS},
         "limit_hit": sample.limit_hit,
+        "health": sample_health_summary(sample),
     }
 
 

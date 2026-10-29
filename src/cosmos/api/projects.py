@@ -22,6 +22,8 @@ from cosmos.auth import CallerDep, SettingsDep, SiteAdmin, decrypt_token, utcnow
 from cosmos.config import Settings
 from cosmos.db import DbSession
 from cosmos.github import GitHubError, RepoAccess, TokenRefused, repo_access
+from cosmos.health.rules import HealthRules, rules_json
+from cosmos.health.store import queue_project_health
 from cosmos.models import (
     Project,
     ProjectInvite,
@@ -409,8 +411,29 @@ def patch_project(
         derives = ("repo_role", "repo_admins_are_admins")
         if any(getattr(prefs, key) != getattr(before, key) for key in derives):
             rederive_repo_roles(db, project)
+        if prefs.health != before.health:
+            queue_project_health(db, project.id)
     db.commit()
     return detail(db, settings, project, caller.role(project.id) or "admin")
+
+
+@router.get("/api/projects/{slug}/health-rules")
+def get_health_rules(slug: str, caller: CallerDep) -> dict:
+    """The project's run health rules: what applies, what the project changed, and the defaults."""
+    project = caller.project(slug)
+    return rules_json(project_settings(project).health or HealthRules())
+
+
+@router.put("/api/projects/{slug}/health-rules")
+def put_health_rules(slug: str, rules: HealthRules, caller: CallerDep, db: DbSession) -> dict:
+    """Replace the rules (project admins): flags left out keep their default severity, `regressions` null
+    or left out means the default rules. Queues a recompute of every ready run's health."""
+    project = caller.project(slug, "admin")
+    prefs = project_settings(project).model_copy(update={"health": rules})
+    project.settings = prefs.model_dump()
+    queued = queue_project_health(db, project.id)
+    db.commit()
+    return {**rules_json(rules), "recomputing": queued}
 
 
 @router.delete("/api/projects/{slug}", status_code=204)
