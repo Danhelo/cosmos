@@ -20,6 +20,7 @@ KEY = "0123456789abcdefABCDEF0123456789"
         (f"gho_{KEY}", "gho_/ghs_/ghu_/ghr_"),
         (f"token hf_{KEY}", "hf_"),
         ("-----BEGIN OPENSSH PRIVATE KEY-----", "PRIVATE KEY"),
+        ("https://cosmos.example/s/css_abcd1234_0123456789abcdefghijklmnopqrstuv", "css_"),
     ],
 )
 def test_finds_each_pattern(text: str, label: str) -> None:
@@ -34,6 +35,7 @@ def test_finds_each_pattern(text: str, label: str) -> None:
         f"ask-or-v1-{KEY}",
         f"brush_{KEY}",
         f"tchf_{KEY}",
+        "access_abcd1234_0123456789abcdefghijklmnopqrstuv",  # 'css_' inside a word
         "the risk-averse reviewer",
         "",
     ],
