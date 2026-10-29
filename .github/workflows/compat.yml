@@ -1,0 +1,49 @@
+name: Compat
+
+# Weekly (and on demand): parse the committed fixtures and a fresh inspect_swarm log with the latest
+# inspect_ai and inspect_swarm releases, so a format change upstream fails here before a real upload hits it.
+# The repository's own pin stays as it is; this job only upgrades its throwaway environment.
+
+on:
+  schedule:
+    - cron: "23 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  UV_NO_ENV_FILE: "1"
+  PYTHON_DOTENV_DISABLED: "1"
+
+jobs:
+  latest:
+    name: Latest inspect_ai and inspect_swarm
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
+        with:
+          python-version: "3.12"
+      - name: Install locked environment
+        run: uv sync --locked
+      - name: Upgrade to the latest inspect_ai and inspect_swarm
+        # inspect_swarm needs a newer inspect_ai than cosmos pins: override the pin in this environment only.
+        run: |
+          echo "inspect-ai>=0.3.283" > "$RUNNER_TEMP/overrides.txt"
+          uv pip install --upgrade --override "$RUNNER_TEMP/overrides.txt" inspect-ai inspect-swarm
+          uv pip show inspect-ai inspect-swarm
+      - name: Write a fresh swarm log (scripted mockllm members, no network)
+        run: uv run --no-sync python scripts/make_swarm_log.py "$RUNNER_TEMP/swarm"
+      - name: Parse the committed fixtures and the fresh log
+        run: >-
+          uv run --no-sync python scripts/compat_check.py
+          tests/fixtures/mockrun tests/fixtures/rollback tests/fixtures/inspect
+          --swarm tests/fixtures/swarm --swarm "$RUNNER_TEMP/swarm"

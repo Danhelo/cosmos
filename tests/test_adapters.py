@@ -289,6 +289,38 @@ def test_adapter_order():
     assert [a.name for a in adapters.ADAPTERS] == ["orbit", "orbit_audit", "inspect_swarm", "agents"]
 
 
+# ------------------------------------------------------------------ the weekly compat check
+COMPAT_CHECK = Path(__file__).parents[1] / "scripts" / "compat_check.py"
+
+
+def compat_check(*args: str | Path) -> subprocess.CompletedProcess[str]:
+    command = [sys.executable, str(COMPAT_CHECK), *map(str, args)]
+    return subprocess.run(command, check=False, capture_output=True, text=True, timeout=120)
+
+
+def test_compat_check_passes_on_the_fixtures():
+    done = compat_check(INSPECT, "--swarm", SWARM, "--swarm", SWARM_LOG)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "all runs parsed as expected" in done.stdout
+    assert f"{SWARM}: layout single, 2 samples, adapters ['agents', 'inspect_swarm']" in done.stdout
+
+
+def test_compat_check_fails_loudly(tmp_path):
+    # a plain Inspect log is no swarm log
+    done = compat_check("--swarm", INSPECT)
+    assert done.returncode == 1
+    assert "not read by the inspect_swarm adapter" in done.stdout
+    # a swarm record in a format this cosmos does not know is a warning, and a warning fails the check
+    log = read_eval_log(str(SWARM_LOG))
+    for sample in log.samples:
+        sample.store["inspect_swarm:ledger"] = {**sample.store["inspect_swarm:ledger"], "version": 2}
+    changed = tmp_path / SWARM_LOG.name
+    write_eval_log(log, str(changed))
+    done = compat_check("--swarm", changed)
+    assert done.returncode == 1
+    assert "format version 2" in done.stdout and "1 run(s) did not parse as expected" in done.stdout
+
+
 # ------------------------------------------------------------------ memory
 BIG_SAMPLES = 150
 BIG_SAMPLE_BYTES = 2 * 1024 * 1024
