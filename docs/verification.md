@@ -19,10 +19,35 @@ uploads the Inspect eval set and the swarm log into the same project itself.
 | Step | Result |
 | --- | --- |
 | `ruff check .` / `ruff format --check .` | clean |
-| `uv run pytest -q` | **383 passed** |
-| `web`: `lint`, `test`, `build` | all pass; **103 vitest tests** (12 files); `index` 343.1 kB (105.9 kB gzip), CSS 55.2 + 11.4 kB |
-| `scripts/smoke_stack.py` | **856 checks, 0 failed** |
-| `scripts/browser_check.cjs` | **103 page loads** + click-throughs, **0 console errors, 0 failed API calls** |
+| `uv run pytest -q` | **409 passed** (383 at the merge; the review fixes since added 26) |
+| `web`: `lint`, `test`, `build` | all pass; **109 vitest tests** (12 files); `index` 348.3 kB (107.8 kB gzip), CSS 55.9 kB (11.4 kB gzip) |
+| Upload the four fixtures with `cosmos upload --project default` | all `ready`, 0 warnings: mockrun 36 samples, rollback 3, the Inspect eval set 8 (`.eval-set-id` and `README.md` skipped), the swarm log 2 |
+| `scripts/smoke_stack.py` | **860 checks, 0 failed** |
+| `scripts/browser_check.cjs` | **139 page loads** + click-throughs, **0 console errors, 0 failed API calls** |
+| Hand checks with curl (below) | **46 passed** |
+
+The last run (also on 2026-10-29, after the review fixes) uploaded all four fixtures with the CLI before the
+scripts ran. By hand, with curl: a user who is only in a second project gets a 404 for the first project's
+run, sample, messages (also `?kind=agent`), events, timelines, diff, store value, comments, search, project,
+members and every list with `?project=` set to it, and a 404 when commenting on its sample; their unscoped
+runs, interventions and search are empty. They request a project (a cross-origin cookie POST is a 403), the
+site admin sees it in `pending_requests` and the queue, the requester cannot approve it (403), the site admin
+approves it (201) and the requester is its admin and still cannot open the first project. With an upload token
+bound to the second project, `cosmos upload` works under the default quota; after `quota_bytes: 1`,
+`POST /api/uploads` and a blob `PUT` of an announced upload are 507 "project ... is over its storage quota",
+`cosmos upload` fails with that message, and the admin stats show the project over its quota. The blob `PUT`
+507 was not in `smoke_stack.py` before; it is now.
+
+The screenshots of that run were looked at at 390 px and in dark mode, with full-page shots of the sample
+side column. Fixed: below 1000 px the sample page's side blocks sat two to a row even when open, so a swarm
+panel got 150 px (values wrapped a character per line, table columns were cut, store keys broke mid-word); an
+open block now takes the whole row. The empty project's `cosmos upload ... --project <slug>` hint broke inside
+`--project`; it is a command block now that wraps between words, with a copy button. Sizes no longer wrap away
+from their unit, and a sample without a roster has no empty Agents block. `browser_check.cjs` gained a dark
+390 config, checks for those three, and the request flow in the browser: a newcomer in no project sees the
+welcome page, cannot open the first project's run, sample or page, requests a project on `/projects/new`, the
+site admin approves it on `/admin/projects`, and the newcomer sees the decision on the home page and opens
+the new project (at 1280 and 390).
 
 Where the specs meet: `RunSummary` and `SampleSummary` carry `project` and the adapter fields side by side;
 the store values (`GET /api/samples/{id}/store`) and agent conversations (`?kind=agent`) of another project's

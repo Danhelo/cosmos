@@ -461,10 +461,17 @@ def check_projects(
     smoke.check(r.status_code == 422 and beta in r.text, "a repo links to one project only", r.text[:200])
     r = admin.request("DELETE", f"/api/projects/{beta}/repos", json={"full_name": repo})
     smoke.check(r.status_code == 200 and r.json()["items"] == [], "DELETE repo link", r.text[:200])
+    pending = json.dumps({"smoke": beta, "announced": "under the quota"}).encode()
+    announced, _ = upload_files(smoke, beta_upload, {"name": "smoke pending"}, {"pending.json": pending})
     r = admin.patch(f"/api/projects/{beta}", json={"quota_bytes": 1})
     smoke.check(r.status_code == 200 and r.json()["effective_quota_bytes"] == 1, "PATCH quota", r.text[:200])
     r = beta_upload.post("/api/uploads", json={"manifest": {"name": "over"}, "files": [entry]})
     smoke.check(r.status_code == 507 and "quota" in r.text, "an upload past the quota is a 507", r.text)
+    r = beta_upload.put(
+        f"/api/uploads/{announced}/blobs/{hashlib.sha256(pending).hexdigest()}", content=pending
+    )
+    smoke.check(r.status_code == 507 and "quota" in r.text, "a blob PUT past the quota is a 507", r.text)
+    smoke.status(admin.delete(f"/api/runs/{announced}"), 204, "delete the upload refused for the quota")
     r = admin.patch(f"/api/projects/{beta}", json={"quota_bytes": None})
     smoke.check(r.status_code == 200 and r.json()["quota_bytes"] is None, "quota back to the default")
     per_project = {p["slug"]: p for p in admin.get("/api/admin/stats").json()["per_project"]}
