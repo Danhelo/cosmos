@@ -76,8 +76,8 @@ One App per cosmos server (self-hosters register their own; [10](10-distribution
 
 - `/github/setup?installation_id=&setup_action=install|update` (login required): cosmos fetches the
   installation's repos with an installation token and shows a page: link these repos to an existing project the
-  user administers, or create a new project (when `COSMOS_PROJECT_CREATION=installers`, or the user is a site
-  admin). Only repos the user can read are offered.
+  user administers, or request a new project ([01](01-projects.md) "New projects": a site admin approves it; a
+  site admin installing the App can create it directly). Only repos the user can read are offered.
 - Webhooks keep things in step: `installation.deleted` and `installation.suspend` mark the repo links inactive
   (data is never deleted; repo-based members lose access at their next check); `installation_repositories`
   removes or adds inactive links; `repository.renamed` updates `full_name` by `github_repo_id`.
@@ -137,7 +137,7 @@ jobs:
         with: { ref: "${{ github.event.pull_request.head.sha || github.sha }}" }
       - uses: astral-sh/setup-uv@v6
       - run: uv sync --locked && uv run python -m experiments.run --mock --out run --pr "${{ github.event.number }}"
-      - uses: Danhelo/cosmos-action@v1        # see 10-distribution
+      - uses: Danhelo/cosmos/action@v2        # see 10-distribution
         with: { run-dir: run, url: https://cosmos.danhelo.com, project: ma-auto-evals }
 ```
 
@@ -171,5 +171,6 @@ evals in CI.
 
 ## Open questions
 
-- Who owns the App: Daniel's personal account or an organisation? Default: Daniel's account, transferable later.
+- Decided 2026-10-29: the App belongs to Daniel's account (transferable to an organisation later). Site admins,
+  not the App owner, decide which teams get projects ([01](01-projects.md)).
 - Keep Contents read? Default: yes, for commit messages and default branches.

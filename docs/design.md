@@ -114,4 +114,6 @@ Agreed with Daniel in the thread "Brainstorm Cosmos next features"; they take ef
 | Login | GitHub OAuth app, access by repo | GitHub App with narrow permissions; access by read access to any repo linked to a project ([02](specs/02-github-app.md)) |
 | Uploads from CI | Upload-only token secret | GitHub Actions OIDC through the App; tokens stay for servers without it ([02](specs/02-github-app.md)) |
 | Privacy | No public share links | Still private by default; opt-in, expiring read-only share links per project ([09](specs/09-share-links.md)) |
+| Repository | Private, could later move into ma-auto-evals | Public on GitHub (MIT), with the upload action inside it ([10](specs/10-distribution.md)) |
+| New projects | One instance, one repo | Teams request a project and a site admin (Daniel or another host admin) approves it ([01](specs/01-projects.md)) |
 | Agents | None | Any agent reads cosmos over MCP; agents are project members you @-mention in comments, run by their owners with their own credentials ([04](specs/04-mcp-server.md), [05](specs/05-agents.md)) |

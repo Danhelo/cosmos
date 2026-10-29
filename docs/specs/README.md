@@ -28,6 +28,9 @@ cosmos started as the team's place to share ma-auto-evals runs. Three things cha
 | Agent access | One MCP server that works with Claude, ChatGPT, Codex and general agents, not Claude-only | [04](04-mcp-server.md) |
 | CI upload | Wait for the GitHub App; no token-based upload in ma-auto-evals meanwhile | [02](02-github-app.md) |
 | Feedback | A bug report and feedback button | [07](07-feedback.md) |
+| Repository | `Danhelo/cosmos` becomes public; the upload action lives in it | [10](10-distribution.md) |
+| New projects | Teams request a project; Daniel or another site admin approves it | [01](01-projects.md), [02](02-github-app.md) |
+| GitHub App owner | Daniel's account; site admins manage what it links to | [02](02-github-app.md) |
 
 These change three decisions in `docs/design.md` (audience, login, privacy). The amendment is listed at the end
 of design.md and takes effect when this PR is approved.
@@ -102,14 +105,12 @@ renumber its migration (and `down_revision`) before merging.
 
 ## Open questions
 
-Each spec ends with its own. The ones that block building are collected here, each with the default the spec
-assumes if nobody answers:
+Resolved on 2026-10-29: the repository goes public, site admins approve new projects, the GitHub App belongs
+to Daniel's account. Still open, with the default each spec assumes:
 
 | # | Question | Default assumed |
 | --- | --- | --- |
-| 1 | Can `Danhelo/cosmos` become public (MIT already)? It decides where the upload action and CLI install come from. | Stays private; a small public repo `Danhelo/cosmos-action` holds the action, the CLI goes to PyPI ([10](10-distribution.md)) |
-| 2 | PyPI name for the CLI (`cosmos` is taken) | `cosmos-evals`, command still `cosmos` |
-| 3 | Who may create projects on the shared server? | Site admins, plus anyone who installs the GitHub App on repos they admin (with a site setting to turn that off) |
-| 4 | Storage quota per project on helos-cloud | 20 GB default, site admin can change it per project |
-| 5 | Share links: on or off by default per project | Off; a project admin turns them on |
-| 6 | Hosted agents: allowed providers | Anthropic, OpenAI, OpenRouter, and any OpenAI-compatible URL, all with the owner's own API key |
+| 1 | PyPI name for the CLI (`cosmos` is taken) | `cosmos-evals`, command still `cosmos` |
+| 2 | Storage quota per project on helos-cloud | 20 GB default, a site admin can change it per project |
+| 3 | Share links: on or off by default per project | Off; a project admin turns them on |
+| 4 | Hosted agents: allowed providers | Anthropic, OpenAI, OpenRouter, and any OpenAI-compatible URL, all with the owner's own API key |

@@ -34,6 +34,9 @@ first project, with no change for current users and no broken links.
   live check, refreshed like `access_checked_at` today.
 - `project_invites(id, project_id, github_login, role, invited_by, created_at, accepted_at null)`: a login can
   be invited before it has ever signed in.
+- `project_requests(id, requested_by user fk, slug, name, description, repos jsonb, installation_id null,
+  reason, status enum pending|approved|declined, decided_by null, decided_at null, note null, project_id null,
+  created_at)`.
 - `project_id` (not null after the migration, indexed) on `runs`, `commits`, `comments`, `api_tokens` (null =
   every project the user can upload to), and on later tables (feedback, share links, agents, highlights).
 - `commits.sha` is unique per project: `unique(project_id, sha)` replaces `unique(sha)`.
@@ -67,7 +70,11 @@ New:
 | Method + path | Who | Body / query | Response |
 | --- | --- | --- | --- |
 | GET `/api/projects` | any user | | `{items:[ProjectSummary]}`: projects the caller can open |
-| POST `/api/projects` | site admin, or see [02](02-github-app.md) | `{slug, name, description?, repos?:[full_name]}` | 201 `ProjectDetail` |
+| POST `/api/projects` | site admin | `{slug, name, description?, repos?:[full_name]}` | 201 `ProjectDetail` |
+| POST `/api/project-requests` | any user | `{slug, name, description?, repos:[full_name], reason≤2000}` | 201 `ProjectRequest`; each repo must be readable by the requester |
+| GET `/api/project-requests` | any user (own) / site admin (all) | `?status=pending|approved|declined` | `{items:[ProjectRequest]}` |
+| POST `/api/project-requests/{id}/approve` | site admin | `{slug?, name?, quota_bytes?}` | 201 `ProjectDetail`; the requester becomes project admin |
+| POST `/api/project-requests/{id}/decline` | site admin | `{note?}` | `ProjectRequest` |
 | GET `/api/projects/{slug}` | member | | `ProjectDetail` |
 | PATCH `/api/projects/{slug}` | project admin | `{name?, description?, settings?}` | `ProjectDetail` |
 | DELETE `/api/projects/{slug}` | site admin | | 204, soft delete (runs hidden, purged after 30 days like runs) |
@@ -97,6 +104,22 @@ Changed:
 `default_branch` (override of the repo's, used by [06](06-health.md)), plus keys owned by later specs
 (`health`, `ci`, `sharing`, `agents`). Unknown keys are refused with 422 so typos show.
 
+### New projects
+
+On a shared server a team does not create its own project: it asks, and a **site admin** approves. Site admins
+(`COSMOS_ADMIN_LOGINS`, or promoted on the admin page) are the server's operators, separate from project admins,
+who run one team's project. On cosmos.danhelo.com the site admins are Daniel and whoever he adds.
+
+- A request names the slug, name, repos and a short reason. It is refused when a repo is already linked to
+  another project (422 naming the project only if the requester can see it).
+- Site admins see pending requests on `/admin/projects` with a count badge in the header, and get a
+  notification ([08](08-researcher-ux.md), or the bell from [05](05-agents.md)); an optional site webhook
+  `COSMOS_ADMIN_WEBHOOK_URL` also gets one message per request.
+- Approving creates the project with the requested repos and makes the requester its admin; the requester is
+  notified either way. A declined request can be sent again.
+- Requests from the GitHub App's setup page ([02](02-github-app.md)) carry the installation id, so the repo
+  links are active as soon as the request is approved.
+
 ### Quotas
 
 `quota_bytes` null means `COSMOS_DEFAULT_PROJECT_QUOTA_GB` (default 20; 0 = unlimited). Blob bytes are counted
@@ -111,7 +134,7 @@ usage. The disk-wide warn/refuse percentages stay as they are.
 | `COSMOS_ACCESS_REPO` | `` | kept: on first start with no projects, creates the first project linked to it |
 | `COSMOS_DEFAULT_PROJECT_QUOTA_GB` | `20` | quota for projects without their own |
 | `COSMOS_ACCESS_CHECK_MINUTES` | `60` | how long a repo-access check is trusted (1 to 1440) |
-| `COSMOS_PROJECT_CREATION` | `admin` | `admin` = site admins only; `installers` = also whoever installs the GitHub App ([02](02-github-app.md)) |
+| `COSMOS_PROJECT_CREATION` | `approval` | `approval` = anyone may request a project and a site admin approves it; `admin` = only site admins create projects and requests are refused; `open` = requests are approved automatically (for a self-hosted server inside one organisation) |
 
 Update `config.py`, `deploy/.env.example`, `deploy/docker-compose.yml`, `docs/self-hosting.md` and the
 defaults paragraph in `docs/deploy-helos.md`.
@@ -124,7 +147,10 @@ defaults paragraph in `docs/deploy-helos.md`.
 
 ### Frontend
 
-- `/` lists the caller's projects, or redirects to the only one. The last project opened is remembered
+- `/` lists the caller's projects, or redirects to the only one. A user with none sees "Request a project"
+  (`/projects/new`: the request form, then its status) and their pending requests.
+- `/admin/projects`: site admins see every project (usage, quota, members) and the request queue with
+  Approve and Decline. The last project opened is remembered
   (localStorage, wrapped in try/catch).
 - `/p/:project` runs browser; `/p/:project/interventions`; `/p/:project/search`; `/p/:project/settings`
   (general, repos, members and invites, quota; later specs add tabs).
@@ -142,6 +168,9 @@ defaults paragraph in `docs/deploy-helos.md`.
   endpoints never include B's rows; facet counts exclude B.
 - Upload picks the project from the token, the manifest, then the user's only project; 422 when ambiguous;
   507 over quota.
+- Project requests: create (repos must be readable by the requester), list own vs all, approve (project
+  created, requester admin, notified), decline, a repo already linked elsewhere, each `COSMOS_PROJECT_CREATION`
+  mode, non-admins refused on approve and decline.
 - Repo-based membership is re-checked after `ACCESS_CHECK_MINUTES` and removed when access is lost; invites
   survive.
 - `smoke_stack.py` creates two projects and checks isolation on every SPEC endpoint; `browser_check.cjs`
