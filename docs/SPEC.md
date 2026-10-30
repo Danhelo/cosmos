@@ -819,7 +819,7 @@ Rules:
   requested loopback URI must pass the same rules.
 - **PKCE** S256 is required (43-character challenge, 43–128-character verifier). **Resource**: when given it must
   be `{PUBLIC_URL}/mcp` (`invalid_target` otherwise); grants and tokens are bound to it.
-- **Scopes**: `cosmos:read` (every read tool), `cosmos:comment` (`post_comment`), `offline_access` (a refresh
+- **Scopes**: `cosmos:read` (every read tool), `cosmos:comment` (`post_comment`, `add_highlight`), `offline_access` (a refresh
   token). A request without `scope` gets `cosmos:read offline_access`; `cosmos:read` is always granted;
   unknown scopes are ignored (the token response says what was granted).
 - **Tokens**: `coa_` and `cor_` plus 40 lowercase letters and digits, stored as SHA-256 hashes. Access tokens
@@ -832,13 +832,13 @@ Rules:
 ### Tools
 
 Each tool has a `title`, an `inputSchema`, an `outputSchema` and annotations: the read tools `readOnlyHint:
-true, openWorldHint: false`; `post_comment` `readOnlyHint: false, destructiveHint: false, idempotentHint:
-false`. Results are `structuredContent` plus the same JSON as text. Every item carries `url`, its cosmos page.
+true, openWorldHint: false`; `post_comment` and `add_highlight` `readOnlyHint: false, destructiveHint: false,
+idempotentHint: false`. Results are `structuredContent` plus the same JSON as text. Every item carries `url`, its cosmos page.
 Lists take an opaque `cursor` and return `next_cursor` (null on the last page). A result stays under 25,000
 characters: long message bodies and tool output are cut (`truncated: true`) and lists shrink to fit (saying
 so). An error (unknown id, missing scope, bad argument) is a tool result with `isError: true`, not a protocol
-error. `tools/list` leaves out the tools the connection has no scope for (`post_comment` without
-`cosmos:comment`); calling one anyway says which scope to allow. The registry (`cosmos.mcp.registry`: `TOOLS`,
+error. `tools/list` leaves out the tools the connection has no scope for (`post_comment` and `add_highlight`
+without `cosmos:comment`); calling one anyway says which scope to allow. The registry (`cosmos.mcp.registry`: `TOOLS`,
 `tool()`, `call_tool(ctx, name, arguments)`, `ToolContext`) is importable without MCP, for spec 05's agents.
 Cursors are not signed: one whose offsets are not integers from 0 to 2³¹−1 is "invalid cursor", and so are ids,
 seqs, PR numbers and offsets beyond that range in arguments ("invalid arguments", or "not found").
@@ -861,6 +861,8 @@ seqs, PR numbers and offsets beyond that range in arguments ("invalid arguments"
 | `get_health` | `run` | `status`, level (null while the run is not ready), flags (samples per flag) with their `severity`, sample counts, run-level `warnings`, the samples needing attention (≤50, dirty first) with `attention_total`; `comparison` against the auto baseline (`base` run, `conclusion`, `regressions` ≤50 with `regressions_total`, the comparison page's `url`), null without a baseline; `source: "stored"` |
 | `compare_runs` | `head, base?, cursor?` | `head` and `base` (run summaries with health; `base` null without a baseline), `auto`, `conclusion`, `rows` (scenario × condition with each metric's base, head, delta and `n`) with `rows_total` and `next_cursor` (later pages carry only the runs, the conclusion and the rest of the rows), `regressions` (≤50, first page) with `regressions_total`, `url`; both runs resolved through the caller's projects (another project's run is not found, or refused when the caller can open it), not ready is an error |
 | `post_comment` | `target_type, target_id, body≤8000` | the comment; needs `cosmos:comment`; secret-scanned (refused naming the pattern only); 30 an hour per OAuth grant, or per API token for a bearer API token |
+| `list_highlights` | `project?, run?, sample?, branch?, tag?, author?, scenario?, condition?, q?, confirmed?` (`true` (default), `false` or `any`), `limit≤100, cursor?` | `Highlight` items (spec 08, "v2: Researcher experience"), newest first, through `cosmos.highlights.list_highlights`; a run or sample outside the caller's projects is not found |
+| `add_highlight` | `sample, branch, seq_from, seq_to?, quote?≤2000, tags?≤12, note?≤4000` | the `Highlight`; needs `cosmos:comment`; a proposal (`via` = the app's name, `MCP` for an API token; `confirmed: false`) until a person confirms it on the web; `cosmos.highlights.create_highlight` with the blob store, so a compacted sample is restored; secret-scanned like the API (422 naming the pattern); 60 an hour per user through MCP |
 
 Health: the tools read what spec 06 stores ("v2: Run health"; `cosmos.mcp.health`, `source: "stored"`):
 `runs.health` and `samples.health`, the `health` filters as `GET /api/runs?health=` and `GET
@@ -935,8 +937,8 @@ b?)`, each a short instruction naming the tool calls to start with.
   loopback address or a private-use scheme, else `web` (Claude Code and Codex omit it).
 - The consent page is a SPA route backed by `GET/POST /api/oauth/consent`, not a server-rendered form, since the
   app's CSP has `form-action 'self'` and the redirect goes to another origin.
-- `add_highlight` is not offered yet (spec 08 adds it); nor are `server/discover` and the 2026-07-28 revision,
-  which the SDK pinned here (1.30) does not speak.
+- `server/discover` and the 2026-07-28 revision are not offered: the SDK pinned here (1.30) does not speak
+  them. (`add_highlight` and `list_highlights` came with spec 08b.)
 - `list_comments` returns `via` but no `mentions` (there are none yet).
 - The rate limit is kept per process, so with several `serve` processes the real limit is a multiple.
 
@@ -1145,8 +1147,8 @@ site admins triage every report in one inbox and can turn one into a GitHub issu
   feedback_status new|triaged|planned|done|wontfix default new, admin_note text null, github_issue_url text
   null, reporter_unread bool default false, created_at, updated_at)`; indexes on `project_id` and
   `(user_id, created_at)`. `reporter_unread` is set when a site admin changes the status and cleared when the
-  reporter marks it read: it stands in for the notification bell of [`specs/08`](specs/08-researcher-ux.md)
-  until that exists.
+  reporter marks it read; the notification bell of [`specs/08`](specs/08-researcher-ux.md) is the main way
+  reporters hear of it now (a `feedback_status` notification), and the My feedback count stays.
 - `project_id` is the context's project only when the reporter can open it (else null; the context keeps
   what was sent). Screenshots are blobs like run files (deduplicated by sha256, their bytes secret-scanned and
   `scanned_at` set); `cosmos compact` keeps blobs a report uses.
@@ -1206,9 +1208,10 @@ PNG at the device pixel ratio (at most 2, retried at 1 when over 5 MB), shown as
   `context: the page details contain a secret matching pattern X; …`), and so are the screenshot's bytes
   (422). A secret shown on screen is pixels no text scan reads, so the screenshot is never forwarded anywhere.
 - 10 reports per user per rolling hour (429 with `Retry-After`).
-- A status change sets the report's `unread` for its reporter and calls the status notifier when one is
-  installed (`cosmos.feedback.set_status_notifier`, for spec 08's bell), unless the reporter is the site admin
-  who made the change.
+- A status change sets the report's `unread` for its reporter and calls the status notifier
+  (`cosmos.feedback.set_status_notifier`; `create_app` installs `notifications.feedback_status_changed`, a
+  `feedback_status` notification for the reporter, see "v2: Researcher experience"), unless the reporter is the
+  site admin who made the change.
 - `/api/me` adds `version` (the server's, the same field "v2: Distribution" adds with `min_cli`),
   `feedback_updates` (the caller's `unread` reports) and `new_feedback` (reports still `new`; site admins only,
   else null).
@@ -1427,7 +1430,8 @@ This changes design.md's v1 "no public share links".
   branch a branch link does not reach) is plain text. The run's Health panel and the sample's Health block
   are shown without "Compare with baseline", "Rules" or the interventions page (a sample's flagged ops are
   listed as far as the link reads them), and a shared page has no Feedback button (nor collects errors for
-  one). A path outside the scope says "This page is not part of
+  one), no notification bell, and no highlights (no marks, margin marks, highlight buttons, floating Highlight
+  button or Highlights block: no shared endpoint returns them). A path outside the scope says "This page is not part of
   the shared link."; a link that does not open says "This link is no longer available."
 - Mock mode serves `/s/css_demo0001_0123456789abcdefghijklmnopqrstuv` (the rich sample with comments) and the
   share-link endpoints.
@@ -1993,16 +1997,22 @@ only that project's.
   time: not on a reindex or a retry that succeeds later, and also when the worker's stale-job check fails it
   after its job killed MAX_ATTEMPTS workers; `{run_slug, run_name, status, samples, error}`);
   `highlight_confirmed` (`{highlight_id, confirmed_by, sample_id, where, tags}`); `saved_search`
-  (`{search_id, name, run_slug, run_name, hits, mode}`). Never the author of the comment or the confirmation,
-  and only people who can open the project. `regression` (spec 06) and `feedback_status` (spec 07) are kinds,
-  preferences and email lines already; their senders call `notify` (and `post_webhook` for a regression).
+  (`{search_id, name, run_slug, run_name, hits, mode}`); `regression` (spec 06: a run you uploaded, when it is
+  first ready, has `fail` or `notice` regressions against its auto baseline, `cosmos.health.comparison`;
+  `{run_slug, run_name, summary, conclusion, regressions, base_slug}`, `summary` like `2 regressions vs main
+  (1 failing): dirty_rate 0 → 0.333 in arithmetic / alpha`, linking `/runs/<slug>/compare`; a comparison that
+  fails is logged and the run is still announced); `feedback_status` (spec 07: a site admin changed the status
+  of your feedback report; about no project, `{feedback_id, status, old_status, kind, title}` with the first line
+  of your report as `title`, linking `/settings/feedback`; installed by `create_app` through
+  `cosmos.feedback.set_status_notifier`). Never the author of the comment or the confirmation, and only people
+  who can open the project. CI bot users (`<owner>/<repo>[ci]`, spec 02) get no notifications and no email:
+  `notify` records nothing for them, so a CI upload's run is announced to the chat webhook only.
 - **Project chat webhook**: `settings.notify_webhook_url` (https, `^https://[^\s/@]+/\S*$`, ≤500), set and
   seen by project admins only (others read `null`). When a run is first ready or failed the worker POSTs
-  `{"text": ...}` (`{"content": ...}` to Discord) with `cosmos: run <name> is ready (<n> samples): <url>` or
-  `... failed: <url>`; user text is escaped (no `<...>` links, no `@` pings). Best effort, 10 s timeout, no
-  redirects, and only when every address the host resolves to is public (no loopback, private or link-local
-  addresses); failures are logged without the URL. `cosmos.notifications.run_webhook_text(settings, run,
-  health)` adds the health when spec 06 passes it.
+  `{"text": ...}` (`{"content": ...}` to Discord) with `cosmos: run <name> is ready (<n> samples, <health
+  level>[; <regression summary>]): <url>` or `... failed: <url>`; user text is escaped (no `<...>` links, no
+  `@` pings). Best effort, 10 s timeout, no redirects, and only when every address the host resolves to is
+  public (no loopback, private or link-local addresses); failures are logged without the URL.
 - **Email** (optional, `COSMOS_SMTP_URL` and `COSMOS_MAIL_FROM`): the worker runs `send_due_mail` every minute.
   Unread mentions from the last hour go out at once, one email per user per pass; everything else the user
   wants by email (mentions older than an hour included) waits for one digest a day, sent after
@@ -2111,9 +2121,9 @@ Changed:
 
 ### Seams for the other wave 2 specs
 
-- Spec 04 (MCP): `add_highlight` calls `create_highlight(..., via=<client name>)` (or `agent_id=` for an
-  agent's own token, and `store=`, `max_log_bytes=` so a compacted sample is restored rather than a 409) with
-  scope `cosmos:comment`; `list_highlights` calls `list_highlights` and `highlight_json`.
+- Spec 04 (MCP), wired: `add_highlight` calls `create_highlight(..., via=<client name>, store=,
+  max_log_bytes=)` with scope `cosmos:comment`; `list_highlights` calls `list_highlights` and `highlight_json`
+  (see "v2: MCP server", Tools). Spec 05's agents pass `agent_id=` through their own `ToolContext`.
 - Spec 08a (reading tools): a comment on a range (`target_type` `range`, `<sample>:<branch>:<from>-<to>`)
   notifies like a message comment: `where` is `<cell> · <branch> #<from>–<to>` and the link
   `...#msg-<from>-<to>` (`links.message_path(..., seq_to=)`); any target shape `comment_place` does not know
@@ -2123,10 +2133,12 @@ Changed:
 - Spec 05 (agents): `highlights.agent_handles(db, ids)` returns `{}` until the `agents` table exists; it should
   read `agents.handle` there, and add the foreign key on `highlights.author_agent_id`. Mentions of an agent
   (`@triage`) extend `notifications.comment_posted`.
-- Spec 06 (health): a regression calls `notify(db, uploader_id, project_id, "regression", {run_slug,
-  run_name, summary}, run_path(slug))` and `post_webhook(project, run_webhook_text(settings, run, health))`.
-- Spec 07 (feedback): a status change calls `notify(db, user_id, project_id or None, "feedback_status",
-  {status, title}, <feedback page>)`.
+- Spec 06 (health), wired: `notifications.run_finished` compares a first-ready run with its auto baseline
+  (`run_regressions`) and sends `regression` and the chat message with the health (above).
+- Spec 07 (feedback), wired: `notifications.feedback_status_changed` is the status notifier (above).
+- Spec 09 (share links): shared pages show no highlights, highlight buttons, bell or saved searches, and no
+  shared endpoint returns highlights; a share token opens none of these endpoints.
+- Spec 02 (GitHub App): CI bot users get no notifications or emails (above).
 
 Deploy: run the migration; nothing needs a reindex. Email is optional (`COSMOS_SMTP_URL` and
 `COSMOS_MAIL_FROM`; without them the email preferences are hidden and nothing is sent).

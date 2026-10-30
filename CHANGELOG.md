@@ -37,6 +37,18 @@ v2 turns cosmos from one team's server into something any lab can install and ru
 - **Feedback** ([spec 07](docs/specs/07-feedback.md)): a Feedback button on every page sends a bug, an idea
   or a question with the page details the sender chose and an optional screenshot; **My feedback** for the
   sender and **Admin → Feedback** for site admins, with optional GitHub issues.
+- **Highlights, notifications and saved searches** ([spec 08](docs/specs/08-researcher-ux.md), parts 8.3, 8.7
+  and 8.8):
+  - highlights: select text in a transcript (or press a message's highlight button) to save a quote with tags
+    and a note; the project's **Highlights** board filters, groups and exports them as Markdown, CSV or JSON
+    lines; each project has a tag vocabulary (Settings → **Tags**); agents propose highlights over MCP
+    (`add_highlight`, `list_highlights`) and a person confirms them;
+  - notifications: a bell in the header and `/inbox` for mentions, replies, your runs being ready or failing,
+    their regressions against the baseline, your feedback's status, confirmed highlights and saved-search
+    hits; per-kind web and email choices on **Notification settings**; optional email (mentions within a
+    minute, the rest in a daily digest) and a per-project Slack or Discord webhook with each run's health;
+  - search: filters (scenario, condition, author, agent, kind), an Interventions mode, and saved searches that
+    can notify you about new runs.
 - **Share links** ([spec 09](docs/specs/09-share-links.md)): opt-in, expiring, read-only links to a run,
   sample, branch or range of a transcript for people without an account, at `/s/<token>`; project admins turn
   sharing on and set the longest lifetime.
@@ -64,7 +76,7 @@ v2 turns cosmos from one team's server into something any lab can install and ru
 ### Deploy notes
 
 - Migrations `0005_projects`, `0006_ingest_adapters`, `0007_github_app`, `0008_oauth_mcp`, `0009_health`,
-  `0010_feedback`, `0011_share_links` and `0012_site_secrets` run on start. `0005` reads `COSMOS_ACCESS_REPO`,
+  `0010_feedback`, `0011_share_links`, `0012_site_secrets` and `0013_researcher_ux` run on start. `0005` reads `COSMOS_ACCESS_REPO`,
   `COSMOS_ALLOWED_LOGINS` and `COSMOS_ADMIN_LOGINS`, so keep them set as before when it runs.
 - Run `cosmos reindex` once after the upgrade, so existing runs get adapters, facets, panels, metrics, store
   keys and agent conversations (and the scorer facets the health flags read). Then `cosmos health --all` fills
@@ -79,6 +91,9 @@ v2 turns cosmos from one team's server into something any lab can install and ru
   - feedback: `COSMOS_FEEDBACK_REPO` and `COSMOS_FEEDBACK_AUTO_ISSUE` (GitHub issues need the GitHub App
     installed on that repository with Issues write);
   - share links: `COSMOS_SHARE_RATE_PER_MINUTE` (default 120 per client IP, per server process);
+  - notification emails: `COSMOS_SMTP_URL` and `COSMOS_MAIL_FROM` (both needed; without them nothing is
+    emailed) and `COSMOS_MAIL_DIGEST_HOUR` (default 7, UTC). Users' addresses fill in from their public GitHub
+    email at their next sign-in, and they can change them on **Notification settings**;
   - the GitHub App: `COSMOS_GITHUB_AUTH` (`app` when an App id is set, else `oauth`), `COSMOS_GITHUB_APP_ID`,
     `COSMOS_GITHUB_APP_SLUG`, `COSMOS_GITHUB_APP_PRIVATE_KEY` (or `_FILE`), `COSMOS_GITHUB_WEBHOOK_SECRET`,
     `COSMOS_OIDC_AUDIENCE` and `COSMOS_OIDC_ISSUER`; `COSMOS_GITHUB_CLIENT_ID` and `_SECRET` become the

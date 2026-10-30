@@ -363,8 +363,9 @@ git checkout reads the commit itself; for an image built without `.git`, set `CO
 ## Notifications
 
 Everyone gets notifications in the app (the bell in the header and `/inbox`): mentions (`@login` in a
-comment), replies in threads they wrote in, their runs becoming ready or failing, their highlights being
-confirmed and new hits of saved searches. Each person chooses what they get on **Notification settings**.
+comment), replies in threads they wrote in, their runs becoming ready or failing, regressions of their runs
+against the baseline, status changes of their feedback reports, their highlights being confirmed and new hits
+of saved searches. Each person chooses what they get on **Notification settings**. CI bot users get none.
 
 Email is optional. Set `COSMOS_SMTP_URL` (`smtps://user:password@smtp.example.org:465` for implicit TLS, or
 `smtp://user:password@smtp.example.org:587` for STARTTLS) and `COSMOS_MAIL_FROM` (`cosmos
@@ -378,8 +379,8 @@ through a linked repository is emailed about that project only after their acces
 password is never logged; cosmos refuses to send it over a connection without TLS.
 
 A project admin can also set a Slack or Discord incoming webhook under **Settings → General → Chat
-notifications**: cosmos posts there when a run of the project is ready or fails to parse. Only public https
-hosts are called.
+notifications**: cosmos posts there when a run of the project is ready (with its health and its regressions
+against the baseline) or fails to parse. Only public https hosts are called.
 
 ## Configuration
 

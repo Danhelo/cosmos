@@ -249,6 +249,18 @@ still being typed with Ctrl+Enter); the extra checks 25 passed. What changed:
   marks' order; Ctrl/Cmd+Enter keeps a tag still being typed; the `h` listener uses spec 08a's
   `cosmos:highlight` event and, without a selection, highlights the message it names.
 
+Merged into the v2 branch on 2026-10-30, after specs 01 to 04, 06, 07, 09 and 10, with `0013_researcher_ux`
+re-chained after `0012_site_secrets`. Wired at the merge, each with tests: the MCP tools `add_highlight` (a
+proposal named by the app, `cosmos:comment`) and `list_highlights` (read-only), another project's sample
+refused by both; `regression` notifications and the chat message with the run's health when a run's first
+comparison with its auto baseline has regressions; `feedback_status` notifications from spec 07's status
+notifier; no notifications or emails for CI bot users; no highlights, bell or saved searches on shared pages,
+and no shared endpoint that returns highlights. A merge bug found by the tests: `create_highlight` called
+`get_branch` without the caller that spec 09 added. Checked with `pytest` (920 passed), web lint, vitest
+(201 tests, 21 files), `build` and `build:mock`. `smoke_stack.py` and `browser_check.cjs` carry the new checks
+(the MCP highlight tools, the reporter's bell, share links without highlights); they run with the end-to-end
+pass of the merged branch, a later step.
+
 ## v2: Projects
 
 [`docs/specs/01-projects.md`](specs/01-projects.md), checked on 2026-10-29 (contract in SPEC.md, "v2:
@@ -705,9 +717,9 @@ now starts with its literal and is searched separately (0.16 s for the mockrun's
   project that no longer exists stays in an error message (paths and queries that name a project are hidden
   whatever the name), and a slug that is also a common word (`default`, `main`) is hidden in error texts
   wherever it stands alone.
-- Feedback (v2): reporters learn of a status change on **My feedback** (the user menu's count and the dot on
-  the avatar); the bell of spec 08 does not exist yet (`cosmos.feedback.set_status_notifier` is its seam), and
-  the `?` help overlay that should list the Feedback button is spec 08's too.
+- Feedback (v2): reporters learn of a status change in the bell (a `feedback_status` notification, emailed in
+  the daily digest when email is on) and on **My feedback** (the user menu's count and the dot on the avatar),
+  which stays as a second way. The `?` help overlay that should list the Feedback button is spec 08a's.
 - Feedback (v2): the screenshot is drawn from the page's DOM by `html-to-image`, not captured by the browser:
   images from other origins (GitHub avatars) are left out, a sticky header scrolled out of view is not in it,
   and a long transcript takes a moment, since every element's computed style is copied. It shows the visible
@@ -734,10 +746,11 @@ now starts with its literal and is searched separately (0.16 s for the mockrun's
   resolves only to public addresses, then httpx resolves it again to connect, so a host whose DNS answer
   changes in between (DNS rebinding) could still reach an internal address once; the request is a POST of a
   run's name and link, with no redirects followed and no response read.
-- Researcher experience (v2): `regression` and `feedback_status` notifications exist as kinds, preferences and
-  email lines, but nothing sends them until specs 06 and 07 call `notifications.notify`; agent-proposed
-  highlights show `agent-<id>` until spec 05's `agents` table gives `agent_handles` a handle; the MCP tools
-  `add_highlight` and `list_highlights` are spec 04's to wire to `cosmos.highlights`.
+- Researcher experience (v2): agent-proposed highlights show `agent-<id>` until spec 05's `agents` table gives
+  `agent_handles` a handle. A `regression` notification goes to the run's uploader only, so a CI upload (whose
+  uploader is the repository's bot user, which gets no notifications) announces its regressions to the chat
+  webhook and the GitHub check run, not to the person who pushed. The regression check compares a run once,
+  when it is first ready: a later change of the health rules or the baseline sends nothing.
 - Researcher experience (v2): a run is announced (uploader notification, chat webhook, saved searches) once,
   when it is first ready or first fails. A reindex of a failed run that fails on a storage error, is retried
   and fails again (or whose job kills MAX_ATTEMPTS workers) announces the failure a second time.
