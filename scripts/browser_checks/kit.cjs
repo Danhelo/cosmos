@@ -8,8 +8,11 @@
 //   popover and menu open, every dialog's radius (10px), shadow (--shadow-overlay) and ::backdrop (--scrim),
 //   Esc closing it with focus back on its trigger, a bottom sheet under 720px, the filter bar's phone sheet, a
 //   2px focus outline on a button, link, tab, FilterChip and menu item, the touch heights under
-//   (hover: none), the toasts (three at most, the dropped one's timer cleared), and contrast.cjs's audit
-//   with zero failures. It saves kit-<config>.png. Without a mock build these are skipped, with a note.
+//   (hover: none) (buttons, chips, segments, facets and the saved searches' icon buttons), the overflow menu
+//   from the keyboard (Enter opens it on its first item, ArrowDown moves on, Esc returns to the button,
+//   ArrowUp opens it on its last item), the toasts (three at most, the dropped one's timer cleared), and
+//   contrast.cjs's audit with zero failures. It saves kit-<config>.png. Without a mock build these are
+//   skipped, with a note.
 "use strict";
 
 const fs = require("node:fs");
@@ -149,9 +152,9 @@ async function gallery(context, origin, cfg, ctx, problem) {
   check(phone ? nav.list === "none" && nav.select !== "none" : nav.list !== "none" && nav.select === "none", `the section nav shows one form: ${JSON.stringify(nav)}`);
   await sideways("/dev/kit");
 
-  // touch heights: buttons 40, small buttons and chips 32
+  // touch heights: buttons 40; small buttons, chips, segments, facets and the saved searches' buttons 32
   if (await page.evaluate(() => matchMedia("(hover: none)").matches)) {
-    const short = await page.$$eval("main .btn, main .chip.filter-chip", (els) =>
+    const short = await page.$$eval("main .btn, main .chip.filter-chip, main .segmented button, main .pick-list button", (els) =>
       els
         .filter((el) => el.getClientRects().length && !el.closest(".devkit-menu"))
         .map((el) => ({
@@ -225,6 +228,34 @@ async function gallery(context, origin, cfg, ctx, problem) {
   };
   await popup("Popover", "main .devkit-section summary:has-text('Popover')", "main .devkit-section details.popover[open] > .popover-panel");
   await popup("OverflowMenu", "main .devkit-section summary[aria-label='More actions']", "main .devkit-section details.overflow-menu[open] [role=menu]");
+
+  // the overflow menu from the keyboard: focus moves into the menu when it opens, Esc brings it back
+  const menuButton = page.locator("main .devkit-section summary[aria-label='More actions']").first();
+  const focused = () =>
+    page.evaluate(() => {
+      const el = document.activeElement;
+      const items = [...(el?.closest("[role=menu]")?.querySelectorAll("[role=menuitem]:not(:disabled):not([aria-disabled=true])") ?? [])];
+      return { role: el?.getAttribute("role") ?? el?.tagName.toLowerCase(), index: items.indexOf(el), count: items.length, open: !!document.querySelector("details.overflow-menu[open]") };
+    });
+  const settle = () => page.waitForTimeout(150);
+  await menuButton.focus();
+  await page.keyboard.press("Enter");
+  await settle();
+  const onOpen = await focused();
+  check(onOpen.open && onOpen.role === "menuitem" && onOpen.index === 0, `OverflowMenu: Enter opens it with focus on the first item (${JSON.stringify(onOpen)})`);
+  await page.keyboard.press("ArrowDown");
+  const moved = await focused();
+  check(moved.role === "menuitem" && moved.index === 1, `OverflowMenu: ArrowDown moves to the next item (${JSON.stringify(moved)})`);
+  await page.keyboard.press("Escape");
+  await settle();
+  const closed = await page.evaluate(() => ({ open: !!document.querySelector("details.overflow-menu[open]"), summary: document.activeElement?.tagName.toLowerCase() }));
+  check(!closed.open && closed.summary === "summary", `OverflowMenu: Esc closes it with focus back on its button (${JSON.stringify(closed)})`);
+  await page.keyboard.press("ArrowUp");
+  await settle();
+  const fromEnd = await focused();
+  check(fromEnd.open && fromEnd.role === "menuitem" && fromEnd.index === fromEnd.count - 1, `OverflowMenu: ArrowUp on its button opens it on the last item (${JSON.stringify(fromEnd)})`);
+  await page.keyboard.press("Escape");
+  await settle();
   if (!phone) await popup("More filters", "main .filter-bar summary:has-text('More filters')", "main .filter-bar details.popover[open] > .popover-panel");
 
   // toasts: four in a row keep three, and the dropped one's timer is cleared at once

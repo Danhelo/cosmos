@@ -76,10 +76,11 @@ export function Menu({ items, onClose, label, className }: { items: MenuEntry[];
   );
 }
 
-/** The "⋯" button of a header or a row: an icon-only button that opens a Menu. */
+/** The "⋯" button of a header or a row: an icon-only button that opens a Menu (focus moves to its first item;
+ * ArrowDown or ArrowUp on the button opens it at the first or the last item; Escape returns to the button). */
 export function OverflowMenu({ items, label = "More actions", className }: { items: MenuEntry[]; /** The button's and the menu's accessible name. */ label?: string; className?: string }) {
   return (
-    <Popover label={<Icon name="more" />} ariaLabel={label} title={label} className={cx("overflow-menu", className)} panelClassName="overflow-menu-panel">
+    <Popover label={<Icon name="more" />} ariaLabel={label} title={label} className={cx("overflow-menu", className)} panelClassName="overflow-menu-panel" menu>
       {(close) => <Menu items={items} onClose={close} label={label} />}
     </Popover>
   );
