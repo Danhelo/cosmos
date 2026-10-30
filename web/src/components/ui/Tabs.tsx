@@ -19,7 +19,14 @@ export type TabItem<T extends string = string> = {
 export function Tabs<T extends string>({ items, value, onChange, label, panelId, className }: { items: TabItem<T>[]; value?: T; onChange?: (id: T) => void; /** The list's accessible name. */ label: string; /** Button tabs: the id prefix of their panels (`${panelId}-${id}`). */ panelId?: string; className?: string }) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    ref.current?.querySelector<HTMLElement>(".active")?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+    // scroll the strip only, never the page (scrollIntoView would move every scrolling ancestor)
+    const strip = ref.current;
+    const active = strip?.querySelector<HTMLElement>(".active");
+    if (!strip || !active) return;
+    const s = strip.getBoundingClientRect();
+    const a = active.getBoundingClientRect();
+    if (a.left < s.left) strip.scrollLeft -= s.left - a.left;
+    else if (a.right > s.right) strip.scrollLeft += a.right - s.right;
   }, [value]);
   const asLinks = items.every((t) => t.to !== undefined);
   const onKey = (event: KeyboardEvent<HTMLDivElement>) => {

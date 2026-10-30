@@ -27,8 +27,8 @@ export function Crumbs({ items, className }: { items: Crumb[]; className?: strin
 }
 
 /**
- * The top of a page: crumbs, the title row (h1, inline badges, a pin toggle, then at most two actions and an
- * overflow menu at the right), a muted meta line and an optional tabs row.
+ * The top of a page: crumbs, the h1 with its inline badges and a muted meta line on the left; the pin toggle,
+ * at most two actions and an overflow menu on the right; an optional tabs row below.
  */
 export function PageHeader({ crumbs, title, badges, pin, actions, overflow, meta, tabs, className }: {
   crumbs?: Crumb[];
@@ -49,31 +49,31 @@ export function PageHeader({ crumbs, title, badges, pin, actions, overflow, meta
   const items = (meta ?? []).filter((m) => m !== null && m !== undefined && m !== false && m !== "");
   return (
     <header className={cx("page-head", "page-header", className)}>
-      {crumbs?.length ? <Crumbs items={crumbs} /> : null}
-      <div className="page-header-row">
+      <div className="page-header-main">
+        {crumbs?.length ? <Crumbs items={crumbs} /> : null}
         <h1>
           {title}
           {badges}
         </h1>
-        {pin}
-        {actions || overflow ? (
-          <div className="head-actions push">
-            {actions}
-            {overflow}
-          </div>
+        {items.length ? (
+          <p className="page-header-meta small muted">
+            {items.map((m, i) => (
+              <Fragment key={i}>
+                {i ? " · " : null}
+                {m}
+              </Fragment>
+            ))}
+          </p>
         ) : null}
       </div>
-      {items.length ? (
-        <p className="page-header-meta small muted">
-          {items.map((m, i) => (
-            <Fragment key={i}>
-              {i ? " · " : null}
-              {m}
-            </Fragment>
-          ))}
-        </p>
+      {pin || actions || overflow ? (
+        <div className="head-actions">
+          {pin}
+          {actions}
+          {overflow}
+        </div>
       ) : null}
-      {tabs}
+      {tabs ? <div className="page-header-tabs">{tabs}</div> : null}
     </header>
   );
 }
