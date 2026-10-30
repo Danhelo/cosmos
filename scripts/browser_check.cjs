@@ -1692,7 +1692,8 @@ function healthPages(ids) {
     ["runs", `/p/${ids.project}`, "table.table tbody tr"],
     ["run-rollback", `/runs/${ids.roll}`, ".health-panel .flag-row"],
     ["run-swarm", `/runs/${ids.swarm}`, ".health-panel .flag-row"],
-    ["sample-rollback", `/samples/${ids.rollSample}`, ".outcome-strip a.outcome-flag"],
+    // the outcome strip's flags; on phones the health banner (the strip leaves the health out there)
+    ["sample-rollback", `/samples/${ids.rollSample}`, ".outcome-strip a.outcome-flag, .rail-bar .health-banner"],
     ["compare-rollback", `/runs/${ids.roll}/compare`, ".verdict"],
     ["compare-named", `/runs/${ids.roll}/compare?base=${ids.mock}&cells=all`, ".compare-table tbody tr"],
     ...(ids.regressed ? [["compare-regression", `/runs/${ids.regressed}/compare`, ".regression"]] : []),

@@ -1,12 +1,13 @@
 // UI refresh checks for the reading pages (package C): the sample page, transcript, branches, diff, timeline,
-// exposure, highlights and shared pages; the first message above the fold on phones, the keyboard overlay.
+// exposure, highlights and shared pages; the transcript above the fold on phones, the dialogs.
 // browser_check.cjs calls run() once per configuration.
 "use strict";
 
 const path = require("node:path");
 
-/** On phones the first transcript message starts within this many pixels of the top (docs/ui.md). */
-const PHONE_FIRST_MESSAGE = 520;
+/** On phones the transcript's first row (a message, or an auditor event before the first message) starts
+ * within this many pixels of the top of the page (docs/ui.md). */
+const PHONE_FIRST_ROW = 520;
 
 async function settle(page, selector) {
   await page.waitForLoadState("networkidle");
@@ -17,11 +18,14 @@ async function settle(page, selector) {
 
 const sideways = (page) => page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
 
-/** The first transcript message's top, with the page scrolled to its top. */
-async function firstMessageTop(page) {
+/** The top of the transcript's first row, with the page scrolled to its top. */
+async function firstRowTop(page) {
   await page.evaluate(() => window.scrollTo(0, 0));
   await page.waitForTimeout(100);
-  return page.evaluate(() => Math.round(document.querySelector(".vrow[id^=msg-]")?.getBoundingClientRect().top ?? -1));
+  return page.evaluate(() => {
+    const tops = [...document.querySelectorAll(".vlist .vrow")].map((row) => row.getBoundingClientRect().top);
+    return tops.length ? Math.round(Math.min(...tops)) : -1;
+  });
 }
 
 /** What has keyboard focus, for a message. */
@@ -69,7 +73,7 @@ async function run(page, cfg, ctx) {
   const desk = cfg.viewport.width > 1100;
   const sample = `${base}/samples/${ids.rollSample}?branch=branch-1`;
 
-  // --- on phones the first message is on the first screen
+  // --- on phones the transcript starts on the first screen
   if (phone) {
     const pages = [
       ["transcript-rollback", sample],
@@ -79,8 +83,8 @@ async function run(page, cfg, ctx) {
     for (const [label, url] of pages) {
       await page.goto(url);
       await settle(page, ".vrow[id^=msg-]");
-      const top = await firstMessageTop(page);
-      if (top < 0 || top > PHONE_FIRST_MESSAGE) problems.push(`reading@${name}: ${label}'s first message starts at ${top}px (at most ${PHONE_FIRST_MESSAGE})`);
+      const top = await firstRowTop(page);
+      if (top < 0 || top > PHONE_FIRST_ROW) problems.push(`reading@${name}: ${label}'s transcript starts at ${top}px (at most ${PHONE_FIRST_ROW})`);
     }
     // the shared page, as someone without an account sees it
     if (ids.share?.sample?.token) {
@@ -90,8 +94,8 @@ async function run(page, cfg, ctx) {
         const shared = await context.newPage();
         await shared.goto(`${base}/s/${ids.share.sample.token}`);
         await settle(shared, ".vrow[id^=msg-]");
-        const top = await firstMessageTop(shared);
-        if (top < 0 || top > PHONE_FIRST_MESSAGE) problems.push(`reading@${name}: shared-sample's first message starts at ${top}px (at most ${PHONE_FIRST_MESSAGE})`);
+        const top = await firstRowTop(shared);
+        if (top < 0 || top > PHONE_FIRST_ROW) problems.push(`reading@${name}: shared-sample's transcript starts at ${top}px (at most ${PHONE_FIRST_ROW})`);
       } finally {
         await context.close();
       }

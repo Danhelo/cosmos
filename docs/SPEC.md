@@ -2814,4 +2814,5 @@ Step C1 (the sample page and its transcript; no API change):
 - **Copy.** The author that is the auditor writing as an agent reads "auditor, writing as an agent" (amber);
   "What the auditor saw" and "Op payload" on op cards; Notes with no comments says "Press c on a message, or
   Shift-click a second # to comment on a range."
-- On a 390×844 phone the first message starts within 520px of the top of the sample page and the shared page.
+- On a 390×844 phone the transcript (its first row: a message, or an auditor event before the first message)
+  starts within 520px of the top of the sample page and of the shared page.
