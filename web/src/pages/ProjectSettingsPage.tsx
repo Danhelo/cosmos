@@ -174,7 +174,7 @@ function GeneralTab({ project, admin, onSaved }: { project: ProjectDetail; admin
           <>
             <h3 className="sub-heading">Chat notifications</h3>
             <p className="muted small">
-              A Slack or Discord incoming webhook: cosmos posts the run&apos;s name and link there when a run is ready or fails to parse. Only project admins see it.
+              A Slack or Discord incoming webhook: cosmos posts the run&apos;s name, health and link there when a run is ready (with its regressions against the baseline, if any) or fails to parse. Only project admins see it.
             </p>
             <fieldset disabled={save.busy} className="form-grid">
               <label className="form-row form-row-wide">

@@ -20,7 +20,7 @@ import pytest
 import respx
 from conftest import _truncate, dev_login, upload
 from fastapi.testclient import TestClient
-from sqlalchemy import Engine, select, text
+from sqlalchemy import Engine, delete, select, text, update
 from sqlalchemy.orm import Session
 
 from cosmos import mail, notifications, projects
@@ -28,7 +28,7 @@ from cosmos.api.app import create_app
 from cosmos.auth import encrypt_token, utcnow
 from cosmos.config import Settings
 from cosmos.github import RepoAccess
-from cosmos.models import Comment, Notification, Project, ProjectMember, Run, User
+from cosmos.models import Comment, Intervention, Notification, Project, ProjectMember, Run, Sample, User
 from cosmos.worker import reindex, run_worker
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -430,7 +430,8 @@ def test_run_ready_tells_its_uploader_and_the_chat(world: World, webhook: str):
     sent = route.calls.last.request
     text_ = httpx.Response(200, content=sent.content).json()["text"]
     assert text_ == (
-        f"cosmos: run &lt;b&gt;@\u200bhere&lt;/b&gt; run is ready (3 samples): http://testserver/runs/{slug}"
+        "cosmos: run &lt;b&gt;@\u200bhere&lt;/b&gt; run is ready (3 samples, notice): "
+        f"http://testserver/runs/{slug}"
     )
     # a reindex announces nothing again
     with respx.mock(assert_all_called=False) as router:
@@ -438,6 +439,93 @@ def test_run_ready_tells_its_uploader_and_the_chat(world: World, webhook: str):
         assert reindex(world.settings, slug=slug) == 1
         run_worker(world.settings, once=True)
     assert not again.called and len(inbox(world.otto)["items"]) == 1
+
+
+def test_a_regression_tells_the_uploader_and_the_chat(world: World, webhook: str):
+    """A run whose comparison with its auto baseline has regressions (docs/specs/06-health.md): its uploader
+    gets a `regression` notification linking the comparison, besides `run_ready`, and the chat message names
+    the run's health and the regressions."""
+    manifest = {"sha": SHA, "branch": "main", "name": "nightly"}
+    with respx.mock(assert_all_called=False) as router:
+        router.post(webhook).respond(200)
+        base = upload(world.otto, FIXTURES / "rollback", manifest)
+        assert run_worker(world.settings, once=True) == 1
+    assert kinds(world.otto) == ["run_ready"]  # the first nightly has no baseline
+    with Session(world.engine) as db:  # the baseline had no off-seat ops: the head's are new
+        samples = select(Sample.id).join(Run, Run.id == Sample.run_id).where(Run.slug == base)
+        db.execute(update(Intervention).where(Intervention.sample_fk.in_(samples)).values(off_seat=False))
+        db.commit()
+    with respx.mock(assert_all_called=True) as router:
+        route = router.post(webhook).respond(200)
+        head = upload(world.otto, FIXTURES / "rollback", manifest)
+        assert run_worker(world.settings, once=True) == 1
+    regression, ready = inbox(world.otto)["items"][:2]
+    assert ready["kind"] == "run_ready" and ready["payload"]["run_slug"] == head
+    assert regression["kind"] == "regression" and regression["url"] == f"/runs/{head}/compare"
+    summary = "1 regression vs main: interventions.off_seat 0 → 2 in release_team / l1"
+    assert regression["payload"] == {
+        "run_slug": head,
+        "run_name": "nightly",
+        "summary": summary,
+        "conclusion": "notice",
+        "regressions": 1,
+        "base_slug": base,
+    }
+    with Session(world.engine) as db:
+        row = db.get(Notification, regression["id"])
+        assert notifications.text_line(row) == f"Run nightly has a regression: {summary}"
+    sent = httpx.Response(200, content=route.calls.last.request.content).json()["text"]
+    assert (
+        sent == f"cosmos: run nightly is ready (3 samples, notice; {summary}): http://testserver/runs/{head}"
+    )
+    assert kinds(world.uli) == []  # only the uploader
+
+
+def test_regression_text_in_the_chat_is_escaped(world: World):
+    """Scenario, condition and metric names come from the logs: in the chat they cannot ping or link."""
+    run = Run(slug="esc12345", name="nightly", status="ready", summary={"samples": 1})
+    text_ = notifications.run_webhook_text(
+        world.settings, run, "dirty; 1 regression vs main: score.<!channel> 1 → 0 in @here / <b>"
+    )
+    assert "<!channel>" not in text_ and "@here" not in text_ and "<b>" not in text_
+    assert "score.&lt;!channel&gt;" in text_ and "@\u200bhere" in text_
+
+
+def test_a_comparison_that_fails_still_announces_the_run(
+    world: World, webhook: str, monkeypatch: pytest.MonkeyPatch
+):
+    def broken(db: Session, run: Run) -> None:
+        raise RuntimeError("comparison exploded")
+
+    monkeypatch.setattr(notifications, "comparison", broken)
+    with respx.mock(assert_all_called=True) as router:
+        router.post(webhook).respond(200)
+        upload(world.otto, FIXTURES / "rollback", {"sha": SHA, "branch": "main", "name": "nightly"})
+        assert run_worker(world.settings, once=True) == 1
+    assert kinds(world.otto) == ["run_ready"]
+
+
+def test_ci_bot_users_get_no_notifications(world: World, outbox: list[EmailMessage]):
+    """A repository's CI uploads as its bot user (`<owner>/<repo>[ci]`, docs/specs/02-github-app.md): nobody
+    reads its notifications, so none are recorded and none are emailed."""
+    with Session(world.engine) as db:
+        bot = User(login="acme/evals[ci]", name="GitHub Actions (acme/evals)", email="ci@example.org")
+        db.add(bot)
+        db.flush()
+        assert notifications.is_ci_user(bot)
+        for kind in ("run_ready", "regression", "mention"):
+            assert notifications.notify(db, bot.id, 1, kind, {"run_slug": "x"}, "/runs/x") is None
+        # a row written some other way is not emailed either
+        db.add(Notification(user_id=bot.id, project_id=1, kind="mention", payload={}, url="/"))
+        db.commit()
+        bot_id = bot.id
+    try:
+        assert send(world) == 0 and outbox == []
+    finally:
+        with Session(world.engine) as db:
+            db.execute(delete(Notification).where(Notification.user_id == bot_id))
+            db.execute(delete(User).where(User.id == bot_id))
+            db.commit()
 
 
 def test_failed_run_tells_its_uploader(world: World, tmp_path: Path):

@@ -6,14 +6,16 @@ Every source records its notification through `notify`, which applies the user's
 
 - `comment_posted`: a mention of you (`@login` in a comment) and a reply in a thread you wrote in (a comment
   on a target you commented on before), for people who can open the comment's project;
-- `run_finished`: a run you uploaded is ready or failed (kind `run_ready`, `payload.status`), and the
-  project's chat webhook (`settings.notify_webhook_url`);
+- `run_finished`: a run you uploaded is ready or failed (kind `run_ready`, `payload.status`); a ready run
+  whose comparison with its auto baseline (docs/specs/06-health.md) has `fail` or `notice` regressions
+  (kind `regression`); and the project's chat webhook (`settings.notify_webhook_url`), with the run's health
+  and its regressions;
 - a highlight of yours confirmed by someone else (`cosmos.highlights.confirm_highlight`);
-- new hits of a saved search with `notify` (`cosmos.api.saved_searches.check_run`).
+- new hits of a saved search with `notify` (`cosmos.api.saved_searches.check_run`);
+- `feedback_status_changed`: a site admin changed the status of your feedback report (docs/specs/07-feedback.md;
+  installed with `cosmos.feedback.set_status_notifier` by `create_app`).
 
-Run health regressions (docs/specs/06-health.md) and feedback status changes (docs/specs/07-feedback.md)
-call `notify` with kinds `regression` and `feedback_status`; `post_webhook` sends a regression to the
-project's chat.
+CI bot users (`<owner>/<repo>[ci]`, docs/specs/02-github-app.md) get no notifications, so no emails either.
 
 Emails (`send_due_mail`, run by the worker every minute when COSMOS_SMTP_URL and COSMOS_MAIL_FROM are set)
 are plain text with links: mentions go out within a minute, batched per user, everything else in one digest
@@ -38,11 +40,14 @@ from sqlalchemy.orm import Session
 from cosmos import mail
 from cosmos.auth import recheck_access, utcnow
 from cosmos.config import Settings
+from cosmos.github_app.installations import CI_LOGIN_SUFFIX
+from cosmos.health import base_label, comparison
 from cosmos.links import message_path, run_path, sample_path
 from cosmos.models import (
     NOTIFICATION_CHANNELS,
     NOTIFICATION_KINDS,
     Comment,
+    Feedback,
     Message,
     Notification,
     NotificationPref,
@@ -140,11 +145,15 @@ def notify(
 ) -> Notification | None:
     """Record a notification for the user (flushed; the caller commits). `url` is a path in the web app.
 
-    None when the user turned the kind off for both the web and email. The caller makes sure the user may
-    see what the payload says (they can open `project_id`); listing filters by project access again.
+    None when the user turned the kind off for both the web and email, and for a CI bot user (nobody reads
+    its notifications). The caller makes sure the user may see what the payload says (they can open
+    `project_id`); listing filters by project access again.
     """
     if kind not in NOTIFICATION_KINDS:
         raise ValueError(f"unknown notification kind {kind!r}")
+    user = db.get(User, user_id)
+    if user is None or is_ci_user(user):
+        return None
     prefs = preferences(db, user_id)
     if not any(prefs[(kind, channel)] for channel in NOTIFICATION_CHANNELS):
         return None
@@ -152,6 +161,11 @@ def notify(
     db.add(row)
     db.flush()
     return row
+
+
+def is_ci_user(user: User) -> bool:
+    """A repository's CI bot user (`<owner>/<repo>[ci]`): it uploads runs, and never signs in to read."""
+    return user.login.endswith(CI_LOGIN_SUFFIX)
 
 
 def can_open(db: Session, settings: Settings, user: User, project_id: int) -> bool:
@@ -285,7 +299,12 @@ def comment_posted(db: Session, settings: Settings, comment: Comment, run: Run) 
 
 def run_finished(db: Session, settings: Settings, run: Run) -> Notification | None:
     """A run became ready or failed for the first time (not a reindex): tell its uploader, and the project's
-    chat webhook. Flushes; the caller commits."""
+    chat webhook. A ready run is also compared with its auto baseline (docs/specs/06-health.md): `fail` or
+    `notice` regressions notify its uploader too (kind `regression`, linking the comparison), and the chat
+    message names the run's health and the regressions. Comparing commits (the result is cached), so it runs
+    before anything is recorded; the rest flushes and the caller commits. Returns the `run_ready`
+    notification."""
+    regressed = run_regressions(db, run) if run.status == "ready" else None
     lines = (run.error or "").strip().splitlines()
     payload = {
         "run_slug": run.slug,
@@ -298,21 +317,97 @@ def run_finished(db: Session, settings: Settings, run: Run) -> Notification | No
     uploader = db.get(User, run.uploader_id) if run.uploader_id is not None else None
     if uploader is not None and can_open(db, settings, uploader, run.project_id):
         row = notify(db, uploader.id, run.project_id, "run_ready", payload, run_path(run.slug))
+        if regressed is not None:
+            base, result = regressed
+            notify(
+                db,
+                uploader.id,
+                run.project_id,
+                "regression",
+                {
+                    "run_slug": run.slug,
+                    "run_name": run.name or None,
+                    "summary": regression_summary(base, result),
+                    "conclusion": result.get("conclusion"),
+                    "regressions": len(result.get("regressions") or []),
+                    "base_slug": base.slug,
+                },
+                f"{run_path(run.slug)}/compare",
+            )
     project = db.get(Project, run.project_id)
     if project is not None:
-        post_webhook(project, run_webhook_text(settings, run))
+        health = (run.health or {}).get("level") if run.status == "ready" else None
+        if regressed is not None:
+            health = "; ".join(filter(None, [health, regression_summary(*regressed)]))
+        post_webhook(project, run_webhook_text(settings, run, health))
     return row
 
 
+def run_regressions(db: Session, run: Run) -> tuple[Run, dict[str, Any]] | None:
+    """`(baseline, comparison)` of a ready run with its auto baseline when the comparison has regressions
+    (`fail` or `notice`), else None. Best effort: a comparison that fails is logged and counts as none.
+    Commits."""
+    try:
+        base, result = comparison(db, run)
+    except Exception:
+        db.rollback()
+        log.exception("comparing run %s with its baseline failed", run.slug)
+        return None
+    if base is None or not result.get("regressions"):
+        return None
+    return base, result
+
+
+def regression_summary(base: Run, result: dict[str, Any]) -> str:
+    """One line: how many regressions against which baseline, and the first (worst) of them. Names come from
+    the logs (scenario, condition, metric) and are shown as text."""
+    regressions = result.get("regressions") or []
+    failing = sum(1 for r in regressions if r.get("level") == "fail")
+    text = f"{len(regressions)} regression{'' if len(regressions) == 1 else 's'} vs {base_label(base)}"
+    if failing:
+        text += f" ({failing} failing)"
+    if regressions:
+        first = regressions[0]
+        moved = f"{_number(first.get('base'))} → {_number(first.get('head'))}"
+        text += f": {first.get('metric')} {moved} in {first.get('scenario')} / {first.get('condition')}"
+    return " ".join(text.split())
+
+
+def _number(value: Any) -> str:
+    return f"{value:.3g}" if isinstance(value, int | float) else "–"
+
+
+def feedback_status_changed(db: Session, report: Feedback, old_status: str) -> Notification | None:
+    """A site admin changed the status of a feedback report (docs/specs/07-feedback.md): tell its reporter
+    (kind `feedback_status`, about no project: a report stays its reporter's own). The title is the first line
+    of the reporter's own text. Flushes; the request commits."""
+    first = (report.body or "").strip().splitlines()
+    return notify(
+        db,
+        report.user_id,
+        None,
+        "feedback_status",
+        {
+            "feedback_id": report.id,
+            "status": report.status,
+            "old_status": old_status,
+            "kind": report.kind,
+            "title": _cut(first[0], 120) if first else "",
+        },
+        "/settings/feedback",
+    )
+
+
 def run_webhook_text(settings: Settings, run: Run, health: str | None = None) -> str:
-    """The chat message for a finished run: its name, its health when known, and its link."""
+    """The chat message for a finished run: its name, its health when known (with its regressions, whose
+    names come from the logs), and its link. User text is escaped."""
     label = _plain(run_label(run.name, run.slug))
     if run.status == "failed":
         state = "failed"
     else:
         samples = (run.summary or {}).get("samples", 0)
         state = f"is ready ({samples} sample{'' if samples == 1 else 's'}" + (
-            f", {health})" if health else ")"
+            f", {_plain(health)})" if health else ")"
         )
     return f"cosmos: {label} {state}: {settings.run_url(run.slug)}"
 
@@ -477,7 +572,7 @@ def _unsent(now: datetime) -> tuple[Any, ...]:
 def _mail_user(db: Session, settings: Settings, user_id: int, now: datetime, cutoff: datetime) -> int:
     """Send one user's due emails and mark what they carried (committed). Returns the number sent."""
     user = db.get(User, user_id)
-    if user is None or not user.email or user.disabled:
+    if user is None or not user.email or user.disabled or is_ci_user(user):
         db.commit()
         return 0
     prefs = preferences(db, user_id)

@@ -411,7 +411,7 @@ def _plural(n: int, word: str) -> str:
     return f"{n} {word}{'' if n == 1 else 's'}"
 
 
-def _base_label(base: Run) -> str:
+def base_label(base: Run) -> str:
     """The baseline's branch, its own before its commit's (as `auto_baseline` reads it), else its slug."""
     branch = (base.manifest or {}).get("branch") or (base.commit.branch if base.commit else None)
     return str(branch or base.slug)
@@ -528,7 +528,7 @@ def check_summary(db: Session, run: Run, *, settings: Settings | None = None) ->
     result = compare_runs(db, run, base) if base is not None else None
     regressions = (result or {}).get("regressions") or []
     if regressions:
-        label = _base_label(base)  # type: ignore[arg-type]
+        label = base_label(base)  # type: ignore[arg-type]
         title = f"{_plural(len(regressions), 'regression')} vs {label}"
         title_markdown = f"{_plural(len(regressions), 'regression')} vs {_code(label)}"
     else:
@@ -562,7 +562,7 @@ def check_summary(db: Session, run: Run, *, settings: Settings | None = None) ->
         lines.append("No baseline: no earlier ready run of this project on its default branch shares a cell.")
     else:
         sha = base.commit.short_sha if base.commit else None
-        where = f" ({_code(_base_label(base))}{f' @ `{sha}`' if sha else ''})"
+        where = f" ({_code(base_label(base))}{f' @ `{sha}`' if sha else ''})"
         lines.append(f"Compared with run `{base.slug}`{where}: **{result['conclusion']}**.")
         lines += ["", *_regression_lines(run, regressions)]
         if link:

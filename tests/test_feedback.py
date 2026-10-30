@@ -394,6 +394,26 @@ def test_status_change_notifies_the_reporter(
     assert admin_client.get("/api/me").json()["feedback_updates"] == 0
 
 
+def test_a_status_change_lands_in_the_reporters_bell(uploader_client: TestClient, admin_client: TestClient):
+    """The notifier `create_app` installs is spec 08's: the reporter gets a `feedback_status` notification about
+    no project, linking My feedback; an admin changing their own report's status is told nothing."""
+    report = send(uploader_client, "  The export button\nis greyed out  ")["id"]
+    admin_client.patch(f"/api/admin/feedback/{report}", json={"status": "planned"})
+    (item,) = uploader_client.get("/api/notifications").json()["items"]
+    assert item["kind"] == "feedback_status" and item["project"] is None
+    assert item["url"] == "/settings/feedback"
+    assert item["payload"] == {
+        "feedback_id": report,
+        "status": "planned",
+        "old_status": "new",
+        "kind": "bug",
+        "title": "The export button",
+    }
+    own = send(admin_client, "an admin's own report")["id"]
+    admin_client.patch(f"/api/admin/feedback/{own}", json={"status": "done"})
+    assert admin_client.get("/api/notifications").json()["items"] == []
+
+
 def test_a_bound_token_sees_only_its_projects_reports(
     client: TestClient, admin_client: TestClient, make_project, make_user, make_token, bearer, db: Session
 ):

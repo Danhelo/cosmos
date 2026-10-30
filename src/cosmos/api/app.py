@@ -14,7 +14,7 @@ from starlette.middleware.gzip import GZipMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from cosmos import MIN_CLI_VERSION, __version__, feedback
+from cosmos import MIN_CLI_VERSION, __version__, feedback, notifications
 from cosmos.api.shared import limit_rate
 from cosmos.auth import CurrentUser
 from cosmos.config import Settings, get_settings
@@ -287,8 +287,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     redact_access_logs()
     if not feedback.issue_creator_installed():  # once per process (a test may have installed its own)
         feedback.set_issue_creator(create_issue, available=can_open_issues)
-    # TODO(integrator): install spec 08b's notifications here once it merges, with
-    # cosmos.feedback.set_status_notifier(...) (SPEC "v2: Feedback").
+    # a status change notifies the reporter (the bell, and email in the daily digest)
+    feedback.set_status_notifier(notifications.feedback_status_changed)
 
     @app.exception_handler(RequestValidationError)
     async def validation_error(_: Request, exc: RequestValidationError) -> JSONResponse:

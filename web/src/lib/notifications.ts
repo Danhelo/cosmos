@@ -8,7 +8,7 @@ export const KINDS: { kind: NotificationKind; label: string; hint: string }[] = 
   { kind: "mention", label: "Mentions", hint: "Someone wrote @you in a comment" },
   { kind: "reply", label: "Replies", hint: "A new comment in a thread you wrote in" },
   { kind: "run_ready", label: "Your runs", hint: "A run you uploaded is ready, or failed to parse" },
-  { kind: "regression", label: "Regressions", hint: "A run on a PR you uploaded to got worse than its baseline" },
+  { kind: "regression", label: "Regressions", hint: "A run you uploaded did worse than its baseline" },
   { kind: "feedback_status", label: "Feedback", hint: "Your bug report or feedback changed status" },
   { kind: "highlight_confirmed", label: "Confirmed highlights", hint: "Someone confirmed a highlight you proposed" },
   { kind: "saved_search", label: "Saved searches", hint: "A new run has hits for a saved search you watch" },
