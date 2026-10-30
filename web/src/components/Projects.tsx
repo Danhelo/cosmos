@@ -5,9 +5,10 @@ import { formatBytes } from "../lib/format";
 import { projectPath, quotaPct, quotaTone } from "../lib/projects";
 import { cx } from "./ui/cx";
 
-// Eight hues that are neither amber (30 to 60 degrees) nor violet (250 to 290): those two mean authorship. The
-// hash picks one by position, so a project keeps its slot (262, 32 and 288 were moved out of those ranges).
-const HUES = [222, 246, 158, 84, 340, 196, 12, 312];
+// Eight hues that are neither amber (30 to 60 degrees) nor in the violet family (235 to 295): those two mean
+// authorship. The hash picks one by position, so a project keeps its slot (262, 32 and 288 were moved out of
+// those ranges; 262 went to 120, the widest gap left between the others).
+const HUES = [222, 120, 158, 84, 340, 196, 12, 312];
 
 function hue(slug: string): number {
   let h = 0;
