@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Highlight, ProjectTag } from "../api";
-import { cleanQuote, groupHighlights, highlightHref, inView, locateQuote, markParts, marksBySeq, normalizeTag, parseTags, placeLabel, quoteMarks, selectionDraft, tagColor, tagSuggestions } from "./highlights";
+import { cleanQuote, groupHighlights, highlightHref, inView, locateQuote, marginColors, markParts, marksBySeq, MAX_MARGIN, normalizeTag, parseTags, placeLabel, quoteMarks, selectionDraft, tagColor, tagSuggestions } from "./highlights";
 
 let nextId = 1;
 const h = (fields: Partial<Highlight> = {}): Highlight => ({
@@ -102,6 +102,29 @@ describe("margin marks", () => {
     expect(inView(items[4]!, "branch-0", "agent", "coder")).toBe(true);
     expect(inView(items[4]!, "branch-0", "agent", "pm")).toBe(false);
     expect(marksBySeq(items, "branch-0", "agent", "coder", [9]).get(9)).toHaveLength(1);
+  });
+  it("walks the messages shown, not a highlight's whole range", () => {
+    // a range up to the largest seq the server takes: marking it must not count to two billion
+    const wide = h({ seq_from: 0, seq_to: 2 ** 31 - 1 });
+    const started = Date.now();
+    const marks = marksBySeq([wide], "branch-0", "channel", null, [7, 3, 3, 40, 2 ** 31]);
+    expect(Date.now() - started).toBeLessThan(100);
+    expect([...marks.keys()]).toEqual([3, 7, 40]);
+    expect(marksBySeq([h({ seq_from: 50, seq_to: 60 })], "branch-0", "channel", null, [1, 2, 49, 61])).toEqual(new Map());
+  });
+  it("stacks one colour per tag in the margin, in the order of the text marks", () => {
+    const vocabulary = [vocab("leak", "red"), vocab("realism", "amber"), vocab("bug", "blue")];
+    const newest = h({ seq_from: 5, quote_start: 20, quote_end: 30, tags: ["realism"] });
+    const longest = h({ seq_from: 5, quote_start: 0, quote_end: 40, tags: ["leak", "realism"] });
+    const passing = h({ seq_from: 1, seq_to: 9, tags: ["bug"] });
+    const untagged = h({ seq_from: 5, quote_start: 0, quote_end: 10 });
+    const again = h({ seq_from: 5, quote_start: 50, quote_end: 60, tags: ["leak"] });
+    // the text shows red first (the earliest, longest quote): so does the top of the margin
+    expect(marginColors([passing, again, newest, untagged, longest], 5, vocabulary)).toEqual(["red", "gray", "amber", "blue"]);
+    expect(marginColors([newest], 5, vocabulary)).toEqual(["amber"]);
+    expect(marginColors([], 5)).toEqual([]);
+    const many = (["gray", "blue", "green", "amber", "red"] as const).map((color, i) => h({ seq_from: 5, quote_start: i, quote_end: i + 1, tags: [color] }));
+    expect(marginColors(many, 5, many.map((x) => vocab(x.tags[0]!, x.tags[0] as ProjectTag["color"])))).toHaveLength(MAX_MARGIN);
   });
 });
 

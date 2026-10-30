@@ -81,20 +81,60 @@ export function inView(h: Highlight, branch: string, kind: MessageKind, agent: s
   return h.branch_key === branch && h.kind === kind && (kind !== "agent" || h.agent === agent);
 }
 
-/** The highlights of each message of a view, by seq: every message from `seq_from` to `seq_to` carries it. */
+/** The index of the first of the ascending `sorted` that is `value` or more (`sorted.length` when none is). */
+function firstAtOrAfter(sorted: readonly number[], value: number): number {
+  let low = 0;
+  let high = sorted.length;
+  while (low < high) {
+    const mid = (low + high) >> 1;
+    if (sorted[mid]! < value) low = mid + 1;
+    else high = mid;
+  }
+  return low;
+}
+
+/**
+ * The highlights of each message of a view, by seq: every message from `seq_from` to `seq_to` carries it. It
+ * walks the messages shown (`seqs`), never the range itself, so a highlight's far-apart ends cost nothing.
+ */
 export function marksBySeq(items: readonly Highlight[], branch: string, kind: MessageKind, agent: string | null, seqs: readonly number[]): Map<number, Highlight[]> {
   const marks = new Map<number, Highlight[]>();
-  const shown = new Set(seqs);
+  const shown = [...new Set(seqs)].sort((a, b) => a - b);
   for (const h of items) {
     if (!inView(h, branch, kind, agent)) continue;
-    for (let seq = h.seq_from; seq <= h.seq_to; seq += 1) {
-      if (!shown.has(seq)) continue;
+    for (let i = firstAtOrAfter(shown, h.seq_from); i < shown.length && shown[i]! <= h.seq_to; i += 1) {
+      const seq = shown[i]!;
       const list = marks.get(seq) ?? [];
       list.push(h);
       marks.set(seq, list);
     }
   }
   return marks;
+}
+
+/** At most this many colours in a message's margin mark. */
+export const MAX_MARGIN = 4;
+
+/**
+ * The colours of a message's margin mark, one per tag colour among its highlights (each highlight's first
+ * tag, gray without one), top to bottom in the order of the text marks: the quotes starting in this message
+ * by where they start (the longer first), then the highlights that only pass through it, oldest first.
+ */
+export function marginColors(items: readonly Highlight[], seq: number, vocabulary?: readonly Pick<ProjectTag, "tag" | "color">[]): TagColor[] {
+  const marked = (h: Highlight) => h.seq_from === seq && h.quote_start != null && h.quote_end != null && h.quote_end > h.quote_start;
+  const ordered = [...items].sort((a, b) => {
+    const am = marked(a);
+    const bm = marked(b);
+    if (am !== bm) return am ? -1 : 1;
+    if (am) return a.quote_start! - b.quote_start! || b.quote_end! - a.quote_end! || a.id - b.id;
+    return a.seq_from - b.seq_from || a.id - b.id;
+  });
+  const colors: TagColor[] = [];
+  for (const h of ordered) {
+    const color = h.tags.length ? tagColor(h.tags[0]!, vocabulary) : "gray";
+    if (!colors.includes(color)) colors.push(color);
+  }
+  return colors.slice(0, MAX_MARGIN);
 }
 
 /** `#3` or `#3–5`. */

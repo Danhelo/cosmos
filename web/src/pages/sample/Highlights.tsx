@@ -1,16 +1,26 @@
 // Highlights on the transcript (docs/specs/08-researcher-ux.md "Highlights board"): the floating Highlight
-// button over a text selection (also opened by the `h` key, which dispatches `cosmos:highlight-selection`),
-// each message's highlight button and margin mark, and the side column's list of the sample's highlights.
+// button over a text selection (also opened by the `h` key, which dispatches `cosmos:highlight`), each
+// message's highlight button and margin mark, and the side column's list of the sample's highlights.
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { Link } from "react-router-dom";
 import type { Highlight, MessageKind, ProjectTag } from "../../api";
 import { HighlightCard, HighlighterIcon, type HighlightDraft } from "../../components/Highlights";
 import { plural } from "../../lib/format";
-import { inView, selectionDraft, tagColor, type SelectionDraft } from "../../lib/highlights";
+import { inView, marginColors, selectionDraft, type SelectionDraft } from "../../lib/highlights";
 import { projectPath } from "../../lib/projects";
 
-/** The window event the `h` key sends (docs/specs/08-researcher-ux.md "Keyboard"). */
-export const HIGHLIGHT_EVENT = "cosmos:highlight-selection";
+// TODO(integrator): import HIGHLIGHT_EVENT and HighlightRequest from lib/keys.ts (spec 08a) instead.
+/** The window event spec 08a's `h` key sends (docs/specs/08-researcher-ux.md "Keyboard"). */
+export const HIGHLIGHT_EVENT = "cosmos:highlight";
+
+/** What the `h` key's event says (the fields of spec 08a's `HighlightRequest` read here). */
+export interface HighlightRequest {
+  sampleId: number;
+  branch: string;
+  /** The message the selection starts in, else the focused one (null: none). */
+  seqFrom: number | null;
+  seqTo: number | null;
+}
 
 function elementOf(node: Node | null): Element | null {
   return node instanceof Element ? node : (node?.parentElement ?? null);
@@ -57,9 +67,10 @@ const BUTTON_W = 112;
 
 /**
  * The floating "Highlight" button over a selection in the transcript. It follows the selection, keeps it
- * when pressed, and opens the dialog; the `h` key does the same through `cosmos:highlight-selection`.
+ * when pressed, and opens the dialog; the `h` key does the same through `cosmos:highlight`, and without a
+ * selection hands the message(s) it names to `onRequest`.
  */
-export function SelectionHighlighter({ root, contentOf, onHighlight }: { root: RefObject<HTMLElement>; contentOf: (seq: number) => string | undefined; onHighlight: (draft: SelectionDraft) => void }) {
+export function SelectionHighlighter({ root, contentOf, onHighlight, onRequest }: { root: RefObject<HTMLElement>; contentOf: (seq: number) => string | undefined; onHighlight: (draft: SelectionDraft) => void; onRequest?: (request: HighlightRequest) => void }) {
   const [shown, setShown] = useState<{ draft: SelectionDraft; top: number; left: number } | null>(null);
   const frame = useRef(0);
   const read = useCallback(() => readSelection(root.current, contentOf), [root, contentOf]);
@@ -92,13 +103,15 @@ export function SelectionHighlighter({ root, contentOf, onHighlight }: { root: R
     };
   }, [read]);
   useEffect(() => {
-    const onKeyEvent = () => {
+    const onKeyEvent = (event: Event) => {
       const found = read();
-      if (found) onHighlight(found.draft);
+      if (found) return onHighlight(found.draft);
+      const request = (event as CustomEvent<HighlightRequest | null>).detail;
+      if (request && onRequest) onRequest(request);
     };
     window.addEventListener(HIGHLIGHT_EVENT, onKeyEvent);
     return () => window.removeEventListener(HIGHLIGHT_EVENT, onKeyEvent);
-  }, [read, onHighlight]);
+  }, [read, onHighlight, onRequest]);
   if (!shown) return null;
   return (
     <button
@@ -136,13 +149,18 @@ export function MessageHighlightButton({ seq, count, onHighlight }: { seq: numbe
   );
 }
 
-/** The stripe along a highlighted message's edge, in the colour of its first highlight's first tag. */
-export function HighlightMargin({ items, vocabulary }: { items: Highlight[]; vocabulary?: readonly ProjectTag[] }) {
-  const first = items[0];
-  if (!first) return null;
-  const color = first.tags.length ? tagColor(first.tags[0]!, vocabulary) : "gray";
+/** The stripe along a highlighted message's edge: a stack of its highlights' tag colours, as the text marks them. */
+export function HighlightMargin({ items, seq, vocabulary }: { items: Highlight[]; seq: number; vocabulary?: readonly ProjectTag[] }) {
+  const colors = marginColors(items, seq, vocabulary);
+  if (!colors.length) return null;
   const tags = [...new Set(items.flatMap((h) => h.tags))];
-  return <span className={`hl-margin tag-${color}`} title={`Highlighted${tags.length ? `: ${tags.join(", ")}` : ""}`} aria-hidden="true" />;
+  return (
+    <span className="hl-margin" title={`${plural(items.length, "highlight")}${tags.length ? `: ${tags.join(", ")}` : ""}`} aria-hidden="true">
+      {colors.map((color) => (
+        <span key={color} className={`hl-margin-seg tag-${color}`} />
+      ))}
+    </span>
+  );
 }
 
 export interface HighlightsBlockProps {

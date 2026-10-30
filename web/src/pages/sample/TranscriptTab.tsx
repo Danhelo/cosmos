@@ -19,7 +19,7 @@ import { branchHref } from "../../lib/links";
 import { collapseQuiet, interleave, messageForRevision, parseMessageHash, type TranscriptItem } from "../../lib/revisions";
 import { defaultBranch } from "../../lib/tree";
 import { CommentPanel, MessageCommentButton } from "./CommentPanel";
-import { HighlightMargin, HighlightsBlock, MessageHighlightButton, readSelection, SelectionHighlighter, toDialogDraft } from "./Highlights";
+import { HighlightMargin, HighlightsBlock, MessageHighlightButton, readSelection, SelectionHighlighter, toDialogDraft, type HighlightRequest } from "./Highlights";
 import { MetricsBlock, PanelBlocks, StoreBlock } from "./SideBlocks";
 
 /** Above this many entries the Agent picker is a select instead of a row of pills. */
@@ -513,7 +513,7 @@ export function TranscriptTab({ sample }: { sample: SampleDetail }) {
   }, [marks, tags.data]);
   const marginFor = useCallback((message: Message) => {
     const list = marks.get(message.seq);
-    return list ? <HighlightMargin items={list} vocabulary={tags.data} /> : null;
+    return list ? <HighlightMargin items={list} seq={message.seq} vocabulary={tags.data} /> : null;
   }, [marks, tags.data]);
   const transcriptRef = useRef<HTMLDivElement>(null);
   const contentOf = useCallback((seq: number) => bySeq.get(seq)?.content, [bySeq]);
@@ -523,16 +523,24 @@ export function TranscriptTab({ sample }: { sample: SampleDetail }) {
     [sample.scenario, sample.condition, sample.epoch, branchKey],
   );
   const highlightSelection = useCallback((draft: SelectionDraft) => setDialog({ draft: toDialogDraft(sample.id, branchKey, place(draft), draft) }), [sample.id, branchKey, place]);
-  /** A message's highlight button: the text selected in it, else the whole message. */
+  /** A message's highlight button: the text selected in it, else the whole message (or messages to `last`). */
   const highlightMessage = useCallback(
-    (seq: number) => {
+    (seq: number, last = seq) => {
       const selected = readSelection(transcriptRef.current, contentOf);
       if (selected && selected.draft.seqFrom <= seq && seq <= selected.draft.seqTo) return highlightSelection(selected.draft);
       const content = contentOf(seq) ?? "";
-      const whole = selectionDraft(seq, seq, content, content, 0) ?? { seqFrom: seq, seqTo: seq, quote: "", start: null, end: null };
+      const whole = selectionDraft(seq, last, content, content, 0) ?? { seqFrom: seq, seqTo: last, quote: "", start: null, end: null };
       highlightSelection(whole);
     },
     [contentOf, highlightSelection],
+  );
+  /** `h` without a selection: the focused message, or the range of messages selected by its link. */
+  const highlightRequested = useCallback(
+    ({ sampleId, branch, seqFrom, seqTo }: HighlightRequest) => {
+      if (sampleId !== sample.id || branch !== branchKey || seqFrom === null || !bySeq.has(seqFrom)) return;
+      highlightMessage(seqFrom, seqTo !== null && seqTo >= seqFrom && bySeq.has(seqTo) ? seqTo : seqFrom);
+    },
+    [sample.id, branchKey, bySeq, highlightMessage],
   );
   const savedHighlight = useCallback(() => {
     setDialog(null);
@@ -729,7 +737,7 @@ export function TranscriptTab({ sample }: { sample: SampleDetail }) {
               marksFor={marksFor}
               marginFor={marginFor}
             />
-            <SelectionHighlighter root={transcriptRef} contentOf={contentOf} onHighlight={highlightSelection} />
+            <SelectionHighlighter root={transcriptRef} contentOf={contentOf} onHighlight={highlightSelection} onRequest={highlightRequested} />
           </>
         ) : !loaded ? (
           <Loading rows={10} />

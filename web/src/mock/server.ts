@@ -31,6 +31,12 @@ function matches(value: string | number | null | undefined, wanted: string | nul
   return wanted === null || wanted === "" || String(value ?? "") === wanted;
 }
 
+/** The search's `author` filter, as the server reads it: `agent` includes a plain Inspect log's `assistant`. */
+function authorMatches(author: string, wanted: string): boolean {
+  if (wanted === "auditor") return author === "auditor";
+  return author.startsWith(`${wanted}:`) || (wanted === "agent" && author === "assistant");
+}
+
 /** The task and model of every sample of a run (the run filters' `task` and `model`). */
 function runFacets(slug: string): { task: string; model: string }[] {
   const samples = inspectSummaries(slug).length ? inspectSummaries(slug) : (fx.runDetail(slug)?.samples ?? []);
@@ -133,7 +139,7 @@ function search(query: URLSearchParams) {
     for (const branch of sample.branches) {
       for (const message of [...branch.channel, ...branch.chat]) {
         const text = message.content.toLowerCase();
-        if (author && !(author === "auditor" ? message.author === "auditor" : message.author.startsWith(`${author}:`))) continue;
+        if (author && !authorMatches(message.author, author)) continue;
         if (agent && message.agent !== agent && message.sender !== agent) continue;
         if (kind && message.kind !== kind) continue;
         if (words.every((w) => text.includes(w))) {

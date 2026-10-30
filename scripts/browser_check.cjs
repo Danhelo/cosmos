@@ -16,8 +16,9 @@
 // open the first project's runs) request one that the site admin approves on /admin/projects, and exits 1
 // on any console error, page error or failed API call. Highlights, notifications and saved searches (docs/SPEC.md
 // "v2: Researcher experience"): a text selection becomes a highlight from the floating button (and from the
-// `h` key's `cosmos:highlight-selection` event and a message's own button), shows as marks and in the side
-// block, then on the board (filters, grouping, export, the link back); a mention from another user lights
+// `h` key's `cosmos:highlight` event, with or without a selection, and a message's own button; a tag typed in
+// the dialog is kept by Ctrl+Enter), shows as marks and in the side block, then on the board (filters,
+// grouping, export, the link back); a mention from another user lights
 // the bell, opens the message and lands in /inbox; notification settings toggle; a search is saved, watched
 // and deleted; the project's tags are edited. Each of those at 1280 and 390, light and dark.
 "use strict";
@@ -357,8 +358,9 @@ async function onScreen(page, locator, what) {
 }
 
 // A selection in a message becomes a highlight: the floating button, the dialog (tag + note), the quote marked
-// in the message with a margin mark, the side block; the `h` key's event and the message's own button open the
-// dialog too. Then the board: filter by the tag, group by run, export, and the card's link back to the message.
+// in the message with a margin mark, the side block; the `h` key's event (for the selection, else the message
+// it names) and the message's own button open the dialog too, and Ctrl+Enter saves a tag still being typed.
+// Then the board: filter by the tag, group by run, export, and the card's link back to the message.
 async function highlightFlow(page, ids, timings, name) {
   const t0 = Date.now();
   const s = ids.rollSample;
@@ -389,7 +391,7 @@ async function highlightFlow(page, ids, timings, name) {
   await dialog.waitFor({ state: "detached", timeout: 10000 });
   const row = page.locator(`#msg-${picked.seq}`);
   await row.locator("mark.hl-mark", { hasText: picked.quote }).first().waitFor({ timeout: 10000 });
-  await row.locator(".hl-margin").first().waitFor({ timeout: 10000 });
+  await row.locator(".hl-margin .hl-margin-seg").first().waitFor({ timeout: 10000 });
   // the side block: open on wide screens, closed on phones until opened
   const block = page.locator("#sample-highlights");
   if (!(await block.evaluate((d) => d.open))) await block.locator("summary").click();
@@ -397,13 +399,36 @@ async function highlightFlow(page, ids, timings, name) {
   await row.scrollIntoViewIfNeeded();
   await page.screenshot({ path: path.join(OUT, `highlight-marked-${name}.png`) });
 
-  // the `h` key (spec 08a's handler sends this event) opens the dialog for the selection
+  // the `h` key (spec 08a's handler sends `cosmos:highlight`, saying which message) opens the dialog for the
+  // selection; a tag typed but not added yet is saved with it by Ctrl+Enter
+  const hKey = (seq, quote) =>
+    page.evaluate(
+      ([sampleId, at, text]) =>
+        window.dispatchEvent(
+          new CustomEvent("cosmos:highlight", { detail: { sampleId, branch: "branch-1", kind: "chat", agent: null, seqFrom: at, seqTo: at, quote: text } }),
+        ),
+      [s, seq, quote],
+    );
   const again = await selectText(page, 0, 12);
   if (!again) throw new Error("no message text to select again");
-  await page.evaluate(() => window.dispatchEvent(new CustomEvent("cosmos:highlight-selection")));
+  await hKey(again.seq, again.quote);
   await dialog.waitFor({ timeout: 10000 });
   const second = (await dialog.locator(".hl-dialog-quote").textContent()).trim();
   if (second !== again.quote) throw new Error(`the h key quotes "${second}", not "${again.quote}"`);
+  const keyNote = `h key check ${name} ${Date.now() % 1000000}`;
+  await dialog.locator("textarea").fill(keyNote);
+  await dialog.locator(".tag-input input").click();
+  await page.keyboard.type("interesting");
+  await page.keyboard.press("Control+Enter");
+  await dialog.waitFor({ state: "detached", timeout: 10000 });
+  await block.locator(".hl-card", { hasText: keyNote }).locator(".tag-chip", { hasText: "interesting" }).waitFor({ timeout: 10000 });
+
+  // without a selection, `h` highlights the message it names, all of it
+  await page.evaluate(() => window.getSelection().removeAllRanges());
+  await hKey(picked.seq, "");
+  await dialog.waitFor({ timeout: 10000 });
+  const named = (await dialog.locator(".hl-dialog-quote").textContent()).trim();
+  if (named.length <= picked.quote.length) throw new Error(`the h key without a selection quotes "${named}"`);
   await page.keyboard.press("Escape");
   await dialog.waitFor({ state: "detached", timeout: 10000 });
 

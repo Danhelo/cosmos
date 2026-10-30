@@ -244,6 +244,13 @@ export function putProjectTags(slug: string, body: { items: { tag: string; color
   return projectTags(slug);
 }
 
+/** Text that reads literally in Markdown, as the server's `md_text` escapes it. */
+function mdText(text: string): string {
+  return text
+    .replace(/[\\`*[\]<>&|~]|(?<![\p{L}\p{N}])_|_(?![\p{L}\p{N}])/gu, (c) => `\\${c}`)
+    .replace(/^([ \t]*)(?:([#+=-])|([0-9]+)([.)]))/gm, (_m, lead: string, mark?: string, num?: string, dot?: string) => (mark ? `${lead}\\${mark}` : `${lead}${num}\\${dot}`));
+}
+
 /** The export download for `query` (as `GET /api/highlights/export` would send it). */
 export function exportHighlights(query: Record<string, string | undefined>): { text: string; type: string; name: string } {
   const q = new URLSearchParams(Object.entries(query).filter((e): e is [string, string] => Boolean(e[1])));
@@ -257,13 +264,13 @@ export function exportHighlights(query: Record<string, string | undefined>): { t
     return { text: ["id,project,run,scenario,condition,epoch,branch,seq_from,tags,quote,note,author,url", ...rows].join("\n") + "\n", type: "text/csv", name: `${name}.csv` };
   }
   const vocabulary = projectTags(q.get("project") ?? MAIN).items;
-  const lines = [`# Highlights: ${q.get("project") ?? "cosmos"}`, "", `${items.length} highlights, exported from cosmos.`, ""];
+  const lines = [`# Highlights: ${mdText(q.get("project") ?? "cosmos")}`, "", `${items.length} highlights, exported from cosmos.`, ""];
   for (const group of groupHighlights(items, "tag", vocabulary)) {
-    lines.push(`## ${group.label}`, "");
-    if (group.description) lines.push(`_${group.description}_`, "");
+    lines.push(`## ${mdText(group.label)}`, "");
+    if (group.description) lines.push(`_${mdText(group.description)}_`, "");
     for (const h of group.items) {
-      lines.push(...h.quote.split("\n").map((l) => `> ${l}`.trimEnd()), "", `[${placeLabel(h)}](${h.url}) · @${h.author.login}`);
-      if (h.note) lines.push("", h.note);
+      lines.push(...h.quote.split("\n").map((l) => `> ${mdText(l)}`.trimEnd()), "", `[${mdText(placeLabel(h))}](${h.url}) · @${mdText(h.author.login)}`);
+      if (h.note) lines.push("", mdText(h.note));
       lines.push("");
     }
   }

@@ -84,17 +84,19 @@ export function TagInput({ value, onChange, vocabulary, id }: { value: string[];
   const listId = useId();
   const suggestions = tagSuggestions(vocabulary, typed, value, 6);
   const full = value.length >= MAX_TAGS;
-  const add = (raw: string) => {
-    if (!raw.trim()) return;
+  /** Add a typed or picked tag; false when it is not one (the box then says why). */
+  const add = (raw: string): boolean => {
+    if (!raw.trim()) return true;
     const tag = normalizeTag(raw);
     if (tag === null) {
       setProblem(`“${raw.trim()}” is not a tag: lower-case letters, digits, - _ . : (up to 40)`);
-      return;
+      return false;
     }
     setProblem(undefined);
     setTyped("");
     setActive(-1);
     if (!value.includes(tag) && !full) onChange([...value, tag]);
+    return true;
   };
   const onKey = (event: KeyboardEvent<HTMLInputElement>) => {
     const step = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
@@ -105,7 +107,9 @@ export function TagInput({ value, onChange, vocabulary, id }: { value: string[];
       const pick = active >= 0 && suggestions[active] ? suggestions[active]!.tag : typed;
       if (!pick.trim()) return; // Enter with nothing typed submits the form; Tab moves on
       event.preventDefault();
-      add(pick);
+      // the tag is in (`onChange` ran) before Ctrl/Cmd+Enter reaches the form, which then saves with it;
+      // one that is not a tag stops there, so nothing is saved without what was typed
+      if (!add(pick)) event.stopPropagation();
     } else if (event.key === "Escape" && active >= 0) {
       event.preventDefault();
       setActive(-1);
@@ -288,7 +292,13 @@ export function HighlightDialog({ project, draft, editing, onClose, onSaved }: {
   const tagsId = useId();
   const noteId = useId();
   const tags = useProjectTags(project);
-  const [chosen, setChosen] = useState<string[]>(editing?.tags ?? []);
+  const [chosen, setChosenState] = useState<string[]>(editing?.tags ?? []);
+  // what `save` sends: a tag added by the same key press that saves (Ctrl/Cmd+Enter) is in it before re-render
+  const chosenNow = useRef(chosen);
+  const setChosen = (next: string[]) => {
+    chosenNow.current = next;
+    setChosenState(next);
+  };
   const [note, setNote] = useState(editing?.note ?? "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
@@ -312,7 +322,8 @@ export function HighlightDialog({ project, draft, editing, onClose, onSaved }: {
     setBusy(true);
     setError(undefined);
     try {
-      const saved = editing ? await api.patchHighlight(editing.id, { tags: chosen, note: note.trim() }) : await api.createHighlight({ ...createBody(draft!), tags: chosen, note: note.trim() });
+      const tagged = chosenNow.current;
+      const saved = editing ? await api.patchHighlight(editing.id, { tags: tagged, note: note.trim() }) : await api.createHighlight({ ...createBody(draft!), tags: tagged, note: note.trim() });
       forgetProjectTags(project);
       onSaved(saved);
     } catch (e) {
