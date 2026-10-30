@@ -107,6 +107,13 @@ v2 turns cosmos from one team's server into something any lab can install and ru
   scanned too. A refusal names a zip member whose name is the secret as "a member's name".
 - `deploy/entrypoint.sh` runs `cosmos github-sync` (and `rescan`) like the other server commands; before,
   `docker compose run web github-sync` tried to run a program of that name.
+- The sample page is easier to read (SPEC.md, "v2: UI refresh › Reading"). Its header shows the run and the
+  sample's place in the grid (‹ n of N ›), with Compare with…, Share and ⋯ (Reproduce…, Copy link). Under it,
+  an outcome strip gives the health and flags, the scores, the answer (linked to its message), the ops and
+  the limit. Notes and Details sit in a rail beside the transcript, or in one sheet on smaller screens, and
+  the first message is on a phone's first screen. The toolbar is compact with a View control (Channel posts |
+  Model chat | One agent; "All (chat)" is now Model chat) and agent chips, the message cards have one meta
+  line, and Share, highlight, Reproduce and the keyboard overlay are one kind of dialog.
 
 ### Deploy notes
 

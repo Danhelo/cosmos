@@ -2775,3 +2775,43 @@ at `/dev/kit` (dev and mock builds only) were added, and the compare pages are n
 ### Shell and pages
 
 ### Reading
+
+Step C1 (the sample page and its transcript; no API change):
+
+- **Header.** Crumbs Project › Runs › the run's name (with its `#PR` when it has one) › `scenario / condition /
+  eN`; a shared page leaves out Runs and links nothing it cannot open. The title is `scenario / condition /
+  epoch N` (the names in mono). The meta line (task, sample id, model, what recorded it) is left out on phones;
+  the Details tab has it. Actions: **‹ n of N ›** (the sample's place in its run's grid, in the grid's order:
+  links to the previous and next samples), **Compare with…**, **Share**, and **⋯** with
+  **Reproduce…** (a dialog with the commands that run one epoch of the sample's cell again) and **Copy link**.
+  A shared page shows the position and **⋯ › Copy link** only.
+- **Outcome strip** under the title: the health badge and each flag (a link to the first op that raised it, to
+  the error box for `error`, else to its line in Details); the scorers as `name: value` (two, then "+n more",
+  which opens Details); the **answer** on one line, `★ agent` and the first line of the answering agent's last
+  post, linking to that message (`#msg-n`), or the answer a scorer read; for an audited sample the ops (✓
+  applied, ✗ rejected) and the adopted branch when there are several; the limit that stopped the sample. On
+  phones the strip keeps the scorers, the answer and the limit; the health is the banner below.
+- **Tabs.** Transcript, Branches (with the branch count) and Diff (both only with more than one branch),
+  Exposure (Orbit samples), Timeline.
+- **Rail: Notes | Details.** Above 1100px a sticky column beside the transcript with two tabs: **Notes** (the
+  comments and highlights on the branch being read, with their count) and **Details** (health, scores
+  and the results row, the sample's facts, authors, agents with their status, ★ answer and seat, metrics,
+  framework panels, store). At 1100px and below the same two tabs open in one sheet (a right drawer above
+  720px, a bottom sheet on phones) from **Notes (n)** and **Details** at the end of the toolbar, next to a
+  one-line health banner when the sample is not clean. Pressing `c` on a message, a range or a flag's link
+  opens the tab it needs. A shared link that leaves comments out has no Notes tab.
+- **Toolbar** (sticky under the top bar above 720px): the branch (with several), **View** as a segmented
+  control (Channel posts | Model chat | One agent; "All (chat)" is now **Model chat**), the auditor toggles
+  (in an **Options** menu on phones) and **? Keys**. The One agent view picks its agent with a chip per agent
+  (status dot, ★ on the answer; a select above seven).
+- **Message cards.** A 3px rail in the author's colour plus a hairline border; one 12px meta line: `#n`, the
+  author chip, the route (from → to), the revision chip (`rN`, titled "Orbit revision N") at the right. The
+  actions (copy, highlight, comment) show at 40% opacity until the card is hovered, focused, highlighted or
+  commented; on touch screens they are 40px targets.
+- **Dialogs** are the kit's Dialog: Share, New and Edit highlight (Ctrl+Enter saves), Reproduce and the
+  keyboard overlay (`?`, or `openShortcutHelp()` from `components/Shortcuts.tsx` for a menu). Each closes with
+  Escape and gives focus back to what opened it; on phones each is a bottom sheet.
+- **Copy.** The author that is the auditor writing as an agent reads "auditor, writing as an agent" (amber);
+  "What the auditor saw" and "Op payload" on op cards; Notes with no comments says "Press c on a message, or
+  Shift-click a second # to comment on a range."
+- On a 390×844 phone the first message starts within 520px of the top of the sample page and the shared page.
