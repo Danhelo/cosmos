@@ -506,7 +506,7 @@ function AgentCard({ slug, agent, open, onToggle, onChanged, origin }: { slug: s
         <div className="agent-card-name">
           <span>
             <strong>{agent.display_name}</strong> <span className="muted">@{agent.handle}</span>
-            <span className="badge badge-agent">{runnerLabel(agent.runner)}</span>
+            <span className="badge badge-outline badge-agent">{runnerLabel(agent.runner)}</span>
           </span>
           <span className="small muted">
             {agent.model_label ? `${agent.model_label} · ` : ""}run by {agent.owner?.login ?? "a former member"}

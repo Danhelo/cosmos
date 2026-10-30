@@ -1,9 +1,10 @@
 import { useMemo, type ReactElement } from "react";
-import { Link, Navigate, Outlet, Route, Routes, useLocation } from "react-router-dom";
+import { Navigate, Outlet, Route, Routes, useLocation } from "react-router-dom";
 import { api, ApiError, type SharedInfo } from "../api";
 import { Brand, ThemeToggle } from "../components/Layout";
 import { ShortcutsProvider } from "../components/Shortcuts";
 import { Loading } from "../components/States";
+import { Button, ButtonLink, buttonClass, EmptyState } from "../components/ui";
 import { ShareContext, useAsync, useDocumentTitle, useShare, type Share } from "../hooks";
 import { formatDate } from "../lib/format";
 import { inShareScope, landingPath, shareTargetLabel } from "../lib/share";
@@ -83,24 +84,45 @@ function SharedBanner({ info }: { info: SharedInfo }) {
   );
 }
 
-/** What a link that does not open shows: the same for every reason (expired, revoked, removed, unknown). */
+/** What a link that does not open shows: the same for every reason (expired, revoked, removed, unknown), and
+ * the same page as the server's when the link fails before the app loads (api/app.py GONE_PAGE). */
 function SharedGone({ error, retry }: { error: Error; retry: () => void }) {
   useDocumentTitle(GONE);
   const busy = error instanceof ApiError && error.status === 429;
   return (
-    <div className="page page-narrow">
-      <div className="empty shared-gone">
-        <p className="empty-title">{busy ? "Too many requests through share links." : `${GONE}.`}</p>
-        <div className="empty-body">
-          {busy ? (
-            <button type="button" className="btn btn-small" onClick={retry}>
+    <div className="page page-reading">
+      {busy ? (
+        <EmptyState
+          variant="page"
+          icon="link"
+          heading="h1"
+          className="shared-gone"
+          title="Too many requests through share links."
+          action={
+            <Button size="sm" onClick={retry}>
               Try again
-            </button>
-          ) : (
-            <p>It expired, was revoked, or what it showed was removed. Ask the person who shared it for a new link.</p>
-          )}
-        </div>
-      </div>
+            </Button>
+          }
+        >
+          Wait a moment, then try again.
+        </EmptyState>
+      ) : (
+        <EmptyState
+          variant="page"
+          icon="link"
+          heading="h1"
+          className="shared-gone"
+          title={GONE}
+          action={
+            // the server's page: a member signs in to find it in the project (a full page load, not the app's router)
+            <a className={buttonClass({ size: "sm" })} href="/auth/login?next=/">
+              Sign in to cosmos
+            </a>
+          }
+        >
+          It expired, was revoked, or what it showed was removed. Ask the person who shared it for a new link.
+        </EmptyState>
+      )}
     </div>
   );
 }
@@ -109,15 +131,20 @@ function SharedGone({ error, retry }: { error: Error; retry: () => void }) {
 function OutsideLink() {
   useDocumentTitle("Not part of this link");
   return (
-    <div className="page page-narrow">
-      <div className="empty">
-        <p className="empty-title">This page is not part of the shared link.</p>
-        <div className="empty-body">
-          <Link to="/" className="btn btn-small">
+    <div className="page page-reading">
+      <EmptyState
+        variant="page"
+        icon="link"
+        heading="h1"
+        title="This page is not part of the shared link."
+        action={
+          <ButtonLink to="/" size="sm">
             Open what was shared
-          </Link>
-        </div>
-      </div>
+          </ButtonLink>
+        }
+      >
+        The link shows one run, sample or branch, and the pages inside it.
+      </EmptyState>
     </div>
   );
 }

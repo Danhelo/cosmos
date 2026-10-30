@@ -1,5 +1,6 @@
+import type { ReactNode } from "react";
 import { ButtonLink, EmptyState } from "../components/ui";
-import { useDocumentTitle } from "../hooks";
+import { useDocumentTitle, useShare } from "../hooks";
 
 /** No page at this address; `inShell`: inside the account or site admin shell, next to its section nav. */
 export function NotFound({ inShell = false }: { inShell?: boolean }) {
@@ -8,6 +9,7 @@ export function NotFound({ inShell = false }: { inShell?: boolean }) {
     <EmptyState
       variant="page"
       icon="search"
+      heading="h1"
       title="Nothing at this address."
       action={
         <ButtonLink to="/" size="sm">
@@ -19,4 +21,25 @@ export function NotFound({ inShell = false }: { inShell?: boolean }) {
     </EmptyState>
   );
   return inShell ? empty : <div className="page page-reading">{empty}</div>;
+}
+
+/** A run, a sample or a baseline that is not there, or not for this person: the same calm page for each (a
+ * shared page leads back to what its link shows). The caller gives the page frame. */
+export function ItemNotFound({ title, children }: { title: string; children?: ReactNode }) {
+  const shared = useShare() !== null;
+  return (
+    <EmptyState
+      variant="page"
+      icon="search"
+      heading="h1"
+      title={title}
+      action={
+        <ButtonLink to="/" size="sm">
+          {shared ? "Back to what was shared" : "Back to your projects"}
+        </ButtonLink>
+      }
+    >
+      {children ?? (shared ? "The link no longer shows it." : "It was deleted, or it is in a project you cannot open.")}
+    </EmptyState>
+  );
 }

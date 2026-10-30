@@ -397,25 +397,6 @@
 .menu-label-count .count-badge {
   margin-left: 0;
 }
-/* the theme row lines up with the menu's items: its icon in their icon column, its label on their text edge */
-.theme-chooser {
-  display: flex;
-  align-items: center;
-  gap: var(--s-8);
-  padding: var(--s-4) var(--s-8);
-}
-.theme-chooser > .icon {
-  flex: none;
-  color: var(--fg-muted);
-}
-.theme-chooser-label {
-  color: var(--fg);
-  font-size: var(--text-13);
-  line-height: var(--lh-13);
-}
-.theme-chooser .segmented {
-  margin-left: auto;
-}
 /* an item without an icon (Sign out) keeps the icon column empty when others have one, so every label starts at
    one edge */
 .user-menu-items:has(.menu-item > .icon) .menu-item:not(:has(> .icon)) .menu-label {
@@ -618,10 +599,21 @@
 .shell-nav-head .icon {
   color: var(--fg-muted);
 }
-/* the caller's role in the project, at the end of its name */
-.shell-nav-head .role-badge {
-  flex: none;
-  margin-left: auto;
+/* a project's name with the caller's role under it, so the name keeps the nav's whole width */
+.shell-nav-head > .shell-nav-names {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--s-2);
+  min-width: 0;
+  overflow: visible;
+  white-space: normal;
+}
+.shell-nav-name {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .shell-body {
   min-width: 0;

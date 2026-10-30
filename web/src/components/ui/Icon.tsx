@@ -208,6 +208,14 @@ export type IconProps = Omit<SVGProps<SVGSVGElement>, "children"> & {
   title?: string;
 };
 
+/**
+ * The chevron of a disclosure (a `<summary>`, or a button with `aria-expanded`): it points right while closed
+ * and turns down while open, and a summary that holds it has no native marker (ui/icon.css).
+ */
+export function DisclosureIcon() {
+  return <Icon name="chevron-right" size={14} className="disclosure-icon" />;
+}
+
 export function Icon({ name, size = 16, title, className, ...rest }: IconProps) {
   return (
     <svg

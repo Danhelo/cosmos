@@ -57,6 +57,11 @@
 .timeline-toggle:focus-visible {
   outline: 2px solid var(--focus);
 }
+@media (hover: none) {
+  .timeline-toggle {
+    min-height: var(--h-touch-sm);
+  }
+}
 .timeline-busy > .timeline-toggle {
   color: var(--fg);
   font-weight: 600;

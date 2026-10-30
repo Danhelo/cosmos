@@ -5,6 +5,7 @@ import { DebouncedInput } from "../components/DebouncedInput";
 import { HighlightCard, HighlightDialog, HighlighterIcon, TagChip, useProjectTags } from "../components/Highlights";
 import { Pager } from "../components/Pager";
 import { Async, Empty } from "../components/States";
+import { PageHeader } from "../components/ui";
 import { useUrlFilters } from "../components/useUrlFilters";
 import { useAsync, useDismiss, useDocumentTitle, useMe, useMediaQuery } from "../hooks";
 import { activeCount, toggleValue, type Filters } from "../lib/filters";
@@ -153,7 +154,7 @@ export function HighlightsPage() {
   const { project = "" } = useParams();
   const me = useMe();
   const projectName = me?.projects.find((p) => p.slug === project)?.name ?? project;
-  useDocumentTitle(`Highlights · ${projectName}`);
+  useDocumentTitle("Highlights", [projectName]);
   const [filters, set] = useUrlFilters(KEYS);
   const offset = Number(filters.offset ?? 0);
   const group: GroupBy = filters.group === "run" || filters.group === "none" ? filters.group : "tag";
@@ -209,16 +210,8 @@ export function HighlightsPage() {
         </details>
       </aside>
       <section className="content" aria-labelledby="board-heading">
-        <div className="page-head">
-          <div>
-            <p className="crumbs">{projectName}</p>
-            <h1 id="board-heading">Highlights</h1>
-          </div>
-          <div className="head-actions">
-            {board.data ? <span className="muted small hl-total">{plural(board.data.total, "highlight")}</span> : null}
-            <ExportMenu query={query} total={board.data?.total ?? 0} />
-          </div>
-        </div>
+        {/* as Runs and Interventions: no crumbs (the switcher names the project), the count on the meta line */}
+        <PageHeader title={<span id="board-heading">Highlights</span>} meta={board.data ? [plural(board.data.total, "highlight")] : undefined} actions={<ExportMenu query={query} total={board.data?.total ?? 0} />} />
         <div className="filters" role="group" aria-label="Search and group highlights">
           <DebouncedInput type="search" className="grow hl-search" aria-label="Search quotes and notes" placeholder="Search quotes and notes…" value={filters.q ?? ""} onCommit={(v) => set({ q: v.trim() || undefined }, true)} />
           <div className="segmented" role="radiogroup" aria-label="Group by">

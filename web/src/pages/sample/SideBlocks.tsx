@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { Panel, SampleDetail } from "../../api";
 import { JsonTree } from "../../components/JsonTree";
+import { DisclosureIcon } from "../../components/ui";
 import { ErrorBox } from "../../components/States";
 import { useReader } from "../../hooks";
 import { adapterLabel, metricGroups } from "../../lib/adapters";
@@ -70,6 +71,7 @@ export function PanelBlocks({ panels, wide }: { panels: Panel[]; wide: boolean }
       {panels.map((panel, i) => (
         <details key={`${panel.key}-${wide}`} id={`panel-${panel.key}`} open={wide && i < 2} className="side-block panel-block">
           <summary>
+            <DisclosureIcon />
             {panel.title || panel.key} <span className="badge adapter-badge">{adapterLabel(panel.adapter)}</span>
           </summary>
           <PanelBody panel={panel} />
@@ -84,7 +86,10 @@ export function MetricsBlock({ metrics, wide }: { metrics: SampleDetail["metrics
   if (!groups.length) return null;
   return (
     <details open={wide} key={`metrics-${wide}`} className="side-block">
-      <summary>Metrics</summary>
+      <summary>
+        <DisclosureIcon />
+        Metrics
+      </summary>
       {groups.map(([group, rows]) => (
         <div key={group} className="metric-group">
           {group ? <p className="metric-group-name">{adapterLabel(group)}</p> : null}
@@ -127,14 +132,17 @@ export function StoreBlock({ sample }: { sample: SampleDetail }) {
     });
   return (
     <details className="side-block store-block">
-      <summary>Store ({keys.length})</summary>
+      <summary>
+        <DisclosureIcon />
+        Store ({keys.length})
+      </summary>
       <ul className="store-keys">
         {keys.map((key) => {
           const loaded = values[key];
           return (
             <li key={key}>
               <button type="button" className="store-key" aria-expanded={Boolean(loaded)} onClick={() => (loaded ? hide(key) : load(key))}>
-                <span aria-hidden="true">{loaded ? "▾" : "▸"}</span> <span className="mono">{key}</span>
+                <DisclosureIcon /> <span className="mono">{key}</span>
               </button>
               {loaded?.state === "loading" ? <p className="muted small">Reading the log…</p> : null}
               {loaded?.state === "error" ? <ErrorBox error={loaded.error} title="Couldn't read this value." onRetry={() => load(key)} /> : null}

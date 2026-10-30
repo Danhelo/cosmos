@@ -17,16 +17,30 @@ export type MenuItem = {
   to?: string;
   href?: string;
 };
-export type MenuEntry = MenuItem | "separator";
+/** A row of exclusive choices inside a menu (menuitemradio), such as the theme in the person's menu: choosing
+ * one applies it and keeps the menu open. */
+export type MenuRadios = {
+  /** The choices' name, shown before them and given to the group. */
+  label: string;
+  icon?: IconName;
+  value: string;
+  radios: { value: string; label: string; title?: string }[];
+  onChange: (value: string) => void;
+  className?: string;
+};
+export type MenuEntry = MenuItem | MenuRadios | "separator";
+
+const ITEMS = "[role=menuitem]:not([aria-disabled=true]), [role=menuitemradio]";
 
 /**
- * A list of actions: items with an icon, a label, a key hint and a danger flag, and separators. Arrow keys,
- * Home and End move between items; choosing one calls `onClose`.
+ * A list of actions: items with an icon, a label, a key hint and a danger flag, separators, and rows of
+ * exclusive choices (MenuRadios). Arrow keys, Home and End move between items and choices; choosing an item
+ * calls `onClose` (a choice keeps the menu open).
  */
 export function Menu({ items, onClose, label, className }: { items: MenuEntry[]; onClose?: () => void; /** The menu's accessible name. */ label?: string; className?: string }) {
   const ref = useRef<HTMLDivElement>(null);
   const onKey = (event: KeyboardEvent<HTMLDivElement>) => {
-    const all = [...(ref.current?.querySelectorAll<HTMLElement>("[role=menuitem]:not([aria-disabled=true])") ?? [])];
+    const all = [...(ref.current?.querySelectorAll<HTMLElement>(ITEMS) ?? [])];
     if (!all.length) return;
     const i = all.indexOf(document.activeElement as HTMLElement);
     const go = (n: number) => {
@@ -42,6 +56,23 @@ export function Menu({ items, onClose, label, className }: { items: MenuEntry[];
     <div ref={ref} className={cx("menu", "ui-menu", className)} role="menu" aria-label={label} onKeyDown={onKey}>
       {items.map((item, i) => {
         if (item === "separator") return <div key={`sep${i}`} className="menu-sep" role="separator" />;
+        if ("radios" in item) {
+          return (
+            <div key={`radios${i}`} className={cx("menu-radios", item.className)} role="group" aria-label={item.label}>
+              {item.icon ? <Icon name={item.icon} size={14} /> : null}
+              <span className="menu-label" aria-hidden="true">
+                {item.label}
+              </span>
+              <span className="segmented">
+                {item.radios.map((r) => (
+                  <button key={r.value} type="button" role="menuitemradio" aria-checked={r.value === item.value} className={r.value === item.value ? "active" : ""} title={r.title} onClick={() => item.onChange(r.value)}>
+                    {r.label}
+                  </button>
+                ))}
+              </span>
+            </div>
+          );
+        }
         const body = (
           <>
             {item.icon ? <Icon name={item.icon} size={14} /> : null}

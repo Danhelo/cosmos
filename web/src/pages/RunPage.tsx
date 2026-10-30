@@ -9,7 +9,7 @@ import { ScopedLink } from "../components/ScopedLink";
 import { ShareButton } from "../components/ShareButton";
 import { runShortcuts, useShortcuts } from "../components/Shortcuts";
 import { Async, Empty, ErrorBox } from "../components/States";
-import { ButtonLink, EmptyState, PageHeader, type Crumb } from "../components/ui";
+import { PageHeader, type Crumb } from "../components/ui";
 import { useAsync, useDocumentTitle, useEnterProject, useMe, useReader, useShare } from "../hooks";
 import { adapterBadges, chipNames, gridAxes, limitLabel } from "../lib/adapters";
 import { sampleTitle } from "../lib/compare";
@@ -21,6 +21,7 @@ import { compareHref } from "../lib/links";
 import { canPin, projectName, projectPath } from "../lib/projects";
 import { provenance } from "../lib/provenance";
 import { breakable } from "../lib/wrap";
+import { ItemNotFound } from "./NotFound";
 import { HealthFilter, HealthPanel } from "./run/HealthPanel";
 
 /** One sample in a grid cell. ma-auto-evals cells hold epochs (with branches and ops); any other run's
@@ -253,9 +254,20 @@ function CiSourceLink({ run }: { run: RunDetail }) {
 /** Pick two samples of the grid and open them on the compare page. */
 function ComparePicker({ picking, selected, onStart, onCancel }: { picking: boolean; selected: SampleSummary[]; onStart: () => void; onCancel: () => void }) {
   const navigate = useNavigate();
+  // The button and the pick bar replace each other: focus follows to the grid's first tick box (else Cancel)
+  // when picking starts, and back to "Compare two…" when it is cancelled.
+  const startRef = useRef<HTMLButtonElement>(null);
+  const cancelRef = useRef<HTMLButtonElement>(null);
+  const was = useRef(picking);
+  useEffect(() => {
+    if (was.current === picking) return;
+    was.current = picking;
+    if (picking) (document.querySelector<HTMLInputElement>(".grid-table .chip-pick input:not(:disabled)") ?? cancelRef.current)?.focus();
+    else startRef.current?.focus();
+  }, [picking]);
   if (!picking) {
     return (
-      <button type="button" className="btn btn-ghost btn-small" onClick={onStart} title="Tick two samples of the grid to see their transcripts side by side">
+      <button type="button" className="btn btn-ghost btn-small" ref={startRef} onClick={onStart} title="Tick two samples of the grid to see their transcripts side by side">
         Compare two…
       </button>
     );
@@ -275,7 +287,7 @@ function ComparePicker({ picking, selected, onStart, onCancel }: { picking: bool
       <button type="button" className="btn btn-primary btn-small" disabled={!a || !b} onClick={() => a && b && navigate(compareHref(String(a.id), String(b.id)))}>
         Compare
       </button>
-      <button type="button" className="btn btn-ghost btn-small" onClick={onCancel}>
+      <button type="button" className="btn btn-ghost btn-small" ref={cancelRef} onClick={onCancel}>
         Cancel
       </button>
     </div>
@@ -503,21 +515,7 @@ export function runCrumbs(
 
 /** A run that is not there (deleted, or in a project the caller cannot open): a calm page, not an error. */
 export function RunNotFound({ title = "Run not found.", children }: { title?: string; children?: ReactNode }) {
-  const shared = useShare() !== null;
-  return (
-    <EmptyState
-      variant="page"
-      icon="search"
-      title={title}
-      action={
-        <ButtonLink to="/" size="sm">
-          {shared ? "Back to what was shared" : "Back to your projects"}
-        </ButtonLink>
-      }
-    >
-      {children ?? (shared ? "The link no longer shows it." : "It was deleted, or it is in a project you cannot open.")}
-    </EmptyState>
-  );
+  return <ItemNotFound title={title}>{children}</ItemNotFound>;
 }
 
 export function RunPage() {

@@ -4,8 +4,9 @@
 // there fails the test. Two rules fail in every file: no dangerouslySetInnerHTML (uploaded and user-written
 // text is rendered as text, AGENTS.md) and no colour in an inline style. Everywhere else the rules are
 // warnings until the end of the refresh (A3): the test prints how many places break each rule, per file, and
-// fails only when a literal colour appears outside tokens.css that is not in BASELINE below, or when
-// web/package.json's dependencies differ from the refresh base's (PACKAGES). Remove entries from BASELINE as
+// fails only when a literal colour appears outside tokens.css that is not in BASELINE below, when a tag's hue
+// is used outside that tag's rules more often than TAG_HUE_BASELINE allows, or when web/package.json's
+// dependencies differ from the refresh base's (PACKAGES). Remove entries from BASELINE as
 // the refresh removes those colours; never add one. To print the current list:
 // STYLES_BASELINE=1 npx vitest run src/lib/styles.test.ts.
 import { readdirSync, readFileSync } from "node:fs";
@@ -69,6 +70,12 @@ const INLINE_ALLOWED: Record<string, number> = {
   "components/Projects.tsx": 2, // the project avatar's --hue from its slug, the usage bar's width
 };
 
+/** A tag's own hue (--tag-<hue>-*) belongs to that tag's rules (.tag-<hue>, .tag-dot-<hue>): elsewhere a colour
+ * would gain a second meaning, as the @-mention bots' violet did beside the auditor's. The places each file had
+ * when the rule came in (W1 review); a file may lose them, never gain one. */
+const TAG_HUE_BASELINE: Record<string, number> = {
+  "pages/highlights.css": 12, // the highlight button, float, board hero and badges in amber: C2 moves them to a token of their own
+};
 /** The files besides ui/chip.css that may use the authorship colours. */
 const AUTHOR_FILES = new Set(["ui/chip.css", "pages/transcript.css", "pages/diff.css", "pages/exposure.css", "pages/highlights.css", "pages/comments.css", "pages/sample.css"]);
 const BREAKPOINTS = new Set([480, 720, 1100]);
@@ -181,6 +188,7 @@ const RULES = [
   "literal colour",
   "--violet-* or --amber-*",
   "--author-* outside the authorship files",
+  "--tag-<hue>-* outside that tag's rules",
   "font-size not a --text-* token",
   "font-weight not 400, 500 or 600",
   "border-radius not a --r-* token",
@@ -219,6 +227,8 @@ function scan() {
           bump(counts, "literal colour", name, found.length);
           bump(counts, "--violet-* or --amber-*", name, (value.match(/var\(--(violet|amber)-/g) ?? []).length);
           if (!AUTHOR_FILES.has(name)) bump(counts, "--author-* outside the authorship files", name, (value.match(/var\(--author-/g) ?? []).length);
+          const hues = [...value.matchAll(/var\(--tag-([a-z]+)-/g)].filter((m) => !new RegExp(`\\.tag-(dot-)?${m[1]}\\b`).test(d.prelude));
+          bump(counts, "--tag-<hue>-* outside that tag's rules", name, hues.length);
         }
         if (d.prop === "font-size" && !/^(var\(--text-[a-z0-9]+\)|inherit)$/.test(value)) bump(counts, "font-size not a --text-* token", name);
         if (d.prop === "font" && /(^|\s)[\d.]+(px|rem|em|%)/.test(value)) bump(counts, "font-size not a --text-* token", name);
@@ -268,6 +278,13 @@ describe("style rules (report mode)", () => {
       }
     }
     expect(added, "use a token from tokens.css instead of a literal colour").toEqual([]);
+  });
+
+  it("adds no tag hue outside that tag's rules", () => {
+    const added = [...counts.get("--tag-<hue>-* outside that tag's rules")!]
+      .filter(([file, n]) => n > (TAG_HUE_BASELINE[file] ?? 0))
+      .map(([file, n]) => `${file}: ${n - (TAG_HUE_BASELINE[file] ?? 0)} more`);
+    expect(added, "a tag's hue is for its tag: use a neutral or a token of its own").toEqual([]);
   });
 
   it("adds no npm dependency", () => {

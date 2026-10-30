@@ -6,6 +6,7 @@ import { DiffRowView, type OpenLink } from "../components/DiffRows";
 import { InterventionCard } from "../components/EventCards";
 import { ProjectCrumb } from "../components/Projects";
 import { Async, Empty, ErrorBox, Loading } from "../components/States";
+import { DisclosureIcon } from "../components/ui";
 import { useAsync, useDocumentTitle, useEnterProject, useMe } from "../hooks";
 import { hasChannelPosts } from "../lib/adapters";
 import { defaultKind, parseRef, refString, sampleTitle } from "../lib/compare";
@@ -153,6 +154,7 @@ function Result({ result, kind, agent, details }: { result: CompareResult; kind:
       {opsCount ? (
         <details className="side-block compare-ops">
           <summary>
+            <DisclosureIcon />
             Auditor ops that shaped each side <span className="tab-count">{opsCount}</span>
           </summary>
           <div className="compare-ops-grid">

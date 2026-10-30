@@ -120,7 +120,9 @@ export function CompareWith({ sample }: { sample: SampleDetail }) {
       label={
         <>
           {COMPARE_ICON}
-          Compare with…
+          {/* "Compare" on phones, where the header's actions share one row with the sample's position */}
+          <span className="compare-label-long">Compare with…</span>
+          <span className="compare-label-short">Compare</span>
         </>
       }
     >

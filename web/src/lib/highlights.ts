@@ -241,3 +241,22 @@ export function markParts(text: string, marks: readonly QuoteMark[]): TextPart[]
   if (at < text.length) parts.push({ text: text.slice(at) });
   return parts;
 }
+
+/** The floating button's height (its touch height on touch screens) and its distance from the selection. */
+const FLOAT_H = 30;
+const FLOAT_H_TOUCH = 32;
+const FLOAT_GAP = 8;
+
+/**
+ * Where the floating button goes for a selection whose first line is `rect`: above it, or below it on touch
+ * screens (their own selection menu sits above) and near the top; always whole on screen, above the phone's
+ * Notes/Details bar (`.rail-dock`) when that bar is below the selection, on the other side when there is no room.
+ */
+export function floatTop(rect: { top: number; bottom: number }, touch: boolean, screenBottom: number, dockTop: number | null): number {
+  const height = touch ? FLOAT_H_TOUCH : FLOAT_H;
+  const bottom = dockTop !== null && dockTop > rect.top && dockTop < screenBottom ? dockTop : screenBottom;
+  const limit = bottom - FLOAT_GAP;
+  let top = touch || rect.top < 96 ? rect.bottom + FLOAT_GAP : rect.top - height - FLOAT_GAP;
+  if (top + height > limit) top = rect.top - height - FLOAT_GAP;
+  return Math.max(FLOAT_GAP, Math.min(top, limit - height));
+}

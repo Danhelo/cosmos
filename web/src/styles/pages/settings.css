@@ -299,8 +299,10 @@
   background: var(--surface);
   min-width: 0;
 }
-.agent-card-disabled > * {
-  opacity: 0.65;
+/* a disabled agent: a recessed card (its status says "disabled"); its text and controls keep their contrast,
+   since Manage and Enable still work */
+.agent-card-disabled {
+  background: var(--surface-2);
 }
 .agent-card fieldset {
   min-width: 0;

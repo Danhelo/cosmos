@@ -103,6 +103,12 @@
   cursor: pointer;
   color: var(--fg);
 }
+@media (hover: none) {
+  .flow-wrap .react-flow__controls-button {
+    width: var(--h-touch-sm);
+    height: var(--h-touch-sm);
+  }
+}
 .flow-wrap .react-flow__controls-button svg {
   width: 12px;
   height: 12px;

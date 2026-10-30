@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { api, type RunDetail, type SampleDetail, type SampleSummary } from "../api";
+import { api, ApiError, type RunDetail, type SampleDetail, type SampleSummary } from "../api";
 import { MetaBadge } from "../components/Badges";
 import { CopyButton, copyText } from "../components/CopyButton";
 import { HealthBadge } from "../components/Health";
@@ -18,6 +18,7 @@ import { flagInfo } from "../lib/health";
 import { nextSameLevel } from "../lib/keys";
 import { projectPath } from "../lib/projects";
 import { breakable } from "../lib/wrap";
+import { ItemNotFound } from "./NotFound";
 import { CompareWith } from "./sample/CompareWith";
 import { DiffTab } from "./sample/DiffTab";
 import { ExposureTab } from "./sample/ExposureTab";
@@ -135,8 +136,10 @@ function Position({ sample, order }: { sample: SampleDetail; order: SampleSummar
   const step = (other: SampleSummary | undefined, label: string, back: boolean) => {
     const icon = <Icon name="chevron-right" className={back ? "icon-flip" : undefined} />;
     if (!other) {
+      // no step that way: a faint chevron in the button's place (not a grey disabled box, which would look
+      // heavier than the step that works), so "n of N" stays where it is
       return (
-        <span className="btn btn-ghost btn-small btn-icon-only sample-step" aria-disabled="true" title={`No ${label.toLowerCase()} sample`}>
+        <span className="sample-step sample-step-none" aria-hidden="true" title={`No ${label.toLowerCase()} sample`}>
           {icon}
         </span>
       );
@@ -209,11 +212,8 @@ function SampleHeader({ sample, run, order }: { sample: SampleDetail; run: RunDe
           {
             label: "Reproduce…",
             icon: "terminal" as const,
-            onSelect: () => {
-              // the menu item goes with the menu: the dialog gives focus back to the menu's button instead
-              document.querySelector<HTMLElement>(".sample-head .overflow-menu > summary")?.focus();
-              setReproducing(true);
-            },
+            // closing the menu puts focus back on its button, which the dialog returns it to
+            onSelect: () => setReproducing(true),
           },
         ]
       : []),
@@ -312,7 +312,8 @@ export function SamplePage() {
   // release_team / l1 / epoch 1 · <run> · <project> · cosmos; a shared page names the run only when it knows it
   const projectName = share ? share.info.project.name : data && (me?.projects.find((p) => p.slug === data.project)?.name ?? data.project);
   const runTitle = run?.name || (share || !data?.run_slug ? null : `Run ${data.run_slug}`);
-  useDocumentTitle(data ? sampleTitle(data) : `Sample ${id}`, data ? [projectName, runTitle] : []);
+  const notFound = sample.error instanceof ApiError && sample.error.status === 404;
+  useDocumentTitle(notFound ? "Sample not found" : data ? sampleTitle(data) : `Sample ${id}`, data ? [projectName, runTitle] : []);
 
   // The side rail's tab, asked for by the outcome strip: the Transcript tab shows it (on phones, in its sheet).
   const [request, setRequest] = useState<RailRequest | null>(null);
@@ -331,6 +332,14 @@ export function SamplePage() {
   const done = useCallback((seq: number) => setRequest((r) => (r?.seq === seq ? null : r)), []);
   const rail = useMemo<Rail>(() => ({ request, show, done }), [request, show, done]);
 
+  // as for a run: the calm not-found page (other failures keep the error box with its retry)
+  if (notFound) {
+    return (
+      <div className="page page-reading">
+        <ItemNotFound title="Sample not found." />
+      </div>
+    );
+  }
   return (
     <div className="page sample-page">
       <Async state={sample} rows={8}>

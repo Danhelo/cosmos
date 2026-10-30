@@ -59,10 +59,22 @@
   color: var(--fg-2);
   white-space: nowrap;
 }
-.sample-step[aria-disabled="true"] {
+/* the step that is not there (the first or last sample): a faint chevron the size of the button, no box */
+.sample-step-none {
+  display: inline-grid;
+  place-items: center;
+  width: var(--h-sm);
+  height: var(--h-sm);
   color: var(--border-strong);
-  cursor: default;
-  pointer-events: none;
+}
+@media (hover: none) {
+  .sample-step-none {
+    width: var(--h-touch-sm);
+    height: var(--h-touch-sm);
+  }
+}
+.compare-label-short {
+  display: none;
 }
 .icon-flip {
   transform: scaleX(-1);
@@ -99,8 +111,19 @@
     font-size: var(--text-16);
     line-height: var(--lh-16);
   }
+  /* the position and the three actions on one row down to 360px, with touch-sized buttons */
   .sample-head .head-actions {
     align-self: auto;
+    gap: var(--s-6);
+  }
+  .sample-position {
+    margin-right: 0;
+  }
+  .compare-label-long {
+    display: none;
+  }
+  .compare-label-short {
+    display: inline;
   }
   .sample-tabs {
     margin-bottom: var(--s-8);
@@ -411,6 +434,13 @@ span.outcome-answer-text {
   flex: 1 1 0;
   justify-content: center;
 }
+/* while the bar floats, keyboard focus and in-page jumps stop above it, not under it (WCAG 2.4.11): its
+   touch-size buttons, its padding and border, and its gap to the screen's edge, with room to spare */
+@media (width <= 720px) {
+  html:has(.rail-dock) {
+    scroll-padding-bottom: calc(var(--h-touch) + 2 * var(--s-6) + 2px + 2 * var(--s-8) + env(safe-area-inset-bottom, 0px));
+  }
+}
 /* phones: the health in one line over the transcript, when the sample is not clean */
 .rail-banner {
   margin: 0 0 var(--s-8);
@@ -645,11 +675,9 @@ span.outcome-answer-text {
 .store-key:focus-visible {
   outline: 2px solid var(--focus);
 }
-.store-key [aria-hidden="true"] {
-  color: var(--fg-muted);
-  font-size: var(--text-11);
-  width: 10px;
-  flex: none;
+.store-key .disclosure-icon {
+  align-self: flex-start;
+  margin: 1px 0 0;
 }
 .store-value {
   margin: var(--s-4) 0 var(--s-6);
@@ -685,18 +713,18 @@ span.outcome-answer-text {
 .json-leaf {
   padding-left: 14px;
 }
+/* neutral syntax: the store is the agents' own data, so no authorship violet and no status green or amber */
 .json-key {
-  color: var(--tag-violet-fg);
+  color: var(--fg-2);
+  font-weight: 500;
 }
 .json-string {
-  color: var(--ok-fg);
+  color: var(--fg);
   white-space: pre-wrap;
 }
-.json-number {
-  color: var(--accent-fg);
-}
+.json-number,
 .json-boolean {
-  color: var(--notice-fg);
+  color: var(--fg-2);
 }
 .json-null {
   color: var(--fg-muted);

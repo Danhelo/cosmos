@@ -181,13 +181,10 @@
   color: var(--author-harness-fg);
   box-shadow: inset 0 0 0 1px var(--author-harness-edge);
 }
-.badge-agent {
-  background: var(--tag-violet-bg);
-  color: var(--tag-violet-fg);
-  border-color: var(--tag-violet-edge);
-}
+/* a reply by one of the project's agents (its "agent" badge is a neutral outline): a quiet rail, never the
+   auditor's violet, which means only "the auditor wrote this" */
 .comment-agent {
-  border-left: 2px solid var(--tag-violet-edge);
+  border-left: 2px solid var(--border-strong);
   padding-left: 10px;
 }
 /* an agent's model and owner, and what a reply answers (and the "via" badge, there instead of the head) */
@@ -205,9 +202,10 @@
   font-weight: 500;
   white-space: nowrap;
 }
+/* an agent's mention: neutral, told apart from a person's (accent) chip without a colour of meaning */
 .mention-chip.mention-agent {
-  background: var(--tag-violet-bg);
-  color: var(--tag-violet-fg);
+  background: var(--surface-3);
+  color: var(--fg-2);
 }
 
 /* what became of the agents a comment mentioned */

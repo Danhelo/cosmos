@@ -53,7 +53,7 @@ function ProjectNotFound() {
   useDocumentTitle("Project not found");
   return (
     <div className="page page-reading">
-      <EmptyState variant="page" icon="search" title="Project not found." action={
+      <EmptyState variant="page" icon="search" heading="h1" title="Project not found." action={
           <ButtonLink to="/" size="sm">
             See your projects
           </ButtonLink>

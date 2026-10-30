@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import { api, type ProjectRequest, type ProjectUsage } from "../api";
 import { Feedback, useAction } from "../components/Forms";
@@ -35,6 +35,21 @@ function PendingRequest({ request, onDecided }: { request: ProjectRequest; onDec
   const action = useAction();
   const problem = slugProblem(slug.trim());
   const quotaBytes = gbToBytes(quota);
+  // The buttons and the forms replace each other: focus goes to the form's first field, and back to the
+  // button that opened it on Cancel.
+  const nameRef = useRef<HTMLInputElement>(null);
+  const noteRef = useRef<HTMLTextAreaElement>(null);
+  const approveRef = useRef<HTMLButtonElement>(null);
+  const declineRef = useRef<HTMLButtonElement>(null);
+  const last = useRef(mode);
+  useEffect(() => {
+    const from = last.current;
+    if (from === mode) return;
+    last.current = mode;
+    if (mode === "approve") nameRef.current?.focus();
+    else if (mode === "decline") noteRef.current?.focus();
+    else (from === "decline" ? declineRef : approveRef).current?.focus();
+  }, [mode]);
 
   const approve = async (event: FormEvent) => {
     event.preventDefault();
@@ -103,10 +118,10 @@ function PendingRequest({ request, onDecided }: { request: ProjectRequest; onDec
 
       {mode === "idle" ? (
         <div className="form-actions">
-          <button type="button" className="btn btn-primary btn-small" onClick={() => setMode("approve")}>
+          <button type="button" className="btn btn-primary btn-small" ref={approveRef} onClick={() => setMode("approve")}>
             Approve…
           </button>
-          <button type="button" className="btn btn-small" onClick={() => setMode("decline")}>
+          <button type="button" className="btn btn-small" ref={declineRef} onClick={() => setMode("decline")}>
             Decline…
           </button>
         </div>
@@ -117,7 +132,7 @@ function PendingRequest({ request, onDecided }: { request: ProjectRequest; onDec
           <fieldset className="form-grid" disabled={action.busy}>
             <label className="form-row">
               <span className="form-label">Name</span>
-              <input value={name} onChange={(e) => setName(e.target.value)} maxLength={100} required />
+              <input ref={nameRef} value={name} onChange={(e) => setName(e.target.value)} maxLength={100} required />
             </label>
             <label className="form-row">
               <span className="form-label">Slug</span>
@@ -146,7 +161,7 @@ function PendingRequest({ request, onDecided }: { request: ProjectRequest; onDec
         <form className="request-decision" onSubmit={decline}>
           <label className="form-row form-row-wide">
             <span className="form-label">Note for {request.requested_by.login} (optional)</span>
-            <textarea value={note} onChange={(e) => setNote(e.target.value)} rows={2} maxLength={2000} placeholder="Why, or what to do instead" />
+            <textarea ref={noteRef} value={note} onChange={(e) => setNote(e.target.value)} rows={2} maxLength={2000} placeholder="Why, or what to do instead" />
           </label>
           <div className="form-actions">
             <button type="submit" className="btn btn-danger btn-small" disabled={action.busy}>

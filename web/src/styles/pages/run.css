@@ -138,6 +138,12 @@
   cursor: pointer;
   color: var(--muted);
 }
+@media (hover: none) {
+  /* a finger's target (one line, so the line is the target) */
+  .manifest > summary {
+    line-height: var(--h-touch-sm);
+  }
+}
 .findings {
   list-style: none;
   margin: 0;

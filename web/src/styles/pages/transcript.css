@@ -34,6 +34,11 @@
   padding-bottom: 0;
   font-size: var(--text-12);
 }
+@media (hover: none) {
+  .toolbar-branch select {
+    height: var(--h-touch-sm);
+  }
+}
 .transcript-toolbar .field-label {
   margin: 0;
   color: var(--fg-muted);
@@ -314,6 +319,16 @@
   min-height: 24px;
   padding: 0 var(--s-6);
 }
+/* a highlight or comment button keeps the room of a count up to 99, count or not, so the revision chip and the
+   other actions sit at the same place on every card, the discussed ones too */
+.msg-actions .msg-hl,
+.msg-actions .msg-comments {
+  justify-content: flex-start;
+  min-width: 40px;
+  padding-right: var(--s-4);
+  gap: var(--s-2);
+  font-variant-numeric: tabular-nums;
+}
 /* :where keeps a thread's or a highlight's own colour (comments.css, highlights.css) on its button */
 .msg-actions :where(.btn) {
   color: var(--fg-muted);
@@ -368,6 +383,12 @@
 .msg-note {
   margin: var(--s-2) 0 0;
   color: var(--fg-2);
+}
+@media (hover: none) {
+  /* "Show the replayed ops" sits in the note's sentence: padding grows its target, not the line */
+  .msg-note .link-button {
+    padding-block: var(--s-8);
+  }
 }
 .tool-calls {
   list-style: none;

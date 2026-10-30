@@ -141,10 +141,10 @@ export function InterventionsPage() {
 
   return (
     <div className="page page-split page-rail">
-      <aside className="sidebar" aria-label="Facets">
+      <aside className="sidebar" aria-label="Filters">
         <details className="facets-toggle" open={wide} key={String(wide)}>
           <summary className="btn btn-small">
-            Facets{FACETS.some((f) => filters[f.key]) ? ` (${FACETS.filter((f) => filters[f.key]).length} active)` : ""}
+            Filters{FACETS.some((f) => filters[f.key]) ? ` (${FACETS.filter((f) => filters[f.key]).length} active)` : ""}
           </summary>
           <div className="facets">
             {FACETS.map((f) => (

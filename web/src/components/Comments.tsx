@@ -31,7 +31,7 @@ function AuthorLine({ author }: { author: CommentAuthor }) {
         <Avatar name={author.display_name || author.handle} url={author.avatar_url} agent />
         <strong title={`@${author.handle}`}>{author.display_name || author.handle}</strong>
         {author.display_name && author.display_name !== author.handle ? <span className="muted small">@{author.handle}</span> : null}
-        <span className="badge badge-agent">agent</span>
+        <span className="badge badge-outline badge-agent">agent</span>
       </>
     );
   }
@@ -255,7 +255,7 @@ function MentionOption({ item }: { item: Mentionable }) {
           </span>
         ) : null}
       </span>
-      {item.kind === "agent" ? <span className="badge badge-agent">agent</span> : null}
+      {item.kind === "agent" ? <span className="badge badge-outline badge-agent">agent</span> : null}
     </>
   );
 }

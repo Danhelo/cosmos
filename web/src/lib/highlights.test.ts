@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Highlight, ProjectTag } from "../api";
-import { cleanQuote, groupHighlights, highlightHref, inView, locateQuote, marginColors, markParts, marksBySeq, MAX_MARGIN, normalizeTag, parseTags, placeLabel, quoteMarks, selectionDraft, tagColor, tagSuggestions } from "./highlights";
+import { cleanQuote, floatTop, groupHighlights, highlightHref, inView, locateQuote, marginColors, markParts, marksBySeq, MAX_MARGIN, normalizeTag, parseTags, placeLabel, quoteMarks, selectionDraft, tagColor, tagSuggestions } from "./highlights";
 
 let nextId = 1;
 const h = (fields: Partial<Highlight> = {}): Highlight => ({
@@ -176,5 +176,34 @@ describe("quote marks in a message", () => {
       { text: "ailing: 3 failed", color: "red" },
     ]);
     expect(markParts("short", [{ start: 9, end: 12, color: "red", id: 1 }])).toEqual([{ text: "short" }]);
+  });
+});
+
+describe("floatTop", () => {
+  it("puts the button above the selection with a mouse, below it on touch", () => {
+    expect(floatTop({ top: 300, bottom: 320 }, false, 800, null)).toBe(262);
+    expect(floatTop({ top: 300, bottom: 320 }, true, 844, null)).toBe(328);
+    // near the top edge, below it with a mouse too
+    expect(floatTop({ top: 60, bottom: 80 }, false, 800, null)).toBe(88);
+  });
+
+  it("keeps it above the phone's Notes/Details bar, flipping above the selection when there is no room", () => {
+    // a selection ending at 777 on a 390x844 phone whose bar starts at 790: above the selection, not over the bar
+    const top = floatTop({ top: 760, bottom: 777 }, true, 844, 790);
+    expect(top + 32).toBeLessThanOrEqual(790 - 8);
+    expect(top).toBe(760 - 32 - 8);
+  });
+
+  it("never leaves the screen", () => {
+    // a selection ending at 817 with no bar: flipped above, inside the 844px screen
+    expect(floatTop({ top: 800, bottom: 817 }, true, 844, null)).toBe(760);
+    // a selection taller than the room on either side: clamped inside
+    const top = floatTop({ top: 10, bottom: 830 }, true, 844, null);
+    expect(top).toBeGreaterThanOrEqual(8);
+    expect(top + 32).toBeLessThanOrEqual(844 - 8);
+  });
+
+  it("ignores a bar above the selection", () => {
+    expect(floatTop({ top: 500, bottom: 520 }, true, 844, 300)).toBe(528);
   });
 });

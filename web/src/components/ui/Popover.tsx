@@ -2,14 +2,15 @@ import { useCallback, useLayoutEffect, useRef, useState, type KeyboardEvent, typ
 import { useDismiss } from "../../hooks";
 
 const GUTTER = 12;
-const MENU_ITEMS = "[role=menu] [role=menuitem]:not([aria-disabled=true]):not(:disabled)";
+const MENU_ITEMS = "[role=menu] :is([role=menuitem], [role=menuitemradio]):not([aria-disabled=true]):not(:disabled)";
 
 /**
  * A button that opens a panel under it (a `<details>` menu, closed by a click outside, Escape or a link in
- * it). The panel lines up with the button's right edge, moved left or right as far as it takes to stay on
- * screen; its content is drawn only while open, so it loads what it shows on first open. When the panel holds
- * a menu (`role="menu"`), opening it moves focus to the menu's first item; with `menu`, ArrowDown and ArrowUp
- * on the button open it at the first and the last item too.
+ * it; focus goes back to the button when what had it closes with the panel). The panel lines up with the
+ * button's right edge, moved left or right as far as it takes to stay on screen; its content is drawn only
+ * while open, so it loads what it shows on first open. When the panel holds a menu (`role="menu"`), opening
+ * it moves focus to the menu's first item; with `menu`, ArrowDown and ArrowUp on the button open it at the
+ * first and the last item too.
  */
 export function Popover({
   label,
@@ -37,8 +38,15 @@ export function Popover({
   const [opened, setOpened] = useState(0);
   // which menu item takes focus once the panel is drawn: ArrowUp opens at the last one
   const focusOnOpen = useRef<"first" | "last">("first");
+  // Closing takes the panel's content away: when focus was in it (an item was chosen), it goes back to the
+  // button instead of falling to <body>; an item that moved focus elsewhere (a dialog, a field) keeps it there.
   const close = useCallback(() => {
-    if (ref.current) ref.current.open = false;
+    const details = ref.current;
+    if (!details) return;
+    const active = document.activeElement;
+    const back = !active || active === document.body || details.contains(active);
+    details.open = false;
+    if (back) details.querySelector<HTMLElement>(":scope > summary")?.focus({ preventScroll: true });
   }, [ref]);
   const onToggle = (event: SyntheticEvent<HTMLDetailsElement>) => {
     const isOpen = event.currentTarget.open;

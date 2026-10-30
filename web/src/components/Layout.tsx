@@ -11,7 +11,7 @@ import { Bell } from "./Bell";
 import { FeedbackProvider, useOpenFeedback } from "./Feedback";
 import { ProjectAvatar, RoleBadge } from "./Projects";
 import { openShortcutHelp, ShortcutsProvider, useShortcuts } from "./Shortcuts";
-import { Badge, cx, Icon, Menu, Popover, Segmented, type IconName, type MenuEntry } from "./ui";
+import { Badge, cx, Icon, Menu, Popover, type IconName, type MenuEntry, type MenuRadios } from "./ui";
 
 const THEME_LABEL: Record<ThemeChoice, string> = { system: "Auto", light: "Light", dark: "Dark" };
 const THEME_ICON: Record<ThemeChoice, IconName> = { system: "monitor", light: "sun", dark: "moon" };
@@ -55,29 +55,26 @@ export function ThemeToggle() {
   );
 }
 
-/** Auto, Light and Dark side by side (in the person's menu). */
-function ThemeChooser() {
+/** Auto, Light and Dark side by side, as choices inside the person's menu (menuitemradio, so the arrow keys
+ * reach them with the menu's items). */
+function useThemeChoices(): MenuRadios {
   const [theme, setTheme] = useState<ThemeChoice>(loadTheme);
-  const choose = (next: ThemeChoice) => {
-    applyTheme(next);
-    setTheme(next);
+  return {
+    label: "Theme",
+    icon: THEME_ICON[theme],
+    className: "theme-chooser",
+    value: theme,
+    onChange: (value) => {
+      const next = value as ThemeChoice;
+      applyTheme(next);
+      setTheme(next);
+    },
+    radios: [
+      { value: "system", label: "Auto", title: "Follow your system setting" },
+      { value: "light", label: "Light" },
+      { value: "dark", label: "Dark" },
+    ],
   };
-  return (
-    <div className="theme-chooser">
-      <Icon name={THEME_ICON[theme]} size={14} />
-      <span className="theme-chooser-label">Theme</span>
-      <Segmented<ThemeChoice>
-        label="Theme"
-        value={theme}
-        onChange={choose}
-        options={[
-          { value: "system", label: "Auto", title: "Follow your system setting" },
-          { value: "light", label: "Light" },
-          { value: "dark", label: "Dark" },
-        ]}
-      />
-    </div>
-  );
 }
 
 /**
@@ -290,7 +287,7 @@ function focusSummary(selector: string) {
 function HelpMenu({ me }: { me: Me }) {
   const openFeedback = useOpenFeedback();
   return (
-    <Popover className="help-menu topbar-menu" panelClassName="topbar-menu-panel" ariaLabel="Help" title="Help, shortcuts and feedback" label={<Icon name="help" />}>
+    <Popover className="help-menu topbar-menu" panelClassName="topbar-menu-panel" ariaLabel="Help" title="Help, shortcuts and feedback" label={<Icon name="help" />} menu>
       {(close) => (
         <>
           <Menu
@@ -353,6 +350,7 @@ function UserAvatar({ me, size }: { me: Me; size: 20 | 28 }) {
  */
 function UserMenu({ me, phone = false, focused = false }: { me: Me; phone?: boolean; focused?: boolean }) {
   const openFeedback = useOpenFeedback();
+  const theme = useThemeChoices();
   const admin = isSiteAdmin(me) && !focused;
   const attention = focused ? { requests: 0, reports: 0, total: 0 } : adminAttention(me);
   const waiting = attentionText(attention);
@@ -382,6 +380,8 @@ function UserMenu({ me, phone = false, focused = false }: { me: Me; phone?: bool
           : []),
         ...(phone ? ["separator" as const, feedbackItem(".user-menu", openFeedback), { label: "Docs", icon: "external" as const, href: DOCS_URL }] : []),
         "separator",
+        theme,
+        "separator",
         signOut,
       ];
   return (
@@ -390,6 +390,7 @@ function UserMenu({ me, phone = false, focused = false }: { me: Me; phone?: bool
       panelClassName="topbar-menu-panel user-menu-panel"
       ariaLabel={`Your account, ${me.login}${waiting ? ` (site admin: ${waiting})` : ""}`}
       title={me.name ?? me.login}
+      menu
       label={
         <>
           <UserAvatar me={me} size={20} />
@@ -411,7 +412,6 @@ function UserMenu({ me, phone = false, focused = false }: { me: Me; phone?: bool
               </Badge>
             ) : null}
           </div>
-          {focused ? null : <ThemeChooser />}
           <Menu label="Account" onClose={close} className="user-menu-items" items={items} />
           {phone && !focused ? <Version me={me} /> : null}
         </>

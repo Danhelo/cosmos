@@ -229,8 +229,6 @@ mark.hl-mark {
   color: var(--tag-amber-fg);
 }
 .agent-badge {
-  background: var(--tag-violet-bg);
-  color: var(--tag-violet-fg);
   margin: 0;
 }
 .hl-note {
@@ -326,9 +324,6 @@ mark.hl-mark {
 }
 
 /* the board */
-.hl-total {
-  align-self: center;
-}
 .hl-group {
   margin-bottom: 22px;
 }

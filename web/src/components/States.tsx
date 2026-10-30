@@ -10,10 +10,11 @@ export function Loading({ label = "Loading", rows = 4 }: { label?: string; rows?
   return <Skeleton variant="rows" rows={rows} label={label} />;
 }
 
-export function Empty({ title, children }: { title: string; children?: ReactNode }) {
+export function Empty({ title, children, heading }: { title: string; children?: ReactNode; /** The title as a heading of this level (h1 when it is the page's main content). */ heading?: "h1" | "h2" | "h3" }) {
+  const Title = heading ?? "p";
   return (
     <div className="empty">
-      <p className="empty-title">{title}</p>
+      <Title className="empty-title">{title}</Title>
       {children ? <div className="empty-body">{children}</div> : null}
     </div>
   );

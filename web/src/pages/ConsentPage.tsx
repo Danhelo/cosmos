@@ -120,7 +120,7 @@ export function ConsentPage() {
           {(data) => (data ? <Consent details={data} requestToken={requestToken} /> : null)}
         </Async>
       ) : (
-        <Empty title="Nothing to approve here.">
+        <Empty title="Nothing to approve here." heading="h1">
           <p>Start connecting from the app you want to use with cosmos. It brings you back to this page.</p>
           <p>
             <Link to="/settings/agents/connect">How to connect an agent</Link>

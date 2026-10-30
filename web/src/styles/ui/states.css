@@ -103,6 +103,8 @@
   font-size: var(--text-14);
   line-height: var(--lh-14);
   font-weight: 600;
+  /* also when it is the page's h1 (a not-found page): not the headings' tighter tracking */
+  letter-spacing: normal;
 }
 .empty-body p {
   margin: var(--s-4) 0;

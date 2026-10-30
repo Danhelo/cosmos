@@ -150,6 +150,8 @@ export function BranchesTab({ sample }: { sample: SampleDetail }) {
           nodesDraggable={false}
           nodesConnectable={false}
           elementsSelectable={false}
+          // the edges do nothing: out of the tab order (each was an invisible 0x0 stop)
+          edgesFocusable={false}
           proOptions={{ hideAttribution: true }}
           onNodeClick={(_, node) => open(node.id)}
         >

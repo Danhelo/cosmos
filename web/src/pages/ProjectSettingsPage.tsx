@@ -762,13 +762,7 @@ function SharingTab({ project, admin, onSaved }: { project: ProjectDetail; admin
             </label>
           </h2>
           <Async state={links} rows={3}>
-            {({ items }) =>
-              items.length ? (
-                <LiveLinks links={items} onChanged={links.reload} showTarget />
-              ) : (
-                <p className="muted small">{all ? "No links yet." : "No live links."} Share a run, sample or branch from its page.</p>
-              )
-            }
+            {({ items }) => <LiveLinks links={items} onChanged={links.reload} showTarget empty={`${all ? "No links yet." : "No live links."} Share a run, sample or branch from its page.`} />}
           </Async>
         </section>
       ) : null}
@@ -801,9 +795,11 @@ export function ProjectSettingsPage() {
       head={
         <>
           <ProjectAvatar slug={slug} name={name} size="sm" />
-          <span>{name}</span>
-          {/* the caller's role in the project, next to its name (not on each section's title) */}
-          {role ? <RoleBadge role={role} /> : null}
+          {/* the name on its own line (the nav is narrow), the caller's role under it (not on each section's title) */}
+          <span className="shell-nav-names">
+            <span className="shell-nav-name">{name}</span>
+            {role ? <RoleBadge role={role} /> : null}
+          </span>
         </>
       }
     >

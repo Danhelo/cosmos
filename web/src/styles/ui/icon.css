@@ -17,6 +17,24 @@ details[open] > summary .icon-chevron-down,
 [aria-expanded="true"] .icon-chevron-down {
   transform: rotate(180deg);
 }
+/* a disclosure's chevron (DisclosureIcon): right while closed, down while open; the summary that holds it
+   drops the browser's own marker, so every disclosure shows the same glyph */
+.disclosure-icon {
+  margin-right: var(--s-4);
+  color: var(--fg-muted);
+  vertical-align: -3px;
+  transition: transform var(--dur) var(--ease);
+}
+details[open] > summary > .disclosure-icon,
+[aria-expanded="true"] > .disclosure-icon {
+  transform: rotate(90deg);
+}
+summary:has(> .disclosure-icon) {
+  list-style: none;
+}
+summary:has(> .disclosure-icon)::-webkit-details-marker {
+  display: none;
+}
 
 /* busy: a ring with one accent quarter (Button's loading state) */
 .spinner {

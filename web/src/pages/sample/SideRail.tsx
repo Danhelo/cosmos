@@ -5,7 +5,7 @@ import type { ReactNode } from "react";
 import type { Message, SampleDetail } from "../../api";
 import { AuthorLegend } from "../../components/AuthorLegend";
 import { Counts } from "../../components/Badges";
-import { Tabs, tabId } from "../../components/ui";
+import { DisclosureIcon, Tabs, tabId } from "../../components/ui";
 import { adapterBadges, statusTone } from "../../lib/adapters";
 import { pretty } from "../../lib/format";
 import { scoreEntries } from "../../lib/outcome";
@@ -30,7 +30,10 @@ function FactsBlock({ sample }: { sample: SampleDetail }) {
   ];
   return (
     <details open className="side-block facts-block">
-      <summary>Sample</summary>
+      <summary>
+        <DisclosureIcon />
+        Sample
+      </summary>
       <dl className="facts">
         {rows.map(([k, v]) => (
           <div key={k}>
@@ -48,7 +51,10 @@ function ScoresBlock({ sample }: { sample: SampleDetail }) {
   if (!scores.length && !sample.results) return null;
   return (
     <details open id="sample-scores" className="side-block">
-      <summary>Scores</summary>
+      <summary>
+        <DisclosureIcon />
+        Scores
+      </summary>
       {scores.length ? (
         <ul className="kv-list">
           {scores.map((s) => (
@@ -61,7 +67,10 @@ function ScoresBlock({ sample }: { sample: SampleDetail }) {
       ) : null}
       {sample.results ? (
         <details className="results-row">
-          <summary>Results row</summary>
+          <summary>
+            <DisclosureIcon />
+            Results row
+          </summary>
           <pre className="code small">{pretty(sample.results)}</pre>
         </details>
       ) : null}
@@ -74,7 +83,10 @@ function AgentsBlock({ sample, seat, onAgent }: { sample: SampleDetail; seat: st
   if (!sample.agents.length && !seat) return null;
   return (
     <details open className="side-block">
-      <summary>Agents ({sample.agents.length})</summary>
+      <summary>
+        <DisclosureIcon />
+        Agents ({sample.agents.length})
+      </summary>
       <ul className="kv-list agents-list">
         {sample.agents.map((a) => (
           <li key={a.name}>
@@ -140,6 +152,7 @@ function BranchBlock({ facts }: { facts: BranchFacts }) {
   return (
     <details open className="side-block facts-block branch-block">
       <summary>
+        <DisclosureIcon />
         Branch <span className="mono">{facts.key}</span>
       </summary>
       <dl className="facts">
@@ -164,7 +177,10 @@ export function DetailsPanel({ sample, seat, legendSource, wide, branchFacts, on
       <FactsBlock sample={sample} />
       {branchFacts ? <BranchBlock facts={branchFacts} /> : null}
       <details open className="side-block">
-        <summary>Authors</summary>
+        <summary>
+          <DisclosureIcon />
+          Authors
+        </summary>
         <AuthorLegend messages={legendSource} />
       </details>
       <AgentsBlock sample={sample} seat={seat} onAgent={onAgent} />

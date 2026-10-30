@@ -1,4 +1,4 @@
-import { useEffect, useId, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { api, type ProjectDetail, type ShareLink, type ShareLinkCreated, type ShareTarget } from "../api";
 import { useAsync, useShare } from "../hooks";
@@ -131,6 +131,17 @@ function ShareForm({ project, maxDays, targetType, targetId, rangeOf, onClose }:
   const listed = created ? { target_type: created.target_type, target_id: created.target_id } : { target_type: targetType, target_id: targetId };
   const links = useAsync(() => api.shareLinks(listed), [listed.target_type, listed.target_id]);
   const filesLabel = FILES[type];
+  // The form and the new link replace each other: focus goes to "Copy link", and back to the form's first
+  // field on "Create another".
+  const onceRef = useRef<HTMLDivElement>(null);
+  const formRef = useRef<HTMLFormElement>(null);
+  const shown = useRef(false);
+  useEffect(() => {
+    if (Boolean(created) === shown.current) return;
+    shown.current = Boolean(created);
+    if (created) onceRef.current?.querySelector("button")?.focus();
+    else formRef.current?.querySelector<HTMLElement>("input, select")?.focus();
+  }, [created]);
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -157,7 +168,7 @@ function ShareForm({ project, maxDays, targetType, targetId, rangeOf, onClose }:
           <p>
             Copy this link now: it is shown once. It {expiryText(created.expires_at)}.
           </p>
-          <div className="token-value">
+          <div className="token-value" ref={onceRef}>
             <code className="share-url">{created.url}</code>
             <CopyButton text={created.url} label="Copy link" />
           </div>
@@ -179,7 +190,7 @@ function ShareForm({ project, maxDays, targetType, targetId, rangeOf, onClose }:
       <p className="small muted share-lede">
         Anyone with the link can read {WHAT[type]} without signing in, until the link expires or is revoked. Nothing else of {project.name} is reachable through it, and it never allows changes.
       </p>
-      <form className="share-form" onSubmit={submit}>
+      <form className="share-form" ref={formRef} onSubmit={submit}>
         {rangeOf ? (
           <fieldset className="share-range">
             <label className="check">
@@ -245,18 +256,35 @@ function ShareForm({ project, maxDays, targetType, targetId, rangeOf, onClose }:
 }
 
 /** Share links: who made them, until when, how often they were opened; Revoke where allowed. `showTarget`
- * (the project's list) names and links what each one shows. */
-export function LiveLinks({ links, onChanged, showTarget = false }: { links: ShareLink[] | undefined; onChanged: () => void; showTarget?: boolean }) {
+ * (the project's list) names and links what each one shows; `empty` is said when there are none (else the
+ * list is left out until a revoke empties it). */
+export function LiveLinks({ links, onChanged, showTarget = false, empty }: { links: ShareLink[] | undefined; onChanged: () => void; showTarget?: boolean; empty?: ReactNode }) {
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState<number | null>(null);
   useEffect(() => setError(undefined), [links]);
-  if (!links?.length) return null;
+  // Once the list reloads after a revoke, focus goes to the revoked link's row (listed with all links), else to
+  // the list, which stays to say it is empty: never to the page.
+  const sectionRef = useRef<HTMLElement>(null);
+  const revoked = useRef<number | null>(null);
+  const [emptied, setEmptied] = useState(false);
+  useEffect(() => {
+    if (revoked.current === null || !links) return;
+    const row = sectionRef.current?.querySelector<HTMLElement>(`[data-link="${revoked.current}"]`);
+    revoked.current = null;
+    if (!links.length) setEmptied(true);
+    (row ?? sectionRef.current)?.focus();
+  }, [links]);
+  useEffect(() => {
+    if (emptied) sectionRef.current?.focus();
+  }, [emptied]);
+  if (!links || (!links.length && empty === undefined && !emptied)) return null;
   const revoke = async (link: ShareLink) => {
     if (!window.confirm(`Revoke the link css_${link.prefix}_…? It stops opening at once.`)) return;
     setBusy(link.id);
     setError(undefined);
     try {
       await api.revokeShareLink(link.id);
+      revoked.current = link.id;
       onChanged();
     } catch (e) {
       setError(errorMessage(e));
@@ -265,11 +293,12 @@ export function LiveLinks({ links, onChanged, showTarget = false }: { links: Sha
     }
   };
   return (
-    <section className="share-links" aria-label="Live links">
-      {!showTarget ? <h3 className="sub-heading">{plural(links.length, "live link")}</h3> : null}
-      <ul className="share-link-list">
+    <section className="share-links" aria-label="Live links" ref={sectionRef} tabIndex={-1}>
+      {!showTarget && links.length ? <h3 className="sub-heading">{plural(links.length, "live link")}</h3> : null}
+      {!links.length ? <p className="muted small">{empty ?? "No live links."}</p> : null}
+      <ul className="share-link-list" hidden={!links.length}>
         {links.map((link) => (
-          <li key={link.id}>
+          <li key={link.id} data-link={link.id} tabIndex={-1}>
             <div className="share-link-main">
               {showTarget ? (
                 <span className="share-link-target">

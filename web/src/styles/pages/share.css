@@ -120,6 +120,8 @@
 /* a shared page: the banner under the bare header */
 .shared-project {
   max-width: 40vw;
+  /* the slash's gap, as the switcher's button has it in the app's header */
+  padding: 0 var(--s-8);
   font-weight: 600;
   color: var(--fg-2);
 }

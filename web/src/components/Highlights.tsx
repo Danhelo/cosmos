@@ -223,7 +223,7 @@ export function HighlightCard({ item, vocabulary, onOpen, onEdit, onChanged, com
       {item.note ? <p className="hl-note">{item.note}</p> : null}
       <footer className="hl-foot small">
         <span className="hl-by">
-          {item.author.kind === "agent" ? <span className="badge agent-badge">agent</span> : <Avatar login={item.author.login} url={item.author.avatar_url} />}
+          {item.author.kind === "agent" ? <span className="badge badge-outline agent-badge">agent</span> : <Avatar login={item.author.login} url={item.author.avatar_url} />}
           <strong>{item.author.login}</strong>
           {item.via ? <span className="muted"> via {item.via}</span> : null}
           <time className="muted" dateTime={item.created_at} title={formatDate(item.created_at)}>

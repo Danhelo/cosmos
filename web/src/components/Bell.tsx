@@ -1,7 +1,7 @@
 // The header's bell (docs/specs/08-researcher-ux.md "Notifications"): the unread count, and a drop-down of
 // the latest notifications with a way to the inbox and the settings. It asks again every minute, when the
 // window gets focus and when the menu opens.
-import { Fragment, useCallback, useEffect, useState } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { api, type AppNotification, type NotificationPage } from "../api";
 import { useDismiss, useMe } from "../hooks";
@@ -94,9 +94,7 @@ export function Bell() {
   const ref = useDismiss<HTMLDetailsElement>();
   const location = useLocation();
   const [page, setPage] = useState<NotificationPage>();
-  const load = useCallback(() => {
-    api.notifications({ limit: SHOWN }).then(setPage, () => undefined);
-  }, []);
+  const load = useCallback(() => api.notifications({ limit: SHOWN }).then(setPage, () => undefined), []);
   useEffect(() => {
     load();
     const timer = window.setInterval(() => document.visibilityState === "visible" && load(), POLL_MS);
@@ -114,9 +112,18 @@ export function Bell() {
   }, [location.pathname, ref]);
   const open = useOpenNotification(load);
   const unread = page?.unread ?? 0;
+  // "Mark all read" goes away once nothing is unread: focus moves to what replaces it, not to the page
+  const caughtUp = useRef<HTMLSpanElement>(null);
+  const [refocus, setRefocus] = useState(false);
+  useEffect(() => {
+    if (!refocus) return;
+    setRefocus(false);
+    if (!unread) caughtUp.current?.focus();
+  }, [refocus, unread]);
   const markAll = async () => {
     await api.markRead({ all: true }).catch(() => undefined);
-    load();
+    await load();
+    setRefocus(true);
   };
   return (
     <details className="bell" ref={ref} onToggle={(e) => (e.currentTarget as HTMLDetailsElement).open && load()}>
@@ -137,7 +144,9 @@ export function Bell() {
               Mark all read
             </button>
           ) : (
-            <span className="muted small push">all caught up</span>
+            <span className="muted small push" ref={caughtUp} tabIndex={-1}>
+              all caught up
+            </span>
           )}
         </div>
         {page === undefined ? (

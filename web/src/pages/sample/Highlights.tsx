@@ -5,8 +5,9 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObje
 import { Link } from "react-router-dom";
 import type { Highlight, MessageKind, ProjectTag } from "../../api";
 import { HighlightCard, HighlighterIcon, type HighlightDraft } from "../../components/Highlights";
+import { DisclosureIcon } from "../../components/ui";
 import { plural } from "../../lib/format";
-import { inView, marginColors, selectionDraft, type SelectionDraft } from "../../lib/highlights";
+import { floatTop, inView, marginColors, selectionDraft, type SelectionDraft } from "../../lib/highlights";
 import { HIGHLIGHT_EVENT, type HighlightRequest } from "../../lib/keys";
 import { projectPath } from "../../lib/projects";
 
@@ -73,9 +74,10 @@ export function SelectionHighlighter({ root, contentOf, onHighlight, onRequest }
         }
         const { rect } = found;
         const touch = window.matchMedia("(pointer: coarse)").matches;
-        // above the selection; below it on touch screens (their own menu sits above) or at the top edge
-        const below = touch || rect.top < 96;
-        const top = below ? rect.bottom + 8 : rect.top - 38;
+        const view = window.visualViewport;
+        const screenBottom = view ? view.offsetTop + view.height : window.innerHeight;
+        const dock = document.querySelector(".rail-dock")?.getBoundingClientRect();
+        const top = floatTop(rect, touch, screenBottom, dock && dock.height ? dock.top : null);
         const left = Math.min(Math.max(8, rect.left + Math.min(rect.width, 240) / 2 - BUTTON_W / 2), window.innerWidth - BUTTON_W - 8);
         setShown({ draft: found.draft, top, left });
       });
@@ -183,6 +185,7 @@ export function HighlightsBlock({ project, items, error, branchKey, kind, agent,
   return (
     <details ref={ref} open className="side-block hl-block" id="sample-highlights">
       <summary>
+        <DisclosureIcon />
         Highlights{items ? ` (${here.length})` : ""}
       </summary>
       {error ? <p className="error-text small">{error.message}</p> : null}
