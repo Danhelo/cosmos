@@ -1284,7 +1284,11 @@ def check_health(
     smoke.status(admin.get("/api/runs", params={"health": "fine"}), 422, "GET /api/runs?health=fine is a 422")
 
     detail = viewer.get(f"/api/runs/{roll['slug']}").json()
-    smoke.shape(detail["health"], {"level", "samples", "flags", "severity", "warnings"}, "RunDetail.health")
+    smoke.shape(
+        detail["health"],
+        {"level", "samples", "flags", "severity", "warnings", "flags_hash"},
+        "RunDetail.health",
+    )
     smoke.check(
         detail["health"]["flags"] == {"off_seat": 1, "rejected_ops": 1}
         and detail["health"]["severity"] == {"off_seat": "notice", "rejected_ops": "notice"},
@@ -1414,6 +1418,11 @@ def check_health(
         ({"flags": {"error": "loud"}}, "an unknown severity"),
         ({"regressions": [{"metric": "x", "direction": "sideways", "threshold": 0}]}, "a bad direction"),
         ({"regressions": [{"metric": "x", "direction": "up", "threshold": -1}]}, "a negative threshold"),
+        (
+            {"regressions": [{"metric": "dirty-rate", "direction": "up", "threshold": 0, "level": "fail"}]},
+            "a metric that names no comparison metric",
+        ),
+        ({"flags": {f"adapter:smoke:f{i}": "dirty" for i in range(101)}}, "more than 100 flags"),
         ({"flags": {}, "extra": 1}, "an unknown key"),
     ):
         smoke.status(admin.put(rules_url, json=body), 422, f"PUT health-rules with {what} is a 422")

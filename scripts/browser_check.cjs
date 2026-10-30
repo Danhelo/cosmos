@@ -14,10 +14,10 @@
 // values, checks the phone samples grid, side blocks and comment sheet, checks that no projects page scrolls
 // sideways on a phone, has a newcomer without a project (who cannot open the first project's runs) request
 // one that the site admin approves on /admin/projects, checks run health (the runs list's badges and filter,
-// the run page's health panel and grid filter, a sample's health block, the comparison page and the Health
-// rules tab, with full-page screenshots of each in every configuration; a comparison with a regression when
-// the stack has a run whose auto baseline it regressed from), and exits 1 on any console error, page error
-// or failed API call.
+// the run page's health panel and grid filter, a sample's health block, the comparison page with its
+// baseline picker searched by slug, and the Health rules tab, with full-page screenshots of each in every
+// configuration; a comparison with a regression when the stack has a run whose auto baseline it regressed
+// from), and exits 1 on any console error, page error or failed API call.
 "use strict";
 
 const fs = require("node:fs");
@@ -599,7 +599,10 @@ async function health(page, ids) {
     const columns = await page.locator(".compare-table thead th").allInnerTexts();
     if (columns.includes("Base") || columns.includes("Δ")) throw new Error(`without a baseline the table has ${columns.join(", ")}`);
   }
+  // the picker lists the newest runs; its search finds any ready run of the project
   const picker = page.locator(".baseline-picker select");
+  await page.locator(".baseline-search").fill(ids.mock);
+  await page.locator(".baseline-picker [role=status]", { hasText: /match/ }).waitFor({ timeout: 10000 });
   await picker.locator(`option[value='${ids.mock}']`).waitFor({ state: "attached", timeout: 10000 });
   await picker.selectOption(ids.mock);
   await page.waitForURL(new RegExp(`base=${ids.mock}`), { timeout: 10000 });

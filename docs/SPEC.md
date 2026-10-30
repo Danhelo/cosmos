@@ -769,19 +769,23 @@ so a PR shows "2 regressions vs main" instead of a bare link.
   else `clean`; `ignore`d flags do not count. A run takes its worst sample's level; its run-level parse
   warnings (those that name no loaded sample) weigh what `parse_warning` weighs.
 - **Rules** (`projects.settings.health`, validated by `HealthRules`; extra keys are refused):
-  `{flags: {name: dirty|notice|ignore}, regressions: [rule] | null}`. `flags` keeps only severities that
-  differ from the default (an unknown flag name is a 422); `regressions: null` (or left out) means the default
-  rules, `[]` means none, at most 50. A rule is `{metric, scenario?, condition?, direction: up|down,
-  threshold >= 0, relative = false, level: notice|fail}`; `metric`, `scenario` and `condition` are globs
-  (`fnmatch`, case-sensitive, at most 200 characters). Defaults: `dirty_rate` up at all → fail;
+  `{flags: {name: dirty|notice|ignore}, regressions: [rule] | null}`. `flags` (at most 100) keeps only
+  severities that differ from the default (an unknown flag name is a 422); `regressions: null` (or left out)
+  means the default rules, `[]` means none, at most 50. A rule is `{metric, scenario?, condition?, direction:
+  up|down, threshold >= 0, relative = false, level: notice|fail}`; `metric`, `scenario` and `condition` are
+  globs (`fnmatch`, case-sensitive, at most 200 characters). `metric` must be able to name a comparison
+  metric (a 422 otherwise, so a typo cannot silently replace the defaults with a rule that never fires): it
+  matches `samples`, `dirty_rate` or an `interventions.*` name, or starts with `score.` or `metric.` and
+  more, or has a wildcard before it could differ from those (`*`, `*.accuracy`, `score*`). Defaults: `dirty_rate` up at all → fail;
   `interventions.off_seat` up at all → notice; `score.*` up by more than 20% relative → notice; `score.*`
   down by more than 20% relative → notice. Stored rules that no longer validate count as the defaults.
 
 ### Comparison
 
 - **Baseline** (`auto_baseline`): `?base=<slug>` names one (same project, ready, not deleted, not the run
-  itself), or `auto`: the latest ready run of the project, created before the head, whose branch (its commit's,
-  else its manifest's) is a default branch, with the same `name` when the head has one, sharing at least one
+  itself), or `auto`: the latest ready run of the project, created before the head, whose branch (its own,
+  from its manifest, else its commit's: a commit row keeps the branch of the first run uploaded at that sha) is
+  a default branch, with the same `name` when the head has one, sharing at least one
   (scenario, condition) with the head. Default branches: the project's `settings.default_branch`, else its
   active linked repos' default branches, else `main` and `master`. None found: no comparison.
 - **Rows**: one per (scenario, condition) of either run, sorted; each has `cells`, one per metric, in this
@@ -790,8 +794,11 @@ so a PR shows "2 regressions vs main" instead of a bare link.
   `score.<scorer>.<field>` (each numeric field of a dict value), `metric.<name>` (each `samples.metrics`
   key's mean), `interventions.applied|rejected|off_seat` (ops per sample, on samples orbit_audit read).
   A cell is `{metric, base, head, delta, n: {base, head}}`: `n` is how many samples each side's value is the
-  mean of; a side without the metric (or without samples in that cell) has `null` and `n = 0`; `delta` is
-  `head - base` when both are numbers. Values are rounded to 9 places.
+  mean of; a side without the metric has `null` and `n = 0`. With a baseline, a run without samples in a row
+  has `samples` 0 there (and `null` for the other metrics), so a rule on `samples` sees a scenario or
+  condition the head lost; it can only raise a notice (`n` is 0). `delta` is `head - base` when both are
+  numbers. Values are rounded to 9 places. Uploaded numbers that do not fit in a float (an integer of 400
+  digits) count as no number, and a mean or delta out of a float's range is `null`.
 - **Regressions**: every (rule, cell) where both values are numbers, the metric and the cell match the
   rule's globs and the value moved in the rule's direction by more than its threshold (relative: as a
   fraction of `|base|`; any move from a base of 0 counts as infinitely far). Each is `{rule, scenario,
@@ -800,7 +807,10 @@ so a PR shows "2 regressions vs main" instead of a bare link.
   `conclusion` is `fail` with any fail, `notice` with any regression, else `pass`; without a baseline there
   are no regressions and the rows carry the head's values only.
 - **Cache**: `run_comparisons` keeps one result per (head, base) with the rules' digest; a different digest
-  recomputes it, and refreshing either run's health (reindex, rules change, `cosmos health`) deletes it.
+  recomputes it, and refreshing either run's health (reindex, rules change, `cosmos health`, a lazy refresh)
+  deletes it. A comparison brings both runs' health up to date first, then holds both run rows `FOR SHARE`
+  while it reads their samples and stores the result, so a refresh (which locks the run `FOR UPDATE`) commits
+  either before it or after it, never in between.
 
 ### Database (`0009_health`)
 
@@ -808,8 +818,10 @@ so a PR shows "2 regressions vs main" instead of a bare link.
   dirty|notice}, ignored?: {name: count}}`; index `ix_samples_run_id_health_level` on `(run_id,
   (health ->> 'level'))`.
 - `runs.health jsonb not null default '{}'`: `{level, samples: {clean, notice, dirty}, flags: {name:
-  samples that have it}, severity, ignored?, warnings}` (`warnings`: run-level parse warnings; `severity` also
-  names `parse_warning` when only those count). `{}` means not computed yet.
+  samples that have it}, severity, ignored?, warnings, flags_hash}` (`warnings`: run-level parse warnings;
+  `severity` also names `parse_warning` when only those count; `flags_hash`: a hash of the flag severities it
+  was computed under, `HealthRules.flags_digest()`). `{}` means not computed yet, or the run's samples are
+  gone (a reindex that found a secret).
 - `run_comparisons(run_id, base_run_id, rules_hash, result jsonb, computed_at)`, primary key `(run_id,
   base_run_id)`, both foreign keys to `runs` with `on delete cascade`, index on `base_run_id`.
 - `facets.scorers` (new parser output: the scorers the eval declares) feeds `incomplete_score`.
@@ -819,20 +831,30 @@ so a PR shows "2 regressions vs main" instead of a bare link.
 ### When health is computed
 
 - At load (`cosmos.ingest.load`), with all of the run's parse warnings.
-- By a `health` job per ready run of a project when its rules change (`PUT .../health-rules`, or a `PATCH
-  /api/projects/{slug}` that changes `settings.health`); the worker claims `parse` and `health` jobs.
-  Recomputing reads the stored rows only (warning counts come from the stored health), so no re-parse.
+- By a `health` job when a project's rules change (`PUT .../health-rules`, or a `PATCH /api/projects/{slug}`
+  that changes `settings.health`): one per run whose health the new flag severities change (a ready run whose
+  `flags_hash` differs) and per run still `queued` or `parsing` (its load may have read the old rules), queued
+  in one statement; a run with a queued `health` job keeps it. Health depends on the flag severities only, so
+  changing the regression rules queues nothing. The worker claims `parse` jobs before `health` jobs, so a
+  rules change on a big project does not hold up uploads, and a `health` job skips a run that is not ready or
+  whose health is already current. Recomputing reads the stored rows only (warning counts come from the
+  stored health), so no re-parse.
 - `cosmos health --all | --project SLUG | --run SLUG` recomputes in place and prints `recomputed the health
   of N run(s)`; without an option it exits with an error.
-- Lazily: a ready run whose `health` is `{}` (loaded before `0009`) is computed the first time its detail,
-  samples, comparison or check summary is read.
+- Lazily (`ensure_health`): a ready run whose `health` is `{}` (loaded before `0009`) or whose `flags_hash`
+  is not the project's current one (a load that read the rules just before they changed, a failed `health`
+  job, a run deleted while the rules changed) is recomputed when its detail, samples, a sample, a comparison
+  or its check summary is read, and when it is restored. It is checked without a lock first; a stale run is
+  locked `FOR UPDATE`, as a load locks it, and checked again, so a reindex in progress is waited for and never
+  overwritten with health from the rows it replaced. The runs list shows the stored level.
 
 ### API
 
 - `RunSummary.health = {level, samples: {clean, notice, dirty}} | null` (null until computed or while not
   ready); `SampleSummary.health = {level, flags} | null`.
-- `RunDetail.health` and `SampleDetail.health` are the stored objects above (or null).
-- `GET /api/runs?health=clean|notice|dirty`: runs at that level (422 for another value).
+- `RunDetail.health` and `SampleDetail.health` are the stored objects above (or null; `RunDetail.health` is
+  null while the run is not ready).
+- `GET /api/runs?health=clean|notice|dirty`: ready runs at that level (422 for another value).
 - `GET /api/runs/{slug}/samples?health=&scenario=&condition=&limit=&offset=` → `{items: [SampleSummary],
   total}`, ordered by scenario, condition, epoch and sample id; `limit` up to 500 (the default).
 - `GET /api/runs/{slug}/compare?base=auto|<slug>` (any member of the run's project) → `{head: RunSummary,
@@ -844,7 +866,7 @@ so a PR shows "2 regressions vs main" instead of a bare link.
   custom_regressions: bool, defaults: {flags, regressions}}`.
 - `PUT /api/projects/{slug}/health-rules` (project admin; body `{flags?, regressions?}` as above) stores
   the rules in `settings.health`, queues the recompute and returns the GET shape plus `recomputing: <runs
-  queued>`. `ProjectSettings` gains `health` (null: the defaults), which `PATCH /api/projects/{slug}` also
+  queued>` (0 when the flag severities did not change). `ProjectSettings` gains `health` (null: the defaults), which `PATCH /api/projects/{slug}` also
   accepts.
 
 ### Seams for specs 02 and 04
@@ -864,7 +886,9 @@ GitHub App's check run shows for a run, from its auto comparison:
 - the Markdown has the sample counts and run level, a per-cell table of levels, the flags table, and the
   baseline with its regressions table (`Level`, scenario, condition, metric, base, head, Δ, `n` as `6 → 6`;
   at most 40 rows), with links to the run and the comparison when `settings` is given. User text is escaped,
-  so a scenario name cannot inject Markdown.
+  so a scenario name cannot inject Markdown: scenarios and conditions as text, metric names (from uploaded
+  scorer and field names) as code spans fenced by more backticks than they hold in a row, with their pipes
+  escaped. The base branch is the baseline's own, as `auto_baseline` reads it.
 
 ### Frontend
 
@@ -880,7 +904,9 @@ GitHub App's check run shows for a run, from its auto comparison:
 - Sample page: the badge under the title, and a Health block at the top of the side column (Transcript tab):
   each flag with what it points to: the error, the limit, the scores block, the run's warnings, each rejected
   or off-seat op (linked to its moment; the rest on the interventions page, filtered), the swarm ledger.
-- `/runs/:slug/compare?base=`: a baseline picker (auto, or any ready run of the project), base and head cards
+- `/runs/:slug/compare?base=`: a baseline picker (auto, or any ready run of the project: the 100 newest, and a
+  search box, by name, slug, branch or commit (`?q=`), for older ones; it says when more runs match than it
+  lists), base and head cards
   with their health, a verdict ("2 regressions vs main", or "no baseline"), the regressions on top (rule in
   words, values, Δ, `n`, "fewer than 3 samples: notice only"), then the cells grouped by scenario ×
   condition with base, head, Δ (arrow, sign, `pp` for the dirty rate, relative change) and `n`; rows where a
@@ -888,8 +914,8 @@ GitHub App's check run shows for a run, from its auto comparison:
   values").
 - Project settings: a **Health rules** tab (`/p/:project/settings/health`): a table of flags with their
   default and a severity select (read-only for non-admins), and the regression rules as editable cards (each
-  read back as a sentence), "Add a rule", "Use the defaults" and "Save rules"; saving says how many runs are
-  being recomputed.
+  read back as a sentence; a metric that names no comparison metric is marked, as the server would refuse
+  it), "Add a rule", "Use the defaults" and "Save rules"; saving says how many runs are being recomputed.
 
 ### Deploy
 
