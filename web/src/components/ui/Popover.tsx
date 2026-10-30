@@ -39,6 +39,7 @@ export function Popover({
     const width = box.offsetWidth;
     const room = document.documentElement.clientWidth;
     const left = Math.max(GUTTER, Math.min(anchor.right - width, room - GUTTER - width));
+    box.style.right = "auto";
     box.style.left = `${Math.round(left - anchor.left)}px`;
   }, [ref]);
 

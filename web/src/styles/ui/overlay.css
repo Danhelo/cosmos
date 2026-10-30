@@ -21,10 +21,11 @@ dialog::backdrop {
 .popover[open] > summary {
   background: var(--surface-3);
 }
+/* right-aligned with the button until Popover places it, so it never opens past the screen's edge */
 .popover-panel {
   position: absolute;
   top: calc(100% + var(--s-6));
-  left: 0;
+  right: 0;
   z-index: var(--z-popover);
   width: min(480px, calc(100vw - var(--s-24)));
   max-height: calc(100vh - 120px);
