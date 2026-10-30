@@ -151,6 +151,8 @@ export interface ProjectSettings {
   feedback_share_slug?: boolean;
   /** Share links; off until a project admin turns them on. */
   sharing?: SharingSettings;
+  /** A Slack or Discord incoming webhook told when a run is ready or failed; null for anyone but project admins. */
+  notify_webhook_url?: string | null;
 }
 
 export interface SharingSettings {
@@ -976,6 +978,145 @@ export interface FeedbackInbox extends Page<AdminFeedbackReport> {
   forwarding: { repo: string | null; available: boolean; auto: boolean };
 }
 
+/** A tag's colour name; the stylesheet maps each to a light and a dark theme colour. */
+export type TagColor = "gray" | "blue" | "green" | "amber" | "red" | "violet" | "teal" | "pink";
+
+/** One tag of a project: its vocabulary entry (`defined`), or a tag its highlights use that is not in it. */
+export interface ProjectTag {
+  tag: string;
+  color: TagColor;
+  description: string;
+  /** Confirmed highlights that carry it. */
+  count: number;
+  defined: boolean;
+}
+
+export interface ProjectTags {
+  items: ProjectTag[];
+  colors: TagColor[];
+}
+
+export interface HighlightAuthor {
+  /** `agent`: proposed by an agent (docs/specs/05-agents.md), named by its handle. */
+  kind: "user" | "agent";
+  login: string;
+  avatar_url: string | null;
+}
+
+/** A quote from a transcript saved with tags and a note (`GET /api/highlights`). */
+export interface Highlight {
+  id: number;
+  project: string;
+  run_slug: string;
+  run_name: string | null;
+  sample_id: number;
+  scenario: string;
+  condition: string;
+  epoch: number;
+  branch_key: string;
+  seq_from: number;
+  seq_to: number;
+  /** The transcript view `seq_from` is in, and whose conversation for kind `agent`. */
+  kind: MessageKind;
+  agent: string | null;
+  quote: string;
+  /** Where the quote is in message `seq_from`'s content, when it was found there. */
+  quote_start: number | null;
+  quote_end: number | null;
+  tags: string[];
+  note: string;
+  author: HighlightAuthor;
+  /** The MCP client it came through, when not the web app. */
+  via: string | null;
+  /** Proposals (from an agent or an MCP client) wait for a person to confirm them. */
+  confirmed: boolean;
+  confirmed_by: string | null;
+  created_at: string;
+  updated_at: string;
+  /** Absolute link to the message. */
+  url: string;
+}
+
+export interface HighlightFacets {
+  tags: Record<string, number>;
+  runs: { slug: string; name: string | null; count: number }[];
+  scenarios: Record<string, number>;
+  authors: Record<string, number>;
+  /** Proposals waiting for a person. */
+  unconfirmed: number;
+}
+
+export interface HighlightPage extends Page<Highlight> {
+  facets?: HighlightFacets;
+}
+
+export interface HighlightCreate {
+  sample_id: number;
+  branch_key: string;
+  seq_from: number;
+  seq_to?: number | null;
+  quote?: string | null;
+  quote_start?: number | null;
+  quote_end?: number | null;
+  tags?: string[];
+  note?: string;
+}
+
+export type NotificationKind = "mention" | "reply" | "run_ready" | "regression" | "feedback_status" | "highlight_confirmed" | "saved_search";
+
+/** Something the caller should know about. `payload` depends on `kind` (docs/SPEC.md "Notifications"). */
+export interface AppNotification {
+  id: number;
+  kind: NotificationKind;
+  project: string | null;
+  payload: Record<string, unknown>;
+  /** A path in the web app. */
+  url: string;
+  created_at: string;
+  read_at: string | null;
+}
+
+export interface NotificationPage extends Page<AppNotification> {
+  /** The bell's count: unread notifications of the kinds shown on the web. */
+  unread: number;
+}
+
+export interface NotificationPrefs {
+  email: string | null;
+  /** False when the server sends no email (COSMOS_SMTP_URL and COSMOS_MAIL_FROM unset). */
+  email_available: boolean;
+  items: { kind: NotificationKind; web: boolean; email: boolean }[];
+}
+
+/** The search page's state, as a saved search stores it. */
+export interface SearchQuery {
+  mode?: "messages" | "events";
+  q?: string;
+  run?: string | null;
+  scenario?: string | null;
+  condition?: string | null;
+  author?: "agent" | "auditor-as" | "auditor" | null;
+  agent?: string | null;
+  kind?: "chat" | "channel" | null;
+  op?: string | null;
+  outcome?: string | null;
+  actor?: string | null;
+  off_seat?: boolean | null;
+}
+
+export interface SavedSearch {
+  id: number;
+  project: string;
+  name: string;
+  query: SearchQuery;
+  /** The worker runs it on every new run of the project and notifies its owner of hits. */
+  notify: boolean;
+  last_run_at: string | null;
+  created_at: string;
+  /** The search page showing it. */
+  url: string;
+}
+
 export class ApiError extends Error {
   constructor(
     readonly status: number,
@@ -1134,6 +1275,31 @@ export const api = {
   createShareLink: (body: ShareLinkCreate) => request<ShareLinkCreated>("POST", "/api/share-links", body),
   revokeShareLink: (id: number) => request<void>("DELETE", `/api/share-links/${id}`),
   sharedInfo: (token: string) => get<SharedInfo>(`/api/shared/${enc(token)}`),
+
+  /** Newest first; `facets: 1` adds what the board's filters can pick. */
+  highlights: (query: Query) => get<HighlightPage>("/api/highlights", query),
+  /** The export download for the same filters (`format` md, csv or jsonl). */
+  highlightExportUrl: (query: Query) => withQuery("/api/highlights/export", query),
+  createHighlight: (body: HighlightCreate) => request<Highlight>("POST", "/api/highlights", body),
+  patchHighlight: (id: number, body: { tags?: string[]; note?: string }) => request<Highlight>("PATCH", `/api/highlights/${id}`, body),
+  deleteHighlight: (id: number) => request<void>("DELETE", `/api/highlights/${id}`),
+  confirmHighlight: (id: number) => request<Highlight>("POST", `/api/highlights/${id}/confirm`),
+  projectTags: (slug: string) => get<ProjectTags>(`/api/projects/${enc(slug)}/tags`),
+  putProjectTags: (slug: string, items: Pick<ProjectTag, "tag" | "color" | "description">[]) =>
+    request<ProjectTags>("PUT", `/api/projects/${enc(slug)}/tags`, { items }),
+
+  notifications: (query: Query) => get<NotificationPage>("/api/notifications", query),
+  markRead: (body: { ids: number[] } | { all: true }) => request<{ unread: number }>("POST", "/api/notifications/read", body),
+  notificationPrefs: () => get<NotificationPrefs>("/api/notifications/prefs"),
+  putNotificationPrefs: (body: { email?: string; items?: { kind: NotificationKind; web?: boolean; email?: boolean }[] }) =>
+    request<NotificationPrefs>("PUT", "/api/notifications/prefs", body),
+
+  savedSearches: (project?: string) => get<{ items: SavedSearch[] }>("/api/saved-searches", { project }),
+  createSavedSearch: (body: { project: string; name: string; query: SearchQuery; notify: boolean }) =>
+    request<SavedSearch>("POST", "/api/saved-searches", body),
+  patchSavedSearch: (id: number, body: { name?: string; query?: SearchQuery; notify?: boolean }) =>
+    request<SavedSearch>("PATCH", `/api/saved-searches/${id}`, body),
+  deleteSavedSearch: (id: number) => request<void>("DELETE", `/api/saved-searches/${id}`),
 
   tokens: () => get<{ items: ApiToken[] }>("/api/tokens"),
   createToken: (name: string, scope: ApiToken["scope"], project?: string | null) =>

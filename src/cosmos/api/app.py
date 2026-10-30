@@ -44,6 +44,9 @@ ROUTERS = (
     "shared",
     "setup",
     "github",
+    "highlights",
+    "notifications",
+    "saved_searches",
 )
 MCP_ROUTERS = ("oauth",)
 """Mounted only with COSMOS_MCP on (with `/mcp` itself)."""

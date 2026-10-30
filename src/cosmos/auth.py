@@ -375,6 +375,19 @@ def ensure_access(db: Session, settings: Settings, user: User) -> None:
         _deny(db, user, f"{user.login} no longer has access to any cosmos project")
 
 
+def recheck_access(db: Session, settings: Settings, user: User) -> bool:
+    """For work done for a user who is away (notification emails): re-check their repo memberships with the
+    stored GitHub token when the last check is older than ACCESS_CHECK_MINUTES, as their next request would
+    (commits). Returns whether the check is fresh afterwards: False without a usable token, or when GitHub
+    refused it or did not answer."""
+    if access_is_stale(settings, user.access_checked_at):
+        if not has_user_token(settings, user):
+            return False
+        _recheck_repos(db, settings, user)
+        db.refresh(user)
+    return not access_is_stale(settings, user.access_checked_at)
+
+
 def _recheck_repos(db: Session, settings: Settings, user: User) -> bool:
     """Re-check the user's repo access and update their `repo` member rows. One request per user does it:
     the user's row is locked, and requests that waited for it skip the check once it is fresh. The token

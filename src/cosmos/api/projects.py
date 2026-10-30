@@ -182,11 +182,14 @@ def detail(db: Session, settings: Settings, project: Project, role: str) -> dict
     """`ProjectDetail`: the summary plus repos, settings and quota."""
     db.refresh(project)
     (summary,) = summaries(db, settings, [(project, role)])
+    prefs = project_settings(project).model_dump()
+    if role != "admin":  # anyone holding a chat webhook can post to that channel
+        prefs["notify_webhook_url"] = None
     return {
         **summary,
         "repos": [repo_json(repo) for repo in project.repos],
         "github_app": github_app_json(db, settings),
-        "settings": project_settings(project).model_dump(),
+        "settings": prefs,
         "quota_bytes": project.quota_bytes,
         "effective_quota_bytes": effective_quota(settings, project),
         "created_at": project.created_at,

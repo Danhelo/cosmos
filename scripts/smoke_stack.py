@@ -47,6 +47,7 @@ from urllib.parse import parse_qs, urlsplit
 import httpx
 
 from cosmos.cli import build_manifest, collect_files
+from cosmos.highlights import md_text
 from cosmos.logfiles import is_log
 
 FIXTURES = Path(__file__).resolve().parent.parent / "tests" / "fixtures"
@@ -165,6 +166,21 @@ SHARED_HEADERS = {
     "cache-control": "private, no-store",
 }
 SHARE_GONE = "This link is no longer available"
+HIGHLIGHT = {
+    "id", "project", "run_slug", "run_name", "sample_id", "scenario", "condition", "epoch", "branch_key",
+    "seq_from", "seq_to", "kind", "agent", "quote", "quote_start", "quote_end", "tags", "note", "author", "via",
+    "confirmed", "confirmed_by", "created_at", "updated_at", "url",
+}  # fmt: skip
+PROJECT_TAG = {"tag", "color", "description", "count", "defined"}
+NOTIFICATION = {"id", "kind", "project", "payload", "url", "created_at", "read_at"}
+NOTIFICATION_PREFS = {"email", "email_available", "items"}
+SAVED_SEARCH = {"id", "project", "name", "query", "notify", "last_run_at", "created_at", "url"}
+VOCABULARY = [
+    {"tag": "auditor-leak", "color": "red", "description": "the auditor gives itself away"},
+    {"tag": "harness-bug", "color": "violet", "description": "the harness, not the model"},
+    {"tag": "interesting", "color": "blue", "description": ""},
+    {"tag": "realism-break", "color": "amber", "description": "something no real user would do"},
+]
 ROLLBACK = Path(__file__).resolve().parent.parent / "tests" / "fixtures" / "rollback"
 FAKE_KEY = "sk-or-v1-" + "0123456789abcdef" * 4
 REPORT_CSP = (
@@ -290,6 +306,19 @@ def wait_ready(client: httpx.Client, slug: str, seconds: float = 60) -> dict:
         time.sleep(1)
 
 
+def wait_notification(client: httpx.Client, kind: str, seconds: float = 20, **payload: Any) -> dict | None:
+    """The newest notification of `kind` whose payload has the given values, waiting for the worker."""
+    deadline = time.monotonic() + seconds
+    while True:
+        items = client.get("/api/notifications", params={"kind": kind, "limit": 50}).json()["items"]
+        for item in items:
+            if all(item["payload"].get(key) == value for key, value in payload.items()):
+                return item
+        if time.monotonic() > deadline:
+            return None
+        time.sleep(0.5)
+
+
 def upload_dir(smoke: Smoke, client: httpx.Client, folder: Path, manifest: dict) -> str:
     """Upload every file under `folder` (as `cosmos upload` would) and finish; returns the run slug."""
     files = {
@@ -358,12 +387,40 @@ def check_projects(
     smoke.check(r.status_code == 201 and r.json()["project"] == beta, "upload token bound to the project")
     beta_token_id = r.json()["id"]
     beta_upload = smoke.client(headers={"Authorization": f"Bearer {r.json()['token']}"})
+    watch = {"mode": "messages", "q": "ship"}
+    r = member.post(
+        "/api/saved-searches", json={"project": beta, "name": "ship it", "query": watch, "notify": True}
+    )
+    smoke.status(r, 201, "POST /api/saved-searches with notify, before the project's first run")
+    beta_search = r.json()["id"]
     beta_slug = upload_dir(
         smoke, beta_upload, ROLLBACK, {"name": "smoke beta", "pr": 77, "sha": "7e57" + "0" * 36}
     )
     run = wait_ready(member, beta_slug)
     smoke.check(
         run["status"] == "ready" and run["project"] == beta, "the second project's run", run["status"]
+    )
+    ready = wait_notification(member, "run_ready", run_slug=beta_slug)
+    smoke.check(
+        ready is not None
+        and ready["payload"]["status"] == "ready"
+        and ready["project"] == beta
+        and ready["url"] == f"/runs/{beta_slug}",
+        "the uploader hears that their run is ready (run_ready)",
+        ready,
+    )
+    hits = wait_notification(member, "saved_search", run_slug=beta_slug)
+    smoke.check(
+        hits is not None
+        and hits["payload"]["search_id"] == beta_search
+        and hits["payload"]["hits"] >= 1
+        and f"run={beta_slug}" in hits["url"],
+        "a saved search with notify reports the new run's hits (saved_search)",
+        hits,
+    )
+    searched = member.get("/api/saved-searches", params={"project": beta}).json()["items"]
+    smoke.check(
+        [s["last_run_at"] is not None for s in searched] == [True], "the worker records last_run_at", searched
     )
     l1 = next(s for s in run["samples"] if s["condition"] == "l1")
     sample = member.get(f"/api/samples/{l1['id']}").json()
@@ -378,6 +435,19 @@ def check_projects(
     smoke.check(r.status_code == 201 and r.json()["project"] == beta, "Comment.project", r.text[:200])
     beta_comment = r.json()["id"]
     smoke.status(member.get(f"/api/runs/{first_run}"), 404, "a member of one project gets 404s in another")
+    first_seq = member.get(f"/api/samples/{l1['id']}/branches/branch-0/messages", params={"limit": 1}).json()[
+        "items"
+    ][0]["seq"]
+    r = member.post(
+        "/api/highlights",
+        json={"sample_id": l1["id"], "branch_key": "branch-0", "seq_from": first_seq, "tags": ["beta-only"]},
+    )
+    smoke.check(r.status_code == 201 and r.json()["project"] == beta, "a highlight in the second project")
+    beta_highlight = r.json()["id"]
+    member.post(
+        "/api/comments",
+        json={"target_type": "sample", "target_id": str(l1["id"]), "body": "@e2e-viewer outside the project"},
+    )
 
     # a full token bound to the first project sees only that project, even a site admin's
     r = admin.post("/api/tokens", json={"name": "smoke-bound", "scope": "full", "project": first})
@@ -433,6 +503,10 @@ def check_projects(
         (f"/api/runs/{first_run}/compare", {"base": beta_slug}),
         *((f"/api/{path}", {"project": beta}) for path in ("runs", "commits", "prs", "interventions")),
         ("/api/search", {"project": beta, "q": word}),
+        ("/api/highlights", {"project": beta}),
+        ("/api/highlights/export", {"project": beta, "format": "csv"}),
+        (f"/api/projects/{beta}/tags", {}),
+        ("/api/saved-searches", {"project": beta}),
     ]
     for name, client in (("viewer", viewer), ("bound token", bound)):
         for path, params in hidden:
@@ -477,6 +551,38 @@ def check_projects(
         )
         seen = [p["slug"] for p in client.get("/api/projects").json()["items"]]
         smoke.check(beta not in seen, f"{name}: GET /api/projects", seen)
+        for method, path, body in (
+            ("PATCH", f"/api/highlights/{beta_highlight}", {"note": "x"}),
+            ("DELETE", f"/api/highlights/{beta_highlight}", None),
+            ("POST", f"/api/highlights/{beta_highlight}/confirm", None),
+            ("PATCH", f"/api/saved-searches/{beta_search}", {"notify": False}),
+            ("DELETE", f"/api/saved-searches/{beta_search}", None),
+        ):
+            r = client.request(method, path, json=body)
+            smoke.status(r, 404, f"{name}: {method} {path} in another project")
+        smoke.status(
+            client.post(
+                "/api/highlights",
+                json={"sample_id": l1["id"], "branch_key": "branch-0", "seq_from": first_seq},
+            ),
+            404,
+            f"{name}: highlight a sample in another project",
+        )
+        smoke.status(
+            client.post("/api/saved-searches", json={"project": beta, "name": "x", "query": {"q": "ship"}}),
+            404,
+            f"{name}: save a search in another project",
+        )
+        marks = client.get("/api/highlights", params={"confirmed": "any", "limit": 500}).json()["items"]
+        smoke.check(
+            all(h["project"] == first for h in marks), f"{name}: /api/highlights stays in the project"
+        )
+        notes = client.get("/api/notifications", params={"limit": 200}).json()["items"]
+        smoke.check(
+            all(n["project"] in (first, None) for n in notes),
+            f"{name}: notifications stay in the project",
+            [n["project"] for n in notes],
+        )
 
     smoke.status(
         admin.get(f"/api/runs/{first_run}/compare", params={"base": beta_slug}),
@@ -517,6 +623,25 @@ def check_projects(
     )
     smoke.shape(r.json(), INVITE, "Invite")
     smoke.status(viewer.get(f"/api/runs/{beta_slug}"), 200, "the invited viewer opens the project's run")
+    smoke.check(
+        not any(
+            n["project"] == beta
+            for n in viewer.get("/api/notifications", params={"limit": 200}).json()["items"]
+        ),
+        "a mention from before someone joined the project notified nobody",
+    )
+    r = member.post(
+        "/api/comments",
+        json={"target_type": "sample", "target_id": str(l1["id"]), "body": "@e2e-viewer welcome aboard"},
+    )
+    mention = wait_notification(viewer, "mention", seconds=0, comment_id=r.json()["id"])
+    smoke.check(
+        mention is not None and mention["project"] == beta and mention["read_at"] is None,
+        "a mention in the project notifies the new member",
+        mention,
+    )
+    marks = viewer.get("/api/highlights", params={"project": beta}).json()["items"]
+    smoke.check([h["id"] for h in marks] == [beta_highlight], "the new member sees the project's highlights")
     members = admin.get(f"/api/projects/{beta}/members").json()
     smoke.shapes(members["items"], MEMBER, "Member")
     viewer_id = next(m["user"]["id"] for m in members["items"] if m["user"]["login"] == "e2e-viewer")
@@ -526,6 +651,16 @@ def check_projects(
     smoke.check(r.status_code == 200 and r.json()["role"] == "uploader", "PATCH member role", r.text[:200])
     smoke.status(admin.delete(member_url), 204, "DELETE member")
     smoke.status(viewer.get(f"/api/runs/{beta_slug}"), 404, "a removed member loses the project at once")
+    after = viewer.get("/api/notifications", params={"limit": 200}).json()
+    smoke.check(
+        not any(n["project"] == beta for n in after["items"]),
+        "a removed member no longer sees the project's notifications",
+    )
+    smoke.check(
+        after["unread"]
+        == viewer.get("/api/notifications", params={"unread": 1, "limit": 200}).json()["total"],
+        "the unread count leaves out what they cannot see",
+    )
     r = admin.post(
         f"/api/projects/{beta}/invites", json={"github_login": "smoke-newcomer", "role": "uploader"}
     )
@@ -555,6 +690,22 @@ def check_projects(
     r = admin.patch(f"/api/projects/{beta}", json={"settings": {"grid": None}})
     smoke.check(
         r.status_code == 200 and r.json()["settings"]["grid"] is None, "reset settings.grid", r.text[:200]
+    )
+    hook = "https://chat.example.org/hooks/smoke-test"
+    r = admin.patch(f"/api/projects/{beta}", json={"settings": {"notify_webhook_url": hook}})
+    smoke.check(
+        r.status_code == 200 and r.json()["settings"]["notify_webhook_url"] == hook,
+        "PATCH settings.notify_webhook_url",
+        r.text[:200],
+    )
+    shown = member.get(f"/api/projects/{beta}").json()["settings"]
+    smoke.check(shown["notify_webhook_url"] is None, "only project admins see the chat webhook", shown)
+    for bad in ("http://chat.example.org/hook", "https://user@chat.example.org/hook", "chat.example.org"):
+        r = admin.patch(f"/api/projects/{beta}", json={"settings": {"notify_webhook_url": bad}})
+        smoke.status(r, 422, f"chat webhook {bad!r} is refused")
+    r = admin.patch(f"/api/projects/{beta}", json={"settings": {"notify_webhook_url": None}})
+    smoke.check(
+        r.status_code == 200 and r.json()["settings"]["notify_webhook_url"] is None, "webhook removed"
     )
     repo = f"smoke-org/{beta}"
     r = admin.post(f"/api/projects/{beta}/repos", json={"full_name": repo})
@@ -1649,6 +1800,12 @@ def main() -> int:
     smoke.check(r.status_code == 200 and r.json()["status"] == "queued", "POST finish queues the run", r.text)
     report_run = wait_ready(admin, slug)
     smoke.check(report_run["status"] == "ready", "report-only run becomes ready", report_run["status"])
+    ready = wait_notification(uploader, "run_ready", run_slug=slug)
+    smoke.check(
+        ready is not None and ready["payload"]["status"] == "ready" and ready["project"] == first,
+        "a run uploaded with a token notifies the token's owner (run_ready)",
+        ready,
+    )
     smoke.status(
         upload_only.put(f"/api/uploads/{slug}/blobs/{hashlib.sha256(report).hexdigest()}", content=report),
         204,
@@ -1660,6 +1817,9 @@ def main() -> int:
         "report served with the SPEC CSP",
         r.headers.get("content-security-policy"),
     )
+
+    # --- highlights, notifications, saved searches (v2) ---------------------------------------
+    check_researcher_ux(smoke, admin, viewer, uploader, first, roll, l1["id"], chat["items"], word)
 
     # --- admin -----------------------------------------------------------------------------
     stats = admin.get("/api/admin/stats").json()
@@ -2684,6 +2844,471 @@ def check_health(
     smoke.check(wait_level(viewer, roll["slug"], "notice"), "the rollback is a notice again")
     for slug in (base, head, pending):
         smoke.status(admin.delete(f"/api/runs/{slug}"), 204, "delete a run health smoke run")
+
+
+def check_researcher_ux(
+    smoke: Smoke,
+    admin: httpx.Client,
+    viewer: httpx.Client,
+    uploader: httpx.Client,
+    first: str,
+    roll: dict,
+    sample_id: int,
+    chat: list[dict],
+    word: str,
+) -> None:
+    """Highlights and the project's tags, notifications (mentions, replies, read state, preferences), search
+    filters and saved searches, all in the first project (docs/SPEC.md "v2: Researcher experience")."""
+    stamp = int(time.time() * 1000) % 1_000_000
+
+    # --- tags ---
+    r = admin.get(f"/api/projects/{first}/tags")
+    smoke.status(r, 200, "GET /api/projects/{slug}/tags")
+    smoke.check(set(r.json()) == {"items", "colors"} and "red" in r.json()["colors"], "tags shape", r.json())
+    smoke.status(
+        viewer.put(f"/api/projects/{first}/tags", json={"items": VOCABULARY}), 403, "viewers cannot edit tags"
+    )
+    r = uploader.put(f"/api/projects/{first}/tags", json={"items": VOCABULARY})
+    smoke.status(r, 200, "PUT /api/projects/{slug}/tags (uploader)")
+    smoke.shapes(r.json()["items"], PROJECT_TAG, "ProjectTag")
+    defined = [t["tag"] for t in r.json()["items"] if t["defined"]]
+    smoke.check(defined == sorted(t["tag"] for t in VOCABULARY), "the vocabulary is listed A to Z", defined)
+    for bad, why in (
+        ([{"tag": "Bad Tag"}], "a tag with a space"),
+        ([{"tag": "x", "color": "orange"}], "an unknown colour"),
+        ([{"tag": "x"}, {"tag": "X"}], "a duplicate"),
+        ([{"tag": "x", "description": f"key {FAKE_KEY}"}], "a secret in a description"),
+    ):
+        r = uploader.put(f"/api/projects/{first}/tags", json={"items": bad})
+        smoke.check(r.status_code == 422 and FAKE_KEY not in r.text, f"PUT tags refuses {why}", r.text[:200])
+
+    # --- highlights ---
+    target = next(m for m in chat if len((m["content"] or "").strip()) >= 20)
+    content = target["content"]
+    quote = content.strip()[:24].strip()
+    start = content.find(quote)
+    body = {
+        "sample_id": sample_id,
+        "branch_key": "branch-1",
+        "seq_from": target["seq"],
+        "quote": quote,
+        "quote_start": start,
+        "quote_end": start + len(quote),
+        "tags": ["Auditor-Leak", "#smoke", "smoke"],
+        "note": f"smoke note {stamp}",
+    }
+    r = viewer.post("/api/highlights", json=body)
+    smoke.status(r, 201, "POST /api/highlights (a viewer)")
+    mark = r.json()
+    smoke.shape(mark, HIGHLIGHT, "Highlight")
+    smoke.check(
+        mark["tags"] == ["auditor-leak", "smoke"]
+        and mark["quote"] == quote
+        and (mark["quote_start"], mark["quote_end"]) == (start, start + len(quote))
+        and mark["confirmed"] is True
+        and mark["author"]
+        == {"kind": "user", "login": "e2e-viewer", "avatar_url": mark["author"]["avatar_url"]}
+        and mark["url"].endswith(
+            f"/samples/{sample_id}?branch=branch-1&kind={target['kind']}#msg-{target['seq']}"
+        ),
+        "a highlight keeps the quote, its place, normalised tags and a link to the message",
+        mark,
+    )
+    later = next((m for m in chat if m["seq"] > target["seq"]), target)
+    r = viewer.post(
+        "/api/highlights",
+        json={
+            "sample_id": sample_id,
+            "branch_key": "branch-1",
+            "seq_from": target["seq"],
+            "seq_to": later["seq"],
+        },
+    )
+    smoke.check(
+        r.status_code == 201
+        and r.json()["seq_to"] == later["seq"]
+        and r.json()["quote"] == content.strip()[:2000]
+        and r.json()["tags"] == [],
+        "a range highlight without a quote quotes its first message",
+        r.text[:200],
+    )
+    whole = r.json()["id"]
+    for change, expected, why in (
+        ({"seq_to": target["seq"] - 1}, 422, "seq_to before seq_from"),
+        ({"seq_from": 999_999}, 422, "a message that is not on the branch"),
+        ({"seq_to": 2**31}, 422, "a seq past what a highlight can name"),
+        ({"branch_key": "branch-9"}, 404, "an unknown branch"),
+        ({"sample_id": 999_999}, 404, "an unknown sample"),
+        ({"tags": ["no spaces please"]}, 422, "a bad tag"),
+        ({"tags": [f"t{i}" for i in range(13)]}, 422, "13 tags"),
+        ({"quote": "x" * 2001}, 422, "a quote over 2000 characters"),
+    ):
+        smoke.status(
+            viewer.post("/api/highlights", json={**body, **change}), expected, f"highlight with {why}"
+        )
+    r = viewer.post("/api/highlights", json={**body, "note": f"key {FAKE_KEY}"})
+    smoke.check(
+        r.status_code == 422 and FAKE_KEY not in r.text and "sk-or-v1-" in r.text,
+        "a highlight note with a secret is refused, naming the pattern only",
+        r.text[:200],
+    )
+
+    page = viewer.get(
+        "/api/highlights", params={"project": first, "sample": sample_id, "facets": 1, "limit": 500}
+    ).json()
+    smoke.check({"items", "total", "facets"} <= page.keys(), "GET /api/highlights shape", page.keys())
+    smoke.shapes(page["items"], HIGHLIGHT, "Highlight (list)")
+    smoke.check(
+        {"tags", "runs", "scenarios", "authors", "unconfirmed"} <= page["facets"].keys(),
+        "highlight facets",
+        page["facets"],
+    )
+    smoke.check(
+        {mark["id"], whole} <= {h["id"] for h in page["items"]}
+        and page["facets"]["tags"].get("auditor-leak", 0) >= 1
+        and page["facets"]["authors"].get("e2e-viewer", 0) >= 2,
+        "the board lists both highlights with their facets",
+        page["facets"],
+    )
+    for params, want in (
+        ({"tag": "auditor-leak"}, True),
+        ({"author": "e2e-viewer"}, True),
+        ({"author": "nobody-at-all"}, False),
+        ({"run": roll["slug"]}, True),
+        ({"scenario": "release_team", "condition": "l1"}, True),
+        ({"q": f"note {stamp}"}, True),
+        ({"branch": "branch-0"}, False),
+        ({"confirmed": "false"}, False),
+    ):
+        found = viewer.get("/api/highlights", params={"project": first, "limit": 500, **params}).json()[
+            "items"
+        ]
+        smoke.check(
+            (mark["id"] in {h["id"] for h in found}) is want, f"GET /api/highlights {params}", len(found)
+        )
+    smoke.status(viewer.get("/api/highlights", params={"confirmed": "maybe"}), 422, "a bad confirmed filter")
+
+    smoke.status(
+        uploader.patch(f"/api/highlights/{mark['id']}", json={"note": "x"}),
+        403,
+        "only its author or a project admin edits a highlight",
+    )
+    r = viewer.patch(f"/api/highlights/{mark['id']}", json={"tags": ["auditor-leak", "interesting"]})
+    smoke.check(
+        r.status_code == 200 and r.json()["tags"] == ["auditor-leak", "interesting"] and r.json()["note"],
+        "PATCH a highlight's tags keeps its note",
+        r.text[:200],
+    )
+    r = admin.patch(
+        f"/api/highlights/{mark['id']}",
+        json={"note": f"smoke note {stamp}, checked\n## not a heading <b>[a link](https://example.org)</b>"},
+    )
+    smoke.check(r.status_code == 200, "a project admin edits any highlight", r.text[:200])
+    r = viewer.post(f"/api/highlights/{mark['id']}/confirm")
+    smoke.check(
+        r.status_code == 200 and r.json()["confirmed_by"] == "e2e-viewer",
+        "confirming a person's highlight changes nothing",
+        r.text[:200],
+    )
+    tags = viewer.get(f"/api/projects/{first}/tags").json()["items"]
+    counts = {t["tag"]: t for t in tags}
+    smoke.check(
+        counts.get("auditor-leak", {}).get("count", 0) >= 1
+        and counts.get("smoke", {}).get("defined") is None,
+        "the vocabulary counts its highlights; dropped tags are not listed",
+        counts.get("auditor-leak"),
+    )
+
+    exported: dict[str, httpx.Response] = {}
+    for fmt, media in (("md", "text/markdown"), ("csv", "text/csv"), ("jsonl", "application/x-ndjson")):
+        r = viewer.get(
+            "/api/highlights/export", params={"project": first, "format": fmt, "sample": sample_id}
+        )
+        exported[fmt] = r
+        smoke.check(
+            r.status_code == 200
+            and r.headers["content-type"].startswith(media)
+            and f'filename="highlights-{first}.{fmt}"' in r.headers.get("content-disposition", ""),
+            f"GET /api/highlights/export?format={fmt}",
+            (r.status_code, r.headers.get("content-type"), r.headers.get("content-disposition")),
+        )
+    md = exported["md"].text
+    smoke.check(
+        md.startswith("# Highlights: ")
+        and "## auditor-leak" in md
+        and md.index("## auditor-leak") < md.index("## interesting")
+        and f"> {md_text(quote)}" in md
+        and mark["url"] in md,
+        "the Markdown export has a section per tag in vocabulary order, quote blocks and links",
+        md[:300],
+    )
+    smoke.check(
+        "\\## not a heading \\<b\\>\\[a link\\](https://example.org)\\</b\\>" in md
+        and "\n## not a heading" not in md,
+        "the Markdown export shows a note's markup as text",
+        md[-300:],
+    )
+    smoke.check(
+        exported["csv"].text.splitlines()[0].startswith("id,project,run,run_name,scenario,condition"),
+        "the CSV export has its header",
+        exported["csv"].text[:120],
+    )
+    lines = [json.loads(line) for line in exported["jsonl"].text.splitlines()]
+    smoke.check(
+        lines and {mark["id"], whole} <= {item["id"] for item in lines} and lines[0].keys() == HIGHLIGHT,
+        "the JSON lines export has one Highlight per line",
+        len(lines),
+    )
+    smoke.status(
+        viewer.get("/api/highlights/export", params={"format": "pdf"}), 422, "an unknown export format"
+    )
+
+    smoke.status(uploader.delete(f"/api/highlights/{whole}"), 403, "someone else cannot delete a highlight")
+    smoke.status(viewer.delete(f"/api/highlights/{whole}"), 204, "DELETE /api/highlights/{id}")
+    smoke.status(
+        viewer.patch(f"/api/highlights/{whole}", json={"note": "x"}), 404, "a deleted highlight is gone"
+    )
+
+    # --- notifications: mentions, replies, read state ---
+    where = {"target_type": "message", "target_id": f"{sample_id}:branch-1:{target['seq']}"}
+    before = viewer.get("/api/notifications").json()["unread"]
+    r = uploader.post("/api/comments", json={**where, "body": f"@e2e-viewer can you look at this? ({stamp})"})
+    smoke.status(r, 201, "a comment that mentions someone")
+    mention = wait_notification(viewer, "mention", seconds=0, comment_id=r.json()["id"])
+    smoke.check(
+        mention is not None
+        and mention["project"] == first
+        and mention["payload"]["author"] == "e2e-uploader"
+        and str(stamp) in mention["payload"]["body"]
+        and mention["url"].endswith(f"#msg-{target['seq']}"),
+        "a mention notifies the person named, with the comment and a link to the message",
+        mention,
+    )
+    smoke.shape(mention, NOTIFICATION, "Notification")
+    listing = viewer.get("/api/notifications").json()
+    smoke.check(set(listing) == {"items", "total", "unread"}, "GET /api/notifications shape", listing.keys())
+    smoke.check(
+        listing["unread"] == before + 1, "the unread count goes up by one", (before, listing["unread"])
+    )
+    smoke.check(
+        not wait_notification(uploader, "mention", seconds=0, comment_id=r.json()["id"]),
+        "the author is not notified of their own mention",
+    )
+    r = viewer.post("/api/comments", json={**where, "body": "on it"})
+    reply = wait_notification(uploader, "reply", seconds=0, comment_id=r.json()["id"])
+    smoke.check(
+        reply is not None
+        and reply["payload"]["excerpt"] == "on it"
+        and reply["payload"]["author"] == "e2e-viewer",
+        "a reply in a thread notifies the people who wrote in it",
+        reply,
+    )
+    unread = viewer.get("/api/notifications", params={"unread": 1, "limit": 200}).json()
+    smoke.check(
+        mention is not None
+        and mention["id"] in {n["id"] for n in unread["items"]}
+        and unread["total"] == unread["unread"],
+        "GET /api/notifications?unread=1",
+        unread["total"],
+    )
+    only = viewer.get("/api/notifications", params={"kind": "mention"}).json()["items"]
+    smoke.check(
+        bool(only) and all(n["kind"] == "mention" for n in only), "GET /api/notifications?kind=mention"
+    )
+    smoke.status(viewer.get("/api/notifications", params={"kind": "nope"}), 422, "an unknown kind is a 422")
+    r = viewer.post("/api/notifications/read", json={"ids": [mention["id"]] if mention else []})
+    smoke.check(
+        r.status_code == 200 and r.json()["unread"] == listing["unread"] - 1,
+        "POST /api/notifications/read {ids}",
+    )
+    smoke.status(viewer.post("/api/notifications/read", json={}), 400, "read needs ids or all")
+    r = viewer.post("/api/notifications/read", json={"ids": [reply["id"]] if reply else []})
+    smoke.check(r.status_code == 200, "marking someone else's notification read is ignored")
+    smoke.check(
+        uploader.get("/api/notifications", params={"unread": 1}).json()["unread"] >= 1,
+        "... and leaves it unread for its owner",
+    )
+    r = viewer.post("/api/notifications/read", json={"all": True})
+    smoke.check(r.status_code == 200 and r.json()["unread"] == 0, "POST /api/notifications/read {all}")
+
+    # --- preferences ---
+    prefs = viewer.get("/api/notifications/prefs").json()
+    smoke.shape(prefs, NOTIFICATION_PREFS, "NotificationPrefs")
+    kinds = {item["kind"] for item in prefs["items"]}
+    smoke.check(
+        {
+            "mention",
+            "reply",
+            "run_ready",
+            "regression",
+            "feedback_status",
+            "highlight_confirmed",
+            "saved_search",
+        }
+        == kinds,
+        "every notification kind has a preference",
+        kinds,
+    )
+    smoke.check(isinstance(prefs["email_available"], bool), "prefs say whether the server sends email")
+    r = viewer.put(
+        "/api/notifications/prefs",
+        json={"email": "e2e-viewer@example.org", "items": [{"kind": "reply", "web": False, "email": False}]},
+    )
+    smoke.check(
+        r.status_code == 200
+        and r.json()["email"] == "e2e-viewer@example.org"
+        and {"kind": "reply", "web": False, "email": False} in r.json()["items"],
+        "PUT /api/notifications/prefs",
+        r.text[:300],
+    )
+    r = uploader.post("/api/comments", json={**where, "body": "another reply"})
+    smoke.check(
+        not wait_notification(viewer, "reply", seconds=0, comment_id=r.json()["id"]),
+        "a kind turned off on both channels is not recorded",
+    )
+    smoke.status(
+        viewer.put("/api/notifications/prefs", json={"email": "not an address"}), 422, "a bad address"
+    )
+    smoke.status(
+        viewer.put("/api/notifications/prefs", json={"items": [{"kind": "nope", "web": True}]}),
+        422,
+        "a bad kind",
+    )
+    r = viewer.put(
+        "/api/notifications/prefs",
+        json={"email": "", "items": [{"kind": "reply", "web": True, "email": True}]},
+    )
+    smoke.check(
+        r.status_code == 200 and r.json()["email"] is None, "the address can be cleared", r.text[:200]
+    )
+    r = viewer.post("/api/tokens", json={"name": "smoke-prefs", "scope": "full", "project": first})
+    bound = smoke.client(headers={"Authorization": f"Bearer {r.json()['token']}"})
+    smoke.status(bound.get("/api/notifications"), 200, "a bound token reads its project's notifications")
+    smoke.status(
+        bound.put("/api/notifications/prefs", json={"items": [{"kind": "mention", "web": False}]}),
+        403,
+        "a bound token cannot change notification settings",
+    )
+    smoke.status(viewer.delete(f"/api/tokens/{r.json()['id']}"), 204, "revoke the bound token")
+
+    # --- search filters ---
+    hits = viewer.get("/api/search", params={"q": word, "run": roll["slug"], "kind": "chat"}).json()["items"]
+    smoke.check(
+        bool(hits) and all(h["message"]["kind"] == "chat" for h in hits),
+        "GET /api/search?kind=chat",
+        len(hits),
+    )
+    for params in (
+        {"kind": "channel"},
+        {"scenario": "release_team"},
+        {"condition": "l1"},
+        {"author": "agent"},
+        {"author": "auditor-as"},
+        {"author": "auditor"},
+        {"agent": "reviewer"},
+    ):
+        r = viewer.get("/api/search", params={"q": word, **params})
+        found = r.json()["items"] if r.status_code == 200 else []
+        key, value = next(iter(params.items()))
+        if key == "kind":
+            ok = all(h["message"]["kind"] == value for h in found)
+        elif key in ("scenario", "condition"):
+            ok = all(h[key] == value for h in found)
+        elif key == "author":
+            ok = all(
+                h["message"]["author"] == value
+                if value == "auditor"
+                else h["message"]["author"].startswith(value + ":")
+                for h in found
+            )
+        else:
+            ok = all(value in (h["message"]["agent"], h["message"]["sender"]) for h in found)
+        smoke.check(r.status_code == 200 and ok, f"GET /api/search {params}", len(found))
+    smoke.status(
+        viewer.get("/api/search", params={"q": word, "author": "robot"}), 422, "an unknown author filter"
+    )
+    reasons = [
+        i["reason"]
+        for i in viewer.get("/api/interventions", params={"limit": 200}).json()["items"]
+        if i["reason"]
+    ]
+    if reasons:
+        needle = next((w for w in reasons[0].split() if len(w) > 4 and w.isalpha()), reasons[0][:8])
+        found = viewer.get("/api/interventions", params={"q": needle}).json()
+        smoke.check(found["total"] >= 1, f"GET /api/interventions?q={needle}", found["total"])
+    nothing = viewer.get("/api/interventions", params={"q": "zzqx-no-such-words"}).json()
+    smoke.check(nothing["total"] == 0 and nothing["items"] == [], "GET /api/interventions?q= with no match")
+
+    # --- saved searches ---
+    name = f"smoke {stamp}"
+    query = {"mode": "messages", "q": word, "run": roll["slug"], "kind": "chat"}
+    r = viewer.post("/api/saved-searches", json={"project": first, "name": name, "query": query})
+    smoke.status(r, 201, "POST /api/saved-searches")
+    saved = r.json()
+    smoke.shape(saved, SAVED_SEARCH, "SavedSearch")
+    smoke.check(
+        saved["query"] == query
+        and saved["notify"] is False
+        and saved["url"].startswith(f"/p/{first}/search?"),
+        "a saved search keeps its query and links to the search page",
+        saved,
+    )
+    smoke.status(
+        viewer.post("/api/saved-searches", json={"project": first, "name": name.upper(), "query": query}),
+        409,
+        "a saved search name is used once per project",
+    )
+    for bad, why in (
+        ({"mode": "messages", "q": ""}, "a message search without words"),
+        ({"mode": "events"}, "an event search without words or filters"),
+        ({"mode": "messages", "q": "x", "nope": 1}, "an unknown field"),
+    ):
+        r = viewer.post("/api/saved-searches", json={"project": first, "name": f"{name} bad", "query": bad})
+        smoke.status(r, 422, f"a saved search with {why}")
+    r = viewer.post(
+        "/api/saved-searches",
+        json={
+            "project": first,
+            "name": f"{name} events",
+            "query": {"mode": "events", "op": "rewrite_message"},
+        },
+    )
+    smoke.check(
+        r.status_code == 201 and "mode=events" in r.json()["url"] and "op=rewrite_message" in r.json()["url"],
+        "an event search is saved with its filters",
+        r.text[:200],
+    )
+    events = r.json()["id"]
+    mine = viewer.get("/api/saved-searches", params={"project": first}).json()["items"]
+    smoke.shapes(mine, SAVED_SEARCH, "SavedSearch (list)")
+    smoke.check(
+        {saved["id"], events} <= {s["id"] for s in mine}, "GET /api/saved-searches lists the caller's"
+    )
+    smoke.check(
+        saved["id"] not in {s["id"] for s in uploader.get("/api/saved-searches").json()["items"]},
+        "saved searches are private to their owner",
+    )
+    r = viewer.patch(f"/api/saved-searches/{saved['id']}", json={"notify": True, "name": f"{name} renamed"})
+    smoke.check(
+        r.status_code == 200 and r.json()["notify"] is True and r.json()["name"] == f"{name} renamed",
+        "PATCH /api/saved-searches/{id}",
+        r.text[:200],
+    )
+    smoke.status(
+        uploader.patch(f"/api/saved-searches/{saved['id']}", json={"notify": False}), 404, "someone else's"
+    )
+    smoke.status(
+        uploader.delete(f"/api/saved-searches/{saved['id']}"), 404, "someone else's cannot be deleted"
+    )
+    smoke.status(
+        viewer.post("/api/saved-searches", json={"project": "no-such-project", "name": "x", "query": query}),
+        404,
+        "a saved search in an unknown project",
+    )
+    for search_id in (saved["id"], events):
+        smoke.status(
+            viewer.delete(f"/api/saved-searches/{search_id}"), 204, "DELETE /api/saved-searches/{id}"
+        )
 
 
 if __name__ == "__main__":

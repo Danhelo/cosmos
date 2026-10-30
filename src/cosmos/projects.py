@@ -115,6 +115,9 @@ class ProjectSettings(BaseModel):
     readable outside the project, so they leave the slug out by default."""
     sharing: SharingSettings = Field(default_factory=SharingSettings)
     """Share links; replaced as a whole by a PATCH (keys left out take their defaults)."""
+    notify_webhook_url: str | None = Field(None, max_length=500, pattern=r"^https://[^\s/@]+/\S*$")
+    """A Slack or Discord incoming webhook (https) told when a run is ready or failed
+    (docs/specs/08-researcher-ux.md "Notifications"); shown to project admins only."""
 
 
 def project_settings(project: Project) -> ProjectSettings:

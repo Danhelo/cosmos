@@ -180,6 +180,9 @@ def callback(
     if user.disabled:
         db.rollback()
         raise HTTPException(403, "account disabled")
+    if not user.email_chosen and isinstance(gh_user.get("email"), str) and "@" in gh_user["email"]:
+        # their public GitHub email, for notifications, until they set or clear an address themselves
+        user.email = user.email or gh_user["email"][:254]
     projects.apply_repo_access(db, user, found)
     projects.accept_invites(db, user)
     promoted = setup.redeem(db, settings, request.cookies.get(setup.GRANT_COOKIE), user)

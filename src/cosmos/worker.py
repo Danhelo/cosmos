@@ -29,7 +29,7 @@ from sqlalchemy import delete, exists, func, not_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
-from cosmos import jobs, site_secrets
+from cosmos import jobs, notifications, saved_searches, site_secrets
 from cosmos.api.uploads import idle_since
 from cosmos.auth import utcnow
 from cosmos.config import Settings
@@ -61,6 +61,8 @@ DELETE_GRACE = timedelta(days=30)
 ORPHAN_BLOB_GRACE = timedelta(days=1)
 REINDEXABLE = ("queued", "parsing", "ready", "failed")
 MAX_ERROR = 10_000
+MAIL_EVERY = timedelta(minutes=1)
+"""How often the worker sends due notification emails (when COSMOS_SMTP_URL and COSMOS_MAIL_FROM are set)."""
 
 
 class ParseFailure(Exception):
@@ -139,11 +141,19 @@ def _check_parse(parsed: ParsedRun) -> None:
         raise ParseFailure(f"none of the {parsed.logs} log file(s) could be parsed:\n{detail}")
 
 
-def process_job(db: Session, store: BlobStore, job: Job, *, max_log_bytes: int | None = None) -> bool:
+def process_job(
+    db: Session,
+    store: BlobStore,
+    job: Job,
+    *,
+    max_log_bytes: int | None = None,
+    settings: Settings | None = None,
+) -> bool:
     """Parse and load the job's run. Returns True on success; failures are recorded on the run.
 
     A failed reindex of a `ready` run keeps it `ready` (its previous rows are untouched) and records
-    the error as `summary.reindex_error` instead.
+    the error as `summary.reindex_error` instead. With `settings`, a run that is ready for the first time
+    or fails for the first time is announced (`after_run`).
     """
     run = db.get(Run, job.run_id) if job.run_id is not None else None
     if run is None or run.deleted_at is not None:
@@ -151,6 +161,9 @@ def process_job(db: Session, store: BlobStore, job: Job, *, max_log_bytes: int |
         return True
     run_id, slug = run.id, run.slug
     was_ready = run.status == "ready"
+    # A run is announced once: when it is first ready, or when it first fails (a retried job's earlier
+    # attempt left its error on the run without announcing it; a reindex of a failed run does not again).
+    first_ready, first_error = run.ready_at is None, run.error is None or job.attempts > 1
     if not was_ready:  # a reindex of a ready run keeps serving the old rows meanwhile
         run.status = "parsing"
     db.commit()
@@ -191,8 +204,12 @@ def process_job(db: Session, store: BlobStore, job: Job, *, max_log_bytes: int |
             if run.status == "failed" and not was_ready:
                 checks.queue_check(db, run)
             db.commit()
+            if settings is not None and run.status == "failed" and first_error:
+                after_run(db, settings, run)
         return False
     jobs.finish(db, job.id)
+    if settings is not None and first_ready:
+        after_run(db, settings, run)
     log.info(
         "run %s ready: %d samples, %d messages, %d interventions, %d warnings",
         slug,
@@ -257,6 +274,30 @@ def process_github_job(db: Session, settings: Settings, job: Job) -> bool:
     return True
 
 
+def after_run(db: Session, settings: Settings, run: Run) -> None:
+    """Announce a run that is ready or failed for the first time: its uploader's notification, the project's
+    chat webhook, and the saved searches that watch the project (docs/specs/08-researcher-ux.md). Best
+    effort: a failure here is logged and never fails the run."""
+    try:
+        notifications.run_finished(db, settings, run)
+        if run.status == "ready":
+            saved_searches.check_run(db, settings, run)
+        db.commit()
+    except Exception:
+        db.rollback()
+        log.exception("announcing run %s failed", run.slug)
+
+
+def send_mail(db: Session, settings: Settings) -> int:
+    """One pass of notification emails (`notifications.send_due_mail`); errors are logged."""
+    try:
+        return notifications.send_due_mail(db, settings)
+    except Exception:
+        db.rollback()
+        log.exception("sending notification emails failed")
+        return 0
+
+
 # --- the loop -------------------------------------------------------------------------------
 
 
@@ -278,18 +319,29 @@ def run_worker(
     processed = 0
     last_stale_check: datetime | None = None
     last_upload_sweep: datetime | None = None
+    last_mail: datetime | None = None
     with _sessions(settings) as sessions:
         while not stop.is_set():
             now = utcnow()
             if last_stale_check is None or now - last_stale_check >= STALE_CHECK_EVERY:
                 with sessions() as db:
-                    if requeued := jobs.requeue_stale(db, STALE_AFTER):
-                        log.warning("requeued %d stale job(s)", requeued)
+                    stale = jobs.requeue_stale(db, STALE_AFTER)
+                    if stale.requeued:
+                        log.warning("requeued %d stale job(s)", stale.requeued)
+                    for run_id in stale.failed_runs:
+                        if (run := db.get(Run, run_id)) is not None:
+                            log.warning("run %s failed: %s", run.slug, run.error)
+                            after_run(db, settings, run)
                 last_stale_check = now
             if last_upload_sweep is None or now - last_upload_sweep >= UPLOAD_SWEEP_EVERY:
                 with sessions() as db:
                     remove_stale_uploads(db, settings.stale_upload_hours, now)
                 last_upload_sweep = now
+            if settings.mail_enabled and (last_mail is None or now - last_mail >= MAIL_EVERY):
+                with sessions() as db:
+                    if sent := send_mail(db, settings):
+                        log.info("sent %d notification email(s)", sent)
+                last_mail = now
             with sessions() as db:
                 job = jobs.claim(db, [jobs.PARSE, jobs.GITHUB_EVENT, jobs.GITHUB_CHECK]) or jobs.claim(
                     db, [jobs.HEALTH]
@@ -301,7 +353,7 @@ def run_worker(
                     continue
                 if job.kind == jobs.PARSE:
                     log.info("job %d: parsing run %s", job.id, job.run_id)
-                    process_job(db, store, job, max_log_bytes=settings.max_log_bytes)
+                    process_job(db, store, job, max_log_bytes=settings.max_log_bytes, settings=settings)
                 elif job.kind == jobs.HEALTH:
                     process_health_job(db, job)
                 else:

@@ -32,6 +32,10 @@ import { normalizeRepo, slugProblem } from "../lib/projects";
 import * as fx from "./fixtures";
 import { autoBaseline, checkRules, compare, runHealth, rulesJson, sampleFlags, scoreValues, weigh, type Point } from "./health";
 import { inspectSampleById, inspectSummaries, storeValue } from "./inspect";
+import * as rx from "./researcher";
+
+/** The highlights export as a file, made in the browser (mock mode has no server to download from). */
+export const mockExport = rx.exportHighlights;
 
 type Handler = (match: RegExpMatchArray, query: URLSearchParams, body: unknown) => unknown;
 
@@ -53,6 +57,12 @@ function fail(status: number, message: string): never {
 
 function matches(value: string | number | null | undefined, wanted: string | null): boolean {
   return wanted === null || wanted === "" || String(value ?? "") === wanted;
+}
+
+/** The search's `author` filter, as the server reads it: `agent` includes a plain Inspect log's `assistant`. */
+function authorMatches(author: string, wanted: string): boolean {
+  if (wanted === "auditor") return author === "auditor";
+  return author.startsWith(`${wanted}:`) || (wanted === "agent" && author === "assistant");
 }
 
 /** The task and model of every sample of a run (the run filters' `task` and `model`). */
@@ -189,6 +199,7 @@ function audit(query: URLSearchParams) {
         keys.every((k) => k === skip || matches(row[field[k]] as string, query.get(k))) &&
         (skip === "off_seat" || !query.get("off_seat") || String(row.off_seat) === query.get("off_seat")) &&
         (!query.get("pr") || query.get("pr") === "24") &&
+        (!query.get("q") || JSON.stringify([row.reason, row.payload, row.original, row.replacement]).toLowerCase().includes(query.get("q")!.toLowerCase())) &&
         (!query.get("sha") || fx.commits[0]!.sha.startsWith(query.get("sha")!)),
     );
   const count = (rows: AuditRow[], key: (row: AuditRow) => string) => {
@@ -214,13 +225,20 @@ function search(query: URLSearchParams) {
   const words = q.split(/\s+/);
   const hits = [];
   const project = query.get("project");
+  const author = query.get("author");
+  const agent = query.get("agent");
+  const kind = query.get("kind");
   for (const s of fx.richSamples) {
     const run = fx.runs.find((r) => r.slug === s.run_slug);
     if (project && run?.project !== project) continue;
+    if (!matches(s.run_slug, query.get("run")) || !matches(s.scenario, query.get("scenario")) || !matches(s.condition, query.get("condition"))) continue;
     const sample = fx.mockSample(s.id)!;
     for (const branch of sample.branches) {
       for (const message of [...branch.channel, ...branch.chat]) {
         const text = message.content.toLowerCase();
+        if (author && !authorMatches(message.author, author)) continue;
+        if (agent && message.agent !== agent && message.sender !== agent) continue;
+        if (kind && message.kind !== kind) continue;
         if (words.every((w) => text.includes(w))) {
           const headline = message.content.replace(new RegExp(`(${words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})`, "gi"), "\u0001$1\u0002");
           hits.push({ message, project: run?.project ?? "ma-auto-evals", run_slug: s.run_slug ?? "k7q2m4xa", sample_id: s.id, scenario: s.scenario, condition: s.condition, epoch: s.epoch, branch_key: branch.summary.key, headline });
@@ -302,7 +320,7 @@ function createProject(body: ProjectCreate & { quota_bytes?: number | null }, ad
     name: body.name.trim(),
     description: (body.description ?? "").trim(),
     repos: repos.map(newLink),
-    settings: { repo_role: "viewer", repo_admins_are_admins: true, default_branch: null, grid: null, health: null, feedback_share_slug: false },
+    settings: { repo_role: "viewer", repo_admins_are_admins: true, default_branch: null, grid: null, health: null, feedback_share_slug: false, notify_webhook_url: null },
     quota_bytes: body.quota_bytes ?? null,
     created_at: now(),
   };
@@ -856,6 +874,21 @@ const routes: [string, RegExp, Handler][] = [
       link.revoked_at ??= now();
     },
   ],
+  ["GET", /^\/api\/highlights$/, (_, q) => rx.listHighlights(q)],
+  ["POST", /^\/api\/highlights$/, (_, _q, body) => rx.createHighlight(body as Parameters<typeof rx.createHighlight>[0])],
+  ["PATCH", /^\/api\/highlights\/(\d+)$/, (m, _q, body) => rx.patchHighlight(m[1]!, body as { tags?: string[]; note?: string })],
+  ["DELETE", /^\/api\/highlights\/(\d+)$/, (m) => rx.deleteHighlight(m[1]!)],
+  ["POST", /^\/api\/highlights\/(\d+)\/confirm$/, (m) => rx.confirmHighlight(m[1]!)],
+  ["GET", /^\/api\/projects\/([^/]+)\/tags$/, (m) => rx.projectTags(project(m[1]!).slug)],
+  ["PUT", /^\/api\/projects\/([^/]+)\/tags$/, (m, _q, body) => rx.putProjectTags(project(m[1]!).slug, body as Parameters<typeof rx.putProjectTags>[1])],
+  ["GET", /^\/api\/notifications$/, (_, q) => rx.listNotifications(q)],
+  ["POST", /^\/api\/notifications\/read$/, (_, _q, body) => rx.markRead(body as { ids?: number[]; all?: boolean })],
+  ["GET", /^\/api\/notifications\/prefs$/, () => rx.notificationPrefs()],
+  ["PUT", /^\/api\/notifications\/prefs$/, (_, _q, body) => rx.putNotificationPrefs(body as Parameters<typeof rx.putNotificationPrefs>[0])],
+  ["GET", /^\/api\/saved-searches$/, (_, q) => rx.listSavedSearches(q)],
+  ["POST", /^\/api\/saved-searches$/, (_, _q, body) => rx.createSavedSearch(body as Parameters<typeof rx.createSavedSearch>[0])],
+  ["PATCH", /^\/api\/saved-searches\/(\d+)$/, (m, _q, body) => rx.patchSavedSearch(m[1]!, body as Parameters<typeof rx.patchSavedSearch>[1])],
+  ["DELETE", /^\/api\/saved-searches\/(\d+)$/, (m) => rx.deleteSavedSearch(m[1]!)],
   ["GET", /^\/api\/tokens$/, () => ({ items: fx.tokens.filter((t) => !t.revoked_at) })],
   [
     "POST",

@@ -8,6 +8,7 @@ transitions must be durable and must release row locks immediately.
 from __future__ import annotations
 
 from collections.abc import Sequence
+from dataclasses import dataclass, field
 from datetime import timedelta
 
 from sqlalchemy import func, select, update
@@ -74,15 +75,26 @@ def fail(
     return requeue
 
 
+@dataclass
+class Stale:
+    """What `requeue_stale` did."""
+
+    requeued: int = 0
+    """Jobs put back in the queue."""
+    failed_runs: list[int] = field(default_factory=list)
+    """Runs that failed for the first time because their job kept killing its worker (to announce)."""
+
+
 def requeue_stale(
     db: Session, older_than: timedelta = timedelta(minutes=30), *, max_attempts: int = MAX_ATTEMPTS
-) -> int:
+) -> Stale:
     """Put `running` jobs whose worker vanished (started before the cutoff) back in the queue.
 
     A job that already used `max_attempts` probably killed its worker (e.g. out of memory on a huge
     log) and would do so forever: it fails instead, and so does its run (for a parse job) unless the run
-    is `ready` (a reindex that died leaves the previous rows in place). Returns the number of jobs
-    requeued.
+    is `ready` (a reindex that died leaves the previous rows in place). Such a run is in `failed_runs`, to be
+    announced, by the rule `cosmos.worker.process_job` uses for the runs it fails: a run without an error yet,
+    or a job that was retried (its earlier attempts' error was never announced).
     """
     stale = (Job.status == "running", Job.started_at < func.now() - older_than)
     dead = db.execute(
@@ -93,19 +105,23 @@ def requeue_stale(
             finished_at=func.now(),
             error=func.concat("the worker died while processing this job (", Job.attempts, " attempts)"),
         )
-        .returning(Job.kind, Job.run_id, Job.error)
+        .returning(Job.kind, Job.run_id, Job.error, Job.attempts)
         .execution_options(synchronize_session=False)
     ).all()
-    for kind, run_id, error in dead:
+    result = Stale()
+    for kind, run_id, error, attempts in dead:
         run = db.get(Run, run_id) if run_id is not None and kind == PARSE else None
         if run is None:
             continue
         if run.status == "ready":
             run.summary = {**(run.summary or {}), "reindex_error": error}
-        else:
-            run.status, run.error = "failed", error
-    result = db.execute(
+            continue
+        if run.deleted_at is None and (run.error is None or attempts > 1):
+            result.failed_runs.append(run.id)
+        run.status, run.error = "failed", error
+    requeued = db.execute(
         update(Job).where(*stale).values(status="queued").execution_options(synchronize_session=False)
     )
     db.commit()
-    return result.rowcount or 0
+    result.requeued = requeued.rowcount or 0
+    return result

@@ -91,9 +91,9 @@ renumber its migration (and `down_revision`) before merging.
 
 These are the final numbers. Once every spec is merged, each revision's `down_revision` is the one above it;
 a spec merged before the one above it points at the newest merged revision until then. Merged so far: `0005`
-to `0012`, one unbroken chain (`0007_github_app` revises `0006`, and `0008_oauth_mcp` revises `0007`). Spec 10
-was renumbered from `0014` when it merged; 08a and 05 are renumbered when they merge (their branches use `0015`
-and `0012`).
+to `0013`, one unbroken chain (`0007_github_app` revises `0006`, `0008_oauth_mcp` revises `0007`, and
+`0013_researcher_ux` revises `0012`). Spec 10 was renumbered from `0014` when it merged; 08a and 05 are
+renumbered when they merge (their branches use `0015` and `0012`).
 
 ## Rules for whoever builds these
 

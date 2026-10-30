@@ -2,6 +2,7 @@ import { memo, useState, type ReactNode } from "react";
 import type { Message, Rewrite } from "../api";
 import { parseAuthor } from "../lib/authors";
 import { pretty } from "../lib/format";
+import { markParts, type QuoteMark } from "../lib/highlights";
 import { AuthorChip } from "./Badges";
 import { CopyButton } from "./CopyButton";
 
@@ -64,9 +65,30 @@ export interface MessageCardProps {
   note?: ReactNode;
   /** In the range of messages a share link was made for (outlined). */
   inRange?: boolean;
+  /** Highlighted quotes in the text (docs/specs/08-researcher-ux.md "Highlights board"). */
+  marks?: QuoteMark[];
+  /** Drawn along the card's edge: the highlight margin mark. */
+  margin?: ReactNode;
 }
 
-export const MessageCard = memo(function MessageCard({ message, highlighted, compact, permalink, onAnchor, actions, note, inRange }: MessageCardProps) {
+/** The text with its highlighted quotes marked, as text. */
+function Marked({ text, marks }: { text: string; marks: QuoteMark[] }) {
+  return (
+    <>
+      {markParts(text, marks).map((part, i) =>
+        part.color ? (
+          <mark key={i} className={`hl-mark tag-${part.color}`}>
+            {part.text}
+          </mark>
+        ) : (
+          part.text
+        ),
+      )}
+    </>
+  );
+}
+
+export const MessageCard = memo(function MessageCard({ message, highlighted, compact, permalink, onAnchor, actions, note, inRange, marks, margin }: MessageCardProps) {
   const [expanded, setExpanded] = useState(false);
   const author = parseAuthor(message.author);
   const rewrites = message.rewrites ?? [];
@@ -99,8 +121,9 @@ export const MessageCard = memo(function MessageCard({ message, highlighted, com
         {permalink ? <CopyButton text={permalink} label="Copy link" className="msg-copy" icon /> : null}
         {actions}
       </header>
+      {margin}
       {note ? <p className="msg-note small">{note}</p> : null}
-      {content ? <div className="msg-content">{content}</div> : null}
+      {content ? <div className="msg-content">{marks?.length ? <Marked text={content} marks={marks} /> : content}</div> : null}
       {long ? (
         <button type="button" className="btn btn-ghost btn-small" onClick={() => setExpanded((x) => !x)} aria-expanded={expanded}>
           {expanded ? "Show less" : `Show all (${message.content.length.toLocaleString()} chars)`}

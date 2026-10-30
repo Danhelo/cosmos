@@ -123,6 +123,8 @@ Leave the rest at their defaults (`COSMOS_STORAGE=disk`, `COSMOS_RETENTION_DAYS=
 `COSMOS_OIDC_ISSUER=https://token.actions.githubusercontent.com`, `COSMOS_MCP=true`, `COSMOS_OAUTH_DCR=true`,
 `COSMOS_RATE_LIMIT_PER_MINUTE=600`, `COSMOS_FEEDBACK_REPO` empty (set it to `Danhelo/cosmos` once the GitHub
 App is installed there with Issues write), `COSMOS_FEEDBACK_AUTO_ISSUE=false`, `COSMOS_SHARE_RATE_PER_MINUTE=120`,
+`COSMOS_SMTP_URL` and `COSMOS_MAIL_FROM` empty (no notification emails; set both to send them),
+`COSMOS_MAIL_DIGEST_HOUR=7`,
 `COSMOS_ALLOWED_HOSTS` empty: the host of `COSMOS_PUBLIC_URL` is accepted, and Traefik forwards the original Host header). No
 Traefik compress middleware is needed: the app gzips its own responses. Do not set `COMPOSE_PROJECT_NAME`, `COMPOSE_FILE`
 or `COSMOS_IMAGE` here: Coolify names the project after the resource UUID and builds the image from the

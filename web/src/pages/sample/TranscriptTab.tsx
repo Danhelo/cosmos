@@ -3,10 +3,11 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { ScopedLink, useAppHref } from "../../components/ScopedLink";
 import { ShareButton } from "../../components/ShareButton";
-import { allMessages, MESSAGE_PAGE, type BranchEvents, type Intervention, type Message, type MessageKind, type Page, type SampleDetail } from "../../api";
+import { allMessages, api, MESSAGE_PAGE, type BranchEvents, type Highlight, type Intervention, type Message, type MessageKind, type Page, type SampleDetail } from "../../api";
 import { AuthorLegend } from "../../components/AuthorLegend";
 import { BranchStatusBadge, Counts } from "../../components/Badges";
 import { AuditorTurnCard, InterventionCard, QuietTurns, type OpFork, type OpTarget } from "../../components/EventCards";
+import { HighlightDialog, useProjectTags, type HighlightDraft } from "../../components/Highlights";
 import { MessageCard } from "../../components/MessageCard";
 import { Empty, ErrorBox, Loading } from "../../components/States";
 import { useAsync, useMediaQuery, useReader, useShare } from "../../hooks";
@@ -15,11 +16,13 @@ import { parseAuthor } from "../../lib/authors";
 import { branchThreads, threadCount, type Thread } from "../../lib/comments";
 import { rollbackRevision, targetMessageId } from "../../lib/events";
 import { plural, pretty } from "../../lib/format";
+import { marksBySeq, quoteMarks, selectionDraft, seqLabel, type QuoteMark, type SelectionDraft } from "../../lib/highlights";
 import { branchHref } from "../../lib/links";
 import { collapseQuiet, interleave, messageForRevision, parseMessageHash, type TranscriptItem } from "../../lib/revisions";
 import { defaultBranch } from "../../lib/tree";
 import { CommentPanel, MessageCommentButton } from "./CommentPanel";
 import { HealthBlock } from "./HealthBlock";
+import { HighlightMargin, HighlightsBlock, MessageHighlightButton, readSelection, SelectionHighlighter, toDialogDraft, type HighlightRequest } from "./Highlights";
 import { MetricsBlock, PanelBlocks, StoreBlock } from "./SideBlocks";
 
 /** Above this many entries the Agent picker is a select instead of a row of pills. */
@@ -54,9 +57,12 @@ interface ListProps {
   actionsFor: (message: Message) => ReactNode;
   /** The messages a shared range outlines. */
   inRange?: (seq: number) => boolean;
+  /** Highlighted quotes in a message's text, and its margin mark. */
+  marksFor?: (message: Message) => QuoteMark[] | undefined;
+  marginFor?: (message: Message) => ReactNode;
 }
 
-function VirtualTranscript({ items, highlightSeq, scrollKey, focusSeq, onFocused, permalink, onAnchor, seat, opContext, noteFor, actionsFor, inRange }: ListProps) {
+function VirtualTranscript({ items, highlightSeq, scrollKey, focusSeq, onFocused, permalink, onAnchor, seat, opContext, noteFor, actionsFor, inRange, marksFor, marginFor }: ListProps) {
   const listRef = useRef<HTMLDivElement>(null);
   const [margin, setMargin] = useState(0);
   useLayoutEffect(() => {
@@ -124,6 +130,8 @@ function VirtualTranscript({ items, highlightSeq, scrollKey, focusSeq, onFocused
                 onAnchor={onAnchor}
                 note={noteFor(item.message)}
                 actions={actionsFor(item.message)}
+                marks={marksFor?.(item.message)}
+                margin={marginFor?.(item.message)}
               />
             ) : item.type === "intervention" ? (
               <InterventionCard intervention={item.intervention} seat={seat} {...opContext(item.intervention)} />
@@ -504,16 +512,74 @@ export function TranscriptTab({ sample }: { sample: SampleDetail }) {
     },
     [branchKey, wide, showSheet],
   );
+  const bySeq = useMemo(() => new Map((messages?.items ?? []).map((m) => [m.seq, m])), [messages]);
+
+  // Highlights: every one of the sample (proposals too), marked on the messages of this view. A shared
+  // page has none: share links never carry highlights, and nobody there can make one.
+  const highlights = useAsync(
+    () => (share ? Promise.resolve({ items: [] as Highlight[], total: 0 }) : api.highlights({ sample: sample.id, confirmed: "any", limit: 500 })),
+    [sample.id, share],
+  );
+  const tags = useProjectTags(share ? undefined : sample.project, highlights.data?.total);
+  const marks = useMemo(
+    () => marksBySeq(highlights.data?.items ?? [], branchKey, kind, agent, [...bySeq.keys()]),
+    [highlights.data, branchKey, kind, agent, bySeq],
+  );
+  const marksFor = useCallback((message: Message) => {
+    const list = marks.get(message.seq);
+    return list ? quoteMarks(list, message.seq, tags.data) : undefined;
+  }, [marks, tags.data]);
+  const marginFor = useCallback((message: Message) => {
+    const list = marks.get(message.seq);
+    return list ? <HighlightMargin items={list} seq={message.seq} vocabulary={tags.data} /> : null;
+  }, [marks, tags.data]);
+  const transcriptRef = useRef<HTMLDivElement>(null);
+  const contentOf = useCallback((seq: number) => bySeq.get(seq)?.content, [bySeq]);
+  const [dialog, setDialog] = useState<{ draft?: HighlightDraft; editing?: Highlight } | null>(null);
+  const place = useCallback(
+    (d: Pick<SelectionDraft, "seqFrom" | "seqTo">) => `${sample.scenario} / ${sample.condition} / epoch ${sample.epoch} · ${branchKey} ${seqLabel({ seq_from: d.seqFrom, seq_to: d.seqTo })}`,
+    [sample.scenario, sample.condition, sample.epoch, branchKey],
+  );
+  const highlightSelection = useCallback((draft: SelectionDraft) => setDialog({ draft: toDialogDraft(sample.id, branchKey, place(draft), draft) }), [sample.id, branchKey, place]);
+  /** A message's highlight button: the text selected in it, else the whole message (or messages to `last`). */
+  const highlightMessage = useCallback(
+    (seq: number, last = seq) => {
+      const selected = readSelection(transcriptRef.current, contentOf);
+      if (selected && selected.draft.seqFrom <= seq && seq <= selected.draft.seqTo) return highlightSelection(selected.draft);
+      const content = contentOf(seq) ?? "";
+      const whole = selectionDraft(seq, last, content, content, 0) ?? { seqFrom: seq, seqTo: last, quote: "", start: null, end: null };
+      highlightSelection(whole);
+    },
+    [contentOf, highlightSelection],
+  );
+  /** `h` without a selection: the focused message, or the range of messages selected by its link. */
+  const highlightRequested = useCallback(
+    ({ sampleId, branch, seqFrom, seqTo }: HighlightRequest) => {
+      if (sampleId !== sample.id || branch !== branchKey || seqFrom === null || !bySeq.has(seqFrom)) return;
+      highlightMessage(seqFrom, seqTo !== null && seqTo >= seqFrom && bySeq.has(seqTo) ? seqTo : seqFrom);
+    },
+    [sample.id, branchKey, bySeq, highlightMessage],
+  );
+  const savedHighlight = useCallback(() => {
+    setDialog(null);
+    window.getSelection()?.removeAllRanges();
+    highlights.reload();
+  }, [highlights]);
   const actionsFor = useCallback(
     (message: Message) => {
       const count = threads.messages.get(message.seq)?.length ?? 0;
       // read-only: only threads that have comments open
-      if (!showComments || (!writes && !count)) return null;
-      return <MessageCommentButton seq={message.seq} count={count} onOpen={openMessageThread} />;
+      const comment = !showComments || (!writes && !count) ? null : <MessageCommentButton seq={message.seq} count={count} onOpen={openMessageThread} />;
+      if (!writes) return comment;
+      return (
+        <>
+          <MessageHighlightButton seq={message.seq} count={marks.get(message.seq)?.length ?? 0} onHighlight={highlightMessage} />
+          {comment}
+        </>
+      );
     },
-    [threads, openMessageThread, showComments, writes],
+    [threads, openMessageThread, showComments, writes, marks, highlightMessage],
   );
-  const bySeq = useMemo(() => new Map((messages?.items ?? []).map((m) => [m.seq, m])), [messages]);
   // With agent conversations, seqs past the branch's transcript are theirs.
   const transcriptSize = views.some((v) => v.kind === "agent") ? branch?.messages : undefined;
   const jumpTo = useCallback(
@@ -586,7 +652,7 @@ export function TranscriptTab({ sample }: { sample: SampleDetail }) {
 
   return (
     <div className="transcript-layout">
-      <div className="transcript-main">
+      <div className="transcript-main" ref={transcriptRef}>
         <div className="toolbar" role="group" aria-label="Transcript options">
           <label className="field">
             <span className="field-label">Branch</span>
@@ -711,7 +777,10 @@ export function TranscriptTab({ sample }: { sample: SampleDetail }) {
               noteFor={noteFor}
               actionsFor={actionsFor}
               inRange={sharedRange ? inRange : undefined}
+              marksFor={marksFor}
+              marginFor={marginFor}
             />
+            {writes ? <SelectionHighlighter root={transcriptRef} contentOf={contentOf} onHighlight={highlightSelection} onRequest={highlightRequested} /> : null}
           </>
         ) : !loaded ? (
           <Loading rows={10} />
@@ -731,7 +800,23 @@ export function TranscriptTab({ sample }: { sample: SampleDetail }) {
       </div>
       <SampleInfo sample={sample} seat={seat} legendSource={messages?.items ?? []} wide={wide} onAgent={views.length ? openAgent : undefined}>
         {wide && showComments ? commentPanel() : null}
+        {writes ? (
+          <HighlightsBlock
+            project={sample.project}
+            items={highlights.data?.items}
+            error={highlights.error}
+            branchKey={branchKey}
+            kind={kind}
+            agent={agent}
+            vocabulary={tags.data}
+            wide={wide}
+            onJump={(h) => void jumpTo(h.seq_from)}
+            onEdit={(h) => setDialog({ editing: h })}
+            onChanged={highlights.reload}
+          />
+        ) : null}
       </SampleInfo>
+      {dialog && sample.project && writes ? <HighlightDialog project={sample.project} draft={dialog.draft} editing={dialog.editing} onClose={() => setDialog(null)} onSaved={savedHighlight} /> : null}
       {!wide && showComments ? (
         // Kept mounted while closed (hidden by the browser); Escape and a tap on the backdrop close it.
         <dialog

@@ -109,6 +109,32 @@ def test_callback_with_repo_access_creates_session(repo_client: TestClient, db, 
     assert member.source == "repo" and member.role == "uploader" and member.checked_at is not None
 
 
+def test_callback_keeps_the_public_github_email_for_notifications(repo_client: TestClient, db):
+    """A login stores the account's public email (where notification emails go) while the user has none;
+    once they set or clear an address themselves, logins leave it alone."""
+
+    def login(email: str) -> User:
+        state = start_login(repo_client)
+        with respx.mock() as router:
+            mock_github(router)
+            router.get(f"{API}/user").respond(json={"login": "octo", "id": 42, "name": None, "email": email})
+            response = repo_client.get(
+                "/auth/callback", params={"code": "c", "state": state}, follow_redirects=False
+            )
+        assert response.status_code == 302, response.text
+        return db.scalar(select(User).where(User.login == "octo").execution_options(populate_existing=True))
+
+    assert login("octo@example.org").email == "octo@example.org"
+    assert login("new@example.org").email == "octo@example.org"
+    # cleared on the settings page: no email any more, whatever GitHub says at the next login
+    cleared = repo_client.put("/api/notifications/prefs", json={"email": ""})
+    assert cleared.status_code == 200 and cleared.json()["email"] is None
+    user = login("octo@example.org")
+    assert user.email is None and user.email_chosen
+    repo_client.put("/api/notifications/prefs", json={"email": "chosen@example.org"})
+    assert login("new@example.org").email == "chosen@example.org"
+
+
 def test_callback_without_any_project_is_refused_when_only_admins_create_projects(make_app, admin_mode, db):
     with TestClient(make_app(admin_mode)) as client:
         state = start_login(client)

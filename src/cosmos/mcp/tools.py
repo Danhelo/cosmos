@@ -1438,6 +1438,7 @@ def post_comment(ctx: ToolContext, target_type: str, target_id: str, body: str) 
             )
     comment = comments_api.add_comment(
         ctx.db,
+        ctx.settings,
         ctx.caller,
         target_type,
         target_id,

@@ -15,9 +15,11 @@ from pydantic import BaseModel, Field
 from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session, joinedload
 
-from cosmos.api.deps import CallerDep, DbSession
+from cosmos import notifications
+from cosmos.api.deps import CallerDep, DbSession, SettingsDep
 from cosmos.api.shapes import comment_json, get_branch, get_run, get_sample
 from cosmos.auth import utcnow
+from cosmos.config import Settings
 from cosmos.models import Comment, Project, Run
 from cosmos.projects import Caller
 
@@ -131,6 +133,7 @@ def list_comments(
 
 def add_comment(
     db: Session,
+    settings: Settings,
     caller: Caller,
     target_type: str,
     target_id: str,
@@ -141,7 +144,8 @@ def add_comment(
     api_token_id: int | None = None,
 ) -> dict:
     """Post a comment as the caller (commits); `via` names the app that posted it for them over MCP, with
-    the OAuth grant or API token it used."""
+    the OAuth grant or API token it used. The people it mentions (`@login`) and those who wrote in its
+    thread are notified."""
     text = body.strip()
     if not text:
         raise HTTPException(400, "comment body is empty")
@@ -158,14 +162,17 @@ def add_comment(
         api_token_id=api_token_id,
     )
     db.add(comment)
+    db.flush()
+    notifications.comment_posted(db, settings, comment, run)
     db.commit()
     db.refresh(comment)
     return comment_json(comment, run.slug, run.project.slug)
 
 
 @router.post("/api/comments", status_code=201)
-def create_comment(body: CommentCreate, caller: CallerDep, db: DbSession) -> dict:
-    return add_comment(db, caller, body.target_type, body.target_id, body.body)
+def create_comment(body: CommentCreate, caller: CallerDep, db: DbSession, settings: SettingsDep) -> dict:
+    """Post a comment; the people it mentions (`@login`) and those who wrote in its thread are notified."""
+    return add_comment(db, settings, caller, body.target_type, body.target_id, body.body)
 
 
 @router.patch("/api/comments/{comment_id}")

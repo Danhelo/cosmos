@@ -360,6 +360,27 @@ the project only when its settings allow it. Reports say which app version the b
 git checkout reads the commit itself; for an image built without `.git`, set `COSMOS_VERSION` in
 `deploy/.env` (the compose build passes it on as the build arg `VITE_COSMOS_VERSION`).
 
+## Notifications
+
+Everyone gets notifications in the app (the bell in the header and `/inbox`): mentions (`@login` in a
+comment), replies in threads they wrote in, their runs becoming ready or failing, their highlights being
+confirmed and new hits of saved searches. Each person chooses what they get on **Notification settings**.
+
+Email is optional. Set `COSMOS_SMTP_URL` (`smtps://user:password@smtp.example.org:465` for implicit TLS, or
+`smtp://user:password@smtp.example.org:587` for STARTTLS) and `COSMOS_MAIL_FROM` (`cosmos
+<cosmos@example.org>`); without both, nothing is emailed and the settings page hides the email column. The
+worker sends mentions within a minute and everything else as one digest a day after
+`COSMOS_MAIL_DIGEST_HOUR` (UTC, default 7). Emails are plain text with links and never carry transcript
+text, only the comment that mentions you. A user's address starts as their public GitHub email and can be
+changed or cleared on the settings page (a later login does not fill it again). Someone who is a member
+through a linked repository is emailed about that project only after their access was checked within
+`COSMOS_ACCESS_CHECK_MINUTES`; the worker checks it again with their stored GitHub token when it is older. The
+password is never logged; cosmos refuses to send it over a connection without TLS.
+
+A project admin can also set a Slack or Discord incoming webhook under **Settings → General → Chat
+notifications**: cosmos posts there when a run of the project is ready or fails to parse. Only public https
+hosts are called.
+
 ## Configuration
 
 Every variable is documented in [`deploy/.env.example`](../deploy/.env.example). The ones worth knowing:

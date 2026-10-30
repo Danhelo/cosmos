@@ -100,10 +100,10 @@ def test_requeue_stale(db: Session):
     job_id = jobs.enqueue(db, jobs.PARSE).id
     db.commit()
     jobs.claim(db)
-    assert jobs.requeue_stale(db, timedelta(minutes=30)) == 0
+    assert jobs.requeue_stale(db, timedelta(minutes=30)) == jobs.Stale(0, [])
     db.execute(update(Job).values(started_at=text("now() - interval '2 hours'")))
     db.commit()
-    assert jobs.requeue_stale(db, timedelta(minutes=30)) == 1
+    assert jobs.requeue_stale(db, timedelta(minutes=30)) == jobs.Stale(1, [])
     assert jobs.claim(db).id == job_id
 
 
@@ -114,13 +114,16 @@ def test_requeue_stale_gives_up_on_a_job_that_keeps_killing_its_worker(db: Sessi
     db.commit()
     ids = [jobs.enqueue(db, jobs.PARSE, run.id).id for run in (queued, ready)]
     db.commit()
-    for _ in range(jobs.MAX_ATTEMPTS):
+    for attempt in range(1, jobs.MAX_ATTEMPTS + 1):
         for _ in ids:
             assert jobs.claim(db) is not None
         db.execute(update(Job).values(started_at=text("now() - interval '2 hours'")))
         db.commit()
-        requeued = jobs.requeue_stale(db, timedelta(minutes=30))
-    assert requeued == 0
+        stale = jobs.requeue_stale(db, timedelta(minutes=30))
+        if attempt < jobs.MAX_ATTEMPTS:
+            assert stale == jobs.Stale(2, [])
+    # the run that never was ready fails, to be announced; the ready one keeps its rows
+    assert stale == jobs.Stale(0, [queued.id])
     assert jobs.claim(db) is None
     failed = db.scalars(select(Job).where(Job.id.in_(ids)).execution_options(populate_existing=True)).all()
     assert {(j.status, j.attempts) for j in failed} == {("failed", jobs.MAX_ATTEMPTS)}
@@ -207,6 +210,52 @@ def test_oauth_mcp_migration_round_trip(engine: Engine, pg_url: str):
         assert state() == (tables, {"via", "oauth_grant_id"}, {"oauth_client_kind", "oauth_token_kind"})
         migrations.downgrade(url, "0008-1")
         assert state() == (set(), set(), set())
+        migrations.upgrade(url)
+        assert state()[0] == tables
+    finally:
+        scratch.dispose()
+        with admin.connect() as conn:
+            conn.execute(text(f"DROP DATABASE IF EXISTS {name}"))
+
+
+def test_researcher_ux_migration_round_trip(engine: Engine, pg_url: str):
+    """0013 adds the highlights, notifications and saved searches tables and `users.email` (with
+    `email_chosen`); its downgrade takes them and their enum types away again."""
+    name = "cosmos_migration_0013"
+    admin = engine.execution_options(isolation_level="AUTOCOMMIT")
+    try:
+        with admin.connect() as conn:
+            conn.execute(text(f"DROP DATABASE IF EXISTS {name}"))
+            conn.execute(text(f"CREATE DATABASE {name}"))
+    except DBAPIError as exc:
+        pytest.skip(f"cannot create a scratch database: {type(exc.orig).__name__}")
+    url = make_url(pg_url).set(database=name).render_as_string(hide_password=False)
+    scratch = create_engine(url)
+    tables = {"highlights", "project_tags", "notifications", "notification_prefs", "saved_searches"}
+
+    def state() -> tuple[set[str], bool, set[str]]:
+        with scratch.connect() as conn:
+            found = set(
+                conn.execute(text("SELECT tablename FROM pg_tables WHERE schemaname = 'public'")).scalars()
+            )
+            email = conn.execute(
+                text(
+                    "SELECT count(*) = 2 FROM information_schema.columns WHERE table_name = 'users'"
+                    " AND column_name IN ('email', 'email_chosen')"
+                )
+            ).scalar()
+            types = set(
+                conn.execute(
+                    text("SELECT typname FROM pg_type WHERE typtype = 'e' AND typname LIKE 'notification_%'")
+                ).scalars()
+            )
+        return found & tables, bool(email), types
+
+    try:
+        migrations.upgrade(url)
+        assert state() == (tables, True, {"notification_kind", "notification_channel"})
+        migrations.downgrade(url, "0013-1")
+        assert state() == (set(), False, set())
         migrations.upgrade(url)
         assert state()[0] == tables
     finally:

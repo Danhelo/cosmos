@@ -5,6 +5,7 @@ import { useCurrentProject, useDismiss, useMe } from "../hooks";
 import { isSiteAdmin, projectPath } from "../lib/projects";
 import { applyTheme, loadTheme, nextTheme, type ThemeChoice } from "../lib/theme";
 import { FeedbackButton, FeedbackProvider, useOpenFeedback } from "./Feedback";
+import { Bell } from "./Bell";
 import { ProjectAvatar, RoleBadge } from "./Projects";
 
 const THEME_LABEL: Record<ThemeChoice, string> = { system: "Auto", light: "Light", dark: "Dark" };
@@ -143,6 +144,8 @@ function UserMenu() {
           {me.version ? <span className="menu-version">cosmos {me.version}</span> : null}
         </div>
         <Link to="/">Projects</Link>
+        <Link to="/inbox">Inbox</Link>
+        <Link to="/settings/notifications">Notification settings</Link>
         <Link to="/settings/agents/connect">Connect an agent</Link>
         <Link to="/settings/connected-apps">Connected apps</Link>
         <Link to="/settings/tokens">API tokens</Link>
@@ -203,6 +206,7 @@ export function Layout() {
                 <NavLink to={projectPath(project)} end>
                   Runs
                 </NavLink>
+                <NavLink to={projectPath(project, "/highlights")}>Highlights</NavLink>
                 <NavLink to={projectPath(project, "/interventions")}>Interventions</NavLink>
                 <NavLink to={projectPath(project, "/settings")}>Settings</NavLink>
               </>
@@ -223,6 +227,7 @@ export function Layout() {
           </nav>
           {project ? <HeaderSearch key={project} project={project} /> : <span className="push" />}
           <div className="topbar-end">
+            {me ? <Bell /> : null}
             {me ? <FeedbackButton /> : null}
             <ThemeToggle />
             <UserMenu />
