@@ -31,15 +31,19 @@ from cosmos import notifications
 from cosmos.api.shapes import get_branch, get_sample
 from cosmos.auth import utcnow
 from cosmos.config import Settings
+from cosmos.ingest.load import RehydrateError, rehydrate_sample
 from cosmos.links import message_path
 from cosmos.models import Highlight, Message, Project, ProjectTag, Run, Sample, User
 from cosmos.projects import Caller
 from cosmos.scan import scan_text
+from cosmos.storage import BlobStore
 
 MAX_QUOTE = 2000
 MAX_NOTE = 4000
 MAX_TAGS = 12
 MAX_EXPORT = 5000
+MAX_SEQ = 2**31 - 1
+"""The largest message seq a highlight can name (the column is an integer)."""
 TAG_PATTERN = re.compile(r"^[a-z0-9][a-z0-9._:-]{0,39}$")
 TAG_COLORS = ("gray", "blue", "green", "amber", "red", "violet", "teal", "pink")
 """Colour names, not values: the web app maps each to a light and a dark theme colour."""
@@ -51,6 +55,10 @@ MEDIA_TYPES = {
     "csv": "text/csv; charset=utf-8",
     "jsonl": "application/x-ndjson; charset=utf-8",
 }
+MD_INLINE = re.compile(r"[\\`*\[\]<>&|~]|(?<![^\W_])_|_(?![^\W_])")
+"""Characters Markdown reads as markup anywhere in a line (an underscore inside a word is plain)."""
+MD_LINE_START = re.compile(r"^([ \t]*)(?:([#+=-])|([0-9]+)([.)]))", re.MULTILINE)
+"""What makes a line a heading, a list item or a rule."""
 
 
 @dataclass(frozen=True)
@@ -149,18 +157,23 @@ def create_highlight(
     note: str = "",
     via: str | None = None,
     agent_id: int | None = None,
+    store: BlobStore | None = None,
+    max_log_bytes: int | None = None,
 ) -> Highlight:
     """Save a highlight on messages `seq_from`..`seq_to` of a branch the caller can see (committed).
 
     Without `quote` the highlight quotes the start of message `seq_from`. A highlight that came through an
     MCP client (`via`) or from an agent (`agent_id`, which then is its author instead of the caller) waits
-    for a person to confirm it.
+    for a person to confirm it. Both ends must be messages on the branch: the messages of a compacted
+    sample are restored from its log in `store` first (without a store, that is a 409).
     """
     sample, run = get_sample(db, sample_id, caller)
     branch = get_branch(db, sample, branch_key)
     seq_to = seq_from if seq_to is None else seq_to
-    if seq_from < 0 or seq_to < seq_from:
+    if not 0 <= seq_from <= seq_to <= MAX_SEQ:
         raise HTTPException(422, "seq_to must be at or after seq_from (both 0 or more)")
+    if sample.compacted:
+        _restore(db, store, sample, max_log_bytes)
     found = {
         m.seq: m
         for m in db.scalars(
@@ -172,16 +185,14 @@ def create_highlight(
         )
     }
     first = found.get(seq_from)
-    if (first is None or seq_to not in found) and not sample.compacted:
+    if first is None or seq_to not in found:
         missing = seq_from if first is None else seq_to
         raise HTTPException(422, f"message #{missing} is not on {branch.branch_key}")
-    text = (quote or "").strip()
-    if not text and first is not None:
-        text = first.content.strip()[:MAX_QUOTE]
+    text = (quote or "").strip() or first.content.strip()[:MAX_QUOTE]
     if len(text) > MAX_QUOTE:
         raise HTTPException(422, f"a quote has at most {MAX_QUOTE} characters")
     _no_secret("quote", text)
-    start, end = _locate(first.content, text, quote_start, quote_end) if first is not None else (None, None)
+    start, end = _locate(first.content, text, quote_start, quote_end)
     proposal = via is not None or agent_id is not None
     row = Highlight(
         project_id=run.project_id,
@@ -190,8 +201,8 @@ def create_highlight(
         branch_key=branch.branch_key,
         seq_from=seq_from,
         seq_to=seq_to,
-        message_kind=first.kind if first is not None else "chat",
-        agent=first.agent if first is not None and first.kind == "agent" else None,
+        message_kind=first.kind,
+        agent=first.agent if first.kind == "agent" else None,
         quote=text,
         quote_start=start,
         quote_end=end,
@@ -205,6 +216,21 @@ def create_highlight(
     db.add(row)
     db.commit()
     return row
+
+
+def _restore(db: Session, store: BlobStore | None, sample: Sample, max_log_bytes: int | None) -> None:
+    """Bring back the messages of a compacted sample, so a highlight is checked against them (commits)."""
+    if store is None:
+        raise HTTPException(
+            409, "the messages of this sample were compacted: open the sample to restore them"
+        )
+    try:
+        rehydrate_sample(db, store, sample.id, max_log_bytes=max_log_bytes)
+    except RehydrateError as exc:
+        raise HTTPException(
+            409, f"the messages of this sample were compacted and could not be restored: {exc}"
+        ) from exc
+    db.refresh(sample)
 
 
 def get_highlight(db: Session, caller: Caller, highlight_id: int) -> Highlight:
@@ -525,6 +551,13 @@ def set_project_tags(db: Session, project: Project, items: Sequence[dict[str, An
 # --- export ---------------------------------------------------------------------------------
 
 
+def md_text(text: str) -> str:
+    """Text from a transcript or a person for a Markdown file, escaped so that it reads literally: no HTML,
+    links, images, emphasis, headings or lists of its own."""
+    text = MD_INLINE.sub(lambda m: "\\" + m[0], text)
+    return MD_LINE_START.sub(lambda m: f"{m[1]}\\{m[2]}" if m[2] else f"{m[1]}{m[3]}\\{m[4]}", text)
+
+
 def _place(item: dict[str, Any]) -> str:
     seqs = f"#{item['seq_from']}" + (f"-{item['seq_to']}" if item["seq_to"] != item["seq_from"] else "")
     return f"{item['scenario']} / {item['condition']} / epoch {item['epoch']} · {item['branch_key']} {seqs}"
@@ -544,7 +577,8 @@ def export_markdown(
     items: list[dict[str, Any]], vocabulary: list[dict[str, Any]], title: str, only_tag: str | None
 ) -> str:
     """One section per tag (the vocabulary's order, then other tags, then the untagged ones), each highlight a
-    quote block with its link, author and note: ready to paste into a write-up."""
+    quote block with its link, author and note: ready to paste into a write-up. Every text in it but the
+    links is escaped (`md_text`): a quote or a note shows as written, never as markup."""
     sections: dict[str, list[dict[str, Any]]] = {}
     for item in items:
         for tag in item["tags"] or [UNTAGGED]:
@@ -559,15 +593,15 @@ def export_markdown(
         order.append(UNTAGGED)
     count = len(items)
     lines = [
-        f"# Highlights: {title}",
+        f"# Highlights: {md_text(title)}",
         "",
         f"{count} highlight{'' if count == 1 else 's'}, exported from cosmos.",
         "",
     ]
     for tag in order:
-        lines += [f"## {tag}", ""]
+        lines += [f"## {md_text(tag)}", ""]
         if descriptions.get(tag):
-            lines += [f"_{descriptions[tag]}_", ""]
+            lines += [f"_{md_text(descriptions[tag].strip())}_", ""]
         for item in sorted(
             sections[tag],
             key=lambda i: (
@@ -580,10 +614,10 @@ def export_markdown(
             ),
         ):
             quote = item["quote"].splitlines() or [""]
-            lines += [f"> {line}".rstrip() for line in quote]
-            lines += ["", f"[{_place(item)}]({item['url']}) · {_byline(item)}"]
+            lines += [f"> {md_text(line)}".rstrip() for line in quote]
+            lines += ["", f"[{md_text(_place(item))}]({item['url']}) · {md_text(_byline(item))}"]
             if item["note"]:
-                lines += ["", item["note"]]
+                lines += ["", md_text(item["note"])]
             lines.append("")
     return "\n".join(lines).rstrip() + "\n"
 

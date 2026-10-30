@@ -92,15 +92,22 @@ def list_notifications(
 
 @router.post("/api/notifications/read")
 def mark_read(body: ReadBody, caller: CallerDep, db: DbSession) -> dict:
-    """Mark `ids` (or `all`) of the caller's visible notifications read; returns the new unread count."""
+    """Mark `ids` (or `all`) of the caller's visible notifications read (about projects they can open, of kinds
+    they want on the web); returns the new unread count."""
     if not body.all and not body.ids:
         raise HTTPException(400, 'pass {"ids": [...]} or {"all": true}')
-    where = [Notification.user_id == caller.user.id, Notification.read_at.is_(None), visible(caller)]
+    kinds = notifications.web_kinds(db, caller.user.id)
+    # only what the caller can see: a kind they get by email alone stays unread, so its email still goes out
+    where = [
+        Notification.user_id == caller.user.id,
+        Notification.read_at.is_(None),
+        Notification.kind.in_(kinds),
+        visible(caller),
+    ]
     if not body.all:
         where.append(Notification.id.in_(body.ids or []))
     db.execute(update(Notification).where(and_(*where)).values(read_at=utcnow()))
     db.commit()
-    kinds = notifications.web_kinds(db, caller.user.id)
     return {"unread": notifications.unread_count(db, caller.user.id, kinds, visible(caller))}
 
 
@@ -122,6 +129,7 @@ def put_prefs(body: PrefsBody, caller: CallerDep, db: DbSession, settings: Setti
         if address and not re.fullmatch(EMAIL_PATTERN, address):
             raise HTTPException(422, f"{address!r} is not an email address")
         caller.user.email = address or None
+        caller.user.email_chosen = True
     for item in body.items:
         for channel in ("web", "email"):
             enabled = getattr(item, channel)

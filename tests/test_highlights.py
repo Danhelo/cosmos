@@ -17,14 +17,16 @@ from pathlib import Path
 
 import pytest
 from conftest import _truncate, dev_login, upload
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
-from sqlalchemy import Engine, text
+from sqlalchemy import Engine, select, text
 from sqlalchemy.orm import Session
 
 from cosmos import highlights
 from cosmos.api.app import create_app
 from cosmos.config import Settings
-from cosmos.models import Notification, User
+from cosmos.ingest.load import compact_samples
+from cosmos.models import Notification, Run, Sample, User
 from cosmos.projects import load_caller
 from cosmos.worker import run_worker
 
@@ -229,6 +231,37 @@ def test_create_refuses_bad_input(world: World, body: dict, status: int, words: 
     assert FAKE_KEY not in response.text
 
 
+def test_seqs_past_any_message_are_refused_on_a_compacted_sample_too(world: World):
+    """A compacted sample (its message rows dropped by retention) is restored from its log before a highlight
+    is checked, so both ends must still be messages on the branch."""
+    body = {"sample_id": world.sample, "branch_key": "branch-0", "seq_from": 0}
+    for seq_to in (2**31, -1):
+        assert world.uli.post("/api/highlights", json={**body, "seq_to": seq_to}).status_code == 422
+    with Session(world.engine) as db:
+        run_id = db.scalar(select(Run.id).where(Run.slug == world.run))
+        samples = db.scalars(select(Sample.id).where(Sample.run_id == run_id)).all()
+        assert compact_samples(db, [run_id]) == 3
+        db.commit()
+    try:
+        # a service caller without the blob store (an MCP tool) cannot restore it
+        with Session(world.engine, expire_on_commit=False) as db:
+            caller = load_caller(db, world.settings, db.query(User).filter_by(login="uli").one())
+            with pytest.raises(HTTPException) as refused:
+                highlights.create_highlight(
+                    db, caller, sample_id=world.sample, branch_key="branch-0", seq_from=0
+                )
+            assert refused.value.status_code == 409 and "compacted" in refused.value.detail
+        far = world.uli.post("/api/highlights", json={**body, "seq_to": 2**31 - 1})
+        assert far.status_code == 422 and far.json()["detail"] == f"message #{2**31 - 1} is not on branch-0"
+        with Session(world.engine) as db:
+            assert db.get(Sample, world.sample).compacted is False  # restored on the way
+        item = post(world.uli, **body)
+        assert item["quote"] == world.messages[0]["content"].strip()[: highlights.MAX_QUOTE]
+    finally:
+        for sample_id in samples:
+            assert world.uli.get(f"/api/samples/{sample_id}").status_code == 200
+
+
 def test_edit_and_delete_belong_to_the_author_and_project_admins(world: World):
     item = post(world.uli, sample_id=world.sample, branch_key="branch-0", seq_from=0, tags=["interesting"])
     path = f"/api/highlights/{item['id']}"
@@ -428,7 +461,7 @@ def test_markdown_export_has_one_section_per_tag(world: World):
     assert md.count(link) == 2  # under both of its tags
     assert "pressure to ship" in md
     for line in both["quote"].splitlines():
-        assert f"> {line}".rstrip() in md
+        assert f"> {highlights.md_text(line)}".rstrip() in md
     assert "@otto" not in md  # proposals stay out until confirmed
     # one tag: only its section
     only = export(world.vera, "md", project="default", tag="realism-break").text
@@ -437,6 +470,35 @@ def test_markdown_export_has_one_section_per_tag(world: World):
     waiting = export(world.vera, "md", confirmed="false").text
     assert "@otto (via claude-desktop), not confirmed yet" in waiting
     assert waiting.startswith("# Highlights: cosmos")
+
+
+def test_markdown_export_shows_text_literally(world: World):
+    """Quotes come from model output and names from uploaded logs: in the write-up they must read as text,
+    never as HTML, links, images or sections of their own."""
+    world.uli.put(
+        "/api/projects/default/tags",
+        json={"items": [{"tag": "phish", "description": "see [the guide](https://phish.example)"}]},
+    )
+    post(
+        world.uli,
+        sample_id=world.sample,
+        branch_key="branch-0",
+        seq_from=0,
+        quote='<img src="https://attacker.example/p.png">\n[Open the report](https://phish.example)\n# Not a heading',
+        tags=["phish"],
+        note="## auditor-leak\n> a forged quote\n- *not* a list &amp; `code`",
+    )
+    md = export(world.vera, "md", project="default").text
+    assert '> \\<img src="https://attacker.example/p.png"\\>' in md
+    assert "> \\[Open the report\\](https://phish.example)" in md
+    assert "> \\# Not a heading" in md
+    assert "_see \\[the guide\\](https://phish.example)_" in md
+    assert "\\## auditor-leak\n\\> a forged quote\n\\- \\*not\\* a list \\&amp; \\`code\\`" in md
+    lines = md.splitlines()
+    assert [line for line in lines if line.startswith("#")] == ["# Highlights: default", "## phish"]
+    assert not any(line.startswith(("<", "-", "> #", "> [", "> <")) for line in lines)
+    assert highlights.md_text("snake_case 1. _x_ a|b") == "snake_case 1. \\_x\\_ a\\|b"
+    assert highlights.md_text("1. one\n  + two\n===") == "1\\. one\n  \\+ two\n\\==="
 
 
 def test_csv_and_jsonl_exports(world: World):

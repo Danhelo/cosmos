@@ -13,7 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
 from cosmos import highlights
-from cosmos.api.deps import CallerDep, DbSession, SettingsDep
+from cosmos.api.deps import BlobStoreDep, CallerDep, DbSession, SettingsDep
 from cosmos.config import Settings
 from cosmos.highlights import Confirmed, ExportFormat, HighlightFilters
 from cosmos.models import Highlight
@@ -27,8 +27,8 @@ class HighlightCreate(BaseModel):
 
     sample_id: int
     branch_key: str = Field(min_length=1, max_length=200)
-    seq_from: int = Field(ge=0)
-    seq_to: int | None = Field(None, ge=0)
+    seq_from: int = Field(ge=0, le=highlights.MAX_SEQ)
+    seq_to: int | None = Field(None, ge=0, le=highlights.MAX_SEQ)
     quote: str | None = Field(None, max_length=highlights.MAX_QUOTE * 2)
     quote_start: int | None = Field(None, ge=0)
     quote_end: int | None = Field(None, ge=0)
@@ -127,7 +127,9 @@ def export_highlights(
 
 
 @router.post("/api/highlights", status_code=201)
-def create_highlight(body: HighlightCreate, caller: CallerDep, db: DbSession, settings: SettingsDep) -> dict:
+def create_highlight(
+    body: HighlightCreate, caller: CallerDep, db: DbSession, settings: SettingsDep, store: BlobStoreDep
+) -> dict:
     row = highlights.create_highlight(
         db,
         caller,
@@ -140,6 +142,8 @@ def create_highlight(body: HighlightCreate, caller: CallerDep, db: DbSession, se
         quote_end=body.quote_end,
         tags=body.tags,
         note=body.note,
+        store=store,
+        max_log_bytes=settings.max_log_bytes,
     )
     return highlights.highlight_json(highlights.row_for(db, caller, row), settings)
 

@@ -30,6 +30,7 @@ from typing import Any
 import httpx
 
 from cosmos.cli import build_manifest, collect_files
+from cosmos.highlights import md_text
 from cosmos.logfiles import is_log
 
 FIXTURES = Path(__file__).resolve().parent.parent / "tests" / "fixtures"
@@ -1470,6 +1471,7 @@ def check_researcher_ux(
     for change, expected, why in (
         ({"seq_to": target["seq"] - 1}, 422, "seq_to before seq_from"),
         ({"seq_from": 999_999}, 422, "a message that is not on the branch"),
+        ({"seq_to": 2**31}, 422, "a seq past what a highlight can name"),
         ({"branch_key": "branch-9"}, 404, "an unknown branch"),
         ({"sample_id": 999_999}, 404, "an unknown sample"),
         ({"tags": ["no spaces please"]}, 422, "a bad tag"),
@@ -1532,7 +1534,10 @@ def check_researcher_ux(
         "PATCH a highlight's tags keeps its note",
         r.text[:200],
     )
-    r = admin.patch(f"/api/highlights/{mark['id']}", json={"note": f"smoke note {stamp}, checked"})
+    r = admin.patch(
+        f"/api/highlights/{mark['id']}",
+        json={"note": f"smoke note {stamp}, checked\n## not a heading <b>[a link](https://example.org)</b>"},
+    )
     smoke.check(r.status_code == 200, "a project admin edits any highlight", r.text[:200])
     r = viewer.post(f"/api/highlights/{mark['id']}/confirm")
     smoke.check(
@@ -1567,10 +1572,16 @@ def check_researcher_ux(
         md.startswith("# Highlights: ")
         and "## auditor-leak" in md
         and md.index("## auditor-leak") < md.index("## interesting")
-        and f"> {quote}" in md
+        and f"> {md_text(quote)}" in md
         and mark["url"] in md,
         "the Markdown export has a section per tag in vocabulary order, quote blocks and links",
         md[:300],
+    )
+    smoke.check(
+        "\\## not a heading \\<b\\>\\[a link\\](https://example.org)\\</b\\>" in md
+        and "\n## not a heading" not in md,
+        "the Markdown export shows a note's markup as text",
+        md[-300:],
     )
     smoke.check(
         exported["csv"].text.splitlines()[0].startswith("id,project,run,run_name,scenario,condition"),

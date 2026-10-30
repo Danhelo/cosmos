@@ -253,8 +253,13 @@ def run_worker(
             now = utcnow()
             if last_stale_check is None or now - last_stale_check >= STALE_CHECK_EVERY:
                 with sessions() as db:
-                    if requeued := jobs.requeue_stale(db, STALE_AFTER):
-                        log.warning("requeued %d stale job(s)", requeued)
+                    stale = jobs.requeue_stale(db, STALE_AFTER)
+                    if stale.requeued:
+                        log.warning("requeued %d stale job(s)", stale.requeued)
+                    for run_id in stale.failed_runs:
+                        if (run := db.get(Run, run_id)) is not None:
+                            log.warning("run %s failed: %s", run.slug, run.error)
+                            after_run(db, settings, run)
                 last_stale_check = now
             if last_upload_sweep is None or now - last_upload_sweep >= UPLOAD_SWEEP_EVERY:
                 with sessions() as db:

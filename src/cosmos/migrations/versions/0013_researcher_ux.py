@@ -3,7 +3,7 @@
 - `highlights`: quotes from transcripts with tags and a note, per project; `project_tags`: the project's tag
   vocabulary with colours.
 - `notifications` and `notification_prefs` (per kind and channel, `web` or `email`); `users.email` is where
-  notification emails go.
+  notification emails go, and `users.email_chosen` says the user set or cleared it (a login then leaves it).
 - `saved_searches`: a user's search in a project, optionally run again on every new run.
 
 Nothing is parsed differently, so no reindex is needed.
@@ -43,6 +43,9 @@ def upgrade() -> None:
     kind = postgresql.ENUM(*KINDS, name="notification_kind", create_type=False)
 
     op.add_column("users", sa.Column("email", sa.Text(), nullable=True))
+    op.add_column(
+        "users", sa.Column("email_chosen", sa.Boolean(), server_default=sa.text("false"), nullable=False)
+    )
     op.create_table(
         "project_tags",
         sa.Column("project_id", sa.Integer(), nullable=False),
@@ -196,6 +199,7 @@ def downgrade() -> None:
     op.drop_index(op.f("ix_highlights_project_id"), table_name="highlights")
     op.drop_table("highlights")
     op.drop_table("project_tags")
+    op.drop_column("users", "email_chosen")
     op.drop_column("users", "email")
     op.execute("DROP TYPE notification_channel")
     op.execute("DROP TYPE notification_kind")

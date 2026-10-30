@@ -96,8 +96,10 @@ class User(Base):
     created_at: Mapped[datetime] = _created()
     disabled: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
     email: Mapped[str | None] = mapped_column(Text)
-    """Where notification emails go: the GitHub account's public email at first login, or what the user set
+    """Where notification emails go: the GitHub account's public email from a login, or what the user set
     on their notification settings."""
+    email_chosen: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
+    """The user set or cleared `email` themselves: logins no longer fill it."""
 
 
 class ApiToken(Base):

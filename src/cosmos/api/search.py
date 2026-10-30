@@ -42,7 +42,8 @@ class MessageFilters:
     scenario: str | None = None
     condition: str | None = None
     author: AuthorFilter | None = None
-    """`agent`: the agents' own words; `auditor-as`: the auditor writing as an agent; `auditor`: the auditor."""
+    """`agent`: the agents' own words (`agent:<id>`, or `assistant` in a log without agents); `auditor-as`: the
+    auditor writing as an agent; `auditor`: the auditor."""
     agent: str | None = None
     """The agent who wrote the message (its chat) or posted it (its channel)."""
     kind: KindFilter | None = None
@@ -51,7 +52,10 @@ class MessageFilters:
 def author_clause(author: AuthorFilter) -> ColumnElement[bool]:
     if author == "auditor":
         return Message.author == "auditor"
-    return Message.author.startswith(f"{author}:", autoescape=True)
+    clause = Message.author.startswith(f"{author}:", autoescape=True)
+    if author == "agent":  # a model's reply outside any agent span (a plain Inspect log) is its own words too
+        return or_(clause, Message.author == "assistant")
+    return clause
 
 
 def message_matches(project_ids: list[int], q: str, filters: MessageFilters) -> Select:

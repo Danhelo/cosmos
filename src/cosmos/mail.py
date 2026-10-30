@@ -7,6 +7,7 @@ logged or put in an error message.
 
 from __future__ import annotations
 
+import re
 import smtplib
 import ssl
 from collections.abc import Iterable
@@ -19,6 +20,7 @@ from cosmos.config import Settings
 
 TIMEOUT = 20
 DEFAULT_PORTS = {"smtps": 465, "smtp": 587}
+CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]+")
 
 
 class MailError(Exception):
@@ -52,12 +54,18 @@ def parse_smtp_url(url: str) -> SmtpServer:
     )
 
 
+def header_text(text: str) -> str:
+    """Text for a header on one line: control characters and line breaks (which would end the header, or
+    make EmailMessage refuse it) become spaces."""
+    return " ".join(CONTROL.sub(" ", text).split())
+
+
 def message(settings: Settings, to: str, subject: str, body: str) -> EmailMessage:
-    """A plain text email from MAIL_FROM."""
+    """A plain text email from MAIL_FROM. The subject may hold user text (a run name): it is put on one line."""
     mail = EmailMessage()
     mail["From"] = settings.mail_from
     mail["To"] = to
-    mail["Subject"] = subject
+    mail["Subject"] = header_text(subject)
     mail["Date"] = formatdate(localtime=False)
     mail["Message-ID"] = make_msgid(domain=urlsplit(settings.public_url).hostname or "cosmos")
     mail["Auto-Submitted"] = "auto-generated"

@@ -23,11 +23,12 @@ from fastapi.testclient import TestClient
 from sqlalchemy import Engine, select, text
 from sqlalchemy.orm import Session
 
-from cosmos import mail, notifications
+from cosmos import mail, notifications, projects
 from cosmos.api.app import create_app
-from cosmos.auth import utcnow
+from cosmos.auth import encrypt_token, utcnow
 from cosmos.config import Settings
-from cosmos.models import Notification, Project, User
+from cosmos.github import RepoAccess
+from cosmos.models import Comment, Notification, Project, ProjectMember, Run, User
 from cosmos.worker import reindex, run_worker
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -191,6 +192,29 @@ def test_mentions_name_where_the_comment_is(
     assert item["payload"]["where"] == where and item["url"] == url.format(**fill)
 
 
+@pytest.mark.parametrize(
+    ("target_type", "target", "where", "url"),
+    [
+        # spec 08 part 8.1 adds comments on a range of messages
+        ("range", "{sample}:branch-0:1-3", "release_team / l1 / epoch 1 · branch-0 #1–3", "/samples/{sample}?branch=branch-0&kind=channel#msg-1-3"),
+        ("range", "{sample}:branch-0:3-1", "release_team / l1 / epoch 1 · branch-0 #1–3", "/samples/{sample}?branch=branch-0&kind=channel#msg-1-3"),
+        ("range", "{sample}:branch-0:2-2", "release_team / l1 / epoch 1 · branch-0 #2", "/samples/{sample}?branch=branch-0&kind=channel#msg-2"),
+        # shapes it does not know name the sample, the branch or the run instead of failing the comment
+        ("range", "{sample}:branch-0:a-b", "release_team / l1 / epoch 1 · branch-0", "/samples/{sample}?branch=branch-0"),
+        ("annotation", "{sample}:branch-0:2", "release_team / l1 / epoch 1 · branch-0", "/samples/{sample}?branch=branch-0"),
+        ("message", "{sample}", "release_team / l1 / epoch 1", "/samples/{sample}"),
+        ("message", "x:branch-0:1", "run release check", "/runs/{run}"),
+        ("message", "99999999999:branch-0:1", "run release check", "/runs/{run}"),
+    ],
+)  # fmt: skip
+def test_comment_places_of_other_targets(world: World, target_type: str, target: str, where: str, url: str):
+    fill = {"run": world.run, "sample": world.sample}
+    with Session(world.engine) as db:
+        run = db.scalar(select(Run).where(Run.slug == world.run))
+        comment = Comment(project_id=run.project_id, target_type=target_type, target_id=target.format(**fill))
+        assert notifications.comment_place(db, comment, run) == (where, url.format(**fill))
+
+
 def test_a_long_mention_is_cut(world: World):
     comment(world.uli, "sample", str(world.sample), "@vera " + "word " * 1000)
     body = inbox(world.vera)["items"][0]["payload"]["body"]
@@ -254,6 +278,31 @@ def test_notifications_follow_project_access(world: World):
         notifications.notify(db, uli, beta, "run_ready", {"run_slug": "x"}, "/runs/x")
         db.commit()
     assert [n["project"] for n in inbox(world.uli)["items"]] == []
+
+
+def test_marking_read_leaves_kinds_kept_off_the_web(world: World, outbox: list[EmailMessage]):
+    """A kind the user gets by email only is not in the bell, so "Mark all read" cannot mark it: its email
+    still goes out with the digest."""
+    world.uli.put(
+        "/api/notifications/prefs",
+        json={"email": "uli@example.org", "items": [{"kind": "run_ready", "web": False, "email": True}]},
+    )
+    with Session(world.engine) as db:
+        row = notifications.notify(
+            db, _id(db, "uli"), 1, "run_ready", {"run_slug": world.run, "status": "ready"}, "/runs/x"
+        )
+        db.commit()
+        hidden = row.id
+    comment(world.vera, "sample", str(world.sample), "@uli a mention to read")
+    assert [n["kind"] for n in inbox(world.uli)["items"]] == ["mention"]
+    assert world.uli.post("/api/notifications/read", json={"ids": [hidden]}).json() == {"unread": 1}
+    assert world.uli.post("/api/notifications/read", json={"all": True}).json() == {"unread": 0}
+    with Session(world.engine) as db:
+        assert db.get(Notification, hidden).read_at is None
+    later = (utcnow() + timedelta(days=1)).replace(hour=world.settings.mail_digest_hour + 1)
+    assert send(world, later) == 1
+    (digest,) = outbox
+    assert digest["To"] == "uli@example.org" and f"Your run {world.run} is ready" in digest.get_content()
 
 
 # --- preferences ----------------------------------------------------------------------------
@@ -407,6 +456,36 @@ def test_failed_run_tells_its_uploader(world: World, tmp_path: Path):
         assert notifications.text_line(row) == f"Your run {slug} failed"
 
 
+def test_a_run_whose_job_keeps_killing_the_worker_is_announced(world: World, webhook: str):
+    """A run fails without its parse ever finishing when its job outlives MAX_ATTEMPTS workers (out of memory
+    on a huge log): the stale-job check fails it, and its uploader and the chat hear of it like any failure."""
+    slug = upload(world.otto, FIXTURES / "rollback", {"sha": SHA, "name": "huge"})
+    with Session(world.engine) as db:
+        run = db.scalar(select(Run).where(Run.slug == slug))
+        run.status = "parsing"
+        db.execute(
+            text(
+                "UPDATE jobs SET status = 'running', attempts = 3, started_at = now() - interval '2 hours'"
+                " WHERE run_id = :run"
+            ),
+            {"run": run.id},
+        )
+        db.commit()
+    with respx.mock(assert_all_called=True) as router:
+        route = router.post(webhook).respond(200)
+        assert run_worker(world.settings, once=True) == 0
+    (item,) = inbox(world.otto)["items"]
+    assert item["kind"] == "run_ready" and item["payload"]["status"] == "failed"
+    assert "worker died while processing this job (3 attempts)" in item["payload"]["error"]
+    text_ = httpx.Response(200, content=route.calls.last.request.content).json()["text"]
+    assert text_ == f"cosmos: run huge failed: http://testserver/runs/{slug}"
+    # announced once: the next check finds nothing stale
+    with respx.mock(assert_all_called=False) as router:
+        again = router.post(webhook).respond(200)
+        run_worker(world.settings, once=True)
+    assert not again.called and len(inbox(world.otto)["items"]) == 1
+
+
 def test_webhook_targets_must_be_public(world: World, webhook: str, monkeypatch: pytest.MonkeyPatch):
     with Session(world.engine) as db:
         project = db.scalar(select(Project).where(Project.slug == "default"))
@@ -554,6 +633,118 @@ def test_a_failed_send_keeps_the_mail_for_the_next_pass(world: World, monkeypatc
     sent: list = []
     monkeypatch.setattr(mail, "send", lambda settings, mails: sent.extend(mails) or 1)
     assert send(world) == 1 and sent[0]["To"] == "vera@example.org"
+
+
+@pytest.fixture
+def renamed(world: World) -> Iterator[str]:
+    """The world's run, renamed by its manifest to a name with a line break and a header in it."""
+    name = "nightly\nBcc: x@evil.example"
+    with Session(world.engine) as db:
+        db.scalar(select(Run).where(Run.slug == world.run)).name = name
+        db.commit()
+    yield name
+    with Session(world.engine) as db:
+        db.scalar(select(Run).where(Run.slug == world.run)).name = "release check"
+        db.commit()
+
+
+def test_a_line_break_in_a_name_stays_out_of_the_subject(
+    world: World, outbox: list[EmailMessage], renamed: str
+):
+    world.vera.put("/api/notifications/prefs", json={"email": "vera@example.org"})
+    world.otto.put("/api/notifications/prefs", json={"email": "otto@example.org"})
+    comment(world.uli, "sample", str(world.sample), "@vera on the sample")
+    comment(world.uli, "run", world.run, "@otto on the renamed run")
+    assert send(world) == 2
+    assert send(world) == 0  # each sent once
+    by_to = {m["To"]: m for m in outbox}
+    otto = by_to["otto@example.org"]
+    assert otto["Subject"] == "cosmos: @uli mentioned you on run nightly Bcc: x@evil.example"
+    assert otto["Bcc"] is None and "\nBcc:" not in otto.as_string().split("\n\n", 1)[0]
+    assert "- @uli mentioned you on run nightly Bcc: x@evil.example\n" in otto.get_content()
+    assert by_to["vera@example.org"]["Subject"].startswith("cosmos: @uli mentioned you on release_team")
+
+
+def test_one_users_failure_neither_stops_nor_repeats_anothers_mail(
+    world: World, monkeypatch: pytest.MonkeyPatch
+):
+    """Users are mailed in turn, each committed on their own: vera (mailed first) is not mailed again when
+    otto's mail fails with an unexpected error, and otto's waits for the next pass."""
+    for client, name in ((world.vera, "vera"), (world.otto, "otto"), (world.pam, "pam")):
+        client.put("/api/notifications/prefs", json={"email": f"{name}@example.org"})
+    comment(world.uli, "sample", str(world.sample), "@vera @otto @pam all three")
+    sent: list[str] = []
+
+    def flaky(settings: Settings, mails) -> int:
+        for message in mails:
+            if message["To"] == "otto@example.org":
+                raise RuntimeError("the SMTP library broke")
+            sent.append(message["To"])
+        return 1
+
+    monkeypatch.setattr(mail, "send", flaky)
+    assert send(world) == 2
+    assert sorted(sent) == ["pam@example.org", "vera@example.org"]
+    monkeypatch.setattr(mail, "send", lambda settings, mails: sent.extend(m["To"] for m in mails) or 1)
+    assert send(world) == 1
+    assert sent[2:] == ["otto@example.org"]
+
+
+@pytest.fixture
+def rita(world: World) -> Iterator[int]:
+    """A viewer of default through its linked GitHub repo, whose access was last checked two hours ago and
+    who has no stored GitHub token."""
+    with Session(world.engine) as db:
+        user = User(
+            login="rita",
+            email="rita@example.org",
+            disabled=False,
+            access_checked_at=utcnow() - timedelta(hours=2),
+        )
+        db.add(user)
+        db.flush()
+        db.add(ProjectMember(project_id=1, user_id=user.id, role="viewer", source="repo"))
+        db.commit()
+        user_id = user.id
+    yield user_id
+    with Session(world.engine) as db:
+        db.delete(db.get(User, user_id))
+        db.commit()
+
+
+def test_mail_waits_for_a_fresh_check_of_a_repo_membership(
+    world: World, outbox: list[EmailMessage], rita: int, monkeypatch: pytest.MonkeyPatch
+):
+    """A request re-checks a repo-derived membership every ACCESS_CHECK_MINUTES before it shows anything; an
+    email does the same with the stored token, so someone who lost the repo never gets the project's news."""
+    asked: list[str] = []
+
+    def github(settings: Settings, token: str, links) -> dict[int, RepoAccess]:
+        asked.append(token)
+        return {1: RepoAccess("acme/evals")} if still_reads else {}
+
+    monkeypatch.setattr(projects, "check_repos", github)
+    still_reads = True
+    comment(world.uli, "sample", str(world.sample), "@rita see this")
+    # no token to check with: the email waits
+    assert send(world) == 0 and outbox == [] and asked == []
+    with Session(world.engine) as db:
+        db.get(User, rita).gh_token_enc = encrypt_token(world.settings, "gho_fake_token")
+        db.commit()
+    # checked again with the stored token: still a reader, so it goes out (and the check is fresh)
+    assert send(world) == 1 and asked == ["gho_fake_token"]
+    assert outbox[0]["To"] == "rita@example.org"
+    comment(world.uli, "sample", str(world.sample), "@rita once more")
+    assert send(world) == 1 and asked == ["gho_fake_token"]  # fresh now: GitHub is not asked again
+    # an hour later she has lost the repo: the check removes her membership, and nothing is sent
+    with Session(world.engine) as db:
+        db.get(User, rita).access_checked_at = utcnow() - timedelta(hours=2)
+        db.commit()
+    still_reads = False
+    comment(world.uli, "sample", str(world.sample), "@rita are you there")
+    assert send(world) == 0 and len(asked) == 2 and len(outbox) == 2
+    with Session(world.engine) as db:
+        assert db.get(ProjectMember, (1, rita)) is None
 
 
 # --- SMTP -----------------------------------------------------------------------------------

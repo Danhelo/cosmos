@@ -26,7 +26,6 @@ import ipaddress
 import logging
 import re
 import socket
-from collections import defaultdict
 from collections.abc import Iterable
 from datetime import datetime, timedelta
 from typing import Any
@@ -37,7 +36,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from cosmos import mail
-from cosmos.auth import utcnow
+from cosmos.auth import recheck_access, utcnow
 from cosmos.config import Settings
 from cosmos.links import message_path, run_path, sample_path
 from cosmos.models import (
@@ -48,11 +47,12 @@ from cosmos.models import (
     Notification,
     NotificationPref,
     Project,
+    ProjectMember,
     Run,
     Sample,
     User,
 )
-from cosmos.projects import project_roles, project_settings
+from cosmos.projects import is_site_admin, project_roles, project_settings
 
 log = logging.getLogger(__name__)
 
@@ -80,6 +80,9 @@ MAX_BODY = 2000
 EXCERPT = 280
 ZWSP = chr(0x200B)
 """Put after `@` in chat messages, so a run name cannot ping anyone."""
+SAMPLE_ID = re.compile(r"[0-9]{1,9}")
+SEQS = re.compile(r"([0-9]{1,9})(?:-([0-9]{1,9}))?")
+"""A message's seq (`12`) or a range of them (`12-18`, spec 08 part 8.1) in a comment target."""
 WEBHOOK_TIMEOUT = 10
 
 
@@ -196,27 +199,34 @@ def run_label(name: str | None, slug: str) -> str:
 
 
 def comment_place(db: Session, comment: Comment, run: Run) -> tuple[str, str]:
-    """(where, path): a short description of what the comment is on, and the page that shows it."""
+    """(where, path): a short description of what the comment is on, and the page that shows it. A target this
+    does not know the shape of (a kind of comment added later) is described by what it can tell: its branch,
+    its sample, or its run."""
+    fallback = run_label(run.name, run.slug), run_path(run.slug)
     if comment.target_type == "run":
-        return run_label(run.name, run.slug), run_path(run.slug)
+        return fallback
     parts = comment.target_id.split(":")
-    sample = db.get(Sample, int(parts[0]))
+    sample = db.get(Sample, int(parts[0])) if SAMPLE_ID.fullmatch(parts[0]) else None
     if sample is None:
-        return run_label(run.name, run.slug), run_path(run.slug)
+        return fallback
     cell = f"{sample.scenario} / {sample.condition} / epoch {sample.epoch}"
-    if comment.target_type == "sample":
+    if comment.target_type == "sample" or len(parts) < 2:
         return cell, sample_path(sample.id)
     branch = parts[1]
     if comment.target_type == "branch":
         return f"{cell} · {branch}", sample_path(sample.id, branch)
-    seq = int(parts[2])
+    seqs = SEQS.fullmatch(parts[2]) if len(parts) == 3 else None
+    if comment.target_type not in ("message", "range") or seqs is None:
+        return f"{cell} · {branch}", sample_path(sample.id, branch)
+    low, high = sorted((int(seqs[1]), int(seqs[2] or seqs[1])))
     found = db.execute(
         select(Message.kind, Message.agent).where(
-            Message.sample_fk == sample.id, Message.branch_key == branch, Message.seq == seq
+            Message.sample_fk == sample.id, Message.branch_key == branch, Message.seq == low
         )
     ).first()
     kind, agent = found if found else ("chat", None)
-    return f"{cell} · {branch} #{seq}", message_path(sample.id, branch, kind, seq, agent)
+    label = f"#{low}" if low == high else f"#{low}–{high}"
+    return f"{cell} · {branch} {label}", message_path(sample.id, branch, kind, low, agent, seq_to=high)
 
 
 def comment_posted(db: Session, settings: Settings, comment: Comment, run: Run) -> list[Notification]:
@@ -366,7 +376,12 @@ def digest_cutoff(settings: Settings, now: datetime) -> datetime:
 
 
 def text_line(row: Notification) -> str:
-    """One line saying what happened, for emails (no transcript text)."""
+    """One line saying what happened, for emails (no transcript text). Names in it are uploaders' text (a run
+    name, a scenario): their line breaks become spaces."""
+    return " ".join(_describe(row).split())
+
+
+def _describe(row: Notification) -> str:
     p = row.payload or {}
     where = p.get("where") or ""
     run = run_label(p.get("run_name"), p.get("run_slug") or "")
@@ -423,50 +438,115 @@ def _subject(rows: list[Notification], digest: bool) -> str:
 def send_due_mail(db: Session, settings: Settings, now: datetime | None = None) -> int:
     """Email what is due and mark it emailed: each user's unread mentions (one email per user per pass), and
     once a day after MAIL_DIGEST_HOUR the digest of their other unread notifications from before it. Only
-    kinds the user wants by email, only projects they can still open, only users with an address. Returns
-    the number of emails sent; a failed send leaves its notifications for the next pass."""
+    kinds the user wants by email, only projects they can still open (`held_projects`), only users with an
+    address. Returns the number of emails sent.
+
+    Each user has a transaction of their own: it locks their notifications (another worker skips them) and
+    commits what their emails carried. A failed send leaves its notifications for the next pass, and an
+    error with one user's mail neither stops nor repeats anyone else's."""
     if not settings.mail_enabled:
         return 0
     now = now or utcnow()
     cutoff = digest_cutoff(settings, now)
-    rows = db.scalars(
-        select(Notification)
+    users = db.scalars(
+        select(Notification.user_id)
         .join(User, User.id == Notification.user_id)
-        .where(
-            Notification.emailed_at.is_(None),
-            Notification.read_at.is_(None),
-            Notification.created_at >= now - DIGEST_WINDOW,
-            User.email.is_not(None),
-            User.disabled.is_(False),
-        )
-        .order_by(Notification.user_id, Notification.created_at, Notification.id)
-        .with_for_update(of=Notification, skip_locked=True)
+        .where(*_unsent(now), User.email.is_not(None), User.disabled.is_(False))
+        .distinct()
+        .order_by(Notification.user_id)
     ).all()
-    by_user: dict[int, list[Notification]] = defaultdict(list)
-    for row in rows:
-        by_user[row.user_id].append(row)
+    db.commit()
     sent = 0
-    for user_id, pending in by_user.items():
-        user = db.get(User, user_id)
-        if user is None or not user.email:
-            continue
-        prefs = preferences(db, user_id)
-        opened = project_roles(db, settings, user)
-        wanted = [
-            r
-            for r in pending
-            if prefs[(r.kind, "email")] and (r.project_id is None or r.project_id in opened)
-        ]
-        now_due = [r for r in wanted if r.kind in IMMEDIATE and r.created_at >= now - IMMEDIATE_WINDOW]
-        # a mention the worker missed (it was down for longer than IMMEDIATE_WINDOW) waits for the digest
-        digest = [r for r in wanted if r not in now_due and r.created_at < cutoff]
-        for batch, is_digest in ((now_due, False), (digest, True)):
-            if batch and _mail(settings, user, batch, is_digest):
-                for row in batch:
-                    row.emailed_at = now
-                sent += 1
+    for user_id in users:
+        try:
+            sent += _mail_user(db, settings, user_id, now, cutoff)
+        except Exception:
+            db.rollback()
+            log.exception("notification emails to user %s failed", user_id)
+    return sent
+
+
+def _unsent(now: datetime) -> tuple[Any, ...]:
+    return (
+        Notification.emailed_at.is_(None),
+        Notification.read_at.is_(None),
+        Notification.created_at >= now - DIGEST_WINDOW,
+    )
+
+
+def _mail_user(db: Session, settings: Settings, user_id: int, now: datetime, cutoff: datetime) -> int:
+    """Send one user's due emails and mark what they carried (committed). Returns the number sent."""
+    user = db.get(User, user_id)
+    if user is None or not user.email or user.disabled:
+        db.commit()
+        return 0
+    prefs = preferences(db, user_id)
+    mentions, digest = _due(db, user_id, prefs, set(project_roles(db, settings, user)), now, cutoff)
+    if not mentions and not digest:
+        db.commit()
+        return 0
+    held = held_projects(db, settings, user, {r.project_id for r in mentions + digest})
+    opened = set(project_roles(db, settings, user)) - held
+    mentions, digest = _due(db, user_id, prefs, opened, now, cutoff, lock=True)
+    sent = 0
+    for batch, is_digest in ((mentions, False), (digest, True)):
+        if batch and _mail(settings, user, batch, is_digest):
+            for row in batch:
+                row.emailed_at = now
+            sent += 1
     db.commit()
     return sent
+
+
+def _due(
+    db: Session,
+    user_id: int,
+    prefs: dict[tuple[str, str], bool],
+    opened: set[int],
+    now: datetime,
+    cutoff: datetime,
+    *,
+    lock: bool = False,
+) -> tuple[list[Notification], list[Notification]]:
+    """The user's notifications to email now: (mentions that go out at once, the digest)."""
+    query = (
+        select(Notification)
+        .where(Notification.user_id == user_id, *_unsent(now))
+        .order_by(Notification.created_at, Notification.id)
+    )
+    if lock:
+        query = query.with_for_update(skip_locked=True)
+    wanted = [
+        r
+        for r in db.scalars(query)
+        if prefs[(r.kind, "email")] and (r.project_id is None or r.project_id in opened)
+    ]
+    mentions = [r for r in wanted if r.kind in IMMEDIATE and r.created_at >= now - IMMEDIATE_WINDOW]
+    # a mention the worker missed (it was down for longer than IMMEDIATE_WINDOW) waits for the digest
+    digest = [r for r in wanted if r not in mentions and r.created_at < cutoff]
+    return mentions, digest
+
+
+def held_projects(db: Session, settings: Settings, user: User, project_ids: Iterable[int | None]) -> set[int]:
+    """Those of `project_ids` whose news an email must not carry yet: the user opens them through a linked
+    GitHub repo, and their last access check is older than ACCESS_CHECK_MINUTES. A request checks such
+    memberships again before it shows anything (`cosmos.auth`); an email, sent while the user is away, does
+    the same with their stored token (`recheck_access`), and waits while that cannot be done (no token, or
+    GitHub refused it or did not answer). A lost membership is removed by the check."""
+    if is_site_admin(settings, user):
+        return set()
+    repo = set(
+        db.scalars(
+            select(ProjectMember.project_id).where(
+                ProjectMember.user_id == user.id,
+                ProjectMember.source == "repo",
+                ProjectMember.project_id.in_([p for p in project_ids if p is not None]),
+            )
+        )
+    )
+    if not repo or recheck_access(db, settings, user):
+        return set()
+    return repo
 
 
 def _mail(settings: Settings, user: User, rows: list[Notification], digest: bool) -> bool:
@@ -475,9 +555,13 @@ def _mail(settings: Settings, user: User, rows: list[Notification], digest: bool
         if digest
         else f"Hello {user.login},"
     )
-    message = mail.message(
-        settings, user.email or "", _subject(rows, digest), _email_body(settings, rows, intro)
-    )
+    try:
+        message = mail.message(
+            settings, user.email or "", _subject(rows, digest), _email_body(settings, rows, intro)
+        )
+    except Exception:  # one notification's text must not stop the rest of the user's mail
+        log.exception("a notification email to user %s could not be written", user.login)
+        return False
     try:
         mail.send(settings, [message])
     except mail.MailError as exc:
