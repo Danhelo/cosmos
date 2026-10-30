@@ -1,17 +1,21 @@
 """A small, stateful fake of the parts of GitHub the cosmos GitHub App uses: no network, no real keys.
 
 It plays github.com (the user authorization's token endpoint), api.github.com (the REST calls of the App, its
-installations and its users) and the Actions OIDC issuer (its JWKS, and a token endpoint like
-`ACTIONS_ID_TOKEN_REQUEST_URL`). Its App and OIDC keys are generated on the spot.
+installations and its users, and the App manifest conversion) and the Actions OIDC issuer (its JWKS, and a
+token endpoint like `ACTIONS_ID_TOKEN_REQUEST_URL`). Its App and OIDC keys are generated on the spot. An App
+created from a manifest (`create_app`, then the conversion) is this fake's own App, so a server that stored it
+signs people in through the fake.
 
 Tests mount it on a respx router (`fake.mount(router)`). `python tests/github_fake.py --port N --state DIR`
 serves it over HTTP for an end-to-end stack: point COSMOS_GITHUB_URL, COSMOS_GITHUB_API_URL and
 COSMOS_OIDC_ISSUER at it; it writes the App's private key and its settings to DIR (`DIR/env`, to source),
 `POST /_fake/<step>` sets up its world (`add_repo`, `add_user`, `install`, `add_pull`, `add_commit`,
-`add_merge`, and
-`authorize`, which returns the `code` GitHub would send a user's browser back with), `GET /_fake/state` shows
-what the App did (check runs, comments, issues), and `GET /oidc/_fake/id-token?repo=&audience=&claims=` hands
-out OIDC tokens like `ACTIONS_ID_TOKEN_REQUEST_URL` (bearer `fake-request-token`).
+`add_merge`, `authorize`, which returns the `code` GitHub would send a user's browser back with, and
+`create_app` with `{manifest, owner?}`, which returns the `code` GitHub sends to the manifest's `redirect_url`
+once someone creates the App), `GET /_fake/state` shows what the App did (check runs, comments, issues), and
+`GET /oidc/_fake/id-token?repo=&audience=&claims=` hands out OIDC tokens like `ACTIONS_ID_TOKEN_REQUEST_URL`
+(bearer `fake-request-token`). `--host` is the address it listens on (127.0.0.1) and `--url` where cosmos
+reaches it (`http://127.0.0.1:PORT`), for a server in a container.
 """
 
 from __future__ import annotations
@@ -96,6 +100,8 @@ class FakeGitHub:
     comments: dict[int, dict[str, Any]] = field(default_factory=dict)
     issues: list[dict[str, Any]] = field(default_factory=list)
     codes: dict[str, str] = field(default_factory=dict)
+    manifests: dict[str, tuple[dict[str, Any], str]] = field(default_factory=dict)
+    """App manifests by the code GitHub sends back after the App is created, with the App's owner."""
     access_tokens: dict[str, tuple[str, datetime | None]] = field(default_factory=dict)
     refresh_tokens: dict[str, str] = field(default_factory=dict)
     installation_tokens: dict[str, tuple[int, datetime]] = field(default_factory=dict)
@@ -194,6 +200,13 @@ class FakeGitHub:
         """The `code` GitHub would send to the callback after `login` authorizes the App."""
         code = secrets.token_hex(8)
         self.codes[code] = login.lower()
+        return code
+
+    def create_app(self, manifest: dict[str, Any], owner: str = "fake-org") -> str:
+        """The `code` GitHub sends to the manifest's `redirect_url` after someone creates the App from it; the
+        conversion (`POST /app-manifests/{code}/conversions`) answers it once."""
+        code = secrets.token_hex(10)
+        self.manifests[code] = (manifest, owner)
         return code
 
     def mint_user_tokens(self, login: str) -> dict[str, Any]:
@@ -533,6 +546,25 @@ class FakeGitHub:
         self.issues.append({"repo": full, "number": number, **json.loads(body)})
         return 201, {"number": number, "html_url": f"{self.github_url}/{full}/issues/{number}"}
 
+    def _convert_manifest(self, headers: dict, query: dict, body: bytes, code: str) -> Reply:
+        """The App made from a manifest: this fake's own App (its id, key and secrets) under the manifest's
+        name. GitHub answers a code once."""
+        found = self.manifests.pop(code, None)
+        if found is None:
+            return 404, {"message": "Not Found"}
+        manifest, owner = found
+        return 201, {
+            "id": int(APP_ID),
+            "slug": APP_SLUG,
+            "name": manifest.get("name") or APP_SLUG,
+            "owner": {"login": owner},
+            "html_url": f"{self.github_url}/apps/{APP_SLUG}",
+            "client_id": CLIENT_ID,
+            "client_secret": CLIENT_SECRET,
+            "webhook_secret": WEBHOOK_SECRET,
+            "pem": self.app_key_pem,
+        }
+
     def _state(self, headers: dict, query: dict, body: bytes) -> Reply:
         return 200, self.state()
 
@@ -559,6 +591,7 @@ class FakeGitHub:
         ("POST", rf"/repos/{R}/issues/(?P<number>\d+)/comments", _add_comment),
         ("PATCH", rf"/repos/{R}/issues/comments/(?P<comment>\d+)", _edit_comment),
         ("POST", rf"/repos/{R}/issues", _create_issue),
+        ("POST", r"/app-manifests/(?P<code>[^/]+)/conversions", _convert_manifest),
     ]
     ISSUER: ClassVar[list[tuple[str, str, Callable[..., Reply]]]] = [
         ("GET", "/.well-known/jwks", _jwks),
@@ -578,8 +611,8 @@ class FakeGitHub:
             router.route(host=root).mock(side_effect=self.respond)
 
 
-def serve(port: int, state_dir: Path) -> None:
-    base = f"http://127.0.0.1:{port}"
+def serve(port: int, state_dir: Path, host: str = "127.0.0.1", url: str | None = None) -> None:
+    base = (url or f"http://127.0.0.1:{port}").rstrip("/")
     fake = FakeGitHub(github_url=base, api_url=f"{base}/api", issuer=f"{base}/oidc")
     state_dir.mkdir(parents=True, exist_ok=True)
     (state_dir / "app-key.pem").write_text(fake.app_key_pem)
@@ -607,6 +640,9 @@ def serve(port: int, state_dir: Path) -> None:
             body["repo"], body["merge_sha"], body["base_sha"], body["head_sha"]
         ),
         "authorize": lambda body: {"code": fake.authorize(body["login"])},
+        "create_app": lambda body: {
+            "code": fake.create_app(body["manifest"], body.get("owner") or "fake-org")
+        },
     }
 
     class Handler(BaseHTTPRequestHandler):
@@ -629,12 +665,14 @@ def serve(port: int, state_dir: Path) -> None:
         def log_message(self, format: str, *args: Any) -> None:
             pass
 
-    ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()
+    ThreadingHTTPServer((host, port), Handler).serve_forever()
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--port", type=int, required=True)
     parser.add_argument("--state", type=Path, required=True)
+    parser.add_argument("--host", default="127.0.0.1", help="the address to listen on")
+    parser.add_argument("--url", help="where cosmos reaches the fake (default http://127.0.0.1:PORT)")
     args = parser.parse_args()
-    serve(args.port, args.state)
+    serve(args.port, args.state, args.host, args.url)

@@ -10,9 +10,9 @@ registration; `/oauth/authorize` with a dev-login session cookie, the consent AP
 PKCE; `initialize`, `tools/list` and tool calls with the access token (a read-only grant lists no
 `post_comment` and cannot comment); refresh rotation, and a reused refresh token revoking the grant. Then a
 member of another project only connects the same way: their token lists only that project and gets "not
-found" from every tool asked about the first project's run and sample. Side effects on the stack: a few
-users, an OAuth client with revoked and live grants, and a project `oauth-check-elsewhere`. Exits 1 if any
-check fails.
+found" from every tool asked about the first project's run and sample. Every `POST /oauth/token` must answer
+within 2 s (spec 04; Claude gives the OAuth endpoints 10 s). Side effects on the stack: a few users, an OAuth
+client with revoked and live grants, and a project `oauth-check-elsewhere`. Exits 1 if any check fails.
 """
 
 from __future__ import annotations
@@ -23,6 +23,7 @@ import hashlib
 import re
 import secrets
 import sys
+import time
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
@@ -39,6 +40,8 @@ READ_TOOLS = {
 }  # fmt: skip
 """The tools a `cosmos:read` grant lists (docs/SPEC.md "v2: MCP server"): every tool but `post_comment` and
 `add_highlight`."""
+TOKEN_DEADLINE = 2.0
+"""Seconds `POST /oauth/token` may take (spec 04)."""
 
 
 class Check:
@@ -46,6 +49,8 @@ class Check:
         self.url = url.rstrip("/")
         self.failures: list[str] = []
         self.passed = 0
+        self.token_seconds: list[float] = []
+        """How long each `POST /oauth/token` took, connection included."""
 
     def __call__(self, ok: bool, name: str, detail: object = "") -> bool:
         if ok:
@@ -85,7 +90,10 @@ class Check:
 
     def token(self, form: dict[str, str]) -> httpx.Response:
         with self.client() as http:
-            return http.post("/oauth/token", data=form)
+            started = time.perf_counter()
+            response = http.post("/oauth/token", data=form)
+            self.token_seconds.append(time.perf_counter() - started)
+            return response
 
 
 def text_of(result: dict[str, Any]) -> str:
@@ -389,6 +397,13 @@ def main() -> int:
     client_id = r.json().get("client_id", "")
     first = insider(check, meta, client_id)
     outsider(check, meta, client_id, first)
+    slowest = max(check.token_seconds, default=0.0)
+    check(
+        bool(check.token_seconds) and slowest < TOKEN_DEADLINE,
+        f"POST /oauth/token answered within {TOKEN_DEADLINE:.0f} s "
+        f"({len(check.token_seconds)} requests, the slowest in {slowest:.2f} s)",
+        slowest,
+    )
     print(f"{check.passed} checks passed, {len(check.failures)} failed")
     return 1 if check.failures else 0
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { SharedInfo } from "../api";
-import { defaultExpiry, expiryChoices, expiryText, inShareScope, landingPath, rangeTargetId, sharedToken, shareTargetLabel, targetPath } from "./share";
+import { defaultExpiry, expiryChoices, expiryText, inShareScope, landingPath, rangeTargetId, shareButtonMode, sharedToken, shareTargetLabel, targetPath } from "./share";
 
 const TOKEN = "css_abcd1234_0123456789abcdefghijklmnopqrstuv";
 
@@ -129,5 +129,29 @@ describe("targets", () => {
     expect(rangeTargetId(12, "branch-1", "", "5")).toBeNull();
     expect(rangeTargetId(12, "branch-1", "3", "")).toBeNull();
     expect(rangeTargetId(12, "branch-1", " ", "5")).toBeNull();
+  });
+});
+
+describe("shareButtonMode", () => {
+  const on = { enabled: true, max_days: 30 };
+  const off = { enabled: false, max_days: 30 };
+  it("offers uploaders and admins the dialog that makes links while the project shares", () => {
+    expect(shareButtonMode("uploader", on, false)).toBe("create");
+    expect(shareButtonMode("admin", on, false)).toBe("create");
+    expect(shareButtonMode("admin", { enabled: true, max_days: null }, false)).toBe("create");
+  });
+  it("hides the button while sharing is off, except from admins, who get the hint", () => {
+    expect(shareButtonMode("uploader", off, false)).toBeNull();
+    expect(shareButtonMode("admin", off, false)).toBe("hint");
+    // a project saved before sharing existed has no sharing settings: off
+    expect(shareButtonMode("uploader", undefined, false)).toBeNull();
+    expect(shareButtonMode("admin", undefined, false)).toBe("hint");
+  });
+  it("never shows the button to viewers, outsiders or on a shared page", () => {
+    expect(shareButtonMode("viewer", on, false)).toBeNull();
+    expect(shareButtonMode(null, on, false)).toBeNull();
+    expect(shareButtonMode(undefined, on, false)).toBeNull();
+    expect(shareButtonMode("admin", on, true)).toBeNull();
+    expect(shareButtonMode("admin", off, true)).toBeNull();
   });
 });

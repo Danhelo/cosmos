@@ -3,8 +3,8 @@ import { Link } from "react-router-dom";
 import { api, type ProjectDetail, type ShareLink, type ShareLinkCreated, type ShareTarget } from "../api";
 import { useAsync, useShare } from "../hooks";
 import { formatDate, plural, timeAgo } from "../lib/format";
-import { hasRole, projectPath } from "../lib/projects";
-import { defaultExpiry, expiryChoices, expiryText, rangeTargetId, shareTargetLabel, targetPath } from "../lib/share";
+import { projectPath } from "../lib/projects";
+import { defaultExpiry, expiryChoices, expiryText, rangeTargetId, shareButtonMode, shareTargetLabel, targetPath } from "../lib/share";
 import { CopyButton } from "./CopyButton";
 import { errorMessage, Feedback, useAction } from "./Forms";
 
@@ -44,20 +44,18 @@ export function ShareButton({ project, targetType, targetId, rangeOf, label = "S
   const loaded = useAsync(() => (typeof project === "string" ? api.project(project) : Promise.resolve(project)), [slug, typeof project === "string" ? null : project]);
   const [open, setOpen] = useState(false);
   const detail = loaded.data;
-  if (share || !detail || !hasRole(detail.role, "uploader")) return null;
-  const sharing = detail.settings.sharing ?? { enabled: false, max_days: 30 };
-  const admin = hasRole(detail.role, "admin");
-  if (!sharing.enabled && !admin) return null;
+  const mode = detail ? shareButtonMode(detail.role, detail.settings.sharing, share !== null) : null;
+  if (!detail || mode === null) return null;
   return (
     <>
-      <button type="button" className={`btn btn-small share-button ${className}`} aria-haspopup="dialog" onClick={() => setOpen(true)} title={sharing.enabled ? "Create a read-only link for people without an account" : "Sharing is off in this project"}>
+      <button type="button" className={`btn btn-small share-button ${className}`} aria-haspopup="dialog" onClick={() => setOpen(true)} title={mode === "create" ? "Create a read-only link for people without an account" : "Sharing is off in this project"}>
         {label}
       </button>
       {open ? (
         <ShareDialog
           project={detail}
-          enabled={sharing.enabled}
-          maxDays={sharing.max_days}
+          enabled={mode === "create"}
+          maxDays={detail.settings.sharing ? detail.settings.sharing.max_days : 30}
           targetType={targetType}
           targetId={targetId}
           rangeOf={rangeOf}

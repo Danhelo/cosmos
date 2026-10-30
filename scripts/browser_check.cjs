@@ -30,7 +30,8 @@
 // dark: the read-only view behind its banner, no header navigation, no comment box, and no link on the page
 // that leads outside what was shared. Creates and revokes a link through the Share dialog at both widths, and a
 // range link through the branch's dialog (which needs both message numbers and lists the new range link).
-// At the end it revokes the links, checks that they show the plain 404 page, and turns sharing off again.
+// At the end it revokes the links, checks that they show the plain 404 page, and turns sharing off again; an
+// uploader's Share button goes with it, and a project admin's opens the hint to turn sharing on instead.
 //
 // GitHub App (docs/SPEC.md "v2: GitHub App"): /github/setup without an installation always; with an App and
 // BROWSER_CHECK_INSTALLATION=<id> (an installation the server knows, as scripts/github_app_check.py leaves
@@ -173,11 +174,23 @@ async function shareLinks(context, ids) {
   };
 }
 
-/** Revokes the links, checks that they now show the plain 404 page, and turns sharing off again. */
+/** Revokes the links, checks that they now show the plain 404 page, and turns sharing off again. The Share
+ * button follows: an uploader has it while sharing is on and loses it once it is off, and a project admin's
+ * then opens the hint that names the project's Sharing settings instead of the form. */
 async function unshare(browser, ids) {
   const context = await browser.newContext();
+  const uploader = await browser.newContext();
   try {
     await login(context);
+    const as = await uploader.request.get(`${BASE}/auth/dev-login?login=share-uploader&role=uploader&project=${encodeURIComponent(ids.project)}`);
+    if (!as.ok()) throw new Error(`dev-login share-uploader -> ${as.status()}`);
+    const sample = `${BASE}/samples/${ids.rollSample}?branch=branch-1`;
+    const theirs = await uploader.newPage();
+    watch(theirs, "share-uploader");
+    await theirs.goto(sample);
+    await settle(theirs, "[id^=msg-]");
+    if (!(await theirs.getByRole("button", { name: "Share", exact: true }).count())) problems.push("an uploader has no Share button while sharing is on");
+
     for (const link of [ids.share.sample, ids.share.run]) {
       const r = await context.request.delete(`${BASE}/api/share-links/${link.id}`, SAME_ORIGIN);
       if (r.status() !== 204) problems.push(`revoking share link ${link.id} -> ${r.status()}`);
@@ -193,8 +206,27 @@ async function unshare(browser, ids) {
       ...SAME_ORIGIN,
     });
     if (!off.ok()) problems.push(`turning sharing off -> ${off.status()}`);
+
+    await theirs.goto(sample);
+    await settle(theirs, "[id^=msg-]");
+    if (await theirs.locator(".share-button").count()) problems.push("an uploader sees a Share button while sharing is off");
+    const mine = await context.newPage();
+    watch(mine, "share-off-admin");
+    await mine.goto(sample);
+    await settle(mine, "[id^=msg-]");
+    await mine.getByRole("button", { name: "Share", exact: true }).click();
+    const dialog = mine.locator("dialog.share-dialog");
+    const hint = dialog.locator(".notice", { hasText: "Sharing is off in" });
+    await hint.waitFor({ timeout: 10000 });
+    const href = await hint.getByRole("link", { name: "the project's Sharing settings" }).getAttribute("href");
+    if (href !== `/p/${encodeURIComponent(ids.project)}/settings/sharing`) problems.push(`the sharing-off hint links ${href}`);
+    if (await dialog.locator("form.share-form").count()) problems.push("the Share dialog offers the form while sharing is off");
+    await mine.screenshot({ path: path.join(OUT, "share-off-admin-light-1280.png") });
+  } catch (err) {
+    problems.push(`unshare: ${err.message.split("\n")[0]}`);
   } finally {
     await context.close();
+    await uploader.close();
   }
 }
 

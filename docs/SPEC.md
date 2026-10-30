@@ -814,7 +814,7 @@ authorization server for it. Code: `cosmos.oauth` (the authorization server's ru
 | GET `/oauth/authorize` | `response_type=code`, `client_id`, `redirect_uri` (optional when the client has one), `code_challenge` (S256, required), `scope?`, `state?` (≤2000), `resource?`. Without a web session: 302 to `/auth/login?next=…` and back, before anything else (no client is looked up or fetched, nothing is redirected to an app: RFC 9700 4.11.2). Signed in: an unknown client or a redirect URI it did not register is an HTML error page (400, never a redirect); other errors (`error`, `error_description`, `state`, `iss`) go back to the redirect URI only when the user has a live grant for the client, and are an HTML error page (400) otherwise, so cosmos never sends anyone to an app they did not approve. Fetching a client metadata document over the limit is a 429 page. Valid: 302 to `/oauth/consent?request=<signed request, 10 minutes>` |
 | GET `/api/oauth/consent?request=` | session only (a token is 403; another user's request is 403; expired or tampered is 400): `{client{name, client_id, kind, logo_uri, client_uri, host}, redirect_uri, redirect_host, loopback, loopback_only, scopes[{name, description}], projects[{slug, name, role}], resource, user{login, name, avatar_url}}` |
 | POST `/api/oauth/consent` | session only, `{request, approve}` → `{redirect}`: the redirect URI with `code`, `state` and `iss`, or `error=access_denied`. The SPA sends the browser there |
-| POST `/oauth/token` | `application/x-www-form-urlencoded` only (anything else is 415). `authorization_code` (`code`, `redirect_uri`, `code_verifier`, `client_id`, `resource?`) and `refresh_token` (`refresh_token`, `client_id`, `resource?` (the grant's, else `invalid_target`), `scope?`: narrower only; the new access token gets just those scopes (`cosmos:read` always, unknown ones ignored) while the new refresh token keeps the grant's, so a later refresh may ask for all of them again). Answers `{access_token, token_type: "Bearer", expires_in: 3600, scope, iss, refresh_token?}` with `Cache-Control: no-store`; errors are RFC 6749 (`invalid_grant`, `invalid_client` 401 with `WWW-Authenticate: Basic` after Basic auth, `invalid_target`, `invalid_scope`, `unsupported_grant_type`) |
+| POST `/oauth/token` | `application/x-www-form-urlencoded` only (anything else is 415). `authorization_code` (`code`, `redirect_uri`, `code_verifier`, `client_id`, `resource?`) and `refresh_token` (`refresh_token`, `client_id`, `resource?` (the grant's, else `invalid_target`), `scope?`: narrower only; the new access token gets just those scopes (`cosmos:read` always, unknown ones ignored) while the new refresh token keeps the grant's, so a later refresh may ask for all of them again). Answers `{access_token, token_type: "Bearer", expires_in: 3600, scope, iss, refresh_token?}` with `Cache-Control: no-store`; errors are RFC 6749 (`invalid_grant`, `invalid_client` 401 with `WWW-Authenticate: Basic` after Basic auth, `invalid_target`, `invalid_scope`, `unsupported_grant_type`). It answers within 2 s (Claude gives the OAuth endpoints 10 s): it reads only the database and never fetches a client's metadata document, even an expired or unknown one; `tests/test_oauth.py` and `scripts/mcp_oauth_check.py` time it |
 | POST `/oauth/register` | RFC 7591, JSON, at most 16 KB (413 `invalid_client_metadata` beyond). `redirect_uris` (1–10), `client_name?` (≤100), `token_endpoint_auth_method` `none` (public clients must ask for it), `client_secret_basic` (the default, as RFC 7591 says) or `client_secret_post` (the secret is returned once), `grant_types` ⊆ `authorization_code, refresh_token`, `response_types` = `code`, `application_type?` `web`/`native`, `logo_uri?`, `client_uri?` (https); of other fields only `scope`, `contacts`, `tos_uri`, `policy_uri`, `software_id` and `software_version` are kept, the rest is dropped. 201 with the metadata, `client_id` (`dcr_…`) and `client_id_issued_at`. Errors `invalid_redirect_uri`, `invalid_client_metadata` (400). 10 an hour per client IP (429 with `Retry-After`). 404 when `COSMOS_OAUTH_DCR=false` |
 | POST `/oauth/revoke` | RFC 7009, form: `token` (access or refresh), `token_type_hint?`, client authentication as at the token endpoint. Always 200 for a well-formed request (unknown tokens and other clients' tokens are ignored); revoking either token of a grant ends the grant |
 
@@ -961,7 +961,9 @@ b?)`, each a short instruction naming the tool calls to start with.
   app's CSP has `form-action 'self'` and the redirect goes to another origin.
 - `server/discover` and the 2026-07-28 revision are not offered: the SDK pinned here (1.30) does not speak
   them. (`add_highlight` and `list_highlights` came with spec 08b.)
-- `list_comments` returns `via` but no `mentions` (there are none yet).
+- `list_comments` returns `via` but no `mentions`: the structured `comments.mentions` (people and agents) comes
+  with spec 05. The `@login` mentions of spec 08 are read from a comment's body when it is posted, to notify
+  those people ("Notifications"), and are not stored apart from the body, which `list_comments` returns.
 - The rate limit is kept per process, so with several `serve` processes the real limit is a multiple.
 
 ### Deploy
@@ -1472,7 +1474,9 @@ This changes design.md's v1 "no public share links".
   (everything outside is a 404), the headers, views and revoking, and leaves sharing off.
   `scripts/browser_check.cjs` opens a shared sample and a shared run logged out at 1280 and 390, light and
   dark, and fails on any link that leads outside what was shared; it also creates and revokes a link through
-  the Share dialog.
+  the Share dialog, and checks who sees the button: an uploader while sharing is on but not once it is off,
+  and then a project admin's opens the hint naming the Sharing settings instead of the form
+  (`shareButtonMode` in `web/src/lib/share.ts`, unit-tested in `share.test.ts`).
 - Deploy: none. Sharing stays off until a project admin enables it; share links change no parsing, so no
   `cosmos reindex`. The rate limit and the view counter live in each server process: with several web
   processes, each allows `COSMOS_SHARE_RATE_PER_MINUTE`. The client IP is the one uvicorn reports: `cosmos
@@ -1620,6 +1624,11 @@ setup that registers the GitHub App, and versions the CLI and server compare.
   project exists.
 - The SPA's CSP adds `form-action 'self' {GITHUB_URL}` for the manifest form (the MCP consent page answers
   with `fetch`, and share pages are read-only, so neither needs more; share pages keep their own headers).
+- `scripts/setup_check.py --url --fake --code` walks this path on a fresh server whose GitHub is the fake of
+  `tests/github_fake.py` (served with `--host` and `--url` where a container reaches it; its
+  `POST /app-manifests/{code}/conversions` hands over the fake's own App, so the next sign-in goes through it):
+  the code works once, the manifest flow stores the App, and the next sign-in makes its user the site admin.
+  It ran against a fresh `docker compose up` (verification.md, "v2: First run with Docker Compose").
 
 ### GitHub App manifest
 
@@ -1676,6 +1685,12 @@ changes"). The name is `cosmos (<host>)`, cut to 34 characters.
   **Storage** (store, location, disk use against the warn and refuse marks, and the check), **Contact email**
   (optional). Without setup authority and with the server set up it says so and offers sign-in. Site admins
   reach it from the user menu ("Server setup"); the menu also shows the server version.
+
+### As built: differences from spec 10
+
+- The sizing note in `docs/self-hosting.md` ("Sizing") gives the verification stacks' numbers, not
+  helos-cloud's: the production numbers (runs per GB, parse times on the ARM box) are the owner's to add, since
+  coding tasks do not touch that server (see "Known gaps" in verification.md).
 
 ### Deploy
 

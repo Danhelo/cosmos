@@ -579,6 +579,56 @@ def test_token_endpoint_takes_forms_only(flow: Flow):
     assert duplicated.status_code == 400 and "more than once" in duplicated.json()["error_description"]
 
 
+TOKEN_DEADLINE = 2.0
+"""Spec 04: the token endpoint answers within 2 s (Claude gives the OAuth endpoints 10 s)."""
+
+
+def test_token_endpoint_answers_within_two_seconds_and_fetches_nothing(flow: Flow):
+    """The token endpoint reads only the database: it never fetches a client's metadata document, not even
+    when the cached copy has expired or the client is unknown (a fetch may take its whole 5 s), so code
+    exchanges, refreshes and refusals all answer within the 2 s of spec 04."""
+    flow.metadata.documents[CIMD_URL] = cimd_document()  # no cache headers: stale at once
+    redirect = "http://127.0.0.1:53124/callback"
+    verifier, challenge = pkce()
+    _details, answer = flow.approve(CIMD_URL, redirect, challenge, resource=MCP_URL)
+    fetched = list(flow.metadata.requests)
+
+    def slow(request: httpx.Request) -> httpx.Response:  # the client's host now takes 3 s to answer
+        time.sleep(3)
+        return flow.metadata.handle(request)
+
+    flow.app.state.oauth_fetcher = oauth.MetadataFetcher(
+        transport=httpx.MockTransport(slow), resolve=lambda host: [PUBLIC_IP]
+    )
+
+    def timed(**form: str) -> httpx.Response:
+        started = time.perf_counter()
+        response = flow.token(**form)
+        elapsed = time.perf_counter() - started
+        assert elapsed < TOKEN_DEADLINE, f"{form['grant_type']} answered in {elapsed:.2f} s"
+        return response
+
+    exchange = {
+        "grant_type": "authorization_code",
+        "code": answer["code"],
+        "redirect_uri": redirect,
+        "client_id": CIMD_URL,
+        "code_verifier": verifier,
+        "resource": MCP_URL,
+    }
+    tokens = timed(**exchange)
+    assert tokens.status_code == 200, tokens.text
+    refresh = tokens.json()["refresh_token"]
+    refreshed = timed(grant_type="refresh_token", refresh_token=refresh, client_id=CIMD_URL)
+    assert refreshed.status_code == 200, refreshed.text
+    assert timed(**exchange).json()["error"] == "invalid_grant"  # the code again
+    unknown = timed(
+        grant_type="refresh_token", refresh_token=refresh, client_id="https://other.example/c.json"
+    )
+    assert unknown.status_code == 401 and unknown.json()["error"] == "invalid_client"
+    assert flow.metadata.requests == fetched  # nothing was fetched
+
+
 def test_refresh_rotation_and_reuse_detection(flow: Flow):
     client_id = register_public(flow, ["https://app.example/cb"])
     code, verifier = approved_code(flow, client_id)

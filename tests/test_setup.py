@@ -14,6 +14,7 @@ from urllib.parse import parse_qs, urlparse
 import pytest
 import respx
 from fastapi.testclient import TestClient
+from github_fake import CLIENT_ID
 from sqlalchemy import Engine, select, text
 from sqlalchemy.orm import Session
 from test_auth import API, GH, mock_github, start_login
@@ -318,6 +319,44 @@ def test_manifest_flow_stores_the_app(make_app, fresh: Settings, code: str, db, 
         assert secret not in caplog.text  # and never logged
     assert site_secrets.get(db, "github_app_private_key", fresh) == FAKE_PEM
     assert site_secrets.get(db, "github_webhook_secret", fresh) == "fake-webhook-secret-value"
+
+
+def test_first_run_from_the_code_to_a_signed_in_site_admin(
+    make_app, fresh: Settings, code: str, github
+) -> None:
+    """Spec 10's acceptance on a fresh server, against the fake GitHub: the code works once, the manifest flow
+    stores the App, and the next sign-in, through that App, makes the browser's user the site admin."""
+    github.add_user("founder")
+    with TestClient(make_app(fresh)) as browser, TestClient(make_app(fresh)) as other:
+        page = browser.get("/auth/login", headers={"accept": "text/html"}, follow_redirects=False)
+        assert page.headers["location"] == "/setup"
+        assert claim(browser, code).status_code == 200
+        assert claim(other, code).status_code == 403  # once
+        state, started = start_app(browser, owner="e2e-org")
+        manifest = json.loads(started["manifest"])
+        back = browser.get(
+            manifest["redirect_url"],
+            params={"code": github.create_app(manifest, "e2e-org"), "state": state},
+            follow_redirects=False,
+        )
+        assert back.headers["location"] == "/setup?github_app=created"
+        app_state = browser.get("/api/setup").json()
+        assert app_state["github_app"]["source"] == "setup" and app_state["github_app"]["owner"] == "e2e-org"
+        assert app_state["sign_in"]["github"] is True and app_state["user"] is None
+
+        login = browser.get("/auth/login", params={"next": "/"}, follow_redirects=False)
+        query = parse_qs(urlparse(login.headers["location"]).query)
+        assert query["client_id"] == [CLIENT_ID]  # the stored App signs people in
+        signed_in = browser.get(
+            "/auth/callback",
+            params={"code": github.authorize("founder"), "state": query["state"][0]},
+            follow_redirects=False,
+        )
+        assert signed_in.status_code == 302 and signed_in.headers["location"] == "/setup"
+        final = browser.get("/api/setup").json()
+        assert final["open"] is False and final["user"] == {"login": "founder", "site_admin": True}
+        assert claim(other, code).status_code == 409  # set up: nothing left to claim
+    assert github.manifests == {}  # the code was converted, once
 
 
 def test_manifest_callback_checks_state_and_authority(make_app, fresh: Settings, code: str) -> None:

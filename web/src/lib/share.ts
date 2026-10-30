@@ -1,5 +1,6 @@
 // Share links (docs/SPEC.md "v2: Share links"): read-only pages under /s/<token> for people without an account.
-import type { SharedInfo, ShareTarget } from "../api";
+import type { Role, SharedInfo, ShareTarget, SharingSettings } from "../api";
+import { hasRole } from "./projects";
 
 const SHARED_PATH = /^\/s\/([^/?#]+)/;
 
@@ -104,4 +105,15 @@ export function rangeTargetId(sampleId: number, branch: string, from: string, to
   const last = to.trim();
   if (!/^\d+$/.test(first) || !/^\d+$/.test(last) || Number(last) < Number(first)) return null;
   return `${sampleId}:${branch}:${Number(first)}-${Number(last)}`;
+}
+
+/**
+ * What a project member's Share button opens: `create` (the dialog that makes links) for uploaders and admins
+ * while the project shares, `hint` (the dialog that says where to turn sharing on) for its admins while it does
+ * not, and no button at all (null) for everyone else and on a shared page.
+ */
+export function shareButtonMode(role: Role | null | undefined, sharing: SharingSettings | undefined, onSharedPage: boolean): "create" | "hint" | null {
+  if (onSharedPage || !hasRole(role, "uploader")) return null;
+  if (sharing?.enabled) return "create";
+  return hasRole(role, "admin") ? "hint" : null;
 }

@@ -4,10 +4,52 @@ What was run on 2026-10-21 to check that the parts of cosmos v1 work together, w
 repeat it. The v1 numbers are from its final run, after the review fixes (security, ingest and UX
 findings; see [Review fixes](#review-fixes)). Everything ran in a Linux sandbox (4 vCPU, 15.7 GiB RAM, Docker 29.9.1, amd64) whose outbound
 network goes through a TLS-intercepting egress proxy; the consequences are listed under
-[Sandbox limits](#sandbox-limits). [v2: MCP server](#v2-mcp-server), [v2: GitHub App](#v2-github-app), [v2:
+[Sandbox limits](#sandbox-limits). [v2: First run with Docker Compose](#v2-first-run-with-docker-compose), [v2:
+MCP server](#v2-mcp-server), [v2: GitHub App](#v2-github-app), [v2:
 Reading tools](#v2-reading-tools), [v2 wave 1](#v2-wave-1-projects-and-inspect-ingest), [v2:
 Projects](#v2-projects) and [v1.1](#v11) come first; the sections after them are the v1 run, except [Known
 gaps](#known-gaps-not-fixed) and [How to repeat](#how-to-repeat), which are kept current.
+
+## v2: First run with Docker Compose
+
+The acceptance of [`docs/specs/10-distribution.md`](specs/10-distribution.md) for the container (contract in
+SPEC.md, "v2: Distribution"), checked on 2026-10-30 with Docker 29.9.2 and Compose 5.6.1 (a daemon started in
+the sandbox, `vfs` storage, amd64). The image was built from this tree with the committed `deploy/Dockerfile`;
+only its build arguments differed, for the sandbox (see [Sandbox limits](#sandbox-limits)): `PYTHON_IMAGE` and
+`NODE_IMAGE` were the same Docker Hub images with the egress proxy's CA added, and `INSTALL_PG_CLIENT=false`.
+Then a fresh `docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --wait` with this
+`deploy/.env` and nothing else:
+
+```
+POSTGRES_PASSWORD=<openssl rand -hex 16>
+COSMOS_SECRET_KEY=<openssl rand -hex 32>
+COSMOS_PULL_POLICY=never   # run the image built above instead of building it again
+```
+
+| Step | Result |
+| --- | --- |
+| `up -d --wait` | `db` and `web` healthy (the image's health check on `/healthz`), `worker` running; the entrypoint migrated ("database is up to date") |
+| `GET /healthz` | `{"ok":true,"version":"2.0.0.dev0","min_cli":"2.0.0"}` |
+| a browser's `GET /auth/login` | 302 to `/setup`; `GET /api/setup` is `open: true` with no sign-in configured |
+| `docker compose logs web` | "this server has no site admin yet", `http://localhost:8000/setup` and the code |
+| Chromium (Playwright) on `/` | lands on `/setup` at "Claim this server"; no console error but the signed-out app's 401s (`/api/me`, `/api/projects`, `/api/project-requests`) |
+| `docker compose exec web cosmos setup-code` | prints a new code; once a site admin exists it exits 1 |
+| `scripts/setup_check.py` | **16 checks, 0 failed** (below) |
+| `site_secrets` afterwards | the App's nine names; no `setup_code` or `setup_grant` left |
+| `web` and `worker` logs | no client or webhook secret, private key or GitHub token |
+| memory after the run | web 145 MiB, worker 122 MiB, db 41 MiB |
+
+For the manifest flow the fake GitHub of `tests/github_fake.py` stood in for github.com (`--host 0.0.0.0 --url
+http://172.17.0.1:20880`, reached from the containers through the Docker bridge): `.env` gained
+`COSMOS_GITHUB_URL` and `COSMOS_GITHUB_API_URL`, and `up -d --wait` recreated `web` and `worker`, which
+printed a new code. `scripts/setup_check.py` then acted as a browser without an account: a wrong code is 403,
+the code grants the setup cookie, the same code again is 403; the manifest form for the organisation `e2e-org`
+goes to the fake's `/organizations/e2e-org/settings/apps/new` and names `/api/setup/github-app/callback`; the
+fake creates the App and the browser comes back with its code to `/setup?github_app=created`, the App stored
+(`source: "setup"`, sign-in on); signing in goes through the stored App's user authorization and lands on
+`/setup` as the site admin; after that the code is 409 and `/api/me` says `site_admin`.
+`tests/test_setup.py::test_first_run_from_the_code_to_a_signed_in_site_admin` walks the same path in-process
+against the fake on respx routes.
 
 ## v2: MCP server
 
@@ -69,6 +111,12 @@ apps shows the redirect host, connected date and last use on phones. The smoke c
 without a session goes to sign in and one for an unapproved app is an error page; `mcp_oauth_check.py` that an
 unresolvable client host reads the same as a private one; `browser_check.cjs` that the redirect host and dates
 are visible at 390 px.
+
+The token endpoint's 2 s (2026-10-30): `test_token_endpoint_answers_within_two_seconds_and_fetches_nothing`
+makes the client's host take 3 s to answer, then times a code exchange, a refresh, a used code and an unknown
+client (each answered well within 2 s, and nothing was fetched: the endpoint reads only the database), and
+`mcp_oauth_check.py` times every `POST /oauth/token` it sends to the live stack (4 on the integrated stack, the
+slowest in 0.02 s).
 
 ### Real clients
 
@@ -649,6 +697,12 @@ now starts with its literal and is searched separately (0.16 s for the mockrun's
   `additional_contexts: {proxyca: /root/.ccr}` and `BUILDX_BAKE_ENTITLEMENTS_FS=0`. The committed Dockerfile has
   no sandbox-specific lines.
 - No arm64 build (no working QEMU here) and no real GitHub OAuth login (no OAuth app; dev login was used).
+- v2: the Docker daemon is not running in the sandbox by default; the first-run check started one
+  (`dockerd --storage-driver=vfs --iptables=false`). Docker Hub had reached its anonymous pull limit, so the
+  base images came from its mirror `mirror.gcr.io` and were tagged with their Docker Hub names. Instead of a
+  copy of the Dockerfile, the build passed `PYTHON_IMAGE` and `NODE_IMAGE` images that only add the proxy's CA
+  (`SSL_CERT_FILE`, `NODE_EXTRA_CA_CERTS`), with `--network host`, so the committed `deploy/Dockerfile` itself
+  was built.
 
 ## Known gaps (not fixed)
 
@@ -796,7 +850,8 @@ now starts with its literal and is searched separately (0.16 s for the mockrun's
   tag) have not run on GitHub. Their YAML parses and is checked by tests, and the action's two scripts ran
   locally against a real stack (install from the checkout, upload, `run-url`, the skip without credentials).
   PyPI trusted publishing for `cosmos-evals` is not configured yet.
-- Distribution (v2): the GitHub App manifest flow is tested against a fake GitHub only. On real GitHub,
+- Distribution (v2): the GitHub App manifest flow is tested against a fake GitHub only (in-process, and from a
+  fresh compose stack with `scripts/setup_check.py`, see [First run](#v2-first-run-with-docker-compose)). On real GitHub,
   `request_oauth_on_install` makes GitHub ignore the manifest's `setup_url` (it sends the user through OAuth
   to the callback URL instead), so the installation lands on `/auth/callback` with an `installation_id` and no
   state. The callback forwards that to spec 02's `/github/setup?installation_id=&setup_action=` (tested with
@@ -805,7 +860,11 @@ now starts with its literal and is searched separately (0.16 s for the mockrun's
   GitHub; the same `uv build` with a stand-in `src/cosmos/web` was checked locally, and the wheel and sdist
   both carried `cosmos/web`.
 - Distribution (v2): the sizing note in `self-hosting.md` uses the verification stacks' numbers; helos-cloud's
-  production numbers (runs per GB, parse times on the ARM box) are not in it yet.
+  production numbers (runs per GB, parse times on the ARM box) are not in it yet (SPEC.md lists it under "As
+  built: differences from spec 10"). They have to come from the owner: coding tasks do not touch that server.
+- Distribution (v2): the compose first run was checked with an image built from the sandbox's stand-ins for
+  the base images (the same Docker Hub images with the proxy's CA added) and without `postgresql-client`, on
+  amd64. The default build and the multi-arch image of `release.yml` were not built for v2.
 - Distribution (v2): every `cosmos serve` start on a server without a site admin replaces the setup code, so
   with several web replicas only the newest code printed works.
 - Researcher experience (v2, spec 08 parts 8.3, 8.7, 8.8): the project chat webhook checks that its host
@@ -882,4 +941,14 @@ uv run python scripts/github_app_check.py --url http://localhost:8000 --fake htt
 uv run python scripts/smoke_stack.py --url http://localhost:8000   # signs webhooks with the sourced secret
 BROWSER_CHECK_INSTALLATION=77 NODE_PATH=$(npm root -g) PLAYWRIGHT_BROWSERS_PATH=/opt/pw-browsers \
   node scripts/browser_check.cjs --url http://localhost:8000 --out screens
+
+# 8: the first run of a fresh compose stack (spec 10): only POSTGRES_PASSWORD and COSMOS_SECRET_KEY in .env
+cd deploy && docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --build --wait && cd ..
+docker compose -f deploy/docker-compose.yml logs web | grep -A2 'no site admin'   # /setup and the code
+# then the manifest flow against the fake GitHub, which the containers reach through the Docker bridge
+uv run python tests/github_fake.py --port 9100 --host 0.0.0.0 --url http://172.17.0.1:9100 --state /tmp/fake &
+printf 'COSMOS_GITHUB_URL=http://172.17.0.1:9100\nCOSMOS_GITHUB_API_URL=http://172.17.0.1:9100/api\n' >> deploy/.env
+(cd deploy && docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --wait)
+CODE=$(docker compose -f deploy/docker-compose.yml logs web | grep -o 'setup code  [A-Z0-9-]*' | tail -1 | awk '{print $3}')
+uv run python scripts/setup_check.py --url http://localhost:8000 --fake http://172.17.0.1:9100 --code "$CODE"
 ```
