@@ -2756,3 +2756,22 @@ on). The worker needs outbound HTTPS to model providers and webhook URLs only if
 used. A reverse proxy must not buffer `/api/agent/events` and must allow it 10 minutes; `/api/agent/inbox?wait=`
 needs an idle timeout above 60 s. Keep `COSMOS_SECRET_KEY` stable (hosted keys and webhook secrets are
 encrypted with it).
+
+## v2: UI refresh
+
+A visual and navigation refresh of the web app in three packages: **A** tokens, the component kit and the
+checks; **B** the shell, lists, run, settings, admin and account pages; **C** the reading pages (sample,
+transcript, branches, diff, timeline, exposure, highlights, shared pages). It changes no API, database table
+or `COSMOS_*` variable unless a subsection below says so. Each package writes only in its own subsection;
+the files each one owns are listed in [`ui.md`](ui.md).
+
+Step A0 changed nothing on screen: `web/src/styles.css` became `web/src/styles/` (one file per owner, each in
+a cascade layer, `@layer tokens, base, ui, shell, pages`), the kit (`web/src/components/ui/`) and its gallery
+at `/dev/kit` (dev and mock builds only) were added, and the compare pages are named `RunComparePage`
+(`/runs/:slug/compare`) and `TranscriptComparePage` (`/compare`).
+
+### Tokens and kit
+
+### Shell and pages
+
+### Reading
