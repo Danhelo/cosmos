@@ -89,7 +89,8 @@ async function menus(page, cfg, ctx) {
   ]) {
     await page.locator(summary).click();
     const box = page.locator(panel).first();
-    await box.waitFor({ timeout: 10000 });
+    // a panel is in the page while closed and gets its content once open: wait for the content
+    await box.locator("a, button, [role=menuitem]").first().waitFor({ timeout: 10000 });
     await onScreen(page, box, what);
     const wide = await sideways(page);
     if (wide > 0) throw new Error(`${what} open scrolls the page sideways by ${wide}px`);
@@ -203,7 +204,8 @@ async function touchTargets(page, cfg, ctx) {
   // the brand mark is the link home, not one of the row's buttons
   const small = await page.$$eval("header.topbar summary, header.topbar button, header.topbar a", (els) =>
     els
-      .filter((el) => !el.closest(".brand") && el.getClientRects().length && el.getBoundingClientRect().width > 0)
+      // a closed menu's items still have boxes in Chromium (its <details> content is only content-hidden)
+      .filter((el) => !el.closest(".brand") && el.checkVisibility({ visibilityProperty: true }) && el.getBoundingClientRect().width > 0)
       .map((el) => ({ what: el.getAttribute("aria-label") || el.textContent.trim().slice(0, 24) || el.className, h: Math.round(el.getBoundingClientRect().height) }))
       .filter((t) => t.h < 40),
   );

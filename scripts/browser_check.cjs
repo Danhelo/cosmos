@@ -613,7 +613,7 @@ async function switcher(page, ids, timings, name) {
   const t0 = Date.now();
   const open = async () => {
     await page.locator(".switcher > summary").click();
-    await page.locator(".switcher-menu").waitFor({ timeout: 10000 });
+    await page.locator(".switcher-menu .switcher-list li").first().waitFor({ timeout: 10000 });
   };
   await page.goto(`${BASE}/p/${ids.project}`);
   await settle(page, "table.table tbody tr");
