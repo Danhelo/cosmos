@@ -493,7 +493,8 @@ created project while it exists, else null), installation_id, created_at}`.
 Changed:
 
 - `GET /api/me` → `{login, name, avatar_url, role, site_role, projects:[{slug, name, role}], project_creation,
-  pending_requests, version, min_cli}` (the last two from "v2: Distribution"). `role` is the role in
+  pending_requests, version, min_cli, feedback_updates, new_feedback}` (`version` and `min_cli` from "v2:
+  Distribution", the last two from "v2: Feedback"; one `version`, the server's). `role` is the role in
   `?project=` (null when the caller cannot open it), else the
   highest role in any project (null without one). `pending_requests` is the number of pending requests for
   site admins, else null.
@@ -1208,8 +1209,9 @@ PNG at the device pixel ratio (at most 2, retried at 1 when over 5 MB), shown as
 - A status change sets the report's `unread` for its reporter and calls the status notifier when one is
   installed (`cosmos.feedback.set_status_notifier`, for spec 08's bell), unless the reporter is the site admin
   who made the change.
-- `/api/me` adds `version` (the server's), `feedback_updates` (the caller's `unread` reports) and
-  `new_feedback` (reports still `new`; site admins only, else null).
+- `/api/me` adds `version` (the server's, the same field "v2: Distribution" adds with `min_cli`),
+  `feedback_updates` (the caller's `unread` reports) and `new_feedback` (reports still `new`; site admins only,
+  else null).
 - Project settings add `feedback_share_slug` (bool, default false), set on the General tab.
 
 ### GitHub forwarding
@@ -1487,9 +1489,9 @@ setup that registers the GitHub App, and versions the CLI and server compare.
 
 ### Versions
 
-- `GET /healthz` (no auth) → `{ok: true, version, min_cli}`; `GET /api/me` adds `version` and `min_cli`;
-  every `/api/*` response carries `X-Cosmos-Version` and `X-Cosmos-Min-Cli`. `min_cli` is
-  `cosmos.MIN_CLI_VERSION` (`2.0.0`): the oldest CLI the server supports.
+- `GET /healthz` (no auth) → `{ok: true, version, min_cli}`; `GET /api/me` adds `version` (also the one "v2:
+  Feedback" reads) and `min_cli`; every `/api/*` response carries `X-Cosmos-Version` and `X-Cosmos-Min-Cli`.
+  `min_cli` is `cosmos.MIN_CLI_VERSION` (`2.0.0`): the oldest CLI the server supports.
 - When a response carries `X-Cosmos-Min-Cli` and the CLI's release is older (pre-release and dev parts are
   ignored, so `2.0.0.dev0` counts as `2.0.0`), the CLI prints once per run: `warning: this cosmos CLI (<v>)
   is older than the server supports (<min> or newer); upgrade it: uv tool upgrade cosmos-evals, or pip install
@@ -1579,7 +1581,8 @@ setup that registers the GitHub App, and versions the CLI and server compare.
   cookie; spec 02's `/github/setup` page takes this redirect over when it is built. The no-access page (`PROJECT_CREATION=admin`, no project) links the
   contact address and, while the server is open, points at `/setup`. A site admin can sign in before any
   project exists.
-- The SPA's CSP adds `form-action 'self' {GITHUB_URL}` for the manifest form.
+- The SPA's CSP adds `form-action 'self' {GITHUB_URL}` for the manifest form (the MCP consent page answers
+  with `fetch`, and share pages are read-only, so neither needs more; share pages keep their own headers).
 
 ### GitHub App manifest
 

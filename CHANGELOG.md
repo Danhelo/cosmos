@@ -18,6 +18,21 @@ v2 turns cosmos from one team's server into something any lab can install and ru
 - **Inspect ingest and adapters** ([spec 03](docs/specs/03-inspect-ingest.md)): any folder of Inspect logs or a
   single log, grouped by task and model; adapters for Orbit, orbit_audit, `inspect_swarm` and per-agent
   conversations; panels, metrics, limits and store values on the sample page.
+- **MCP server** ([spec 04](docs/specs/04-mcp-server.md)): any MCP client (Claude, ChatGPT, Codex, Claude
+  Code, Cursor, VS Code, Gemini CLI) reads runs at `/mcp` as the person who connects it, with cosmos as its own
+  OAuth 2.1 server (consent page, dynamic client registration, client metadata documents); **Connect an agent**
+  and **Connected apps** in the user menu; comments made through an app show "via <app>"; `/llms.txt`; a
+  per-user rate limit across the API and MCP.
+- **Run health and comparison** ([spec 06](docs/specs/06-health.md)): clean, notice and dirty badges with
+  their flags on the runs list, run and sample pages; a comparison with the run's baseline (automatic or
+  picked) and regression rules per project (the **Health rules** tab); `cosmos health` recomputes health
+  without re-parsing.
+- **Feedback** ([spec 07](docs/specs/07-feedback.md)): a Feedback button on every page sends a bug, an idea
+  or a question with the page details the sender chose and an optional screenshot; **My feedback** for the
+  sender and **Admin → Feedback** for site admins, with optional GitHub issues.
+- **Share links** ([spec 09](docs/specs/09-share-links.md)): opt-in, expiring, read-only links to a run,
+  sample, branch or range of a transcript for people without an account, at `/s/<token>`; project admins turn
+  sharing on and set the longest lifetime.
 - **Distribution** ([spec 10](docs/specs/10-distribution.md)):
   - the CLI on PyPI as `cosmos-evals` (`uv tool install cosmos-evals`), without the server's dependencies;
     the server is `cosmos-evals[server]`, and the package includes the built web app;
@@ -33,24 +48,40 @@ v2 turns cosmos from one team's server into something any lab can install and ru
 
 ### Changed
 
-- The server commands (`serve`, `worker`, `migrate`, ...) need the `server` extra; without it they say so.
+- The server commands (`serve`, `worker`, `migrate`, `health`, ...) need the `server` extra; without it they
+  say so.
 - The self-hosting guide is organised around three ways to run cosmos: one VM with compose and Caddy,
   Coolify, or an existing Postgres and S3.
 - A site admin can sign in before any project exists.
 
 ### Deploy notes
 
-- Migrations `0005_projects`, `0006_ingest_adapters` and `0014_site_secrets` run on start. `0005` reads
-  `COSMOS_ACCESS_REPO`, `COSMOS_ALLOWED_LOGINS` and `COSMOS_ADMIN_LOGINS`, so keep them set as before when it
-  runs.
+- Migrations `0005_projects`, `0006_ingest_adapters`, `0008_oauth_mcp`, `0009_health`, `0010_feedback`,
+  `0011_share_links` and `0012_site_secrets` run on start. `0005` reads `COSMOS_ACCESS_REPO`,
+  `COSMOS_ALLOWED_LOGINS` and `COSMOS_ADMIN_LOGINS`, so keep them set as before when it runs.
 - Run `cosmos reindex` once after the upgrade, so existing runs get adapters, facets, panels, metrics, store
-  keys and agent conversations.
-- New variables: `COSMOS_ACCESS_CHECK_MINUTES`, `COSMOS_PROJECT_CREATION` (default `approval`: any GitHub
-  account can sign in and request a project; set `admin` to keep sign-in closed),
-  `COSMOS_DEFAULT_PROJECT_QUOTA_GB` and `COSMOS_ADMIN_WEBHOOK_URL`.
+  keys and agent conversations (and the scorer facets the health flags read). Then `cosmos health --all` fills
+  in run health for existing runs without re-parsing (otherwise each run is computed when it is first opened).
+  The worker must be running for a change of health rules to take effect.
+- New variables, all optional:
+  - projects: `COSMOS_ACCESS_CHECK_MINUTES`, `COSMOS_PROJECT_CREATION` (default `approval`: any GitHub
+    account can sign in and request a project; set `admin` to keep sign-in closed),
+    `COSMOS_DEFAULT_PROJECT_QUOTA_GB` and `COSMOS_ADMIN_WEBHOOK_URL`;
+  - MCP: `COSMOS_MCP` (default on), `COSMOS_OAUTH_DCR` (default on) and `COSMOS_RATE_LIMIT_PER_MINUTE`
+    (default 600, per server process);
+  - feedback: `COSMOS_FEEDBACK_REPO` and `COSMOS_FEEDBACK_AUTO_ISSUE` (GitHub issues need the GitHub App
+    installed on that repository with Issues write);
+  - share links: `COSMOS_SHARE_RATE_PER_MINUTE` (default 120 per client IP, per server process).
+- `COSMOS_PUBLIC_URL` must be exactly the URL people use: it is the OAuth issuer, and agents' tokens are bound
+  to `{PUBLIC_URL}/mcp`, so changing it later disconnects every agent. The reverse proxy must forward
+  `X-Forwarded-For` (the client registration and share link limits count client addresses), and its access
+  log holds full `/s/<token>` URLs: keep it private. Share links stay off until a project admin turns them on.
+- Build the image with `COSMOS_VERSION` (the build arg `VITE_COSMOS_VERSION`) set to the deployed commit, so
+  feedback reports name the app version; on Coolify it must be a Build Variable.
 - A server without a site admin and without `COSMOS_ADMIN_LOGINS` prints a setup code at every start. The
   GitHub App registered at `/setup` is stored encrypted with `COSMOS_SECRET_KEY`: changing the key makes it
-  unreadable. Environment variables always win over it.
+  unreadable. Environment variables always win over it. The App's manifest asks for issues write (feedback
+  issues) and pull requests write (the optional PR comment) next to checks write.
 - The image now installs `cosmos-evals[server,s3]`; a custom image that runs `uv sync` needs `--extra server`.
 - Releases: PyPI trusted publishing must be configured once for `cosmos-evals` (publisher `Danhelo/cosmos`,
   workflow `release.yml`, environment `pypi`) before the first `v2.0.0` tag.
