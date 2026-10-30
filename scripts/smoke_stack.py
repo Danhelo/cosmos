@@ -1717,6 +1717,13 @@ def check_agents(
 
     r = agent_client.post(f"/api/agent/mentions/{mention_id}/progress", json={"text": "Reading the run"})
     smoke.check(r.status_code == 200 and r.json()["status"] == "working", "POST progress", r.text[:200])
+    smoke.shape(r.json(), {"id", "status", "progress", "note"}, "progress")
+    again = agent_client.get("/api/agent/inbox").json()["items"]
+    smoke.check(
+        any(i["id"] == mention_id and i["status"] == "working" for i in again),
+        "a working mention stays in the inbox until it is finished",
+        [(i["id"], i["status"]) for i in again],
+    )
     listed = viewer.get("/api/comments", params={"run": run_slug}).json()["items"]
     mine = next((c for c in listed if c["id"] == comment["id"]), {})
     smoke.check(
@@ -1796,6 +1803,17 @@ def check_agents(
     )
     r = viewer.get(f"{base}/mentions", params={"status": "acked"})
     smoke.check(all(row["status"] == "acked" for row in r.json()["items"]), "?status= filters the history")
+    private = f"@{bridge} my private plan {tag}-XYZZY"
+    r = viewer.post("/api/comments", json={"target_type": "run", "target_id": run_slug, "body": private})
+    deleted_id = r.json()["id"]
+    smoke.status(viewer.delete(f"/api/comments/{deleted_id}"), 204, "delete a comment that mentions an agent")
+    r = admin.get(f"{base}/mentions", params={"agent": bridge})
+    gone = next((m["comment"] for m in r.json()["items"] if m["comment"]["id"] == deleted_id), {})
+    smoke.check(
+        f"{tag}-XYZZY" not in r.text and gone.get("deleted") is True and gone.get("body", "") is None,
+        "the mention history never shows a deleted comment's text",
+        gone,
+    )
     smoke.status(viewer.get(f"{base}/mentions", params={"agent": "nobody-here"}), 404, "?agent= unknown")
 
     # --- the agent's tools on /mcp

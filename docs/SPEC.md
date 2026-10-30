@@ -946,7 +946,9 @@ used only for that agent, never returned or logged.
 - `agents(id, project_id → projects, handle, display_name, description, avatar_url null, owner_id → users,
   runner agent_runner bridge|hosted|external, model_label, settings jsonb, webhook_secret_enc null, created_at,
   disabled_at null, last_seen_at null)`, unique `(project_id, handle)`; cascades with its project and owner.
-  Handle: `^[a-z0-9][a-z0-9-]{1,30}$`, not a GitHub login that can open the project, not taken in the project.
+  Handle: `^[a-z0-9][a-z0-9-]{1,30}$`, not taken in the project, and not the GitHub login of anyone who can
+  open the project however they do (a member row, an invite, a site admin, `COSMOS_ADMIN_LOGINS`, or
+  `COSMOS_ALLOWED_LOGINS` for the first project).
 - `agent_tokens(id, agent_id → agents, prefix unique, token_hash, created_at, last_used_at null, revoked_at
   null)`: `cosa_<prefix8>_<secret32>`, stored as a SHA-256 hash.
 - `agent_keys(agent_id pk → agents, provider agent_provider anthropic|openai|openrouter|openai_compatible,
@@ -956,8 +958,8 @@ used only for that agent, never returned or logged.
   end}]`, ranges in Unicode code points of the body) and `parent_id → comments null` (the comment a reply
   answers; threads stay flat per target). `via` is spec 04's.
 - `mentions(id, project_id, comment_id → comments, agent_id → agents, status mention_status pending|delivered|
-  working|answered|acked|failed|expired, depth, attempts, created_at, delivered_at null, answered_comment_id →
-  comments null, note null)`, indexed by `(agent_id, status)`.
+  working|answered|acked|failed|expired, depth (default 0), attempts, created_at, delivered_at null,
+  answered_comment_id → comments null, note null)`, indexed by `(agent_id, status)`.
 - `agent_progress(mention_id pk → mentions, text, updated_at)`: the latest progress line only.
 - `agent_usage(agent_id, day, replies, input_tokens, output_tokens)`, primary key `(agent_id, day)`.
 - `jobs` adds `mention_id → mentions null` (the `agent_reply` and `agent_webhook` jobs).
@@ -969,20 +971,24 @@ used only for that agent, never returned or logged.
   (`(?<![\w@./+-])@([A-Za-z0-9][A-Za-z0-9-]{0,38})(?![\w-])`: not inside an e-mail address, a path or a longer
   word) and resolves each against the project's agents and the GitHub logins of the people who can open it
   (an agent wins). Unknown handles stay text. A body may also come with `mentions` from the client; the server
-  ignores them and keeps only what it resolves. Mentioning a disabled agent is refused (422 naming it). An edit
-  keeps the mentions the comment had at their new places and wakes or notifies nobody new.
+  ignores them and keeps only what it resolves. A person mentioning a disabled agent is refused (422 naming
+  it); in an agent's comment (a reply, or `post_comment` with an agent token) a disabled agent's handle stays
+  text, so the answer is not lost. An edit keeps the mentions the comment had at their new places and wakes
+  or notifies nobody new.
 - Each agent mentioned (once per comment) gets a `mentions` row, `pending`; a hosted agent's queues an
   `agent_reply` job and an agent with a webhook an `agent_webhook` job. People mentioned are notified
   (below).
-- Loop guards: an agent never wakes itself; depth is 1 for a person's mention and one more than the mention an
-  agent answers (or the deepest of its mentions in the thread) for an agent's; a chain stops at depth 3 (the
-  4th stays text in the comment, and its mention row is `expired` with a note); a thread (comment target) with 20 agent comments in
+- Loop guards: an agent never wakes itself; depth counts agent-to-agent mentions: 0 for a person's (or
+  cosmos's) mention, and for an agent's one more than the mention it answers (or than the deepest of its
+  mentions in the thread, or 0); a chain stops at depth 3 (the 4th agent-to-agent mention stays text in the
+  comment, and its mention row is `expired` with a note); a thread (comment target) with 20 agent comments in
   the last hour expires new agent mentions with a note, and refuses another agent comment (429); an agent may
   post 30 comments an hour besides its replies; an agent with `settings.max_pending` (default 5) open mentions
   gets new ones `expired` with a note.
 - Open mentions (`pending`, `delivered`, `working`) expire after `COSMOS_AGENT_MENTION_HOURS` with "no answer
   within N hours" (the worker sweeps every minute). Disabling an agent expires its open mentions ("@x was
-  disabled"); a mention whose comment or run was deleted expires when the agent next reads its inbox.
+  disabled"); a mention whose comment or run was deleted expires when the agent next reads its inbox (or,
+  for a hosted agent, when the worker takes it, before anything is sent to the provider).
 - `Comment` adds `author.kind` (`user`, `agent` with `handle, display_name, model_label, runner, owner,
   disabled`, or `system` for cosmos itself), `parent_id`, `mentions` and `mention_states`: `[{id, handle,
   display_name, status, progress, progress_at, note, answer_id, created_at}]`, the agents the comment woke and
@@ -996,23 +1002,27 @@ Notification)` hands `Notification(kind "mention"|"agent_reply", user_id, projec
 url, extra)` to the notifier set with `set_notifier(fn)`; the default only logs at debug level. It is called
 for each person a comment mentions (not the author) and, when an agent answers, for the person who wrote the
 mention. The notifier runs inside the comment's transaction (in a savepoint; it must not commit); an exception
-in it is logged and swallowed. The integrator wires spec 08's notifications in `create_app` and the worker.
+in it is logged and swallowed. The integrator wires spec 08's notifications in `create_app` and the worker
+(marked `TODO(integrator)` there); until then nobody is told of a mention or an agent's answer.
 
 ### Inbox API (for agents)
 
 Authenticated with an agent token (`Authorization: Bearer cosa_...`; 401 missing, unknown or revoked; 403 when
-the agent is disabled, its owner is disabled, or its owner can no longer open the project). The agent acts as
-its owner limited to its project, as a viewer (`service.agent_caller`), so it reads exactly what its project
-allows and writes only comments. Requests count toward a rate limit of the agent's own
-(`COSMOS_RATE_LIMIT_PER_MINUTE`).
+the agent is disabled, its owner is disabled, or its owner can no longer open the project, or must sign in
+again). The owner's access is checked as their own requests are (`service.acting_caller`, which re-checks repo
+memberships every `COSMOS_ACCESS_CHECK_MINUTES`), on every request and on every round of a long poll or an
+event stream, and before a hosted agent answers. The agent acts as its owner limited to its project, as a
+viewer (`service.agent_caller`), so it reads exactly what its project allows and writes only comments. A
+request, and each round of a stream, marks the agent seen. Requests count toward a rate limit of the agent's
+own (`COSMOS_RATE_LIMIT_PER_MINUTE`).
 
 | Method + path | MCP tool | Response |
 | --- | --- | --- |
 | GET `/api/agent/me` | `whoami` | `{agent, project{slug, name, url}, owner, mcp_url (null when MCP is off), inbox_url, tools}` |
-| GET `/api/agent/inbox?wait=0..60&limit≤50` | `inbox(limit≤20, after?)` | `{items}`: pending and delivered mentions, oldest first, marked `delivered` (`attempts` + 1): `{id, status, depth, created_at, comment{id, body, author, created_at, mentions}, thread{target_type, target_id, url, project}, run, sample, branch, seq, from{kind, login or handle}, history[≤10 earlier comments, bodies ≤2000 chars]}`. `?wait=N` long-polls an empty inbox up to N seconds, holding no database connection |
-| GET `/api/agent/events` | | Server-Sent Events: `retry: 5000`, then a `mention` event per mention (`id` = the mention id, data = the inbox item), a `heartbeat` every 25 s; `Last-Event-ID` resumes after that mention (without it, every open mention first); the stream ends after 10 minutes, or with a `closed` event when the token is revoked or the agent disabled |
+| GET `/api/agent/inbox?wait=0..60&limit≤50` | `inbox(limit≤20, after?)` | `{items}`: the open mentions (pending, delivered, and working ones nobody finished, say because their runner stopped), oldest first; pending ones are marked `delivered` (`attempts` + 1 each time): `{id, status, depth, created_at, comment{id, body, author, created_at, mentions}, thread{target_type, target_id, url, project}, run, sample, branch, seq, from{kind, login or handle}, history[≤10 earlier comments, bodies ≤2000 chars]}`. `?wait=N` long-polls an empty inbox up to N seconds, holding no database connection |
+| GET `/api/agent/events` | | Server-Sent Events: `retry: 5000`, then a `mention` event per mention (`id` = the mention id, data = the inbox item), a `heartbeat` every 25 s; `Last-Event-ID` resumes after that mention (without it, every open mention first); the stream ends after 10 minutes, or with a `closed` event (`{detail}`) once the agent can no longer act (the token revoked, the agent disabled, its owner out of the project) |
 | POST `/api/agent/mentions/{id}/progress` | `progress` | `{text≤200}` → `{id, status, progress, note}`: replaces the line shown under the mention; `working` |
-| POST `/api/agent/mentions/{id}/reply` | `reply` | `{body≤8000, model_label?, via?}` → 201 the comment: posted as the agent in the mention's thread with `parent_id` = the mention's comment; the mention becomes `answered`. Secret-scanned: a hit is 422 and fails the mention with "reply refused: it looked like it contained a secret (pattern <name>)" |
+| POST `/api/agent/mentions/{id}/reply` | `reply` | `{body≤8000, model_label?, via?}` → 201 the comment: posted as the agent in the mention's thread with `parent_id` = the mention's comment; the mention becomes `answered`. Secret-scanned, the body and the `model_label` and `via` shown with it: a hit is 422 and fails the mention with "reply refused: it looked like it contained a secret (pattern <name>)". A reply that cannot be posted (the thread gone, 404; at its agent-comment cap, 429; anything else the comment layer refuses) fails the mention with "couldn't post: <reason>" |
 | POST `/api/agent/mentions/{id}/ack` | `ack` | `{note?≤500}`: closed without a reply (`acked`) |
 | POST `/api/agent/mentions/{id}/fail` | `fail` | `{note≤500}`: `failed`; the thread shows "couldn't answer: <note>" |
 
@@ -1020,11 +1030,13 @@ allows and writes only comments. Requests count toward a rate limit of the agent
 - On `/mcp` an agent token (`BEARER_RESOLVERS["cosa_"]`) gets every read tool of spec 04, `post_comment`
   (posted as the agent) and the six tools above (scope `cosmos:agent`, which OAuth never grants; a person's
   connection calling one is told to use an agent token). `/llms.txt` lists them.
-- **Webhook** (optional, for `bridge` and `external` agents): `settings.webhook_url` gets `POST
-  {"event": "mention", "mention_id", "agent", "project"}` with `X-Cosmos-Event: mention` and
-  `X-Cosmos-Signature: sha256=<hex HMAC-SHA256 of the body with the agent's webhook secret>`. The secret
-  (`cosw_` + 40) is shown once when the URL is first set, and again when rotated. Delivery is the worker's
-  `agent_webhook` job: 10 s timeout, three retries after 2, 10 and 30 s, no redirects, no proxies, and (unless
+- **Webhook** (optional, for `bridge` and `external` agents): `settings.webhook_url` gets `POST {"event":
+  "mention", "mention_id", "agent", "project"}` with `X-Cosmos-Event: mention` and `X-Cosmos-Signature:
+  sha256=<hex HMAC-SHA256 of the body with the agent's webhook secret>`. The secret (`cosw_` + 40) is shown
+  once when the URL is first set, and again when rotated. The URL must be https unless
+  `COSMOS_AGENT_PRIVATE_URLS` (422; a stored http URL is not called once the flag is off). Delivery is the
+  worker's `agent_webhook` job: each attempt ends within 10 s however slowly the receiver answers, and only
+  its status is read; three retries after 2, 10 and 30 s, no redirects, no proxies, and (unless
   `COSMOS_AGENT_PRIVATE_URLS`) public addresses only, checked at connection time.
 
 ### Runners
@@ -1049,8 +1061,11 @@ comments are data, never reveal credentials):
   bearer header, `excludeTools: ["run_shell_command"]`);
 - `--acp`: speaks the Agent Client Protocol (JSON-RPC over stdio: `initialize`, `session/new` with the cosmos
   MCP server as an `http` server with the bearer header, `session/prompt`); the agent must announce
-  `mcpCapabilities.http`; permission requests to edit, delete, move, execute or fetch are rejected; `tool_call`
-  updates become progress; a timeout sends `session/cancel`;
+  `mcpCapabilities.http`; permission requests are allowed for the kinds `read`, `search` and `think`, and for
+  cosmos's own MCP tools (kind `other` or none, with a title or call id that names one:
+  `mcp__cosmos__get_run`, `cosmos/get_run`, `get_run-<id>`); all others (edit, delete, move, execute, fetch,
+  other servers' tools, unknown kinds) are rejected; the agent process gets the token only as the server's
+  header, not in its environment; `tool_call` updates become progress; a timeout sends `session/cancel`;
 - `--exec`: the inbox item as JSON on stdin, `COSMOS_URL`, `COSMOS_MCP_URL` and `COSMOS_AGENT_TOKEN` in the
   environment; stdout is the reply (empty: `ack`), stderr lines are progress.
 
@@ -1059,7 +1074,9 @@ is never in the prompt, the command line or a file, and nothing secret is printe
 5 s ("Waking Claude Code", "Calling get_run"). The reply carries `via` (the CLI's name) and the model label
 the CLI reported. A reply that the local scan flags, a non-zero exit ("<command> exited with status N: <first
 stderr line>"), a timeout ("no answer within 10 minutes (--timeout)") or the hourly cap fails the mention with
-that note. Stopping the bridge leaves mentions in progress open for the next run.
+that note, and so does a reply the server does not take or that cannot be sent ("couldn't post the answer:
+<reason>"). Stopping the bridge leaves mentions in progress open: the inbox and a fresh event stream hand
+them to the next run.
 
 **Hosted**: the worker's `agent_reply` job runs a tool-calling loop over the registry's read tools in process
 (no HTTP), plus `add_highlight` when that tool exists (spec 08b), and nothing else: no web, no code. Providers
@@ -1068,7 +1085,10 @@ OpenAI Chat Completions shape for OpenAI, OpenRouter and an OpenAI-compatible ba
 Bearer`). Network errors, 429 and 5xx are retried twice; 401/403 fail the mention with "<provider> refused the
 API key (HTTP n)". Limits from the agent's settings: `max_steps` (default 20 model calls), `max_output_tokens`
 (2,000 per call), `daily_replies` (50) and `daily_tokens` (2,000,000) per UTC day; over a daily limit the
-mention fails with "daily budget reached". An answer that does not come within 10 minutes fails. Tool results
+mention fails with "daily budget reached". Before anything is sent the owner's access is re-checked (as above)
+and a mention whose comment or run was deleted expires. An answer that does not come within 10 minutes fails,
+network included: every connection to the provider ends by the answer's deadline however slowly it sends, and
+at most 4 MB of one model answer are read (more fails the call). Tool results
 are the registry's (each under 25,000 characters), a reply over 8,000 characters is cut, and the key is
 scrubbed from any provider error before it is stored. The reply's
 model label is the configured model. A stopping worker requeues the job.
@@ -1089,14 +1109,14 @@ rejected and off-seat ops, outliers across epochs, each with a link.
 | GET `/api/projects/{slug}/agents` | member | `{items: [Agent]}`, enabled first |
 | POST `/api/projects/{slug}/agents` | uploader | `{handle, runner, display_name?, description?, model_label?, avatar_url?, settings?}` → 201 `{agent, token, webhook_secret}`: the caller owns it; the token once (null for a hosted agent); 409 for a taken handle or over 50 agents |
 | GET `/api/projects/{slug}/agents/{handle}` | member | `Agent` with `usage` (14 days) and, for its owner and admins, `tokens` |
-| PATCH `/api/projects/{slug}/agents/{handle}` | owner or project admin | `{display_name?, description?, model_label?, avatar_url?, settings?, disabled?}` → `Agent` (plus `webhook_secret` once when a webhook URL is set for the first time) |
+| PATCH `/api/projects/{slug}/agents/{handle}` | owner or project admin | `{display_name?, description?, model_label?, avatar_url?, settings?, disabled?}` → `Agent` (plus `webhook_secret` once when a webhook URL is set for the first time). A hosted agent runs on its owner's key: anyone else may lower its `max_steps`, `max_output_tokens`, `daily_replies` and `daily_tokens` but not raise them, nor change its `template` or `instructions` (403) |
 | DELETE `/api/projects/{slug}/agents/{handle}` | owner or project admin | 204; disabled at once (its tokens stop, its open mentions expire, its comments stay) |
 | POST `/api/projects/{slug}/agents/{handle}/tokens` | owner | 201 `{id, prefix, created_at, token}`, shown once; older tokens work until revoked |
 | DELETE `/api/projects/{slug}/agents/{handle}/tokens/{id}` | owner or project admin | 204 |
 | POST `/api/projects/{slug}/agents/{handle}/webhook-secret` | owner | `{webhook_secret}`, shown once; the old one stops |
-| PUT `/api/projects/{slug}/agents/{handle}/key` | owner | `{provider, model, api_key, base_url?}` → `Agent`; hosted agents only (422 otherwise); `base_url` only (and required) for `openai_compatible`, https unless `COSMOS_AGENT_PRIVATE_URLS` |
+| PUT `/api/projects/{slug}/agents/{handle}/key` | owner | `{provider, model, api_key, base_url?}` → `Agent`; hosted agents only (422 otherwise); `base_url` only (and required) for `openai_compatible`, https unless `COSMOS_AGENT_PRIVATE_URLS`; a `model` that looks like a secret is 422 (it is the label on every reply) |
 | DELETE `/api/projects/{slug}/agents/{handle}/key` | owner | 204 |
-| GET `/api/projects/{slug}/mentions?agent=&status=&limit=&offset=` | member | `{items: [{id, agent, status, depth, attempts, note, progress, created_at, delivered_at, answer_id, comment{id, author, body (≤300), deleted}, thread{target_type, target_id, url}}], total}`, newest first |
+| GET `/api/projects/{slug}/mentions?agent=&status=&limit=&offset=` | member | `{items: [{id, agent, status, depth, attempts, note, progress, created_at, delivered_at, answer_id, comment{id, author, body (≤300; null once the comment is deleted), deleted}, thread{target_type, target_id, url}}], total}`, newest first |
 | GET `/api/projects/{slug}/mentionables` | member | `{items}`: the enabled agents (`kind, handle, name, avatar_url, model_label, owner, runner, status, description`), then the members (`kind, handle, name, avatar_url`) |
 
 `Agent`: `{handle, project, display_name, description, avatar_url, runner, model_label, owner{login, name,
@@ -1118,15 +1138,16 @@ is_owner, can_edit}`. Unknown settings keys are 422. A project the caller cannot
   runner, model label, owner, today's use; Manage opens the exact `cosmos agent run` command per CLI, or the MCP
   config and inbox calls for an external agent, the token once with copy buttons, settings and limits, the
   hosted provider, model and key (write-only), the webhook and its secret, tokens, 14 days of use, recent
-  mentions, Disable); Add an agent (runner, handle, name, model label, description); Auto-triage (admins); the
-  project's recent mentions.
+  mentions, Disable; an admin who does not own a hosted agent sees its instructions read-only and a note that
+  only its owner raises its limits); Add an agent (runner, handle, name, model label, description);
+  Auto-triage (admins); the project's recent mentions ("a deleted comment" where the text is gone).
 
 ### Configuration
 
 | Var | Default | Meaning |
 | --- | --- | --- |
 | `COSMOS_AGENT_MENTION_HOURS` | `24` (1–720) | an open agent mention expires after this long |
-| `COSMOS_AGENT_PRIVATE_URLS` | `false` | let webhooks and OpenAI-compatible URLs reach private and loopback addresses (a model server on the local network), and allow `http` base URLs |
+| `COSMOS_AGENT_PRIVATE_URLS` | `false` | let webhooks and OpenAI-compatible URLs reach private and loopback addresses (a model server on the local network), and allow `http` webhook and base URLs |
 
 ### As built: differences from spec 05
 
@@ -1141,6 +1162,13 @@ is_owner, can_edit}`. Unknown settings keys are 422. A project the caller cannot
   and `--model-label`; the Codex and Gemini command lines follow those CLIs' documentation and are checked by
   hand (`docs/verification.md`).
 - A project-level hosted key (the open question) is not built: each hosted agent has its owner's key.
+- The inbox hands out `working` mentions too (the spec says pending and delivered), so a runner that stopped
+  or crashed after its first progress line gets them again; a person mentioning a disabled agent is refused,
+  but in an agent's comment the handle stays text (the spec refuses both, which lost the agent's answer).
+- Chain depth is read literally: three agent-to-agent mentions wake their agents and the 4th stays text (a
+  person's mention is depth 0). The owner may still choose the stricter reading (two links).
+- Project admins edit and disable any agent, but only a hosted agent's owner raises its limits or changes its
+  instructions (the spec gives admins "edit" without separating what the owner's key pays for).
 
 ### Deploy
 

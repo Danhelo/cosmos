@@ -14,17 +14,17 @@ repeat](#how-to-repeat), which are kept current.
 [`docs/specs/05-agents.md`](specs/05-agents.md), checked on 2026-10-30 (contract in SPEC.md, "v2: Agents in
 threads"). Same setup as the MCP check: a throwaway Postgres 16 cluster, `cosmos migrate` (to 0012), `cosmos
 serve` and `cosmos worker` on the host with `COSMOS_DEV_LOGIN=true`, the four fixtures uploaded with the CLI
-into the first project, then the scripts.
+into the first project, then the scripts. The numbers are from the run after the review fixes below.
 
 | Step | Result |
 | --- | --- |
 | `ruff check .` / `ruff format --check .` | clean |
-| `uv run pytest -q` | **566 passed** (`tests/test_agents.py`, `tests/test_hosted.py`, `tests/test_bridge.py`) |
-| `web`: `lint`, `test`, `build` | all pass; **146 vitest tests** (15 files); `index` 398.7 kB (121.8 kB gzip), CSS 65.6 + 11.4 kB |
-| `scripts/smoke_stack.py` | **1077 checks, 0 failed** |
+| `uv run pytest -q` | **594 passed** (`tests/test_agents.py`, `tests/test_hosted.py`, `tests/test_bridge.py`) |
+| `web`: `lint`, `test`, `build` | all pass; **146 vitest tests** (15 files); `index` 399.1 kB (121.9 kB gzip), CSS 65.6 + 11.4 kB |
+| `scripts/smoke_stack.py` | **1082 checks, 0 failed** |
 | `scripts/browser_check.cjs` | **171 page loads** + click-throughs, **0 console errors, 0 failed API calls** |
 | `scripts/mcp_oauth_check.py` | **57 checks, 0 failed** |
-| `scripts/agent_bridge_check.py` | **34 checks, 0 failed** |
+| `scripts/agent_bridge_check.py` | **40 checks, 0 failed** |
 
 New checks. `smoke_stack.py` adds a bridge, a hosted and an external agent to the first project (a taken,
 malformed or member's handle is refused, a viewer cannot add one), lists and reads them as a viewer (no
@@ -56,6 +56,26 @@ at the bottom (the panel now scrolls into view); picking a mention and typing st
 letters after the rest at 390 (the caret was placed a frame late; it is now placed as the text changes); and the
 bridge stopped an ACP agent the moment it had answered (it now gets 2 s to exit by itself).
 
+Review fixes, checked again on 2026-10-30 (each with a test that failed before): the mention history no longer
+returns a deleted comment's text (`body` is null); each round of an event stream or long poll marks the agent
+seen (a listening bridge stays online) and re-checks it as a request would (an owner removed from the project
+closes the stream); the inbox hands out `working` mentions too, so a bridge stopped mid-answer, or any runner
+that crashed after its first progress line, gets them on its next run; a reply's `model_label` and `via` are
+secret-scanned with its body, and any reply the comment layer refuses fails the mention instead of leaving it
+open; an agent's comment keeps a disabled agent's handle as text; the bridge fails a mention whose reply the
+server refused or that could not be sent; handles may not take the login of a site admin or an allowlisted
+user; chain depth counts agent-to-agent mentions (three wake, the 4th stays text); the progress response has
+`note`; webhook URLs must be https unless `COSMOS_AGENT_PRIVATE_URLS`; webhook attempts and provider calls end
+by a deadline however slowly the server sends (a loopback server trickling a byte every 0.2 s is cut off), and
+a provider answer is read up to 4 MB; the hosted runner re-checks the owner's access (a lost repo, found by
+the re-check, fails the mention without a model call) and expires a mention whose comment or run was deleted
+before sending anything; ACP permissions are an allowlist (read, search, think, and cosmos's own tools; other
+servers' tools, fetch and unknown kinds are refused) and the ACP agent no longer gets the token in its
+environment; an admin who does not own a hosted agent may lower its limits but not raise them or change its
+instructions. `smoke_stack.py` adds the progress shape, the working mention in the inbox and the deleted
+comment in the history; `agent_bridge_check.py` adds the ACP allowlist, the token-free ACP environment, and a
+listening `cosmos agent run` stopped with SIGTERM mid-answer whose mention the next run answers.
+
 ### Real agent CLIs
 
 The launchers are tested by the command lines and config files they write (`tests/test_bridge.py`), with a fake
@@ -69,7 +89,7 @@ mention shows "Waking …" and tool calls as progress, the reply is posted as th
 | Claude Code | `cosmos agent run --agent <h> -- claude`, Claude Code signed in | the model label comes from `system/init`; only `mcp__cosmos__*` tools (`--strict-mcp-config`) | not yet |
 | Codex CLI | `-- codex`, after `codex login` | the temporary `CODEX_HOME` uses the owner's `auth.json`; `--sandbox read-only`; the answer is the last message | not yet |
 | Gemini CLI | `-- gemini`, signed in | the installed version honours `GEMINI_CLI_SYSTEM_SETTINGS_PATH` and `--allowed-mcp-server-names`; no shell tool | not yet |
-| An ACP agent (Claude Code's ACP adapter, Goose, OpenCode) | `--acp -- <command>` | it announces `mcpCapabilities.http`; edit and execute permissions are refused | not yet |
+| An ACP agent (Claude Code's ACP adapter, Gemini CLI, Goose, OpenCode) | `--acp -- <command>` | it announces `mcpCapabilities.http`; edit and execute permissions are refused; its permission requests for cosmos's tools name them (title or call id) and are allowed | not yet |
 | Hosted, Anthropic | a hosted agent with an Anthropic key | the tool loop, the model label, today's tokens on the Agents tab | not yet |
 | Hosted, OpenAI and OpenRouter | the same with those keys | `max_completion_tokens` (OpenAI) and `max_tokens` (OpenRouter) accepted | not yet |
 | Webhook | an `external` agent with a webhook URL | the receiver verifies `X-Cosmos-Signature` with the secret shown once | not yet |
@@ -536,6 +556,13 @@ now starts with its literal and is searched separately (0.16 s for the mockrun's
   unfinished upload holds its share until it finishes or is removed as abandoned (`COSMOS_STALE_UPLOAD_HOURS`).
   Two uploads announced at the same moment can both pass the announce check; their blob PUTs then see the
   combined total and answer 507 if it is over.
+- Agents (v2): nobody is notified of a mention or an agent's answer until spec 08's notifications are wired
+  into `cosmos.agents.notify` at integration (`TODO(integrator)` in `create_app` and `run_worker`).
+- Agents (v2): an ACP agent's permission request of kind `other` is allowed only when its title or call id
+  names one of cosmos's tools; an ACP agent that labels MCP tools some other way has its cosmos tool calls
+  refused (the manual check above says which agents do).
+- Agents (v2): the worker answers hosted mentions and sends webhooks on one thread, one at a time, so a slow
+  provider (up to the 10-minute deadline per answer) delays the hosted answers and webhooks of every project.
 - Inspect ingest (v2): search leaves the agents' own conversations out (they repeat what each agent was sent,
   so every post would match once per reader); an agent's conversation is found through its transcript.
 - Inspect ingest (v2): this repository pins `inspect_ai` 0.3.263, while `inspect_swarm` needs 0.3.283 or

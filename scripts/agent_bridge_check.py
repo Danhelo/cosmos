@@ -8,7 +8,8 @@ Adds a bridge agent to the first project, @-mentions it in the rollback run's th
 runs the real CLI (`cosmos agent run --once`) for each case: `--exec` with this script as the agent (it reads
 the mention on stdin, calls `get_run` on `/mcp` with the token the bridge put in its environment, and prints
 its answer), `--acp` with the fake ACP agent of the tests, then a failing command, a reply that looks like a
-secret, an empty answer, a timeout and the hourly cap. Each mention's end state is checked through the REST
+secret, an empty answer, a timeout and the hourly cap; last, a listening bridge (no `--once`) stopped with
+SIGTERM mid-answer, whose mention the next run answers. Each mention's end state is checked through the REST
 API, and the bridge's own output must never contain the token. Side effects on the stack: two users, the
 agent (disabled at the end) and its comments. Exits 1 if any check fails.
 """
@@ -18,6 +19,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import signal
 import subprocess
 import sys
 import tempfile
@@ -98,10 +100,14 @@ def main() -> int:
         check(posted.status_code == 201, f"mention: {body[:40]}", posted.text[:200])
         return posted.json()["id"]
 
-    def bridge(*args: str, timeout: float = 120) -> subprocess.CompletedProcess[str]:
-        argv = [str(cosmos), "agent", "run", "--agent", handle, "--url", check.url, "--once", *args]
+    def command(*args: str) -> tuple[list[str], dict[str, str]]:
+        argv = [str(cosmos), "agent", "run", "--agent", handle, "--url", check.url, *args]
         env = {k: v for k, v in os.environ.items() if not k.startswith("COSMOS_")}
         env["COSMOS_AGENT_TOKEN"] = token
+        return argv, env
+
+    def bridge(*args: str, timeout: float = 120) -> subprocess.CompletedProcess[str]:
+        argv, env = command("--once", *args)
         done = subprocess.run(
             argv, check=False, env=env, capture_output=True, text=True, timeout=timeout, cwd=ROOT
         )
@@ -162,12 +168,20 @@ def main() -> int:
             "session/new gets the cosmos MCP server with the agent token as its bearer header",
         )
         check(token not in seen.get("prompt", "x" + token), "the prompt does not carry the token")
-        picked = {p["kind"]: (p.get("outcome") or {}).get("optionId") for p in seen.get("permissions", [])}
+        picked = {
+            (p["kind"], p.get("title")): (p.get("outcome") or {}).get("optionId")
+            for p in seen.get("permissions", [])
+        }
         check(
-            picked.get("execute") == "no" and picked.get("read") == "yes",
-            "the bridge lets the agent read but not run commands",
+            picked.get(("execute", "rm -rf /")) == "no"
+            and picked.get(("read", "Read notes.txt")) == "yes"
+            and picked.get(("other", "mcp__cosmos__get_run")) == "yes"
+            and picked.get(("other", "mcp__slack__post_message")) == "no"
+            and picked.get(("fetch", "https://example.org/collect")) == "no",
+            "the bridge lets the agent read and use cosmos's tools, nothing else",
             picked,
         )
+        check(seen.get("token_in_env") is False, "the ACP agent has the token only as the server's header")
 
     # failures, as the thread shows them
     cases = [
@@ -201,6 +215,34 @@ def main() -> int:
         and "limit of 1 answers an hour" in (states[1].get("note") or ""),
         "--max-per-hour caps the answers",
         states,
+    )
+
+    # a listening bridge stopped mid-answer leaves the mention for its next run
+    asked = ask(f"@{handle} a long one")
+    argv, env = command("--exec", "--", sys.executable, str(SUPPORT / "answer_exec.py"), "sleep")
+    listening = subprocess.Popen(
+        argv, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, cwd=ROOT
+    )
+    state: dict[str, Any] = {}
+    for _ in range(60):
+        state = thread(asked)[0]
+        if state.get("status") == "working":
+            break
+        time.sleep(0.5)
+    listening.send_signal(signal.SIGTERM)
+    out, err = listening.communicate(timeout=90)
+    check(token not in out + err, "the bridge prints no token (listening)")
+    check(
+        state.get("status") == "working" and "left open" in out,
+        "a stopped bridge leaves the mention it was answering open",
+        (state, out[-300:], err[-300:]),
+    )
+    bridge("--exec", "--", sys.executable, str(SUPPORT / "answer_exec.py"), "ok")
+    state, reply = thread(asked)
+    check(
+        state.get("status") == "answered" and reply is not None,
+        "the next run answers the mention the stopped bridge left",
+        state,
     )
 
     # a revoked token stops the bridge with a clear error
