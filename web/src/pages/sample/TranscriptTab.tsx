@@ -29,7 +29,7 @@ import { defaultBranch } from "../../lib/tree";
 import { CommentPanel, MessageCommentButton } from "./CommentPanel";
 import { HighlightMargin, HighlightsBlock, MessageHighlightButton, readSelection, SelectionHighlighter, toDialogDraft } from "./Highlights";
 import { useRail, type RailTab } from "./rail";
-import { DetailsPanel, SideRail, StatusDot } from "./SideRail";
+import { DetailsPanel, SideRail, StatusDot, type BranchFacts } from "./SideRail";
 
 /** Above this many entries the Agent picker is a select instead of a row of pills. */
 const MAX_PILLS = 7;
@@ -284,28 +284,35 @@ function AgentChips({ views, current, onPick }: { views: TranscriptView[]; curre
   );
 }
 
-/** Phones and narrow windows: one line of health (when the sample is not clean) and the rail's two buttons. */
-function RailBar({ sample, notes, onOpen }: { sample: SampleDetail; notes: number | null; onOpen: (tab: RailTab, target?: string) => void }) {
+/** Phones: one line of health over the transcript when the sample is not clean (the outcome strip leaves its
+ * health out there); it opens the Details tab at the health. */
+function HealthBanner({ sample, onOpen }: { sample: SampleDetail; onOpen: (tab: RailTab, target?: string) => void }) {
   const health = sample.health;
-  const flags = health && health.level !== "clean" ? orderFlags(health.flags, health.severity) : [];
+  if (!health || health.level === "clean") return null;
+  const flags = orderFlags(health.flags, health.severity);
   return (
-    <div className="rail-bar">
-      {health && health.level !== "clean" ? (
-        <button type="button" className={`health-banner health-banner-${health.level}`} onClick={() => onOpen("details", "sample-health")} title="Show the sample's health">
-          <HealthIcon level={health.level} size={14} />
-          <span className="health-banner-text">
-            <strong>{health.level}</strong>
-            {flags.length ? (
-              <>
-                {": "}
-                {flags.map(([name, count]) => `${flagInfo(name).label}${count > 1 ? ` ×${count}` : ""}`).join(", ")}
-              </>
-            ) : null}
-          </span>
-        </button>
-      ) : (
-        <span className="push" />
-      )}
+    <div className="rail-bar rail-banner">
+      <button type="button" className={`health-banner health-banner-${health.level}`} aria-haspopup="dialog" onClick={() => onOpen("details", "sample-health")} title="Show the sample's health">
+        <HealthIcon level={health.level} size={14} />
+        <span className="health-banner-text">
+          <strong>{health.level}</strong>
+          {flags.length ? (
+            <>
+              {": "}
+              {flags.map(([name, count]) => `${flagInfo(name).label}${count > 1 ? ` ×${count}` : ""}`).join(", ")}
+            </>
+          ) : null}
+        </span>
+      </button>
+    </div>
+  );
+}
+
+/** Below 1100px the rail's two tabs open in a sheet: Notes (n) and Details, at the toolbar's end on narrow
+ * windows, and on phones in a bar that stays at the bottom of the screen, under the thumb. */
+function RailButtons({ notes, onOpen, dock }: { notes: number | null; onOpen: (tab: RailTab, target?: string) => void; dock: boolean }) {
+  return (
+    <div className={`rail-bar${dock ? " rail-dock" : ""}`} role={dock ? "group" : undefined} aria-label={dock ? "Notes and details" : undefined}>
       {notes !== null ? (
         <Button size="sm" icon="comment" className="rail-open" aria-haspopup="dialog" onClick={() => onOpen("notes")}>
           {notes ? `Notes (${notes})` : "Notes"}
@@ -518,6 +525,15 @@ export function TranscriptTab({ sample }: { sample: SampleDetail }) {
   useEffect(() => {
     if (wide) setSheetOpen(false);
   }, [wide]);
+  // A link in the sheet that goes somewhere in the sample (an op's moment, another branch) changes the URL:
+  // the sheet closes, so the moment is not left behind it.
+  const where = `${location.search}${location.hash}`;
+  const lastWhere = useRef(where);
+  useEffect(() => {
+    if (lastWhere.current === where) return;
+    lastWhere.current = where;
+    setSheetOpen(false);
+  }, [where]);
   const showThread = useCallback(
     (thread: Thread) => {
       setOpened({ branch: branchKey, thread });
@@ -577,9 +593,11 @@ export function TranscriptTab({ sample }: { sample: SampleDetail }) {
   const transcriptRef = useRef<HTMLDivElement>(null);
   const contentOf = useCallback((seq: number) => bySeq.get(seq)?.content, [bySeq]);
   const [dialog, setDialog] = useState<{ draft?: HighlightDraft; editing?: Highlight } | null>(null);
+  // where a highlight or a share link is, in words: release_team / l1 / epoch 1 · branch-1
+  const samplePlace = `${sample.scenario} / ${sample.condition} / epoch ${sample.epoch}`;
   const place = useCallback(
-    (d: Pick<SelectionDraft, "seqFrom" | "seqTo">) => `${sample.scenario} / ${sample.condition} / epoch ${sample.epoch} · ${branchKey} ${seqLabel({ seq_from: d.seqFrom, seq_to: d.seqTo })}`,
-    [sample.scenario, sample.condition, sample.epoch, branchKey],
+    (d: Pick<SelectionDraft, "seqFrom" | "seqTo">) => `${samplePlace} · ${branchKey} ${seqLabel({ seq_from: d.seqFrom, seq_to: d.seqTo })}`,
+    [samplePlace, branchKey],
   );
   const highlightSelection = useCallback((draft: SelectionDraft) => setDialog({ draft: toDialogDraft(sample.id, branchKey, place(draft), draft) }), [sample.id, branchKey, place]);
   /** A message's highlight button: the text selected in it, else the whole message (or messages to `last`). */
@@ -796,6 +814,20 @@ export function TranscriptTab({ sample }: { sample: SampleDetail }) {
       </div>
     ) : null;
   const notesCount = showComments || writes ? commentCount + highlightsCount : null;
+  const applied = ownOps.filter((i) => i.outcome === "applied").length;
+  const rejected = ownOps.length - applied;
+  // the branch being read, in Details: phones leave the branch strip's counts out
+  const branchFacts: BranchFacts | null = branch
+    ? {
+        key: branch.key,
+        status: sample.branches.length > 1 ? branch.status : null,
+        messages: loaded ? loaded.messages.total : null,
+        agent,
+        ops: loaded && audited && !agent ? { applied, rejected } : null,
+        auditorTurns: loaded && audited && !agent ? events.auditor_turns.length : null,
+        ended: branch.reason ?? null,
+      }
+    : null;
   const rail = (inSheet: boolean) => (
     <SideRail
       id={inSheet ? "sample-sheet" : "sample-rail"}
@@ -803,30 +835,54 @@ export function TranscriptTab({ sample }: { sample: SampleDetail }) {
       onTab={setRailTab}
       notes={notes(inSheet)}
       notesCount={notesCount ?? undefined}
-      details={<DetailsPanel sample={sample} seat={seat} legendSource={messages?.items ?? []} wide={!inSheet} onAgent={views.length ? (name) => (hideSheet(), openAgent(name)) : undefined} />}
+      details={
+        <DetailsPanel
+          sample={sample}
+          seat={seat}
+          legendSource={messages?.items ?? []}
+          wide={!inSheet}
+          branchFacts={branchFacts}
+          onAgent={views.length ? (name) => (hideSheet(), openAgent(name)) : undefined}
+          onLeave={inSheet ? hideSheet : undefined}
+        />
+      }
     />
   );
 
   // The sticky toolbar's height, for what sits under it (the range bar, a message scrolled to): it wraps on
-  // narrower windows.
+  // narrower windows, and a toolbar with no controls stays in place on phones (nothing under it then).
   const layoutRef = useRef<HTMLDivElement>(null);
   const toolbarRef = useRef<HTMLDivElement>(null);
   // the modes of the View control: Orbit's channel posts, the model chat, one agent's own conversation
   const modes: ViewMode[] = views.length ? [...(channels ? (["channel"] as const) : []), "chat", "agent"] : channels ? ["channel", "chat"] : [];
+  // A plain transcript (one branch, one view, no auditor): no controls, so the toolbar carries its count.
+  const plain = sample.branches.length < 2 && !modes.length && !(kind !== "agent" && audited);
+  // What sticks under the page's top: the top bar where it stays on screen (--reading-top: its height, or 0
+  // where it scrolls away), then the toolbar (--toolbar-h: 0 where it scrolls away).
   useLayoutEffect(() => {
     const layout = layoutRef.current;
     const toolbar = toolbarRef.current;
     if (!layout || !toolbar) return;
-    const measure = () => layout.style.setProperty("--toolbar-h", `${Math.ceil(toolbar.getBoundingClientRect().height)}px`);
+    const topbar = document.querySelector<HTMLElement>("header.topbar");
+    const stays = (el: Element) => ["sticky", "fixed"].includes(getComputedStyle(el).position);
+    const measure = () => {
+      if (topbar) layout.style.setProperty("--reading-top", stays(topbar) ? `${Math.ceil(topbar.getBoundingClientRect().height)}px` : "0px");
+      layout.style.setProperty("--toolbar-h", stays(toolbar) ? `${Math.ceil(toolbar.getBoundingClientRect().height)}px` : "0px");
+    };
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(toolbar);
-    return () => observer.disconnect();
-  }, []);
+    if (topbar) observer.observe(topbar);
+    window.addEventListener("resize", measure);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", measure);
+    };
+  }, [plain, narrow]);
 
-  const applied = ownOps.filter((i) => i.outcome === "applied").length;
-  const rejected = ownOps.length - applied;
   const pickMode = (mode: ViewMode) => {
+    // the view showing already: nothing to do (One agent keeps its agent)
+    if (mode === kind) return;
     if (mode !== "agent") return setParam({ kind: mode, agent: null });
     const agents = views.filter((v) => v.kind === "agent");
     const first = agents.find((v) => v.answer) ?? agents[0];
@@ -846,10 +902,36 @@ export function TranscriptTab({ sample }: { sample: SampleDetail }) {
       </>
     ) : null;
 
+  // the branch's size, and on an audited branch its own ops and the auditor's turns
+  const counts = !loaded ? null : agent ? (
+    <>
+      {plural(loaded.messages.total, "message")} in <span className="mono">{agent}</span>&apos;s own conversation
+    </>
+  ) : !audited ? (
+    plural(loaded.messages.total, "message")
+  ) : (
+    <>
+      {plural(loaded.messages.total, "message")} · ops <Counts applied={applied} rejected={rejected} /> · {plural(events.auditor_turns.length, "auditor turn")}
+      {replayedOps ? (
+        <>
+          {" · "}
+          <button type="button" className="link-button" aria-pressed={showReplayed} onClick={() => setParam({ replayed: showReplayed ? null : "1" }, { keepHash: true })}>
+            {showReplayed ? `hide ${plural(replayedOps, "replayed op")}` : `+${plural(replayedOps, "replayed op")} hidden (show)`}
+          </button>
+        </>
+      ) : null}
+    </>
+  );
+  const shareBranch = !share && sample.project && sample.branches.length > 1;
+  // The strip under the toolbar: where the branch forked, why it ended, a shared range, its child branches, its
+  // counts (in the toolbar when that has nothing else; left out on phones, where Details has them) and Share
+  // branch. With one branch and nothing of that to say, there is no strip.
+  const strip = Boolean(branch) && (sample.branches.length > 1 || Boolean(branch?.reason) || Boolean(sharedRange) || (!narrow && !plain));
+
   return (
     <div className="transcript-layout" ref={layoutRef}>
       <div className="transcript-main" ref={transcriptRef}>
-        <div className="transcript-toolbar" role="group" aria-label="Transcript options" ref={toolbarRef}>
+        <div className={`transcript-toolbar${plain ? " transcript-toolbar-plain" : ""}`} role="group" aria-label="Transcript options" ref={toolbarRef}>
           {sample.branches.length > 1 ? (
             <label className="toolbar-branch">
               <select value={branchKey} onChange={(e) => setParam({ branch: e.target.value })} aria-label="Branch">
@@ -871,17 +953,18 @@ export function TranscriptTab({ sample }: { sample: SampleDetail }) {
               <span className="toolbar-toggles">{toggles}</span>
             )
           ) : null}
+          {plain && counts ? <span className="toolbar-count">{counts}</span> : null}
           {!narrow ? (
             <button type="button" className="keys-hint" onClick={openHelp} title="Keyboard shortcuts: j and k step through the messages">
               <Kbd>?</Kbd> Keys
             </button>
           ) : null}
-          {/* below 1100px: the health in one line and the rail's sheet buttons, at the toolbar's end */}
-          {!wide ? <RailBar sample={sample} notes={notesCount} onOpen={showRail} /> : null}
+          {/* narrow windows: the rail's sheet at the toolbar's end (phones: the bar at the bottom) */}
+          {!wide && !narrow ? <RailButtons notes={notesCount} onOpen={showRail} dock={false} /> : null}
         </div>
+        {narrow ? <HealthBanner sample={sample} onOpen={showRail} /> : null}
         {kind === "agent" && views.length ? <AgentChips views={views} current={currentView} onPick={pickAgentView} /> : null}
-        {/* a phone's strip for one branch would hold nothing: its counts are in Details, its Share the sample's */}
-        {branch && (!narrow || sample.branches.length > 1 || sharedRange) ? (
+        {branch && strip ? (
           <div className="branch-strip">
             {narrow && sample.branches.length > 1 ? <BranchStatus status={branch.status} /> : null}
             {parent ? (
@@ -912,28 +995,8 @@ export function TranscriptTab({ sample }: { sample: SampleDetail }) {
               </span>
             ))}
             <span className="push" />
-            {loaded && agent ? (
-              <span className="muted branch-counts">
-                {plural(loaded.messages.total, "message")} in <span className="mono">{agent}</span>&apos;s own conversation
-              </span>
-            ) : loaded && !audited ? (
-              <span className="muted branch-counts">{plural(loaded.messages.total, "message")}</span>
-            ) : loaded ? (
-              <span className="muted branch-counts">
-                {plural(loaded.messages.total, "message")} · ops <Counts applied={applied} rejected={rejected} /> · {plural(events.auditor_turns.length, "auditor turn")}
-                {replayedOps ? (
-                  <>
-                    {" · "}
-                    <button type="button" className="link-button" aria-pressed={showReplayed} onClick={() => setParam({ replayed: showReplayed ? null : "1" }, { keepHash: true })}>
-                      {showReplayed ? `hide ${plural(replayedOps, "replayed op")}` : `+${plural(replayedOps, "replayed op")} hidden (show)`}
-                    </button>
-                  </>
-                ) : null}
-              </span>
-            ) : null}
-            {!share && sample.project && sample.branches.length > 1 ? (
-              <ShareButton project={sample.project} targetType="branch" targetId={`${sample.id}:${branch.key}`} rangeOf={{ sampleId: sample.id, branch: branch.key }} label="Share branch" />
-            ) : null}
+            {counts && !plain ? <span className="muted branch-counts">{counts}</span> : null}
+            {shareBranch ? <ShareButton project={sample.project!} targetType="branch" targetId={`${sample.id}:${branch.key}`} rangeOf={{ sampleId: sample.id, branch: branch.key }} place={`${samplePlace} · ${branch.key}`} label="Share branch" /> : null}
           </div>
         ) : null}
         {state.error ? (
@@ -959,7 +1022,7 @@ export function TranscriptTab({ sample }: { sample: SampleDetail }) {
                 onComment={showComments && (writes || rangeComments) ? () => showThread({ type: "range", ...span }) : undefined}
                 share={
                   writes && sample.project ? (
-                    <ShareButton project={sample.project} targetType="range" targetId={`${sample.id}:${branchKey}:${span.from}-${span.to}`} label="Share" className="range-share" />
+                    <ShareButton project={sample.project} targetType="range" targetId={`${sample.id}:${branchKey}:${span.from}-${span.to}`} place={`${samplePlace} · ${branchKey}`} label="Share" className="range-share" />
                   ) : null
                 }
                 onClear={() => navigate({ search: location.search, hash: "" }, { replace: true })}
@@ -1001,6 +1064,7 @@ export function TranscriptTab({ sample }: { sample: SampleDetail }) {
             )}
           </Empty>
         )}
+        {narrow ? <RailButtons notes={notesCount} onOpen={showRail} dock /> : null}
       </div>
       {wide ? (
         <aside className="transcript-side sample-rail" aria-label="Notes and details">

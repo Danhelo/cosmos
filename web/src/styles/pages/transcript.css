@@ -3,10 +3,11 @@
 /* ------------------------------------------------------------------ the toolbar */
 
 /* Branch, View (Channel posts | Model chat | One agent), the auditor toggles and the keys hint, on one line that
-   stays under the top bar while the transcript scrolls; on phones it scrolls away and the toggles are a menu */
+   stays under the top bar while the transcript scrolls (on phones too: one compact row, the toggles a menu). A
+   transcript with none of these controls has its message count there instead. */
 .transcript-toolbar {
   position: sticky;
-  top: var(--topbar-h);
+  top: var(--reading-top);
   z-index: calc(var(--z-topbar) - 1);
   display: flex;
   flex-wrap: wrap;
@@ -74,6 +75,13 @@
 .keys-hint:hover {
   color: var(--fg);
 }
+.toolbar-count {
+  min-width: 0;
+  color: var(--fg-muted);
+}
+.transcript-toolbar-plain {
+  min-height: var(--h-md);
+}
 @media (max-width: 1100px) {
   .keys-hint {
     display: none;
@@ -81,9 +89,14 @@
 }
 @media (max-width: 720px) {
   .transcript-toolbar {
-    position: static;
     gap: var(--s-6) var(--s-8);
-    padding: 0 0 var(--s-8);
+    padding: var(--s-6) 0;
+  }
+  /* nothing to keep at hand: it scrolls away */
+  .transcript-toolbar-plain {
+    position: static;
+    min-height: 0;
+    padding-top: 0;
   }
   .toolbar-branch select {
     max-width: 120px;
@@ -112,7 +125,7 @@
   margin: 0;
 }
 .answer-mark {
-  color: var(--st-budget_exhausted);
+  color: var(--fg-2);
   font-size: var(--text-12);
   line-height: 1;
 }
@@ -181,8 +194,8 @@
   color: var(--accent-fg);
 }
 @media (max-width: 720px) {
-  /* one line: the branch's status, where it forked (cut) and Share branch; the counts are in the Options
-     menu's toggles and the Details tab, the child branches in the branch menu */
+  /* one line: the branch's status, where it forked (cut), why it ended and Share branch; the counts are in the
+     Details tab's Branch block (the sample's ops in the outcome strip), the child branches in the branch menu */
   .branch-fork {
     flex: 1 1 0;
     overflow: hidden;
@@ -208,19 +221,14 @@
   left: 0;
   width: 100%;
   padding-bottom: var(--s-6);
-  scroll-margin-top: calc(var(--topbar-h) + var(--toolbar-h) + var(--s-16));
-}
-@media (max-width: 720px) {
-  .vrow {
-    scroll-margin-top: var(--s-16);
-  }
+  scroll-margin-top: calc(var(--reading-top) + var(--toolbar-h) + var(--s-16));
 }
 
 /* ------------------------------------------------------------------ messages */
 
 /* a card with a 3px rail in its author's colour and a hairline; the meta row is one 12px line: the index, who
-   wrote it, where it went, its Orbit revision at the right, then the actions (dim until the card is hovered
-   or focused) */
+   wrote it, where it went, its Orbit revision at the right, then the actions (quiet in the muted text colour,
+   never hidden or faded: phones have no hover) */
 .msg {
   position: relative;
   min-width: 0;
@@ -305,7 +313,21 @@
   height: 24px;
   min-height: 24px;
   padding: 0 var(--s-6);
-  color: var(--fg-2);
+}
+/* :where keeps a thread's or a highlight's own colour (comments.css, highlights.css) on its button */
+.msg-actions :where(.btn) {
+  color: var(--fg-muted);
+}
+.msg-actions :where(.btn:not(.has-comments):not(.has-highlights)):hover {
+  color: var(--fg);
+}
+/* the diff's "open": a link to the message in its own transcript */
+.msg-actions .msg-open {
+  color: var(--accent-fg);
+}
+.msg-actions .msg-open:hover {
+  color: var(--accent-fg);
+  text-decoration: underline;
 }
 /* the copy button is its link icon here; its label stays for screen readers */
 .msg-actions .copy-icon {
@@ -319,10 +341,6 @@
   clip: rect(0 0 0 0);
   white-space: nowrap;
 }
-.msg-actions > * {
-  opacity: 0.4;
-  transition: opacity var(--dur) var(--ease);
-}
 @media (hover: none) {
   /* a finger's target: 40px square, overlapping the meta row's line above and below */
   .msg-actions .btn {
@@ -332,13 +350,6 @@
     min-width: 40px;
     margin: -9px 0;
   }
-}
-.msg:hover .msg-actions > *,
-.msg:focus-within .msg-actions > *,
-.msg-highlight .msg-actions > *,
-.msg-actions > .has-comments,
-.msg-actions > .has-highlights {
-  opacity: 1;
 }
 .msg-content {
   margin-top: var(--s-4);
@@ -481,6 +492,16 @@
 .detail-replacement .code {
   background: var(--diff-right);
 }
+/* "What the auditor saw" and "Op payload": a chevron that turns when open */
+.event-toggle {
+  margin-left: calc(-1 * var(--s-8));
+}
+.event-toggle .icon {
+  transition: transform var(--dur) var(--ease);
+}
+.event-toggle[aria-expanded="true"] .icon {
+  transform: rotate(90deg);
+}
 .event-links {
   display: flex;
   flex-wrap: wrap;
@@ -531,13 +552,16 @@
 
 /* ------------------------------------------------------------------ ranges */
 
+/* a range of messages (#msg-12-18) is a selection, not focus: each message tinted and edged in the accent (an
+   auditor-written one keeps its own tint), one band in the gutter; rings are for keyboard focus alone */
 .msg-in-range {
-  box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--focus) 70%, transparent);
+  border-top-color: var(--accent);
+  border-right-color: var(--accent);
+  border-bottom-color: var(--accent);
 }
-.msg-in-range.msg-highlight {
-  box-shadow: 0 0 0 2px var(--focus);
+.msg-in-range:not(.msg-amber, .msg-violet) {
+  background: color-mix(in srgb, var(--accent-soft) 70%, var(--surface));
 }
-/* a range of messages (#msg-12-18): one band in the gutter, each message framed */
 .vrow-range::before {
   content: "";
   position: absolute;
@@ -545,7 +569,7 @@
   top: 0;
   bottom: 0;
   width: 3px;
-  background: var(--focus);
+  background: var(--accent);
 }
 .vrow-range-first::before {
   border-radius: var(--r-3) var(--r-3) 0 0;
@@ -558,7 +582,12 @@
   border-radius: var(--r-3);
 }
 .vrow-range-first .msg-in-range {
-  animation: flash 1.6s ease-out 1;
+  animation: range-flash 1.6s ease-out 1;
+}
+@keyframes range-flash {
+  from {
+    background-color: var(--accent-soft);
+  }
 }
 /* the auditor event n / p moved to */
 .vrow:focus {
@@ -572,7 +601,7 @@
 /* the selected range's bar: under the toolbar while the transcript scrolls */
 .range-bar {
   position: sticky;
-  top: calc(var(--topbar-h) + var(--toolbar-h) + var(--s-4));
+  top: calc(var(--reading-top) + var(--toolbar-h) + var(--s-4));
   z-index: calc(var(--z-topbar) - 2);
   display: flex;
   flex-wrap: wrap;
@@ -581,8 +610,8 @@
   margin: 0 0 var(--s-8);
   padding: var(--s-6) var(--s-8) var(--s-6) var(--s-12);
   background: color-mix(in srgb, var(--accent-soft) 70%, var(--surface));
-  border: 1px solid color-mix(in srgb, var(--focus) 45%, var(--border));
-  border-left: 3px solid var(--focus);
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--border));
+  border-left: 3px solid var(--accent);
   border-radius: var(--r-6);
   box-shadow: var(--shadow-1);
   font-size: var(--text-13);
@@ -592,9 +621,6 @@
   min-width: 0;
 }
 @media (max-width: 720px) {
-  .range-bar {
-    top: var(--s-4);
-  }
   .vrow-range::before {
     left: -7px;
   }

@@ -4,6 +4,7 @@
 import type { ReactNode } from "react";
 import type { Message, SampleDetail } from "../../api";
 import { AuthorLegend } from "../../components/AuthorLegend";
+import { Counts } from "../../components/Badges";
 import { Tabs, tabId } from "../../components/ui";
 import { adapterBadges, statusTone } from "../../lib/adapters";
 import { pretty } from "../../lib/format";
@@ -113,13 +114,55 @@ function AgentsBlock({ sample, seat, onAgent }: { sample: SampleDetail; seat: st
   );
 }
 
-/** Details: everything known about the sample besides its transcript. */
-export function DetailsPanel({ sample, seat, legendSource, wide, onAgent }: { sample: SampleDetail; seat: string | null; legendSource: Message[]; wide: boolean; onAgent?: (name: string) => void }) {
+/** The branch being read: what the strip over the transcript says of it (phones leave that out). */
+export interface BranchFacts {
+  key: string;
+  /** Its status, with more than one branch. */
+  status: string | null;
+  /** Messages in the view being read; null while they load. */
+  messages: number | null;
+  /** The agent whose own conversation is read, if any. */
+  agent: string | null;
+  /** Its own ops (not replays) and the auditor's turns, on an audited branch. */
+  ops: { applied: number; rejected: number } | null;
+  auditorTurns: number | null;
+  ended: string | null;
+}
+
+function BranchBlock({ facts }: { facts: BranchFacts }) {
+  const rows: [string, ReactNode][] = [
+    ...(facts.status ? ([["status", facts.status]] as [string, ReactNode][]) : []),
+    ...(facts.messages !== null ? ([[facts.agent ? `${facts.agent}'s messages` : "messages", facts.messages.toLocaleString()]] as [string, ReactNode][]) : []),
+    ...(facts.ops ? ([["ops", <Counts applied={facts.ops.applied} rejected={facts.ops.rejected} />]] as [string, ReactNode][]) : []),
+    ...(facts.auditorTurns !== null ? ([["auditor turns", facts.auditorTurns]] as [string, ReactNode][]) : []),
+    ...(facts.ended ? ([["ended", facts.ended]] as [string, ReactNode][]) : []),
+  ];
+  return (
+    <details open className="side-block facts-block branch-block">
+      <summary>
+        Branch <span className="mono">{facts.key}</span>
+      </summary>
+      <dl className="facts">
+        {rows.map(([k, v]) => (
+          <div key={k}>
+            <dt>{k}</dt>
+            <dd>{v}</dd>
+          </div>
+        ))}
+      </dl>
+    </details>
+  );
+}
+
+/** Details: everything known about the sample besides its transcript. `onLeave` closes the sheet it is in
+ * before one of its links shows something on the page. */
+export function DetailsPanel({ sample, seat, legendSource, wide, branchFacts, onAgent, onLeave }: { sample: SampleDetail; seat: string | null; legendSource: Message[]; wide: boolean; branchFacts?: BranchFacts | null; onAgent?: (name: string) => void; onLeave?: () => void }) {
   return (
     <div className="rail-details">
-      <HealthBlock sample={sample} />
+      <HealthBlock sample={sample} onLeave={onLeave} />
       <ScoresBlock sample={sample} />
       <FactsBlock sample={sample} />
+      {branchFacts ? <BranchBlock facts={branchFacts} /> : null}
       <details open className="side-block">
         <summary>Authors</summary>
         <AuthorLegend messages={legendSource} />

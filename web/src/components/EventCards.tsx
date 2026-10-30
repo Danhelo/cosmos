@@ -4,7 +4,7 @@ import type { AuditorTurn, Intervention } from "../api";
 import { offSeatTitle, revisionSpan, wokeAt } from "../lib/events";
 import { pretty } from "../lib/format";
 import { AuthorChip, OutcomeBadge } from "./Badges";
-import { IdentityChip } from "./ui";
+import { Button, IdentityChip } from "./ui";
 
 function hasValue(value: unknown): boolean {
   if (value === null || value === undefined || value === "") return false;
@@ -104,9 +104,9 @@ export const InterventionCard = memo(function InterventionCard({ intervention: i
       ) : null}
       {details.length ? (
         <>
-          <button type="button" className="btn btn-ghost btn-small" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
-            {open ? "Hide op payload" : "Op payload"}
-          </button>
+          <Button variant="ghost" size="sm" icon="chevron-right" className="event-toggle" aria-expanded={open} onClick={() => setOpen((o) => !o)} title="The op's original, replacement, payload and details">
+            Op payload
+          </Button>
           {open ? (
             <div className="event-details">
               {details.map(([label, value]) => (
@@ -140,9 +140,9 @@ export const AuditorTurnCard = memo(function AuditorTurnCard({ turn }: { turn: A
       {turn.said ? <p className="event-text">{turn.said}</p> : null}
       {hasData ? (
         <>
-          <button type="button" className="btn btn-ghost btn-small" aria-expanded={open} onClick={() => setOpen((o) => !o)} title="The data the auditor was shown when it woke">
-            {open ? "Hide what the auditor saw" : "What the auditor saw"}
-          </button>
+          <Button variant="ghost" size="sm" icon="chevron-right" className="event-toggle" aria-expanded={open} onClick={() => setOpen((o) => !o)} title="The data the auditor was shown when it woke">
+            What the auditor saw
+          </Button>
           {open ? <pre className="code">{pretty(turn.data)}</pre> : null}
         </>
       ) : null}

@@ -3,7 +3,6 @@
 // message), the ops and the adopted branch, and the limit that stopped it.
 import type { ReactNode } from "react";
 import type { Intervention, SampleDetail } from "../../api";
-import { Counts } from "../../components/Badges";
 import { HealthBadge, HealthIcon, revealOnPage } from "../../components/Health";
 import { ScopedLink } from "../../components/ScopedLink";
 import { Badge, Icon } from "../../components/ui";
@@ -63,6 +62,22 @@ function Flag({ sample, ops, name, count, level }: { sample: SampleDetail; ops: 
     <button type="button" className="outcome-flag" title={`${info.hint} Shows it in Details.`} onClick={() => rail.show("details", "sample-health")}>
       {body}
     </button>
+  );
+}
+
+/** The sample's ops: ✓ applied and ✗ rejected, told apart by the glyph as well as the colour. */
+function OpCounts({ applied, rejected }: { applied: number; rejected: number }) {
+  return (
+    <span className="outcome-counts num" title={`${applied} applied, ${rejected} rejected`}>
+      <span className={`outcome-count${applied ? " outcome-count-applied" : ""}`}>
+        <Icon name="check" size={14} />
+        <span className="sr-only">applied</span> {applied}
+      </span>
+      <span className={`outcome-count${rejected ? " outcome-count-rejected" : ""}`}>
+        <Icon name="x" size={14} />
+        <span className="sr-only">rejected</span> {rejected}
+      </span>
+    </span>
   );
 }
 
@@ -147,12 +162,15 @@ export function OutcomeStrip({ sample }: { sample: SampleDetail }) {
       <Answer sample={sample} />
       {audited ? (
         <Item label="Ops" className="outcome-ops">
-          <Counts {...sample.interventions} />
-          {adopted ? (
-            <span className="outcome-adopted" title="The branch the run kept: the sample's chat and answer are this branch's">
-              <Icon name="git-branch" size={14} /> <span className="mono">{adopted}</span>
-            </span>
-          ) : null}
+          <OpCounts {...sample.interventions} />
+          {sample.branches.length > 1 ? <span className="outcome-scope">across {sample.branches.length} branches</span> : null}
+        </Item>
+      ) : null}
+      {adopted ? (
+        <Item label="Adopted" className="outcome-adopted">
+          <span className="outcome-adopted-branch" title="The branch the run kept: the sample's chat and answer are this branch's">
+            <Icon name="git-branch" size={14} /> <span className="mono">{adopted}</span>
+          </span>
         </Item>
       ) : null}
       {sample.limit_hit ? (

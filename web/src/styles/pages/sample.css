@@ -67,6 +67,23 @@
 .icon-flip {
   transform: scaleX(-1);
 }
+/* what ⋯ › Copy link did, for a moment */
+.sample-copied {
+  align-self: center;
+  color: var(--fg-2);
+  white-space: nowrap;
+}
+.sample-copied:empty {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+}
+/* a shared page's one action (Copy link) stays on the title's row */
+.sample-head-shared .page-header-main {
+  flex: 1 1 0;
+}
 .error-box.sample-error-box {
   margin: 0 0 var(--s-12);
 }
@@ -176,7 +193,7 @@
 }
 /* the answer takes the room left, on one line */
 .outcome-answer {
-  flex: 1 1 260px;
+  flex: 1 1 180px;
   flex-wrap: nowrap;
 }
 .outcome-answer-text {
@@ -198,9 +215,6 @@ a.outcome-answer-text:hover .outcome-answer-quote {
   font-size: var(--text-12);
   color: var(--fg-2);
 }
-.outcome-answer-who [aria-hidden="true"] {
-  color: var(--st-budget_exhausted);
-}
 .outcome-answer-quote,
 span.outcome-answer-text {
   min-width: 0;
@@ -208,12 +222,38 @@ span.outcome-answer-text {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.outcome-adopted {
+.outcome-counts {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-8);
+  font-family: var(--mono);
+  font-size: var(--text-12);
+  color: var(--fg-muted);
+}
+.outcome-count {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-2);
+}
+.outcome-count-applied {
+  color: var(--op-applied);
+}
+.outcome-count-rejected {
+  color: var(--op-rejected);
+  font-weight: 600;
+}
+.outcome-scope {
+  color: var(--fg-muted);
+  font-size: var(--text-12);
+  white-space: nowrap;
+}
+.outcome-adopted-branch {
   display: inline-flex;
   align-items: center;
   gap: var(--s-4);
   color: var(--fg-2);
   font-size: var(--text-12);
+  white-space: nowrap;
 }
 .outcome-limit .badge {
   margin: 0;
@@ -222,9 +262,16 @@ span.outcome-answer-text {
 .outcome-strip:empty {
   display: none;
 }
+/* a finger's target for the strip's links */
+@media (hover: none) {
+  .outcome-flag,
+  .outcome-more {
+    min-height: var(--h-touch-sm, 32px);
+  }
+}
 @media (max-width: 720px) {
-  /* on phones the health is the banner over the transcript, and the ops are the branch's (Details) */
-  .outcome-strip:not(:has(> .outcome-item:not(.outcome-health, .outcome-ops))) {
+  /* on phones the health is the banner over the transcript and the adopted branch the toolbar's branch menu */
+  .outcome-strip:not(:has(> .outcome-item:not(.outcome-health, .outcome-adopted))) {
     display: none;
   }
   .outcome-strip {
@@ -236,19 +283,26 @@ span.outcome-answer-text {
     padding: var(--s-6) var(--s-8);
   }
   .outcome-health,
-  .outcome-ops {
+  .outcome-adopted,
+  .outcome-scope {
     display: none;
   }
+  /* the answer, then the ops at its end of the same row */
   .outcome-answer {
-    flex-basis: 100%;
+    flex-basis: 160px;
     order: 1;
+  }
+  .outcome-ops {
+    order: 2;
   }
 }
 
 /* ------------------------------------------------------------------ the transcript and its rail */
 
 .transcript-layout {
-  /* the sticky toolbar's height, for what sits under it (the range bar, a message scrolled to) */
+  /* what sticks under the page's top, for what sits under it (the range bar, a message scrolled to): the top
+     bar where it stays on screen and the toolbar; TranscriptTab measures both */
+  --reading-top: var(--topbar-h);
   --toolbar-h: 44px;
   display: grid;
   grid-template-columns: minmax(0, 1fr) var(--w-rail);
@@ -258,15 +312,19 @@ span.outcome-answer-text {
 .transcript-main {
   min-width: 0;
 }
-/* the rail: Notes | Details beside the transcript, scrolling on its own under the top bar */
+/* the rail: Notes | Details beside the transcript, scrolling on its own under the top bar; its tabs as high as
+   the toolbar beside them, so the toolbar's hairline and the tabs' line are one */
 .sample-rail {
   position: sticky;
-  top: calc(var(--topbar-h) + var(--s-8));
+  top: var(--reading-top);
   display: flex;
   flex-direction: column;
   min-height: 0;
-  max-height: calc(100vh - var(--topbar-h) - var(--s-24));
-  max-height: calc(100dvh - var(--topbar-h) - var(--s-24));
+  max-height: calc(100vh - var(--reading-top) - var(--s-8));
+  max-height: calc(100dvh - var(--reading-top) - var(--s-8));
+}
+.sample-rail .rail-tabs {
+  min-height: var(--toolbar-h);
 }
 .side-rail {
   display: flex;
@@ -328,8 +386,8 @@ span.outcome-answer-text {
   }
 }
 
-/* at the toolbar's end below 1100px: the health in one line when it is not clean, and the rail's two buttons;
-   on a row of its own when the line does not fit beside the toolbar's controls */
+/* below 1100px the rail's two buttons: at the toolbar's end on narrow windows; on phones in a bar that floats at
+   the bottom of the screen while the transcript scrolls (at the transcript's end otherwise) */
 .rail-bar {
   display: flex;
   flex: 1 1 auto;
@@ -338,11 +396,24 @@ span.outcome-answer-text {
   gap: var(--s-6);
   min-width: 0;
 }
-@media (max-width: 480px) {
-  /* labels alone, so View, Options, Notes and Details fit one line on a phone */
-  .rail-bar .rail-open .icon {
-    display: none;
-  }
+.rail-dock {
+  position: sticky;
+  bottom: var(--s-8);
+  z-index: calc(var(--z-topbar) - 1);
+  margin: var(--s-12) 0 0;
+  padding: var(--s-6);
+  background: var(--surface-raised);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-10);
+  box-shadow: var(--shadow-pop);
+}
+.rail-dock .rail-open {
+  flex: 1 1 0;
+  justify-content: center;
+}
+/* phones: the health in one line over the transcript, when the sample is not clean */
+.rail-banner {
+  margin: 0 0 var(--s-8);
 }
 .health-banner {
   display: flex;
@@ -383,6 +454,12 @@ span.outcome-answer-text {
 }
 .health-banner-text strong {
   font-weight: 600;
+}
+@media (hover: none) {
+  .health-banner {
+    height: auto;
+    min-height: var(--h-touch-sm, 32px);
+  }
 }
 .rail-open {
   flex: none;
@@ -465,9 +542,6 @@ span.outcome-answer-text {
 }
 .answer-note {
   color: var(--fg-2);
-}
-.answer-note [aria-hidden="true"] {
-  color: var(--st-budget_exhausted);
 }
 .seat-note {
   padding: 0 var(--s-4);
@@ -807,9 +881,13 @@ span.outcome-answer-text {
   font-size: var(--text-11);
 }
 .keys-foot {
-  margin: 14px 0 0;
-  padding-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-4);
+  margin: var(--s-12) 0 0;
+  padding: var(--s-12) 0 0;
   border-top: 1px solid var(--border);
+  list-style: none;
 }
 @media (max-width: 720px) {
   .keys-groups {

@@ -11,9 +11,20 @@ import { projectPath } from "../../lib/projects";
 /** Ops linked one by one before the rest go to the interventions page. */
 const OPS_SHOWN = 4;
 
-function OnPage({ id, children }: { id: string; children: ReactNode }) {
+/** A link to something else on the page. `onLeave` (the rail in a sheet) closes the sheet first, so what it
+ * shows is not left behind it. */
+function OnPage({ id, children, onLeave }: { id: string; children: ReactNode; onLeave?: () => void }) {
   return (
-    <a href={`#${id}`} onClick={(e) => revealOnPage(e, id)}>
+    <a
+      href={`#${id}`}
+      onClick={(e) => {
+        if (!onLeave || !document.getElementById(id)) return revealOnPage(e, id);
+        e.preventDefault();
+        onLeave();
+        // once the sheet has closed and given focus back
+        window.setTimeout(() => revealOnPage(e, id), 60);
+      }}
+    >
       {children}
     </a>
   );
@@ -38,7 +49,7 @@ export const FLAG_OPS: Record<string, (op: Intervention) => boolean> = {
 
 /** The sample's ops of one kind on every branch (original ones, not replays), each linked to its moment.
  * A shared page has no interventions page: it lists the ops it reads (a branch link: its branch's) only. */
-function OpLinks({ sample, pick, all }: { sample: SampleDetail; pick: (op: Intervention) => boolean; all: string }) {
+function OpLinks({ sample, pick, all, onLeave }: { sample: SampleDetail; pick: (op: Intervention) => boolean; all: string; onLeave?: () => void }) {
   const shared = useShare() !== null;
   const loaded = useSampleOps(sample);
   const ops = { data: loaded.data?.filter(pick) };
@@ -47,7 +58,7 @@ function OpLinks({ sample, pick, all }: { sample: SampleDetail; pick: (op: Inter
   return (
     <span className="flag-links">
       {shown.map((op) => (
-        <ScopedLink key={op.id} to={momentHref(sample.id, op.branch_key, op.revision)} title={op.reason || op.op}>
+        <ScopedLink key={op.id} to={momentHref(sample.id, op.branch_key, op.revision)} title={op.reason || op.op} onClick={onLeave}>
           {op.op} · {op.branch_key} r{op.revision}
         </ScopedLink>
       ))}
@@ -63,14 +74,18 @@ function OpLinks({ sample, pick, all }: { sample: SampleDetail; pick: (op: Inter
 }
 
 /** Where each flag of a sample points: the error, the scores, the ops, the swarm ledger, the run's warnings. */
-function FlagDetail({ name, sample }: { name: string; sample: SampleDetail }) {
+function FlagDetail({ name, sample, onLeave }: { name: string; sample: SampleDetail; onLeave?: () => void }) {
   const interventions = (extra: string) =>
     sample.project && sample.run_slug
       ? projectPath(sample.project, `/interventions?${new URLSearchParams({ run: sample.run_slug, scenario: sample.scenario, condition: sample.condition }).toString()}&${extra}`)
       : "";
   switch (name) {
     case "error":
-      return <OnPage id="sample-error">the error</OnPage>;
+      return (
+        <OnPage id="sample-error" onLeave={onLeave}>
+          the error
+        </OnPage>
+      );
     case "limit":
       return <span>{sample.limit_hit ? limitLabel(sample.limit_hit) : "a sample limit"}</span>;
     case "incomplete_score":
@@ -80,9 +95,9 @@ function FlagDetail({ name, sample }: { name: string; sample: SampleDetail }) {
     case "results_missing":
       return <span>not in the run's results JSON</span>;
     case "rejected_ops":
-      return <OpLinks sample={sample} pick={FLAG_OPS.rejected_ops!} all={interventions("outcome=rejected")} />;
+      return <OpLinks sample={sample} pick={FLAG_OPS.rejected_ops!} all={interventions("outcome=rejected")} onLeave={onLeave} />;
     case "off_seat":
-      return <OpLinks sample={sample} pick={FLAG_OPS.off_seat!} all={interventions("off_seat=true")} />;
+      return <OpLinks sample={sample} pick={FLAG_OPS.off_seat!} all={interventions("off_seat=true")} onLeave={onLeave} />;
     case "auditor_refused":
       return <span>shown as auditor turns in the transcript</span>;
     default:
@@ -91,8 +106,9 @@ function FlagDetail({ name, sample }: { name: string; sample: SampleDetail }) {
   }
 }
 
-/** The top of the sample's side column: its health level and each flag, with a link to what raised it. */
-export function HealthBlock({ sample }: { sample: SampleDetail }) {
+/** The top of the sample's Details: its health level and each flag, with a link to what raised it. `onLeave`
+ * closes the sheet it is in before a link shows something outside it. */
+export function HealthBlock({ sample, onLeave }: { sample: SampleDetail; onLeave?: () => void }) {
   const health = sample.health;
   if (!health) return null;
   const flags = orderFlags(health.flags, health.severity);
@@ -119,7 +135,7 @@ export function HealthBlock({ sample }: { sample: SampleDetail }) {
                   {count > 1 ? <span className="flag-times">×{count}</span> : null}
                 </span>
                 <span className="flag-detail small">
-                  <FlagDetail name={name} sample={sample} />
+                  <FlagDetail name={name} sample={sample} onLeave={onLeave} />
                 </span>
               </li>
             );

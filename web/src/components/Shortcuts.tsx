@@ -160,7 +160,7 @@ function Keys({ keys }: { keys: string[] }) {
   );
 }
 
-/** The `?` overlay: every shortcut, grouped, and where to send feedback (members' pages: the Feedback button). */
+/** The `?` overlay: every shortcut, grouped, and where to send feedback (members' pages: the Help menu). */
 function ShortcutHelp({ open, shared, onClose }: { open: boolean; shared: boolean; onClose: () => void }) {
   const shown = shared ? SHORTCUTS.filter((s) => SHARED_ACTIONS.has(s.action)) : SHORTCUTS;
   return (
@@ -195,27 +195,27 @@ function ShortcutHelp({ open, shared, onClose }: { open: boolean; shared: boolea
             </section>
           ))}
         </div>
-        <p className="small muted keys-foot">
-          Shortcuts are off while you type in a text box
+        <ul className="small muted keys-foot">
+          <li>
+            Shortcuts are off while you type in a text box
+            {!shared ? (
+              <>
+                ; there <kbd>Ctrl</kbd> + <kbd>Enter</kbd> (<kbd>⌘</kbd> + <kbd>Enter</kbd> on a Mac) saves the comment, highlight or feedback
+              </>
+            ) : null}
+            .
+          </li>
           {!shared ? (
-            <>
-              , where <kbd>Ctrl</kbd> + <kbd>Enter</kbd> (<kbd>⌘</kbd> + <kbd>Enter</kbd> on a Mac) saves the comment, highlight or feedback you are writing
-            </>
-          ) : null}
-          .
-          {!shared ? (
-            <>
-              {" "}
-              In a comment, <kbd>@</kbd> lists the project&apos;s people and agents: <kbd>↑</kbd> <kbd>↓</kbd> pick one, <kbd>Enter</kbd> or <kbd>Tab</kbd> puts it in, <kbd>Esc</kbd> closes the list. A mentioned agent answers in the thread.
-            </>
+            <li>
+              In a comment, <kbd>@</kbd> lists the project&apos;s people and agents: <kbd>↑</kbd> <kbd>↓</kbd> pick one, <kbd>Enter</kbd> or <kbd>Tab</kbd> puts it in; a mentioned agent answers in the thread.
+            </li>
           ) : null}
           {!shared ? (
-            <>
-              {" "}
-              Found a bug, or missing something? The <strong>Feedback</strong> button in the header (<strong>Send feedback</strong> in the user menu on phones) sends a report with the page you are on; it has no shortcut, so it never opens by accident.
-            </>
+            <li>
+              Feedback: <strong>Send feedback</strong> in the Help (?) menu sends a report with the page you are on.
+            </li>
           ) : null}
-        </p>
+        </ul>
       </div>
     </Dialog>
   );

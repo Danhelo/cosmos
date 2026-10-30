@@ -1,15 +1,15 @@
-import { lazy, Suspense, useCallback, useMemo, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api, type RunDetail, type SampleDetail, type SampleSummary } from "../api";
 import { MetaBadge } from "../components/Badges";
-import { copyText } from "../components/CopyButton";
+import { CopyButton, copyText } from "../components/CopyButton";
 import { HealthBadge } from "../components/Health";
 import { ReproduceDialog } from "../components/Reproduce";
 import { ScopedLink, useAppHref, useInScope } from "../components/ScopedLink";
 import { ShareButton } from "../components/ShareButton";
 import { runShortcuts, useShortcuts } from "../components/Shortcuts";
 import { Async, Loading } from "../components/States";
-import { Badge, Icon, OverflowMenu, PageHeader, Tabs, tabId, useToast, type Crumb, type MenuEntry } from "../components/ui";
+import { Badge, Icon, OverflowMenu, PageHeader, Tabs, tabId, type Crumb, type MenuEntry } from "../components/ui";
 import { useAsync, useDocumentTitle, useEnterProject, useMe, usePageFacts, useReader, useShare } from "../hooks";
 import { adapterBadges, hasChannelPosts, limitLabel } from "../lib/adapters";
 import { sampleTitle } from "../lib/compare";
@@ -165,12 +165,19 @@ function SampleHeader({ sample, run, order }: { sample: SampleDetail; run: RunDe
   const me = useMe();
   const inScope = useInScope();
   const appHref = useAppHref();
-  const toast = useToast();
   const [params] = useSearchParams();
   const [reproducing, setReproducing] = useState(false);
+  // what ⋯ › Copy link did, said beside the menu for a moment
+  const [copied, setCopied] = useState<"ok" | "failed" | null>(null);
+  useEffect(() => {
+    if (!copied) return;
+    const t = window.setTimeout(() => setCopied(null), 2000);
+    return () => window.clearTimeout(t);
+  }, [copied]);
   useSampleShortcuts(sample, order, !share);
   const projectName = share ? share.info.project.name : (me?.projects.find((p) => p.slug === sample.project)?.name ?? sample.project);
-  const runName = run?.name || sample.run_slug;
+  // a shared page reaches the run only through a run link: elsewhere its bare slug would mean nothing there
+  const runName = run?.name || (share ? null : sample.run_slug);
   const runPath = sample.run_slug ? `/runs/${sample.run_slug}` : undefined;
   const crumbs: Crumb[] = [
     ...(projectName ? [{ label: projectName, to: !share && sample.project ? projectPath(sample.project) : undefined }] : []),
@@ -214,14 +221,17 @@ function SampleHeader({ sample, run, order }: { sample: SampleDetail; run: RunDe
       label: "Copy link",
       icon: "link",
       onSelect: () => {
-        void copyText(link()).then((ok) => toast(ok ? "Link copied" : "Couldn't copy the link"));
+        void copyText(link()).then((ok) => setCopied(ok ? "ok" : "failed"));
       },
     },
   ];
+  const where = `${sample.scenario} / ${sample.condition} / epoch ${sample.epoch}`;
+  // with one branch the sample's Share dialog also narrows a link to a range of its messages (no Share branch)
+  const only = sample.branches.length === 1 ? sample.branches[0]!.key : null;
   return (
     <>
       <PageHeader
-        className="sample-head"
+        className={share ? "sample-head sample-head-shared" : "sample-head"}
         crumbs={crumbs}
         title={
           <span className="sample-title">
@@ -253,12 +263,18 @@ function SampleHeader({ sample, run, order }: { sample: SampleDetail; run: RunDe
         actions={
           <>
             <Position sample={sample} order={order} />
-            {/* a shared page reaches nothing to compare with */}
+            {/* a shared page reaches nothing to compare with, and has only its link to copy */}
             {!share ? <CompareWith sample={sample} /> : null}
-            {!share && sample.project ? <ShareButton project={sample.project} targetType="sample" targetId={String(sample.id)} /> : null}
+            {!share && sample.project ? <ShareButton project={sample.project} targetType="sample" targetId={String(sample.id)} place={where} rangeOf={only ? { sampleId: sample.id, branch: only } : undefined} /> : null}
+            {share ? <CopyButton text={link} label="Copy link" className="sample-copy-link" /> : null}
+            {!share ? (
+              <span className="sample-copied small" role="status">
+                {copied === "ok" ? "Link copied" : copied === "failed" ? "Couldn't copy the link" : ""}
+              </span>
+            ) : null}
           </>
         }
-        overflow={<OverflowMenu items={overflow} label="More sample actions" />}
+        overflow={!share ? <OverflowMenu items={overflow} label="More sample actions" /> : undefined}
       />
       <OutcomeStrip sample={sample} />
       {reproducing ? <ReproduceDialog sample={sample.id} onClose={() => setReproducing(false)} /> : null}
@@ -276,6 +292,8 @@ function SampleTabs({ tab, sample, oneBranch }: { tab: Tab; sample: SampleDetail
       return next;
     });
   const items = tabsOf(sample, oneBranch).map((t) => ({ id: t.id, label: t.label, count: t.id === "branches" ? sample.branches.length : undefined }));
+  // one view (a plain Inspect sample, a branch link): no row of one tab that switches nothing
+  if (items.length < 2) return null;
   return <Tabs items={items} value={tab} onChange={select} label="Sample views" panelId={PANELS} className="sample-tabs" />;
 }
 
@@ -317,7 +335,8 @@ export function SamplePage() {
     <div className="page sample-page">
       <Async state={sample} rows={8}>
         {(data) => {
-          const tab = tabsOf(data, oneBranch).some((t) => t.id === requested) ? requested : "transcript";
+          const tabs = tabsOf(data, oneBranch);
+          const tab = tabs.some((t) => t.id === requested) ? requested : "transcript";
           return (
             <RailContext.Provider value={rail}>
               <SampleHeader sample={data} run={run} order={order} />
@@ -327,7 +346,7 @@ export function SamplePage() {
                 </div>
               ) : null}
               <SampleTabs tab={tab} sample={data} oneBranch={oneBranch} />
-              <div role="tabpanel" id={`${PANELS}-${tab}`} aria-labelledby={tabId(PANELS, tab)} className="tab-panel">
+              <div {...(tabs.length > 1 ? { role: "tabpanel", "aria-labelledby": tabId(PANELS, tab) } : {})} id={`${PANELS}-${tab}`} className={`tab-panel${tabs.length > 1 ? "" : " tab-panel-only"}`}>
                 {tab === "transcript" ? <TranscriptTab sample={data} /> : null}
                 {tab === "branches" ? (
                   <Suspense fallback={<Loading rows={6} />}>
