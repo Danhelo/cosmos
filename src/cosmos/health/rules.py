@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from fnmatch import fnmatchcase
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
@@ -35,8 +36,35 @@ FLAG_SEVERITY: dict[str, Severity] = {
 """Every flag cosmos raises, with its default severity (docs/SPEC.md "v2: Run health")."""
 ADAPTER_FLAG = re.compile(r"^adapter:[a-z0-9_.-]{1,60}:[a-z0-9_.-]{1,60}$")
 """An adapter's own flag, `adapter:<adapter>:<flag>`; one cosmos does not raise yet counts as a notice."""
+MAX_FLAGS = 100
+"""Flag severities a project can set: every flag cosmos raises, and adapter flags of its own."""
 MAX_REGRESSIONS = 50
 MAX_GLOB = 200
+METRICS = (
+    "samples",
+    "dirty_rate",
+    "interventions.applied",
+    "interventions.rejected",
+    "interventions.off_seat",
+)
+"""The comparison's metrics with a fixed name (`cosmos.health.compare`)."""
+METRIC_FAMILIES = ("score.", "metric.")
+"""Its other metrics: `score.<scorer>[.<field>]` and `metric.<name>`."""
+WILDCARD = re.compile(r"[*?\[]")
+
+
+def names_a_metric(glob: str) -> bool:
+    """Whether a rule's metric glob can match a comparison metric: it matches a fixed name, or it starts
+    with `score.` or `metric.` and more, or a wildcard comes before it could differ from those (`*.accuracy`,
+    `score*`)."""
+    if any(fnmatchcase(name, glob) for name in METRICS):
+        return True
+    literal = WILDCARD.split(glob, maxsplit=1)[0]
+    return any(
+        (literal.startswith(family) and len(glob) > len(family))
+        or (literal != glob and family.startswith(literal))
+        for family in METRIC_FAMILIES
+    )
 
 
 class RegressionRule(BaseModel):
@@ -57,6 +85,17 @@ class RegressionRule(BaseModel):
     """The threshold is a fraction of the baseline value (0.2 = 20%)."""
     level: RuleLevel
 
+    @field_validator("metric")
+    @classmethod
+    def _known_metric(cls, metric: str) -> str:
+        # a typo would make a rule that never fires, and a project's own list replaces the defaults
+        if not names_a_metric(metric):
+            raise ValueError(
+                f"{metric!r} names no comparison metric (samples, dirty_rate, score.<scorer>[.<field>], "
+                "metric.<name>, interventions.applied|rejected|off_seat, or a glob of them such as score.*)"
+            )
+        return metric
+
 
 DEFAULT_REGRESSIONS: tuple[RegressionRule, ...] = (
     RegressionRule(metric="dirty_rate", direction="up", threshold=0, level="fail"),
@@ -74,7 +113,7 @@ class HealthRules(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    flags: dict[str, Severity] = Field(default_factory=dict)
+    flags: dict[str, Severity] = Field(default_factory=dict, max_length=MAX_FLAGS)
     regressions: list[RegressionRule] | None = Field(None, max_length=MAX_REGRESSIONS)
 
     @field_validator("flags")
@@ -93,6 +132,11 @@ class HealthRules(BaseModel):
 
     def regression_rules(self) -> list[RegressionRule]:
         return list(DEFAULT_REGRESSIONS) if self.regressions is None else list(self.regressions)
+
+    def flags_digest(self) -> str:
+        """A hash of the flag severities, all that stored health depends on (`runs.health.flags_hash`), so
+        health computed under other severities can be told apart."""
+        return hashlib.sha256(json.dumps(self.flags, sort_keys=True).encode()).hexdigest()[:16]
 
     def digest(self) -> str:
         """A hash of what the rules decide, so cached comparisons made under other rules are not reused."""

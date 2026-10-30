@@ -2,8 +2,9 @@
 run is compared with, cached comparisons, and the summary a GitHub check run shows (`check_summary`).
 
 Health is computed when a run is loaded (`cosmos.ingest.load`), again by a `health` job when the project's
-rules change, and by `cosmos health` for runs loaded before it existed (or lazily, the first time such a run
-is opened or compared: `ensure_health`). Everything here stays inside the run's own project.
+rules change, and by `cosmos health` for runs loaded before it existed. It is also brought up to date lazily
+(`ensure_health`) when a run is opened or compared whose stored health was computed under other flag
+severities than its project's, or never. Everything here stays inside the run's own project.
 """
 
 from __future__ import annotations
@@ -13,7 +14,7 @@ from collections import Counter, defaultdict
 from collections.abc import Iterable, Sequence
 from typing import Any, Literal
 
-from sqlalchemy import case, delete, exists, func, or_, select, tuple_
+from sqlalchemy import case, delete, exists, func, literal, or_, select, tuple_
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session, aliased
 
@@ -22,7 +23,17 @@ from cosmos.config import Settings
 from cosmos.health.compare import SamplePoint, compare
 from cosmos.health.flags import SampleFacts, run_health, sample_health, stored_flags
 from cosmos.health.rules import HealthRules, stored_rules
-from cosmos.models import AuditorTurn, Commit, Intervention, Project, ProjectRepo, Run, RunComparison, Sample
+from cosmos.models import (
+    AuditorTurn,
+    Commit,
+    Intervention,
+    Job,
+    Project,
+    ProjectRepo,
+    Run,
+    RunComparison,
+    Sample,
+)
 
 MAIN_BRANCHES = ("main", "master")
 """A project's default branch when neither its settings nor its repo links name one."""
@@ -30,6 +41,8 @@ SAMPLE_WARNING = re.compile(r"^(?P<file>.+?): sample (?P<id>.+?) epoch (?P<epoch
 """How the parser starts a warning about one sample (`SampleContext.where`)."""
 MAX_SUMMARY_ROWS = 40
 """Table rows a check run summary lists before saying how many more there are."""
+PARSING = ("queued", "parsing")
+"""Run statuses whose load is still to come or under way."""
 
 CheckConclusion = Literal["success", "neutral", "failure"]
 SampleKey = tuple[str, str, int]
@@ -148,7 +161,9 @@ def refresh_run_health(db: Session, run: Run, warnings: Sequence[str] | None = N
     the cached comparisons the run is part of. Flushes; returns `runs.health`.
 
     `warnings`: the run's parse warnings, all of them (at load time). Without them the counts stored last
-    time are kept, so changing the rules needs no re-parse.
+    time are kept, so changing the rules needs no re-parse. The caller holds the run's row lock (a load,
+    a `health` job and `ensure_health` take it), so two refreshes, or a refresh and a comparison being
+    cached, take turns.
     """
     rules = project_rules(db, run.project_id)
     samples = list(db.scalars(select(Sample).where(Sample.run_id == run.id).order_by(Sample.id)))
@@ -159,30 +174,79 @@ def refresh_run_health(db: Session, run: Run, warnings: Sequence[str] | None = N
     facts = sample_facts(db, run, samples, per_sample)
     for sample in samples:
         sample.health = sample_health(facts[sample.id], rules)
-    run.health = run_health([s.health for s in samples], unattributed, rules)
-    db.execute(
-        delete(RunComparison).where(or_(RunComparison.run_id == run.id, RunComparison.base_run_id == run.id))
-    )
+    run.health = {
+        **run_health([s.health for s in samples], unattributed, rules),
+        "flags_hash": rules.flags_digest(),
+    }
+    _forget_comparisons(db, run)
     db.flush()
     return run.health
 
 
+def forget_health(db: Session, run: Run) -> None:
+    """Drop the health of a run whose samples are gone (a reindex that found a secret), and its cached
+    comparisons. Joins the caller's transaction."""
+    run.health = {}
+    _forget_comparisons(db, run)
+
+
+def _forget_comparisons(db: Session, run: Run) -> None:
+    db.execute(
+        delete(RunComparison).where(or_(RunComparison.run_id == run.id, RunComparison.base_run_id == run.id))
+    )
+
+
+def health_is_current(db: Session, run: Run) -> bool:
+    """Whether the run's stored health was computed under its project's current flag severities."""
+    if not run.health:
+        return False
+    return run.health.get("flags_hash") == project_rules(db, run.project_id).flags_digest()
+
+
 def queue_project_health(db: Session, project_id: int) -> int:
-    """Queue a `health` job for every ready run of the project (after its rules changed); joins the
-    caller's transaction. Returns the number of runs queued."""
-    runs = db.scalars(
-        select(Run.id).where(Run.project_id == project_id, Run.status == "ready", Run.deleted_at.is_(None))
-    ).all()
-    for run_id in runs:
-        jobs.enqueue(db, jobs.HEALTH, run_id)
-    return len(runs)
+    """After the project's rules changed, queue a `health` job for each run whose health they change: ready
+    runs computed under other flag severities, and runs still to be loaded (a load may have read the
+    rules before they changed). One statement; a run that has a queued job keeps it. Joins the caller's
+    transaction; returns the number of runs to recompute."""
+    digest = project_rules(db, project_id).flags_digest()
+    stale = select(Run.id).where(
+        Run.project_id == project_id,
+        Run.deleted_at.is_(None),
+        or_(
+            Run.status.in_(PARSING),
+            (Run.status == "ready") & Run.health["flags_hash"].astext.is_distinct_from(digest),
+        ),
+    )
+    count = db.scalar(select(func.count()).select_from(stale.subquery())) or 0
+    queued = select(Job.run_id).where(
+        Job.kind == jobs.HEALTH, Job.status == "queued", Job.run_id.is_not(None)
+    )
+    db.execute(
+        insert(Job).from_select(  # status and attempts: their defaults, queued and 0
+            ["kind", "run_id"],
+            stale.with_only_columns(literal(jobs.HEALTH), Run.id).where(Run.id.not_in(queued)),
+        )
+    )
+    return count
 
 
 def ensure_health(db: Session, run: Run) -> bool:
-    """Fill in the health of a ready run loaded before health existed (commits). Returns True if it did."""
-    if run.status != "ready" or run.health:
+    """Bring a ready run's health up to its project's current rules when it was computed under other flag
+    severities, or never (loaded before health existed, restored after a rules change, a recompute that
+    failed). Returns True if it did (and committed).
+
+    Checked without a lock first, so reading a current run costs nothing; a stale run is locked as a load
+    or a `health` job locks it, and checked again, so a reindex in progress is waited for, not overwritten.
+    """
+    if run.status != "ready" or health_is_current(db, run):
         return False
-    refresh_run_health(db, run)
+    locked = db.scalar(
+        select(Run).where(Run.id == run.id).with_for_update().execution_options(populate_existing=True)
+    )
+    if locked is None or locked.status != "ready" or health_is_current(db, locked):
+        db.commit()  # release the lock
+        return False
+    refresh_run_health(db, locked)
     db.commit()
     return True
 
@@ -205,7 +269,8 @@ def auto_baseline(db: Session, run: Run) -> Run | None:
             ),
         )
     )
-    branch = func.coalesce(Commit.branch, Run.manifest["branch"].astext)
+    # The run's own branch: its commit's row has the branch of the first run uploaded at that sha.
+    branch = func.coalesce(func.nullif(Run.manifest["branch"].astext, ""), Commit.branch)
     query = (
         select(Run)
         .outerjoin(Commit, Commit.id == Run.commit_id)
@@ -263,14 +328,22 @@ def compare_runs(db: Session, head: Run, base: Run | None) -> dict[str, Any]:
     """`compare` of two ready runs of one project under the project's rules: `{rows, regressions,
     conclusion}`. Cached per (head, base) and rules (commits); without a base, the head's values only."""
     ensure_health(db, head)
-    rules = project_rules(db, head.project_id)
     if base is None:
-        return compare(None, sample_points(db, head), rules)
+        return compare(None, sample_points(db, head), project_rules(db, head.project_id))
     ensure_health(db, base)
+    # Both runs are share-locked until the result is cached: refreshing a run's health (a load, a health
+    # job) drops its cached comparisons, so it must not commit between reading the samples and storing
+    # what was computed from them.
+    db.execute(
+        select(Run.id).where(Run.id.in_((head.id, base.id))).order_by(Run.id).with_for_update(read=True)
+    )
+    rules = project_rules(db, head.project_id)
     digest = rules.digest()
     cached = db.get(RunComparison, (head.id, base.id), populate_existing=True)
     if cached is not None and cached.rules_hash == digest:
-        return cached.result
+        result = cached.result
+        db.commit()  # release the locks
+        return result
     result = compare(sample_points(db, base), sample_points(db, head), rules)
     db.execute(
         insert(RunComparison)
@@ -324,6 +397,15 @@ def _md(text: Any) -> str:
     return re.sub(r"([\\`*_{}\[\]<>|#!~])", r"\\\1", value)
 
 
+def _code(text: Any) -> str:
+    """Text as a Markdown code span in a table cell: fenced by more backticks than it holds in a row, and
+    its pipes escaped, so it can end neither the span nor the cell."""
+    value = re.sub(r"\s+", " ", str(text)).strip().replace("|", "\\|")
+    fence = "`" * (max(map(len, re.findall(r"`+", value)), default=0) + 1)
+    pad = " " if "`" in value else ""
+    return f"{fence}{pad}{value}{pad}{fence}"
+
+
 def _num(value: float | None, signed: bool = False) -> str:
     if value is None:
         return "–"
@@ -335,7 +417,8 @@ def _plural(n: int, word: str) -> str:
 
 
 def _base_label(base: Run) -> str:
-    branch = (base.commit.branch if base.commit else None) or (base.manifest or {}).get("branch")
+    """The baseline's branch, its own before its commit's (as `auto_baseline` reads it), else its slug."""
+    branch = (base.manifest or {}).get("branch") or (base.commit.branch if base.commit else None)
     return str(branch or base.slug)
 
 
@@ -391,7 +474,7 @@ def _regression_lines(regressions: list[dict[str, Any]]) -> list[str]:
     for r in regressions[:MAX_SUMMARY_ROWS]:
         n = r.get("n") or {}
         lines.append(
-            f"| {r['level']} | {_md(r['scenario'])} | {_md(r['condition'])} | `{r['metric']}` | "
+            f"| {r['level']} | {_md(r['scenario'])} | {_md(r['condition'])} | {_code(r['metric'])} | "
             f"{_num(r['base'])} | {_num(r['head'])} | {_num(r['delta'], signed=True)} | "
             f"{n.get('base', '?')} → {n.get('head', '?')} |"
         )

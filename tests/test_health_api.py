@@ -17,9 +17,10 @@ from sqlalchemy.orm import Session
 from test_health import add_run, edited, tripled
 from typer.testing import CliRunner
 
-from cosmos import cli, jobs, migrations
+from cosmos import cli, jobs, migrations, worker
+from cosmos.api.shapes import run_health_summary
 from cosmos.config import Settings
-from cosmos.health import check_summary, refresh_run_health
+from cosmos.health import HealthRules, check_summary, refresh_run_health
 from cosmos.ingest.parse import parse_run_dir
 from cosmos.models import Job, Project, Run, Sample
 from cosmos.worker import recompute_health, run_worker
@@ -83,6 +84,7 @@ def test_runs_carry_health_and_filter_by_it(world: World):
         "flags": {"adapter:inspect_swarm:total_incomplete": 1, "limit": 1},
         "severity": {"adapter:inspect_swarm:total_incomplete": "notice", "limit": "dirty"},
         "warnings": 0,
+        "flags_hash": HealthRules().flags_digest(),
     }
     slow = next(s for s in detail["samples"] if s["sample_id"] == "slow")
     assert slow["health"] == {
@@ -111,6 +113,16 @@ def test_sample_detail_has_its_flags(world: World):
     detail = get(world.vera, f"/api/samples/{l1['id']}")
     assert detail["health"]["level"] == "notice"
     assert detail["health"]["severity"] == {"off_seat": "notice", "rejected_ops": "notice"}
+
+
+def test_runs_that_are_not_ready_have_no_health(world: World, db: Session):
+    run = run_row(db, world.swarm)
+    assert run_health_summary(run) is not None
+    db.execute(update(Run).where(Run.id == run.id).values(status="failed"))
+    db.commit()
+    assert run_health_summary(run_row(db, world.swarm)) is None
+    assert get(world.vera, f"/api/runs/{world.swarm}")["health"] is None
+    assert get(world.vera, "/api/runs", health="dirty")["items"] == []
 
 
 def test_old_runs_get_health_when_opened(world: World, db: Session):
@@ -217,6 +229,14 @@ def test_health_rules_read_and_write(world: World):
         json={"regressions": [{"metric": "dirty_rate", "direction": "up", "threshold": -1, "level": "fail"}]},
     )
     assert bad.status_code == 422 and "threshold" in bad.json()["detail"]
+    typo = {"metric": "dirty-rate", "direction": "up", "threshold": 0, "level": "fail"}
+    bad = world.adam.put("/api/projects/default/health-rules", json={"regressions": [typo]})
+    assert bad.status_code == 422 and "'dirty-rate' names no comparison metric" in bad.json()["detail"]
+    many = {f"adapter:x:f{i}": "dirty" for i in range(101)}
+    bad = world.adam.put("/api/projects/default/health-rules", json={"flags": many})
+    assert bad.status_code == 422 and "at most 100" in bad.json()["detail"]
+    bad = world.adam.patch("/api/projects/default", json={"settings": {"health": {"flags": many}}})
+    assert bad.status_code == 422
 
     saved = world.adam.put("/api/projects/default/health-rules", json=body)
     assert saved.status_code == 200, saved.text
@@ -255,13 +275,69 @@ def test_health_is_recomputed_after_a_rules_change(world: World, db: Session, se
     assert db.scalar(select(func.count()).select_from(Job).where(Job.status == "queued")) == 0
 
 
+def test_a_rules_change_queues_only_runs_it_changes(world: World, db: Session, settings: Settings):
+    """Health depends on the flag severities only: a change of the regression rules recomputes nothing, and
+    a run still being parsed is queued too (its load may have read the rules before they changed)."""
+    rules = {"regressions": [{"metric": "samples", "direction": "down", "threshold": 0, "level": "fail"}]}
+    assert world.adam.put("/api/projects/default/health-rules", json=rules).json()["recomputing"] == 0
+    db.execute(update(Run).where(Run.slug == world.swarm).values(status="parsing"))
+    db.commit()
+    body = {**rules, "flags": {"limit": "notice"}}
+    for _ in range(2):  # saved twice before the worker runs: one job per run
+        assert world.adam.put("/api/projects/default/health-rules", json=body).json()["recomputing"] == 3
+    queued = db.scalars(select(Job.run_id).where(Job.kind == jobs.HEALTH, Job.status == "queued")).all()
+    assert sorted(queued) == sorted(run_row(db, slug).id for slug in (world.base, world.head, world.swarm))
+    assert run_worker(settings, once=True) == 3
+    assert run_row(db, world.swarm).health["severity"]["limit"] == "dirty"  # skipped while parsing
+
+
+def test_a_restored_run_gets_the_current_rules(world: World, db: Session, settings: Settings):
+    """A run deleted while the rules changed is not recomputed then; restoring it brings it up to date."""
+    assert world.adam.delete(f"/api/runs/{world.base}").status_code == 204
+    body = {"flags": {"rejected_ops": "ignore", "off_seat": "ignore"}}
+    assert world.adam.put("/api/projects/default/health-rules", json=body).json()["recomputing"] == 2
+    assert run_worker(settings, once=True) == 2
+    assert run_row(db, world.base).health["level"] == "notice"
+    restored = world.adam.post(f"/api/runs/{world.base}/restore")
+    assert restored.status_code == 200 and restored.json()["health"]["level"] == "clean"
+    clean = {r["slug"] for r in get(world.vera, "/api/runs", health="clean")["items"]}
+    assert clean == {world.base, world.head}
+
+
+def test_a_run_read_after_a_missed_rules_change_is_brought_up_to_date(world: World, db: Session):
+    """As when a load read the rules just before they changed, or the health job failed: the runs list
+    shows what is stored, and reading the run recomputes it under the current rules."""
+    db.get(Project, 1).settings = {"health": {"flags": {"rejected_ops": "ignore", "off_seat": "ignore"}}}
+    db.commit()  # no health jobs
+    assert world.base in {r["slug"] for r in get(world.vera, "/api/runs", health="notice")["items"]}
+    assert get(world.vera, f"/api/runs/{world.base}")["health"]["level"] == "clean"
+    assert get(world.vera, f"/api/runs/{world.head}/compare")["base"]["health"]["level"] == "clean"
+    assert get(world.vera, "/api/runs", health="notice")["items"] == []
+
+
+def test_parse_jobs_are_claimed_before_health_jobs(
+    world: World, db: Session, settings: Settings, monkeypatch
+):
+    """A rules change on a big project queues a health job per run; uploads queued after them go first."""
+    jobs.enqueue(db, jobs.HEALTH, run_row(db, world.base).id)
+    jobs.enqueue(db, jobs.PARSE, run_row(db, world.head).id)
+    db.commit()
+    claimed = []
+    monkeypatch.setattr(worker, "process_health_job", lambda db, job: claimed.append(job.kind))
+    monkeypatch.setattr(worker, "process_job", lambda db, store, job, **_: claimed.append(job.kind))
+    assert run_worker(settings, once=True) == 2
+    assert claimed == [jobs.PARSE, jobs.HEALTH]
+
+
 def test_regression_rules_apply_to_the_comparison(world: World, settings: Settings):
     rules = {"regressions": [{"metric": "samples", "direction": "down", "threshold": 0, "level": "fail"}]}
     assert world.adam.put("/api/projects/default/health-rules", json=rules).status_code == 200
     run_worker(settings, once=True)
     result = get(world.vera, f"/api/runs/{world.swarm}/compare", base=world.head)
-    regressions = {(r["scenario"], r["condition"], r["metric"]) for r in result["regressions"]}
-    assert regressions == set()  # no shared cell: nothing to regress
+    # the swarm run has none of the head's cells: 0 samples there, from 1 (too few to fail)
+    regressions = {(r["condition"], r["metric"], r["head"], r["level"]) for r in result["regressions"]}
+    assert regressions == {(c, "samples", 0, "notice") for c in ("l0", "l1", "plain")}
+    assert result["conclusion"] == "notice"
     result = get(world.vera, f"/api/runs/{world.head}/compare")
     assert result["regressions"] == [] and result["conclusion"] == "pass"
 
@@ -311,6 +387,34 @@ def test_check_summary_notices_are_neutral(db: Session, inspect_runs):
     refresh_run_health(db, run)
     db.commit()
     assert check_summary(db, run)["title"] == "24 samples · 8 notice"
+
+
+def test_check_summary_escapes_metric_names(db: Session, inspect_runs):
+    """Metric names come from uploaded scorer and field names: they cannot end the code span or the cell."""
+    data, _ = inspect_runs
+    name = "pass|rate`](https://x.example) ![p](https://x.example/p.png) `"
+    base = add_run(
+        db, edited(data, scores={"judge": {"value": {name: 0.9}}}), "chkesc01", age=timedelta(days=2)
+    )
+    head = add_run(
+        db,
+        edited(data, scores={"judge": {"value": {name: 0.1}}}),
+        "chkesc02",
+        branch="feature",
+        age=timedelta(1),
+    )
+    summary = check_summary(db, head)
+    assert summary["title"].endswith("regressions vs main")
+    rows = [line for line in summary["summary_markdown"].splitlines() if "score.judge" in line]
+    assert rows and all(
+        row.endswith(
+            "| `` score.judge.pass\\|rate`](https://x.example) ![p](https://x.example/p.png) ` `` "
+            "| 0.9 | 0.1 | -0.8 | 6 → 6 |"
+        )
+        for row in rows
+    )
+    assert all(row.replace("\\|", "").count("|") == 9 for row in rows)  # eight cells, no more
+    assert base.slug in summary["summary_markdown"]
 
 
 def test_check_summary_of_failed_and_pending_runs(db: Session):

@@ -230,7 +230,7 @@ def list_runs(
             _has_sample(or_(name == model, name.like(f"%/{_escape_like(model)}", escape="\\")))
         )
     if health:
-        query = query.where(Run.health["level"].astext == health)
+        query = query.where(Run.status == "ready", Run.health["level"].astext == health)
     if q and q.strip():
         needle = _contains(q.strip())
         query = query.where(
@@ -280,7 +280,7 @@ def run_detail(slug: str, caller: CallerDep, db: DbSession, settings: SettingsDe
         "reindex_error": summary.get("reindex_error"),
         "findings": summary.get("findings", []),
         "deleted_at": run.deleted_at,
-        "health": run.health or None,
+        "health": (run.health or None) if run.status == "ready" else None,
     }
 
 
@@ -385,6 +385,7 @@ def restore_run(slug: str, caller: CallerDep, db: DbSession, settings: SettingsD
         # to resume it before the sweep removes it again.
         run.created_at = utcnow()
     db.commit()
+    ensure_health(db, run)  # the rules may have changed while it was deleted (no recompute reached it)
     return _summaries(db, [run], settings)[0]
 
 

@@ -5,12 +5,15 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import json
+import threading
+import time
 from datetime import timedelta
 from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
-from sqlalchemy import select
+from sqlalchemy import Engine, select, text, update
 from sqlalchemy.orm import Session
 
 from cosmos.auth import utcnow
@@ -24,13 +27,15 @@ from cosmos.health import (
     compare,
     compare_runs,
     comparison,
+    ensure_health,
     refresh_run_health,
     run_health,
     sample_flags,
     sample_health,
+    store,
 )
 from cosmos.health.compare import score_values
-from cosmos.health.rules import rules_json, stored_rules
+from cosmos.health.rules import MAX_FLAGS, rules_json, stored_rules
 from cosmos.ingest.load import load_run
 from cosmos.ingest.parse import ParsedRun, ParsedSample, parse_run_dir
 from cosmos.models import Commit, Project, ProjectRepo, Run, RunComparison, Sample
@@ -61,19 +66,31 @@ def add_run(
     name: str = "",
     branch: str | None = "main",
     age: timedelta | None = None,
+    sha: str | None = None,
+    manifest: dict | None = None,
 ) -> Run:
     """A ready run loaded from `parsed_run`, on a commit of `branch`, created `age` ago (default: later
-    than every run made before it)."""
+    than every run made before it). Runs with the same `sha` share its commit, whose branch is the first
+    run's, as uploads record it."""
     commit_id = None
     if branch is not None:
-        sha = hashlib.sha1(slug.encode()).hexdigest()
-        commit = Commit(project_id=project_id, sha=sha, short_sha=sha[:7], branch=branch)
-        db.add(commit)
-        db.flush()
+        sha = sha or hashlib.sha1(slug.encode()).hexdigest()
+        commit = db.scalar(select(Commit).where(Commit.project_id == project_id, Commit.sha == sha))
+        if commit is None:
+            commit = Commit(project_id=project_id, sha=sha, short_sha=sha[:7], branch=branch)
+            db.add(commit)
+            db.flush()
         commit_id = commit.id
     _created[0] += 1
     created = utcnow() - (age if age is not None else timedelta(hours=1000 - _created[0]))
-    run = Run(slug=slug, name=name, status="parsing", manifest={}, project_id=project_id, commit_id=commit_id)
+    run = Run(
+        slug=slug,
+        name=name,
+        status="parsing",
+        manifest=manifest or {},
+        project_id=project_id,
+        commit_id=commit_id,
+    )
     run.created_at = created
     db.add(run)
     db.flush()
@@ -119,6 +136,7 @@ def test_mockrun_is_clean(db: Session, parsed):
         "severity": {},
         "samples": {"clean": 36, "notice": 0, "dirty": 0},
         "warnings": 0,
+        "flags_hash": HealthRules().flags_digest(),
     }
 
 
@@ -280,6 +298,43 @@ def test_rules_are_validated():
     assert len(shape["defaults"]["regressions"]) == 4
 
 
+def test_rule_metrics_must_name_a_comparison_metric():
+    """A typo would make a rule that never fires; a custom list replaces the defaults, so it is refused."""
+    for metric in (
+        "dirty_rate",
+        "samples",
+        "score.*",
+        "score.judge.accuracy",
+        "metric.swarm.*",
+        "interventions.off_seat",
+        "interventions.*",
+        "*",
+        "*.accuracy",
+        "dirty_rat?",
+        "score*",
+        "score.[",  # an unclosed set is a literal `[`
+    ):
+        RegressionRule(metric=metric, direction="up", threshold=0, level="notice")
+    for metric in (
+        "dirty-rate",
+        "score",
+        "score.",
+        "scores.*",
+        "interventions.offseat",
+        "intervention*s",
+        "x*",
+    ):
+        with pytest.raises(ValidationError, match="names no comparison metric"):
+            RegressionRule(metric=metric, direction="up", threshold=0, level="notice")
+
+
+def test_flag_overrides_are_capped():
+    many = {f"adapter:x:f{i}": "dirty" for i in range(MAX_FLAGS + 1)}
+    with pytest.raises(ValidationError, match=f"at most {MAX_FLAGS}"):
+        HealthRules(flags=many)
+    assert len(HealthRules(flags=dict(list(many.items())[:MAX_FLAGS])).flags) == MAX_FLAGS
+
+
 def test_run_health_counts_samples_per_flag():
     rules = HealthRules(flags={"off_seat": "ignore"})
     samples = [
@@ -347,6 +402,40 @@ def test_score_metrics_from_numbers_letters_and_dicts():
     }
 
 
+def test_comparison_math_never_overflows():
+    """Uploaded numbers can be anything JSON holds: an integer too large for a float counts as no number, and
+    a mean or delta out of a float's range is null, never inf (which jsonb refuses) or an exception."""
+    assert score_values({"huge": {"value": 10**400}, "dict": {"value": {"x": -(10**400), "y": 2}}}) == {
+        "score.dict.y": 2.0
+    }
+    base = points("s", "c", 3, scores={"big": {"value": {"x": 1e308}}}, metrics={"n": 10**400, "c": -1e308})
+    head = points("s", "c", 3, scores={"big": {"value": {"x": -1e308}}}, metrics={"c": 1e308})
+    result = compare(base, head, HealthRules())
+    json.dumps(result, allow_nan=False)
+    assert [c["metric"] for c in result["rows"][0]["cells"]] == [
+        "samples",
+        "dirty_rate",
+        "score.big.x",
+        "metric.c",
+    ]
+    big = cell(result, "score.big.x")
+    assert big["base"] == pytest.approx(1e308) and big["head"] == pytest.approx(-1e308)
+    assert big["delta"] is None and big["n"] == {"base": 3, "head": 3}
+    (regression,) = result["regressions"]  # the score fell by far more than 20%
+    assert regression["metric"] == "score.big.x" and regression["delta"] is None
+
+
+def test_huge_scores_compare_and_cache(db: Session, parsed):
+    data = tripled(parsed["inspect"])
+    base = add_run(db, edited(data, scores={"j": {"value": 10**400}}, metrics={"m": 1e308}), "hugebase")
+    head = add_run(db, edited(data, scores={"j": {"value": 1e308}}, metrics={"m": -1e308}), "hugehead")
+    json.dumps(compare_runs(db, head, base), allow_nan=False)
+    cached = db.get(RunComparison, (head.id, base.id)).result  # jsonb took it
+    cells = {c["metric"]: c for c in cached["rows"][0]["cells"]}
+    assert cells["score.j"]["base"] is None and cells["score.j"]["head"] == pytest.approx(1e308)
+    assert cells["metric.m"]["head"] == pytest.approx(-1e308) and cells["metric.m"]["delta"] is None
+
+
 def test_rows_hold_every_metric_with_n():
     base = [
         SamplePoint("s", "c", scores={"judge": {"value": {"accuracy": 0.5}}}, metrics={"swarm.tokens": 100}),
@@ -392,8 +481,40 @@ def test_rows_hold_every_metric_with_n():
         "n": {"base": 0, "head": 1},
     }
     only_head = cell(result, "samples", "t")
-    assert only_head["base"] is None and only_head["head"] == 1 and only_head["delta"] is None
+    assert only_head == {"metric": "samples", "base": 0, "head": 1, "delta": 1, "n": {"base": 0, "head": 1}}
+    assert cell(result, "dirty_rate", "t")["base"] is None
     assert result["regressions"] == [] and result["conclusion"] == "pass"
+
+
+def test_a_cell_one_run_lacks_has_no_samples_there():
+    """A head that lost a whole scenario or condition has 0 samples there, so a rule on `samples` sees it."""
+    rules = HealthRules(
+        regressions=[RegressionRule(metric="samples", direction="down", threshold=0, level="fail")]
+    )
+    base = points("s", "a", 5) + points("s", "b", 5, level="dirty")
+    lost = compare(base, points("s", "a", 5), rules)
+    assert cell(lost, "samples", "s", "b") == {
+        "metric": "samples",
+        "base": 5,
+        "head": 0,
+        "delta": -5,
+        "n": {"base": 5, "head": 0},
+    }
+    assert cell(lost, "dirty_rate", "s", "b") == {
+        "metric": "dirty_rate",
+        "base": 1.0,
+        "head": None,
+        "delta": None,
+        "n": {"base": 5, "head": 0},
+    }
+    (regression,) = lost["regressions"]
+    assert (regression["condition"], regression["base"], regression["head"]) == ("b", 5, 0)
+    assert regression["level"] == "notice" and regression["small_sample"] is True  # nothing to judge by
+    assert lost["conclusion"] == "notice"
+    kept_one = compare(base, points("s", "a", 5) + points("s", "b", 1), rules)
+    assert kept_one["regressions"][0]["head"] == 1 and kept_one["conclusion"] == "notice"
+    gained = compare(points("s", "a", 5), base, rules)
+    assert cell(gained, "samples", "s", "b")["base"] == 0 and gained["conclusion"] == "pass"
 
 
 def test_default_rules_fail_on_more_dirty_samples():
@@ -519,6 +640,30 @@ def test_the_default_branch_comes_from_settings_then_repos(db: Session, parsed):
     assert auto_baseline(db, head).slug == trunk.slug
 
 
+def test_auto_baseline_goes_by_each_runs_own_branch(db: Session, parsed):
+    """Runs at one commit share its row, whose branch is the first upload's; each run's own (manifest)
+    branch decides, and the commit's only stands in for a run whose manifest names none."""
+    inspect, sha = parsed["inspect"], "5" * 40
+    add_run(
+        db, inspect, "expfirst", branch="exp/x", sha=sha, manifest={"branch": "exp/x"}, age=timedelta(days=3)
+    )
+    main = add_run(db, inspect, "mainsame", sha=sha, manifest={"branch": "main"}, age=timedelta(days=2))
+    head = add_run(
+        db, inspect, "headsame", branch="feature", manifest={"branch": "feature"}, age=timedelta(days=1)
+    )
+    assert main.commit.branch == "exp/x"
+    assert auto_baseline(db, head).slug == main.slug
+
+    # and the other way round: an experiment at a commit first uploaded from main is no main run
+    other = "6" * 40
+    first = add_run(db, inspect, "mainfrst", sha=other, manifest={"branch": "main"}, age=timedelta(hours=20))
+    add_run(db, inspect, "explater", sha=other, manifest={"branch": "exp/y"}, age=timedelta(hours=10))
+    later = add_run(
+        db, inspect, "headlate", branch="feature", manifest={"branch": "f"}, age=timedelta(hours=1)
+    )
+    assert auto_baseline(db, later).slug == first.slug
+
+
 def test_comparison_picks_or_checks_the_baseline(db: Session, parsed, make_project):
     """`comparison` is what the API and the MCP tools call once the access layer has resolved the runs."""
     inspect = parsed["inspect"]
@@ -563,8 +708,10 @@ def test_comparisons_are_cached_until_a_run_or_the_rules_change(db: Session, par
 
     db.get(Project, 1).settings = {"health": {"flags": {"error": "ignore"}}}
     db.commit()
-    assert compare_runs(db, head, base)["conclusion"] == "fail"  # stale rules: computed again...
-    refresh_run_health(db, head)  # ...and once the health job ran, the errors no longer count
+    # computed again, from health brought up to date first: the errors no longer count
+    assert compare_runs(db, head, base)["conclusion"] == "pass"
+    assert db.get(RunComparison, (head.id, base.id), populate_existing=True).result["conclusion"] == "pass"
+    refresh_run_health(db, head)  # a health job, `cosmos health` or a reindex drops it
     db.commit()
     assert db.get(RunComparison, (head.id, base.id)) is None
     assert compare_runs(db, head, base)["conclusion"] == "pass"
@@ -585,3 +732,97 @@ def test_rules_changes_mark_cached_results_stale(db: Session, parsed):
     db.commit()
     compare_runs(db, head, base)
     assert db.get(RunComparison, (head.id, base.id), populate_existing=True).rules_hash != digest
+
+
+# --- concurrency ----------------------------------------------------------------------------
+
+
+def blocked_or_done(engine: Engine, thread: threading.Thread) -> None:
+    """Wait until `thread` has finished, or waits for a lock another session holds."""
+    waiting = text(
+        "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND datname = current_database()"
+    )
+    deadline = time.monotonic() + 20
+    with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+        while thread.is_alive() and time.monotonic() < deadline:
+            if conn.execute(waiting).scalar():
+                return
+            time.sleep(0.02)
+
+
+def test_a_reindex_during_a_comparison_never_leaves_a_stale_result_cached(
+    db: Session, engine: Engine, parsed, monkeypatch
+):
+    """The comparison holds both runs while it computes and caches, so a reindex (which drops the cached
+    results of its run) cannot commit in between and leave a result of the old rows in the cache."""
+    data = tripled(parsed["inspect"])
+    base = add_run(db, data, "racebase", age=timedelta(days=2))
+    head = add_run(db, data, "racehead", branch="feature", age=timedelta(days=1))
+    base_id, head_id = base.id, head.id
+
+    def reindex_head() -> None:
+        with Session(engine) as other:
+            load_run(other, other.get(Run, head_id), edited(data, error="boom"))
+            other.commit()
+
+    reindex = threading.Thread(target=reindex_head)
+    real = store.compare
+
+    def slow_compare(*args, **kwargs):
+        result = real(*args, **kwargs)
+        reindex.start()  # the head is reindexed while the comparison is still being made
+        blocked_or_done(engine, reindex)
+        return result
+
+    monkeypatch.setattr(store, "compare", slow_compare)
+    assert compare_runs(db, head, base)["conclusion"] == "pass"
+    reindex.join(30)
+    monkeypatch.setattr(store, "compare", real)
+
+    db.expire_all()
+    head, base = db.get(Run, head_id), db.get(Run, base_id)
+    fresh = compare(store.sample_points(db, base), store.sample_points(db, head), HealthRules())
+    assert fresh["conclusion"] == "fail"
+    assert compare_runs(db, head, base) == fresh
+
+
+def test_a_lazy_fill_waits_for_a_reindex_in_progress(db: Session, engine: Engine, parsed):
+    """A run without health opened while it is being reindexed gets the reindex's health, not one computed
+    from the rows the reindex is replacing."""
+    run = add_run(db, parsed["rollback"], "lazyrace")
+    run_id = run.id
+    db.execute(update(Run).where(Run.id == run_id).values(health={}))  # loaded before 0009
+    db.execute(update(Sample).where(Sample.run_id == run_id).values(health={}))
+    db.commit()
+
+    reindex = Session(engine)
+    load_run(reindex, reindex.get(Run, run_id), edited(parsed["rollback"], error="boom"))  # not committed yet
+
+    def open_run() -> None:
+        with Session(engine) as viewer:
+            ensure_health(viewer, viewer.get(Run, run_id))
+
+    viewer = threading.Thread(target=open_run)
+    viewer.start()
+    blocked_or_done(engine, viewer)
+    reindex.commit()
+    reindex.close()
+    viewer.join(30)
+
+    db.expire_all()
+    assert db.get(Run, run_id).health["level"] == "dirty"
+    assert {h["level"] for h in db.scalars(select(Sample.health).where(Sample.run_id == run_id))} == {"dirty"}
+
+
+def test_health_computed_under_other_flag_severities_is_refreshed_when_read(db: Session, parsed):
+    """A run whose health missed a rules change (a load that read the rules just before it, a recompute
+    that failed, a run restored afterwards) is brought up to date the next time it is read."""
+    run = add_run(db, parsed["rollback"], "stalerun")
+    assert run.health["level"] == "notice" and run.health["flags_hash"] == HealthRules().flags_digest()
+    assert not ensure_health(db, run)  # current: nothing to do
+    db.get(Project, 1).settings = {"health": {"flags": {"rejected_ops": "ignore", "off_seat": "ignore"}}}
+    db.commit()
+    assert ensure_health(db, run)
+    assert run.health["level"] == "clean" and run.health["flags_hash"] != HealthRules().flags_digest()
+    assert {h["level"] for h in db.scalars(select(Sample.health).where(Sample.run_id == run.id))} == {"clean"}
+    assert not ensure_health(db, run)

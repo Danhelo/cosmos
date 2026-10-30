@@ -21,6 +21,8 @@ from cosmos.health.store import (
     compare_runs,
     comparison,
     ensure_health,
+    forget_health,
+    health_is_current,
     refresh_run_health,
 )
 
@@ -38,6 +40,8 @@ __all__ = [
     "compare_runs",
     "comparison",
     "ensure_health",
+    "forget_health",
+    "health_is_current",
     "refresh_run_health",
     "run_health",
     "sample_flags",

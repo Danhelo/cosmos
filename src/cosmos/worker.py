@@ -3,7 +3,8 @@
 `run_worker` claims `parse` jobs, materialises the run's stored files in a temp folder that mirrors
 the uploaded paths, runs the parser, loads the result and marks the run `ready` (or `failed` with the
 error). Uploaded blobs and `run_files` are never touched, so a failed run can always be reindexed. It also
-claims `health` jobs, which recompute a ready run's health from its rows after its project's rules changed.
+claims `health` jobs, which recompute a ready run's health from its rows after its project's rules changed;
+parse jobs go first, so a rules change on a big project does not hold up everyone's uploads.
 """
 
 from __future__ import annotations
@@ -28,7 +29,7 @@ from cosmos.api.uploads import idle_since
 from cosmos.auth import utcnow
 from cosmos.config import Settings
 from cosmos.db import make_engine, make_sessionmaker
-from cosmos.health import refresh_run_health
+from cosmos.health import forget_health, health_is_current, refresh_run_health
 from cosmos.ingest.load import compact_samples, load_run
 from cosmos.ingest.parse import ParsedRun, parse_run_dir
 from cosmos.logfiles import read_whole
@@ -168,6 +169,7 @@ def process_job(db: Session, store: BlobStore, job: Job, *, max_log_bytes: int |
         if run is not None:
             if isinstance(exc, SecretFound):
                 db.execute(delete(Sample).where(Sample.run_id == run_id))
+                forget_health(db, run)
                 run.status, run.error = "failed", message[:MAX_ERROR]
             elif was_ready:
                 run.summary = {**(run.summary or {}), "reindex_error": message[:MAX_ERROR]}
@@ -189,7 +191,8 @@ def process_job(db: Session, store: BlobStore, job: Job, *, max_log_bytes: int |
 
 
 def process_health_job(db: Session, job: Job) -> bool:
-    """Recompute the health of the job's run, if it is still ready. Returns True on success."""
+    """Recompute the health of the job's run, if it is still ready and its health was computed under other
+    rules (a load or a reader may have brought it up to date meanwhile). Returns True on success."""
     try:
         # Locked, so it takes turns with a load of the same run (which computes health too).
         run = db.scalar(
@@ -198,7 +201,12 @@ def process_health_job(db: Session, job: Job) -> bool:
             .with_for_update()
             .execution_options(populate_existing=True)
         )
-        if run is not None and run.deleted_at is None and run.status == "ready":
+        if (
+            run is not None
+            and run.deleted_at is None
+            and run.status == "ready"
+            and not health_is_current(db, run)
+        ):
             refresh_run_health(db, run)
         db.commit()
     except Exception as exc:
@@ -243,7 +251,7 @@ def run_worker(
                     remove_stale_uploads(db, settings.stale_upload_hours, now)
                 last_upload_sweep = now
             with sessions() as db:
-                job = jobs.claim(db, [jobs.PARSE, jobs.HEALTH])
+                job = jobs.claim(db, [jobs.PARSE]) or jobs.claim(db, [jobs.HEALTH])
                 if job is None:
                     if once:
                         break

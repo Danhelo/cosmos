@@ -47,13 +47,23 @@ class SamplePoint:
     off_seat: int = 0
 
 
+def finite(value: float) -> float | None:
+    """A number as a float, or None when it is not finite or too large for one (uploaded JSON can hold
+    integers of any size)."""
+    try:
+        number = float(value)
+    except OverflowError:
+        return None
+    return number if math.isfinite(number) else None
+
+
 def score_number(value: Any) -> float | None:
     """A score value as a number: numbers and booleans as they are, Inspect's letter grades and yes/no
     words as Inspect's metrics read them, anything else None."""
     if isinstance(value, bool):
         return float(value)
     if isinstance(value, int | float):
-        return float(value) if math.isfinite(value) else None
+        return finite(value)
     if isinstance(value, str):
         text = value.strip()
         return LETTER_SCORES.get(text, WORD_SCORES.get(text.lower()))
@@ -78,8 +88,10 @@ def point_values(point: SamplePoint) -> dict[str, float]:
     """Every per-sample number of a sample, by cell metric name (the means are taken over these)."""
     values = score_values(point.scores)
     for name, value in point.metrics.items():
-        if isinstance(value, int | float) and not isinstance(value, bool) and math.isfinite(value):
-            values[f"metric.{name}"] = float(value)
+        if isinstance(value, bool) or not isinstance(value, int | float):
+            continue
+        if (number := finite(value)) is not None:
+            values[f"metric.{name}"] = number
     if point.audited:
         for name in INTERVENTIONS:
             values[f"interventions.{name}"] = float(getattr(point, name))
@@ -106,7 +118,17 @@ class Side:
         if metric == "dirty_rate":
             return (self.dirty / self.samples if self.samples else None), self.samples
         values = self.values.get(metric) or []
-        return (sum(values) / len(values) if values else None), len(values)
+        return mean(values), len(values)
+
+
+def mean(values: Sequence[float]) -> float | None:
+    """The mean of finite numbers, from their shares so that a sum beyond a float's range cannot overflow."""
+    if not values:
+        return None
+    try:
+        return finite(math.fsum(value / len(values) for value in values))
+    except OverflowError:
+        return None
 
 
 def _sides(points: Iterable[SamplePoint]) -> dict[Cell, Side]:
@@ -123,7 +145,8 @@ def _metric_order(name: str) -> tuple[int, str]:
 
 
 def _number(value: float | None) -> float | None:
-    return None if value is None else round(value, 9)
+    """A cell value: rounded, and None when it is out of a float's range (a delta of two huge means)."""
+    return None if value is None or not math.isfinite(value) else round(value, 9)
 
 
 def _cell(metric: str, base: Side | None, head: Side | None) -> dict[str, Any]:
@@ -201,13 +224,17 @@ def compare(
     base: Iterable[SamplePoint] | None, head: Iterable[SamplePoint], rules: HealthRules
 ) -> dict[str, Any]:
     """`{rows: [{scenario, condition, cells: [cell]}], regressions, conclusion}`: a row per (scenario,
-    condition) of either run; without a baseline (`base` None) the cells have the head's values only."""
+    condition) of either run; without a baseline (`base` None) the cells have the head's values only.
+
+    With a baseline, a run without samples in a row has 0 `samples` there (and no other values), so a rule
+    on `samples` sees a scenario or condition the head lost."""
     base_sides = _sides(base or [])
     head_sides = _sides(head)
     rows = []
     for key in sorted({*base_sides, *head_sides}):
-        b, h = base_sides.get(key), head_sides.get(key)
-        metrics = {"samples", "dirty_rate", *(b.values if b else ()), *(h.values if h else ())}
+        b = base_sides.get(key, Side()) if base is not None else None
+        h = head_sides.get(key, Side())
+        metrics = {"samples", "dirty_rate", *(b.values if b else ()), *h.values}
         rows.append(
             {
                 "scenario": key[0],

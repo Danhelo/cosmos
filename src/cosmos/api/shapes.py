@@ -19,9 +19,10 @@ SUMMARY_FACETS = ("task", "model")
 
 
 def run_health_summary(run: Run) -> dict[str, Any] | None:
-    """`RunSummary.health`: the run's level and samples per level; null until its health is computed."""
+    """`RunSummary.health`: the run's level and samples per level; null until its health is computed, and
+    while the run is not ready."""
     health = run.health or {}
-    if not health:
+    if not health or run.status != "ready":
         return None
     return {"level": health.get("level", "clean"), "samples": health.get("samples") or {}}
 
