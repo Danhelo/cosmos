@@ -272,4 +272,157 @@
   --tag-pink-bg: #3a1a2c;
   --tag-pink-edge: #d9579b;
 }
+
+/* ------------------------------------------------------------------ semantic names (v2 UI refresh)
+
+   The names the kit and the pages use from now on. In this first step each one points at the value the old
+   name gives today, so nothing looks different; later steps give them their own values and retire the old
+   names (--text, --muted, --link, --info-bg and the --agent-*, --amber-* and --violet-* trios). Outside this
+   file, use these names, never a literal colour. */
+:root {
+  /* surfaces, text, borders, accent */
+  --surface-raised: var(--surface);
+  --surface-selected: var(--info-bg);
+  --border-field: var(--border-strong);
+  --fg: var(--text);
+  --fg-2: var(--text-2);
+  --fg-muted: var(--muted);
+  --accent-hover: var(--accent);
+  --accent-fg: var(--link);
+  --accent-soft: var(--info-bg);
+  --on-accent: var(--accent-text);
+
+  /* status quads: -fg on -bg or a surface, -bg a soft fill, -solid for icons, bars, dots and solid fills */
+  --ok-fg: var(--ok);
+  --ok-solid: var(--ok);
+  --notice-fg: var(--warn);
+  --notice-bg: var(--warn-bg);
+  --notice-solid: var(--amber-edge);
+  --danger-fg: var(--danger);
+  --danger-solid: var(--danger);
+  --info-fg: var(--link);
+  --info-solid: var(--accent);
+  --neutral-fg: var(--text-2);
+  --neutral-bg: var(--surface-3);
+  --neutral-solid: var(--muted);
+
+  /* authorship: the only users of the violet and amber primitives */
+  --author-agent-fg: var(--agent-fg);
+  --author-agent-bg: var(--agent-bg);
+  --author-agent-edge: var(--agent-edge);
+  --author-as-fg: var(--amber-fg);
+  --author-as-bg: var(--amber-bg);
+  --author-as-edge: var(--amber-edge);
+  --author-auditor-fg: var(--violet-fg);
+  --author-auditor-bg: var(--violet-bg);
+  --author-auditor-edge: var(--violet-edge);
+  --author-harness-fg: var(--muted-fg);
+  --author-harness-bg: var(--muted-bg);
+  --author-harness-edge: var(--muted-edge);
+
+  /* health, op outcomes */
+  --health-clean: var(--st-completed);
+  --health-notice: var(--amber-edge);
+  --health-dirty: var(--st-error);
+  --op-applied: var(--ok);
+  --op-rejected: var(--danger);
+  --op-replayed: var(--muted);
+  --op-off-seat: var(--amber-fg);
+
+  /* tag dots */
+  --tag-gray-dot: var(--tag-gray-edge);
+  --tag-blue-dot: var(--tag-blue-edge);
+  --tag-green-dot: var(--tag-green-edge);
+  --tag-amber-dot: var(--tag-amber-edge);
+  --tag-red-dot: var(--tag-red-edge);
+  --tag-violet-dot: var(--tag-violet-edge);
+  --tag-teal-dot: var(--tag-teal-edge);
+  --tag-pink-dot: var(--tag-pink-edge);
+
+  /* agent identity hues (dots and initials only), in roster order; one neutral hue for now */
+  --agent-1: var(--muted);
+  --agent-2: var(--muted);
+  --agent-3: var(--muted);
+  --agent-4: var(--muted);
+  --agent-5: var(--muted);
+  --agent-6: var(--muted);
+
+  /* timeline kinds */
+  --timeline-model: var(--violet-edge);
+  --timeline-tool: var(--st-replay_desync);
+  --timeline-framework: var(--muted-edge);
+  --timeline-channel: var(--muted-edge);
+  --timeline-wake: var(--muted);
+
+  /* brand mark */
+  --brand-ring: var(--violet-edge);
+  --brand-dot: var(--violet-edge);
+
+  /* elevation */
+  --shadow-1: var(--shadow);
+  --shadow-pop: var(--shadow);
+  --shadow-overlay: 0 18px 50px rgb(0 0 0 / 24%);
+  --scrim: rgb(0 0 0 / 40%);
+
+  /* type: size and line height per step; 11 is the floor */
+  --text-11: 11px;
+  --lh-11: 16px;
+  --text-12: 12px;
+  --lh-12: 16px;
+  --text-13: 13px;
+  --lh-13: 18px;
+  --text-14: 14px;
+  --lh-14: 20px;
+  --text-16: 16px;
+  --lh-16: 22px;
+  --text-20: 20px;
+  --lh-20: 28px;
+  --text-24: 24px;
+  --lh-24: 32px;
+
+  /* space */
+  --s-2: 2px;
+  --s-4: 4px;
+  --s-6: 6px;
+  --s-8: 8px;
+  --s-12: 12px;
+  --s-16: 16px;
+  --s-20: 20px;
+  --s-24: 24px;
+  --s-32: 32px;
+  --s-48: 48px;
+
+  /* radii */
+  --r-3: 3px;
+  --r-4: 4px;
+  --r-6: 6px;
+  --r-10: 10px;
+  --r-full: 999px;
+
+  /* control heights */
+  --h-sm: 26px;
+  --h-md: 30px;
+  --h-lg: 36px;
+
+  /* motion */
+  --dur: 140ms;
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+
+  /* stacking (dialogs use the native top layer) */
+  --z-topbar: 20;
+  --z-popover: 30;
+  --z-toast: 40;
+
+  /* widths */
+  --w-wide: 1440px;
+  --w-reading: 960px;
+  --w-form: 560px;
+  --w-rail: 320px;
+  --w-nav: 200px;
+}
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --dur: 0ms;
+  }
+}
 }
