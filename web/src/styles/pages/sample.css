@@ -218,8 +218,15 @@ span.outcome-answer-text {
 .outcome-limit .badge {
   margin: 0;
 }
+/* nothing to say (no health yet, no scorer, no answer found): no empty frame */
+.outcome-strip:empty {
+  display: none;
+}
 @media (max-width: 720px) {
   /* on phones the health is the banner over the transcript, and the ops are the branch's (Details) */
+  .outcome-strip:not(:has(> .outcome-item:not(.outcome-health, .outcome-ops))) {
+    display: none;
+  }
   .outcome-strip {
     margin-bottom: var(--s-8);
     font-size: var(--text-12);
@@ -330,6 +337,12 @@ span.outcome-answer-text {
   align-items: center;
   gap: var(--s-6);
   min-width: 0;
+}
+@media (max-width: 480px) {
+  /* labels alone, so View, Options, Notes and Details fit one line on a phone */
+  .rail-bar .rail-open .icon {
+    display: none;
+  }
 }
 .health-banner {
   display: flex;
