@@ -35,7 +35,8 @@ const path = require("node:path");
 const { chromium, request } = require("playwright");
 
 // The UI refresh's checks: one module per package (A: kit and contrast, B: shell, C: reading), each exporting
-// run(page, cfg, ctx). They run once per configuration, after the page tour and before the flows.
+// run(page, cfg, ctx). They run once per configuration, after the page tour and before the flows; ctx.pages is
+// the tour's [label, url, selector] list.
 const REFRESH_CHECKS = ["kit", "shell", "reading", "contrast"].map((name) => ({ name, ...require(`./browser_checks/${name}.cjs`) }));
 
 function arg(name, fallback) {
@@ -2111,7 +2112,7 @@ async function readingTools(page, ids, timings, name) {
     for (const check of REFRESH_CHECKS) {
       const t0 = Date.now();
       try {
-        await check.run(page, config, { base: BASE, out: OUT, ids, timings, problems });
+        await check.run(page, config, { base: BASE, out: OUT, ids, timings, problems, pages: pages(ids) });
       } catch (err) {
         problems.push(`${check.name}.cjs@${name}: ${err.message.split("\n")[0]}`);
         await page.screenshot({ path: path.join(OUT, `${check.name}-failure-${name}.png`) });
