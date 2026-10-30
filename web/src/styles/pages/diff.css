@@ -5,26 +5,26 @@
 .diff-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 24px minmax(0, 1fr);
-  gap: 0 6px;
+  gap: 0 var(--s-6);
 }
 .diff-heads {
   position: sticky;
   top: var(--topbar-h);
   z-index: 5;
   background: var(--bg);
-  padding: 6px 0;
+  padding: var(--s-6) 0;
 }
 .diff-head {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--s-6);
   font-weight: 600;
 }
 .diff-summary {
   margin: 0 0 10px;
 }
 .diff-expand {
-  margin: 0 0 8px;
+  margin: 0 0 var(--s-8);
 }
 .diff-row {
   padding: 3px 0;
@@ -32,20 +32,20 @@
 .diff-cell {
   position: relative;
   min-width: 0;
-  border-radius: var(--radius);
+  border-radius: var(--r-6);
 }
 .diff-side-label {
   display: none;
-  font-size: 10.5px;
-  font-weight: 700;
-  color: var(--muted);
+  font-size: var(--text-11);
+  font-weight: 600;
+  color: var(--fg-muted);
 }
 .diff-head .diff-side-label {
   display: inline-grid;
   place-items: center;
   width: 18px;
   height: 18px;
-  border-radius: 4px;
+  border-radius: var(--r-4);
   background: var(--surface-3);
 }
 .diff-open {
@@ -58,7 +58,7 @@
   display: grid;
   place-items: center;
   font-family: var(--mono);
-  color: var(--muted);
+  color: var(--fg-muted);
 }
 /* same rows recede through a lighter frame, not opacity (which drops text below AA contrast) */
 .diff-same .msg {
@@ -66,7 +66,7 @@
   box-shadow: none;
 }
 .diff-same .msg-content {
-  color: var(--text-2);
+  color: var(--fg-2);
 }
 /* changed rows keep their author fill (amber stays "auditor as") and get a blue frame */
 .diff-changed .msg {
@@ -75,8 +75,8 @@
 .diff-changed .diff-gutter {
   color: var(--diff-changed-edge);
   background: var(--diff-changed);
-  border-radius: 4px;
-  font-weight: 700;
+  border-radius: var(--r-4);
+  font-weight: 600;
 }
 .diff-row-status {
   display: none;
@@ -88,48 +88,48 @@
   background: var(--diff-right);
 }
 .diff-left_only .diff-gutter {
-  color: var(--danger);
+  color: var(--danger-fg);
 }
 .diff-right_only .diff-gutter {
-  color: var(--ok);
+  color: var(--ok-fg);
 }
 .diff-blank {
   height: 100%;
   min-height: 40px;
   border: 1px dashed var(--border);
-  border-radius: var(--radius);
+  border-radius: var(--r-6);
   display: grid;
   place-items: center;
-  color: var(--muted);
-  font-size: 12px;
+  color: var(--fg-muted);
+  font-size: var(--text-12);
   background: repeating-linear-gradient(-45deg, transparent 0 6px, var(--surface-2) 6px 12px);
 }
 .fork-marker {
   margin: 10px 0;
-  padding: 10px 12px;
-  border: 1px solid var(--violet-edge);
-  border-radius: var(--radius);
-  background: color-mix(in srgb, var(--violet-bg) 50%, var(--surface));
+  padding: 10px var(--s-12);
+  border: 1px solid var(--author-auditor-edge);
+  border-radius: var(--r-6);
+  background: color-mix(in srgb, var(--author-auditor-bg) 50%, var(--surface));
 }
 .fork-line {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px 10px;
+  gap: var(--s-4) 10px;
 }
 .fork-label {
-  font-weight: 700;
+  font-weight: 600;
   font-family: var(--mono);
-  color: var(--violet-fg);
-  font-size: 12px;
+  color: var(--author-auditor-fg);
+  font-size: var(--text-12);
   text-transform: uppercase;
   letter-spacing: 0.05em;
 }
 .fork-ops {
-  margin-top: 8px;
+  margin-top: var(--s-8);
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--s-6);
 }
 @media (max-width: 720px) {
   .diff-heads {
@@ -137,8 +137,8 @@
   }
   .diff-row {
     grid-template-columns: minmax(0, 1fr);
-    gap: 4px;
-    padding: 6px 0;
+    gap: var(--s-4);
+    padding: var(--s-6) 0;
     border-bottom: 1px solid var(--border);
   }
   .diff-gutter {
@@ -147,20 +147,20 @@
   .diff-row-status {
     display: block;
     font-weight: 600;
-    color: var(--muted);
+    color: var(--fg-muted);
   }
   .diff-changed .diff-row-status {
     color: var(--diff-changed-edge);
   }
   .diff-left_only .diff-row-status {
-    color: var(--danger);
+    color: var(--danger-fg);
   }
   .diff-right_only .diff-row-status {
-    color: var(--ok);
+    color: var(--ok-fg);
   }
   .diff-side-label {
     display: inline-block;
-    margin: 0 0 2px 2px;
+    margin: 0 0 var(--s-2) var(--s-2);
   }
   .diff-blank {
     min-height: 28px;
@@ -172,8 +172,8 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px 12px;
-  margin-top: 8px;
+  gap: var(--s-8) var(--s-12);
+  margin-top: var(--s-8);
 }
 .compare-pick-fields .field {
   flex: 1 1 220px;
@@ -185,20 +185,20 @@
 .compare-sides {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
-  gap: 8px;
-  margin-bottom: 12px;
+  gap: var(--s-8);
+  margin-bottom: var(--s-12);
 }
 .compare-side {
   min-width: 0;
-  padding: 10px 12px;
+  padding: 10px var(--s-12);
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: var(--radius);
+  border-radius: var(--r-6);
 }
 .compare-side-head {
   display: flex;
   align-items: baseline;
-  gap: 8px;
+  gap: var(--s-8);
   min-width: 0;
 }
 .compare-title {
@@ -213,24 +213,24 @@
   width: 18px;
   height: 18px;
   margin: 0;
-  border-radius: 4px;
+  border-radius: var(--r-4);
   background: var(--surface-3);
-  font-size: 10.5px;
-  font-weight: 700;
-  color: var(--muted);
+  font-size: var(--text-11);
+  font-weight: 600;
+  color: var(--fg-muted);
 }
 .compare-meta {
-  margin: 4px 0 6px;
+  margin: var(--s-4) 0 var(--s-6);
   overflow-wrap: anywhere;
 }
 .compare-branch {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px 8px;
+  gap: var(--s-6) var(--s-8);
 }
 .compare-side .sample-tags {
-  margin-top: 6px;
+  margin-top: var(--s-6);
 }
 .compare-swap {
   align-self: center;
@@ -241,12 +241,12 @@
 .compare-ops-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: 12px;
+  gap: var(--s-12);
 }
 .compare-ops-side {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--s-6);
   min-width: 0;
 }
 .compare-split {
@@ -254,8 +254,8 @@
   align-items: center;
   gap: 10px;
   margin: 10px 0;
-  color: var(--muted);
-  font-size: 11px;
+  color: var(--fg-muted);
+  font-size: var(--text-11);
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.06em;

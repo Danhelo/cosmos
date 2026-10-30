@@ -4,8 +4,8 @@
 .flow-wrap {
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: var(--radius);
-  margin-bottom: 8px;
+  border-radius: var(--r-6);
+  margin-bottom: var(--s-8);
   background-image: radial-gradient(var(--border) 1px, transparent 1px);
   background-size: 16px 16px;
 }
@@ -17,12 +17,12 @@
   background: var(--surface);
   border: 1px solid var(--border-strong);
   border-left: 5px solid var(--st-unknown);
-  border-radius: var(--radius);
+  border-radius: var(--r-6);
   padding: 7px 10px;
-  box-shadow: var(--shadow);
+  box-shadow: var(--shadow-1);
   cursor: pointer;
-  color: var(--text);
-  font-size: 13px;
+  color: var(--fg);
+  font-size: var(--text-13);
 }
 .flow-node:hover {
   border-color: var(--accent);
@@ -52,8 +52,8 @@
   font-weight: 600;
 }
 .flow-node-body {
-  margin-top: 4px;
-  color: var(--text-2);
+  margin-top: var(--s-4);
+  color: var(--fg-2);
 }
 .flow-select {
   display: inline-flex;
@@ -80,16 +80,16 @@
   text-overflow: ellipsis;
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 4px;
-  padding: 1px 6px;
-  font-size: 11px;
+  border-radius: var(--r-4);
+  padding: 1px var(--s-6);
+  font-size: var(--text-11);
   font-family: var(--mono);
-  color: var(--text-2);
+  color: var(--fg-2);
   cursor: help;
 }
 .flow-wrap .react-flow__controls {
-  box-shadow: var(--shadow);
-  border-radius: var(--radius);
+  box-shadow: var(--shadow-1);
+  border-radius: var(--r-6);
   overflow: hidden;
 }
 .flow-wrap .react-flow__controls-button {
@@ -101,7 +101,7 @@
   display: grid;
   place-items: center;
   cursor: pointer;
-  color: var(--text);
+  color: var(--fg);
 }
 .flow-wrap .react-flow__controls-button svg {
   width: 12px;
@@ -111,14 +111,14 @@
 .flow-legend {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px 16px;
-  margin: 0 2px 14px;
-  color: var(--text-2);
+  gap: var(--s-4) var(--s-16);
+  margin: 0 var(--s-2) 14px;
+  color: var(--fg-2);
 }
 .fork-cell {
   min-width: 200px;
   max-width: 460px;
-  color: var(--text-2);
+  color: var(--fg-2);
 }
 @media (max-width: 720px) {
   .fork-cell {

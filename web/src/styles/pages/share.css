@@ -73,7 +73,7 @@
   word-break: break-all;
 }
 .share-links {
-  margin-top: 6px;
+  margin-top: var(--s-6);
 }
 .share-link-list {
   list-style: none;
@@ -83,8 +83,8 @@
 .share-link-list li {
   display: flex;
   align-items: flex-start;
-  gap: 8px;
-  padding: 8px 0;
+  gap: var(--s-8);
+  padding: var(--s-8) 0;
   border-top: 1px solid var(--border);
 }
 .share-link-list li:first-child {
@@ -94,7 +94,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: 2px 12px;
+  gap: var(--s-2) var(--s-12);
   flex: 1 1 auto;
   min-width: 0;
 }
@@ -108,7 +108,7 @@
 }
 .share-flags {
   display: inline-flex;
-  gap: 4px;
+  gap: var(--s-4);
 }
 .share-link-list .btn {
   flex: none;
@@ -127,8 +127,8 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px 10px;
-  padding: 7px 16px;
+  gap: var(--s-4) 10px;
+  padding: 7px var(--s-16);
   font-size: var(--text-13);
   background: var(--accent-soft);
   border-bottom: 1px solid var(--border);
@@ -147,7 +147,7 @@
   font-size: var(--text-12);
 }
 .shared-gone {
-  margin-top: 48px;
+  margin-top: var(--s-48);
 }
 @media (max-width: 720px) {
   .share-dialog {

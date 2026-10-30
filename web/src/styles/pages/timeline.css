@@ -10,13 +10,13 @@
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: 4px 12px;
+  gap: var(--s-4) var(--s-12);
 }
 .timeline-lane {
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 10px 12px;
+  border-radius: var(--r-10);
+  padding: 10px var(--s-12);
   min-width: 0;
 }
 .timeline-lane-head {
@@ -24,8 +24,8 @@
   flex-wrap: wrap;
   align-items: baseline;
   justify-content: space-between;
-  gap: 4px 12px;
-  margin-bottom: 6px;
+  gap: var(--s-4) var(--s-12);
+  margin-bottom: var(--s-6);
   overflow-wrap: anywhere;
 }
 .timeline-rows {
@@ -34,22 +34,22 @@
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--s-2);
 }
 .timeline-toggle {
   display: grid;
   grid-template-columns: 14px minmax(0, 1fr) minmax(60px, 32%);
   align-items: center;
-  gap: 8px;
+  gap: var(--s-8);
   width: 100%;
   background: none;
   border: 0;
-  padding: 3px 4px;
+  padding: 3px var(--s-4);
   font: inherit;
-  color: var(--text-2);
+  color: var(--fg-2);
   text-align: left;
   cursor: pointer;
-  border-radius: 4px;
+  border-radius: var(--r-4);
 }
 .timeline-toggle:hover {
   background: var(--surface-2);
@@ -58,39 +58,39 @@
   outline: 2px solid var(--focus);
 }
 .timeline-busy > .timeline-toggle {
-  color: var(--text);
+  color: var(--fg);
   font-weight: 600;
 }
 .timeline-name {
   font-family: var(--mono);
-  font-size: 0.85em;
+  font-size: var(--text-11);
   overflow-wrap: anywhere;
 }
 .timeline-track {
   position: relative;
   height: 8px;
   background: var(--surface-2);
-  border-radius: 4px;
+  border-radius: var(--r-4);
 }
 .timeline-bar {
   position: absolute;
   top: 0;
   bottom: 0;
   min-width: 3px;
-  background: var(--violet-edge);
-  border-radius: 4px;
+  background: var(--timeline-model);
+  border-radius: var(--r-4);
 }
 .timeline-busy .timeline-bar {
-  background: var(--amber-edge);
+  background: var(--notice-solid);
 }
 .timeline-body {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  margin: 4px 0 8px 22px;
+  gap: var(--s-6);
+  margin: var(--s-4) 0 var(--s-8) 22px;
 }
 .timeline-event {
-  padding: 2px 4px;
+  padding: var(--s-2) var(--s-4);
   overflow-wrap: anywhere;
 }
 @media (max-width: 720px) {
@@ -101,7 +101,7 @@
     display: none;
   }
   .timeline-body {
-    margin-left: 8px;
+    margin-left: var(--s-8);
   }
 }
 
@@ -110,7 +110,7 @@
   display: grid;
   grid-template-columns: 64px minmax(0, 1fr);
   align-items: baseline;
-  gap: 8px;
+  gap: var(--s-8);
   padding: 1px 0;
   border-left: 2px solid transparent;
 }
@@ -120,18 +120,18 @@
   white-space: nowrap;
 }
 .timeline-kind-model {
-  border-left-color: var(--violet-edge);
+  border-left-color: var(--timeline-model);
 }
 .timeline-kind-tool {
-  border-left-color: var(--st-replay_desync);
+  border-left-color: var(--timeline-tool);
 }
 .timeline-kind-info {
-  border-left-color: var(--muted-edge);
+  border-left-color: var(--timeline-framework);
 }
 @media (max-width: 720px) {
   .timeline-flat-row {
     grid-template-columns: 48px minmax(0, 1fr);
-    gap: 6px;
+    gap: var(--s-6);
   }
 }
 }
