@@ -476,11 +476,14 @@ def test_logged_in_browsers_get_the_page_title(world: World, caplog: pytest.LogC
         title == "rollback &lt;b&gt;run&lt;/b&gt; · default · cosmos"
         and og["og:title"] == "rollback &lt;b&gt;run&lt;/b&gt; · default"
     )
-    assert head(world.vera, f"/samples/{l1}")[0] == "release_team / l1 / epoch 1 · cosmos"
-    assert head(world.vera, f"/compare?a={l1}&b={plain}:branch-0")[0] == (
-        "release_team / l1 / epoch 1 vs release_team / plain / epoch 1 · cosmos"
+    # a sample and two compared transcripts name where they sit, as their pages' crumbs do (the run, the project)
+    assert head(world.vera, f"/samples/{l1}")[0] == (
+        "release_team / l1 / epoch 1 · rollback &lt;b&gt;run&lt;/b&gt; · default · cosmos"
     )
-    assert head(world.vera, "/compare")[0] == "Compare · cosmos"
+    assert head(world.vera, f"/compare?a={l1}&b={plain}:branch-0")[0] == (
+        "release_team / l1 / epoch 1 vs release_team / plain / epoch 1 · default · cosmos"
+    )
+    assert head(world.vera, "/compare")[0] == "Compare transcripts · cosmos"
     assert head(world.vera, "/p/default")[0] == "Runs · default · cosmos"
     assert head(world.vera, "/p/default/search?q=ship+it")[0] == "Search: ship it · default · cosmos"
     assert head(world.vera, "/p/default/search")[0] == "Search · default · cosmos"
@@ -513,7 +516,7 @@ def test_logged_in_browsers_get_the_page_title(world: World, caplog: pytest.LogC
     # an id that is a digit only to isdigit() is no sample, and titles quietly
     with caplog.at_level(logging.ERROR, "cosmos.api.previews"):
         assert head(world.vera, "/samples/\u00b2")[0] == "cosmos run"
-        assert head(world.vera, f"/compare?a=\u00b2&b={l1}")[0] == "Compare · cosmos"
+        assert head(world.vera, f"/compare?a=\u00b2&b={l1}")[0] == "Compare transcripts · cosmos"
     assert "could not title" not in caplog.text
     # what the caller cannot open is titled as for someone logged out
     assert head(world.vera, f"/runs/{world.other}")[0] == "cosmos run"

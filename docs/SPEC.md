@@ -2899,15 +2899,18 @@ PR), then "cosmos": `Members · Settings · default · cosmos`, `<run> · <proje
 <run> · <project> · cosmos`, `Search: <q> · <project> · cosmos`, `Runs · <project> · cosmos`, `API tokens ·
 Settings · cosmos`, `Connect an agent · Connected apps · Settings · cosmos`, `Users · Site admin · cosmos`,
 `Feedback #<id> · Site admin · cosmos`, and `GitHub App · Site admin · cosmos` for a site admin (`GitHub App ·
-cosmos` for others). Link previews for a signed-in browser (`api/previews.py`) use the same titles, which
+cosmos` for others). The reading pages follow the same format: `<scenario> / <condition> / epoch <n> · <run> ·
+<project> · cosmos` on a sample (a shared page names the run only when the link shares it), and `<sample A> vs
+<sample B> · <project> · cosmos` on `/compare` (`Compare transcripts · cosmos` until two samples are given).
+Link previews for a signed-in browser (`api/previews.py`) use the same titles, which
 replace the ones listed under "v2: Reading tools › Link previews" for these pages; signed out they are still
 "cosmos run" and "cosmos".
 
 **Feedback** opens from Help (on phones from the avatar menu, and from My feedback); the dialog is the kit's
 `Dialog` (a bottom sheet on phones). The header's Feedback button is gone. The `?` overlay's sentence about
-feedback ("v2: Reading tools") should now point to Send feedback in the Help (?) menu; that copy is the
-reading package's, and the browser check (`browser_checks/shell.cjs`) requires it once that package's overlay
-is in (A3 folds this into "v2: Reading tools").
+feedback ("v2: Reading tools") points to Send feedback in the Help (?) menu, and the browser check
+(`browser_checks/shell.cjs`) requires it (A3 folds this into "v2: Reading tools"). Help's Keyboard shortcuts
+opens that overlay through `openShortcutHelp()` (`components/Shortcuts.tsx`).
 
 **Mock mode** (`web/src/mock/`): `/setup?mock_setup=open` shows the first-run page before anyone claimed the
 server and `/setup?mock_setup=code` after the setup code was entered (any code but `WRONG` is accepted);

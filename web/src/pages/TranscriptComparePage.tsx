@@ -6,7 +6,7 @@ import { DiffRowView, type OpenLink } from "../components/DiffRows";
 import { InterventionCard } from "../components/EventCards";
 import { ProjectCrumb } from "../components/Projects";
 import { Async, Empty, ErrorBox, Loading } from "../components/States";
-import { useAsync, useDocumentTitle, useEnterProject } from "../hooks";
+import { useAsync, useDocumentTitle, useEnterProject, useMe } from "../hooks";
 import { hasChannelPosts } from "../lib/adapters";
 import { defaultKind, parseRef, refString, sampleTitle } from "../lib/compare";
 import { splitAtFork, summarize } from "../lib/diff";
@@ -217,7 +217,10 @@ export function TranscriptComparePage() {
   );
   const data = result.data;
   useEnterProject(data?.samples.a.project);
-  useDocumentTitle(data ? `${sampleTitle(data.samples.a)} vs ${sampleTitle(data.samples.b)}` : "Compare");
+  const me = useMe();
+  const titleProject = data && (me?.projects.find((p) => p.slug === data.samples.a.project)?.name ?? data.samples.a.project);
+  // as api/previews.py titles the link: <sample A> vs <sample B> · <project> · cosmos
+  useDocumentTitle(data ? `${sampleTitle(data.samples.a)} vs ${sampleTitle(data.samples.b)}` : "Compare transcripts", [titleProject]);
 
   const set = (patch: Record<string, string | null>) =>
     setParams((prev) => {

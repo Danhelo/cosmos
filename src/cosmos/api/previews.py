@@ -3,10 +3,10 @@
 A logged-out request (Slack's unfurler, for example) learns nothing about what a link points to: run,
 sample and compare pages and share links (`/s/<token>`) are "cosmos run", every other page "cosmos", and
 `og:site_name` is the server's host. A share link's pages are titled that way for everyone, signed in or not.
-A logged-in browser gets the page's own title ("mfa_rumor / l1 / epoch 2 · cosmos"), the same one the web app
-sets once it has loaded: the page's name, then the levels it sits in from the nearest to the farthest
-("Members · Settings · default · cosmos", "Users · Site admin · cosmos"; docs/SPEC.md "v2: UI refresh"). A page
-the caller cannot open is titled as for someone logged out.
+A logged-in browser gets the page's own title, the same one the web app sets once it has loaded: the page's
+name, then the levels it sits in from the nearest to the farthest ("mfa_rumor / l1 / epoch 2 · <run> ·
+default · cosmos", "Members · Settings · default · cosmos", "Users · Site admin · cosmos"; docs/SPEC.md "v2: UI
+refresh"). A page the caller cannot open is titled as for someone logged out.
 """
 
 from __future__ import annotations
@@ -109,10 +109,14 @@ def page_title(
             run = get_run(db, parts[1], caller)
             return f"Compare runs · {run_name(run)} · {run.project.name}"
         if len(parts) == 2 and parts[0] == "samples" and (sample_id := parse_sample_id(parts[1])) is not None:
-            return sample_title(get_sample(db, sample_id, caller)[0])
+            sample, run = get_sample(db, sample_id, caller)
+            return f"{sample_title(sample)} · {run_name(run)} · {run.project.name}"
         if parts == ["compare"]:
             sides = [_compare_side(db, caller, query.get(name, "")) for name in ("a", "b")]
-            return " vs ".join(sides) if all(sides) else "Compare"
+            if not all(sides):
+                return "Compare transcripts"
+            (a, run), (b, _) = sides
+            return f"{sample_title(a)} vs {sample_title(b)} · {run.project.name}"
     except HTTPException:
         return None
     if len(parts) >= 2 and parts[0] == "p":
@@ -135,11 +139,11 @@ def page_title(
     return STATIC_TITLES.get("/" + "/".join(parts))
 
 
-def _compare_side(db: Session, caller: Caller, ref: str) -> str | None:
+def _compare_side(db: Session, caller: Caller, ref: str) -> tuple[Sample, Run] | None:
     sample_id = parse_sample_id(ref.strip().partition(":")[0])
     if sample_id is None:
         return None
-    return sample_title(get_sample(db, sample_id, caller)[0])
+    return get_sample(db, sample_id, caller)
 
 
 def caller_of(request: Request, db: Session, settings: Settings) -> Caller | None:

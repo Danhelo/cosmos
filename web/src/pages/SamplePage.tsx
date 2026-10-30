@@ -306,13 +306,13 @@ export function SamplePage() {
   const oneBranch = share?.info.target_type === "branch";
   const sample = useAsync(() => reader.sample(id), [id, reader]);
   const { run, order } = useRunOrder(sample.data?.run_slug);
-  const projectName = share?.info.project.name ?? sample.data?.project;
-  // most specific first: release_team/l1/e1 · <run> · <project> · cosmos
-  useDocumentTitle(
-    sample.data
-      ? [`${sample.data.scenario}/${sample.data.condition}/e${sample.data.epoch}`, run?.name || sample.data.run_slug, projectName].filter(Boolean).join(" · ")
-      : `Sample ${id}`,
-  );
+  const me = useMe();
+  const data = sample.data;
+  // the one title format (lib/shell.ts documentTitle, as api/previews.py titles the link):
+  // release_team / l1 / epoch 1 · <run> · <project> · cosmos; a shared page names the run only when it knows it
+  const projectName = share ? share.info.project.name : data && (me?.projects.find((p) => p.slug === data.project)?.name ?? data.project);
+  const runTitle = run?.name || (share || !data?.run_slug ? null : `Run ${data.run_slug}`);
+  useDocumentTitle(data ? sampleTitle(data) : `Sample ${id}`, data ? [projectName, runTitle] : []);
 
   // The side rail's tab, asked for by the outcome strip: the Transcript tab shows it (on phones, in its sheet).
   const [request, setRequest] = useState<RailRequest | null>(null);
