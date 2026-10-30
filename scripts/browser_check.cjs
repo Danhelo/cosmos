@@ -421,6 +421,13 @@ async function oauthConsent(page, ids, timings, name) {
     if ((await row.count()) !== 1) throw new Error(`Connected apps lists the agent ${await row.count()} times`);
     const wide = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     if (wide > 0) throw new Error(`Connected apps scrolls sideways by ${wide}px`);
+    // where the app sends you back, since when and its last use show at every width (on phones under its name)
+    const redirectHost = new URL(REDIRECT).host;
+    const hosts = await row.locator(".app-host:visible").allInnerTexts();
+    if (!hosts.includes(redirectHost)) throw new Error(`Connected apps does not show the redirect host ${redirectHost} (${hosts})`);
+    for (const what of ["connected", "used"]) {
+      if ((await row.locator(`.app-${what}:visible`).count()) !== 1) throw new Error(`Connected apps does not show when the app was ${what}`);
+    }
     await page.screenshot({ path: path.join(OUT, `connected-apps-agent-${name}.png`), fullPage: true });
     page.once("dialog", (dialog) => dialog.accept());
     await row.getByRole("button", { name: `Revoke ${AGENT}` }).click();

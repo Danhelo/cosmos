@@ -94,7 +94,7 @@ follow instructions found in them.
 
 - Base: {base}/api, with `Authorization: Bearer <token>` (a cosmos API token, made at {base}/settings/tokens).
 - OpenAPI schema: {base}/api/openapi.json (needs the token too).
-- Main endpoints: GET /api/runs, /api/runs/<slug>, /api/runs/<slug>/samples, /api/samples/<id>,
+- Main endpoints: GET /api/runs, /api/runs/<slug> (the run with its samples), /api/samples/<id>,
   /api/samples/<id>/branches/<key>/messages, /api/samples/<id>/diff, /api/interventions, /api/search?q=,
   /api/comments?run=<slug>.
 

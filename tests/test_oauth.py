@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import re
 import secrets
 import socket
 import threading
@@ -990,6 +991,14 @@ def test_llms_txt_needs_no_login(client: TestClient):
     assert "/settings/agents/connect" in response.text
     listed = response.text.split("- Tools: ", 1)[1].split(".\n", 1)[0]
     assert listed.replace("\n ", "").split(", ") == list(registry.TOOLS)
+    # every REST path it names is an endpoint (it asks for a token, where an unknown path is 404)
+    examples = {"<slug>": "abcd1234", "<id>": "1", "<key>": "branch-0"}
+    named = re.findall(r"/api/[\w/<>.-]*\w", response.text)
+    assert len(named) >= 8
+    for path in named:
+        concrete = re.sub(r"<\w+>", lambda m: examples[m.group()], path)
+        assert client.get(concrete).status_code == 401, path
+    assert client.get("/api/runs/abcd1234/samples").status_code == 404
 
 
 def test_server_paths_are_not_the_web_app(settings: Settings, make_app: Callable[..., FastAPI], tmp_path):

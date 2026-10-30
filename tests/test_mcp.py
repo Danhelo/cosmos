@@ -960,11 +960,27 @@ def test_mcp_calls_count_toward_the_rate_limit(settings: Settings, make_app, mak
     assert client.get("/api/runs", headers=headers).status_code == 429
 
 
-def test_mcp_off(settings: Settings, make_app):
-    app = make_app(settings.model_copy(update={"mcp": False}))
-    client = TestClient(app)
-    assert client.post("/mcp", json={}).status_code in (404, 405)
-    assert client.get("/.well-known/oauth-authorization-server").status_code == 404
+def test_mcp_off(settings: Settings, make_app, tmp_path: Path):
+    """With COSMOS_MCP off, /mcp, the OAuth endpoints and the consent API are 404 for every method, also
+    with the web app (whose catch-all answers GET) mounted."""
+    dist = tmp_path / "dist"
+    dist.mkdir()
+    (dist / "index.html").write_text("<!doctype html><title>cosmos</title>")
+    client = TestClient(make_app(settings.model_copy(update={"mcp": False, "web_dist": dist})))
+    for path in (
+        "/mcp",
+        "/oauth/authorize",
+        "/oauth/token",
+        "/oauth/register",
+        "/oauth/revoke",
+        "/api/oauth/consent",
+        "/.well-known/oauth-protected-resource/mcp",
+        "/.well-known/oauth-authorization-server",
+        "/.well-known/openid-configuration",
+    ):
+        for method in ("GET", "POST", "DELETE"):
+            assert client.request(method, path).status_code == 404, (method, path)
+    assert client.get("/oauth/consent").text.startswith("<!doctype html>")  # the page; its API is gone
     assert "COSMOS_MCP is off" in client.get("/llms.txt").text
 
 

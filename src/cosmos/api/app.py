@@ -36,6 +36,19 @@ ROUTERS = (
 )
 MCP_ROUTERS = ("oauth",)
 """Mounted only with COSMOS_MCP on (with `/mcp` itself)."""
+MCP_PATHS = (
+    "/mcp",
+    "/oauth/authorize",
+    "/oauth/token",
+    "/oauth/register",
+    "/oauth/revoke",
+    "/api/oauth/consent",
+    "/.well-known/oauth-protected-resource",
+    "/.well-known/oauth-protected-resource/mcp",
+    "/.well-known/oauth-authorization-server",
+    "/.well-known/openid-configuration",
+)
+"""With COSMOS_MCP off these are 404 for every method (the web app's GET catch-all would make a POST 405)."""
 FULL_PATH_PREFIXES = ("/api/", "/auth/", "/oauth/", "/.well-known/")
 FULL_PATHS = ("/llms.txt",)
 
@@ -129,6 +142,10 @@ class PublicCors:
         await self.app(scope, receive, send_with_cors)
 
 
+async def _not_served(_: Request) -> JSONResponse:
+    return JSONResponse({"detail": "Not Found"}, status_code=404)
+
+
 def _include(app: FastAPI, module_name: str) -> None:
     router: APIRouter = importlib.import_module(f"cosmos.api.{module_name}").router
     app.include_router(router, prefix="" if _declares_full_paths(router) else "/api")
@@ -204,6 +221,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         from cosmos.mcp.server import McpEndpoint  # the MCP SDK is imported only when /mcp is served
 
         app.add_route("/mcp", McpEndpoint(app.state), include_in_schema=False)
+    else:
+        for path in MCP_PATHS:
+            methods = ["GET", "POST", "PUT", "PATCH", "DELETE"]
+            app.add_route(path, _not_served, methods=methods, include_in_schema=False)
 
     dist = settings.web_dist or _default_web_dist()
     if dist is not None and (dist / "index.html").is_file():

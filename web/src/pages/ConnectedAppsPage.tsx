@@ -61,7 +61,9 @@ export function ConnectedAppsPage() {
                       <th scope="col" className="hide-sm">
                         Connected
                       </th>
-                      <th scope="col">Last used</th>
+                      <th scope="col" className="hide-sm">
+                        Last used
+                      </th>
                       <th scope="col">
                         <span className="sr-only">Actions</span>
                       </th>
@@ -76,15 +78,22 @@ export function ConnectedAppsPage() {
                             <span className="app-cell-text">
                               <span className="app-name">{g.client.name}</span>
                               <span className="small muted">{g.client.kind === "cimd" ? (hostOf(g.client.client_id) ?? g.client.client_id) : "registered app"}</span>
+                              {/* on phones, where those columns are hidden: where it sends you, since when, last use */}
+                              <span className="small show-sm app-where">
+                                Sends you back to <RedirectHosts hosts={g.redirect_hosts} />
+                              </span>
+                              <span className="small muted show-sm">
+                                <span className="app-connected" title={formatDate(g.created_at)}>
+                                  Connected {timeAgo(g.created_at)}
+                                </span>
+                                {" · "}
+                                <span className="app-used">{g.last_used_at ? `used ${timeAgo(g.last_used_at)}` : "never used"}</span>
+                              </span>
                             </span>
                           </span>
                         </td>
                         <td className="small hide-sm">
-                          {g.redirect_hosts.map((host) => (
-                            <span key={host} className="mono app-host">
-                              {host}
-                            </span>
-                          ))}
+                          <RedirectHosts hosts={g.redirect_hosts} />
                         </td>
                         <td>
                           <span className="chip-list">
@@ -95,10 +104,10 @@ export function ConnectedAppsPage() {
                             ))}
                           </span>
                         </td>
-                        <td className="small hide-sm" title={formatDate(g.created_at)}>
+                        <td className="small hide-sm app-connected" title={formatDate(g.created_at)}>
                           {timeAgo(g.created_at)}
                         </td>
-                        <td className="small">{g.last_used_at ? timeAgo(g.last_used_at) : <span className="muted">never</span>}</td>
+                        <td className="small hide-sm app-used">{g.last_used_at ? timeAgo(g.last_used_at) : <span className="muted">never</span>}</td>
                         <td className="num">
                           <button type="button" className="btn btn-danger btn-small" onClick={() => revoke(g)} aria-label={`Revoke ${g.client.name}`}>
                             Revoke
@@ -120,5 +129,18 @@ export function ConnectedAppsPage() {
         </Async>
       </section>
     </div>
+  );
+}
+
+/** The hosts an app's redirect URIs go to: where the browser lands after you approve it. */
+function RedirectHosts({ hosts }: { hosts: string[] }) {
+  return (
+    <>
+      {hosts.map((host) => (
+        <span key={host} className="mono app-host">
+          {host}
+        </span>
+      ))}
+    </>
   );
 }

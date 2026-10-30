@@ -3985,6 +3985,10 @@ a.chip:hover {
   content: ", ";
   font-family: var(--font);
 }
+.app-where .app-host {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
 .consent-page {
   max-width: 560px;
   padding-top: 32px;
