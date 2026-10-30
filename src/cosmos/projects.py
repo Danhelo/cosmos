@@ -93,6 +93,9 @@ class ProjectSettings(BaseModel):
     health: HealthRules | None = None
     """Run health rules (docs/specs/06-health.md): flag severities and regression rules; None: the defaults.
     Changed through `PUT /api/projects/{slug}/health-rules`, which also recomputes the runs' health."""
+    feedback_share_slug: bool = False
+    """GitHub issues made from feedback sent in this project name it (docs/specs/07-feedback.md); they may be
+    readable outside the project, so they leave the slug out by default."""
 
 
 def project_settings(project: Project) -> ProjectSettings:

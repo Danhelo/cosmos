@@ -552,6 +552,23 @@ now starts with its literal and is searched separately (0.16 s for the mockrun's
 - Run health (v2): the baseline goes by each run's own branch (its manifest's), but `RunSummary.branch` (a v1
   shape) still prefers its commit's, which is the branch of the first run uploaded at that sha; two runs at
   one sha from different branches show the same branch in the runs list.
+- Feedback (v2): GitHub issues need spec 02's GitHub App. Until its `create_issue` and the check that the App
+  is installed on the repo are installed with `cosmos.feedback.set_issue_creator`, forwarding is off whatever
+  `COSMOS_FEEDBACK_REPO` says (the inbox hides the button and `/issue` answers 409); the tests use a fake
+  creator, and no issue has been opened on GitHub.
+- Feedback (v2): an issue hides project slugs found in error texts by the list of projects, so a slug of a
+  project that no longer exists stays in an error message (paths and queries that name a project are hidden
+  whatever the name), and a slug that is also a common word (`default`, `main`) is hidden in error texts
+  wherever it stands alone.
+- Feedback (v2): reporters learn of a status change on **My feedback** (the user menu's count and the dot on
+  the avatar); the bell of spec 08 does not exist yet (`cosmos.feedback.set_status_notifier` is its seam), and
+  the `?` help overlay that should list the Feedback button is spec 08's too.
+- Feedback (v2): the screenshot is drawn from the page's DOM by `html-to-image`, not captured by the browser:
+  images from other origins (GitHub avatars) are left out, a sticky header scrolled out of view is not in it,
+  and a long transcript takes a moment, since every element's computed style is copied. It shows the visible
+  part of the page only.
+- Feedback (v2): the rate limit counts reports per user per rolling hour in the database; a site admin is
+  limited like everyone else.
 
 ## How to repeat
 

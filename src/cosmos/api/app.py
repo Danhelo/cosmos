@@ -33,6 +33,7 @@ ROUTERS = (
     "comments",
     "search",
     "connect",
+    "feedback",
 )
 MCP_ROUTERS = ("oauth",)
 """Mounted only with COSMOS_MCP on (with `/mcp` itself)."""
@@ -198,6 +199,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.oauth_fetcher = MetadataFetcher()
     app.state.fetch_user_limiter = RateLimiter(FETCHES_PER_USER, 3600)
     app.state.fetch_host_limiter = RateLimiter(FETCHES_PER_HOST, 3600)
+    # TODO(integrator): install the feedback seams here once their specs merge: spec 02's GitHub App with
+    # cosmos.feedback.set_issue_creator(create_issue, available=...) and spec 08b's notifications with
+    # cosmos.feedback.set_status_notifier(...). Until then GitHub forwarding is off (SPEC "v2: Feedback").
 
     @app.exception_handler(RequestValidationError)
     async def validation_error(_: Request, exc: RequestValidationError) -> JSONResponse:

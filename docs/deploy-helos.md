@@ -75,7 +75,8 @@ Save.
 ## 5. Environment variables
 
 In **Environment Variables**, Coolify has already listed every `${VAR}` it found in the compose file. Set
-these (mark the secrets as **Is Secret** where the UI offers it; leave **Build Variable** unchecked):
+these (mark the secrets as **Is Secret** where the UI offers it; leave **Build Variable** unchecked, except
+for `COSMOS_VERSION`):
 
 | Variable | Value |
 | --- | --- |
@@ -87,11 +88,19 @@ these (mark the secrets as **Is Secret** where the UI offers it; leave **Build V
 | `COSMOS_ACCESS_REPO` | `wlanderson0/ma-auto-evals` |
 | `COSMOS_ADMIN_LOGINS` | `Danhelo` (comma-separate more logins) |
 | `COSMOS_DEV_LOGIN` | `false` |
+| `COSMOS_VERSION` | the short sha of the commit you deploy, with **Build Variable** checked |
+
+`COSMOS_VERSION` is the app version feedback reports carry. The build bakes it into the web app, and the
+image is built from a checkout without `.git`, so unless Coolify passes it at build time reports from this
+server name no version and nobody can tell which build a bug came from. Update it when you deploy another
+commit (a stale value only mislabels reports).
 
 Leave the rest at their defaults (`COSMOS_STORAGE=disk`, `COSMOS_RETENTION_DAYS=90`,
 `COSMOS_DISK_WARN_PCT=70`, `COSMOS_DISK_REFUSE_PCT=90`, `COSMOS_MAX_LOG_MB=512`, `COSMOS_STALE_UPLOAD_HOURS=24`,
 `COSMOS_ACCESS_CHECK_MINUTES=60`, `COSMOS_PROJECT_CREATION=approval`, `COSMOS_DEFAULT_PROJECT_QUOTA_GB=20`,
 `COSMOS_ADMIN_WEBHOOK_URL` empty, `COSMOS_MCP=true`, `COSMOS_OAUTH_DCR=true`, `COSMOS_RATE_LIMIT_PER_MINUTE=600`,
+`COSMOS_FEEDBACK_REPO` empty (set it to `Danhelo/cosmos` once the GitHub App is installed there with Issues
+write), `COSMOS_FEEDBACK_AUTO_ISSUE=false`,
 `COSMOS_ALLOWED_HOSTS` empty: the host of `COSMOS_PUBLIC_URL` is accepted, and Traefik forwards the original Host header). No
 Traefik compress middleware is needed: the app gzips its own responses. Do not set `COMPOSE_PROJECT_NAME`, `COMPOSE_FILE`
 or `COSMOS_IMAGE` here: Coolify names the project after the resource UUID and builds the image from the
@@ -199,7 +208,7 @@ redeploys, so the cron entry keeps working; it changes only if the resource is d
 | --- | --- |
 | Logs | Coolify → resource → **Logs** (per service), or `docker logs -f web-<uuid>` |
 | Shell / admin commands | Coolify **Terminal** → `web` → `cosmos reindex`, `cosmos health --all`, `cosmos compact`, `cosmos create-admin X` |
-| Redeploy a fix | push to `main` (auto deploy) or **Redeploy** |
+| Redeploy a fix | push to `main` (auto deploy) or **Redeploy**; set `COSMOS_VERSION` to the new commit first |
 | Roll back | redeploy an earlier commit (General → set the commit SHA, or revert on `main`) |
 | Disk use | cosmos **Admin** page; on the host `docker system df -v` |
 | Stop everything | Coolify → **Stop**; volumes and data stay |

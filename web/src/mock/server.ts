@@ -1,5 +1,25 @@
 // In-browser stand-in for the cosmos API, used when VITE_MOCK=1.
-import { ApiError, type AuditRow, type Comment, type DiffRow, type GridKey, type GridSettings, type Message, type ProjectCreate, type ProjectSettings, type RequestStatus, type Role, type RunDetail, type RunSummary, type SampleSummary } from "../api";
+import {
+  ApiError,
+  type AdminFeedbackReport,
+  type AuditRow,
+  type Comment,
+  type DiffRow,
+  type FeedbackContext,
+  type FeedbackKind,
+  type FeedbackReport,
+  type FeedbackStatus,
+  type GridKey,
+  type GridSettings,
+  type Message,
+  type ProjectCreate,
+  type ProjectSettings,
+  type RequestStatus,
+  type Role,
+  type RunDetail,
+  type RunSummary,
+  type SampleSummary,
+} from "../api";
 import { rowStatus } from "../lib/diff";
 import { normalizeRepo, slugProblem } from "../lib/projects";
 import * as fx from "./fixtures";
@@ -254,7 +274,7 @@ function createProject(body: ProjectCreate & { quota_bytes?: number | null }, ad
     name: body.name.trim(),
     description: (body.description ?? "").trim(),
     repos: repos.map((full_name) => ({ full_name, default_branch: "main", active: true, app_installed: false, added_at: now() })),
-    settings: { repo_role: "viewer", repo_admins_are_admins: true, default_branch: null, grid: null },
+    settings: { repo_role: "viewer", repo_admins_are_admins: true, default_branch: null, grid: null, health: null, feedback_share_slug: false },
     quota_bytes: body.quota_bytes ?? null,
     created_at: now(),
   };
@@ -276,6 +296,69 @@ function pendingRequest(id: string) {
   const row = fx.requests.find((r) => r.id === Number(id)) ?? notFound("request");
   if (row.status !== "pending") fail(409, `the request is ${row.status} already`);
   return row;
+}
+
+// --- feedback ----------------------------------------------------------------------------------
+
+let nextFeedbackId = Math.max(0, ...fx.feedback.map((f) => f.id)) + 1;
+const FEEDBACK_STATUSES: FeedbackStatus[] = ["new", "triaged", "planned", "done", "wontfix"];
+const FEEDBACK_KINDS: FeedbackKind[] = ["bug", "idea", "question"];
+
+function sendFeedback(body: unknown) {
+  const { kind, body: text, context, screenshot } = body as { kind: FeedbackKind; body: string; context?: FeedbackContext; screenshot?: string };
+  const trimmed = (text ?? "").trim();
+  if (!FEEDBACK_KINDS.includes(kind)) fail(422, "kind: one of bug, idea, question");
+  if (!trimmed) fail(422, "body: write what happened, or what you would like");
+  if (trimmed.length > 5000) fail(422, `body: at most 5000 characters, this is ${trimmed.length}`);
+  // The server's secret scan, in miniature (a GitHub token is enough to show the answer).
+  if (/gh[pousr]_[A-Za-z0-9]{36}/.test(trimmed)) fail(422, "body: contains a secret matching pattern github_token; remove it and send again");
+  const projectSlug = context?.project && fx.liveProjects().some((p) => p.slug === context.project) ? context.project : null;
+  const created = now();
+  const report: AdminFeedbackReport = {
+    id: nextFeedbackId++,
+    kind,
+    body: trimmed,
+    status: "new",
+    project: projectSlug,
+    context: context ?? {},
+    screenshot_url: screenshot ? (screenshot.startsWith("data:") ? screenshot : `data:image/png;base64,${screenshot}`) : null,
+    github_issue_url: null,
+    unread: false,
+    created_at: created,
+    updated_at: created,
+    admin_note: null,
+    user: fx.ME,
+  };
+  fx.feedback.unshift(report);
+  return { id: report.id };
+}
+
+function mine(report: AdminFeedbackReport): FeedbackReport {
+  const { admin_note: _note, user: _user, ...own } = report;
+  return own;
+}
+
+function feedbackReport(id: string) {
+  return fx.feedback.find((f) => f.id === Number(id)) ?? notFound("feedback");
+}
+
+function inbox(query: URLSearchParams) {
+  const chosen = { status: query.get("status"), kind: query.get("kind"), project: query.get("project") };
+  const keep = (f: AdminFeedbackReport, skip?: keyof typeof chosen) =>
+    (skip === "status" || matches(f.status, chosen.status)) && (skip === "kind" || matches(f.kind, chosen.kind)) && (skip === "project" || matches(f.project, chosen.project));
+  const count = (key: keyof typeof chosen, values: string[] = []) => {
+    const counts: Record<string, number> = Object.fromEntries(values.map((v) => [v, 0]));
+    for (const f of fx.feedback.filter((x) => keep(x, key))) {
+      const value = f[key];
+      if (value !== null) counts[value] = (counts[value] ?? 0) + 1;
+    }
+    return counts;
+  };
+  return {
+    ...page(fx.feedback.filter((f) => keep(f)), query),
+    facets: { status: count("status", FEEDBACK_STATUSES), kind: count("kind", FEEDBACK_KINDS), project: count("project") },
+    forwarding: fx.feedbackForwarding,
+  };
 }
 
 function member(slug: string, id: string) {
@@ -583,6 +666,52 @@ const routes: [string, RegExp, Handler][] = [
   ["GET", /^\/api\/oauth\/consent$/, (_, q) => (q.get("request") === "expired" ? fail(400, "this authorization request expired; start again") : fx.consentDetails())],
   // A real answer sends the browser to the app (its redirect URI with a code); the mock stays in the app.
   ["POST", /^\/api\/oauth\/consent$/, (_, _q, body) => ({ redirect: (body as { approve: boolean }).approve ? "/settings/connected-apps" : "/" })],
+  ["POST", /^\/api\/feedback$/, (_, _q, body) => sendFeedback(body)],
+  [
+    "GET",
+    /^\/api\/feedback\/mine$/,
+    (_, q) => {
+      const own = fx.feedback.filter((f) => f.user.login === fx.ME.login);
+      return { ...page(own.map(mine), q, 100), unread: own.filter((f) => f.unread).length };
+    },
+  ],
+  [
+    "POST",
+    /^\/api\/feedback\/mine\/read$/,
+    (_, _q, body) => {
+      const ids = (body as { ids?: number[] } | undefined)?.ids;
+      for (const f of fx.feedback) if (f.user.login === fx.ME.login && (!ids || ids.includes(f.id))) f.unread = false;
+    },
+  ],
+  ["GET", /^\/api\/admin\/feedback$/, (_, q) => inbox(q)],
+  ["GET", /^\/api\/admin\/feedback\/(\d+)$/, (m) => feedbackReport(m[1]!)],
+  [
+    "PATCH",
+    /^\/api\/admin\/feedback\/(\d+)$/,
+    (m, _q, body) => {
+      const report = feedbackReport(m[1]!);
+      const patch = body as { status?: FeedbackStatus; admin_note?: string | null };
+      if (patch.status && !FEEDBACK_STATUSES.includes(patch.status)) fail(422, "status: one of new, triaged, planned, done, wontfix");
+      if (patch.status && patch.status !== report.status) {
+        report.status = patch.status;
+        report.unread = report.user.login !== fx.ME.login; // the reporter hears of it, unless it was them
+      }
+      if ("admin_note" in patch) report.admin_note = patch.admin_note?.trim() || null;
+      report.updated_at = now();
+      return report;
+    },
+  ],
+  [
+    "POST",
+    /^\/api\/admin\/feedback\/(\d+)\/issue$/,
+    (m) => {
+      const report = feedbackReport(m[1]!);
+      if (report.github_issue_url) fail(409, `this report has a GitHub issue already: ${report.github_issue_url}`);
+      report.github_issue_url = `https://github.com/${fx.feedbackForwarding.repo}/issues/${40 + report.id}`;
+      report.updated_at = now();
+      return { url: report.github_issue_url };
+    },
+  ],
   ["GET", /^\/api\/admin\/stats$/, () => fx.adminStats()],
   ["GET", /^\/api\/admin\/users$/, () => ({ items: fx.adminUsers })],
   [

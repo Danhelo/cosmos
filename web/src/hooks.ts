@@ -1,5 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type RefObject } from "react";
+import { useLocation } from "react-router-dom";
 import type { Me } from "./api";
+import { clearPageFacts, setPageFacts } from "./lib/feedback";
 
 export interface AsyncState<T> {
   data: T | undefined;
@@ -80,6 +82,15 @@ export function useDismiss<T extends HTMLDetailsElement>(): RefObject<T> {
     };
   }, []);
   return ref;
+}
+
+/** Tell the feedback dialog what this page shows beyond its URL (a sample's run and project). */
+export function usePageFacts(run: string | undefined, project: string | undefined): void {
+  const { pathname } = useLocation();
+  useEffect(() => {
+    setPageFacts(pathname, { run, project });
+    return () => clearPageFacts(pathname);
+  }, [pathname, run, project]);
 }
 
 export function useDocumentTitle(title: string): void {

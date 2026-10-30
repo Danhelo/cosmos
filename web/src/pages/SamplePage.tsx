@@ -5,7 +5,7 @@ import { Counts } from "../components/Badges";
 import { HealthBadge } from "../components/Health";
 import { Async, Loading } from "../components/States";
 import { ProjectCrumb } from "../components/Projects";
-import { useAsync, useDocumentTitle, useEnterProject } from "../hooks";
+import { useAsync, useDocumentTitle, useEnterProject, usePageFacts } from "../hooks";
 import { adapterBadges, isAudited, limitLabel } from "../lib/adapters";
 import { flagInfo } from "../lib/health";
 import { projectPath } from "../lib/projects";
@@ -105,6 +105,7 @@ export function SampleTags({ sample }: { sample: Pick<SampleDetail, "adapters" |
 
 function SampleHeader({ sample }: { sample: SampleDetail }) {
   useEnterProject(sample.project);
+  usePageFacts(sample.run_slug, sample.project);
   // ops only mean something where orbit_audit may have acted (or the run predates adapters)
   const audited = isAudited(sample);
   return (

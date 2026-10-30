@@ -15,6 +15,8 @@ x-cosmos: &cosmos
     args:
       # false skips the apt install of postgresql-client (pg_dump for `cosmos backup`).
       INSTALL_PG_CLIENT: ${COSMOS_INSTALL_PG_CLIENT:-true}
+      # The app version feedback reports carry (e.g. the commit: COSMOS_VERSION=$(git rev-parse --short HEAD)).
+      VITE_COSMOS_VERSION: ${COSMOS_VERSION:-}
   restart: unless-stopped
   init: true
   depends_on:
@@ -41,6 +43,8 @@ x-cosmos: &cosmos
     COSMOS_PROJECT_CREATION: ${COSMOS_PROJECT_CREATION:-approval}
     COSMOS_DEFAULT_PROJECT_QUOTA_GB: ${COSMOS_DEFAULT_PROJECT_QUOTA_GB:-20}
     COSMOS_ADMIN_WEBHOOK_URL: ${COSMOS_ADMIN_WEBHOOK_URL:-}
+    COSMOS_FEEDBACK_REPO: ${COSMOS_FEEDBACK_REPO:-}
+    COSMOS_FEEDBACK_AUTO_ISSUE: ${COSMOS_FEEDBACK_AUTO_ISSUE:-false}
     COSMOS_STORAGE: ${COSMOS_STORAGE:-disk}
     COSMOS_BLOB_DIR: /data/blobs
     COSMOS_S3_BUCKET: ${COSMOS_S3_BUCKET:-}

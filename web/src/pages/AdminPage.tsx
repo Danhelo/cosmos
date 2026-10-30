@@ -8,6 +8,7 @@ import { isSiteAdmin, projectPath } from "../lib/projects";
 
 /** Tabs between the admin pages; `pending` is the number of project requests waiting. */
 export function AdminNav({ pending }: { pending: number }) {
+  const fresh = useMe()?.new_feedback ?? 0;
   return (
     <nav className="tabs tabs-compact" aria-label="Admin sections">
       <NavLink to="/admin" end>
@@ -19,6 +20,15 @@ export function AdminNav({ pending }: { pending: number }) {
           <span className="count-badge">
             {pending}
             <span className="sr-only"> waiting</span>
+          </span>
+        ) : null}
+      </NavLink>
+      <NavLink to="/admin/feedback">
+        Feedback
+        {fresh ? (
+          <span className="count-badge">
+            {fresh}
+            <span className="sr-only"> new</span>
           </span>
         ) : null}
       </NavLink>

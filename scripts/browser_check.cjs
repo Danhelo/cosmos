@@ -17,10 +17,12 @@
 // health (the runs list's badges and filter, the run page's health panel and grid filter, a sample's health
 // block, the comparison page with its baseline picker searched by slug, and the Health rules tab, with
 // full-page screenshots of each in every configuration; a comparison with a regression when the stack has a
-// run whose auto baseline it regressed from), connects an agent over OAuth (dynamic registration, a loopback
-// redirect, PKCE: the consent page, Deny and Allow, the token exchange, a comment posted over MCP that shows
-// "via <app>" on the run page, revoking the app on Connected apps cuts its token off), checks that the agent
-// pages do not scroll sideways on a phone, and exits 1 on any console error, page error or failed API call.
+// run whose auto baseline it regressed from), sends feedback from a sample page at 1280 and 390 (page
+// details checked and one removed, a screenshot attached at 1280) and triages it on /admin/feedback,
+// connects an agent over OAuth (dynamic registration, a loopback redirect, PKCE: the consent page, Deny and
+// Allow, the token exchange, a comment posted over MCP that shows "via <app>" on the run page, revoking the
+// app on Connected apps cuts its token off), checks that the agent pages do not scroll sideways on a phone,
+// and exits 1 on any console error, page error or failed API call.
 "use strict";
 
 const crypto = require("node:crypto");
@@ -166,6 +168,8 @@ function pages(ids) {
     ["connect-agent-codex", "/settings/agents/connect?client=codex", ".client-guide .snippet"],
     ["connected-apps", "/settings/connected-apps", "main h1"],
     ["consent-empty", "/oauth/consent", "main .empty-title"],
+    ["settings-feedback", "/settings/feedback", "main h1"],
+    ["admin-feedback", "/admin/feedback", "main h1"],
     ["admin", "/admin", "main h1"],
     ["project-notfound", "/p/no-such-project", "main .empty-title"],
     ["notfound", "/no/such/page", "main .empty-title"],
@@ -454,6 +458,98 @@ async function oauthConsent(page, ids, timings, name) {
     await page.unroute(`${REDIRECT}**`);
   }
   timings[`oauthConsent@${name}`] = Date.now() - t0;
+}
+
+/** Open the feedback dialog: the header button, or the user menu's entry on a phone. */
+async function openFeedback(page, name) {
+  if (name.endsWith("390")) {
+    if (await page.getByRole("button", { name: "Feedback", exact: true }).isVisible()) throw new Error("the header Feedback button shows on a phone");
+    await page.locator(".user-menu > summary").click();
+    await page.locator(".user-menu .menu").getByRole("button", { name: "Send feedback" }).click();
+  } else {
+    await page.getByRole("button", { name: "Feedback", exact: true }).click();
+  }
+  await page.locator(".fb-dialog[open]").waitFor({ timeout: 10000 });
+  await page.waitForTimeout(250); // the opening animation
+}
+
+// Feedback from a sample page: the dialog lists the page details (sample, run, branch), one is removed, a
+// screenshot is attached (wide screens), the report is sent and found on My feedback and in the admins'
+// inbox, where it is triaged. The stored report is checked through the API.
+async function feedbackFlow(page, ids, timings, name) {
+  const t0 = Date.now();
+  const s = ids.rollSample;
+  const text = `Browser check feedback ${name} ${Date.now() % 1000000}`;
+  const wide = !name.endsWith("390");
+  await page.goto(`${BASE}/samples/${s}?branch=branch-1`);
+  await settle(page, "[id^=msg-]");
+  await openFeedback(page, name);
+  const dialog = page.locator(".fb-dialog");
+  await page.screenshot({ path: path.join(OUT, `feedback-dialog-${name}.png`) });
+  const parts = dialog.locator(".fb-parts");
+  for (const wanted of [`/samples/${s}?branch=branch-1`, `run ${ids.roll}`, `sample ${s}`, "branch-1", `project ${ids.project}`]) {
+    if (!(await parts.textContent()).includes(wanted)) throw new Error(`the page details lack ${wanted}`);
+  }
+  await dialog.locator(".fb-kind", { hasText: "Bug" }).click();
+  await dialog.locator("#fb-body").fill(`${text}\n\nThe transcript scrolls back to the top after a comment.`);
+  await dialog.getByRole("button", { name: "Do not send browser" }).click();
+  if (await parts.getByText("Browser", { exact: true }).count()) throw new Error("a removed part is still listed");
+  await dialog.getByRole("button", { name: "Put back" }).waitFor({ timeout: 5000 });
+  if (wide) {
+    await dialog.getByLabel("Attach a screenshot").check();
+    const shot = dialog.locator(".fb-shot img");
+    await shot.waitFor({ timeout: 30000 });
+    if (!(await shot.evaluate((img) => img.naturalWidth > 100))) throw new Error("the screenshot preview is empty");
+  }
+  await page.screenshot({ path: path.join(OUT, `feedback-filled-${name}.png`) });
+  await dialog.getByRole("button", { name: "Send", exact: true }).click();
+  await dialog.getByRole("heading", { name: "Thanks, we got it" }).waitFor({ timeout: 15000 });
+  await page.waitForTimeout(450); // the tick draws itself
+  await page.screenshot({ path: path.join(OUT, `feedback-sent-${name}.png`) });
+  await dialog.getByRole("link", { name: "My feedback" }).click();
+  await page.waitForURL(/\/settings\/feedback$/, { timeout: 10000 });
+  await settle(page, ".fb-report");
+  await page.locator(".fb-report", { hasText: text }).waitFor({ timeout: 10000 });
+  await page.screenshot({ path: path.join(OUT, `feedback-mine-${name}.png`), fullPage: true });
+
+  await page.goto(`${BASE}/admin/feedback`);
+  await settle(page, ".fb-row");
+  const row = page.locator(".fb-row", { hasText: text });
+  await row.click();
+  await page.waitForURL(/\/admin\/feedback\/\d+/, { timeout: 10000 });
+  await settle(page, ".fb-detail h2");
+  const id = Number(new URL(page.url()).pathname.split("/").pop());
+  const detail = page.locator(".fb-detail");
+  if (!(await detail.locator(".fb-context").textContent()).includes(ids.roll)) throw new Error("the inbox does not show the run");
+  if (wide) {
+    const shot = detail.locator("img.fb-screenshot");
+    await shot.waitFor({ timeout: 10000 });
+    await page.waitForFunction((img) => img.complete && img.naturalWidth > 100, await shot.elementHandle(), { timeout: 10000 });
+  }
+  await page.screenshot({ path: path.join(OUT, `feedback-inbox-${name}.png`), fullPage: true });
+  await detail.getByRole("radio", { name: "Triaged" }).click();
+  await detail.locator(".badge.fb-status-triaged").waitFor({ timeout: 10000 });
+  if (wide) await page.locator(".fb-row.active .badge.fb-status-triaged").waitFor({ timeout: 10000 });
+
+  const stored = await getJson(page.context(), `/api/admin/feedback/${id}`);
+  const ctx = stored.context;
+  if (stored.status !== "triaged" || stored.kind !== "bug") throw new Error(`report ${id} is ${stored.kind}/${stored.status}`);
+  if (ctx.run !== ids.roll || ctx.sample !== s || ctx.branch !== "branch-1" || ctx.user_agent !== undefined) {
+    throw new Error(`report ${id} context: ${JSON.stringify(ctx)}`);
+  }
+  if (Boolean(stored.screenshot_url) !== wide) throw new Error(`report ${id} screenshot: ${stored.screenshot_url}`);
+  timings[`feedbackFlow@${name}`] = Date.now() - t0;
+}
+
+// The dialog in the dark themes: open, screenshot, close with Escape (focus goes back to the page).
+async function feedbackLook(page, ids, timings, name) {
+  await page.goto(`${BASE}/samples/${ids.rollSample}?branch=branch-1`);
+  await settle(page, "[id^=msg-]");
+  await openFeedback(page, name);
+  await page.screenshot({ path: path.join(OUT, `feedback-dialog-${name}.png`) });
+  await page.keyboard.press("Escape");
+  await page.locator(".fb-dialog[open]").waitFor({ state: "detached", timeout: 5000 }).catch(() => undefined);
+  if (await page.locator(".fb-dialog[open]").count()) throw new Error("Escape does not close the feedback dialog");
 }
 
 async function interactions(page, ids, timings) {
@@ -884,10 +980,10 @@ async function phone(page, ids, timings, name) {
     }
     // interactions() signs out, so it goes last
     const checks = {
-      "light-1280": [switcher, comments, chatOrder, swarm, healthShots, health, requestFlow, oauthConsent, interactions],
-      "dark-1280": [healthShots, oauthConsent],
-      "light-390": [switcher, phoneProjects, phone, healthShots, healthPhone, requestFlow, phoneAgents, oauthConsent],
-      "dark-390": [switcher, phone, healthShots, phoneAgents, oauthConsent],
+      "light-1280": [switcher, comments, chatOrder, swarm, healthShots, health, requestFlow, feedbackFlow, oauthConsent, interactions],
+      "dark-1280": [healthShots, feedbackLook, oauthConsent],
+      "light-390": [switcher, phoneProjects, phone, healthShots, healthPhone, requestFlow, feedbackFlow, phoneAgents, oauthConsent],
+      "dark-390": [switcher, phone, healthShots, feedbackLook, phoneAgents, oauthConsent],
     };
     for (const check of checks[name] ?? []) {
       try {

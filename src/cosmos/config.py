@@ -47,6 +47,11 @@ class Settings(BaseSettings):
     """Storage quota of a project without its own; 0 means unlimited."""
     admin_webhook_url: str = ""
     """Optional: gets a JSON message (`{"text": ...}`) for every new project request."""
+    feedback_repo: str = Field("", pattern=r"^$|^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+    """`owner/name` of the repository site admins turn feedback into GitHub issues on (needs the GitHub App
+    installed there with Issues write; docs/specs/07-feedback.md)."""
+    feedback_auto_issue: bool = False
+    """Bug reports become GitHub issues as they arrive (with FEEDBACK_REPO and the App), not only by hand."""
 
     storage: Literal["disk", "s3"] = "disk"
     blob_dir: Path = Path("/data/blobs")

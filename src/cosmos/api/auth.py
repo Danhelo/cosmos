@@ -19,11 +19,12 @@ from fastapi import APIRouter, HTTPException, Query, Request, Response
 from fastapi.responses import HTMLResponse, RedirectResponse
 from sqlalchemy import exists, func, select
 
-from cosmos import auth, github, projects
+from cosmos import __version__, auth, github, projects
 from cosmos.auth import CallerDep, SettingsDep
 from cosmos.config import Settings
 from cosmos.db import DbSession
-from cosmos.models import PROJECT_ROLES, ApiToken, Project, ProjectRequest, User, WebSession
+from cosmos.feedback import own_reports
+from cosmos.models import PROJECT_ROLES, ApiToken, Feedback, Project, ProjectRequest, User, WebSession
 from cosmos.projects import ROLE_RANK
 
 log = logging.getLogger(__name__)
@@ -241,7 +242,9 @@ def _still_in_use(db: DbSession, user: User) -> bool:
 @router.get("/api/me")
 def me(caller: CallerDep, db: DbSession, settings: SettingsDep, project: str | None = None) -> dict:
     """The caller, their site role and the projects they can open. `role` is their role in `?project=`
-    (null when they cannot open it), else their highest role in any project (null when none)."""
+    (null when they cannot open it), else their highest role in any project (null when none).
+    `feedback_updates` counts the caller's reports whose status changed since they looked; site admins also
+    get the number of new reports (`new_feedback`)."""
     user = caller.user
     opened = list(caller.opened.values())
     if project is not None:
@@ -251,11 +254,15 @@ def me(caller: CallerDep, db: DbSession, settings: SettingsDep, project: str | N
         role = max((o.role for o in opened), key=ROLE_RANK.__getitem__)
     else:
         role = None
-    pending = None
+    pending = new_feedback = None
     if caller.site_admin:
         pending = db.scalar(
             select(func.count()).select_from(ProjectRequest).where(ProjectRequest.status == "pending")
         )
+        new_feedback = db.scalar(select(func.count()).select_from(Feedback).where(Feedback.status == "new"))
+    updates = db.scalar(
+        select(func.count()).select_from(Feedback).where(*own_reports(caller), Feedback.reporter_unread)
+    )
     return {
         "login": user.login,
         "name": user.name,
@@ -265,4 +272,7 @@ def me(caller: CallerDep, db: DbSession, settings: SettingsDep, project: str | N
         "projects": [{"slug": o.project.slug, "name": o.project.name, "role": o.role} for o in opened],
         "project_creation": settings.project_creation,
         "pending_requests": pending,
+        "version": __version__,
+        "feedback_updates": updates,
+        "new_feedback": new_feedback,
     }

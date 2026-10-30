@@ -40,6 +40,8 @@ COMMENT_TARGETS = ("run", "sample", "branch", "message")
 JOB_STATUSES = ("queued", "running", "done", "failed")
 OAUTH_CLIENT_KINDS = ("cimd", "dcr")
 OAUTH_TOKEN_KINDS = ("access", "refresh")
+FEEDBACK_KINDS = ("bug", "idea", "question")
+FEEDBACK_STATUSES = ("new", "triaged", "planned", "done", "wontfix")
 
 # Text search configuration of `messages.tsv`; query it with websearch_to_tsquery('english', q).
 TSV_CONFIG = "english"
@@ -591,3 +593,31 @@ class Job(Base):
     created_at: Mapped[datetime] = _created()
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class Feedback(Base):
+    """A bug report, idea or question sent from the feedback button (docs/specs/07-feedback.md)."""
+
+    __tablename__ = "feedback"
+    __table_args__ = (Index("ix_feedback_user_id_created_at", "user_id", "created_at"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int | None] = mapped_column(ForeignKey("projects.id", ondelete="SET NULL"), index=True)
+    """The project the reporter was looking at, when they can open it."""
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    kind: Mapped[str] = mapped_column(_enum("feedback_kind", FEEDBACK_KINDS))
+    body: Mapped[str] = mapped_column(Text)
+    context: Mapped[dict[str, Any]] = mapped_column(server_default=text("'{}'::jsonb"))
+    """The page details the reporter chose to send (`cosmos.feedback.FeedbackContext`)."""
+    screenshot_sha256: Mapped[str | None] = mapped_column(ForeignKey("blobs.sha256"))
+    status: Mapped[str] = mapped_column(_enum("feedback_status", FEEDBACK_STATUSES), server_default="new")
+    admin_note: Mapped[str | None] = mapped_column(Text)
+    """Site admins' own note; the reporter never sees it."""
+    github_issue_url: Mapped[str | None] = mapped_column(Text)
+    reporter_unread: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
+    """The status changed since the reporter last looked at their reports."""
+    created_at: Mapped[datetime] = _created()
+    updated_at: Mapped[datetime] = _created()
+
+    user: Mapped[User] = relationship()
+    project: Mapped[Project | None] = relationship()

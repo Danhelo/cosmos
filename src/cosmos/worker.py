@@ -33,7 +33,7 @@ from cosmos.health import forget_health, health_is_current, refresh_run_health
 from cosmos.ingest.load import compact_samples, load_run
 from cosmos.ingest.parse import ParsedRun, parse_run_dir
 from cosmos.logfiles import read_whole
-from cosmos.models import Blob, Commit, Job, Project, Run, RunFile, Sample
+from cosmos.models import Blob, Commit, Feedback, Job, Project, Run, RunFile, Sample
 from cosmos.scan import TooLarge, scan_file, zip_declared_size
 from cosmos.storage import BlobStore, fetch_blob, make_blob_store
 
@@ -361,7 +361,7 @@ def compact(settings: Settings, now: datetime | None = None) -> CompactResult:
       rows (re-parsed when a sample is opened);
     - uploads idle for STALE_UPLOAD_HOURS are soft-deleted (`remove_stale_uploads`);
     - runs and projects soft-deleted more than 30 days ago are removed (a project with all its runs,
-      comments and tokens), then blobs no run references are deleted.
+      comments and tokens), then blobs no run and no feedback screenshot references are deleted.
     """
     now = now or utcnow()
     result = CompactResult()
@@ -399,6 +399,7 @@ def compact(settings: Settings, now: datetime | None = None) -> CompactResult:
             .where(
                 Blob.created_at < now - ORPHAN_BLOB_GRACE,
                 ~exists().where(RunFile.sha256 == Blob.sha256),
+                ~exists().where(Feedback.screenshot_sha256 == Blob.sha256),
             )
             .returning(Blob.storage_key, Blob.size)
         )

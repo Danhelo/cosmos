@@ -1,4 +1,5 @@
 // Typed client for the cosmos HTTP API (docs/SPEC.md "HTTP API").
+import { recordApiError } from "./lib/feedback";
 
 export type RunStatus = "uploading" | "queued" | "parsing" | "ready" | "failed";
 /** A member's role in one project. */
@@ -35,6 +36,12 @@ export interface Me {
   project_creation: ProjectCreation;
   /** Project requests waiting for a decision (site admins only, else null). */
   pending_requests: number | null;
+  /** The server's version (sent with feedback). */
+  version?: string;
+  /** The caller's feedback reports whose status changed since they last looked. */
+  feedback_updates?: number;
+  /** Feedback reports still `new` (site admins only, else null). */
+  new_feedback?: number | null;
 }
 
 export interface ProjectSummary {
@@ -72,6 +79,8 @@ export interface ProjectSettings {
   grid?: GridSettings | null;
   /** The project's health rules; null: the defaults (read them with `api.healthRules`). */
   health?: HealthRulesInput | null;
+  /** GitHub issues made from feedback sent in this project name it. */
+  feedback_share_slug?: boolean;
 }
 
 export interface ProjectDetail extends ProjectSummary {
@@ -707,6 +716,73 @@ export interface AdminUser {
   projects?: { slug: string; role: Role; source: "repo" | "invite" }[];
 }
 
+export type FeedbackKind = "bug" | "idea" | "question";
+export type FeedbackStatus = "new" | "triaged" | "planned" | "done" | "wontfix";
+
+/** One entry of the browser's error ring buffer: a JavaScript error or rejection, or a failed API call. */
+export interface ClientError {
+  kind: "error" | "rejection" | "api";
+  message?: string;
+  /** The first frame of the stack. */
+  frame?: string;
+  method?: string;
+  path?: string;
+  /** The HTTP status of a failed API call; null when it got no answer. */
+  status?: number | null;
+  at?: string;
+}
+
+/** What a feedback report says about the page it was sent from; the reporter may remove any part. */
+export interface FeedbackContext {
+  path?: string;
+  query?: string;
+  /** Only a message permalink (`#msg-N`). */
+  hash?: string;
+  project?: string;
+  run?: string;
+  sample?: number;
+  branch?: string;
+  message?: number;
+  tab?: string;
+  app_version?: string;
+  server_version?: string;
+  user_agent?: string;
+  viewport?: { width: number; height: number };
+  pixel_ratio?: number;
+  theme?: string;
+  errors?: ClientError[];
+}
+
+/** A report as its reporter sees it. */
+export interface FeedbackReport {
+  id: number;
+  kind: FeedbackKind;
+  body: string;
+  status: FeedbackStatus;
+  /** The project it was sent from, when the reporter could open it. */
+  project: string | null;
+  context: FeedbackContext;
+  /** Where its screenshot loads from (the reporter and site admins only). */
+  screenshot_url: string | null;
+  github_issue_url: string | null;
+  /** The status changed since the reporter last looked. */
+  unread: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+/** A report in the site admins' inbox. */
+export interface AdminFeedbackReport extends FeedbackReport {
+  admin_note: string | null;
+  user: Person;
+}
+
+export interface FeedbackInbox extends Page<AdminFeedbackReport> {
+  facets: { status: Record<string, number>; kind: Record<string, number>; project: Record<string, number> };
+  /** Whether reports can become GitHub issues (the GitHub App on `repo`), and whether bugs do so by themselves. */
+  forwarding: { repo: string | null; available: boolean; auto: boolean };
+}
+
 export class ApiError extends Error {
   constructor(
     readonly status: number,
@@ -737,6 +813,16 @@ export function loginUrl(next: string): string {
 const MOCK = import.meta.env.VITE_MOCK === "1";
 
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  try {
+    return await send<T>(method, path, body);
+  } catch (error) {
+    // The last few failures go with a feedback report (method, path and status).
+    if (!(error instanceof ApiError && error.status === 401)) recordApiError(method, path, error);
+    throw error;
+  }
+}
+
+async function send<T>(method: string, path: string, body?: unknown): Promise<T> {
   if (MOCK) {
     const { mockRequest } = await import("./mock/server");
     return mockRequest<T>(method, path, body);
@@ -853,6 +939,20 @@ export const api = {
   /** Approve or deny; the answer is the URL to send the browser to (the app's redirect URI). */
   answerConsent: (requestToken: string, approve: boolean) =>
     request<{ redirect: string }>("POST", "/api/oauth/consent", { request: requestToken, approve }),
+
+  /** Send a feedback report; `screenshot` is a base64 PNG (at most 5 MB). */
+  sendFeedback: (body: { kind: FeedbackKind; body: string; context: FeedbackContext; screenshot?: string }) =>
+    request<{ id: number }>("POST", "/api/feedback", body),
+  /** The caller's own reports, newest first; `unread` counts those whose status changed. */
+  myFeedback: (query?: Query) => get<Page<FeedbackReport> & { unread: number }>("/api/feedback/mine", query),
+  /** Mark the caller's reports (all, or `ids`) as seen. */
+  markFeedbackRead: (ids?: number[]) => request<void>("POST", "/api/feedback/mine/read", ids ? { ids } : {}),
+  feedbackInbox: (query: Query) => get<FeedbackInbox>("/api/admin/feedback", query),
+  feedbackItem: (id: number) => get<AdminFeedbackReport>(`/api/admin/feedback/${id}`),
+  triageFeedback: (id: number, body: { status?: FeedbackStatus; admin_note?: string | null }) =>
+    request<AdminFeedbackReport>("PATCH", `/api/admin/feedback/${id}`, body),
+  /** Open a GitHub issue for the report (409 without the GitHub App). */
+  feedbackIssue: (id: number) => request<{ url: string }>("POST", `/api/admin/feedback/${id}/issue`),
 
   adminStats: () => get<AdminStats>("/api/admin/stats"),
   adminUsers: () => get<{ items: AdminUser[] }>("/api/admin/users"),

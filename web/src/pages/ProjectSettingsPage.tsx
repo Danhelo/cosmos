@@ -32,6 +32,7 @@ function GeneralTab({ project, admin, onSaved }: { project: ProjectDetail; admin
   const [branch, setBranch] = useState(project.settings.default_branch ?? "");
   const [gridRows, setGridRows] = useState<GridKey | "">(project.settings.grid?.rows ?? "");
   const [gridCols, setGridCols] = useState<GridKey | "">(project.settings.grid?.cols ?? "");
+  const [shareSlug, setShareSlug] = useState(project.settings.feedback_share_slug ?? false);
   const save = useAction();
   const remove = useAction();
   // Both axes chosen: the project's grid; either left on the default: every run keeps its layout's grid.
@@ -45,7 +46,8 @@ function GeneralTab({ project, admin, onSaved }: { project: ProjectDetail; admin
     repoAdmins !== project.settings.repo_admins_are_admins ||
     (branch.trim() || null) !== project.settings.default_branch ||
     grid?.rows !== savedGrid?.rows ||
-    grid?.cols !== savedGrid?.cols;
+    grid?.cols !== savedGrid?.cols ||
+    shareSlug !== (project.settings.feedback_share_slug ?? false);
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -54,7 +56,7 @@ function GeneralTab({ project, admin, onSaved }: { project: ProjectDetail; admin
         api.patchProject(project.slug, {
           name: name.trim(),
           description: description.trim(),
-          settings: { repo_role: repoRole, repo_admins_are_admins: repoAdmins, default_branch: branch.trim() || null, grid },
+          settings: { repo_role: repoRole, repo_admins_are_admins: repoAdmins, default_branch: branch.trim() || null, grid, feedback_share_slug: shareSlug },
         }),
       "Saved.",
     );
@@ -138,6 +140,17 @@ function GeneralTab({ project, admin, onSaved }: { project: ProjectDetail; admin
           </label>
           {gridClash ? <p className="form-row-wide error-text small">Rows and columns must group by different things.</p> : null}
           {!gridClash && Boolean(gridRows) !== Boolean(gridCols) ? <p className="form-row-wide muted small">Choose both axes, or the runs keep their default grid.</p> : null}
+        </fieldset>
+        <h3 className="sub-heading">Feedback</h3>
+        <p className="muted small">
+          Feedback sent from this project's pages can become issues on the cosmos GitHub repository, which people outside the project may read. They
+          never include run names, transcript text or screenshots; by default they leave out the project's name too.
+        </p>
+        <fieldset disabled={!admin || save.busy} className="form-grid">
+          <label className="check form-row-wide">
+            <input type="checkbox" checked={shareSlug} onChange={(e) => setShareSlug(e.target.checked)} />
+            Name this project (<span className="mono">{project.slug}</span>) in those GitHub issues
+          </label>
         </fieldset>
         {admin ? (
           <div className="form-actions">

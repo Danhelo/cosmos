@@ -11,10 +11,11 @@ Every SPEC endpoint is called and its response checked against the SPEC shapes. 
 copy of the rollback fixture, and the checks make sure that nobody outside it can see it. Side effects on
 the stack: a few users, tokens, comments, the fixtures it had to upload and two small extra runs (one
 soft-deleted again at the end), two extra projects that are soft-deleted at the end, two OAuth clients (one
-with a revoked grant), and three runs for the run health checks (two copies of the rollback fixture and an
+with a revoked grant), three runs for the run health checks (two copies of the rollback fixture and an
 unfinished upload, all soft-deleted again; the first project's health rules are changed and set back to the
-defaults). The MCP checks walk the OAuth flow (register, authorize, consent, token, refresh, revoke) and call
-`/mcp` with an OAuth token and an API token. Exits 1 if any check fails.
+defaults), and a dozen feedback reports from two fresh users. The MCP checks walk the OAuth flow (register,
+authorize, consent, token, refresh, revoke) and call `/mcp` with an OAuth token and an API token. Exits 1 if
+any check fails.
 """
 
 from __future__ import annotations
@@ -25,9 +26,11 @@ import hashlib
 import io
 import json
 import secrets
+import struct
 import sys
 import time
 import zipfile
+import zlib
 from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
@@ -73,7 +76,13 @@ COMMENT = {
 }  # fmt: skip
 ME = {
     "login", "name", "avatar_url", "role", "site_role", "projects", "project_creation", "pending_requests",
+    "version", "feedback_updates", "new_feedback",
 }  # fmt: skip
+FEEDBACK = {
+    "id", "kind", "body", "status", "project", "context", "screenshot_url", "github_issue_url", "unread",
+    "created_at", "updated_at",
+}  # fmt: skip
+ADMIN_FEEDBACK = FEEDBACK | {"admin_note", "user"}
 TOKEN = {"id", "name", "prefix", "scope", "project", "created_at", "last_used_at", "revoked_at"}
 PROJECT_SUMMARY = {"slug", "name", "description", "role", "runs", "last_run_at", "bytes", "url"}
 PROJECT_DETAIL = PROJECT_SUMMARY | {"repos", "settings", "quota_bytes", "effective_quota_bytes", "created_at"}
@@ -901,6 +910,8 @@ def main() -> int:
 
     # --- run health (v2) --------------------------------------------------------------------
     check_health(smoke, admin, viewer, bearer, first, mock, roll)
+    # --- feedback (v2) ---------------------------------------------------------------------
+    check_feedback(smoke, admin, viewer, first, roll)
 
     # --- interventions ---------------------------------------------------------------------
     audit = admin.get("/api/interventions", params={"limit": 500}).json()
@@ -1521,6 +1532,211 @@ def check_mcp(
 
 def pkce_challenge(verifier: str) -> str:
     return base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
+
+
+def tiny_png() -> bytes:
+    """A 2x2 grey PNG."""
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+    header = struct.pack(">IIBBBBB", 2, 2, 8, 0, 0, 0, 0)
+    pixels = zlib.compress(b"\x00\x80\x80" * 2)
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", pixels) + chunk(b"IEND", b"")
+
+
+def check_feedback(smoke: Smoke, admin: httpx.Client, viewer: httpx.Client, first: str, roll: dict) -> None:
+    """The feedback button's API (SPEC "v2: Feedback"): a report with page context and a screenshot, the
+    secret scan, the reporter's own list and unread status changes, the site admins' inbox, and GitHub issues
+    being off without the GitHub App. Fresh users, so the hourly rate limit starts at zero."""
+    stamp = int(time.time() * 1000) % 1_000_000
+    reporter = smoke.login(f"e2e-reporter-{stamp}", "viewer")
+    detail = admin.get(f"/api/runs/{roll['slug']}").json()
+    sample = detail["samples"][0]["id"]
+    context = {
+        "path": f"/samples/{sample}",
+        "query": "?branch=branch-1&tab=diff",
+        "hash": "#msg-3",
+        "project": first,
+        "run": roll["slug"],
+        "sample": sample,
+        "branch": "branch-1",
+        "message": 3,
+        "tab": "diff",
+        "app_version": "smoke",
+        "user_agent": "smoke_stack.py",
+        "viewport": {"width": 1280, "height": 800},
+        "pixel_ratio": 1,
+        "theme": "light",
+        "unknown_key": "dropped",
+        "errors": [
+            {"kind": "api", "method": "GET", "path": "/api/nope", "status": 404, "message": "x" * 400}
+        ],
+    }
+    image = tiny_png()
+    body = {"kind": "bug", "body": "Smoke: the diff tab\n\nis empty", "context": context}
+    r = reporter.post("/api/feedback", json={**body, "screenshot": base64.b64encode(image).decode()})
+    if not smoke.status(r, 201, "POST /api/feedback"):
+        return
+    smoke.check(set(r.json()) == {"id"}, "POST /api/feedback answers {id}", r.json())
+    report_id = r.json()["id"]
+
+    smoke.status(smoke.client().post("/api/feedback", json=body), 401, "feedback needs a login")
+    for bad, name in (
+        ({**body, "kind": "praise"}, "an unknown kind"),
+        ({**body, "body": "   "}, "an empty text"),
+        ({**body, "body": "x" * 5001}, "a text over 5000 characters"),
+        ({**body, "screenshot": base64.b64encode(b"GIF89a").decode()}, "a screenshot that is not a PNG"),
+    ):
+        smoke.status(reporter.post("/api/feedback", json=bad), 422, f"feedback with {name} is a 422")
+    r = reporter.post("/api/feedback", json={**body, "body": f"my key {FAKE_KEY}"})
+    smoke.check(
+        r.status_code == 422 and r.json()["detail"].startswith("body: contains a secret matching pattern"),
+        "a secret in the feedback text is a 422 naming the pattern",
+        r.text[:200],
+    )
+    smoke.check(FAKE_KEY not in r.text, "the refusal does not echo the secret")
+    r = reporter.post("/api/feedback", json={**body, "context": {"query": f"?key={FAKE_KEY}"}})
+    smoke.check(
+        r.status_code == 422 and r.json()["detail"].startswith("context: the page details contain a secret"),
+        "a secret in the page details is a 422",
+        r.text[:200],
+    )
+
+    mine = reporter.get("/api/feedback/mine").json()
+    smoke.check({"items", "total", "unread"} <= mine.keys(), "GET /api/feedback/mine shape", sorted(mine))
+    smoke.shapes(mine["items"], FEEDBACK, "Feedback report")
+    own = next((f for f in mine["items"] if f["id"] == report_id), None)
+    if not smoke.check(own is not None and mine["total"] == 1, "the reporter sees their report", mine):
+        return
+    smoke.check("admin_note" not in own and "user" not in own, "reporters do not see the admins' note")
+    smoke.check(
+        own["project"] == first and own["status"] == "new" and own["unread"] is False,
+        "the report names its project and starts new",
+        own,
+    )
+    smoke.check(
+        "unknown_key" not in own["context"]
+        and own["context"]["sample"] == sample
+        and len(own["context"]["errors"][0]["message"]) == 300,
+        "the context drops unknown keys and cuts error messages to 300 characters",
+        own["context"],
+    )
+    shot = own["screenshot_url"]
+    smoke.check(shot == f"/api/feedback/{report_id}/screenshot", "screenshot_url", shot)
+    r = reporter.get(shot)
+    smoke.check(
+        r.status_code == 200 and r.content == image and r.headers["content-type"] == "image/png",
+        "the reporter opens their screenshot",
+        r.status_code,
+    )
+    smoke.status(admin.get(shot), 200, "site admins open the screenshot")
+    smoke.status(viewer.get(shot), 404, "nobody else opens the screenshot")
+    smoke.check(
+        report_id not in {f["id"] for f in viewer.get("/api/feedback/mine").json()["items"]},
+        "other users do not see the report",
+    )
+
+    for path in ("/api/admin/feedback", f"/api/admin/feedback/{report_id}"):
+        smoke.status(reporter.get(path), 403, f"GET {path} is for site admins")
+    smoke.status(
+        reporter.patch(f"/api/admin/feedback/{report_id}", json={"status": "done"}), 403, "PATCH by a user"
+    )
+    inbox = admin.get("/api/admin/feedback", params={"status": "new", "kind": "bug", "project": first}).json()
+    smoke.check(
+        {"items", "total", "facets", "forwarding"} <= inbox.keys(),
+        "GET /api/admin/feedback shape",
+        sorted(inbox),
+    )
+    smoke.shapes(inbox["items"], ADMIN_FEEDBACK, "Admin feedback report")
+    smoke.check(
+        report_id in {f["id"] for f in inbox["items"]}, "the inbox filters by status, kind and project"
+    )
+    facets = inbox.get("facets", {})
+    smoke.check(
+        set(facets.get("status", {})) == {"new", "triaged", "planned", "done", "wontfix"}
+        and set(facets.get("kind", {})) == {"bug", "idea", "question"}
+        and facets.get("project", {}).get(first, 0) >= 1,
+        "inbox facets count every status and kind and the projects",
+        facets,
+    )
+    forwarding = inbox.get("forwarding", {})
+    smoke.check(set(forwarding) == {"repo", "available", "auto"}, "forwarding shape", forwarding)
+    item = admin.get(f"/api/admin/feedback/{report_id}").json()
+    smoke.shape(item, ADMIN_FEEDBACK, "GET /api/admin/feedback/{id}")
+    smoke.check(item.get("user", {}).get("login") == f"e2e-reporter-{stamp}", "the inbox names the reporter")
+    smoke.check(admin.get("/api/me").json()["new_feedback"] >= 1, "site admins get the count of new reports")
+    reporter_me = reporter.get("/api/me").json()
+    smoke.check(
+        reporter_me["new_feedback"] is None
+        and reporter_me["feedback_updates"] == 0
+        and isinstance(reporter_me["version"], str),
+        "/api/me: version, feedback_updates, and new_feedback for site admins only",
+        reporter_me,
+    )
+
+    r = admin.patch(f"/api/admin/feedback/{report_id}", json={"status": "triaged", "admin_note": "seen it"})
+    smoke.check(
+        r.status_code == 200 and r.json()["status"] == "triaged" and r.json()["admin_note"] == "seen it",
+        "PATCH /api/admin/feedback/{id}",
+        r.text[:200],
+    )
+    smoke.status(
+        admin.patch(f"/api/admin/feedback/{report_id}", json={"status": "later"}), 422, "unknown status"
+    )
+    mine = reporter.get("/api/feedback/mine").json()
+    smoke.check(
+        mine["unread"] == 1 and mine["items"][0]["unread"] and mine["items"][0]["status"] == "triaged",
+        "a status change shows as unread to the reporter",
+        mine,
+    )
+    smoke.check(reporter.get("/api/me").json()["feedback_updates"] == 1, "/api/me counts the update")
+    smoke.status(reporter.post("/api/feedback/mine/read", json={}), 204, "POST /api/feedback/mine/read")
+    smoke.check(reporter.get("/api/feedback/mine").json()["unread"] == 0, "marked read")
+
+    # A report from no project: its text 5000 characters once trimmed, its page a path to another site.
+    loose = {"path": "/\\evil.example/login", "theme": "dark"}
+    r = reporter.post("/api/feedback", json={"kind": "question", "body": "y" * 5000 + "\n", "context": loose})
+    smoke.status(r, 201, "the 5000-character limit counts the trimmed text")
+    loose_id = r.json().get("id")
+    stored = next((f for f in reporter.get("/api/feedback/mine").json()["items"] if f["id"] == loose_id), {})
+    smoke.check(
+        stored.get("context") == {"theme": "dark"}, "a page path that leaves the site is dropped", stored
+    )
+    r = reporter.post("/api/tokens", json={"name": "smoke-feedback", "project": first})
+    if smoke.status(r, 201, "the reporter's token bound to a project"):
+        bound = smoke.client(headers={"Authorization": f"Bearer {r.json()['token']}"})
+        listed = bound.get("/api/feedback/mine").json()
+        smoke.check(
+            [f["id"] for f in listed["items"]] == [report_id] and listed["total"] == 1,
+            "a bound token sees only the reports sent from its project",
+            listed,
+        )
+        smoke.status(reporter.delete(f"/api/tokens/{r.json()['id']}"), 204, "revoke the reporter's token")
+
+    r = admin.post(f"/api/admin/feedback/{report_id}/issue")
+    if forwarding.get("available"):
+        smoke.check(r.status_code in (201, 502), "POST /api/admin/feedback/{id}/issue", r.text[:200])
+    else:
+        smoke.status(r, 409, "no GitHub issue without the GitHub App")
+    smoke.status(reporter.post(f"/api/admin/feedback/{report_id}/issue"), 403, "issues are for site admins")
+
+    r = admin.patch(f"/api/projects/{first}", json={"settings": {"feedback_share_slug": True}})
+    smoke.check(
+        r.status_code == 200 and r.json()["settings"]["feedback_share_slug"] is True,
+        "PATCH settings.feedback_share_slug",
+        r.text[:200],
+    )
+    admin.patch(f"/api/projects/{first}", json={"settings": {"feedback_share_slug": False}})
+
+    hurried = smoke.login(f"e2e-hurried-{stamp}", "viewer")
+    codes = [
+        hurried.post("/api/feedback", json={"kind": "idea", "body": f"idea {i}"}).status_code
+        for i in range(11)
+    ]
+    smoke.check(codes[:10] == [201] * 10 and codes[10] == 429, "10 reports an hour, then 429", codes)
+    r = hurried.post("/api/feedback", json={"kind": "idea", "body": "one more"})
+    smoke.check(r.status_code == 429 and int(r.headers.get("retry-after", "0")) > 0, "429 has Retry-After")
 
 
 def check_inspect_ingest(smoke: Smoke, admin: httpx.Client, viewer: httpx.Client, roll: dict) -> None:
