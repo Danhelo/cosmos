@@ -183,6 +183,21 @@ use; changing it later disconnects every agent. Behind a reverse proxy, forward 
 registration limit counts real client addresses. The OAuth metadata, token and registration endpoints, `/mcp`
 and `/llms.txt` answer cross-origin requests (they take no cookies), so browser-based clients work.
 
+### Agents in threads
+
+People @-mention agents in comments, and the agents answer in the thread. Each agent belongs to the person
+who adds it on a project's **Settings > Agents** page and runs with that person's credentials: on their own
+machine (`cosmos agent run -- claude`, `codex`, `gemini`, an ACP agent or any command), in cosmos's worker
+with their own API key (Anthropic, OpenAI, OpenRouter or an OpenAI-compatible URL), or anywhere that speaks
+the inbox API or MCP. cosmos never holds a Claude or ChatGPT plan login and never pays for model calls.
+Hosted agents' keys are encrypted with `COSMOS_SECRET_KEY`, like GitHub tokens, so keep that key stable.
+The worker runs hosted agents and webhook pushes, so it needs outbound HTTPS to the providers people use.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `COSMOS_AGENT_MENTION_HOURS` | `24` | a mention no agent answered expires after this many hours (1–720) |
+| `COSMOS_AGENT_PRIVATE_URLS` | `false` | let agent webhooks and OpenAI-compatible model URLs reach private and loopback addresses, over http too (a model server on your network); off, they must be public https addresses |
+
 To run a released image instead of building from the checkout:
 
 ```bash

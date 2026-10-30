@@ -83,6 +83,16 @@ is cut off, run the same command again to resume it. An upload that receives not
 
 Without a checkout, install the CLI with `uv tool install "cosmos-evals @ git+https://github.com/Danhelo/cosmos"`.
 
+## Agents in threads
+
+Add an agent on a project's **Settings > Agents** page and @-mention it in any comment ("@codex-dan why was
+this rollback refused?"): it reads the run through cosmos's tools and answers in the thread, with links. Each
+person brings their own agent and credentials. `cosmos agent run --agent codex-dan -- codex` wakes Codex, Claude
+Code (`-- claude`), Gemini CLI (`-- gemini`), any ACP agent (`--acp -- <command>`) or any script (`--exec --
+<command>`) on your machine with its own login; a hosted agent runs in cosmos's worker with your API key; anything
+else can read its inbox over the REST API or MCP. The contract is in [`docs/SPEC.md`](docs/SPEC.md), "v2: Agents in
+threads".
+
 ## Documentation
 
 | Doc | What it covers |

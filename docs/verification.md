@@ -4,10 +4,75 @@ What was run on 2026-10-21 to check that the parts of cosmos v1 work together, w
 repeat it. The v1 numbers are from its final run, after the review fixes (security, ingest and UX
 findings; see [Review fixes](#review-fixes)). Everything ran in a Linux sandbox (4 vCPU, 15.7 GiB RAM, Docker 29.9.1, amd64) whose outbound
 network goes through a TLS-intercepting egress proxy; the consequences are listed under
-[Sandbox limits](#sandbox-limits). [v2: MCP server](#v2-mcp-server), [v2 wave
+[Sandbox limits](#sandbox-limits). [v2: Agents in threads](#v2-agents-in-threads), [v2: MCP server](#v2-mcp-server), [v2 wave
 1](#v2-wave-1-projects-and-inspect-ingest), [v2: Projects](#v2-projects) and [v1.1](#v11) come first; the
 sections after them are the v1 run, except [Known gaps](#known-gaps-not-fixed) and [How to
 repeat](#how-to-repeat), which are kept current.
+
+## v2: Agents in threads
+
+[`docs/specs/05-agents.md`](specs/05-agents.md), checked on 2026-10-30 (contract in SPEC.md, "v2: Agents in
+threads"). Same setup as the MCP check: a throwaway Postgres 16 cluster, `cosmos migrate` (to 0012), `cosmos
+serve` and `cosmos worker` on the host with `COSMOS_DEV_LOGIN=true`, the four fixtures uploaded with the CLI
+into the first project, then the scripts.
+
+| Step | Result |
+| --- | --- |
+| `ruff check .` / `ruff format --check .` | clean |
+| `uv run pytest -q` | **566 passed** (`tests/test_agents.py`, `tests/test_hosted.py`, `tests/test_bridge.py`) |
+| `web`: `lint`, `test`, `build` | all pass; **146 vitest tests** (15 files); `index` 398.7 kB (121.8 kB gzip), CSS 65.6 + 11.4 kB |
+| `scripts/smoke_stack.py` | **1077 checks, 0 failed** |
+| `scripts/browser_check.cjs` | **171 page loads** + click-throughs, **0 console errors, 0 failed API calls** |
+| `scripts/mcp_oauth_check.py` | **57 checks, 0 failed** |
+| `scripts/agent_bridge_check.py` | **34 checks, 0 failed** |
+
+New checks. `smoke_stack.py` adds a bridge, a hosted and an external agent to the first project (a taken,
+malformed or member's handle is refused, a viewer cannot add one), lists and reads them as a viewer (no
+instructions, webhook or tokens) and as the owner, edits limits (out of range is 422), sets a webhook (its
+secret once, `cosw_`), rotates and clears it, sets and deletes a hosted agent's key (never in any response;
+only the owner; only hosted agents; an OpenAI-compatible key needs its URL), makes and revokes a second token,
+then plays the agent: `/api/agent/me`, an empty long poll, mentionables (agents, then members), a comment that
+mentions the agent, a person and an unknown handle (ranges checked), the inbox item, the event stream resumed
+with `Last-Event-ID`, progress (shown under the comment), the reply (the agent's, with `parent_id`, model label
+and `via`; a second reply is 409), a reply that looks like a secret (422 naming the pattern only), ack and fail;
+the mention history and its filters; on `/mcp` the agent tools next to the read tools (a person's connection
+does not list them), `whoami`, `list_runs` (its project only) and `inbox`; auto-triage (an unknown handle is
+422; a new run gets cosmos's comment and the agent's inbox the mention); a member of another project gets 404s
+everywhere; disabling stops the token at once (403) and enabling again restores it. No hosted agent is
+mentioned, so no provider is ever called. `agent_bridge_check.py` runs the real `cosmos agent run --once`
+against the stack: with `--exec` and an agent that calls `get_run` on `/mcp` with the token the bridge put in
+its environment (the answer quotes the run's state), with `--acp` and the tests' fake ACP agent (its answer and
+name are posted; `session/new` carried the MCP server with the bearer header; commands refused, reads
+allowed), then a failing command, a reply that looks like a secret, an empty answer (acked), `--timeout` and
+`--max-per-hour`, and a disabled agent's bridge stopping; the bridge's output never contains the token.
+`browser_check.cjs` @-mentions an agent on the run page in both themes at 1280 and 390 (the autocomplete with
+the agent badge and model label, Enter to pick, the chip, "waiting for", then the progress line with a spinner
+and the reply with the agent badge, "run by daniel", "via Claude Code" and "answered", played through the inbox
+API), and opens the Agents tab (the command per CLI, recent mentions; at 1280 light it adds an agent through the
+form, sees its token and command once, and disables it); no page scrolls sideways at 390.
+
+Found and fixed during the check: a new agent's token appeared at the top of the Agents tab while the form is
+at the bottom (the panel now scrolls into view); picking a mention and typing straight on could land the first
+letters after the rest at 390 (the caret was placed a frame late; it is now placed as the text changes); and the
+bridge stopped an ACP agent the moment it had answered (it now gets 2 s to exit by itself).
+
+### Real agent CLIs
+
+The launchers are tested by the command lines and config files they write (`tests/test_bridge.py`), with a fake
+Claude Code and a fake ACP agent; no real CLI or provider ran in CI or here. Check each by hand against a
+deployed server, @-mentioning the agent in a thread, and put the date in the last column. For each: the
+mention shows "Waking …" and tool calls as progress, the reply is posted as the agent with its model label and
+`via`, the CLI got only cosmos's tools, and `cosmos agent run` printed no token.
+
+| Runner | How | Also check | Last checked |
+| --- | --- | --- | --- |
+| Claude Code | `cosmos agent run --agent <h> -- claude`, Claude Code signed in | the model label comes from `system/init`; only `mcp__cosmos__*` tools (`--strict-mcp-config`) | not yet |
+| Codex CLI | `-- codex`, after `codex login` | the temporary `CODEX_HOME` uses the owner's `auth.json`; `--sandbox read-only`; the answer is the last message | not yet |
+| Gemini CLI | `-- gemini`, signed in | the installed version honours `GEMINI_CLI_SYSTEM_SETTINGS_PATH` and `--allowed-mcp-server-names`; no shell tool | not yet |
+| An ACP agent (Claude Code's ACP adapter, Goose, OpenCode) | `--acp -- <command>` | it announces `mcpCapabilities.http`; edit and execute permissions are refused | not yet |
+| Hosted, Anthropic | a hosted agent with an Anthropic key | the tool loop, the model label, today's tokens on the Agents tab | not yet |
+| Hosted, OpenAI and OpenRouter | the same with those keys | `max_completion_tokens` (OpenAI) and `max_tokens` (OpenRouter) accepted | not yet |
+| Webhook | an `external` agent with a webhook URL | the receiver verifies `X-Cosmos-Signature` with the secret shown once | not yet |
 
 ## v2: MCP server
 
@@ -496,6 +561,22 @@ now starts with its literal and is searched separately (0.16 s for the mockrun's
 - MCP (v2): client logos from metadata documents are not shown (the app's CSP keeps images same-origin); the
   consent page and Connected apps show an initial instead.
 
+- Agents (v2): no real agent CLI or model provider has been used yet; see [Real agent CLIs](#real-agent-clis)
+  for the list. The Codex and Gemini flags follow those CLIs' documentation as of this change.
+- Agents (v2): nobody is notified of mentions or answers yet: `cosmos.agents.notify` calls a notifier that
+  spec 08's notifications plug in; until then the thread itself shows each mention's state.
+- Agents (v2): the inbox long poll and each event stream look for new mentions every 2 s (no LISTEN/NOTIFY), so
+  each connected bridge costs one small query every 2 s. The per-agent rate limit and the bridge's hourly cap
+  are kept per process.
+- Agents (v2): a hosted agent's daily limits are checked before each model call, so the last answer of a day
+  can go over `daily_tokens` by up to one call. Mentions expire, and hosted agents answer, only while a worker
+  runs, and each worker process runs agent jobs one at a time on a thread of their own: a slow hosted answer
+  (at most 10 minutes) delays the next answers and webhook pushes; more worker processes answer in parallel.
+- Agents (v2): `--exec` runs whatever command its owner gives it, with the agent token in its environment, and
+  cosmos does not limit what a bridge's CLI does on its owner's machine beyond the tools and sandbox flags it
+  passes (Claude Code: cosmos's tools only; Codex: a read-only sandbox; Gemini CLI: no shell tool; ACP: edit,
+  delete, move, execute and fetch permissions refused).
+
 ## How to repeat
 
 ```bash
@@ -517,6 +598,7 @@ uv run cosmos upload tests/fixtures/rollback --pr 21 --sha 6560a1f --url http://
 # smoke_stack.py uploads the inspect and swarm fixtures into the same project when they are missing
 uv run python scripts/smoke_stack.py --url http://localhost:8000
 uv run python scripts/mcp_oauth_check.py --url http://localhost:8000
+uv run python scripts/agent_bridge_check.py --url http://localhost:8000   # runs `cosmos agent run` locally
 
 # 5: browser check (screenshots into ./screens)
 NODE_PATH=$(npm root -g) PLAYWRIGHT_BROWSERS_PATH=/opt/pw-browsers \
