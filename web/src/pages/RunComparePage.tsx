@@ -23,8 +23,9 @@ import {
   runRef,
   visibleRows,
 } from "../lib/health";
-import { projectName, projectPath } from "../lib/projects";
+import { projectName } from "../lib/projects";
 import { breakable } from "../lib/wrap";
+import { RunNotFound, runCrumbs } from "./RunPage";
 
 /** A metric's label that wraps after a `.`, `_` or `-` (orbit_audit. / interventions_applied), never mid-word. */
 function metricName(metric: string) {
@@ -324,14 +325,9 @@ function BaselinePicker({ cmp, base, onChange }: { cmp: Comparison; base: string
   );
 }
 
-/** The run compare page's place: the head run's project, its runs and the run itself. */
+/** The run compare page's place: the head run's project, its runs and the run itself (as the run page has it). */
 function compareCrumbs(head: RunSummary, project: string) {
-  return [
-    { label: project, to: projectPath(head.project) },
-    { label: "Runs", to: projectPath(head.project), title: false as const },
-    // titled as the run page is: its name, else "Run <slug>"
-    { label: head.name || head.slug, to: `/runs/${head.slug}`, title: head.name || `Run ${head.slug}` },
-  ];
+  return runCrumbs(head, project, { links: true, here: false });
 }
 
 function CompareBody({ cmp, base, onBase, changedOnly, onChangedOnly }: { cmp: Comparison; base: string; onBase: (base: string) => void; changedOnly: boolean; onChangedOnly: (on: boolean) => void }) {
@@ -403,6 +399,21 @@ export function RunComparePage() {
       },
       { replace: key === "cells" },
     );
+  if (notFound) {
+    // the run, or the baseline picked by its slug, is not there
+    return (
+      <div className="page page-reading">
+        {base === "auto" ? (
+          <RunNotFound />
+        ) : (
+          <RunNotFound>
+            The run or its baseline <span className="mono">{base}</span> was deleted, or is in a project you cannot open.{" "}
+            <Link to={`/runs/${encodeURIComponent(slug)}/compare`}>Compare with the automatic baseline</Link>
+          </RunNotFound>
+        )}
+      </div>
+    );
+  }
   return (
     <div className="page">
       <Async state={cmp} rows={8}>

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { api, ApiError, type Finding, type GridSettings, type HealthLevel, type RunDetail, type RunLayout, type SampleSummary } from "../api";
+import { api, ApiError, type Finding, type GridSettings, type HealthLevel, type RunDetail, type RunLayout, type RunSummary, type SampleSummary } from "../api";
 import { Counts, RunStatusBadge } from "../components/Badges";
 import { Comments } from "../components/Comments";
 import { HealthBadge, HealthIcon } from "../components/Health";
@@ -9,7 +9,7 @@ import { ScopedLink } from "../components/ScopedLink";
 import { ShareButton } from "../components/ShareButton";
 import { runShortcuts, useShortcuts } from "../components/Shortcuts";
 import { Async, Empty, ErrorBox } from "../components/States";
-import { PageHeader, type Crumb } from "../components/ui";
+import { ButtonLink, EmptyState, PageHeader, type Crumb } from "../components/ui";
 import { useAsync, useDocumentTitle, useEnterProject, useMe, useReader, useShare } from "../hooks";
 import { adapterBadges, chipNames, gridAxes, limitLabel } from "../lib/adapters";
 import { sampleTitle } from "../lib/compare";
@@ -334,7 +334,7 @@ function RunBody({ run, reload }: { run: RunDetail; reload: () => void }) {
     ["Size", formatBytes(run.bytes)],
     ...provenance(run.manifest).map(([k, v]): [string, ReactNode] => [k, k === "Working tree" && v !== "clean" ? <strong className="warn-text">{v}</strong> : v]),
   ];
-  const crumbs = runCrumbs(run, share ? share.info.project.name : projectName(me, run.project), !share);
+  const crumbs = runCrumbs(run, share ? share.info.project.name : projectName(me, run.project), { links: !share, here: true });
   return (
     <>
       <PageHeader
@@ -463,16 +463,61 @@ function RunBody({ run, reload }: { run: RunDetail; reload: () => void }) {
   );
 }
 
-/** Where a run sits: its project, the project's runs, its PR (when it has one) and the run itself. On a share
- * link's page only the project and the run, as text. */
-export function runCrumbs(run: RunDetail, project: string, links: boolean): (Crumb & { title?: false })[] {
+/**
+ * Where a run sits, as a sample's page has it: its project, the project's runs and the run, its PR a chip after
+ * its name (never a level of its own). On the run's own page (`here`) the run is the last crumb and the chip
+ * links to the runs of that PR; elsewhere (Compare runs) the run's crumb links to the run. A share link's page
+ * has the project and the run as text.
+ */
+export function runCrumbs(
+  run: { slug: RunSummary["slug"]; name: RunSummary["name"]; pr: RunSummary["pr"]; project: RunSummary["project"] },
+  project: string,
+  { links, here }: { links: boolean; here: boolean },
+): (Crumb & { title?: string | false })[] {
   const runs = (query = "") => (links ? projectPath(run.project, query) : undefined);
+  const pr = run.pr ? (
+    links && here ? (
+      <Link className="run-crumb-pr num" to={projectPath(run.project, `?pr=${run.pr}`)} title={`The runs of PR #${run.pr}`}>
+        #{run.pr}
+      </Link>
+    ) : (
+      <span className="run-crumb-pr num">#{run.pr}</span>
+    )
+  ) : null;
   return [
     { label: project, to: runs() },
     ...(links ? [{ label: "Runs", to: runs(), title: false as const }] : []),
-    ...(links && run.pr ? [{ label: `PR #${run.pr}`, to: runs(`?pr=${run.pr}`), title: false as const }] : []),
-    { label: run.name || run.slug },
+    {
+      label: (
+        <>
+          <span className="run-crumb-name">{run.name || run.slug}</span>
+          {pr}
+        </>
+      ),
+      to: links && !here ? `/runs/${encodeURIComponent(run.slug)}` : undefined,
+      // titled as the run page is: its name, else "Run <slug>"
+      title: run.name || `Run ${run.slug}`,
+    },
   ];
+}
+
+/** A run that is not there (deleted, or in a project the caller cannot open): a calm page, not an error. */
+export function RunNotFound({ children }: { children?: ReactNode }) {
+  const shared = useShare() !== null;
+  return (
+    <EmptyState
+      variant="page"
+      icon="search"
+      title="Run not found."
+      action={
+        <ButtonLink to="/" size="sm">
+          {shared ? "Back to what was shared" : "See your projects"}
+        </ButtonLink>
+      }
+    >
+      {children ?? (shared ? "The link no longer shows it." : "It was deleted, or it is in a project you cannot open.")}
+    </EmptyState>
+  );
 }
 
 export function RunPage() {
@@ -482,10 +527,16 @@ export function RunPage() {
   const me = useMe();
   const run = useAsync(() => reader.run(slug), [slug, reader]);
   const data = run.data?.slug === slug ? run.data : undefined;
+  const notFound = run.error instanceof ApiError && run.error.status === 404;
   // As the server titles the page for link previews: the run's name (else its slug), then its project.
-  useDocumentTitle(run.error instanceof ApiError && run.error.status === 404 ? "Run not found" : data?.name || `Run ${slug}`, [
-    share ? share.info.project.name : data && projectName(me, data.project),
-  ]);
+  useDocumentTitle(notFound ? "Run not found" : data?.name || `Run ${slug}`, [share ? share.info.project.name : data && projectName(me, data.project)]);
+  if (notFound) {
+    return (
+      <div className="page page-reading">
+        <RunNotFound />
+      </div>
+    );
+  }
   return (
     <div className="page">
       <Async state={run} rows={8}>

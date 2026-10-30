@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { useLocation, useNavigate, useParams } from "react-router-dom";
 import { api, type GridKey, type GridSettings, type ProjectDetail, type ProjectMember, type ProjectRepo, type ProjectTag, type RepoCI, type Role, type TagColor } from "../api";
 import { forgetProjectTags, TagChip } from "../components/Highlights";
 import { Feedback, ReadOnly, useAction } from "../components/Forms";
@@ -13,7 +13,7 @@ import { GRID_KEYS, gridLabel } from "../lib/adapters";
 import { formatBytes, formatDate, plural, timeAgo } from "../lib/format";
 import { CI_OPTIONS } from "../lib/github";
 import { normalizeTag } from "../lib/highlights";
-import { bytesToGb, gbToBytes, hasRole, isSiteAdmin, normalizeRepo, projectPath, ROLES } from "../lib/projects";
+import { bytesToGb, gbToBytes, hasRole, isSiteAdmin, normalizeRepo, projectPath, roleIn, ROLES } from "../lib/projects";
 import { SETTINGS_SECTIONS, settingsPath, settingsSections, settingsTab } from "../lib/shell";
 import { AgentsTab } from "./ProjectAgentsTab";
 import { HealthRulesTab } from "./settings/HealthRulesTab";
@@ -781,23 +781,29 @@ function SharingTab({ project, admin, onSaved }: { project: ProjectDetail; admin
 /** `/p/<slug>/settings[/<section>]`: the project settings shell, its sections in four groups. */
 export function ProjectSettingsPage() {
   const { project: slug = "", tab: wanted } = useParams();
+  const { pathname } = useLocation();
   const tab = settingsTab(wanted);
   const project = useAsync(() => api.project(slug), [slug]);
+  const role = roleIn(useMe(), slug);
   const name = project.data?.name ?? slug;
   const section = SETTINGS_SECTIONS.find((s) => s.id === tab)!;
   const crumbs = [
     { label: name, to: projectPath(slug) },
-    { label: "Settings", to: settingsPath(slug, "general") },
+    // General is where "Settings" leads: no link to the page itself
+    { label: "Settings", to: tab === "general" ? undefined : settingsPath(slug, "general") },
   ];
   useDocumentTitle(section.label, crumbs);
   return (
     <ShellFrame
       label="Project settings"
-      sections={settingsSections(slug, { repos: project.data?.repos.length })}
+      // `/settings/general` and an unknown section open General, which stays marked in the nav
+      sections={settingsSections(slug, { repos: project.data?.repos.length }, wanted && tab === "general" ? pathname : undefined)}
       head={
         <>
           <ProjectAvatar slug={slug} name={name} size="sm" />
           <span>{name}</span>
+          {/* the caller's role in the project, next to its name (not on each section's title) */}
+          {role ? <RoleBadge role={role} /> : null}
         </>
       }
     >
@@ -806,7 +812,7 @@ export function ProjectSettingsPage() {
           const admin = hasRole(p.role, "admin");
           return (
             <>
-              <PageHeader crumbs={[...crumbs, { label: section.label }]} title={section.label} badges={<RoleBadge role={p.role} />} />
+              <PageHeader crumbs={[...crumbs, { label: section.label }]} title={section.label} />
               <div className="settings-body">
                 {tab === "general" ? <GeneralTab key={p.slug} project={p} admin={admin} onSaved={project.reload} /> : null}
                 {tab === "repos" ? <ReposTab project={p} admin={admin} onChanged={project.reload} /> : null}

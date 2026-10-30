@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import { api, type AdminUser, type SiteRole } from "../api";
 import { Async } from "../components/States";
+import { AttentionLinks } from "../components/Bell";
 import { Callout, EmptyState, PageHeader, Panel } from "../components/ui";
 import { useAsync, useDocumentTitle, useMe } from "../hooks";
 import { formatBytes, formatMonths, plural, timeAgo } from "../lib/format";
@@ -83,20 +84,11 @@ export function AdminPage() {
   const stats = useAsync(() => (admin ? api.adminStats() : new Promise<never>(() => undefined)), [admin]);
   return (
     <>
-      <PageHeader crumbs={[ADMIN_CRUMB, { label: "Overview" }]} title="Overview" />
+      {/* Overview is where "Site admin" leads: that crumb is no link here */}
+      <PageHeader crumbs={[{ label: ADMIN_CRUMB.label }, { label: "Overview" }]} title="Overview" />
       {attention.total ? (
-        <Callout tone="info" title="Needs attention" className="admin-attention">
-          {attention.requests ? (
-            <Link to="/admin/projects">
-              {attention.requests} project request{attention.requests === 1 ? "" : "s"}
-            </Link>
-          ) : null}
-          {attention.requests && attention.reports ? " · " : null}
-          {attention.reports ? (
-            <Link to="/admin/feedback">
-              {attention.reports} new feedback report{attention.reports === 1 ? "" : "s"}
-            </Link>
-          ) : null}
+        <Callout tone="info" icon="bell" title="Needs attention" className="admin-attention">
+          <AttentionLinks attention={attention} />
         </Callout>
       ) : null}
       <Panel title="Storage" titleId="storage-heading">

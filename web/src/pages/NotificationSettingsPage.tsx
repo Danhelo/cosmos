@@ -50,7 +50,8 @@ export function NotificationSettingsPage() {
   };
   return (
     <>
-      <PageHeader crumbs={[ACCOUNT_CRUMB, { label: "Notifications" }]} title="Notifications" meta={["What reaches you in the bell, the inbox and by email"]} />
+      {/* Notifications is where "Settings" leads: that crumb is no link here */}
+      <PageHeader crumbs={[{ label: ACCOUNT_CRUMB.label }, { label: "Notifications" }]} title="Notifications" meta={["What reaches you in the bell, the inbox and by email"]} />
       <Async state={loaded} rows={6}>
         {() =>
           current ? (

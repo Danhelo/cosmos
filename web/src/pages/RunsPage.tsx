@@ -22,7 +22,7 @@ const STATUSES = ["ready", "parsing", "queued", "uploading", "failed"];
 function PrList({ project, pr, onSelect }: { project: string; pr?: string; onSelect: (pr?: string) => void }) {
   const prs = useAsync(() => api.prs(project), [project]);
   // On narrow screens the list would push the runs below the fold: a select instead.
-  const narrow = useMediaQuery("(max-width: 860px)");
+  const narrow = useMediaQuery("(max-width: 720px)");
   return (
     <section className="side-section" aria-labelledby="prs-heading">
       <h2 id="prs-heading" className={`side-heading${narrow ? " sr-only" : ""}`}>
@@ -189,7 +189,7 @@ export function RunsPage() {
   if (filters.condition && !conditions.includes(filters.condition)) conditions.push(filters.condition);
 
   return (
-    <div className="page page-split">
+    <div className="page page-split page-rail">
       <aside className="sidebar">
         <PrList key={project} project={project} pr={pr ?? undefined} onSelect={(next) => set({ pr: next, sha: undefined })} />
         {pr ? <CommitList project={project} pr={pr} sha={filters.sha} onSelect={(sha) => set({ sha })} /> : null}

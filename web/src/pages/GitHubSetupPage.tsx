@@ -4,12 +4,13 @@ import { api, type InstallationSetup, type SetupRepo } from "../api";
 import { Feedback, useAction } from "../components/Forms";
 import { RepoIcon } from "../components/Projects";
 import { Async, Empty } from "../components/States";
-import { ButtonLink, buttonClass, EmptyState, Icon, PageHeader, type Crumb } from "../components/ui";
+import { ButtonLink, buttonClass, Callout, EmptyState, Icon, PageHeader, Panel, type Crumb } from "../components/ui";
 import { useAsync, useDocumentTitle, useMe, useReloadMe } from "../hooks";
 import { plural } from "../lib/format";
 import { MAX_LINK_REPOS, firstChoice, linkable, newProjectLink } from "../lib/github";
 import { isSiteAdmin, projectPath } from "../lib/projects";
 import { ADMIN_CRUMB } from "../lib/shell";
+import { AppFacts } from "./SetupPage";
 
 function RepoRow({ repo, checked, disabled, onToggle }: { repo: SetupRepo; checked: boolean; disabled: boolean; onToggle: (on: boolean) => void }) {
   const id = `setup-${repo.full_name}`;
@@ -211,7 +212,89 @@ function Setup({ setup, action, reload }: { setup: InstallationSetup; action: st
   );
 }
 
-/** `/github/setup?installation_id=&setup_action=`: where GitHub sends people after they install the App. */
+/** Site admin › GitHub App without an installation: the App this server signs in and takes CI uploads with,
+ * and the way to install it on repositories (or to register one under Server when there is none). */
+function AppStatus() {
+  const setup = useAsync(() => api.setup(), []);
+  const app = setup.data?.github_app;
+  return (
+    <>
+      <PageHeader
+        crumbs={[ADMIN_CRUMB, { label: "GitHub App" }]}
+        title="GitHub App"
+        meta={["Sign-in and CI uploads through GitHub"]}
+        actions={
+          app?.source ? (
+            <>
+              {app.install_url ? (
+                <a className={buttonClass({ variant: "primary", size: "sm" })} href={app.install_url} target="_blank" rel="noopener noreferrer">
+                  <Icon name="external" size={14} />
+                  Install or change repositories
+                </a>
+              ) : null}
+              {app.html_url ? (
+                <a className={buttonClass({ size: "sm" })} href={app.html_url} target="_blank" rel="noopener noreferrer">
+                  <Icon name="external" size={14} />
+                  App on GitHub
+                </a>
+              ) : null}
+            </>
+          ) : undefined
+        }
+      />
+      <Async state={setup} rows={4}>
+        {(s) => {
+          const app = s.github_app;
+          if (app?.unreadable && !app.source) {
+            return (
+              <Callout tone="notice" title="The stored App cannot be read">
+                It was saved under another <code>COSMOS_SECRET_KEY</code>. <Link to="/admin/server">Register it again under Server</Link>.
+              </Callout>
+            );
+          }
+          if (!app?.source) {
+            return (
+              <EmptyState
+                variant="page"
+                icon="git-branch"
+                title="No GitHub App yet."
+                action={
+                  <ButtonLink to="/admin/server" size="sm" variant="primary">
+                    Set up under Server
+                  </ButtonLink>
+                }
+              >
+                People sign in, and CI uploads without tokens, through a GitHub App that this server owns. GitHub creates it in one step.
+              </EmptyState>
+            );
+          }
+          return (
+            <Panel title="This server's App" titleId="github-app-heading" meta={app.source === "environment" ? "set by environment variables" : "registered here"}>
+              <AppFacts app={app} />
+              <p className="small muted">
+                After an installation GitHub brings you back to this page, to link the installed repositories to a project or start a new one with them.
+                {app.source === "setup" ? (
+                  <>
+                    {" "}
+                    To register another App or forget this one, see <Link to="/admin/server">Server</Link>.
+                  </>
+                ) : (
+                  <>
+                    {" "}
+                    It comes from <code>COSMOS_GITHUB_APP_ID</code> and the other <code>COSMOS_GITHUB_*</code> variables, which win over an App registered here.
+                  </>
+                )}
+              </p>
+            </Panel>
+          );
+        }}
+      </Async>
+    </>
+  );
+}
+
+/** `/github/setup?installation_id=&setup_action=`: where GitHub sends people after they install the App. Without
+ * an installation it is the site admin's GitHub App section (`AppStatus`); others get a way back. */
 export function GitHubSetupPage() {
   const [params] = useSearchParams();
   const id = Number(params.get("installation_id"));
@@ -221,11 +304,15 @@ export function GitHubSetupPage() {
   useDocumentTitle("GitHub App", admin ? [ADMIN_CRUMB] : []);
   const setup = useAsync(() => (valid ? api.githubInstallation(id) : Promise.resolve(undefined)), [id, valid]);
   // The page sits in the site admin shell or a reading page (App.tsx), which give it its frame.
-  return valid ? (
-    <Async state={setup} rows={6}>
-      {(data) => (data ? <Setup setup={data} action={params.get("setup_action")} reload={setup.reload} /> : null)}
-    </Async>
-  ) : (
+  if (valid) {
+    return (
+      <Async state={setup} rows={6}>
+        {(data) => (data ? <Setup setup={data} action={params.get("setup_action")} reload={setup.reload} /> : null)}
+      </Async>
+    );
+  }
+  if (admin) return <AppStatus />;
+  return (
     <>
       <PageHeader crumbs={[...crumbs, { label: "GitHub App" }]} title="GitHub App" />
       <EmptyState
@@ -233,8 +320,8 @@ export function GitHubSetupPage() {
         icon="git-branch"
         title="No installation given."
         action={
-          <ButtonLink to={admin ? "/admin/server" : "/"} size="sm">
-            {admin ? "Set up the App under Server" : "See your projects"}
+          <ButtonLink to="/" size="sm">
+            See your projects
           </ButtonLink>
         }
       >

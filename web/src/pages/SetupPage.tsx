@@ -119,7 +119,8 @@ function ClaimStep({ state, onState }: { state: SetupState; onState: (s: SetupSt
   );
 }
 
-function AppFacts({ app }: { app: SetupGithubApp }) {
+/** What is known of the server's GitHub App: its name, owner, id and when it was registered here. */
+export function AppFacts({ app }: { app: SetupGithubApp }) {
   return (
     <dl className="request-facts setup-facts">
       {app.name ? (

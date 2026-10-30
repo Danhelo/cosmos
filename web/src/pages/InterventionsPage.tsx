@@ -136,11 +136,11 @@ export function InterventionsPage() {
   const query = { ...filters, pr: pr ?? undefined, project };
   const audit = useAsync(() => api.interventions({ ...query, limit: LIMIT, offset }), [JSON.stringify(query)]);
   const facets = audit.data?.facets;
-  const wide = useMediaQuery("(min-width: 861px)");
+  const wide = useMediaQuery("(width > 720px)");
   const clear = () => set(Object.fromEntries(KEYS.map((k) => [k, undefined])) as Filters<Key>);
 
   return (
-    <div className="page page-split">
+    <div className="page page-split page-rail">
       <aside className="sidebar" aria-label="Facets">
         <details className="facets-toggle" open={wide} key={String(wide)}>
           <summary className="btn btn-small">
