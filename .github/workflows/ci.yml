@@ -71,7 +71,7 @@ jobs:
           uv pip install --python /tmp/cli/bin/python dist/*.whl
       - name: The CLI works without the server dependencies
         run: |
-          for module in fastapi sqlalchemy inspect_ai; do
+          for module in fastapi sqlalchemy inspect_ai mcp; do
             if /tmp/cli/bin/python -c "import $module" 2>/dev/null; then
               echo "::error::$module is installed without the server extra"
               exit 1
