@@ -6,7 +6,9 @@
 //   request to another host (the fonts are self-hosted), unique ids, the tabs' labelling and arrow keys, the
 //   section nav's one form per width, no sideways scroll with the page as it is and with each dialog, sheet,
 //   popover and menu open, every dialog's radius (10px), shadow (--shadow-overlay) and ::backdrop (--scrim),
-//   Esc closing it with focus back on its trigger, a bottom sheet under 720px, the filter bar's phone sheet, a
+//   Esc closing it with focus back on its trigger, a bottom sheet under 720px, a dialog's footer hint (a
+//   keyboard hint hidden on touch screens, an error there shown and announced on every screen, inside the
+//   window, with the buttons still on one row), the filter bar's phone sheet, a
 //   2px focus outline on a button, link, tab, FilterChip and menu item, the touch heights under
 //   (hover: none) (buttons, chips, segments, facets and the saved searches' icon buttons), the overflow menu
 //   from the keyboard (Enter opens it on its first item, ArrowDown moves on, Esc returns to the button,
@@ -172,6 +174,10 @@ async function gallery(context, origin, cfg, ctx, problem) {
   const failures = await audit(page, "main");
   check(failures.length === 0, `contrast: ${failures.length} failure(s): ${lines("/dev/kit", failures).slice(0, 8).join("; ")}`);
   await page.screenshot({ path: path.join(ctx.out, `kit-${cfg.name}.png`), fullPage: true });
+  // a full-page screenshot turns a phone's touch emulation off until the next load ((hover: none) and
+  // (pointer: coarse) stop matching), and the checks below need it
+  await page.reload();
+  await page.locator(READY).first().waitFor({ timeout: 20000 });
 
   // overlays: every dialog the same, a bottom sheet on phones, Esc closes it and focus returns
   const expected = await page.evaluate(() => {
@@ -210,6 +216,37 @@ async function gallery(context, origin, cfg, ctx, problem) {
   await dialog("Dialog", "main button:has-text('Open dialog')", "dialog.dialog[open]");
   await dialog("Sheet", "main button:has-text('Open sheet')", "dialog.dialog[open]");
   await dialog("ConfirmDialog", "main button:has-text('Delete…')", "dialog.dialog[open]");
+
+  // the footer's hint: a keyboard hint goes on touch screens; an error there stays, seen and announced (a phone
+  // that hid it would send nothing and say nothing), inside the window, and the buttons do not stack beside it
+  const touch = await page.evaluate(() => matchMedia("(hover: none) and (pointer: coarse)").matches);
+  check(touch === !!cfg.hasTouch, `(hover: none) and (pointer: coarse) is ${touch} with hasTouch ${!!cfg.hasTouch}`);
+  await dialog("Dialog with an error", "main button:has-text('Dialog with an error')", "dialog.dialog[open]");
+  await page.locator("main button:has-text('Open dialog')").first().click();
+  await page.locator("dialog.dialog[open] .dialog-foot").first().waitFor({ timeout: 5000 });
+  const keys = await page.evaluate(() => document.querySelector("dialog[open] .dialog-hint")?.getClientRects().length ?? -1);
+  check(touch ? keys === 0 : keys > 0, `the dialog's keyboard hint is ${keys > 0 ? "shown" : "hidden"} ${touch ? "on a touch screen" : "with a mouse"}`);
+  await page.keyboard.press("Escape");
+  await page.waitForFunction(() => !document.querySelector("dialog[open]"), null, { timeout: 3000 }).catch(() => undefined);
+  await page.locator("main button:has-text('Dialog with an error')").first().click();
+  await page.locator("dialog.dialog[open] .dialog-foot").first().waitFor({ timeout: 5000 });
+  const announced = await page.locator("dialog[open]").getByRole("alert").isVisible();
+  const foot = await page.evaluate(() => {
+    const d = document.querySelector("dialog[open]");
+    const alert = d.querySelector(".dialog-foot [role=alert]")?.getBoundingClientRect();
+    const box = d.getBoundingClientRect();
+    const tops = [...d.querySelectorAll(".dialog-actions .btn")].map((b) => Math.round(b.getBoundingClientRect().top));
+    return {
+      alert: !!alert && alert.width > 0 && alert.height > 0,
+      inside: !!alert && alert.left >= box.left && alert.right <= box.right && alert.top >= 0 && alert.bottom <= window.innerHeight,
+      buttons: tops.length,
+      oneRow: tops.every((t) => t === tops[0]),
+    };
+  });
+  check(announced && foot.alert && foot.inside, `the error in a dialog's footer is not shown and announced (${JSON.stringify({ announced, ...foot })})`);
+  check(foot.buttons === 2 && foot.oneRow, `the dialog's buttons stack beside the error in its footer (${JSON.stringify(foot)})`);
+  await page.keyboard.press("Escape");
+  await page.waitForFunction(() => !document.querySelector("dialog[open]"), null, { timeout: 3000 }).catch(() => undefined);
   if (phone) {
     const open = page.locator("main .filter-bar-open");
     check(/^Filters \(\d+\)$/.test(((await open.textContent()) || "").trim()), "the filter bar's phone button reads Filters (n)");
