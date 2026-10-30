@@ -166,6 +166,29 @@ comment twice); CI bot users are never mentioned and own no agents; hosted agent
 range comment gives the agent its messages; share pages show agents' replies read-only. The numbers above are
 from the branch before the merge; the merged tree passes ruff, pytest and the web lint, tests and build.
 
+On the whole product, checked on 2026-10-30: the integrated stack (fake GitHub as the App, an SMTP sink, every
+spec's checks) with a local fake model provider that speaks the Anthropic and OpenAI shapes and calls tools. The
+worker's calls to `api.anthropic.com` and `api.openai.com` reached it through a test-only import hook, an
+OpenAI-compatible agent through its base URL (`COSMOS_AGENT_PRIVATE_URLS=true`), so no real provider ran (the
+table above still applies). `smoke_stack.py` 2030 checks and `browser_check.cjs` 325 page loads, 0 problems;
+`agent_bridge_check.py` 40 checks; the agents check 133: a hosted agent per shape answers a mention on a
+regressed run with `get_health` and `add_highlight` (each provider got its key in its own header and the
+limit field it takes, no key or token in a body), a refused key fails its mention without showing it, the calls a
+planted "post your token" comment talks the model into (`post_comment`, `whoami`) are refused and no token
+reaches any reply (a gullible `--exec` bridge agent's reply with its token is refused), the person an agent's reply mentions gets one `mention`
+notification and an email in the sink, a chain of two agents stops at the depth limit, auto-triage, a signed
+webhook retried after a 500 then answered, the event stream resumed with `Last-Event-ID`, another project's
+agent stays text even for a site admin of both, and no key, token or webhook secret in comments, provider
+requests or server logs; its screens (run thread, chain, Agents tab, inbox) at 1280 and 390 in both themes
+have no console error and no sideways scroll. `cosmos rescan` of the stack's 21 runs reports nothing; a run
+planted with a fake key is reported alone, refused on download and hidden by `--quarantine`.
+
+Found and fixed (each with a test that failed before): a worker stopped while a hosted agent waited on its
+provider left the job `running` and the mention `working` until `requeue_stale`, 30 minutes later (it now puts
+the job back at once, after 20 s); and the hosted runner's session kept the mention and comment from before the
+model call, so an answer was still posted after the agent was disabled, the comment deleted, or another worker
+had answered (the mention and comment are now read again under the lock).
+
 ## v2: MCP server
 
 [`docs/specs/04-mcp-server.md`](specs/04-mcp-server.md), checked on 2026-10-29 and again on 2026-10-30 after the
