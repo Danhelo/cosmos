@@ -198,7 +198,7 @@ redeploys, so the cron entry keeps working; it changes only if the resource is d
 | Task | How |
 | --- | --- |
 | Logs | Coolify → resource → **Logs** (per service), or `docker logs -f web-<uuid>` |
-| Shell / admin commands | Coolify **Terminal** → `web` → `cosmos reindex`, `cosmos compact`, `cosmos create-admin X` |
+| Shell / admin commands | Coolify **Terminal** → `web` → `cosmos reindex`, `cosmos health --all`, `cosmos compact`, `cosmos create-admin X` |
 | Redeploy a fix | push to `main` (auto deploy) or **Redeploy** |
 | Roll back | redeploy an earlier commit (General → set the commit SHA, or revert on `main`) |
 | Disk use | cosmos **Admin** page; on the host `docker system df -v` |

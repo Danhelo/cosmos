@@ -535,6 +535,21 @@ now starts with its literal and is searched separately (0.16 s for the mockrun's
   address and 16 KB each.
 - MCP (v2): client logos from metadata documents are not shown (the app's CSP keeps images same-origin); the
   consent page and Connected apps show an initial instead.
+- Run health (v2): the GitHub check run and the MCP tools `get_health` and `compare_runs` are not wired yet
+  (specs 02 and 04); `cosmos.health.check_summary` and `cosmos.health.comparison` are the seams they call.
+- Run health (v2): runs parsed before `0009_health` have no `facets.scorers`, so a declared scorer that left
+  no score at all is flagged only after `cosmos reindex`; `cosmos health --all` fills in everything else.
+- Run health (v2): a comparison with fewer than 3 samples on either side turns a `fail` rule into a notice,
+  and every committed fixture has 2 epochs per cell, so the fixtures and mock mode show notices only; the fail
+  path is covered by `tests/test_health.py`.
+- Run health (v2): letter-grade scores other than Inspect's `C`/`I`/`P`/`N` (and yes/no, true/false) have no
+  number, so they appear in neither the comparison nor the score rules; `incomplete_score` still sees them.
+- Run health (v2): the runs list and its `?health=` filter show the stored level. A run whose health missed a
+  rules change and whose `health` job did not run (it failed) is brought up to date when it is opened or
+  compared, not in the list.
+- Run health (v2): the baseline goes by each run's own branch (its manifest's), but `RunSummary.branch` (a v1
+  shape) still prefers its commit's, which is the branch of the first run uploaded at that sha; two runs at
+  one sha from different branches show the same branch in the runs list.
 
 ## How to repeat
 

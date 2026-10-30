@@ -274,6 +274,9 @@ class Run(Base):
     bytes: Mapped[int] = mapped_column(BigInteger, server_default=text("0"))
     summary: Mapped[dict[str, Any]] = mapped_column(server_default=text("'{}'::jsonb"))
     """Derived counts written by `cosmos.ingest.load`: scenarios, conditions, samples, interventions."""
+    health: Mapped[dict[str, Any]] = mapped_column(server_default=text("'{}'::jsonb"))
+    """`cosmos.health.run_health`: {level, samples: {clean, notice, dirty}, flags, severity, warnings};
+    empty until the run is loaded (or, for runs loaded before health existed, until `cosmos health`)."""
 
     project: Mapped[Project] = relationship()
     commit: Mapped[Commit | None] = relationship()
@@ -312,7 +315,10 @@ class RunFile(Base):
 
 class Sample(Base):
     __tablename__ = "samples"
-    __table_args__ = (UniqueConstraint("run_id", "scenario", "condition", "epoch", "sample_id"),)
+    __table_args__ = (
+        UniqueConstraint("run_id", "scenario", "condition", "epoch", "sample_id"),
+        Index("ix_samples_run_id_health_level", "run_id", text("(health ->> 'level')")),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     run_id: Mapped[int] = mapped_column(ForeignKey("runs.id", ondelete="CASCADE"), index=True)
@@ -344,8 +350,25 @@ class Sample(Base):
     """The Inspect limit that stopped the sample: {type, limit, used, reason}."""
     store_keys: Mapped[list[Any]] = mapped_column(server_default=text("'[]'::jsonb"))
     """The keys of the sample's Inspect store (values are read from the log on demand)."""
+    health: Mapped[dict[str, Any]] = mapped_column(server_default=text("'{}'::jsonb"))
+    """`cosmos.health.sample_health`: {level, flags: {name: count}, severity, ignored?}."""
 
     run: Mapped[Run] = relationship()
+
+
+class RunComparison(Base):
+    """A cached `cosmos.health.compare` of a run with a baseline, under the rules whose digest it keeps.
+    Dropped when either run is loaded again; a change of the rules makes it stale."""
+
+    __tablename__ = "run_comparisons"
+
+    run_id: Mapped[int] = mapped_column(ForeignKey("runs.id", ondelete="CASCADE"), primary_key=True)
+    base_run_id: Mapped[int] = mapped_column(
+        ForeignKey("runs.id", ondelete="CASCADE"), primary_key=True, index=True
+    )
+    rules_hash: Mapped[str] = mapped_column(Text)
+    result: Mapped[dict[str, Any]]
+    computed_at: Mapped[datetime] = _created()
 
 
 class Branch(Base):

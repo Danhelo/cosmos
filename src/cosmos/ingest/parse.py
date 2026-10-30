@@ -476,6 +476,7 @@ def facets(log: EvalLog) -> dict[str, Any]:
         "task_args": task_args,
         "eval_set_id": spec.eval_set_id,
         "run_id": spec.run_id,
+        "scorers": [scorer.name for scorer in spec.scorers or []],
     }
 
 

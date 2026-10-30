@@ -17,6 +17,7 @@ import { branchHref } from "../../lib/links";
 import { collapseQuiet, interleave, messageForRevision, parseMessageHash, type TranscriptItem } from "../../lib/revisions";
 import { defaultBranch } from "../../lib/tree";
 import { CommentPanel, MessageCommentButton } from "./CommentPanel";
+import { HealthBlock } from "./HealthBlock";
 import { MetricsBlock, PanelBlocks, StoreBlock } from "./SideBlocks";
 
 /** Above this many entries the Agent picker is a select instead of a row of pills. */
@@ -209,6 +210,7 @@ function SampleInfo({
   const scores = Object.entries(sample.scores ?? {});
   return (
     <aside className="transcript-side" aria-label="Sample details">
+      <HealthBlock sample={sample} />
       {children}
       <details open={wide} key={`legend-${wide}`} className="side-block">
         <summary>Authors</summary>
@@ -257,7 +259,7 @@ function SampleInfo({
       <MetricsBlock metrics={sample.metrics} wide={wide} />
       <PanelBlocks panels={sample.panels ?? []} wide={wide} />
       {scores.length ? (
-        <details open={wide} key={`scores-${wide}`} className="side-block">
+        <details open={wide} key={`scores-${wide}`} id="sample-scores" className="side-block">
           <summary>Scores</summary>
           <ul className="kv-list">
             {scores.map(([k, v]) => {

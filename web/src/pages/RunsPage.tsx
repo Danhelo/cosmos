@@ -1,6 +1,7 @@
 import { Link, useParams } from "react-router-dom";
 import { api, type RunSummary } from "../api";
 import { Counts, RunStatusBadge } from "../components/Badges";
+import { HealthBadge, HealthBar, HealthCounts } from "../components/Health";
 import { Command } from "../components/Command";
 import { DebouncedInput } from "../components/DebouncedInput";
 import { Pager } from "../components/Pager";
@@ -10,9 +11,10 @@ import { useAsync, useDocumentTitle, useMediaQuery, useMe } from "../hooks";
 import { adapterBadges, adapterLabel, ADAPTER_ORDER, gridLabels } from "../lib/adapters";
 import { activeCount, normalizePr, toggleValue } from "../lib/filters";
 import { plural, timeAgo, truncate } from "../lib/format";
+import { LEVELS, levelCountsText } from "../lib/health";
 import { breakable } from "../lib/wrap";
 
-const KEYS = ["pr", "sha", "scenario", "condition", "adapter", "status", "has_rejected", "pinned", "q", "offset"] as const;
+const KEYS = ["pr", "sha", "scenario", "condition", "adapter", "status", "health", "has_rejected", "pinned", "q", "offset"] as const;
 const LIMIT = 50;
 const STATUSES = ["ready", "parsing", "queued", "uploading", "failed"];
 
@@ -91,11 +93,28 @@ function CommitList({ project, pr, sha, onSelect }: { project: string; pr: strin
   );
 }
 
+/** A ready run's health: its level, and a bar of how many samples are at each level. */
+function HealthCell({ run }: { run: RunSummary }) {
+  if (!run.health || run.status !== "ready") return <span className="muted">–</span>;
+  return (
+    <span className="health-cell" title={levelCountsText(run.health.samples)}>
+      <HealthBadge level={run.health.level} />
+      <span className="health-cell-sub">
+        <HealthBar counts={run.health.samples} />
+        <HealthCounts counts={run.health.samples} />
+      </span>
+    </span>
+  );
+}
+
 function RunRow({ run }: { run: RunSummary }) {
   return (
     <tr>
       <td className="hide-sm">
         <RunStatusBadge status={run.status} stalled={run.stalled} />
+      </td>
+      <td className="hide-sm">
+        <HealthCell run={run} />
       </td>
       <td className="cell-main">
         <Link to={`/runs/${run.slug}`} className="row-link">
@@ -108,7 +127,11 @@ function RunRow({ run }: { run: RunSummary }) {
         </Link>
         <span className="show-sm">
           {" "}
-          <RunStatusBadge status={run.status} stalled={run.stalled} />
+          {run.status === "ready" && run.health ? (
+            <HealthBadge level={run.health.level} title={levelCountsText(run.health.samples)} />
+          ) : (
+            <RunStatusBadge status={run.status} stalled={run.stalled} />
+          )}
         </span>
         {run.warning_count ? (
           <span className="badge badge-warn" title="The parser skipped or could not attribute some events; open the run for details">
@@ -218,6 +241,14 @@ export function RunsPage() {
               <option key={s}>{s}</option>
             ))}
           </select>
+          <select aria-label="Health" value={filters.health ?? ""} onChange={(e) => set({ health: e.target.value })}>
+            <option value="">Any health</option>
+            {LEVELS.map((level) => (
+              <option key={level} value={level}>
+                {level}
+              </option>
+            ))}
+          </select>
           <label className="check">
             <input type="checkbox" checked={filters.has_rejected === "true"} onChange={(e) => set({ has_rejected: e.target.checked ? "true" : undefined })} />
             Has rejected ops
@@ -242,6 +273,9 @@ export function RunsPage() {
                       <tr>
                         <th scope="col" className="hide-sm">
                           Status
+                        </th>
+                        <th scope="col" className="hide-sm" title="clean, notice or dirty; the bar counts the samples at each level">
+                          Health
                         </th>
                         <th scope="col">Run</th>
                         <th scope="col" className="hide-sm">

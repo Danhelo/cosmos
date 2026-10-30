@@ -28,6 +28,7 @@ from sqlalchemy.orm import Session
 
 from cosmos.config import Settings
 from cosmos.github import RepoAccess, repo_access
+from cosmos.health.rules import HealthRules
 from cosmos.models import (
     PROJECT_ROLES,
     Blob,
@@ -89,6 +90,9 @@ class ProjectSettings(BaseModel):
     grid: GridSettings | None = None
     """The run page grid of every run in the project; None: the run layout's (Scenario x Condition for
     ma-auto-evals runs, Task x Model for other Inspect logs)."""
+    health: HealthRules | None = None
+    """Run health rules (docs/specs/06-health.md): flag severities and regression rules; None: the defaults.
+    Changed through `PUT /api/projects/{slug}/health-rules`, which also recomputes the runs' health."""
 
 
 def project_settings(project: Project) -> ProjectSettings:

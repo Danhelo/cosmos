@@ -104,7 +104,8 @@ class ParsedSample:
     """``{name, version}`` of each adapter that applied (``cosmos.ingest.adapters``)."""
     facets: dict[str, Any] = field(default_factory=dict)
     """Grouping keys from the log: ``task``, ``model``, ``model_roles``, ``solver``, ``tags``,
-    ``task_args`` (at most 4 KB of JSON), ``eval_set_id``, ``run_id``."""
+    ``task_args`` (at most 4 KB of JSON), ``eval_set_id``, ``run_id``, and ``scorers`` (the scorers the task
+    declares, which run health checks the sample's scores against)."""
     agent_messages: list[ParsedMessage] = field(default_factory=list)
     """Each agent's own conversation (``kind="agent"``), numbered after the messages of ``chat_branch``."""
     panels: list[dict[str, Any]] = field(default_factory=list)

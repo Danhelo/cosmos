@@ -998,7 +998,7 @@ def test_llms_txt_needs_no_login(client: TestClient):
     for path in named:
         concrete = re.sub(r"<\w+>", lambda m: examples[m.group()], path)
         assert client.get(concrete).status_code == 401, path
-    assert client.get("/api/runs/abcd1234/samples").status_code == 404
+    assert client.get("/api/runs/abcd1234/no-such-thing").status_code == 404
 
 
 def test_server_paths_are_not_the_web_app(settings: Settings, make_app: Callable[..., FastAPI], tmp_path):

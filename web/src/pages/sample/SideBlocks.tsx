@@ -67,7 +67,7 @@ export function PanelBlocks({ panels, wide }: { panels: Panel[]; wide: boolean }
   return (
     <>
       {panels.map((panel, i) => (
-        <details key={`${panel.key}-${wide}`} open={wide && i < 2} className="side-block panel-block">
+        <details key={`${panel.key}-${wide}`} id={`panel-${panel.key}`} open={wide && i < 2} className="side-block panel-block">
           <summary>
             {panel.title || panel.key} <span className="badge adapter-badge">{adapterLabel(panel.adapter)}</span>
           </summary>

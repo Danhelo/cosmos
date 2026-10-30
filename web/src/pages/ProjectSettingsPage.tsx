@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { NavLink, useNavigate, useParams } from "react-router-dom";
 import { api, type GridKey, type GridSettings, type ProjectDetail, type ProjectMember, type Role } from "../api";
 import { Feedback, ReadOnly, useAction } from "../components/Forms";
@@ -8,12 +8,14 @@ import { useAsync, useDocumentTitle, useMe, useReloadMe } from "../hooks";
 import { GRID_KEYS, gridLabel } from "../lib/adapters";
 import { formatBytes, formatDate, plural, timeAgo } from "../lib/format";
 import { bytesToGb, gbToBytes, hasRole, isSiteAdmin, normalizeRepo, projectPath, ROLES } from "../lib/projects";
+import { HealthRulesTab } from "./settings/HealthRulesTab";
 
 const TABS = [
   { id: "general", label: "General" },
   { id: "repos", label: "Repositories" },
   { id: "members", label: "Members" },
   { id: "storage", label: "Storage" },
+  { id: "health", label: "Health rules" },
 ] as const;
 type Tab = (typeof TABS)[number]["id"];
 
@@ -481,10 +483,22 @@ function StorageTab({ project, onSaved }: { project: ProjectDetail; onSaved: () 
 
 // --- page -----------------------------------------------------------------------------------
 
+/** On phones the tabs scroll sideways: bring the active one into view, without scrolling the page. */
+function revealActiveTab(nav: HTMLElement | null) {
+  const active = nav?.querySelector<HTMLElement>(".active");
+  if (!nav || !active) return;
+  const box = nav.getBoundingClientRect();
+  const tab = active.getBoundingClientRect();
+  if (tab.right > box.right) nav.scrollLeft += tab.right - box.right + 16;
+  else if (tab.left < box.left) nav.scrollLeft -= box.left - tab.left + 16;
+}
+
 export function ProjectSettingsPage() {
   const { project: slug = "", tab: wanted } = useParams();
   const tab: Tab = TABS.some((t) => t.id === wanted) ? (wanted as Tab) : "general";
   const project = useAsync(() => api.project(slug), [slug]);
+  const tabs = useRef<HTMLElement>(null);
+  useEffect(() => revealActiveTab(tabs.current), [tab, project.data]);
   useDocumentTitle(`Settings · ${project.data?.name ?? slug}`);
   return (
     <div className="page page-narrow">
@@ -504,7 +518,7 @@ export function ProjectSettingsPage() {
                   </div>
                 </div>
               </div>
-              <nav className="tabs" aria-label="Settings sections">
+              <nav className="tabs" aria-label="Settings sections" ref={tabs}>
                 {TABS.map((t) => (
                   <NavLink key={t.id} to={projectPath(p.slug, t.id === "general" ? "/settings" : `/settings/${t.id}`)} end className={({ isActive }) => (isActive || (t.id === "general" && tab === "general") ? "active" : "")}>
                     {t.label}
@@ -517,6 +531,7 @@ export function ProjectSettingsPage() {
                 {tab === "repos" ? <ReposTab project={p} admin={admin} onChanged={project.reload} /> : null}
                 {tab === "members" ? <MembersTab project={p} admin={admin} /> : null}
                 {tab === "storage" ? <StorageTab project={p} onSaved={project.reload} /> : null}
+                {tab === "health" ? <HealthRulesTab project={p} admin={admin} /> : null}
               </div>
             </>
           );

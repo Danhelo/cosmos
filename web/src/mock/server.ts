@@ -1,9 +1,10 @@
 // In-browser stand-in for the cosmos API, used when VITE_MOCK=1.
-import { ApiError, type AuditRow, type Comment, type DiffRow, type GridKey, type GridSettings, type Message, type ProjectCreate, type ProjectSettings, type RequestStatus, type Role, type RunSummary } from "../api";
+import { ApiError, type AuditRow, type Comment, type DiffRow, type GridKey, type GridSettings, type Message, type ProjectCreate, type ProjectSettings, type RequestStatus, type Role, type RunDetail, type RunSummary, type SampleSummary } from "../api";
 import { rowStatus } from "../lib/diff";
 import { normalizeRepo, slugProblem } from "../lib/projects";
 import * as fx from "./fixtures";
-import { inspectSummaries, storeValue } from "./inspect";
+import { autoBaseline, checkRules, compare, runHealth, rulesJson, sampleFlags, scoreValues, weigh, type Point } from "./health";
+import { inspectSampleById, inspectSummaries, storeValue } from "./inspect";
 
 type Handler = (match: RegExpMatchArray, query: URLSearchParams, body: unknown) => unknown;
 
@@ -33,6 +34,74 @@ function runFacets(slug: string): { task: string; model: string }[] {
   return samples.map((s) => ({ task: s.facets?.task ?? s.task, model: s.facets?.model ?? "" }));
 }
 
+// ---------------------------------------------------------------- health (./health computes it as the server does)
+
+function rulesOf(projectSlug: string | undefined) {
+  return fx.projects.find((p) => p.slug === projectSlug)?.settings.health ?? null;
+}
+
+type HealthFacts = Pick<SampleSummary, "id" | "run_slug" | "error" | "limit_hit" | "interventions">;
+
+/** Off-seat ops: only the rich sample spells its ops out. */
+function offSeat(s: HealthFacts): number {
+  if (s.id !== 101 || s.run_slug !== "k7q2m4xa") return 0;
+  return fx.mockSample(s.id)?.interventions.filter((i) => i.off_seat && i.outcome === "applied" && !i.replayed).length ?? 0;
+}
+
+function sampleHealth(s: HealthFacts, projectSlug: string | undefined) {
+  return weigh(sampleFlags(s, inspectSampleById(s.id)?.detail, offSeat(s)), rulesOf(projectSlug));
+}
+
+/** A run with its health and its samples' (run-level warnings are the run's unattributed ones). */
+function healthDetail(slug: string): RunDetail | undefined {
+  const detail = fx.runDetail(decodeURIComponent(slug));
+  if (!detail || detail.status !== "ready") return detail;
+  const healths = detail.samples.map((s) => sampleHealth(s, detail.project));
+  return {
+    ...detail,
+    samples: detail.samples.map((s, i) => ({ ...s, health: { level: healths[i]!.level, flags: healths[i]!.flags } })),
+    health: runHealth(healths, detail.warnings?.length ?? 0, rulesOf(detail.project)),
+  };
+}
+
+function withHealth(run: RunSummary): RunSummary {
+  const health = run.status === "ready" ? healthDetail(run.slug)?.health : null;
+  return { ...run, health: health ? { level: health.level, samples: health.samples } : null };
+}
+
+/** The samples as the comparison reads them; the baseline run's l1 spread scores are lower than the head's. */
+function points(run: RunDetail): Point[] {
+  return run.samples.map((s) => {
+    const detail = fx.mockSample(s.id)?.detail;
+    const values = scoreValues(detail?.scores ?? {});
+    if (run.slug === fx.BASELINE_RUN && s.condition === "l1" && "score.spread" in values) values["score.spread"] = 0.375;
+    for (const [name, value] of Object.entries(detail?.metrics ?? {})) values[`metric.${name}`] = value;
+    if (s.adapters?.some((a) => a.name === "orbit_audit")) {
+      values["interventions.applied"] = s.interventions.applied;
+      values["interventions.rejected"] = s.interventions.rejected;
+      values["interventions.off_seat"] = offSeat(s);
+    }
+    return { scenario: s.scenario, condition: s.condition, level: s.health?.level ?? "clean", values };
+  });
+}
+
+function compareRun(slug: string, wanted: string) {
+  const head = healthDetail(slug) ?? notFound("run");
+  if (head.status !== "ready") fail(409, `run ${head.slug} is ${head.status}; only ready runs are compared`);
+  let base: RunDetail | null;
+  if (wanted === "auto") {
+    const candidates = fx.runs.filter((r) => r.project === head.project && r.status === "ready").map((r) => healthDetail(r.slug)!);
+    base = autoBaseline(head, candidates, fx.projects.find((p) => p.slug === head.project)?.settings.default_branch ?? null);
+  } else {
+    base = healthDetail(wanted) ?? notFound("run");
+    if (base.slug === head.slug) fail(422, "a run cannot be its own baseline");
+    if (base.project !== head.project) fail(422, "the baseline must be a run of the same project");
+    if (base.status !== "ready") fail(409, `run ${base.slug} is ${base.status}; only ready runs are compared`);
+  }
+  const summary = (run: RunDetail) => withHealth(fx.runs.find((r) => r.slug === run.slug)!);
+  return { head: summary(head), base: base ? summary(base) : null, auto: wanted === "auto", ...compare(base ? points(base) : null, points(head), rulesOf(head.project)) };
+}
+
 function filterRuns(query: URLSearchParams): RunSummary[] {
   const q = (query.get("q") ?? "").toLowerCase();
   const task = query.get("task");
@@ -47,6 +116,7 @@ function filterRuns(query: URLSearchParams): RunSummary[] {
       matches(r.status, query.get("status")) &&
       (query.get("has_rejected") !== "true" || r.interventions.rejected > 0) &&
       (query.get("pinned") !== "true" || r.pinned) &&
+      (!query.get("health") || withHealth(r).health?.level === query.get("health")) &&
       (!query.get("adapter") || Boolean(r.adapters?.[query.get("adapter")!])) &&
       (!task || runFacets(r.slug).some((f) => f.task === task)) &&
       (!model || runFacets(r.slug).some((f) => f.model === model || f.model.endsWith(`/${model}`))) &&
@@ -240,6 +310,19 @@ const routes: [string, RegExp, Handler][] = [
       project(m[1]!).deleted = true;
     },
   ],
+  ["GET", /^\/api\/projects\/([^/]+)\/health-rules$/, (m) => rulesJson(project(m[1]!).settings.health)],
+  [
+    "PUT",
+    /^\/api\/projects\/([^/]+)\/health-rules$/,
+    (m, _q, body) => {
+      const row = project(m[1]!);
+      const rules = checkRules(body);
+      // health depends on the flag severities only: new regression rules recompute nothing
+      const sameFlags = JSON.stringify(Object.entries(row.settings.health?.flags ?? {}).sort()) === JSON.stringify(Object.entries(rules.flags ?? {}).sort());
+      row.settings = { ...row.settings, health: rules };
+      return { ...rulesJson(rules), recomputing: sameFlags ? 0 : fx.runs.filter((r) => r.project === row.slug && r.status === "ready").length };
+    },
+  ],
   ["GET", /^\/api\/projects\/([^/]+)\/members$/, (m) => ({ items: fx.members[project(m[1]!).slug] ?? [], invites: (fx.invites[project(m[1]!).slug] ?? []).filter((i) => !i.accepted_at) })],
   [
     "POST",
@@ -369,18 +452,34 @@ const routes: [string, RegExp, Handler][] = [
 
   ["GET", /^\/api\/prs$/, (_, q) => ({ items: fx.prs.filter((p) => matches(p.project, q.get("project"))) })],
   ["GET", /^\/api\/commits$/, (_, q) => page(fx.commits.filter((c) => matches(c.project, q.get("project")) && matches(c.pr, q.get("pr")) && matches(c.branch, q.get("branch"))), q)],
-  ["GET", /^\/api\/runs$/, (_, q) => page(filterRuns(q), q)],
-  ["GET", /^\/api\/runs\/([^/]+)$/, (m) => fx.runDetail(m[1]!) ?? notFound("run")],
+  ["GET", /^\/api\/runs$/, (_, q) => page(filterRuns(q).map(withHealth), q)],
+  ["GET", /^\/api\/runs\/([^/]+)$/, (m) => healthDetail(m[1]!) ?? notFound("run")],
+  [
+    "GET",
+    /^\/api\/runs\/([^/]+)\/samples$/,
+    (m, q) => {
+      const run = healthDetail(m[1]!) ?? notFound("run");
+      return page(run.samples.filter((s) => matches(s.health?.level, q.get("health")) && matches(s.scenario, q.get("scenario")) && matches(s.condition, q.get("condition"))), q, 500);
+    },
+  ],
+  ["GET", /^\/api\/runs\/([^/]+)\/compare$/, (m, q) => compareRun(m[1]!, q.get("base") || "auto")],
   [
     "POST|DELETE",
     /^\/api\/runs\/([^/]+)\/pin$/,
     (m, _q, body) => {
       const run = fx.runs.find((r) => r.slug === m[1]) ?? notFound("run");
       run.pinned = body === "POST";
-      return run;
+      return withHealth(run);
     },
   ],
-  ["GET", /^\/api\/samples\/(\d+)$/, (m) => fx.mockSample(Number(m[1]))?.detail ?? notFound("sample")],
+  [
+    "GET",
+    /^\/api\/samples\/(\d+)$/,
+    (m) => {
+      const detail = fx.mockSample(Number(m[1]))?.detail ?? notFound("sample");
+      return { ...detail, health: sampleHealth(detail, detail.project) };
+    },
+  ],
   [
     "GET",
     /^\/api\/samples\/(\d+)\/branches\/([^/]+)\/messages$/,

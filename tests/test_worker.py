@@ -426,6 +426,9 @@ def test_unscanned_legacy_blob_with_a_secret_fails_the_run(
     )
     assert "c" * 40 not in run.error
     assert db.scalar(select(func.count()).select_from(Sample).where(Sample.run_id == run.id)) == 0
+    # nothing of it stays loaded, its health included
+    assert run.health == {} and uploader_client.get(f"/api/runs/{slug}").json()["health"] is None
+    assert uploader_client.get("/api/runs", params={"health": "notice"}).json()["items"] == []
     refused = uploader_client.get(f"/api/runs/{slug}/files/results.json")
     assert refused.status_code == 403 and "c" * 40 not in refused.text
 

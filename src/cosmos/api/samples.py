@@ -31,6 +31,7 @@ from cosmos.api.shapes import (
     sample_summary,
 )
 from cosmos.config import Settings
+from cosmos.health import ensure_health
 from cosmos.ingest.load import RehydrateError, clean_json, rehydrate_sample
 from cosmos.ingest.parse import read_sample_store
 from cosmos.logfiles import read_whole
@@ -73,6 +74,8 @@ def sample_detail(
 ) -> dict:
     sample, run = get_sample(db, sample_id, caller)
     restore_messages(db, store, settings, sample, required=False)
+    if ensure_health(db, run):
+        db.refresh(sample)
     branches = db.scalars(select(Branch).where(Branch.sample_id == sample.id).order_by(Branch.idx)).all()
     counts = dict(
         db.execute(
@@ -96,6 +99,7 @@ def sample_detail(
         "panels": sample.panels,
         "metrics": sample.metrics,
         "store_keys": sample.store_keys,
+        "health": sample.health or None,
     }
 
 

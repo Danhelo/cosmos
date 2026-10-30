@@ -204,6 +204,7 @@ def test_run_list_and_summary_shape(world: World):
         "stalled": False,
         "adapters": {"agents": 3, "orbit": 3, "orbit_audit": 2},
         "layout": "mae",
+        "health": {"level": "notice", "samples": {"clean": 2, "notice": 1, "dirty": 0}},
     }
     assert summary["bytes"] > 0 and summary["ready_at"]
     mock = next(r for r in body["items"] if r["slug"] == world.mock)
@@ -274,11 +275,14 @@ def test_run_detail(world: World):
     assert l1["interventions"] == {"applied": 4, "rejected": 1}
     assert set(l1) == {
         "id", "scenario", "condition", "epoch", "sample_id", "task", "error", "branches", "interventions", "run_slug",
-        "project", "adapters", "facets", "limit_hit",
+        "project", "adapters", "facets", "limit_hit", "health",
     }  # fmt: skip
     assert l1["run_slug"] == world.report and l1["sample_id"] == "ship-123" and l1["epoch"] == 1
     assert [a["name"] for a in l1["adapters"]] == ["orbit", "orbit_audit", "agents"]
     assert l1["facets"] == {"task": "release_team", "model": "mockllm/model"} and l1["limit_hit"] is None
+    assert l1["health"] == {"level": "notice", "flags": {"off_seat": 2, "rejected_ops": 1}}
+    assert run["health"]["flags"] == {"off_seat": 1, "rejected_ops": 1}
+    assert run["health"]["severity"] == {"off_seat": "notice", "rejected_ops": "notice"}
 
     mock = get(world.vera, f"/api/runs/{world.mock}")
     assert len(mock["samples"]) == 36
@@ -380,11 +384,17 @@ def test_sample_detail(world: World):
         "task_args": {},
         "eval_set_id": None,
         "run_id": sample["facets"]["run_id"],
+        "scorers": [],
     }
     assert sample["facets"]["run_id"] and sample["limit_hit"] is None
     assert sample["models"]["default"] == "mockllm/model"
     assert sample["interventions"] == {"applied": 4, "rejected": 1}
     assert sample["compacted"] is False and sample["seat"] == "pm"
+    assert sample["health"] == {
+        "level": "notice",
+        "flags": {"off_seat": 2, "rejected_ops": 1},
+        "severity": {"off_seat": "notice", "rejected_ops": "notice"},
+    }
     b0, b1 = sample["branches"]
     assert b0 == {
         "key": "branch-0",
