@@ -7,7 +7,7 @@ export const RUNNERS: { id: AgentRunner; label: string; help: string }[] = [
   {
     id: "bridge",
     label: "On your machine",
-    help: "You run `cosmos agent run` next to Claude Code, Codex, Gemini CLI or any ACP agent; it answers with that CLI's own login.",
+    help: "The cosmos CLI on your machine wakes Claude Code, Codex, Gemini CLI or any ACP agent there; it answers with that CLI's own login.",
   },
   {
     id: "hosted",

@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { NavLink, useNavigate, useParams } from "react-router-dom";
 import { api, type GridKey, type GridSettings, type ProjectDetail, type ProjectMember, type Role } from "../api";
 import { Feedback, ReadOnly, useAction } from "../components/Forms";
@@ -488,6 +488,18 @@ export function ProjectSettingsPage() {
   const tab: Tab = TABS.some((t) => t.id === wanted) ? (wanted as Tab) : "general";
   const project = useAsync(() => api.project(slug), [slug]);
   useDocumentTitle(`Settings · ${project.data?.name ?? slug}`);
+  // On a phone the tabs scroll sideways: keep the open one in view.
+  const tabs = useRef<HTMLElement>(null);
+  const loaded = project.data !== undefined;
+  useEffect(() => {
+    const box = tabs.current;
+    const active = box?.querySelector<HTMLElement>("a.active");
+    if (!box || !active) return;
+    const a = active.getBoundingClientRect();
+    const b = box.getBoundingClientRect();
+    if (a.right > b.right) box.scrollLeft += a.right - b.right + 12;
+    else if (a.left < b.left) box.scrollLeft -= b.left - a.left + 12;
+  }, [tab, loaded]);
   return (
     <div className="page page-narrow">
       <Async state={project} rows={6}>
@@ -506,7 +518,7 @@ export function ProjectSettingsPage() {
                   </div>
                 </div>
               </div>
-              <nav className="tabs" aria-label="Settings sections">
+              <nav className="tabs" aria-label="Settings sections" ref={tabs}>
                 {TABS.map((t) => (
                   <NavLink key={t.id} to={projectPath(p.slug, t.id === "general" ? "/settings" : `/settings/${t.id}`)} end className={({ isActive }) => (isActive || (t.id === "general" && tab === "general") ? "active" : "")}>
                     {t.label}

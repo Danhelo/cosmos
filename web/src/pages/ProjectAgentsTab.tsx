@@ -56,7 +56,7 @@ function StatusDot({ agent }: { agent: ProjectAgent }) {
     <span className={`agent-status agent-status-${tone}`}>
       <span className="status-dot" aria-hidden="true" />
       {statusText(agent)}
-      {agent.runner !== "hosted" && agent.status === "offline" && agent.last_seen_at ? <span className="muted"> · seen {timeAgo(agent.last_seen_at)}</span> : null}
+      {agent.runner !== "hosted" && agent.status === "offline" && agent.last_seen_at ? <span className="muted">· seen {timeAgo(agent.last_seen_at)}</span> : null}
     </span>
   );
 }
@@ -264,7 +264,18 @@ function SettingsForm({ slug, agent, onSaved, onSecret }: { slug: string; agent:
         {shown.map((l) => (
           <label key={l.key} className="form-row">
             <span className="form-label">{l.label}</span>
-            <input type="number" min={l.min} max={l.max} value={limits[l.key]} onChange={(e) => setLimits({ ...limits, [l.key]: e.target.value })} aria-invalid={bad?.key === l.key ? true : undefined} />
+            <input
+              value={limits[l.key]}
+              onChange={(e) => setLimits({ ...limits, [l.key]: e.target.value.trim() })}
+              inputMode="numeric"
+              aria-invalid={bad?.key === l.key ? true : undefined}
+              aria-describedby={bad?.key === l.key ? `${agent.handle}-limit-error` : undefined}
+            />
+            {bad?.key === l.key ? (
+              <span className="field-error" id={`${agent.handle}-limit-error`}>
+                A whole number from {l.min.toLocaleString("en-US")} to {l.max.toLocaleString("en-US")}
+              </span>
+            ) : null}
           </label>
         ))}
         {agent.runner !== "hosted" ? (
@@ -282,7 +293,6 @@ function SettingsForm({ slug, agent, onSaved, onSecret }: { slug: string; agent:
         <button type="submit" className="btn btn-primary btn-small" disabled={save.busy || Boolean(bad)}>
           {save.busy ? "Saving…" : "Save settings"}
         </button>
-        {bad ? <span className="error-text small">{`${bad.label}: ${bad.min} to ${bad.max.toLocaleString()}`}</span> : null}
         <Feedback error={save.error} done={save.done} />
       </div>
     </form>

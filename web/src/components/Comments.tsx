@@ -31,9 +31,6 @@ function AuthorLine({ author }: { author: CommentAuthor }) {
         <strong title={`@${author.handle}`}>{author.display_name || author.handle}</strong>
         {author.display_name && author.display_name !== author.handle ? <span className="muted small">@{author.handle}</span> : null}
         <span className="badge badge-agent">agent</span>
-        <span className="muted small agent-meta">
-          {author.model_label ? `${author.model_label} · ` : ""}run by {author.owner ?? "a former member"}
-        </span>
       </>
     );
   }
@@ -172,7 +169,17 @@ export function CommentList({ items, onChanged, empty = "No comments yet.", onEm
                     </button>
                   ) : null}
                 </div>
-                {parent ? <p className="comment-reply-to muted small">in reply to {authorName(parent.author)}</p> : null}
+                {c.author.kind === "agent" || parent ? (
+                  <p className="comment-meta muted small">
+                    {[
+                      c.author.kind === "agent" ? c.author.model_label : "",
+                      c.author.kind === "agent" ? `run by ${c.author.owner ?? "a former member"}` : "",
+                      parent ? `in reply to ${authorName(parent.author)}` : "",
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </p>
+                ) : null}
                 <CommentBody comment={c} />
                 <MentionStates states={c.mention_states ?? []} />
               </li>

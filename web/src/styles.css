@@ -4114,15 +4114,14 @@ a.chip:hover {
   color: var(--violet-fg);
   border-color: var(--violet-edge);
 }
-.agent-meta {
-  overflow-wrap: anywhere;
-}
 .comment-agent {
   border-left: 2px solid var(--violet-edge);
   padding-left: 10px;
 }
-.comment-reply-to {
+/* an agent's model and owner, and what a reply answers */
+.comment-meta {
   margin: 1px 0 0;
+  overflow-wrap: anywhere;
 }
 
 /* an @-mention in a comment body: text in a tinted chip, never markup */
@@ -4159,6 +4158,10 @@ a.chip:hover {
 .mention-state-text {
   min-width: 0;
   overflow-wrap: anywhere;
+}
+.mention-state time {
+  flex: none;
+  white-space: nowrap;
 }
 .mention-state-done {
   color: var(--ok);
@@ -4262,6 +4265,10 @@ a.chip:hover {
 .agent-status {
   display: inline-flex;
   align-items: center;
+  gap: 4px;
+}
+.agent-status .status-dot {
+  margin-right: 1px;
 }
 .agent-status-online .status-dot {
   background: var(--st-completed);
@@ -4292,6 +4299,17 @@ a.chip:hover {
 }
 .agent-card-disabled > * {
   opacity: 0.65;
+}
+.agent-card fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.agent-card .table-wrap {
+  margin: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
 }
 .agent-card-head {
   display: flex;
@@ -4395,6 +4413,7 @@ a.chip:hover {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 8px;
+  margin-bottom: 14px;
 }
 @media (max-width: 720px) {
   .runner-picker {
