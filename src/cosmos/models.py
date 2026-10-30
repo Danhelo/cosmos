@@ -712,6 +712,8 @@ class Job(Base):
     created_at: Mapped[datetime] = _created()
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    run_after: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    """A queued retry is not claimed before then (`cosmos.jobs.fail`); null: at once."""
 
 
 class Feedback(Base):

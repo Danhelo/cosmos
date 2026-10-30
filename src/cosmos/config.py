@@ -15,6 +15,8 @@ log = logging.getLogger(__name__)
 
 DEV_SECRET_KEY = "cosmos-dev-insecure-secret-key"
 GITHUB_ACTIONS_ISSUER = "https://token.actions.githubusercontent.com"
+GITHUB_URL = "https://github.com"
+GITHUB_API_URL = "https://api.github.com"
 
 
 def _split_logins(value: str) -> frozenset[str]:
@@ -42,8 +44,10 @@ class Settings(BaseSettings):
     github_app_private_key_file: Path | None = None
     github_webhook_secret: SecretStr = SecretStr("")
     """HMAC secret of the App's webhooks; webhooks are refused without it."""
-    github_url: str = "https://github.com"
-    github_api_url: str = "https://api.github.com"
+    github_url: str = GITHUB_URL
+    """GitHub's web URL (GitHub Enterprise Server: https://<host>); empty: github.com."""
+    github_api_url: str = GITHUB_API_URL
+    """GitHub's API URL (GitHub Enterprise Server: https://<host>/api/v3); empty: api.github.com."""
     oidc_audience: str = ""
     """The `aud` GitHub Actions OIDC tokens must carry to upload; empty: PUBLIC_URL."""
     oidc_issuer: str = GITHUB_ACTIONS_ISSUER
@@ -119,6 +123,8 @@ class Settings(BaseSettings):
     def _check(self) -> Settings:
         self.public_url = _normalise_url(self.public_url)
         self.oidc_issuer = self.oidc_issuer.strip().rstrip("/") or GITHUB_ACTIONS_ISSUER
+        self.github_url = self.github_url.strip().rstrip("/") or GITHUB_URL
+        self.github_api_url = self.github_api_url.strip().rstrip("/") or GITHUB_API_URL
         if not self.secret_key:
             if self.is_https or self.github_client_id or self.github_app_id or not self.dev_login:
                 raise ValueError(

@@ -36,21 +36,25 @@ function ProjectGate() {
   const me = useMe();
   const role = roleIn(me, project);
   useEnterProject(role ? project : undefined);
-  useDocumentTitle(me && !role ? "Project not found" : "");
   if (!me) return <div className="page"><Loading rows={6} /></div>;
-  if (!role) {
-    return (
-      <div className="page page-narrow">
-        <Empty title="Project not found.">
-          <p>It does not exist, or you are not a member. A project admin can invite you.</p>
-          <p>
-            <Link to="/">See your projects</Link>
-          </p>
-        </Empty>
-      </div>
-    );
-  }
+  if (!role) return <ProjectNotFound />;
   return <Outlet />;
+}
+
+/** Titled here, not in the gate: the gate's effect runs after its page's (a parent's effects run after its
+ * children's), so a title set by the gate would replace the page's own after every navigation into a project. */
+function ProjectNotFound() {
+  useDocumentTitle("Project not found");
+  return (
+    <div className="page page-narrow">
+      <Empty title="Project not found.">
+        <p>It does not exist, or you are not a member. A project admin can invite you.</p>
+        <p>
+          <Link to="/">See your projects</Link>
+        </p>
+      </Empty>
+    </div>
+  );
 }
 
 /** `/interventions`, `/search` and `/highlights` without a project: the current project's page, same query. */

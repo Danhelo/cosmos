@@ -18,7 +18,7 @@ import { ciLabel } from "../lib/github";
 import { sampleGrid } from "../lib/grid";
 import { flagInfo, LEVELS, worstLevel } from "../lib/health";
 import { compareHref } from "../lib/links";
-import { projectPath } from "../lib/projects";
+import { canPin, projectPath } from "../lib/projects";
 import { provenance } from "../lib/provenance";
 import { breakable } from "../lib/wrap";
 import { HealthFilter, HealthPanel } from "./run/HealthPanel";
@@ -218,7 +218,7 @@ function AdapterBadges({ run }: { run: RunDetail }) {
 function PinButton({ run, onChange }: { run: RunDetail; onChange: () => void }) {
   const me = useMe();
   const [busy, setBusy] = useState(false);
-  if (!me || me.role === "viewer") return null;
+  if (!canPin(me, run.project)) return null;
   const toggle = async () => {
     setBusy(true);
     try {

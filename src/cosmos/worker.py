@@ -25,7 +25,7 @@ from datetime import datetime, timedelta
 from pathlib import Path, PurePosixPath
 
 import httpx
-from sqlalchemy import delete, exists, func, not_, select, update
+from sqlalchemy import Select, delete, exists, func, not_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -157,14 +157,11 @@ def process_job(
     or fails for the first time is announced (`after_run`).
     """
     run = db.get(Run, job.run_id) if job.run_id is not None else None
-    if run is None or run.deleted_at is not None:
-        jobs.finish(db, job.id)
+    if run is None or run.deleted_at is not None or run.project.deleted_at is not None:
+        jobs.finish(db, job.id)  # a deleted project's runs are gone too: not parsed, not announced
         return True
     run_id, slug = run.id, run.slug
     was_ready = run.status == "ready"
-    # A run is announced once: when it is first ready, or when it first fails (a retried job's earlier
-    # attempt left its error on the run without announcing it; a reindex of a failed run does not again).
-    first_ready, first_error = run.ready_at is None, run.error is None or job.attempts > 1
     if not was_ready:  # a reindex of a ready run keeps serving the old rows meanwhile
         run.status = "parsing"
     db.commit()
@@ -175,11 +172,14 @@ def process_job(
             parsed = parse_run_dir(tmp)
         _check_parse(parsed)
         result = load_run(db, run, parsed)
+        # A run is announced once, when it is first ready. Read under the lock the load holds: another
+        # parse of the run (a reindex queued while this one ran) may have made it ready meanwhile.
+        db.refresh(run, ["ready_at"])
+        first_ready = run.ready_at is None
         run.status = "ready"
         run.error = None
         run.ready_at = run.ready_at or utcnow()
-        if not was_ready:
-            checks.queue_check(db, run)
+        checks.queue_check(db, run)  # a reindex may change what the check run says, too
         db.commit()
     except Exception as exc:
         db.rollback()
@@ -190,9 +190,17 @@ def process_job(
             message = f"{type(exc).__name__}: {exc}"
             log.exception("parsing run %s failed", slug)
         transient = isinstance(exc, OSError)  # storage hiccups are retried, parse errors are not
-        run = db.get(Run, run_id, populate_existing=True)
         requeued = jobs.fail(db, job.id, message, retry=transient)
+        # Locked, so another parse of the run that finished meanwhile is seen (and waited for).
+        run = db.scalar(
+            select(Run).where(Run.id == run_id).with_for_update().execution_options(populate_existing=True)
+        )
         if run is not None:
+            # Announced once: when it first fails (a retried job's earlier attempt left its error on the run
+            # without announcing it; a reindex of a failed run does not again). A run another parse made
+            # ready meanwhile keeps its rows, as a failed reindex does.
+            was_ready = was_ready or run.status == "ready"
+            first_error = run.error is None or job.attempts > 1
             if isinstance(exc, SecretFound):
                 db.execute(delete(Sample).where(Sample.run_id == run_id))
                 forget_health(db, run)
@@ -202,7 +210,7 @@ def process_job(
             else:
                 run.status = "queued" if requeued else "failed"
                 run.error = message[:MAX_ERROR]
-            if run.status == "failed" and not was_ready:
+            if run.status == "failed":
                 checks.queue_check(db, run)
             db.commit()
             if settings is not None and run.status == "failed" and first_error:
@@ -236,10 +244,11 @@ def process_health_job(db: Session, job: Job) -> bool:
         if (
             run is not None
             and run.deleted_at is None
+            and run.project.deleted_at is None
             and run.status == "ready"
             and not health_is_current(db, run)
         ):
-            refresh_run_health(db, run)
+            _refresh_health(db, run)
         db.commit()
     except Exception as exc:
         db.rollback()
@@ -248,6 +257,19 @@ def process_health_job(db: Session, job: Job) -> bool:
         return False
     jobs.finish(db, job.id)
     return True
+
+
+def _refresh_health(db: Session, run: Run) -> None:
+    """Recompute the run's health (the caller holds its row lock); a CI run whose health changed has its
+    check run brought up to date too, as its summary is read from the health."""
+    before = _shown(run.health)
+    refresh_run_health(db, run)
+    if _shown(run.health) != before:
+        checks.queue_check(db, run)
+
+
+def _shown(health: dict | None) -> dict:
+    return {key: value for key, value in (health or {}).items() if key != "flags_hash"}
 
 
 def process_github_job(db: Session, settings: Settings, job: Job) -> bool:
@@ -278,7 +300,9 @@ def process_github_job(db: Session, settings: Settings, job: Job) -> bool:
 def after_run(db: Session, settings: Settings, run: Run) -> None:
     """Announce a run that is ready or failed for the first time: its uploader's notification, the project's
     chat webhook, and the saved searches that watch the project (docs/specs/08-researcher-ux.md). Best
-    effort: a failure here is logged and never fails the run."""
+    effort: a failure here is logged and never fails the run. Nothing is announced for a deleted project."""
+    if run.project.deleted_at is not None:
+        return
     try:
         notifications.run_finished(db, settings, run)
         if run.status == "ready":
@@ -330,6 +354,9 @@ def run_worker(
                     stale = jobs.requeue_stale(db, STALE_AFTER)
                     if stale.requeued:
                         log.warning("requeued %d stale job(s)", stale.requeued)
+                    for run in db.scalars(select(Run).where(Run.id.in_(stale.failed))):
+                        checks.queue_check(db, run)  # a CI run's check run says the parse failed
+                    db.commit()
                     for run_id in stale.failed_runs:
                         if (run := db.get(Run, run_id)) is not None:
                             log.warning("run %s failed: %s", run.slug, run.error)
@@ -379,7 +406,9 @@ def run_worker(
 def reindex(settings: Settings, slug: str | None = None) -> int:
     """Queue a re-parse of every stored run (or the run `slug`). Returns the number of runs queued."""
     with _sessions(settings) as sessions, sessions() as db:
-        query = select(Run).where(Run.deleted_at.is_(None)).order_by(Run.id)
+        query = (
+            select(Run).where(Run.deleted_at.is_(None), Run.project_id.in_(_live_projects())).order_by(Run.id)
+        )
         if slug is not None:
             run = db.scalar(query.where(Run.slug == slug))
             if run is None:
@@ -401,10 +430,11 @@ def recompute_health(settings: Settings, *, slug: str | None = None, project: st
     """Recompute the health of ready runs from their rows, without re-parsing: every one, the run `slug`
     or the runs of the project `project`. Returns the number of runs."""
     with _sessions(settings) as sessions, sessions() as db:
-        query = select(Run).where(Run.deleted_at.is_(None), Run.status == "ready").order_by(Run.id)
+        live = (Run.deleted_at.is_(None), Run.project_id.in_(_live_projects()))
+        query = select(Run).where(*live, Run.status == "ready").order_by(Run.id)
         if slug is not None:
             query = query.where(Run.slug == slug)
-            if db.scalar(select(Run.id).where(Run.slug == slug, Run.deleted_at.is_(None))) is None:
+            if db.scalar(select(Run.id).where(Run.slug == slug, *live)) is None:
                 raise LookupError(f"run {slug} not found")
         if project is not None:
             project_id = db.scalar(
@@ -417,9 +447,14 @@ def recompute_health(settings: Settings, *, slug: str | None = None, project: st
         for run_id in ids:
             run = db.scalar(select(Run).where(Run.id == run_id).with_for_update())
             if run is not None:
-                refresh_run_health(db, run)
+                _refresh_health(db, run)
             db.commit()
         return len(ids)
+
+
+def _live_projects() -> Select[tuple[int]]:
+    """The ids of the projects not deleted: a deleted project's runs disappeared with it."""
+    return select(Project.id).where(Project.deleted_at.is_(None))
 
 
 def remove_stale_uploads(db: Session, hours: int, now: datetime | None = None) -> int:

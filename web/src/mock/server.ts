@@ -385,15 +385,27 @@ function installationSetup(id: number): InstallationSetup {
   };
 }
 
+/** As the server's check_installation: 422 unless the installation exists and covers every repo. */
+function checkInstallation(id: number | null | undefined, repos: string[]) {
+  if (id == null || !repos.length) return;
+  const found = fx.installations[id] ?? fail(422, `installation ${id} does not exist`);
+  for (const repo of repos) {
+    if (!found.repos.some((r) => r.full_name.toLowerCase() === repo.toLowerCase())) fail(422, `${repo} is not in installation ${id}`);
+  }
+}
+
 function createProject(body: ProjectCreate & { quota_bytes?: number | null }, admin = fx.ME) {
   const slug = body.slug.trim();
   checkSlug(slug);
   const repos = checkRepos(body.repos);
+  checkInstallation(body.installation_id, repos);
+  // the links take the installation the repos came from, as the server's do
+  const link = (name: string) => ({ ...newLink(name), ...(body.installation_id != null ? { app_installed: true } : {}) });
   const row: fx.MockProject = {
     slug,
     name: body.name.trim(),
     description: (body.description ?? "").trim(),
-    repos: repos.map(newLink),
+    repos: repos.map(link),
     settings: { repo_role: "viewer", repo_admins_are_admins: true, default_branch: null, grid: null, health: null, feedback_share_slug: false, notify_webhook_url: null },
     quota_bytes: body.quota_bytes ?? null,
     created_at: now(),
@@ -788,12 +800,14 @@ const routes: [string, RegExp, Handler][] = [
       if (fx.requests.some((r) => r.slug === slug && r.status === "pending")) fail(409, `a request for the project slug ${slug} is waiting already`);
       const waiting = fx.requests.filter((r) => r.requested_by.id === fx.ME.id && r.status === "pending").length;
       if (waiting >= 3) fail(429, `you have ${waiting} project requests waiting for a site admin; wait for a decision first`);
+      const repos = checkRepos(req.repos);
+      checkInstallation(req.installation_id, repos);
       const row = {
         id: nextRequestId++,
         slug,
         name: req.name.trim(),
         description: (req.description ?? "").trim(),
-        repos: checkRepos(req.repos),
+        repos,
         reason: (req.reason ?? "").trim(),
         status: "pending" as const,
         requested_by: fx.ME,
@@ -801,7 +815,7 @@ const routes: [string, RegExp, Handler][] = [
         decided_at: null,
         note: null,
         project: null,
-        installation_id: null,
+        installation_id: repos.length ? (req.installation_id ?? null) : null,
         created_at: now(),
       };
       fx.requests.unshift(row);
@@ -814,7 +828,7 @@ const routes: [string, RegExp, Handler][] = [
     (m, _q, body) => {
       const row = pendingRequest(m[1]!);
       const override = (body ?? {}) as { slug?: string; name?: string; quota_bytes?: number | null };
-      const created = createProject({ slug: override.slug ?? row.slug, name: override.name ?? row.name, description: row.description, repos: row.repos, quota_bytes: override.quota_bytes }, row.requested_by);
+      const created = createProject({ slug: override.slug ?? row.slug, name: override.name ?? row.name, description: row.description, repos: row.repos, quota_bytes: override.quota_bytes, installation_id: row.installation_id }, row.requested_by);
       Object.assign(row, { status: "approved", decided_by: fx.ME, decided_at: now(), project: created.slug, slug: created.slug });
       const user = fx.adminUsers.find((u) => u.id === row.requested_by.id);
       user?.projects?.push({ slug: created.slug, role: "admin", source: "invite" });

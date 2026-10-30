@@ -254,9 +254,18 @@ def ensure_health(db: Session, run: Run) -> bool:
 # --- baseline and comparison ----------------------------------------------------------------
 
 
+def chosen_name(run: Run) -> str | None:
+    """The name the run's uploader chose (the manifest's `name`: `cosmos upload --name`, the action's `name`),
+    or None. A run uploaded without one still has a `name`, the server's `<branch> @ <short sha>`, which
+    differs on every commit and so never names a series of runs."""
+    named = (run.manifest or {}).get("name")
+    return str(named).strip() or None if named is not None else None
+
+
 def auto_baseline(db: Session, run: Run) -> Run | None:
-    """The latest ready run of the same project on its default branch, with the same name (when the run has
-    one) and at least one (scenario, condition) in common, created before this run."""
+    """The latest ready run of the same project on its default branch, with the same name (when the run's
+    uploader chose one, `chosen_name`) and at least one (scenario, condition) in common, created before this
+    run."""
     project = db.get(Project, run.project_id)
     if project is None:
         return None
@@ -286,8 +295,8 @@ def auto_baseline(db: Session, run: Run) -> Run | None:
         .order_by(Run.created_at.desc(), Run.id.desc())
         .limit(1)
     )
-    if run.name:
-        query = query.where(Run.name == run.name)
+    if (name := chosen_name(run)) is not None:
+        query = query.where(Run.name == name)
     return db.scalar(query)
 
 

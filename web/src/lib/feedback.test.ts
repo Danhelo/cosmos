@@ -118,6 +118,16 @@ describe("page context", () => {
     });
   });
 
+  it("keeps a range link's messages", () => {
+    const location = { pathname: "/samples/5", search: "?branch=branch-0", hash: "#msg-12-18" };
+    const context = pageContext(location, "p1");
+    expect(context).toMatchObject({ hash: "#msg-12-18", sample: 5, message: 12, message_to: 18 });
+    expect(pageContext({ ...location, hash: "#msg-18-12" }, "p1")).toMatchObject({ message: 12, message_to: 18 });
+    expect(pageContext({ ...location, hash: "#msg-7-7" }, "p1").message_to).toBeUndefined();
+    expect(contextParts(context).find((part) => part.key === "where")?.value).toContain("messages #12–18");
+    expect(pageLink(context)).toBe("/samples/5?branch=branch-0#msg-12-18");
+  });
+
   it("keeps only message anchors and names the project of /p/ pages", () => {
     expect(pageContext({ pathname: "/p/red-team/interventions", search: "", hash: "#top" }, "other")).toEqual({
       path: "/p/red-team/interventions",

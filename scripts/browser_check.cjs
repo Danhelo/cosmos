@@ -304,12 +304,15 @@ async function sharedViews(browser, ids, timings, config) {
     await readOnly(page, runAllowed, "a sample of the shared run");
     await page.close();
 
-    // Outside the scope: the app says so (on an unwatched page: those 404s are expected).
+    // Outside the scope (another run, another sample, another page): the app says so, with the way back
+    // (on an unwatched page: such addresses' 404s are expected).
     const outside = await context.newPage();
-    for (const url of [`${base}/runs/${ids.roll}`, `${base}/samples/${ids.mockSample}`, `${base}/p/${ids.project}`, `${runBase}/runs/${ids.roll}/compare`]) {
+    const elsewhere = [`${base}/runs/${ids.roll}`, `${base}/samples/${ids.mockSample}`, `${base}/samples/${ids.rollSample}0`, `${base}/p/${ids.project}`, `${runBase}/runs/${ids.roll}/compare`, `${runBase}/runs/zzzzzzzz`];
+    for (const url of elsewhere) {
       await outside.goto(`${BASE}${url}`);
-      await outside.getByRole("link", { name: /^(Open what was shared|Back to what was shared)$/ }).waitFor({ timeout: 10000 });
-      if (await outside.locator("[id^=msg-], .grid-table").count()) throw new Error(`the sample link shows ${url}`);
+      await outside.getByText("This page is not part of the shared link.").waitFor({ timeout: 10000 });
+      await outside.getByRole("link", { name: "Open what was shared" }).waitFor({ timeout: 10000 });
+      if (await outside.locator("[id^=msg-], .grid-table, .error-box").count()) throw new Error(`the link shows ${url}`);
     }
     await outside.close();
   } catch (err) {
@@ -496,6 +499,18 @@ async function switcher(page, ids, timings, name) {
   await menu.locator(`a[href='/p/${ids.project}']`).click();
   await page.waitForURL(new RegExp(`/p/${ids.project}$`), { timeout: 10000 });
   await settle(page, "table.table tbody tr");
+
+  // Into a project page from a run page: the page's own title stays (the project gate sets none of its own).
+  if (page.viewportSize().width >= 1000) {
+    await page.goto(`${BASE}/runs/${ids.roll}`);
+    await settle(page, "main h1");
+    await page.locator("nav.nav").getByRole("link", { name: "Interventions" }).click();
+    await page.waitForURL(new RegExp(`/p/${ids.project}/interventions`), { timeout: 10000 });
+    await page.locator("#audit-heading").waitFor({ timeout: 10000 });
+    await page.waitForFunction(() => document.title.startsWith("Interventions · "), null, { timeout: 5000 }).catch(() => {});
+    const title = await page.title();
+    if (!title.startsWith("Interventions · ")) throw new Error(`the interventions page is titled "${title}" after in-app navigation`);
+  }
   timings[`switcher@${name}`] = Date.now() - t0;
 }
 

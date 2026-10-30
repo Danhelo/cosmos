@@ -23,7 +23,7 @@ from conftest import dev_login, github_sign_in, upload
 from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi.testclient import TestClient
 from github_fake import OIDC_KID, FakeGitHub, pem, sign_webhook
-from sqlalchemy import func, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 from typer.testing import CliRunner
 
@@ -33,8 +33,27 @@ from cosmos.config import Settings
 from cosmos.github_app import checks, oidc, webhooks
 from cosmos.github_app.issues import create_issue
 from cosmos.github_app.jwt import encode_rs256
-from cosmos.models import ApiToken, CheckRun, Commit, Job, Project, ProjectRepo, Run, User, WebSession
-from cosmos.worker import remove_stale_uploads, run_worker
+from cosmos.models import (
+    ApiToken,
+    CheckRun,
+    Commit,
+    Job,
+    Notification,
+    Project,
+    ProjectRepo,
+    Run,
+    User,
+    WebSession,
+)
+from cosmos.storage import make_blob_store
+from cosmos.worker import (
+    process_github_job,
+    process_job,
+    recompute_health,
+    reindex,
+    remove_stale_uploads,
+    run_worker,
+)
 
 FIXTURE = Path(__file__).parent / "fixtures" / "mockrun"
 SHA = "a" * 40
@@ -559,13 +578,39 @@ def test_runs_uploaded_with_a_token_get_no_check_run(
     assert checks_of(ci) == [] and db.scalars(select(Job.kind)).all().count(jobs.GITHUB_CHECK) == 0
 
 
-def test_github_not_answering_retries_the_check(ci_client, ci, db, run_dir, app_settings):
+def test_github_not_answering_retries_the_check_later(ci_client, ci, db, run_dir, app_settings):
+    """A retry waits (30 seconds, then 5 minutes), so GitHub not answering for a moment does not use up every
+    attempt at once and lose the check run's completion."""
     ci_upload(ci_client, run_dir, ci.oidc_token("org/evals"))
     ci.down = True
+
+    def waits() -> list[tuple[str, int, float | None]]:
+        db.expire_all()
+        rows = db.execute(
+            select(Job.status, Job.attempts, func.extract("epoch", Job.run_after - func.now()))
+            .where(Job.kind == jobs.GITHUB_CHECK)
+            .order_by(Job.id)
+        ).all()
+        db.commit()
+        return [(status, attempts, None if wait is None else float(wait)) for status, attempts, wait in rows]
+
+    def time_passes() -> None:
+        db.execute(update(Job).where(Job.run_after.is_not(None)).values(run_after=func.now()))
+        db.commit()
+
     run_worker(app_settings, once=True)
-    failed = db.scalars(select(Job).where(Job.kind == jobs.GITHUB_CHECK).order_by(Job.id)).all()
-    assert failed and all(job.status == "failed" and "503" in job.error for job in failed)
-    assert all(job.attempts == jobs.MAX_ATTEMPTS for job in failed)
+    assert [(status, attempts) for status, attempts, _ in waits()] == [("queued", 1)]
+    assert 25 < waits()[0][2] <= 30
+    run_worker(app_settings, once=True)
+    assert waits()[0][:2] == ("queued", 1)  # not due yet
+    time_passes()
+    run_worker(app_settings, once=True)
+    assert waits()[0][:2] == ("queued", 2) and 290 < waits()[0][2] <= 300
+    time_passes()
+    run_worker(app_settings, once=True)
+    (job,) = db.scalars(select(Job).where(Job.kind == jobs.GITHUB_CHECK)).all()
+    assert job.status == "failed" and job.attempts == jobs.MAX_ATTEMPTS and "503" in job.error
+
     ci.down = False
     db.execute(update(Job).where(Job.kind == jobs.GITHUB_CHECK).values(status="queued", attempts=0))
     db.commit()
@@ -602,6 +647,268 @@ def test_deleting_and_restoring_a_ci_run_updates_its_check(ci_client, ci, db, ru
         run_worker(app_settings, once=True)
     (check,) = checks_of(ci)
     assert check["conclusion"] == "success"
+
+
+def test_two_check_jobs_of_one_run_make_one_check_run(ci_client, ci, db, run_dir, app_settings, engine):
+    """The upload's start job is still waiting for GitHub when the parse finishes and another worker runs the
+    completion job: they take turns, so GitHub gets one check run, completed."""
+    created = announce(ci_client, run_dir, ci.oidc_token("org/evals")).json()
+    slug = created["run_slug"]
+    respond = ci.respond
+    in_post, b_done = threading.Event(), threading.Event()
+
+    def slow(request: httpx.Request) -> httpx.Response:
+        if (
+            threading.current_thread().name == "A"
+            and request.method == "POST"
+            and "check-runs" in str(request.url)
+        ):
+            in_post.set()
+            b_done.wait(20)  # GitHub is slow to answer worker A
+        return respond(request)
+
+    for route in ci.router.routes:
+        route.side_effect = slow
+    with Session(engine) as session:
+        first = jobs.claim(session, [jobs.GITHUB_CHECK]).id
+    results: dict[str, bool] = {}
+
+    def worker_a() -> None:
+        with Session(engine, expire_on_commit=False) as session:
+            results["A"] = process_github_job(session, app_settings, session.get(Job, first))
+
+    a = threading.Thread(target=worker_a, name="A")
+    a.start()
+    assert in_post.wait(20)
+    send_blobs(ci_client, run_dir, created, created["upload_token"])
+    assert (
+        ci_client.post(f"/api/uploads/{slug}/finish", headers=bearer(created["upload_token"])).status_code
+        == 200
+    )
+
+    def worker_b() -> None:
+        with Session(engine, expire_on_commit=False) as session:
+            process_job(session, make_blob_store(app_settings), jobs.claim(session, [jobs.PARSE]))
+            second = jobs.claim(session, [jobs.GITHUB_CHECK])
+            results["B"] = process_github_job(session, app_settings, second)
+
+    b = threading.Thread(target=worker_b, name="B")
+    b.start()
+    time.sleep(0.5)  # B waits for A's turn
+    b_done.set()
+    a.join(30)
+    b.join(30)
+    assert results == {"A": True, "B": True}
+    (check,) = checks_of(ci)
+    assert (check["status"], check["conclusion"]) == ("completed", "success")
+    db.expire_all()
+    assert db.scalar(select(func.count()).select_from(CheckRun)) == 1
+
+
+def test_a_run_that_keeps_moving_leaves_its_check_to_a_later_job(
+    ci_client, ci, db, run_dir, app_settings, engine, monkeypatch
+):
+    """Each time the job's turn comes the run has moved on again: rather than sending a state it never saw
+    under its turn, the job leaves the check run to a later one (each move queues one anyway)."""
+    created = announce(ci_client, run_dir, ci.oidc_token("org/evals")).json()
+    run_id = the_run(db, created["run_slug"]).id
+    take_turns = checks._take_turns
+    statuses = iter(["queued", "parsing", "queued", "parsing"])
+
+    def moving(session: Session, run: Run) -> None:
+        with Session(engine) as other:
+            other.execute(update(Run).where(Run.id == run_id).values(status=next(statuses)))
+            other.commit()
+        take_turns(session, run)
+
+    monkeypatch.setattr(checks, "_take_turns", moving)
+    job = jobs.claim(db, [jobs.GITHUB_CHECK])
+    assert process_github_job(db, app_settings, job)
+    assert checks_of(ci) == []
+    db.expire_all()
+    assert db.scalar(select(func.count()).select_from(CheckRun)) == 0
+    (later,) = db.scalars(select(Job).where(Job.kind == jobs.GITHUB_CHECK, Job.status == "queued"))
+    assert later.run_id == run_id and later.id != job.id
+
+
+def test_a_check_run_github_made_but_cosmos_never_recorded_is_used(ci_client, ci, db, run_dir, app_settings):
+    """GitHub created the check run but its answer was lost (a timeout, a worker that died before committing):
+    the retry finds it by its `external_id` instead of making a second one that stays in progress."""
+    slug = ci_upload(ci_client, run_dir, ci.oidc_token("org/evals"))
+    run = the_run(db, slug)
+    first = jobs.claim(db, [jobs.GITHUB_CHECK])
+    assert process_github_job(db, app_settings, first)
+    db.execute(delete(CheckRun))
+    db.commit()
+    run_worker(app_settings, once=True)
+    (check,) = checks_of(ci)
+    assert check["external_id"] == slug and check["conclusion"] == "success"
+    row = db.scalar(select(CheckRun).where(CheckRun.run_id == run.id))
+    assert (row.github_check_id, row.status) == (check["id"], "completed")
+
+
+def test_a_run_failed_by_the_stale_job_check_fails_its_check(ci_client, ci, db, run_dir, app_settings):
+    slug = ci_upload(ci_client, run_dir, ci.oidc_token("org/evals"))
+    assert process_github_job(db, app_settings, jobs.claim(db, [jobs.GITHUB_CHECK]))
+    (check,) = checks_of(ci)
+    assert check["status"] == "in_progress"
+    # the parse job killed its worker every time
+    db.execute(
+        update(Job)
+        .where(Job.kind == jobs.PARSE)
+        .values(status="running", attempts=jobs.MAX_ATTEMPTS, started_at=func.now() - timedelta(hours=2))
+    )
+    db.commit()
+    run_worker(app_settings, once=True)
+    assert the_run(db, slug).status == "failed"
+    (check,) = checks_of(ci)
+    assert (check["status"], check["conclusion"]) == ("completed", "failure")
+    assert check["output"]["title"] == "parse failed" and "worker died" in check["output"]["summary"]
+
+
+def test_deleting_the_project_completes_its_ci_check_runs(ci_client, ci, db, run_dir, app_settings):
+    """A required check must not stay in progress because the project went away mid-upload."""
+    created = announce(ci_client, run_dir, ci.oidc_token("org/evals")).json()
+    run_worker(app_settings, once=True)
+    (check,) = checks_of(ci)
+    assert check["status"] == "in_progress"
+    with TestClient(ci_client.app) as ada:
+        dev_login(ada, "ada", "admin")
+        assert ada.delete("/api/projects/default").status_code == 204
+    run_worker(app_settings, once=True)
+    (check,) = checks_of(ci)
+    assert (check["status"], check["conclusion"]) == ("completed", "neutral")
+    assert check["output"]["title"] == "the project was deleted"
+    # the upload cannot go on; the sweep removing it later changes nothing more
+    finish = ci_client.post(
+        f"/api/uploads/{created['run_slug']}/finish", headers=bearer(created["upload_token"])
+    )
+    assert finish.status_code in (403, 404)
+    updates = check["updates"]
+    remove_stale_uploads(db, app_settings.stale_upload_hours, utcnow() + timedelta(days=2))
+    run_worker(app_settings, once=True)
+    (check,) = checks_of(ci)
+    assert check["updates"] == updates and len(checks_of(ci)) == 1
+
+
+def test_unlinking_the_repository_mid_upload_still_completes_its_check(
+    ci_client, ci, db, run_dir, app_settings
+):
+    created = announce(ci_client, run_dir, ci.oidc_token("org/evals")).json()
+    run_worker(app_settings, once=True)
+    (check,) = checks_of(ci)
+    assert check["status"] == "in_progress"
+    db.execute(delete(ProjectRepo))
+    db.commit()
+    ci_client.post(f"/api/uploads/{created['run_slug']}/finish", headers=bearer(created["upload_token"]))
+    remove_stale_uploads(db, app_settings.stale_upload_hours, utcnow() + timedelta(days=2))
+    run_worker(app_settings, once=True)
+    (check,) = checks_of(ci)
+    # no link names the installation any more: GitHub says which one covers the repository
+    assert (check["status"], check["conclusion"]) == ("completed", "neutral")
+    assert check["output"]["title"] == "the upload was not finished"
+
+
+def test_rules_changes_and_reindexes_bring_check_runs_up_to_date(ci_client, ci, db, app_settings):
+    """The check summary comes from the run's health under its project's current rules: a change of the flag
+    severities, `cosmos health` and a reindex update it."""
+    rollback = Path(__file__).parent / "fixtures" / "rollback"
+    slug = ci_upload(ci_client, rollback, ci.oidc_token("org/evals"))
+    run_worker(app_settings, once=True)
+    (check,) = checks_of(ci)
+    assert check["conclusion"] == "neutral" and "notice" in check["output"]["title"]
+    flags = {"flags": {"rejected_ops": "ignore", "off_seat": "ignore"}}
+    with TestClient(ci_client.app) as ada:
+        dev_login(ada, "ada", "admin")
+        assert ada.put("/api/projects/default/health-rules", json=flags).status_code == 200
+        run_worker(app_settings, once=True)
+        assert the_run(db, slug).health["level"] == "clean"
+        (check,) = checks_of(ci)
+        assert (check["conclusion"], check["output"]["title"]) == ("success", "3 samples · clean")
+        assert ada.put("/api/projects/default/health-rules", json={}).status_code == 200
+    db.execute(delete(Job))  # `cosmos health --all` does it instead of the health jobs
+    db.commit()
+    assert recompute_health(app_settings) == 1
+    run_worker(app_settings, once=True)
+    (check,) = checks_of(ci)
+    assert check["conclusion"] == "neutral" and "notice" in check["output"]["title"]
+    updates = check["updates"]
+    assert reindex(app_settings) == 1
+    run_worker(app_settings, once=True)
+    (check,) = checks_of(ci)
+    assert check["updates"] == updates + 1 and check["conclusion"] == "neutral"
+
+
+def test_a_regression_rule_change_updates_the_check_runs_a_pull_request_shows(
+    ci_client, ci, db, tmp_path, app_settings
+):
+    base, head = cells(tmp_path, "base", ["baseline", "l0"]), cells(tmp_path, "head", ["baseline"])
+    ci_upload(ci_client, base, ci.oidc_token("org/evals"), {"sha": SHA})
+    run_worker(app_settings, once=True)
+    ci.add_pull("org/evals", 5, HEAD, "feature/x")
+    older = ci_upload(ci_client, head, pr_token(ci, run_id="7002"), {"sha": HEAD})
+    newer = ci_upload(ci_client, head, pr_token(ci, run_id="7003"), {"sha": HEAD})
+    run_worker(app_settings, once=True)
+    checks = {c["external_id"]: c for c in checks_of(ci)}
+    assert checks[newer]["conclusion"] == "success"
+    rules = {"regressions": [{"metric": "samples", "direction": "down", "threshold": 0, "level": "fail"}]}
+    with TestClient(ci_client.app) as ada:
+        dev_login(ada, "ada", "admin")
+        assert ada.put("/api/projects/default/health-rules", json=rules).status_code == 200
+    run_worker(app_settings, once=True)
+    checks = {c["external_id"]: c for c in checks_of(ci)}
+    # a `fail` rule on a cell this small reports a notice (too few samples to fail)
+    assert (checks[newer]["conclusion"], checks[newer]["output"]["title"]) == (
+        "neutral",
+        "1 regression vs main",
+    )
+    assert checks[older]["conclusion"] == "success"  # on a commit the PR no longer heads
+
+
+def cells(tmp: Path, name: str, conditions: list[str]) -> Path:
+    """Cells of the mock run's `mfa_rumor` scenario."""
+    dest = tmp / name
+    for condition in conditions:
+        shutil.copytree(FIXTURE / "mfa_rumor" / condition, dest / "mfa_rumor" / condition)
+        shutil.copy(FIXTURE / f"results-mfa_rumor-{condition}.json", dest)
+    return dest
+
+
+def test_runs_uploaded_without_a_name_are_compared_and_regressions_reach_people(
+    ci_client, ci, db, tmp_path, app_settings, make_user, make_token
+):
+    """Neither CI upload names its run (an ma-auto-evals manifest has no `name`): the PR's run is still
+    compared with main's, its check run names the regression, and the regression reaches the people of the
+    PR (spec 08, 8.7): whoever uploaded a run to it, and the GitHub user whose workflow uploaded it."""
+    make_user("octo")  # the workflow's actor
+    uli = make_user("uli")
+    make_user("vera", role="viewer")  # nothing to do with the PR
+    rules = {"regressions": [{"metric": "samples", "direction": "down", "threshold": 0, "level": "fail"}]}
+    with TestClient(ci_client.app) as ada:
+        dev_login(ada, "ada", "admin")
+        assert ada.put("/api/projects/default/health-rules", json=rules).status_code == 200
+    base, head = cells(tmp_path, "base", ["baseline", "l0"]), cells(tmp_path, "head", ["baseline"])
+    ci_upload(ci_client, base, ci.oidc_token("org/evals"), {"sha": SHA})
+    run_worker(app_settings, once=True)
+    ci.add_pull("org/evals", 5, HEAD, "feature/x")
+    upload(ci_client, head, {"sha": NEWER, "pr": 5}, headers=bearer(make_token(uli, scope="upload")))
+    slug = ci_upload(ci_client, head, pr_token(ci, run_id="7002"), {"sha": HEAD})
+    run_worker(app_settings, once=True)
+    run = the_run(db, slug)
+    assert run.name == f"feature/x @ {HEAD[:7]}"
+    check = next(c for c in checks_of(ci) if c["external_id"] == slug)
+    assert (check["conclusion"], check["output"]["title"]) == ("neutral", "1 regression vs main")
+    told = (
+        db.execute(
+            select(User.login)
+            .join(Notification, Notification.user_id == User.id)
+            .where(Notification.kind == "regression", Notification.payload["run_slug"].astext == slug)
+            .order_by(User.login)
+        )
+        .scalars()
+        .all()
+    )
+    assert told == ["octo", "uli"]
 
 
 def test_summarize_is_the_one_place_for_the_conclusion(db, settings):

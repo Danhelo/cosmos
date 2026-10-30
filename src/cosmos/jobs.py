@@ -11,7 +11,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import timedelta
 
-from sqlalchemy import func, select, update
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.orm import Session
 
 from cosmos.models import Job, Run
@@ -24,6 +24,8 @@ GITHUB_EVENT = "github_event"
 GITHUB_CHECK = "github_check"
 """Bring a CI run's check run and PR comment up to date (`cosmos.github_app.checks`)."""
 MAX_ATTEMPTS = 3
+RETRY_AFTER = timedelta(seconds=30)
+"""A retried job waits this long after its first attempt, ten times as long after each later one (`fail`)."""
 
 
 def enqueue(db: Session, kind: str, run_id: int | None = None) -> Job:
@@ -38,9 +40,22 @@ def enqueue(db: Session, kind: str, run_id: int | None = None) -> Job:
     return job
 
 
+def in_flight(db: Session, kind: str, run_id: int) -> bool:
+    """Whether a job of `kind` for the run is queued or running."""
+    return (
+        db.scalar(
+            select(Job.id)
+            .where(Job.kind == kind, Job.run_id == run_id, Job.status.in_(("queued", "running")))
+            .limit(1)
+        )
+        is not None
+    )
+
+
 def claim(db: Session, kinds: Sequence[str] | None = None) -> Job | None:
-    """Atomically take the oldest queued job (FOR UPDATE SKIP LOCKED) and mark it running."""
-    candidate = select(Job.id).where(Job.status == "queued").order_by(Job.id).limit(1)
+    """Atomically take the oldest queued job that is due (FOR UPDATE SKIP LOCKED) and mark it running."""
+    due = or_(Job.run_after.is_(None), Job.run_after <= func.now())
+    candidate = select(Job.id).where(Job.status == "queued", due).order_by(Job.id).limit(1)
     if kinds:
         candidate = candidate.where(Job.kind.in_(kinds))
     candidate = candidate.with_for_update(skip_locked=True).scalar_subquery()
@@ -63,7 +78,9 @@ def finish(db: Session, job_id: int) -> None:
 def fail(
     db: Session, job_id: int, error: str, *, retry: bool = False, max_attempts: int = MAX_ATTEMPTS
 ) -> bool:
-    """Record a failure. With `retry`, requeue while attempts < max_attempts. Returns True if requeued."""
+    """Record a failure. With `retry`, requeue while attempts < max_attempts, due RETRY_AFTER after the first
+    attempt and ten times as long after each later one, so a service that does not answer for a moment does
+    not use them all up at once. Returns True if requeued."""
     job = db.get(Job, job_id, populate_existing=True)
     if job is None:
         return False
@@ -71,6 +88,8 @@ def fail(
     job.status = "queued" if requeue else "failed"
     job.error = error[:10_000]
     job.finished_at = None if requeue else func.now()
+    if requeue:
+        job.run_after = func.now() + RETRY_AFTER * 10 ** max(job.attempts - 1, 0)
     db.commit()
     return requeue
 
@@ -83,6 +102,8 @@ class Stale:
     """Jobs put back in the queue."""
     failed_runs: list[int] = field(default_factory=list)
     """Runs that failed for the first time because their job kept killing its worker (to announce)."""
+    failed: list[int] = field(default_factory=list)
+    """Every run it failed, announced or not (a CI run's check run is completed)."""
 
 
 def requeue_stale(
@@ -118,6 +139,7 @@ def requeue_stale(
             continue
         if run.deleted_at is None and (run.error is None or attempts > 1):
             result.failed_runs.append(run.id)
+        result.failed.append(run.id)
         run.status, run.error = "failed", error
     requeued = db.execute(
         update(Job).where(*stale).values(status="queued").execution_options(synchronize_session=False)

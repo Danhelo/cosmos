@@ -289,8 +289,8 @@ its repositories' links stay inactive.
 `COSMOS_PUBLIC_URL` (which `cosmos upload` asks GitHub for, unless the job sets `COSMOS_OIDC_AUDIENCE` too).
 Set it only to use another audience in your workflows.
 
-**GitHub Enterprise Server:** set `COSMOS_GITHUB_URL`, `COSMOS_GITHUB_API_URL` and
-`COSMOS_OIDC_ISSUER=https://<host>/_services/token`.
+**GitHub Enterprise Server:** set `COSMOS_GITHUB_URL=https://<host>`, `COSMOS_GITHUB_API_URL=https://<host>/api/v3`
+and `COSMOS_OIDC_ISSUER=https://<host>/_services/token` (compose passes all three; empty means github.com).
 
 ### Moving from the OAuth app
 

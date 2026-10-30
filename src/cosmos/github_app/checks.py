@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from cosmos import jobs
@@ -33,6 +33,8 @@ from cosmos.models import CheckRun, ProjectRepo, Run
 log = logging.getLogger(__name__)
 
 CHECK_NAME = "cosmos"
+CHECK_LOCK = "cosmos-github-check"
+"""Names the advisory locks `github_check` jobs of one run take turns with (`_take_turns`)."""
 
 
 @dataclass(frozen=True)
@@ -71,6 +73,8 @@ def summarize(db: Session, settings: Settings, run: Run) -> CheckSummary:
 
 
 def _deleted(run: Run) -> CheckSummary:
+    if run.project.deleted_at is not None:
+        return CheckSummary("neutral", "the project was deleted", "The run's cosmos project was deleted.\n")
     if run.status == "uploading":
         return CheckSummary(
             "neutral",
@@ -87,6 +91,31 @@ def queue_check(db: Session, run: Run) -> None:
         jobs.enqueue(db, jobs.GITHUB_CHECK, run.id)
 
 
+def queue_rules_checks(db: Session, project_id: int) -> int:
+    """After the project's rules changed: queue bringing up to date the check runs its pull requests show,
+    those of the newest ready CI run of each pull request and workflow (a regression rule changes the
+    comparison without changing any run's health; a `health` job queues the check runs of the runs whose
+    health a flag change changed). Older runs' check runs are on commits their PR no longer heads. Joins the
+    caller's transaction; returns how many were queued."""
+    rows = db.execute(
+        select(Run.id, Run.source["pr"].astext, Run.source["workflow"].astext)
+        .where(
+            Run.project_id == project_id,
+            Run.deleted_at.is_(None),
+            Run.status == "ready",
+            Run.source["via"].astext == "ci",
+            Run.source["pr"].astext.is_not(None),
+        )
+        .order_by(Run.created_at.desc(), Run.id.desc())
+    )
+    newest: dict[tuple[str, str | None], int] = {}
+    for run_id, pr, workflow in rows:
+        newest.setdefault((pr, workflow), run_id)
+    for run_id in newest.values():
+        jobs.enqueue(db, jobs.GITHUB_CHECK, run_id)
+    return len(newest)
+
+
 def _run_link(db: Session, run: Run) -> ProjectRepo | None:
     repository_id = (run.source or {}).get("repository_id")
     if not isinstance(repository_id, int):
@@ -99,24 +128,150 @@ def _iso(moment: datetime) -> str:
     return moment.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def _take_turns(db: Session, run: Run) -> None:
+    """Wait for any other `github_check` job of the run to commit, and keep them waiting until this one does.
+    Two of them at once (the upload's start and its completion on two workers) would both find no check run
+    and create two. A transaction-level advisory lock: it holds nothing else, and ends with the transaction."""
+    db.execute(select(func.pg_advisory_xact_lock(func.hashtext(CHECK_LOCK), run.id)))
+
+
 def sync_check_run(db: Session, settings: Settings, run: Run) -> None:
     """Create or update the run's check run, and once it is finished the PR comment (committed). Nothing
-    happens for a run that did not come from CI, or whose repository no longer has the App. Raises
-    GitHubError or httpx.HTTPError (the job is retried)."""
+    happens for a run that did not come from CI. A check run whose project was deleted, or whose repository is
+    no longer linked to it, is still completed (`_complete_orphan`), so it does not stay in progress. Raises
+    GitHubError or httpx.HTTPError (the job is retried).
+
+    Jobs of one run take turns (`_take_turns`), and each sends the run's state as it is once its turn comes:
+    one that read the run while it was uploading and waited for the completion's job reads it again, rather
+    than putting the check run back in progress."""
     source = run.source or {}
-    link = _run_link(db, run)
-    if source.get("via") != "ci" or link is None or link.installation_id is None:
+    if source.get("via") != "ci":
+        return
+    for _ in range(3):
+        link = _run_link(db, run)
+        if link is None or link.installation_id is None:
+            _take_turns(db, run)
+            db.refresh(run)
+            _complete_orphan(db, settings, run)
+            db.commit()
+            return
+        seen = _state(run)
+        result = None
+        if run.status in ("ready", "failed") or run.deleted_at is not None:
+            # read before the turn: the summary may bring the run's health up to date, which commits
+            result = summarize(db, settings, run) if run.deleted_at is None else _deleted(run)
+        _take_turns(db, run)
+        db.refresh(run)
+        if _state(run) == seen:
+            break
+        db.rollback()  # the run moved on meanwhile: read it again
+    else:  # it kept moving: each move queued a job, and a later one sends where it ends up
+        queue_check(db, run)
+        db.commit()
         return
     prefs = repo_ci(link)
-    done = run.status in ("ready", "failed") or run.deleted_at is not None
-    result = None
-    if done:
-        result = summarize(db, settings, run) if run.deleted_at is None else _deleted(run)
     if prefs.check_run:
         _sync_check(db, settings, run, link, result)
     if result is not None and prefs.comment and isinstance(source.get("pr"), int) and run.deleted_at is None:
         upsert_comment(db, settings, run, link, source["pr"], result)
     db.commit()
+
+
+def _state(run: Run) -> tuple[str, bool]:
+    """What the check run says depends on: the run's status, and whether it is deleted."""
+    return run.status, run.deleted_at is not None
+
+
+def _orphan_summary(run: Run) -> CheckSummary:
+    if run.deleted_at is not None or run.project.deleted_at is not None:
+        return _deleted(run)
+    return CheckSummary(
+        "neutral",
+        "the repository is no longer linked",
+        "The repository was unlinked from the run's cosmos project, so cosmos no longer reports on the run.\n",
+    )
+
+
+def _complete_orphan(db: Session, settings: Settings, run: Run) -> None:
+    """Complete the in-progress check run of a run its repository's link no longer serves (the project was
+    deleted, the repository unlinked or its link made inactive), once the run is deleted or finished; a run
+    still under way is completed when it finishes or the stale-upload sweep removes it. The installation is
+    any link's of the repository (a deleted project's link keeps its installation), else the one GitHub names
+    for it. Flushes."""
+    row = db.scalar(select(CheckRun).where(CheckRun.run_id == run.id))
+    if row is None or row.status == "completed":
+        return
+    gone = run.deleted_at is not None or run.project.deleted_at is not None
+    if not gone and run.status not in ("ready", "failed"):
+        return
+    repository_id = (run.source or {}).get("repository_id")
+    other = (
+        db.scalar(
+            select(ProjectRepo)
+            .where(ProjectRepo.github_repo_id == repository_id, ProjectRepo.installation_id.is_not(None))
+            .order_by((ProjectRepo.project_id != run.project_id), ProjectRepo.id)
+            .limit(1)
+        )
+        if isinstance(repository_id, int)
+        else None
+    )
+    if other is not None and other.installation_id is not None:
+        installation_id, repo = other.installation_id, other.full_name
+    elif (found := client.repo_installation(settings, row.repo, db=db)) is not None:
+        installation_id, repo = int(found["id"]), row.repo
+    else:
+        log.info(
+            "the check run of run %s cannot be completed: the App no longer covers %s", run.slug, row.repo
+        )
+        return
+    result = _orphan_summary(run)
+    response = client.installation_call(
+        settings,
+        installation_id,
+        "PATCH",
+        f"/repos/{repo}/check-runs/{row.github_check_id}",
+        db=db,
+        json={
+            "status": "completed",
+            "conclusion": result.conclusion,
+            "completed_at": _iso(datetime.now(UTC)),
+            "output": {"title": result.title, "summary": result.summary},
+        },
+    )
+    client.expect(response, "completing the check run")
+    row.status, row.conclusion, row.updated_at = "completed", result.conclusion, datetime.now(UTC)
+    db.flush()
+
+
+def _existing_check(
+    db: Session, settings: Settings, run: Run, link: ProjectRepo, head_sha: str
+) -> int | None:
+    """The id of a check run the App made for the run earlier (found by its `external_id`) that was never
+    recorded: GitHub created it, but its answer was lost (a timeout) or the worker died before committing.
+    Creating another would leave that one in progress for good."""
+    assert link.installation_id is not None
+    response = client.installation_call(
+        settings,
+        link.installation_id,
+        "GET",
+        f"/repos/{link.full_name}/commits/{head_sha}/check-runs",
+        db=db,
+        params={"check_name": CHECK_NAME, "filter": "all", "per_page": client.PAGE_SIZE},
+    )
+    if response.status_code in (404, 422):
+        return None
+    found = client.json_of(client.expect(response, "listing the check runs"), "check runs")
+    runs = found.get("check_runs") if isinstance(found, dict) else None
+    app_id = github_credentials(settings, db).app_id
+    for check in runs if isinstance(runs, list) else []:
+        if not isinstance(check, dict) or check.get("external_id") != run.slug:
+            continue
+        app = check.get("app")
+        if isinstance(app, dict) and app.get("id") is not None and str(app.get("id")) != app_id:
+            continue
+        if isinstance(check.get("id"), int):
+            return check["id"]
+    return None
 
 
 def _sync_check(
@@ -149,17 +304,30 @@ def _sync_check(
         return  # nothing on GitHub to complete
     if row is None:
         head_sha = str((run.source or {}).get("head_sha") or "")
-        response = client.installation_call(
-            settings,
-            link.installation_id,
-            "POST",
-            f"/repos/{link.full_name}/check-runs",
-            db=db,
-            json={**body, "head_sha": head_sha},
-        )
-        data = client.json_of(client.expect(response, "creating the check run", (201, 200)), "check run")
+        check_id = _existing_check(db, settings, run, link, head_sha) if head_sha else None
+        if check_id is None:
+            response = client.installation_call(
+                settings,
+                link.installation_id,
+                "POST",
+                f"/repos/{link.full_name}/check-runs",
+                db=db,
+                json={**body, "head_sha": head_sha},
+            )
+            data = client.json_of(client.expect(response, "creating the check run", (201, 200)), "check run")
+            check_id = int(data["id"])
+        else:
+            response = client.installation_call(
+                settings,
+                link.installation_id,
+                "PATCH",
+                f"/repos/{link.full_name}/check-runs/{check_id}",
+                db=db,
+                json=body,
+            )
+            client.expect(response, "updating the check run")
         row = CheckRun(
-            run_id=run.id, repo=link.full_name, head_sha=head_sha, github_check_id=int(data["id"]), status=""
+            run_id=run.id, repo=link.full_name, head_sha=head_sha, github_check_id=check_id, status=""
         )
         db.add(row)
     else:

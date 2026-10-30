@@ -455,6 +455,21 @@ class FakeGitHub:
         parents = [{"sha": parent} for parent in self.parents.get(key, ["0" * 40])]
         return 200, {"sha": sha, "commit": {"message": self.commits.get(key, "")}, "parents": parents}
 
+    def _commit_checks(
+        self, headers: dict, query: dict, body: bytes, owner: str, name: str, sha: str
+    ) -> Reply:
+        full = self._repo_call(headers, owner, name)
+        if full is None:
+            return 404, {"message": "Not Found"}
+        found = [
+            {**run, "app": {"id": int(APP_ID), "slug": APP_SLUG}}
+            for run in self.check_runs.values()
+            if run["repo"] == full
+            and str(run.get("head_sha", "")).lower() == sha.lower()
+            and run.get("name") == query.get("check_name", run.get("name"))
+        ]
+        return 200, {"total_count": len(found), "check_runs": self._page(found, query)}
+
     def _create_check(self, headers: dict, query: dict, body: bytes, owner: str, name: str) -> Reply:
         full = self._repo_call(headers, owner, name)
         if full is None:
@@ -537,6 +552,7 @@ class FakeGitHub:
         ("GET", rf"/repos/{R}/installation", _repo_installation),
         ("GET", rf"/repos/{R}/pulls/(?P<number>\d+)", _get_pull),
         ("GET", rf"/repos/{R}/commits/(?P<sha>[0-9a-fA-F]+)", _get_commit),
+        ("GET", rf"/repos/{R}/commits/(?P<sha>[0-9a-fA-F]+)/check-runs", _commit_checks),
         ("POST", rf"/repos/{R}/check-runs", _create_check),
         ("PATCH", rf"/repos/{R}/check-runs/(?P<check>\d+)", _update_check),
         ("GET", rf"/repos/{R}/issues/(?P<number>\d+)/comments", _list_comments),

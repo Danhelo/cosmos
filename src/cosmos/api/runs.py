@@ -12,6 +12,7 @@ from sqlalchemy import Select, and_, exists, func, or_, select
 from sqlalchemy.orm import Session, joinedload
 from sqlalchemy.sql.elements import ColumnElement
 
+from cosmos import jobs
 from cosmos.api.deps import BlobStoreDep, CallerDep, DbSession, SettingsDep
 from cosmos.api.shapes import (
     MAX_LIMIT,
@@ -447,6 +448,9 @@ def restore_run(slug: str, caller: CallerDep, db: DbSession, settings: SettingsD
         # Restoring an abandoned upload counts as activity: its uploader gets a full STALE_UPLOAD_HOURS
         # to resume it before the sweep removes it again.
         run.created_at = utcnow()
+    elif run.status in ("queued", "parsing") and not jobs.in_flight(db, jobs.PARSE, run.id):
+        # Deleted before the worker parsed it: its parse job ended without parsing, so it is parsed now.
+        jobs.enqueue(db, jobs.PARSE, run.id)
     queue_check(db, run)
     db.commit()
     ensure_health(db, run)  # the rules may have changed while it was deleted (no recompute reached it)

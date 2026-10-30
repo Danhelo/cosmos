@@ -142,6 +142,28 @@ def test_server_commands_explain_the_missing_extra(tmp_path: Path, command: str)
     assert "pip install 'cosmos-evals[server]'" in result.stderr
 
 
+def test_the_spec_lists_every_server_command_and_router() -> None:
+    """SPEC.md names the server commands twice (the layout block and "v2: Distribution") and the API routers
+    once; they follow the code."""
+    spec = (Path(__file__).parent.parent / "docs" / "SPEC.md").read_text()
+    commands = sorted(
+        c.name or c.callback.__name__
+        for c in cli.app.registered_commands
+        if c.rich_help_panel == cli.SERVER_PANEL
+    )
+    distribution = re.search(r"- Server commands \(([^)]*)\) are listed", spec)
+    assert distribution is not None
+    assert sorted(re.findall(r"`([a-z-]+)`", distribution[1])) == commands
+    layout = re.search(r"server commands: (.*?)\n(?!\s+#)", spec, re.DOTALL)
+    assert layout is not None
+    assert sorted(re.findall(r"[a-z][a-z-]+", re.sub(r"\s*#\s*", " ", layout[1]))) == commands
+    routers = re.search(r"routers: (.*?)\n    deps\.py", spec, re.DOTALL)
+    assert routers is not None
+    api = Path(cli.__file__).parent / "api"
+    expected = {p.name for p in api.glob("*.py")} - {"__init__.py", "app.py", "deps.py", "shapes.py"}
+    assert set(re.findall(r"[a-z_]+\.py", routers[1])) == expected
+
+
 # --- versions -------------------------------------------------------------------------------
 
 

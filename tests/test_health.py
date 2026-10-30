@@ -71,7 +71,7 @@ def add_run(
 ) -> Run:
     """A ready run loaded from `parsed_run`, on a commit of `branch`, created `age` ago (default: later
     than every run made before it). Runs with the same `sha` share its commit, whose branch is the first
-    run's, as uploads record it."""
+    run's, as uploads record it. A `name` is the uploader's (the manifest's), as `--name` gives it."""
     commit_id = None
     if branch is not None:
         sha = sha or hashlib.sha1(slug.encode()).hexdigest()
@@ -87,7 +87,7 @@ def add_run(
         slug=slug,
         name=name,
         status="parsing",
-        manifest=manifest or {},
+        manifest={**({"name": name} if name else {}), **(manifest or {})},
         project_id=project_id,
         commit_id=commit_id,
     )
@@ -624,6 +624,24 @@ def test_auto_baseline_is_the_latest_comparable_run_on_the_default_branch(db: Se
 
     unnamed = add_run(db, inspect, "unnamed1", branch="feature/z", age=timedelta(minutes=30))
     assert auto_baseline(db, unnamed).slug == "later001"  # without a name, any name will do
+
+
+def test_runs_uploaded_without_a_name_find_their_baseline(db: Session, parsed):
+    """An upload without `--name` (an ma-auto-evals manifest has none) is named `<branch> @ <short sha>` by
+    the server; that name differs on every commit, so it is no reason to skip a baseline."""
+    inspect = parsed["inspect"]
+    main = add_run(db, inspect, "unnmain1", age=timedelta(days=2))
+    main.name = "main @ 1111111"
+    head = add_run(db, inspect, "unnhead1", branch="feature", age=timedelta(days=1))
+    head.name = "feature @ 2222222"
+    db.commit()
+    assert auto_baseline(db, head).slug == main.slug
+    picked, result = comparison(db, head)
+    assert picked.slug == main.slug and result["rows"]
+
+    # a name the uploader chose still has to match
+    named = add_run(db, inspect, "unnnamed", name="nightly", branch="feature", age=timedelta(hours=1))
+    assert auto_baseline(db, named) is None
 
 
 def test_the_default_branch_comes_from_settings_then_repos(db: Session, parsed):

@@ -28,10 +28,13 @@ src/cosmos/
   worker.py               # `cosmos worker` loop: claim job -> parse+load -> mark run ready/failed
   api/
     app.py                # create_app(settings) -> FastAPI; mounts routers + serves web/dist SPA
-    routers: auth.py, runs.py, samples.py, interventions.py, comments.py, uploads.py, tokens.py, admin.py, search.py,
-             setup.py (v2)
-  cli.py                  # Typer app `cosmos`: upload, import-drive, login, doctor; server commands: worker, migrate,
-                          # serve, reindex, create-admin, create-project, setup-code, compact, backup
+    routers: auth.py, runs.py, samples.py, interventions.py, comments.py, uploads.py, tokens.py, admin.py, search.py;
+             v2: projects.py, github.py, oauth.py, connect.py, setup.py, feedback.py, share_links.py, shared.py,
+             compare.py, previews.py, reproduce.py, highlights.py, notifications.py, saved_searches.py
+    deps.py, shapes.py    # shared dependencies (caller, db, settings) and response shapes
+  cli.py                  # Typer app `cosmos`: upload, import-drive, login, doctor; server commands: serve, worker,
+                          # migrate, reindex, health, create-admin, setup-code, create-project, github-sync, compact,
+                          # backup
 web/                      # React + Vite + TypeScript SPA, `npm run build` -> web/dist
 tests/                    # pytest; fixtures: mockrun, rollback, inspect, swarm (see "Tests")
 deploy/                   # Dockerfile, docker-compose.yml, Caddyfile, .env.example, coolify notes, backup.sh
@@ -83,7 +86,8 @@ otherwise `read:user`. Never store the GitHub token in plaintext beyond the sess
 - `interventions(id, sample_fk, branch_key, sequence, op, op_version, boundary, actor, author, agents jsonb, turn, revision, outcome, replayed bool, reason, payload jsonb, original jsonb, replacement jsonb, details jsonb)`
 - `auditor_turns(id, sample_fk, branch_key, kind enum auditor|seat, revision, boundary, agent, said text, data jsonb)`
 - `comments(id, author_id, target_type enum run|sample|branch|message, target_id text, run_id, body, created_at, edited_at, deleted_at)`
-- `jobs(id, kind text, run_id, status enum queued|running|done|failed, attempts, error, created_at, started_at, finished_at)`
+- `jobs(id, kind text, run_id, status enum queued|running|done|failed, attempts, error, created_at, started_at, finished_at, run_after)`
+  (`run_after`, v2 `0015`: a retried job is not claimed before then, see "Check runs and PR comments")
 
 ## Parse output (`cosmos.ingest.parse`) — pure dataclasses
 
@@ -341,7 +345,9 @@ Additions:
   failure once the run exists (a blob PUT or `finish` refused or cut off) ends with "run <slug> is kept: run the
   same command again to resume it". Two identical uploads at once share that run. Once that run was removed,
   the same upload creates a new run and reuses the blobs it had received. An admin restore of an `uploading`
-  run also moves `created_at` to now, so the sweep does not remove it again straight away.
+  run also moves `created_at` to now, so the sweep does not remove it again straight away. A run deleted
+  before the worker parsed it (its parse job ends without parsing) is still `queued` when restored: the
+  restore queues a parse job unless one is queued or running.
 - **HTTP hardening**: `TrustedHostMiddleware` accepts only the `PUBLIC_URL` host, `localhost`, `127.0.0.1`
   and `COSMOS_ALLOWED_HOSTS` (400 otherwise). Cookie-authenticated POST/PUT/PATCH/DELETE must carry a
   same-origin `Origin` (or, without one, `Sec-Fetch-Site: same-origin|none`), else 403; bearer-token calls
@@ -1012,8 +1018,9 @@ so a PR shows "2 regressions vs main" instead of a bare link.
 - **Baseline** (`auto_baseline`): `?base=<slug>` names one (same project, ready, not deleted, not the run
   itself), or `auto`: the latest ready run of the project, created before the head, whose branch (its own,
   from its manifest, else its commit's: a commit row keeps the branch of the first run uploaded at that sha) is
-  a default branch, with the same `name` when the head has one, sharing at least one
-  (scenario, condition) with the head. Default branches: the project's `settings.default_branch`, else its
+  a default branch, with the same `name` when the head's uploader chose one (the manifest's `name`: `--name`,
+  the action's `name`; the `<branch> @ <short sha>` the server names a run uploaded without one differs on
+  every commit, so it filters nothing), sharing at least one (scenario, condition) with the head. Default branches: the project's `settings.default_branch`, else its
   active linked repos' default branches, else `main` and `master`. None found: no comparison.
 - **Rows**: one per (scenario, condition) of either run, sorted; each has `cells`, one per metric, in this
   order: `samples`, `dirty_rate` (share of dirty samples), `score.<scorer>` (a numeric value's mean;
@@ -1177,9 +1184,10 @@ group, or one error at a time); "Include page details" off sends `{}`. Keys, all
 
 - `path` (kept only when it is a path of this site: it starts with one `/`, never `//` or `/\`, and has no
   backslash, whitespace or control character, so the inbox's link to the page cannot lead to another site),
-  `query`, `hash` (only a message permalink `#msg-N`); `project` (the `/p/<slug>` of the page, or on run and
-  sample pages the run's project), `run` (slug), `sample` (id), `branch`, `message` (seq) and `tab` on run and
-  sample pages;
+  `query`, `hash` (only a message permalink: `#msg-N`, or `#msg-N-M` from a range link); `project` (the
+  `/p/<slug>` of the page, or on run and sample pages the run's project), `run` (slug), `sample` (id), `branch`,
+  `message` (seq; the first of a range), `message_to` (the last seq of a range) and `tab` on run and sample
+  pages;
 - `app_version` (`VITE_COSMOS_VERSION` baked into the build: the build arg, else `git rev-parse --short HEAD`
   at build time; a 40-hex sha is shortened to 7) and `server_version` (`version` of `/api/me`);
 - `user_agent`, `viewport {width, height}`, `pixel_ratio`, `theme` (`light` or `dark` as shown);
@@ -1494,8 +1502,8 @@ setup that registers the GitHub App, and versions the CLI and server compare.
   `cosmos-evals[server]` serves the pages. The server serves `COSMOS_WEB_DIST`, else `web/dist` of the working
   directory or the checkout, else the package's `cosmos/web`; with none of them the API works, every page is a
   404, and `cosmos serve` prints a warning saying so.
-- Server commands (`serve`, `worker`, `migrate`, `reindex`, `create-admin`, `create-project`, `setup-code`,
-  `compact`, `backup`) are listed under "Server commands" in `--help`. Without the extra they exit 1 with
+- Server commands (`serve`, `worker`, `migrate`, `reindex`, `health`, `create-admin`, `setup-code`,
+  `create-project`, `github-sync`, `compact`, `backup`) are listed under "Server commands" in `--help`. Without the extra they exit 1 with
   ``error: `cosmos <command>` is a server command, and this install has no server (missing ...): pip install
   'cosmos-evals[server]'`` instead of an import error.
 - `cosmos --version` prints `cosmos <version>`. The CLI sends `User-Agent: cosmos-cli/<version>`.
@@ -1879,7 +1887,25 @@ it would ask for a token.
   one, and restoring one queue it too: a deleted run's check run completes `neutral`, "the upload was not
   finished" for a run still `uploading`, else "the run was deleted" (none is created for a run that never had
   one); a restored run's shows its state again. Token uploads get none. `github_check` jobs are retried, like
-  parse jobs, when GitHub does not answer.
+  parse jobs, when GitHub does not answer: a retry waits 30 seconds after the first attempt and 5 minutes
+  after the second (`jobs.run_after`), so a moment's outage does not use up every attempt.
+- A run whose parse job the worker's stale-job check fails (it killed MAX_ATTEMPTS workers) queues it too
+  ("parse failed"). So do a reindex of a ready CI run, and a `health` job or `cosmos health` that changes a
+  CI run's health; when a project's rules change (`PUT .../health-rules`, or `settings.health` in a `PATCH`),
+  the check runs a pull request shows are queued as well: those of the newest ready CI run of each pull request
+  and workflow (a regression rule changes the comparison without changing any run's health).
+- One check run per cosmos run: `github_check` jobs of a run take turns (a transaction-level advisory lock),
+  and each reads the run again once its turn comes, so the upload's start job that waited for the
+  completion's does not put the check run back in progress. A job that finds the run moved on at each of three
+  turns sends nothing and queues another job, which sends where the run ends up. Before creating a check run
+  the job looks for one
+  the App made for the run earlier (`GET /repos/{repo}/commits/{sha}/check-runs`, matched by `external_id`):
+  GitHub may have created it while its answer was lost or the worker died before recording it.
+- A check run is completed even when the run's repository link no longer serves it: when the project is
+  deleted (`DELETE /api/projects/{slug}` queues the check runs still in progress; "the project was deleted"),
+  or the repository was unlinked or its link made inactive ("the repository is no longer linked" once the run
+  finishes; "the upload was not finished" when the sweep removes it). The installation is any link's of the
+  repository (a deleted project's link keeps its installation), else the one GitHub names for it.
 - `cosmos.github_app.checks.summarize(db, settings, run)` is the one place for the conclusion, title and
   summary, and it reads them from `cosmos.health.check_summary` ("v2: Run health"), which brings the run's
   health up to its project's rules first: `failure` when the run failed to parse ("parse failed", the
@@ -2025,8 +2051,11 @@ only that project's.
   time: not on a reindex or a retry that succeeds later, and also when the worker's stale-job check fails it
   after its job killed MAX_ATTEMPTS workers; `{run_slug, run_name, status, samples, error}`);
   `highlight_confirmed` (`{highlight_id, confirmed_by, sample_id, where, tags}`); `saved_search`
-  (`{search_id, name, run_slug, run_name, hits, mode}`); `regression` (spec 06: a run you uploaded, when it is
-  first ready, has `fail` or `notice` regressions against its auto baseline, `cosmos.health.comparison`;
+  (`{search_id, name, run_slug, run_name, hits, mode}`); `regression` (spec 06 and 8.7: a run you uploaded, or
+  a run on a pull request you uploaded to (another live run of the project whose commit has that `pr` is yours),
+  or a CI run your push started (`source.actor`, matched to your login), when it is first ready, has `fail` or
+  `notice` regressions against its auto baseline, `cosmos.health.comparison`,
+  `notifications.regression_recipients`;
   `{run_slug, run_name, summary, conclusion, regressions, base_slug}`, `summary` like `2 regressions vs main
   (1 failing): dirty_rate 0 → 0.333 in arithmetic / alpha`, linking `/runs/<slug>/compare`; a comparison that
   fails is logged and the run is still announced); `feedback_status` (spec 07: a site admin changed the status
@@ -2034,7 +2063,12 @@ only that project's.
   of your report as `title`, linking `/settings/feedback`; installed by `create_app` through
   `cosmos.feedback.set_status_notifier`). Never the author of the comment or the confirmation, and only people
   who can open the project. CI bot users (`<owner>/<repo>[ci]`, spec 02) get no notifications and no email:
-  `notify` records nothing for them, so a CI upload's run is announced to the chat webhook only.
+  `notify` records nothing for them, so a CI upload's `run_ready` goes to the chat webhook only (its
+  regressions reach the people of its pull request and its actor, above). A run of a deleted project is
+  not announced at all (`run_finished` and the worker's `after_run` check the project): a deleted project's
+  runs disappeared with it, so the worker does not parse one still queued, and `cosmos reindex` and `cosmos
+  health` leave them alone. A run is announced once even when two parse jobs load it at once (a reindex queued
+  while the first parse ran): whether it is first ready, or first failed, is read under the run's row lock.
 - **Project chat webhook**: `settings.notify_webhook_url` (https, `^https://[^\s/@]+/\S*$`, ≤500), set and
   seen by project admins only (others read `null`). When a run is first ready or failed the worker POSTs
   `{"text": ...}` (`{"content": ...}` to Discord) with `cosmos: run <name> is ready (<n> samples, <health
@@ -2326,3 +2360,31 @@ titles once it has loaded. `index.html` itself is never served as a file.
 
 Migration `0014_comment_ranges` adds the enum value (no data change, no reindex). Nothing to configure: link
 previews use `COSMOS_PUBLIC_URL`'s host.
+
+## v2: Cross-feature review fixes
+
+Changes to the sections above, from a review of the specs working together:
+
+- **Baseline**: the auto baseline matches names only when the head's uploader chose one ("Comparison"), so
+  runs uploaded without `--name` (ma-auto-evals manifests have none) get a baseline, regressions, regression
+  notifications and "N regressions vs main" check runs.
+- **Restore**: restoring a run deleted before the worker parsed it queues its parse job again ("Uploads").
+- **Check runs**: one per run (jobs take turns, a lost one is found by `external_id`); completed when the
+  stale-job check fails the run, when the project is deleted or the repository unlinked; brought up to date by
+  reindexes, health changes and rules changes; retries wait (`jobs.run_after`). See "Check runs and PR
+  comments".
+- **Announcements**: once per run under concurrent parses; none for a deleted project's runs, which are no
+  longer parsed, reindexed or recomputed; regressions reach the people of a run's pull request and the CI
+  run's actor ("Notifications").
+- **Feedback**: a range permalink (`#msg-12-18`) is kept, with `message_to` ("v2: Feedback").
+- **Web**: per-project roles decide the Delete control on comments and the Pin button (`lib/projects.ts`
+  `canDeleteComment`, `canPin`); every address a share link does not reach shows "This page is not part of
+  the shared link" (`inShareScope`; a run link's samples are checked by the server, whose 404 shows the way
+  back); the project gate no longer replaces a project page's title; the mock keeps a request's or new
+  project's `installation_id`.
+- **Configuration**: `deploy/docker-compose.yml` and `deploy/.env.example` pass `COSMOS_GITHUB_URL` and
+  `COSMOS_GITHUB_API_URL` (GitHub Enterprise Server); empty means github.com. `tests/test_github_app.py`
+  checks that every setting reaches the container.
+
+Deploy: migration `0015_job_retry_after` adds `jobs.run_after` (the container runs it before `serve` and
+`worker`). Nothing needs a reindex: baselines and check summaries are computed when read.

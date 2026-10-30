@@ -40,7 +40,8 @@ Project rules (`settings.health`) can change any flag's severity to `dirty`, `no
 ## Comparison
 
 - **Baseline**: given explicitly (`?base=<slug>`), or `auto`: the latest `ready` run in the same project whose
-  commit is on the project's default branch, with the same `name` (when the run has one) and at least one shared
+  commit is on the project's default branch, with the same `name` (when the run's uploader chose one: the
+  manifest's `name`, not the `<branch> @ <sha>` the server gives an unnamed run) and at least one shared
   (scenario, condition), created before this run. None found: no comparison.
 - **Rows**: one per (scenario, condition) present in either run: samples, dirty rate, each numeric score's mean
   (numeric values, and numeric fields inside dict values, keyed `scorer.field`), each `metrics` key's mean,

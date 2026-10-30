@@ -92,8 +92,9 @@ def _app_path(value: Any) -> str | None:
 
 
 def _message_hash(value: Any) -> str | None:
-    """Only a message permalink (`#msg-N`) is kept of the page's hash."""
-    return value if isinstance(value, str) and re.fullmatch(r"#msg-\d{1,9}", value) else None
+    """Only a message permalink is kept of the page's hash: one message (`#msg-N`) or a range of them
+    (`#msg-N-M`, docs/specs/08-researcher-ux.md 8.1)."""
+    return value if isinstance(value, str) and re.fullmatch(r"#msg-\d{1,9}(?:-\d{1,9})?", value) else None
 
 
 def _ratio(value: Any) -> float | None:
@@ -153,6 +154,9 @@ class FeedbackContext(BaseModel):
     sample: Whole = None
     branch: Annotated[str | None, cut_to(200)] = None
     message: Whole = None
+    """The message's seq; the first one of a range."""
+    message_to: Whole = None
+    """The last message's seq, when the page shows a range of them."""
     tab: Annotated[str | None, cut_to(40)] = None
     app_version: Annotated[str | None, cut_to(80)] = None
     server_version: Annotated[str | None, cut_to(80)] = None

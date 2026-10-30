@@ -1,7 +1,8 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { api, type Comment } from "../api";
-import { useAsync, useMe, useReader, useShare } from "../hooks";
+import { useAsync, useCurrentProject, useMe, useReader, useShare } from "../hooks";
 import { formatDate, timeAgo } from "../lib/format";
+import { canDeleteComment } from "../lib/projects";
 import { Async } from "./States";
 
 export interface CommentListProps {
@@ -15,6 +16,7 @@ export interface CommentListProps {
 /** Comments in posting order. Bodies are plain text; their authors and admins may delete them. */
 export function CommentList({ items, onChanged, empty = "No comments yet.", onEmptied }: CommentListProps) {
   const me = useMe();
+  const current = useCurrentProject().slug;
   const [error, setError] = useState<string>();
   const listRef = useRef<HTMLOListElement>(null);
   // After a delete, focus moves to the comment that took the deleted one's place (else the one before).
@@ -57,7 +59,7 @@ export function CommentList({ items, onChanged, empty = "No comments yet.", onEm
                   {timeAgo(c.created_at)}
                   {c.edited_at ? " (edited)" : ""}
                 </time>
-                {me && (me.login === c.author.login || me.role === "admin") ? (
+                {canDeleteComment(me, c.author.login, c.project ?? current) ? (
                   <button type="button" className="btn btn-ghost btn-small push" onClick={() => remove(c.id, i)} aria-label={`Delete comment by ${c.author.login}`}>
                     Delete
                   </button>

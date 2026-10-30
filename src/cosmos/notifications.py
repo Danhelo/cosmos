@@ -47,6 +47,7 @@ from cosmos.models import (
     NOTIFICATION_CHANNELS,
     NOTIFICATION_KINDS,
     Comment,
+    Commit,
     Feedback,
     Message,
     Notification,
@@ -323,7 +324,10 @@ def run_finished(db: Session, settings: Settings, run: Run) -> Notification | No
     `notice` regressions notify its uploader too (kind `regression`, linking the comparison), and the chat
     message names the run's health and the regressions. Comparing commits (the result is cached), so it runs
     before anything is recorded; the rest flushes and the caller commits. Returns the `run_ready`
-    notification."""
+    notification. A run of a deleted project is not announced (it disappeared with the project)."""
+    project = db.get(Project, run.project_id)
+    if project is None or project.deleted_at is not None:
+        return None
     regressed = run_regressions(db, run) if run.status == "ready" else None
     lines = (run.error or "").strip().splitlines()
     payload = {
@@ -337,11 +341,12 @@ def run_finished(db: Session, settings: Settings, run: Run) -> Notification | No
     uploader = db.get(User, run.uploader_id) if run.uploader_id is not None else None
     if uploader is not None and can_open(db, settings, uploader, run.project_id):
         row = notify(db, uploader.id, run.project_id, "run_ready", payload, run_path(run.slug))
-        if regressed is not None:
-            base, result = regressed
+    if regressed is not None:
+        base, result = regressed
+        for user in regression_recipients(db, settings, run):
             notify(
                 db,
-                uploader.id,
+                user.id,
                 run.project_id,
                 "regression",
                 {
@@ -354,13 +359,37 @@ def run_finished(db: Session, settings: Settings, run: Run) -> Notification | No
                 },
                 f"{run_path(run.slug)}/compare",
             )
-    project = db.get(Project, run.project_id)
-    if project is not None:
-        health = (run.health or {}).get("level") if run.status == "ready" else None
-        if regressed is not None:
-            health = "; ".join(filter(None, [health, regression_summary(*regressed)]))
-        post_webhook(project, run_webhook_text(settings, run, health))
+    health = (run.health or {}).get("level") if run.status == "ready" else None
+    if regressed is not None:
+        health = "; ".join(filter(None, [health, regression_summary(*regressed)]))
+    post_webhook(project, run_webhook_text(settings, run, health))
     return row
+
+
+def regression_recipients(db: Session, settings: Settings, run: Run) -> list[User]:
+    """Who hears of a run's regressions (docs/specs/08-researcher-ux.md, 8.7: "a run on a PR you uploaded
+    to"): its uploader, whoever uploaded another run of the project on its pull request (its commit's `pr`),
+    and for a CI run the GitHub user whose workflow run uploaded it (`source.actor`, the login cosmos knows
+    them by). Only people who can open the project; a CI bot user gets nothing (`notify`)."""
+    ids: list[int] = [run.uploader_id] if run.uploader_id is not None else []
+    pr = run.commit.pr if run.commit is not None else None
+    if pr is not None:
+        ids += db.scalars(
+            select(Run.uploader_id)
+            .join(Commit, Commit.id == Run.commit_id)
+            .where(
+                Run.project_id == run.project_id,
+                Run.deleted_at.is_(None),
+                Run.uploader_id.is_not(None),
+                Commit.pr == pr,
+            )
+            .distinct()
+        )
+    source = run.source or {}
+    if source.get("via") == "ci" and isinstance(actor := source.get("actor"), str) and actor:
+        ids += db.scalars(select(User.id).where(func.lower(User.login) == actor.lower()))
+    users = [db.get(User, user_id) for user_id in sorted(set(ids))]
+    return [user for user in users if user is not None and can_open(db, settings, user, run.project_id)]
 
 
 def run_regressions(db: Session, run: Run) -> tuple[Run, dict[str, Any]] | None:

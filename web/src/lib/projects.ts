@@ -30,6 +30,17 @@ export function roleIn(me: Me | undefined, slug: string | undefined): Role | nul
   return me.projects.find((p) => p.slug === slug)?.role ?? null;
 }
 
+/** Whether `me` may delete a comment of `project`: its author, or an admin of that project (site admins are
+ * admins of every project). Not `me.role`, the highest role anywhere: the server checks the project's. */
+export function canDeleteComment(me: Me | undefined, author: string, project: string | undefined): boolean {
+  return !!me && (me.login === author || hasRole(roleIn(me, project), "admin"));
+}
+
+/** Whether `me` may pin and unpin runs of `project` (uploader there, or more). */
+export function canPin(me: Me | undefined, project: string | undefined): boolean {
+  return hasRole(roleIn(me, project), "uploader");
+}
+
 /** `/p/<slug><rest>`; `rest` starts with `/` or `?` (or is empty). */
 export function projectPath(slug: string, rest = ""): string {
   return `/p/${encodeURIComponent(slug)}${rest}`;

@@ -956,13 +956,16 @@ export interface ClientError {
 export interface FeedbackContext {
   path?: string;
   query?: string;
-  /** Only a message permalink (`#msg-N`). */
+  /** Only a message permalink (`#msg-N`, or `#msg-N-M` for a range). */
   hash?: string;
   project?: string;
   run?: string;
   sample?: number;
   branch?: string;
+  /** The message's seq; the first one of a range. */
   message?: number;
+  /** The last message's seq, when the page shows a range. */
+  message_to?: number;
   tab?: string;
   app_version?: string;
   server_version?: string;

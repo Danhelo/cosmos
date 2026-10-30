@@ -67,12 +67,15 @@ export function headline(body: string, limit = 80): string {
  */
 const APP_PATH = /^\/(?![/\\])[^\\\s\u0000-\u001f\u007f]*$/;
 
+/** A message permalink: one message (`#msg-12`) or a range of them (`#msg-12-18`). No other hash is kept. */
+const MESSAGE_HASH = /^#msg-(\d{1,9})(?:-(\d{1,9}))?$/;
+
 /** The page a report was sent from, as an in-app link (`undefined` when it is not one of cosmos' paths). */
 export function pageLink(context: FeedbackContext): string | undefined {
   const path = context.path;
   if (!path || !APP_PATH.test(path)) return undefined;
   const query = context.query?.startsWith("?") ? context.query : "";
-  const hash = context.hash && /^#msg-\d{1,9}$/.test(context.hash) ? context.hash : "";
+  const hash = context.hash && MESSAGE_HASH.test(context.hash) ? context.hash : "";
   return `${path}${query}${hash}`;
 }
 
@@ -205,7 +208,7 @@ export function pageContext(location: PageLocation, project?: string, facts: Pag
   const params = new URLSearchParams(search);
   const context: FeedbackContext = { path: pathname };
   if (search && search !== "?") context.query = cut(search, 2000);
-  const anchor = /^#msg-(\d{1,9})$/.exec(hash);
+  const anchor = MESSAGE_HASH.exec(hash);
   if (anchor) context.hash = hash;
 
   const inProject = /^\/p\/([^/]+)/.exec(pathname);
@@ -220,7 +223,11 @@ export function pageContext(location: PageLocation, project?: string, facts: Pag
     const branch = params.get("branch");
     if (branch) context.branch = branch;
     context.tab = params.get("tab") ?? "transcript";
-    if (anchor) context.message = Number(anchor[1]);
+    if (anchor) {
+      const ends = [Number(anchor[1]), Number(anchor[2] ?? anchor[1])];
+      context.message = Math.min(...ends);
+      if (ends[0] !== ends[1]) context.message_to = Math.max(...ends);
+    }
   }
   return context;
 }
@@ -288,7 +295,8 @@ export function contextParts(context: FeedbackContext): ContextPart[] {
     context.run && `run ${context.run}`,
     context.sample !== undefined && `sample ${context.sample}`,
     context.branch,
-    context.message !== undefined && `message #${context.message}`,
+    context.message !== undefined &&
+      (context.message_to !== undefined ? `messages #${context.message}–${context.message_to}` : `message #${context.message}`),
     context.tab && `${context.tab} tab`,
   ].filter(Boolean) as string[];
   if (where.length) parts.push({ key: "where", label: "Looking at", value: where.join(" · ") });

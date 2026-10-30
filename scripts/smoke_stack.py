@@ -55,15 +55,22 @@ FIXTURES = Path(__file__).resolve().parent.parent / "tests" / "fixtures"
 RUN_SUMMARY = {
     "slug", "project", "name", "status", "pr", "sha", "short_sha", "branch", "uploader", "created_at",
     "ready_at", "pinned", "scenarios", "conditions", "samples", "interventions", "bytes", "url", "adapters",
-    "layout", "health", "source",
+    "layout", "health", "source", "warning_count", "stalled",
+}  # fmt: skip
+RUN_DETAIL = RUN_SUMMARY | {
+    "manifest", "files", "samples", "error", "warnings", "findings", "deleted_at", "reindex_error",
+}  # fmt: skip
+ADMIN_STATS = {
+    "runs", "blobs_bytes", "disk", "projected_months_to_warn", "per_run", "per_project", "warn_pct", "refuse_pct",
 }  # fmt: skip
 CI_SOURCE = {"via", "repository", "workflow", "run_id", "run_attempt", "actor", "event", "pr", "url"}
 SAMPLE_SUMMARY = {
     "id", "project", "scenario", "condition", "epoch", "sample_id", "task", "error", "branches",
-    "interventions", "adapters", "facets", "limit_hit", "health",
+    "interventions", "adapters", "facets", "limit_hit", "health", "run_slug",
 }  # fmt: skip
 SAMPLE_DETAIL = SAMPLE_SUMMARY | {
-    "agents", "models", "scores", "results", "branches", "panels", "metrics", "store_keys",
+    "agents", "models", "scores", "results", "branches", "panels", "metrics", "store_keys", "eval_file",
+    "compacted", "seat", "timelines",
 }  # fmt: skip
 SWARM_MEMBERS = ["react-1", "react-2", "react-3"]
 BRANCH_SUMMARY = {
@@ -71,11 +78,11 @@ BRANCH_SUMMARY = {
 }  # fmt: skip
 MESSAGE = {
     "id", "seq", "kind", "role", "agent", "channel", "sender", "recipients", "author", "content",
-    "tool_calls", "tool_call_id", "revision",
+    "tool_calls", "tool_call_id", "revision", "source_id", "rewrites",
 }  # fmt: skip
 INTERVENTION = {
-    "id", "branch_key", "sequence", "op", "boundary", "actor", "author", "agents", "turn", "revision",
-    "outcome", "replayed", "reason", "payload", "original", "replacement", "details", "off_seat",
+    "id", "branch_key", "sequence", "op", "op_version", "boundary", "actor", "author", "agents", "turn",
+    "revision", "outcome", "replayed", "reason", "payload", "original", "replacement", "details", "off_seat",
 }  # fmt: skip
 AUDITOR_TURN = {"id", "branch_key", "kind", "revision", "boundary", "agent", "said", "data"}
 SEARCH_HIT = {
@@ -137,7 +144,8 @@ SERVER_METADATA = {
     "issuer", "authorization_endpoint", "token_endpoint", "revocation_endpoint", "registration_endpoint",
     "response_types_supported", "grant_types_supported", "code_challenge_methods_supported",
     "token_endpoint_auth_methods_supported", "scopes_supported", "client_id_metadata_document_supported",
-    "authorization_response_iss_parameter_supported",
+    "authorization_response_iss_parameter_supported", "response_modes_supported",
+    "revocation_endpoint_auth_methods_supported", "service_documentation",
 }  # fmt: skip
 CONSENT = {
     "client", "redirect_uri", "redirect_host", "loopback", "loopback_only", "scopes", "projects", "resource",
@@ -1006,7 +1014,7 @@ def check_share_links(
     shared_run = f"/api/shared/{run_token}"
     r = anon.get(f"{shared_run}/runs/{roll_slug}")
     smoke.status(r, 200, "a run link opens its run")
-    smoke.shape(r.json(), RUN_SUMMARY | {"manifest", "files", "samples", "error"}, "shared RunDetail")
+    smoke.shape(r.json(), RUN_DETAIL, "shared RunDetail")
     smoke.check(
         (r.json().get("health") or {}).get("level") in HEALTH_LEVELS,
         "a shared run carries its health",
@@ -1505,7 +1513,7 @@ def main() -> int:
         smoke.check(expect in slugs if expect else not found, f"GET /api/runs {params}", sorted(slugs))
 
     detail = admin.get(f"/api/runs/{mock['slug']}").json()
-    smoke.shape(detail, RUN_SUMMARY | {"manifest", "files", "samples", "error"}, "RunDetail")
+    smoke.shape(detail, RUN_DETAIL, "RunDetail")
     smoke.shapes(detail["files"], {"path", "kind", "size"}, "RunDetail.files")
     smoke.shapes(detail["samples"], SAMPLE_SUMMARY, "SampleSummary")
     smoke.check(len(detail["files"]) == 37, "mockrun has 37 files", len(detail["files"]))
@@ -1687,7 +1695,7 @@ def main() -> int:
     smoke.check({"items", "total", "facets"} <= audit.keys(), "interventions shape")
     smoke.shapes(
         audit["items"],
-        INTERVENTION | {"run_slug", "project", "sample_id", "scenario", "condition", "epoch"},
+        INTERVENTION | {"run_slug", "project", "sample_id", "scenario", "condition", "epoch", "seat"},
         "Intervention row",
     )
     smoke.check({"op", "outcome"} <= audit["facets"].keys(), "facets op/outcome", audit["facets"].keys())
@@ -1867,7 +1875,7 @@ def main() -> int:
     stats = admin.get("/api/admin/stats").json()
     smoke.shape(
         stats,
-        {"runs", "blobs_bytes", "disk", "projected_months_to_warn", "per_run", "per_project"},
+        ADMIN_STATS,
         "admin stats",
     )
     smoke.shape(stats["disk"], {"total", "used", "free", "pct"}, "admin stats disk")
@@ -2596,7 +2604,7 @@ def check_inspect_ingest(smoke: Smoke, admin: httpx.Client, viewer: httpx.Client
     if not smoke.check(bool(found) and bool(swarms), "the inspect and swarm fixture runs are ready"):
         return
     inspect = admin.get(f"/api/runs/{found[-1]['slug']}").json()
-    smoke.shape(inspect, RUN_SUMMARY | {"manifest", "files", "samples", "error"}, "RunDetail (Inspect)")
+    smoke.shape(inspect, RUN_DETAIL, "RunDetail (Inspect)")
     smoke.check(
         inspect["layout"] == "inspect" and inspect["adapters"] == {},
         "eval set: layout inspect, no adapters",

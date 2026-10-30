@@ -1,12 +1,12 @@
-import { useMemo } from "react";
-import { Link, Navigate, Outlet, Route, Routes } from "react-router-dom";
+import { useMemo, type ReactElement } from "react";
+import { Link, Navigate, Outlet, Route, Routes, useLocation } from "react-router-dom";
 import { api, ApiError, type SharedInfo } from "../api";
 import { Brand, ThemeToggle } from "../components/Layout";
 import { ShortcutsProvider } from "../components/Shortcuts";
 import { Loading } from "../components/States";
 import { ShareContext, useAsync, useDocumentTitle, useShare, type Share } from "../hooks";
 import { formatDate } from "../lib/format";
-import { landingPath, shareTargetLabel } from "../lib/share";
+import { inShareScope, landingPath, shareTargetLabel } from "../lib/share";
 import { RunPage } from "./RunPage";
 import { SamplePage } from "./SamplePage";
 
@@ -122,6 +122,14 @@ function OutsideLink() {
   );
 }
 
+/** `page` when the link reaches the address (`inShareScope`: another run, another sample or another branch
+ * than the link's is outside it), else the page that says so. */
+function InScope({ page }: { page: ReactElement }) {
+  const share = useShare();
+  const { pathname, search } = useLocation();
+  return share && inShareScope(share.info, `${pathname}${search}`) ? page : <OutsideLink />;
+}
+
 /**
  * The app on `/s/<token>/...` (the router's basename): what one share link shows to anyone holding it, with
  * the run and sample pages in their read-only mode. It never asks who is signed in.
@@ -153,8 +161,8 @@ export function SharedApp({ token }: { token: string }) {
       <Routes>
         <Route element={<SharedLayout />}>
           <Route index element={<Navigate to={landing} replace />} />
-          <Route path="runs/:slug" element={share.info.target_type === "run" ? <RunPage /> : <OutsideLink />} />
-          <Route path="samples/:id" element={<SamplePage />} />
+          <Route path="runs/:slug" element={<InScope page={<RunPage />} />} />
+          <Route path="samples/:id" element={<InScope page={<SamplePage />} />} />
           <Route path="*" element={<OutsideLink />} />
         </Route>
       </Routes>

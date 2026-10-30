@@ -81,10 +81,26 @@ def test_fail_with_retry(db: Session):
     run = make_run(db, "aaaaaaaa")
     job_id = jobs.enqueue(db, jobs.PARSE, run.id).id
     db.commit()
+    other = jobs.enqueue(db, jobs.PARSE, make_run(db, "bbbbbbbb").id).id
+    db.commit()
+    waits = []
     for attempt in range(1, jobs.MAX_ATTEMPTS + 1):
-        assert jobs.claim(db).attempts == attempt
+        assert jobs.claim(db, [jobs.PARSE]).id == job_id
+        assert db.get(Job, job_id).attempts == attempt
         requeued = jobs.fail(db, job_id, "boom", retry=True)
         assert requeued is (attempt < jobs.MAX_ATTEMPTS)
+        if requeued:
+            # the retry waits: the next claim takes another job, or none
+            waits.append(
+                db.scalar(select(text("extract(epoch from run_after - now())")).where(Job.id == job_id))
+            )
+            db.commit()
+            if attempt == 1:
+                assert jobs.claim(db).id == other
+            assert jobs.claim(db) is None  # not due yet
+            db.execute(update(Job).where(Job.id == job_id).values(run_after=text("now()")))
+            db.commit()
+    assert [round(float(wait)) for wait in waits] == [30, 300]
     job = db.get(Job, job_id, populate_existing=True)
     assert job.status == "failed" and job.error == "boom" and job.finished_at is not None
     assert jobs.claim(db) is None
@@ -125,7 +141,7 @@ def test_requeue_stale_gives_up_on_a_job_that_keeps_killing_its_worker(db: Sessi
         if attempt < jobs.MAX_ATTEMPTS:
             assert stale == jobs.Stale(2, [])
     # the run that never was ready fails, to be announced; the ready one keeps its rows
-    assert stale == jobs.Stale(0, [queued.id])
+    assert stale == jobs.Stale(0, [queued.id], [queued.id])
     assert jobs.claim(db) is None
     failed = db.scalars(select(Job).where(Job.id.in_(ids)).execution_options(populate_existing=True)).all()
     assert {(j.status, j.attempts) for j in failed} == {("failed", jobs.MAX_ATTEMPTS)}

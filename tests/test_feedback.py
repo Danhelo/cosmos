@@ -214,6 +214,15 @@ def test_hash_other_than_a_message_and_bad_values_are_dropped():
     }
 
 
+def test_a_range_permalink_is_kept():
+    """A report sent from a range link (`#msg-12-18`, spec 08's range permalinks) keeps the range, so the
+    inbox opens the selection the reporter was looking at."""
+    context = FeedbackContext.model_validate({"hash": "#msg-12-18", "message": 12, "message_to": 18})
+    assert context.stored() == {"hash": "#msg-12-18", "message": 12, "message_to": 18}
+    for bad in ("#msg-12-", "#msg-12-18-20", "#msg--3", "#msg-1234567890-2"):
+        assert FeedbackContext.model_validate({"hash": bad}).stored() == {}, bad
+
+
 def test_a_project_the_reporter_cannot_open_is_not_linked(
     uploader_client: TestClient, make_project, db: Session
 ):

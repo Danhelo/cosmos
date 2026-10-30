@@ -26,17 +26,20 @@ from cosmos.config import Settings
 from cosmos.db import DbSession
 from cosmos.github import GitHubError, RepoAccess, TokenRefused, repo_access
 from cosmos.github_app import client, installations
+from cosmos.github_app.checks import queue_check, queue_rules_checks
 from cosmos.github_app.credentials import auth_mode, github_credentials, install_url
 from cosmos.github_app.installations import RepoCI, repo_ci
 from cosmos.health.rules import HealthRules, rules_json
 from cosmos.health.store import queue_project_health
 from cosmos.models import (
+    CheckRun,
     Project,
     ProjectInvite,
     ProjectMember,
     ProjectRepo,
     ProjectRequest,
     ProjectRoleOverride,
+    Run,
     User,
 )
 from cosmos.projects import (
@@ -504,6 +507,7 @@ def patch_project(
             rederive_repo_roles(db, project)
         if prefs.health != before.health:
             queue_project_health(db, project.id)
+            queue_rules_checks(db, project.id)
         if prefs.sharing.max_days is not None:
             # the cap applies to the links the project has, not only to new ones
             cap_links(db, project.id, prefs.sharing.max_days)
@@ -521,20 +525,30 @@ def get_health_rules(slug: str, caller: CallerDep) -> dict:
 @router.put("/api/projects/{slug}/health-rules")
 def put_health_rules(slug: str, rules: HealthRules, caller: CallerDep, db: DbSession) -> dict:
     """Replace the rules (project admins): flags left out keep their default severity, `regressions` null
-    or left out means the default rules. Queues a recompute of every ready run's health."""
+    or left out means the default rules. Queues a recompute of every ready run's health, and of the check runs
+    pull requests show."""
     project = caller.project(slug, "admin")
     prefs = project_settings(project).model_copy(update={"health": rules})
     project.settings = prefs.model_dump()
     queued = queue_project_health(db, project.id)
+    queue_rules_checks(db, project.id)
     db.commit()
     return {**rules_json(rules), "recomputing": queued}
 
 
 @router.delete("/api/projects/{slug}", status_code=204)
 def delete_project(slug: str, caller: SiteAdmin, db: DbSession) -> Response:
-    """Soft delete: the project and its runs disappear at once and are purged after 30 days."""
+    """Soft delete: the project and its runs disappear at once and are purged after 30 days. The check runs
+    of its CI runs still in progress are completed ("the project was deleted"), so they do not block a PR."""
     project = caller.project(slug, "admin")
     project.deleted_at = utcnow()
+    in_progress = db.scalars(
+        select(Run)
+        .join(CheckRun, CheckRun.run_id == Run.id)
+        .where(Run.project_id == project.id, CheckRun.status != "completed")
+    )
+    for run in in_progress:
+        queue_check(db, run)
     db.commit()
     return Response(status_code=204)
 

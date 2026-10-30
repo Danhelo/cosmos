@@ -21,8 +21,8 @@ created_at, updated_at)`.
 
 Collected in the browser, shown to the user before sending, each part removable:
 
-- `path` and `query` of the page (no hash beyond `#msg-N`), the project, run slug, sample id, branch, message seq
-  and tab when on those pages;
+- `path` and `query` of the page (no hash beyond `#msg-N`, or `#msg-N-M` from a range link), the project, run
+  slug, sample id, branch, message seq (and the last seq of a range) and tab when on those pages;
 - app version (git sha baked into the build as `VITE_COSMOS_VERSION`) and server version (from `/api/me`);
 - user agent, viewport size, device pixel ratio, theme;
 - the last 5 client errors: messages and the first stack frame of `window.onerror` / `unhandledrejection` and of

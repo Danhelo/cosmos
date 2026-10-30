@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import uuid
 from datetime import timedelta
+from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 import pytest
@@ -213,11 +214,33 @@ def test_empty_variables_mean_the_defaults(monkeypatch):
     monkeypatch.setenv("COSMOS_GITHUB_AUTH", "")
     monkeypatch.setenv("COSMOS_GITHUB_APP_PRIVATE_KEY_FILE", " ")
     monkeypatch.setenv("COSMOS_OIDC_ISSUER", "")
+    monkeypatch.setenv("COSMOS_GITHUB_URL", "")
+    monkeypatch.setenv("COSMOS_GITHUB_API_URL", " ")
     loaded = Settings()
     assert loaded.github_auth is None and loaded.github_app_private_key_file is None
     assert loaded.oidc_issuer == "https://token.actions.githubusercontent.com"
+    assert (loaded.github_url, loaded.github_api_url) == ("https://github.com", "https://api.github.com")
     monkeypatch.setenv("COSMOS_GITHUB_AUTH", "oauth")
-    assert Settings().github_auth == "oauth"
+    monkeypatch.setenv("COSMOS_GITHUB_URL", "https://ghe.example/")
+    monkeypatch.setenv("COSMOS_GITHUB_API_URL", "https://ghe.example/api/v3")
+    loaded = Settings()
+    assert loaded.github_auth == "oauth"
+    assert (loaded.github_url, loaded.github_api_url) == ("https://ghe.example", "https://ghe.example/api/v3")
+
+
+DEPLOY = Path(__file__).parent.parent / "deploy"
+NOT_DEPLOYED = {"COSMOS_WEB_DIST", "COSMOS_SESSION_DAYS"}
+"""Settings the deploy files leave out: the image sets the first; the second keeps its default."""
+
+
+def test_every_setting_reaches_the_container():
+    """Compose passes only the variables its `environment:` lists, so a setting missing there cannot be set
+    from deploy/.env (GitHub Enterprise Server's URLs once were)."""
+    compose = (DEPLOY / "docker-compose.yml").read_text()
+    example = (DEPLOY / ".env.example").read_text()
+    names = {f"COSMOS_{name.upper()}" for name in Settings.model_fields} - NOT_DEPLOYED
+    assert sorted(n for n in names if f"\n    {n}: " not in compose) == []
+    assert sorted(n for n in names if f"{n}=" not in example) == []
 
 
 def test_an_unreadable_app_key_stops_the_start_not_every_request(make_app, app_settings, world, db, tmp_path):
