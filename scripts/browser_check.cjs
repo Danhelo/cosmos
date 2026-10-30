@@ -242,6 +242,10 @@ async function sharedViews(browser, ids, timings, config) {
     await settle(page, "main h1");
     await page.locator(".grid-table .sample-chip, main .sample-chip").first().waitFor({ timeout: 10000 });
     await readOnly(page, runAllowed, "shared run");
+    // its health is shared; the comparison (another run), the rules and feedback are not
+    await page.locator("section.health-panel").waitFor({ timeout: 10000 });
+    if (await page.locator(".health-actions, main a[href*='/compare'], main a[href*='/settings/']").count()) throw new Error("the shared run links to the comparison or the health rules");
+    if (await page.locator(".feedback-button, .fb-dialog").count()) throw new Error("a shared page offers feedback");
     await page.screenshot({ path: path.join(OUT, `shared-run-${name}.png`), fullPage: true });
     await page.locator(".sample-chip").first().click();
     await page.waitForURL((url) => url.pathname.startsWith(`${runBase}/samples/`), { timeout: 10000 });
@@ -251,7 +255,7 @@ async function sharedViews(browser, ids, timings, config) {
 
     // Outside the scope: the app says so (on an unwatched page: those 404s are expected).
     const outside = await context.newPage();
-    for (const url of [`${base}/runs/${ids.roll}`, `${base}/samples/${ids.mockSample}`, `${base}/p/${ids.project}`]) {
+    for (const url of [`${base}/runs/${ids.roll}`, `${base}/samples/${ids.mockSample}`, `${base}/p/${ids.project}`, `${runBase}/runs/${ids.roll}/compare`]) {
       await outside.goto(`${BASE}${url}`);
       await outside.getByRole("link", { name: /^(Open what was shared|Back to what was shared)$/ }).waitFor({ timeout: 10000 });
       if (await outside.locator("[id^=msg-], .grid-table").count()) throw new Error(`the sample link shows ${url}`);

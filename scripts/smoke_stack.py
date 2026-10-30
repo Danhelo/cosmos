@@ -788,6 +788,17 @@ def check_share_links(
     r = anon.get(f"{shared_run}/runs/{roll_slug}")
     smoke.status(r, 200, "a run link opens its run")
     smoke.shape(r.json(), RUN_SUMMARY | {"manifest", "files", "samples", "error"}, "shared RunDetail")
+    smoke.check(
+        (r.json().get("health") or {}).get("level") in HEALTH_LEVELS,
+        "a shared run carries its health",
+        r.json().get("health"),
+    )
+    for base in ("auto", mock_slug):
+        smoke.status(
+            anon.get(f"{shared_run}/runs/{roll_slug}/compare", params={"base": base}),
+            404,
+            f"a run link does not share the comparison (base={base})",
+        )
     r = anon.get(f"{shared_run}/runs/{roll_slug}/files/{eval_path}")
     smoke.check(r.status_code == 200 and r.content[:2] == b"PK", "a run link with files serves its .eval")
     smoke.status(anon.get(f"{shared_run}/samples/{plain['id']}"), 200, "a run link opens the run's samples")

@@ -17,7 +17,7 @@ from pathlib import Path
 
 import pytest
 from conftest import _truncate, dev_login, upload
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 from sqlalchemy import Engine, create_engine, func, select, text, update
 from sqlalchemy.engine import make_url
@@ -25,10 +25,12 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
 from cosmos import migrations
+from cosmos.api import runs as runs_api
 from cosmos.api.app import create_app
 from cosmos.config import Settings
 from cosmos.ingest.load import compact_samples
 from cosmos.models import Message, Run, Sample, ShareLink
+from cosmos.projects import ShareScope, share_caller
 from cosmos.scan import scan_text
 from cosmos.sharing import (
     GONE,
@@ -456,6 +458,85 @@ def test_run_link_reaches_the_run_and_its_samples(world: World):
     assert shared(world, token, "/search", q="x").status_code == 404
     assert shared(world, token, "/interventions").status_code == 404
     assert shared(world, token, "/projects/default").status_code == 404
+
+
+def test_shared_health_but_no_comparison(world: World):
+    """A shared run and sample carry their health (levels and flag counts); the comparison with a baseline
+    is another run, which the link does not reach, so it is not shared."""
+    token = world.share(target_type="run", target_id=world.run)["token"]
+    run = ok(shared(world, token, f"/runs/{world.run}"))
+    assert run["health"]["level"] in ("clean", "notice", "dirty")
+    assert sum(run["health"]["samples"].values()) == 3
+    assert all(sample["health"]["level"] for sample in run["samples"])
+    sample = ok(shared(world, token, f"/samples/{world.sample}"))
+    assert sample["health"]["level"] in ("clean", "notice", "dirty")
+    for base in ("auto", world.other_run):
+        assert shared(world, token, f"/runs/{world.run}/compare", base=base).status_code == 404
+
+    # the comparison itself refuses a baseline the caller's link does not reach (other_run's auto baseline
+    # is `run` while they share a name and `run`'s branch is the default one)
+    with world.db() as db:
+        names = dict(
+            db.execute(select(Run.slug, Run.name).where(Run.slug.in_([world.run, world.other_run]))).all()
+        )
+        db.execute(update(Run).where(Run.slug == world.other_run).values(name=names[world.run]))
+        db.commit()
+    boss = world.boss
+    assert (
+        boss.patch("/api/projects/default", json={"settings": {"default_branch": "one"}}).status_code == 200
+    )
+    try:
+        member = ok(world.anna.get(f"/api/runs/{world.other_run}/compare"))
+        assert member["base"]["slug"] == world.run
+        with world.db() as db:
+            head = db.scalar(select(Run).where(Run.slug == world.other_run))
+            assert head is not None
+            caller = share_caller(head.project, ShareScope(link_id=0, run_id=head.id))
+            for base in ("auto", world.run):
+                with pytest.raises(HTTPException) as refused:
+                    runs_api.compare_run(world.other_run, caller, db, world.settings, base=base)
+                assert refused.value.status_code == 404
+    finally:
+        reset = boss.patch("/api/projects/default", json={"settings": {"default_branch": None}})
+        assert reset.status_code == 200
+        with world.db() as db:
+            db.execute(update(Run).where(Run.slug == world.other_run).values(name=names[world.other_run]))
+            db.commit()
+
+
+def test_share_tokens_are_no_credential(world: World):
+    """A share token opens its shared endpoints only: not /mcp, the OAuth consent, the health rules,
+    feedback, or any write of the API."""
+    made = world.share(target_type="run", target_id=world.run, include_comments=True)
+    bearer = {"Authorization": f"Bearer {made['token']}"}
+    comment = {"target_type": "run", "target_id": world.run, "body": "hi"}
+    for method, path, body in (
+        ("POST", "/mcp", {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}),
+        ("GET", "/api/oauth/consent?request=x", None),
+        ("POST", "/api/oauth/consent", {"request": "x", "approve": True}),
+        ("GET", "/api/projects/default/health-rules", None),
+        ("PUT", "/api/projects/default/health-rules", {"flags": {}}),
+        ("POST", "/api/feedback", {"kind": "bug", "body": "broken", "context": {}}),
+        ("GET", "/api/feedback/mine", None),
+        ("POST", "/api/comments", comment),
+        ("POST", f"/api/runs/{world.run}/pin", None),
+        ("DELETE", f"/api/runs/{world.run}", None),
+        ("POST", "/api/share-links", {"target_type": "run", "target_id": world.run}),
+        ("DELETE", f"/api/share-links/{made['id']}", None),
+        ("PATCH", "/api/projects/default", {"settings": {"sharing": {"enabled": False}}}),
+    ):
+        response = world.anon.request(method, path, json=body, headers=bearer)
+        assert response.status_code == 401, (method, path, response.status_code)
+    # the shared endpoints are reads: a write through them is not routed
+    for method, path in (
+        ("POST", "/comments"),
+        ("DELETE", "/comments/1"),
+        ("PUT", f"/runs/{world.run}"),
+        ("POST", f"/runs/{world.run}/pin"),
+    ):
+        response = world.anon.request(method, f"/api/shared/{made['token']}{path}", json=comment)
+        assert response.status_code in (404, 405), (method, path, response.status_code)
+    ok(shared(world, made["token"]))
 
 
 def test_sample_link_reaches_one_sample(world: World):
