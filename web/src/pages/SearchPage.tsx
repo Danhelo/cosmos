@@ -7,6 +7,7 @@ import { DebouncedInput } from "../components/DebouncedInput";
 import { Feedback, useAction } from "../components/Forms";
 import { Pager } from "../components/Pager";
 import { Async, Empty } from "../components/States";
+import { PageHeader } from "../components/ui";
 import { useAsync, useDismiss, useDocumentTitle, useMe } from "../hooks";
 import { headlineParts, highlightParts, snippet, type Part } from "../lib/highlight";
 import { plural } from "../lib/format";
@@ -238,7 +239,7 @@ export function SearchPage() {
   const offset = Number(params.get("offset") ?? 0);
   const q = query.q ?? "";
   const events = query.mode === "events";
-  useDocumentTitle(q ? `Search: ${q}` : `Search · ${projectName}`);
+  useDocumentTitle(q ? `Search: ${q}` : "Search", [projectName]);
   const [draft, setDraft] = useState(q);
   useEffect(() => setDraft(q), [q]);
   const saved = useAsync(() => api.savedSearches(project), [project]);
@@ -259,21 +260,20 @@ export function SearchPage() {
   const setMode = (mode: "messages" | "events") => setParams(paramsFromQuery({ ...query, mode }));
   const current = saved.data?.items.find((s) => sameQuery(s, query));
   return (
-    <div className="page page-narrow">
-      <div className="page-head">
-        <div>
-          <p className="crumbs">{projectName}</p>
-          <h1>Search</h1>
-        </div>
-        <div className="segmented" role="radiogroup" aria-label="Search in">
-          <button type="button" role="radio" aria-checked={!events} className={!events ? "active" : ""} onClick={() => setMode("messages")}>
-            Messages
-          </button>
-          <button type="button" role="radio" aria-checked={events} className={events ? "active" : ""} onClick={() => setMode("events")}>
-            Interventions
-          </button>
-        </div>
-      </div>
+    <div className="page page-reading">
+      <PageHeader
+        title="Search"
+        actions={
+          <div className="segmented" role="radiogroup" aria-label="Search in">
+            <button type="button" role="radio" aria-checked={!events} className={!events ? "active" : ""} onClick={() => setMode("messages")}>
+              Messages
+            </button>
+            <button type="button" role="radio" aria-checked={events} className={events ? "active" : ""} onClick={() => setMode("events")}>
+              Interventions
+            </button>
+          </div>
+        }
+      />
       {/* the save form is its own form: forms must not nest */}
       <div className="filters search-form">
         <form className="search-box" role="search" onSubmit={submit}>

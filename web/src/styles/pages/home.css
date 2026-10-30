@@ -28,7 +28,7 @@
 .project-card:hover {
   text-decoration: none;
   border-color: var(--border-strong);
-  box-shadow: 0 6px 18px rgb(16 24 40 / 10%);
+  box-shadow: var(--shadow-pop);
   transform: translateY(-1px);
 }
 .project-card-current {

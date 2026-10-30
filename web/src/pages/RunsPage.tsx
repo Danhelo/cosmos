@@ -6,6 +6,7 @@ import { Command } from "../components/Command";
 import { DebouncedInput } from "../components/DebouncedInput";
 import { Pager } from "../components/Pager";
 import { Async, Empty } from "../components/States";
+import { PageHeader } from "../components/ui";
 import { useUrlFilters } from "../components/useUrlFilters";
 import { useAsync, useDocumentTitle, useMediaQuery, useMe } from "../hooks";
 import { adapterBadges, adapterLabel, ADAPTER_ORDER, gridLabels } from "../lib/adapters";
@@ -175,7 +176,7 @@ export function RunsPage() {
   const { project = "" } = useParams();
   const me = useMe();
   const projectName = me?.projects.find((p) => p.slug === project)?.name ?? project;
-  useDocumentTitle(`Runs · ${projectName}`);
+  useDocumentTitle("Runs", [projectName]);
   const [filters, set] = useUrlFilters(KEYS);
   const offset = Number(filters.offset ?? 0);
   const pr = normalizePr(filters.pr);
@@ -193,18 +194,17 @@ export function RunsPage() {
         <PrList key={project} project={project} pr={pr ?? undefined} onSelect={(next) => set({ pr: next, sha: undefined })} />
         {pr ? <CommitList project={project} pr={pr} sha={filters.sha} onSelect={(sha) => set({ sha })} /> : null}
       </aside>
-      <section className="content" aria-labelledby="runs-heading">
-        <div className="page-head">
-          <div>
-          <p className="crumbs">{projectName}</p>
-          <h1 id="runs-heading">
-            Runs
-            {pr ? <span className="muted"> · PR #{pr}</span> : null}
-            {filters.sha ? <span className="muted mono"> · {filters.sha.slice(0, 7)}</span> : null}
-          </h1>
-          </div>
-          {runs.data ? <span className="muted small">{runs.data.total} total</span> : null}
-        </div>
+      <section className="content" aria-label="Runs">
+        <PageHeader
+          title={
+            <>
+              Runs
+              {pr ? <span className="muted"> · PR #{pr}</span> : null}
+              {filters.sha ? <span className="muted mono"> · {filters.sha.slice(0, 7)}</span> : null}
+            </>
+          }
+          meta={runs.data ? [`${runs.data.total} total`] : undefined}
+        />
         {pr === null ? (
           <div className="notice notice-warn" role="status">
             “{filters.pr}” is not a PR number, so it is ignored.{" "}

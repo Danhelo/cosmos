@@ -3,6 +3,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import { api, type ConsentDetails } from "../api";
 import { ProjectAvatar, RoleBadge } from "../components/Projects";
 import { Async, Empty } from "../components/States";
+import { Avatar } from "../components/ui";
 import { useAsync, useDocumentTitle } from "../hooks";
 
 function Consent({ details, requestToken }: { details: ConsentDetails; requestToken: string }) {
@@ -42,6 +43,13 @@ function Consent({ details, requestToken }: { details: ConsentDetails; requestTo
         </div>
       </div>
 
+      <p className="consent-who small">
+        <Avatar kind="user" login={details.user.login} src={details.user.avatar_url} size={20} />
+        <span>
+          Signed in as <strong>{details.user.name ?? details.user.login}</strong>
+          {details.user.name ? <span className="mono muted"> {details.user.login}</span> : null}
+        </span>
+      </p>
       <p className="consent-redirect">
         After you answer, your browser goes to <strong className="mono">{details.redirect_host}</strong>.
       </p>
@@ -106,7 +114,7 @@ export function ConsentPage() {
   const requestToken = params.get("request") ?? "";
   const details = useAsync(() => (requestToken ? api.consent(requestToken) : Promise.resolve(undefined)), [requestToken]);
   return (
-    <div className="page consent-page">
+    <div className="page page-form consent-page">
       {requestToken ? (
         <Async state={details} rows={6}>
           {(data) => (data ? <Consent details={data} requestToken={requestToken} /> : null)}

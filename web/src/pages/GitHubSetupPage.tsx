@@ -4,10 +4,12 @@ import { api, type InstallationSetup, type SetupRepo } from "../api";
 import { Feedback, useAction } from "../components/Forms";
 import { RepoIcon } from "../components/Projects";
 import { Async, Empty } from "../components/States";
-import { useAsync, useDocumentTitle, useReloadMe } from "../hooks";
+import { ButtonLink, buttonClass, EmptyState, Icon, PageHeader, type Crumb } from "../components/ui";
+import { useAsync, useDocumentTitle, useMe, useReloadMe } from "../hooks";
 import { plural } from "../lib/format";
 import { MAX_LINK_REPOS, firstChoice, linkable, newProjectLink } from "../lib/github";
-import { projectPath } from "../lib/projects";
+import { isSiteAdmin, projectPath } from "../lib/projects";
+import { ADMIN_CRUMB } from "../lib/shell";
 
 function RepoRow({ repo, checked, disabled, onToggle }: { repo: SetupRepo; checked: boolean; disabled: boolean; onToggle: (on: boolean) => void }) {
   const id = `setup-${repo.full_name}`;
@@ -43,8 +45,14 @@ function RepoRow({ repo, checked, disabled, onToggle }: { repo: SetupRepo; check
   );
 }
 
+/** Where the page sits: a section of site admin for site admins; after the projects for everyone else. */
+function useSetupCrumbs(): Crumb[] {
+  return isSiteAdmin(useMe()) ? [ADMIN_CRUMB] : [{ label: "Projects", to: "/" }];
+}
+
 function Setup({ setup, action, reload }: { setup: InstallationSetup; action: string | null; reload: () => void }) {
   const reloadMe = useReloadMe();
+  const crumbs = useSetupCrumbs();
   const { installation, repos, projects } = setup;
   const open = linkable(repos);
   const [chosen, setChosen] = useState<string[]>(() => firstChoice(repos));
@@ -74,23 +82,22 @@ function Setup({ setup, action, reload }: { setup: InstallationSetup; action: st
 
   return (
     <>
-      <div className="page-head">
-        <div>
-          <p className="crumbs">
-            <Link to="/">Projects</Link> / GitHub App
-          </p>
-          <h1>{action === "update" ? "GitHub App updated" : "GitHub App installed"}</h1>
-          <p className="muted small head-sub">
-            On <strong>{installation.account_login}</strong> ({installation.account_type === "Organization" ? "organization" : "account"}) ·{" "}
-            {installation.target_repos === "all" ? "all repositories" : "selected repositories"}
-          </p>
-        </div>
-        <div className="head-actions">
-          <a className="btn btn-small" href={installation.manage_url} target="_blank" rel="noopener noreferrer">
+      <PageHeader
+        crumbs={[...crumbs, { label: "GitHub App" }]}
+        title={action === "update" ? "GitHub App updated" : "GitHub App installed"}
+        meta={[
+          <>
+            On <strong>{installation.account_login}</strong> ({installation.account_type === "Organization" ? "organization" : "account"})
+          </>,
+          installation.target_repos === "all" ? "all repositories" : "selected repositories",
+        ]}
+        actions={
+          <a className={buttonClass({ size: "sm" })} href={installation.manage_url} target="_blank" rel="noopener noreferrer">
+            <Icon name="external" size={14} />
             Change repositories on GitHub
           </a>
-        </div>
-      </div>
+        }
+      />
       <div className="setup-body">
         {installation.suspended ? (
           <div className="notice notice-warn" role="status">
@@ -209,22 +216,30 @@ export function GitHubSetupPage() {
   const [params] = useSearchParams();
   const id = Number(params.get("installation_id"));
   const valid = Number.isInteger(id) && id > 0;
-  useDocumentTitle("GitHub App");
+  const admin = isSiteAdmin(useMe());
+  const crumbs = useSetupCrumbs();
+  useDocumentTitle("GitHub App", admin ? [ADMIN_CRUMB] : []);
   const setup = useAsync(() => (valid ? api.githubInstallation(id) : Promise.resolve(undefined)), [id, valid]);
-  return (
-    <div className="page page-narrow">
-      {valid ? (
-        <Async state={setup} rows={6}>
-          {(data) => (data ? <Setup setup={data} action={params.get("setup_action")} reload={setup.reload} /> : null)}
-        </Async>
-      ) : (
-        <Empty title="No installation given.">
-          <p>GitHub opens this page after you install the cosmos GitHub App, with the installation in its address.</p>
-          <p>
-            <Link to="/">See your projects</Link>
-          </p>
-        </Empty>
-      )}
-    </div>
+  // The page sits in the site admin shell or a reading page (App.tsx), which give it its frame.
+  return valid ? (
+    <Async state={setup} rows={6}>
+      {(data) => (data ? <Setup setup={data} action={params.get("setup_action")} reload={setup.reload} /> : null)}
+    </Async>
+  ) : (
+    <>
+      <PageHeader crumbs={[...crumbs, { label: "GitHub App" }]} title="GitHub App" />
+      <EmptyState
+        variant="page"
+        icon="git-branch"
+        title="No installation given."
+        action={
+          <ButtonLink to={admin ? "/admin/server" : "/"} size="sm">
+            {admin ? "Set up the App under Server" : "See your projects"}
+          </ButtonLink>
+        }
+      >
+        GitHub opens this page after you install the cosmos GitHub App, with the installation in its address.
+      </EmptyState>
+    </>
   );
 }

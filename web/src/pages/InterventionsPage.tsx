@@ -4,6 +4,7 @@ import { AuthorChip, OutcomeBadge } from "../components/Badges";
 import { DebouncedInput } from "../components/DebouncedInput";
 import { Pager } from "../components/Pager";
 import { Async, Empty } from "../components/States";
+import { PageHeader } from "../components/ui";
 import { useUrlFilters } from "../components/useUrlFilters";
 import { useAsync, useDocumentTitle, useMe, useMediaQuery } from "../hooks";
 import { activeCount, normalizePr, toggleValue, type Filters } from "../lib/filters";
@@ -128,7 +129,7 @@ export function InterventionsPage() {
   const { project = "" } = useParams();
   const me = useMe();
   const projectName = me?.projects.find((p) => p.slug === project)?.name ?? project;
-  useDocumentTitle(`Interventions · ${projectName}`);
+  useDocumentTitle("Interventions", [projectName]);
   const [filters, set] = useUrlFilters(KEYS);
   const offset = Number(filters.offset ?? 0);
   const pr = normalizePr(filters.pr);
@@ -153,13 +154,7 @@ export function InterventionsPage() {
         </details>
       </aside>
       <section className="content" aria-labelledby="audit-heading">
-        <div className="page-head">
-          <div>
-            <p className="crumbs">{projectName}</p>
-            <h1 id="audit-heading">Interventions</h1>
-          </div>
-          {audit.data ? <span className="muted small">{plural(audit.data.total, "record")}</span> : null}
-        </div>
+        <PageHeader title={<span id="audit-heading">Interventions</span>} meta={audit.data ? [plural(audit.data.total, "record")] : undefined} />
         <div className="filters" role="group" aria-label="Filter interventions">
           {TEXT_FILTERS.map((f) => (
             <DebouncedInput

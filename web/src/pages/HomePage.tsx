@@ -3,6 +3,7 @@ import { Link, Navigate, useSearchParams } from "react-router-dom";
 import { api, type ProjectRequest, type ProjectSummary } from "../api";
 import { ProjectAvatar, RequestStatusBadge, RoleBadge } from "../components/Projects";
 import { Async, Empty, Loading } from "../components/States";
+import { ButtonLink, PageHeader } from "../components/ui";
 import { useAsync, useCurrentProject, useDocumentTitle, useMe } from "../hooks";
 import { formatBytes, formatDate, plural, timeAgo } from "../lib/format";
 import { isSiteAdmin, loadSeenRequests, projectPath, recentRequests, saveSeenRequests, unseenDecisions } from "../lib/projects";
@@ -79,7 +80,7 @@ function NoProjects({ requests, fresh }: { requests: ProjectRequest[]; fresh: Re
   const me = useMe()!;
   const canAsk = me.project_creation !== "admin" || isSiteAdmin(me);
   return (
-    <div className="page page-narrow">
+    <div className="page page-form-wide">
       <div className="hero">
         <svg viewBox="0 0 48 48" width="44" height="44" aria-hidden="true" className="hero-mark">
           <circle cx="24" cy="24" r="17" fill="none" stroke="currentColor" strokeWidth="2.5" />
@@ -106,9 +107,9 @@ function NoProjects({ requests, fresh }: { requests: ProjectRequest[]; fresh: Re
                 <p className="small muted">
                   {me.project_creation === "open" ? "Create a project for your team; it is ready at once." : "Ask for a project for your team; a site admin approves it."}
                 </p>
-                <Link to="/projects/new" className="btn btn-primary btn-small">
+                <ButtonLink to="/projects/new" variant="primary" size="sm">
                   {me.project_creation === "open" ? "Create a project" : "Request a project"}
-                </Link>
+                </ButtonLink>
               </>
             ) : (
               <p className="small muted">On this server only site admins create projects. Ask one to set it up.</p>
@@ -122,8 +123,8 @@ function NoProjects({ requests, fresh }: { requests: ProjectRequest[]; fresh: Re
 }
 
 export function HomePage() {
-  useDocumentTitle("Projects");
   const me = useMe();
+  useDocumentTitle("Projects");
   const { slug } = useCurrentProject();
   const [params] = useSearchParams();
   const projects = useAsync(() => api.projects(), []);
@@ -147,24 +148,17 @@ export function HomePage() {
   }
   return (
     <div className="page">
-      <div className="page-head">
-        <div>
-          <h1>Projects</h1>
-          <p className="muted small">{plural(me.projects.length, "project")} you can open</p>
-        </div>
-        <div className="head-actions">
-          {isSiteAdmin(me) ? (
-            <Link to="/admin/projects" className="btn btn-small">
-              Manage projects
-            </Link>
-          ) : null}
-          {me.project_creation !== "admin" || isSiteAdmin(me) ? (
-            <Link to="/projects/new" className="btn btn-small btn-primary">
-              {isSiteAdmin(me) ? "New project" : "Request a project"}
-            </Link>
-          ) : null}
-        </div>
-      </div>
+      <PageHeader
+        title="Projects"
+        meta={[`${plural(me.projects.length, "project")} you can open`]}
+        actions={
+          me.project_creation !== "admin" || isSiteAdmin(me) ? (
+            <ButtonLink to="/projects/new" variant="primary" size="sm" icon="plus">
+              New project…
+            </ButtonLink>
+          ) : null
+        }
+      />
       <RequestNews requests={mine} fresh={fresh} />
       <Async state={projects} rows={4}>
         {({ items }) =>
