@@ -4118,11 +4118,13 @@ def check_reading_tools(
     name, run_project = projects[first], projects[roll_detail["project"]]
     for path, want in (
         (f"/runs/{slug}", f"{run_title} · {run_project}"),
-        (f"/samples/{l1}", "release_team / l1 / epoch 1"),
+        # a sample and two compared transcripts name where they sit: the run, the project
+        (f"/samples/{l1}", f"release_team / l1 / epoch 1 · {run_title} · {run_project}"),
         (
             f"/compare?a={l1}&b={plain}:branch-0",
-            "release_team / l1 / epoch 1 vs release_team / plain / epoch 1",
+            f"release_team / l1 / epoch 1 vs release_team / plain / epoch 1 · {run_project}",
         ),
+        ("/compare", "Compare transcripts"),
         (f"/runs/{slug}/compare", f"Compare runs · {run_title} · {run_project}"),
         (f"/p/{first}", f"Runs · {name}"),
         (f"/p/{first}/interventions", f"Interventions · {name}"),
