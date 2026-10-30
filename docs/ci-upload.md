@@ -109,17 +109,21 @@ What cosmos checks, so a workflow cannot upload where it should not:
 - its repository (by numeric id, so a renamed or re-created repository does not count) is linked to a
   project, with the App installed and **Uploads from Actions** on; otherwise 403 "this repository is not set
   up for cosmos uploads";
-- the run's commit is the workflow's: the pushed commit or, for a pull request, the PR's head commit
-  (GitHub's temporary merge commit is resolved to it). The PR number and branch come from GitHub, not from
-  the run's manifest. A run whose `manifest.json` names another commit is refused (422), so check out the PR
-  head as above, because `experiments.run` records the checked-out commit;
+- the run's commit is the workflow's: the pushed commit or, for a pull request, the PR head commit GitHub's
+  temporary merge commit was made of (its second parent), so a push to the PR while the workflow runs does
+  not refuse the upload, and the check run goes on the commit the workflow tested. The PR number and branch
+  come from GitHub, not from the run's manifest, and replace what an earlier upload of the same commit said.
+  A run whose `manifest.json` names another commit is refused (422), so check out the PR head as above,
+  because `experiments.run` records the checked-out commit;
 - blob uploads and `finish` come from the same workflow run.
 
 The run page shows where the run came from ("Via: GitHub Actions · cosmos #1234", linked to the workflow
-run).
+run). If the workflow stops before the upload finishes, the `cosmos` check run stays in progress until the
+server removes the abandoned upload (after `COSMOS_STALE_UPLOAD_HOURS`), then completes as neutral; deleting a
+CI run completes its check run the same way.
 
 Pull requests from forks get no OIDC token: the upload step prints a notice and skips without failing the
-job. Uploading fork PRs is not supported.
+job (when no cosmos token is configured, or with `--github-oidc`). Uploading fork PRs is not supported.
 
 ## With an upload token
 

@@ -762,7 +762,11 @@ both modes.
 `COSMOS_SECRET_KEY` is required when `GITHUB_APP_ID` is set, as with a client id. Every reader of these
 secrets goes through `cosmos.github_app.credentials.github_credentials(settings, db=None)`: the `db` argument
 is where credentials stored by the App manifest flow ([10](specs/10-distribution.md)) would be read, with the
-environment winning.
+environment winning. It reads no file: the key file is read when the App signs its JWT. `cosmos serve` (the
+app factory) and `cosmos worker` check the key once at startup (`check_credentials`) and refuse to start,
+naming the variable, when it cannot be read or is not an RSA private key; the login mode
+(`credentials.auth_mode`) and the stored-token encryption never read it. A key file that disappears later
+fails only the App's own calls (as GitHub not answering).
 
 ### Database (`0007_github_app`)
 
@@ -797,8 +801,11 @@ environment winning.
 - `cosmos.auth.user_token` refreshes an App token that expires within 5 minutes before any GitHub call made
   with it (the access re-check, linking a repo, a request, the setup page). One request refreshes (the user row
   is locked) and the new pair is committed at once, since GitHub retires the old refresh token. A refused
-  refresh, or an expired refresh token, forgets the tokens and revokes the user's sessions: the next request is
-  401 "log in with GitHub again". GitHub not answering changes nothing, and a later request tries again.
+  refresh, or an expired refresh token, forgets the tokens. Then, as with a missing token: a user who holds
+  repo-based memberships (and dev login is off) loses their sessions and the request is 401 "log in with
+  GitHub again"; site admins and members only by invite keep theirs. A call that needs the token answers on its
+  own: linking a repo or a project request 422 "sign in with GitHub again ...", the setup page 401. GitHub not
+  answering changes nothing, and a later request tries again.
 - `/auth/callback` without `state` but with `installation_id` (where GitHub sends people after installing the
   App with "Request user authorization during installation") redirects to
   `/github/setup?installation_id=&setup_action=` and signs nobody in.
@@ -808,7 +815,18 @@ environment winning.
   minutes). So in App mode "can read the repo" means "the App is installed there and the user can read it",
   and a refusal names the App: "you cannot read X on GitHub, or the cosmos GitHub App is not installed on it".
 - Adding a repo link, approving (or auto-approving) a request, `POST /api/projects` and `cosmos
-  create-project` look up the installation that covers each new link (best effort; nothing without an App).
+  create-project` complete each new link as the App (`installations.complete_link`): the installation that
+  covers it (`GET /repos/{r}/installation`) and, with that installation's token, the repository's
+  `github_repo_id` and `default_branch` (`GET /repos/{r}`), so a link made from names only (a request stores
+  names) takes CI uploads at once. Best effort: nothing without an App, or when GitHub does not answer (the
+  setup page, `cosmos github-sync` and the installation webhooks fill it in later). A link made while the
+  installation is suspended is inactive.
+- Linking a **public** repository (adding a repo link, a project request, the setup page's link) also takes
+  push access to it (`permissions.push`, `maintain` or `admin` of `GET /repos/{r}`), except for site admins:
+  anyone can read a public repository, and a link decides who opens the project and, with the App, where the
+  repository's CI uploads, check runs and comments go. Otherwise 422 "X is public: linking it takes push
+  access to it on GitHub". A private repository needs read access, as before. A dev login without a GitHub
+  token is trusted (local instances only).
 
 ### Webhooks
 
@@ -831,14 +849,16 @@ delivery id, which is then stored and queued again). Handlers only change the da
 
 - `installation`: `created` records it and gives the repo links of the repositories it covers the
   installation; `suspend` and `unsuspend` make its links inactive or active again; `deleted` makes them
-  inactive, takes the installation off them and deletes its row. Data is never deleted, and repo-based members
+  inactive, takes the installation off them and deletes its row. While an installation is suspended, nothing
+  (the setup page, its link call, `installation_repositories`, `cosmos github-sync`) makes its links active. Data is never deleted, and repo-based members
   are re-checked at their next request.
 - `installation_repositories`: `added` gives the matching links the installation and makes them active;
   `removed` takes it away and makes them inactive.
 - `repository` `renamed` or `transferred`: links with that `github_repo_id` take the new `full_name`.
 - `pull_request` `closed` with `merged: true`: in each project that links the repository with
-  `ci.pin_on_merge` on, the PR's latest ready run is pinned (a CI run of that repository or, in a project
-  that links no other repository, a token upload whose commit names the PR).
+  `ci.pin_on_merge` on, the PR's latest ready run is pinned (a CI run of that repository whose
+  `source.pr`, GitHub's PR, is this one or, in a project that links no other repository, a token upload whose
+  commit names the PR).
 - `check_run` `rerequested`: queues `github_check` for the check run's cosmos run (no re-upload).
 
 `cosmos github-sync` asks GitHub for every installation of the App and brings the installation rows and the
@@ -848,8 +868,8 @@ links in step (after downtime, or before webhooks were set up).
 
 | Method + path | Who | Body | Response |
 | --- | --- | --- | --- |
-| GET `/api/github/installations/{id}` | any user | | `InstallationSetup`; 404 without an App, for an installation that does not exist or one the caller cannot see; 401 when their GitHub token is gone or refused; 502 when GitHub does not answer |
-| POST `/api/github/installations/{id}/link` | project admin | `{project, repos:[full_name] (1 to 20)}` | `{project, url, items:[Repo]}`; 404 for a project the caller cannot open, 403 below admin; 422 when a repo is not one the page offers ("not in this installation, or you cannot read it") or is linked to another project |
+| GET `/api/github/installations/{id}` | any user | | `InstallationSetup`; 404 without an App, for an installation that does not exist or one the caller cannot see (with `GITHUB_AUTH=oauth`: one of whose repositories they read none); 401 when their GitHub token is gone or refused; 502 when GitHub does not answer |
+| POST `/api/github/installations/{id}/link` | project admin | `{project, repos:[full_name] (1 to 20)}` | `{project, url, items:[Repo]}`; 404 for a project the caller cannot open, 403 below admin; 422 when a repo is not one the page offers ("not in this installation, or you cannot read it"), is public and the caller cannot push to it, or is linked to another project |
 
 `InstallationSetup {installation:{id, account_login, account_type, target_repos, suspended, manage_url (the
 installation's settings on GitHub)}, repos:[{full_name, private, default_branch, linked, project:{slug,
@@ -857,8 +877,10 @@ name}|null}], projects:[{slug, name}] (those the caller administers), can_create
 project_creation}`. In App mode `repos` are the installation's repositories the caller's token can see
 (`GET /user/installations/{id}/repositories`, at most 1,000); with `GITHUB_AUTH=oauth` the installation's
 repositories are checked one by one with `repo_access` (at most 100). A repository linked to a project the
-caller cannot open has `linked: true` and `project: null`. Both calls bring the links of the listed
-repositories in step with the installation.
+caller cannot open has `linked: true` and `project: null`. The installation row is recorded, and both calls
+bring the links of the listed repositories in step with the installation, only once the caller is known to
+see it, so probing installation ids learns and records nothing. The page chooses at most 20 repositories at a
+time (what one link or project request takes) and says so when an installation offers more.
 
 ### Uploads from CI with OIDC
 
@@ -867,17 +889,24 @@ GitHub Actions OIDC JWT or an upload token (`cos_up_...`). Without an App they a
 GitHub App, so it does not take uploads from GitHub OIDC".
 
 1. The JWT is RS256 from `OIDC_ISSUER`, signed by a key of `{issuer}/.well-known/jwks` (cached an hour; an
-   unknown `kid` fetches it again, at most once a minute), with `aud` = `OIDC_AUDIENCE` (a string, or a list
+   unknown `kid` fetches it again; it is fetched at most once a minute, whether that worked or not, by one
+   request at a time while the others wait for its answer; keys an hour old are used while it cannot be
+   fetched), with `aud` = `OIDC_AUDIENCE` (a string, or a list
    holding it), `exp` and `nbf` checked with 60 s leeway, `iat` at most 10 minutes old, and the claims
    `repository`, `repository_id`, `run_id`, `sha`, `ref` and `event_name`. Otherwise 401 naming what is
    wrong; 503 when the JWKS cannot be fetched.
 2. The repo link is found by the `repository_id` claim, not the name: active, in a live project, with the App
    installed and `ci.upload` on. Otherwise 403 "this repository is not set up for cosmos uploads".
 3. The commit: the manifest's `sha` must be the `sha` claim or, when `ref` is `refs/pull/N/merge` (whose
-   `sha` is GitHub's merge commit), the head sha of PR `N`, which the App looks up. A manifest without `sha`
-   takes the head. `pr` and `branch` come from GitHub (the PR's head branch, or `refs/heads/<branch>`; null
-   for a tag), not from the manifest. A mismatch, or a PR GitHub does not know, is 422; GitHub not answering
-   is 502. When the manifest has no commit message the App reads it (Contents read; best effort).
+   `sha` is GitHub's merge commit), the PR head that merge commit was made of: its second parent
+   (`GET /repos/{r}/commits/{sha}`, Contents read), else, when GitHub does not say, the current head of PR
+   `N`. So a push to the PR while its workflow runs does not refuse the upload, and the check run goes on the
+   commit the workflow tested (`source.head_sha`). A manifest without `sha` takes the head. `pr` and `branch`
+   come from GitHub (the PR's head branch, or `refs/heads/<branch>`; null for a tag), not from the manifest:
+   they replace an earlier upload's on the commit row (`pr` only when GitHub names one: a push does not say
+   the commit is in no PR), and a CI run's `RunSummary` shows its own (`source.pr` and the stored manifest's
+   `branch`). A mismatch, or a PR GitHub does not know, is 422; GitHub not answering is 502. When the manifest
+   has no commit message the App reads it (Contents read; best effort).
 4. The uploader is the repository's bot user `<owner>/<repo>[ci]` (site role `user`, `uploader` in that
    project only; no GitHub account has such a login, so it never signs in; a site admin who disables it stops
    the uploads). The project is the link's: a `manifest.project` naming another is 422, as for a bound token.
@@ -892,15 +921,19 @@ GitHub App, so it does not take uploads from GitHub OIDC".
 The CLI: `cosmos upload --github-oidc/--no-github-oidc`. Without either, it uses OIDC when
 `ACTIONS_ID_TOKEN_REQUEST_URL` is set and no cosmos token is configured (`--token`, `COSMOS_TOKEN` or the
 saved login). It requests a token for `COSMOS_OIDC_AUDIENCE`, else the server URL, sends it on the first call
-and the `upload_token` after that. In a pull request from a fork (no OIDC token) it prints a notice and exits
-0 without uploading.
+and the `upload_token` after that. In a GitHub Actions pull request from a fork (no OIDC token), with
+`--github-oidc` or with no cosmos token configured, it prints a notice and exits 0 without uploading, before
+it would ask for a token.
 
 ### Check runs and PR comments
 
 - A CI upload queues `github_check` when it starts (an `in_progress` check run named `cosmos` on the head sha,
   whose details URL and `external_id` are the run) and again when the run becomes `ready` or `failed`
-  (completed). Token uploads get none. `github_check` jobs are retried, like parse jobs, when GitHub does not
-  answer.
+  (completed). Deleting a CI run (`DELETE /api/runs/{slug}`), the stale-upload sweep removing an abandoned
+  one, and restoring one queue it too: a deleted run's check run completes `neutral`, "the upload was not
+  finished" for a run still `uploading`, else "the run was deleted" (none is created for a run that never had
+  one); a restored run's shows its state again. Token uploads get none. `github_check` jobs are retried, like
+  parse jobs, when GitHub does not answer.
 - `cosmos.github_app.checks.summarize(db, settings, run)` is the one place for the conclusion, title and
   summary. Without run health ([06](specs/06-health.md)): when ready, `success`, title "N samples" (plus "· M
   errored") and a table of samples and errors per scenario × condition (task × model for Inspect layouts, at
@@ -932,9 +965,12 @@ and the `upload_token` after that. In a pull request from a fork (no OIDC token)
   the caller can read, with checkboxes (a linked one shows its project, or "linked to another project"), then
   "Link to a project" (one the caller administers) and "New project" (`/projects/new` with the chosen
   repositories and the installation filled in: "Create a project with them" for site admins and in `open`
-  mode, else "Request a project with them"). Without an id it shows an empty state.
-- `/projects/new?repos=a/b,c/d&installation_id=N` fills in the repositories (at most 20) and sends the
-  installation while the repositories are still among those offered.
+  mode, else "Request a project with them"). At most 20 repositories are chosen at a time (the first 20
+  unlinked ones at first); with more, the others' checkboxes are disabled until one is unchosen, "Select
+  all" becomes "Select the first 20 of N unlinked" and a line says to link them and come back for the next
+  ones. Without an id it shows an empty state.
+- `/projects/new?repos=a/b,c/d&installation_id=N` fills in the repositories (at most 20; the notice says how
+  many more were left out) and sends the installation while the repositories are still among those offered.
 - Project settings, Repositories: with an App, each link where it is installed has four checkboxes ("Uploads
   from Actions", "Check run", "PR comment", "Pin on merge"; read-only below admin), and a link without it
   shows "Install the cosmos App on <repo>" with the install link.

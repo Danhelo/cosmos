@@ -136,15 +136,23 @@ COSMOS_GITHUB_APP_PRIVATE_KEY_FILE=/run/secrets/cosmos-app.pem   # mounted into 
 
 With `COSMOS_GITHUB_APP_ID` set the server signs people in through the App (`COSMOS_GITHUB_AUTH` defaults to
 `app`). The private key must reach both `web` and `worker` (the worker posts check runs); with the `_FILE`
-form, mount the file into both, e.g. with a compose override. After the first start, run `cosmos
-github-sync` once (`docker compose exec web cosmos github-sync`): it reads every installation of the App, so
+form, mount the file into both, e.g. with a compose override. Either one refuses to start when it cannot read
+the key or the key is not an RSA private key, and says which variable is wrong. After the first start, run
+`cosmos github-sync` once (`docker compose exec web cosmos github-sync`): it reads every installation of the App, so
 links made before the webhook was set up get theirs too.
 
 **Installing it.** Whoever owns a repository installs the App on it from `https://github.com/apps/<slug>`
 (the project settings page links there for every linked repository without it). GitHub then sends them to
 `/github/setup`, which lists the installation's repositories they can read and links them to a project they
-administer, or fills in a new project request with them. A repository the App is not installed on cannot be
-linked, and its readers do not become project members.
+administer (at most 20 at a time), or fills in a new project request with them. A repository the App is not
+installed on cannot be linked, and its readers do not become project members. A **public** repository, which
+anyone can read, is linked only by someone who can push to it (or by a site admin): with the App, its link
+also decides where the repository's CI uploads and check runs go. While GitHub has an installation suspended,
+its repositories' links stay inactive.
+
+**CI tokens** must be minted for this server: `COSMOS_OIDC_AUDIENCE` is the `aud` they must carry, by default
+`COSMOS_PUBLIC_URL` (which `cosmos upload` asks GitHub for, unless the job sets `COSMOS_OIDC_AUDIENCE` too).
+Set it only to use another audience in your workflows.
 
 **GitHub Enterprise Server:** set `COSMOS_GITHUB_URL`, `COSMOS_GITHUB_API_URL` and
 `COSMOS_OIDC_ISSUER=https://<host>/_services/token`.
@@ -213,6 +221,7 @@ COSMOS_GITHUB_APP_PRIVATE_KEY_FILE=...
 COSMOS_GITHUB_CLIENT_ID=...
 COSMOS_GITHUB_CLIENT_SECRET=...
 COSMOS_GITHUB_WEBHOOK_SECRET=...
+# COSMOS_OIDC_AUDIENCE=...               # the `aud` of CI tokens; default COSMOS_PUBLIC_URL
 COSMOS_ACCESS_REPO=your-org/your-evals-repo
 COSMOS_ADMIN_LOGINS=your-login
 COSMOS_DEV_LOGIN=false

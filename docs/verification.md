@@ -10,8 +10,8 @@ gaps](#known-gaps-not-fixed) and [How to repeat](#how-to-repeat), which are kept
 
 ## v2: GitHub App
 
-[`docs/specs/02-github-app.md`](specs/02-github-app.md), checked on 2026-10-29 (contract in SPEC.md, "v2:
-GitHub App"). The host stack of [v2: Projects](#v2-projects) (a throwaway Postgres 16 cluster, `cosmos
+[`docs/specs/02-github-app.md`](specs/02-github-app.md), checked on 2026-10-29 and again on 2026-10-30 after
+the review fixes (contract in SPEC.md, "v2: GitHub App"); the numbers are from the second run. The host stack of [v2: Projects](#v2-projects) (a throwaway Postgres 16 cluster, `cosmos
 migrate` up to 0007, `cosmos serve` and `cosmos worker` with `COSMOS_DEV_LOGIN=true`), whose GitHub was the
 fake of `tests/github_fake.py` served over HTTP: github.com, the REST API and the Actions OIDC issuer, with an
 App key and an OIDC key it generates. Its env file set `COSMOS_GITHUB_APP_ID`, the private key file, the client
@@ -21,19 +21,20 @@ the server ran in App mode. No real GitHub was involved (see [Known gaps](#known
 | Step | Result |
 | --- | --- |
 | `ruff check .` / `ruff format --check .` | clean |
-| `uv run pytest -q` | **481 passed** (72 in `tests/test_github_app.py` and `tests/test_github_ci.py`, against the fake as respx routes) |
-| `web`: `lint`, `test`, `build` | all pass; **115 vitest tests** (13 files); `index` 358.3 kB (110.5 kB gzip), CSS 56.8 + 11.5 kB |
-| `scripts/github_app_check.py` | **48 checks, 0 failed** |
+| `uv run pytest -q` | **499 passed** (90 in `tests/test_github_app.py` and `tests/test_github_ci.py`, against the fake as respx routes) |
+| `web`: `lint`, `test`, `build` | all pass; **117 vitest tests** (13 files); `index` 358.9 kB (110.8 kB gzip), CSS 56.9 + 11.4 kB |
+| `scripts/github_app_check.py` | **49 checks, 0 failed** |
 | `scripts/smoke_stack.py` | **948 checks, 0 failed** with the App; **899, 0 failed** on the same stack without one |
 | `scripts/browser_check.cjs` | **153 page loads** + click-throughs (143 without the App), **0 console errors, 0 failed API calls** |
-| server and worker logs | no GitHub token (`ghu_`, `ghr_`, `ghs_`), JWT, upload token, private key or fake secret in 1,709 lines |
+| server and worker logs | no GitHub token (`ghu_`, `ghr_`, `ghs_`), JWT, upload token, private key or fake secret in 1,701 lines |
 
 `github_app_check.py` installs the App on two repositories with a signed `installation` webhook, reads the
 setup page's API (the installation, its repositories, the projects the caller may link to), links one to the
 first project, links a third repository without the App the usual way (no installation), and turns the PR
 comment on. Then `cosmos upload` uploads the rollback fixture twice from pull request #5 with no cosmos token:
 it notices `ACTIONS_ID_TOKEN_REQUEST_URL`, sends the fake's OIDC token (merge sha) and continues with the
-upload token. The runs carry PR 5, the PR's head branch and head sha, the bot uploader `e2e-org/evals[ci]`,
+upload token; between the two uploads the PR's head moves on, and the second run is still accepted and checked
+on the head its merge commit was made of. The runs carry PR 5, the PR's head branch and head sha, the bot uploader `e2e-org/evals[ci]`,
 the commit message read through the App, and `source` with the workflow run's URL; each gets a `cosmos` check
 run, completed `success` with "3 samples" and the scenario × condition table; the PR has one comment, edited
 by the second run. A `check_run.rerequested` delivery recomputes the check. Refused: a repository linked
@@ -456,6 +457,16 @@ now starts with its literal and is searched separately (0.16 s for the mockrun's
 - GitHub App (v2): a webhook delivery whose handler fails is kept with its error and handled again only when
   GitHub redelivers it (by hand, or through the API); nothing retries it on its own. `cosmos github-sync`
   repairs installations and repo links, not pins or check reruns.
+- GitHub App (v2): the check run of a CI upload that never finishes (the workflow stopped, or the secret scan
+  refused a file) stays "in progress" until the stale-upload sweep removes the run after
+  `COSMOS_STALE_UPLOAD_HOURS` (default 24); only then is it completed as neutral.
+- GitHub App (v2): commits are shared by the uploads of a project. A CI upload writes GitHub's branch, and its
+  PR when GitHub names one, onto the commit row; a push names none, so a PR an earlier token upload claimed
+  for that commit stays on the row (and in the PR list), while the CI run itself shows GitHub's `pr: null`
+  and is never pinned for that PR.
+- GitHub App (v2): linking a private repository still takes only read access (as spec 01 says), so on a
+  repository many people may read, a read-only collaborator can link it first and decide where its CI
+  uploads go; public repositories take push access.
 - GitHub App (v2): the check run summary has no health flags or baseline comparison until run health (spec
   06) is merged: `cosmos.github_app.checks.summarize` then gains them, the conclusion included.
 - GitHub App (v2): `docs/ci-upload.md` shows `uses: Danhelo/cosmos/action@v2`, which spec 10 adds; until it
