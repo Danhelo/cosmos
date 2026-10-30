@@ -17,7 +17,7 @@ from cosmos import __version__
 from cosmos.auth import CurrentUser
 from cosmos.config import Settings, get_settings
 from cosmos.db import make_engine, make_sessionmaker
-from cosmos.oauth import MetadataFetcher
+from cosmos.oauth import FETCHES_PER_HOST, FETCHES_PER_USER, MetadataFetcher
 from cosmos.ratelimit import RateLimiter
 from cosmos.storage import make_blob_store
 
@@ -179,6 +179,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.rate_limiter = RateLimiter(settings.rate_limit_per_minute, 60)
     app.state.registration_limiter = RateLimiter(10, 3600)
     app.state.oauth_fetcher = MetadataFetcher()
+    app.state.fetch_user_limiter = RateLimiter(FETCHES_PER_USER, 3600)
+    app.state.fetch_host_limiter = RateLimiter(FETCHES_PER_HOST, 3600)
 
     @app.exception_handler(RequestValidationError)
     async def validation_error(_: Request, exc: RequestValidationError) -> JSONResponse:

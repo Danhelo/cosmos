@@ -3,19 +3,19 @@ COSMOS_MCP on.
 
 - Metadata: `/.well-known/oauth-protected-resource[/mcp]` (RFC 9728) and
   `/.well-known/oauth-authorization-server` = `/.well-known/openid-configuration` (RFC 8414).
-- `GET /oauth/authorize` checks the client and its redirect URI (errors there are shown, never redirected),
-  sends people without a session to sign in first, and hands the validated request, signed, to the consent
-  page (`/oauth/consent` in the web app), which reads `GET /api/oauth/consent` and answers with
-  `POST /api/oauth/consent`.
-- `POST /oauth/token` (form-encoded only: other bodies get 415), `POST /oauth/register` (RFC 7591, 10 per
-  hour per address) and `POST /oauth/revoke` (RFC 7009).
+- `GET /oauth/authorize` sends people without a session to sign in first, then checks the client (fetching
+  its metadata document when needed) and its redirect URI (errors there are shown, never redirected), and
+  hands the validated request, signed, to the consent page (`/oauth/consent` in the web app), which reads
+  `GET /api/oauth/consent` and answers with `POST /api/oauth/consent`. Other errors go back to the app only
+  when the user approved it before.
+- `POST /oauth/token` (form-encoded only: other bodies get 415), `POST /oauth/register` (RFC 7591, at most
+  16 KB, 10 per hour per address) and `POST /oauth/revoke` (RFC 7009).
 
 The logic is in `cosmos.oauth`; this module is HTTP.
 """
 
 from __future__ import annotations
 
-import dataclasses
 import html
 import json
 import logging
@@ -122,25 +122,50 @@ def authorize(
     ctx: Annotated[AuthContext | None, Depends(_session_auth)],
 ) -> Response:
     params = dict(request.query_params)
+    if ctx is None:
+        # Sign in first (RFC 9700 4.11.2): for a browser without a session nothing is fetched, checked or
+        # sent anywhere but to cosmos's own login, which comes back here.
+        here = f"{request.url.path}?{request.url.query}"
+        return RedirectResponse(f"/auth/login?{urlencode({'next': here})}", status_code=302, headers=NO_STORE)
     try:
-        client = oauth.resolve_client(db, request.app.state.oauth_fetcher, params.get("client_id", ""))
+        client = _client(request, db, ctx, params.get("client_id", ""))
         redirect = oauth.authorization_redirect(client, params.get("redirect_uri"))
     except oauth.OAuthError as exc:
         db.rollback()
         return _error_page(exc)
     db.commit()  # keep a fetched metadata document
     try:
-        checked = oauth.check_authorization(settings, params, client, 0, redirect)
+        checked = oauth.check_authorization(settings, params, client, ctx.user.id, redirect)
     except oauth.OAuthError as exc:
+        if not oauth.has_approved(db, client, ctx.user.id):
+            return _error_page(exc)  # never send the browser to an app the user has not approved yet
         answer = {"error": exc.error, "error_description": exc.description}
         return _answer(settings, redirect[0], answer, params.get("state"))
-    if ctx is None:
-        here = f"{request.url.path}?{request.url.query}"
-        return RedirectResponse(f"/auth/login?{urlencode({'next': here})}", status_code=302, headers=NO_STORE)
-    request_token = dataclasses.replace(checked, user=ctx.user.id).encode(settings)
     return RedirectResponse(
-        f"/oauth/consent?{urlencode({'request': request_token})}", status_code=302, headers=NO_STORE
+        f"/oauth/consent?{urlencode({'request': checked.encode(settings)})}",
+        status_code=302,
+        headers=NO_STORE,
     )
+
+
+def _client(request: Request, db: Session, ctx: AuthContext, client_id: str) -> OAuthClient:
+    """The client of an authorization request: known already, or its metadata document fetched now, at most
+    `oauth.FETCHES_PER_USER` an hour per user and `oauth.FETCHES_PER_HOST` per host (in each server process)."""
+    client = oauth.known_client(db, client_id)
+    if client is not None:
+        return client
+    state = request.app.state
+    try:
+        state.fetch_user_limiter.hit(ctx.user.id)
+        state.fetch_host_limiter.hit(urlsplit(client_id).hostname)
+    except RateLimited as exc:
+        raise oauth.OAuthError(
+            "temporarily_unavailable",
+            f"too many client metadata documents fetched; try again in {exc.retry_after} s",
+            429,
+        ) from exc
+    db.commit()  # end the transaction: no database connection is held during the fetch
+    return oauth.fetch_client(db, state.oauth_fetcher, client_id)
 
 
 def _answer(settings: Settings, redirect_uri: str, params: dict[str, str], state: str | None) -> Response:
@@ -288,7 +313,12 @@ def _token(
                 )
             elif grant_type == "refresh_token":
                 body = oauth.refresh_tokens(
-                    db, settings, client, form.get("refresh_token"), form.get("scope")
+                    db,
+                    settings,
+                    client,
+                    form.get("refresh_token"),
+                    form.get("scope"),
+                    form.get("resource"),
                 )
             else:
                 raise oauth.OAuthError(
@@ -339,11 +369,28 @@ async def register(request: Request) -> Response:
             status_code=429,
             headers={"Retry-After": str(exc.retry_after)},
         )
+    raw = await _body(request, oauth.MAX_REGISTRATION_BYTES)
+    if raw is None:
+        too_long = f"the registration is larger than {oauth.MAX_REGISTRATION_BYTES // 1024} KB"
+        return _oauth_error(oauth.OAuthError("invalid_client_metadata", too_long, 413))
     try:
-        body = json.loads(await request.body() or b"null")
+        body = json.loads(raw or b"null")
     except ValueError:
         return _oauth_error(oauth.OAuthError("invalid_client_metadata", "the body must be JSON"))
     return await run_in_threadpool(_register, request.app.state, body)
+
+
+async def _body(request: Request, limit: int) -> bytes | None:
+    """The request body, or None when it is longer than `limit` bytes (read no further than that)."""
+    declared = request.headers.get("content-length", "")
+    if declared.isdigit() and int(declared) > limit:
+        return None
+    body = bytearray()
+    async for chunk in request.stream():
+        body += chunk
+        if len(body) > limit:
+            return None
+    return bytes(body)
 
 
 def _register(state: Any, body: Any) -> Response:

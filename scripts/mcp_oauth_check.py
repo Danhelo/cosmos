@@ -142,8 +142,14 @@ def ssrf_guard(check: Check, session: httpx.Client, meta: dict[str, Any]) -> Non
     )
     r = session.get(path, params=params | {"client_id": "https://127.0.0.1/oauth-client.json"})
     check(
-        r.status_code == 400 and "private or reserved" in r.text,
+        r.status_code == 400 and "cannot be fetched from a public address" in r.text,
         "a client on a loopback IP is refused",
+        r.text[:300],
+    )
+    r = session.get(path, params=params | {"client_id": "https://does-not-resolve.invalid/client.json"})
+    check(
+        r.status_code == 400 and "cannot be fetched from a public address" in r.text,
+        "a client whose host does not resolve reads the same (the answer says nothing about the network)",
         r.text[:300],
     )
 

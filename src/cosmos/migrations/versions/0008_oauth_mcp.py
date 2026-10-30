@@ -5,7 +5,8 @@
 - `oauth_codes`: authorization codes (single use, 10 minutes; a used code is kept until it expires so a
   replay revokes the grant it gave).
 - `oauth_grants`: what a user allowed an app (scopes on the `{PUBLIC_URL}/mcp` resource).
-- `oauth_tokens`: access and refresh tokens of a grant, hashed; refresh tokens rotate (`replaced_by`).
+- `oauth_tokens`: access and refresh tokens of a grant, hashed; refresh tokens rotate (`replaced_by`); an
+  access token from a refresh that asked for fewer scopes keeps them (`scope`).
 - `comments.via` (the app that posted a comment over MCP) and `comments.oauth_grant_id` (comments are
   rate-limited per grant).
 
@@ -117,6 +118,7 @@ def upgrade() -> None:
         sa.Column("kind", sa.Enum("access", "refresh", name="oauth_token_kind"), nullable=False),
         sa.Column("expires_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("replaced_by", sa.Text(), nullable=True),
+        sa.Column("scope", sa.Text(), nullable=True),
         sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
         sa.ForeignKeyConstraint(
             ["grant_id"],

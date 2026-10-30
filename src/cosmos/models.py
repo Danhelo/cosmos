@@ -540,9 +540,15 @@ class OAuthToken(Base):
     kind: Mapped[str] = mapped_column(_enum("oauth_token_kind", OAUTH_TOKEN_KINDS))
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     replaced_by: Mapped[str | None] = mapped_column(Text)
+    scope: Mapped[str | None] = mapped_column(Text)
+    """An access token's scopes when a refresh asked for fewer than its grant's; NULL: the grant's."""
     created_at: Mapped[datetime] = _created()
 
     grant: Mapped[OAuthGrant] = relationship()
+
+    @property
+    def granted_scope(self) -> str:
+        return self.scope or self.grant.scope
 
 
 class Job(Base):

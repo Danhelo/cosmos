@@ -73,12 +73,13 @@ BearerResolver = Callable[[Session, Settings, str], Principal | None]
 
 
 def _oauth_principal(db: Session, settings: Settings, token: str) -> Principal | None:
-    grant = oauth.verify_access_token(db, settings, token)
-    if grant is None:
+    found = oauth.verify_access_token(db, settings, token)
+    if found is None:
         return None
+    grant = found.grant
     return Principal(
         user_id=grant.user_id,
-        scopes=frozenset(oauth.scope_list(grant.scope)),
+        scopes=frozenset(oauth.scope_list(found.granted_scope)),
         via=grant.client.name,
         grant_id=grant.id,
     )

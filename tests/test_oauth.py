@@ -9,6 +9,9 @@ from __future__ import annotations
 import base64
 import hashlib
 import secrets
+import socket
+import threading
+import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from typing import Any
@@ -27,6 +30,7 @@ from cosmos import oauth
 from cosmos.config import Settings
 from cosmos.mcp import registry
 from cosmos.models import OAuthClient, OAuthGrant, OAuthToken
+from cosmos.ratelimit import RateLimiter
 
 CIMD_URL = "https://app.example/oauth/client.json"
 PUBLIC_IP = "93.184.216.34"
@@ -316,6 +320,97 @@ def test_public_dcr_client_and_registration_rules(flow: Flow):
         assert response.status_code == 400 and response.json()["error"] == error, body
 
 
+MISLEADING_REDIRECTS = (
+    # Python's urlsplit reads the host after the "@", a browser the one before the backslash
+    "https://evil.example\\@claude.ai/api/mcp/auth_callback",
+    "http://evil.example\\@localhost/cb",
+    "https:/\\evil.example/cb",
+    "https://claude.ai\\evil.example/cb",
+    # user info, escapes, spaces, control and non-ASCII characters, bad ports
+    "https://user@claude.ai/cb",
+    "http://evil.example@localhost/cb",
+    "https://evil.example%2F@claude.ai/cb",
+    "https://claude.ai%2eevil.example/cb",
+    "https://claude.ai /cb",
+    "https://claude.ai/c\tb",
+    "https://claude.ai/cb\x00",
+    "https://cläude.ai/cb",
+    "http://localhost:99999/cb",
+    "http://localhost:0/cb",
+)
+
+
+def test_redirect_uris_must_name_the_host_a_browser_goes_to(flow: Flow):
+    flow.app.state.registration_limiter = RateLimiter(0, 3600)
+    for uri in MISLEADING_REDIRECTS:
+        assert oauth.redirect_problem(uri, "native") is not None, uri
+        response = flow.anon.post(
+            "/oauth/register", json={"redirect_uris": [uri], "token_endpoint_auth_method": "none"}
+        )
+        assert response.status_code == 400 and response.json()["error"] == "invalid_redirect_uri", uri
+    flow.metadata.documents[CIMD_URL] = cimd_document(redirect_uris=["https://evil.example\\@claude.ai/cb"])
+    refused = flow.authorize(
+        response_type="code", client_id=CIMD_URL, code_challenge=pkce()[1], code_challenge_method="S256"
+    )
+    assert refused.status_code == 400 and "plain host name" in refused.text
+    # a request may not dress up a loopback redirect either: a legitimate client's loopback URI matches any
+    # port, but not another host hidden behind it
+    client_id = register_public(flow, ["http://localhost/cb", "http://[::1]/cb"])
+    for given in ("http://evil.example\\@localhost:1234/cb", "http://evil.example@localhost/cb"):
+        assert not oauth.redirect_matches(["http://localhost/cb"], given)
+        response = flow.authorize(
+            response_type="code",
+            client_id=client_id,
+            redirect_uri=given,
+            code_challenge=pkce()[1],
+            code_challenge_method="S256",
+        )
+        assert response.status_code == 400 and "location" not in response.headers, given
+    assert oauth.redirect_matches(["http://[::1]/cb"], "http://[::1]:4100/cb")
+    for fine in ("https://claude.ai/api/mcp/auth_callback", "https://chatgpt.com:443/connector_platform"):
+        assert oauth.redirect_problem(fine, "web") is None
+
+
+def test_registration_size_and_fields(flow: Flow):
+    huge = flow.anon.post(
+        "/oauth/register",
+        json={"redirect_uris": ["https://ok.example/cb"], "junk": "x" * 3_000_000},
+    )
+    assert huge.status_code == 413 and huge.json()["error"] == "invalid_client_metadata"
+    chunked = flow.anon.post(
+        "/oauth/register",
+        content=(b" " * 1024 for _ in range(20)),
+        headers={"Content-Type": "application/json"},
+    )
+    assert chunked.status_code == 413
+    assert flow.db.scalar(select(OAuthClient)) is None
+    registered = flow.anon.post(
+        "/oauth/register",
+        json={
+            "redirect_uris": ["https://ok.example/cb"],
+            "token_endpoint_auth_method": "none",
+            "client_name": "Notes",
+            "client_uri": "https://ok.example",
+            "software_id": "notes-app",
+            "junk": {"nested": ["anything"]},
+        },
+    )
+    assert registered.status_code == 201, registered.text
+    body = registered.json()
+    assert "junk" not in body and body["software_id"] == "notes-app"
+    row = flow.db.scalar(select(OAuthClient).where(OAuthClient.client_id == body["client_id"]))
+    assert row is not None and set(row.client_metadata) == {
+        "client_name",
+        "client_uri",
+        "software_id",
+        "redirect_uris",
+        "application_type",
+        "token_endpoint_auth_method",
+        "grant_types",
+        "response_types",
+    }
+
+
 def test_registration_is_rate_limited_per_address(flow: Flow):
     body = {"redirect_uris": ["https://ok.example/cb"], "token_endpoint_auth_method": "none"}
     answers = [flow.anon.post("/oauth/register", json=body).status_code for _ in range(11)]
@@ -359,6 +454,11 @@ def test_authorize_errors(flow: Flow):
         "code_challenge_method": "S256",
         "state": "s",
     }
+
+    def shown(response: httpx.Response, what: Any) -> None:
+        assert response.status_code == 400 and response.headers["content-type"].startswith("text/html"), what
+        assert "location" not in response.headers, what
+
     # unknown client or unregistered redirect: shown, never redirected
     for bad in (
         {"client_id": "dcr_unknown"},
@@ -367,26 +467,44 @@ def test_authorize_errors(flow: Flow):
         {"redirect_uri": "http://localhost/other"},
         {"redirect_uri": None},  # several are registered: it must be named
     ):
-        params = {k: v for k, v in {**good, **bad}.items() if v is not None}
-        response = flow.authorize(**params)
-        assert response.status_code == 400 and response.headers["content-type"].startswith("text/html"), bad
-        assert "location" not in response.headers
-    # the rest goes back to the app, with state and iss
-    for bad, error in (
+        shown(flow.authorize(**{k: v for k, v in {**good, **bad}.items() if v is not None}), bad)
+    errors = (
         ({"code_challenge_method": "plain"}, "invalid_request"),
         ({"code_challenge": None}, "invalid_request"),
         ({"response_type": "token"}, "unsupported_response_type"),
         ({"resource": "https://other.example/mcp"}, "invalid_target"),
-    ):
+    )
+    # the rest is shown too while the user has not approved the app: cosmos sends nobody to an app (perhaps
+    # one an attacker registered) they never approved, and a browser without a session only to the login
+    for bad, _error in errors:
         params = {k: v for k, v in {**good, **bad}.items() if v is not None}
-        response = flow.authorize(**params)
+        shown(flow.authorize(**params), bad)
+        anonymous = flow.authorize(flow.anon, **params)
+        assert anonymous.status_code == 302 and anonymous.headers["location"].startswith("/auth/login?")
+    # once it is connected, they go back to it, with state and iss
+    code, verifier = approved_code(flow, client_id)
+    connected = flow.token(
+        grant_type="authorization_code",
+        code=code,
+        redirect_uri="https://app.example/cb",
+        client_id=client_id,
+        code_verifier=verifier,
+    )
+    assert connected.status_code == 200
+    for bad, error in errors:
+        response = flow.authorize(**{k: v for k, v in {**good, **bad}.items() if v is not None})
         assert response.status_code == 302, bad
         answer = parse_qs(urlsplit(response.headers["location"]).query)
+        assert urlsplit(response.headers["location"]).netloc == "app.example"
         assert (
             answer["error"] == [error] and answer["state"] == ["s"] and answer["iss"] == ["http://testserver"]
         )
     # the loopback port is ignored, the path is not
     assert flow.authorize(**{**good, "redirect_uri": "http://localhost:61234/cb"}).status_code == 302
+    # revoked, it is a stranger again
+    grant = flow.browser.get("/api/oauth/grants").json()["items"][0]
+    assert flow.browser.delete(f"/api/oauth/grants/{grant['id']}").status_code == 204
+    shown(flow.authorize(**{**good, "response_type": "token"}), "revoked")
 
 
 def test_denied_consent_and_someone_elses_request(flow: Flow):
@@ -492,6 +610,45 @@ def test_refresh_rotation_and_reuse_detection(flow: Flow):
     grant = flow.db.scalar(select(OAuthGrant))
     assert grant is not None and grant.revoked_at is not None
     assert flow.browser.get("/api/oauth/grants").json()["items"] == []
+
+
+def test_refresh_checks_the_resource_and_narrows_the_scope(flow: Flow):
+    client_id = register_public(flow, ["https://app.example/cb"])
+    verifier, challenge = pkce()
+    full = "cosmos:read cosmos:comment offline_access"
+    _details, answer = flow.approve(client_id, "https://app.example/cb", challenge, scope=full)
+    tokens = flow.token(
+        grant_type="authorization_code",
+        code=answer["code"],
+        redirect_uri="https://app.example/cb",
+        client_id=client_id,
+        code_verifier=verifier,
+    ).json()
+
+    def refresh(**form: str) -> httpx.Response:
+        return flow.token(
+            grant_type="refresh_token", refresh_token=tokens["refresh_token"], client_id=client_id, **form
+        )
+
+    def tools(access: str) -> set[str]:
+        return {t["name"] for t in flow.mcp(access).json()["result"]["tools"]}
+
+    other = refresh(resource="https://evil.example/mcp")
+    assert other.status_code == 400 and other.json()["error"] == "invalid_target"
+    # a refused refresh does not use the refresh token up
+    narrowed = refresh(resource=MCP_URL, scope="cosmos:read")
+    assert narrowed.status_code == 200, narrowed.text
+    tokens = narrowed.json()
+    assert tokens["scope"] == "cosmos:read" and tokens["refresh_token"]
+    assert "post_comment" not in tools(tokens["access_token"])
+    # the new refresh token still carries the whole grant: a later refresh may ask for all of it again
+    tokens = refresh().json()
+    assert tokens["scope"] == full and "post_comment" in tools(tokens["access_token"])
+    # cosmos:read is always kept and unknown scopes are ignored, as at authorization
+    tokens = refresh(scope="cosmos:comment openid").json()
+    assert tokens["scope"] == "cosmos:read cosmos:comment" and "post_comment" in tools(tokens["access_token"])
+    assert refresh(scope="cosmos:comment cosmos:admin").status_code == 200
+    assert flow.browser.get("/api/oauth/grants").json()["items"][0]["scopes"] == full.split()
 
 
 def test_no_offline_access_means_no_refresh_token(flow: Flow):
@@ -632,7 +789,7 @@ def test_ssrf_guard_refuses_private_addresses(flow: Flow, address: str):
         transport=httpx.MockTransport(flow.metadata.handle), resolve=lambda h: [address]
     )
     flow.metadata.documents[CIMD_URL] = cimd_document()
-    with pytest.raises(oauth.FetchError, match="private or reserved"):
+    with pytest.raises(oauth.FetchError, match="from a public address"):
         fetcher.fetch(CIMD_URL)
     assert flow.metadata.requests == []  # refused before any request
     # the transport checks again when it connects (a DNS answer may change after the check)
@@ -653,9 +810,9 @@ def test_ssrf_guard_on_redirects_and_mixed_answers(flow: Flow):
     fetcher = oauth.MetadataFetcher(
         transport=httpx.MockTransport(flow.metadata.handle), resolve=hosts.__getitem__
     )
-    with pytest.raises(oauth.FetchError, match="private or reserved"):
+    with pytest.raises(oauth.FetchError, match="from a public address"):
         fetcher.fetch(CIMD_URL)
-    with pytest.raises(oauth.FetchError, match="private or reserved"):
+    with pytest.raises(oauth.FetchError, match="from a public address"):
         fetcher.fetch("https://mixed.example/client.json")
     flow.metadata.documents["https://app.example/loop"] = httpx.Response(
         302, headers={"location": "https://app.example/loop"}
@@ -668,6 +825,137 @@ def test_ssrf_guard_on_redirects_and_mixed_answers(flow: Flow):
     )
     assert attempt.status_code == 400
     assert oauth.is_public("8.8.8.8") and oauth.is_public("2606:4700:4700::1111")
+
+
+def test_cimd_errors_do_not_tell_how_internal_names_resolve(flow: Flow):
+    def resolve(host: str) -> list[str]:
+        if host == "nowhere.example":
+            raise socket.gaierror("Name or service not known")
+        return {"internal.example": ["10.1.2.3"], "cosmos-db.example": ["172.18.0.2", PUBLIC_IP]}[host]
+
+    flow.app.state.oauth_fetcher = oauth.MetadataFetcher(
+        transport=httpx.MockTransport(flow.metadata.handle), resolve=resolve
+    )
+    pages = []
+    for host in ("nowhere.example", "internal.example", "cosmos-db.example"):
+        url = f"https://{host}/client.json"
+        response = flow.authorize(
+            response_type="code", client_id=url, code_challenge=pkce()[1], code_challenge_method="S256"
+        )
+        assert response.status_code == 400
+        pages.append(response.text.replace(url, "<url>"))
+    assert pages[0] == pages[1] == pages[2] and oauth.NOT_PUBLIC in pages[0]
+    assert flow.metadata.requests == []
+
+
+def test_no_database_connection_is_held_while_a_document_is_fetched(flow: Flow):
+    held: list[int] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        held.append(flow.app.state.engine.pool.checkedout())
+        return flow.metadata.handle(request)
+
+    flow.app.state.oauth_fetcher = oauth.MetadataFetcher(
+        transport=httpx.MockTransport(handle), resolve=lambda host: [PUBLIC_IP]
+    )
+    flow.metadata.documents[CIMD_URL] = cimd_document()
+    details, _answer = flow.approve(CIMD_URL, "http://localhost/callback", pkce()[1])
+    assert held == [0] and details["client"]["name"] == "Claude Code"
+
+
+def test_cimd_fetches_are_limited_per_user_and_per_host(flow: Flow):
+    flow.metadata.documents[CIMD_URL] = cimd_document()
+    flow.metadata.headers[CIMD_URL] = {"Cache-Control": "no-store"}  # every authorization fetches it
+    flow.app.state.fetch_user_limiter = RateLimiter(2, 3600)
+    params = {
+        "response_type": "code",
+        "client_id": CIMD_URL,
+        "redirect_uri": "http://localhost/callback",
+        "code_challenge": pkce()[1],
+        "code_challenge_method": "S256",
+    }
+    assert [flow.authorize(**params).status_code for _ in range(2)] == [302, 302]
+    limited = flow.authorize(**params)
+    assert limited.status_code == 429 and "too many client metadata documents" in limited.text
+    assert len(flow.metadata.requests) == 2
+    flow.app.state.fetch_host_limiter = RateLimiter(1, 3600)
+    bob = TestClient(flow.app)
+    dev_login(bob, "bob", "viewer")
+    assert [flow.authorize(bob, **params).status_code for _ in range(2)] == [302, 429]
+    assert len(flow.metadata.requests) == 3
+
+
+def test_a_fetch_ends_by_its_deadline_however_slowly_the_server_answers():
+    """A server that trickles a header line every 0.2 s never trips a per-read timeout; the connection's
+    deadline still ends the fetch."""
+    server = socket.create_server(("127.0.0.1", 0))
+    port = server.getsockname()[1]
+    stop = threading.Event()
+
+    def serve() -> None:
+        connection, _ = server.accept()
+        with connection:
+            connection.recv(4096)
+            connection.sendall(b"HTTP/1.1 200 OK\r\n")
+            while not stop.wait(0.2):
+                try:
+                    connection.sendall(b"X-Slow: 1\r\n")
+                except OSError:
+                    return
+
+    class ThisServer(httpcore.SyncBackend):
+        """Every (public) address is this test's server."""
+
+        def connect_tcp(self, host: str, _port: int, timeout: float | None = None, **_: Any):
+            return super().connect_tcp("127.0.0.1", port, timeout=timeout)
+
+    threading.Thread(target=serve, daemon=True).start()
+    backend = oauth._PublicOnlyBackend(
+        lambda host: [PUBLIC_IP], deadline=time.monotonic() + 1.0, inner=ThisServer()
+    )
+    started = time.monotonic()
+    try:
+        with httpcore.ConnectionPool(network_backend=backend) as pool, pytest.raises(httpcore.ReadTimeout):
+            pool.request("GET", "http://app.example/client.json", extensions={"timeout": {"read": 5.0}})
+        assert time.monotonic() - started < 3
+    finally:
+        stop.set()
+        server.close()
+
+
+def test_fetches_at_the_same_time_do_not_close_each_others_connections(monkeypatch: pytest.MonkeyPatch):
+    fast_done = threading.Event()
+    made: list[httpx.BaseTransport] = []
+
+    class Transport(httpx.BaseTransport):
+        def __init__(self) -> None:
+            self.closed = False
+            made.append(self)
+
+        def handle_request(self, request: httpx.Request) -> httpx.Response:
+            if request.url.path == "/slow.json":
+                assert fast_done.wait(5)
+            if self.closed:
+                raise httpx.ReadError("the connection was closed")
+            return httpx.Response(200, json={"client_id": str(request.url)})
+
+        def close(self) -> None:
+            self.closed = True
+
+    monkeypatch.setattr(oauth, "guarded_transport", lambda resolve, deadline=None: Transport())
+    fetcher = oauth.MetadataFetcher(resolve=lambda host: [PUBLIC_IP])
+    slow: list[Any] = []
+    thread = threading.Thread(target=lambda: slow.append(fetcher.fetch("https://app.example/slow.json")))
+    thread.start()
+    assert fetcher.fetch("https://app.example/fast.json")[0]["client_id"].endswith("/fast.json")
+    fast_done.set()
+    thread.join(10)
+    assert slow and slow[0][0]["client_id"].endswith("/slow.json")
+    assert len(made) == 2 and all(t.closed for t in made)  # each fetch closed its own transport
+    # a transport handed in (as tests do) is used as it is and left open
+    given = Transport()
+    oauth.MetadataFetcher(transport=given, resolve=lambda host: [PUBLIC_IP]).fetch(CIMD_URL)
+    assert not given.closed
 
 
 # --- redirect URI helpers -------------------------------------------------------------------

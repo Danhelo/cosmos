@@ -8,8 +8,8 @@ People sign in to cosmos as usual (GitHub, or dev login locally); an MCP client 
 - **Redirect URIs** match exactly, except loopback ones (`http://localhost`, `http://127.0.0.1`), whose port
   is ignored.
 - **Tokens** are opaque and stored hashed: access `coa_...` (1 hour) and refresh `cor_...` (30 days, rotated
-  on every use; presenting a used one revokes the grant). Both carry the grant's scopes and are bound to the
-  resource `{PUBLIC_URL}/mcp`.
+  on every use; presenting a used one revokes the grant). Both carry the grant's scopes (an access token
+  fewer when a refresh asked for fewer) and are bound to the resource `{PUBLIC_URL}/mcp`.
 
 The HTTP endpoints are in `cosmos.api.oauth`; `/mcp` checks tokens with `verify_access_token`.
 """
@@ -17,29 +17,35 @@ The HTTP endpoints are in `cosmos.api.oauth`; `/mcp` checks tokens with `verify_
 from __future__ import annotations
 
 import base64
+import functools
 import hashlib
 import hmac
 import ipaddress
 import json
+import logging
 import re
 import secrets
 import socket
+import ssl
 import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from email.utils import parsedate_to_datetime
 from typing import Any
-from urllib.parse import parse_qsl, unquote_plus, urlencode, urljoin, urlsplit, urlunsplit
+from urllib.parse import SplitResult, parse_qsl, unquote_plus, urlencode, urljoin, urlsplit, urlunsplit
 
 import httpcore
 import httpx
 from sqlalchemy import delete, select, update
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from cosmos.auth import hash_token, sign, unsign
 from cosmos.config import Settings
 from cosmos.models import OAuthClient, OAuthCode, OAuthGrant, OAuthToken, User
+
+log = logging.getLogger(__name__)
 
 READ, COMMENT, OFFLINE = "cosmos:read", "cosmos:comment", "offline_access"
 SCOPES = {
@@ -68,11 +74,31 @@ UNSAFE_SCHEMES = frozenset(
     {"javascript", "data", "file", "vbscript", "about", "blob", "filesystem", "ftp", "ws", "wss"}
 )
 """Schemes no redirect URI may use, whatever the client type."""
+AUTHORITY = re.compile(r"(?:[a-z0-9_-]+(?:\.[a-z0-9_-]+)*\.?|\[[0-9a-f:.]+\])(?::[0-9]{1,5})?", re.IGNORECASE)
+"""The authority of an http(s) redirect URI: an ASCII host name or IP address and an optional port. No user
+info, backslash or percent-encoding, which Python's `urlsplit` and browsers read differently (in
+`https://evil.example\\@claude.ai/cb` Python finds the host claude.ai, a browser evil.example)."""
 CHALLENGE = re.compile(r"^[A-Za-z0-9_-]{43}$")
 VERIFIER = re.compile(r"^[A-Za-z0-9._~-]{43,128}$")
 CLIENT_NAME_MAX = 100
 MAX_REDIRECT_URIS = 10
 MAX_STATE = 2000
+MAX_REGISTRATION_BYTES = 16 * 1024
+"""A registration (RFC 7591) is at most this long, like a client metadata document."""
+REGISTRATION_FIELDS = (
+    "client_name",
+    "client_uri",
+    "logo_uri",
+    "scope",
+    "contacts",
+    "tos_uri",
+    "policy_uri",
+    "software_id",
+    "software_version",
+)
+"""The RFC 7591 fields kept from a registration besides the ones checked; anything else is dropped."""
+FETCHES_PER_USER, FETCHES_PER_HOST = 30, 120
+"""Client metadata documents fetched (not served from the cache) per user, and from one host, an hour."""
 
 
 def utcnow() -> datetime:
@@ -126,9 +152,29 @@ def _random_token(prefix: str) -> str:
 # --- redirect URIs --------------------------------------------------------------------------
 
 
+def plain_authority(parts: SplitResult) -> bool:
+    """Whether an http(s) URL's authority is just a host and a valid port (`AUTHORITY`), so the host cosmos
+    shows is the host the browser goes to."""
+    if not AUTHORITY.fullmatch(parts.netloc):
+        return False
+    try:
+        port = parts.port
+    except ValueError:
+        return False
+    return port != 0
+
+
+def plain_url(uri: str) -> bool:
+    """Whether `uri` is printable ASCII without backslashes and, for http(s), has a plain authority."""
+    if not all("!" <= char <= "~" for char in uri) or "\\" in uri:
+        return False
+    parts = urlsplit(uri)
+    return parts.scheme not in ("http", "https") or plain_authority(parts)
+
+
 def is_loopback(uri: str) -> bool:
     parts = urlsplit(uri)
-    return parts.scheme == "http" and (parts.hostname or "") in LOOPBACK_HOSTS
+    return parts.scheme == "http" and (parts.hostname or "") in LOOPBACK_HOSTS and plain_url(uri)
 
 
 def redirect_matches(registered: Iterable[str], given: str) -> bool:
@@ -156,10 +202,16 @@ def redirect_problem(uri: Any, application_type: str) -> str | None:
 
     Clients redirect to https or a loopback address (http); native clients also to a private-use scheme
     (`cursor://...`, `com.example.app:/cb`). Never `javascript:`, `data:`, `file:` and the like, and no
-    fragments.
+    fragments. A URI is printable ASCII without backslashes, and an http(s) one has a plain authority
+    (`plain_authority`), so the redirect host the consent page shows is where the browser goes.
     """
     if not isinstance(uri, str) or not uri or len(uri) > 2000:
         return "a redirect URI must be a URL"
+    if not plain_url(uri):
+        return (
+            f"{uri!r}: a redirect URI is printable ASCII without backslashes, and its host a plain host name "
+            "or address with an optional port (no user name, no escapes)"
+        )
     parts = urlsplit(uri)
     if parts.fragment or "#" in uri:
         return f"{uri}: a redirect URI cannot have a fragment"
@@ -199,6 +251,9 @@ class FetchError(Exception):
     """A client metadata document could not be fetched (the message says why, without secrets)."""
 
 
+NOT_PUBLIC = "the client metadata document cannot be fetched from a public address"
+
+
 def is_cimd(client_id: str) -> bool:
     """A `client_id` that is an https URL with a path names a Client ID Metadata Document."""
     parts = urlsplit(client_id)
@@ -223,26 +278,70 @@ def is_public(address: str) -> bool:
 
 
 def public_addresses(host: str, resolve: Callable[[str], list[str]]) -> list[str]:
-    """The addresses of `host`, all of them public; FetchError when one is not (or none resolves)."""
+    """The addresses of `host`, all of them public; FetchError when one is not, or none resolves.
+
+    The error says the same in every case, so an answer does not tell anyone how names resolve inside the
+    server's network; the log has the reason."""
     try:
         addresses = resolve(host)
-    except OSError as exc:
-        raise FetchError(f"{host} does not resolve") from exc
-    if not addresses:
-        raise FetchError(f"{host} does not resolve")
-    if not all(is_public(address) for address in addresses):
-        raise FetchError(f"{host} resolves to a private or reserved address")
+    except OSError:
+        addresses = []
+    if not addresses or not all(is_public(address) for address in addresses):
+        log.info("client metadata host %s refused: %s", host, addresses or "does not resolve")
+        raise FetchError(NOT_PUBLIC)
     return addresses
+
+
+def _time_left(deadline: float, timeout: float | None, error: type[Exception]) -> float:
+    """The timeout for the next network operation of a fetch that must end by `deadline`."""
+    left = deadline - time.monotonic()
+    if left <= 0:
+        raise error("the client metadata document took longer than 5 seconds")
+    return left if timeout is None else min(timeout, left)
+
+
+class _DeadlineStream(httpcore.NetworkStream):
+    """A connection whose every read, write and TLS handshake ends by `deadline`, so a server that trickles
+    its headers or body a byte at a time cannot stretch a fetch past it (httpx's timeouts are per read)."""
+
+    def __init__(self, inner: httpcore.NetworkStream, deadline: float) -> None:
+        self._inner = inner
+        self._deadline = deadline
+
+    def read(self, max_bytes: int, timeout: float | None = None) -> bytes:
+        return self._inner.read(max_bytes, _time_left(self._deadline, timeout, httpcore.ReadTimeout))
+
+    def write(self, buffer: bytes, timeout: float | None = None) -> None:
+        self._inner.write(buffer, _time_left(self._deadline, timeout, httpcore.WriteTimeout))
+
+    def close(self) -> None:
+        self._inner.close()
+
+    def start_tls(
+        self, ssl_context: ssl.SSLContext, server_hostname: str | None = None, timeout: float | None = None
+    ) -> httpcore.NetworkStream:
+        left = _time_left(self._deadline, timeout, httpcore.ConnectTimeout)
+        return _DeadlineStream(self._inner.start_tls(ssl_context, server_hostname, left), self._deadline)
+
+    def get_extra_info(self, info: str) -> Any:
+        return self._inner.get_extra_info(info)
 
 
 class _PublicOnlyBackend(httpcore.NetworkBackend):
     """Connects only to public addresses, checked at connection time, so a DNS answer that changes between
     the check and the request (DNS rebinding) cannot reach a private address. TLS still verifies the
-    certificate against the URL's host name."""
+    certificate against the URL's host name. With a `deadline` every connection ends by it
+    (`_DeadlineStream`). `inner` is the backend that really connects (tests pass their own)."""
 
-    def __init__(self, resolve: Callable[[str], list[str]]) -> None:
-        self._inner = httpcore.SyncBackend()
+    def __init__(
+        self,
+        resolve: Callable[[str], list[str]],
+        deadline: float | None = None,
+        inner: httpcore.NetworkBackend | None = None,
+    ) -> None:
+        self._inner = inner or httpcore.SyncBackend()
         self._resolve = resolve
+        self._deadline = deadline
 
     def connect_tcp(
         self,
@@ -256,9 +355,12 @@ class _PublicOnlyBackend(httpcore.NetworkBackend):
             address = public_addresses(host, self._resolve)[0]
         except FetchError as exc:
             raise httpcore.ConnectError(str(exc)) from exc
-        return self._inner.connect_tcp(
+        if self._deadline is not None:
+            timeout = _time_left(self._deadline, timeout, httpcore.ConnectTimeout)
+        stream = self._inner.connect_tcp(
             address, port, timeout=timeout, local_address=local_address, socket_options=socket_options
         )
+        return stream if self._deadline is None else _DeadlineStream(stream, self._deadline)
 
     def connect_unix_socket(self, *args: Any, **kwargs: Any) -> httpcore.NetworkStream:
         raise httpcore.ConnectError("unix sockets are not allowed")
@@ -267,22 +369,33 @@ class _PublicOnlyBackend(httpcore.NetworkBackend):
         self._inner.sleep(seconds)
 
 
-def guarded_transport(resolve: Callable[[str], list[str]] = resolve_host) -> httpx.HTTPTransport:
-    """An httpx transport that connects only to public addresses (`_PublicOnlyBackend`)."""
+@functools.cache
+def _ssl_context() -> ssl.SSLContext:
+    return httpx.create_ssl_context()
+
+
+def guarded_transport(
+    resolve: Callable[[str], list[str]] = resolve_host, deadline: float | None = None
+) -> httpx.HTTPTransport:
+    """An httpx transport that connects only to public addresses, each connection ending by `deadline`
+    (`_PublicOnlyBackend`)."""
     transport = httpx.HTTPTransport()
     # httpx has no public option for the network backend; its pool is the documented httpcore one.
     transport._pool = httpcore.ConnectionPool(
-        ssl_context=httpx.create_ssl_context(), network_backend=_PublicOnlyBackend(resolve)
+        ssl_context=_ssl_context(), network_backend=_PublicOnlyBackend(resolve, deadline)
     )
     return transport
 
 
 class MetadataFetcher:
-    """Fetches Client ID Metadata Documents for `resolve_client`.
+    """Fetches Client ID Metadata Documents for `fetch_client`.
 
     https only; every host (the document's and each redirect's) must resolve to public addresses only, which
-    the transport checks again when it connects; at most `MAX_REDIRECTS` redirects; 5 seconds and 16 KB in
-    all; HTTP proxies from the environment are not used. Tests pass their own `transport` and `resolve`.
+    the transport checks again when it connects; at most `MAX_REDIRECTS` redirects; 16 KB; 5 seconds in all,
+    from the first connection to the last byte however slowly the server answers (name lookups are bounded
+    by the system resolver's own timeout). HTTP proxies from the environment are not used. Each fetch has
+    its own transport, closed when it ends, so fetches running at the same time never share a connection.
+    Tests pass a fixed `transport` (used as it is and never closed here) and their own `resolve`.
     """
 
     TIMEOUT = 5.0
@@ -296,18 +409,19 @@ class MetadataFetcher:
         resolve: Callable[[str], list[str]] = resolve_host,
     ) -> None:
         self.resolve = resolve
-        self.transport = transport or guarded_transport(resolve)
+        self.transport = transport
 
     def fetch(self, url: str) -> tuple[dict[str, Any], int]:
         """The document at `url` and how long it may be cached (seconds, at most 24 hours)."""
         deadline = time.monotonic() + self.TIMEOUT
-        with httpx.Client(
-            transport=self.transport,
+        client = httpx.Client(
+            transport=self.transport or guarded_transport(self.resolve, deadline),
             timeout=self.TIMEOUT,
             follow_redirects=False,
             trust_env=False,
             headers={"Accept": "application/json", "User-Agent": "cosmos-oauth"},
-        ) as client:
+        )
+        try:
             for _ in range(self.MAX_REDIRECTS + 1):
                 parts = urlsplit(url)
                 if parts.scheme != "https" or not parts.hostname:
@@ -324,11 +438,16 @@ class MetadataFetcher:
                             )
                         body = self._read(response, deadline)
                         return self._parse(response, body)
+                except httpx.TimeoutException as exc:
+                    raise FetchError("the client metadata document took longer than 5 seconds") from exc
                 except httpx.HTTPError as exc:
                     raise FetchError(
                         f"could not fetch the client metadata document ({type(exc).__name__})"
                     ) from exc
-        raise FetchError("too many redirects")
+            raise FetchError("too many redirects")
+        finally:
+            if self.transport is None:
+                client.close()  # and the transport made for this fetch
 
     def _read(self, response: httpx.Response, deadline: float) -> bytes:
         body = bytearray()
@@ -421,9 +540,10 @@ def infer_application_type(uris: Iterable[Any]) -> str:
 # --- clients --------------------------------------------------------------------------------
 
 
-def resolve_client(db: Session, fetcher: MetadataFetcher, client_id: str) -> OAuthClient:
-    """The client `client_id` names: its metadata document (fetched, or cached while fresh) or its
-    registration. Raises OAuthError(`invalid_client`). Flushes."""
+def known_client(db: Session, client_id: str) -> OAuthClient | None:
+    """The client `client_id` names, when cosmos knows it without fetching anything: a registered client, or a
+    metadata document cached while fresh. None when its metadata document must be fetched (`fetch_client`).
+    Raises OAuthError(`invalid_client`)."""
     if not client_id or len(client_id) > 2000:
         raise OAuthError("invalid_client", "missing or invalid client_id")
     row = db.scalar(select(OAuthClient).where(OAuthClient.client_id == client_id))
@@ -431,27 +551,46 @@ def resolve_client(db: Session, fetcher: MetadataFetcher, client_id: str) -> OAu
         if row is None or row.kind != "dcr":
             raise OAuthError("invalid_client", "unknown client_id; register the client first")
         return row
-    now = utcnow()
-    if row is not None and row.expires_at is not None and row.expires_at > now:
+    if not plain_url(client_id):
+        raise OAuthError("invalid_client", "a client_id URL must be printable ASCII with a plain host")
+    if row is not None and row.expires_at is not None and row.expires_at > utcnow():
         return row
+    return None
+
+
+def fetch_client(db: Session, fetcher: MetadataFetcher, client_id: str) -> OAuthClient:
+    """Fetch the metadata document `client_id` names (a URL `known_client` accepted), check it and store it:
+    a new client, or the cached one updated. Call it with no transaction open, since the fetch takes up to 5
+    seconds and must not hold a database connection meanwhile. Raises OAuthError(`invalid_client`)."""
     try:
         document, max_age = fetcher.fetch(client_id)
         fields = validate_cimd(client_id, document)
     except FetchError as exc:
         raise OAuthError("invalid_client", f"client metadata document {client_id}: {exc}") from exc
-    if row is None:
-        row = OAuthClient(client_id=client_id, kind="cimd")
-        db.add(row)
-    row.name, row.logo_uri = fields["name"], fields["logo_uri"]
-    row.redirect_uris, row.application_type = fields["redirect_uris"], fields["application_type"]
-    row.client_metadata = fields["metadata"]
-    row.fetched_at, row.expires_at = now, now + timedelta(seconds=max_age)
-    db.flush()
-    return row
+    now = utcnow()
+    values = {
+        "name": fields["name"],
+        "logo_uri": fields["logo_uri"],
+        "redirect_uris": fields["redirect_uris"],
+        "application_type": fields["application_type"],
+        "metadata": fields["metadata"],
+        "fetched_at": now,
+        "expires_at": now + timedelta(seconds=max_age),
+    }
+    # an upsert: another request may store the same document meanwhile
+    table = OAuthClient.__table__
+    row_id = db.scalar(
+        insert(table)
+        .values(client_id=client_id, kind="cimd", **values)
+        .on_conflict_do_update(index_elements=["client_id"], set_=values)
+        .returning(table.c.id)
+    )
+    return db.get_one(OAuthClient, row_id, populate_existing=True)
 
 
 def register_client(db: Session, body: Any) -> tuple[OAuthClient, str | None]:
-    """RFC 7591 dynamic registration: the new client and its secret (None for a public client).
+    """RFC 7591 dynamic registration: the new client and its secret (None for a public client). Only the
+    known fields are kept (`REGISTRATION_FIELDS` and the checked ones).
 
     `application_type` is `web` or `native`; a client that leaves it out gets the type its redirect URIs
     imply (`infer_application_type`). `token_endpoint_auth_method` defaults to `client_secret_basic`, as
@@ -480,7 +619,8 @@ def register_client(db: Session, body: Any) -> tuple[OAuthClient, str | None]:
         raise OAuthError("invalid_client_metadata", "response_types: only code")
     secret = secrets.token_urlsafe(32) if method != "none" else None
     metadata = {
-        **{key: value for key, value in body.items() if key not in ("client_secret", "client_id")},
+        **{key: body[key] for key in REGISTRATION_FIELDS if key in body},
+        "redirect_uris": uris,
         "application_type": application_type,
         "token_endpoint_auth_method": method,
         "grant_types": grant_types,
@@ -612,7 +752,7 @@ def check_authorization(
     settings: Settings, params: dict[str, str], client: OAuthClient, user_id: int, redirect: tuple[str, bool]
 ) -> AuthRequest:
     """Validate the rest of an authorization request (after the client and redirect URI) for `user_id`.
-    Raises OAuthError, which the caller sends back to the redirect URI."""
+    Raises OAuthError, which the caller sends back to the redirect URI when `has_approved`."""
     if params.get("response_type") != "code":
         raise OAuthError("unsupported_response_type", "response_type must be code")
     challenge = params.get("code_challenge") or ""
@@ -634,6 +774,16 @@ def check_authorization(
         state=state,
         expires=int(time.time()) + REQUEST_TTL,
     )
+
+
+def has_approved(db: Session, client: OAuthClient, user_id: int) -> bool:
+    """Whether the user approved the client before (a grant not revoked): only then does an error in an
+    authorization request go back to the client's redirect URI rather than onto cosmos's error page, so
+    cosmos sends nobody to an app they never approved (RFC 9700 4.11.2)."""
+    approved = select(OAuthGrant.id).where(
+        OAuthGrant.client_id == client.id, OAuthGrant.user_id == user_id, OAuthGrant.revoked_at.is_(None)
+    )
+    return db.scalar(approved.limit(1)) is not None
 
 
 def issue_code(db: Session, request: AuthRequest) -> str:
@@ -660,21 +810,30 @@ def issue_code(db: Session, request: AuthRequest) -> str:
 # --- tokens ---------------------------------------------------------------------------------
 
 
-def issue_tokens(db: Session, settings: Settings, grant: OAuthGrant) -> tuple[dict[str, Any], str | None]:
-    """A new access token for the grant, and a refresh token when it has `offline_access`. Returns the token
-    response body and the refresh token's hash (flushes)."""
+def issue_tokens(
+    db: Session, settings: Settings, grant: OAuthGrant, scope: str | None = None
+) -> tuple[dict[str, Any], str | None]:
+    """A new access token for the grant, with `scope` when a refresh narrowed it (else the grant's), and a
+    refresh token when the grant has `offline_access` (with the grant's scope, so a later refresh can ask
+    for any of it again, RFC 6749 6). Returns the token response body and the refresh token's hash
+    (flushes)."""
     now = utcnow()
     access = _random_token(ACCESS_PREFIX)
+    narrowed = scope if scope is not None and scope != grant.scope else None
     db.add(
         OAuthToken(
-            token_hash=hash_token(access), grant_id=grant.id, kind="access", expires_at=now + ACCESS_TTL
+            token_hash=hash_token(access),
+            grant_id=grant.id,
+            kind="access",
+            expires_at=now + ACCESS_TTL,
+            scope=narrowed,
         )
     )
     body: dict[str, Any] = {
         "access_token": access,
         "token_type": "Bearer",
         "expires_in": int(ACCESS_TTL.total_seconds()),
-        "scope": grant.scope,
+        "scope": narrowed or grant.scope,
         "iss": settings.public_url,
     }
     refresh_hash = None
@@ -747,10 +906,17 @@ def exchange_code(
 
 
 def refresh_tokens(
-    db: Session, settings: Settings, client: OAuthClient, token: str | None, scope: str | None
+    db: Session,
+    settings: Settings,
+    client: OAuthClient,
+    token: str | None,
+    scope: str | None,
+    resource: str | None,
 ) -> dict[str, Any]:
     """The `refresh_token` grant: rotate the refresh token. Presenting a refresh token that was already used
-    revokes the whole grant (it may have been stolen). Raises OAuthError; commits a revocation itself."""
+    revokes the whole grant (it may have been stolen). `scope` may narrow the new access token to part of
+    the grant (unknown scopes are ignored, as at authorization; `cosmos:read` is always kept); `resource`,
+    when given, must be the grant's. Raises OAuthError; commits a revocation itself."""
     row = (
         db.scalar(
             select(OAuthToken)
@@ -769,13 +935,19 @@ def refresh_tokens(
         raise OAuthError("invalid_grant", "this refresh token was already used; the grant is revoked")
     if grant.revoked_at is not None or row.expires_at <= utcnow():
         raise OAuthError("invalid_grant", "the refresh token expired or was revoked")
-    if scope and not set(scope.split()) <= set(grant.scope.split()):
-        raise OAuthError("invalid_scope", "a refresh cannot add scopes")
+    if resource and check_resource(settings, resource) != grant.resource:
+        raise OAuthError("invalid_target", "resource does not match the grant")
+    narrowed = None
+    if scope:
+        asked = {name for name in scope.split() if name in SCOPES} | {READ}
+        if not asked <= set(grant.scope.split()):
+            raise OAuthError("invalid_scope", "a refresh cannot add scopes")
+        narrowed = " ".join(name for name in SCOPES if name in asked)
     if grant.user.disabled:
         raise OAuthError("invalid_grant", "the user of this grant cannot sign in")
     now = utcnow()
     db.execute(delete(OAuthToken).where(OAuthToken.grant_id == grant.id, OAuthToken.expires_at <= now))
-    body, refresh_hash = issue_tokens(db, settings, grant)
+    body, refresh_hash = issue_tokens(db, settings, grant, narrowed)
     row.replaced_by = refresh_hash
     grant.last_used_at = client.last_used_at = now
     db.flush()
@@ -793,9 +965,9 @@ def revoke_token(db: Session, client: OAuthClient, token: str | None) -> None:
         revoke_grant(db, grant)
 
 
-def verify_access_token(db: Session, settings: Settings, token: str) -> OAuthGrant | None:
-    """The live grant of an access token for this server's `/mcp`, or None (unknown, expired, revoked, or
-    for another resource). Records the grant's use (commits)."""
+def verify_access_token(db: Session, settings: Settings, token: str) -> OAuthToken | None:
+    """The live access token for this server's `/mcp` (its `grant` and `granted_scope`), or None (unknown,
+    expired, revoked, or for another resource). Records the grant's use (commits)."""
     row = db.scalar(
         select(OAuthToken).where(OAuthToken.token_hash == hash_token(token), OAuthToken.kind == "access")
     )
@@ -809,4 +981,4 @@ def verify_access_token(db: Session, settings: Settings, token: str) -> OAuthGra
         db.execute(update(OAuthGrant).where(OAuthGrant.id == grant.id).values(last_used_at=now))
         db.execute(update(OAuthClient).where(OAuthClient.id == grant.client_id).values(last_used_at=now))
         db.commit()
-    return grant
+    return row

@@ -1266,10 +1266,22 @@ def check_mcp(
         "authorize without a session goes to sign in",
         r.headers.get("location"),
     )
-    r = anon.get("/oauth/authorize", params=authorize | {"redirect_uri": "http://127.0.0.1:1/other"})
+    r = anon.get("/oauth/authorize", params=authorize | {"response_type": "token"})
+    smoke.check(
+        r.status_code == 302 and r.headers["location"].startswith("/auth/login?next="),
+        "a bad request without a session also goes to sign in, never to the app",
+        r.headers.get("location"),
+    )
+    r = user.get("/oauth/authorize", params=authorize | {"redirect_uri": "http://127.0.0.1:1/other"})
     smoke.check(
         r.status_code == 400 and "text/html" in r.headers["content-type"],
         "an unregistered redirect_uri is an error page, not a redirect",
+        r.status_code,
+    )
+    r = user.get("/oauth/authorize", params=authorize | {"response_type": "token"})
+    smoke.check(
+        r.status_code == 400 and "location" not in r.headers,
+        "an error for an app the user never approved is an error page, not a redirect to the app",
         r.status_code,
     )
     r = user.get("/oauth/authorize", params=authorize)
