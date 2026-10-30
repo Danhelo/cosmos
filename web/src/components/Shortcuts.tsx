@@ -65,7 +65,7 @@ function focusSearch(): boolean {
 /**
  * Listens for shortcuts on the whole app and shows the `?` overlay. `shared`: a share link's pages, where only
  * reading keys work (`SHARED_ACTIONS`: nothing leads outside the link, nothing writes) and there is no
- * Feedback button to point to.
+ * Help menu with Send feedback to point to.
  */
 export function ShortcutsProvider({ children, shared = false }: { children: ReactNode; shared?: boolean }) {
   const navigate = useNavigate();
@@ -212,7 +212,7 @@ function ShortcutHelp({ open, shared, onClose }: { open: boolean; shared: boolea
           ) : null}
           {!shared ? (
             <li>
-              Feedback: <strong>Send feedback</strong> in the Help (?) menu sends a report with the page you are on.
+              Feedback: <strong>Send feedback</strong> in the Help (?) menu (on a phone, in your avatar menu) sends a report with the page you are on.
             </li>
           ) : null}
         </ul>

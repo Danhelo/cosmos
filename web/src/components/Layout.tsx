@@ -10,7 +10,7 @@ import { CountBadge } from "./Badges";
 import { Bell } from "./Bell";
 import { FeedbackProvider, useOpenFeedback } from "./Feedback";
 import { ProjectAvatar, RoleBadge } from "./Projects";
-import { ShortcutsProvider, useShortcuts } from "./Shortcuts";
+import { openShortcutHelp, ShortcutsProvider, useShortcuts } from "./Shortcuts";
 import { Badge, cx, Icon, Menu, Popover, Segmented, type IconName, type MenuEntry } from "./ui";
 
 const THEME_LABEL: Record<ThemeChoice, string> = { system: "Auto", light: "Light", dark: "Dark" };
@@ -285,11 +285,6 @@ function focusSummary(selector: string) {
   document.querySelector<HTMLElement>(`${selector} > summary`)?.focus({ preventScroll: true });
 }
 
-/** Open the keyboard help through the `?` key's own handler (lib/keys.ts, Shortcuts.tsx). */
-function openKeyboardHelp() {
-  window.dispatchEvent(new KeyboardEvent("keydown", { key: "?", bubbles: true }));
-}
-
 /** Help "?": the keyboard shortcuts, feedback, the docs and the server's version. On a phone (no keyboard,
  * and no room in the bar) its feedback and docs items are in the person's menu instead. */
 function HelpMenu({ me }: { me: Me }) {
@@ -308,7 +303,7 @@ function HelpMenu({ me }: { me: Me }) {
                 kbd: "?",
                 onSelect: () => {
                   focusSummary(".help-menu");
-                  openKeyboardHelp();
+                  openShortcutHelp();
                 },
               },
               feedbackItem(".help-menu", openFeedback),
