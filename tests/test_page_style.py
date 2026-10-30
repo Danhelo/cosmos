@@ -1,0 +1,84 @@
+"""The pages the server writes itself (`cosmos.api.page_style`): the app's colours and brand, nothing fetched."""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from cosmos.api import page_style
+from cosmos.api.app import GONE_PAGE
+from cosmos.api.auth import PAGE_CSP, html_page
+from cosmos.sharing import GONE
+
+TOKENS = Path(__file__).resolve().parents[1] / "web" / "src" / "styles" / "tokens.css"
+
+
+def _block(css: str, selector: str) -> dict[str, str]:
+    """The custom properties of the first `selector { ... }` block that sets --bg."""
+    for match in re.finditer(re.escape(selector) + r"\s*\{([^}]*)\}", css):
+        values = dict(re.findall(r"--([\w-]+):\s*([^;]+);", match.group(1)))
+        if "bg" in values:
+            return values
+    raise AssertionError(f"no {selector} block with --bg in tokens.css")
+
+
+def _hex(value: str) -> str:
+    value = value.strip().lower()
+    if re.fullmatch(r"#[0-9a-f]{3}", value):
+        value = "#" + "".join(c * 2 for c in value[1:])
+    return value
+
+
+def _fetches(page: str) -> list[str]:
+    """Whatever in `page` would make a browser fetch something, or run something."""
+    found = re.findall(r"""(?:src|srcset)\s*=\s*["'][^"']*""", page, re.I)
+    found += re.findall(r"""href\s*=\s*["'](?:[a-z][a-z0-9+.-]*:|//)[^"']*""", page, re.I)
+    found += re.findall(r"url\(|@import|<script|<link|<img|<iframe", page, re.I)
+    return found
+
+
+@pytest.mark.parametrize(("theme", "selector"), [("light", ":root"), ("dark", ':root[data-theme="dark"]')])
+def test_colours_are_the_apps_tokens(theme, selector):
+    tokens = _block(TOKENS.read_text(encoding="utf-8"), selector)
+    ours = page_style.LIGHT if theme == "light" else page_style.DARK
+    for name, value in ours.items():
+        assert _hex(tokens[name]) == _hex(value), f"--{name} ({theme}) differs from tokens.css"
+
+
+def test_gone_page_has_the_brand_and_fetches_nothing():
+    assert page_style.BRAND_SVG in GONE_PAGE and ">cosmos</span>" in GONE_PAGE
+    assert f"<h1>{GONE}</h1>" in GONE_PAGE
+    assert 'href="/auth/login?next=/">Sign in to cosmos</a>' in GONE_PAGE
+    assert '<meta name="robots" content="noindex, nofollow">' in GONE_PAGE
+    assert "prefers-color-scheme: dark" in GONE_PAGE
+    assert _fetches(GONE_PAGE) == []
+
+
+def test_auth_pages_have_the_brand_and_fetch_nothing():
+    page = html_page("Can't <sign> in", "<p>Body <code>x</code></p>", 503)
+    text = page.body.decode()
+    assert page.headers["content-security-policy"] == PAGE_CSP
+    assert page_style.BRAND_SVG in text
+    assert "<h1>Can&#x27;t &lt;sign&gt; in</h1>" in text and "<title>Can&#x27;t &lt;sign&gt; in · cosmos" in text
+    assert "<p>Body <code>x</code></p>" in text
+    assert _fetches(text) == []
+
+
+def test_signed_out_page_in_the_apps_look(make_app, settings, make_user):
+    make_user("root", "site_admin")
+    with TestClient(make_app(settings.model_copy(update={"github_client_id": ""}))) as client:
+        page = client.get("/auth/signed-out")
+    assert page.status_code == 200 and page.headers["content-security-policy"] == PAGE_CSP
+    assert page_style.BRAND_SVG in page.text and "<h1>Signed out</h1>" in page.text
+    assert _fetches(page.text) == []
+
+
+def test_fetch_check_finds_external_references():
+    assert _fetches('<img src="https://x.test/a.png">')
+    assert _fetches('<a href="https://x.test/">x</a>')
+    assert _fetches('<a href="//x.test/">x</a>')
+    assert _fetches("<style>body { background: url(x.png) }</style>")
+    assert _fetches('<a href="/auth/login?next=/">x</a>') == []

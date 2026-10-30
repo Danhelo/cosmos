@@ -17,6 +17,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from cosmos import MIN_CLI_VERSION, __version__, feedback, notifications, site_secrets
 from cosmos.agents import notify as agent_notify
+from cosmos.api import page_style
 from cosmos.api.previews import anonymous_head_tags, head_tags, render_index
 from cosmos.api.shared import limit_rate
 from cosmos.auth import CurrentUser
@@ -95,34 +96,13 @@ SHARED_HEADERS = {
     b"referrer-policy": b"no-referrer",
     b"cache-control": b"private, no-store",
 }
-GONE_PAGE = f"""<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="robots" content="noindex, nofollow">
-<title>Link not available · cosmos</title>
-<style>
-  :root {{ color-scheme: light dark; --bg: #f7f7f8; --fg: #1d1f24; --muted: #5d6270; --card: #fff; --line: #e2e4e9; }}
-  @media (prefers-color-scheme: dark) {{
-    :root {{ --bg: #111317; --fg: #e7e9ee; --muted: #9aa0ad; --card: #181b21; --line: #2a2e37; }}
-  }}
-  body {{ margin: 0; min-height: 100vh; display: grid; place-items: center; background: var(--bg);
-    color: var(--fg); font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }}
-  main {{ max-width: 26rem; margin: 16px; padding: 28px 24px; background: var(--card);
-    border: 1px solid var(--line); border-radius: 10px; }}
-  h1 {{ font-size: 1.15rem; margin: 0 0 8px; }}
-  p {{ margin: 0; color: var(--muted); }}
-</style>
-</head>
-<body>
-<main>
-<h1>{GONE}</h1>
-<p>It expired, was revoked, or what it showed was removed. Ask the person who shared it for a new link.</p>
-</main>
-</body>
-</html>
-"""
+GONE_PAGE = page_style.page(
+    GONE,
+    "<p>It expired, was revoked, or what it showed was removed. Ask the person who shared it for a new link.</p>",
+    icon="link",
+    action='<a class="button" href="/auth/login?next=/">Sign in to cosmos</a>',
+    head='<meta name="robots" content="noindex, nofollow">\n',
+)
 
 
 class SecurityHeaders:

@@ -20,6 +20,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from sqlalchemy import exists, func, select
 
 from cosmos import MIN_CLI_VERSION, __version__, auth, github, projects, setup, site_secrets
+from cosmos.api import page_style
 from cosmos.auth import CallerDep, SettingsDep, UploadCaller
 from cosmos.config import Settings
 from cosmos.db import DbSession
@@ -34,24 +35,17 @@ router = APIRouter(tags=["auth"])
 
 
 PAGE_CSP = "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; form-action 'none'"
-PAGE = """<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{title} · cosmos</title>
-<style>
-body {{ font: 15px/1.5 system-ui, sans-serif; margin: 0; background: #f7f7f8; color: #1d1d1f; }}
-main {{ max-width: 28rem; margin: 18vh auto 0; padding: 0 16px; }}
-a {{ color: #4b3fd1; }}
-@media (prefers-color-scheme: dark) {{ body {{ background: #141416; color: #ececf0; }} a {{ color: #a99cff; }} }}
-</style></head>
-<body><main><h1>{title}</h1>{body}</main></body></html>"""
 
 
 NO_ACCESS_TITLE = "You don't have access to any cosmos project"
 
 
 def html_page(title: str, body: str, status_code: int = 200) -> HTMLResponse:
+    """A page in the app's look (`page_style`): `title` is text, `body` is HTML the caller escaped. Sign-in
+    and access pages show a person, errors a warning sign."""
+    icon = "user" if status_code in (200, 403) else "alert"
     return HTMLResponse(
-        PAGE.format(title=html.escape(title), body=body),
+        page_style.page(title, body, icon=icon),
         status_code=status_code,
         headers={"Content-Security-Policy": PAGE_CSP, "Cache-Control": "no-store"},
     )
