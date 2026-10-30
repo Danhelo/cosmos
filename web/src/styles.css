@@ -1090,6 +1090,7 @@ input[type="checkbox"] {
 .chip-branches {
   color: var(--st-rolled_back);
   font-weight: 600;
+  white-space: nowrap;
 }
 .file-list {
   list-style: none;
@@ -4159,6 +4160,9 @@ kbd {
 .chip-pick {
   cursor: pointer;
   user-select: none;
+  /* the checkbox takes room: in a narrow cell the counts go to a second line, not a word at a time */
+  flex-wrap: wrap;
+  row-gap: 2px;
 }
 .chip-pick input {
   margin: 0;

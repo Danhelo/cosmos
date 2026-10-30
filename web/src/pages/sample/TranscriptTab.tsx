@@ -619,6 +619,8 @@ export function TranscriptTab({ sample }: { sample: SampleDetail }) {
     const item = i === null ? null : items[i];
     if (item?.type !== "message") return;
     setScrollKey((k) => k + 1);
+    // focus follows, so c comments on it and Tab goes on from it
+    setJumpFocus(item.message.seq);
     onAnchor(item.message.seq, false);
   };
   const moveEvent = (delta: 1 | -1) => {

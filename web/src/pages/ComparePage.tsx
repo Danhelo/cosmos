@@ -141,8 +141,14 @@ function Result({ result, kind, agent, details }: { result: CompareResult; kind:
   return (
     <>
       <p className="small muted diff-summary">
-        {prefix.length ? `${plural(prefix.length, "message")} alike at the start · then: ` : ""}
-        {counts.changed} changed, {counts.left_only} only in A, {counts.right_only} only in B, {counts.same} same
+        {!rest.length ? (
+          `The two transcripts are alike: ${plural(prefix.length, "message")}, none different.`
+        ) : (
+          <>
+            {prefix.length ? `${plural(prefix.length, "message")} alike at the start · then: ` : ""}
+            {counts.changed} changed, {counts.left_only} only in A, {counts.right_only} only in B, {counts.same} same
+          </>
+        )}
       </p>
       {opsCount ? (
         <details className="side-block compare-ops">

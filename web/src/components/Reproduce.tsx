@@ -12,6 +12,22 @@ const TERMINAL = (
   </svg>
 );
 
+/** One word of a command, on one line: a flag like --epochs never breaks at its dashes. A long path may
+ * break after a slash or before an @ (`scripts/` `make_log.py` `@task`), so it fits a phone. */
+function Word({ word }: { word: string }) {
+  const parts = word.length > 24 ? word.replace(/\//g, "/\n").replace(/@/g, "\n@").split("\n").filter(Boolean) : [word];
+  return (
+    <>
+      {parts.map((part, i) => (
+        <Fragment key={i}>
+          {i ? <wbr /> : null}
+          <span className="nowrap">{part}</span>
+        </Fragment>
+      ))}
+    </>
+  );
+}
+
 function Commands({ data, what }: { data: Reproduce; what: string }) {
   if (!data.lines.length) {
     return (
@@ -35,11 +51,10 @@ function Commands({ data, what }: { data: Reproduce; what: string }) {
             <span className="repro-prompt" aria-hidden="true">
               ${" "}
             </span>
-            {/* wrap between words only: a flag like --epochs never breaks at its dashes */}
             {line.split(" ").map((word, j) => (
               <Fragment key={j}>
                 {j ? " " : null}
-                <span className="nowrap">{word}</span>
+                <Word word={word} />
               </Fragment>
             ))}
           </span>
