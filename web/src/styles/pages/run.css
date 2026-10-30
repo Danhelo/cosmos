@@ -378,4 +378,33 @@
   border-color: var(--accent);
   background: var(--info-bg);
 }
+
+/* ------------------------------------------------------------------ the run's crumb (run page, Compare runs) */
+
+/* its name, cut short on one line (the title below has it in full), then its PR as a chip, as on a sample's page */
+.run-crumb-name {
+  display: inline-block;
+  max-width: 48ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
+}
+.run-crumb-pr {
+  margin-left: var(--s-6);
+  padding: 0 var(--s-4);
+  border-radius: var(--r-3);
+  background: var(--surface-3);
+  color: var(--fg-2);
+  font-family: var(--mono);
+  font-size: var(--text-11);
+}
+a.run-crumb-pr:hover {
+  color: var(--fg);
+}
+@media (max-width: 720px) {
+  .run-crumb-name {
+    max-width: 40vw;
+  }
+}
 }

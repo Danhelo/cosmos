@@ -1092,7 +1092,35 @@ export function setupStorage(): SetupStorage {
   return { backend: "disk", location: "/data/blobs", disk: adminStats().disk, warn_pct: 70, refuse_pct: 90 };
 }
 
+/**
+ * Which setup the mock shows: the page's `?mock_setup=open` (no site admin yet, the setup code not entered) or
+ * `?mock_setup=code` (the code entered in this browser, nobody signed in yet) shows the first-run `/setup`;
+ * otherwise the server is claimed and the mock's user is its site admin (so `/setup` sends them to Site admin ›
+ * Server). Read once per page load; entering any code moves `open` on to `code`.
+ */
+export const setupMode: { value?: "claimed" | "open" | "code" } = {};
+
+export function currentSetupMode(): "claimed" | "open" | "code" {
+  if (!setupMode.value) {
+    const wanted = typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("mock_setup");
+    setupMode.value = wanted === "open" || wanted === "code" ? wanted : "claimed";
+  }
+  return setupMode.value;
+}
+
 export function setupState(): SetupState {
+  const mode = currentSetupMode();
+  if (mode !== "claimed") {
+    // as the server answers before anyone claimed it: the steps' details only for the browser with the code
+    const code = mode === "code";
+    return {
+      open: true,
+      can_setup: code,
+      user: null,
+      sign_in: { github: true, dev: false },
+      ...(code ? { github_app: setup.app, manifest: SETUP_MANIFEST, storage: setupStorage(), projects: null, contact_email: setup.contact_email } : {}),
+    };
+  }
   return {
     open: false,
     can_setup: true,

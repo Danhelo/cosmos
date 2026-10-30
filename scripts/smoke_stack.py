@@ -4096,34 +4096,41 @@ def check_reading_tools(
         f"/p/{first}/settings/health": None,
         f"/p/{first}/settings/sharing": None,
         "/inbox": "Inbox",
-        "/settings/notifications": "Notification settings",
-        "/settings/feedback": "My feedback",
-        "/settings/agents/connect": "Connect an agent",
-        "/settings/connected-apps": "Connected apps",
+        "/settings": "Notifications · Settings",
+        "/settings/notifications": "Notifications · Settings",
+        "/settings/feedback": "My feedback · Settings",
+        "/settings/agents/connect": "Connect an agent · Connected apps · Settings",
+        "/settings/connected-apps": "Connected apps · Settings",
         "/oauth/consent": "Allow an app",
-        "/github/setup": "GitHub App",
+        "/github/setup": "GitHub App · Site admin",  # as the web app titles it for a site admin
         "/setup": "Set up cosmos",
-        "/admin/feedback": "Feedback",
-        "/admin/feedback/12": "Feedback #12",
+        "/admin": "Overview · Site admin",
+        "/admin/users": "Users · Site admin",
+        "/admin/projects": "Projects & requests · Site admin",
+        "/admin/server": "Server · Site admin",
+        "/admin/feedback": "Feedback · Site admin",
+        "/admin/feedback/12": "Feedback #12 · Site admin",
     }
     for path in pages:
         title = head_of(anon.get(path))[0]
         smoke.check(title == "cosmos", f"logged out, {path} is only 'cosmos'", title)
-    name = next(p["name"] for p in admin.get("/api/projects").json()["items"] if p["slug"] == first)
+    projects = {p["slug"]: p["name"] for p in admin.get("/api/projects").json()["items"]}
+    name, run_project = projects[first], projects[roll_detail["project"]]
     for path, want in (
-        (f"/runs/{slug}", run_title),
+        (f"/runs/{slug}", f"{run_title} · {run_project}"),
         (f"/samples/{l1}", "release_team / l1 / epoch 1"),
         (
             f"/compare?a={l1}&b={plain}:branch-0",
             "release_team / l1 / epoch 1 vs release_team / plain / epoch 1",
         ),
-        (f"/runs/{slug}/compare", f"Compare {slug}"),
+        (f"/runs/{slug}/compare", f"Compare runs · {run_title} · {run_project}"),
         (f"/p/{first}", f"Runs · {name}"),
         (f"/p/{first}/interventions", f"Interventions · {name}"),
         (f"/p/{first}/highlights", f"Highlights · {name}"),
-        (f"/p/{first}/settings/health", f"Settings · {name}"),
-        (f"/p/{first}/settings/sharing", f"Settings · {name}"),
-        ("/settings/tokens", "API tokens"),
+        (f"/p/{first}/settings", f"General · Settings · {name}"),
+        (f"/p/{first}/settings/health", f"Health rules · Settings · {name}"),
+        (f"/p/{first}/settings/sharing", f"Sharing · Settings · {name}"),
+        ("/settings/tokens", "API tokens · Settings"),
         ("/projects/new", "New project"),  # as the web app titles it for a site admin
         *((path, want) for path, want in pages.items() if want),
     ):

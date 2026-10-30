@@ -1,40 +1,13 @@
 import { useState } from "react";
-import { Link, NavLink } from "react-router-dom";
+import { Link } from "react-router-dom";
 import { api, type AdminUser, type SiteRole } from "../api";
-import { Async, Empty } from "../components/States";
+import { Async } from "../components/States";
+import { AttentionLinks } from "../components/Bell";
+import { Callout, EmptyState, PageHeader, Panel } from "../components/ui";
 import { useAsync, useDocumentTitle, useMe } from "../hooks";
-import { formatBytes, formatMonths, timeAgo } from "../lib/format";
+import { formatBytes, formatMonths, plural, timeAgo } from "../lib/format";
 import { isSiteAdmin, projectPath } from "../lib/projects";
-
-/** Tabs between the admin pages; `pending` is the number of project requests waiting. */
-export function AdminNav({ pending }: { pending: number }) {
-  const fresh = useMe()?.new_feedback ?? 0;
-  return (
-    <nav className="tabs tabs-compact" aria-label="Admin sections">
-      <NavLink to="/admin" end>
-        Overview
-      </NavLink>
-      <NavLink to="/admin/projects">
-        Projects
-        {pending ? (
-          <span className="count-badge">
-            {pending}
-            <span className="sr-only"> waiting</span>
-          </span>
-        ) : null}
-      </NavLink>
-      <NavLink to="/admin/feedback">
-        Feedback
-        {fresh ? (
-          <span className="count-badge">
-            {fresh}
-            <span className="sr-only"> new</span>
-          </span>
-        ) : null}
-      </NavLink>
-    </nav>
-  );
-}
+import { ADMIN_CRUMB, adminAttention } from "../lib/shell";
 
 function DiskBar({ pct, warn, refuse }: { pct: number; warn: number; refuse: number }) {
   const tone = pct >= refuse ? "danger" : pct >= warn ? "warn" : "ok";
@@ -101,129 +74,141 @@ function UserRow({ user, onSaved }: { user: AdminUser; onSaved: () => void }) {
   );
 }
 
+/** `/admin`: what waits, and the server's storage. */
 export function AdminPage() {
-  useDocumentTitle("Admin");
+  useDocumentTitle("Overview", [ADMIN_CRUMB]);
   const me = useMe();
   const admin = isSiteAdmin(me);
+  const attention = adminAttention(me);
   // Nothing is fetched until we know the viewer is a site admin (others would only collect 403s).
   const stats = useAsync(() => (admin ? api.adminStats() : new Promise<never>(() => undefined)), [admin]);
-  const users = useAsync(() => (admin ? api.adminUsers() : new Promise<never>(() => undefined)), [admin]);
-  if (me && !admin) return <div className="page"><Empty title="Site admins only." /></div>;
   return (
-    <div className="page">
-      <div className="page-head">
-        <div>
-          <h1>Admin</h1>
-          <AdminNav pending={me?.pending_requests ?? 0} />
-        </div>
-      </div>
-      <div className="admin-grid">
-        <section className="panel" aria-labelledby="storage-heading">
-          <h2 id="storage-heading" className="panel-title">
-            Storage
-          </h2>
-          <Async state={stats} rows={4}>
-            {(s) => {
-              const warn = s.warn_pct ?? 70;
-              const refuse = s.refuse_pct ?? 90;
-              return (
-                <>
-                  {s.disk.pct >= warn ? (
-                    <div className={s.disk.pct >= refuse ? "error-box" : "notice notice-warn"} role="alert">
-                      Disk is {s.disk.pct.toFixed(0)}% full. {s.disk.pct >= refuse ? "Uploads are being refused." : `Uploads stop at ${refuse}%.`}
-                    </div>
-                  ) : null}
-                  <div className="stat-row">
-                    <div className="stat">
-                      <div className="stat-value">{s.runs}</div>
-                      <div className="stat-label">runs</div>
-                    </div>
-                    <div className="stat">
-                      <div className="stat-value">{formatBytes(s.blobs_bytes)}</div>
-                      <div className="stat-label">blobs</div>
-                    </div>
-                    <div className="stat">
-                      <div className="stat-value">{s.disk.pct.toFixed(1)}%</div>
-                      <div className="stat-label">
-                        disk ({formatBytes(s.disk.used)} of {formatBytes(s.disk.total)})
-                      </div>
-                    </div>
-                    <div className="stat">
-                      <div className="stat-value">{formatMonths(s.projected_months_to_warn)}</div>
-                      <div className="stat-label">until {warn}% disk at current growth</div>
+    <>
+      {/* Overview is where "Site admin" leads: that crumb is no link here */}
+      <PageHeader crumbs={[{ label: ADMIN_CRUMB.label }, { label: "Overview" }]} title="Overview" />
+      {attention.total ? (
+        <Callout tone="info" icon="bell" title="Needs attention" className="admin-attention">
+          <AttentionLinks attention={attention} />
+        </Callout>
+      ) : null}
+      <Panel title="Storage" titleId="storage-heading">
+        <Async state={stats} rows={4}>
+          {(s) => {
+            const warn = s.warn_pct ?? 70;
+            const refuse = s.refuse_pct ?? 90;
+            return (
+              <>
+                {s.disk.pct >= warn ? (
+                  <Callout tone={s.disk.pct >= refuse ? "danger" : "notice"} role="alert">
+                    Disk is {s.disk.pct.toFixed(0)}% full. {s.disk.pct >= refuse ? "Uploads are being refused." : `Uploads stop at ${refuse}%.`}
+                  </Callout>
+                ) : null}
+                <div className="stat-row">
+                  <div className="stat">
+                    <div className="stat-value num">{s.runs}</div>
+                    <div className="stat-label">runs</div>
+                  </div>
+                  <div className="stat">
+                    <div className="stat-value num">{formatBytes(s.blobs_bytes)}</div>
+                    <div className="stat-label">blobs</div>
+                  </div>
+                  <div className="stat">
+                    <div className="stat-value num">{s.disk.pct.toFixed(1)}%</div>
+                    <div className="stat-label">
+                      disk ({formatBytes(s.disk.used)} of {formatBytes(s.disk.total)})
                     </div>
                   </div>
-                  <DiskBar pct={s.disk.pct} warn={warn} refuse={refuse} />
-                  <h3 className="sub-heading">Largest runs</h3>
-                  {s.per_run.length ? (
-                    <ul className="bytes-list">
-                      {s.per_run.slice(0, 12).map((r) => {
-                        const max = s.per_run[0]?.bytes || 1;
-                        return (
-                          <li key={r.slug}>
-                            <span className="bytes-name">
-                              <Link to={`/runs/${r.slug}`} className="mono small">
-                                {r.slug}
-                              </Link>
-                              {r.project ? <span className="small muted"> · {r.project}</span> : null}
-                            </span>
-                            <span className="bytes-bar" aria-hidden="true">
-                              <span style={{ width: `${(r.bytes / max) * 100}%` }} />
-                            </span>
-                            <span className="small muted num">{formatBytes(r.bytes)}</span>
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  ) : (
-                    <p className="muted small">No runs stored.</p>
-                  )}
-                </>
-              );
-            }}
-          </Async>
-        </section>
-        <section className="panel" aria-labelledby="users-heading">
-          <h2 id="users-heading" className="panel-title">
-            Users
-          </h2>
-          <Async state={users} rows={4}>
-            {({ items }) =>
-              items.length ? (
-                <div className="table-wrap">
-                  <table className="table">
-                    <thead>
-                      <tr>
-                        <th scope="col">User</th>
-                        <th scope="col">Site role</th>
-                        <th scope="col" className="hide-sm">
-                          Projects
-                        </th>
-                        <th scope="col" className="hide-sm">
-                          Access checked
-                        </th>
-                        <th scope="col" className="hide-sm">
-                          Joined
-                        </th>
-                        <th scope="col">
-                          <span className="sr-only">Actions</span>
-                        </th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {items.map((u) => (
-                        <UserRow key={u.id} user={u} onSaved={users.reload} />
-                      ))}
-                    </tbody>
-                  </table>
+                  <div className="stat">
+                    <div className="stat-value num">{formatMonths(s.projected_months_to_warn)}</div>
+                    <div className="stat-label">until {warn}% disk at current growth</div>
+                  </div>
                 </div>
-              ) : (
-                <Empty title="No users yet." />
-              )
-            }
-          </Async>
-        </section>
-      </div>
-    </div>
+                <DiskBar pct={s.disk.pct} warn={warn} refuse={refuse} />
+                <h3 className="sub-heading">Largest runs</h3>
+                {s.per_run.length ? (
+                  <ul className="bytes-list">
+                    {s.per_run.slice(0, 12).map((r) => {
+                      const max = s.per_run[0]?.bytes || 1;
+                      return (
+                        <li key={r.slug}>
+                          <span className="bytes-name">
+                            <Link to={`/runs/${r.slug}`} className="mono small">
+                              {r.slug}
+                            </Link>
+                            {r.project ? <span className="small muted"> · {r.project}</span> : null}
+                          </span>
+                          <span className="bytes-bar" aria-hidden="true">
+                            <span style={{ width: `${(r.bytes / max) * 100}%` }} />
+                          </span>
+                          <span className="small muted num">{formatBytes(r.bytes)}</span>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                ) : (
+                  <p className="muted small">No runs stored.</p>
+                )}
+              </>
+            );
+          }}
+        </Async>
+      </Panel>
+    </>
+  );
+}
+
+/** `/admin/users`: everyone who has signed in, their site role, projects and access checks. */
+export function AdminUsersPage() {
+  useDocumentTitle("Users", [ADMIN_CRUMB]);
+  const me = useMe();
+  const admin = isSiteAdmin(me);
+  const users = useAsync(() => (admin ? api.adminUsers() : new Promise<never>(() => undefined)), [admin]);
+  return (
+    <>
+      <PageHeader
+        crumbs={[ADMIN_CRUMB, { label: "Users" }]}
+        title="Users"
+        meta={users.data ? [plural(users.data.items.length, "person", "people") + " signed in so far"] : undefined}
+      />
+      <Panel flush aria-label="Users" className="admin-users">
+        <Async state={users} rows={4}>
+          {({ items }) =>
+            items.length ? (
+              <div className="table-wrap">
+                <table className="table">
+                  <thead>
+                    <tr>
+                      <th scope="col">User</th>
+                      <th scope="col">Site role</th>
+                      <th scope="col" className="hide-sm">
+                        Projects
+                      </th>
+                      <th scope="col" className="hide-sm">
+                        Access checked
+                      </th>
+                      <th scope="col" className="hide-sm">
+                        Joined
+                      </th>
+                      <th scope="col">
+                        <span className="sr-only">Actions</span>
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {items.map((u) => (
+                      <UserRow key={u.id} user={u} onSaved={users.reload} />
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <EmptyState icon="user" title="No users yet.">
+                People appear here once they sign in.
+              </EmptyState>
+            )
+          }
+        </Async>
+      </Panel>
+    </>
   );
 }

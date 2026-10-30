@@ -1,16 +1,10 @@
 /* Project settings: tabs' content, repositories, members, health rules, tags, Agents. */
 @layer pages {
 /* settings pages and forms */
-.project-title {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  min-width: 0;
-}
 .settings-body {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: var(--s-16);
 }
 .danger-zone {
   border-color: color-mix(in srgb, var(--danger) 35%, var(--border));
@@ -72,13 +66,6 @@
 }
 .invite-list li:last-child {
   border-bottom: 0;
-}
-@media (max-width: 720px) {
-  .project-title .project-avatar-lg {
-    width: 32px;
-    height: 32px;
-    font-size: 15px;
-  }
 }
 
 /* Settings › Health rules */

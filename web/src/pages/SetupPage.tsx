@@ -1,14 +1,16 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, Navigate, useLocation, useSearchParams } from "react-router-dom";
 import { api, type SetupGithubApp, type SetupState, type StorageCheck } from "../api";
 import { Command } from "../components/Command";
 import { Feedback, errorMessage, useAction } from "../components/Forms";
 import { Brand, ThemeToggle } from "../components/Layout";
 import { ErrorBox, Loading } from "../components/States";
+import { PageHeader } from "../components/ui";
 import { useAsync, useDocumentTitle } from "../hooks";
 import { formatBytes, formatDate, timeAgo } from "../lib/format";
 import { slugify, slugProblem } from "../lib/projects";
 import { setupStepStates, type StepStatus } from "../lib/setup";
+import { ADMIN_CRUMB } from "../lib/shell";
 
 const MOCK = import.meta.env.VITE_MOCK === "1";
 const OWNER_PATTERN = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/;
@@ -117,7 +119,8 @@ function ClaimStep({ state, onState }: { state: SetupState; onState: (s: SetupSt
   );
 }
 
-function AppFacts({ app }: { app: SetupGithubApp }) {
+/** What is known of the server's GitHub App: its name, owner, id and when it was registered here. */
+export function AppFacts({ app }: { app: SetupGithubApp }) {
   return (
     <dl className="request-facts setup-facts">
       {app.name ? (
@@ -501,86 +504,88 @@ function Closed({ state }: { state: SetupState }) {
   );
 }
 
-/** `/setup`: the first-run setup, outside the signed-in app (it works before anyone can sign in). */
-export function SetupPage() {
-  useDocumentTitle("Set up cosmos");
+/**
+ * The setup's steps as one checklist: on `/setup` before the server has a site admin (and for the browser that
+ * entered the setup code), and on `/admin/server` once it has one. A signed-in site admin who opens `/setup`
+ * then is sent there (`inAdmin` false), with the query (GitHub's `?github_app=` outcome).
+ */
+function SetupSteps({ inAdmin = false }: { inAdmin?: boolean }) {
+  const location = useLocation();
   const loaded = useAsync(() => api.setup(), []);
   const [fresh, setFresh] = useState<SetupState>();
   const [check, setCheck] = useState<StorageCheck>();
   const state = fresh ?? loaded.data;
   const reload = () => api.setup().then(setFresh, (e: unknown) => window.alert(errorMessage(e)));
 
-  let body: ReactNode;
-  if (loaded.error && !state) body = <ErrorBox error={loaded.error} onRetry={loaded.reload} />;
-  else if (!state) body = <Loading rows={8} />;
-  else if (!state.can_setup && !state.open) body = <Closed state={state} />;
-  else {
-    const steps = setupStepStates(state, check);
-    body = (
-      <>
-        <ol className="setup-steps">
-          <Step n={1} title="Claim this server" status={steps.claim}>
-            <ClaimStep state={state} onState={setFresh} />
-          </Step>
-          {state.can_setup ? (
-            <>
-              <Step n={2} title="GitHub App" status={steps.app}>
-                <GithubAppStep state={state} onState={setFresh} />
-              </Step>
-              <Step n={3} title="Sign in" status={steps.signIn}>
-                <SignInStep state={state} />
-              </Step>
-              <Step n={4} title="First project" status={steps.project}>
-                <ProjectStep state={state} onCreated={reload} />
-              </Step>
-              <Step n={5} title="Storage" status={steps.storage}>
-                <StorageStep state={state} check={check} onCheck={setCheck} />
-              </Step>
-              <Step n={6} title="Contact email" status={steps.contact}>
-                <ContactStep state={state} onState={setFresh} />
-              </Step>
-            </>
-          ) : null}
-        </ol>
-        {state.user?.site_admin ? (
-          <div className="form-actions setup-done">
-            <Link to="/" className="btn btn-primary">
-              Open cosmos
-            </Link>
-            <span className="small muted">Every step can be changed here later, from the menu under your name.</span>
-          </div>
-        ) : null}
-      </>
-    );
-  }
-
+  if (loaded.error && !state) return <ErrorBox error={loaded.error} onRetry={loaded.reload} />;
+  if (!state) return <Loading rows={8} />;
+  if (!inAdmin && !state.open && state.user?.site_admin) return <Navigate to={`/admin/server${location.search}`} replace />;
+  if (!state.can_setup && !state.open) return <Closed state={state} />;
+  const steps = setupStepStates(state, check);
   return (
-    <div className="app">
+    <ol className="setup-steps">
+      <Step n={1} title="Claim this server" status={steps.claim}>
+        <ClaimStep state={state} onState={setFresh} />
+      </Step>
+      {state.can_setup ? (
+        <>
+          <Step n={2} title="GitHub App" status={steps.app}>
+            <GithubAppStep state={state} onState={setFresh} />
+          </Step>
+          <Step n={3} title="Sign in" status={steps.signIn}>
+            <SignInStep state={state} />
+          </Step>
+          <Step n={4} title="First project" status={steps.project}>
+            <ProjectStep state={state} onCreated={reload} />
+          </Step>
+          <Step n={5} title="Storage" status={steps.storage}>
+            <StorageStep state={state} check={check} onCheck={setCheck} />
+          </Step>
+          <Step n={6} title="Contact email" status={steps.contact}>
+            <ContactStep state={state} onState={setFresh} />
+          </Step>
+        </>
+      ) : null}
+    </ol>
+  );
+}
+
+/** `/setup`: the first-run setup, outside the signed-in app (it works before anyone can sign in), in the
+ * focused shell: the mark and the theme around one column. */
+export function SetupPage() {
+  useDocumentTitle("Set up cosmos");
+  return (
+    <div className="app app-focused">
       <a className="skip-link" href="#main">
         Skip to content
       </a>
-      <header className="topbar">
-        <div className="topbar-start">
-          <Link to="/" className="brand" aria-label="cosmos home">
-            <Brand />
-          </Link>
-        </div>
+      <header className="topbar topbar-focused">
+        <Link to="/" className="brand" aria-label="cosmos home">
+          <Brand />
+        </Link>
         <span className="push" />
         <div className="topbar-end">
           <ThemeToggle />
         </div>
       </header>
       <main id="main" className="main" tabIndex={-1}>
-        <div className="page page-narrow setup-page">
-          <div className="page-head">
-            <div>
-              <p className="crumbs">First-run setup</p>
-              <h1>Set up cosmos</h1>
-            </div>
-          </div>
-          {body}
+        <div className="page page-form-wide setup-page">
+          <PageHeader title="Set up cosmos" meta={["First-run setup"]} />
+          <SetupSteps />
         </div>
       </main>
     </div>
+  );
+}
+
+/** `/admin/server`: the same steps for a site admin, inside the app; each can be changed here later. */
+export function AdminServerPage() {
+  useDocumentTitle("Server", [ADMIN_CRUMB]);
+  // in the site admin shell, as wide as its other sections
+  return (
+    <>
+      <PageHeader crumbs={[ADMIN_CRUMB, { label: "Server" }]} title="Server" meta={["Sign-in, the GitHub App, the first project, storage and the contact email, as the first-run setup left them"]} />
+      <SetupSteps inAdmin />
+    </>
   );
 }

@@ -1,12 +1,14 @@
 import { lazy, Suspense, useCallback, useMemo, useState } from "react";
-import { Link, Navigate, Outlet, Route, Routes, useLocation, useParams } from "react-router-dom";
+import { Navigate, Outlet, Route, Routes, useLocation, useParams } from "react-router-dom";
 import { api, type Me } from "./api";
 import { Layout } from "./components/Layout";
-import { Empty, Loading } from "./components/States";
+import { AccountShell, AdminSectionOrPage, AdminShell } from "./components/Shells";
+import { Loading } from "./components/States";
+import { ButtonLink, EmptyState } from "./components/ui";
 import { MeContext, ProjectContext, ReloadMeContext, useAsync, useCurrentProject, useDocumentTitle, useEnterProject, useMe } from "./hooks";
 import { loadLastProject, pickProject, projectFromPath, projectPath, roleIn, saveLastProject } from "./lib/projects";
 import { AdminFeedbackPage } from "./pages/AdminFeedbackPage";
-import { AdminPage } from "./pages/AdminPage";
+import { AdminPage, AdminUsersPage } from "./pages/AdminPage";
 import { AdminProjectsPage } from "./pages/AdminProjectsPage";
 import { ConnectAgentPage } from "./pages/ConnectAgentPage";
 import { ConnectedAppsPage } from "./pages/ConnectedAppsPage";
@@ -26,7 +28,7 @@ import { RunPage } from "./pages/RunPage";
 import { RunsPage } from "./pages/RunsPage";
 import { SamplePage } from "./pages/SamplePage";
 import { SearchPage } from "./pages/SearchPage";
-import { SetupPage } from "./pages/SetupPage";
+import { AdminServerPage, SetupPage } from "./pages/SetupPage";
 import { TokensPage } from "./pages/TokensPage";
 import { TranscriptComparePage } from "./pages/TranscriptComparePage";
 
@@ -50,13 +52,14 @@ function ProjectGate() {
 function ProjectNotFound() {
   useDocumentTitle("Project not found");
   return (
-    <div className="page page-narrow">
-      <Empty title="Project not found.">
-        <p>It does not exist, or you are not a member. A project admin can invite you.</p>
-        <p>
-          <Link to="/">See your projects</Link>
-        </p>
-      </Empty>
+    <div className="page page-reading">
+      <EmptyState variant="page" icon="search" title="Project not found." action={
+          <ButtonLink to="/" size="sm">
+            See your projects
+          </ButtonLink>
+        }>
+        It does not exist, or you are not a member. A project admin can invite you.
+      </EmptyState>
     </div>
   );
 }
@@ -108,7 +111,14 @@ function SignedInApp() {
                 <Route path="settings/:tab" element={<ProjectSettingsPage />} />
               </Route>
               <Route path="projects/new" element={<RequestProjectPage />} />
-              <Route path="github/setup" element={<GitHubSetupPage />} />
+              <Route
+                path="github/setup"
+                element={
+                  <AdminSectionOrPage>
+                    <GitHubSetupPage />
+                  </AdminSectionOrPage>
+                }
+              />
               <Route path="runs/:slug" element={<RunPage />} />
               <Route path="runs/:slug/compare" element={<RunComparePage />} />
               <Route path="samples/:id" element={<SamplePage />} />
@@ -117,16 +127,25 @@ function SignedInApp() {
               <Route path="search" element={<ToCurrentProject page="search" />} />
               <Route path="highlights" element={<ToCurrentProject page="highlights" />} />
               <Route path="inbox" element={<InboxPage />} />
-              <Route path="settings/notifications" element={<NotificationSettingsPage />} />
-              <Route path="settings/tokens" element={<TokensPage />} />
-              <Route path="settings/agents/connect" element={<ConnectAgentPage />} />
-              <Route path="settings/connected-apps" element={<ConnectedAppsPage />} />
+              <Route path="settings" element={<AccountShell />}>
+                <Route index element={<Navigate to="/settings/notifications" replace />} />
+                <Route path="notifications" element={<NotificationSettingsPage />} />
+                <Route path="connected-apps" element={<ConnectedAppsPage />} />
+                <Route path="agents/connect" element={<ConnectAgentPage />} />
+                <Route path="tokens" element={<TokensPage />} />
+                <Route path="feedback" element={<MyFeedbackPage />} />
+                <Route path="*" element={<NotFound inShell />} />
+              </Route>
               <Route path="oauth/consent" element={<ConsentPage />} />
-              <Route path="settings/feedback" element={<MyFeedbackPage />} />
-              <Route path="admin" element={<AdminPage />} />
-              <Route path="admin/projects" element={<AdminProjectsPage />} />
-              <Route path="admin/feedback" element={<AdminFeedbackPage />} />
-              <Route path="admin/feedback/:id" element={<AdminFeedbackPage />} />
+              <Route path="admin" element={<AdminShell />}>
+                <Route index element={<AdminPage />} />
+                <Route path="users" element={<AdminUsersPage />} />
+                <Route path="projects" element={<AdminProjectsPage />} />
+                <Route path="feedback" element={<AdminFeedbackPage />} />
+                <Route path="feedback/:id" element={<AdminFeedbackPage />} />
+                <Route path="server" element={<AdminServerPage />} />
+                <Route path="*" element={<NotFound inShell />} />
+              </Route>
               {DevKitPage ? (
                 <Route
                   path="dev/kit"

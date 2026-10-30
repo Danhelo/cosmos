@@ -1,31 +1,44 @@
-import { useState, type FormEvent } from "react";
-import { Link, NavLink, Outlet, useLocation, useNavigate, useSearchParams } from "react-router-dom";
-import { api } from "../api";
-import { useCurrentProject, useDismiss, useMe } from "../hooks";
+import { useEffect, useRef, useState, useSyncExternalStore, type FocusEvent, type FormEvent, type KeyboardEvent, type RefObject } from "react";
+import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
+import { api, type Me } from "../api";
+import { useMe, useMediaQuery } from "../hooks";
 import { isSiteAdmin, projectPath } from "../lib/projects";
+import { knownProject, subscribeScope } from "../lib/scope";
+import { adminAttention, attentionText, isFocusedPage, shellScope } from "../lib/shell";
 import { applyTheme, loadTheme, nextTheme, type ThemeChoice } from "../lib/theme";
-import { FeedbackButton, FeedbackProvider, useOpenFeedback } from "./Feedback";
+import { CountBadge } from "./Badges";
 import { Bell } from "./Bell";
+import { FeedbackProvider, useOpenFeedback } from "./Feedback";
 import { ProjectAvatar, RoleBadge } from "./Projects";
-import { ShortcutsProvider } from "./Shortcuts";
+import { ShortcutsProvider, useShortcuts } from "./Shortcuts";
+import { Badge, cx, Icon, Menu, Popover, Segmented, type IconName, type MenuEntry } from "./ui";
 
 const THEME_LABEL: Record<ThemeChoice, string> = { system: "Auto", light: "Light", dark: "Dark" };
+const THEME_ICON: Record<ThemeChoice, IconName> = { system: "monitor", light: "sun", dark: "moon" };
 const MOCK = import.meta.env.VITE_MOCK === "1";
+/** Where the Help menu's "Docs" goes: the project's README, the user guide. */
+const DOCS_URL = "https://github.com/Danhelo/cosmos#readme";
 
 /** The cosmos mark and name (the header's home link; plain on a shared page). */
 export function Brand() {
   return (
     <>
-      <svg viewBox="0 0 16 16" width="18" height="18" aria-hidden="true">
-        <circle cx="8" cy="8" r="5.5" fill="none" stroke="currentColor" strokeWidth="1.6" />
-        <circle cx="8" cy="8" r="1.8" fill="currentColor" />
+      <svg viewBox="0 0 16 16" width="18" height="18" aria-hidden="true" className="brand-mark">
+        <circle className="brand-ring" cx="8" cy="8" r="5.5" fill="none" strokeWidth="1.6" />
+        <circle className="brand-dot" cx="8" cy="8" r="1.8" />
       </svg>
       <span className="brand-name">cosmos</span>
-      {MOCK ? <span className="badge mock-badge">mock</span> : null}
+      {MOCK ? (
+        <Badge variant="outline" size="sm" className="mock-badge">
+          mock
+        </Badge>
+      ) : null}
     </>
   );
 }
 
+/** The theme as one button that cycles Auto, Light and Dark (the focused and shared shells; the app's own
+ * header has the same choice in the person's menu). */
 export function ThemeToggle() {
   const [theme, setTheme] = useState<ThemeChoice>(loadTheme);
   const cycle = () => {
@@ -35,210 +48,458 @@ export function ThemeToggle() {
   };
   return (
     <button type="button" className="btn btn-ghost btn-small theme-toggle" onClick={cycle} title="Theme: auto follows your system setting">
-      <span aria-hidden="true" className={`theme-dot theme-dot-${theme}`} />
+      <Icon name={THEME_ICON[theme]} size={14} />
       <span className="theme-label">{THEME_LABEL[theme]}</span>
       <span className="sr-only"> theme, click to change</span>
     </button>
   );
 }
 
-function HeaderSearch({ project }: { project: string | undefined }) {
+/** Auto, Light and Dark side by side (in the person's menu). */
+function ThemeChooser() {
+  const [theme, setTheme] = useState<ThemeChoice>(loadTheme);
+  const choose = (next: ThemeChoice) => {
+    applyTheme(next);
+    setTheme(next);
+  };
+  return (
+    <div className="theme-chooser">
+      <Icon name={THEME_ICON[theme]} size={14} />
+      <span className="theme-chooser-label">Theme</span>
+      <Segmented<ThemeChoice>
+        label="Theme"
+        value={theme}
+        onChange={choose}
+        options={[
+          { value: "system", label: "Auto", title: "Follow your system setting" },
+          { value: "light", label: "Light" },
+          { value: "dark", label: "Dark" },
+        ]}
+      />
+    </div>
+  );
+}
+
+/**
+ * The project's message search. On a wide screen a field in the header; up to 1100px a button that opens the
+ * field over the header row (Escape, the close button or moving focus out of it puts it away). `/` focuses the
+ * field, opening it first where it is a button.
+ */
+function HeaderSearch({ project }: { project: string }) {
   const navigate = useNavigate();
-  const location = useLocation();
-  const [params] = useSearchParams();
-  const onSearchPage = location.pathname.endsWith("/search");
-  const [q, setQ] = useState(onSearchPage ? (params.get("q") ?? "") : "");
+  const [q, setQ] = useState("");
+  const [open, setOpen] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
+  const toggle = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    input.current?.focus();
+    input.current?.select();
+  }, [open]);
+  useShortcuts({
+    search: () => {
+      // the page's own search box comes first, as in Shortcuts.tsx's default
+      const own = document.querySelector<HTMLInputElement>("main [data-shortcut='search']");
+      if (own) {
+        own.focus();
+        own.select();
+      } else if (!open && toggle.current?.getClientRects().length) {
+        // the field is put away (shell.css shows the button instead up to 1100px): open it, which focuses it
+        setOpen(true);
+      } else {
+        input.current?.focus();
+        input.current?.select();
+      }
+    },
+  });
+  const close = () => {
+    setOpen(false);
+    toggle.current?.focus();
+  };
   const submit = (event: FormEvent) => {
     event.preventDefault();
     if (!q.trim()) return;
-    const query = `/search?q=${encodeURIComponent(q.trim())}`;
-    navigate(project ? projectPath(project, query) : query);
+    navigate(projectPath(project, `/search?q=${encodeURIComponent(q.trim())}`));
+    setQ("");
+    setOpen(false);
+  };
+  const onKey = (event: KeyboardEvent<HTMLFormElement>) => {
+    if (event.key === "Escape" && open) {
+      event.preventDefault();
+      close();
+    }
+  };
+  // the open field covers the whole row: once focus is elsewhere (Tab past the close button, a click on the
+  // page) it goes away, keeping what was typed
+  const onBlur = (event: FocusEvent<HTMLFormElement>) => {
+    if (open && !event.currentTarget.contains(event.relatedTarget as Node | null)) setOpen(false);
   };
   return (
-    <form className="header-search" role="search" onSubmit={submit}>
-      <label htmlFor="global-search" className="sr-only">
-        Search messages
-      </label>
-      <input id="global-search" type="search" placeholder={project ? "Search messages in this project…" : "Search messages…"} value={q} onChange={(e) => setQ(e.target.value)} />
-    </form>
+    <>
+      <button ref={toggle} type="button" className="topbar-icon search-toggle" aria-label="Search messages" aria-expanded={open} title="Search messages" onClick={() => setOpen(true)}>
+        <Icon name="search" />
+      </button>
+      <form className={cx("header-search", open && "header-search-open")} role="search" onSubmit={submit} onKeyDown={onKey} onBlur={onBlur}>
+        <Icon name="search" size={14} className="header-search-icon" />
+        <label htmlFor="global-search" className="sr-only">
+          Search messages
+        </label>
+        <input ref={input} id="global-search" type="search" placeholder="Search messages…" value={q} onChange={(e) => setQ(e.target.value)} />
+        <kbd className="header-search-key" aria-hidden="true">
+          /
+        </kbd>
+        {/* the press keeps focus in the field (a button that takes no focus on click would let it close first) */}
+        <button type="button" className="topbar-icon header-search-close" aria-label="Close search" onMouseDown={(e) => e.preventDefault()} onClick={close}>
+          <Icon name="x" />
+        </button>
+      </form>
+    </>
   );
 }
 
-/** The project switcher next to the logo: the current project, every other one, and how to get more. */
-function ProjectSwitcher() {
+/** The project switcher next to the mark: the project in view (or "All projects" above any one), every
+ * project, and a way to get a new one. */
+function ProjectSwitcher({ project, pending }: { project: string | undefined; pending: boolean }) {
   const me = useMe();
-  const { slug } = useCurrentProject();
-  const ref = useDismiss<HTMLDetailsElement>();
-  if (!me) return <span className="switcher-placeholder" aria-hidden="true" />;
-  const current = me.projects.find((p) => p.slug === slug);
-  const canAsk = me.project_creation !== "admin";
+  // the page's project is not known yet: no project's name until it is
+  if (!me || pending) return <span className="switcher-placeholder" aria-hidden="true" />;
+  const current = me.projects.find((p) => p.slug === project);
+  const canAsk = me.project_creation !== "admin" || isSiteAdmin(me);
   return (
-    <details className="switcher" ref={ref}>
-      <summary aria-label={current ? `Project: ${current.name}. Switch project` : "Choose a project"}>
-        {current ? (
-          <>
-            <ProjectAvatar slug={current.slug} name={current.name} size="sm" />
-            <span className="switcher-name">{current.name}</span>
-          </>
-        ) : (
-          <span className="switcher-name muted">{me.projects.length ? "Choose a project" : "No project yet"}</span>
-        )}
-        <svg className="chevron" viewBox="0 0 12 12" width="12" height="12" aria-hidden="true">
-          <path d="M3 4.5 6 7.5 9 4.5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-        </svg>
-      </summary>
-      <div className="menu switcher-menu">
-        <div className="menu-meta">Your projects</div>
-        {me.projects.length ? (
-          <ul className="switcher-list">
-            {me.projects.map((p) => (
-              <li key={p.slug}>
-                <Link to={projectPath(p.slug)} className={p.slug === slug ? "current" : ""} aria-current={p.slug === slug ? "true" : undefined}>
-                  <ProjectAvatar slug={p.slug} name={p.name} size="sm" />
-                  <span className="switcher-item-text">
-                    <span className="switcher-item-name">{p.name}</span>
-                    <span className="mono small muted">{p.slug}</span>
-                  </span>
-                  <RoleBadge role={p.role} />
-                </Link>
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p className="small muted pad">You are not in any project yet.</p>
-        )}
-        <div className="menu-sep" role="separator" />
-        <Link to="/">All projects</Link>
-        {isSiteAdmin(me) ? <Link to="/admin/projects">Manage projects</Link> : null}
-        {canAsk || isSiteAdmin(me) ? <Link to="/projects/new">{isSiteAdmin(me) ? "Requests and new projects" : "Request a project"}</Link> : null}
-      </div>
-    </details>
+    <Popover
+      className="switcher"
+      panelClassName="switcher-menu"
+      ariaLabel={current ? `Project: ${current.name}. Switch project` : "All projects. Choose a project"}
+      label={
+        <>
+          {current ? <ProjectAvatar slug={current.slug} name={current.name} size="sm" /> : null}
+          <span className={cx("switcher-name", !current && "switcher-all")}>{current ? current.name : "All projects"}</span>
+          <Icon name="chevron-down" size={14} className="switcher-chevron" />
+        </>
+      }
+    >
+      {() => (
+        <>
+          <Link to="/" className={cx("switcher-all-link", !current && "current")} aria-current={!current ? "page" : undefined}>
+            <span className="switcher-all-icon" aria-hidden="true">
+              <Icon name="columns" size={14} />
+            </span>
+            <span className="switcher-item-name">All projects</span>
+          </Link>
+          <div className="menu-sep" role="separator" />
+          <div className="menu-meta switcher-heading">Your projects</div>
+          {me.projects.length ? (
+            <ul className="switcher-list">
+              {me.projects.map((p) => (
+                <li key={p.slug}>
+                  <Link to={projectPath(p.slug)} className={p.slug === project ? "current" : ""} aria-current={p.slug === project ? "true" : undefined}>
+                    <ProjectAvatar slug={p.slug} name={p.name} size="sm" />
+                    <span className="switcher-item-text">
+                      <span className="switcher-item-name">{p.name}</span>
+                      <span className="mono small muted">{p.slug}</span>
+                    </span>
+                    <RoleBadge role={p.role} />
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="small muted switcher-none">You are not in any project yet.</p>
+          )}
+          {canAsk ? (
+            <>
+              <div className="menu-sep" role="separator" />
+              <Link to="/projects/new" className="switcher-new">
+                <Icon name="plus" size={14} />
+                New project…
+              </Link>
+            </>
+          ) : null}
+        </>
+      )}
+    </Popover>
   );
 }
 
-function UserMenu() {
-  const me = useMe();
-  const ref = useDismiss<HTMLDetailsElement>();
+const PROJECT_PAGES: { label: string; rest: string; end?: boolean }[] = [
+  { label: "Runs", rest: "", end: true },
+  { label: "Highlights", rest: "/highlights" },
+  { label: "Interventions", rest: "/interventions" },
+  { label: "Settings", rest: "/settings" },
+];
+
+/** Which ends of a row that scrolls sideways hide something: those ends fade (`fade-start`, `fade-end`). */
+function useEdgeFades(ref: RefObject<HTMLElement>): string {
+  const [fades, setFades] = useState("");
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const measure = () => {
+      const start = el.scrollLeft > 1;
+      const end = el.scrollLeft + el.clientWidth < el.scrollWidth - 1;
+      setFades(cx(start && "fade-start", end && "fade-end"));
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    el.addEventListener("scroll", measure, { passive: true });
+    return () => {
+      observer.disconnect();
+      el.removeEventListener("scroll", measure);
+    };
+  }, [ref]);
+  return fades;
+}
+
+/** The project's pages: in the header row on a wide screen (scrolling sideways when the row is short), as a
+ * strip under it on a phone. */
+function ProjectNav({ project, className, label }: { project: string; className: string; label: string }) {
+  const ref = useRef<HTMLElement>(null);
+  const { pathname } = useLocation();
+  const fades = useEdgeFades(ref);
+  useEffect(() => {
+    // keep the open page in view when the row scrolls, scrolling the row only (never the page)
+    const strip = ref.current;
+    const active = strip?.querySelector<HTMLElement>("a.active");
+    if (!strip || !active || strip.scrollWidth <= strip.clientWidth) return;
+    const s = strip.getBoundingClientRect();
+    const a = active.getBoundingClientRect();
+    if (a.left < s.left + 16) strip.scrollLeft -= s.left + 16 - a.left;
+    else if (a.right > s.right - 16) strip.scrollLeft += a.right - (s.right - 16);
+  }, [pathname, project]);
+  return (
+    <nav ref={ref} className={cx(className, fades)} aria-label={label}>
+      {PROJECT_PAGES.map((page) => (
+        // a run's and a sample's pages are under Runs
+        <NavLink key={page.label} to={projectPath(project, page.rest)} end={page.end} className={({ isActive }) => (isActive || (page.rest === "" && /^\/(runs|samples)\//.test(pathname)) ? "active" : "")}>
+          {page.label}
+        </NavLink>
+      ))}
+    </nav>
+  );
+}
+
+/** Put focus on a header menu's button before a dialog opens from its menu, so closing the dialog goes back
+ * there (the menu's own items are gone by then). */
+function focusSummary(selector: string) {
+  document.querySelector<HTMLElement>(`${selector} > summary`)?.focus({ preventScroll: true });
+}
+
+/** Open the keyboard help through the `?` key's own handler (lib/keys.ts, Shortcuts.tsx). */
+function openKeyboardHelp() {
+  window.dispatchEvent(new KeyboardEvent("keydown", { key: "?", bubbles: true }));
+}
+
+/** Help "?": the keyboard shortcuts, feedback, the docs and the server's version. On a phone (no keyboard,
+ * and no room in the bar) its feedback and docs items are in the person's menu instead. */
+function HelpMenu({ me }: { me: Me }) {
   const openFeedback = useOpenFeedback();
-  if (!me) return null;
-  const updates = me.feedback_updates ?? 0;
+  return (
+    <Popover className="help-menu topbar-menu" panelClassName="topbar-menu-panel" ariaLabel="Help" title="Help, shortcuts and feedback" label={<Icon name="help" />}>
+      {(close) => (
+        <>
+          <Menu
+            label="Help"
+            onClose={close}
+            items={[
+              {
+                label: "Keyboard shortcuts",
+                icon: "terminal",
+                kbd: "?",
+                onSelect: () => {
+                  focusSummary(".help-menu");
+                  openKeyboardHelp();
+                },
+              },
+              feedbackItem(".help-menu", openFeedback),
+              { label: "My feedback", icon: "clock", to: "/settings/feedback" },
+              "separator",
+              { label: "Docs", icon: "external", href: DOCS_URL },
+              { label: "llms.txt, for agents", icon: "external", href: "/llms.txt" },
+            ]}
+          />
+          <Version me={me} />
+        </>
+      )}
+    </Popover>
+  );
+}
+
+/** Send feedback, from the menu `menu` (focus goes back to its button when the dialog closes). */
+function feedbackItem(menu: string, openFeedback: () => void): MenuEntry {
+  return {
+    label: "Send feedback",
+    icon: "comment",
+    onSelect: () => {
+      focusSummary(menu);
+      openFeedback();
+    },
+  };
+}
+
+function Version({ me }: { me: Me }) {
+  return me.version ? <div className="menu-foot mono">cosmos {me.version}</div> : null;
+}
+
+function UserAvatar({ me, size }: { me: Me; size: 20 | 28 }) {
+  return me.avatar_url ? (
+    <img className={`avatar avatar-${size}`} src={me.avatar_url} alt="" width={size} height={size} />
+  ) : (
+    <span className={`avatar-fallback avatar-${size}`} aria-hidden="true">
+      {me.login.slice(0, 1).toUpperCase()}
+    </span>
+  );
+}
+
+/**
+ * The person's menu: who they are, the theme, their settings, site admin (with what waits there) and sign out;
+ * on a phone also feedback and the docs (Help's items there). `focused` (the focused shell, where a decision
+ * such as an app's access is being made): who they are and sign out only.
+ */
+function UserMenu({ me, phone = false, focused = false }: { me: Me; phone?: boolean; focused?: boolean }) {
+  const openFeedback = useOpenFeedback();
+  const admin = isSiteAdmin(me) && !focused;
+  const attention = focused ? { requests: 0, reports: 0, total: 0 } : adminAttention(me);
+  const waiting = attentionText(attention);
   const logout = async () => {
     await api.logout().catch(() => undefined);
     // Not /auth/login: with GitHub OAuth an authorized app would sign the user straight back in.
     window.location.assign(MOCK ? "/" : "/auth/signed-out");
   };
+  const signOut: MenuEntry = { label: "Sign out", onSelect: () => void logout() };
+  const items: MenuEntry[] = focused
+    ? [signOut]
+    : [
+        { label: "Settings", icon: "user", to: "/settings/notifications" },
+        ...(admin
+          ? [
+              {
+                label: (
+                  <span className="menu-label-count">
+                    Site admin
+                    {attention.total ? <CountBadge count={attention.total} needsAction title={waiting} /> : null}
+                  </span>
+                ),
+                icon: "gear" as const,
+                to: "/admin",
+              },
+            ]
+          : []),
+        ...(phone ? ["separator" as const, feedbackItem(".user-menu", openFeedback), { label: "Docs", icon: "external" as const, href: DOCS_URL }] : []),
+        "separator",
+        signOut,
+      ];
   return (
-    <details className="user-menu" ref={ref}>
-      <summary title={me.name ?? me.login}>
-        {me.avatar_url ? <img src={me.avatar_url} alt="" width={20} height={20} /> : <span className="avatar-fallback" aria-hidden="true">{me.login.slice(0, 1).toUpperCase()}</span>}
-        <span className="user-login">{me.login}</span>
-        {updates ? (
-          <span className="dot-badge" title="News on your feedback">
-            <span className="sr-only"> (news on your feedback)</span>
-          </span>
-        ) : null}
-      </summary>
-      <div className="menu">
-        <div className="menu-meta">
-          {me.name ?? me.login}
-          {isSiteAdmin(me) ? " · site admin" : ""}
-          {me.version ? <span className="menu-version">cosmos {me.version}</span> : null}
-        </div>
-        <Link to="/">Projects</Link>
-        <Link to="/inbox">Inbox</Link>
-        <Link to="/settings/notifications">Notification settings</Link>
-        <Link to="/settings/agents/connect">Connect an agent</Link>
-        <Link to="/settings/connected-apps">Connected apps</Link>
-        <Link to="/settings/tokens">API tokens</Link>
-        <Link to="/settings/feedback" className="menu-count">
-          My feedback
-          {updates ? (
-            <span className="count-badge" title={`${updates} report${updates === 1 ? "" : "s"} changed status`}>
-              {updates}
-              <span className="sr-only"> updated</span>
+    <Popover
+      className="user-menu topbar-menu"
+      panelClassName="topbar-menu-panel user-menu-panel"
+      ariaLabel={`Your account, ${me.login}${waiting ? ` (site admin: ${waiting})` : ""}`}
+      title={me.name ?? me.login}
+      label={
+        <>
+          <UserAvatar me={me} size={20} />
+          {attention.total ? <span className="attention-dot" aria-hidden="true" /> : null}
+        </>
+      }
+    >
+      {(close) => (
+        <>
+          <div className="user-menu-who">
+            <UserAvatar me={me} size={28} />
+            <span className="user-menu-names">
+              <strong>{me.name ?? me.login}</strong>
+              <span className="mono small muted">{me.login}</span>
             </span>
-          ) : null}
+            {admin ? (
+              <Badge variant="outline" size="sm">
+                site admin
+              </Badge>
+            ) : null}
+          </div>
+          {focused ? null : <ThemeChooser />}
+          <Menu label="Account" onClose={close} className="user-menu-items" items={items} />
+          {phone && !focused ? <Version me={me} /> : null}
+        </>
+      )}
+    </Popover>
+  );
+}
+
+/** The focused shell: the mark, the theme and who is signed in around one centred column. */
+function FocusedChrome({ me }: { me: Me | undefined }) {
+  return (
+    <div className="app app-focused">
+      <a className="skip-link" href="#main">
+        Skip to content
+      </a>
+      <header className="topbar topbar-focused">
+        <Link to="/" className="brand" aria-label="cosmos home">
+          <Brand />
         </Link>
-        <button
-          type="button"
-          className="show-sm"
-          onClick={() => {
-            if (ref.current) ref.current.open = false;
-            openFeedback();
-          }}
-        >
-          Send feedback
-        </button>
-        {isSiteAdmin(me) ? <Link to="/setup">Server setup</Link> : null}
-        <button type="button" onClick={logout}>
-          Sign out
-        </button>
-      </div>
-    </details>
+        <span className="push" />
+        <div className="topbar-end">
+          <ThemeToggle />
+          {me ? <UserMenu me={me} focused /> : null}
+        </div>
+      </header>
+      <main id="main" className="main" tabIndex={-1}>
+        <Outlet />
+      </main>
+    </div>
   );
 }
 
 export function Layout() {
   const me = useMe();
-  const { slug } = useCurrentProject();
-  const project = me?.projects.some((p) => p.slug === slug) ? slug : undefined;
-  const pending = me?.pending_requests ?? 0;
-  const fresh = me?.new_feedback ?? 0;
-  const waiting = [pending ? `${pending} project request${pending === 1 ? "" : "s"}` : "", fresh ? `${fresh} new feedback report${fresh === 1 ? "" : "s"}` : ""].filter(Boolean);
+  const { pathname } = useLocation();
+  // project scope: a project's pages (when the caller is in it) and its runs' and samples' pages once their
+  // project is known (lib/shell.ts, lib/scope.ts); never the project opened last
+  const known = useSyncExternalStore(subscribeScope, () => knownProject(pathname));
+  const { project, pending } = shellScope(pathname, me, known);
+  const onSearch = /^\/p\/[^/]+\/search$/.test(pathname);
+  const focused = isFocusedPage(pathname, me);
+  const phone = useMediaQuery("(max-width: 720px)");
   return (
     <FeedbackProvider>
       <ShortcutsProvider>
-        <div className="app">
-          <a className="skip-link" href="#main">
-            Skip to content
-          </a>
-          <header className="topbar">
-            <div className="topbar-start">
-              <Link to="/" className="brand" aria-label="cosmos home">
-                <Brand />
-              </Link>
-              <span className="topbar-slash" aria-hidden="true">
-                /
-              </span>
-              <ProjectSwitcher />
-            </div>
-            <nav className="nav" aria-label="Main">
-              {project ? (
-                <>
-                  <NavLink to={projectPath(project)} end>
-                    Runs
-                  </NavLink>
-                  <NavLink to={projectPath(project, "/highlights")}>Highlights</NavLink>
-                  <NavLink to={projectPath(project, "/interventions")}>Interventions</NavLink>
-                  <NavLink to={projectPath(project, "/settings")}>Settings</NavLink>
-                </>
-              ) : me && !me.projects.length ? (
-                <NavLink to="/projects/new">Request a project</NavLink>
-              ) : null}
-              {isSiteAdmin(me) ? (
-                <NavLink to="/admin" className="nav-admin">
-                  Admin
-                  {pending + fresh ? (
-                    <span className="count-badge" title={`${waiting.join(" and ")} waiting`}>
-                      {pending + fresh}
-                      <span className="sr-only"> waiting: {waiting.join(" and ")}</span>
-                    </span>
-                  ) : null}
-                </NavLink>
-              ) : null}
-            </nav>
-            {project ? <HeaderSearch key={project} project={project} /> : <span className="push" />}
-            <div className="topbar-end">
-              {me ? <Bell /> : null}
-              {me ? <FeedbackButton /> : null}
-              <ThemeToggle />
-              <UserMenu />
-            </div>
-          </header>
-          <main id="main" className="main" tabIndex={-1}>
-            <Outlet />
-          </main>
-        </div>
+        {focused ? (
+          <FocusedChrome me={me} />
+        ) : (
+          <div className="app">
+            <a className="skip-link" href="#main">
+              Skip to content
+            </a>
+            <header className={cx("topbar", project && "topbar-project")}>
+              <div className="topbar-start">
+                <Link to="/" className="brand" aria-label="cosmos home">
+                  <Brand />
+                </Link>
+                <span className="topbar-slash" aria-hidden="true">
+                  /
+                </span>
+                <ProjectSwitcher project={project} pending={pending} />
+              </div>
+              {project ? <ProjectNav project={project} className="nav topbar-nav" label="Project" /> : null}
+              <span className="push" />
+              {/* the search page has its own box, with the query in it */}
+              {project && !onSearch ? <HeaderSearch key={project} project={project} /> : null}
+              <div className="topbar-end">
+                {me ? <Bell /> : null}
+                {me && !phone ? <HelpMenu me={me} /> : null}
+                {me ? <UserMenu me={me} phone={phone} /> : <span className="avatar-placeholder" aria-hidden="true" />}
+              </div>
+            </header>
+            {project ? (
+              <ProjectNav project={project} className="project-strip" label="Project pages" />
+            ) : pending ? (
+              // the strip's room, kept while the page's project is not known (nothing moves when it is)
+              <div className="project-strip" aria-hidden="true" />
+            ) : null}
+            <main id="main" className="main" tabIndex={-1}>
+              <Outlet />
+            </main>
+          </div>
+        )}
       </ShortcutsProvider>
     </FeedbackProvider>
   );

@@ -420,21 +420,30 @@ def head(client: TestClient, path: str) -> tuple[str, dict[str, str]]:
 
 OTHER_PAGES = {
     "/p/default/highlights": "Highlights · default",
-    "/p/default/settings/health": "Settings · default",
-    "/p/default/settings/sharing": "Settings · default",
-    "/p/default/settings/agents": "Settings · default",
+    "/p/default/settings": "General · Settings · default",
+    "/p/default/settings/health": "Health rules · Settings · default",
+    "/p/default/settings/sharing": "Sharing · Settings · default",
+    "/p/default/settings/agents": "Agents · Settings · default",
+    "/p/default/settings/repos": "Repositories &amp; CI · Settings · default",
+    "/p/default/settings/nosuchtab": "General · Settings · default",
     "/inbox": "Inbox",
-    "/settings/notifications": "Notification settings",
-    "/settings/feedback": "My feedback",
-    "/settings/agents/connect": "Connect an agent",
-    "/settings/connected-apps": "Connected apps",
+    "/settings": "Notifications · Settings",
+    "/settings/notifications": "Notifications · Settings",
+    "/settings/feedback": "My feedback · Settings",
+    "/settings/agents/connect": "Connect an agent · Connected apps · Settings",
+    "/settings/connected-apps": "Connected apps · Settings",
     "/oauth/consent": "Allow an app",
     "/github/setup": "GitHub App",
     "/setup": "Set up cosmos",
-    "/admin/feedback": "Feedback",
-    "/admin/feedback/7": "Feedback #7",
+    "/admin": "Overview · Site admin",
+    "/admin/users": "Users · Site admin",
+    "/admin/projects": "Projects &amp; requests · Site admin",
+    "/admin/server": "Server · Site admin",
+    "/admin/feedback": "Feedback · Site admin",
+    "/admin/feedback/7": "Feedback #7 · Site admin",
 }
-"""Pages the other v2 specs added, titled as the web app titles them (logged out: "cosmos")."""
+"""Pages the other v2 specs and the UI refresh added, titled as the web app titles them: the page, then the
+levels it sits in (logged out: "cosmos")."""
 
 
 def test_logged_out_link_previews_say_only_cosmos_run(world: World):
@@ -464,8 +473,8 @@ def test_logged_in_browsers_get_the_page_title(world: World, caplog: pytest.LogC
     plain = sample_of(world, world.rollback, condition="plain")["id"]
     title, og = head(world.vera, f"/runs/{world.rollback}")
     assert (
-        title == "rollback &lt;b&gt;run&lt;/b&gt; · cosmos"
-        and og["og:title"] == "rollback &lt;b&gt;run&lt;/b&gt;"
+        title == "rollback &lt;b&gt;run&lt;/b&gt; · default · cosmos"
+        and og["og:title"] == "rollback &lt;b&gt;run&lt;/b&gt; · default"
     )
     assert head(world.vera, f"/samples/{l1}")[0] == "release_team / l1 / epoch 1 · cosmos"
     assert head(world.vera, f"/compare?a={l1}&b={plain}:branch-0")[0] == (
@@ -473,11 +482,16 @@ def test_logged_in_browsers_get_the_page_title(world: World, caplog: pytest.LogC
     )
     assert head(world.vera, "/compare")[0] == "Compare · cosmos"
     assert head(world.vera, "/p/default")[0] == "Runs · default · cosmos"
-    assert head(world.vera, "/p/default/search?q=ship+it")[0] == "Search: ship it · cosmos"
-    assert head(world.vera, "/p/default/settings/members")[0] == "Settings · default · cosmos"
+    assert head(world.vera, "/p/default/search?q=ship+it")[0] == "Search: ship it · default · cosmos"
+    assert head(world.vera, "/p/default/search")[0] == "Search · default · cosmos"
+    assert head(world.vera, "/p/default/settings/members")[0] == "Members · Settings · default · cosmos"
     assert head(world.vera, "/")[0] == "Projects · cosmos"
-    assert head(world.vera, "/settings/tokens")[0] == "API tokens · cosmos"
-    assert head(world.vera, f"/runs/{world.rollback}/compare")[0] == f"Compare {world.rollback} · cosmos"
+    assert head(world.vera, "/settings/tokens")[0] == "API tokens · Settings · cosmos"
+    assert head(world.vera, f"/runs/{world.rollback}/compare")[0] == (
+        "Compare runs · rollback &lt;b&gt;run&lt;/b&gt; · default · cosmos"
+    )
+    # the GitHub App's page is a section of site admin for site admins
+    assert head(world.ada, "/github/setup")[0] == "GitHub App · Site admin · cosmos"
     for path, title in OTHER_PAGES.items():
         assert head(world.vera, path)[0] == f"{title} · cosmos", path
     # /projects/new as the web app titles it for each caller
@@ -507,6 +521,6 @@ def test_logged_in_browsers_get_the_page_title(world: World, caplog: pytest.LogC
     assert head(world.vera, "/p/other")[0] == "cosmos"
     assert head(world.olga, f"/samples/{l1}")[0] == "cosmos run"
     assert head(world.olga, "/p/other")[0] == "Runs · Other &lt;team&gt; · cosmos"
-    assert head(world.olga, f"/runs/{world.other}")[0] == "secret other run · cosmos"
+    assert head(world.olga, f"/runs/{world.other}")[0] == "secret other run · Other &lt;team&gt; · cosmos"
     # assets are still files, and index.html is never served as a file
     assert world.anon.get("/index.html").text.count("<title>cosmos</title>") == 1

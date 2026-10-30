@@ -1,9 +1,9 @@
-import { Link } from "react-router-dom";
 import { api, type NotificationKind } from "../api";
 import { BellIcon, NotificationRow, useOpenNotification } from "../components/Bell";
 import { useAction } from "../components/Forms";
 import { Pager } from "../components/Pager";
 import { Async, Empty } from "../components/States";
+import { Button, ButtonLink, PageHeader } from "../components/ui";
 import { useUrlFilters } from "../components/useUrlFilters";
 import { useAsync, useDocumentTitle } from "../hooks";
 import { plural } from "../lib/format";
@@ -35,27 +35,27 @@ export function InboxPage() {
   };
   const unread = list.data?.unread ?? 0;
   return (
-    <div className="page page-narrow">
-      <div className="page-head">
-        <div>
-          <h1>
-            Inbox{" "}
-            {unread ? (
-              <span className="badge badge-new" title="unread">
-                {unread} unread
-              </span>
-            ) : null}
-          </h1>
-        </div>
-        <div className="head-actions">
-          <button type="button" className="btn btn-small" onClick={readAll} disabled={!unread || markAll.busy}>
-            Mark all read
-          </button>
-          <Link to="/settings/notifications" className="btn btn-small btn-ghost">
-            Settings
-          </Link>
-        </div>
-      </div>
+    <div className="page page-reading">
+      <PageHeader
+        title="Inbox"
+        badges={
+          unread ? (
+            <span className="badge badge-new" title="unread">
+              {unread} unread
+            </span>
+          ) : null
+        }
+        actions={
+          <>
+            <Button size="sm" icon="check" onClick={readAll} disabled={!unread || markAll.busy}>
+              Mark all read
+            </Button>
+            <ButtonLink to="/settings/notifications" variant="ghost" size="sm" icon="gear">
+              Settings
+            </ButtonLink>
+          </>
+        }
+      />
       <div className="filters inbox-filters" role="group" aria-label="Filter notifications">
         <div className="segmented" role="radiogroup" aria-label="Show">
           <button type="button" role="radio" aria-checked={!unreadOnly} className={!unreadOnly ? "active" : ""} onClick={() => set({ unread: undefined })}>

@@ -116,6 +116,22 @@ v2 turns cosmos from one team's server into something any lab can install and ru
   expired share link offers "Sign in to cosmos", the signed-out and no-access pages "Sign in again". Disabled
   row actions and checkboxes look disabled, table rows keep their density, and the "⋯" menus take focus when
   opened from the keyboard.
+- UI refresh, the shell: the header shows a project's switcher, pages and search only on that project's pages
+  ("All projects" elsewhere); a **Help** menu holds the keyboard shortcuts, Send feedback (the header's
+  Feedback button is gone), My feedback and the docs; the avatar menu holds Settings, Site admin, the theme
+  and Sign out, and a site admin's bell and avatar show what waits. Account settings, site admin (with new
+  **Users** and **Server** sections at `/admin/users` and `/admin/server`; `/setup` sends a signed-in site
+  admin there once the server is claimed) and project settings (sections in groups) get a section nav, the
+  consent page, project requests and the welcome page a focused layout, phones a one-row header with a
+  strip of the project's pages, and every page a header with crumbs. Page titles and signed-in link previews
+  name the page, then where it sits (`Members · Settings · default · cosmos`).
+- UI refresh, the shell (review fixes): the header never shows the project opened last on a project you are
+  not in, a run that is not there or while another project's run loads; from 720 to 1100px the search is a
+  button and the header's parts no longer overlap; Site admin › GitHub App shows the App and its install link;
+  a run's crumbs show its PR as a chip; a missing run is a calm "Run not found." page; the avatar menu is one
+  menu with aligned labels, and on phones it holds Send feedback and Docs instead of a Help button; the
+  focused layout has one theme control and no site admin items. Where the search is a button, `/` opens it
+  with the caret in the field, and the open search closes once focus leaves it.
 
 ### Deploy notes
 

@@ -1,10 +1,11 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { Link } from "react-router-dom";
 import { api, type NotificationKind, type NotificationPrefs } from "../api";
 import { Feedback, useAction } from "../components/Forms";
 import { Async } from "../components/States";
+import { PageHeader } from "../components/ui";
 import { useAsync, useDocumentTitle } from "../hooks";
 import { KINDS } from "../lib/notifications";
+import { ACCOUNT_CRUMB } from "../lib/shell";
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -34,7 +35,7 @@ function EmailForm({ prefs, onSaved }: { prefs: NotificationPrefs; onSaved: (p: 
 
 /** `/settings/notifications`: the email address and, per kind, the bell and email switches. */
 export function NotificationSettingsPage() {
-  useDocumentTitle("Notification settings");
+  useDocumentTitle("Notifications", [ACCOUNT_CRUMB]);
   const loaded = useAsync(() => api.notificationPrefs(), []);
   const [prefs, setPrefs] = useState<NotificationPrefs>();
   const current = prefs ?? loaded.data;
@@ -48,15 +49,9 @@ export function NotificationSettingsPage() {
     setPrefs(ok ? saved : current);
   };
   return (
-    <div className="page page-narrow">
-      <div className="page-head">
-        <div>
-          <p className="crumbs">
-            <Link to="/inbox">Inbox</Link>
-          </p>
-          <h1>Notification settings</h1>
-        </div>
-      </div>
+    <>
+      {/* Notifications is where "Settings" leads: that crumb is no link here */}
+      <PageHeader crumbs={[{ label: ACCOUNT_CRUMB.label }, { label: "Notifications" }]} title="Notifications" meta={["What reaches you in the bell, the inbox and by email"]} />
       <Async state={loaded} rows={6}>
         {() =>
           current ? (
@@ -124,6 +119,6 @@ export function NotificationSettingsPage() {
           ) : null
         }
       </Async>
-    </div>
+    </>
   );
 }

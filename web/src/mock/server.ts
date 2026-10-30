@@ -1324,7 +1324,17 @@ const routes: [string, RegExp, Handler][] = [
     },
   ],
   ["GET", /^\/api\/setup$/, () => fx.setupState()],
-  ["POST", /^\/api\/setup\/claim$/, () => fail(409, "this server has a site admin already; sign in instead")],
+  [
+    "POST",
+    /^\/api\/setup\/claim$/,
+    (_, _q, body) => {
+      if (fx.currentSetupMode() === "claimed") fail(409, "this server has a site admin already; sign in instead");
+      // any code but WRONG works here (the server checks the one it printed)
+      if (((body as { code?: string } | undefined)?.code ?? "").trim().toUpperCase() === "WRONG") fail(403, "wrong or expired setup code (`cosmos setup-code` prints a new one)");
+      fx.setupMode.value = "code";
+      return fx.setupState();
+    },
+  ],
   [
     "POST",
     /^\/api\/setup\/github-app$/,

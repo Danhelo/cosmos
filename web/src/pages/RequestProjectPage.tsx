@@ -4,6 +4,7 @@ import { api, type ProjectRequest } from "../api";
 import { Feedback, useAction } from "../components/Forms";
 import { ProjectAvatar, RequestStatusBadge } from "../components/Projects";
 import { Async, Loading } from "../components/States";
+import { ButtonLink, PageHeader } from "../components/ui";
 import { useAsync, useDocumentTitle, useMe, useReloadMe, type AsyncState } from "../hooks";
 import { formatDate, plural, timeAgo } from "../lib/format";
 import { MAX_LINK_REPOS, readPrefill } from "../lib/github";
@@ -94,7 +95,7 @@ export function RequestProjectPage() {
   const [touched, setTouched] = useState(false);
   const submit = useAction();
 
-  if (!me) return <div className="page page-narrow"><Loading rows={6} /></div>;
+  if (!me) return <div className="page page-form"><Loading rows={6} /></div>;
 
   const effectiveSlug = slugEdited ? slug : slugify(name);
   const problem = slugProblem(effectiveSlug);
@@ -142,22 +143,18 @@ export function RequestProjectPage() {
   };
 
   return (
-    <div className="page page-narrow">
-      <div className="page-head">
-        <div>
-          <p className="crumbs">
-            <Link to="/">Projects</Link> / new
-          </p>
-          <h1>{title}</h1>
-        </div>
-        {siteAdmin ? (
-          <div className="head-actions">
-            <Link to="/admin/projects" className="btn btn-small">
+    <div className="page page-form">
+      <PageHeader
+        crumbs={[{ label: "Projects", to: "/" }, { label: title }]}
+        title={title}
+        actions={
+          siteAdmin ? (
+            <ButtonLink to="/admin/projects" size="sm">
               Review requests{me.pending_requests ? ` (${me.pending_requests})` : ""}
-            </Link>
-          </div>
-        ) : null}
-      </div>
+            </ButtonLink>
+          ) : null
+        }
+      />
 
       {prefill.installationId !== null && !blocked ? (
         <div className="notice" role="note">

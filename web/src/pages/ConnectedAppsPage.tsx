@@ -3,13 +3,15 @@ import { Link } from "react-router-dom";
 import { api, type OAuthGrant } from "../api";
 import { ProjectAvatar } from "../components/Projects";
 import { Async, Empty } from "../components/States";
+import { ButtonLink, PageHeader } from "../components/ui";
 import { useAsync, useDocumentTitle } from "../hooks";
 import { hostOf, scopeLabel } from "../lib/connect";
 import { formatDate, timeAgo } from "../lib/format";
+import { ACCOUNT_CRUMB } from "../lib/shell";
 
 /** `/settings/connected-apps`: the apps the user allowed to use cosmos over MCP, and revoking them. */
 export function ConnectedAppsPage() {
-  useDocumentTitle("Connected apps");
+  useDocumentTitle("Connected apps", [ACCOUNT_CRUMB]);
   const grants = useAsync(() => api.grants(), []);
   const [error, setError] = useState<string>();
 
@@ -25,15 +27,16 @@ export function ConnectedAppsPage() {
   };
 
   return (
-    <div className="page page-narrow">
-      <div className="page-head">
-        <h1>Connected apps</h1>
-        <div className="head-actions">
-          <Link to="/settings/agents/connect" className="btn btn-small">
+    <>
+      <PageHeader
+        crumbs={[ACCOUNT_CRUMB, { label: "Connected apps" }]}
+        title="Connected apps"
+        actions={
+          <ButtonLink to="/settings/agents/connect" variant="primary" size="sm" icon="plus">
             Connect an agent
-          </Link>
-        </div>
-      </div>
+          </ButtonLink>
+        }
+      />
       <p className="muted">
         Apps you allowed to use cosmos as you, over MCP. Each sees the projects you can open. API tokens are listed on <Link to="/settings/tokens">API tokens</Link>.
       </p>
@@ -128,7 +131,7 @@ export function ConnectedAppsPage() {
           }
         </Async>
       </section>
-    </div>
+    </>
   );
 }
 

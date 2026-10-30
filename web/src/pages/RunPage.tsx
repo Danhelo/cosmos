@@ -1,15 +1,15 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { api, ApiError, type Finding, type GridSettings, type HealthLevel, type RunDetail, type RunLayout, type SampleSummary } from "../api";
+import { api, ApiError, type Finding, type GridSettings, type HealthLevel, type RunDetail, type RunLayout, type RunSummary, type SampleSummary } from "../api";
 import { Counts, RunStatusBadge } from "../components/Badges";
 import { Comments } from "../components/Comments";
 import { HealthBadge, HealthIcon } from "../components/Health";
-import { ProjectCrumb } from "../components/Projects";
 import { ReproduceButton } from "../components/Reproduce";
 import { ScopedLink } from "../components/ScopedLink";
 import { ShareButton } from "../components/ShareButton";
 import { runShortcuts, useShortcuts } from "../components/Shortcuts";
 import { Async, Empty, ErrorBox } from "../components/States";
+import { ButtonLink, EmptyState, PageHeader, type Crumb } from "../components/ui";
 import { useAsync, useDocumentTitle, useEnterProject, useMe, useReader, useShare } from "../hooks";
 import { adapterBadges, chipNames, gridAxes, limitLabel } from "../lib/adapters";
 import { sampleTitle } from "../lib/compare";
@@ -18,7 +18,7 @@ import { ciLabel } from "../lib/github";
 import { sampleGrid } from "../lib/grid";
 import { flagInfo, LEVELS, worstLevel } from "../lib/health";
 import { compareHref } from "../lib/links";
-import { canPin, projectPath } from "../lib/projects";
+import { canPin, projectName, projectPath } from "../lib/projects";
 import { provenance } from "../lib/provenance";
 import { breakable } from "../lib/wrap";
 import { HealthFilter, HealthPanel } from "./run/HealthPanel";
@@ -204,14 +204,14 @@ function AdapterBadges({ run }: { run: RunDetail }) {
   const badges = adapterBadges(run.adapters);
   if (!badges.length && !run.layout) return null;
   return (
-    <div className="sample-tags">
+    <span className="sample-tags">
       {run.layout ? <span className="badge layout-badge">{LAYOUT_LABEL[run.layout] ?? run.layout}</span> : null}
       {badges.map((b) => (
         <span key={b.name} className={`badge adapter-badge adapter-${b.name}`} title={`${b.hint}${b.count !== null ? ` (${plural(b.count, "sample")})` : ""}`}>
           {b.label}
         </span>
       ))}
-    </div>
+    </span>
   );
 }
 
@@ -334,66 +334,52 @@ function RunBody({ run, reload }: { run: RunDetail; reload: () => void }) {
     ["Size", formatBytes(run.bytes)],
     ...provenance(run.manifest).map(([k, v]): [string, ReactNode] => [k, k === "Working tree" && v !== "clean" ? <strong className="warn-text">{v}</strong> : v]),
   ];
+  const crumbs = runCrumbs(run, share ? share.info.project.name : projectName(me, run.project), { links: !share, here: true });
   return (
     <>
-      <div className="page-head">
-        <div>
-          {share ? (
-            <p className="crumbs">
-              <span className="crumb-project">{share.info.project.name}</span>
-              {" / "}
-              <span className="mono">{run.slug}</span>
-            </p>
-          ) : (
-            <p className="crumbs">
-              <ProjectCrumb slug={run.project} />
-              <Link to={runs()}>Runs</Link>
-              {run.pr ? (
-                <>
-                  {" / "}
-                  <Link to={runs(`?pr=${run.pr}`)}>PR #{run.pr}</Link>
-                </>
-              ) : null}
-              {" / "}
-              <span className="mono">{run.slug}</span>
-            </p>
-          )}
-          <h1>
-            {run.name ? breakable(run.name) : <span className="mono">{run.slug}</span>} <RunStatusBadge status={run.status} stalled={run.stalled} />
+      <PageHeader
+        crumbs={crumbs}
+        title={run.name ? breakable(run.name) : <span className="mono">{run.slug}</span>}
+        badges={
+          <>
+            {" "}
+            <RunStatusBadge status={run.status} stalled={run.stalled} />
             {run.health && run.status === "ready" ? <HealthBadge level={run.health.level} /> : null}
-          </h1>
-          <AdapterBadges run={run} />
-        </div>
-        <div className="head-actions">
-          {report ? (
-            <a className="btn btn-small" href={reader.fileUrl(run.slug, report.path)} target="_blank" rel="noopener noreferrer">
-              Open report
-            </a>
-          ) : null}
-          {share ? null : (
-            <>
-              {/* runs that orbit_audit never read have no interventions (runs parsed before adapters may) */}
-              {run.adapters?.orbit_audit || (!Object.keys(run.adapters ?? {}).length && (run.layout ?? "mae") === "mae") ? (
-                <Link className="btn btn-small" to={runs(`/interventions?run=${encodeURIComponent(run.slug)}`)}>
-                  Interventions
+          </>
+        }
+        meta={adapterBadges(run.adapters).length || run.layout ? [<AdapterBadges key="adapters" run={run} />] : undefined}
+        actions={
+          <>
+            {report ? (
+              <a className="btn btn-small" href={reader.fileUrl(run.slug, report.path)} target="_blank" rel="noopener noreferrer">
+                Open report
+              </a>
+            ) : null}
+            {share ? null : (
+              <>
+                {/* runs that orbit_audit never read have no interventions (runs parsed before adapters may) */}
+                {run.adapters?.orbit_audit || (!Object.keys(run.adapters ?? {}).length && (run.layout ?? "mae") === "mae") ? (
+                  <Link className="btn btn-small" to={runs(`/interventions?run=${encodeURIComponent(run.slug)}`)}>
+                    Interventions
+                  </Link>
+                ) : null}
+                <Link className="btn btn-small" to={runs(`/search?run=${encodeURIComponent(run.slug)}`)}>
+                  Search
                 </Link>
-              ) : null}
-              <Link className="btn btn-small" to={runs(`/search?run=${encodeURIComponent(run.slug)}`)}>
-                Search
-              </Link>
-              {run.status === "ready" ? (
-                <Link className="btn btn-small" to={runCompareHref}>
-                  Compare
-                </Link>
-              ) : null}
-              {/* Reproduce shows the run's recorded command: members only */}
-              {run.status === "ready" ? <ReproduceButton run={run.slug} /> : null}
-              <PinButton run={run} onChange={reload} />
-              {project.data && run.status === "ready" ? <ShareButton project={project.data} targetType="run" targetId={run.slug} /> : null}
-            </>
-          )}
-        </div>
-      </div>
+                {run.status === "ready" ? (
+                  <Link className="btn btn-small" to={runCompareHref}>
+                    Compare
+                  </Link>
+                ) : null}
+                {/* Reproduce shows the run's recorded command: members only */}
+                {run.status === "ready" ? <ReproduceButton run={run.slug} /> : null}
+                <PinButton run={run} onChange={reload} />
+                {project.data && run.status === "ready" ? <ShareButton project={project.data} targetType="run" targetId={run.slug} /> : null}
+              </>
+            )}
+          </>
+        }
+      />
       <dl className="meta">
         {meta.map(([k, v]) => (
           <div key={k}>
@@ -477,12 +463,80 @@ function RunBody({ run, reload }: { run: RunDetail; reload: () => void }) {
   );
 }
 
+/**
+ * Where a run sits, as a sample's page has it: its project, the project's runs and the run, its PR a chip after
+ * its name (never a level of its own). On the run's own page (`here`) the run is the last crumb and the chip
+ * links to the runs of that PR; elsewhere (Compare runs) the run's crumb links to the run. A share link's page
+ * has the project and the run as text.
+ */
+export function runCrumbs(
+  run: { slug: RunSummary["slug"]; name: RunSummary["name"]; pr: RunSummary["pr"]; project: RunSummary["project"] },
+  project: string,
+  { links, here }: { links: boolean; here: boolean },
+): (Crumb & { title?: string | false })[] {
+  const runs = (query = "") => (links ? projectPath(run.project, query) : undefined);
+  const pr = run.pr ? (
+    links && here ? (
+      <Link className="run-crumb-pr num" to={projectPath(run.project, `?pr=${run.pr}`)} title={`The runs of PR #${run.pr}`}>
+        #{run.pr}
+      </Link>
+    ) : (
+      <span className="run-crumb-pr num">#{run.pr}</span>
+    )
+  ) : null;
+  return [
+    { label: project, to: runs() },
+    ...(links ? [{ label: "Runs", to: runs(), title: false as const }] : []),
+    {
+      label: (
+        <>
+          <span className="run-crumb-name">{run.name || run.slug}</span>
+          {pr}
+        </>
+      ),
+      to: links && !here ? `/runs/${encodeURIComponent(run.slug)}` : undefined,
+      // titled as the run page is: its name, else "Run <slug>"
+      title: run.name || `Run ${run.slug}`,
+    },
+  ];
+}
+
+/** A run that is not there (deleted, or in a project the caller cannot open): a calm page, not an error. */
+export function RunNotFound({ title = "Run not found.", children }: { title?: string; children?: ReactNode }) {
+  const shared = useShare() !== null;
+  return (
+    <EmptyState
+      variant="page"
+      icon="search"
+      title={title}
+      action={
+        <ButtonLink to="/" size="sm">
+          {shared ? "Back to what was shared" : "Back to your projects"}
+        </ButtonLink>
+      }
+    >
+      {children ?? (shared ? "The link no longer shows it." : "It was deleted, or it is in a project you cannot open.")}
+    </EmptyState>
+  );
+}
+
 export function RunPage() {
   const { slug = "" } = useParams();
   const reader = useReader();
+  const share = useShare();
+  const me = useMe();
   const run = useAsync(() => reader.run(slug), [slug, reader]);
-  // As the server titles the page for link previews: the run's name, else its slug.
-  useDocumentTitle(run.error instanceof ApiError && run.error.status === 404 ? "Run not found" : run.data?.slug === slug && run.data.name ? run.data.name : `Run ${slug}`);
+  const data = run.data?.slug === slug ? run.data : undefined;
+  const notFound = run.error instanceof ApiError && run.error.status === 404;
+  // As the server titles the page for link previews: the run's name (else its slug), then its project.
+  useDocumentTitle(notFound ? "Run not found" : data?.name || `Run ${slug}`, [share ? share.info.project.name : data && projectName(me, data.project)]);
+  if (notFound) {
+    return (
+      <div className="page page-reading">
+        <RunNotFound />
+      </div>
+    );
+  }
   return (
     <div className="page">
       <Async state={run} rows={8}>

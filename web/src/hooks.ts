@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { useLocation } from "react-router-dom";
 import { api, sharedReader, type Me, type Reader, type SharedInfo } from "./api";
 import { clearPageFacts, setPageFacts } from "./lib/feedback";
+import { documentTitle, type TitlePart } from "./lib/shell";
 
 export interface AsyncState<T> {
   data: T | undefined;
@@ -112,10 +113,16 @@ export function usePageFacts(run: string | undefined, project: string | undefine
   }, [pathname, run, project]);
 }
 
-export function useDocumentTitle(title: string): void {
+/**
+ * Title the document after the page and where it sits: its own name, then its crumbs from the nearest to the
+ * farthest ("Members · Settings · Red team · cosmos"; `lib/shell.ts` `documentTitle`). Pass the crumbs the
+ * page's header shows; a crumb with `title: false` (a level such as "Runs") stays out of the title.
+ */
+export function useDocumentTitle(title: string, crumbs?: readonly TitlePart[]): void {
+  const text = documentTitle(title, crumbs);
   useEffect(() => {
-    document.title = title ? `${title} · cosmos` : "cosmos";
-  }, [title]);
+    document.title = text;
+  }, [text]);
 }
 
 export function useMediaQuery(query: string): boolean {

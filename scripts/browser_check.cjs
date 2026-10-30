@@ -573,7 +573,7 @@ function pages(ids) {
     ["interventions", `${p}/interventions`, "main table tbody tr"],
     ["interventions-rejected", `${p}/interventions?outcome=rejected`, "main table tbody tr"],
     ["search", `${p}/search?q=${encodeURIComponent(ids.word)}`, "main mark"],
-    ["project-settings", `${p}/settings`, "main .tabs a.active"],
+    ["project-settings", `${p}/settings`, "main .section-nav"],
     ["project-repos", `${p}/settings/repos`, "section[aria-labelledby=repos-heading]"],
     ["project-members", `${p}/settings/members`, "section[aria-labelledby=members-heading] table tbody tr"],
     ["project-storage", `${p}/settings/storage`, "section[aria-labelledby=storage-heading]"],
@@ -603,7 +603,8 @@ function pages(ids) {
     ["setup", "/setup", ".setup-steps .setup-step"],
     ["project-notfound", "/p/no-such-project", "main .empty-title"],
     ["notfound", "/no/such/page", "main .empty-title"],
-    ["github-setup-empty", "/github/setup", "main .empty-title"],
+    // a site admin gets the GitHub App section (the App's status), anyone else an empty state
+    ["github-setup-empty", "/github/setup", "main .empty-title, main #github-app-heading"],
     ...(ids.installation ? [["github-setup", `/github/setup?installation_id=${ids.installation}&setup_action=install`, ".setup-repo"]] : []),
     ...(ids.ci ? [["run-ci", `/runs/${ids.ci}`, "main h1"]] : []),
   ];
@@ -614,7 +615,7 @@ async function switcher(page, ids, timings, name) {
   const t0 = Date.now();
   const open = async () => {
     await page.locator(".switcher > summary").click();
-    await page.locator(".switcher-menu").waitFor({ timeout: 10000 });
+    await page.locator(".switcher-menu .switcher-list li").first().waitFor({ timeout: 10000 });
   };
   await page.goto(`${BASE}/p/${ids.project}`);
   await settle(page, "table.table tbody tr");
@@ -667,9 +668,9 @@ async function phoneProjects(page, ids) {
     const wide = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     if (wide > 0) throw new Error(`${url} scrolls sideways by ${wide}px`);
     if (url.includes("/settings")) {
-      // the settings tabs scroll sideways; the open one is in view
-      const tab = await page.locator("nav.tabs a.active").boundingBox();
-      if (!tab || tab.x < 0 || tab.x + tab.width > page.viewportSize().width + 0.5) throw new Error(`${url}: the open tab is out of view`);
+      // the settings sections are a select on phones, on screen
+      const select = await page.locator("main .section-nav select").boundingBox();
+      if (!select || select.x < 0 || select.x + select.width > page.viewportSize().width + 0.5) throw new Error(`${url}: the sections select is out of view`);
     }
   }
   // The empty project's upload command wraps between its words, never inside `--project`.
@@ -953,15 +954,11 @@ async function oauthConsent(page, ids, timings, name) {
   timings[`oauthConsent@${name}`] = Date.now() - t0;
 }
 
-/** Open the feedback dialog: the header button, or the user menu's entry on a phone. */
+/** Open the feedback dialog: Send feedback in the header's Help menu, or in the user menu on a phone. */
 async function openFeedback(page, name) {
-  if (name.endsWith("390")) {
-    if (await page.getByRole("button", { name: "Feedback", exact: true }).isVisible()) throw new Error("the header Feedback button shows on a phone");
-    await page.locator(".user-menu > summary").click();
-    await page.locator(".user-menu .menu").getByRole("button", { name: "Send feedback" }).click();
-  } else {
-    await page.getByRole("button", { name: "Feedback", exact: true }).click();
-  }
+  const menu = name.endsWith("390") ? ".user-menu" : ".help-menu";
+  await page.locator(`${menu} > summary`).click();
+  await page.locator(`${menu} .menu`).getByRole("menuitem", { name: "Send feedback" }).click();
   await page.locator(".fb-dialog[open]").waitFor({ timeout: 10000 });
   await page.waitForTimeout(250); // the opening animation
 }
@@ -1532,7 +1529,7 @@ async function interactions(page, ids, timings) {
 
   // Sign out lands on a signed-out page and stays signed out.
   await page.locator(".user-menu summary").click();
-  await page.getByRole("button", { name: "Sign out" }).click();
+  await page.getByRole("menuitem", { name: "Sign out" }).click();
   await page.waitForURL(/\/auth\/signed-out/, { timeout: 10000 });
   await page.waitForTimeout(1000);
   if (!page.url().includes("/auth/signed-out")) throw new Error(`sign out bounced to ${page.url()}`);
@@ -1997,7 +1994,7 @@ async function readingTools(page, ids, timings, name) {
     await settle(page, "main");
   }
 
-  // --- the overlay of every key, pointing to the Feedback button when the header has one (spec 07)
+  // --- the overlay of every key
   await page.goto(`${BASE}/samples/${s}?branch=branch-1`);
   await settle(page, ".vrow[id^=msg-]");
   await page.evaluate(() => document.activeElement?.blur());
@@ -2007,10 +2004,7 @@ async function readingTools(page, ids, timings, name) {
   const listed = new Set(await keys.locator("kbd").allInnerTexts());
   const missing = ["j", "k", "n", "p", "[", "]", "c", "h", "e", "/", "g", "r", "s", "i", "?", "Shift"].filter((k) => !listed.has(k));
   if (missing.length) throw new Error(`the key overlay leaves out ${missing.join(" ")}`);
-  const feedbackButton = (await page.locator("header.topbar").getByRole("button", { name: /feedback/i, includeHidden: true }).count()) > 0;
-  if (/Feedback/.test(await keys.innerText()) !== feedbackButton) {
-    throw new Error(feedbackButton ? "the key overlay does not point to the Feedback button" : "the key overlay points to a Feedback button the header does not have");
-  }
+  // where the overlay says feedback is sent from is the shell's: browser_checks/shell.cjs (overlayFeedback)
   await onScreen(page, keys.locator(".keys-body"), "the key overlay");
   await page.screenshot({ path: path.join(OUT, `keys-overlay-${name}.png`) });
   await page.keyboard.press("Escape");

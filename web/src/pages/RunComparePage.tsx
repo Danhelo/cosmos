@@ -3,9 +3,9 @@ import { Link, useParams, useSearchParams } from "react-router-dom";
 import { api, ApiError, type CompareCell, type Comparison, type Regression, type RunSummary } from "../api";
 import { ConclusionBadge, HealthBadge, HealthBar, HealthCounts, HealthIcon } from "../components/Health";
 import { DebouncedInput } from "../components/DebouncedInput";
-import { ProjectCrumb } from "../components/Projects";
 import { Async, Empty } from "../components/States";
-import { useAsync, useDocumentTitle, useEnterProject } from "../hooks";
+import { ButtonLink, PageHeader } from "../components/ui";
+import { useAsync, useDocumentTitle, useEnterProject, useMe } from "../hooks";
 import { plural, timeAgo, truncate } from "../lib/format";
 import {
   cellChanged,
@@ -23,8 +23,9 @@ import {
   runRef,
   visibleRows,
 } from "../lib/health";
-import { projectPath } from "../lib/projects";
+import { projectName } from "../lib/projects";
 import { breakable } from "../lib/wrap";
+import { RunNotFound, runCrumbs } from "./RunPage";
 
 /** A metric's label that wraps after a `.`, `_` or `-` (orbit_audit. / interventions_applied), never mid-word. */
 function metricName(metric: string) {
@@ -324,34 +325,28 @@ function BaselinePicker({ cmp, base, onChange }: { cmp: Comparison; base: string
   );
 }
 
+/** The run compare page's place: the head run's project, its runs and the run itself (as the run page has it). */
+function compareCrumbs(head: RunSummary, project: string) {
+  return runCrumbs(head, project, { links: true, here: false });
+}
+
 function CompareBody({ cmp, base, onBase, changedOnly, onChangedOnly }: { cmp: Comparison; base: string; onBase: (base: string) => void; changedOnly: boolean; onChangedOnly: (on: boolean) => void }) {
   useEnterProject(cmp.head.project);
+  const me = useMe();
   const head = cmp.head;
   const unchanged = cmp.rows.reduce((n, row) => n + row.cells.filter((c) => !cellChanged(c)).length, 0);
   return (
     <>
-      <div className="page-head">
-        <div>
-          <p className="crumbs">
-            <ProjectCrumb slug={head.project} />
-            <Link to={projectPath(head.project)}>Runs</Link>
-            {" / "}
-            <Link to={`/runs/${head.slug}`} className="mono">
-              {head.slug}
-            </Link>
-            {" / "}
-            <span>compare</span>
-          </p>
-          <h1>
-            Compare {runTitle(head)}
-          </h1>
-        </div>
-        <div className="head-actions">
-          <Link className="btn btn-small" to={`/runs/${head.slug}`}>
+      <PageHeader
+        crumbs={[...compareCrumbs(head, projectName(me, head.project)), { label: "Compare runs" }]}
+        title="Compare runs"
+        meta={[<>The health and the cell values of {runTitle(head)} against a baseline run</>]}
+        actions={
+          <ButtonLink to={`/runs/${head.slug}`} size="sm">
             Back to the run
-          </Link>
-        </div>
-      </div>
+          </ButtonLink>
+        }
+      />
       <div className="toolbar compare-toolbar">
         <BaselinePicker cmp={cmp} base={base} onChange={onBase} />
         {cmp.base ? (
@@ -390,7 +385,25 @@ export function RunComparePage() {
   // with a baseline, only what changed by default; `?cells=all` shows every cell
   const showAll = params.get("cells") === "all";
   const cmp = useAsync(() => api.compare(slug, base), [slug, base]);
-  useDocumentTitle(cmp.error instanceof ApiError && cmp.error.status === 404 ? "Run not found" : `Compare ${slug}`);
+  const me = useMe();
+  const head = cmp.data?.head.slug === slug ? cmp.data.head : undefined;
+  const notFound = cmp.error instanceof ApiError && cmp.error.status === 404;
+  // A baseline picked by its slug that is not there: whether the run itself is (which also gives the header
+  // the run's project).
+  const named = notFound && base !== "auto";
+  const run = useAsync(
+    () =>
+      named
+        ? api.run(slug).then(
+            () => ({ slug, there: true }),
+            () => ({ slug, there: false }),
+          )
+        : Promise.resolve(null),
+    [named, slug],
+  );
+  const checked = named && run.data?.slug === slug ? run.data : undefined;
+  const baseMissing = !!checked?.there;
+  useDocumentTitle(notFound ? (baseMissing ? "Baseline not found" : "Run not found") : "Compare runs", head ? compareCrumbs(head, projectName(me, head.project)) : [`Run ${slug}`]);
   const set = (key: string, value: string | null) =>
     setParams(
       (prev) => {
@@ -401,6 +414,21 @@ export function RunComparePage() {
       },
       { replace: key === "cells" },
     );
+  if (notFound) {
+    // the run, or the baseline picked by its slug, is not there
+    return (
+      <div className="page page-reading">
+        {named && !checked ? null : baseMissing ? (
+          <RunNotFound title="Baseline not found.">
+            The baseline <span className="mono">{base}</span> was deleted, or is in a project you cannot open.{" "}
+            <Link to={`/runs/${encodeURIComponent(slug)}/compare`}>Compare with the automatic baseline</Link>
+          </RunNotFound>
+        ) : (
+          <RunNotFound />
+        )}
+      </div>
+    );
+  }
   return (
     <div className="page">
       <Async state={cmp} rows={8}>

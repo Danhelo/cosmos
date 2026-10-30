@@ -4,12 +4,13 @@ import { api, type AdminFeedbackReport, type FeedbackInbox, type FeedbackStatus 
 import { FEEDBACK_SENT, KindIcon } from "../components/Feedback";
 import { Pager } from "../components/Pager";
 import { Async, Empty, ErrorBox, Loading } from "../components/States";
+import { EmptyState, PageHeader } from "../components/ui";
 import { useUrlFilters } from "../components/useUrlFilters";
 import { useAsync, useDocumentTitle, useMe, useReloadMe } from "../hooks";
 import { KINDS, STATUS_HINT, STATUS_LABEL, contextParts, headline, pageLink, splitHeadline } from "../lib/feedback";
-import { formatDate, timeAgo } from "../lib/format";
+import { formatDate, plural, timeAgo } from "../lib/format";
 import { isSiteAdmin, projectPath } from "../lib/projects";
-import { AdminNav } from "./AdminPage";
+import { ADMIN_CRUMB } from "../lib/shell";
 import { FeedbackStatus as StatusBadge, KindBadge } from "./MyFeedbackPage";
 
 const KEYS = ["status", "kind", "project", "offset"] as const;
@@ -264,7 +265,7 @@ function InboxList({ inbox, selected, search, filters, set }: { inbox: FeedbackI
             <li key={report.id}>
               <Link to={`/admin/feedback/${report.id}${search}`} className={`fb-row${report.id === selected ? " active" : ""}`} aria-current={report.id === selected ? "page" : undefined}>
                 <span className={`fb-row-kind fb-kind-${report.kind}`} title={KINDS.find((k) => k.kind === report.kind)?.label}>
-                  <KindIcon kind={report.kind} size={15} />
+                  <KindIcon kind={report.kind} size={16} />
                 </span>
                 <span className="fb-row-main">
                   <span className="fb-row-title">{headline(report.body)}</span>
@@ -281,7 +282,7 @@ function InboxList({ inbox, selected, search, filters, set }: { inbox: FeedbackI
           ))}
         </ul>
       ) : (
-        <Empty title={filtered ? "No report matches these filters." : "No feedback yet."}>{filtered ? null : <p>Reports sent with the Feedback button land here.</p>}</Empty>
+        <Empty title={filtered ? "No report matches these filters." : "No feedback yet."}>{filtered ? null : <p>Reports sent with Send feedback, in the Help menu, land here.</p>}</Empty>
       )}
       <Pager offset={Number(filters.offset ?? 0)} limit={LIMIT} total={inbox.total} onChange={(offset) => set({ offset: offset ? String(offset) : undefined })} />
     </>
@@ -291,7 +292,7 @@ function InboxList({ inbox, selected, search, filters, set }: { inbox: FeedbackI
 export function AdminFeedbackPage() {
   const { id } = useParams();
   const selected = id && /^\d+$/.test(id) ? Number(id) : undefined;
-  useDocumentTitle(selected ? `Feedback #${selected}` : "Feedback");
+  useDocumentTitle(selected ? `Feedback #${selected}` : "Feedback", [ADMIN_CRUMB]);
   const me = useMe();
   const admin = isSiteAdmin(me);
   const reloadMe = useReloadMe();
@@ -306,19 +307,13 @@ export function AdminFeedbackPage() {
     window.addEventListener(FEEDBACK_SENT, reload);
     return () => window.removeEventListener(FEEDBACK_SENT, reload);
   }, [reload]);
-  if (me && !admin) return <div className="page"><Empty title="Site admins only." /></div>;
   const changed = () => {
     reload();
     void reloadMe();
   };
   return (
-    <div className="page">
-      <div className="page-head">
-        <div>
-          <h1>Admin</h1>
-          <AdminNav pending={me?.pending_requests ?? 0} />
-        </div>
-      </div>
+    <>
+      <PageHeader crumbs={[ADMIN_CRUMB, { label: "Feedback" }]} title="Feedback" meta={inbox.data ? [plural(inbox.data.total, "report")] : undefined} />
       <div className={`fb-inbox${selected ? " fb-inbox-open" : ""}`}>
         <section className="fb-inbox-list" aria-label="Inbox">
           <Async state={inbox} rows={6}>
@@ -329,13 +324,12 @@ export function AdminFeedbackPage() {
           {selected ? (
             <FeedbackDetail id={selected} forwarding={inbox.data?.forwarding} back={`/admin/feedback${search}`} onChanged={changed} />
           ) : (
-            <div className="fb-pick muted">
-              <KindIcon kind="question" size={22} />
-              <p>Pick a report to read it, see its page details and screenshot, and triage it.</p>
-            </div>
+            <EmptyState icon="comment" title="No report open." className="fb-pick">
+              Pick a report to read it, see its page details and screenshot, and triage it.
+            </EmptyState>
           )}
         </section>
       </div>
-    </div>
+    </>
   );
 }

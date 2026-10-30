@@ -3,9 +3,11 @@ import { Link } from "react-router-dom";
 import { api, type FeedbackReport } from "../api";
 import { FEEDBACK_SENT, KindIcon, useOpenFeedback } from "../components/Feedback";
 import { Async, Empty } from "../components/States";
+import { Button, PageHeader } from "../components/ui";
 import { useAsync, useDocumentTitle, useReloadMe } from "../hooks";
 import { KINDS, STATUS_HINT, STATUS_LABEL, STATUS_TONE, pageLink, splitHeadline } from "../lib/feedback";
 import { formatDate, timeAgo } from "../lib/format";
+import { ACCOUNT_CRUMB } from "../lib/shell";
 
 export function FeedbackStatus({ status }: { status: FeedbackReport["status"] }) {
   return (
@@ -18,7 +20,7 @@ export function FeedbackStatus({ status }: { status: FeedbackReport["status"] })
 export function KindBadge({ kind }: { kind: FeedbackReport["kind"] }) {
   return (
     <span className={`fb-kind-badge fb-kind-${kind}`}>
-      <KindIcon kind={kind} size={13} />
+      <KindIcon kind={kind} />
       {KINDS.find((k) => k.kind === kind)?.label ?? kind}
     </span>
   );
@@ -88,7 +90,7 @@ function MyReport({ report, updated }: { report: FeedbackReport; updated: boolea
 }
 
 export function MyFeedbackPage() {
-  useDocumentTitle("My feedback");
+  useDocumentTitle("My feedback", [ACCOUNT_CRUMB]);
   const openFeedback = useOpenFeedback();
   const reloadMe = useReloadMe();
   const reports = useAsync(() => api.myFeedback({ limit: 100 }), []);
@@ -111,13 +113,16 @@ export function MyFeedbackPage() {
   }, [reload]);
 
   return (
-    <div className="page page-narrow">
-      <div className="page-head">
-        <h1>My feedback</h1>
-        <button type="button" className="btn btn-primary btn-small" onClick={openFeedback}>
-          Send feedback
-        </button>
-      </div>
+    <>
+      <PageHeader
+        crumbs={[ACCOUNT_CRUMB, { label: "My feedback" }]}
+        title="My feedback"
+        actions={
+          <Button variant="primary" size="sm" icon="comment" onClick={openFeedback}>
+            Send feedback
+          </Button>
+        }
+      />
       <p className="muted">What you sent and where it stands. The cosmos admins read every report and move it from New to Triaged, Planned and Done.</p>
       <Async state={reports} rows={4}>
         {(data) =>
@@ -129,16 +134,16 @@ export function MyFeedbackPage() {
             </ul>
           ) : (
             <Empty title="No feedback yet.">
-              <p>Found a bug, have an idea or a question? The Feedback button at the top of every page sends it, with the page you are on.</p>
+              <p>Found a bug, have an idea or a question? Send feedback, in the Help menu at the top of every page, sends it with the page you are on.</p>
               <p>
-                <button type="button" className="btn btn-small" onClick={openFeedback}>
+                <Button size="sm" onClick={openFeedback}>
                   Send feedback
-                </button>
+                </Button>
               </p>
             </Empty>
           )
         }
       </Async>
-    </div>
+    </>
   );
 }
