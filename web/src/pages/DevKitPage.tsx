@@ -1,5 +1,8 @@
 import { useState, type ReactNode } from "react";
 import { useLocation } from "react-router-dom";
+import { BranchStatus, CountBadge, MetaBadge, OutcomeBadge, RunStatusBadge } from "../components/Badges";
+import { HealthBadge, HealthBar, HealthGlyph } from "../components/Health";
+import { RoleBadge } from "../components/Projects";
 import { useDocumentTitle } from "../hooks";
 import "../styles/pages/dev-kit.css";
 import {
@@ -127,6 +130,39 @@ function Kit() {
           <Badge tone="ok" glyph="check">
             with glyph
           </Badge>
+        </div>
+      </Section>
+
+      <Section title="Domain badges">
+        <div className="devkit-row">
+          <HealthBadge level="clean" />
+          <HealthBadge level="notice" />
+          <HealthBadge level="dirty" />
+          <HealthGlyph level="notice" />
+          <HealthBar counts={{ clean: 11, notice: 6, dirty: 1 }} compact />
+        </div>
+        <div className="devkit-row">
+          <OutcomeBadge outcome="applied" />
+          <OutcomeBadge outcome="rejected" />
+          <RunStatusBadge status="parsing" />
+          <BranchStatus status="completed" />
+          <BranchStatus status="rolled_back" />
+          <BranchStatus status={null} />
+          <RoleBadge role="admin" />
+          <RoleBadge role="viewer" />
+        </div>
+        <div className="devkit-row">
+          <MetaBadge kind="adapter" value="orbit">
+            Orbit
+          </MetaBadge>
+          <MetaBadge kind="layout">multi-agent</MetaBadge>
+          <MetaBadge kind="model">gpt-4.1-nano</MetaBadge>
+          <span>
+            Requests <CountBadge count={2} needsAction />
+          </span>
+          <span>
+            Branches <CountBadge count={3} />
+          </span>
         </div>
       </Section>
 

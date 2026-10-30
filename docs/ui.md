@@ -48,6 +48,10 @@ Every primitive lives in `web/src/components/ui/` and is exported from `componen
 - **Overlays**: `Dialog`, `Sheet`, `ConfirmDialog`, `Popover`, `Menu`, `OverflowMenu`, `ToastProvider`,
   `useToast`, `useConfirm`
 
+The domain wrappers keep their files and names: `HealthBadge`, `HealthGlyph` and `HealthBar` (`compact`) in
+`components/Health.tsx`; `OutcomeBadge`, `RunStatusBadge`, `BranchStatus`, `MetaBadge` and `CountBadge` in
+`components/Badges.tsx`; `RoleBadge` and `ProjectAvatar` in `components/Projects.tsx`.
+
 Their props are a contract: after A0 they only grow. `/dev/kit` (in `npm run dev` and in mock builds) shows
 each one in its variants and states.
 

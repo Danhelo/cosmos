@@ -1,5 +1,7 @@
-import type { BranchStatus, RunStatus } from "../api";
+import type { ReactNode } from "react";
+import type { BranchStatus as BranchStatusValue, RunStatus } from "../api";
 import { parseAuthor } from "../lib/authors";
+import { cx } from "./ui/cx";
 
 const STALLED_HINT = "Nothing has arrived for over an hour, so the upload was probably interrupted. Its uploader can resume it by running the same cosmos upload again; otherwise the server deletes it after a while.";
 
@@ -14,7 +16,7 @@ export function RunStatusBadge({ status, stalled }: { status: RunStatus; stalled
   return <span className={`badge run-${status}`}>{status}</span>;
 }
 
-export const BRANCH_STATUS_LABEL: Record<BranchStatus, string> = {
+export const BRANCH_STATUS_LABEL: Record<BranchStatusValue, string> = {
   completed: "completed",
   rolled_back: "rolled back",
   replay_desync: "replay desync",
@@ -22,9 +24,18 @@ export const BRANCH_STATUS_LABEL: Record<BranchStatus, string> = {
   error: "error",
 };
 
-export function BranchStatusBadge({ status }: { status: BranchStatus | null }) {
+export function BranchStatusBadge({ status }: { status: BranchStatusValue | null }) {
   if (!status) return <span className="badge branch-unknown">running</span>;
   return <span className={`badge branch-${status}`}>{BRANCH_STATUS_LABEL[status] ?? status}</span>;
+}
+
+/** A branch's status as a dot and its label (no status yet: running). */
+export function BranchStatus({ status }: { status: BranchStatusValue | null }) {
+  return (
+    <span className="branch-status">
+      <span className={`dot status-dot-${status ?? "unknown"}`} aria-hidden="true" /> {status ? (BRANCH_STATUS_LABEL[status] ?? status) : "running"}
+    </span>
+  );
 }
 
 export function OutcomeBadge({ outcome }: { outcome: string }) {
@@ -47,6 +58,28 @@ export function Counts({ applied, rejected }: { applied: number; rejected: numbe
       <span className="count-applied">{applied}</span>
       <span className="muted">/</span>
       <span className={rejected ? "count-rejected" : "muted"}>{rejected}</span>
+    </span>
+  );
+}
+
+/**
+ * Metadata about a run or a sample, as an outline badge: its framework or adapter (`value` is the adapter's
+ * name, as `lib/adapters.ts` gives it), its layout or a model.
+ */
+export function MetaBadge({ kind, value, title, children }: { kind: "framework" | "adapter" | "layout" | "model"; value?: string; title?: string; children: ReactNode }) {
+  const today = kind === "model" ? "model-badge mono" : kind === "layout" ? "layout-badge" : cx("adapter-badge", value && `adapter-${value}`);
+  return (
+    <span className={cx("badge", "meta-badge", `meta-badge-${kind}`, today)} title={title}>
+      {children}
+    </span>
+  );
+}
+
+/** A count next to a label: neutral, or solid accent when it needs action (requests waiting, unread). */
+export function CountBadge({ count, needsAction = false, title }: { count: number; needsAction?: boolean; title?: string }) {
+  return (
+    <span className={cx(needsAction ? "count-badge" : "tab-count", "num")} title={title}>
+      {count}
     </span>
   );
 }

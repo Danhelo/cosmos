@@ -27,6 +27,9 @@ export function HealthIcon({ level, size = 12 }: { level: HealthLevel; size?: nu
   );
 }
 
+/** The kit's name for a level's shape (HealthIcon). */
+export const HealthGlyph = HealthIcon;
+
 /** clean / notice / dirty, with its icon and a hint. */
 export function HealthBadge({ level, label, title, large }: { level: HealthLevel; label?: string; title?: string; large?: boolean }) {
   return (
@@ -43,12 +46,12 @@ export function ConclusionBadge({ conclusion, large }: { conclusion: Conclusion;
   return <HealthBadge level={conclusionLevel(conclusion)} label={CONCLUSION_LABEL[conclusion]} title={hint} large={large} />;
 }
 
-/** How many samples are clean, notice and dirty, as one stacked bar. */
-export function HealthBar({ counts, wide }: { counts: LevelCounts; wide?: boolean }) {
+/** How many samples are clean, notice and dirty, as one stacked bar (`compact`: 64px, for table rows). */
+export function HealthBar({ counts, wide, compact }: { counts: LevelCounts; wide?: boolean; compact?: boolean }) {
   const total = counts.clean + counts.notice + counts.dirty;
   const text = levelCountsText(counts);
   return (
-    <span className={`health-bar${wide ? " health-bar-wide" : ""}`} role="img" aria-label={text} title={text}>
+    <span className={`health-bar${wide ? " health-bar-wide" : ""}${compact ? " health-bar-compact" : ""}`} role="img" aria-label={text} title={text}>
       {total
         ? LEVELS.filter((level) => counts[level]).map((level) => <span key={level} className={`health-seg health-seg-${level}`} style={{ flexGrow: counts[level] }} />)
         : null}
