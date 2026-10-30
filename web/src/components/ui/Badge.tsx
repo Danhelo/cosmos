@@ -16,19 +16,10 @@ export type BadgeProps = Omit<HTMLAttributes<HTMLSpanElement>, "children"> & {
   children?: ReactNode;
 };
 
-// Until A1 restyles .badge-<tone>, each tone borrows the look of today's badge with that meaning.
-const TODAY: Record<Tone, string | null> = {
-  neutral: null,
-  info: "badge-new",
-  ok: "outcome-applied",
-  notice: "badge-warn",
-  danger: "outcome-rejected",
-};
-
 /** A pill for status and metadata. It has no outer margin: its parent sets the gap. */
 export function Badge({ tone = "neutral", variant = "soft", size = "md", glyph, className, children, ...rest }: BadgeProps) {
   return (
-    <span className={cx("badge", `badge-${tone}`, `badge-${variant}`, `badge-${size}`, TODAY[tone], "num", className)} {...rest}>
+    <span className={cx("badge", `badge-${tone}`, `badge-${variant}`, `badge-${size}`, "num", className)} {...rest}>
       {glyph ? <Icon name={glyph} size={14} /> : null}
       {children}
     </span>

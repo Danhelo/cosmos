@@ -2,16 +2,12 @@ import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { ApiError } from "../api";
 import { useShare, type AsyncState } from "../hooks";
+import { Icon } from "./ui/Icon";
+import { Skeleton } from "./ui/Skeleton";
 
+/** Rows of skeleton lines while something loads (the kit's Skeleton). */
 export function Loading({ label = "Loading", rows = 4 }: { label?: string; rows?: number }) {
-  return (
-    <div className="loading" role="status" aria-live="polite">
-      <span className="sr-only">{label}…</span>
-      {Array.from({ length: rows }, (_, i) => (
-        <div key={i} className="skeleton" style={{ width: `${92 - ((i * 17) % 40)}%` }} />
-      ))}
-    </div>
-  );
+  return <Skeleton variant="rows" rows={rows} label={label} />;
 }
 
 export function Empty({ title, children }: { title: string; children?: ReactNode }) {
@@ -35,6 +31,7 @@ export function ErrorBox({ error, onRetry, title = "Couldn't load this." }: { er
   const shared = useShare() !== null;
   return (
     <div className="error-box" role="alert">
+      <Icon name="octagon-x" className="error-box-icon" />
       <strong>{notFound ? "Not found." : title}</strong> <span>{error.message}</span>
       {onRetry && isRetryable(error) ? (
         <button type="button" className="btn btn-small" onClick={onRetry}>

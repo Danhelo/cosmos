@@ -5,7 +5,9 @@ import { formatBytes } from "../lib/format";
 import { projectPath, quotaPct, quotaTone } from "../lib/projects";
 import { cx } from "./ui/cx";
 
-const HUES = [222, 262, 158, 32, 340, 196, 12, 288];
+// Eight hues that are neither amber (30 to 60 degrees) nor violet (250 to 290): those two mean authorship. The
+// hash picks one by position, so a project keeps its slot (262, 32 and 288 were moved out of those ranges).
+const HUES = [222, 246, 158, 84, 340, 196, 12, 312];
 
 function hue(slug: string): number {
   let h = 0;

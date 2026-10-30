@@ -21,7 +21,7 @@ export type FilterChipProps = Omit<ButtonHTMLAttributes<HTMLButtonElement>, "chi
 export function FilterChip({ active = false, count, dot, onRemove, removeLabel, className, children, type = "button", ...rest }: FilterChipProps) {
   const chip = (
     <button type={type} className={cx("chip", "filter-chip", active && "filter-chip-active", className)} aria-pressed={onRemove ? undefined : active} {...rest}>
-      {dot ? <span className={cx("tag-dot", `tag-${dot}`)} aria-hidden="true" /> : null}
+      {dot ? <span className={cx("chip-dot", `tag-dot-${dot}`)} aria-hidden="true" /> : null}
       <span className="filter-chip-label">{children}</span>
       {count !== undefined ? <span className="filter-chip-count num">{count}</span> : null}
     </button>

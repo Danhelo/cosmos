@@ -13,6 +13,7 @@ export { FilterChip, type FilterChipProps } from "./FilterChip";
 export { Icon, ICON_NAMES, type IconName, type IconProps } from "./Icon";
 export { IdentityChip, type AuthorTone, type IdentityChipProps } from "./IdentityChip";
 export { IconToggle, Kbd } from "./Kbd";
+export { PHONE_QUERY, useMediaQuery } from "./media";
 export { Menu, OverflowMenu, type MenuEntry, type MenuItem } from "./Menu";
 export { Crumbs, PageHeader, type Crumb } from "./PageHeader";
 export { Card, Panel, type PanelProps } from "./Panel";

@@ -15,7 +15,7 @@ export function Field({ label, hint, error, className, children }: { label: Reac
   const errorId = error ? `${id}-error` : undefined;
   const describedBy = [hintId, errorId].filter(Boolean).join(" ") || undefined;
   return (
-    <div className={cx("field", error ? "field-invalid" : null, className)}>
+    <div className={cx("ui-field", error ? "field-invalid" : null, className)}>
       <label className="field-label" htmlFor={id}>
         {label}
       </label>
@@ -27,7 +27,8 @@ export function Field({ label, hint, error, className, children }: { label: Reac
       ) : null}
       {error ? (
         <p className="field-error" id={errorId} role="alert">
-          <Icon name="octagon-x" size={14} /> {error}
+          <Icon name="octagon-x" size={14} />
+          <span>{error}</span>
         </p>
       ) : null}
     </div>
