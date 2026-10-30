@@ -178,6 +178,31 @@ def test_server_commands_explain_the_missing_extra(tmp_path: Path, command: str)
     assert "pip install 'cosmos-evals[server]'" in result.stderr
 
 
+def test_the_image_entrypoint_runs_every_cosmos_command(tmp_path: Path) -> None:
+    """`deploy/entrypoint.sh` hands a cosmos command to `cosmos` and execs anything else as a program, so
+    `docker compose run --rm web <command>` works for each command (`serve` and `worker` migrate first)."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    fake = bin_dir / "cosmos"
+    fake.write_text('#!/bin/sh\necho "cosmos $*"\n')
+    fake.chmod(0o755)
+    env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}"}
+
+    def entrypoint(*args: str) -> subprocess.CompletedProcess[str]:
+        script = str(ROOT / "deploy" / "entrypoint.sh")
+        return subprocess.run(
+            ["sh", script, *args], env=env, capture_output=True, text=True, timeout=30, check=False
+        )
+
+    named = (c.name or c.callback.__name__ for c in cli.app.registered_commands)
+    commands = sorted(name for name in named if name not in ("serve", "worker"))
+    assert "rescan" in commands and "github-sync" in commands
+    for command in [*commands, "--version"]:
+        ran = entrypoint(command, "--flag")
+        assert ran.returncode == 0 and ran.stdout == f"cosmos {command} --flag\n", (command, ran.stderr)
+    assert entrypoint("echo", "hi").stdout == "hi\n"
+
+
 def test_the_spec_lists_every_server_command_and_router() -> None:
     """SPEC.md names the server commands twice (the layout block and "v2: Distribution") and the API routers
     once; they follow the code."""

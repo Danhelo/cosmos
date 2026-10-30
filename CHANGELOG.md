@@ -86,6 +86,12 @@ v2 turns cosmos from one team's server into something any lab can install and ru
     creates the first project, checks storage and takes an optional contact address;
   - `/healthz` and `/api/me` report the server's `version` and the oldest CLI it supports (`min_cli`); an older
     CLI warns with the upgrade command. `GET /api/whoami` tells a token's owner and project.
+- `cosmos rescan [--project SLUG] [--run SLUG] [--since DATE] [--quarantine]`: scans stored runs again with the
+  current secret patterns (every stored file, `.eval` members decompressed and streamed from disk or S3, each
+  run's manifest and the transcript text parsed from its logs) and prints the pattern names that hit per run and
+  file, never the text; exits 1 when anything hit. A file that hits is no longer served, reused or parsed.
+  `--quarantine` soft-deletes the runs with a hit (gone from every view, share link and MCP tool; a project admin
+  can restore them).
 - `SECURITY.md`, `CONTRIBUTING.md` and this changelog.
 
 ### Changed
@@ -95,6 +101,11 @@ v2 turns cosmos from one team's server into something any lab can install and ru
 - The self-hosting guide is organised around three ways to run cosmos: one VM with compose and Caddy,
   Coolify, or an existing Postgres and S3.
 - A site admin can sign in before any project exists.
+- The secret scan finds a key at the start of a line in a log (right after a JSON escape such as `\n`, `\t` or
+  `\uXXXX`, or a percent-encoded byte), which it missed before, and cosmos's own `cos_` tokens. Comments are
+  scanned too. A refusal names a zip member whose name is the secret as "a member's name".
+- `deploy/entrypoint.sh` runs `cosmos github-sync` (and `rescan`) like the other server commands; before,
+  `docker compose run web github-sync` tried to run a program of that name.
 
 ### Deploy notes
 
@@ -106,6 +117,12 @@ v2 turns cosmos from one team's server into something any lab can install and ru
   keys and agent conversations (and the scorer facets the health flags read). Then `cosmos health --all` fills
   in run health for existing runs without re-parsing (otherwise each run is computed when it is first opened).
   The worker must be running for a change of health rules to take effect.
+- Run `cosmos rescan` once after upgrading: runs stored before were scanned by patterns that missed a key at
+  the start of a line, and their blobs are never scanned again by themselves. It prints what hit per run and file
+  and exits 1 if anything did; then rotate those keys and run `cosmos rescan --quarantine` to hide those runs
+  until their owners decide (a project admin restores a run with `POST /api/runs/<slug>/restore`; `cosmos
+  compact` purges it 30 days after otherwise). Keep the output: cosmos keeps no audit trail of why a run was
+  deleted. It reads every stored blob once, so it takes about as long as reading the blob store.
 - New variables, all optional:
   - projects: `COSMOS_ACCESS_CHECK_MINUTES`, `COSMOS_PROJECT_CREATION` (default `approval`: any GitHub
     account can sign in and request a project; set `admin` to keep sign-in closed),

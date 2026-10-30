@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import io
 import json
+import zipfile
 
 import pytest
 
-from cosmos.scan import scan_text, secret_like_name
+from cosmos import scan
+from cosmos.scan import MEMBER_NAME, Hit, scan_all, scan_file, scan_text, secret_like_name
 
 KEY = "0123456789abcdefABCDEF0123456789"
 
@@ -122,3 +125,52 @@ def test_earliest_hit_wins_and_ties_go_to_the_specific_pattern() -> None:
 )
 def test_secret_like_names(name: str, refused: bool) -> None:
     assert secret_like_name(name) is refused
+
+
+def _zip(members: dict[str, str]) -> io.BytesIO:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        for name, content in members.items():
+            archive.writestr(name, content)
+    buffer.seek(0)
+    return buffer
+
+
+def test_scan_all_names_every_pattern_and_member() -> None:
+    """`scan_all` (what `cosmos rescan` reads a blob with) goes past the first hit: each pattern once per member,
+    members decompressed, a key at the start of a line in JSON included."""
+    first = json.dumps({"messages": [{"content": f"the key:\nsk-ant-api03-{KEY}\nand ghp_{KEY}"}]})
+    second = json.dumps({"store": {"found": f"line\nsk-ant-api03-{KEY}"}})
+    archive = _zip(
+        {"_journal/start.json": "{}", "samples/1_epoch_1.json": first, "samples/2_epoch_1.json": second}
+    )
+    assert scan_all(archive) == [
+        Hit("ghp_", "samples/1_epoch_1.json"),
+        Hit("sk-ant-", "samples/1_epoch_1.json"),
+        Hit("sk-ant-", "samples/2_epoch_1.json"),
+    ]
+    assert scan_all(_zip({"header.json": "{}"})) == []
+    raw = io.BytesIO(
+        json.dumps({"a": f"x\nsk-or-v1-{KEY}", "b": [f"hf_{KEY}", f"\tsk-or-v1-{KEY}"]}).encode()
+    )
+    assert scan_all(raw) == [Hit("hf_"), Hit("sk-or-v1-")]
+    assert scan_all(io.BytesIO(b"PK\x03\x04 not a zip, but sk-ant-inside")) == [Hit("sk-ant-")]
+
+
+def test_a_member_whose_name_matches_is_not_named(tmp_path) -> None:
+    """A hit names the member it is in, except when the member's name is the secret."""
+    archive = _zip({f"samples/ghp_{KEY}.json": "{}"})
+    assert scan_all(archive) == [Hit("ghp_", MEMBER_NAME)]
+    path = tmp_path / "x.eval"
+    path.write_bytes(archive.getvalue())
+    hit = scan_file(path)
+    assert hit == Hit("ghp_", MEMBER_NAME) and KEY not in hit.describe()
+
+
+def test_stream_labels_reads_in_chunks(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A key split across two chunks is found, whatever the chunk size."""
+    monkeypatch.setattr(scan, "CHUNK", 16)
+    data = b"x" * 30 + b"\\n" + f"sk-ant-api03-{KEY}".encode() + b"y" * 50 + f" hf_{KEY}".encode()
+    assert scan.stream_labels(io.BytesIO(data)) == {"sk-ant-", "hf_"}
+    assert scan.labels_in(data) == {"sk-ant-", "hf_"}
+    assert scan.stream_labels(io.BytesIO(b"nothing here " * 10)) == set()

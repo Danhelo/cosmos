@@ -1278,6 +1278,66 @@ def health(
     _run(do_health, all_runs, run, project)
 
 
+def do_rescan(project: str | None, slug: str | None, since: datetime | None, quarantine: bool) -> None:
+    from cosmos.rescan import rescan as rescan_runs
+
+    if since is not None and since.tzinfo is None:
+        since = since.replace(tzinfo=UTC)
+    try:
+        result = rescan_runs(
+            _settings(), project=project, run=slug, since=since, quarantine=quarantine, progress=_echo_err
+        )
+    except LookupError as exc:
+        _fail(str(exc))
+    for report in result.reports:
+        typer.echo("\n".join(report.lines()))
+    hit, quarantined = len(result.hit), sum(report.quarantined for report in result.reports)
+    found = f"{hit} run(s) with a hit" if hit else "no pattern hit"
+    if quarantined:
+        found += f", {quarantined} quarantined"
+    if result.unreadable:
+        found += f"; {result.unreadable} file(s) could not be read"
+    typer.echo(
+        f"scanned {result.runs} run(s): {result.blobs} blob(s) ({_human(result.bytes)}) and "
+        f"{result.rows} row(s) of parsed text; {found}"
+    )
+    if hit and not quarantine:
+        _echo_err(
+            "rotate the keys these patterns name; --quarantine hides those runs until an admin restores them"
+        )
+    if result.reports:
+        raise typer.Exit(1)
+
+
+@server_command()
+def rescan(
+    project: Annotated[str | None, typer.Option("--project", help="Only this project's runs.")] = None,
+    run: Annotated[str | None, typer.Option("--run", help="Only this run slug.")] = None,
+    since: Annotated[
+        datetime | None,
+        typer.Option(
+            "--since",
+            metavar="DATE",
+            help="Only runs uploaded at or after this time: YYYY-MM-DD or YYYY-MM-DDTHH:MM:SS, UTC unless it "
+            "names a zone.",
+            formats=["%Y-%m-%d", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%dT%H:%M:%S%z", "%Y-%m-%d %H:%M:%S"],
+        ),
+    ] = None,
+    quarantine: Annotated[
+        bool,
+        typer.Option(
+            "--quarantine",
+            help="Soft-delete each run with a hit (hidden everywhere, share links revoked) until a project "
+            "admin restores it.",
+        ),
+    ] = False,
+) -> None:
+    """Scan stored runs again with the current secret patterns: blobs (.eval members decompressed), manifests
+    and parsed text. Prints the pattern names per run and file, never the text; exits 1 when anything hit or
+    a file could not be read."""
+    _run(do_rescan, project, run, since, quarantine)
+
+
 @server_command("create-admin")
 def create_admin(login: Annotated[str, typer.Argument(help="GitHub login.")]) -> None:
     """Create a user (or promote an existing one) with the site admin role."""

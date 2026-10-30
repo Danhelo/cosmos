@@ -152,6 +152,13 @@ curl -fsS https://cosmos.danhelo.com/healthz      # {"ok":true,"version":"2.0.0"
 Enable **Auto Deploy** (General → Advanced) if you want every push to `main` to redeploy; the GitHub App
 delivers the webhook.
 
+After an upgrade, follow the release's **Deploy notes** in `CHANGELOG.md`. For 2.0.0 that includes one secret
+rescan, because the runs stored before it were scanned by patterns that missed a key at the start of a line:
+in the Coolify **Terminal** on `web`, run `cosmos rescan`. It prints the pattern names that hit per run and file
+(never the text) and exits 1 if anything did. If it did, rotate those keys, run `cosmos rescan --quarantine` to
+hide the runs (deleted as an admin deletes them, share links revoked), keep the output as the record, and tell
+each run's owner; a project admin restores a run with `POST /api/runs/<slug>/restore` once they have decided.
+
 ## 7. First admin
 
 Open `https://cosmos.danhelo.com`, **Log in with GitHub**, authorize the App. Because `Danhelo` is in
@@ -234,7 +241,8 @@ redeploys, so the cron entry keeps working; it changes only if the resource is d
 | Task | How |
 | --- | --- |
 | Logs | Coolify → resource → **Logs** (per service), or `docker logs -f web-<uuid>` |
-| Shell / admin commands | Coolify **Terminal** → `web` → `cosmos reindex`, `cosmos health --all`, `cosmos compact`, `cosmos create-admin X`, `cosmos github-sync` |
+| Shell / admin commands | Coolify **Terminal** → `web` → `cosmos reindex`, `cosmos health --all`, `cosmos rescan`, `cosmos compact`, `cosmos create-admin X`, `cosmos github-sync` |
+| Secret rescan | Coolify **Terminal** → `web` → `cosmos rescan` (report; exit 1 if anything hit), then `cosmos rescan --quarantine` to hide those runs |
 | Which version runs | `curl -fsS https://cosmos.danhelo.com/healthz`, or the user menu; deploy notes per version in `CHANGELOG.md` |
 | Webhook deliveries | GitHub → the App's settings → **Advanced**: recent deliveries, their answers, **Redeliver** |
 | Redeploy a fix | push to `main` (auto deploy) or **Redeploy**; set `COSMOS_VERSION` to the new commit first |

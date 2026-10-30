@@ -74,11 +74,15 @@ class TooLarge(Exception):
 class Hit:
     label: str
     member: str | None = None
-    """The zip member the secret is in, when the file is a zip."""
+    """The zip member the secret is in, when the file is a zip (`MEMBER_NAME` when its name is what matches)."""
 
     def describe(self) -> str:
         where = f" (in {self.member})" if self.member else ""
         return f"pattern {self.label}{where}"
+
+
+MEMBER_NAME = "a member's name"
+"""What a hit names instead of a zip member whose name matches a pattern: the name would show the secret."""
 
 
 _KEY_WORDS = frozenset({"key", "keys", "apikey", "apikeys"})
@@ -107,6 +111,17 @@ def scan_text(data: bytes | str) -> str | None:
     return _COMPILED[min(hits)[1]][0] if hits else None
 
 
+def labels_in(data: bytes | str) -> set[str]:
+    """The labels of every secret in `data` (`scan_text` names the earliest only). A secret two patterns match
+    is named once, by the more specific one, as `scan_text` names it: `sk-ant-`, not also `sk-…`."""
+    buf = data.encode() if isinstance(data, str) else data
+    at: dict[int, int] = {}
+    for i, (_, pattern) in enumerate(_COMPILED):
+        for match in pattern.finditer(buf):
+            at.setdefault(match.start(), i)
+    return {_COMPILED[i][0] for i in at.values()}
+
+
 def scan_stream(fh: BinaryIO, *, limit: int | None = None, counted: list[int] | None = None) -> str | None:
     """Scan a binary stream in chunks. `counted[0]` accumulates bytes read; past `limit` raises TooLarge."""
     tail = b""
@@ -120,6 +135,47 @@ def scan_stream(fh: BinaryIO, *, limit: int | None = None, counted: list[int] | 
             return label
         tail = window[-OVERLAP:]
     return None
+
+
+def stream_labels(fh: BinaryIO) -> set[str]:
+    """Every pattern in a binary stream: read in chunks as `scan_stream` reads it, but to the end."""
+    found: set[str] = set()
+    tail = b""
+    while chunk := fh.read(CHUNK):
+        window = tail + chunk
+        found |= labels_in(window)
+        tail = window[-OVERLAP:]
+    return found
+
+
+def scan_all(fh: BinaryIO) -> list[Hit]:
+    """Every pattern in a seekable binary file, read as `scan_file` reads a path: a zip member by member after
+    decompression (each hit names its member), anything else as raw bytes. One `Hit` per pattern and member,
+    in reading order. Memory stays at about two chunks whatever the size, so a blob store's file object (an
+    S3 blob read by ranges) is scanned without a local copy."""
+    hits: list[Hit] = []
+    fh.seek(0)
+    if zipfile.is_zipfile(fh):
+        try:
+            _scan_zip_all(fh, hits)
+            return list(dict.fromkeys(hits))
+        except (zipfile.BadZipFile, NotImplementedError, EOFError, OSError):
+            pass  # as scan_file: not a readable zip after all, so the raw bytes too (with what it found)
+    fh.seek(0)
+    hits += [Hit(label) for label in sorted(stream_labels(fh))]
+    return list(dict.fromkeys(hits))
+
+
+def _scan_zip_all(fh: BinaryIO, hits: list[Hit]) -> None:
+    with zipfile.ZipFile(fh) as archive:
+        for info in archive.infolist():
+            if info.is_dir():
+                continue
+            named = labels_in(info.filename)
+            member = MEMBER_NAME if named else info.filename
+            hits += [Hit(label, member) for label in sorted(named)]
+            with archive.open(info) as member_fh:
+                hits += [Hit(label, member) for label in sorted(stream_labels(member_fh))]
 
 
 def zip_declared_size(path: Path) -> int:
@@ -154,7 +210,7 @@ def _scan_zip(path: Path, limit: int | None) -> Hit | None:
             if info.is_dir():
                 continue
             if label := scan_text(info.filename):
-                return Hit(label, info.filename)
+                return Hit(label, MEMBER_NAME)
             with archive.open(info) as fh:
                 if label := scan_stream(fh, limit=limit, counted=counted):
                     return Hit(label, info.filename)

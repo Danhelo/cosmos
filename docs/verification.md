@@ -4,11 +4,34 @@ What was run on 2026-10-21 to check that the parts of cosmos v1 work together, w
 repeat it. The v1 numbers are from its final run, after the review fixes (security, ingest and UX
 findings; see [Review fixes](#review-fixes)). Everything ran in a Linux sandbox (4 vCPU, 15.7 GiB RAM, Docker 29.9.1, amd64) whose outbound
 network goes through a TLS-intercepting egress proxy; the consequences are listed under
-[Sandbox limits](#sandbox-limits). [v2: First run with Docker Compose](#v2-first-run-with-docker-compose), [v2:
-Agents in threads](#v2-agents-in-threads), [v2: MCP server](#v2-mcp-server), [v2: GitHub App](#v2-github-app), [v2:
+[Sandbox limits](#sandbox-limits). [v2: Secret rescan](#v2-secret-rescan), [v2: First run with Docker
+Compose](#v2-first-run-with-docker-compose), [v2: Agents in threads](#v2-agents-in-threads), [v2: MCP server](#v2-mcp-server), [v2: GitHub App](#v2-github-app), [v2:
 Reading tools](#v2-reading-tools), [v2 wave 1](#v2-wave-1-projects-and-inspect-ingest), [v2:
 Projects](#v2-projects) and [v1.1](#v11) come first; the sections after them are the v1 run, except [Known
 gaps](#known-gaps-not-fixed) and [How to repeat](#how-to-repeat), which are kept current.
+
+## v2: Secret rescan
+
+`cosmos rescan`, checked on 2026-10-30 as an upgrade: a throwaway Postgres 16 cluster, the build from just
+before the scan fix (`476d8b3`, extracted with `git archive`) as server, CLI and worker, then this build on the
+same database and blob folder. Two runs: the `inspect` fixture, and a copy of it with fake keys at the start of
+a line (`sk-ant-api03-FAKE-0…` in a `.eval` sample's answer, `sk-or-v1-fake0…` in a `.json` log).
+
+| Step | Result |
+| --- | --- |
+| Old build: `cosmos upload` of the planted run, worker | accepted by its CLI and server scans, parsed; its file downloads (200) and search finds the planted line (2 hits) |
+| `cosmos migrate`, then `cosmos rescan` | exit 1; `arith/a.eval: sk-ant- (in samples/add_epoch_1.json)`, `capitals/b.json: sk-or-v1-` and both logs' `(parsed text)`; the clean run not listed; no key in stdout or stderr |
+| `cosmos rescan --run <clean>` | exit 0, `no pattern hit` |
+| `cosmos rescan --quarantine` | exit 1, `quarantined: deleted and its share links revoked`, `1 quarantined` |
+| `cosmos serve`, as a viewer | the run is 404, gone from the runs list and from search (0 hits) |
+| As a site admin | listed by `GET /api/runs?deleted=true`; `POST .../restore` 200 |
+| After the restore | the viewer opens it and search finds the line again (2 hits); `arith/a.eval` is 403 `contains a secret matching pattern sk-ant- (in samples/add_epoch_1.json); not served`, the clean log 200 |
+
+The pytest suite (`tests/test_rescan.py`) covers the rest: the manifest, text found only once parsed, filters,
+a blob two runs share read once, an unreadable blob (reported, nothing quarantined), names that match hidden,
+share links and MCP tools of a quarantined run, a dedup reuse refused at `finish`, the CLI, and S3 through a
+fake client that fails any GET without a range (an 8 MB `.eval` is read in ranges no larger than a scan chunk,
+each byte about once).
 
 ## v2: First run with Docker Compose
 
@@ -834,8 +857,13 @@ now starts with its literal and is searched separately (0.16 s for the mockrun's
   never signs in again keep opening until an admin disables the account or revokes them.
 - Secret scan: a key right after a JSON escape (`\n`, `\t`, `\uXXXX`) or a percent-encoded byte, and cosmos's own
   `cos_` tokens, were not found before the cross-feature review. Blobs scanned before then are not scanned
-  again (`scanned_at` is set), and their text is already parsed into messages; there is no command that
-  re-scans stored runs.
+  again by themselves (`scanned_at` is set), and their text is already parsed. `cosmos rescan` scans the stored
+  blobs and the parsed text again (`--quarantine` hides the runs with a hit), but only when an operator runs
+  it: nothing schedules it, so a server upgraded from before the fix needs it once (CHANGELOG deploy notes). It
+  does not cover feedback, whose page details were scanned as JSON too, or blobs no run uses. Its S3 path was
+  checked against a fake client that answers ranged GETs, not a real bucket. cosmos keeps no audit trail of
+  runs, so why a run was quarantined is only in the command's output, and a restored run's transcript shows
+  the key again (its files stay refused, since their blobs lost `scanned_at`).
 - Comments: `POST /api/comments` has no per-token limit; MCP's `post_comment` keeps its 30 an hour per app or
   token, and the general per-user rate limit covers the REST API.
 - Projects (v2): only `public` repositories count as readable by anyone. An `internal` repository (GitHub
@@ -1065,4 +1093,11 @@ printf 'COSMOS_GITHUB_URL=http://172.17.0.1:9100\nCOSMOS_GITHUB_API_URL=http://1
 (cd deploy && docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --wait)
 CODE=$(docker compose -f deploy/docker-compose.yml logs web | grep -o 'setup code  [A-Z0-9-]*' | tail -1 | awk '{print $3}')
 uv run python scripts/setup_check.py --url http://localhost:8000 --fake http://172.17.0.1:9100 --code "$CODE"
+
+# 9: secret rescan as an upgrade (on the host, Postgres as in 7): the build before the scan fix stores a run
+mkdir -p /tmp/old && git archive 476d8b3 | tar -x -C /tmp/old
+PYTHONPATH=/tmp/old/src .venv/bin/python -m cosmos.cli migrate   # then serve, upload a run with a key at
+                                                                 # the start of a line, worker --once
+uv run cosmos migrate && uv run cosmos rescan; echo "exit $?"    # 1, naming the files and patterns
+uv run cosmos rescan --quarantine
 ```

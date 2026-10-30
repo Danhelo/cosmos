@@ -26,6 +26,7 @@ src/cosmos/
     load.py               # writes parse output into Postgres for one run (idempotent per run)
   jobs.py                 # Postgres job queue (enqueue, claim with FOR UPDATE SKIP LOCKED, finish/fail)
   worker.py               # `cosmos worker` loop: claim job -> parse+load -> mark run ready/failed
+  rescan.py               # `cosmos rescan`: stored runs scanned again with the current secret patterns (v2)
   api/
     app.py                # create_app(settings) -> FastAPI; mounts routers + serves web/dist SPA
     routers: auth.py, runs.py, samples.py, interventions.py, comments.py, uploads.py, tokens.py, admin.py, search.py;
@@ -34,8 +35,8 @@ src/cosmos/
              agents.py
     deps.py, shapes.py    # shared dependencies (caller, db, settings) and response shapes
   cli.py                  # Typer app `cosmos`: upload, import-drive, login, doctor, agent run (v2);
-                          # server commands: serve, worker, migrate, reindex, health, create-admin, setup-code,
-                          # create-project, github-sync, compact, backup
+                          # server commands: serve, worker, migrate, reindex, health, rescan, create-admin,
+                          # setup-code, create-project, github-sync, compact, backup
   agents/                 # agents in threads (v2): mentions (the one @-mention parser), inbox, hosted runner,
                           # the `cosmos agent run` bridge, templates/ (see "v2: Agents in threads")
 web/                      # React + Vite + TypeScript SPA, `npm run build` -> web/dist
@@ -207,6 +208,32 @@ Run URLs printed and linked: `{PUBLIC_URL}/runs/{slug}`.
   `cosmos compact` (retention), `cosmos backup OUT_DIR` (pg_dump + blob list).
 - v2: `cosmos --version`, `cosmos doctor` and `cosmos setup-code`; the server commands need
   `cosmos-evals[server]` (see "v2: Distribution").
+- v2: `cosmos rescan [--project SLUG] [--run SLUG] [--since DATE] [--quarantine]` (`cosmos.rescan`) scans stored
+  runs again with the current secret patterns, for runs stored before a pattern was added or fixed (their blobs
+  keep `scanned_at` and are never scanned again otherwise). Runs: every run of a live project, soft-deleted ones
+  included (a project admin can restore them), narrowed by `--project`, `--run` and `--since` (uploaded at or
+  after DATE: `YYYY-MM-DD` or `YYYY-MM-DDTHH:MM:SS`, UTC unless it names a zone). It reads each stored blob of those
+  runs once, as the upload scan reads it (`.eval` members decompressed) but streamed from the store in chunks
+  (`BlobStore.open`: ranged GETs on S3, never a whole download; memory stays at a chunk or two), then each run's
+  manifest and the text parsed from its logs (samples, messages, branches, interventions and auditor turns; JSON
+  columns as `json.dumps` writes them, so text a log held escaped is found once parsed). Every page of blobs or
+  runs is its own short transaction, so it runs next to a live server.
+  - Output: for each run with a hit, `run SLUG in project P:` and one line per file, `  PATH: LABEL (in
+    MEMBER, ...); LABEL` (the files are run paths, `manifest` and `LOG (parsed text)`); then `scanned N run(s):
+    B blob(s) (SIZE) and R row(s) of parsed text; H run(s) with a hit` (or `no pattern hit`). Pattern names
+    only, never the matched text; a path or zip member whose name matches is shown as `(a file whose name
+    matches)` or `a member's name`. Progress lines go to stderr. A blob that cannot be read is listed as `could
+    not read PATH: ERROR` and quarantines nothing.
+  - A blob that hits loses `scanned_at`, so the server scans it again, and refuses it, before serving it (403),
+    reusing it in an upload (422 at `finish`) or parsing it (the run fails, or keeps `reindex_error`).
+  - `--quarantine` soft-deletes each run with a hit that is not deleted yet, as `DELETE /api/runs/{slug}` does:
+    its share links are revoked and a CI run's check run says it was deleted. It is gone from every list, page,
+    search, share link and MCP tool; project admins still see it (`?deleted=true` and its run page), restore it
+    with `POST /api/runs/{slug}/restore` once its owner has decided, and `cosmos compact` purges it 30 days after
+    otherwise. cosmos keeps no audit trail of runs, so the command's output is the record of why.
+  - Exit 1 when anything hit or could not be read, else 0; an unknown project or run is `error: ... not found`
+    (exit 1). Not covered: feedback (its context was scanned as JSON too; site admins read it on Admin →
+    Feedback) and blobs no run uses.
 
 ## Frontend routes (React Router)
 
@@ -326,7 +353,9 @@ Additions:
   contains a secret matching pattern X; ..." (naming the pattern, never the text), as feedback, highlights and
   MCP's `post_comment` do, since a comment goes on into mentions, emails, share links and what agents read.
   Blobs reused through dedup or uploaded before scanning existed (`scanned_at IS NULL`) are scanned at
-  `finish` and by the worker; a hit fails the run without loading it.
+  `finish` and by the worker; a hit fails the run without loading it. Runs stored before a pattern was added or
+  fixed are scanned again by `cosmos rescan` (see "CLI"). A zip member whose name matches is named "a member's
+  name" in a refusal, not by its name.
 - **Size cap**: `COSMOS_MAX_LOG_MB` (default 512): a larger uncompressed `.eval` is refused at upload (413)
   and never parsed. A `.json` file (an Inspect log in v2, or results and findings) is read whole, so its own
   size is capped: `POST /api/uploads` answers 413 when it announces a bigger one, the worker fails a run
@@ -1511,7 +1540,7 @@ setup that registers the GitHub App, and versions the CLI and server compare.
   `cosmos-evals[server]` serves the pages. The server serves `COSMOS_WEB_DIST`, else `web/dist` of the working
   directory or the checkout, else the package's `cosmos/web`; with none of them the API works, every page is a
   404, and `cosmos serve` prints a warning saying so.
-- Server commands (`serve`, `worker`, `migrate`, `reindex`, `health`, `create-admin`, `setup-code`,
+- Server commands (`serve`, `worker`, `migrate`, `reindex`, `health`, `rescan`, `create-admin`, `setup-code`,
   `create-project`, `github-sync`, `compact`, `backup`) are listed under "Server commands" in `--help`. Without the extra they exit 1 with
   ``error: `cosmos <command>` is a server command, and this install has no server (missing ...): pip install
   'cosmos-evals[server]'`` instead of an import error.
@@ -2411,8 +2440,14 @@ Changes to the sections above, from a review of the specs working together:
   `COSMOS_GITHUB_API_URL` (GitHub Enterprise Server); empty means github.com. `tests/test_github_app.py`
   checks that every setting reaches the container.
 
+- **Secret scan**: a key right after a JSON escape or a percent-encoded byte, and cosmos's own `cos_` tokens,
+  are found ("Review fixes"); `cosmos rescan` scans the runs stored before ("CLI"), and `--quarantine` hides
+  those with a hit until a project admin restores them. `deploy/entrypoint.sh` passes `rescan` and
+  `github-sync` to `cosmos` like the other commands.
+
 Deploy: migration `0015_job_retry_after` adds `jobs.run_after` (the container runs it before `serve` and
-`worker`). Nothing needs a reindex: baselines and check summaries are computed when read.
+`worker`). Nothing needs a reindex: baselines and check summaries are computed when read. Run `cosmos rescan`
+once after upgrading (then `cosmos rescan --quarantine` if anything hit, and rotate those keys).
 
 ## v2: Agents in threads
 

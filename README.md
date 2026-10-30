@@ -142,9 +142,11 @@ come with the `server` extra (`pip install 'cosmos-evals[server]'`; `uv sync` in
 group, and the image installs them too). Release packages include the built web app; a server run from a
 checkout serves `web/dist` once it is built (`cosmos serve` warns when there is no web app). `cosmos --help`
 lists the server commands under their own heading: `serve`, `worker`, `migrate`, `reindex`, `health`
-(recomputes run health without re-parsing), `create-admin` (a site admin), `create-project`, `setup-code`,
-`github-sync` (brings the GitHub App's installations and links up to date), `backup` and `compact` (retention: compacts old unpinned non-main runs, soft-deletes abandoned uploads, purges
-runs and projects deleted 30+ days ago). Releases follow [`CHANGELOG.md`](CHANGELOG.md).
+(recomputes run health without re-parsing), `rescan` (scans stored runs again with the current secret
+patterns; `--quarantine` hides the runs with a hit until an admin restores them), `create-admin` (a site
+admin), `create-project`, `setup-code`, `github-sync` (brings the GitHub App's installations and links up to
+date), `backup` and `compact` (retention: compacts old unpinned non-main runs, soft-deletes abandoned uploads,
+purges runs and projects deleted 30+ days ago). Releases follow [`CHANGELOG.md`](CHANGELOG.md).
 
 ## License
 

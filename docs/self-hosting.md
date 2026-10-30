@@ -497,15 +497,38 @@ tools. Keep `COSMOS_SECRET_KEY` with the backup: without it the stored GitHub Ap
 git pull && docker compose up -d --build        # or bump COSMOS_IMAGE and `docker compose pull && up -d`
 docker compose exec web cosmos reindex          # re-parse every run after parser improvements
 docker compose exec web cosmos health --all     # recompute run health without re-parsing (after 0009_health)
+docker compose exec web cosmos rescan           # scan stored runs again with the current secret patterns
 docker compose exec web cosmos compact          # retention: drop derived rows of old unpinned runs,
                                                 # delete abandoned uploads, purge runs deleted 30+ days ago
 docker compose logs -f web worker
 ```
 
 Each release's [`CHANGELOG.md`](../CHANGELOG.md) entry has **Deploy notes**: migrations (they run on start),
-whether a `cosmos reindex` is needed, and new variables. Nothing runs `compact` automatically: run it now and
-then, or from cron next to the backup (`docker compose exec -T web cosmos compact` from `deploy/`). Until it
-runs, deleted runs keep their rows and blobs.
+whether a `cosmos reindex` or a `cosmos rescan` is needed, and new variables. Nothing runs `compact`
+automatically: run it now and then, or from cron next to the backup (`docker compose exec -T web cosmos
+compact` from `deploy/`). Until it runs, deleted runs keep their rows and blobs.
+
+### Scanning stored runs again
+
+cosmos scans every file for secrets when it arrives and never again, so runs stored before a release that adds
+or fixes a pattern keep what the old scan missed (2.0.0 finds keys at the start of a line in a log, which
+earlier builds missed). `cosmos rescan` scans them with the current patterns: every stored file (`.eval`
+members decompressed, streamed from disk or S3 in chunks), each run's manifest and the transcript text parsed
+from its logs. It prints, per run and file, the names of the patterns that hit, never the text, and exits 1
+when anything hit. It reads the database a page at a time, so it can run while the server is up:
+
+```bash
+docker compose exec web cosmos rescan               # every run, or --project SLUG, --run SLUG, --since DATE
+docker compose exec web cosmos rescan --quarantine  # and soft-delete each run with a hit
+```
+
+A file that hits is no longer handed out: downloading it, reusing it in an upload or parsing it again is
+refused. Its run's transcript still shows the text until the run is quarantined. `--quarantine` deletes the runs
+with a hit as a project admin's delete does: gone from lists, pages, search, share links (revoked) and MCP;
+project admins still find them (`GET /api/runs?deleted=true`, and the run page). Rotate the keys the patterns
+name, tell the run's owner, and once they have decided, a project admin restores the run (`POST
+/api/runs/<slug>/restore`) or leaves it for `cosmos compact` to purge 30 days later. cosmos keeps no audit trail
+of runs, so keep the command's output as the record of why a run was deleted.
 
 ## Troubleshooting
 
