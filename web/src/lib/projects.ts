@@ -41,6 +41,11 @@ export function canPin(me: Me | undefined, project: string | undefined): boolean
   return hasRole(roleIn(me, project), "uploader");
 }
 
+/** A project's name as the signed-in person knows it, else its slug. */
+export function projectName(me: Me | undefined, slug: string): string {
+  return me?.projects.find((p) => p.slug === slug)?.name ?? slug;
+}
+
 /** `/p/<slug><rest>`; `rest` starts with `/` or `?` (or is empty). */
 export function projectPath(slug: string, rest = ""): string {
   return `/p/${encodeURIComponent(slug)}${rest}`;
