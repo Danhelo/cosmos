@@ -107,6 +107,15 @@ v2 turns cosmos from one team's server into something any lab can install and ru
   scanned too. A refusal names a zip member whose name is the secret as "a member's name".
 - `deploy/entrypoint.sh` runs `cosmos github-sync` (and `rescan`) like the other server commands; before,
   `docker compose run web github-sync` tried to run a program of that name.
+- UI refresh, the shell: the header shows a project's switcher, pages and search only on that project's pages
+  ("All projects" elsewhere); a **Help** menu holds the keyboard shortcuts, Send feedback (the header's
+  Feedback button is gone), My feedback and the docs; the avatar menu holds Settings, Site admin, the theme
+  and Sign out, and a site admin's bell and avatar show what waits. Account settings, site admin (with new
+  **Users** and **Server** sections at `/admin/users` and `/admin/server`; `/setup` sends a signed-in site
+  admin there once the server is claimed) and project settings (sections in groups) get a section nav, the
+  consent page, project requests and the welcome page a focused layout, phones a one-row header with a
+  strip of the project's pages, and every page a header with crumbs. Page titles and signed-in link previews
+  name the page, then where it sits (`Members · Settings · default · cosmos`).
 
 ### Deploy notes
 
