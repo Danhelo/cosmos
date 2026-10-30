@@ -4,7 +4,9 @@ A logged-out request (Slack's unfurler, for example) learns nothing about what a
 sample and compare pages and share links (`/s/<token>`) are "cosmos run", every other page "cosmos", and
 `og:site_name` is the server's host. A share link's pages are titled that way for everyone, signed in or not.
 A logged-in browser gets the page's own title ("mfa_rumor / l1 / epoch 2 · cosmos"), the same one the web app
-sets once it has loaded; a page the caller cannot open is titled as for someone logged out.
+sets once it has loaded: the page's name, then the levels it sits in from the nearest to the farthest
+("Members · Settings · default · cosmos", "Users · Site admin · cosmos"; docs/SPEC.md "v2: UI refresh"). A page
+the caller cannot open is titled as for someone logged out.
 """
 
 from __future__ import annotations
@@ -20,7 +22,7 @@ from sqlalchemy.orm import Session
 from cosmos.api.shapes import get_run, get_sample, parse_sample_id
 from cosmos.auth import optional_auth
 from cosmos.config import Settings
-from cosmos.models import Sample
+from cosmos.models import Run, Sample
 from cosmos.projects import Caller, load_caller
 
 log = logging.getLogger(__name__)
@@ -28,22 +30,27 @@ log = logging.getLogger(__name__)
 SITE = "cosmos"
 RUN_PAGES = re.compile(r"^/(runs|samples|compare|s)(/|$)")
 """Pages about a run, and share links (which show one): logged out, they are all "cosmos run"."""
+ACCOUNT = "Settings"
+ADMIN = "Site admin"
 STATIC_TITLES = {
     "/": "Projects",
     "/inbox": "Inbox",
-    "/settings/tokens": "API tokens",
-    "/settings/notifications": "Notification settings",
-    "/settings/feedback": "My feedback",
-    "/settings/agents/connect": "Connect an agent",
-    "/settings/connected-apps": "Connected apps",
+    "/settings": f"Notifications · {ACCOUNT}",
+    "/settings/notifications": f"Notifications · {ACCOUNT}",
+    "/settings/connected-apps": f"Connected apps · {ACCOUNT}",
+    "/settings/agents/connect": f"Connect an agent · Connected apps · {ACCOUNT}",
+    "/settings/tokens": f"API tokens · {ACCOUNT}",
+    "/settings/feedback": f"My feedback · {ACCOUNT}",
     "/oauth/consent": "Allow an app",
-    "/github/setup": "GitHub App",
     "/setup": "Set up cosmos",
-    "/admin": "Admin",
-    "/admin/projects": "Admin · Projects",
-    "/admin/feedback": "Feedback",
+    "/admin": f"Overview · {ADMIN}",
+    "/admin/users": f"Users · {ADMIN}",
+    "/admin/projects": f"Projects & requests · {ADMIN}",
+    "/admin/feedback": f"Feedback · {ADMIN}",
+    "/admin/server": f"Server · {ADMIN}",
 }
-"""Pages whose title names nothing stored, as the web app titles them (`useDocumentTitle`)."""
+"""Pages whose title names nothing stored, as the web app titles them (`useDocumentTitle` with the page's
+crumbs): the account settings (`/settings` opens Notifications) and site admin sections name their shell."""
 PROJECT_PAGES = {
     "": "Runs",
     "interventions": "Interventions",
@@ -51,12 +58,29 @@ PROJECT_PAGES = {
     "highlights": "Highlights",
     "settings": "Settings",
 }
-"""`/p/<project>/<page>` (every settings tab is "Settings")."""
+"""`/p/<project>/<page>`."""
+SETTINGS_SECTIONS = {
+    "": "General",
+    "general": "General",
+    "members": "Members",
+    "repos": "Repositories & CI",
+    "storage": "Storage",
+    "health": "Health rules",
+    "tags": "Highlight tags",
+    "sharing": "Sharing",
+    "agents": "Agents",
+}
+"""`/p/<project>/settings/<section>` (web `lib/shell.ts`, `SETTINGS_SECTIONS`; an unknown one opens General)."""
 
 
 def sample_title(sample: Sample) -> str:
     """How a sample is named in titles: `scenario / condition / epoch N`."""
     return f"{sample.scenario} / {sample.condition} / epoch {sample.epoch}"
+
+
+def run_name(run: Run) -> str:
+    """How a run is named in titles: its name, else "Run <slug>"."""
+    return run.name or f"Run {run.slug}"
 
 
 def generic_title(path: str) -> str:
@@ -80,9 +104,10 @@ def page_title(
     try:
         if len(parts) == 2 and parts[0] == "runs":
             run = get_run(db, parts[1], caller)
-            return run.name or f"Run {run.slug}"
+            return f"{run_name(run)} · {run.project.name}"
         if len(parts) == 3 and parts[0] == "runs" and parts[2] == "compare":
-            return f"Compare {get_run(db, parts[1], caller).slug}"
+            run = get_run(db, parts[1], caller)
+            return f"Compare runs · {run_name(run)} · {run.project.name}"
         if len(parts) == 2 and parts[0] == "samples" and (sample_id := parse_sample_id(parts[1])) is not None:
             return sample_title(get_sample(db, sample_id, caller)[0])
         if parts == ["compare"]:
@@ -96,12 +121,17 @@ def page_title(
         if opened is None or page is None:
             return None
         if page == "Search" and query.get("q", "").strip():
-            return f"Search: {query['q'].strip()}"
+            page = f"Search: {query['q'].strip()}"
+        if page == "Settings":
+            page = f"{SETTINGS_SECTIONS.get(parts[3] if len(parts) > 3 else '', 'General')} · Settings"
         return f"{page} · {opened.project.name}"
     if parts == ["projects", "new"]:
         return new_project_title(caller, settings)
+    if parts == ["github", "setup"]:
+        # a section of site admin for site admins
+        return f"GitHub App · {ADMIN}" if caller.site_admin else "GitHub App"
     if len(parts) == 3 and parts[:2] == ["admin", "feedback"] and parse_sample_id(parts[2]) is not None:
-        return f"Feedback #{int(parts[2])}"
+        return f"Feedback #{int(parts[2])} · {ADMIN}"
     return STATIC_TITLES.get("/" + "/".join(parts))
 
 
