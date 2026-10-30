@@ -1,18 +1,22 @@
 """`cosmos` command line: upload runs to a cosmos server, and run/administer the server itself.
 
-`upload`, `import-drive` and `login` are plain HTTP clients and never import server modules; the server
-commands import them lazily so the client works from a minimal install.
+`upload`, `import-drive`, `login` and `doctor` are plain HTTP clients and never import server modules, so they
+work from the plain `cosmos-evals` install (httpx, typer and the scanner). The server commands import the
+server lazily and need `cosmos-evals[server]`; without it they say so instead of failing on an import.
 """
 
 from __future__ import annotations
 
+import functools
 import hashlib
+import importlib.util
 import json
 import os
+import platform
 import re
 import subprocess
 import sys
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -22,12 +26,13 @@ from urllib.parse import urlsplit, urlunsplit
 import httpx
 import typer
 
+from cosmos import __version__
 from cosmos.logfiles import eval_spec, is_log, log_head, solvers
 from cosmos.scan import scan_file, scan_text, secret_like_name
 
 app = typer.Typer(
     name="cosmos",
-    help="Share and browse ma-auto-evals runs.",
+    help="Share and browse Inspect eval runs.",
     no_args_is_help=True,
     add_completion=False,
     pretty_exceptions_enable=False,
@@ -42,6 +47,22 @@ CHUNK = 1024 * 1024
 TIMEOUT = httpx.Timeout(30.0, read=300.0, write=300.0)
 
 
+SERVER_MODULES = (
+    "fastapi",
+    "uvicorn",
+    "sqlalchemy",
+    "psycopg",
+    "alembic",
+    "pydantic_settings",
+    "inspect_ai",
+    "mcp",
+    "jsonschema",
+)
+"""What the server commands import; the `server` extra installs them."""
+SERVER_PANEL = "Server commands (need the server extra)"
+UPGRADE_HINT = "uv tool upgrade cosmos-evals, or pip install -U cosmos-evals"
+
+
 class CliError(Exception):
     """A user-facing failure: printed as `error: <message>` and exits 1."""
 
@@ -52,6 +73,51 @@ def _fail(message: str) -> NoReturn:
 
 def _echo_err(message: str) -> None:
     typer.echo(message, err=True)
+
+
+# --- versions -------------------------------------------------------------------------------
+
+
+def release(version: str) -> tuple[int, ...] | None:
+    """The release numbers of a version (`2.1.0rc1` -> (2, 1, 0)); pre-release and dev parts are ignored,
+    so a development build counts as the release it leads to."""
+    match = re.match(r"v?(\d+(?:\.\d+)*)", version.strip())
+    return tuple(int(part) for part in match.group(1).split(".")) if match else None
+
+
+def older_than(version: str, minimum: str) -> bool:
+    """Whether `version` is an older release than `minimum` (unparseable versions never are)."""
+    mine, oldest = release(version), release(minimum)
+    if mine is None or oldest is None:
+        return False
+    width = max(len(mine), len(oldest))
+    return mine + (0,) * (width - len(mine)) < oldest + (0,) * (width - len(oldest))
+
+
+@functools.cache
+def _warn_outdated(minimum: str) -> None:
+    """Once per process: this CLI is older than the server supports."""
+    if older_than(__version__, minimum):
+        _echo_err(
+            f"warning: this cosmos CLI ({__version__}) is older than the server supports ({minimum} or "
+            f"newer); upgrade it: {UPGRADE_HINT}"
+        )
+
+
+def _print_version(value: bool) -> None:
+    if value:
+        typer.echo(f"cosmos {__version__}")
+        raise typer.Exit()
+
+
+@app.callback()
+def main(
+    version: Annotated[
+        bool,
+        typer.Option("--version", callback=_print_version, is_eager=True, help="Print the version and exit."),
+    ] = False,
+) -> None:
+    """Share and browse Inspect eval runs: upload them with `cosmos upload`, or run the server."""
 
 
 # --- config ---------------------------------------------------------------------------------
@@ -100,14 +166,17 @@ def resolve_server(url: str | None, token: str | None) -> tuple[str, str]:
     return url.rstrip("/"), token
 
 
-def resolve_project(project: str | None, manifest: dict[str, Any]) -> str | None:
+def resolve_project(
+    project: str | None, manifest: dict[str, Any], config: dict[str, Any] | None = None
+) -> str | None:
     """The project to upload to: --project, else COSMOS_PROJECT, else manifest.json's `project`, else the
-    config's (`cosmos login --project`). None lets the server pick (the token's or the only one)."""
+    config's (`cosmos login --project`; `config`: the file as already read). None lets the server pick (the
+    token's or the only one)."""
     for value in (
         project,
         os.environ.get("COSMOS_PROJECT"),
         manifest.get("project"),
-        load_config().get("project"),
+        (load_config() if config is None else config).get("project"),
     ):
         if isinstance(value, str) and value.strip():
             return value.strip()
@@ -354,6 +423,8 @@ def _detail(response: httpx.Response) -> str:
 
 
 def _check(response: httpx.Response, action: str, then: str = "") -> httpx.Response:
+    if minimum := response.headers.get("x-cosmos-min-cli"):
+        _warn_outdated(minimum)
     if response.is_success:
         return response
     hint = {401: " (is your token valid? run `cosmos login`)", 403: " (your token lacks permission)"}
@@ -366,7 +437,7 @@ def _check(response: httpx.Response, action: str, then: str = "") -> httpx.Respo
 def _client(url: str, token: str) -> httpx.Client:
     return httpx.Client(
         base_url=url,
-        headers={"Authorization": f"Bearer {token}", "User-Agent": "cosmos-cli"},
+        headers={"Authorization": f"Bearer {token}", "User-Agent": f"cosmos-cli/{__version__}"},
         timeout=TIMEOUT,
         follow_redirects=False,
     )
@@ -623,6 +694,8 @@ def do_login(url: str, token: str | None, project: str | None = None) -> None:
             response = client.get("/api/me")
     except httpx.HTTPError as exc:
         _fail(f"cannot reach {url}: {exc.__class__.__name__}: {exc}")
+    if minimum := response.headers.get("x-cosmos-min-cli"):
+        _warn_outdated(minimum)
     if response.status_code == 401:
         _fail("the server rejected this token (HTTP 401)")
     if response.status_code == 403:
@@ -654,7 +727,179 @@ def login(
     _run(do_login, url, token, project)
 
 
+@dataclass
+class Checklist:
+    """`cosmos doctor`'s report: one line per check, `ok`, `warn` or `fail`."""
+
+    failed: int = 0
+
+    def line(self, status: str, what: str, text: str) -> None:
+        typer.echo(f"{status:<5} {what:<8} {text}")
+        self.failed += status == "fail"
+
+    def stop(self) -> NoReturn:
+        _fail(f"{self.failed} check(s) failed")
+
+
+def _source(option: str | None, env: str, config: dict[str, str], key: str) -> str:
+    if option:
+        return "the command line"
+    if os.environ.get(env):
+        return env
+    return "the config file" if config.get(key) else "nowhere"
+
+
+def _json_object(response: httpx.Response) -> dict[str, Any]:
+    try:
+        data = response.json()
+    except ValueError:
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def do_doctor(url: str | None, token: str | None, project: str | None) -> None:
+    report = Checklist()
+    typer.echo(f"cosmos {__version__} (Python {platform.python_version()})")
+    path = config_path()
+    try:
+        config = load_config()
+    except CliError as exc:
+        report.line("fail", "config", str(exc))
+        config = {}
+    else:
+        if not path.is_file():
+            report.line("ok", "config", f"no {path} (`cosmos login` writes one)")
+        elif (mode := path.stat().st_mode & 0o777) & 0o077:
+            report.line("warn", "config", f"{path} can be read by other users (mode {mode:o}): chmod 600 it")
+        else:
+            report.line("ok", "config", str(path))
+    url_from = _source(url, "COSMOS_URL", config, "url")
+    token_from = _source(token, "COSMOS_TOKEN", config, "token")
+    url = (url or os.environ.get("COSMOS_URL") or config.get("url") or "").rstrip("/")
+    token = token or os.environ.get("COSMOS_TOKEN") or config.get("token")
+
+    if not url:
+        report.line(
+            "fail", "server", "no server URL: pass --url, set COSMOS_URL or run `cosmos login --url URL`"
+        )
+        report.stop()
+    try:
+        with httpx.Client(base_url=url, timeout=httpx.Timeout(15.0), follow_redirects=False) as anon:
+            health = anon.get("/healthz")
+    except httpx.HTTPError as exc:
+        report.line(
+            "fail", "server", f"cannot reach {url} (from {url_from}): {exc.__class__.__name__}: {exc}"
+        )
+        report.stop()
+    info = _json_object(health) if health.is_success else {}
+    if not info.get("ok"):
+        report.line(
+            "fail", "server", f"{url} does not answer like a cosmos server (/healthz: {health.status_code})"
+        )
+        report.stop()
+    version, minimum = info.get("version"), info.get("min_cli")
+    if not isinstance(version, str):
+        report.line("warn", "server", f"{url} (from {url_from}) runs a cosmos too old to tell its version")
+    elif isinstance(minimum, str) and older_than(__version__, minimum):
+        report.line(
+            "warn",
+            "server",
+            f"{url} runs cosmos {version}, which wants CLI {minimum} or newer: {UPGRADE_HINT}",
+        )
+    else:
+        report.line("ok", "server", f"{url} (from {url_from}) runs cosmos {version}")
+
+    if not token:
+        report.line("fail", "token", "no API token: pass --token, set COSMOS_TOKEN or run `cosmos login`")
+        report.stop()
+    try:
+        with _client(url, token) as client:
+            response = client.get("/api/whoami")
+    except httpx.HTTPError as exc:
+        report.line("fail", "token", f"cannot reach {url}: {exc.__class__.__name__}: {exc}")
+        report.stop()
+    if response.status_code == 401:
+        report.line("fail", "token", f"the server refuses the token from {token_from} (HTTP 401)")
+        report.stop()
+    if response.status_code == 404:
+        report.line("warn", "token", "the server is too old to say whose token this is")
+        return
+    if not response.is_success:
+        report.line(
+            "fail", "token", f"checking the token failed: HTTP {response.status_code}: {_detail(response)}"
+        )
+        report.stop()
+    who = _json_object(response)
+    bound = who.get("project")
+    access = "upload-only" if who.get("scope") == "upload" else "full access"
+    reach = f"bound to project {bound}" if bound else "every project you can open"
+    report.line("ok", "token", f"{who.get('login')}, {access}, {reach} (from {token_from})")
+    _check_project(report, who, project, config)
+    if report.failed:
+        report.stop()
+
+
+def _check_project(
+    report: Checklist, who: dict[str, Any], project: str | None, config: dict[str, Any]
+) -> None:
+    """Where `cosmos upload` would send a run, as the server will decide it. `config`: the config file as
+    `do_doctor` read it (empty when it could not), so an unreadable file is reported once, not raised."""
+    roles = {p.get("slug"): p.get("role") for p in who.get("projects") or [] if isinstance(p, dict)}
+    uploadable = [slug for slug, role in roles.items() if role in ("uploader", "admin")]
+    chosen = resolve_project(project, {}, config)
+    bound = who.get("project")
+    if chosen:
+        if bound and chosen != bound:
+            report.line("fail", "project", f"{chosen}: this token uploads only to project {bound}")
+        elif chosen not in roles:
+            opened = ", ".join(str(slug) for slug in roles) or "none"
+            report.line("fail", "project", f"cannot open project {chosen} (projects: {opened})")
+        elif chosen not in uploadable:
+            report.line("fail", "project", f"{chosen}: your role there ({roles[chosen]}) cannot upload")
+        else:
+            report.line("ok", "project", f"uploads go to {chosen} ({roles[chosen]})")
+    elif bound:
+        report.line("ok", "project", f"uploads go to {bound}, the token's project")
+    elif len(uploadable) == 1:
+        report.line("ok", "project", f"uploads go to {uploadable[0]}, the only project you can upload to")
+    elif not uploadable:
+        report.line(
+            "fail", "project", "you cannot upload to any project (a project admin can make you uploader)"
+        )
+    else:
+        choices = ", ".join(str(slug) for slug in uploadable)
+        report.line("warn", "project", f"pass --project or set COSMOS_PROJECT: you can upload to {choices}")
+
+
+@app.command()
+def doctor(url: UrlOpt = None, token: TokenOpt = None, project: ProjectOpt = None) -> None:
+    """Check the configuration, the server and its version, the token and where an upload would go."""
+    _run(do_doctor, url, token, project)
+
+
 # --- server commands (lazy imports) ---------------------------------------------------------
+
+
+def server_command(name: str | None = None) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
+    """Register a server command: listed under its own heading, and refused with a hint (not an import
+    error) when the `server` extra is not installed."""
+
+    def register(fn: Callable[..., Any]) -> Callable[..., Any]:
+        command = name or fn.__name__
+
+        @functools.wraps(fn)
+        def checked(*args: Any, **kwargs: Any) -> Any:
+            if missing := [m for m in SERVER_MODULES if importlib.util.find_spec(m) is None]:
+                _echo_err(
+                    f"error: `cosmos {command}` is a server command, and this install has no server "
+                    f"(missing {', '.join(missing)}): pip install 'cosmos-evals[server]'"
+                )
+                raise typer.Exit(1)
+            return fn(*args, **kwargs)
+
+        return app.command(name, rich_help_panel=SERVER_PANEL)(checked)
+
+    return register
 
 
 def _settings() -> Any:
@@ -663,16 +908,51 @@ def _settings() -> Any:
     return get_settings()
 
 
-@app.command()
+def announce_setup(settings: Any) -> None:
+    """At start: on a server without a site admin, print a new first-run setup code (docs/specs/10)."""
+    from sqlalchemy.exc import SQLAlchemyError
+
+    from cosmos.db import session_scope
+    from cosmos.setup import TTL, new_code
+
+    try:
+        with session_scope(settings.database_url) as db:
+            code = new_code(db, settings)
+    except SQLAlchemyError as exc:
+        _echo_err(
+            f"warning: cannot check the first-run setup ({exc.__class__.__name__}); run `cosmos migrate`"
+        )
+        return
+    if code is not None:
+        hours = int(TTL.total_seconds() // 3600)
+        _echo_err(
+            "\ncosmos: this server has no site admin yet. To set it up, open\n"
+            f"    {settings.public_url}/setup\n"
+            f"and enter the setup code  {code}\n"
+            f"It works once and expires in {hours} hours; every start prints a new one.\n"
+        )
+
+
+@server_command()
 def serve(
     host: Annotated[str, typer.Option("--host")] = "0.0.0.0",
     port: Annotated[int, typer.Option("--port")] = 8000,
     workers: Annotated[int, typer.Option("--workers")] = 1,
     reload: Annotated[bool, typer.Option("--reload", help="Development auto-reload.")] = False,
 ) -> None:
-    """Run the web server (uvicorn)."""
+    """Run the web server (uvicorn). A server without a site admin prints a first-run setup code."""
     import uvicorn
 
+    from cosmos.api.app import web_dist
+
+    settings = _settings()
+    if web_dist(settings) is None:
+        _echo_err(
+            "warning: no web app found, so the API works but every page answers 404. Set COSMOS_WEB_DIST "
+            "to a built web/dist (cd web && npm ci && npm run build), or install a cosmos-evals release, "
+            "which includes it."
+        )
+    announce_setup(settings)
     uvicorn.run(
         "cosmos.api.app:create_app",
         factory=True,
@@ -685,7 +965,7 @@ def serve(
     )
 
 
-@app.command()
+@server_command()
 def worker(
     once: Annotated[bool, typer.Option("--once", help="Process queued jobs, then exit.")] = False,
 ) -> None:
@@ -700,7 +980,7 @@ def worker(
         typer.echo(f"processed {processed} job(s)")
 
 
-@app.command()
+@server_command()
 def migrate() -> None:
     """Upgrade the database schema to the latest version."""
     from cosmos.migrations import upgrade
@@ -719,7 +999,7 @@ def do_reindex(slug: str | None) -> None:
     typer.echo(f"queued {count} run(s) for reindexing; a running `cosmos worker` parses them")
 
 
-@app.command()
+@server_command()
 def reindex(run: Annotated[str | None, typer.Option("--run", help="Only this run slug.")] = None) -> None:
     """Re-parse stored runs (all, or one with --run) into the derived index."""
     _run(do_reindex, run)
@@ -737,7 +1017,7 @@ def do_health(all_runs: bool, slug: str | None, project: str | None) -> None:
     typer.echo(f"recomputed the health of {count} run(s)")
 
 
-@app.command()
+@server_command()
 def health(
     all_runs: Annotated[bool, typer.Option("--all", help="Every ready run.")] = False,
     run: Annotated[str | None, typer.Option("--run", help="Only this run slug.")] = None,
@@ -747,7 +1027,7 @@ def health(
     _run(do_health, all_runs, run, project)
 
 
-@app.command("create-admin")
+@server_command("create-admin")
 def create_admin(login: Annotated[str, typer.Argument(help="GitHub login.")]) -> None:
     """Create a user (or promote an existing one) with the site admin role."""
     from cosmos.auth import upsert_user
@@ -802,7 +1082,24 @@ def do_create_project(slug: str, name: str | None, repos: list[str], description
     typer.echo(f"created project {slug}: {settings.project_url(slug)}")
 
 
-@app.command("create-project")
+@server_command("setup-code")
+def setup_code() -> None:
+    """Print a new first-run setup code for /setup (the previous one stops working), while the server has no
+    site admin."""
+    from cosmos.db import session_scope
+    from cosmos.setup import new_code
+
+    settings = _settings()
+    with session_scope(settings.database_url) as db:
+        code = new_code(db, settings)
+    if code is None:
+        _echo_err("error: this server has a site admin already; `cosmos create-admin LOGIN` adds more")
+        raise typer.Exit(1)
+    typer.echo(code)
+    _echo_err(f"enter it on {settings.public_url}/setup within 24 hours; it works once")
+
+
+@server_command("create-project")
 def create_project(
     slug: Annotated[str, typer.Argument(help="URL name: lower-case letters, digits and dashes.")],
     name: Annotated[str | None, typer.Option("--name", help="Display name (default: the slug).")] = None,
@@ -815,7 +1112,7 @@ def create_project(
     _run(do_create_project, slug, name, repo or [], description)
 
 
-@app.command()
+@server_command()
 def compact() -> None:
     """Retention: compact old unpinned non-main runs, delete abandoned uploads, purge deleted runs and
     projects."""
@@ -863,7 +1160,7 @@ def do_backup(out_dir: Path) -> None:
         typer.echo(f"copy blobs from {settings.blob_dir} (e.g. rsync -a) to complete the backup")
 
 
-@app.command()
+@server_command()
 def backup(out_dir: Annotated[Path, typer.Argument(help="Directory for the dump and blob list.")]) -> None:
     """pg_dump the database and write the list of blobs to OUT_DIR."""
     _run(do_backup, out_dir)

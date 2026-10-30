@@ -140,6 +140,7 @@ function UserMenu() {
         <div className="menu-meta">
           {me.name ?? me.login}
           {isSiteAdmin(me) ? " · site admin" : ""}
+          {me.version ? <span className="menu-version">cosmos {me.version}</span> : null}
         </div>
         <Link to="/">Projects</Link>
         <Link to="/settings/agents/connect">Connect an agent</Link>
@@ -164,6 +165,7 @@ function UserMenu() {
         >
           Send feedback
         </button>
+        {isSiteAdmin(me) ? <Link to="/setup">Server setup</Link> : null}
         <button type="button" onClick={logout}>
           Sign out
         </button>

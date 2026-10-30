@@ -15,12 +15,12 @@ from typing import Annotated
 from urllib.parse import urlencode
 
 import httpx
-from fastapi import APIRouter, HTTPException, Query, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import HTMLResponse, RedirectResponse
 from sqlalchemy import exists, func, select
 
-from cosmos import __version__, auth, github, projects
-from cosmos.auth import CallerDep, SettingsDep
+from cosmos import MIN_CLI_VERSION, __version__, auth, github, projects, setup, site_secrets
+from cosmos.auth import CallerDep, SettingsDep, UploadCaller
 from cosmos.config import Settings
 from cosmos.db import DbSession
 from cosmos.feedback import own_reports
@@ -45,6 +45,9 @@ a {{ color: #4b3fd1; }}
 
 
 NO_ACCESS_TITLE = "You don't have access to any cosmos project"
+INSTALL_LANDING = "/setup?github_app=installed"
+"""Where GitHub's redirect after installing the App lands (see `callback`). TODO(integrator): spec 02's
+`/github/setup?installation_id=&setup_action=` page, which links the installed repositories to projects."""
 
 
 def html_page(title: str, body: str, status_code: int = 200) -> HTMLResponse:
@@ -68,8 +71,11 @@ def _dev_login_hint(settings: Settings, next_url: str) -> str:
     )
 
 
-def _no_access(request: Request, login: str) -> Response:
-    """The login refusal for someone who can open no project (PROJECT_CREATION=admin)."""
+def _no_access(
+    request: Request, login: str, contact: str | None = None, setup_open: bool = False
+) -> Response:
+    """The login refusal for someone who can open no project (PROJECT_CREATION=admin). `contact`: the
+    address the setup stored; `setup_open`: the server has no site admin yet."""
     detail = f"{NO_ACCESS_TITLE} ({login})"
     if not _wants_html(request):
         raise HTTPException(403, detail)
@@ -79,8 +85,16 @@ def _no_access(request: Request, login: str) -> Response:
         " To get access, either:</p><ul>"
         f"<li>ask a project admin to invite your GitHub login <code>{who}</code>, or</li>"
         "<li>ask for read access to a GitHub repository linked to a project.</li></ul>"
-        '<p>Then <a href="/auth/login?next=/">sign in again</a>.</p>'
     )
+    if contact:
+        address = html.escape(contact, quote=True)
+        body += f'<p>The people who run this server: <a href="mailto:{address}">{address}</a>.</p>'
+    if setup_open:
+        body += (
+            "<p>This server has no site admin yet. If you run it, enter the setup code from its log on "
+            '<a href="/setup">the setup page</a> first.</p>'
+        )
+    body += '<p>Then <a href="/auth/login?next=/">sign in again</a>.</p>'
     return html_page(NO_ACCESS_TITLE, body, 403)
 
 
@@ -96,6 +110,8 @@ def signed_out(settings: SettingsDep) -> HTMLResponse:
 @router.get("/auth/login")
 def login(request: Request, db: DbSession, settings: SettingsDep, next: str | None = None) -> Response:
     if not settings.github_client_id:
+        if _wants_html(request) and setup.is_open(db, settings):
+            return RedirectResponse("/setup", status_code=302)  # a new server: set it up first
         if _wants_html(request):
             body = "<p>GitHub login is not configured on this cosmos instance.</p>"
             return html_page("Sign in", body + _dev_login_hint(settings, auth.safe_next(next)), 503)
@@ -123,7 +139,14 @@ def callback(
     settings: SettingsDep,
     code: str = "",
     state: str = "",
+    installation_id: int | None = None,
 ) -> Response:
+    if not state and installation_id is not None:
+        # Installing the App, which requests user authorization on install (the manifest's
+        # `request_oauth_on_install`), makes GitHub ignore the setup URL and send the browser here, with a code
+        # but without the state a sign-in from cosmos carries. The code is not used, since without a state it
+        # could be anyone's: the landing page signs in properly.
+        return RedirectResponse(INSTALL_LANDING, status_code=302)
     decoded = auth.decode_state(settings, request.cookies.get(auth.STATE_COOKIE))
     if decoded is None or not state or not secrets.compare_digest(decoded[0], state):
         raise HTTPException(400, "invalid OAuth state; please try logging in again")
@@ -157,23 +180,30 @@ def callback(
         raise HTTPException(403, "account disabled")
     projects.apply_repo_access(db, user, found)
     projects.accept_invites(db, user)
+    promoted = setup.redeem(db, settings, request.cookies.get(setup.GRANT_COOKIE), user)
     opened = projects.project_roles(db, settings, user)
-    if not opened and settings.project_creation == "admin":
+    site_admin = promoted or projects.is_site_admin(settings, user)
+    if not opened and not site_admin and settings.project_creation == "admin":
         db.rollback()
-        return _no_access(request, login_name)
+        contact = site_secrets.get(db, setup.CONTACT_KEY, settings)
+        return _no_access(request, login_name, contact, setup.is_open(db, settings))
     user.gh_token_enc = auth.encrypt_token(settings, token)
     cookie = auth.create_session(db, settings, user)
     db.commit()
 
-    response = RedirectResponse(next_url if opened else "/projects/new", status_code=302)
+    landing = "/setup" if promoted else next_url if opened else "/projects/new"
+    response = RedirectResponse(landing, status_code=302)
     auth.set_session_cookie(response, settings, cookie)
     response.delete_cookie(auth.STATE_COOKIE, path="/auth")
+    if promoted:
+        response.delete_cookie(setup.GRANT_COOKIE, path="/")
     return response
 
 
 @router.get("/auth/dev-login")
 def dev_login(
     login: Annotated[str, Query(min_length=1, max_length=100, pattern=r"^[A-Za-z0-9-]+$")],
+    request: Request,
     db: DbSession,
     settings: SettingsDep,
     role: str | None = None,
@@ -185,7 +215,8 @@ def dev_login(
 
     `role` (viewer, uploader, admin) is granted in `project`, or in the first project when no project is
     named; `role=admin` without a project, or `site_admin=true`, makes the user a site admin instead. A new
-    user who names neither gets `uploader` in the first project, as in v1.
+    user who names neither gets `uploader` in the first project, as in v1. A browser that entered the setup
+    code makes the user the site admin, as a GitHub sign-in would.
     """
     if not settings.dev_login_enabled:
         raise HTTPException(404, "Not Found")
@@ -206,10 +237,13 @@ def dev_login(
         has_any = projects.project_roles(db, settings, user)
         if target is not None and (role is not None or not has_any):
             projects.grant(db, target.id, user.id, role or projects.ALLOWLIST_ROLE)
+    redeemed = setup.redeem(db, settings, request.cookies.get(setup.GRANT_COOKIE), user)
     cookie = auth.create_session(db, settings, user)
     db.commit()
     response = RedirectResponse(auth.safe_next(next), status_code=302)
     auth.set_session_cookie(response, settings, cookie)
+    if redeemed:
+        response.delete_cookie(setup.GRANT_COOKIE, path="/")
     return response
 
 
@@ -273,6 +307,25 @@ def me(caller: CallerDep, db: DbSession, settings: SettingsDep, project: str | N
         "project_creation": settings.project_creation,
         "pending_requests": pending,
         "version": __version__,
+        "min_cli": MIN_CLI_VERSION,
         "feedback_updates": updates,
         "new_feedback": new_feedback,
+    }
+
+
+@router.get("/api/whoami")
+def whoami(ctx: Annotated[auth.AuthContext, Depends(auth.current_auth)], caller: UploadCaller) -> dict:
+    """Who a token (of either scope) or session belongs to, the project a token is bound to, and the
+    projects the caller can open with their role: what `cosmos doctor` checks before an upload."""
+    bound = caller.token_project_id
+    return {
+        "login": caller.user.login,
+        "via": ctx.via,
+        "scope": ctx.scope,
+        "project": caller.slug(bound) if bound is not None and bound in caller.opened else None,
+        "projects": [
+            {"slug": o.project.slug, "name": o.project.name, "role": o.role} for o in caller.opened.values()
+        ],
+        "version": __version__,
+        "min_cli": MIN_CLI_VERSION,
     }

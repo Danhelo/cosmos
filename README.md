@@ -81,7 +81,19 @@ is cut off, run the same command again to resume it. An upload that receives not
 `COSMOS_STALE_UPLOAD_HOURS` (default 24) is treated as abandoned: the worker soft-deletes it, and
 `cosmos compact` purges it (with its unused blobs) once it has been deleted for 30 days.
 
-Without a checkout, install the CLI with `uv tool install "cosmos-evals @ git+https://github.com/Danhelo/cosmos"`.
+Without a checkout, install the CLI from PyPI: `uv tool install cosmos-evals` (or `pipx install cosmos-evals`).
+It needs only Python 3.11+, `httpx` and `typer`; `cosmos doctor` checks its configuration, the server and the
+token, and `cosmos --version` prints its version. From GitHub Actions, one step uploads a run:
+
+```yaml
+      - uses: Danhelo/cosmos/action@v2
+        with:
+          run-dir: runs/ci
+          url: https://cosmos.example.org
+          token: ${{ secrets.COSMOS_TOKEN }}   # or none, with `id-token: write` and the cosmos GitHub App
+```
+
+See [`docs/ci-upload.md`](docs/ci-upload.md).
 
 ## Documentation
 
@@ -89,17 +101,19 @@ Without a checkout, install the CLI with `uv tool install "cosmos-evals @ git+ht
 | --- | --- |
 | [`docs/design.md`](docs/design.md) | The agreed design: goals, decisions, architecture, privacy |
 | [`docs/SPEC.md`](docs/SPEC.md) | The build contract: configuration, tables, HTTP API, CLI, routes |
-| [`docs/self-hosting.md`](docs/self-hosting.md) | Run your own copy: GitHub login, TLS, storage, backups, upgrades |
+| [`docs/self-hosting.md`](docs/self-hosting.md) | Run your own server (one VM with compose and Caddy, Coolify, or existing Postgres and S3) and the first-run setup |
 | [`docs/deploy-helos.md`](docs/deploy-helos.md) | Deploy the first server on helos-cloud with Coolify |
-| [`docs/ci-upload.md`](docs/ci-upload.md) | Upload runs from GitHub Actions and comment the run URL on the PR |
+| [`docs/ci-upload.md`](docs/ci-upload.md) | Upload runs from GitHub Actions: the upload action, the reusable workflow, the CLI |
 | [`docs/verification.md`](docs/verification.md) | What was verified end to end, how to repeat it, known gaps |
+| [`CHANGELOG.md`](CHANGELOG.md) | Releases, with the deploy notes for each |
+| [`CONTRIBUTING.md`](CONTRIBUTING.md) / [`SECURITY.md`](SECURITY.md) | How to contribute; how to report a vulnerability |
 
 Coding agents: read [`AGENTS.md`](AGENTS.md).
 
 ## Development
 
 ```bash
-uv sync                                               # Python 3.11+, installs the `cosmos` CLI
+uv sync                                               # Python 3.11+: the CLI and the server (dev group)
 uv run ruff check . && uv run ruff format --check .
 uv run pytest -q                                      # DB tests start a throwaway Postgres by themselves
 cd web && npm ci && npm run lint && npm run test && npm run build
@@ -113,10 +127,14 @@ In `web/`, `npm run dev` serves the app on `http://localhost:5173` and proxies `
 `http://localhost:8000` (the stack above, for example). `npm run dev:mock` runs it against in-browser fixtures
 with no backend. See [`web/README.md`](web/README.md).
 
-`cosmos --help` lists the server commands: `serve`, `worker`, `migrate`, `reindex`, `health` (recomputes run
-health without re-parsing), `create-admin` (a site admin), `create-project`, `backup` and `compact` (retention:
-compacts old unpinned non-main runs, soft-deletes abandoned uploads, purges runs and projects deleted 30+ days
-ago).
+The package is published as `cosmos-evals`: the plain install is the CLI, and the server's dependencies
+come with the `server` extra (`pip install 'cosmos-evals[server]'`; `uv sync` installs them through the dev
+group, and the image installs them too). Release packages include the built web app; a server run from a
+checkout serves `web/dist` once it is built (`cosmos serve` warns when there is no web app). `cosmos --help`
+lists the server commands under their own heading: `serve`, `worker`, `migrate`, `reindex`, `health`
+(recomputes run health without re-parsing), `create-admin` (a site admin), `create-project`, `setup-code`,
+`backup` and `compact` (retention: compacts old unpinned non-main runs, soft-deletes abandoned uploads, purges
+runs and projects deleted 30+ days ago). Releases follow [`CHANGELOG.md`](CHANGELOG.md).
 
 ## License
 

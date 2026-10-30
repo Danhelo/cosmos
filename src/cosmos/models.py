@@ -655,3 +655,15 @@ class Feedback(Base):
 
     user: Mapped[User] = relationship()
     project: Mapped[Project | None] = relationship()
+
+
+class SiteSecret(Base):
+    """A value the server keeps for itself, encrypted with COSMOS_SECRET_KEY (`cosmos.site_secrets`): the
+    GitHub App the first-run setup registered, the setup's own state and the operator's contact address.
+    An environment variable of the same name wins over a stored value."""
+
+    __tablename__ = "site_secrets"
+
+    name: Mapped[str] = mapped_column(Text, primary_key=True)
+    value_enc: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = _created()

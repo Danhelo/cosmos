@@ -582,6 +582,22 @@ now starts with its literal and is searched separately (0.16 s for the mockrun's
   part of the page only.
 - Feedback (v2): the rate limit counts reports per user per rolling hour in the database; a site admin is
   limited like everyone else.
+- Distribution (v2): the upload action, `action-test.yml` and the release jobs (PyPI publish, moving the major
+  tag) have not run on GitHub. Their YAML parses and is checked by tests, and the action's two scripts ran
+  locally against a real stack (install from the checkout, upload, `run-url`, the skip without credentials).
+  PyPI trusted publishing for `cosmos-evals` is not configured yet.
+- Distribution (v2): the GitHub App manifest flow is tested against a fake GitHub only. On real GitHub,
+  `request_oauth_on_install` makes GitHub ignore the manifest's `setup_url` (it sends the user through OAuth
+  to the callback URL instead), so the installation lands on `/auth/callback` with an `installation_id` and no
+  state. The callback forwards that to `/setup?github_app=installed` (tested with the shape GitHub documents,
+  not against GitHub); linking the installed repositories to projects waits for spec 02's `/github/setup`.
+- Distribution (v2): the release workflow's `build` job (the web app copied into the wheel) has not run on
+  GitHub; the same `uv build` with a stand-in `src/cosmos/web` was checked locally, and the wheel and sdist
+  both carried `cosmos/web`.
+- Distribution (v2): the sizing note in `self-hosting.md` uses the verification stacks' numbers; helos-cloud's
+  production numbers (runs per GB, parse times on the ARM box) are not in it yet.
+- Distribution (v2): every `cosmos serve` start on a server without a site admin replaces the setup code, so
+  with several web replicas only the newest code printed works.
 
 ## How to repeat
 

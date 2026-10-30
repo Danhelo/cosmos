@@ -1,7 +1,7 @@
 # 10 Distribution and self-hosting
 
 Status: proposed · Depends on: [01](01-projects.md), [02](02-github-app.md) for the App manifest · Migration:
-`0014_site_secrets`
+`0012_site_secrets`
 
 ## Goal
 

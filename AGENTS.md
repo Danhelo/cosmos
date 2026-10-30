@@ -23,20 +23,25 @@ src/cosmos/
   ingest/adapters/   one module per framework: orbit, orbit_audit, inspect_swarm, agents
   ingest/load.py     writes the parser's output into Postgres for one run
   api/               app.py (create_app) plus one router per area: runs, samples, uploads, comments, ...
-  cli.py             Typer app `cosmos`: upload, login, import-drive, and the server commands
+  cli.py             Typer app `cosmos`: upload, login, import-drive, doctor, and the server commands
+  setup.py           first-run setup: the setup code and the GitHub App manifest flow
+  site_secrets.py    values the server stores encrypted with SECRET_KEY (env vars win)
 web/                 React 18 + Vite + TypeScript app (see web/README.md)
   src/api.ts         typed client for the HTTP API
   src/lib/           helpers (pure except theme.ts) and their *.test.ts files; misc.test.ts covers several
   src/pages/         one file per route; pages/sample/ holds the transcript, comment panel, branch tree, diff
   src/mock/          fixtures and an in-browser API for mock mode
-deploy/              Dockerfile, entrypoint.sh, docker-compose*.yml, Caddyfile, .env.example, backup.sh
+action/              the upload action (`uses: Danhelo/cosmos/action@v2`): action.yml, install.sh, upload.sh
+deploy/              Dockerfile, entrypoint.sh, docker-compose*.yml, Caddyfile, .env.example, backup.sh,
+                     github-app-manifest.json
 scripts/             make_fixtures.py, make_inspect_fixtures.py, make_swarm_log.py, compat_check.py,
                      smoke_stack.py (API smoke test), mcp_oauth_check.py (an MCP client's OAuth flow),
                      browser_check.cjs (Playwright check)
 tests/               pytest; conftest.py documents the shared fixtures
 tests/fixtures/      mockrun and rollback run folders, inspect (an Inspect eval set) and swarm (one log)
 docs/                design, SPEC, self-hosting, deploy-helos, ci-upload, verification; specs/ holds the v2 feature specs
-.github/workflows/   ci.yml, release.yml (image to GHCR), upload.yml (reusable upload workflow)
+.github/workflows/   ci.yml, release.yml (image to GHCR, package to PyPI, major tag), upload.yml (reusable
+                     upload workflow), action-test.yml (the action against a throwaway server)
 ```
 
 ## docs/SPEC.md is the contract
@@ -81,10 +86,11 @@ npm ci && npm run lint && npm run test && npm run build
 
 `npm run lint` is `tsc --noEmit`. `npm run test` runs vitest on `src/**/*.test.ts`.
 
-CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) has three jobs. One runs `uv sync --locked`,
-`ruff check src tests scripts` and `pytest -q` against a Postgres 17 service. One runs `npm ci`,
-`npm run build` and `npm run test` in `web/`. One builds `deploy/Dockerfile` and validates the compose files.
-After changing `deploy/`, run the same compose check:
+CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) has four jobs. One runs `uv sync --locked`,
+`ruff check src tests scripts` and `pytest -q` against a Postgres 17 service. One builds the package and
+installs the wheel alone (no server extra) to check the CLI. One runs `npm ci`, `npm run build` and
+`npm run test` in `web/`. One builds `deploy/Dockerfile` and validates the compose files. After changing
+`deploy/`, run the same compose check:
 
 ```bash
 cd deploy
@@ -94,6 +100,29 @@ POSTGRES_PASSWORD=ci docker compose --profile caddy config -q
 
 Python style: ruff with line length 110, Python 3.11. Write code that reads like the code around it: same
 naming, idioms and comment density.
+
+## Packaging and releases
+
+The package is published to PyPI as `cosmos-evals`. Its plain install is the CLI: `httpx`, `typer` and
+`zipfile-zstd` only. Everything the server needs is in the `server` extra, which `uv sync` installs through the
+dev group and the image installs with `--extra server`. So:
+
+- `cli.py`'s client commands (`upload`, `import-drive`, `login`, `doctor`) and the modules they import
+  (`cosmos.scan`, `cosmos.logfiles`, `cosmos/__init__.py`) must not import a server dependency at module level.
+  Server commands are registered with `@server_command()` and import the server inside the function.
+  `tests/test_distribution.py` runs the CLI with the server's modules blocked, and CI's `cli` job installs the
+  wheel alone.
+- A new server dependency goes into `[project.optional-dependencies] server`, a new CLI one into
+  `dependencies` (keep that list short); run `uv lock` either way.
+- The version is `__version__` in `src/cosmos/__init__.py`; `MIN_CLI_VERSION` next to it is the oldest CLI
+  the server supports (raise it only when the API drops something an older CLI uses). `CHANGELOG.md` gets an
+  entry for every user-visible change, under the unreleased version, with **Deploy notes** for migrations,
+  reindexes and new variables.
+- A release is a `vX.Y.Z` tag that matches `__version__` and has a `## [X.Y.Z]` changelog section;
+  `release.yml` then publishes the image and the package and moves the `vX` tag. Only the owner pushes tags.
+
+The upload action (`action/`) passes every input through `env`, never `${{ }}` inside `run:`, and its
+scripts must pass `bash -n`; `action-test.yml` runs it against a throwaway server.
 
 ## Test database
 
@@ -166,7 +195,8 @@ The first cosmos server, `https://cosmos.danhelo.com`, runs on helos-cloud as th
 Its image is built on the box from a checkout of `main`, and its compose file follows
 `deploy/docker-compose.yml` with the services renamed `cosmos-web`, `cosmos-worker` and `cosmos-db`. The box's
 own runbook and update script are the source of truth for that server;
-[`docs/deploy-helos.md`](docs/deploy-helos.md) is the general recipe. Pushing a `v*` tag publishes a multi-arch image to GHCR (`release.yml`).
+[`docs/deploy-helos.md`](docs/deploy-helos.md) is the general recipe. Pushing a `vX.Y.Z` tag publishes a multi-arch image to GHCR and
+the `cosmos-evals` package to PyPI, and moves the `vX` tag (`release.yml`).
 
 Deploys happen only when the owner, Daniel, says go, and never from a coding task. In a coding task, do not
 deploy or redeploy, push to `main`, push tags, use Coolify, SSH into the server, run commands against it, or

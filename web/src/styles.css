@@ -243,6 +243,7 @@ button {
 input[type="text"],
 input[type="search"],
 input[type="number"],
+input[type="email"],
 input:not([type]),
 select,
 textarea {
@@ -2981,7 +2982,8 @@ input[type="checkbox"] {
   margin-top: 14px;
 }
 .form-panel fieldset,
-.request-decision fieldset {
+.request-decision fieldset,
+.setup-step fieldset {
   min-width: 0;
   margin: 0;
   padding: 0;
@@ -5864,5 +5866,185 @@ a.chip:hover {
   }
   .shared-project {
     max-width: 46vw;
+  }
+}
+
+/* ------------------------------------------------------------------ first-run setup (/setup) */
+
+.notice-ok {
+  background: var(--ok-bg);
+  color: var(--ok);
+}
+.menu-version {
+  display: block;
+  margin-top: 2px;
+  font-family: var(--mono);
+  font-size: 11px;
+}
+.setup-page {
+  max-width: 760px;
+}
+.setup-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.setup-step {
+  padding: 14px 16px;
+}
+.setup-step-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.setup-step-n {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 1.5px solid var(--border-strong);
+  color: var(--text-2);
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.setup-step-done .setup-step-n {
+  border-color: var(--st-completed);
+  background: var(--st-completed);
+  color: var(--surface);
+}
+.setup-step-title {
+  font-size: 14px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.setup-badge {
+  flex: none;
+}
+.setup-badge-done {
+  background: var(--ok-bg);
+  color: var(--ok);
+}
+.setup-badge-todo {
+  background: var(--info-bg);
+  color: var(--link);
+}
+.setup-badge-waiting,
+.setup-badge-optional {
+  background: var(--surface-2);
+  color: var(--muted);
+}
+.setup-step-body {
+  margin: 10px 0 0 34px;
+  min-width: 0;
+}
+.setup-step-body > p {
+  margin: 0 0 8px;
+}
+.setup-step-body > p:last-child {
+  margin-bottom: 0;
+}
+.setup-step-body .form-intro {
+  margin-bottom: 10px;
+}
+.setup-step-body .notice:first-child {
+  margin-bottom: 10px;
+}
+.setup-step-waiting .setup-step-body,
+.setup-step-waiting .setup-step-title {
+  color: var(--muted);
+}
+.setup-commands {
+  list-style: none;
+  margin: 0 0 12px;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.setup-commands li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 12px;
+}
+.setup-commands li > .muted {
+  min-width: 9.5em;
+}
+.setup-commands .command {
+  justify-content: flex-start;
+}
+.setup-code-form input {
+  flex: 1 1 220px;
+  max-width: 280px;
+  letter-spacing: 0.04em;
+}
+.setup-facts {
+  margin-bottom: 4px;
+}
+.setup-disk {
+  margin-top: 6px;
+  max-width: 320px;
+}
+.setup-create {
+  justify-content: flex-start;
+  align-self: start;
+  padding-top: 21px;
+}
+.setup-create .btn {
+  align-self: flex-start;
+}
+.setup-manifest {
+  margin-top: 12px;
+  font-size: 12.5px;
+}
+.setup-manifest > summary {
+  cursor: pointer;
+  color: var(--text-2);
+}
+.setup-manifest .code {
+  margin-top: 6px;
+}
+.setup-sign-in {
+  margin-top: 0;
+}
+.setup-sign-in .inline-form {
+  margin-top: 0;
+}
+.setup-replace {
+  white-space: normal;
+}
+.setup-projects {
+  list-style: none;
+  margin: 0 0 8px;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.setup-done {
+  margin-top: 16px;
+}
+.setup-closed p {
+  margin: 0;
+}
+@media (max-width: 720px) {
+  .setup-step {
+    padding: 12px;
+  }
+  .setup-step-body {
+    margin-left: 0;
+  }
+  .setup-create {
+    padding-top: 0;
+  }
+  .setup-code-form input {
+    max-width: none;
   }
 }
