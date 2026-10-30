@@ -87,6 +87,7 @@ describe("agent picker views", () => {
       ["agent:pm", "agent", "pm", true, null],
       ["agent:coder", "agent", "coder", false, "complete"],
     ]);
+    expect(views.slice(0, 2).map((v) => v.label)).toEqual(["Model chat", "Channel posts"]);
   });
 
   it("keeps the plain chat/channel switch on a sample parsed before adapters, whatever its roster", () => {
