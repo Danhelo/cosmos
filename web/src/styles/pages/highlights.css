@@ -16,10 +16,10 @@
   max-width: 100%;
   height: 20px;
   padding: 0 8px;
-  border-radius: 999px;
+  border-radius: var(--r-full);
   background: var(--tag-bg);
   color: var(--tag-fg);
-  font-size: 11.5px;
+  font-size: var(--text-11);
   font-weight: 500;
   white-space: nowrap;
   vertical-align: middle;
@@ -45,7 +45,7 @@
   color: inherit;
   cursor: pointer;
   padding: 0 0 0 2px;
-  font-size: 14px;
+  font-size: var(--text-14);
   line-height: 1;
 }
 .tag-list {
@@ -64,7 +64,7 @@
   padding: 3px 6px;
   background: var(--surface);
   border: 1px solid var(--border-strong);
-  border-radius: var(--radius);
+  border-radius: var(--r-6);
   cursor: text;
 }
 .tag-input:focus-within {
@@ -96,10 +96,10 @@
   gap: 4px;
   padding: 1px 6px 1px 1px;
   border: 1px dashed var(--border-strong);
-  border-radius: 999px;
+  border-radius: var(--r-full);
   background: none;
   cursor: pointer;
-  color: var(--text-2);
+  color: var(--fg-2);
 }
 .tag-suggestions button:hover,
 .tag-suggestions button.active {
@@ -109,7 +109,7 @@
 mark.hl-mark {
   background: color-mix(in srgb, var(--tag-edge) 26%, transparent);
   box-shadow: inset 0 -2px 0 var(--tag-edge);
-  border-radius: 2px 2px 0 0;
+  border-radius: var(--r-3) var(--r-3) 0 0;
   padding: 0;
 }
 .hl-margin {
@@ -125,29 +125,16 @@ mark.hl-mark {
 .hl-margin-seg {
   flex: 1 1 0;
   min-height: 3px;
-  border-radius: 4px 0 0 4px;
+  border-radius: var(--r-4) 0 0 var(--r-4);
   background: var(--tag-edge);
 }
+/* a message card's highlight button (dim with the card's other actions until it has highlights) */
 .msg-hl {
-  gap: 3px;
-  padding: 2px 6px;
-  opacity: 0;
-  transition: opacity 0.12s;
-}
-.msg-hl.has-highlights,
-.msg:hover .msg-hl,
-.msg:focus-within .msg-hl,
-.msg-highlight .msg-hl {
-  opacity: 1;
+  gap: var(--s-4);
 }
 .msg-hl.has-highlights {
-  color: var(--amber-fg);
+  color: var(--tag-amber-fg);
   font-weight: 600;
-}
-@media (hover: none) {
-  .msg-hl {
-    opacity: 1;
-  }
 }
 .highlighter-icon {
   flex: none;
@@ -160,15 +147,15 @@ mark.hl-mark {
   gap: 6px;
   min-height: 30px;
   padding: 3px 10px;
-  border-color: var(--amber-edge);
+  border-color: var(--tag-amber-edge);
   background: var(--surface);
-  color: var(--amber-fg);
+  color: var(--tag-amber-fg);
   font-weight: 600;
-  box-shadow: 0 6px 18px rgb(16 24 40 / 18%), var(--shadow);
+  box-shadow: var(--shadow-pop);
   animation: hl-pop 0.12s ease-out;
 }
 .hl-float:hover:not(:disabled) {
-  background: var(--amber-bg);
+  background: var(--tag-amber-bg);
 }
 .hl-float kbd {
   margin-left: 2px;
@@ -195,7 +182,7 @@ mark.hl-mark {
   background: var(--surface);
   border: 1px solid var(--border);
   border-left: 3px solid var(--tag-edge);
-  border-radius: var(--radius);
+  border-radius: var(--r-6);
   min-width: 0;
 }
 .hl-proposal {
@@ -206,9 +193,9 @@ mark.hl-mark {
 .hl-quote {
   margin: 0;
   padding: 7px 10px;
-  border-radius: 4px;
+  border-radius: var(--r-4);
   background: color-mix(in srgb, var(--tag-bg) 70%, var(--surface));
-  font-size: 13.5px;
+  font-size: var(--text-13);
   line-height: 1.5;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -225,7 +212,7 @@ mark.hl-mark {
 .hl-card-compact .hl-quote {
   -webkit-line-clamp: 4;
   line-clamp: 4;
-  font-size: 12.5px;
+  font-size: var(--text-12);
   padding: 5px 8px;
 }
 .hl-tags {
@@ -238,24 +225,24 @@ mark.hl-mark {
   margin: 0;
 }
 .hl-proposed {
-  background: var(--amber-bg);
-  color: var(--amber-fg);
+  background: var(--tag-amber-bg);
+  color: var(--tag-amber-fg);
 }
 .agent-badge {
-  background: var(--violet-bg);
-  color: var(--violet-fg);
+  background: var(--tag-violet-bg);
+  color: var(--tag-violet-fg);
   margin: 0;
 }
 .hl-note {
   margin: 0;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  color: var(--text);
-  font-size: 13px;
+  color: var(--fg);
+  font-size: var(--text-13);
 }
 .hl-card-compact .hl-note {
-  font-size: 12.5px;
-  color: var(--text-2);
+  font-size: var(--text-12);
+  color: var(--fg-2);
 }
 .hl-context {
   margin: -2px 0 0;
@@ -278,10 +265,10 @@ mark.hl-mark {
   width: 18px;
   height: 18px;
   border-radius: 50%;
-  font-size: 10px;
+  font-size: var(--text-11);
 }
 .hl-place {
-  font-size: 11.5px;
+  font-size: var(--text-11);
   overflow-wrap: anywhere;
 }
 .hl-actions {
@@ -305,78 +292,31 @@ mark.hl-mark {
   margin: 8px 0 0;
 }
 
-/* the dialog that saves a highlight */
-.hl-dialog {
-  width: min(560px, calc(100vw - 24px));
-  max-height: calc(100vh - 48px);
-  overflow: auto;
-  padding: 0;
-  color: var(--text);
-  background: var(--surface);
-  border: 1px solid var(--border-strong);
-  border-radius: 10px;
-  box-shadow: 0 18px 50px rgb(0 0 0 / 28%);
-}
-.hl-dialog::backdrop {
-  background: rgb(10 14 20 / 45%);
-}
+/* the dialog that saves a highlight: its form (the kit's Dialog draws the dialog) */
 .hl-dialog-body {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 16px 18px 14px;
+  gap: var(--s-8);
 }
-.hl-dialog-head {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  margin-bottom: 4px;
-}
-.hl-dialog-head h2 {
-  font-size: 16px;
-}
-.hl-dialog-head p {
-  margin: 2px 0 0;
-  overflow-wrap: anywhere;
-}
-.hl-dialog-icon,
 .hl-welcome-icon {
   display: inline-grid;
   place-items: center;
   flex: none;
   width: 30px;
   height: 30px;
-  border-radius: 8px;
-  background: var(--amber-bg);
-  color: var(--amber-fg);
+  border-radius: var(--r-10);
+  background: var(--tag-amber-bg);
+  color: var(--tag-amber-fg);
 }
 .hl-dialog-quote {
-  --tag-bg: var(--amber-bg);
+  --tag-bg: var(--tag-amber-bg);
   max-height: 180px;
   overflow: auto;
   display: block;
-  margin-bottom: 4px;
+  margin: 0 0 var(--s-4);
 }
 .hl-dialog .form-label {
-  margin-top: 4px;
-}
-.hl-dialog-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-top: 6px;
-}
-@media (max-width: 720px) {
-  .hl-dialog {
-    margin: auto 0 0;
-    width: 100%;
-    max-width: none;
-    border-radius: 12px 12px 0 0;
-    border-bottom: 0;
-  }
-  .hl-dialog-body {
-    padding-bottom: calc(14px + env(safe-area-inset-bottom));
-  }
+  margin-top: var(--s-4);
 }
 
 /* the board */
@@ -398,15 +338,15 @@ mark.hl-mark {
 .hl-group-head .tag-chip {
   height: 24px;
   padding: 0 10px;
-  font-size: 13px;
+  font-size: var(--text-13);
   font-weight: 600;
 }
 .hl-group-title {
-  font-size: 14px;
+  font-size: var(--text-14);
 }
 .hl-untagged {
   font-weight: 600;
-  color: var(--text-2);
+  color: var(--fg-2);
 }
 .hl-group-desc {
   flex-basis: 100%;
@@ -426,8 +366,8 @@ mark.hl-mark {
   white-space: nowrap;
 }
 .facet-count-alert {
-  background: var(--amber-bg);
-  color: var(--amber-fg);
+  background: var(--tag-amber-bg);
+  color: var(--tag-amber-fg);
 }
 .hl-welcome {
   max-width: 620px;
@@ -435,23 +375,23 @@ mark.hl-mark {
   padding: 32px 24px 26px;
   text-align: center;
   background:
-    radial-gradient(ellipse 80% 70% at 50% 0%, color-mix(in srgb, var(--amber-bg) 70%, transparent), transparent),
+    radial-gradient(ellipse 80% 70% at 50% 0%, color-mix(in srgb, var(--tag-amber-bg) 70%, transparent), transparent),
     var(--surface);
   border: 1px dashed var(--border-strong);
-  border-radius: 12px;
+  border-radius: var(--r-10);
 }
 .hl-welcome-icon {
   width: 44px;
   height: 44px;
-  border-radius: 12px;
+  border-radius: var(--r-10);
 }
 .hl-welcome h2 {
   margin: 12px 0 6px;
-  font-size: 18px;
+  font-size: var(--text-16);
 }
 .hl-welcome p {
   margin: 0 auto 10px;
-  color: var(--text-2);
+  color: var(--fg-2);
 }
 .export-menu {
   position: relative;
@@ -473,8 +413,8 @@ mark.hl-mark {
   width: min(300px, calc(100vw - 24px));
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 8px;
-  box-shadow: 0 10px 30px rgb(16 24 40 / 14%), var(--shadow);
+  border-radius: var(--r-10);
+  box-shadow: var(--shadow-pop);
   padding: 4px;
   display: flex;
   flex-direction: column;

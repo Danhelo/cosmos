@@ -1,8 +1,17 @@
-import { createContext, Fragment, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode } from "react";
+import { createContext, Fragment, useContext, useEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 import { useCurrentProject } from "../hooks";
 import { createKeyReader, isTyping, SHARED_ACTIONS, SHORTCUTS, type Action, type FocusTarget, type ShortcutGroup } from "../lib/keys";
 import { projectPath } from "../lib/projects";
+import { Dialog } from "./ui";
+
+/** The window event `openShortcutHelp` sends; the ShortcutsProvider opens the `?` overlay on it. */
+const HELP_EVENT = "cosmos:shortcut-help";
+
+/** Opens the `?` overlay from anywhere (the header's Help menu), outside the shortcuts' React tree. */
+export function openShortcutHelp(): void {
+  window.dispatchEvent(new Event(HELP_EVENT));
+}
 
 /** What a page does on each shortcut it handles. */
 export type ShortcutHandlers = Partial<Record<Action, () => void>>;
@@ -94,6 +103,12 @@ export function ShortcutsProvider({ children, shared = false }: { children: Reac
       };
 
   useEffect(() => {
+    const open = () => setHelpOpen(true);
+    window.addEventListener(HELP_EVENT, open);
+    return () => window.removeEventListener(HELP_EVENT, open);
+  }, []);
+
+  useEffect(() => {
     const read = createKeyReader();
     const onKey = (event: KeyboardEvent) => {
       if (event.defaultPrevented || isTyping(event.target as FocusTarget | null)) return;
@@ -148,39 +163,9 @@ function Keys({ keys }: { keys: string[] }) {
 /** The `?` overlay: every shortcut, grouped, and where to send feedback (members' pages: the Feedback button). */
 function ShortcutHelp({ open, shared, onClose }: { open: boolean; shared: boolean; onClose: () => void }) {
   const shown = shared ? SHORTCUTS.filter((s) => SHARED_ACTIONS.has(s.action)) : SHORTCUTS;
-  const ref = useRef<HTMLDialogElement>(null);
-  const opener = useRef<HTMLElement | null>(null);
-  useLayoutEffect(() => {
-    const dialog = ref.current;
-    if (!dialog) return;
-    if (open && !dialog.open) {
-      opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-      dialog.showModal();
-    } else if (!open && dialog.open) {
-      dialog.close();
-      opener.current?.focus({ preventScroll: true });
-    }
-  }, [open]);
   return (
-    <dialog
-      ref={ref}
-      className="keys-dialog"
-      aria-labelledby="keys-title"
-      onCancel={(e) => {
-        e.preventDefault();
-        onClose();
-      }}
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
+    <Dialog open={open} onClose={onClose} title="Keyboard shortcuts" icon="help" size={680} className="keys-dialog">
       <div className="keys-body">
-        <div className="keys-head">
-          <h2 id="keys-title">Keyboard shortcuts</h2>
-          <button type="button" className="btn btn-ghost btn-small push" onClick={onClose}>
-            Close
-          </button>
-        </div>
         <div className="keys-groups">
           {GROUPS.filter((group) => shown.some((s) => s.group === group)).map((group) => (
             <section key={group} className="keys-group" aria-labelledby={`keys-${group.replace(/\W/g, "")}`}>
@@ -232,6 +217,6 @@ function ShortcutHelp({ open, shared, onClose }: { open: boolean; shared: boolea
           ) : null}
         </p>
       </div>
-    </dialog>
+    </Dialog>
   );
 }

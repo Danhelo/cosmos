@@ -1,14 +1,16 @@
 // Highlights in the UI (docs/specs/08-researcher-ux.md "Highlights board"): tag chips and the tag box, the
 // highlight card the board and the transcript's side column share, and the dialog that saves or edits one.
 // Quotes, notes and tags are user text: rendered as text only.
-import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { api, type Highlight, type HighlightCreate, type ProjectTag, type TagColor } from "../api";
 import { useAsync, useMe } from "../hooks";
 import { formatDate, timeAgo } from "../lib/format";
 import { highlightHref, MAX_NOTE, MAX_TAGS, normalizeTag, placeLabel, tagColor, tagSuggestions } from "../lib/highlights";
 import { hasRole, roleIn } from "../lib/projects";
+import { useCloseThen } from "./closing";
 import { errorMessage } from "./Forms";
+import { Button, Dialog } from "./ui";
 
 /** A marker pen: the highlight icon wherever highlights are offered. */
 export function HighlighterIcon({ size = 14 }: { size?: number }) {
@@ -288,10 +290,12 @@ function createBody({ sample_id, branch_key, seq_from, seq_to, quote, quote_star
  * closes; focus goes back where it was.
  */
 export function HighlightDialog({ project, draft, editing, onClose, onSaved }: { project: string; draft?: HighlightDraft; editing?: Highlight; onClose: () => void; onSaved: (h: Highlight) => void }) {
-  const ref = useRef<HTMLDialogElement>(null);
+  const formId = useId();
   const tagsId = useId();
   const noteId = useId();
   const tags = useProjectTags(project);
+  // closed first, so focus goes back to what opened it; then saved or cancelled, which unmounts it
+  const done = useCloseThen<Highlight | null>((saved) => (saved ? onSaved(saved) : onClose()));
   const [chosen, setChosenState] = useState<string[]>(editing?.tags ?? []);
   // what `save` sends: a tag added by the same key press that saves (Ctrl/Cmd+Enter) is in it before re-render
   const chosenNow = useRef(chosen);
@@ -302,17 +306,9 @@ export function HighlightDialog({ project, draft, editing, onClose, onSaved }: {
   const [note, setNote] = useState(editing?.note ?? "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
-  const opener = useRef<Element | null>(null);
-  useLayoutEffect(() => {
-    opener.current = document.activeElement;
-    const dialog = ref.current;
-    if (dialog && !dialog.open) dialog.showModal();
-    return () => {
-      if (opener.current instanceof HTMLElement) opener.current.focus({ preventScroll: true });
-    };
-  }, []);
+  // after the dialog has opened (and focused its first control): start in the tags
   useEffect(() => {
-    ref.current?.querySelector<HTMLInputElement>(`[id="${tagsId}"]`)?.focus();
+    document.getElementById(tagsId)?.focus();
   }, [tagsId]);
   const quote = editing?.quote ?? draft?.quote ?? "";
   const place = editing ? placeLabel(editing) : (draft?.place ?? "");
@@ -325,35 +321,33 @@ export function HighlightDialog({ project, draft, editing, onClose, onSaved }: {
       const tagged = chosenNow.current;
       const saved = editing ? await api.patchHighlight(editing.id, { tags: tagged, note: note.trim() }) : await api.createHighlight({ ...createBody(draft!), tags: tagged, note: note.trim() });
       forgetProjectTags(project);
-      onSaved(saved);
+      done.close(saved);
     } catch (e) {
       setError(errorMessage(e));
       setBusy(false);
     }
   };
   return (
-    <dialog
-      ref={ref}
+    <Dialog
+      open={done.open}
+      onClose={() => done.close(null)}
+      title={editing ? "Edit highlight" : "New highlight"}
+      subtitle={<span className="mono">{place}</span>}
+      icon="highlighter"
       className="hl-dialog"
-      aria-labelledby={`${noteId}-title`}
-      onCancel={(e) => {
-        e.preventDefault();
-        onClose();
-      }}
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
+      hint={<span className="hide-sm">Ctrl+Enter to save</span>}
+      footer={
+        <>
+          <Button variant="ghost" onClick={() => done.close(null)}>
+            Cancel
+          </Button>
+          <Button type="submit" form={formId} variant="primary" loading={busy}>
+            {editing ? "Save changes" : "Save highlight"}
+          </Button>
+        </>
+      }
     >
-      <form className="hl-dialog-body" onSubmit={save} onKeyDown={(e) => e.key === "Enter" && (e.metaKey || e.ctrlKey) && void save()}>
-        <div className="hl-dialog-head">
-          <span className="hl-dialog-icon" aria-hidden="true">
-            <HighlighterIcon size={16} />
-          </span>
-          <div>
-            <h2 id={`${noteId}-title`}>{editing ? "Edit highlight" : "New highlight"}</h2>
-            <p className="muted small mono">{place}</p>
-          </div>
-        </div>
+      <form id={formId} className="hl-dialog-body" onSubmit={save} onKeyDown={(e) => e.key === "Enter" && (e.metaKey || e.ctrlKey) && void save()}>
         <blockquote className="hl-quote hl-dialog-quote">{quote || <span className="muted">The start of the message is quoted.</span>}</blockquote>
         <label className="form-label" htmlFor={tagsId}>
           Tags
@@ -368,17 +362,7 @@ export function HighlightDialog({ project, draft, editing, onClose, onSaved }: {
             {error}
           </p>
         ) : null}
-        <div className="hl-dialog-actions">
-          <span className="muted small hide-sm">Ctrl+Enter to save</span>
-          <span className="push" />
-          <button type="button" className="btn btn-ghost btn-small" onClick={onClose}>
-            Cancel
-          </button>
-          <button type="submit" className="btn btn-primary btn-small" disabled={busy}>
-            {busy ? "Saving…" : editing ? "Save changes" : "Save highlight"}
-          </button>
-        </div>
       </form>
-    </dialog>
+    </Dialog>
   );
 }
