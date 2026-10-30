@@ -39,13 +39,7 @@ const PACKAGES = {
 
 /** The literal colours each file had when the rules came in (A0). A file may lose entries, never gain one. */
 const BASELINE: Record<string, string[]> = {
-  "pages/comments.css": ["rgb(0 0 0 / 18%)", "rgb(0 0 0 / 40%)"],
-  "pages/highlights.css": ["rgb(0 0 0 / 28%)", "rgb(10 14 20 / 45%)", "rgb(16 24 40 / 14%)", "rgb(16 24 40 / 18%)"],
-  "pages/home.css": ["rgb(16 24 40 / 10%)"],
-  "pages/sample.css": ["rgb(0 0 0 / 24%)", "rgb(0 0 0 / 40%)"],
   "pages/search.css": ["rgb(16 24 40 / 14%)"],
-  "pages/share.css": ["rgb(0 0 0 / 22%)", "rgb(0 0 0 / 40%)"],
-  "shell.css": ["rgb(0 0 0 / 18%)", "rgb(0 0 0 / 24%)", "rgb(10 14 20 / 45%)", "rgb(16 24 40 / 14%)", "rgb(16 24 40 / 14%)"],
 };
 
 /** Package A's stylesheets and components (docs/ui.md, "Who owns what"): every rule is an error in them. */

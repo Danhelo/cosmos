@@ -367,8 +367,10 @@ async function settingsSelect(page, cfg, ctx) {
 
 // Touch screens (hover: none): the topbar's buttons are at least 40px tall.
 async function touchTargets(page, cfg, ctx) {
-  if (!(await page.evaluate(() => matchMedia("(hover: none)").matches))) return;
+  if (!cfg.hasTouch) return;
+  // asked after the page loads: a full-page screenshot turns touch emulation off until the next navigation
   await open(page, ctx, `/p/${ctx.ids.project}`);
+  if (!(await page.evaluate(() => matchMedia("(hover: none)").matches))) throw new Error("(hover: none) does not match on a touch configuration");
   // the brand mark is the link home, not one of the row's buttons
   const small = await page.$$eval("header.topbar summary, header.topbar button, header.topbar a", (els) =>
     els

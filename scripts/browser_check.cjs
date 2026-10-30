@@ -1091,6 +1091,8 @@ async function githubApp(page, ids, timings, name) {
     const created = await getJson(page.context(), `/api/projects/${slug}`);
     if (!created.repos.some((r) => r.full_name === repo && r.app_installed)) throw new Error(`the new project's link: ${JSON.stringify(created.repos)}`);
   } finally {
+    // leave the new project's pages first: a request they still make after the delete would be a 404 problem
+    await page.goto("about:blank").catch(() => undefined);
     await admin.delete(`${BASE}/api/projects/${slug}`, sameOrigin);
   }
 
