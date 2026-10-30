@@ -1,11 +1,13 @@
 // The style rules of the v2 UI refresh (docs/ui.md), read from the source with node's fs.
 //
 // Package A's files (the tokens, base and kit stylesheets, the kit's components) must keep every rule: a break
-// there fails the test. Everywhere else the rules are warnings until the end of the refresh (A3): the test
-// prints how many places break each rule, per file, and fails only when a literal colour appears outside
-// tokens.css that is not in BASELINE below, or when web/package.json's dependencies differ from the refresh
-// base's (PACKAGES). Remove entries from BASELINE as the refresh removes those colours; never add one. To print
-// the current list: STYLES_BASELINE=1 npx vitest run src/lib/styles.test.ts.
+// there fails the test. Two rules fail in every file: no dangerouslySetInnerHTML (uploaded and user-written
+// text is rendered as text, AGENTS.md) and no colour in an inline style. Everywhere else the rules are
+// warnings until the end of the refresh (A3): the test prints how many places break each rule, per file, and
+// fails only when a literal colour appears outside tokens.css that is not in BASELINE below, or when
+// web/package.json's dependencies differ from the refresh base's (PACKAGES). Remove entries from BASELINE as
+// the refresh removes those colours; never add one. To print the current list:
+// STYLES_BASELINE=1 npx vitest run src/lib/styles.test.ts.
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -49,6 +51,9 @@ const BASELINE: Record<string, string[]> = {
 /** Package A's stylesheets and components (docs/ui.md, "Who owns what"): every rule is an error in them. */
 const A_CSS = (name: string) => ["tokens.css", "base.css", "index.css", "pages/dev-kit.css"].includes(name) || name.startsWith("ui/");
 const A_TSX = new Set([
+  "main.tsx",
+  "lib/wrap.tsx",
+  "components/Popover.tsx",
   "pages/DevKitPage.tsx",
   "components/Badges.tsx",
   "components/Health.tsx",
@@ -61,6 +66,8 @@ const A_TSX = new Set([
   "components/Projects.tsx",
 ]);
 const isA = (name: string) => A_CSS(name) || A_TSX.has(name) || name.startsWith("components/ui/");
+/** The rules that fail in every file, not only in package A's. */
+const EVERYWHERE = new Set<string>(["dangerouslySetInnerHTML", "colour in an inline style"]);
 
 /** The inline styles that stay: values that come from data (a bar's share, a usage width, a project's hue). */
 const INLINE_ALLOWED: Record<string, number> = {
@@ -129,6 +136,22 @@ function colours(value: string): string[] {
   return found;
 }
 
+/**
+ * The literal colours in the string literals of a piece of TSX (an inline style object): in TSX a colour is
+ * always a string ("#f00", 'red', `rgb(...)`), so the strings' contents are what to scan (colours() drops
+ * quoted text, which is right for CSS only). The static parts of template literals count; their ${} parts
+ * and everything outside strings (names of variables) do not.
+ */
+function inlineColours(tsx: string): string[] {
+  const strings = [...tsx.matchAll(/"((?:[^"\\\n]|\\.)*)"|'((?:[^'\\\n]|\\.)*)'|`((?:[^`\\]|\\.)*)`/g)].map((m) => (m[1] ?? m[2] ?? m[3] ?? "").replace(/\$\{[^}]*\}/g, " "));
+  return strings.flatMap((text) => colours(text));
+}
+
+/** The inline style objects of a TSX file (`style={{ ... }}`), each with its braces. */
+function inlineStyles(tsx: string): string[] {
+  return [...tsx.matchAll(/style=\{\{/g)].map((m) => balanced(tsx, m.index! + 6));
+}
+
 /** The text of the bracketed expression that opens at `start` (a "{" or "("), brackets included. */
 function balanced(text: string, start: number): string {
   let depth = 0;
@@ -191,6 +214,8 @@ function scan() {
   for (const { name, css } of files) {
     const tokens = name === "tokens.css";
     for (const rule of rules(css)) {
+      // a font face's descriptors (its weight range, its src) are not style declarations
+      if (rule.prelude.startsWith("@font-face")) continue;
       const decls = declarations(rule);
       for (const d of decls) {
         const value = d.value.replace(/\s*!important$/, "");
@@ -220,9 +245,9 @@ function scan() {
     const name = relative(SRC, path).split("\\").join("/");
     const tsx = readFileSync(path, "utf8");
     bump(counts, "dangerouslySetInnerHTML", name, (tsx.match(/dangerouslySetInnerHTML/g) ?? []).length);
-    const inline = [...tsx.matchAll(/style=\{\{/g)].map((m) => balanced(tsx, m.index! + 6));
+    const inline = inlineStyles(tsx);
     bump(counts, "style={{ in TSX", name, Math.max(0, inline.length - (INLINE_ALLOWED[name] ?? 0)));
-    bump(counts, "colour in an inline style", name, inline.filter((s) => colours(s.replace(/var\([^)]*\)/g, "")).length > 0).length);
+    bump(counts, "colour in an inline style", name, inline.filter((s) => inlineColours(s).length > 0).length);
   }
   return { files, literal, counts };
 }
@@ -268,6 +293,27 @@ describe("style rules (report mode)", () => {
     expect(broken, "package A's files keep every rule (docs/ui.md)").toEqual([]);
   });
 
+  it("keeps the rules that hold in every file", () => {
+    const broken: string[] = [];
+    for (const [rule, perFile] of counts) {
+      if (!EVERYWHERE.has(rule)) continue;
+      for (const [file, n] of perFile) if (n > 0) broken.push(`${file}: ${rule} (${n})`);
+    }
+    expect(broken, "render text as text, and take colours from tokens.css, in every file (docs/ui.md)").toEqual([]);
+  });
+
+  it("finds a colour in an inline style", () => {
+    const count = (tsx: string) => inlineStyles(tsx).filter((style) => inlineColours(style).length > 0).length;
+    expect(count('<div style={{ color: "#f00" }} />')).toBe(1);
+    expect(count("<div style={{ background: 'red', width: 2 }} />")).toBe(1);
+    expect(count("<div style={{ boxShadow: `0 0 0 1px rgb(0 0 0 / 10%)` }} />")).toBe(1);
+    expect(count('<div style={{ outline: "1px solid var(--x, #fff)" }} />')).toBe(1);
+    expect(count("<div style={{ width: `${pct}%` }} />")).toBe(0);
+    expect(count('<span style={{ ["--hue" as string]: hue(slug) }} />')).toBe(0);
+    // the names of variables are not colours
+    expect(count("<span style={{ flexGrow: red, width: tan }} />")).toBe(0);
+  });
+
   it("writes the dark tokens the same twice", () => {
     const css = files.find((f) => f.name === "tokens.css")!.css.replace(/\/\*[\s\S]*?\*\//g, "");
     const block = (selector: string) => {
@@ -283,7 +329,7 @@ describe("style rules (report mode)", () => {
 
   it("prints the warnings, per file", () => {
     const lines = [...counts].map(([rule, perFile]) => {
-      const rest = [...perFile].filter(([f]) => !isA(f));
+      const rest = [...perFile].filter(([f]) => !isA(f) && !EVERYWHERE.has(rule));
       const total = rest.reduce((a, [, n]) => a + n, 0);
       const list = rest.sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([f, n]) => `${f} ${n}`);
       return `  ${rule}: ${total}${list.length ? ` (${list.join(", ")})` : ""}`;
