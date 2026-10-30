@@ -207,6 +207,8 @@ function SettingsForm({ slug, agent, onSaved, onSecret }: { slug: string; agent:
   const [limits, setLimits] = useState<Record<string, string>>(() => Object.fromEntries(LIMITS.map((l) => [l.key, String(agent.settings[l.key] ?? "")])));
   const save = useAction();
   const shown = LIMITS.filter((l) => !l.hosted || agent.runner === "hosted");
+  // A hosted agent runs on its owner's API key: anyone else may lower its limits, not raise them.
+  const ownerOnly = agent.runner === "hosted" && !agent.is_owner;
   const bad = shown.find((l) => {
     const n = Number(limits[l.key]);
     return !Number.isInteger(n) || n < l.min || n > l.max;
@@ -245,9 +247,14 @@ function SettingsForm({ slug, agent, onSaved, onSecret }: { slug: string; agent:
         </label>
         {agent.runner === "hosted" ? (
           <>
+            {ownerOnly ? (
+              <span className="field-help form-row-wide">
+                @{agent.handle} runs on {agent.owner?.login ?? "its owner"}'s API key: only they change its instructions or raise its limits. You can lower the limits, or disable it.
+              </span>
+            ) : null}
             <label className="form-row form-row-wide">
               <span className="form-label">Instructions</span>
-              <select value={template} onChange={(e) => setTemplate(e.target.value as AgentTemplate | "")}>
+              <select value={template} onChange={(e) => setTemplate(e.target.value as AgentTemplate | "")} disabled={ownerOnly}>
                 <option value="">explain (the default)</option>
                 {TEMPLATES.filter((t) => t.id !== "explain").map((t) => (
                   <option key={t.id} value={t.id}>
@@ -258,7 +265,7 @@ function SettingsForm({ slug, agent, onSaved, onSecret }: { slug: string; agent:
             </label>
             <label className="form-row form-row-wide">
               <span className="form-label">Your own instructions, after the template's</span>
-              <textarea value={instructions} onChange={(e) => setInstructions(e.target.value)} rows={3} maxLength={4000} placeholder="Always mention the PR number." />
+              <textarea value={instructions} onChange={(e) => setInstructions(e.target.value)} rows={3} maxLength={4000} placeholder="Always mention the PR number." disabled={ownerOnly} />
             </label>
           </>
         ) : null}
@@ -565,7 +572,7 @@ function CreateAgent({ slug, onCreated }: { slug: string; onCreated: (agent: Pro
             <span className="input-prefix-text">@</span>
             <input value={handle} onChange={(e) => setHandle(e.target.value)} placeholder="codex-dan" maxLength={31} required autoComplete="off" spellCheck={false} aria-invalid={problem ? true : undefined} />
           </span>
-          {problem ? <span className="field-error">{problem}</span> : <span className="field-help">How people mention it. Not a member's GitHub login.</span>}
+          {problem ? <span className="field-error">{problem}</span> : <span className="field-help">How people mention it. Not the GitHub login of anyone in the project.</span>}
         </label>
         <label className="form-row">
           <span className="form-label">Name</span>

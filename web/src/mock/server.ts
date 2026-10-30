@@ -236,6 +236,9 @@ function member(slug: string, id: string) {
 
 let nextAgentTokenId = 100;
 let nextMentionId = 100;
+/** A hosted agent's limits on its owner's API key: someone else may lower them, never raise them. */
+const OWNER_LIMITS = ["max_steps", "max_output_tokens", "daily_replies", "daily_tokens"] as const;
+
 const fakeSecret = (n: number) => Array.from({ length: n }, () => "abcdefghijklmnopqrstuvwxyz0123456789"[Math.floor(Math.random() * 36)]).join("");
 
 function agentOf(slug: string, handle: string): ProjectAgent {
@@ -380,6 +383,16 @@ const routes: [string, RegExp, Handler][] = [
       if (patch.settings) {
         const url = patch.settings.webhook_url?.trim() || null;
         if (url && !/^https?:\/\/[^\s/@]+/.test(url)) fail(422, "settings.webhook_url: the webhook URL must be an http(s) URL with a plain host name");
+        if (url?.startsWith("http://")) fail(422, "settings.webhook_url: use https (http is only for COSMOS_AGENT_PRIVATE_URLS servers)");
+        if (agent.runner === "hosted" && !agent.is_owner) {
+          const owner = `the owner of @${agent.handle} (${agent.owner?.login})`;
+          const raised = OWNER_LIMITS.find((name) => (patch.settings![name] ?? agent.settings[name]) > agent.settings[name]);
+          if (raised) fail(403, `settings.${raised}: only ${owner} can raise it, as the agent runs on their API key`);
+          const before = agent.settings.instructions ?? "";
+          const instructions = patch.settings.instructions ?? before;
+          if ((patch.settings.template ?? agent.settings.template) !== agent.settings.template || instructions.trim() !== before.trim())
+            fail(403, `only ${owner} can change its instructions, as the agent runs on their API key`);
+        }
         agent.settings = { ...agent.settings, ...patch.settings, webhook_url: url };
         agent.webhook = Boolean(url);
         if (url && !agent.webhook_secret_set) {
@@ -685,6 +698,8 @@ const routes: [string, RegExp, Handler][] = [
     (m) => {
       const i = fx.comments.findIndex((c) => c.id === Number(m[1]));
       if (i >= 0) fx.comments.splice(i, 1);
+      // the mention history keeps the row, never the deleted text
+      for (const row of fx.mentions) if (row.comment.id === Number(m[1])) row.comment = { ...row.comment, body: null, deleted: true };
     },
   ],
   ["GET", /^\/api\/tokens$/, () => ({ items: fx.tokens.filter((t) => !t.revoked_at) })],

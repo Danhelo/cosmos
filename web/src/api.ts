@@ -622,7 +622,8 @@ export interface MentionRow {
   created_at: string;
   delivered_at: string | null;
   answer_id: number | null;
-  comment: { id: number; author: CommentAuthor; body: string; deleted: boolean };
+  /** `body` is null once the comment was deleted. */
+  comment: { id: number; author: CommentAuthor; body: string | null; deleted: boolean };
   thread: { target_type: Comment["target_type"]; target_id: string; url: string };
 }
 
