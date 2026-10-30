@@ -39,12 +39,16 @@ PAGE_CSP = "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none
 NO_ACCESS_TITLE = "You don't have access to any cosmos project"
 
 
-def html_page(title: str, body: str, status_code: int = 200) -> HTMLResponse:
-    """A page in the app's look (`page_style`): `title` is text, `body` is HTML the caller escaped. Sign-in
-    and access pages show a person, errors a warning sign."""
+SIGN_IN_AGAIN = page_style.button("/auth/login?next=/", "Sign in again")
+
+
+def html_page(title: str, body: str, status_code: int = 200, *, action: str = "") -> HTMLResponse:
+    """A page in the app's look (`page_style`): `title` is text, `body` is HTML the caller escaped, `action`
+    the page's one next step as a button (`page_style.button`). Sign-in and access pages show a person,
+    errors a warning sign."""
     icon = "user" if status_code in (200, 403) else "alert"
     return HTMLResponse(
-        page_style.page(title, body, icon=icon),
+        page_style.page(title, body, icon=icon, action=action),
         status_code=status_code,
         headers={"Content-Security-Policy": PAGE_CSP, "Cache-Control": "no-store"},
     )
@@ -86,19 +90,16 @@ def _no_access(
             "<p>This server has no site admin yet. If you run it, enter the setup code from its log on "
             '<a href="/setup">the setup page</a> first.</p>'
         )
-    body += '<p>Then <a href="/auth/login?next=/">sign in again</a>.</p>'
-    return html_page(NO_ACCESS_TITLE, body, 403)
+    return html_page(NO_ACCESS_TITLE, body, 403, action=SIGN_IN_AGAIN)
 
 
 @router.get("/auth/signed-out", include_in_schema=False)
 def signed_out(settings: SettingsDep) -> HTMLResponse:
     """Where "Sign out" lands: deliberately does not start a new login."""
-    link = (
-        '<p><a href="/auth/login?next=/">Sign in again</a></p>' if github_credentials(settings).login else ""
-    )
-    return html_page(
-        "Signed out", f"<p>You are signed out of cosmos.</p>{link or _dev_login_hint(settings, '/')}"
-    )
+    body = "<p>You are signed out of cosmos.</p>"
+    if github_credentials(settings).login:
+        return html_page("Signed out", body, action=SIGN_IN_AGAIN)
+    return html_page("Signed out", body + _dev_login_hint(settings, "/"))
 
 
 @router.get("/auth/login")

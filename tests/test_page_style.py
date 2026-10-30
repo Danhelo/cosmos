@@ -7,10 +7,11 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from starlette.requests import Request
 
 from cosmos import page_style
 from cosmos.api.app import GONE_PAGE
-from cosmos.api.auth import PAGE_CSP, html_page
+from cosmos.api.auth import PAGE_CSP, _no_access, html_page
 from cosmos.sharing import GONE
 
 TOKENS = Path(__file__).resolve().parents[1] / "web" / "src" / "styles" / "tokens.css"
@@ -76,7 +77,35 @@ def test_signed_out_page_in_the_apps_look(make_app, settings, make_user):
         page = client.get("/auth/signed-out")
     assert page.status_code == 200 and page.headers["content-security-policy"] == PAGE_CSP
     assert page_style.BRAND_SVG in page.text and "<h1>Signed out</h1>" in page.text
+    # no GitHub sign-in: the dev login hint is text, with no action button
+    assert "/auth/dev-login" in page.text and 'class="action"' not in page.text
     assert _fetches(page.text) == []
+
+
+def test_auth_pages_end_with_one_action_button(make_app, settings, make_user):
+    """Signed out and no access end like the share link's gone page: the next step is a button under the text,
+    not a link inside it."""
+    make_user("root", "site_admin")
+    with TestClient(make_app(settings)) as client:
+        signed_out = client.get("/auth/signed-out").text
+    button = '<div class="action"><a class="button" href="/auth/login?next=/">Sign in again</a></div>'
+    assert button in signed_out and signed_out.count("/auth/login") == 1
+    request = Request(
+        {"type": "http", "method": "GET", "path": "/auth/callback", "headers": [(b"accept", b"text/html")]}
+    )
+    no_access = _no_access(request, "ada<x>").body.decode()
+    assert button in no_access and no_access.count("/auth/login") == 1
+    assert "ada&lt;x&gt;" in no_access and "<ul>" in no_access
+    # a page with a list is read left-aligned, the whole stack with it
+    assert "main:has(.body ul) { text-align: left; }" in no_access
+    assert _fetches(no_access) == []
+
+
+def test_action_button_escapes():
+    assert (
+        page_style.button('/x?a=1&b="2"', "<Go>")
+        == '<a class="button" href="/x?a=1&amp;b=&quot;2&quot;">&lt;Go&gt;</a>'
+    )
 
 
 def test_fetch_check_finds_external_references():

@@ -99,7 +99,7 @@ GONE_PAGE = page_style.page(
     GONE,
     "<p>It expired, was revoked, or what it showed was removed. Ask the person who shared it for a new link.</p>",
     icon="link",
-    action='<a class="button" href="/auth/login?next=/">Sign in to cosmos</a>',
+    action=page_style.button("/auth/login?next=/", "Sign in to cosmos"),
     head='<meta name="robots" content="noindex, nofollow">\n',
     tab="Link not available",
 )

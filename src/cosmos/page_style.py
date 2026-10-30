@@ -2,9 +2,10 @@
 the sign-in, access and OAuth error pages (`api/auth.py`, `html_page`).
 
 They look like the app: its colours per theme (web/src/styles/tokens.css), its brand mark and the layout of
-its EmptyState page (an icon in a circle, a title, a muted line and an action). Everything is inline, because
-these pages' CSP allows inline styles and nothing else: no stylesheet, font, image or script is fetched, and
-the theme follows the system setting. `tests/test_page_style.py` checks the colours against tokens.css.
+its EmptyState page (an icon in a circle, a title, a muted line and one action button). Everything is
+inline, because these pages' CSP allows inline styles and nothing else: no stylesheet, font, image or script
+is fetched, and the theme follows the system setting. `tests/test_page_style.py` checks the colours against
+tokens.css.
 """
 
 from __future__ import annotations
@@ -48,6 +49,12 @@ BRAND_SVG = (
     '<circle class="brand-dot" cx="8" cy="8" r="1.8"/></svg>'
 )
 
+
+def button(href: str, label: str) -> str:
+    """The page's action: a button-styled link (`href` and `label` are escaped here)."""
+    return f'<a class="button" href="{html.escape(href, quote=True)}">{html.escape(label)}</a>'
+
+
 # The kit's icons (web/src/components/ui/Icon.tsx: a 16px grid, 1.5 stroke) that these pages show.
 ICONS = {
     "link": '<path d="M6.75 9.25l2.5-2.5M7.25 4.75l1-1a2.47 2.47 0 0 1 3.5 3.5l-1 1M8.75 11.25l-1 1a2.47 2.47 '
@@ -77,13 +84,13 @@ a:focus-visible {{ outline: 2px solid var(--focus); outline-offset: 2px; border-
   text-decoration: none; }}
 .brand-dot {{ fill: var(--accent); }}
 main {{ max-width: 480px; margin: 0 auto; padding: 48px 16px; text-align: center; }}
+main:has(.body ul) {{ text-align: left; }}
 .icon {{ display: inline-grid; place-items: center; width: 40px; height: 40px; margin-bottom: 12px;
   border-radius: 50%; background: var(--surface-2); color: var(--fg-muted); }}
 .icon svg {{ fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round;
   stroke-linejoin: round; }}
 h1 {{ margin: 0 0 8px; font-size: 20px; line-height: 28px; font-weight: 600; }}
 .body {{ color: var(--fg-2); }}
-.body:has(ul) {{ text-align: left; }}
 .body p {{ margin: 8px 0 0; }}
 .body ul {{ margin: 8px 0 0; padding-left: 20px; }}
 .body li + li {{ margin-top: 4px; }}
@@ -101,8 +108,9 @@ def page(
     title: str, body: str, *, icon: str = "user", action: str = "", head: str = "", tab: str = ""
 ) -> str:
     """A whole page: the top bar with the brand, then `icon`, the title (escaped here) and `body` (HTML the
-    caller escaped), with an optional `action` (HTML) under it. `head` adds tags to the <head>; `tab` is a
-    shorter title for the browser tab (escaped here), the title when empty."""
+    caller escaped), with an optional `action` (HTML: the page's one next step, a `class="button"` link)
+    under it. A body with a list is read left-aligned, the whole stack with it. `head` adds tags to the
+    <head>; `tab` is a shorter title for the browser tab (escaped here), the title when empty."""
     paths = ICONS[icon]
     action_html = f'<div class="action">{action}</div>' if action else ""
     return f"""<!doctype html>
