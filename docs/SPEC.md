@@ -2790,8 +2790,8 @@ Step A1 sets the final look of the tokens and the kit ([`ui.md`](ui.md), "Tokens
   40px rows, row actions and stacked rows under 720px; every dialog is radius 10 over the scrim and a bottom
   sheet under 720px; the filter bar becomes a "Filters (n)" button and a sheet under 720px.
 - **Server pages**: the share link's 404 page, the sign-in and access pages and the OAuth error page
-  (`page_style.py`) use the app's colours per theme, its brand and its empty-state layout, inline (their CSP is
-  unchanged). The 404 page of a share link offers "Sign in to cosmos" (`/auth/login?next=/`).
+  (`src/cosmos/page_style.py`) use the app's colours per theme, its brand and its empty-state layout, inline
+  (their CSP is unchanged). The 404 page of a share link offers "Sign in to cosmos" (`/auth/login?next=/`).
 - **Checks**: `web/src/lib/styles.test.ts` fails on any break of the style rules in the kit's own files and
   reports the rest per file; `scripts/browser_checks/kit.cjs` checks `/dev/kit` in a mock build in every
   configuration, and `contrast.cjs` reports contrast per page (warnings until A3).

@@ -1,4 +1,4 @@
-"""The pages the server writes itself (`cosmos.api.page_style`): the app's colours and brand, nothing fetched."""
+"""The pages the server writes itself (`cosmos.page_style`): the app's colours and brand, nothing fetched."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from cosmos.api import page_style
+from cosmos import page_style
 from cosmos.api.app import GONE_PAGE
 from cosmos.api.auth import PAGE_CSP, html_page
 from cosmos.sharing import GONE

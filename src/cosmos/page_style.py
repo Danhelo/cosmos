@@ -1,5 +1,5 @@
-"""The look of the few pages the server writes itself: the share link's 404 (`app.GONE_PAGE`) and the sign-in,
-access and OAuth error pages (`auth.html_page`).
+"""The look of the few pages the server writes itself: the share link's 404 (`api/app.py`, `GONE_PAGE`) and
+the sign-in, access and OAuth error pages (`api/auth.py`, `html_page`).
 
 They look like the app: its colours per theme (web/src/styles/tokens.css), its brand mark and the layout of
 its EmptyState page (an icon in a circle, a title, a muted line and an action). Everything is inline, because

@@ -19,8 +19,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import HTMLResponse, RedirectResponse
 from sqlalchemy import exists, func, select
 
-from cosmos import MIN_CLI_VERSION, __version__, auth, github, projects, setup, site_secrets
-from cosmos.api import page_style
+from cosmos import MIN_CLI_VERSION, __version__, auth, github, page_style, projects, setup, site_secrets
 from cosmos.auth import CallerDep, SettingsDep, UploadCaller
 from cosmos.config import Settings
 from cosmos.db import DbSession

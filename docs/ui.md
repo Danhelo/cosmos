@@ -174,7 +174,7 @@ Two details of the contract:
     pages of the contrast list and writes `contrast-<config>.txt` (page › kind › selector › ratio): warnings
     until A3.
 - The server writes a few pages itself (the share link's 404, sign-in and access pages, the OAuth error page).
-  `src/cosmos/api/page_style.py` gives them the app's colours per theme, the brand and the EmptyState layout,
+  `src/cosmos/page_style.py` gives them the app's colours per theme, the brand and the EmptyState layout,
   all inline; `tests/test_page_style.py` checks the colours against `tokens.css` and that nothing is fetched.
 
 ## Ownership during the refresh

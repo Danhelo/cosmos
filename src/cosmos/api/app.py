@@ -15,9 +15,8 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.responses import Response
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from cosmos import MIN_CLI_VERSION, __version__, feedback, notifications, site_secrets
+from cosmos import MIN_CLI_VERSION, __version__, feedback, notifications, page_style, site_secrets
 from cosmos.agents import notify as agent_notify
-from cosmos.api import page_style
 from cosmos.api.previews import anonymous_head_tags, head_tags, render_index
 from cosmos.api.shared import limit_rate
 from cosmos.auth import CurrentUser
