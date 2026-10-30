@@ -168,7 +168,7 @@ def create_highlight(
     sample are restored from its log in `store` first (without a store, that is a 409).
     """
     sample, run = get_sample(db, sample_id, caller)
-    branch = get_branch(db, sample, branch_key)
+    branch = get_branch(db, sample, branch_key, caller)
     seq_to = seq_from if seq_to is None else seq_to
     if not 0 <= seq_from <= seq_to <= MAX_SEQ:
         raise HTTPException(422, "seq_to must be at or after seq_from (both 0 or more)")
