@@ -107,6 +107,15 @@ v2 turns cosmos from one team's server into something any lab can install and ru
   scanned too. A refusal names a zip member whose name is the secret as "a member's name".
 - `deploy/entrypoint.sh` runs `cosmos github-sync` (and `rescan`) like the other server commands; before,
   `docker compose run web github-sync` tried to run a program of that name.
+- UI refresh, tokens and kit: one meaning per colour (a blue accent for actions and selection; neutral
+  outlines for metadata; violet and amber only for authorship), a darker primary blue in dark mode, raised
+  surfaces and one scrim for every dialog, buttons that stay readable when disabled, 40px touch targets on
+  phones, a fixed type scale with tabular numbers, and IBM Plex Mono served by cosmos itself. The brand mark is
+  a ring and an accent dot, also in the favicon. The pages the server writes itself (an expired share link,
+  sign-in and access pages, OAuth errors) look like the app in both themes and end with one button: an
+  expired share link offers "Sign in to cosmos", the signed-out and no-access pages "Sign in again". Disabled
+  row actions and checkboxes look disabled, table rows keep their density, and the "⋯" menus take focus when
+  opened from the keyboard.
 
 ### Deploy notes
 

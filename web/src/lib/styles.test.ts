@@ -1,10 +1,13 @@
 // The style rules of the v2 UI refresh (docs/ui.md), read from the source with node's fs.
 //
-// For now this runs in report mode: it prints how many places break each rule, per file, and fails only when a
-// literal colour appears outside tokens.css that is not in BASELINE below, or when web/package.json's
-// dependencies differ from the refresh base's (PACKAGES). Remove entries from BASELINE as the
-// refresh removes those colours; never add one. To print the current list: STYLES_BASELINE=1 npx vitest run
-// src/lib/styles.test.ts.
+// Package A's files (the tokens, base and kit stylesheets, the kit's components) must keep every rule: a break
+// there fails the test. Two rules fail in every file: no dangerouslySetInnerHTML (uploaded and user-written
+// text is rendered as text, AGENTS.md) and no colour in an inline style. Everywhere else the rules are
+// warnings until the end of the refresh (A3): the test prints how many places break each rule, per file, and
+// fails only when a literal colour appears outside tokens.css that is not in BASELINE below, or when
+// web/package.json's dependencies differ from the refresh base's (PACKAGES). Remove entries from BASELINE as
+// the refresh removes those colours; never add one. To print the current list:
+// STYLES_BASELINE=1 npx vitest run src/lib/styles.test.ts.
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -43,8 +46,33 @@ const BASELINE: Record<string, string[]> = {
   "pages/search.css": ["rgb(16 24 40 / 14%)"],
   "pages/share.css": ["rgb(0 0 0 / 22%)", "rgb(0 0 0 / 40%)"],
   "shell.css": ["rgb(0 0 0 / 18%)", "rgb(0 0 0 / 24%)", "rgb(10 14 20 / 45%)", "rgb(16 24 40 / 14%)", "rgb(16 24 40 / 14%)"],
-  "ui/avatar.css": ["hsl(var(--hue) 45% var(--avatar-edge))", "hsl(var(--hue) 65% var(--avatar-fg))", "hsl(var(--hue) 70% var(--avatar-bg))"],
-  "ui/overlay.css": ["rgb(16 24 40 / 14%)"],
+};
+
+/** Package A's stylesheets and components (docs/ui.md, "Who owns what"): every rule is an error in them. */
+const A_CSS = (name: string) => ["tokens.css", "base.css", "index.css", "pages/dev-kit.css"].includes(name) || name.startsWith("ui/");
+const A_TSX = new Set([
+  "main.tsx",
+  "lib/wrap.tsx",
+  "components/Popover.tsx",
+  "pages/DevKitPage.tsx",
+  "components/Badges.tsx",
+  "components/Health.tsx",
+  "components/States.tsx",
+  "components/Forms.tsx",
+  "components/CopyButton.tsx",
+  "components/Command.tsx",
+  "components/Pager.tsx",
+  "components/DebouncedInput.tsx",
+  "components/Projects.tsx",
+]);
+const isA = (name: string) => A_CSS(name) || A_TSX.has(name) || name.startsWith("components/ui/");
+/** The rules that fail in every file, not only in package A's. */
+const EVERYWHERE = new Set<string>(["dangerouslySetInnerHTML", "colour in an inline style"]);
+
+/** The inline styles that stay: values that come from data (a bar's share, a usage width, a project's hue). */
+const INLINE_ALLOWED: Record<string, number> = {
+  "components/Health.tsx": 1, // the health bar's segments: flex-grow by count
+  "components/Projects.tsx": 2, // the project avatar's --hue from its slug, the usage bar's width
 };
 
 /** The files besides ui/chip.css that may use the authorship colours. */
@@ -108,6 +136,22 @@ function colours(value: string): string[] {
   return found;
 }
 
+/**
+ * The literal colours in the string literals of a piece of TSX (an inline style object): in TSX a colour is
+ * always a string ("#f00", 'red', `rgb(...)`), so the strings' contents are what to scan (colours() drops
+ * quoted text, which is right for CSS only). The static parts of template literals count; their ${} parts
+ * and everything outside strings (names of variables) do not.
+ */
+function inlineColours(tsx: string): string[] {
+  const strings = [...tsx.matchAll(/"((?:[^"\\\n]|\\.)*)"|'((?:[^'\\\n]|\\.)*)'|`((?:[^`\\]|\\.)*)`/g)].map((m) => (m[1] ?? m[2] ?? m[3] ?? "").replace(/\$\{[^}]*\}/g, " "));
+  return strings.flatMap((text) => colours(text));
+}
+
+/** The inline style objects of a TSX file (`style={{ ... }}`), each with its braces. */
+function inlineStyles(tsx: string): string[] {
+  return [...tsx.matchAll(/style=\{\{/g)].map((m) => balanced(tsx, m.index! + 6));
+}
+
 /** The text of the bracketed expression that opens at `start` (a "{" or "("), brackets included. */
 function balanced(text: string, start: number): string {
   let depth = 0;
@@ -118,8 +162,26 @@ function balanced(text: string, start: number): string {
   return text.slice(start);
 }
 
-const isSpacingToken = (part: string) => /^(0|auto|var\(--s-\d+\)|calc\(.*var\(--s-\d+\).*\)|-?var\(--s-\d+\))$/.test(part);
-const parts = (value: string) => value.match(/calc\([^)]*\)|var\([^)]*\)|[^\s]+/g) ?? [];
+// spacing: a --s-* token, 0, auto, a 1px hairline (a border's width), or calc(), min(), max() of those (and env())
+const isSpacingToken = (part: string) =>
+  /^(0|auto|-?1px|-?var\(--s-\d+\)|(calc|min|max)\((?=.*var\(--s-\d+\))[^;]*\))$/.test(part) &&
+  !/\b(?!1px\b)\d+(\.\d+)?(px|rem|em|%)/.test(part.replace(/var\([^)]*\)/g, ""));
+/** A value's space-separated parts, with each bracketed expression kept whole. */
+function parts(value: string): string[] {
+  const out: string[] = [];
+  let i = 0;
+  while (i < value.length) {
+    if (/\s/.test(value.charAt(i))) {
+      i++;
+      continue;
+    }
+    let j = i;
+    while (j < value.length && !/\s/.test(value.charAt(j))) j = value.charAt(j) === "(" ? j + balanced(value, j).length : j + 1;
+    out.push(value.slice(i, j));
+    i = j;
+  }
+  return out;
+}
 
 const RULES = [
   "literal colour",
@@ -152,6 +214,8 @@ function scan() {
   for (const { name, css } of files) {
     const tokens = name === "tokens.css";
     for (const rule of rules(css)) {
+      // a font face's descriptors (its weight range, its src) are not style declarations
+      if (rule.prelude.startsWith("@font-face")) continue;
       const decls = declarations(rule);
       for (const d of decls) {
         const value = d.value.replace(/\s*!important$/, "");
@@ -162,7 +226,7 @@ function scan() {
           bump(counts, "--violet-* or --amber-*", name, (value.match(/var\(--(violet|amber)-/g) ?? []).length);
           if (!AUTHOR_FILES.has(name)) bump(counts, "--author-* outside the authorship files", name, (value.match(/var\(--author-/g) ?? []).length);
         }
-        if (d.prop === "font-size" && !/^(var\(--text-\d+\)|inherit)$/.test(value)) bump(counts, "font-size not a --text-* token", name);
+        if (d.prop === "font-size" && !/^(var\(--text-[a-z0-9]+\)|inherit)$/.test(value)) bump(counts, "font-size not a --text-* token", name);
         if (d.prop === "font" && /(^|\s)[\d.]+(px|rem|em|%)/.test(value)) bump(counts, "font-size not a --text-* token", name);
         const weight = d.prop === "font-weight" ? value : d.prop === "font" ? (value.match(/(?:^|\s)([1-9]00)\s/)?.[1] ?? "") : "";
         if (weight && !/^(400|500|600|normal|inherit)$/.test(weight)) bump(counts, "font-weight not 400, 500 or 600", name);
@@ -181,9 +245,9 @@ function scan() {
     const name = relative(SRC, path).split("\\").join("/");
     const tsx = readFileSync(path, "utf8");
     bump(counts, "dangerouslySetInnerHTML", name, (tsx.match(/dangerouslySetInnerHTML/g) ?? []).length);
-    const inline = [...tsx.matchAll(/style=\{\{/g)].map((m) => balanced(tsx, m.index! + 6));
-    bump(counts, "style={{ in TSX", name, inline.length);
-    bump(counts, "colour in an inline style", name, inline.filter((s) => colours(s.replace(/var\([^)]*\)/g, "")).length > 0).length);
+    const inline = inlineStyles(tsx);
+    bump(counts, "style={{ in TSX", name, Math.max(0, inline.length - (INLINE_ALLOWED[name] ?? 0)));
+    bump(counts, "colour in an inline style", name, inline.filter((s) => inlineColours(s).length > 0).length);
   }
   return { files, literal, counts };
 }
@@ -217,13 +281,60 @@ describe("style rules (report mode)", () => {
     expect({ dependencies: pkg.dependencies, devDependencies: pkg.devDependencies }).toEqual(PACKAGES);
   });
 
-  it("prints the counts", () => {
+  it("keeps every rule in package A's files", () => {
+    const broken: string[] = [];
+    for (const [rule, perFile] of counts) {
+      for (const [file, n] of perFile) {
+        // the one ::backdrop rule is the kit's (ui/overlay.css)
+        const allowed = rule === "::backdrop rules (one allowed)" && file === "ui/overlay.css" ? 1 : 0;
+        if (isA(file) && n > allowed) broken.push(`${file}: ${rule} (${n - allowed})`);
+      }
+    }
+    expect(broken, "package A's files keep every rule (docs/ui.md)").toEqual([]);
+  });
+
+  it("keeps the rules that hold in every file", () => {
+    const broken: string[] = [];
+    for (const [rule, perFile] of counts) {
+      if (!EVERYWHERE.has(rule)) continue;
+      for (const [file, n] of perFile) if (n > 0) broken.push(`${file}: ${rule} (${n})`);
+    }
+    expect(broken, "render text as text, and take colours from tokens.css, in every file (docs/ui.md)").toEqual([]);
+  });
+
+  it("finds a colour in an inline style", () => {
+    const count = (tsx: string) => inlineStyles(tsx).filter((style) => inlineColours(style).length > 0).length;
+    expect(count('<div style={{ color: "#f00" }} />')).toBe(1);
+    expect(count("<div style={{ background: 'red', width: 2 }} />")).toBe(1);
+    expect(count("<div style={{ boxShadow: `0 0 0 1px rgb(0 0 0 / 10%)` }} />")).toBe(1);
+    expect(count('<div style={{ outline: "1px solid var(--x, #fff)" }} />')).toBe(1);
+    expect(count("<div style={{ width: `${pct}%` }} />")).toBe(0);
+    expect(count('<span style={{ ["--hue" as string]: hue(slug) }} />')).toBe(0);
+    // the names of variables are not colours
+    expect(count("<span style={{ flexGrow: red, width: tan }} />")).toBe(0);
+  });
+
+  it("writes the dark tokens the same twice", () => {
+    const css = files.find((f) => f.name === "tokens.css")!.css.replace(/\/\*[\s\S]*?\*\//g, "");
+    const block = (selector: string) => {
+      const at = css.indexOf(selector);
+      expect(at, selector).toBeGreaterThan(-1);
+      const open = css.indexOf("{", at);
+      return balanced(css, open).replace(/\s+/g, " ").trim();
+    };
+    const system = block(':root:not([data-theme="light"])');
+    expect(system).toContain("--bg:");
+    expect(block(':root[data-theme="dark"]'), "the [data-theme=dark] block differs from the prefers-color-scheme one").toBe(system);
+  });
+
+  it("prints the warnings, per file", () => {
     const lines = [...counts].map(([rule, perFile]) => {
-      const total = [...perFile.values()].reduce((a, b) => a + b, 0);
-      const top = [...perFile].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([f, n]) => `${f} ${n}`);
-      return `  ${rule}: ${total}${top.length ? ` (${top.slice(0, 6).join(", ")}${top.length > 6 ? `, +${top.length - 6} files` : ""})` : ""}`;
+      const rest = [...perFile].filter(([f]) => !isA(f) && !EVERYWHERE.has(rule));
+      const total = rest.reduce((a, [, n]) => a + n, 0);
+      const list = rest.sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([f, n]) => `${f} ${n}`);
+      return `  ${rule}: ${total}${list.length ? ` (${list.join(", ")})` : ""}`;
     });
-    console.info(`UI refresh style rules, places that break them:\n${lines.join("\n")}`);
+    console.info(`UI refresh style rules, places outside package A that break them (warnings until A3):\n${lines.join("\n")}`);
     expect(lines).toHaveLength(RULES.length);
   });
 });

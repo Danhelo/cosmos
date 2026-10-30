@@ -1,38 +1,14 @@
-/* Menus and popovers. */
+/* One overlay system: popovers and menus (raised, radius 10, --shadow-pop), dialogs and sheets (raised, radius
+   10, --shadow-overlay over the --scrim), and the one ::backdrop rule. In dark mode every raised layer is a
+   step lighter than the page, with a --border-strong edge. */
 @layer ui {
-.menu a,
-.menu button {
-  text-align: left;
-  padding: 6px 8px;
-  border-radius: 4px;
-  background: none;
-  border: 0;
-  cursor: pointer;
-  color: var(--text);
+/* every modal dialog's backdrop, the kit's and the pages' alike */
+dialog::backdrop {
+  background: var(--scrim);
 }
-.menu a:hover,
-.menu button:hover {
-  background: var(--surface-2);
-  text-decoration: none;
-}
-.menu-meta {
-  padding: 6px 8px;
-  font-size: 12px;
-  color: var(--muted);
-  border-bottom: 1px solid var(--border);
-  margin-bottom: 4px;
-}
-.menu-sep {
-  height: 1px;
-  margin: 4px 0;
-  background: var(--border);
-}
-/* Unread notifications in the bell menu. It sits next to .menu, whose links' background still wins over it, as
-   it did before the split. */
-.note-unread {
-  background: color-mix(in srgb, var(--info-bg) 55%, transparent);
-}
-/* popovers: Reproduce, Compare with… */
+
+/* ------------------------------------------------------------------ popovers (Reproduce, Compare with…, menus) */
+
 .popover {
   position: relative;
 }
@@ -45,24 +21,61 @@
 .popover[open] > summary {
   background: var(--surface-3);
 }
+/* right-aligned with the button until Popover places it, so it never opens past the screen's edge */
 .popover-panel {
   position: absolute;
-  top: calc(100% + 6px);
-  left: 0;
-  z-index: 30;
-  width: min(480px, calc(100vw - 24px));
+  top: calc(100% + var(--s-6));
+  right: 0;
+  z-index: var(--z-popover);
+  width: min(480px, calc(100vw - var(--s-24)));
   max-height: calc(100vh - 120px);
   overflow: auto;
-  padding: 12px 14px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  box-shadow: 0 10px 30px rgb(16 24 40 / 14%), var(--shadow);
+  padding: var(--s-12) var(--s-16);
+  background: var(--surface-raised);
+  color: var(--fg);
+  border: 1px solid var(--border-raised);
+  border-radius: var(--r-10);
+  box-shadow: var(--shadow-pop);
+  font-size: var(--text-13);
+  line-height: var(--lh-13);
   text-align: left;
   white-space: normal;
 }
 
-/* ------------------------------------------------------------------ the kit's Menu and OverflowMenu */
+/* ------------------------------------------------------------------ menus (the old .menu and the kit's Menu) */
+
+.menu a,
+.menu button {
+  padding: var(--s-6) var(--s-8);
+  border: 0;
+  border-radius: var(--r-6);
+  background: none;
+  color: var(--fg);
+  text-align: left;
+  cursor: pointer;
+}
+.menu a:hover,
+.menu button:hover {
+  background: var(--surface-hover);
+  text-decoration: none;
+}
+.menu-meta {
+  padding: var(--s-6) var(--s-8);
+  margin-bottom: var(--s-4);
+  border-bottom: 1px solid var(--border);
+  font-size: var(--text-12);
+  color: var(--fg-muted);
+}
+.menu-sep {
+  height: 1px;
+  margin: var(--s-4) 0;
+  background: var(--border);
+}
+/* Unread notifications in the bell menu. It sits next to .menu, whose links' background still wins over it, as
+   it did before the split. */
+.note-unread {
+  background: color-mix(in srgb, var(--accent-soft) 55%, transparent);
+}
 
 .ui-menu {
   display: flex;
@@ -86,6 +99,9 @@
 .ui-menu .menu-item .icon {
   color: var(--fg-muted);
 }
+.ui-menu .menu-item:hover .icon {
+  color: var(--fg-2);
+}
 .menu-label {
   flex: 1 1 auto;
   min-width: 0;
@@ -96,6 +112,9 @@
 .ui-menu .menu-item-danger,
 .ui-menu .menu-item-danger .icon {
   color: var(--danger-fg);
+}
+.ui-menu .menu-item-danger:hover {
+  background: var(--danger-bg);
 }
 .ui-menu .menu-item:disabled {
   color: var(--fg-muted);
@@ -113,6 +132,11 @@
   min-width: 200px;
   padding: var(--s-4);
 }
+@media (hover: none) {
+  .ui-menu .menu-item {
+    min-height: var(--h-touch);
+  }
+}
 
 /* ------------------------------------------------------------------ the kit's Dialog, Sheet and ConfirmDialog */
 
@@ -124,7 +148,7 @@
   padding: 0;
   color: var(--fg);
   background: var(--surface-raised);
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--border-raised);
   border-radius: var(--r-10);
   box-shadow: var(--shadow-overlay);
   overflow: hidden;
@@ -134,9 +158,6 @@
 }
 .dialog-680 {
   width: min(680px, calc(100vw - var(--s-32)));
-}
-.dialog::backdrop {
-  background: var(--scrim);
 }
 .dialog[open] {
   display: flex;
@@ -152,7 +173,7 @@
   display: flex;
   align-items: flex-start;
   gap: var(--s-12);
-  padding: var(--s-16) var(--s-16) var(--s-8);
+  padding: var(--s-16) var(--s-12) var(--s-8) var(--s-16);
 }
 .dialog-icon {
   flex: none;
@@ -167,6 +188,7 @@
 .dialog-heading {
   flex: 1 1 auto;
   min-width: 0;
+  padding-top: var(--s-2);
 }
 .dialog-title {
   margin: 0;
@@ -180,6 +202,8 @@
 }
 .dialog-close {
   flex: none;
+  width: 28px;
+  min-height: 28px;
 }
 .dialog-body {
   flex: 1 1 auto;
@@ -203,10 +227,17 @@
 }
 .dialog-foot {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--s-8);
   padding: var(--s-12) var(--s-16);
   border-top: 1px solid var(--border);
+}
+/* the hint takes the room the actions leave; one too long to fit beside them (an error) gets its own row above
+   them, so the buttons never stack */
+.dialog-hint {
+  flex: 1 1 auto;
+  min-width: 0;
 }
 .dialog-actions {
   display: flex;
@@ -214,17 +245,17 @@
   justify-content: flex-end;
   gap: var(--s-8);
 }
-/* the sheet: full width at the bottom of the screen */
+/* the sheet: a phone's secondary panels at the bottom of the screen (centred, 680 wide, on larger screens) */
 .dialog.sheet {
-  width: 100%;
-  max-width: 100%;
+  width: min(680px, calc(100vw - var(--s-32)));
   max-height: 90dvh;
-  margin: auto 0 0;
+  margin: auto auto 0;
   border-bottom: 0;
   border-radius: var(--r-10) var(--r-10) 0 0;
 }
 @media (max-width: 720px) {
-  .dialog {
+  .dialog,
+  .dialog.sheet {
     width: 100%;
     max-width: 100%;
     max-height: 90dvh;
@@ -232,8 +263,33 @@
     border-bottom: 0;
     border-radius: var(--r-10) var(--r-10) 0 0;
   }
+  .dialog-foot {
+    position: sticky;
+    bottom: 0;
+    background: var(--surface-raised);
+    padding-bottom: max(var(--s-12), env(safe-area-inset-bottom));
+  }
   .dialog-foot .btn {
-    min-height: 40px;
+    min-height: var(--h-touch);
+  }
+}
+@media (hover: none) {
+  .dialog-close {
+    width: var(--h-touch-sm);
+    min-height: var(--h-touch-sm);
+  }
+}
+/* touch screens: a keyboard hint ("Ctrl+Enter to save") goes and the actions take the footer. A hint that holds
+   an alert or a status (a send error, "Saving…") stays, and a footer goes only when nothing is left in it. */
+@media (hover: none) and (pointer: coarse) {
+  .dialog-hint:not(:has([role=alert], [role=status], .error-text)) {
+    display: none;
+  }
+  .dialog-actions {
+    flex: 1 1 auto;
+  }
+  .dialog-foot:not(:has(.dialog-actions > *, .dialog-hint [role=alert], .dialog-hint [role=status], .dialog-hint .error-text)) {
+    display: none;
   }
 }
 }

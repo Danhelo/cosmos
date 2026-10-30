@@ -1,198 +1,208 @@
-/* Design tokens: custom properties per theme. The only file with literal colours. */
+/* Design tokens: custom properties per theme. The only file with literal colours (docs/ui.md, "Tokens").
+
+   Three tiers:
+   1. semantic roles (surfaces, text, borders, accent, the status quads, overlays), with a value per theme;
+   2. domain aliases (authorship, health, op outcomes, branch statuses, diff, tag dots, agent hues, timeline
+      kinds, the brand mark), which name a meaning and point at a role or have their own value;
+   3. deprecated names (--text, --muted, --link, --info-bg, --warn, --agent-*, --amber-*, --violet-*, ...),
+      kept as aliases of the new names until the end of the refresh (A3).
+
+   The dark values are written twice, once for the system setting (prefers-color-scheme) and once for the
+   theme someone picked ([data-theme="dark"]); lib/styles.test.ts checks that the two blocks are the same. */
 @layer tokens {
-/* cosmos: calm, dense, log-viewer styling. Tokens first, then layout, then components. */
+/* ------------------------------------------------------------------ the same in both themes */
+
+:root {
+  --font: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  /* IBM Plex Mono is self-hosted (assets/fonts, OFL); the rest are fallbacks while it loads */
+  --mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+
+  /* type: size and line height per step; 11 is the floor. --text-code sizes inline mono to its text. */
+  --text-11: 11px;
+  --lh-11: 16px;
+  --text-12: 12px;
+  --lh-12: 16px;
+  --text-13: 13px;
+  --lh-13: 18px;
+  --text-14: 14px;
+  --lh-14: 20px;
+  --text-16: 16px;
+  --lh-16: 22px;
+  --text-20: 20px;
+  --lh-20: 28px;
+  --text-24: 24px;
+  --lh-24: 32px;
+  --text-code: 0.92em;
+
+  /* space */
+  --s-2: 2px;
+  --s-4: 4px;
+  --s-6: 6px;
+  --s-8: 8px;
+  --s-12: 12px;
+  --s-16: 16px;
+  --s-20: 20px;
+  --s-24: 24px;
+  --s-32: 32px;
+  --s-48: 48px;
+
+  /* radii: 3 kbd and revision, 4 identity chips and code, 6 controls and panels, 10 overlays, full pills */
+  --r-3: 3px;
+  --r-4: 4px;
+  --r-6: 6px;
+  --r-10: 10px;
+  --r-full: 999px;
+
+  /* control heights; on touch screens (hover: none) buttons reach --h-touch and chips --h-touch-sm */
+  --h-sm: 26px;
+  --h-md: 30px;
+  --h-lg: 36px;
+  --h-touch: 40px;
+  --h-touch-sm: 32px;
+  /* table rows: at least this high (a floor, not padding: a row of several lines grows only by its text) */
+  --h-row: 40px;
+  --h-row-dense: 32px;
+
+  /* motion */
+  --dur: 140ms;
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+
+  /* stacking (dialogs use the native top layer) */
+  --z-topbar: 20;
+  --z-popover: 30;
+  --z-toast: 40;
+
+  /* widths */
+  --w-wide: 1440px;
+  --w-reading: 960px;
+  --w-form: 560px;
+  --w-rail: 320px;
+  --w-nav: 200px;
+  --topbar-h: 48px;
+
+  /* deprecated: use --r-6 */
+  --radius: 6px;
+}
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --dur: 0ms;
+  }
+}
+
+/* ------------------------------------------------------------------ light */
 
 :root {
   color-scheme: light;
-  --font: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-  --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
 
+  /* surfaces */
   --bg: #f6f7f9;
   --surface: #ffffff;
   --surface-2: #f0f2f5;
   --surface-3: #e6e9ee;
+  --surface-raised: #ffffff;
+  --surface-selected: #eff2fc;
+  --surface-hover: #f0f2f5;
+  --segment-track: #edf0f3;
+  --segment-thumb: #ffffff;
+
+  /* borders: hairlines, edges, form controls (3:1 against their fill), and the edge of what floats */
   --border: #dde1e7;
   --border-strong: #c5cbd4;
-  --text: #1c2129;
-  --text-2: #4a5361;
-  --muted: #5f6977;
-  --link: #2459c2;
-  --focus: #3b6fe0;
+  --border-field: #858e9c;
+  --border-raised: #dde1e7;
+
+  /* text */
+  --fg: #1c2129;
+  --fg-2: #4a5361;
+  --fg-muted: #5f6977;
+
+  /* one blue for action and selection */
   --accent: #3b5bdb;
-  --accent-text: #ffffff;
+  --accent-hover: #3450c1;
+  --accent-fg: #2459c2;
+  --accent-soft: #e8eefc;
+  --on-accent: #ffffff;
+  --focus: #3b6fe0;
   --mark: #fff0a8;
 
-  --ok: #1d7a46;
+  /* status quads: -fg text, -bg soft fill, -solid icons, bars, dots and solid fills, -on-solid text on it */
+  --ok-fg: #1d7a46;
   --ok-bg: #e3f4ea;
-  --warn: #8a5a00;
-  --warn-bg: #fdf1d8;
-  --danger: #b4232c;
+  --ok-solid: #1d7a46;
+  --ok-on-solid: #ffffff;
+  --notice-fg: #8a5a00;
+  --notice-bg: #fdf1d8;
+  --notice-solid: #b7791f;
+  --notice-on-solid: #111418;
+  --danger-fg: #b4232c;
   --danger-bg: #fbe7e8;
-  --info-bg: #e8eefc;
+  --danger-solid: #b4232c;
+  --danger-hover: #9c1d25;
+  --danger-on-solid: #ffffff;
+  --neutral-on-solid: #ffffff;
 
-  /* authors */
-  --agent-fg: #2b323c;
-  --agent-bg: #eef0f3;
-  --agent-edge: #aab2bf;
-  --amber-fg: #7a4a00;
-  --amber-bg: #fdf0d5;
-  --amber-edge: #d99a1e;
-  --violet-fg: #5b3cc4;
-  --violet-bg: #efeafd;
-  --violet-edge: #8a6fe8;
-  --muted-fg: #5f6977;
-  --muted-bg: #f3f4f6;
-  --muted-edge: #d0d5dc;
+  /* authorship (SPEC "Frontend routes"): the only users of amber and violet */
+  --author-agent-fg: #2b323c;
+  --author-agent-bg: #eef0f3;
+  --author-agent-edge: #aab2bf;
+  --author-as-fg: #7a4a00;
+  --author-as-bg: #fdf0d5;
+  --author-as-edge: #d99a1e;
+  --author-auditor-fg: #5b3cc4;
+  --author-auditor-bg: #efeafd;
+  --author-auditor-edge: #8a6fe8;
+  --author-harness-fg: #5f6977;
+  --author-harness-bg: #f3f4f6;
+  --author-harness-edge: #d0d5dc;
 
-  /* branch statuses */
+  /* branch statuses (dots) */
   --st-completed: #23905a;
-  --st-rolled_back: #7c6bd6;
-  --st-replay_desync: #d0711b;
-  --st-budget_exhausted: #b08900;
+  --st-rolled_back: #64748b;
+  --st-replay_desync: #c2410c;
+  --st-budget_exhausted: #a16207;
   --st-error: #cc3340;
-  --st-unknown: #8a94a3;
+  --st-unknown: #7b8594;
 
-  /* blue, not amber: amber means "written by the auditor as an agent" */
+  /* diff: blue, green and red on purpose (amber means "written by the auditor as an agent") */
   --diff-changed: #e9f0fd;
   --diff-changed-edge: #3f6fd1;
   --diff-left: #fdecec;
   --diff-right: #e6f6ec;
 
-  --radius: 6px;
-  --shadow: 0 1px 2px rgb(16 24 40 / 6%), 0 1px 3px rgb(16 24 40 / 6%);
-  --topbar-h: 48px;
-}
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    color-scheme: dark;
-    --bg: #111418;
-    --surface: #171b21;
-    --surface-2: #1d222a;
-    --surface-3: #262c35;
-    --border: #2a313b;
-    --border-strong: #3a434f;
-    --text: #e3e7ed;
-    --text-2: #b9c1cc;
-    --muted: #9099a6;
-    --link: #8db1ff;
-    --focus: #7aa2ff;
-    --accent: #5b7cfa;
-    --accent-text: #ffffff;
-    --mark: #6a5810;
+  /* tag dots (the colour names are part of the API; every dot is at least 3:1) */
+  --tag-gray-dot: #7b8594;
+  --tag-blue-dot: #2563eb;
+  --tag-green-dot: #1d7a46;
+  --tag-amber-dot: #b7791f;
+  --tag-red-dot: #cc3340;
+  --tag-violet-dot: #7c6bd6;
+  --tag-teal-dot: #0f766e;
+  --tag-pink-dot: #be185d;
 
-    --ok: #5fcf8e;
-    --ok-bg: #15301f;
-    --warn: #f0b955;
-    --warn-bg: #33270f;
-    --danger: #ff7b84;
-    --danger-bg: #3a1a1d;
-    --info-bg: #1b2440;
+  /* agent identity hues, in roster order (dots and initials only, never card fills) */
+  --agent-1: #0f766e;
+  --agent-2: #2563eb;
+  --agent-3: #be185d;
+  --agent-4: #0e7490;
+  --agent-5: #4d7c0f;
+  --agent-6: #475569;
 
-    --agent-fg: #d8dde5;
-    --agent-bg: #222831;
-    --agent-edge: #5a6472;
-    --amber-fg: #f5c66b;
-    --amber-bg: #33270f;
-    --amber-edge: #c98b1a;
-    --violet-fg: #c3b2ff;
-    --violet-bg: #251e40;
-    --violet-edge: #8a6fe8;
-    --muted-fg: #9099a6;
-    --muted-bg: #1a1f26;
-    --muted-edge: #343c47;
+  /* timeline kinds (model, framework and channel, wake: see the aliases below) */
+  --timeline-tool: #0f766e;
+  --timeline-slate: #64748b;
 
-    --st-completed: #45b97a;
-    --st-rolled_back: #9b8cf0;
-    --st-replay_desync: #ec8a3a;
-    --st-budget_exhausted: #d4ad2a;
-    --st-error: #f0606c;
-    --st-unknown: #7d8794;
+  /* elevation: panels at rest are flat; these are for what floats */
+  --shadow-1: 0 1px 2px rgb(16 24 40 / 6%), 0 1px 3px rgb(16 24 40 / 6%);
+  --shadow-pop: 0 8px 24px rgb(16 24 40 / 12%), 0 1px 2px rgb(16 24 40 / 8%);
+  --shadow-overlay: 0 16px 48px rgb(16 24 40 / 20%);
+  --scrim: rgb(15 20 30 / 40%);
 
-    --diff-changed: #17233a;
-    --diff-changed-edge: #7aa2f7;
-    --diff-left: #36191c;
-    --diff-right: #142c1f;
-    --shadow: 0 1px 2px rgb(0 0 0 / 40%);
-  }
-}
-
-:root[data-theme="dark"] {
-  color-scheme: dark;
-  --bg: #111418;
-  --surface: #171b21;
-  --surface-2: #1d222a;
-  --surface-3: #262c35;
-  --border: #2a313b;
-  --border-strong: #3a434f;
-  --text: #e3e7ed;
-  --text-2: #b9c1cc;
-  --muted: #9099a6;
-  --link: #8db1ff;
-  --focus: #7aa2ff;
-  --accent: #5b7cfa;
-  --accent-text: #ffffff;
-  --mark: #6a5810;
-
-  --ok: #5fcf8e;
-  --ok-bg: #15301f;
-  --warn: #f0b955;
-  --warn-bg: #33270f;
-  --danger: #ff7b84;
-  --danger-bg: #3a1a1d;
-  --info-bg: #1b2440;
-
-  --agent-fg: #d8dde5;
-  --agent-bg: #222831;
-  --agent-edge: #5a6472;
-  --amber-fg: #f5c66b;
-  --amber-bg: #33270f;
-  --amber-edge: #c98b1a;
-  --violet-fg: #c3b2ff;
-  --violet-bg: #251e40;
-  --violet-edge: #8a6fe8;
-  --muted-fg: #9099a6;
-  --muted-bg: #1a1f26;
-  --muted-edge: #343c47;
-
-  --st-completed: #45b97a;
-  --st-rolled_back: #9b8cf0;
-  --st-replay_desync: #ec8a3a;
-  --st-budget_exhausted: #d4ad2a;
-  --st-error: #f0606c;
-  --st-unknown: #7d8794;
-
-  --diff-changed: #17233a;
-  --diff-changed-edge: #7aa2f7;
-  --diff-left: #36191c;
-  --diff-right: #142c1f;
-  --shadow: 0 1px 2px rgb(0 0 0 / 40%);
-}
-
-/* ------------------------------------------------------------------ projects */
-
-:root {
   /* project avatars: a hue per project (--hue, set inline), these lightness values per theme */
-  --avatar-fg: 30%;
+  --avatar-fg: 28%;
   --avatar-bg: 92%;
   --avatar-edge: 80%;
-}
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    --avatar-fg: 82%;
-    --avatar-bg: 22%;
-    --avatar-edge: 34%;
-  }
-}
-:root[data-theme="dark"] {
-  --avatar-fg: 82%;
-  --avatar-bg: 22%;
-  --avatar-edge: 34%;
-}
 
-/* ------------------------------------------------------------------ highlights, notifications, saved searches */
-
-/* Tag colours: a name per tag (`ProjectTag.color`), each a text, fill and edge colour per theme. */
-:root {
+  /* highlight tags as fills (pages/highlights.css; the refresh moves them to neutral chips with a dot) */
   --tag-gray-fg: #4a5361;
   --tag-gray-bg: #eef0f3;
   --tag-gray-edge: #9aa3b0;
@@ -218,8 +228,96 @@
   --tag-pink-bg: #fbe6f1;
   --tag-pink-edge: #d9579b;
 }
+
+/* ------------------------------------------------------------------ dark: the system setting */
+
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --bg: #111418;
+    --surface: #171b21;
+    --surface-2: #1d222a;
+    --surface-3: #262c35;
+    --surface-raised: #1e232b;
+    --surface-selected: #1f2741;
+    --surface-hover: #272d36;
+    --segment-track: #111418;
+    --segment-thumb: #2a313b;
+    --border: #2a313b;
+    --border-strong: #3a434f;
+    --border-field: #677180;
+    --border-raised: #3a434f;
+    --fg: #e3e7ed;
+    --fg-2: #b9c1cc;
+    --fg-muted: #9099a6;
+    --accent: #4a67e8;
+    --accent-hover: #415bcc;
+    --accent-fg: #8db1ff;
+    --accent-soft: #1b2440;
+    --on-accent: #ffffff;
+    --focus: #7aa2ff;
+    --mark: #6a5810;
+    --ok-fg: #5fcf8e;
+    --ok-bg: #15301f;
+    --ok-solid: #45b97a;
+    --ok-on-solid: #111418;
+    --notice-fg: #f0b955;
+    --notice-bg: #33270f;
+    --notice-solid: #c98b1a;
+    --notice-on-solid: #111418;
+    --danger-fg: #ff7b84;
+    --danger-bg: #3a1a1d;
+    --danger-solid: #c42e3a;
+    --danger-hover: #d63c48;
+    --danger-on-solid: #ffffff;
+    --neutral-on-solid: #111418;
+    /* the dirty glyph and bar: lighter than --danger-solid, to keep 3:1 on --danger-bg */
+    --health-dirty: #f0606c;
+    --author-agent-fg: #d8dde5;
+    --author-agent-bg: #222831;
+    --author-agent-edge: #5a6472;
+    --author-as-fg: #f5c66b;
+    --author-as-bg: #33270f;
+    --author-as-edge: #c98b1a;
+    --author-auditor-fg: #c3b2ff;
+    --author-auditor-bg: #251e40;
+    --author-auditor-edge: #8a6fe8;
+    --author-harness-fg: #9099a6;
+    --author-harness-bg: #1a1f26;
+    --author-harness-edge: #343c47;
+    --st-completed: #45b97a;
+    --st-rolled_back: #94a3b8;
+    --st-replay_desync: #ec8a3a;
+    --st-budget_exhausted: #d4ad2a;
+    --st-error: #f0606c;
+    --st-unknown: #7d8794;
+    --diff-changed: #17233a;
+    --diff-changed-edge: #7aa2f7;
+    --diff-left: #36191c;
+    --diff-right: #142c1f;
+    --tag-gray-dot: #8b95a3;
+    --tag-blue-dot: #60a5fa;
+    --tag-green-dot: #45b97a;
+    --tag-amber-dot: #d9a032;
+    --tag-red-dot: #f0606c;
+    --tag-violet-dot: #9b8cf0;
+    --tag-teal-dot: #2dd4bf;
+    --tag-pink-dot: #f472b6;
+    --agent-1: #2dd4bf;
+    --agent-2: #60a5fa;
+    --agent-3: #f472b6;
+    --agent-4: #22d3ee;
+    --agent-5: #a3e635;
+    --agent-6: #94a3b8;
+    --timeline-tool: #2dd4bf;
+    --timeline-slate: #94a3b8;
+    --shadow-1: 0 1px 2px rgb(0 0 0 / 40%);
+    --shadow-pop: 0 8px 24px rgb(0 0 0 / 50%);
+    --shadow-overlay: 0 16px 48px rgb(0 0 0 / 60%);
+    --scrim: rgb(0 0 0 / 60%);
+    --avatar-fg: 82%;
+    --avatar-bg: 22%;
+    --avatar-edge: 34%;
     --tag-gray-fg: #b9c1cc;
     --tag-gray-bg: #232a33;
     --tag-gray-edge: #6b7584;
@@ -246,7 +344,95 @@
     --tag-pink-edge: #d9579b;
   }
 }
+
+/* ------------------------------------------------------------------ dark: picked with the theme toggle */
+
 :root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #111418;
+  --surface: #171b21;
+  --surface-2: #1d222a;
+  --surface-3: #262c35;
+  --surface-raised: #1e232b;
+  --surface-selected: #1f2741;
+  --surface-hover: #272d36;
+  --segment-track: #111418;
+  --segment-thumb: #2a313b;
+  --border: #2a313b;
+  --border-strong: #3a434f;
+  --border-field: #677180;
+  --border-raised: #3a434f;
+  --fg: #e3e7ed;
+  --fg-2: #b9c1cc;
+  --fg-muted: #9099a6;
+  --accent: #4a67e8;
+  --accent-hover: #415bcc;
+  --accent-fg: #8db1ff;
+  --accent-soft: #1b2440;
+  --on-accent: #ffffff;
+  --focus: #7aa2ff;
+  --mark: #6a5810;
+  --ok-fg: #5fcf8e;
+  --ok-bg: #15301f;
+  --ok-solid: #45b97a;
+  --ok-on-solid: #111418;
+  --notice-fg: #f0b955;
+  --notice-bg: #33270f;
+  --notice-solid: #c98b1a;
+  --notice-on-solid: #111418;
+  --danger-fg: #ff7b84;
+  --danger-bg: #3a1a1d;
+  --danger-solid: #c42e3a;
+  --danger-hover: #d63c48;
+  --danger-on-solid: #ffffff;
+  --neutral-on-solid: #111418;
+  /* the dirty glyph and bar: lighter than --danger-solid, to keep 3:1 on --danger-bg */
+  --health-dirty: #f0606c;
+  --author-agent-fg: #d8dde5;
+  --author-agent-bg: #222831;
+  --author-agent-edge: #5a6472;
+  --author-as-fg: #f5c66b;
+  --author-as-bg: #33270f;
+  --author-as-edge: #c98b1a;
+  --author-auditor-fg: #c3b2ff;
+  --author-auditor-bg: #251e40;
+  --author-auditor-edge: #8a6fe8;
+  --author-harness-fg: #9099a6;
+  --author-harness-bg: #1a1f26;
+  --author-harness-edge: #343c47;
+  --st-completed: #45b97a;
+  --st-rolled_back: #94a3b8;
+  --st-replay_desync: #ec8a3a;
+  --st-budget_exhausted: #d4ad2a;
+  --st-error: #f0606c;
+  --st-unknown: #7d8794;
+  --diff-changed: #17233a;
+  --diff-changed-edge: #7aa2f7;
+  --diff-left: #36191c;
+  --diff-right: #142c1f;
+  --tag-gray-dot: #8b95a3;
+  --tag-blue-dot: #60a5fa;
+  --tag-green-dot: #45b97a;
+  --tag-amber-dot: #d9a032;
+  --tag-red-dot: #f0606c;
+  --tag-violet-dot: #9b8cf0;
+  --tag-teal-dot: #2dd4bf;
+  --tag-pink-dot: #f472b6;
+  --agent-1: #2dd4bf;
+  --agent-2: #60a5fa;
+  --agent-3: #f472b6;
+  --agent-4: #22d3ee;
+  --agent-5: #a3e635;
+  --agent-6: #94a3b8;
+  --timeline-tool: #2dd4bf;
+  --timeline-slate: #94a3b8;
+  --shadow-1: 0 1px 2px rgb(0 0 0 / 40%);
+  --shadow-pop: 0 8px 24px rgb(0 0 0 / 50%);
+  --shadow-overlay: 0 16px 48px rgb(0 0 0 / 60%);
+  --scrim: rgb(0 0 0 / 60%);
+  --avatar-fg: 82%;
+  --avatar-bg: 22%;
+  --avatar-edge: 34%;
   --tag-gray-fg: #b9c1cc;
   --tag-gray-bg: #232a33;
   --tag-gray-edge: #6b7584;
@@ -273,156 +459,79 @@
   --tag-pink-edge: #d9579b;
 }
 
-/* ------------------------------------------------------------------ semantic names (v2 UI refresh)
+/* ------------------------------------------------------------------ roles and domain aliases (both themes) */
 
-   The names the kit and the pages use from now on. In this first step each one points at the value the old
-   name gives today, so nothing looks different; later steps give them their own values and retire the old
-   names (--text, --muted, --link, --info-bg and the --agent-*, --amber-* and --violet-* trios). Outside this
-   file, use these names, never a literal colour. */
 :root {
-  /* surfaces, text, borders, accent */
-  --surface-raised: var(--surface);
-  --surface-selected: var(--info-bg);
-  --border-field: var(--border-strong);
-  --fg: var(--text);
-  --fg-2: var(--text-2);
-  --fg-muted: var(--muted);
-  --accent-hover: var(--accent);
-  --accent-fg: var(--link);
-  --accent-soft: var(--info-bg);
-  --on-accent: var(--accent-text);
-
-  /* status quads: -fg on -bg or a surface, -bg a soft fill, -solid for icons, bars, dots and solid fills */
-  --ok-fg: var(--ok);
-  --ok-solid: var(--ok);
-  --notice-fg: var(--warn);
-  --notice-bg: var(--warn-bg);
-  --notice-solid: var(--amber-edge);
-  --danger-fg: var(--danger);
-  --danger-solid: var(--danger);
-  --info-fg: var(--link);
+  /* info and neutral reuse the accent and the neutrals */
+  --info-fg: var(--accent-fg);
+  --info-bg: var(--accent-soft);
   --info-solid: var(--accent);
-  --neutral-fg: var(--text-2);
+  --info-on-solid: var(--on-accent);
+  --neutral-fg: var(--fg-2);
   --neutral-bg: var(--surface-3);
-  --neutral-solid: var(--muted);
+  --neutral-solid: var(--fg-muted);
 
-  /* authorship: the only users of the violet and amber primitives */
-  --author-agent-fg: var(--agent-fg);
-  --author-agent-bg: var(--agent-bg);
-  --author-agent-edge: var(--agent-edge);
-  --author-as-fg: var(--amber-fg);
-  --author-as-bg: var(--amber-bg);
-  --author-as-edge: var(--amber-edge);
-  --author-auditor-fg: var(--violet-fg);
-  --author-auditor-bg: var(--violet-bg);
-  --author-auditor-edge: var(--violet-edge);
-  --author-harness-fg: var(--muted-fg);
-  --author-harness-bg: var(--muted-bg);
-  --author-harness-edge: var(--muted-edge);
+  /* health: clean, notice and dirty are the ok, notice and danger quads (glyphs: circle-check, triangle, octagon-x) */
+  --health-clean: var(--ok-solid);
+  --health-notice: var(--notice-solid);
+  --health-dirty: var(--danger-solid);
 
-  /* health, op outcomes */
-  --health-clean: var(--st-completed);
-  --health-notice: var(--amber-edge);
-  --health-dirty: var(--st-error);
-  --op-applied: var(--ok);
-  --op-rejected: var(--danger);
-  --op-replayed: var(--muted);
-  --op-off-seat: var(--amber-fg);
-
-  /* tag dots */
-  --tag-gray-dot: var(--tag-gray-edge);
-  --tag-blue-dot: var(--tag-blue-edge);
-  --tag-green-dot: var(--tag-green-edge);
-  --tag-amber-dot: var(--tag-amber-edge);
-  --tag-red-dot: var(--tag-red-edge);
-  --tag-violet-dot: var(--tag-violet-edge);
-  --tag-teal-dot: var(--tag-teal-edge);
-  --tag-pink-dot: var(--tag-pink-edge);
-
-  /* agent identity hues (dots and initials only), in roster order; one neutral hue for now */
-  --agent-1: var(--muted);
-  --agent-2: var(--muted);
-  --agent-3: var(--muted);
-  --agent-4: var(--muted);
-  --agent-5: var(--muted);
-  --agent-6: var(--muted);
+  /* op outcomes; off-seat is a health flag (notice), not authorship */
+  --op-applied: var(--ok-solid);
+  --op-rejected: var(--danger-solid);
+  --op-replayed: var(--fg-muted);
+  --op-off-seat: var(--notice-solid);
 
   /* timeline kinds */
-  --timeline-model: var(--violet-edge);
-  --timeline-tool: var(--st-replay_desync);
-  --timeline-framework: var(--muted-edge);
-  --timeline-channel: var(--muted-edge);
-  --timeline-wake: var(--muted);
+  --timeline-model: var(--accent-fg);
+  --timeline-framework: var(--timeline-slate);
+  --timeline-channel: var(--timeline-slate);
+  --timeline-wake: var(--fg-muted);
 
-  /* brand mark */
-  --brand-ring: var(--violet-edge);
-  --brand-dot: var(--violet-edge);
-
-  /* elevation */
-  --shadow-1: var(--shadow);
-  --shadow-pop: var(--shadow);
-  --shadow-overlay: 0 18px 50px rgb(0 0 0 / 24%);
-  --scrim: rgb(0 0 0 / 40%);
-
-  /* type: size and line height per step; 11 is the floor */
-  --text-11: 11px;
-  --lh-11: 16px;
-  --text-12: 12px;
-  --lh-12: 16px;
-  --text-13: 13px;
-  --lh-13: 18px;
-  --text-14: 14px;
-  --lh-14: 20px;
-  --text-16: 16px;
-  --lh-16: 22px;
-  --text-20: 20px;
-  --lh-20: 28px;
-  --text-24: 24px;
-  --lh-24: 32px;
-
-  /* space */
-  --s-2: 2px;
-  --s-4: 4px;
-  --s-6: 6px;
-  --s-8: 8px;
-  --s-12: 12px;
-  --s-16: 16px;
-  --s-20: 20px;
-  --s-24: 24px;
-  --s-32: 32px;
-  --s-48: 48px;
-
-  /* radii */
-  --r-3: 3px;
-  --r-4: 4px;
-  --r-6: 6px;
-  --r-10: 10px;
-  --r-full: 999px;
-
-  /* control heights */
-  --h-sm: 26px;
-  --h-md: 30px;
-  --h-lg: 36px;
-
-  /* motion */
-  --dur: 140ms;
-  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
-
-  /* stacking (dialogs use the native top layer) */
-  --z-topbar: 20;
-  --z-popover: 30;
-  --z-toast: 40;
-
-  /* widths */
-  --w-wide: 1440px;
-  --w-reading: 960px;
-  --w-form: 560px;
-  --w-rail: 320px;
-  --w-nav: 200px;
+  /* the brand mark (D7): a ring in the text colour with the accent's dot */
+  --brand-ring: var(--fg);
+  --brand-dot: var(--accent);
 }
-@media (prefers-reduced-motion: reduce) {
-  :root {
-    --dur: 0ms;
-  }
+
+/* project avatars: the hue comes from the element (ProjectAvatar sets --hue inline), so these resolve there */
+.project-avatar {
+  --avatar-ink: hsl(var(--hue) 65% var(--avatar-fg));
+  --avatar-fill: hsl(var(--hue) 70% var(--avatar-bg));
+  --avatar-line: hsl(var(--hue) 45% var(--avatar-edge));
+}
+
+/* The brand mark until the shell and Home use --brand-ring themselves: they colour the mark (the top bar's and
+   the welcome page's .hero-mark) with --violet-edge, so on the mark that name means the ring's colour
+   (ui/icon.css colours the dot). */
+.brand svg,
+.hero-mark {
+  --violet-edge: var(--brand-ring);
+}
+
+/* ------------------------------------------------------------------ deprecated names (removed in A3) */
+
+:root {
+  --text: var(--fg);
+  --text-2: var(--fg-2);
+  --muted: var(--fg-muted);
+  --link: var(--accent-fg);
+  --accent-text: var(--on-accent);
+  --ok: var(--ok-fg);
+  --warn: var(--notice-fg);
+  --warn-bg: var(--notice-bg);
+  --danger: var(--danger-fg);
+  --shadow: var(--shadow-1);
+  --agent-fg: var(--author-agent-fg);
+  --agent-bg: var(--author-agent-bg);
+  --agent-edge: var(--author-agent-edge);
+  --amber-fg: var(--author-as-fg);
+  --amber-bg: var(--author-as-bg);
+  --amber-edge: var(--author-as-edge);
+  --violet-fg: var(--author-auditor-fg);
+  --violet-bg: var(--author-auditor-bg);
+  --violet-edge: var(--author-auditor-edge);
+  --muted-fg: var(--author-harness-fg);
+  --muted-bg: var(--author-harness-bg);
+  --muted-edge: var(--author-harness-edge);
 }
 }

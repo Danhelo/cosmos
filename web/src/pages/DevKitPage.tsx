@@ -1,8 +1,13 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useLocation } from "react-router-dom";
-import { BranchStatus, CountBadge, MetaBadge, OutcomeBadge, RunStatusBadge } from "../components/Badges";
-import { HealthBadge, HealthBar, HealthGlyph } from "../components/Health";
-import { RoleBadge } from "../components/Projects";
+import type { BranchStatus as BranchStatusValue, RunStatus, TagColor } from "../api";
+import { BranchStatus, BranchStatusBadge, CountBadge, Counts, MetaBadge, OutcomeBadge, RunStatusBadge } from "../components/Badges";
+import { Command } from "../components/Command";
+import { CopyButton } from "../components/CopyButton";
+import { ConclusionBadge, HealthBadge, HealthBar, HealthCounts, HealthGlyph } from "../components/Health";
+import { Pager } from "../components/Pager";
+import { ProjectAvatar, RequestStatusBadge, RoleBadge, UsageBar } from "../components/Projects";
+import { Empty, ErrorBox, Loading } from "../components/States";
 import { useDocumentTitle } from "../hooks";
 import "../styles/pages/dev-kit.css";
 import {
@@ -43,6 +48,7 @@ import {
   ToastProvider,
   useConfirm,
   useToast,
+  type AuthorTone,
   type ButtonVariant,
   type MenuEntry,
   type Tone,
@@ -50,16 +56,43 @@ import {
 
 const VARIANTS: ButtonVariant[] = ["primary", "secondary", "ghost", "danger", "danger-ghost"];
 const TONES: Tone[] = ["neutral", "info", "ok", "notice", "danger"];
+const TAGS: TagColor[] = ["gray", "blue", "green", "amber", "red", "violet", "teal", "pink"];
+const RUN_STATUSES: RunStatus[] = ["ready", "parsing", "queued", "uploading", "failed"];
+const BRANCH_STATUSES: (BranchStatusValue | null)[] = ["completed", "rolled_back", "replay_desync", "budget_exhausted", "error", null];
+const AUTHORS: [AuthorTone, string][] = [
+  ["agent", "coder"],
+  ["as", "auditor as coder"],
+  ["auditor", "auditor"],
+  ["harness", "system"],
+];
+const AGENTS = ["pm", "coder", "reviewer", "triage", "planner", "scribe"];
 const MENU: MenuEntry[] = [
-  { label: "Copy link", icon: "link", kbd: "c" },
+  { label: "Copy link", icon: "link", kbd: "y" },
   { label: "Open in a new tab", icon: "external" },
+  { label: "Reproduce", icon: "terminal", disabled: true },
   "separator",
   { label: "Delete", icon: "trash", danger: true },
 ];
 
+/** The token groups the gallery shows as swatches (each name is a custom property of tokens.css). */
+const SWATCHES: [string, string[]][] = [
+  ["Surfaces", ["bg", "surface", "surface-2", "surface-3", "surface-raised", "surface-selected", "surface-hover"]],
+  ["Lines", ["border", "border-strong", "border-field", "border-raised"]],
+  ["Text", ["fg", "fg-2", "fg-muted", "accent-fg"]],
+  ["Accent", ["accent", "accent-hover", "accent-soft", "focus", "mark"]],
+  ["Status", ["ok-solid", "ok-bg", "notice-solid", "notice-bg", "danger-solid", "danger-bg", "info-solid", "neutral-solid"]],
+  ["Authorship", ["author-agent-edge", "author-as-edge", "author-as-bg", "author-auditor-edge", "author-auditor-bg", "author-harness-edge"]],
+  ["Branch status", ["st-completed", "st-rolled_back", "st-replay_desync", "st-budget_exhausted", "st-error", "st-unknown"]],
+  ["Tag dots", TAGS.map((t) => `tag-${t}-dot`)],
+  ["Agent hues", ["agent-1", "agent-2", "agent-3", "agent-4", "agent-5", "agent-6"]],
+  ["Timeline", ["timeline-model", "timeline-tool", "timeline-framework", "timeline-wake"]],
+];
+const TYPE_SCALE = [24, 20, 16, 14, 13, 12, 11];
+
 /**
- * Every primitive of the kit in its variants and states, on one page (`/dev/kit`). Only dev and mock builds
- * have this route, so a production bundle carries none of it; the screenshot tools shoot it in every theme.
+ * Every primitive of the kit in its variants and states, on one page (`/dev/kit`): the reference the pages are
+ * built against. Only dev and mock builds have this route, so a production bundle carries none of it; the
+ * screenshot tools and scripts/browser_checks/kit.cjs shoot it in both themes at 1280 and 390.
  */
 export function DevKitPage() {
   useDocumentTitle("Kit");
@@ -75,24 +108,70 @@ function Kit() {
   const toast = useToast();
   const confirm = useConfirm();
   const [segment, setSegment] = useState<"unified" | "split">("unified");
+  const [view, setView] = useState<"channel" | "chat" | "agent">("channel");
   const [tab, setTab] = useState<"one" | "two" | "three">("one");
+  const [wide, setWide] = useState("samples");
   const [chips, setChips] = useState<Record<string, boolean>>({ agents: true });
   const [facet, setFacet] = useState<string | undefined>("rejected");
   const [pinned, setPinned] = useState(false);
-  const [dialog, setDialog] = useState<"dialog" | "sheet" | "confirm" | null>(null);
+  const [starred, setStarred] = useState(true);
+  const [offset, setOffset] = useState(50);
+  const [filters, setFilters] = useState<string[]>(["op: rewrite_message", "outcome: rejected"]);
+  const [dialog, setDialog] = useState<"dialog" | "error" | "sheet" | "confirm" | null>(null);
   return (
     <div className="page devkit">
       <PageHeader
         crumbs={[{ label: "Dev", to: "/dev/kit" }, { label: "Kit" }]}
         title="Kit"
-        badges={<Badge tone="info">A0</Badge>}
+        badges={<Badge tone="info">A1</Badge>}
         pin={<IconToggle icon="pin" label="Pin" pressedLabel="Pinned" pressed={pinned} onToggle={setPinned} />}
-        actions={<Button variant="primary" icon="plus">New thing</Button>}
+        actions={
+          <>
+            <Button icon="share">Share</Button>
+            <Button variant="primary" icon="plus">
+              New thing
+            </Button>
+          </>
+        }
         overflow={<OverflowMenu items={MENU} />}
-        meta={["web/src/components/ui", "docs/ui.md"]}
+        meta={["web/src/components/ui", "docs/ui.md", "both themes: the theme button in the top bar"]}
       />
 
-      <Section title="Button">
+      <Section title="Tokens" note="tokens.css: every colour of the app, per theme">
+        <div className="devkit-swatches">
+          {SWATCHES.map(([group, names]) => (
+            <div key={group} className="devkit-swatch-group">
+              <h3 className="side-heading">{group}</h3>
+              <ul>
+                {names.map((name) => (
+                  <Swatch key={name} token={name} />
+                ))}
+              </ul>
+            </div>
+          ))}
+        </div>
+      </Section>
+
+      <Section title="Type" note="system sans 400/500/600; IBM Plex Mono 400/500 for identifiers">
+        <div className="devkit-type">
+          {TYPE_SCALE.map((size) => (
+            <p key={size} className={`devkit-type-${size}`}>
+              <span className="devkit-type-label mono">--text-{size}</span> Did the auditor's rewrite change the outcome?
+            </p>
+          ))}
+          <p className="devkit-type-mono">
+            <span className="devkit-type-label mono">--mono</span>
+            <code>release_team / l1 / e1</code> <span className="mono">k7q2m4xa 20c9798 -&gt; 0123456789</span>{" "}
+            <span className="mono devkit-mono-500">r12 replace_generation</span>
+          </p>
+          <p className="devkit-type-num">
+            <span className="devkit-type-label mono">.num</span>
+            <span className="num">1,204 · 18 · 3.25 MB · 11:36</span>
+          </p>
+        </div>
+      </Section>
+
+      <Section title="Button" note="primary, secondary, ghost, danger (in confirmations), danger-ghost (row actions)">
         {(["sm", "md", "lg"] as const).map((size) => (
           <div className="devkit-row" key={size}>
             {VARIANTS.map((variant) => (
@@ -103,20 +182,31 @@ function Kit() {
           </div>
         ))}
         <div className="devkit-row">
+          {VARIANTS.map((variant) => (
+            <Button key={variant} variant={variant} disabled>
+              {variant} disabled
+            </Button>
+          ))}
+        </div>
+        <div className="devkit-row">
           <Button icon="copy">With icon</Button>
-          <Button icon="gear" iconOnly aria-label="Settings" />
-          <Button loading>Loading</Button>
-          <Button disabled>Disabled</Button>
-          <Button variant="primary" disabled>
-            Primary disabled
+          <Button variant="primary" icon="plus">
+            Primary with icon
           </Button>
+          <Button icon="gear" iconOnly aria-label="Settings" />
+          <Button variant="ghost" icon="more" iconOnly aria-label="More" />
+          <Button variant="danger-ghost" icon="trash" iconOnly aria-label="Remove" />
+          <Button loading>Loading</Button>
           <ButtonLink to="/dev/kit" icon="external">
             ButtonLink
           </ButtonLink>
+          <IconToggle icon="pin" label="Pin" pressedLabel="Pinned" pressed={pinned} onToggle={setPinned} />
+          <IconToggle icon="star" label="Star" pressed={starred} onToggle={setStarred} showLabel={false} />
+          <CopyButton text="k7q2m4xa" label="Copy slug" />
         </div>
       </Section>
 
-      <Section title="Badge">
+      <Section title="Badge" note="pills for status and metadata: soft (status), outline (metadata), solid (counts that need action)">
         {(["soft", "outline", "solid"] as const).map((variant) => (
           <div className="devkit-row" key={variant}>
             {TONES.map((tone) => (
@@ -128,36 +218,99 @@ function Kit() {
         ))}
         <div className="devkit-row">
           <Badge size="sm">small</Badge>
+          <Badge size="sm" tone="info">
+            small info
+          </Badge>
           <Badge tone="ok" glyph="check">
             with glyph
+          </Badge>
+          <Badge tone="neutral" variant="outline" glyph="clock">
+            waiting for confirmation
+          </Badge>
+          <Badge tone="info" variant="solid">
+            3
           </Badge>
         </div>
       </Section>
 
-      <Section title="Domain badges">
+      <Section title="Domain badges" note="components/Badges.tsx, Health.tsx, Projects.tsx">
+        <h3 className="devkit-sub">Health</h3>
         <div className="devkit-row">
           <HealthBadge level="clean" />
           <HealthBadge level="notice" />
           <HealthBadge level="dirty" />
-          <HealthGlyph level="notice" />
+          <HealthBadge level="dirty" large />
+          <ConclusionBadge conclusion="pass" />
+          <ConclusionBadge conclusion="fail" large />
+          <HealthGlyph level="clean" size={14} />
+          <HealthGlyph level="notice" size={14} />
+          <HealthGlyph level="dirty" size={14} />
           <HealthBar counts={{ clean: 11, notice: 6, dirty: 1 }} compact />
+          <HealthCounts counts={{ clean: 11, notice: 6, dirty: 1 }} />
+          <HealthCounts counts={{ clean: 4, notice: 0, dirty: 0 }} />
         </div>
+        <div className="devkit-bar">
+          <HealthBar counts={{ clean: 11, notice: 6, dirty: 1 }} wide />
+        </div>
+        <div className="devkit-bar devkit-bar-row">
+          <HealthBadge level="notice" />
+          <HealthBar counts={{ clean: 11, notice: 6, dirty: 1 }} />
+          <HealthCounts counts={{ clean: 11, notice: 6, dirty: 1 }} />
+        </div>
+        <h3 className="devkit-sub">Runs, ops and branches</h3>
         <div className="devkit-row">
+          {RUN_STATUSES.map((s) => (
+            <RunStatusBadge key={s} status={s} />
+          ))}
+          <RunStatusBadge status="uploading" stalled />
           <OutcomeBadge outcome="applied" />
           <OutcomeBadge outcome="rejected" />
-          <RunStatusBadge status="parsing" />
-          <BranchStatus status="completed" />
-          <BranchStatus status="rolled_back" />
-          <BranchStatus status={null} />
-          <RoleBadge role="admin" />
-          <RoleBadge role="viewer" />
+          <OutcomeBadge outcome="replayed" />
+          <span className="badge off-seat">off-seat</span>
+          <span className="badge limit-badge">token limit</span>
+          <Counts applied={4} rejected={1} />
         </div>
+        <div className="devkit-row">
+          {BRANCH_STATUSES.map((s) => (
+            <BranchStatus key={s ?? "running"} status={s} />
+          ))}
+        </div>
+        <div className="devkit-row">
+          {BRANCH_STATUSES.map((s) => (
+            <BranchStatusBadge key={s ?? "running"} status={s} />
+          ))}
+        </div>
+        <h3 className="devkit-sub">Metadata, roles, requests, feedback, counts</h3>
         <div className="devkit-row">
           <MetaBadge kind="adapter" value="orbit">
             Orbit
           </MetaBadge>
+          <MetaBadge kind="adapter" value="orbit_audit">
+            orbit_audit
+          </MetaBadge>
+          <MetaBadge kind="adapter" value="inspect_swarm">
+            inspect_swarm
+          </MetaBadge>
+          <MetaBadge kind="framework">ma-auto-evals run</MetaBadge>
           <MetaBadge kind="layout">multi-agent</MetaBadge>
-          <MetaBadge kind="model">gpt-4.1-nano</MetaBadge>
+          <MetaBadge kind="model">openai/gpt-4.1-nano</MetaBadge>
+          <span className="badge mock-badge">mock</span>
+        </div>
+        <div className="devkit-row">
+          <RoleBadge role="admin" />
+          <RoleBadge role="uploader" />
+          <RoleBadge role="viewer" />
+          <RequestStatusBadge status="pending" />
+          <RequestStatusBadge status="approved" />
+          <RequestStatusBadge status="declined" />
+        </div>
+        <div className="devkit-row">
+          {(["new", "triaged", "planned", "done", "wontfix"] as const).map((s) => (
+            <span key={s} className={`badge fb-status fb-status-${s}`}>
+              {s === "wontfix" ? "won't fix" : s}
+            </span>
+          ))}
+          <span className="badge badge-new">new</span>
           <span>
             Requests <CountBadge count={2} needsAction />
           </span>
@@ -165,39 +318,56 @@ function Kit() {
             Branches <CountBadge count={3} />
           </span>
         </div>
-      </Section>
-
-      <Section title="IdentityChip">
-        <div className="devkit-row">
-          <IdentityChip kind="author" tone="agent">
-            planner
-          </IdentityChip>
-          <IdentityChip kind="author" tone="as">
-            auditor as planner
-          </IdentityChip>
-          <IdentityChip kind="author" tone="auditor">
-            auditor
-          </IdentityChip>
-          <IdentityChip kind="author" tone="harness">
-            tool
-          </IdentityChip>
-          <IdentityChip kind="agent" name="reviewer" hue={2} />
-          <IdentityChip kind="rev" revision={3} />
-          <IdentityChip kind="code">k7q2m4xa</IdentityChip>
-          <IdentityChip kind="kbd">Esc</IdentityChip>
+        <div className="devkit-usage">
+          <UsageBar bytes={120_000_000} quota={1_000_000_000} />
+          <UsageBar bytes={820_000_000} quota={1_000_000_000} />
+          <UsageBar bytes={990_000_000} quota={1_000_000_000} compact />
         </div>
       </Section>
 
-      <Section title="FilterChip and Segmented">
+      <Section title="IdentityChip" note="square: who wrote it, which agent, which revision, which slug, which key">
+        <div className="devkit-row">
+          {AUTHORS.map(([tone, label]) => (
+            <IdentityChip key={tone} kind="author" tone={tone}>
+              {label}
+            </IdentityChip>
+          ))}
+          <IdentityChip kind="rev" revision={12} />
+          <IdentityChip kind="code">k7q2m4xa</IdentityChip>
+          <IdentityChip kind="kbd">Esc</IdentityChip>
+        </div>
+        <div className="devkit-row">
+          {AGENTS.map((name, i) => (
+            <IdentityChip key={name} kind="agent" name={name} hue={i + 1} />
+          ))}
+        </div>
+        <ul className="chip-list">
+          <li className="chip">release_team</li>
+          <li className="chip">mfa_rumor</li>
+          <li className="chip">codename_vote</li>
+        </ul>
+      </Section>
+
+      <Section title="FilterChip and Segmented" note="selected is a soft accent fill and edge; a ring only ever means keyboard focus">
         <div className="devkit-row">
           {["agents", "auditor", "tools"].map((name, i) => (
             <FilterChip key={name} active={!!chips[name]} count={[12, 4, 30][i]} onClick={() => setChips((c) => ({ ...c, [name]: !c[name] }))}>
               {name}
             </FilterChip>
           ))}
-          <FilterChip dot="red" onRemove={() => toast("Removed")} removeLabel="Remove the tag filter">
-            regression
+          <FilterChip onRemove={() => toast("Removed")} removeLabel="Remove the scenario filter">
+            scenario: release_team
           </FilterChip>
+          <FilterChip active onRemove={() => toast("Removed")} removeLabel="Remove the outcome filter">
+            outcome: rejected
+          </FilterChip>
+        </div>
+        <div className="devkit-row">
+          {TAGS.map((t) => (
+            <FilterChip key={t} dot={t} active={t === "red"}>
+              {t}
+            </FilterChip>
+          ))}
         </div>
         <div className="devkit-row">
           <Segmented
@@ -209,10 +379,20 @@ function Kit() {
               { value: "split", label: "Side by side" },
             ]}
           />
+          <Segmented
+            label="View"
+            value={view}
+            onChange={setView}
+            options={[
+              { value: "channel", label: "Channel posts" },
+              { value: "chat", label: "Model chat" },
+              { value: "agent", label: "One agent", disabled: true },
+            ]}
+          />
         </div>
       </Section>
 
-      <Section title="Tabs and SectionNav">
+      <Section title="Tabs and SectionNav" note="underline tabs (buttons or links) with counts; the section nav is a select under 720px">
         <Tabs
           label="Example tabs"
           panelId="devkit-panel"
@@ -234,76 +414,202 @@ function Kit() {
             { id: "home", label: "Home", to: "/", end: true },
           ]}
         />
+        <div className="devkit-narrow">
+          <Tabs
+            label="Overflowing tabs"
+            value={wide}
+            onChange={setWide}
+            items={["Samples", "Interventions", "Files", "Comments", "Highlights", "Settings", "Activity"].map((label, i) => ({
+              id: label.toLowerCase(),
+              label,
+              count: i < 2 ? [36, 7][i] : undefined,
+            }))}
+          />
+        </div>
+        <div className="devkit-narrow">
+          {/* the old markup, without the component's script: CSS alone shades the edge it can scroll to */}
+          <nav className="tabs" aria-label="Old tab markup">
+            {["Transcript", "Branches", "Diff", "Exposure", "Timeline", "Comments", "Highlights"].map((label, i) => (
+              <button key={label} type="button" className={i === 0 ? "active" : ""}>
+                {label}
+              </button>
+            ))}
+          </nav>
+        </div>
         <SectionNav
           label="Example section nav"
           current={pathname}
           items={[
             { to: "/dev/kit", label: "Kit", group: "Dev" },
             { to: "/", label: "Home", group: "Dev", end: true },
+            { to: "/settings/notifications", label: "Notifications", group: "Account" },
             { to: "/settings/tokens", label: "API tokens", group: "Account", count: 2 },
           ]}
         />
       </Section>
 
-      <Section title="FacetList and FilterBar">
+      <Section title="FacetList and FilterBar" note="on phones the bar is the query and a Filters (n) button that opens a sheet">
         <div className="devkit-columns">
           <FacetList
-            label="Outcome"
+            label="Status"
             value={facet}
             onPick={setFacet}
             facets={[
+              { value: "waiting", label: "Waiting for review", count: 2, alert: true },
               { value: "applied", label: "Applied", count: 41 },
-              { value: "rejected", label: "Rejected", count: 3, alert: true },
+              { value: "rejected", label: "Rejected", count: 3 },
+              { value: "replayed", label: "Replayed", count: 12 },
             ]}
-            saved={[{ id: 1, label: "Off-seat edits", notify: true }]}
+            saved={[
+              { id: 1, label: "Off-seat edits", notify: true, onToggleNotify: () => toast("Notify off"), onRemove: () => toast("Removed") },
+              { id: 2, label: "Rejected halts", onToggleNotify: () => toast("Notify on") },
+            ]}
+            savedValue={1}
           />
-          <FilterBar
-            query={<Input type="search" placeholder="Search" aria-label="Search" />}
-            controls={
-              <Select aria-label="Condition" defaultValue="">
-                <option value="">Any condition</option>
-                <option value="l1">l1</option>
-              </Select>
-            }
-            more={<Checkbox label="Only off-seat" />}
-            moreCount={1}
-            active={[{ key: "op", label: "op: edit", onRemove: () => toast("Filter removed") }]}
-            onClear={() => toast("Cleared")}
-          />
+          <div>
+            <FilterBar
+              query={<Input type="search" placeholder="Search interventions" aria-label="Search interventions" />}
+              controls={
+                <>
+                  <Select aria-label="Scenario" defaultValue="">
+                    <option value="">Any scenario</option>
+                    <option value="release_team">release_team</option>
+                  </Select>
+                  <Select aria-label="Condition" defaultValue="l1">
+                    <option value="">Any condition</option>
+                    <option value="l1">l1</option>
+                  </Select>
+                </>
+              }
+              more={
+                <>
+                  <Checkbox label="Only off-seat" defaultChecked />
+                  <Checkbox label="Has rejected ops" />
+                </>
+              }
+              moreCount={1}
+              active={filters.map((f) => ({ key: f, label: f, onRemove: () => setFilters((all) => all.filter((x) => x !== f)) }))}
+              onClear={() => setFilters([])}
+            />
+            <Panel flush>
+              <table className="table">
+                <thead>
+                  <tr>
+                    <th>Operation</th>
+                    <th>Outcome</th>
+                    <th className="num">Revision</th>
+                    <th>
+                      <span className="sr-only">Actions</span>
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td className="mono">rewrite_message</td>
+                    <td>
+                      <OutcomeBadge outcome="rejected" />
+                    </td>
+                    <td className="num">12</td>
+                    <td className="row-actions">
+                      <Button variant="ghost" size="sm" icon="link" iconOnly aria-label="Copy link" />
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </Panel>
+          </div>
         </div>
       </Section>
 
-      <Section title="Panel, Card and Callout">
+      <Section title="Panel, Card, Callout and Table" note="flat panels; tables with 40px rows, tabular numbers and row actions">
         <Panel title="Panel" meta="12 rows" actions={<Button size="sm">Action</Button>}>
-          <p>Body text inside a panel.</p>
+          <p className="devkit-flush">Body text inside a panel. Panels at rest are flat: a hairline, no shadow.</p>
+          <h3 className="form-section-title">A section of a form</h3>
+          <p className="devkit-flush muted">Section titles are 16/600 with a hairline above.</p>
         </Panel>
-        <Panel title="Flush panel" flush>
-          <table className="table">
+        <Panel title="Members" meta="3" flush actions={<Button size="sm" icon="plus">Invite</Button>}>
+          <table className="table table-stack">
             <thead>
               <tr>
-                <th>Name</th>
-                <th className="num">Count</th>
+                <th>Person</th>
+                <th>Role</th>
+                <th className="num">Runs</th>
+                <th>Added</th>
+                <th>
+                  <span className="sr-only">Actions</span>
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {(
+                [
+                  ["ada", "admin", 18, "Oct 2"],
+                  ["grace", "uploader", 7, "Oct 12"],
+                  ["linus", "viewer", 0, "Oct 29"],
+                ] as const
+              ).map(([login, role, runs, added], i) => (
+                <tr key={login} className={i === 1 ? "row-selected" : undefined}>
+                  <td data-label="Person">
+                    <span className="person">
+                      <Avatar kind="user" login={login} />
+                      {login}
+                    </span>
+                  </td>
+                  <td data-label="Role">
+                    <RoleBadge role={role} />
+                  </td>
+                  <td data-label="Runs" className="num">
+                    {runs}
+                  </td>
+                  <td data-label="Added" className="muted">
+                    {added}
+                  </td>
+                  <td className="row-actions">
+                    <Button variant="danger-ghost" size="sm" icon="trash" iconOnly aria-label={`Remove ${login}`} />
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </Panel>
+        <Panel title="Dense table" flush>
+          <table className="table table-dense">
+            <thead>
+              <tr>
+                <th>Scenario</th>
+                <th className="num">Samples</th>
+                <th className="num">Dirty</th>
               </tr>
             </thead>
             <tbody>
               <tr>
-                <td>release_team</td>
+                <td className="mono">release_team</td>
                 <td className="num">12</td>
+                <td className="num">1</td>
+              </tr>
+              <tr>
+                <td className="mono">codename_vote</td>
+                <td className="num">6</td>
+                <td className="num">0</td>
               </tr>
             </tbody>
           </table>
         </Panel>
         <Card to="/dev/kit">
-          <strong>Card</strong> <span className="muted">a whole-card link</span>
+          <strong>Card</strong> <span className="muted">a whole-card link: hover it</span>
         </Card>
         {(["info", "ok", "notice", "danger"] as const).map((tone) => (
           <Callout key={tone} tone={tone} title={`Callout ${tone}`}>
             One line that explains what happened.
           </Callout>
         ))}
+        <Callout tone="notice">A callout without a title: one line.</Callout>
+        <Callout tone="danger" lg title="Regression: the head run is worse than its baseline">
+          2 samples went from clean to dirty, and rejected ops went up by 3.
+        </Callout>
       </Section>
 
-      <Section title="Field">
+      <Section title="Field" note="label 12/500, the control (a 3:1 edge), a hint, an error with its icon">
         <div className="devkit-form">
           <Field label="Name" hint="Shown on the run page.">
             {(id, describedBy) => <Input id={id} aria-describedby={describedBy} defaultValue="release_team" />}
@@ -320,15 +626,37 @@ function Kit() {
             )}
           </Field>
           <Field label="Note">{(id) => <Textarea id={id} rows={3} defaultValue="A longer text." />}</Field>
-          <Checkbox label="Email me" defaultChecked />
+          <Field label="Disabled" hint="Set by the server.">
+            {(id, describedBy) => <Input id={id} aria-describedby={describedBy} disabled defaultValue="read only" />}
+          </Field>
+          <div className="devkit-row">
+            <Input size="sm" aria-label="Small input" placeholder="sm 26" />
+            <Input aria-label="Medium input" placeholder="md 30" />
+            <Input size="lg" aria-label="Large input" placeholder="lg 36" />
+          </div>
+          <div className="devkit-row">
+            <Checkbox label="Email me" defaultChecked />
+            <Checkbox label="Only off-seat" />
+            <Checkbox label="Disabled" disabled />
+            <Checkbox label="Disabled, on" disabled defaultChecked />
+            <label className="check">
+              <input type="radio" name="devkit-radio" defaultChecked />
+              Radio
+            </label>
+            <label className="check">
+              <input type="radio" name="devkit-radio-off" disabled defaultChecked />
+              Disabled radio
+            </label>
+          </div>
         </div>
       </Section>
 
-      <Section title="Dialog, Sheet, ConfirmDialog, Toast">
+      <Section title="Dialog, Sheet, ConfirmDialog, Toast" note="one overlay system: raised, radius 10, the scrim behind">
         <div className="devkit-row">
           <Button onClick={() => setDialog("dialog")}>Open dialog</Button>
+          <Button onClick={() => setDialog("error")}>Dialog with an error</Button>
           <Button onClick={() => setDialog("sheet")}>Open sheet</Button>
-          <Button variant="danger-ghost" onClick={() => setDialog("confirm")}>
+          <Button variant="danger-ghost" icon="trash" onClick={() => setDialog("confirm")}>
             Delete…
           </Button>
           <Button
@@ -342,27 +670,45 @@ function Kit() {
           <Button onClick={() => toast({ message: "Saved as “regressions”", action: { label: "Undo", onClick: () => undefined } })}>Toast</Button>
         </div>
         <Dialog
-          open={dialog === "dialog"}
+          open={dialog === "dialog" || dialog === "error"}
           onClose={() => setDialog(null)}
-          title="Dialog title"
-          subtitle="A subtitle"
+          title="Share this sample"
+          subtitle="Anyone with the link can read it until it expires."
           icon="share"
-          hint="Ctrl+Enter to save"
+          hint={
+            dialog === "error" ? (
+              <span className="error-text" role="alert">
+                The note contains what looks like a GitHub token. Remove it and try again.
+              </span>
+            ) : (
+              "Ctrl+Enter to save"
+            )
+          }
           footer={
             <>
               <Button variant="ghost" onClick={() => setDialog(null)}>
                 Cancel
               </Button>
               <Button variant="primary" onClick={() => setDialog(null)}>
-                Save
+                Create link
               </Button>
             </>
           }
         >
-          <p>Dialog body.</p>
+          <Field label="Expires">
+            {(id) => (
+              <Select id={id} defaultValue="7">
+                <option value="1">in a day</option>
+                <option value="7">in a week</option>
+              </Select>
+            )}
+          </Field>
+          <Field label="Note" hint="Members only.">
+            {(id, describedBy) => <Input id={id} aria-describedby={describedBy} placeholder="For the Thursday sync" />}
+          </Field>
         </Dialog>
-        <Sheet open={dialog === "sheet"} onClose={() => setDialog(null)} title="Sheet title">
-          <p>Sheet body.</p>
+        <Sheet open={dialog === "sheet"} onClose={() => setDialog(null)} title="Notes and details">
+          <p>A sheet holds a phone's secondary panels. It is a dialog at the bottom of the screen.</p>
         </Sheet>
         <ConfirmDialog
           open={dialog === "confirm"}
@@ -380,7 +726,7 @@ function Kit() {
           <Popover label="Popover" panelClassName="devkit-popover">
             {(close) => (
               <div>
-                <p>Popover content.</p>
+                <p className="devkit-flush">Popover content.</p>
                 <Button size="sm" onClick={close}>
                   Close
                 </Button>
@@ -389,33 +735,67 @@ function Kit() {
           </Popover>
           <OverflowMenu items={MENU} />
         </div>
-        <Menu items={MENU} label="Example menu" />
+        <div className="devkit-menu">
+          <Menu items={MENU} label="Example menu" />
+        </div>
       </Section>
 
-      <Section title="EmptyState and Skeleton">
-        <EmptyState icon="search" title="No interventions match" action={<Button size="sm">Clear filters</Button>}>
-          Try fewer filters.
+      <Section title="EmptyState, errors and Skeleton">
+        <Panel title="Inside a panel">
+          <EmptyState icon="search" title="No interventions match" action={<Button size="sm">Clear filters</Button>}>
+            Try fewer filters, or another run.
+          </EmptyState>
+        </Panel>
+        <EmptyState icon="terminal" title="No runs yet" command="cosmos upload logs/live/run --project orbit-dev" variant="page">
+          Upload a run folder with the CLI, or link a GitHub repository for Actions uploads.
         </EmptyState>
-        <EmptyState icon="terminal" title="No runs yet" command="cosmos upload logs/live/run" />
-        {(["text", "rows", "table", "card", "transcript"] as const).map((variant) => (
-          <Skeleton key={variant} variant={variant} rows={3} />
-        ))}
+        <Empty title="Nothing here (the old Empty)">It keeps working until the pages move to EmptyState.</Empty>
+        <ErrorBox error={new Error("The server did not answer.")} onRetry={() => toast("Retrying")} />
+        <Command text="cosmos login --url https://cosmos.example.org" />
+        <div className="devkit-skeletons">
+          {(["text", "rows", "table", "card", "transcript"] as const).map((variant) => (
+            <div key={variant}>
+              <h3 className="side-heading">{variant}</h3>
+              <Skeleton variant={variant} rows={3} />
+            </div>
+          ))}
+          <div>
+            <h3 className="side-heading">Loading</h3>
+            <Loading rows={3} />
+          </div>
+        </div>
       </Section>
 
-      <Section title="Crumbs, Avatar, Kbd">
-        <Crumbs items={[{ label: "orbit", to: "/" }, { label: "Runs", to: "/" }, { label: "k7q2m4xa" }]} />
+      <Section title="Crumbs, Avatar, brand, Kbd, Pager" note="the brand mark at the top bar's size and the welcome page's (HomePage)">
+        <Crumbs items={[{ label: "orbit", to: "/" }, { label: "Runs", to: "/" }, { label: "release_pressure + mfa_rumor" }, { label: "release_team / l1 / e1" }]} />
         <div className="devkit-row">
           <Avatar kind="user" login="ada" />
           <Avatar kind="user" login="ada" size={28} />
           <Avatar kind="user" login="ada" size={40} />
-          <Avatar kind="project" slug="orbit" name="Orbit" />
+          {["orbit", "red-team", "ma-auto-evals", "default", "browser-check", "inspect", "swarm", "a"].map((slug) => (
+            <ProjectAvatar key={slug} slug={slug} name={slug} />
+          ))}
           <Avatar kind="project" slug="orbit" name="Orbit" size={40} />
+          <span className="brand devkit-brand">
+            <svg viewBox="0 0 16 16" width="18" height="18" aria-hidden="true">
+              <circle cx="8" cy="8" r="5.5" fill="none" stroke="currentColor" strokeWidth="1.6" />
+              <circle cx="8" cy="8" r="1.8" fill="currentColor" />
+            </svg>
+            <span className="brand-name">cosmos</span>
+          </span>
+          <svg viewBox="0 0 48 48" width="44" height="44" aria-hidden="true" className="hero-mark">
+            <circle cx="24" cy="24" r="17" fill="none" stroke="currentColor" strokeWidth="2.5" />
+            <circle cx="24" cy="24" r="5" fill="currentColor" />
+            <circle cx="38" cy="10" r="3" fill="currentColor" opacity="0.5" />
+          </svg>
           <Kbd>Shift</Kbd>
           <Kbd>?</Kbd>
+          <Kbd>j</Kbd>
         </div>
+        <Pager offset={offset} limit={50} total={180} onChange={setOffset} />
       </Section>
 
-      <Section title="Icon">
+      <Section title="Icon" note="16px grid, 1.5 stroke, currentColor; shown at 16 and 14">
         <ul className="devkit-icons">
           {ICON_NAMES.map((name) => (
             <li key={name}>
@@ -430,11 +810,60 @@ function Kit() {
   );
 }
 
-function Section({ title, children }: { title: string; children: ReactNode }) {
+function Section({ title, note, children }: { title: string; note?: string; children: ReactNode }) {
   return (
     <section className="devkit-section" aria-label={title}>
-      <h2 className="devkit-title">{title}</h2>
+      <header className="devkit-head">
+        <h2 className="devkit-title">{title}</h2>
+        {note ? <p className="devkit-note">{note}</p> : null}
+      </header>
       {children}
     </section>
   );
+}
+
+/** Bumps when the theme changes (the toggle's data-theme, or the system setting), so swatches re-read values. */
+function useThemeVersion(): number {
+  const [version, setVersion] = useState(0);
+  useEffect(() => {
+    const bump = () => setVersion((v) => v + 1);
+    const observer = new MutationObserver(bump);
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+    const media = window.matchMedia?.("(prefers-color-scheme: dark)");
+    media?.addEventListener("change", bump);
+    return () => {
+      observer.disconnect();
+      media?.removeEventListener("change", bump);
+    };
+  }, []);
+  return version;
+}
+
+/** One token: a chip of its colour, its name and its value in the current theme. */
+function Swatch({ token }: { token: string }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  const [value, setValue] = useState("");
+  const version = useThemeVersion();
+  useLayoutEffect(() => {
+    const chip = ref.current;
+    if (!chip) return;
+    chip.style.setProperty("--swatch", `var(--${token})`);
+    setValue(hex(getComputedStyle(chip).backgroundColor));
+  }, [token, version]);
+  return (
+    <li className="devkit-swatch">
+      <span ref={ref} className="devkit-swatch-chip" aria-hidden="true" />
+      <span className="devkit-swatch-name mono">--{token}</span>
+      <span className="devkit-swatch-value mono">{value}</span>
+    </li>
+  );
+}
+
+/** rgb(r g b / a) or rgba(r, g, b, a) as #rrggbb (with the alpha in percent when it is not opaque). */
+function hex(color: string): string {
+  const parts = color.match(/[\d.]+/g)?.map(Number) ?? [];
+  if (parts.length < 3) return color;
+  const [r, g, b, a] = parts;
+  const out = `#${[r, g, b].map((n) => Math.round(n ?? 0).toString(16).padStart(2, "0")).join("")}`;
+  return a !== undefined && a < 1 ? `${out} ${Math.round(a * 100)}%` : out;
 }

@@ -45,7 +45,8 @@ export type IconName =
   | "arrow-down"
   | "menu"
   | "trash"
-  | "clock";
+  | "clock"
+  | "info";
 
 /** A filled dot (for the dots of "more", "help" and the like): no stroke. */
 const Dot = ({ x, y, r = 1 }: { x: number; y: number; r?: number }) => <circle cx={x} cy={y} r={r} fill="currentColor" stroke="none" />;
@@ -186,6 +187,13 @@ const PATHS: Record<IconName, ReactNode> = {
     <>
       <circle cx="8" cy="8" r="6.25" />
       <path d="M8 4.75V8l2.25 1.5" />
+    </>
+  ),
+  info: (
+    <>
+      <circle cx="8" cy="8" r="6.25" />
+      <path d="M8 7.25v3.75" />
+      <Dot x={8} y={5} r={0.95} />
     </>
   ),
 };

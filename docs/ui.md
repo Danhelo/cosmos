@@ -1,7 +1,7 @@
 # Web UI: tokens, kit and styles
 
 How the web app's styles are organised, and who owns what during the v2 UI refresh (SPEC.md, "v2: UI
-refresh"). The refresh fills in the sections marked *to come*.
+refresh"). The refresh fills in the section marked *to come*.
 
 ## Stylesheets and cascade layers
 
@@ -29,12 +29,75 @@ selector: move the rule to the right layer.
 
 ## Tokens
 
-*To come (A1, A2):* the semantic names, their values per theme, and the "one colour, one meaning" table.
-Until then the semantic names in `tokens.css` (`--fg`, `--fg-muted`, `--accent-fg`, `--surface-raised`, the
-status quads `--ok-*`, `--notice-*`, `--danger-*`, `--info-*`, `--neutral-*`, the authorship, health, op, tag,
-agent and timeline names, `--text-*`, `--s-*`, `--r-*`, `--h-*`, `--z-*`, `--w-*`) point at today's values.
-Use them in new CSS rather than the old names (`--text`, `--muted`, `--link`, `--info-bg`, `--agent-*`,
-`--amber-*`, `--violet-*`), which go away at the end of the refresh.
+`tokens.css` is the only file with literal colours. It has three tiers:
+
+1. **Semantic roles**, with a value per theme: surfaces, text, borders, the accent, the status quads and the
+   overlays. Use these.
+2. **Domain aliases**, which name a meaning: authorship (`--author-*`), health (`--health-*`), op outcomes
+   (`--op-*`), branch statuses (`--st-*`), the diff, tag dots (`--tag-*-dot`), agent hues (`--agent-1..6`),
+   timeline kinds (`--timeline-*`) and the brand mark (`--brand-ring`, `--brand-dot`). Most point at a role.
+3. **Deprecated names** (`--text`, `--text-2`, `--muted`, `--link`, `--accent-text`, `--ok`, `--warn`,
+   `--warn-bg`, `--danger`, `--shadow`, `--agent-*`, `--amber-*`, `--violet-*`, `--muted-*`), aliases of the new
+   names until the end of the refresh (A3). Do not use them in new CSS.
+
+The dark values are written twice, under `@media (prefers-color-scheme: dark)` for `:root:not([data-theme=
+"light"])` and under `:root[data-theme="dark"]` for the theme someone picked; `styles.test.ts` fails when the
+two blocks differ. Change both.
+
+| Role | Light | Dark | For |
+|---|---|---|---|
+| `--bg` | `#f6f7f9` | `#111418` | the page |
+| `--surface` / `-2` / `-3` | `#ffffff` `#f0f2f5` `#e6e9ee` | `#171b21` `#1d222a` `#262c35` | panels; hover, table heads, disabled; tracks, skeletons |
+| `--surface-raised` | `#ffffff` | `#1e232b` | dialogs, sheets, popovers, menus (with `--border-raised`) |
+| `--surface-selected` / `--surface-hover` | `#eff2fc` `#f0f2f5` | `#1f2741` `#272d36` | the selected row or item; hover on raised layers |
+| `--border` / `--border-strong` | `#dde1e7` `#c5cbd4` | `#2a313b` `#3a434f` | hairlines; buttons, chips |
+| `--border-field` | `#858e9c` | `#677180` | the edge of inputs, selects and textareas (3:1) |
+| `--fg` / `--fg-2` / `--fg-muted` | `#1c2129` `#4a5361` `#5f6977` | `#e3e7ed` `#b9c1cc` `#9099a6` | text; secondary text; metadata (4.5:1 on every surface) |
+| `--accent` / `--accent-hover` | `#3b5bdb` `#3450c1` | `#4a67e8` `#415bcc` | primary buttons, selection edges; hover darkens |
+| `--accent-fg` / `--accent-soft` | `#2459c2` `#e8eefc` | `#8db1ff` `#1b2440` | links and selected text; selected fills |
+| `--focus` | `#3b6fe0` | `#7aa2ff` | the 2px focus outline |
+| `--ok-*`, `--notice-*`, `--danger-*` | `fg` `bg` `solid` `on-solid` | | status: text, soft fill, solid fill, text on the solid fill |
+| `--info-*`, `--neutral-*` | aliases | | info is the accent; neutral is the grey of `--fg-muted` |
+| `--shadow-1` / `-pop` / `-overlay` | | | cards on hover; popovers and menus; dialogs and sheets |
+| `--scrim` | `rgb(15 20 30 / 40%)` | `rgb(0 0 0 / 60%)` | every dialog's `::backdrop` (one rule, `ui/overlay.css`) |
+
+Notice solid fills take dark text (`--notice-on-solid`, 5:1): white on amber is 3.6:1.
+
+**One colour, one meaning.**
+
+| Colour | Means | Never |
+|---|---|---|
+| accent (blue) | an action, a link, the current selection | a status |
+| ok (green) | clean, applied, approved, done | decoration |
+| notice (amber) | needs a look: notice health, stalled, pending, off-seat, a limit | a label for metadata |
+| danger (red) | dirty, failed, rejected, destructive actions | emphasis |
+| neutral (grey) | metadata: adapters, layouts, models, roles, mock, triaged, won't fix | a state that needs action |
+| amber and violet edges | authorship only: the auditor writing as an agent, the auditor | anything else |
+| tag dots, agent hues | the colour someone gave a tag; telling agents apart | status |
+
+Metadata badges are neutral outlines; status badges are soft fills; solid badges are counts that need action.
+Selection is a soft accent fill with an accent edge, never a ring: a ring only ever means keyboard focus.
+
+**Type.** The system sans at 400, 500 and 600, and IBM Plex Mono 400 and 500 (self-hosted from
+`web/src/assets/fonts`, Latin subset, OFL licence in `OFL.txt`) for identifiers, code and keys. Sizes are
+`--text-11` to `--text-24` with matching `--lh-*` line heights (11/16, 12/16, 13/18, 14/20, 16/22, 20/28,
+24/32); the body is 14/20, tables and controls 13, the page title 20/600. `--text-code` (0.92em) sizes inline
+mono to its text. Numbers that line up (counts, sizes, durations) use `.num` (tabular figures). Plex has no
+bold: its Medium face also answers 600 and 700 and mono text has `font-synthesis-weight: none`, so the browser
+never draws a fake bold; identifiers in titles and in `<strong>` are mono 500.
+
+**Space and size.** Spacing is `--s-2` to `--s-48`; radii `--r-3`, `--r-4`, `--r-6`, `--r-10` (overlays) and
+`--r-full`; control heights `--h-sm` 26, `--h-md` 30, `--h-lg` 36, and under `(hover: none)` `--h-touch` 40 for
+buttons and `--h-touch-sm` 32 for small buttons, chips, segments and list items; table rows `--h-row` 40 and
+`--h-row-dense` 32 (floors, over 720px); widths `--w-wide` 1440, `--w-reading` 960,
+`--w-form` 560, `--w-rail` 320, `--w-nav` 200. Breakpoints are 480, 720 (phone layout, sheets) and 1100 only.
+
+**Brand.** The mark is a ring in `--fg` with a dot in `--accent` (`--brand-ring`, `--brand-dot`), in the top
+bar, the welcome page's larger mark (`.hero-mark`), the favicon (`web/index.html`, which follows the system
+theme) and the server's own pages.
+
+**Project avatars** take one of eight hues from the slug, none amber (30 to 60 degrees) or in the violet
+family (235 to 295), which mean authorship (`components/Projects.tsx`).
 
 ## The kit
 
@@ -48,21 +111,60 @@ Every primitive lives in `web/src/components/ui/` and is exported from `componen
 - **Overlays**: `Dialog`, `Sheet`, `ConfirmDialog`, `Popover`, `Menu`, `OverflowMenu`, `ToastProvider`,
   `useToast`, `useConfirm`
 
-The domain wrappers keep their files and names: `HealthBadge`, `HealthGlyph` and `HealthBar` (`compact`) in
+The domain wrappers keep their files and names: `HealthBadge`, `HealthGlyph` and `HealthBar` (it stretches to
+its container, in a row taking the room its neighbours leave; `wide` spans a panel at 8px; `compact` is 64px) in
 `components/Health.tsx`; `OutcomeBadge`, `RunStatusBadge`, `BranchStatus`, `MetaBadge` and `CountBadge` in
 `components/Badges.tsx`; `RoleBadge` and `ProjectAvatar` in `components/Projects.tsx`.
 
 Their props are a contract: after A0 they only grow. `/dev/kit` (in `npm run dev` and in mock builds) shows
 each one in its variants and states.
 
-Every primitive is styled in `ui/*.css` with the semantic token names, so B and C can adopt it now: the
-dialog and sheet, menus, toasts, filter chips, SectionNav (a list, or a native select under 720px), FacetList,
-FilterBar, PageHeader, Panel and Card, Callout, EmptyState and Skeleton. The kit's classes are its own
-(`dialog-*`, `filter-chip-*`, `section-nav-*`, ...), so styling them changes no page. Where a look is today's,
-the primitive borrows today's class: Button variants, Badge tones (`badge-new`, `outcome-*`, `badge-warn`; its
-soft, outline and solid variants look alike until A1), Callout tones (`notice`, `error-box`), MetaBadge
-(`adapter-*`, `layout-badge`, `model-badge`) and the author chips. A1 sets the final token values and looks,
-those classes included.
+Every primitive is styled in `ui/*.css` at its final look (A1). The old class names the pages still use
+(`.notice`, `.notice-ok`, `.notice-warn`, `.error-box`, `.empty`, `.field`, `.btn-danger`, `.menu`,
+`.popover-panel`, the badge classes) get the same look, so a page changes when its package moves it to the
+kit, not before it looks right; A3 removes them.
+
+What the kit adds for pages:
+
+- **Badge**: tones `neutral`, `info`, `ok`, `notice`, `danger`; variants `soft` (status), `outline`
+  (metadata) and `solid` (counts that need action); sizes `sm` and `md`.
+- **Button**: `primary`, `secondary`, `ghost`, `danger` (solid, for confirmations) and `danger-ghost` (row
+  actions: muted until hover). Disabled is one look for every variant, ghost and danger-ghost included (a
+  grey fill and edge, no opacity), so a disabled row action never reads as clickable. A disabled checkbox or
+  radio is drawn as a grey box with a muted mark in both themes.
+- **Field**: label, control, hint and error stacked (`.ui-field`); two fields in a row keep 16px apart.
+  `Input` and `Select` take `size="sm" | "lg"`.
+- **FilterBar**: on a wide screen a "Filters" label, the query, up to four controls, "More filters (n)" and
+  "Clear" at the row's end, with the active filters as removable FilterChips under it. Under 720px it is the
+  query and a "Filters (n)" button that opens a Sheet with the controls (`count` sets n when the caller knows
+  better than the active chips). `useMediaQuery(PHONE_QUERY)` is the same switch for pages.
+- **Tables** (CSS): `.table` rows are at least 40px (`.table-dense` 32): a cell height, which works as a floor,
+  with 9px of padding (5 dense), so a row of several lines grows only by its text. The floor is for wide
+  screens only: under 720px pages often turn rows into cards, where a cell's height would be its height, and
+  cells have 10px sides there (12 otherwise). `.num` cells are right-aligned and
+  tabular, `.row-selected` is the selected row, `.row-actions` is a last cell of ghost buttons that shows on
+  hover or focus (always on touch screens), and `.table-stack` turns rows into cards under 720px, each cell
+  labelled by its `data-label`.
+- **Forms** (CSS): `.form-section-title` (16/600 with a hairline above) separates the sections of a long form.
+- **Tag colours**: `FilterChip`'s `dot` draws `<span class="chip-dot tag-dot-<name>">`; use the same classes
+  for a tag's dot elsewhere.
+- **Overlays**: Dialog, Sheet and ConfirmDialog are raised (radius 10, `--shadow-overlay`) over the `--scrim`;
+  under 720px every dialog is a bottom sheet with a sticky footer of 40px buttons. A Sheet is 680 wide and
+  bottom-anchored on larger screens. The footer's `hint` is a keyboard hint ("Ctrl+Enter to save") or the
+  footer action's status or error, next to the button that caused it (on a phone the sheet's sticky footer is
+  where the person looks after pressing it). On touch screens a keyboard hint is hidden and the actions take
+  the footer; a hint that holds `role="alert"`, `role="status"` or `.error-text` stays, so give an error one of
+  them. A hint too long to sit beside the actions gets its own row above them.
+- **Menus**: when a Popover's panel holds a `role="menu"`, opening it moves focus to the first item (Escape
+  returns it to the button); with `menu` (OverflowMenu passes it) ArrowDown and ArrowUp on the button open it
+  at the first and the last item.
+- **FacetList**: `alert` marks a count that needs someone's action (items waiting for review) as a solid
+  accent count, like `CountBadge needsAction`; amber stays for notices.
+- **Tabs**: on overflow the component (`.ui-tabs`) fades the cut-off edge; the old `.tabs` markup (no script)
+  gets a CSS-only shade there instead (covers that scroll with the tabs over shades fixed at the edges), which
+  assumes the strip sits on `--bg` (`--tabs-bg`; inside `.panel`, `.card` and `.table-wrap` it is `--surface`,
+  inside dialogs, popovers and menus `--surface-raised`; set `--tabs-bg` elsewhere). Under 720px tabs have 6px
+  sides and no gap, so five fit at 390.
 
 Two details of the contract:
 
@@ -75,10 +177,38 @@ Two details of the contract:
 
 ## Checks
 
-- `web/src/lib/styles.test.ts` prints, per rule and file, the places that break the refresh's style rules,
-  and fails on a new literal colour outside `tokens.css`. It becomes strict file by file during the refresh.
+- `web/src/lib/styles.test.ts` checks the style rules: literal colours only in `tokens.css`; no
+  `--violet-*` or `--amber-*` outside it; `--author-*` only in the authorship files; font sizes only
+  `--text-*`; weights 400, 500 and 600; radii `--r-*`, `0` or `50%`; spacing `--s-*`, `0`, `auto`, a 1px
+  hairline, or `calc()`, `min()` and `max()` of those; the three breakpoints; no `filter: brightness`, no
+  opacity on `:disabled`, one `::backdrop` rule; no `dangerouslySetInnerHTML`; inline styles only for values
+  from data (bar widths, a project's hue) and never a colour (the strings in a `style={{ }}` are scanned, and
+  the test checks that scanner on examples). In package A's files (`tokens.css`, `base.css`, `index.css`,
+  `ui/*.css`, `pages/dev-kit.css`, `components/ui/*`, `main.tsx`, `lib/wrap.tsx` and the generic components)
+  a break fails the test. A `dangerouslySetInnerHTML` or a colour in an inline style fails it in every file.
+  Elsewhere the rules are warnings until A3: the test prints the count per rule and file, and fails only on a
+  new literal colour (against `BASELINE`). It also fails when the two dark token blocks differ or
+  `package.json`'s dependencies change. A font face's descriptors (`@font-face`) are not checked.
 - `scripts/browser_checks/{kit,shell,reading,contrast}.cjs` run inside `scripts/browser_check.cjs`, once per
-  configuration (light and dark, 1280 and 390).
+  configuration (light and dark, 1280 and 390), with the tour's page list in `ctx.pages`.
+  - `kit.cjs` checks that the server's build does not serve `/dev/kit`, then, when a mock build is there
+    (`npm run build:mock`, or `KIT_DIST`), serves it on a free loopback port and checks `/dev/kit`: no console
+    error and no request to another host, unique ids, the tabs, the section nav, no sideways scroll with each
+    dialog, sheet, popover and menu open, every dialog's radius, shadow and backdrop, Esc and focus return,
+    bottom sheets under 720px, the filter bar's sheet, a 2px focus outline on a button, link, tab, FilterChip
+    and menu item, the touch heights (buttons, chips, segments, facets and the saved searches' buttons), the
+    overflow menu from the keyboard (Enter, ArrowDown, Esc, ArrowUp), the toasts, and contrast with zero
+    failures. It saves `kit-<config>.png`.
+  - `contrast.cjs` audits text (4.5:1, 3:1 when large; disabled controls included; text hidden with
+    `aria-hidden` is decoration), field edges (3:1 against the fill and the background around; disabled fields
+    are exempt) and the health, status, chip and tag graphics (3:1). At 1280 in both themes it audits the
+    pages of the contrast list and writes `contrast-<config>.txt` (page › kind › selector › ratio): warnings
+    until A3.
+- The server writes a few pages itself (the share link's 404, sign-in and access pages, the OAuth error page).
+  `src/cosmos/page_style.py` gives them the app's colours per theme, the brand and the EmptyState layout,
+  all inline, and each ends with its one next step as a button (`page_style.button`; `html_page(...,
+  action=)` in `api/auth.py`); a page with a list is left-aligned. `tests/test_page_style.py` checks the
+  colours against `tokens.css`, the action buttons and that nothing is fetched.
 
 ## Ownership during the refresh
 

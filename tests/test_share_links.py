@@ -913,7 +913,9 @@ def test_shared_page_and_headers(world: World):
     for closed in (world.anon.get(f"/s/{revoked['token']}"), world.anon.get("/s/css_aaaaaaaa_" + "b" * 32)):
         assert closed.status_code == 404 and GONE in closed.text
         assert closed.headers["content-type"].startswith("text/html")
-        assert "<a " not in closed.text and "<script" not in closed.text
+        # nothing about what was shared: the only links are the brand (home) and "Sign in to cosmos"
+        assert re.findall(r'<a [^>]*href="([^"]*)"', closed.text) == ["/", "/auth/login?next=/"]
+        assert "<script" not in closed.text
         for name, value in SHARED_HEADERS.items():
             assert closed.headers[name] == value
     gone_api = shared(world, "nope", "/runs/x")
