@@ -36,7 +36,12 @@ export function NotificationRow({ item, onOpen, project = false }: { item: AppNo
       <span className="note-icon" aria-hidden="true" />
       <span className="note-text">
         <span className="note-title">{d.title}</span>
-        {d.where ? <span className="note-where mono">{d.where}</span> : null}
+        {d.where ? (
+          <span className="note-where mono">
+            {/* lines break between the parts of a place, never inside one (`branch-1 #2`) */}
+            {d.where.split(/( · | \/ )/).map((part, i) => (i % 2 ? part : <span key={i}>{part}</span>))}
+          </span>
+        ) : null}
         {d.excerpt ? <span className="note-excerpt">{d.excerpt}</span> : null}
       </span>
       <span className="note-meta">

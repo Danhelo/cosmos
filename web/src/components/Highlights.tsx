@@ -274,6 +274,11 @@ export function HighlightCard({ item, vocabulary, onOpen, onEdit, onChanged, com
 
 export type HighlightDraft = Omit<HighlightCreate, "tags" | "note"> & { place: string };
 
+/** What the API takes from a draft: everything but `place`, which only the dialog shows. */
+function createBody({ sample_id, branch_key, seq_from, seq_to, quote, quote_start, quote_end }: HighlightDraft): HighlightCreate {
+  return { sample_id, branch_key, seq_from, seq_to, quote, quote_start, quote_end };
+}
+
 /**
  * The modal that saves a new highlight (`draft`) or edits one (`editing`). Ctrl/Cmd+Enter saves, Escape
  * closes; focus goes back where it was.
@@ -307,7 +312,7 @@ export function HighlightDialog({ project, draft, editing, onClose, onSaved }: {
     setBusy(true);
     setError(undefined);
     try {
-      const saved = editing ? await api.patchHighlight(editing.id, { tags: chosen, note: note.trim() }) : await api.createHighlight({ ...draft!, tags: chosen, note: note.trim() });
+      const saved = editing ? await api.patchHighlight(editing.id, { tags: chosen, note: note.trim() }) : await api.createHighlight({ ...createBody(draft!), tags: chosen, note: note.trim() });
       forgetProjectTags(project);
       onSaved(saved);
     } catch (e) {

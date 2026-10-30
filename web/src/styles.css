@@ -4428,10 +4428,19 @@ mark.hl-mark {
   gap: 1px;
 }
 .save-search-form {
-  left: 0;
-  right: auto;
   gap: 10px;
   padding: 12px;
+}
+@media (max-width: 720px) {
+  /* the button can sit anywhere in the wrapped row: the form spans the screen below the header */
+  .save-search-form {
+    position: fixed;
+    top: auto;
+    left: 12px;
+    right: 12px;
+    width: auto;
+    margin-top: 6px;
+  }
 }
 .save-search-form .form-actions {
   margin-top: 0;
@@ -4636,7 +4645,12 @@ mark.hl-mark {
 .note-where {
   font-size: 11.5px;
   color: var(--muted);
-  overflow-wrap: anywhere;
+}
+.note-where > span {
+  white-space: nowrap;
+}
+.tag-intro code {
+  white-space: nowrap;
 }
 .note-excerpt {
   margin-top: 2px;
@@ -4721,6 +4735,17 @@ mark.hl-mark {
 /* search: filters, saved searches */
 .search-form {
   margin-bottom: 8px;
+}
+.search-box {
+  display: flex;
+  align-items: center;
+  gap: 8px 10px;
+  flex: 1 1 280px;
+  min-width: 0;
+}
+.search-box input {
+  flex: 1 1 auto;
+  min-width: 0;
 }
 .search-filters {
   margin-bottom: 10px;

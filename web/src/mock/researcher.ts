@@ -169,7 +169,12 @@ function checkTags(tags: string[] = []): string[] {
   return out;
 }
 
+const CREATE_KEYS = new Set(["sample_id", "branch_key", "seq_from", "seq_to", "quote", "quote_start", "quote_end", "tags", "note"]);
+
 export function createHighlight(body: HighlightCreate): Highlight {
+  // the API forbids other fields (pydantic extra="forbid"), so the mock does too
+  const extra = Object.keys(body).filter((k) => !CREATE_KEYS.has(k));
+  if (extra.length) fail(422, `${extra.join(", ")}: extra inputs are not permitted`);
   const message = messagesOf(body.sample_id, body.branch_key).find((m) => m.seq === body.seq_from);
   if (!message) fail(422, `message #${body.seq_from} is not on ${body.branch_key}`);
   const h = build({

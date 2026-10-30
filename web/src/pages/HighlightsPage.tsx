@@ -130,11 +130,13 @@ function Groups({ items, by, vocabulary, onEdit, onChanged }: { items: Highlight
                   onEdit={onEdit}
                   onChanged={onChanged}
                   context={
-                    <p className="hl-context small muted">
-                      <Link to={`/runs/${h.run_slug}`} className="mono">
-                        {h.run_name || h.run_slug}
-                      </Link>
-                    </p>
+                    by === "run" ? undefined : (
+                      <p className="hl-context small muted">
+                        <Link to={`/runs/${h.run_slug}`} className="mono">
+                          {h.run_name || h.run_slug}
+                        </Link>
+                      </p>
+                    )
                   }
                 />
               </li>

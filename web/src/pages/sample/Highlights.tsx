@@ -164,13 +164,14 @@ export function HighlightsBlock({ project, items, error, branchKey, kind, agent,
   const here = (items ?? []).filter((h) => inView(h, branchKey, kind, agent)).sort((a, b) => a.seq_from - b.seq_from || a.id - b.id);
   const elsewhere = (items ?? []).length - here.length;
   const ref = useRef<HTMLDetailsElement>(null);
-  // a new highlight opens the block (on phones it starts closed)
+  // a new highlight opens the block again on wide screens; on phones it stays closed (it sits above the
+  // transcript, and opening it would push the message just highlighted down)
   const count = here.length;
   const seen = useRef(count);
   useLayoutEffect(() => {
-    if (count > seen.current && ref.current) ref.current.open = true;
+    if (wide && count > seen.current && ref.current) ref.current.open = true;
     seen.current = count;
-  }, [count]);
+  }, [count, wide]);
   return (
     <details ref={ref} open={wide} key={`highlights-${wide}`} className="side-block hl-block" id="sample-highlights">
       <summary>

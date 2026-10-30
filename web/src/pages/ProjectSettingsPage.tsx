@@ -499,7 +499,7 @@ function TagsTab({ project, editor }: { project: ProjectDetail; editor: boolean 
       <h2 id="tags-heading" className="panel-title">
         Highlight tags
       </h2>
-      <p className="small muted">
+      <p className="small muted tag-intro">
         The project&apos;s vocabulary for highlights, such as <code>auditor-leak</code>, <code>realism-break</code>, <code>harness-bug</code> or <code>interesting</code>. Each tag
         gets a colour on the board and a description that heads its section in the Markdown export. People can still use other tags; they show in gray.
       </p>

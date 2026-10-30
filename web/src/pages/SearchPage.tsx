@@ -110,7 +110,7 @@ function SaveSearch({ project, query, onSaved }: { project: string; query: Searc
   return (
     <details className="save-search" ref={ref}>
       <summary className="btn btn-small">Save search</summary>
-      <form className="menu save-search-form" onSubmit={submit}>
+      <form className="save-search-form" onSubmit={submit}>
         <label className="form-row">
           <span className="form-label">Name</span>
           <input value={name} onChange={(e) => setName(e.target.value)} maxLength={100} required autoFocus />
@@ -274,22 +274,25 @@ export function SearchPage() {
           </button>
         </div>
       </div>
-      <form className="filters search-form" role="search" onSubmit={submit}>
-        <label htmlFor="search-q" className="sr-only">
-          Search query
-        </label>
-        <input
-          id="search-q"
-          type="search"
-          className="grow"
-          placeholder={events ? "Words in an op's reason, payload or text" : 'Words, "a phrase", -exclude'}
-          value={draft}
-          onChange={(e) => setDraft(e.target.value)}
-          autoFocus
-        />
-        <button type="submit" className="btn btn-primary btn-small">
-          Search
-        </button>
+      {/* the save form is its own form: forms must not nest */}
+      <div className="filters search-form">
+        <form className="search-box" role="search" onSubmit={submit}>
+          <label htmlFor="search-q" className="sr-only">
+            Search query
+          </label>
+          <input
+            id="search-q"
+            type="search"
+            className="grow"
+            placeholder={events ? "Words in an op's reason, payload or text" : 'Words, "a phrase", -exclude'}
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            autoFocus
+          />
+          <button type="submit" className="btn btn-primary btn-small">
+            Search
+          </button>
+        </form>
         {runnable(query) && !current ? <SaveSearch project={project} query={query} onSaved={saved.reload} /> : null}
         {current ? (
           <span className="small saved-as" role="status">
@@ -297,7 +300,7 @@ export function SearchPage() {
             {current.notify ? " · watching new runs" : ""}
           </span>
         ) : null}
-      </form>
+      </div>
       <SearchFilters query={query} onChange={apply} />
       <SavedSearches items={saved.data?.items ?? []} current={query} onChanged={saved.reload} />
       {!runnable(query) ? (
