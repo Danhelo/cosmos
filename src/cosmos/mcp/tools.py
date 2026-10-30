@@ -644,7 +644,7 @@ def get_messages(
     state = decode_cursor("get_messages", cursor)
     row, _run = get_sample(ctx.db, _sample_id(sample), ctx.caller)
     key = branch or default_branch(_branches(ctx, row))
-    get_branch(ctx.db, row, key)
+    get_branch(ctx.db, row, key, ctx.caller)
     samples_api.restore_messages(ctx.db, ctx.store, ctx.settings, row, required=True)
     query = samples_api.message_query(row, key, kind, agent)  # type: ignore[arg-type]
     if to_seq is not None:
@@ -697,7 +697,7 @@ def get_message(
     ctx: ToolContext, sample: int | str, branch: str, seq: int, offset: int = 0
 ) -> dict[str, Any]:
     row, _run = get_sample(ctx.db, _sample_id(sample), ctx.caller)
-    get_branch(ctx.db, row, branch)
+    get_branch(ctx.db, row, branch, ctx.caller)
     samples_api.restore_messages(ctx.db, ctx.store, ctx.settings, row, required=True)
     message = ctx.db.scalar(
         select(Message)
@@ -736,7 +736,7 @@ def get_message(
     output=obj("items", sample=INT, items=arr(BRANCH_OUT), default_branch=STR),
 )
 def get_branch_tree(ctx: ToolContext, sample: int | str) -> dict[str, Any]:
-    row, _run = get_sample(ctx.db, _sample_id(sample), ctx.caller)
+    row, _run = get_sample(ctx.db, _sample_id(sample), ctx.caller, whole=True)
     branches = _branches(ctx, row)
     counts = dict(
         ctx.db.execute(
@@ -1016,7 +1016,7 @@ def _to_depth(node: dict[str, Any], depth: int) -> dict[str, Any]:
 def get_timeline(
     ctx: ToolContext, sample: int | str, name: str | None = None, span: str | None = None
 ) -> dict[str, Any]:
-    row, _run = get_sample(ctx.db, _sample_id(sample), ctx.caller)
+    row, _run = get_sample(ctx.db, _sample_id(sample), ctx.caller, whole=True)
     timelines = [t for t in row.timelines or [] if isinstance(t, dict)]
     listed = [{"name": t.get("name"), "description": t.get("description")} for t in timelines]
     url = sample_url(ctx.settings, row.id, tab="timeline")

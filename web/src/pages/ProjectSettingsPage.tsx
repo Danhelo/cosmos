@@ -3,6 +3,7 @@ import { NavLink, useNavigate, useParams } from "react-router-dom";
 import { api, type GridKey, type GridSettings, type ProjectDetail, type ProjectMember, type Role } from "../api";
 import { Feedback, ReadOnly, useAction } from "../components/Forms";
 import { ProjectAvatar, RoleBadge, UsageBar } from "../components/Projects";
+import { LiveLinks } from "../components/ShareButton";
 import { Async, Empty } from "../components/States";
 import { useAsync, useDocumentTitle, useMe, useReloadMe } from "../hooks";
 import { GRID_KEYS, gridLabel } from "../lib/adapters";
@@ -16,6 +17,7 @@ const TABS = [
   { id: "members", label: "Members" },
   { id: "storage", label: "Storage" },
   { id: "health", label: "Health rules" },
+  { id: "sharing", label: "Sharing" },
 ] as const;
 type Tab = (typeof TABS)[number]["id"];
 
@@ -494,6 +496,99 @@ function StorageTab({ project, onSaved }: { project: ProjectDetail; onSaved: () 
   );
 }
 
+// --- sharing --------------------------------------------------------------------------------
+
+const MAX_SHARE_DAYS = 365;
+
+function SharingTab({ project, admin, onSaved }: { project: ProjectDetail; admin: boolean; onSaved: () => void }) {
+  const sharing = project.settings.sharing ?? { enabled: false, max_days: 30 };
+  const [enabled, setEnabled] = useState(sharing.enabled);
+  const [forever, setForever] = useState(sharing.max_days === null);
+  const [days, setDays] = useState(String(sharing.max_days ?? 30));
+  const [all, setAll] = useState(false);
+  const save = useAction();
+  const uploader = hasRole(project.role, "uploader");
+  const links = useAsync(
+    () => (uploader ? api.shareLinks({ project: project.slug, status: all ? "all" : "live" }) : Promise.resolve({ items: [] })),
+    [project.slug, uploader, all],
+  );
+  const parsed = Number(days);
+  const daysOk = forever || (Number.isInteger(parsed) && parsed >= 1 && parsed <= MAX_SHARE_DAYS);
+  const maxDays = forever ? null : parsed;
+  const changed = enabled !== sharing.enabled || (daysOk && maxDays !== sharing.max_days);
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!daysOk) return;
+    const ok = await save.run(() => api.patchProject(project.slug, { settings: { sharing: { enabled, max_days: maxDays } } }), enabled ? "Saved. Uploaders can share now." : "Saved. Share links are off.");
+    if (ok) {
+      onSaved();
+      links.reload();
+    }
+  };
+  return (
+    <>
+      <form className="panel form-panel" onSubmit={submit}>
+        <h2 className="panel-title">Share links</h2>
+        <p className="muted small">
+          Read-only links to one run, sample, branch or range of messages, for people without an account: a reviewer, a collaborator at another lab, a
+          paper&apos;s readers. A link reaches what it was made for and nothing else of the project. Uploaders and admins create them with the Share button;
+          their creator and project admins revoke them.
+        </p>
+        {!admin ? <ReadOnly>Only project admins change these settings.</ReadOnly> : null}
+        <fieldset disabled={!admin || save.busy} className="form-grid">
+          <label className="check form-row-wide">
+            <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
+            Allow share links in {project.name}
+          </label>
+          <label className="form-row">
+            <span className="form-label">Links expire within (days)</span>
+            <input value={forever ? "" : days} onChange={(e) => setDays(e.target.value.replace(/\D/g, ""))} inputMode="numeric" disabled={forever} placeholder="no limit" aria-invalid={!daysOk ? true : undefined} />
+          </label>
+          <label className="check form-row-wide">
+            <input type="checkbox" checked={forever} onChange={(e) => setForever(e.target.checked)} />
+            Also allow links that never expire
+          </label>
+          {!daysOk ? <p className="form-row-wide error-text small">Enter a number of days from 1 to {MAX_SHARE_DAYS}.</p> : null}
+        </fieldset>
+        <p className="small muted">
+          Turning sharing off closes every link at once; links that have not expired or been revoked open again if it is turned back on. The days count from
+          each link&apos;s creation and apply to the links already made: lowering them, or no longer allowing links that never expire, shortens those links
+          at once (older ones expire), and raising them again does not lengthen them.
+        </p>
+        {admin ? (
+          <div className="form-actions">
+            <button type="submit" className="btn btn-primary btn-small" disabled={!changed || !daysOk || save.busy}>
+              {save.busy ? "Saving…" : "Save changes"}
+            </button>
+            <Feedback error={save.error} done={save.done} />
+          </div>
+        ) : null}
+      </form>
+      {uploader ? (
+        <section className="panel" aria-labelledby="share-links-heading">
+          <h2 id="share-links-heading" className="panel-title">
+            {all ? "All links" : "Live links"}
+            {links.data ? <span className="tab-count">{links.data.items.length}</span> : null}
+            <label className="check push small">
+              <input type="checkbox" checked={all} onChange={(e) => setAll(e.target.checked)} />
+              Show expired and revoked
+            </label>
+          </h2>
+          <Async state={links} rows={3}>
+            {({ items }) =>
+              items.length ? (
+                <LiveLinks links={items} onChanged={links.reload} showTarget />
+              ) : (
+                <p className="muted small">{all ? "No links yet." : "No live links."} Share a run, sample or branch from its page.</p>
+              )
+            }
+          </Async>
+        </section>
+      ) : null}
+    </>
+  );
+}
+
 // --- page -----------------------------------------------------------------------------------
 
 /** On phones the tabs scroll sideways: bring the active one into view, without scrolling the page. */
@@ -545,6 +640,7 @@ export function ProjectSettingsPage() {
                 {tab === "members" ? <MembersTab project={p} admin={admin} /> : null}
                 {tab === "storage" ? <StorageTab project={p} onSaved={project.reload} /> : null}
                 {tab === "health" ? <HealthRulesTab project={p} admin={admin} /> : null}
+                {tab === "sharing" ? <SharingTab key={p.slug} project={p} admin={admin} onSaved={project.reload} /> : null}
               </div>
             </>
           );

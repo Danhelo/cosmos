@@ -52,6 +52,8 @@ class Settings(BaseSettings):
     installed there with Issues write; docs/specs/07-feedback.md)."""
     feedback_auto_issue: bool = False
     """Bug reports become GitHub issues as they arrive (with FEEDBACK_REPO and the App), not only by hand."""
+    share_rate_per_minute: int = Field(120, ge=1, le=100_000)
+    """Requests one IP address may make through share links per minute (per server process)."""
 
     storage: Literal["disk", "s3"] = "disk"
     blob_dir: Path = Path("/data/blobs")
@@ -142,6 +144,9 @@ class Settings(BaseSettings):
 
     def project_url(self, slug: str) -> str:
         return f"{self.public_url}/p/{slug}"
+
+    def share_url(self, token: str) -> str:
+        return f"{self.public_url}/s/{token}"
 
 
 def _normalise_url(url: str) -> str:

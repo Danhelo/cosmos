@@ -1,10 +1,10 @@
 import { useMemo, useState } from "react";
-import { Link } from "react-router-dom";
-import { api, type BranchEvents, type SampleDetail, type Timeline, type TimelineEventNode, type TimelineNode, type TimelineSpanNode } from "../../api";
+import { ScopedLink } from "../../components/ScopedLink";
+import type { BranchEvents, Reader, SampleDetail, Timeline, TimelineEventNode, TimelineNode, TimelineSpanNode } from "../../api";
 import { Counts } from "../../components/Badges";
 import { AuditorTurnCard, InterventionCard } from "../../components/EventCards";
 import { Async, Empty } from "../../components/States";
-import { useAsync } from "../../hooks";
+import { useAsync, useReader } from "../../hooks";
 import { branchHref, momentHref } from "../../lib/links";
 import { plural } from "../../lib/format";
 import { barOf, BRANCH_RECORD, eventCounts, eventLabel, firstMoment, flatLane, offsetLabel, opCounts, RecordIndex, timeRange } from "../../lib/timeline";
@@ -16,10 +16,10 @@ interface Ctx {
   branches: Set<string>;
 }
 
-async function load(sample: SampleDetail): Promise<{ timelines: Timeline[]; events: Record<string, BranchEvents> }> {
+async function load(sample: SampleDetail, reader: Reader): Promise<{ timelines: Timeline[]; events: Record<string, BranchEvents> }> {
   const [timelines, ...events] = await Promise.all([
-    api.timelines(sample.id),
-    ...sample.branches.map((b) => api.events(sample.id, b.key)),
+    reader.timelines(sample.id),
+    ...sample.branches.map((b) => reader.events(sample.id, b.key)),
   ]);
   return {
     timelines: timelines.items,
@@ -34,7 +34,8 @@ async function load(sample: SampleDetail): Promise<{ timelines: Timeline[]; even
  * The parser adds `info`: info events from sources no adapter reads, which no saved timeline holds.
  */
 export function TimelineTab({ sample }: { sample: SampleDetail }) {
-  const state = useAsync(() => load(sample), [sample.id]);
+  const reader = useReader();
+  const state = useAsync(() => load(sample, reader), [sample.id, reader]);
   return (
     <Async state={state} rows={8}>
       {(data) =>
@@ -132,9 +133,9 @@ function Lane({ span, ctx, unit }: { span: TimelineSpanNode; ctx: Ctx; unit: str
     <section className="timeline-lane" aria-label={span.name}>
       <header className="timeline-lane-head">
         {ctx.branches.has(span.id) ? (
-          <Link to={branchHref(ctx.sample.id, span.id)} className="mono">
+          <ScopedLink to={branchHref(ctx.sample.id, span.id)} className="mono">
             {span.name}
-          </Link>
+          </ScopedLink>
         ) : (
           <span className="mono">{span.name}</span>
         )}
@@ -186,9 +187,9 @@ function SpanRow({ span, ctx }: { span: TimelineSpanNode; ctx: Ctx }) {
       {open ? (
         <div className="timeline-body">
           {moment ? (
-            <Link className="small" to={momentHref(ctx.sample.id, moment.branch, moment.revision)}>
+            <ScopedLink className="small" to={momentHref(ctx.sample.id, moment.branch, moment.revision)}>
               Open in transcript{moment.revision !== null ? ` at r${moment.revision}` : ""}
-            </Link>
+            </ScopedLink>
           ) : null}
           {span.items.map((node, i) => (
             <Node key={node.type === "span" ? node.id : (node.uuid ?? i)} node={node} ctx={ctx} />
@@ -212,7 +213,7 @@ function EventRow({ event, ctx }: { event: TimelineEventNode; ctx: Ctx }) {
       {branch && ctx.branches.has(branch) ? (
         <>
           {" "}
-          <Link to={branchHref(ctx.sample.id, branch)}>open</Link>
+          <ScopedLink to={branchHref(ctx.sample.id, branch)}>open</ScopedLink>
         </>
       ) : null}
     </div>

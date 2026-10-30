@@ -23,6 +23,13 @@
 // Allow, the token exchange, a comment posted over MCP that shows "via <app>" on the run page, revoking the
 // app on Connected apps cuts its token off), checks that the agent pages do not scroll sideways on a phone,
 // and exits 1 on any console error, page error or failed API call.
+//
+// Share links: turns sharing on in the fixtures' project, creates a link to the rollback l1 sample (with
+// comments) and one to the rollback run (with files), and opens both logged out at 1280 and 390, light and
+// dark: the read-only view behind its banner, no header navigation, no comment box, and no link on the page
+// that leads outside what was shared. Creates and revokes a link through the Share dialog at both widths, and a
+// range link through the branch's dialog (which needs both message numbers and lists the new range link).
+// At the end it revokes the links, checks that they show the plain 404 page, and turns sharing off again.
 "use strict";
 
 const crypto = require("node:crypto");
@@ -106,7 +113,213 @@ async function discover(context) {
     inspect: inspect.slug,
     inspectSample: inspectDetail.samples[0].id,
     regressed,
+    rollSamples: rollDetail.samples.map((s) => s.id),
   };
+}
+
+const SAME_ORIGIN = { headers: { Origin: BASE } };
+const GONE = "This link is no longer available";
+
+/** Turns sharing on in the fixtures' project (the dev login is a site admin) and creates the two links the
+ * logged-out views open. The tokens stay in memory; they are never printed. */
+async function shareLinks(context, ids) {
+  const on = await context.request.patch(`${BASE}/api/projects/${ids.project}`, {
+    data: { settings: { sharing: { enabled: true, max_days: 30 } } },
+    ...SAME_ORIGIN,
+  });
+  if (!on.ok()) throw new Error(`turning sharing on -> ${on.status()}`);
+  const create = async (data) => {
+    const r = await context.request.post(`${BASE}/api/share-links`, { data: { ...data, note: "browser check" }, ...SAME_ORIGIN });
+    if (r.status() !== 201) throw new Error(`POST /api/share-links (${data.target_type}) -> ${r.status()}`);
+    const { id, token } = await r.json();
+    return { id, token };
+  };
+  return {
+    sample: await create({ target_type: "sample", target_id: String(ids.rollSample), include_comments: true }),
+    run: await create({ target_type: "run", target_id: ids.roll, include_files: true }),
+  };
+}
+
+/** Revokes the links, checks that they now show the plain 404 page, and turns sharing off again. */
+async function unshare(browser, ids) {
+  const context = await browser.newContext();
+  try {
+    await login(context);
+    for (const link of [ids.share.sample, ids.share.run]) {
+      const r = await context.request.delete(`${BASE}/api/share-links/${link.id}`, SAME_ORIGIN);
+      if (r.status() !== 204) problems.push(`revoking share link ${link.id} -> ${r.status()}`);
+    }
+    const page = await (await browser.newContext()).newPage();
+    const r = await page.goto(`${BASE}/s/${ids.share.sample.token}`);
+    const text = await page.textContent("body");
+    if (r.status() !== 404 || !text.includes(GONE)) problems.push(`a revoked link shows ${r.status()}, not the 404 page`);
+    await page.screenshot({ path: path.join(OUT, "shared-gone-light-1280.png") });
+    await page.context().close();
+    const off = await context.request.patch(`${BASE}/api/projects/${ids.project}`, {
+      data: { settings: { sharing: { enabled: false, max_days: 30 } } },
+      ...SAME_ORIGIN,
+    });
+    if (!off.ok()) problems.push(`turning sharing off -> ${off.status()}`);
+  } finally {
+    await context.close();
+  }
+}
+
+/** The links on the page that lead anywhere but the paths in `allowed` (each one itself or anything under
+ * it; a prefix ending in "/" anything that starts with it). Hash links resolve to the page itself. */
+async function linksOutside(page, allowed) {
+  return page.$$eval(
+    "a[href]",
+    (els, prefixes) =>
+      els
+        .map((a) => a.href)
+        .filter((href) => {
+          const url = new URL(href, location.href);
+          if (url.origin !== location.origin) return true;
+          return !prefixes.some((p) => (p.endsWith("/") ? url.pathname.startsWith(p) : url.pathname === p || url.pathname.startsWith(`${p}/`)));
+        }),
+    allowed,
+  );
+}
+
+/** A read-only shared page: the banner, no header navigation, no way to write, nothing out of scope. */
+async function readOnly(page, allowed, what) {
+  await page.locator(".shared-banner", { hasText: "read-only" }).waitFor({ timeout: 10000 });
+  if (await page.locator(".topbar a, .topbar nav, .switcher").count()) throw new Error(`${what}: the header has navigation`);
+  if (await page.locator("textarea, .share-button, form").count()) throw new Error(`${what}: a form, comment box or Share button`);
+  if (await page.getByRole("button", { name: /^(Comment on|Pin|Unpin)/ }).count()) throw new Error(`${what}: a comment or pin button`);
+  const outside = await linksOutside(page, allowed);
+  if (outside.length) throw new Error(`${what}: links outside the share: ${[...new Set(outside.map((h) => new URL(h).pathname))].join(", ")}`);
+  const wide = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  if (wide > 0) throw new Error(`${what}: scrolls sideways by ${wide}px`);
+}
+
+// A shared sample and a shared run, logged out, at this config's width and theme (see the header comment).
+async function sharedViews(browser, ids, timings, config) {
+  const { name, ...options } = config;
+  const t0 = Date.now();
+  const context = await browser.newContext(options);
+  try {
+    const page = await context.newPage();
+    watch(page, `${name}/shared`);
+    const base = `/s/${ids.share.sample.token}`;
+    const scope = `${base}/samples/${ids.rollSample}`;
+    const allowed = [base, scope];
+    await page.goto(`${BASE}${base}`);
+    await page.waitForURL((url) => url.pathname === scope, { timeout: 10000 });
+    await settle(page, "[id^=msg-]");
+    await readOnly(page, allowed, "shared sample");
+    await page.screenshot({ path: path.join(OUT, `shared-sample-${name}.png`) });
+    await page.screenshot({ path: path.join(OUT, `shared-sample-full-${name}.png`), fullPage: true });
+    if (config.viewport.width >= 1000) {
+      const panel = page.locator("#transcript-comments");
+      await panel.locator(".thread .comment").first().waitFor({ timeout: 10000 });
+      if (await panel.locator("img").count()) throw new Error("shared comments show avatars");
+      await readOnly(page, allowed, "shared comment panel");
+    } else {
+      const sheet = page.locator("dialog.comment-sheet");
+      await page.getByRole("button", { name: /^Comments/ }).click();
+      await sheet.locator(".thread .comment").first().waitFor({ timeout: 10000 });
+      await readOnly(page, allowed, "shared comment sheet");
+      await page.screenshot({ path: path.join(OUT, `shared-comments-sheet-${name}.png`) });
+      await page.keyboard.press("Escape");
+      await sheet.waitFor({ state: "hidden", timeout: 10000 });
+    }
+    if (name === "light-1280") {
+      for (const [tab, selector] of [["branches", ".react-flow__node"], ["diff", "main table, main .diff, main [class*=diff]"], ["timeline", ".timeline-lane .timeline-toggle"]]) {
+        await page.goto(`${BASE}${scope}?tab=${tab}`);
+        await settle(page, selector);
+        await readOnly(page, allowed, `shared ${tab} tab`);
+        await page.screenshot({ path: path.join(OUT, `shared-${tab}-${name}.png`) });
+      }
+    }
+
+    // The run link: the run page and its samples, the run's files, nothing else.
+    const runBase = `/s/${ids.share.run.token}`;
+    const runAllowed = [runBase, `${runBase}/runs/${ids.roll}`, ...ids.rollSamples.map((id) => `${runBase}/samples/${id}`), `/api/shared/${ids.share.run.token}/runs/${ids.roll}/files/`];
+    await page.goto(`${BASE}${runBase}`);
+    await page.waitForURL((url) => url.pathname === `${runBase}/runs/${ids.roll}`, { timeout: 10000 });
+    await settle(page, "main h1");
+    await page.locator(".grid-table .sample-chip, main .sample-chip").first().waitFor({ timeout: 10000 });
+    await readOnly(page, runAllowed, "shared run");
+    await page.screenshot({ path: path.join(OUT, `shared-run-${name}.png`), fullPage: true });
+    await page.locator(".sample-chip").first().click();
+    await page.waitForURL((url) => url.pathname.startsWith(`${runBase}/samples/`), { timeout: 10000 });
+    await settle(page, "[id^=msg-]");
+    await readOnly(page, runAllowed, "a sample of the shared run");
+    await page.close();
+
+    // Outside the scope: the app says so (on an unwatched page: those 404s are expected).
+    const outside = await context.newPage();
+    for (const url of [`${base}/runs/${ids.roll}`, `${base}/samples/${ids.mockSample}`, `${base}/p/${ids.project}`]) {
+      await outside.goto(`${BASE}${url}`);
+      await outside.getByRole("link", { name: /^(Open what was shared|Back to what was shared)$/ }).waitFor({ timeout: 10000 });
+      if (await outside.locator("[id^=msg-], .grid-table").count()) throw new Error(`the sample link shows ${url}`);
+    }
+    await outside.close();
+  } catch (err) {
+    for (const [i, open] of context.pages().entries()) {
+      await open.screenshot({ path: path.join(OUT, `sharedViews-failure-${name}-${i}.png`) }).catch(() => {});
+    }
+    throw err;
+  } finally {
+    await context.close();
+  }
+  timings[`sharedViews@${name}`] = Date.now() - t0;
+}
+
+// The Share dialog on the sample page (a member): create a link, see it once with its copy button, revoke it.
+async function shareDialog(page, ids, timings, name) {
+  const t0 = Date.now();
+  await page.goto(`${BASE}/samples/${ids.rollSample}?branch=branch-1`);
+  await settle(page, "[id^=msg-]");
+  await page.getByRole("button", { name: "Share", exact: true }).click();
+  const dialog = page.locator("dialog.share-dialog");
+  await dialog.locator("form.share-form").waitFor({ timeout: 10000 });
+  const box = await dialog.boundingBox();
+  const { width, height } = page.viewportSize();
+  if (!box || box.x < 0 || box.x + box.width > width + 0.5 || box.y + box.height > height + 0.5) {
+    throw new Error(`the Share dialog leaves the screen: ${JSON.stringify(box)}`);
+  }
+  await page.screenshot({ path: path.join(OUT, `share-dialog-${name}.png`) });
+  await dialog.getByLabel(/^Include comments/).check();
+  await dialog.getByRole("button", { name: "Create link" }).click();
+  const url = (await dialog.locator(".share-once .share-url").textContent()) ?? "";
+  const made = url.match(/\/s\/css_([a-z0-9]{8})_[a-z0-9]{32}$/);
+  if (!made) throw new Error("the Share dialog shows no link");
+  await dialog.getByRole("button", { name: "Copy link" }).waitFor({ timeout: 10000 });
+  await dialog.locator(".share-url").evaluate((el) => (el.textContent = el.textContent.replace(/_[a-z0-9]{32}$/, "_" + "•".repeat(32))));
+  await page.screenshot({ path: path.join(OUT, `share-created-${name}.png`) });
+  page.once("dialog", (d) => d.accept());
+  const revoke = dialog.getByRole("button", { name: `Revoke the link css_${made[1]}_…` });
+  await revoke.click();
+  await revoke.waitFor({ state: "detached", timeout: 10000 });
+  await dialog.getByRole("button", { name: "Done" }).click();
+  await dialog.waitFor({ state: "detached", timeout: 10000 });
+
+  // "Share branch" narrows a link to a range: it needs both message numbers, and the dialog then lists the
+  // new range link, so it can be revoked there.
+  await page.getByRole("button", { name: "Share branch" }).first().click();
+  await dialog.locator("form.share-form").waitFor({ timeout: 10000 });
+  await dialog.getByLabel("Only a range of messages").check();
+  const create = dialog.getByRole("button", { name: "Create link" });
+  await dialog.locator(".share-range-hint").waitFor({ timeout: 10000 });
+  if (await create.isEnabled()) throw new Error("the Share dialog creates a range with no message numbers");
+  await dialog.getByLabel("From #", { exact: true }).fill("2");
+  if (await create.isEnabled()) throw new Error("the Share dialog creates a range with one message number");
+  await page.screenshot({ path: path.join(OUT, `share-range-${name}.png`) });
+  await dialog.getByLabel("to #", { exact: true }).fill("5");
+  await create.click();
+  const rangeUrl = (await dialog.locator(".share-once .share-url").textContent()) ?? "";
+  const ranged = rangeUrl.match(/\/s\/css_([a-z0-9]{8})_[a-z0-9]{32}$/);
+  if (!ranged) throw new Error("the Share dialog shows no range link");
+  page.once("dialog", (d) => d.accept());
+  const revokeRange = dialog.getByRole("button", { name: `Revoke the link css_${ranged[1]}_…` });
+  await revokeRange.click({ timeout: 10000 });
+  await revokeRange.waitFor({ state: "detached", timeout: 10000 });
+  await dialog.getByRole("button", { name: "Done" }).click();
+  await dialog.waitFor({ state: "detached", timeout: 10000 });
+  timings[`shareDialog@${name}`] = Date.now() - t0;
 }
 
 /** The empty second project (the dev login is a site admin); a 409 means it exists already. */
@@ -161,6 +374,7 @@ function pages(ids) {
     ["project-health", `${p}/settings/health`, "section[aria-labelledby=flags-heading] table tbody tr"],
     ["runs-dirty", `${p}?health=dirty`, "table.table tbody tr .health-badge.health-dirty:visible"],
     ["compare-rollback", `/runs/${ids.roll}/compare`, ".verdict"],
+    ["project-sharing", `${p}/settings/sharing`, "section[aria-labelledby=share-links-heading] .share-link-list li"],
     ["project-new", "/projects/new", "main h1"],
     ["admin-projects", "/admin/projects", "main h1"],
     ["tokens", "/settings/tokens", "main h1"],
@@ -215,11 +429,16 @@ async function switcher(page, ids, timings, name) {
 // Phones: the projects pages do not scroll sideways.
 async function phoneProjects(page, ids) {
   const p = `/p/${ids.project}`;
-  for (const url of ["/", p, `${p}/settings`, `${p}/settings/repos`, `${p}/settings/members`, `${p}/settings/storage`, "/projects/new", "/admin/projects"]) {
+  for (const url of ["/", p, `${p}/settings`, `${p}/settings/repos`, `${p}/settings/members`, `${p}/settings/storage`, `${p}/settings/sharing`, "/projects/new", "/admin/projects"]) {
     await page.goto(`${BASE}${url}`);
     await settle(page, "main h1, main .empty-title, main table");
     const wide = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     if (wide > 0) throw new Error(`${url} scrolls sideways by ${wide}px`);
+    if (url.includes("/settings")) {
+      // the settings tabs scroll sideways; the open one is in view
+      const tab = await page.locator("nav.tabs a.active").boundingBox();
+      if (!tab || tab.x < 0 || tab.x + tab.width > page.viewportSize().width + 0.5) throw new Error(`${url}: the open tab is out of view`);
+    }
   }
   // The empty project's upload command wraps between its words, never inside `--project`.
   await page.goto(`${BASE}/p/${SECOND}`);
@@ -958,8 +1177,9 @@ async function phone(page, ids, timings, name) {
   const ids = await discover(setup);
   await secondProject(setup);
   ids.agent = await registerAgent(setup);
-  await setup.close();
   console.log("targets", JSON.stringify(ids));
+  ids.share = await shareLinks(setup, ids);
+  await setup.close();
 
   for (const config of CONFIGS) {
     const { name, ...options } = config;
@@ -980,9 +1200,9 @@ async function phone(page, ids, timings, name) {
     }
     // interactions() signs out, so it goes last
     const checks = {
-      "light-1280": [switcher, comments, chatOrder, swarm, healthShots, health, requestFlow, feedbackFlow, oauthConsent, interactions],
+      "light-1280": [switcher, comments, chatOrder, swarm, healthShots, health, requestFlow, feedbackFlow, shareDialog, oauthConsent, interactions],
       "dark-1280": [healthShots, feedbackLook, oauthConsent],
-      "light-390": [switcher, phoneProjects, phone, healthShots, healthPhone, requestFlow, feedbackFlow, phoneAgents, oauthConsent],
+      "light-390": [switcher, phoneProjects, phone, healthShots, healthPhone, requestFlow, feedbackFlow, shareDialog, phoneAgents, oauthConsent],
       "dark-390": [switcher, phone, healthShots, feedbackLook, phoneAgents, oauthConsent],
     };
     for (const check of checks[name] ?? []) {
@@ -994,13 +1214,19 @@ async function phone(page, ids, timings, name) {
       }
     }
     await context.close();
+    try {
+      await sharedViews(browser, ids, timings, config);
+    } catch (err) {
+      problems.push(`sharedViews@${name}: ${err.message.split("\n")[0]}`);
+    }
   }
+  await unshare(browser, ids);
   await browser.close();
 
   const slowest = Object.entries(timings).sort((a, b) => b[1] - a[1]).slice(0, 5);
   console.log("slowest (ms):", slowest.map(([k, v]) => `${k}=${v}`).join(", "));
   console.log(`${Object.keys(timings).length} page loads, ${problems.length} problem(s)`);
-  for (const p of problems) console.log("  PROBLEM", p);
+  for (const p of problems) console.log("  PROBLEM", p.replace(/css_[a-z0-9]{8}_[a-z0-9]{32}/g, "css_…"));
   process.exit(problems.length ? 1 : 0);
 })().catch((err) => {
   console.error(err);

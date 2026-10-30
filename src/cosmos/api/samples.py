@@ -105,7 +105,7 @@ def sample_detail(
 
 @router.get("/api/samples/{sample_id}/timelines")
 def sample_timelines(sample_id: int, caller: CallerDep, db: DbSession) -> dict:
-    sample, _run = get_sample(db, sample_id, caller)
+    sample, _run = get_sample(db, sample_id, caller, whole=True)
     return {"items": sample.timelines}
 
 
@@ -115,7 +115,7 @@ def sample_store_value(
 ) -> Response:
     """One value of the sample's Inspect store, read from its stored log: raw JSON, at most 1 MB, never one
     that matches a secret pattern."""
-    sample, _run = get_sample(db, sample_id, caller)
+    sample, _run = get_sample(db, sample_id, caller, whole=True)
     if key not in (sample.store_keys or []):
         raise HTTPException(404, f"store key {key!r} not found")
     stored = db.execute(
@@ -175,7 +175,7 @@ def branch_messages(
     limit: Annotated[int, Query(ge=1, le=MAX_MESSAGES)] = 500,
 ) -> dict:
     sample, _run = get_sample(db, sample_id, caller)
-    get_branch(db, sample, key)
+    get_branch(db, sample, key, caller)
     restore_messages(db, store, settings, sample, required=True)
     query = message_query(sample, key, kind, agent)
     total = db.scalar(select(func.count()).select_from(query.subquery()))
@@ -188,7 +188,7 @@ def branch_events(
     sample_id: int, key: str, caller: CallerDep, db: DbSession, include_replayed: bool = False
 ) -> dict:
     sample, _run = get_sample(db, sample_id, caller)
-    get_branch(db, sample, key)
+    get_branch(db, sample, key, caller)
     interventions = select(Intervention).where(
         Intervention.sample_fk == sample.id, Intervention.branch_key == key
     )
@@ -307,7 +307,7 @@ def branch_diff(
     if a is None:
         a = (branches[b].parent_key if b in branches else None) or "branch-0"
     for key in (a, b):
-        if key not in branches:
+        if key not in branches or not caller.reaches_branch(sample, key):
             raise HTTPException(404, f"branch {key} not found")
     restore_messages(db, store, settings, sample, required=True)
     left = db.scalars(message_query(sample, a, kind).order_by(Message.seq, Message.id)).all()

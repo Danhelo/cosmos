@@ -81,6 +81,15 @@ export interface ProjectSettings {
   health?: HealthRulesInput | null;
   /** GitHub issues made from feedback sent in this project name it. */
   feedback_share_slug?: boolean;
+  /** Share links; off until a project admin turns them on. */
+  sharing?: SharingSettings;
+}
+
+export interface SharingSettings {
+  /** Uploaders may create share links, and links open. */
+  enabled: boolean;
+  /** The longest a new link may live, in days (1 to 365); null: links may also never expire. */
+  max_days: number | null;
 }
 
 export interface ProjectDetail extends ProjectSummary {
@@ -670,6 +679,72 @@ export interface OAuthGrant {
   last_used_at: string | null;
 }
 
+export type ShareTarget = "run" | "sample" | "branch" | "range";
+export type ShareStatus = "live" | "expired" | "revoked";
+
+/** A share link as its project's members see it (never its token). */
+export interface ShareLink {
+  id: number;
+  project: string;
+  target_type: ShareTarget;
+  /** A run's slug, a sample's id, `<sample>:<branch>` or `<sample>:<branch>:<from>-<to>`. */
+  target_id: string;
+  run_slug: string;
+  run_name: string | null;
+  sample: { id: number; scenario: string; condition: string; epoch: number; sample_id: string } | null;
+  /** The token's first characters after `css_`, to tell links apart. */
+  prefix: string;
+  created_by: { login: string; avatar_url: string | null } | null;
+  created_at: string;
+  /** null: never expires. */
+  expires_at: string | null;
+  revoked_at: string | null;
+  include_comments: boolean;
+  include_files: boolean;
+  /** Visits, counted once per IP address an hour. */
+  views: number;
+  last_viewed_at: string | null;
+  /** For members only; visitors never see it. */
+  note: string | null;
+  status: ShareStatus;
+  /** The caller created it or is a project admin, and it is not revoked yet. */
+  can_revoke: boolean;
+}
+
+export interface ShareLinkCreate {
+  target_type: ShareTarget;
+  target_id: string;
+  /** Left out: 7 days (or the project's max_days, when shorter); null: never, where the project allows it. */
+  expires_in_days?: number | null;
+  include_comments?: boolean;
+  include_files?: boolean;
+  note?: string;
+}
+
+/** The 201 answer: the only time the token is shown. */
+export interface ShareLinkCreated extends ShareLink {
+  url: string;
+  token: string;
+}
+
+/** What a share link shows, for anyone holding it (`GET /api/shared/{token}`). */
+export interface SharedInfo {
+  target_type: ShareTarget;
+  target_id: string;
+  project: { name: string; grid: GridSettings | null };
+  expires_at: string | null;
+  created_at: string;
+  shared_by: string | null;
+  /** Run links only. */
+  run_slug: string | null;
+  sample_id: number | null;
+  /** Branch and range links. */
+  branch: string | null;
+  range: { from: number; to: number } | null;
+  include_comments: boolean;
+  include_files: boolean;
+}
+
 export interface ApiToken {
   id: number;
   name: string;
@@ -927,6 +1002,12 @@ export const api = {
   editComment: (id: number, body: string) => request<Comment>("PATCH", `/api/comments/${id}`, { body }),
   deleteComment: (id: number) => request<void>("DELETE", `/api/comments/${id}`),
 
+  shareLinks: (query: { project?: string; target_type?: ShareTarget; target_id?: string; status?: "live" | "all" }) =>
+    get<{ items: ShareLink[] }>("/api/share-links", query),
+  createShareLink: (body: ShareLinkCreate) => request<ShareLinkCreated>("POST", "/api/share-links", body),
+  revokeShareLink: (id: number) => request<void>("DELETE", `/api/share-links/${id}`),
+  sharedInfo: (token: string) => get<SharedInfo>(`/api/shared/${enc(token)}`),
+
   tokens: () => get<{ items: ApiToken[] }>("/api/tokens"),
   createToken: (name: string, scope: ApiToken["scope"], project?: string | null) =>
     request<ApiToken & { token: string }>("POST", "/api/tokens", { name, scope, project: project || undefined }),
@@ -960,11 +1041,42 @@ export const api = {
     request<AdminUser>("PATCH", `/api/admin/users/${id}`, body),
 };
 
+/** What the run and sample pages read: the API as a member (`api`), or what a share link shows. */
+export interface Reader {
+  run: (slug: string) => Promise<RunDetail>;
+  fileUrl: (slug: string, path: string) => string;
+  sample: (id: number | string) => Promise<SampleDetail>;
+  messages: (id: number | string, branch: string, query: Query) => Promise<Page<Message>>;
+  events: (id: number | string, branch: string, includeReplayed?: boolean) => Promise<BranchEvents>;
+  timelines: (id: number | string) => Promise<{ items: Timeline[] }>;
+  storeValue: (id: number | string, key: string) => Promise<unknown>;
+  diff: (id: number | string, query: Query) => Promise<DiffResult>;
+  comments: (query: Query) => Promise<{ items: Comment[] }>;
+}
+
+/** The same reads through a share link (`/api/shared/{token}/...`): only what the link shows answers. */
+export function sharedReader(token: string): Reader {
+  const base = `/api/shared/${enc(token)}`;
+  return {
+    run: (slug) => get<RunDetail>(`${base}/runs/${enc(slug)}`),
+    fileUrl: (slug, path) => `${base}/runs/${enc(slug)}/files/${path.split("/").map(enc).join("/")}`,
+    sample: (id) => get<SampleDetail>(`${base}/samples/${id}`),
+    messages: (id, branch, query) => get<Page<Message>>(`${base}/samples/${id}/branches/${enc(branch)}/messages`, query),
+    events: (id, branch, includeReplayed = false) =>
+      get<BranchEvents>(`${base}/samples/${id}/branches/${enc(branch)}/events`, { include_replayed: includeReplayed }),
+    timelines: (id) => get<{ items: Timeline[] }>(`${base}/samples/${id}/timelines`),
+    storeValue: (id, key) => get<unknown>(`${base}/samples/${id}/store`, { key }),
+    diff: (id, query) => get<DiffResult>(`${base}/samples/${id}/diff`, query),
+    comments: (query) => get<{ items: Comment[] }>(`${base}/comments`, query),
+  };
+}
+
 export const MESSAGE_PAGE = 2000;
 
 /**
  * Fetch every page of a branch's messages (the API pages them, up to 2000 at a time): the first page
- * tells the total, the rest are fetched in parallel. `onFirstPage` lets the caller draw early.
+ * tells the total, the rest are fetched in parallel. `onFirstPage` lets the caller draw early; `reader`
+ * reads through a share link.
  */
 export async function allMessages(
   id: number | string,
@@ -972,13 +1084,14 @@ export async function allMessages(
   kind: MessageKind,
   onFirstPage?: (page: Page<Message>) => void,
   agent?: string | null,
+  reader: Pick<Reader, "messages"> = api,
 ): Promise<Page<Message>> {
   const limit = MESSAGE_PAGE;
-  const first = await api.messages(id, branch, { kind, agent, offset: 0, limit });
+  const first = await reader.messages(id, branch, { kind, agent, offset: 0, limit });
   if (first.items.length < limit || first.items.length >= first.total) return first;
   onFirstPage?.(first);
   const offsets: number[] = [];
   for (let offset = limit; offset < first.total; offset += limit) offsets.push(offset);
-  const rest = await Promise.all(offsets.map((offset) => api.messages(id, branch, { kind, agent, offset, limit })));
+  const rest = await Promise.all(offsets.map((offset) => reader.messages(id, branch, { kind, agent, offset, limit })));
   return { items: [...first.items, ...rest.flatMap((page) => page.items)], total: first.total };
 }

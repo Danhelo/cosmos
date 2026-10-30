@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { ApiError } from "../api";
-import type { AsyncState } from "../hooks";
+import { useShare, type AsyncState } from "../hooks";
 
 export function Loading({ label = "Loading", rows = 4 }: { label?: string; rows?: number }) {
   return (
@@ -31,6 +31,8 @@ export function isRetryable(error: Error): boolean {
 
 export function ErrorBox({ error, onRetry, title = "Couldn't load this." }: { error: Error; onRetry?: () => void; title?: string }) {
   const notFound = error instanceof ApiError && error.status === 404;
+  // On a shared page "/" is what the link shows.
+  const shared = useShare() !== null;
   return (
     <div className="error-box" role="alert">
       <strong>{notFound ? "Not found." : title}</strong> <span>{error.message}</span>
@@ -41,7 +43,7 @@ export function ErrorBox({ error, onRetry, title = "Couldn't load this." }: { er
       ) : null}
       {notFound ? (
         <Link to="/" className="btn btn-small">
-          Back to your projects
+          {shared ? "Back to what was shared" : "Back to your projects"}
         </Link>
       ) : null}
     </div>

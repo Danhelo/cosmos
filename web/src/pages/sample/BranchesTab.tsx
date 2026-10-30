@@ -13,7 +13,8 @@ import {
 } from "@xyflow/react";
 import "@xyflow/react/dist/base.css";
 import { useMemo, useState, type KeyboardEvent } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
+import { ScopedLink } from "../../components/ScopedLink";
 import type { BranchSummary, SampleDetail } from "../../api";
 import { BRANCH_STATUS_LABEL, BranchStatusBadge } from "../../components/Badges";
 import { Empty } from "../../components/States";
@@ -193,9 +194,9 @@ export function BranchesTab({ sample }: { sample: SampleDetail }) {
                     <input type="checkbox" checked={selected.includes(b.key)} onChange={() => toggle(b.key)} aria-label={`Select ${b.key} for diff`} />
                   </td>
                   <td>
-                    <Link to={`/samples/${sample.id}?branch=${encodeURIComponent(b.key)}`} className="mono nowrap">
+                    <ScopedLink to={`/samples/${sample.id}?branch=${encodeURIComponent(b.key)}`} className="mono nowrap">
                       {b.key}
-                    </Link>
+                    </ScopedLink>
                   </td>
                   <td>
                     <BranchStatusBadge status={b.status} />

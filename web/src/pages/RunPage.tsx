@@ -5,8 +5,10 @@ import { Counts, RunStatusBadge } from "../components/Badges";
 import { Comments } from "../components/Comments";
 import { HealthBadge, HealthIcon } from "../components/Health";
 import { ProjectCrumb } from "../components/Projects";
+import { ScopedLink } from "../components/ScopedLink";
+import { ShareButton } from "../components/ShareButton";
 import { Async, Empty, ErrorBox } from "../components/States";
-import { useAsync, useDocumentTitle, useEnterProject, useMe } from "../hooks";
+import { useAsync, useDocumentTitle, useEnterProject, useMe, useReader, useShare } from "../hooks";
 import { adapterBadges, chipNames, gridAxes, gridValue, limitLabel } from "../lib/adapters";
 import { formatBytes, formatDate, plural, pretty, truncate } from "../lib/format";
 import { flagInfo, LEVELS, worstLevel } from "../lib/health";
@@ -24,7 +26,7 @@ function SampleChip({ s, generic, epochs, names }: { s: SampleSummary; generic: 
   const health = level ? `\nhealth: ${level}${flags.length ? ` (${flags.join(", ")})` : ""}` : "";
   const title = `${s.scenario} / ${s.condition}: ${s.sample_id} epoch ${s.epoch}${s.error ? `: ${s.error}` : ""}${s.limit_hit ? ` (stopped: ${limitLabel(s.limit_hit)})` : ""}${health}`;
   return (
-    <Link to={`/samples/${s.id}`} className={`sample-chip${s.error ? " sample-error" : ""}${s.limit_hit ? " sample-limit" : ""}${level && level !== "clean" ? ` chip-${level}` : ""}`} title={title}>
+    <ScopedLink to={`/samples/${s.id}`} className={`sample-chip${s.error ? " sample-error" : ""}${s.limit_hit ? " sample-limit" : ""}${level && level !== "clean" ? ` chip-${level}` : ""}`} title={title}>
       {level && level !== "clean" ? (
         <span className="chip-health">
           <HealthIcon level={level} />
@@ -42,7 +44,7 @@ function SampleChip({ s, generic, epochs, names }: { s: SampleSummary; generic: 
       )}
       {s.branches > 1 ? <span className="chip-branches">{s.branches} br</span> : null}
       {s.error ? <span className="chip-err">error</span> : s.limit_hit ? <span className="chip-limit">{s.limit_hit.type} limit</span> : generic ? null : <Counts {...s.interventions} />}
-    </Link>
+    </ScopedLink>
   );
 }
 
@@ -110,12 +112,14 @@ function SampleGrid({ samples, layout, grid, level }: { samples: SampleSummary[]
 }
 
 function Files({ run }: { run: RunDetail }) {
-  if (!run.files.length) return <p className="muted small">No files.</p>;
+  const reader = useReader();
+  const share = useShare();
+  if (!run.files.length) return <p className="muted small">{share && !share.info.include_files ? "Files are not part of this link." : "No files."}</p>;
   return (
     <ul className="file-list">
       {run.files.map((f) => (
         <li key={f.path}>
-          <a href={api.fileUrl(run.slug, f.path)} target={f.kind === "report" ? "_blank" : undefined} rel="noopener noreferrer" className="clip mono small" title={f.path}>
+          <a href={reader.fileUrl(run.slug, f.path)} target={f.kind === "report" ? "_blank" : undefined} rel="noopener noreferrer" className="clip mono small" title={f.path}>
             {f.path}
           </a>
           <span className="badge kind">{f.kind}</span>
@@ -211,10 +215,13 @@ function PinButton({ run, onChange }: { run: RunDetail; onChange: () => void }) 
 
 function RunBody({ run, reload }: { run: RunDetail; reload: () => void }) {
   const me = useMe();
+  const share = useShare();
+  const reader = useReader();
   useEnterProject(run.project);
   // The project's grid (settings.grid), else the run layout's; a project that cannot be read keeps the default.
-  const project = useAsync(() => api.project(run.project), [run.project]);
-  const grid = project.data?.settings.grid ?? null;
+  // A share link carries its project's grid.
+  const project = useAsync(() => (share ? Promise.resolve(null) : api.project(run.project)), [run.project, share]);
+  const grid = share ? share.info.project.grid : (project.data?.settings.grid ?? null);
   const axes = gridAxes(run.layout, grid);
   const runs = (query = "") => projectPath(run.project, query);
   const pending = run.status !== "ready" && run.status !== "failed";
@@ -244,8 +251,8 @@ function RunBody({ run, reload }: { run: RunDetail; reload: () => void }) {
   const levelCounts = Object.fromEntries(LEVELS.map((l) => [l, run.samples.filter((s) => s.health?.level === l).length])) as Record<HealthLevel, number>;
   const compareHref = `/runs/${encodeURIComponent(run.slug)}/compare`;
   const meta: [string, ReactNode][] = [
-    ["PR", run.pr ? <Link to={runs(`?pr=${run.pr}`)}>#{run.pr}</Link> : "–"],
-    ["Commit", run.sha ? <Link className="mono" to={runs(`?pr=${run.pr ?? ""}&sha=${run.sha}`)}>{run.short_sha ?? run.sha.slice(0, 7)}</Link> : "–"],
+    ["PR", run.pr ? <ScopedLink to={runs(`?pr=${run.pr}`)}>#{run.pr}</ScopedLink> : "–"],
+    ["Commit", run.sha ? <ScopedLink className="mono" to={runs(`?pr=${run.pr ?? ""}&sha=${run.sha}`)}>{run.short_sha ?? run.sha.slice(0, 7)}</ScopedLink> : "–"],
     ["Branch", run.branch ?? "–"],
     ["Uploader", run.uploader ?? "–"],
     ["Uploaded", formatDate(run.created_at)],
@@ -256,18 +263,26 @@ function RunBody({ run, reload }: { run: RunDetail; reload: () => void }) {
     <>
       <div className="page-head">
         <div>
-          <p className="crumbs">
-            <ProjectCrumb slug={run.project} />
-            <Link to={runs()}>Runs</Link>
-            {run.pr ? (
-              <>
-                {" / "}
-                <Link to={runs(`?pr=${run.pr}`)}>PR #{run.pr}</Link>
-              </>
-            ) : null}
-            {" / "}
-            <span className="mono">{run.slug}</span>
-          </p>
+          {share ? (
+            <p className="crumbs">
+              <span className="crumb-project">{share.info.project.name}</span>
+              {" / "}
+              <span className="mono">{run.slug}</span>
+            </p>
+          ) : (
+            <p className="crumbs">
+              <ProjectCrumb slug={run.project} />
+              <Link to={runs()}>Runs</Link>
+              {run.pr ? (
+                <>
+                  {" / "}
+                  <Link to={runs(`?pr=${run.pr}`)}>PR #{run.pr}</Link>
+                </>
+              ) : null}
+              {" / "}
+              <span className="mono">{run.slug}</span>
+            </p>
+          )}
           <h1>
             {run.name ? breakable(run.name) : <span className="mono">{run.slug}</span>} <RunStatusBadge status={run.status} stalled={run.stalled} />
             {run.health && run.status === "ready" ? <HealthBadge level={run.health.level} /> : null}
@@ -276,25 +291,30 @@ function RunBody({ run, reload }: { run: RunDetail; reload: () => void }) {
         </div>
         <div className="head-actions">
           {report ? (
-            <a className="btn btn-small" href={api.fileUrl(run.slug, report.path)} target="_blank" rel="noopener noreferrer">
+            <a className="btn btn-small" href={reader.fileUrl(run.slug, report.path)} target="_blank" rel="noopener noreferrer">
               Open report
             </a>
           ) : null}
-          {/* runs that orbit_audit never read have no interventions (runs parsed before adapters may) */}
-          {run.adapters?.orbit_audit || (!Object.keys(run.adapters ?? {}).length && (run.layout ?? "mae") === "mae") ? (
-            <Link className="btn btn-small" to={runs(`/interventions?run=${encodeURIComponent(run.slug)}`)}>
-              Interventions
-            </Link>
-          ) : null}
-          <Link className="btn btn-small" to={runs(`/search?run=${encodeURIComponent(run.slug)}`)}>
-            Search
-          </Link>
-          {run.status === "ready" ? (
-            <Link className="btn btn-small" to={compareHref}>
-              Compare
-            </Link>
-          ) : null}
-          <PinButton run={run} onChange={reload} />
+          {share ? null : (
+            <>
+              {/* runs that orbit_audit never read have no interventions (runs parsed before adapters may) */}
+              {run.adapters?.orbit_audit || (!Object.keys(run.adapters ?? {}).length && (run.layout ?? "mae") === "mae") ? (
+                <Link className="btn btn-small" to={runs(`/interventions?run=${encodeURIComponent(run.slug)}`)}>
+                  Interventions
+                </Link>
+              ) : null}
+              <Link className="btn btn-small" to={runs(`/search?run=${encodeURIComponent(run.slug)}`)}>
+                Search
+              </Link>
+              {run.status === "ready" ? (
+                <Link className="btn btn-small" to={compareHref}>
+                  Compare
+                </Link>
+              ) : null}
+              <PinButton run={run} onChange={reload} />
+              {project.data && run.status === "ready" ? <ShareButton project={project.data} targetType="run" targetId={run.slug} /> : null}
+            </>
+          )}
         </div>
       </div>
       <dl className="meta">
@@ -362,7 +382,7 @@ function RunBody({ run, reload }: { run: RunDetail; reload: () => void }) {
             <Files run={run} />
           </section>
           <Findings findings={run.findings ?? []} />
-          <Comments targetType="run" targetId={run.slug} />
+          {!share || share.info.include_comments ? <Comments targetType="run" targetId={run.slug} /> : null}
         </div>
       </div>
     </>
@@ -371,7 +391,8 @@ function RunBody({ run, reload }: { run: RunDetail; reload: () => void }) {
 
 export function RunPage() {
   const { slug = "" } = useParams();
-  const run = useAsync(() => api.run(slug), [slug]);
+  const reader = useReader();
+  const run = useAsync(() => reader.run(slug), [slug, reader]);
   useDocumentTitle(run.error instanceof ApiError && run.error.status === 404 ? "Run not found" : `Run ${slug}`);
   return (
     <div className="page">

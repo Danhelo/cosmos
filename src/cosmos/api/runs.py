@@ -28,6 +28,7 @@ from cosmos.health import NotComparable, comparison, ensure_health
 from cosmos.models import Blob, Commit, Run, RunFile, Sample
 from cosmos.projects import Caller
 from cosmos.scan import scan_file
+from cosmos.sharing import revoke_run_links
 
 router = APIRouter(tags=["runs"])
 
@@ -422,10 +423,12 @@ def unpin_run(slug: str, caller: CallerDep, db: DbSession, settings: SettingsDep
 
 @router.delete("/api/runs/{slug}", status_code=204)
 def delete_run(slug: str, caller: CallerDep, db: DbSession) -> Response:
-    """Soft delete (project admins): hidden at once, purged by `cosmos compact` after 30 days."""
+    """Soft delete (project admins): hidden at once, purged by `cosmos compact` after 30 days. Its share
+    links are revoked, so a restore does not reopen them."""
     run = get_run(db, slug, caller)
     caller.require(run.project_id, "admin")
     run.deleted_at = utcnow()
+    revoke_run_links(db, [run.id], run.deleted_at)
     db.commit()
     return Response(status_code=204)
 

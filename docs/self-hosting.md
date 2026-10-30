@@ -134,6 +134,15 @@ When someone can upload to several projects, `cosmos upload` needs `--project SL
 `project` in the run's `manifest.json`, or `cosmos login --project SLUG`); a token bound to a project uploads
 there.
 
+Share links: a project admin can let members share a run, sample, branch or range of a transcript with people
+who have no account (project settings, **Sharing**; off by default, links live at most 30 days unless the admin
+changes it, and lowering it shortens the links already made). Anyone holding a link reads what it was made for
+at `/s/<token>` until it expires or is revoked (deleting a run revokes its links), and nothing else of the
+project. Requests through share links are limited per client IP address to
+`COSMOS_SHARE_RATE_PER_MINUTE` (default 120) per server process; `cosmos serve` takes the client address from
+the proxy's `X-Forwarded-For`. The tokens never appear in cosmos's own logs, but a reverse proxy's access log
+records the full `/s/<token>` URL: keep those logs private, or leave the path out of them.
+
 ### Feedback
 
 Every page has a **Feedback** button (in the user menu on phones) that sends a bug, an idea or a question,

@@ -1,7 +1,8 @@
 import { useState } from "react";
-import { api, type Panel, type SampleDetail } from "../../api";
+import type { Panel, SampleDetail } from "../../api";
 import { JsonTree } from "../../components/JsonTree";
 import { ErrorBox } from "../../components/States";
+import { useReader } from "../../hooks";
 import { adapterLabel, metricGroups } from "../../lib/adapters";
 import { panelView, type PanelTable } from "../../lib/panels";
 
@@ -106,12 +107,13 @@ type Loaded = { state: "loading" } | { state: "done"; value: unknown } | { state
 /** The sample's Inspect store: its keys, each value fetched from the log on demand. */
 export function StoreBlock({ sample }: { sample: SampleDetail }) {
   const keys = sample.store_keys ?? [];
+  const reader = useReader();
   const [values, setValues] = useState<Record<string, Loaded>>({});
   if (!keys.length) return null;
   const load = async (key: string) => {
     setValues((v) => ({ ...v, [key]: { state: "loading" } }));
     try {
-      const value = await api.storeValue(sample.id, key);
+      const value = await reader.storeValue(sample.id, key);
       setValues((v) => ({ ...v, [key]: { state: "done", value } }));
     } catch (error) {
       setValues((v) => ({ ...v, [key]: { state: "error", error: error instanceof Error ? error : new Error(String(error)) } }));

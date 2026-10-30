@@ -92,6 +92,7 @@ def test_site_admins_create_projects(admin_client: TestClient, uploader_client: 
             "grid": None,
             "health": None,
             "feedback_share_slug": False,
+            "sharing": {"enabled": False, "max_days": 30},
         },
         "quota_bytes": None,
         "effective_quota_bytes": 20 * 1024**3,
@@ -157,6 +158,7 @@ def test_project_settings(new_client, admin_client: TestClient):
         "grid": None,
         "health": None,
         "feedback_share_slug": False,
+        "sharing": {"enabled": False, "max_days": 30},
     }
     typo = boss.patch("/api/projects/default", json={"settings": {"repo_rol": "viewer"}})
     assert typo.status_code == 422 and "repo_rol" in typo.json()["detail"]

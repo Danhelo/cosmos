@@ -1,5 +1,5 @@
 import { memo, useState } from "react";
-import { Link } from "react-router-dom";
+import { ScopedLink } from "./ScopedLink";
 import type { AuditorTurn, Intervention } from "../api";
 import { offSeatTitle, revisionSpan, wokeAt } from "../lib/events";
 import { pretty } from "../lib/format";
@@ -93,9 +93,9 @@ export const InterventionCard = memo(function InterventionCard({ intervention: i
           {forks?.map((fork) => (
             <span key={fork.key}>
               continued on{" "}
-              <Link to={fork.href} className="mono">
+              <ScopedLink to={fork.href} className="mono">
                 {fork.key}
-              </Link>
+              </ScopedLink>
               {fork.forkRevision !== null ? <span className="muted"> (forked at r{fork.forkRevision})</span> : null}
             </span>
           ))}

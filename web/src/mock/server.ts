@@ -18,7 +18,11 @@ import {
   type Role,
   type RunDetail,
   type RunSummary,
+  type SampleDetail,
   type SampleSummary,
+  type SharedInfo,
+  type ShareLink,
+  type ShareLinkCreate,
 } from "../api";
 import { rowStatus } from "../lib/diff";
 import { normalizeRepo, slugProblem } from "../lib/projects";
@@ -365,6 +369,153 @@ function member(slug: string, id: string) {
   return fx.members[slug]?.find((m) => m.user.id === Number(id)) ?? notFound("member");
 }
 
+// --- share links (the server's rules, docs/SPEC.md "v2: Share links") ---
+
+let nextShareId = 100;
+const GONE = "This link is no longer available";
+
+function randomToken(n: number): string {
+  let out = "";
+  while (out.length < n) out += Math.random().toString(36).slice(2);
+  return out.slice(0, n);
+}
+
+function withStatus(link: ShareLink): ShareLink {
+  const status = link.revoked_at ? "revoked" : link.expires_at && Date.parse(link.expires_at) <= Date.now() ? "expired" : "live";
+  return { ...link, status, can_revoke: status !== "revoked" };
+}
+
+/** The run (and sample) a target names, as the private endpoints would find them. */
+function shareTarget(type: ShareLink["target_type"], id: string): { run: RunSummary; sample: ShareLink["sample"] } {
+  if (type === "run") return { run: fx.runs.find((r) => r.slug === id) ?? notFound("run"), sample: null };
+  const [sampleId, branch, range] = id.split(":");
+  const mock = fx.mockSample(Number(sampleId));
+  const detail = mock?.detail ?? notFound("sample");
+  if (type !== "sample" && !detail.branches.some((b) => b.key === branch)) notFound(`branch ${branch}`);
+  if (type === "range") {
+    const bounds = /^(\d+)-(\d+)$/.exec(range ?? "");
+    const [first, last] = bounds ? [Number(bounds[1]), Number(bounds[2])] : [1, 0];
+    if (first > last) fail(422, "a range target_id looks like <sample id>:<branch key>:<from seq>-<to seq>");
+    const held = mock?.branches.find((b) => b.summary.key === branch);
+    const messages = held ? [...held.channel, ...held.chat, ...(held.agent ?? [])] : [];
+    if (!messages.some((m) => m.seq >= first && m.seq <= last)) fail(422, `the range #${first} to #${last} holds none of ${branch}'s messages`);
+  }
+  return { run: fx.runs.find((r) => r.slug === detail.run_slug) ?? notFound("run"), sample: fx.shareSample(detail.id) };
+}
+
+/** A lowered `max_days` shortens the project's live links, counted from their creation (as the server's). */
+function capShareLinks(slug: string, maxDays: number) {
+  for (const link of fx.shareLinks) {
+    if (link.project !== slug || withStatus(link).status !== "live") continue;
+    const cap = Date.parse(link.created_at) + maxDays * 86_400_000;
+    if (!link.expires_at || Date.parse(link.expires_at) > cap) link.expires_at = new Date(cap).toISOString();
+  }
+}
+
+function createShareLink(body: ShareLinkCreate) {
+  const { run, sample } = shareTarget(body.target_type, body.target_id.trim());
+  const p = project(run.project);
+  const sharing = p.settings.sharing ?? { enabled: false, max_days: 30 };
+  if (!sharing.enabled) fail(403, `sharing is turned off in project ${p.slug}; a project admin can turn it on in its settings`);
+  const days = body.expires_in_days === undefined ? Math.min(7, sharing.max_days ?? 7) : body.expires_in_days;
+  if (sharing.max_days !== null && (days === null || days > sharing.max_days)) fail(422, `links in project ${p.slug} expire within ${sharing.max_days} days`);
+  const prefix = randomToken(8);
+  const token = `css_${prefix}_${randomToken(32)}`;
+  const link: ShareLink = {
+    id: nextShareId++,
+    project: p.slug,
+    target_type: body.target_type,
+    target_id: body.target_id.trim(),
+    run_slug: run.slug,
+    run_name: run.name,
+    sample,
+    prefix,
+    created_by: { login: fx.ME.login, avatar_url: null },
+    created_at: now(),
+    expires_at: days === null ? null : new Date(Date.now() + days * 86_400_000).toISOString(),
+    revoked_at: null,
+    include_comments: Boolean(body.include_comments),
+    include_files: Boolean(body.include_files),
+    views: 0,
+    last_viewed_at: null,
+    note: body.note?.trim() || null,
+    status: "live",
+    can_revoke: true,
+  };
+  fx.shareLinks.unshift(link);
+  fx.shareTokens[token] = link.id;
+  return { ...link, url: `${window.location.origin}/s/${token}`, token };
+}
+
+/** The link a token opens now, or the one 404 every reason gets. */
+function openShare(token: string): ShareLink {
+  const link = fx.shareLinks.find((l) => l.id === fx.shareTokens[decodeURIComponent(token)]);
+  const sharing = link ? fx.liveProjects().find((p) => p.slug === link.project)?.settings.sharing : undefined;
+  if (!link || !sharing?.enabled || withStatus(link).status !== "live") fail(404, GONE);
+  return link;
+}
+
+function sharedInfo(link: ShareLink): SharedInfo {
+  const [sample, branch, range] = link.target_id.split(":");
+  const [from, to] = (range ?? "").split("-").map(Number);
+  link.views += 1;
+  link.last_viewed_at = now();
+  return {
+    target_type: link.target_type,
+    target_id: link.target_id,
+    project: { name: project(link.project).name, grid: project(link.project).settings.grid ?? null },
+    expires_at: link.expires_at,
+    created_at: link.created_at,
+    shared_by: link.created_by?.login ?? null,
+    run_slug: link.target_type === "run" ? link.run_slug : null,
+    sample_id: link.target_type === "run" ? null : Number(sample),
+    branch: branch ?? null,
+    range: link.target_type === "range" ? { from: from!, to: to! } : null,
+    include_comments: link.include_comments,
+    include_files: link.include_files,
+  };
+}
+
+/** Whether a shared read stays inside the link's target (the server checks it in its access layer). */
+function sharedReaches(link: ShareLink, rest: string): boolean {
+  const [sample, branch] = link.target_id.split(":");
+  const run = rest.match(/^\/runs\/([^/]+)(\/files\/.*)?$/);
+  if (run) return link.target_type === "run" && decodeURIComponent(run[1]!) === link.run_slug && (!run[2] || link.include_files);
+  const s = rest.match(/^\/samples\/(\d+)(\/.*)?$/);
+  if (s) {
+    const detail = fx.mockSample(Number(s[1]))?.detail;
+    if (!detail || detail.run_slug !== link.run_slug) return false;
+    if (s[2] === "/store" && (!link.include_files || link.target_type === "branch")) return false;
+    if (link.target_type === "run") return true;
+    if (s[1] !== sample) return false;
+    if (link.target_type !== "branch") return true;
+    const own = s[2]?.match(/^\/branches\/([^/]+)\//);
+    return s[2] === undefined || (own !== null && own !== undefined && decodeURIComponent(own[1]!) === branch);
+  }
+  return rest === "/comments" && link.include_comments;
+}
+
+/** Trim a shared answer as the server does: no files or store unless included, one branch for a branch link. */
+function sharedAnswer(link: ShareLink, rest: string, answer: unknown): unknown {
+  if (/^\/runs\/[^/]+$/.test(rest) && !link.include_files) return { ...(answer as RunDetail), files: [] };
+  if (/^\/samples\/\d+$/.test(rest)) {
+    const detail = answer as SampleDetail;
+    const branch = link.target_type === "branch" ? link.target_id.split(":")[1] : null;
+    return {
+      ...detail,
+      branches: branch ? detail.branches.filter((b) => b.key === branch) : detail.branches,
+      timelines: branch ? [] : detail.timelines,
+      store_keys: branch || !link.include_files ? [] : detail.store_keys,
+    };
+  }
+  if (rest === "/comments") {
+    const branch = link.target_type === "branch" ? link.target_id : null;
+    const items = (answer as { items: Comment[] }).items.filter((c) => !branch || c.target_id === branch || c.target_id.startsWith(`${branch}:`));
+    return { items: items.map((c) => ({ ...c, author: { login: c.author.login, avatar_url: null } })) };
+  }
+  return answer;
+}
+
 const routes: [string, RegExp, Handler][] = [
   ["GET", /^\/api\/me$/, () => fx.me()],
   ["POST", /^\/auth\/logout$/, () => undefined],
@@ -382,6 +533,9 @@ const routes: [string, RegExp, Handler][] = [
       if (patch.description !== undefined) row.description = patch.description.trim();
       if (patch.settings?.grid) checkGrid(patch.settings.grid);
       if (patch.settings) row.settings = { ...row.settings, ...patch.settings };
+      const sharing = patch.settings?.sharing;
+      // a key left out of `sharing` takes its default, as on the server
+      if (sharing && sharing.max_days !== null) capShareLinks(row.slug, sharing.max_days ?? 30);
       if ("quota_bytes" in patch) row.quota_bytes = patch.quota_bytes ?? null;
       return fx.projectDetail(row);
     },
@@ -631,6 +785,24 @@ const routes: [string, RegExp, Handler][] = [
       if (i >= 0) fx.comments.splice(i, 1);
     },
   ],
+  [
+    "GET",
+    /^\/api\/share-links$/,
+    (_, q) => ({
+      items: fx.shareLinks
+        .map(withStatus)
+        .filter((l) => matches(l.project, q.get("project")) && matches(l.target_type, q.get("target_type")) && matches(l.target_id, q.get("target_id")) && (q.get("status") === "all" || l.status === "live")),
+    }),
+  ],
+  ["POST", /^\/api\/share-links$/, (_, _q, body) => createShareLink(body as ShareLinkCreate)],
+  [
+    "DELETE",
+    /^\/api\/share-links\/(\d+)$/,
+    (m) => {
+      const link = fx.shareLinks.find((l) => l.id === Number(m[1])) ?? notFound("share link");
+      link.revoked_at ??= now();
+    },
+  ],
   ["GET", /^\/api\/tokens$/, () => ({ items: fx.tokens.filter((t) => !t.revoked_at) })],
   [
     "POST",
@@ -725,13 +897,27 @@ const routes: [string, RegExp, Handler][] = [
   ],
 ];
 
-export async function mockRequest<T>(method: string, url: string, body?: unknown): Promise<T> {
-  await delay(120 + Math.random() * 120);
-  const parsed = new URL(url, "http://mock.local");
+function dispatch(method: string, parsed: URL, body?: unknown): unknown {
   for (const [verbs, pattern, handler] of routes) {
     if (!verbs.split("|").includes(method)) continue;
     const match = parsed.pathname.match(pattern);
-    if (match) return handler(match, parsed.searchParams, verbs.includes("|") ? method : body) as T;
+    if (match) return handler(match, parsed.searchParams, verbs.includes("|") ? method : body);
   }
   throw new ApiError(404, `mock: no route for ${method} ${parsed.pathname}`);
+}
+
+export async function mockRequest<T>(method: string, url: string, body?: unknown): Promise<T> {
+  await delay(120 + Math.random() * 120);
+  const parsed = new URL(url, "http://mock.local");
+  // What a share link shows: the private route's answer, kept to the link's target.
+  const shared = parsed.pathname.match(/^\/api\/shared\/([^/]+)(\/.*)?$/);
+  if (shared && method === "GET") {
+    const link = openShare(shared[1]!);
+    const rest = shared[2] ?? "";
+    if (!rest) return sharedInfo(link) as T;
+    if (!sharedReaches(link, rest)) notFound("page");
+    const inner = new URL(`/api${rest}${parsed.search}`, "http://mock.local");
+    return sharedAnswer(link, rest, dispatch("GET", inner)) as T;
+  }
+  return dispatch(method, parsed, body) as T;
 }

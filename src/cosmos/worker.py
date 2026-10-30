@@ -35,6 +35,7 @@ from cosmos.ingest.parse import ParsedRun, parse_run_dir
 from cosmos.logfiles import read_whole
 from cosmos.models import Blob, Commit, Feedback, Job, Project, Run, RunFile, Sample
 from cosmos.scan import TooLarge, scan_file, zip_declared_size
+from cosmos.sharing import revoke_run_links
 from cosmos.storage import BlobStore, fetch_blob, make_blob_store
 
 log = logging.getLogger(__name__)
@@ -318,8 +319,9 @@ def recompute_health(settings: Settings, *, slug: str | None = None, project: st
 def remove_stale_uploads(db: Session, hours: int, now: datetime | None = None) -> int:
     """Soft-delete runs still `uploading` with nothing received for `hours`: abandoned uploads.
 
-    Like an admin delete, they are purged with their unused blobs after DELETE_GRACE. A run whose
-    blob is streaming in right now is skipped (the PUT holds a lock on it). Returns the number removed.
+    Like an admin delete, they are purged with their unused blobs after DELETE_GRACE, and their share links
+    are revoked. A run whose blob is streaming in right now is skipped (the PUT holds a lock on it). Returns
+    the number removed.
     """
     now = now or utcnow()
     cutoff = now - timedelta(hours=hours)
@@ -338,6 +340,7 @@ def remove_stale_uploads(db: Session, hours: int, now: datetime | None = None) -
             .execution_options(synchronize_session=False)
         ).all()
     if stale:
+        revoke_run_links(db, list(stale), now)
         log.info("removed %d abandoned upload(s), idle for %d hours or more", len(stale), hours)
     db.commit()
     return len(stale)

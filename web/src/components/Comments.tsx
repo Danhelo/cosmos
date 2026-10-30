@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { api, type Comment } from "../api";
-import { useAsync, useMe } from "../hooks";
+import { useAsync, useMe, useReader, useShare } from "../hooks";
 import { formatDate, timeAgo } from "../lib/format";
 import { Async } from "./States";
 
@@ -148,9 +148,11 @@ export function CommentForm({ targetType, targetId, onPosted, label = "Add a com
   );
 }
 
-/** A target's comments with a comment box (the run page). */
+/** A target's comments with a comment box (the run page); on a shared page, read-only. */
 export function Comments({ targetType, targetId }: { targetType: Comment["target_type"]; targetId: string }) {
-  const list = useAsync(() => api.comments({ target_type: targetType, target_id: targetId }), [targetType, targetId]);
+  const reader = useReader();
+  const share = useShare();
+  const list = useAsync(() => reader.comments({ target_type: targetType, target_id: targetId }), [targetType, targetId, reader]);
   const titleRef = useRef<HTMLHeadingElement>(null);
   return (
     <section className="panel" aria-labelledby={`comments-${targetId}`}>
@@ -160,7 +162,7 @@ export function Comments({ targetType, targetId }: { targetType: Comment["target
       <Async state={list} rows={2}>
         {({ items }) => <CommentList items={items} onChanged={list.reload} onEmptied={() => titleRef.current?.focus()} />}
       </Async>
-      <CommentForm targetType={targetType} targetId={targetId} onPosted={list.reload} />
+      {share ? null : <CommentForm targetType={targetType} targetId={targetId} onPosted={list.reload} />}
     </section>
   );
 }

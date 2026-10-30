@@ -8,17 +8,20 @@ from pathlib import Path
 
 from fastapi import APIRouter, FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from cosmos import __version__
+from cosmos.api.shared import limit_rate
 from cosmos.auth import CurrentUser
 from cosmos.config import Settings, get_settings
-from cosmos.db import make_engine, make_sessionmaker
+from cosmos.db import DbSession, make_engine, make_sessionmaker
 from cosmos.oauth import FETCHES_PER_HOST, FETCHES_PER_USER, MetadataFetcher
 from cosmos.ratelimit import RateLimiter
+from cosmos.sharing import GONE, ViewCounter, open_link, redact_access_logs
+from cosmos.sharing import RateLimiter as ShareRateLimiter
 from cosmos.storage import make_blob_store
 
 ROUTERS = (
@@ -34,6 +37,8 @@ ROUTERS = (
     "search",
     "connect",
     "feedback",
+    "share_links",
+    "shared",
 )
 MCP_ROUTERS = ("oauth",)
 """Mounted only with COSMOS_MCP on (with `/mcp` itself)."""
@@ -64,11 +69,47 @@ API_CSP = "default-src 'none'; frame-ancestors 'none'"
 SERVER_PATHS = ("/oauth/", "/.well-known/", "/mcp", "/llms.txt")
 SPA_PATHS = ("/oauth/consent",)
 # Stored run files (HTML reports) are embedded in the SPA's sandboxed iframe.
-FRAMEABLE = re.compile(r"^/api/runs/[^/]+/files/")
+FRAMEABLE = re.compile(r"^/api/(shared/[^/]+/)?runs/[^/]+/files/")
+# What a share link shows (docs/specs/09-share-links.md): never indexed, cached or passed on as a referrer.
+SHARED = re.compile(r"^/(api/shared|s)/")
+SHARED_HEADERS = {
+    b"x-robots-tag": b"noindex, nofollow",
+    b"referrer-policy": b"no-referrer",
+    b"cache-control": b"private, no-store",
+}
+GONE_PAGE = f"""<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Link not available · cosmos</title>
+<style>
+  :root {{ color-scheme: light dark; --bg: #f7f7f8; --fg: #1d1f24; --muted: #5d6270; --card: #fff; --line: #e2e4e9; }}
+  @media (prefers-color-scheme: dark) {{
+    :root {{ --bg: #111317; --fg: #e7e9ee; --muted: #9aa0ad; --card: #181b21; --line: #2a2e37; }}
+  }}
+  body {{ margin: 0; min-height: 100vh; display: grid; place-items: center; background: var(--bg);
+    color: var(--fg); font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }}
+  main {{ max-width: 26rem; margin: 16px; padding: 28px 24px; background: var(--card);
+    border: 1px solid var(--line); border-radius: 10px; }}
+  h1 {{ font-size: 1.15rem; margin: 0 0 8px; }}
+  p {{ margin: 0; color: var(--muted); }}
+</style>
+</head>
+<body>
+<main>
+<h1>{GONE}</h1>
+<p>It expired, was revoked, or what it showed was removed. Ask the person who shared it for a new link.</p>
+</main>
+</body>
+</html>
+"""
 
 
 class SecurityHeaders:
-    """Adds CSP, X-Frame-Options, Referrer-Policy and nosniff; keeps a CSP the route already set."""
+    """Adds CSP, X-Frame-Options, Referrer-Policy and nosniff; keeps a CSP the route already set. What a
+    share link shows also gets `SHARED_HEADERS`, in place of the route's own."""
 
     def __init__(self, app: ASGIApp) -> None:
         self.app = app
@@ -81,10 +122,14 @@ class SecurityHeaders:
         frameable = bool(FRAMEABLE.match(path))
         is_api = path.startswith(("/api/", "/auth/")) or path == "/healthz"
         is_api = is_api or (path.startswith(SERVER_PATHS) and not path.startswith(SPA_PATHS))
+        shared = bool(SHARED.match(path))
 
         async def send_with_headers(message: Message) -> None:
             if message["type"] == "http.response.start":
                 headers = list(message.get("headers", []))
+                if shared:
+                    headers = [(k, v) for k, v in headers if k.lower() not in SHARED_HEADERS]
+                    headers += list(SHARED_HEADERS.items())
                 present = {name.lower() for name, _ in headers}
                 extra = {
                     b"x-frame-options": b"SAMEORIGIN" if frameable else b"DENY",
@@ -171,6 +216,15 @@ def _mount_spa(app: FastAPI, dist: Path) -> None:
     dist = dist.resolve()
     index = dist / "index.html"
 
+    @app.get("/s/{token}", include_in_schema=False)
+    @app.get("/s/{token}/{rest:path}", include_in_schema=False)
+    def shared_page(token: str, request: Request, db: DbSession) -> Response:
+        """A share link's pages: the app, or a plain 404 page once the link does not open."""
+        limit_rate(request)
+        if open_link(db, token) is None:
+            return HTMLResponse(GONE_PAGE, status_code=404)
+        return FileResponse(index)
+
     @app.get("/{path:path}", include_in_schema=False)
     def spa(path: str) -> FileResponse:
         if path in ("api", "mcp") or path.startswith(("api/", "auth/", ".well-known/", "mcp/")):
@@ -199,6 +253,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.oauth_fetcher = MetadataFetcher()
     app.state.fetch_user_limiter = RateLimiter(FETCHES_PER_USER, 3600)
     app.state.fetch_host_limiter = RateLimiter(FETCHES_PER_HOST, 3600)
+    app.state.share_limiter = ShareRateLimiter(settings.share_rate_per_minute)
+    app.state.share_views = ViewCounter()
+    redact_access_logs()
     # TODO(integrator): install the feedback seams here once their specs merge: spec 02's GitHub App with
     # cosmos.feedback.set_issue_creator(create_issue, available=...) and spec 08b's notifications with
     # cosmos.feedback.set_status_notifier(...). Until then GitHub forwarding is off (SPEC "v2: Feedback").

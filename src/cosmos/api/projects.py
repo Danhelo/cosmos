@@ -48,6 +48,7 @@ from cosmos.projects import (
     slug_problem,
     usage_bytes,
 )
+from cosmos.sharing import cap_links
 
 log = logging.getLogger(__name__)
 router = APIRouter(tags=["projects"])
@@ -413,6 +414,9 @@ def patch_project(
             rederive_repo_roles(db, project)
         if prefs.health != before.health:
             queue_project_health(db, project.id)
+        if prefs.sharing.max_days is not None:
+            # the cap applies to the links the project has, not only to new ones
+            cap_links(db, project.id, prefs.sharing.max_days)
     db.commit()
     return detail(db, settings, project, caller.role(project.id) or "admin")
 

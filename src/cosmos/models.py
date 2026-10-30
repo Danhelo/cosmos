@@ -37,6 +37,7 @@ FILE_KINDS = ("eval", "results", "findings", "report", "manifest", "other")
 MESSAGE_KINDS = ("chat", "channel", "agent")
 AUDITOR_TURN_KINDS = ("auditor", "seat")
 COMMENT_TARGETS = ("run", "sample", "branch", "message")
+SHARE_TARGETS = ("run", "sample", "branch", "range")
 JOB_STATUSES = ("queued", "running", "done", "failed")
 OAUTH_CLIENT_KINDS = ("cimd", "dcr")
 OAUTH_TOKEN_KINDS = ("access", "refresh")
@@ -578,6 +579,39 @@ class OAuthToken(Base):
     @property
     def granted_scope(self) -> str:
         return self.scope or self.grant.scope
+
+
+class ShareLink(Base):
+    """A read-only link for people without an account (docs/specs/09-share-links.md). Only the token's hash
+    is stored; `prefix` finds the row and names the link in lists."""
+
+    __tablename__ = "share_links"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    run_id: Mapped[int] = mapped_column(ForeignKey("runs.id", ondelete="CASCADE"), index=True)
+    """The run the target is or belongs to: a link goes with its run when the run is purged."""
+    token_hash: Mapped[str] = mapped_column(Text)
+    prefix: Mapped[str] = mapped_column(Text, unique=True)
+    target_type: Mapped[str] = mapped_column(_enum("share_target", SHARE_TARGETS))
+    target_id: Mapped[str] = mapped_column(Text)
+    """As for comments: the run slug, the sample id, `<sample id>:<branch key>` or, for a range,
+    `<sample id>:<branch key>:<from seq>-<to seq>`."""
+    created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    created_at: Mapped[datetime] = _created()
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    """NULL: never (only where the project's `sharing.max_days` is null)."""
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    include_comments: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
+    include_files: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
+    views: Mapped[int] = mapped_column(Integer, server_default=text("0"))
+    last_viewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    note: Mapped[str | None] = mapped_column(Text)
+    """For the project's members; visitors never see it."""
+
+    project: Mapped[Project] = relationship()
+    run: Mapped[Run] = relationship()
+    creator: Mapped[User | None] = relationship()
 
 
 class Job(Base):

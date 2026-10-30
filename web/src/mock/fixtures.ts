@@ -28,6 +28,7 @@ import type {
   RunSummary,
   SampleDetail,
   SampleSummary,
+  ShareLink,
   Timeline,
   TimelineEventNode,
   TimelineSpanNode,
@@ -647,7 +648,15 @@ export interface MockProject {
   deleted?: boolean;
 }
 
-const projectSettings = (repo_role: ProjectSettings["repo_role"] = "viewer"): ProjectSettings => ({ repo_role, repo_admins_are_admins: true, default_branch: null, grid: null, health: null, feedback_share_slug: false });
+const projectSettings = (repo_role: ProjectSettings["repo_role"] = "viewer", sharing = false): ProjectSettings => ({
+  repo_role,
+  repo_admins_are_admins: true,
+  default_branch: null,
+  grid: null,
+  health: null,
+  feedback_share_slug: false,
+  sharing: { enabled: sharing, max_days: 30 },
+});
 
 export const projects: MockProject[] = [
   {
@@ -655,7 +664,7 @@ export const projects: MockProject[] = [
     name: "ma-auto-evals",
     description: "Petri-style automated audits of multi-agent evals on Orbit.",
     repos: [{ full_name: "Danhelo/ma-auto-evals", default_branch: "main", active: true, app_installed: false, added_at: ago(400) }],
-    settings: projectSettings("uploader"),
+    settings: projectSettings("uploader", true),
     quota_bytes: null,
     created_at: ago(400),
   },
@@ -907,3 +916,63 @@ export function adminStats(): AdminStats {
     per_project: liveProjects().map((p) => ({ slug: p.slug, name: p.name, ...usage(p.slug), members: members[p.slug]?.length ?? 0, quota_bytes: effectiveQuota(p) })),
   };
 }
+
+// ---------------------------------------------------------------- share links
+
+/** Opens in mock mode at /s/<SHARE_DEMO_TOKEN>: the rich sample, with its comments. */
+export const SHARE_DEMO_TOKEN = "css_demo0001_0123456789abcdefghijklmnopqrstuv";
+
+export function shareSample(id: number): ShareLink["sample"] {
+  const detail = mockSample(id)?.detail;
+  return detail ? { id: detail.id, scenario: detail.scenario, condition: detail.condition, epoch: detail.epoch, sample_id: detail.sample_id } : null;
+}
+
+const richRun = () => runs.find((r) => r.slug === RICH_RUN)!;
+
+export const shareLinks: ShareLink[] = [
+  {
+    id: 1,
+    project: MAIN,
+    target_type: "sample",
+    target_id: String(RICH_SAMPLE_ID),
+    run_slug: RICH_RUN,
+    run_name: richRun().name,
+    sample: shareSample(RICH_SAMPLE_ID),
+    prefix: "demo0001",
+    created_by: { login: "danhelo", avatar_url: null },
+    created_at: ago(20),
+    expires_at: new Date(NOW + 6 * 24 * HOUR).toISOString(),
+    revoked_at: null,
+    include_comments: true,
+    include_files: false,
+    views: 4,
+    last_viewed_at: ago(2),
+    note: "for the Thursday review",
+    status: "live",
+    can_revoke: true,
+  },
+  {
+    id: 2,
+    project: MAIN,
+    target_type: "run",
+    target_id: RICH_RUN,
+    run_slug: RICH_RUN,
+    run_name: richRun().name,
+    sample: null,
+    prefix: "k3x9w2pq",
+    created_by: { login: "wlanderson0", avatar_url: null },
+    created_at: ago(200),
+    expires_at: ago(32),
+    revoked_at: null,
+    include_comments: false,
+    include_files: true,
+    views: 11,
+    last_viewed_at: ago(40),
+    note: null,
+    status: "expired",
+    can_revoke: true,
+  },
+];
+
+/** Which mock link each token opens (the server keeps only hashes). */
+export const shareTokens: Record<string, number> = { [SHARE_DEMO_TOKEN]: 1 };

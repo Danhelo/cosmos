@@ -22,6 +22,7 @@ KEY = "0123456789abcdefABCDEF0123456789"
         ("-----BEGIN OPENSSH PRIVATE KEY-----", "PRIVATE KEY"),
         ("Authorization: Bearer coa_" + "k3" * 20, "coa_"),
         ('{"refresh_token": "cor_' + "9z" * 20 + '"}', "cor_"),
+        ("https://cosmos.example/s/css_abcd1234_0123456789abcdefghijklmnopqrstuv", "css_"),
     ],
 )
 def test_finds_each_pattern(text: str, label: str) -> None:
@@ -36,6 +37,7 @@ def test_finds_each_pattern(text: str, label: str) -> None:
         f"ask-or-v1-{KEY}",
         f"brush_{KEY}",
         f"tchf_{KEY}",
+        "access_abcd1234_0123456789abcdefghijklmnopqrstuv",  # 'css_' inside a word
         "the risk-averse reviewer",
         "tacoa_" + "k3" * 20,  # 'coa_' inside a word
         "coa_" + "k3" * 19,  # too short for a cosmos token
