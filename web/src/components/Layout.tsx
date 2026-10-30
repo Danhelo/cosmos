@@ -7,6 +7,7 @@ import { applyTheme, loadTheme, nextTheme, type ThemeChoice } from "../lib/theme
 import { FeedbackButton, FeedbackProvider, useOpenFeedback } from "./Feedback";
 import { Bell } from "./Bell";
 import { ProjectAvatar, RoleBadge } from "./Projects";
+import { ShortcutsProvider } from "./Shortcuts";
 
 const THEME_LABEL: Record<ThemeChoice, string> = { system: "Auto", light: "Light", dark: "Dark" };
 const MOCK = import.meta.env.VITE_MOCK === "1";
@@ -186,57 +187,59 @@ export function Layout() {
   const waiting = [pending ? `${pending} project request${pending === 1 ? "" : "s"}` : "", fresh ? `${fresh} new feedback report${fresh === 1 ? "" : "s"}` : ""].filter(Boolean);
   return (
     <FeedbackProvider>
-      <div className="app">
-        <a className="skip-link" href="#main">
-          Skip to content
-        </a>
-        <header className="topbar">
-          <div className="topbar-start">
-            <Link to="/" className="brand" aria-label="cosmos home">
-              <Brand />
-            </Link>
-            <span className="topbar-slash" aria-hidden="true">
-              /
-            </span>
-            <ProjectSwitcher />
-          </div>
-          <nav className="nav" aria-label="Main">
-            {project ? (
-              <>
-                <NavLink to={projectPath(project)} end>
-                  Runs
+      <ShortcutsProvider>
+        <div className="app">
+          <a className="skip-link" href="#main">
+            Skip to content
+          </a>
+          <header className="topbar">
+            <div className="topbar-start">
+              <Link to="/" className="brand" aria-label="cosmos home">
+                <Brand />
+              </Link>
+              <span className="topbar-slash" aria-hidden="true">
+                /
+              </span>
+              <ProjectSwitcher />
+            </div>
+            <nav className="nav" aria-label="Main">
+              {project ? (
+                <>
+                  <NavLink to={projectPath(project)} end>
+                    Runs
+                  </NavLink>
+                  <NavLink to={projectPath(project, "/highlights")}>Highlights</NavLink>
+                  <NavLink to={projectPath(project, "/interventions")}>Interventions</NavLink>
+                  <NavLink to={projectPath(project, "/settings")}>Settings</NavLink>
+                </>
+              ) : me && !me.projects.length ? (
+                <NavLink to="/projects/new">Request a project</NavLink>
+              ) : null}
+              {isSiteAdmin(me) ? (
+                <NavLink to="/admin" className="nav-admin">
+                  Admin
+                  {pending + fresh ? (
+                    <span className="count-badge" title={`${waiting.join(" and ")} waiting`}>
+                      {pending + fresh}
+                      <span className="sr-only"> waiting: {waiting.join(" and ")}</span>
+                    </span>
+                  ) : null}
                 </NavLink>
-                <NavLink to={projectPath(project, "/highlights")}>Highlights</NavLink>
-                <NavLink to={projectPath(project, "/interventions")}>Interventions</NavLink>
-                <NavLink to={projectPath(project, "/settings")}>Settings</NavLink>
-              </>
-            ) : me && !me.projects.length ? (
-              <NavLink to="/projects/new">Request a project</NavLink>
-            ) : null}
-            {isSiteAdmin(me) ? (
-              <NavLink to="/admin" className="nav-admin">
-                Admin
-                {pending + fresh ? (
-                  <span className="count-badge" title={`${waiting.join(" and ")} waiting`}>
-                    {pending + fresh}
-                    <span className="sr-only"> waiting: {waiting.join(" and ")}</span>
-                  </span>
-                ) : null}
-              </NavLink>
-            ) : null}
-          </nav>
-          {project ? <HeaderSearch key={project} project={project} /> : <span className="push" />}
-          <div className="topbar-end">
-            {me ? <Bell /> : null}
-            {me ? <FeedbackButton /> : null}
-            <ThemeToggle />
-            <UserMenu />
-          </div>
-        </header>
-        <main id="main" className="main" tabIndex={-1}>
-          <Outlet />
-        </main>
-      </div>
+              ) : null}
+            </nav>
+            {project ? <HeaderSearch key={project} project={project} /> : <span className="push" />}
+            <div className="topbar-end">
+              {me ? <Bell /> : null}
+              {me ? <FeedbackButton /> : null}
+              <ThemeToggle />
+              <UserMenu />
+            </div>
+          </header>
+          <main id="main" className="main" tabIndex={-1}>
+            <Outlet />
+          </main>
+        </div>
+      </ShortcutsProvider>
     </FeedbackProvider>
   );
 }

@@ -4,10 +4,10 @@ What was run on 2026-10-21 to check that the parts of cosmos v1 work together, w
 repeat it. The v1 numbers are from its final run, after the review fixes (security, ingest and UX
 findings; see [Review fixes](#review-fixes)). Everything ran in a Linux sandbox (4 vCPU, 15.7 GiB RAM, Docker 29.9.1, amd64) whose outbound
 network goes through a TLS-intercepting egress proxy; the consequences are listed under
-[Sandbox limits](#sandbox-limits). [v2: MCP server](#v2-mcp-server), [v2: GitHub App](#v2-github-app), [v2
-wave 1](#v2-wave-1-projects-and-inspect-ingest), [v2: Projects](#v2-projects) and [v1.1](#v11) come first; the
-sections after them are the v1 run, except [Known gaps](#known-gaps-not-fixed) and [How to
-repeat](#how-to-repeat), which are kept current.
+[Sandbox limits](#sandbox-limits). [v2: MCP server](#v2-mcp-server), [v2: GitHub App](#v2-github-app), [v2:
+Reading tools](#v2-reading-tools), [v2 wave 1](#v2-wave-1-projects-and-inspect-ingest), [v2:
+Projects](#v2-projects) and [v1.1](#v11) come first; the sections after them are the v1 run, except [Known
+gaps](#known-gaps-not-fixed) and [How to repeat](#how-to-repeat), which are kept current.
 
 ## v2: MCP server
 
@@ -133,6 +133,61 @@ upload token: 401 with an App, 403 without, and 401 on read endpoints). `browser
 the setup page, creates a project from `/projects/new?repos=&installation_id=` (the server checks the
 installation), toggles a repo's PR comment option and back, finds the install hint, and follows the CI run's
 "Via" link; no setup or settings page scrolls sideways on a phone.
+
+## v2: Reading tools
+
+Parts 8.1, 8.2, 8.4, 8.5, 8.6 and 8.9 of [`docs/specs/08-researcher-ux.md`](specs/08-researcher-ux.md),
+checked on 2026-10-30 (contract in SPEC.md, "v2: Reading tools"). Same setup as wave 1: a throwaway Postgres
+16 cluster, `cosmos migrate` (up to 0015 on the spec branch; the migration is 0014 since the merge), `cosmos
+serve` and `cosmos worker` with `COSMOS_DEV_LOGIN=true`, and the four fixtures uploaded with `cosmos upload
+--project default`.
+
+| Step | Result |
+| --- | --- |
+| `ruff check .` / `ruff format --check .` | clean |
+| `uv run pytest -q` | **463 passed** (428 at wave 1; 22 new: range comments, compare, reproduce on every fixture, link previews, the migration's round trip, the web fixture; 13 more with the review fixes below) |
+| `web`: `lint`, `test`, `build` | all pass; **149 vitest tests** (16 files); `index` 384.6 kB (118.2 kB gzip), CSS 64.0 kB (12.8 kB gzip) |
+| Upload the four fixtures | all `ready`: mockrun 36 samples, rollback 3, the Inspect eval set 8, the swarm log 2 |
+| `scripts/smoke_stack.py` | **1012 checks, 0 failed** (108 new: range comments, compare, reproduce, link previews, and the second project's compare, reproduce and page titles hidden) |
+| `scripts/browser_check.cjs` | **167 page loads** + click-throughs, **0 console errors, 0 failed API calls** |
+
+The browser check now selects messages 1 to 3 of the rollback `l1` transcript with a click and a Shift-click,
+opens the link in a new page (the same band and bar, the first message on screen), comments on the range,
+steps with `j`, `k`, `n`, `[` and `]`, checks that `c` opens the focused message's thread, that `h` sends the
+selection as a `cosmos:highlight` event, and `e`, `/`, `g i` and `g r`; opens the key overlay, both Reproduce
+popovers, "Compare with…" (another epoch) and "Compare two…" on the run grid into `/compare`, and the Exposure
+tab, at 1280 and 390, light and dark, with no sideways scroll on a phone.
+
+The screenshots were looked at in all four configurations. Fixed: `j` and `k` moved the highlight but left the
+focus where it was, so Tab and screen readers did not follow (they focus the message now, as its link does); on
+a phone a reproduce command's long `scripts/...py@task` ran past the popover (a long word may now break after
+a slash or before an `@`, a flag never breaks); a picked sample chip broke `2 br` over two lines; and the
+compare page of two identical transcripts read "then: 0 changed, 0 only in A, 0 only in B, 0 same" (it says
+they are alike now). The first run also caught the browser check's own mistakes (the overlay has 12 rows,
+not one per key).
+
+Review fixes, checked again with the same setup on 2026-10-30: the reproduce command leaves out a task or
+solver argument with a secret-like key anywhere inside it (`{"grader": {"api_key": ...}}`, `headers` with
+`Authorization`), a bearer token or a `password=` / `?api_key=` parameter, and drops the user and password of
+URLs; it reads no log when the manifest's `argv` decides the command, reads only log headers through
+`BlobStore.open` (ranged GETs on S3: under 1 MB fetched for an 8 MB `.eval` in `tests/test_storage.py`), stops
+after 10 seconds, and answers with a note when the store fails; `²` or a 5,000-digit id is a 400 or 422, not a
+500, and range seqs are at most nine digits; `/projects/new` is titled as the web app titles it; and the `?`
+overlay mentions the Feedback button only once spec 07 adds it.
+
+Merged on 2026-10-30 into the branch that already had specs 02, 04, 06, 07, 08b, 09 and 10. The migration is
+now `0014_comment_ranges` (after `0013`). `h` opens 08b's Highlight dialog on the selection (one
+`HIGHLIGHT_EVENT` in `web/src/lib/keys.ts`); mentions and replies on a range comment notify like those on a
+message comment and link to `#msg-<from>-<to>`, in the bell and through MCP's `list_comments` and
+`post_comment`; the MCP tool `compare_samples` returns the rows of `/api/compare/samples`, collapsed as
+`get_branch_diff` collapses its own. "Compare with…" offers the same cell of run health's baseline (`GET
+/api/runs/{slug}/compare?base=auto`), and `e` reads `SampleSummary.health.level`. The range bar has a Share
+button (spec 09); a shared page keeps the key overlay, `j`, `k`, `n`, `p`, `[`, `]` and `c` (to read), the
+Exposure tab and links inside the link's scope, without Compare, Reproduce, `h` or the Feedback line. `/s/`
+pages and the logged-out previews of every page the other specs added stay generic, and the `?` overlay names
+the Feedback button. The integration step reran ruff, pytest and the web checks (counts in the changelog);
+`browser_check.cjs` now presses `h` and waits for the dialog, opens the range's Share dialog and checks that
+shared pages have no compare or reproduce popover, and runs with `smoke_stack.py` in the end-to-end step.
 
 ## v2 wave 1: projects and Inspect ingest
 
@@ -719,7 +774,7 @@ now starts with its literal and is searched separately (0.16 s for the mockrun's
   wherever it stands alone.
 - Feedback (v2): reporters learn of a status change in the bell (a `feedback_status` notification, emailed in
   the daily digest when email is on) and on **My feedback** (the user menu's count and the dot on the avatar),
-  which stays as a second way. The `?` help overlay that should list the Feedback button is spec 08a's.
+  which stays as a second way. The `?` help overlay names the Feedback button (spec 08a).
 - Feedback (v2): the screenshot is drawn from the page's DOM by `html-to-image`, not captured by the browser:
   images from other origins (GitHub avatars) are left out, a sticky header scrolled out of view is not in it,
   and a long transcript takes a moment, since every element's computed style is copied. It shows the visible
@@ -761,6 +816,22 @@ now starts with its literal and is searched separately (0.16 s for the mockrun's
 - Researcher experience (v2): a saved search with `notify` counts the hits in each new run, not hits that
   are new since the last check; a reindex does not check again. The digest hour is one UTC hour for everyone,
   and notifications are kept forever (nothing prunes them yet).
+- Reading tools (v2): a run's Reproduce reads its logs' eval specs when the popover opens (not at ingest),
+  kept per server process: on S3 a few ranged GETs per log, at most 200 logs and 10 seconds a request (the
+  rest are counted in a note and read on the next request). Two people opening the same run's popover at
+  once both read.
+- Reading tools (v2): a message or range comment is checked for its shape (seqs of at most nine digits), not
+  against the branch's messages (a compacted sample has none in the database until it is restored), so a
+  range past the transcript's end is stored and listed in the comment panel but marks no message.
+- Reading tools (v2): the reproduce command drops task and solver arguments by what their names and strings
+  look like (secret-like names at any depth, bearer tokens, `password=` or `?api_key=` parameters, vendor key
+  patterns) and strips the user and password from URLs; a secret under an innocent name in a plain string
+  (`-T note=hunter2`) still shows.
+- Reading tools (v2): an ma-auto-evals run uploaded without the runner's manifest gets the runner for its
+  scenarios and conditions, not its exact flags (the notes say so); the popover cannot tell whether the commit
+  it checks out is reachable from the reader's clone.
+- Reading tools (v2): link previews are rendered per caller, so a cache in front of cosmos must honour
+  `Cache-Control: private` and `Vary: Cookie, Authorization` (the bundled Caddy config does not cache).
 
 ## How to repeat
 

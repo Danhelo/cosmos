@@ -22,22 +22,24 @@ src/cosmos/
   ingest/parse.py    pure parser: .eval logs and results JSON -> dataclasses (no DB, no network)
   ingest/adapters/   one module per framework: orbit, orbit_audit, inspect_swarm, agents
   ingest/load.py     writes the parser's output into Postgres for one run
+  reproduce.py       pure: the commands that run a run or a sample again, from its manifest or eval specs
   api/               app.py (create_app) plus one router per area: runs, samples, uploads, comments, ...
   cli.py             Typer app `cosmos`: upload, login, import-drive, doctor, and the server commands
   setup.py           first-run setup: the setup code and the GitHub App manifest flow
   site_secrets.py    values the server stores encrypted with SECRET_KEY (env vars win)
 web/                 React 18 + Vite + TypeScript app (see web/README.md)
   src/api.ts         typed client for the HTTP API
-  src/lib/           helpers (pure except theme.ts) and their *.test.ts files; misc.test.ts covers several
+  src/lib/           helpers (pure except theme.ts) and their *.test.ts files; misc.test.ts covers several;
+                     lib/fixtures/ holds API responses for tests (scripts/make_web_fixtures.py writes them)
   src/pages/         one file per route; pages/sample/ holds the transcript, comment panel, branch tree, diff
   src/mock/          fixtures and an in-browser API for mock mode
 action/              the upload action (`uses: Danhelo/cosmos/action@v2`): action.yml, install.sh, upload.sh
 deploy/              Dockerfile, entrypoint.sh, docker-compose*.yml, Caddyfile, .env.example, backup.sh,
                      github-app-manifest.json
-scripts/             make_fixtures.py, make_inspect_fixtures.py, make_swarm_log.py, compat_check.py,
-                     smoke_stack.py (API smoke test), mcp_oauth_check.py (an MCP client's OAuth flow),
-                     browser_check.cjs (Playwright check), github_app_check.py (the GitHub App end to
-                     end, against tests/github_fake.py)
+scripts/             make_fixtures.py, make_inspect_fixtures.py, make_swarm_log.py, make_web_fixtures.py,
+                     compat_check.py, smoke_stack.py (API smoke test), mcp_oauth_check.py (an MCP client's
+                     OAuth flow), browser_check.cjs (Playwright check), github_app_check.py (the GitHub App
+                     end to end, against tests/github_fake.py)
 tests/               pytest; conftest.py documents the shared fixtures
 tests/fixtures/      mockrun and rollback run folders, inspect (an Inspect eval set) and swarm (one log)
 docs/                design, SPEC, self-hosting, deploy-helos, ci-upload, verification; specs/ holds the v2 feature specs
@@ -181,7 +183,9 @@ cd ../ma-auto-evals && uv run python ../cosmos/scripts/make_fixtures.py ../cosmo
 
 The script deletes the output folder first. `tests/test_parse.py` and other tests, `scripts/smoke_stack.py` and
 `scripts/browser_check.cjs` check the fixtures' contents, so run them afterwards and update the expectations on
-purpose.
+purpose. After `rollback` changes, also run `uv run python scripts/make_web_fixtures.py` (in this repository):
+it writes `web/src/lib/fixtures/rollback-l1.json`, which the vitest tests read, and `tests/test_web_fixtures.py`
+fails until it is current.
 
 ## Web mock mode
 

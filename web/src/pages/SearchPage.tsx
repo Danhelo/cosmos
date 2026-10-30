@@ -283,6 +283,7 @@ export function SearchPage() {
           <input
             id="search-q"
             type="search"
+            data-shortcut="search"
             className="grow"
             placeholder={events ? "Words in an op's reason, payload or text" : 'Words, "a phrase", -exclude'}
             value={draft}

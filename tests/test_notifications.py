@@ -175,6 +175,20 @@ def test_mentions_and_replies(world: World):
     assert "body" not in reply
 
 
+def test_mentions_and_replies_on_a_range_link_to_the_range(world: World):
+    """Spec 08 part 8.1 comments on a range of messages: the mention and the reply open the range."""
+    first = comment(world.uli, "range", f"{world.sample}:branch-0:3-1", "@vera these three")
+    assert first["target_id"] == f"{world.sample}:branch-0:1-3"
+    (mention,) = inbox(world.vera)["items"]
+    url = f"/samples/{world.sample}?branch=branch-0&kind=channel#msg-1-3"
+    assert mention["kind"] == "mention" and mention["url"] == url
+    assert mention["payload"]["where"] == "release_team / l1 / epoch 1 · branch-0 #1–3"
+    # the same range written the other way round is the same thread
+    comment(world.vera, "range", f"{world.sample}:branch-0:1-3", "agreed")
+    (reply,) = inbox(world.uli)["items"]
+    assert reply["kind"] == "reply" and reply["url"] == url
+
+
 @pytest.mark.parametrize(
     ("target_type", "target", "where", "url"),
     [

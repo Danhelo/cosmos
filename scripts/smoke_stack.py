@@ -29,6 +29,7 @@ import argparse
 import base64
 import hashlib
 import hmac
+import html
 import io
 import json
 import os
@@ -147,7 +148,7 @@ OAUTH_TOKEN = {"access_token", "token_type", "expires_in", "scope", "iss"}
 MCP_TOOLS = {
     "list_projects", "list_runs", "get_run", "list_samples", "get_sample", "get_messages", "get_message",
     "get_branch_tree", "get_branch_diff", "list_interventions", "get_timeline", "search", "list_comments",
-    "get_health", "compare_runs", "post_comment", "list_highlights", "add_highlight",
+    "get_health", "compare_runs", "compare_samples", "post_comment", "list_highlights", "add_highlight",
 }  # fmt: skip
 MCP_WRITE_TOOLS = {"post_comment", "add_highlight"}
 MCP_HEADERS = {"Accept": "application/json, text/event-stream", "Mcp-Protocol-Version": "2025-06-18"}
@@ -493,6 +494,9 @@ def check_projects(
         (f"/api/samples/{l1['id']}/branches/{branch}/events", {}),
         (f"/api/samples/{l1['id']}/timelines", {}),
         (f"/api/samples/{l1['id']}/diff", {"kind": "chat"}),
+        ("/api/compare/samples", {"a": str(l1["id"]), "b": str(l1["id"])}),
+        (f"/api/runs/{beta_slug}/reproduce", {}),
+        (f"/api/samples/{l1['id']}/reproduce", {}),
         ("/api/comments", {"run": beta_slug}),
         ("/api/comments", {"sample": l1["id"]}),
         ("/api/comments", {"target_type": "sample", "target_id": str(l1["id"])}),
@@ -513,6 +517,13 @@ def check_projects(
         for path, params in hidden:
             smoke.status(client.get(path, params=params), 404, f"{name}: GET {path} {params} is a 404")
         smoke.status(client.post(f"/api/runs/{beta_slug}/pin"), 404, f"{name}: pin in another project")
+        for path in (f"/runs/{beta_slug}", f"/samples/{l1['id']}"):
+            page = client.get(path)
+            smoke.check(
+                head_of(page)[0] == "cosmos run" and "smoke beta" not in page.text,
+                f"{name}: {path} in another project is titled 'cosmos run'",
+                head_of(page)[0],
+            )
         smoke.status(
             client.put(f"/api/projects/{beta}/health-rules", json={}),
             404,
@@ -950,6 +961,14 @@ def check_share_links(
         r = anon.get(path)
         smoke.check(r.status_code == 200 and "<div id=" in r.text, "GET /s/<token> serves the app")
         smoke.check(r.headers.get("x-robots-tag") == "noindex, nofollow", "/s/ pages are not indexed")
+        # link previews (spec 08): a share link's pages say nothing about the run, whoever opens them
+        for who, client in (("logged out", anon), ("a member", admin)):
+            title, og = head_of(client.get(path))
+            smoke.check(
+                title == "cosmos run" and og.get("og:title") == "cosmos run" and "release_team" not in r.text,
+                f"{who}: {path.replace(token, '<token>')} is titled only 'cosmos run'",
+                title,
+            )
     tampered = token[:-1] + ("a" if token[-1] != "a" else "b")
     r = anon.get(f"/s/{tampered}")
     smoke.check(
@@ -1754,6 +1773,9 @@ def main() -> int:
         "comment on unknown sample",
     )
 
+    # --- reading tools (v2): range comments, compare, reproduce, link previews ----------------
+    check_reading_tools(smoke, anon, admin, viewer, roll_detail, l1["id"], chat, first)
+
     # --- uploads: server-side checks -------------------------------------------------------
     secret_json = json.dumps({"note": "planted", "key": FAKE_KEY}).encode()
     secret_slug, missing = upload_files(
@@ -2049,6 +2071,28 @@ def check_mcp(
         r.json().get("result", {}).get("isError") is True and "own baseline" in r.text,
         "compare_runs refuses a run as its own baseline",
         r.text[:200],
+    )
+    r = mcp_call(
+        bearer, full_token, "tools/call", {"name": "list_samples", "arguments": {"run": run_slug, "limit": 1}}
+    )
+    listed = r.json().get("result", {}).get("structuredContent") or {}
+    sample = str((listed.get("items") or [{}])[0].get("id"))
+    r = mcp_call(
+        bearer, full_token, "tools/call", {"name": "compare_samples", "arguments": {"a": sample, "b": sample}}
+    )
+    same = r.json().get("result", {}).get("structuredContent") or {}
+    rest = bearer.get(
+        "/api/compare/samples",
+        params={"a": sample, "b": sample},
+        headers={"Authorization": f"Bearer {full_token}"},
+    )
+    smoke.check(
+        rest.status_code == 200
+        and same.get("a") == same.get("b") == rest.json().get("a")
+        and sum(row.get("count", 1) for row in same.get("rows", [])) == len(rest.json().get("rows", []))
+        and same.get("url", "").startswith(f"{base}/compare?a="),
+        "tools/call compare_samples has the rows of /api/compare/samples",
+        r.text[:300],
     )
     r = mcp_call(bearer, full_token, "tools/call", {"name": "get_run", "arguments": {"run": "nosuchrun"}})
     smoke.check(
@@ -3358,6 +3402,247 @@ def check_researcher_ux(
         smoke.status(
             viewer.delete(f"/api/saved-searches/{search_id}"), 204, "DELETE /api/saved-searches/{id}"
         )
+
+
+def head_of(response: httpx.Response) -> tuple[str, dict[str, str]]:
+    """The page's `<title>` and Open Graph tags, unescaped."""
+    titles = re.findall(r"<title>(.*?)</title>", response.text, flags=re.DOTALL)
+    og = dict(re.findall(r'<meta property="(og:[a-z_]+)" content="([^"]*)" />', response.text))
+    return html.unescape(titles[0]) if len(titles) == 1 else repr(titles), {
+        k: html.unescape(v) for k, v in og.items()
+    }
+
+
+def check_reading_tools(
+    smoke: Smoke,
+    anon: httpx.Client,
+    admin: httpx.Client,
+    viewer: httpx.Client,
+    roll_detail: dict,
+    l1: int,
+    chat: dict,
+    first: str,
+) -> None:
+    """Spec 08 (v2: Reading tools): comments on a range of messages, compare any two samples, the commands
+    that run a run or a sample again, and link previews that tell a logged-out client nothing."""
+    plain = next(s for s in roll_detail["samples"] if s["condition"] == "plain")["id"]
+    seqs = [m["seq"] for m in chat["items"]]
+    lo, hi = seqs[0], seqs[min(2, len(seqs) - 1)]
+
+    # range comments
+    r = viewer.post(
+        "/api/comments",
+        json={"target_type": "range", "target_id": f"{l1}:branch-1:{hi}-{lo}", "body": "smoke range"},
+    )
+    smoke.status(r, 201, "POST /api/comments (range)")
+    smoke.shape(r.json(), COMMENT, "Comment (range)")
+    ranged = r.json()
+    smoke.check(
+        ranged.get("target_id") == f"{l1}:branch-1:{lo}-{hi}", "a range is stored lowest first", ranged
+    )
+    listed = {c["id"] for c in admin.get("/api/comments", params={"sample": l1}).json()["items"]}
+    smoke.check(ranged.get("id") in listed, "GET /api/comments?sample= lists range comments")
+    found = admin.get(
+        "/api/comments", params={"target_type": "range", "target_id": f"{l1}:branch-1:{hi}-{lo}"}
+    ).json()["items"]
+    smoke.check(
+        [c["id"] for c in found] == [ranged.get("id")], "?target_type=range finds a range in either order"
+    )
+    for target_id, status in (
+        (f"{l1}:branch-1:{lo}", 400),
+        (f"{l1}:branch-1:a-b", 400),
+        (f"{l1}:branch-9:1-2", 404),
+        ("999999:branch-0:1-2", 404),
+        (f"{l1}:branch-1:1-1234567890", 400),  # more digits than the web app reads
+        (f"{l1}:branch-1:1-\u00b2", 400),  # a digit to isdigit(), not to int()
+    ):
+        r = viewer.post("/api/comments", json={"target_type": "range", "target_id": target_id, "body": "x"})
+        smoke.status(r, status, f"range comment on {target_id!r}")
+    smoke.status(admin.delete(f"/api/comments/{ranged.get('id')}"), 204, "DELETE the range comment")
+
+    # compare any two samples: two branches of one sample align as the branch diff does
+    compare = "/api/compare/samples"
+    r = admin.get(compare, params={"a": f"{l1}:branch-0", "b": f"{l1}:branch-1", "kind": "channel"})
+    smoke.status(r, 200, "GET /api/compare/samples")
+    both = r.json()
+    smoke.shape(
+        both,
+        {"a", "b", "kind", "agent", "fork_revision", "common_prefix", "rows", "interventions", "samples"},
+        "CompareResult",
+    )
+    diff = admin.get(
+        f"/api/samples/{l1}/diff", params={"a": "branch-0", "b": "branch-1", "kind": "channel"}
+    ).json()
+    smoke.check(
+        both.get("rows") == diff["rows"] and both.get("common_prefix") == diff["common_prefix"],
+        "compare aligns two branches as the branch diff does",
+    )
+    smoke.check(both.get("fork_revision") is None, "compare has no fork revision", both.get("fork_revision"))
+    for side in ("a", "b"):
+        smoke.shape(both["samples"][side], SAMPLE_SUMMARY | {"branch", "run_slug"}, f"compare samples.{side}")
+        smoke.shapes(both["interventions"][side], INTERVENTION, f"compare interventions.{side}")
+    smoke.check(
+        all(not op["replayed"] for side in ("a", "b") for op in both["interventions"][side])
+        and bool(both["interventions"]["b"]),
+        "each side lists the applied, not replayed ops that shaped it",
+    )
+    for row in both.get("rows", []):
+        for side in ("left", "right"):
+            if row[side] is not None:
+                smoke.shape(row[side], MESSAGE, "compare row message")
+    conditions = admin.get(compare, params={"a": str(l1), "b": str(plain)}).json()
+    smoke.check(
+        (conditions.get("a"), conditions.get("b"), conditions.get("kind"))
+        == (f"{l1}:branch-1", f"{plain}:branch-0", "chat"),
+        "compare defaults: the adopted branch, the model chat",
+        (conditions.get("a"), conditions.get("b"), conditions.get("kind")),
+    )
+    statuses = {row["status"] for row in conditions.get("rows", [])}
+    smoke.check(statuses <= {"same", "changed", "left_only", "right_only"}, "compare statuses", statuses)
+    agent = admin.get(compare, params={"a": f"{l1}:branch-0", "b": str(l1), "kind": "agent", "agent": "pm"})
+    rows = agent.json().get("rows", []) if agent.status_code == 200 else []
+    smoke.check(
+        bool(rows)
+        and all(
+            row[side] is None or (row[side]["kind"], row[side]["agent"]) == ("agent", "pm")
+            for row in rows
+            for side in ("left", "right")
+        ),
+        "compare ?kind=agent&agent=pm",
+        agent.text[:200],
+    )
+    inspect_runs = admin.get("/api/runs", params={"task": "arithmetic", "status": "ready"}).json()["items"]
+    inspect = admin.get(f"/api/runs/{inspect_runs[-1]['slug']}").json() if inspect_runs else None
+    if inspect:
+        r = admin.get(compare, params={"a": str(l1), "b": str(inspect["samples"][0]["id"])})
+        smoke.check(
+            r.status_code == 200 and r.json()["samples"]["b"]["run_slug"] == inspect["slug"],
+            "compare samples of two runs",
+            r.text[:200],
+        )
+    for params, status in (
+        ({"a": "x", "b": str(l1)}, 422),
+        ({"a": str(l1)}, 422),
+        ({"a": str(l1), "b": str(l1), "kind": "agent"}, 422),
+        ({"a": str(l1), "b": str(l1), "kind": "trace"}, 422),
+        ({"a": str(l1), "b": f"{l1}:branch-7"}, 404),
+        ({"a": str(l1), "b": "999999"}, 404),
+        ({"a": "\u00b2", "b": str(l1)}, 422),
+        ({"a": "9" * 5000, "b": str(l1)}, 422),
+    ):
+        label = {k: v if len(v) < 20 else f"{v[:8]}…" for k, v in params.items()}
+        smoke.status(admin.get(compare, params=params), status, f"GET /api/compare/samples {label}")
+    smoke.status(anon.get(compare, params={"a": str(l1), "b": str(l1)}), 401, "compare without auth")
+
+    # reproduce
+    slug = roll_detail["slug"]
+    whole = admin.get(f"/api/runs/{slug}/reproduce")
+    smoke.status(whole, 200, "GET /api/runs/{slug}/reproduce")
+    smoke.shape(whole.json(), {"lines", "notes"}, "Reproduce")
+    lines = whole.json().get("lines") or []
+    smoke.check(
+        bool(lines) and lines[-1].startswith("uv run python -m experiments.run --scenario release_team"),
+        "an ma-auto-evals run is reproduced with its runner",
+        lines,
+    )
+    one = admin.get(f"/api/samples/{l1}/reproduce").json()
+    smoke.check(
+        (one.get("lines") or [""])[-1].endswith("--scenario release_team --conditions l1 --epochs 1 --mock"),
+        "a sample is reproduced as one epoch of its cell",
+        one.get("lines"),
+    )
+    smoke.check(
+        all(isinstance(n, str) for n in one.get("notes", [])) and any("key" in n for n in one["notes"]),
+        "reproduce notes say to set API keys yourself",
+        one.get("notes"),
+    )
+    if inspect:
+        lines = admin.get(f"/api/runs/{inspect['slug']}/reproduce").json().get("lines") or []
+        smoke.check(
+            len(lines) == 5 and all(line.startswith("inspect eval ") for line in lines[1:]),
+            "an Inspect eval set is reproduced with `inspect eval`, one line per eval",
+            lines,
+        )
+    smoke.status(admin.get("/api/runs/zzzzzzzz/reproduce"), 404, "reproduce an unknown run")
+    smoke.status(admin.get("/api/samples/999999/reproduce"), 404, "reproduce an unknown sample")
+    smoke.status(anon.get(f"/api/samples/{l1}/reproduce"), 401, "reproduce without auth")
+
+    # link previews: nothing about the run for a logged-out client; the page's own title for a member
+    run_title = roll_detail["name"] or f"Run {slug}"
+    host = smoke.url.split("://", 1)[-1]
+    for path in (f"/runs/{slug}", f"/samples/{l1}", f"/compare?a={l1}&b={plain}"):
+        r = anon.get(path)
+        title, og = head_of(r)
+        smoke.check(
+            r.status_code == 200
+            and title == "cosmos run"
+            and og == {"og:title": "cosmos run", "og:site_name": host, "og:type": "website"},
+            f"logged out, {path} is only 'cosmos run'",
+            (r.status_code, title, og),
+        )
+        smoke.check(
+            "release_team" not in r.text and (not roll_detail["name"] or roll_detail["name"] not in r.text),
+            f"logged out, {path} names no run or scenario",
+        )
+        smoke.check(
+            "private" in r.headers.get("cache-control", "") and "Cookie" in r.headers.get("vary", ""),
+            f"{path} is private and varies by cookie",
+            (r.headers.get("cache-control"), r.headers.get("vary")),
+        )
+    smoke.check(head_of(anon.get(f"/p/{first}"))[0] == "cosmos", "logged out, a project page is 'cosmos'")
+    title = head_of(anon.get(f"/runs/{slug}/compare"))[0]
+    smoke.check(title == "cosmos run", "logged out, a run's health comparison is 'cosmos run'", title)
+    # the pages other v2 specs added: a generic title logged out, their own logged in
+    pages = {
+        f"/p/{first}/highlights": None,
+        f"/p/{first}/settings/health": None,
+        f"/p/{first}/settings/sharing": None,
+        "/inbox": "Inbox",
+        "/settings/notifications": "Notification settings",
+        "/settings/feedback": "My feedback",
+        "/settings/agents/connect": "Connect an agent",
+        "/settings/connected-apps": "Connected apps",
+        "/oauth/consent": "Allow an app",
+        "/github/setup": "GitHub App",
+        "/setup": "Set up cosmos",
+        "/admin/feedback": "Feedback",
+        "/admin/feedback/12": "Feedback #12",
+    }
+    for path in pages:
+        title = head_of(anon.get(path))[0]
+        smoke.check(title == "cosmos", f"logged out, {path} is only 'cosmos'", title)
+    name = next(p["name"] for p in admin.get("/api/projects").json()["items"] if p["slug"] == first)
+    for path, want in (
+        (f"/runs/{slug}", run_title),
+        (f"/samples/{l1}", "release_team / l1 / epoch 1"),
+        (
+            f"/compare?a={l1}&b={plain}:branch-0",
+            "release_team / l1 / epoch 1 vs release_team / plain / epoch 1",
+        ),
+        (f"/runs/{slug}/compare", f"Compare {slug}"),
+        (f"/p/{first}", f"Runs · {name}"),
+        (f"/p/{first}/interventions", f"Interventions · {name}"),
+        (f"/p/{first}/highlights", f"Highlights · {name}"),
+        (f"/p/{first}/settings/health", f"Settings · {name}"),
+        (f"/p/{first}/settings/sharing", f"Settings · {name}"),
+        ("/settings/tokens", "API tokens"),
+        ("/projects/new", "New project"),  # as the web app titles it for a site admin
+        *((path, want) for path, want in pages.items() if want),
+    ):
+        title, og = head_of(admin.get(path))
+        smoke.check(
+            title == f"{want} · cosmos" and og.get("og:title") == want, f"logged in, {path} is titled", title
+        )
+    viewer_title = head_of(viewer.get("/projects/new"))[0]
+    smoke.check(
+        viewer_title in ("Request a project · cosmos", "Create a project · cosmos"),
+        "logged in, /projects/new is titled for someone who is not a site admin",
+        viewer_title,
+    )
+    smoke.status(anon.get("/index.html"), 200, "GET /index.html")
+    smoke.check(
+        head_of(anon.get("/index.html"))[0] == "cosmos", "index.html is served through the SPA fallback"
+    )
 
 
 if __name__ == "__main__":

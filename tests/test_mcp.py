@@ -433,6 +433,8 @@ def rollback_calls(world: World) -> list[tuple[str, dict[str, Any]]]:
         ("get_message", {"sample": world.a_sample, "branch": "branch-0", "seq": world.long_seq}),
         ("get_branch_tree", {"sample": world.a_sample}),
         ("get_branch_diff", {"sample": world.a_sample}),
+        ("compare_samples", {"a": f"{world.a_sample}:branch-0", "b": f"{world.a_sample}:branch-1"}),
+        ("compare_samples", {"a": str(world.a_sample), "b": str(world.inspect_sample), "kind": "chat"}),
         ("list_interventions", {}),
         ("list_interventions", {"run": world.a_run, "outcome": "applied", "limit": 100}),
         ("get_timeline", {"sample": world.a_sample}),
@@ -529,6 +531,28 @@ def test_tool_results(world: World):
     assert any(row["status"] == "same" and row["count"] >= 1 for row in diff["rows"])
     assert diff["fork_revision"] == 17 and diff["kind"] == "channel"
     assert [op["op"] for op in diff["interventions"]] == ["replace_generation"]
+
+    # compare_samples: the rows of /api/compare/samples, collapsed as get_branch_diff collapses its own
+    a, b = f"{world.a_sample}:branch-0", f"{world.a_sample}:branch-1"
+    compared = run("compare_samples", a=a, b=b, kind="channel")
+    assert compared["rows"] == diff["rows"] and compared["total"] == diff["total"]
+    assert (compared["a"], compared["b"], compared["kind"]) == (a, b, "channel")
+    assert compared["common_prefix"] == diff["common_prefix"]
+    assert compared["url"] == (
+        f"http://testserver/compare?a={world.a_sample}%3Abranch-0&b={world.a_sample}%3Abranch-1&kind=channel"
+    )
+    rest = world.anna.get("/api/compare/samples", params={"a": a, "b": b, "kind": "channel"})
+    assert rest.status_code == 200, rest.text
+    assert len(rest.json()["rows"]) == sum(row.get("count", 1) for row in compared["rows"])
+    assert [op["op"] for op in compared["interventions"]["b"]] == [
+        op["op"] for op in rest.json()["interventions"]["b"]
+    ]
+    assert all(f"/samples/{world.a_sample}?branch=" in op["url"] for op in compared["interventions"]["b"])
+    adopted = run("compare_samples", a=str(world.a_sample), b=str(world.a_sample))
+    assert adopted["a"] == adopted["b"] and {row["status"] for row in adopted["rows"]} == {"same"}
+    assert "agent=<name>" in error(
+        call(world.app, world.anna_token, "compare_samples", a=a, b=b, kind="agent")
+    )
 
     ops = run("list_interventions", run=world.a_run)
     assert ops["total"] > 0 and "op" in ops["facets"]
@@ -739,6 +763,7 @@ def test_forged_cursors_and_huge_numbers_are_refused(world: World):
         ("list_comments", {"run": world.a_run}, "o"),
         ("get_run", {"run": world.a_run}, "o"),
         ("get_branch_diff", {"sample": world.a_sample}, "o"),
+        ("compare_samples", {"a": str(world.a_sample), "b": str(world.a_sample)}, "o"),
         ("get_messages", {"sample": world.a_sample}, "from"),
     ):
         for value in (-1, "x", True, 2**40, None, [1]):
@@ -798,6 +823,8 @@ def b_calls(world: World) -> list[tuple[str, dict[str, Any]]]:
         ("get_message", {"sample": b, "branch": "branch-0", "seq": 0}),
         ("get_branch_tree", {"sample": b}),
         ("get_branch_diff", {"sample": b}),
+        ("compare_samples", {"a": str(b), "b": str(world.a_sample)}),
+        ("compare_samples", {"a": str(world.a_sample), "b": f"{b}:branch-0"}),
         ("list_interventions", {"project": "beta"}),
         ("list_interventions", {"run": run}),
         ("get_timeline", {"sample": b}),
@@ -1020,6 +1047,21 @@ def test_post_comment_scope_secret_scan_and_via(world: World):
     assert posted["url"].endswith(f"?branch=branch-0#msg-{world.long_seq}")
     listed = world.anna.get("/api/comments", params={"sample": world.a_sample}).json()["items"]
     assert any(c["id"] == posted["id"] and c["via"] == "Codex" for c in listed)
+    # a range of messages (spec 08 part 8.1): stored lowest first, linked as the range
+    ranged = ok(
+        call(
+            world.app,
+            token,
+            "post_comment",
+            target_type="range",
+            target_id=f"{world.a_sample}:branch-0:2-1",
+            body="These two disagree.",
+        )
+    )["comment"]
+    assert ranged["target_id"] == f"{world.a_sample}:branch-0:1-2"
+    assert ranged["url"].endswith("?branch=branch-0#msg-1-2")
+    on_sample = ok(call(world.app, token, "list_comments", sample=world.a_sample))["items"]
+    assert [c["url"] for c in on_sample if c["id"] == ranged["id"]] == [ranged["url"]]
     by_api = ok(
         call(
             world.app,

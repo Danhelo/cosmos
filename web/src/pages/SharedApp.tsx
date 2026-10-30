@@ -2,6 +2,7 @@ import { useMemo } from "react";
 import { Link, Navigate, Outlet, Route, Routes } from "react-router-dom";
 import { api, ApiError, type SharedInfo } from "../api";
 import { Brand, ThemeToggle } from "../components/Layout";
+import { ShortcutsProvider } from "../components/Shortcuts";
 import { Loading } from "../components/States";
 import { ShareContext, useAsync, useDocumentTitle, useShare, type Share } from "../hooks";
 import { formatDate } from "../lib/format";
@@ -43,7 +44,10 @@ function SharedLayout() {
       </header>
       {info ? <SharedBanner info={info} /> : null}
       <main id="main" className="main" tabIndex={-1}>
-        <Outlet />
+        {/* reading keys only: j / k, n / p, [ / ], c (threads with comments) and ? */}
+        <ShortcutsProvider shared>
+          <Outlet />
+        </ShortcutsProvider>
       </main>
     </div>
   );

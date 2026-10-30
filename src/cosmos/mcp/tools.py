@@ -11,11 +11,13 @@ from __future__ import annotations
 from collections import Counter, defaultdict
 from datetime import timedelta
 from typing import Any
+from urllib.parse import urlencode
 
 from sqlalchemy import func, select
 
 from cosmos import highlights
 from cosmos.api import comments as comments_api
+from cosmos.api import compare as compare_api
 from cosmos.api import interventions as interventions_api
 from cosmos.api import runs as runs_api
 from cosmos.api import samples as samples_api
@@ -336,7 +338,8 @@ def _comment_url(ctx: ToolContext, comment: dict[str, Any]) -> str:
         return sample_url(ctx.settings, int(parts[0]))
     if kind == "branch":
         return sample_url(ctx.settings, int(parts[0]), branch=parts[1])
-    return message_url(ctx.settings, int(parts[0]), parts[1], int(parts[2]))
+    low, _, high = parts[2].partition("-")  # a message's seq, or a range's `<from>-<to>`
+    return message_url(ctx.settings, int(parts[0]), parts[1], int(low), seq_to=int(high) if high else None)
 
 
 def _branches(ctx: ToolContext, sample: Sample) -> list[Branch]:
@@ -806,6 +809,42 @@ def _diff_side(message: dict[str, Any] | None) -> dict[str, Any] | None:
     }
 
 
+DIFF_ROWS = arr(
+    obj(
+        "status",
+        status=STR,
+        count=INT,
+        from_seq=INT,
+        to_seq=INT,
+        left=nullable({"type": "object"}),
+        right=nullable({"type": "object"}),
+    )
+)
+
+
+def _collapse(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Diff rows as the tools return them: each run of equal messages becomes one row with a count and the
+    right side's first and last seq; changed and one-sided rows keep both sides, shortened."""
+    rows: list[dict[str, Any]] = []
+    for entry in entries:
+        if entry["status"] == "same" and rows and rows[-1]["status"] == "same":
+            rows[-1]["count"] += 1
+            rows[-1]["to_seq"] = entry["right"]["seq"]
+            continue
+        if entry["status"] == "same":
+            seq = entry["right"]["seq"]
+            rows.append({"status": "same", "count": 1, "from_seq": seq, "to_seq": seq})
+            continue
+        rows.append(
+            {
+                "status": entry["status"],
+                "left": _diff_side(entry["left"]),
+                "right": _diff_side(entry["right"]),
+            }
+        )
+    return rows
+
+
 @tool(
     "get_branch_diff",
     title="Diff two branches",
@@ -834,17 +873,7 @@ def _diff_side(message: dict[str, Any] | None) -> dict[str, Any] | None:
         kind=STR,
         fork_revision=nullable(INT),
         common_prefix=INT,
-        rows=arr(
-            obj(
-                "status",
-                status=STR,
-                count=INT,
-                from_seq=INT,
-                to_seq=INT,
-                left=nullable({"type": "object"}),
-                right=nullable({"type": "object"}),
-            )
-        ),
+        rows=DIFF_ROWS,
         total=INT,
         next_cursor=CURSOR_OUT,
         interventions=arr(INTERVENTION_OUT),
@@ -877,29 +906,7 @@ def get_branch_diff(
         b=b,
         kind=kind,
     )
-    rows: list[dict[str, Any]] = []
-    for entry in diff["rows"]:
-        if entry["status"] == "same" and rows and rows[-1]["status"] == "same":
-            rows[-1]["count"] += 1
-            rows[-1]["to_seq"] = entry["right"]["seq"]
-            continue
-        if entry["status"] == "same":
-            rows.append(
-                {
-                    "status": "same",
-                    "count": 1,
-                    "from_seq": entry["right"]["seq"],
-                    "to_seq": entry["right"]["seq"],
-                }
-            )
-            continue
-        rows.append(
-            {
-                "status": entry["status"],
-                "left": _diff_side(entry["left"]),
-                "right": _diff_side(entry["right"]),
-            }
-        )
+    rows = _collapse(diff["rows"])
     body: dict[str, Any] = {
         "a": diff["a"],
         "b": diff["b"],
@@ -913,6 +920,95 @@ def get_branch_diff(
     if offset == 0:
         body["interventions"] = [_intervention(ctx, row.id, op) for op in diff["interventions"]]
     return Paged(body, offset_cursor("get_branch_diff", offset, len(rows)), key="rows")
+
+
+COMPARE_REF = param(
+    STR,
+    "`<sample id>` or `<sample id>:<branch key>`; without a branch, the sample's adopted branch (else its "
+    "newest).",
+    maxLength=300,
+)
+
+
+@tool(
+    "compare_samples",
+    title="Compare two samples",
+    description="Any two transcripts side by side (two epochs, conditions, runs, or branches of different "
+    "samples), aligned like get_branch_diff: runs of equal messages are collapsed to a count (`from_seq` "
+    "and `to_seq` are b's), changed and one-sided messages are listed. Two samples share no fork, so each "
+    "side lists the auditor's ops that shaped its own transcript (on the first page). The same rows as the "
+    "web app's Compare page. A long comparison comes in pages: pass next_cursor as `cursor`. " + UNTRUSTED,
+    params={
+        "a": COMPARE_REF,
+        "b": COMPARE_REF,
+        "kind": param(
+            {"type": "string", "enum": ["chat", "channel", "agent"]},
+            "Compare the chats (default), the channel posts, or one agent's conversations (with `agent`).",
+        ),
+        "agent": param(STR, "The agent whose conversations to compare (with kind=agent)."),
+        "limit": _limit(200, 50),
+        "cursor": CURSOR,
+    },
+    required=("a", "b"),
+    output=obj(
+        "a",
+        "b",
+        "rows",
+        a=STR,
+        b=STR,
+        kind=STR,
+        agent=nullable(STR),
+        common_prefix=INT,
+        rows=DIFF_ROWS,
+        total=INT,
+        next_cursor=CURSOR_OUT,
+        interventions=obj(a=arr(INTERVENTION_OUT), b=arr(INTERVENTION_OUT)),
+        url=URL,
+    ),
+)
+def compare_samples(
+    ctx: ToolContext,
+    a: str,
+    b: str,
+    kind: str = "chat",
+    agent: str | None = None,
+    limit: int = 50,
+    cursor: str | None = None,
+) -> Paged:
+    offset = decode_cursor("compare_samples", cursor).get("o", 0)
+    result = compare_api.compare_samples(
+        a=str(a),
+        b=str(b),
+        caller=ctx.caller,
+        db=ctx.db,
+        store=ctx.store,
+        settings=ctx.settings,
+        kind=kind,  # type: ignore[arg-type]
+        agent=agent,
+    )
+    rows = _collapse(result["rows"])
+    query = {"a": result["a"], "b": result["b"], "kind": kind}
+    if result["agent"]:
+        query["agent"] = result["agent"]
+    body: dict[str, Any] = {
+        "a": result["a"],
+        "b": result["b"],
+        "kind": kind,
+        "agent": result["agent"],
+        "common_prefix": result["common_prefix"],
+        "rows": rows[offset : offset + limit],
+        "total": len(rows),
+        "url": f"{ctx.settings.public_url}/compare?{urlencode(query)}",
+    }
+    if offset == 0:
+        body["interventions"] = {
+            side: [
+                _intervention(ctx, int(result[side].partition(":")[0]), op)
+                for op in result["interventions"][side]
+            ]
+            for side in ("a", "b")
+        }
+    return Paged(body, offset_cursor("compare_samples", offset, len(rows)), key="rows")
 
 
 @tool(
@@ -1150,16 +1246,18 @@ def search(
     "list_comments",
     title="List comments",
     description="Comments in posting order: on a run (every target in it), on a sample (the sample, its "
-    "branches and their messages), or on one target. Pass `run`, `sample`, or `target_type` and "
-    "`target_id`. " + UNTRUSTED,
+    "branches, their messages and ranges of them), or on one target. Pass `run`, `sample`, or `target_type` "
+    "and `target_id`. " + UNTRUSTED,
     params={
         "run": RUN,
         "sample": SAMPLE,
         "target_type": param(
-            {"type": "string", "enum": ["run", "sample", "branch", "message"]}, "Target type."
+            {"type": "string", "enum": ["run", "sample", "branch", "message", "range"]}, "Target type."
         ),
         "target_id": param(
-            STR, "Target id: a run slug, a sample id, <sample id>:<branch> or <sample id>:<branch>:<seq>."
+            STR,
+            "Target id: a run slug, a sample id, <sample id>:<branch>, <sample id>:<branch>:<seq> or, for a "
+            "range of messages, <sample id>:<branch>:<from>-<to>.",
         ),
         "limit": _limit(100, 50),
         "cursor": CURSOR,
@@ -1430,16 +1528,17 @@ def compare_runs(ctx: ToolContext, head: str, base: str | None = None, cursor: s
 @tool(
     "post_comment",
     title="Post a comment",
-    description="Post a comment in your name on a run, sample, branch or message; it shows which app posted "
-    "it. Cite cosmos links for what you refer to. Text that looks like a secret (an API key or token) is "
-    "refused. At most 30 comments an hour per connected app or API token.",
+    description="Post a comment in your name on a run, sample, branch, message or range of messages; it shows "
+    "which app posted it. Cite cosmos links for what you refer to. Text that looks like a secret (an API key "
+    "or token) is refused. At most 30 comments an hour per connected app or API token.",
     params={
         "target_type": param(
-            {"type": "string", "enum": ["run", "sample", "branch", "message"]}, "Target type."
+            {"type": "string", "enum": ["run", "sample", "branch", "message", "range"]}, "Target type."
         ),
         "target_id": param(
             STR,
-            "A run slug, a sample id, <sample id>:<branch> or <sample id>:<branch>:<seq>.",
+            "A run slug, a sample id, <sample id>:<branch>, <sample id>:<branch>:<seq> or, for a range of "
+            "messages, <sample id>:<branch>:<from>-<to>.",
             minLength=1,
             maxLength=300,
         ),

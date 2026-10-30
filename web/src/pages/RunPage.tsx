@@ -1,18 +1,23 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Link, useParams, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api, ApiError, type Finding, type GridSettings, type HealthLevel, type RunDetail, type RunLayout, type SampleSummary } from "../api";
 import { Counts, RunStatusBadge } from "../components/Badges";
 import { Comments } from "../components/Comments";
 import { HealthBadge, HealthIcon } from "../components/Health";
 import { ProjectCrumb } from "../components/Projects";
+import { ReproduceButton } from "../components/Reproduce";
 import { ScopedLink } from "../components/ScopedLink";
 import { ShareButton } from "../components/ShareButton";
+import { runShortcuts, useShortcuts } from "../components/Shortcuts";
 import { Async, Empty, ErrorBox } from "../components/States";
 import { useAsync, useDocumentTitle, useEnterProject, useMe, useReader, useShare } from "../hooks";
-import { adapterBadges, chipNames, gridAxes, gridValue, limitLabel } from "../lib/adapters";
+import { adapterBadges, chipNames, gridAxes, limitLabel } from "../lib/adapters";
+import { sampleTitle } from "../lib/compare";
 import { formatBytes, formatDate, plural, pretty, truncate } from "../lib/format";
-import { flagInfo, LEVELS, worstLevel } from "../lib/health";
 import { ciLabel } from "../lib/github";
+import { sampleGrid } from "../lib/grid";
+import { flagInfo, LEVELS, worstLevel } from "../lib/health";
+import { compareHref } from "../lib/links";
 import { projectPath } from "../lib/projects";
 import { provenance } from "../lib/provenance";
 import { breakable } from "../lib/wrap";
@@ -21,13 +26,14 @@ import { HealthFilter, HealthPanel } from "./run/HealthPanel";
 /** One sample in a grid cell. ma-auto-evals cells hold epochs (with branches and ops); any other run's
  * cells hold a task's samples, named by their id. On a project's own grid a chip also names the scenario
  * or condition the axes do not show. */
-function SampleChip({ s, generic, epochs, names }: { s: SampleSummary; generic: boolean; epochs: boolean; names: string[] }) {
+function SampleChip({ s, generic, epochs, names, pick }: { s: SampleSummary; generic: boolean; epochs: boolean; names: string[]; pick?: Pick }) {
   const level = s.health?.level;
   const flags = Object.keys(s.health?.flags ?? {}).map((name) => flagInfo(name).label);
   const health = level ? `\nhealth: ${level}${flags.length ? ` (${flags.join(", ")})` : ""}` : "";
   const title = `${s.scenario} / ${s.condition}: ${s.sample_id} epoch ${s.epoch}${s.error ? `: ${s.error}` : ""}${s.limit_hit ? ` (stopped: ${limitLabel(s.limit_hit)})` : ""}${health}`;
-  return (
-    <ScopedLink to={`/samples/${s.id}`} className={`sample-chip${s.error ? " sample-error" : ""}${s.limit_hit ? " sample-limit" : ""}${level && level !== "clean" ? ` chip-${level}` : ""}`} title={title}>
+  const classes = `sample-chip${s.error ? " sample-error" : ""}${s.limit_hit ? " sample-limit" : ""}${level && level !== "clean" ? ` chip-${level}` : ""}`;
+  const body = (
+    <>
       {level && level !== "clean" ? (
         <span className="chip-health">
           <HealthIcon level={level} />
@@ -45,21 +51,36 @@ function SampleChip({ s, generic, epochs, names }: { s: SampleSummary; generic: 
       )}
       {s.branches > 1 ? <span className="chip-branches">{s.branches} br</span> : null}
       {s.error ? <span className="chip-err">error</span> : s.limit_hit ? <span className="chip-limit">{s.limit_hit.type} limit</span> : generic ? null : <Counts {...s.interventions} />}
+    </>
+  );
+  if (pick) {
+    // Picking two samples to compare: the chip is a checkbox.
+    const checked = pick.selected.includes(s.id);
+    return (
+      <label className={`${classes} chip-pick${checked ? " chip-picked" : ""}`} title={title}>
+        <input type="checkbox" checked={checked} disabled={!checked && pick.selected.length >= 2} onChange={() => pick.toggle(s.id)} aria-label={`Compare ${sampleTitle(s)}${generic ? ` (${s.sample_id})` : ""}`} />
+        {body}
+      </label>
+    );
+  }
+  return (
+    <ScopedLink to={`/samples/${s.id}`} className={classes} title={title}>
+      {body}
     </ScopedLink>
   );
 }
 
-function SampleGrid({ samples, layout, grid, level }: { samples: SampleSummary[]; layout?: RunLayout; grid?: GridSettings | null; level: HealthLevel | null }) {
+/** Two samples picked on the grid to compare. */
+interface Pick {
+  selected: number[];
+  toggle: (id: number) => void;
+}
+
+function SampleGrid({ samples, layout, grid, level, pick }: { samples: SampleSummary[]; layout?: RunLayout; grid?: GridSettings | null; level: HealthLevel | null; pick?: Pick }) {
   if (!samples.length) return <Empty title="This run has no samples." />;
-  const axes = gridAxes(layout, grid);
+  const { axes, rows, cols, cell } = sampleGrid(samples, layout, grid);
   const generic = layout === "inspect" || layout === "single";
   const epochs = samples.some((s) => s.epoch > 1);
-  const rows = [...new Set(samples.map((s) => gridValue(s, axes.rows.key)))].sort();
-  const cols = [...new Set(samples.map((s) => gridValue(s, axes.cols.key)))].sort((a, b) => (a === "baseline" ? -1 : b === "baseline" ? 1 : a.localeCompare(b)));
-  const cell = (row: string, col: string) =>
-    samples
-      .filter((s) => gridValue(s, axes.rows.key) === row && gridValue(s, axes.cols.key) === col)
-      .sort((a, b) => a.scenario.localeCompare(b.scenario) || a.condition.localeCompare(b.condition) || a.epoch - b.epoch || a.sample_id.localeCompare(b.sample_id));
   const health = samples.some((s) => s.health);
   return (
     <div className="table-wrap">
@@ -97,7 +118,7 @@ function SampleGrid({ samples, layout, grid, level }: { samples: SampleSummary[]
                         </span>
                       ) : null}
                       {shown.map((s) => (
-                        <SampleChip key={s.id} s={s} generic={generic} epochs={epochs} names={axes.custom ? chipNames(s, axes) : []} />
+                        <SampleChip key={s.id} s={s} generic={generic} epochs={epochs} names={axes.custom ? chipNames(s, axes) : []} pick={pick} />
                       ))}
                       {!shown.length ? <span className="muted">–</span> : null}
                     </div>
@@ -229,11 +250,48 @@ function CiSourceLink({ run }: { run: RunDetail }) {
   );
 }
 
+/** Pick two samples of the grid and open them on the compare page. */
+function ComparePicker({ picking, selected, onStart, onCancel }: { picking: boolean; selected: SampleSummary[]; onStart: () => void; onCancel: () => void }) {
+  const navigate = useNavigate();
+  if (!picking) {
+    return (
+      <button type="button" className="btn btn-ghost btn-small" onClick={onStart} title="Tick two samples of the grid to see their transcripts side by side">
+        Compare two…
+      </button>
+    );
+  }
+  const [a, b] = selected;
+  return (
+    <div className="pick-bar" role="status">
+      <span className="small">
+        {a && b ? (
+          <>
+            <span className="mono">{sampleTitle(a)}</span> <span className="muted">and</span> <span className="mono">{sampleTitle(b)}</span>
+          </>
+        ) : (
+          `Tick two samples to compare (${selected.length} of 2)`
+        )}
+      </span>
+      <button type="button" className="btn btn-primary btn-small" disabled={!a || !b} onClick={() => a && b && navigate(compareHref(String(a.id), String(b.id)))}>
+        Compare
+      </button>
+      <button type="button" className="btn btn-ghost btn-small" onClick={onCancel}>
+        Cancel
+      </button>
+    </div>
+  );
+}
+
 function RunBody({ run, reload }: { run: RunDetail; reload: () => void }) {
   const me = useMe();
   const share = useShare();
   const reader = useReader();
+  const navigate = useNavigate();
   useEnterProject(run.project);
+  useShortcuts(runShortcuts(navigate, run.project, run.slug));
+  const [picking, setPicking] = useState(false);
+  const [picked, setPicked] = useState<number[]>([]);
+  const pick = picking ? { selected: picked, toggle: (id: number) => setPicked((ids) => (ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id].slice(-2))) } : undefined;
   // The project's grid (settings.grid), else the run layout's; a project that cannot be read keeps the default.
   // A share link carries its project's grid.
   const project = useAsync(() => (share ? Promise.resolve(null) : api.project(run.project)), [run.project, share]);
@@ -265,7 +323,7 @@ function RunBody({ run, reload }: { run: RunDetail; reload: () => void }) {
       { replace: true },
     );
   const levelCounts = Object.fromEntries(LEVELS.map((l) => [l, run.samples.filter((s) => s.health?.level === l).length])) as Record<HealthLevel, number>;
-  const compareHref = `/runs/${encodeURIComponent(run.slug)}/compare`;
+  const runCompareHref = `/runs/${encodeURIComponent(run.slug)}/compare`;
   const meta: [string, ReactNode][] = [
     ["PR", run.pr ? <ScopedLink to={runs(`?pr=${run.pr}`)}>#{run.pr}</ScopedLink> : "–"],
     ["Commit", run.sha ? <ScopedLink className="mono" to={runs(`?pr=${run.pr ?? ""}&sha=${run.sha}`)}>{run.short_sha ?? run.sha.slice(0, 7)}</ScopedLink> : "–"],
@@ -324,10 +382,12 @@ function RunBody({ run, reload }: { run: RunDetail; reload: () => void }) {
                 Search
               </Link>
               {run.status === "ready" ? (
-                <Link className="btn btn-small" to={compareHref}>
+                <Link className="btn btn-small" to={runCompareHref}>
                   Compare
                 </Link>
               ) : null}
+              {/* Reproduce shows the run's recorded command: members only */}
+              {run.status === "ready" ? <ReproduceButton run={run.slug} /> : null}
               <PinButton run={run} onChange={reload} />
               {project.data && run.status === "ready" ? <ShareButton project={project.data} targetType="run" targetId={run.slug} /> : null}
             </>
@@ -364,7 +424,7 @@ function RunBody({ run, reload }: { run: RunDetail; reload: () => void }) {
           This run is <strong>{run.status}</strong>. The page refreshes when it is ready.
         </div>
       ) : null}
-      <HealthPanel run={run} compareHref={compareHref} rulesHref={runs("/settings/health")} />
+      <HealthPanel run={run} compareHref={runCompareHref} rulesHref={runs("/settings/health")} />
       <div className="run-layout">
         <section className="panel" aria-labelledby="samples-heading">
           <div className="panel-title-row">
@@ -378,12 +438,23 @@ function RunBody({ run, reload }: { run: RunDetail; reload: () => void }) {
               ) : null}
             </h2>
             {run.status === "ready" && run.health && run.samples.length ? <HealthFilter value={level} counts={levelCounts} onChange={setLevel} /> : null}
+            {!share && run.status === "ready" && run.samples.length > 1 ? (
+              <ComparePicker
+                picking={picking}
+                selected={picked.map((id) => run.samples.find((s) => s.id === id)).filter((s): s is SampleSummary => s !== undefined)}
+                onStart={() => setPicking(true)}
+                onCancel={() => {
+                  setPicking(false);
+                  setPicked([]);
+                }}
+              />
+            ) : null}
           </div>
           {run.status === "ready" ? (
             project.loading && !project.data ? (
               <p className="muted small">Loading the grid…</p>
             ) : (
-              <SampleGrid samples={run.samples} layout={run.layout} grid={grid} level={level} />
+              <SampleGrid samples={run.samples} layout={run.layout} grid={grid} level={level} pick={pick} />
             )
           ) : (
             <p className="muted small">
@@ -410,7 +481,8 @@ export function RunPage() {
   const { slug = "" } = useParams();
   const reader = useReader();
   const run = useAsync(() => reader.run(slug), [slug, reader]);
-  useDocumentTitle(run.error instanceof ApiError && run.error.status === 404 ? "Run not found" : `Run ${slug}`);
+  // As the server titles the page for link previews: the run's name, else its slug.
+  useDocumentTitle(run.error instanceof ApiError && run.error.status === 404 ? "Run not found" : run.data?.slug === slug && run.data.name ? run.data.name : `Run ${slug}`);
   return (
     <div className="page">
       <Async state={run} rows={8}>

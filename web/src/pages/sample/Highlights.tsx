@@ -7,20 +7,8 @@ import type { Highlight, MessageKind, ProjectTag } from "../../api";
 import { HighlightCard, HighlighterIcon, type HighlightDraft } from "../../components/Highlights";
 import { plural } from "../../lib/format";
 import { inView, marginColors, selectionDraft, type SelectionDraft } from "../../lib/highlights";
+import { HIGHLIGHT_EVENT, type HighlightRequest } from "../../lib/keys";
 import { projectPath } from "../../lib/projects";
-
-// TODO(integrator): import HIGHLIGHT_EVENT and HighlightRequest from lib/keys.ts (spec 08a) instead.
-/** The window event spec 08a's `h` key sends (docs/specs/08-researcher-ux.md "Keyboard"). */
-export const HIGHLIGHT_EVENT = "cosmos:highlight";
-
-/** What the `h` key's event says (the fields of spec 08a's `HighlightRequest` read here). */
-export interface HighlightRequest {
-  sampleId: number;
-  branch: string;
-  /** The message the selection starts in, else the focused one (null: none). */
-  seqFrom: number | null;
-  seqTo: number | null;
-}
 
 function elementOf(node: Node | null): Element | null {
   return node instanceof Element ? node : (node?.parentElement ?? null);

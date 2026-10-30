@@ -49,6 +49,18 @@ v2 turns cosmos from one team's server into something any lab can install and ru
     minute, the rest in a daily digest) and a per-project Slack or Discord webhook with each run's health;
   - search: filters (scenario, condition, author, agent, kind), an Interventions mode, and saved searches that
     can notify you about new runs.
+- **Reading tools** ([spec 08](docs/specs/08-researcher-ux.md), parts 8.1, 8.2, 8.4, 8.5, 8.6 and 8.9):
+  - range links: click a message's `#` and Shift-click another to select messages `#a`–`#b`; the link
+    (`#msg-a-b`) opens the same selection, and the range bar comments on it or shares it;
+  - link previews: each page's title and Open Graph tags name the run, sample or page for someone who can open
+    it, and say only "cosmos" to everyone else (a chat app's unfurler included);
+  - compare any two samples or branches side by side at `/compare` ("Compare with…" on the sample page, which
+    offers the baseline run's same cell, and "Compare two…" on the run grid); the MCP tool `compare_samples`
+    returns the same rows;
+  - Reproduce: the command that reruns a run or a sample, with secrets left out;
+  - keyboard: `j`/`k`, `n`/`p`, `[`/`]`, `c`, `h` (highlight the selection), `e`, `/` and `g` jumps, and `?`
+    for the list;
+  - the Exposure tab: which agents saw each post the auditor wrote or rewrote, and at which revision.
 - **Share links** ([spec 09](docs/specs/09-share-links.md)): opt-in, expiring, read-only links to a run,
   sample, branch or range of a transcript for people without an account, at `/s/<token>`; project admins turn
   sharing on and set the longest lifetime.
@@ -76,8 +88,9 @@ v2 turns cosmos from one team's server into something any lab can install and ru
 ### Deploy notes
 
 - Migrations `0005_projects`, `0006_ingest_adapters`, `0007_github_app`, `0008_oauth_mcp`, `0009_health`,
-  `0010_feedback`, `0011_share_links`, `0012_site_secrets` and `0013_researcher_ux` run on start. `0005` reads `COSMOS_ACCESS_REPO`,
-  `COSMOS_ALLOWED_LOGINS` and `COSMOS_ADMIN_LOGINS`, so keep them set as before when it runs.
+  `0010_feedback`, `0011_share_links`, `0012_site_secrets`, `0013_researcher_ux` and `0014_comment_ranges`
+  run on start. `0005` reads `COSMOS_ACCESS_REPO`, `COSMOS_ALLOWED_LOGINS` and `COSMOS_ADMIN_LOGINS`, so keep
+  them set as before when it runs.
 - Run `cosmos reindex` once after the upgrade, so existing runs get adapters, facets, panels, metrics, store
   keys and agent conversations (and the scorer facets the health flags read). Then `cosmos health --all` fills
   in run health for existing runs without re-parsing (otherwise each run is computed when it is first opened).
@@ -108,6 +121,9 @@ v2 turns cosmos from one team's server into something any lab can install and ru
   to `{PUBLIC_URL}/mcp`, so changing it later disconnects every agent. The reverse proxy must forward
   `X-Forwarded-For` (the client registration and share link limits count client addresses), and its access
   log holds full `/s/<token>` URLs: keep it private. Share links stay off until a project admin turns them on.
+- Web pages are now rendered per caller (link previews), with `Cache-Control: private, no-cache` and `Vary:
+  Cookie, Authorization`; a cache in front of cosmos must honour both (the bundled Caddy config does not
+  cache).
 - Build the image with `COSMOS_VERSION` (the build arg `VITE_COSMOS_VERSION`) set to the deployed commit, so
   feedback reports name the app version; on Coolify it must be a Build Variable.
 - A server without a site admin and without `COSMOS_ADMIN_LOGINS` prints a setup code at every start. The

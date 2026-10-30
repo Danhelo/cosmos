@@ -5,9 +5,10 @@ import { AuthorChip } from "../../components/Badges";
 import { CommentForm, CommentList } from "../../components/Comments";
 import { ErrorBox, Loading } from "../../components/States";
 import type { AsyncState } from "../../hooks";
-import { draftSeqs, elsewhereLabel, sameThread, threadCount, threadTarget, type BranchThreads, type Thread } from "../../lib/comments";
+import { draftRanges, draftSeqs, elsewhereLabel, sameThread, threadCount, threadTarget, type BranchThreads, type Thread } from "../../lib/comments";
 import { plural } from "../../lib/format";
-import { branchHref, messageHref } from "../../lib/links";
+import { branchHref, messageHref, rangeHref } from "../../lib/links";
+import { rangeLabel, type MessageRange } from "../../lib/ranges";
 
 const BUBBLE = (
   <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" className="bubble-icon">
@@ -131,7 +132,8 @@ export interface CommentPanelProps {
   transcriptSize?: number;
   /** Whose conversation the view shows (kind `agent`). */
   agent?: string | null;
-  onJump: (seq: number) => void;
+  /** Go to message `seq`, or to messages `seq` to `to` (a range thread). */
+  onJump: (seq: number, to?: number) => void;
   drafts: Record<string, string>;
   onDraft: (targetId: string, body: string) => void;
   /** Phones: the panel is a sheet with a Close button. */
@@ -148,10 +150,21 @@ export function CommentPanel({ id, sampleId, branchKey, state, threads, open, on
   const appHref = useAppHref();
   const groupRef = useRef<HTMLHeadingElement>(null);
   const openRef = useRef<HTMLElement>(null);
-  // Message threads: those with comments, those with an unposted draft, and the open one.
+  // Message and range threads: those with comments, those with an unposted draft, and the open one; in the
+  // order of their first message, a message's own thread before the ranges that start at it.
   const listed = new Set([...threads.messages.keys(), ...draftSeqs(drafts, sampleId, branchKey)]);
   if (open?.type === "message") listed.add(open.seq);
-  const seqs = [...listed].sort((a, b) => a - b);
+  const ranges = new Map<string, MessageRange>([...threads.ranges].map(([key, t]) => [key, t.range]));
+  for (const r of draftRanges(drafts, sampleId, branchKey)) ranges.set(`${r.from}-${r.to}`, r);
+  if (open?.type === "range") ranges.set(`${open.from}-${open.to}`, { from: open.from, to: open.to });
+  const entries: ({ type: "message"; seq: number } | ({ type: "range" } & MessageRange))[] = [
+    ...[...listed].map((seq) => ({ type: "message" as const, seq })),
+    ...[...ranges.values()].map((r) => ({ type: "range" as const, ...r })),
+  ].sort((a, b) => {
+    const [fa, ta] = a.type === "message" ? [a.seq, a.seq - 0.5] : [a.from, a.to];
+    const [fb, tb] = b.type === "message" ? [b.seq, b.seq - 0.5] : [b.from, b.to];
+    return fa - fb || ta - tb;
+  });
 
   // A message card asked for its thread: focus it once it is drawn (after the comments have loaded).
   const focused = useRef(focusToken);
@@ -231,8 +244,43 @@ export function CommentPanel({ id, sampleId, branchKey, state, threads, open, on
           <h3 className="comment-group" ref={groupRef} tabIndex={-1}>
             Messages on {branchKey}
           </h3>
-          {seqs.length ? (
-            seqs.map((seq) => {
+          {entries.length ? (
+            entries.map((entry) => {
+              if (entry.type === "range") {
+                const thread: Thread = { type: "range", from: entry.from, to: entry.to };
+                const key = `${entry.from}-${entry.to}`;
+                return (
+                  <ThreadBlock
+                    key={`range ${key}`}
+                    heading={
+                      <>
+                        <a
+                          href={appHref(rangeHref(sampleId, branchKey, kind, entry, agent))}
+                          className="mono"
+                          onClick={(e) => {
+                            if (!plainClick(e)) return;
+                            e.preventDefault();
+                            onJump(entry.from, entry.to);
+                          }}
+                          aria-label={`Go to messages ${rangeLabel(entry)}`}
+                          title="Go to these messages"
+                        >
+                          {rangeLabel(entry)}
+                        </a>
+                        <span className="muted small">{plural(entry.to - entry.from + 1, "message")}</span>
+                      </>
+                    }
+                    subject={`messages ${rangeLabel(entry)}`}
+                    level="h4"
+                    items={threads.ranges.get(key)?.comments ?? []}
+                    thread={thread}
+                    open={sameThread(open, thread)}
+                    target={threadTarget(thread, sampleId, branchKey)}
+                    {...common}
+                  />
+                );
+              }
+              const seq = entry.seq;
               const thread: Thread = { type: "message", seq };
               const message = messages.get(seq);
               // seqs run on from the channel posts into the model chat (then the agents' conversations)
@@ -277,7 +325,7 @@ export function CommentPanel({ id, sampleId, branchKey, state, threads, open, on
               );
             })
           ) : (
-            <p className="muted small">{readOnly ? "No message comments." : "No message comments yet. Each message has a comment button next to its link button."}</p>
+            <p className="muted small">{readOnly ? "No message comments." : "No message comments yet. Each message has a comment button next to its link button; to comment on several, Shift-click a second message's # link."}</p>
           )}
           {threads.elsewhere.size ? (
             <p className="muted small comment-elsewhere">

@@ -39,11 +39,17 @@
 // GitHub Actions.
 //
 // Highlights, notifications and saved searches (docs/SPEC.md "v2: Researcher experience"): a text selection
-// becomes a highlight from the floating button (and from the `h` key's `cosmos:highlight` event, with or
-// without a selection, and a message's own button; a tag typed in the dialog is kept by Ctrl+Enter), shows as
+// becomes a highlight from the floating button (and from the `h` key, with or without a selection, and a
+// message's own button; a tag typed in the dialog is kept by Ctrl+Enter), shows as
 // marks and in the side block, then on the board (filters, grouping, export, the link back); a mention from
 // another user lights the bell, opens the message and lands in /inbox; notification settings toggle; a search
 // is saved, watched and deleted; the project's tags are edited. Each of those at 1280 and 390, light and dark.
+//
+// Reading tools (docs/SPEC.md "v2: Reading tools") at every size and theme: a range of messages selected with
+// click and Shift-click and its link opened in a new page, the Reproduce popovers, "Compare with…" (with the
+// same cell in the baseline run when the run has one) and the run grid's "Compare two…" into /compare, the
+// Exposure tab and the shortcut overlay (which names the header's Feedback button); on the wide light screen
+// also j, k, n, [, ], c, h (a selection opens the highlight dialog), e, /, g i and g r.
 "use strict";
 
 const crypto = require("node:crypto");
@@ -119,6 +125,11 @@ async function discover(context) {
   const all = (await getJson(context, `/api/runs?project=${encodeURIComponent(mock.project)}&status=ready&limit=100`)).items;
   const ci = all.find((r) => r.source && r.source.via === "ci");
   const { github_app: app } = await getJson(context, `/api/projects/${encodeURIComponent(mock.project)}`);
+  const mockOther = mockDetail.samples.find(
+    (s) => s.id !== mockSample.id && s.scenario === mockSample.scenario && s.condition === mockSample.condition && s.sample_id === mockSample.sample_id,
+  );
+  const rollPlain = rollDetail.samples.find((s) => s.condition === "plain");
+  if (!mockOther || !rollPlain) throw new Error("the mockrun fixture needs two epochs, the rollback fixture a plain sample");
   return {
     project: mock.project,
     mock: mock.slug,
@@ -134,6 +145,8 @@ async function discover(context) {
     rollSamples: rollDetail.samples.map((s) => s.id),
     ci: ci ? ci.slug : null,
     installation: app && INSTALLATION ? INSTALLATION : null,
+    mockOther: mockOther.id,
+    rollPlain: rollPlain.id,
   };
 }
 
@@ -233,6 +246,8 @@ async function sharedViews(browser, ids, timings, config) {
     if (await page.locator(".bell, .msg-hl, .hl-block, .hl-float, .hl-margin, mark.hl-mark, .saved-searches").count()) {
       throw new Error("a shared page shows highlights, the bell or saved searches");
     }
+    // compare (another sample) and Reproduce (the run's recorded command) are members' own too
+    if (await page.locator(".compare-popover, .repro-popover").count()) throw new Error("a shared page offers Compare with… or Reproduce");
     await page.screenshot({ path: path.join(OUT, `shared-sample-${name}.png`) });
     await page.screenshot({ path: path.join(OUT, `shared-sample-full-${name}.png`), fullPage: true });
     if (config.viewport.width >= 1000) {
@@ -250,11 +265,23 @@ async function sharedViews(browser, ids, timings, config) {
       await sheet.waitFor({ state: "hidden", timeout: 10000 });
     }
     if (name === "light-1280") {
-      for (const [tab, selector] of [["branches", ".react-flow__node"], ["diff", "main table, main .diff, main [class*=diff]"], ["timeline", ".timeline-lane .timeline-toggle"]]) {
+      // the reading keys work on a shared page; the overlay lists only them, and no Feedback button
+      await page.evaluate(() => {
+        if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+      });
+      await page.keyboard.press("j");
+      await page.waitForURL(/#msg-\d+$/, { timeout: 10000 });
+      await page.keyboard.press("?");
+      const keys = page.locator("dialog.keys-dialog[open]");
+      await keys.waitFor({ timeout: 10000 });
+      if (/Feedback|Go to|health level/.test(await keys.innerText())) throw new Error("the shared key overlay lists keys or a button the page does not have");
+      await page.keyboard.press("Escape");
+      await keys.waitFor({ state: "detached", timeout: 10000 });
+      for (const [tab, selector] of [["branches", ".react-flow__node"], ["diff", "main table, main .diff, main [class*=diff]"], ["timeline", ".timeline-lane .timeline-toggle"], ["exposure&branch=branch-0", ".exposure-table tbody tr"]]) {
         await page.goto(`${BASE}${scope}?tab=${tab}`);
         await settle(page, selector);
         await readOnly(page, allowed, `shared ${tab} tab`);
-        await page.screenshot({ path: path.join(OUT, `shared-${tab}-${name}.png`) });
+        await page.screenshot({ path: path.join(OUT, `shared-${tab.split("&")[0]}-${name}.png`) });
       }
     }
 
@@ -386,6 +413,12 @@ function pages(ids) {
     ["branches", `/samples/${s}?tab=branches`, ".react-flow__node"],
     ["diff", `/samples/${s}?tab=diff&a=branch-0&b=branch-1`, "main table, main .diff, main [class*=diff]"],
     ["timeline", `/samples/${s}?tab=timeline`, ".timeline-lane .timeline-toggle"],
+    ["exposure", `/samples/${s}?tab=exposure&branch=branch-0`, ".exposure-table tbody tr"],
+    ["transcript-range", `/samples/${s}?branch=branch-1#msg-2-5`, ".msg-in-range"],
+    ["compare", "/compare", "main form.compare-pick"],
+    ["compare-branches", `/compare?a=${s}:branch-0&b=${s}:branch-1&kind=channel`, ".diff-row"],
+    ["compare-conditions", `/compare?a=${s}&b=${ids.rollPlain}`, ".diff-row"],
+    ["compare-epochs", `/compare?a=${ids.mockSample}&b=${ids.mockOther}`, ".diff-row"],
     ["run-inspect", `/runs/${ids.inspect}`, ".grid-table .sample-chip"],
     ["run-swarm", `/runs/${ids.swarm}`, ".grid-table .sample-chip"],
     ["transcript-inspect", `/samples/${ids.inspectSample}`, "[id^=msg-]"],
@@ -1022,19 +1055,17 @@ async function highlightFlow(page, ids, timings, name) {
   await row.scrollIntoViewIfNeeded();
   await page.screenshot({ path: path.join(OUT, `highlight-marked-${name}.png`) });
 
-  // the `h` key (spec 08a's handler sends `cosmos:highlight`, saying which message) opens the dialog for the
-  // selection; a tag typed but not added yet is saved with it by Ctrl+Enter
-  const hKey = (seq, quote) =>
-    page.evaluate(
-      ([sampleId, at, text]) =>
-        window.dispatchEvent(
-          new CustomEvent("cosmos:highlight", { detail: { sampleId, branch: "branch-1", kind: "chat", agent: null, seqFrom: at, seqTo: at, quote: text } }),
-        ),
-      [s, seq, quote],
-    );
+  // the `h` key (the transcript's shortcut sends `cosmos:highlight`, saying which message) opens the dialog for
+  // the selection; a tag typed but not added yet is saved with it by Ctrl+Enter
+  const hKey = async () => {
+    await page.evaluate(() => {
+      if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    });
+    await page.keyboard.press("h");
+  };
   const again = await selectText(page, 0, 12);
   if (!again) throw new Error("no message text to select again");
-  await hKey(again.seq, again.quote);
+  await hKey();
   await dialog.waitFor({ timeout: 10000 });
   const second = (await dialog.locator(".hl-dialog-quote").textContent()).trim();
   if (second !== again.quote) throw new Error(`the h key quotes "${second}", not "${again.quote}"`);
@@ -1046,9 +1077,11 @@ async function highlightFlow(page, ids, timings, name) {
   await dialog.waitFor({ state: "detached", timeout: 10000 });
   await block.locator(".hl-card", { hasText: keyNote }).locator(".tag-chip", { hasText: "interesting" }).waitFor({ timeout: 10000 });
 
-  // without a selection, `h` highlights the message it names, all of it
+  // without a selection, `h` highlights the focused message (the one its link selected), all of it
   await page.evaluate(() => window.getSelection().removeAllRanges());
-  await hKey(picked.seq, "");
+  await row.locator(".msg-seq").click();
+  await page.waitForURL(new RegExp(`#msg-${picked.seq}$`), { timeout: 10000 });
+  await hKey();
   await dialog.waitFor({ timeout: 10000 });
   const named = (await dialog.locator(".hl-dialog-quote").textContent()).trim();
   if (named.length <= picked.quote.length) throw new Error(`the h key without a selection quotes "${named}"`);
@@ -1646,6 +1679,233 @@ async function phone(page, ids, timings, name) {
   await page.screenshot({ path: path.join(OUT, `swarm-side-blocks-${name}.png`), fullPage: true });
 }
 
+/** The id of the message row a key or click left focused, if any. */
+async function focusedMessage(page) {
+  return page.evaluate(() => document.activeElement?.closest("[id^=msg-]")?.id ?? null);
+}
+
+async function noSideways(page, what) {
+  const wide = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  if (wide > 0) throw new Error(`${what} scrolls sideways by ${wide}px`);
+}
+
+async function onScreen(page, locator, what) {
+  const box = await locator.boundingBox();
+  const width = page.viewportSize().width;
+  if (!box || box.x < -0.5 || box.x + box.width > width + 0.5) throw new Error(`${what} leaves the screen: ${JSON.stringify(box)}`);
+}
+
+// Spec 08 reading tools, at every size and theme: a range of messages selected with a click and a
+// Shift-click, its link opened cold in a new page; the Reproduce popovers of a run and a sample; "Compare
+// with…" from a sample and "Compare two…" from the run grid into /compare; the Exposure tab; the overlay
+// of every key. The wide light screen also comments on the range and drives the transcript from the keyboard.
+async function readingTools(page, ids, timings, name) {
+  const t0 = Date.now();
+  const s = ids.rollSample;
+  const wide = name === "light-1280";
+
+  // --- a range link
+  await page.goto(`${BASE}/samples/${s}?branch=branch-1`);
+  await settle(page, ".vrow[id^=msg-]");
+  const seqs = await page.locator(".vrow[id^=msg-]").evaluateAll((els) => els.map((el) => Number(el.id.slice(4))));
+  const [from, to] = [seqs[1], seqs[3]];
+  await page.locator(`#msg-${from} .msg-seq`).click();
+  await page.waitForURL(new RegExp(`#msg-${from}$`), { timeout: 10000 });
+  await page.locator(`#msg-${to} .msg-seq`).click({ modifiers: ["Shift"] });
+  await page.waitForURL(new RegExp(`#msg-${from}-${to}$`), { timeout: 10000 });
+  const expected = seqs.filter((q) => q >= from && q <= to).length;
+  const checkRange = async (p, where) => {
+    const bar = p.locator(".range-bar");
+    await bar.waitFor({ timeout: 10000 });
+    const label = await bar.locator(".range-bar-label strong").textContent();
+    if (label !== `#${from}–#${to}`) throw new Error(`${where}: the range bar says ${label}`);
+    const marked = await p.locator(".msg-in-range").count();
+    if (marked !== expected) throw new Error(`${where}: ${marked} messages marked in range, not ${expected}`);
+  };
+  await checkRange(page, "after Shift-click");
+  const link = page.url();
+  const cold = await page.context().newPage();
+  watch(cold, `${name}/range-link`);
+  await cold.goto(link);
+  await settle(cold, ".msg-in-range");
+  await checkRange(cold, "the range link opened cold");
+  await cold.waitForFunction((n) => {
+    const box = document.getElementById(`msg-${n}`)?.getBoundingClientRect();
+    return box && box.bottom > 0 && box.top < window.innerHeight;
+  }, from, { timeout: 10000 });
+  await noSideways(cold, "a range link");
+  await cold.screenshot({ path: path.join(OUT, `range-link-${name}.png`) });
+  await cold.close();
+
+  if (wide) {
+    // the bar's Comment opens the range's thread in the panel; the panel lists it by its messages
+    const subject = `messages #${from}–#${to}`;
+    await page.locator(".range-bar").getByRole("button", { name: /^Comment/ }).click();
+    const thread = page.locator(`#transcript-comments section[aria-label='Comments on ${subject}']`);
+    await thread.locator("textarea").fill(`browser check: on ${subject}`);
+    await thread.locator("button[type=submit]").click();
+    await thread.locator(".comment", { hasText: `on ${subject}` }).waitFor({ timeout: 10000 });
+    await page.locator(".range-bar").getByRole("button", { name: /^Comments \(\d+\)/ }).waitFor({ timeout: 10000 });
+    await page.screenshot({ path: path.join(OUT, `range-comment-${name}.png`) });
+
+    // h sends the selection to whoever listens for highlights
+    await page.evaluate(() => {
+      window.__highlights = [];
+      window.addEventListener("cosmos:highlight", (e) => window.__highlights.push(e.detail));
+      document.activeElement?.blur();
+    });
+    await page.keyboard.press("h");
+    const sent = await page.evaluate(() => window.__highlights);
+    if (sent.length !== 1 || sent[0].seqFrom !== from || sent[0].seqTo !== to || sent[0].sampleId !== s) {
+      throw new Error(`h sent ${JSON.stringify(sent)}`);
+    }
+    // ...and the highlight dialog (spec 08b) opens on the selected messages
+    const hlDialog = page.locator("dialog.hl-dialog[open]");
+    await hlDialog.waitFor({ timeout: 10000 });
+    await page.keyboard.press("Escape");
+    await hlDialog.waitFor({ state: "detached", timeout: 10000 });
+
+    // the bar's Share makes a link to the range (spec 09)
+    await page.locator(".range-bar .share-button").click();
+    const shareDialog = page.locator("dialog.share-dialog[open]");
+    await shareDialog.waitFor({ timeout: 10000 });
+    const shareTitle = await shareDialog.locator("h2").first().innerText();
+    if (!shareTitle.includes(`messages #${from}–#${to} on branch-1`)) throw new Error(`the range's Share dialog is for ${shareTitle}`);
+    await page.keyboard.press("Escape");
+    await shareDialog.waitFor({ state: "detached", timeout: 10000 });
+
+    // j / k step through the messages, n to an auditor event, [ / ] through the branches
+    await page.goto(`${BASE}/samples/${s}?branch=branch-1`);
+    await settle(page, ".vrow[id^=msg-]");
+    await page.evaluate(() => document.activeElement?.blur());
+    await page.keyboard.press("j");
+    await page.waitForURL(new RegExp(`#msg-${seqs[0]}$`), { timeout: 10000 });
+    await page.keyboard.press("j");
+    await page.waitForURL(new RegExp(`#msg-${seqs[1]}$`), { timeout: 10000 });
+    await page.keyboard.press("k");
+    await page.waitForURL(new RegExp(`#msg-${seqs[0]}$`), { timeout: 10000 });
+    await page.waitForFunction((id) => document.activeElement?.closest("[id^=msg-]")?.id === id, `msg-${seqs[0]}`, { timeout: 10000 });
+    await page.keyboard.press("n");
+    await page.waitForFunction(() => document.activeElement?.classList.contains("vrow-cursor") && !document.activeElement.id, null, { timeout: 10000 });
+    if (await focusedMessage(page)) throw new Error("n focused a message, not an auditor event");
+    await page.screenshot({ path: path.join(OUT, `keys-event-cursor-${name}.png`) });
+    await page.keyboard.press("[");
+    await page.waitForURL(/branch=branch-0/, { timeout: 10000 });
+    await settle(page, ".vrow[id^=msg-]");
+    await page.keyboard.press("]");
+    await page.waitForURL(/branch=branch-1/, { timeout: 10000 });
+    await settle(page, ".vrow[id^=msg-]");
+    // c on the focused message opens its thread
+    const before = page.url();
+    await page.keyboard.press("j");
+    await page.waitForURL((url) => url.href !== before && /^#msg-\d+$/.test(url.hash), { timeout: 10000 });
+    const focused = Number(new URL(page.url()).hash.slice("#msg-".length));
+    await page.keyboard.press("c");
+    await page.locator(`#transcript-comments section[aria-label='Comments on message #${focused}'] textarea`).waitFor({ timeout: 10000 });
+
+    // / focuses the header's search; g i and g r leave for the run's interventions and the run
+    await page.evaluate(() => document.activeElement?.blur());
+    await page.keyboard.press("/");
+    await page.waitForFunction(() => document.activeElement?.id === "global-search", null, { timeout: 5000 });
+    await page.evaluate(() => document.activeElement?.blur());
+    await page.keyboard.press("g");
+    await page.keyboard.press("i");
+    await page.waitForURL(new RegExp(`/p/${ids.project}/interventions\\?run=${ids.roll}`), { timeout: 10000 });
+    await settle(page, "main table tbody tr");
+    await page.goto(`${BASE}/samples/${s}`);
+    await settle(page, ".vrow[id^=msg-]");
+    await page.keyboard.press("g");
+    await page.keyboard.press("r");
+    await page.waitForURL(new RegExp(`/runs/${ids.roll}$`), { timeout: 10000 });
+    // e: the next sample of the run grid (with the same health level when the server sends one)
+    await page.goto(`${BASE}/samples/${ids.mockSample}`);
+    await settle(page, ".vrow[id^=msg-]");
+    await page.keyboard.press("e");
+    await page.waitForURL((url) => /^\/samples\/\d+$/.test(url.pathname) && url.pathname !== `/samples/${ids.mockSample}`, { timeout: 10000 });
+    await settle(page, "main");
+  }
+
+  // --- the overlay of every key, pointing to the Feedback button when the header has one (spec 07)
+  await page.goto(`${BASE}/samples/${s}?branch=branch-1`);
+  await settle(page, ".vrow[id^=msg-]");
+  await page.evaluate(() => document.activeElement?.blur());
+  await page.keyboard.press("?");
+  const keys = page.locator("dialog.keys-dialog[open]");
+  await keys.waitFor({ timeout: 10000 });
+  const listed = new Set(await keys.locator("kbd").allInnerTexts());
+  const missing = ["j", "k", "n", "p", "[", "]", "c", "h", "e", "/", "g", "r", "s", "i", "?", "Shift"].filter((k) => !listed.has(k));
+  if (missing.length) throw new Error(`the key overlay leaves out ${missing.join(" ")}`);
+  const feedbackButton = (await page.locator("header.topbar").getByRole("button", { name: /feedback/i, includeHidden: true }).count()) > 0;
+  if (/Feedback/.test(await keys.innerText()) !== feedbackButton) {
+    throw new Error(feedbackButton ? "the key overlay does not point to the Feedback button" : "the key overlay points to a Feedback button the header does not have");
+  }
+  await onScreen(page, keys.locator(".keys-body"), "the key overlay");
+  await page.screenshot({ path: path.join(OUT, `keys-overlay-${name}.png`) });
+  await page.keyboard.press("Escape");
+  await keys.waitFor({ state: "detached", timeout: 10000 }).catch(async () => {
+    if (await page.locator("dialog.keys-dialog[open]").count()) throw new Error("Escape leaves the key overlay open");
+  });
+
+  // --- Reproduce: the run's commands, then one sample's
+  for (const [url, wanted, label] of [
+    [`/runs/${ids.roll}`, "experiments.run", "run"],
+    [`/samples/${ids.inspectSample}`, "inspect eval", "sample"],
+  ]) {
+    await page.goto(`${BASE}${url}`);
+    await settle(page, "main h1");
+    await page.locator(".repro-popover > summary").click();
+    const panel = page.locator(".repro-panel");
+    await panel.locator(".repro-line").first().waitFor({ timeout: 10000 });
+    const commands = await panel.locator(".repro-code").innerText();
+    if (!commands.includes(wanted)) throw new Error(`the ${label}'s Reproduce popover says ${commands}`);
+    if (!(await panel.locator(".repro-notes li").count())) throw new Error(`the ${label}'s Reproduce popover has no notes`);
+    const broken = await brokenWords(page, ".repro-code .nowrap");
+    if (broken.length) throw new Error(`a reproduce command breaks mid-word: ${broken.join(", ")}`);
+    await onScreen(page, panel, `the ${label}'s Reproduce popover`);
+    await noSideways(page, `the ${label}'s Reproduce popover`);
+    await page.screenshot({ path: path.join(OUT, `reproduce-${label}-${name}.png`) });
+    await page.keyboard.press("Escape");
+  }
+
+  // --- Compare with…: another epoch of the cell
+  await page.goto(`${BASE}/samples/${ids.mockSample}`);
+  await settle(page, ".vrow[id^=msg-]");
+  await page.locator(".compare-popover > summary").click();
+  const menu = page.locator(".compare-menu");
+  const epoch = menu.locator(".compare-choices a").first();
+  await epoch.waitFor({ timeout: 10000 });
+  await onScreen(page, page.locator(".compare-with-panel"), "the Compare with… menu");
+  await noSideways(page, "the Compare with… menu");
+  await page.screenshot({ path: path.join(OUT, `compare-with-${name}.png`) });
+  await epoch.click();
+  await page.waitForURL(new RegExp(`/compare\\?a=${ids.mockSample}`), { timeout: 10000 });
+  await settle(page, ".diff-row");
+  const heads = await page.locator(".compare-side .compare-title").allInnerTexts();
+  if (heads.length !== 2 || heads[0] === heads[1]) throw new Error(`the compare page's sides are ${heads.join(" | ")}`);
+  await noSideways(page, "the compare page");
+  await page.screenshot({ path: path.join(OUT, `compare-from-sample-${name}.png`) });
+
+  // --- Compare two… on the run grid: tick the l1 and plain samples
+  await page.goto(`${BASE}/runs/${ids.roll}`);
+  await settle(page, ".grid-table");
+  await page.getByRole("button", { name: "Compare two…" }).click();
+  await page.getByLabel("Compare release_team / l1 / epoch 1").check();
+  await page.getByLabel("Compare release_team / plain / epoch 1").check();
+  await noSideways(page, "the run grid while picking");
+  await page.screenshot({ path: path.join(OUT, `compare-pick-${name}.png`) });
+  await page.locator(".pick-bar").getByRole("button", { name: "Compare", exact: true }).click();
+  await page.waitForURL(new RegExp(`/compare\\?a=${s}&b=${ids.rollPlain}`), { timeout: 10000 });
+  await settle(page, ".diff-row");
+  await noSideways(page, "the compare page");
+
+  // --- the Exposure tab: the matrix scrolls inside its box, never the page
+  await page.goto(`${BASE}/samples/${s}?tab=exposure&branch=branch-0`);
+  await settle(page, ".exposure-table tbody tr");
+  if ((await page.locator(".exposure-table thead .exp-agent").count()) !== 3) throw new Error("the exposure matrix needs pm, coder and reviewer");
+  await noSideways(page, "the Exposure tab");
+  timings[`readingTools@${name}`] = Date.now() - t0;
+}
+
 (async () => {
   fs.mkdirSync(OUT, { recursive: true });
   const browser = await chromium.launch();
@@ -1678,10 +1938,10 @@ async function phone(page, ids, timings, name) {
     }
     // interactions() signs out, so it goes last
     const checks = {
-      "light-1280": [switcher, comments, chatOrder, swarm, highlightFlow, notificationFlow, savedSearchFlow, tagsFlow, healthShots, health, requestFlow, feedbackFlow, shareDialog, oauthConsent, setupPage, githubApp, interactions],
-      "dark-1280": [highlightFlow, notificationFlow, healthShots, feedbackLook, oauthConsent, setupPage],
-      "light-390": [switcher, phoneProjects, phone, highlightFlow, notificationFlow, savedSearchFlow, healthShots, healthPhone, requestFlow, feedbackFlow, shareDialog, phoneAgents, oauthConsent, setupPage, githubApp],
-      "dark-390": [switcher, phone, highlightFlow, notificationFlow, tagsFlow, healthShots, feedbackLook, phoneAgents, oauthConsent, setupPage],
+      "light-1280": [switcher, comments, chatOrder, swarm, readingTools, highlightFlow, notificationFlow, savedSearchFlow, tagsFlow, healthShots, health, requestFlow, feedbackFlow, shareDialog, oauthConsent, setupPage, githubApp, interactions],
+      "dark-1280": [readingTools, highlightFlow, notificationFlow, healthShots, feedbackLook, oauthConsent, setupPage],
+      "light-390": [switcher, phoneProjects, phone, readingTools, highlightFlow, notificationFlow, savedSearchFlow, healthShots, healthPhone, requestFlow, feedbackFlow, shareDialog, phoneAgents, oauthConsent, setupPage, githubApp],
+      "dark-390": [switcher, phone, readingTools, highlightFlow, notificationFlow, tagsFlow, healthShots, feedbackLook, phoneAgents, oauthConsent, setupPage],
     };
     for (const check of checks[name] ?? []) {
       try {

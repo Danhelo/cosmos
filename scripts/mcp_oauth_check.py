@@ -333,6 +333,7 @@ def outsider(check: Check, meta: dict[str, Any], client_id: str, first: dict[str
         ("get_messages", {"sample": sample}),
         ("get_branch_tree", {"sample": sample}),
         ("get_branch_diff", {"sample": sample}),
+        ("compare_samples", {"a": str(sample), "b": str(sample)}),
         ("get_timeline", {"sample": sample}),
         ("list_interventions", {"run": slug}),
         ("search", {"q": first["word"], "run": slug}),

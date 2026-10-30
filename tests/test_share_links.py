@@ -864,6 +864,11 @@ def test_shared_page_and_headers(world: World):
         for name, value in SHARED_HEADERS.items():
             assert response.headers[name] == value, (response.url, name)
     assert "content-security-policy" in page.headers
+    # link previews (spec 08): titled as for someone logged out, whoever opens it, a member included
+    for response in (page, deep, world.vic.get(f"/s/{token}/samples/{world.sample}")):
+        assert re.findall(r"<title>(.*?)</title>", response.text) == ["cosmos run"]
+        assert '<meta property="og:title" content="cosmos run" />' in response.text
+        assert "release_team" not in response.text
 
     revoked = world.share(target_type="run", target_id=world.run)
     assert world.anna.delete(f"/api/share-links/{revoked['id']}").status_code == 204
@@ -876,8 +881,10 @@ def test_shared_page_and_headers(world: World):
     gone_api = shared(world, "nope", "/runs/x")
     for name, value in SHARED_HEADERS.items():
         assert gone_api.headers[name] == value
-    # the private pages keep their own headers
-    assert world.anon.get("/").headers["cache-control"] == "no-cache"
+    # the private pages keep their own headers (titled per caller, spec 08: private, one copy per cookie)
+    home = world.anon.get("/")
+    assert home.headers["cache-control"] == "private, no-cache"
+    assert home.headers["vary"] == "Cookie, Authorization"
 
 
 def test_views_are_counted_once_per_address_an_hour(world: World):

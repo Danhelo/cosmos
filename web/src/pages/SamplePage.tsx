@@ -1,18 +1,25 @@
 import { lazy, Suspense, useRef, type KeyboardEvent } from "react";
-import { Link, useParams, useSearchParams } from "react-router-dom";
-import type { SampleDetail } from "../api";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { api, type SampleDetail } from "../api";
 import { Counts } from "../components/Badges";
 import { HealthBadge } from "../components/Health";
+import { ReproduceButton } from "../components/Reproduce";
+import { runShortcuts, useShortcuts } from "../components/Shortcuts";
 import { Async, Loading } from "../components/States";
 import { ProjectCrumb } from "../components/Projects";
 import { ScopedLink } from "../components/ScopedLink";
 import { ShareButton } from "../components/ShareButton";
 import { useAsync, useDocumentTitle, useEnterProject, usePageFacts, useReader, useShare } from "../hooks";
-import { adapterBadges, isAudited, limitLabel } from "../lib/adapters";
+import { adapterBadges, hasChannelPosts, isAudited, limitLabel } from "../lib/adapters";
+import { sampleTitle } from "../lib/compare";
+import { gridOrder, levelled, sampleGrid } from "../lib/grid";
 import { flagInfo } from "../lib/health";
+import { nextSameLevel } from "../lib/keys";
 import { projectPath } from "../lib/projects";
 import { breakable } from "../lib/wrap";
+import { CompareWith } from "./sample/CompareWith";
 import { DiffTab } from "./sample/DiffTab";
+import { ExposureTab } from "./sample/ExposureTab";
 import { TimelineTab } from "./sample/TimelineTab";
 import { TranscriptTab } from "./sample/TranscriptTab";
 
@@ -23,14 +30,18 @@ const TABS = [
   { id: "transcript", label: "Transcript" },
   { id: "branches", label: "Branches" },
   { id: "diff", label: "Diff" },
+  { id: "exposure", label: "Exposure" },
   { id: "timeline", label: "Timeline" },
 ] as const;
 type Tab = (typeof TABS)[number]["id"];
 
-/** The tabs this sample has: Timeline only when its log saved one; one branch shared alone: its transcript. */
+/** The tabs this sample has: Exposure only for Orbit samples (channel posts and a roster), Timeline only
+ * when its log saved one; one branch shared alone: its transcript. */
 function tabsOf(sample: SampleDetail, oneBranch = false) {
   if (oneBranch) return TABS.filter((t) => t.id === "transcript");
-  return TABS.filter((t) => t.id !== "timeline" || (sample.timelines?.length ?? 0) > 0);
+  return TABS.filter(
+    (t) => (t.id !== "timeline" || (sample.timelines?.length ?? 0) > 0) && (t.id !== "exposure" || (hasChannelPosts(sample) && sample.agents.length > 0)),
+  );
 }
 
 function Tabs({ tab, sample, oneBranch }: { tab: Tab; sample: SampleDetail; oneBranch: boolean }) {
@@ -106,10 +117,35 @@ export function SampleTags({ sample }: { sample: Pick<SampleDetail, "adapters" |
   );
 }
 
+/**
+ * The sample page's shortcuts: `e` opens the next sample of the run grid with the same health level (the next
+ * sample when the run has none), `g r` its run, `g s` and `g i` the run's search and interventions.
+ */
+function useSampleShortcuts(sample: SampleDetail, enabled: boolean) {
+  const navigate = useNavigate();
+  const run = sample.run_slug;
+  useShortcuts(
+    {
+      "sample.next": async () => {
+        if (!run) return;
+        const detail = await api.run(run);
+        const project = await api.project(detail.project).catch(() => null);
+        const order = gridOrder(sampleGrid(detail.samples, detail.layout, project?.settings.grid));
+        const next = nextSameLevel(levelled(order), sample.id);
+        if (next !== null) navigate(`/samples/${next}`);
+      },
+      "go.run": () => navigate(run ? `/runs/${run}` : sample.project ? projectPath(sample.project) : "/"),
+      ...runShortcuts(navigate, sample.project, run),
+    },
+    enabled,
+  );
+}
+
 function SampleHeader({ sample }: { sample: SampleDetail }) {
   useEnterProject(sample.project);
   usePageFacts(sample.run_slug, sample.project);
   const share = useShare();
+  useSampleShortcuts(sample, !share);
   // ops only mean something where orbit_audit may have acted (or the run predates adapters)
   const audited = isAudited(sample);
   return (
@@ -152,9 +188,12 @@ function SampleHeader({ sample }: { sample: SampleDetail }) {
         </p>
         <SampleTags sample={sample} />
       </div>
-      {!share && sample.project ? (
+      {/* a shared page reaches nothing to compare with, and Reproduce shows the run's recorded command */}
+      {!share ? (
         <div className="head-actions">
-          <ShareButton project={sample.project} targetType="sample" targetId={String(sample.id)} />
+          <CompareWith sample={sample} />
+          <ReproduceButton sample={sample.id} />
+          {sample.project ? <ShareButton project={sample.project} targetType="sample" targetId={String(sample.id)} /> : null}
         </div>
       ) : null}
     </div>
@@ -168,7 +207,7 @@ export function SamplePage() {
   const reader = useReader();
   const oneBranch = useShare()?.info.target_type === "branch";
   const sample = useAsync(() => reader.sample(id), [id, reader]);
-  useDocumentTitle(sample.data ? `${sample.data.scenario}/${sample.data.condition}/${sample.data.epoch}` : `Sample ${id}`);
+  useDocumentTitle(sample.data ? sampleTitle(sample.data) : `Sample ${id}`);
   return (
     <div className="page">
       <Async state={sample} rows={8}>
@@ -191,6 +230,7 @@ export function SamplePage() {
                 </Suspense>
               ) : null}
               {tab === "diff" ? <DiffTab sample={data} /> : null}
+              {tab === "exposure" ? <ExposureTab sample={data} /> : null}
               {tab === "timeline" ? <TimelineTab sample={data} /> : null}
             </div>
           </>

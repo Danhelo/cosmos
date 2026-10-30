@@ -290,10 +290,14 @@ def message_url(
     seq: int,
     kind: str | None = None,
     agent: str | None = None,
+    *,
+    seq_to: int | None = None,
 ) -> str:
-    """Like the web app's `messageHref`: the transcript (or an agent's conversation) at message `seq`."""
+    """Like the web app's `messageHref`: the transcript (or an agent's conversation) at message `seq`; with
+    `seq_to`, like `rangeHref`: messages `seq` to `seq_to` (`#msg-<from>-<to>`)."""
     base = sample_url(settings, sample_id, branch=branch, kind=kind, agent=agent if kind == "agent" else None)
-    return f"{base}#msg-{seq}"
+    moment = f"{seq}-{seq_to}" if seq_to is not None and seq_to != seq else f"{seq}"
+    return f"{base}#msg-{moment}"
 
 
 def moment_url(settings: Settings, sample_id: int, branch: str, revision: int | None, replayed: bool) -> str:

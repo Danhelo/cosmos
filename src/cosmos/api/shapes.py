@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable
 from typing import Any
 
@@ -43,6 +44,17 @@ def _int_or_none(value: Any) -> int | None:
 
 
 # --- lookups --------------------------------------------------------------------------------
+
+SAMPLE_ID = re.compile(r"[0-9]{1,18}")
+"""A sample id as a page path or a target id writes it: ASCII digits (`str.isdigit` also takes `²`, which `int`
+refuses), few enough for a bigint."""
+SEQ = re.compile(r"[0-9]{1,9}")
+"""A message's sequence number in a target id: at most nine digits, as the web app reads it (`lib/ranges.ts`)."""
+
+
+def parse_sample_id(value: str) -> int | None:
+    """`value` as a sample id, or None when it is not one."""
+    return int(value) if SAMPLE_ID.fullmatch(value) else None
 
 
 def get_run(db: Session, slug: str, caller: Caller) -> Run:

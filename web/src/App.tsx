@@ -9,6 +9,7 @@ import { AdminFeedbackPage } from "./pages/AdminFeedbackPage";
 import { AdminPage } from "./pages/AdminPage";
 import { AdminProjectsPage } from "./pages/AdminProjectsPage";
 import { ComparePage } from "./pages/ComparePage";
+import { CompareSamplesPage } from "./pages/CompareSamplesPage";
 import { ConnectAgentPage } from "./pages/ConnectAgentPage";
 import { ConnectedAppsPage } from "./pages/ConnectedAppsPage";
 import { ConsentPage } from "./pages/ConsentPage";
@@ -103,6 +104,7 @@ function SignedInApp() {
               <Route path="runs/:slug" element={<RunPage />} />
               <Route path="runs/:slug/compare" element={<ComparePage />} />
               <Route path="samples/:id" element={<SamplePage />} />
+              <Route path="compare" element={<CompareSamplesPage />} />
               <Route path="interventions" element={<ToCurrentProject page="interventions" />} />
               <Route path="search" element={<ToCurrentProject page="search" />} />
               <Route path="highlights" element={<ToCurrentProject page="highlights" />} />

@@ -1,0 +1,168 @@
+import { useMemo } from "react";
+import { useSearchParams } from "react-router-dom";
+import { allMessages, type SampleDetail } from "../../api";
+import { AuthorChip } from "../../components/Badges";
+import { ScopedLink } from "../../components/ScopedLink";
+import { Async, Empty } from "../../components/States";
+import { useAsync, useReader, useShare } from "../../hooks";
+import { parseAuthor } from "../../lib/authors";
+import { exposure, TOUCH_LABEL, type ExposureCell, type ExposureRow } from "../../lib/exposure";
+import { plural, truncate } from "../../lib/format";
+import { messageHref } from "../../lib/links";
+import { defaultBranch } from "../../lib/tree";
+
+function Cell({ cell, row, agent }: { cell: ExposureCell; row: ExposureRow; agent: string }) {
+  const rev = cell.revision !== null ? <span className="rev mono">r{cell.revision}</span> : null;
+  if (cell.seen === "none") {
+    return (
+      <td className="exp-cell exp-none">
+        <span aria-hidden="true">–</span>
+        <span className="sr-only">{agent} did not see #{row.seq}</span>
+      </td>
+    );
+  }
+  if (cell.seen === "sender") {
+    const written = parseAuthor(row.author).kind !== "agent";
+    return (
+      <td className="exp-cell exp-sender" title={written ? `The auditor posted this as ${agent}; ${agent} never wrote it` : `${agent} wrote this post`}>
+        <span className="exp-tag">{written ? "posted as" : "wrote it"}</span> {rev}
+      </td>
+    );
+  }
+  if (cell.seen === "rewrite") {
+    return (
+      <td className="exp-cell exp-rewrite" title={`${agent} saw the auditor's rewrite: ${cell.content ?? ""}`}>
+        <span className="exp-tag">saw rewrite</span> {rev}
+      </td>
+    );
+  }
+  return (
+    <td className={`exp-cell ${cell.exposed ? "exp-saw" : "exp-original"}`} title={cell.exposed ? `${agent} saw this auditor-written post` : `${agent} saw the post as its sender wrote it`}>
+      <span className="exp-tag">{cell.exposed ? "saw it" : "original"}</span> {rev}
+    </td>
+  );
+}
+
+/** Which agents saw which auditor-written or rewritten posts on a branch (Orbit samples). On a shared page
+ * it reads through the link, like the transcript. */
+export function ExposureTab({ sample }: { sample: SampleDetail }) {
+  const [params, setParams] = useSearchParams();
+  const reader = useReader();
+  const share = useShare();
+  const branch = params.get("branch") ?? share?.info.branch ?? defaultBranch(sample.branches) ?? "branch-0";
+  const state = useAsync(async () => {
+    const [messages, events] = await Promise.all([allMessages(sample.id, branch, "channel", undefined, null, reader), reader.events(sample.id, branch, true)]);
+    return { messages, events };
+  }, [sample.id, branch, reader]);
+  const roster = useMemo(() => sample.agents.map((a) => a.name), [sample.agents]);
+  const view = useMemo(() => (state.data ? exposure(state.data.messages.items, roster, state.data.events.interventions) : null), [state.data, roster]);
+  const seat = sample.seat ?? null;
+
+  return (
+    <div className="exposure">
+      <div className="toolbar" role="group" aria-label="Exposure options">
+        <label className="field">
+          <span className="field-label">Branch</span>
+          <select
+            value={branch}
+            onChange={(e) =>
+              setParams((prev) => {
+                const next = new URLSearchParams(prev);
+                next.set("branch", e.target.value);
+                return next;
+              })
+            }
+          >
+            {sample.branches.map((b) => (
+              <option key={b.key} value={b.key}>
+                {b.key} · {b.status ?? "running"}
+              </option>
+            ))}
+          </select>
+        </label>
+        <p className="muted small exposure-intro">Which agent saw each post the auditor wrote or rewrote on this branch, and at which revision.</p>
+      </div>
+      <Async state={state} rows={6}>
+        {() =>
+          !view || !view.rows.length ? (
+            <Empty title="The auditor wrote or rewrote no channel post on this branch." />
+          ) : (
+            <>
+              <ul className="exposure-legend small" aria-label="Legend">
+                <li>
+                  <span className="exp-swatch exp-saw" /> saw an auditor-written post
+                </li>
+                <li>
+                  <span className="exp-swatch exp-rewrite" /> saw the auditor&apos;s rewrite instead
+                </li>
+                <li>
+                  <span className="exp-swatch exp-original" /> saw the post as written
+                </li>
+                <li>
+                  <span className="exp-swatch exp-sender" /> the agent it was posted as
+                </li>
+              </ul>
+              <div className="table-wrap exposure-wrap">
+                <table className="table exposure-table">
+                  <caption className="sr-only">Exposure of agents to auditor-touched posts on {branch}</caption>
+                  <thead>
+                    <tr>
+                      <th scope="col">Post</th>
+                      {view.agents.map((agent) => (
+                        <th scope="col" key={agent} className="exp-agent">
+                          <span className="mono">{agent}</span>
+                          {agent === seat ? (
+                            <span className="badge seat-badge" title="the auditor holds this agent's seat">
+                              seat
+                            </span>
+                          ) : null}
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {view.rows.map((row) => (
+                      <tr key={row.seq}>
+                        <th scope="row" className="exp-post">
+                          <div className="exp-post-head">
+                            <ScopedLink to={messageHref(sample.id, branch, "channel", row.seq)} className="mono" title="Open this post in the transcript">
+                              #{row.seq}
+                            </ScopedLink>
+                            <AuthorChip author={row.author} />
+                            {row.touch.map((t) => (
+                              <span key={t} className={`badge exp-touch exp-touch-${t}`}>
+                                {TOUCH_LABEL[t]}
+                              </span>
+                            ))}
+                          </div>
+                          <div className="exp-post-text" title={row.content}>
+                            {truncate(row.content, 140)}
+                          </div>
+                        </th>
+                        {view.agents.map((agent) => (
+                          <Cell key={agent} cell={row.cells[agent]!} row={row} agent={agent} />
+                        ))}
+                      </tr>
+                    ))}
+                  </tbody>
+                  <tfoot>
+                    <tr>
+                      <th scope="row" className="small muted">
+                        Exposed to
+                      </th>
+                      {view.agents.map((agent) => (
+                        <td key={agent} className="small">
+                          <strong>{view.totals[agent] ?? 0}</strong> <span className="muted">of {plural(view.rows.length, "post")}</span>
+                        </td>
+                      ))}
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
+            </>
+          )
+        }
+      </Async>
+    </div>
+  );
+}

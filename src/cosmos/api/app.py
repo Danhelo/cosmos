@@ -9,12 +9,14 @@ from urllib.parse import urlsplit
 
 from fastapi import APIRouter, FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
+from starlette.responses import Response
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from cosmos import MIN_CLI_VERSION, __version__, feedback, notifications
+from cosmos.api.previews import anonymous_head_tags, head_tags, render_index
 from cosmos.api.shared import limit_rate
 from cosmos.auth import CurrentUser
 from cosmos.config import Settings, get_settings
@@ -35,6 +37,8 @@ ROUTERS = (
     "projects",
     "runs",
     "samples",
+    "compare",
+    "reproduce",
     "interventions",
     "comments",
     "search",
@@ -77,6 +81,8 @@ API_CSP = "default-src 'none'; frame-ancestors 'none'"
 # Server endpoints outside /api and /auth; /oauth/consent is a page of the web app.
 SERVER_PATHS = ("/oauth/", "/.well-known/", "/mcp", "/llms.txt")
 SPA_PATHS = ("/oauth/consent",)
+SPA_VARY = "Cookie, Authorization"
+"""Pages are titled for whoever asks (`previews.head_tags`), so a cache must keep one copy per caller."""
 # Stored run files (HTML reports) are embedded in the SPA's sandboxed iframe.
 FRAMEABLE = re.compile(r"^/api/(shared/[^/]+/)?runs/[^/]+/files/")
 # What a share link shows (docs/specs/09-share-links.md): never indexed, cached or passed on as a referrer.
@@ -240,9 +246,9 @@ def web_dist(settings: Settings) -> Path | None:
     return dist if dist is not None and (dist / "index.html").is_file() else None
 
 
-def _mount_spa(app: FastAPI, dist: Path) -> None:
+def _mount_spa(app: FastAPI, dist: Path, settings: Settings) -> None:
     dist = dist.resolve()
-    index = dist / "index.html"
+    template = (dist / "index.html").read_text(encoding="utf-8")
 
     @app.get("/s/{token}", include_in_schema=False)
     @app.get("/s/{token}/{rest:path}", include_in_schema=False)
@@ -251,20 +257,24 @@ def _mount_spa(app: FastAPI, dist: Path) -> None:
         limit_rate(request)
         if open_link(db, token) is None:
             return HTMLResponse(GONE_PAGE, status_code=404)
-        return FileResponse(index)
+        # Titled as for someone logged out, whoever opens it: the link is what gets pasted around.
+        page = render_index(template, anonymous_head_tags(request.url.path, settings))
+        return HTMLResponse(page)
 
     @app.get("/{path:path}", include_in_schema=False)
-    def spa(path: str) -> FileResponse:
+    def spa(path: str, request: Request) -> Response:
         if path in ("api", "mcp") or path.startswith(("api/", "auth/", ".well-known/", "mcp/")):
             raise HTTPException(404, "Not Found")
         if path.startswith("oauth/") and path != "oauth/consent":
             raise HTTPException(404, "Not Found")
         if path:
             candidate = (dist / path).resolve()
-            if candidate.is_relative_to(dist) and candidate.is_file():
+            if candidate.is_relative_to(dist) and candidate.is_file() and candidate.name != "index.html":
                 cache = "public, max-age=31536000, immutable" if path.startswith("assets/") else "no-cache"
                 return FileResponse(candidate, headers={"Cache-Control": cache})
-        return FileResponse(index, headers={"Cache-Control": "no-cache"})
+        # The page's title and link preview depend on who asks (docs/specs/08-researcher-ux.md, 8.2).
+        page = render_index(template, head_tags(request, settings))
+        return HTMLResponse(page, headers={"Cache-Control": "private, no-cache", "Vary": SPA_VARY})
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -318,7 +328,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             app.add_route(path, _not_served, methods=methods, include_in_schema=False)
 
     if (dist := web_dist(settings)) is not None:
-        _mount_spa(app, dist)
+        _mount_spa(app, dist, settings)
 
     app.add_middleware(PublicCors)
     app.add_middleware(SecurityHeaders, github_url=settings.github_url)
