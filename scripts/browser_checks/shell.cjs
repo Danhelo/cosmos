@@ -6,13 +6,13 @@
 // only when the caller is in it; "All projects" elsewhere and on a project or run that is not there), the
 // phone topbar (at most 56px, no Help: its items are in the avatar menu) and project strip (at most 44px, its
 // open page fully in view), no sideways scroll with the switcher, Help, avatar menu or bell open, the avatar
-// menu as one menu whose arrow keys reach Sign out, touch targets of 40px in the topbar on touch screens, the
-// Help menu (the key overlay and the feedback dialog open from it, Esc closes them and focus goes back to
-// Help), where the key overlay says feedback is sent from, the site admin's attention row and dot, the focused
-// shell's one theme control, the settings sections as a select on phones (General marked on any address that
-// opens it), `/setup` sending a signed-in site admin to Site admin › Server once the server is claimed, Site
-// admin › GitHub App as a status page, the run's crumbs (its PR a chip, not a level) and its calm not-found
-// page; at 1280, page titles that start at only two x positions, and at 768 and 1024 a topbar whose parts
+// menu as one menu whose arrow keys reach Sign out, touch targets of 40px in the topbar (32px for the run page's
+// actions) on touch screens, the Help menu (the key overlay and the feedback dialog open from it, Esc closes
+// them and focus goes back to Help), where the key overlay says feedback is sent from, the site admin's
+// attention row and dot, the focused shell's one theme control, the settings sections as a select on phones
+// (General marked on any address that opens it), `/setup` sending a signed-in site admin to Site admin ›
+// Server once the server is claimed, Site admin › GitHub App as a status page, the run's crumbs (its PR a
+// chip, not a level) and its calm not-found page; at 1280, page titles that start at only two x positions, and at 768 and 1024 a topbar whose parts
 // never overlap, every project page in view; wherever the search is a button (phones, 768, 1024), `/` opening
 // the field with the caret in it and Escape going back to the button.
 "use strict";
@@ -380,6 +380,16 @@ async function touchTargets(page, cfg, ctx) {
       .filter((t) => t.h < 40),
   );
   if (small.length) throw new Error(`topbar controls under 40px on a touch screen: ${JSON.stringify(small)}`);
+  // the run page's actions and its manifest's disclosure (where the run has one) reach --h-touch-sm (32px)
+  await open(page, ctx, `/runs/${ctx.ids.roll}`);
+  const run = await page.$$eval(".page-head .head-actions :is(a[href], button, summary), .manifest > summary", (els) =>
+    els
+      .filter((el) => el.checkVisibility({ visibilityProperty: true }) && el.getBoundingClientRect().width > 0)
+      .map((el) => ({ what: el.getAttribute("aria-label") || el.textContent.trim().slice(0, 24) || el.className, h: Math.round(el.getBoundingClientRect().height) })),
+  );
+  if (!run.length) throw new Error("the run page has no actions in its header");
+  const smallRun = run.filter((t) => t.h < 32);
+  if (smallRun.length) throw new Error(`run page controls under 32px on a touch screen: ${JSON.stringify(smallRun)}`);
 }
 
 // 1280: page titles start at only two x positions, with and without a left nav.

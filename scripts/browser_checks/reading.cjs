@@ -1,5 +1,6 @@
 // UI refresh checks for the reading pages (package C): the sample page, transcript, branches, diff, timeline,
-// exposure, highlights and shared pages; the transcript above the fold on phones, the dialogs.
+// exposure, highlights and shared pages; the transcript above the fold on phones, the dialogs, and on touch
+// screens 32px controls in the sample header, the transcript toolbar, the timeline and the branch tree.
 // browser_check.cjs calls run() once per configuration.
 "use strict";
 
@@ -30,6 +31,36 @@ async function firstRowTop(page) {
 
 /** What has keyboard focus, for a message. */
 const focused = (page) => page.evaluate(() => document.activeElement?.outerHTML.slice(0, 90) ?? "nothing");
+
+/** On touch screens (hover: none) a control is at least --h-touch-sm high (docs/ui.md). */
+const TOUCH_MIN = 32;
+
+/**
+ * The controls under TOUCH_MIN in the regions `required` (each must hold at least one control) and `optional`
+ * (checked where the page has them). A region's own element counts when it is a control.
+ */
+async function smallControls(page, required, optional = []) {
+  return page.evaluate(
+    ({ required, optional, min }) => {
+      const C = "a[href], button, summary, select, input:not([type=hidden])";
+      const problems = [];
+      for (const [selector, needed] of [...required.map((r) => [r, true]), ...optional.map((r) => [r, false])]) {
+        const controls = [...document.querySelectorAll(selector)]
+          .flatMap((root) => [root, ...root.querySelectorAll(C)])
+          .filter((el) => el.matches(C) && el.checkVisibility({ visibilityProperty: true }) && el.getBoundingClientRect().width > 0);
+        if (needed && !controls.length) problems.push(`no control in ${selector}`);
+        for (const el of controls) {
+          const b = el.getBoundingClientRect();
+          // an inline link in a sentence is exempt (WCAG 2.5.8); the sentence's own buttons are not
+          if (el.tagName === "A" && getComputedStyle(el).display === "inline" && el.closest(".msg-note")) continue;
+          if (b.height < min) problems.push(`${(el.getAttribute("aria-label") || el.textContent.trim()).slice(0, 28) || el.className} ${Math.round(b.height)}px`);
+        }
+      }
+      return problems;
+    },
+    { required, optional, min: TOUCH_MIN },
+  );
+}
 
 /**
  * Opens the dialog `selector` with `open()`, checks it stays on screen without sideways scroll, then closes it
@@ -122,6 +153,36 @@ async function run(page, cfg, ctx) {
   if (!/epoch \d+$/.test(head.title)) problems.push(`reading@${name}: the sample's title reads "${head.title}"`);
   if (head.buttons.length > 3 || !head.overflow) problems.push(`reading@${name}: the sample header shows ${head.buttons.join(", ")}${head.overflow ? " and ⋯" : " and no ⋯"}`);
   if (!head.strip) problems.push(`reading@${name}: the sample has no outcome strip`);
+  // on a phone, with touch-sized buttons, the position and the actions share one row: no ⋯ alone on a row
+  if (phone) {
+    const row = await page.evaluate(() => {
+      const actions = document.querySelector(".sample-head .head-actions");
+      const boxes = actions ? [...actions.children].map((el) => el.getBoundingClientRect()).filter((b) => b.width > 1 && b.height > 1) : [];
+      return {
+        touch: matchMedia("(hover: none)").matches,
+        count: boxes.length,
+        // one row: every item's vertical extent overlaps every other's
+        oneRow: boxes.length > 0 && Math.max(...boxes.map((b) => b.top)) < Math.min(...boxes.map((b) => b.bottom)),
+        tops: boxes.map((b) => Math.round(b.top)),
+      };
+    });
+    if (cfg.hasTouch && !row.touch) problems.push(`reading@${name}: (hover: none) does not match on a touch configuration`);
+    if (!row.oneRow) problems.push(`reading@${name}: the sample header's position and actions wrap (tops ${row.tops.join(", ")})`);
+  }
+  // touch screens: the header's and the toolbar's controls, the note's "Show the replayed ops", the timeline's
+  // rows and the branch tree's zoom buttons reach a finger's size
+  if (cfg.hasTouch) {
+    const small = await smallControls(page, [".sample-head .head-actions", ".transcript-toolbar"], [".msg-note"]);
+    await page.goto(`${base}/samples/${ids.rollSample}?tab=timeline`);
+    await settle(page, ".timeline-toggle");
+    small.push(...(await smallControls(page, [".timeline-toggle"])));
+    await page.goto(`${base}/samples/${ids.rollSample}?tab=branches`);
+    await settle(page, ".react-flow__controls");
+    small.push(...(await smallControls(page, [".react-flow__controls"])));
+    if (small.length) problems.push(`reading@${name}: controls under ${TOUCH_MIN}px on a touch screen: ${small.join("; ")}`);
+    await page.goto(sample);
+    await settle(page, ".vrow[id^=msg-]");
+  }
   // the rollback sample is not clean: its flags link to their first op, and on phones (where the strip leaves
   // the health out) a banner over the transcript says so; wider screens have the strip alone
   if (!phone && !(await page.locator(".outcome-strip a.outcome-flag[href*='rev=']").count())) problems.push(`reading@${name}: the outcome strip links no flag to its op`);

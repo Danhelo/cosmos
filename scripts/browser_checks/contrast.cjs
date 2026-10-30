@@ -31,6 +31,7 @@ const PAGES = [
   "project-health",
   "project-tags",
   "project-sharing",
+  "project-agents",
   "admin",
   "admin-feedback",
   "tokens",

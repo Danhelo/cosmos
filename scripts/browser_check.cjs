@@ -423,6 +423,20 @@ async function makeAgent(context, ids) {
   return { handle, token: (await r.json()).token };
 }
 
+/** A disabled agent of the first project, so its Agents tab shows a disabled card from the start (the contrast
+ * check audits it). */
+async function disabledAgent(context, ids) {
+  const handle = `browser-off-${Date.now() % 1000000}`;
+  const made = await context.request.post(`${BASE}/api/projects/${ids.project}/agents`, {
+    data: { handle, runner: "bridge", display_name: "Retired bot", model_label: "Codex", description: "Disabled, to show a disabled card." },
+    headers: { Origin: BASE },
+  });
+  if (made.status() !== 201) throw new Error(`POST /api/projects/${ids.project}/agents -> ${made.status()}`);
+  const off = await context.request.delete(`${BASE}/api/projects/${ids.project}/agents/${handle}`, { headers: { Origin: BASE } });
+  if (!off.ok()) throw new Error(`DELETE /api/projects/${ids.project}/agents/${handle} -> ${off.status()}`);
+  return handle;
+}
+
 function sideways(page) {
   return page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
 }
@@ -2113,6 +2127,7 @@ async function readingTools(page, ids, timings, name) {
   await secondProject(setup);
   ids.agent = await registerAgent(setup);
   ({ handle: ids.agentHandle, token: ids.agentToken } = await makeAgent(setup, ids));
+  ids.offAgent = await disabledAgent(setup, ids);
   console.log("targets", JSON.stringify({ ...ids, agentToken: undefined }));
   ids.share = await shareLinks(setup, ids);
   await setup.close();
