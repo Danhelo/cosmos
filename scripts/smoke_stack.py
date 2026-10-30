@@ -147,8 +147,9 @@ OAUTH_TOKEN = {"access_token", "token_type", "expires_in", "scope", "iss"}
 MCP_TOOLS = {
     "list_projects", "list_runs", "get_run", "list_samples", "get_sample", "get_messages", "get_message",
     "get_branch_tree", "get_branch_diff", "list_interventions", "get_timeline", "search", "list_comments",
-    "get_health", "compare_runs", "post_comment",
+    "get_health", "compare_runs", "post_comment", "list_highlights", "add_highlight",
 }  # fmt: skip
+MCP_WRITE_TOOLS = {"post_comment", "add_highlight"}
 MCP_HEADERS = {"Accept": "application/json, text/event-stream", "Mcp-Protocol-Version": "2025-06-18"}
 LOOPBACK = "http://127.0.0.1:33419/callback"
 SHARE_LINK = {
@@ -935,8 +936,13 @@ def check_share_links(
         r = anon.get(f"{shared}{path}", params=params)
         smoke.status(r, 404, f"a sample link: GET {path} {params} is a 404")
     smoke.status(anon.get(f"/api/samples/{l1['id']}"), 401, "the private API still needs an account")
+    # highlights, notifications and saved searches are members' own: not shared, not opened by the token
+    for path in ("/highlights", "/notifications", "/saved-searches"):
+        smoke.check(anon.get(f"{shared}{path}").status_code in (404, 405), f"a link has no {path}")
     bearer = smoke.client(headers={"Authorization": f"Bearer {token}"})
     smoke.status(bearer.get("/api/me"), 401, "a share token is not an API token")
+    for path in ("/api/highlights", "/api/notifications", "/api/saved-searches"):
+        smoke.status(bearer.get(path, params={"sample": l1["id"]}), 401, f"a share token cannot read {path}")
     bearer.close()
 
     # the page: index.html with the shared headers; anything unknown is the plain 404 page
@@ -1996,8 +2002,8 @@ def check_mcp(
     names = {t["name"] for t in tools}
     smoke.check(names == MCP_TOOLS, "tools/list lists the SPEC tools", sorted(names ^ MCP_TOOLS))
     smoke.check(
-        all(t["annotations"]["readOnlyHint"] is (t["name"] != "post_comment") for t in tools),
-        "only post_comment is not read-only",
+        all(t["annotations"]["readOnlyHint"] is (t["name"] not in MCP_WRITE_TOOLS) for t in tools),
+        "only post_comment and add_highlight are not read-only",
     )
     smoke.check(
         all(t.get("outputSchema") and t.get("title") for t in tools),
@@ -2217,6 +2223,41 @@ def check_mcp(
         any(c["body"] == body and c["via"] == "Smoke agent" for c in listed),
         "the REST API shows the comment's via",
     )
+    # highlights over MCP (docs/SPEC.md "v2: Researcher experience"): a proposal named by the app
+    sample_id = user.get(f"/api/runs/{run_slug}").json()["samples"][0]["id"]
+    messages = user.get(f"/api/samples/{sample_id}/branches/branch-0/messages", params={"limit": 1}).json()
+    seq = messages["items"][0]["seq"]
+    arguments = {"sample": sample_id, "branch": "branch-0", "seq_from": seq, "tags": ["smoke-mcp"]}
+    r = mcp_call(bearer, access, "tools/call", {"name": "add_highlight", "arguments": arguments})
+    proposed = r.json().get("result", {}).get("structuredContent", {}).get("highlight", {})
+    smoke.shape(proposed, HIGHLIGHT, "add_highlight's Highlight")
+    smoke.check(
+        proposed.get("via") == "Smoke agent" and proposed.get("confirmed") is False,
+        "add_highlight proposes a highlight named by the app",
+        r.text[:300],
+    )
+    r = mcp_call(
+        bearer,
+        full_token,
+        "tools/call",
+        {"name": "list_highlights", "arguments": {"run": run_slug, "tag": "smoke-mcp", "confirmed": "any"}},
+    )
+    found = r.json().get("result", {}).get("structuredContent", {}).get("items", [])
+    smoke.check(
+        [h.get("id") for h in found] == [proposed.get("id")],
+        "list_highlights lists the proposal (confirmed=any)",
+        r.text[:300],
+    )
+    r = mcp_call(
+        bearer, full_token, "tools/call", {"name": "list_highlights", "arguments": {"tag": "smoke-mcp"}}
+    )
+    smoke.check(
+        r.json().get("result", {}).get("structuredContent", {}).get("items") == [],
+        "the board (confirmed only) leaves the proposal out",
+        r.text[:300],
+    )
+    if proposed.get("id"):
+        smoke.status(user.delete(f"/api/highlights/{proposed['id']}"), 204, "delete the MCP highlight")
     r = anon.post(
         "/oauth/token",
         data={
@@ -2434,6 +2475,14 @@ def check_feedback(smoke: Smoke, admin: httpx.Client, viewer: httpx.Client, firs
         mine,
     )
     smoke.check(reporter.get("/api/me").json()["feedback_updates"] == 1, "/api/me counts the update")
+    bell = reporter.get("/api/notifications").json()["items"]
+    smoke.shapes(bell, NOTIFICATION, "Notification")
+    smoke.check(
+        [(n["kind"], n["project"], n["url"], n["payload"].get("status")) for n in bell]
+        == [("feedback_status", None, "/settings/feedback", "triaged")],
+        "a status change lands in the reporter's bell (feedback_status, about no project)",
+        bell,
+    )
     smoke.status(reporter.post("/api/feedback/mine/read", json={}), 204, "POST /api/feedback/mine/read")
     smoke.check(reporter.get("/api/feedback/mine").json()["unread"] == 0, "marked read")
 

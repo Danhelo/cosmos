@@ -229,6 +229,10 @@ async function sharedViews(browser, ids, timings, config) {
     await page.waitForURL((url) => url.pathname === scope, { timeout: 10000 });
     await settle(page, "[id^=msg-]");
     await readOnly(page, allowed, "shared sample");
+    // highlights, the bell and saved searches are members' own: none of them on a shared page
+    if (await page.locator(".bell, .msg-hl, .hl-block, .hl-float, .hl-margin, mark.hl-mark, .saved-searches").count()) {
+      throw new Error("a shared page shows highlights, the bell or saved searches");
+    }
     await page.screenshot({ path: path.join(OUT, `shared-sample-${name}.png`) });
     await page.screenshot({ path: path.join(OUT, `shared-sample-full-${name}.png`), fullPage: true });
     if (config.viewport.width >= 1000) {
