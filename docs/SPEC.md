@@ -753,7 +753,9 @@ the caller cannot open is a 404, for each side of a comparison too.
 
 - `comment_target` gains `range`: a comment on messages `<from>` to `<to>` (both included) of one branch,
   target id `<sample id>:<branch key>:<from>-<to>`. `POST /api/comments` stores it lowest first (`4-2` is
-  `2-4`); a target that is not two numbers is a 400, an unknown sample or branch a 404. The sample's comments
+  `2-4`); a target that is not two numbers of one to nine ASCII digits (what the web app reads) is a 400, an
+  unknown sample or branch a 404. Sample ids (up to 18 digits) and message seqs (up to nine) in every comment
+  target are ASCII digits too: `²` or a 5,000-digit number is a 400, not a 500. The sample's comments
   (`GET /api/comments?sample=`) list range comments with its message comments; `?target_type=range&target_id=`
   finds one range's, in either order. The downgrade deletes range comments and drops the value.
 
@@ -770,8 +772,9 @@ the caller cannot open is a 404, for each side of a comparison too.
   samples: {a: SampleSummary + {branch}, b: ...}}`. `a` and `b` echo `<sample id>:<branch key>` with the
   branch picked. Rows are aligned as the branch diff aligns two branches; two samples share no fork, so
   `fork_revision` is null and each side lists the applied, not replayed ops that shaped its own transcript:
-  its branch's, and each ancestor's from before the next branch on its path forked. A malformed `a` or `b`,
-  an unknown `kind`, or `kind=agent` without `agent` is a 422; an unknown sample or branch a 404.
+  its branch's, and each ancestor's from before the next branch on its path forked. A malformed `a` or `b`
+  (the sample id is one to 18 ASCII digits), an unknown `kind`, or `kind=agent` without `agent` is a 422; an
+  unknown sample or branch a 404.
 - Reproduce (`cosmos.reproduce.command(run, sample) -> {lines, notes}`, a pure function): for an
   ma-auto-evals run whose manifest has `argv`, `git checkout <sha>` then `uv run python -m experiments.run`
   with that `argv` (without `--out`, `--results-name` and `--no-manifest`); for one sample narrowed with
@@ -782,12 +785,21 @@ the caller cannot open is a 404, for each side of a comparison too.
   task name) with `--model`, `--model-role role=model`, `-T k=v` (the args as passed when the log has
   them), `--solver` with `-S k=v`, the eval's message, token, time and working limits, and for one sample
   `--sample-id <id> --epochs 1`; at most 20 distinct `inspect eval` lines per run. Model arguments, base URLs
-  and environment variables are never included, nor a task or solver argument whose name says key, token,
-  secret, password, credential or auth; a line or note that matches a secret pattern (`cosmos.scan`) is left
-  out and counted. The notes say when live runs cost money, when the working tree was dirty, when no commit
-  is known, and to set API keys yourself. The eval specs are read from the stored logs' headers when the
-  popover opens (the server keeps the essentials of up to 2,048 by blob in memory; a run-wide command reads
-  at most 200 logs).
+  and environment variables are never included, nor a task or solver argument (each noted) whose name, or
+  the name of a key anywhere inside its value, says key, token, secret, password (`passw`, `pwd`, `pass`),
+  credential, auth, bearer, cookie, jwt, dsn, signature or `model_args`, or one with a string anywhere inside
+  that holds a bearer token or a parameter with such a name (`?api_key=`, `password=`, `sig=`); the user and
+  password of any URL in an argument are dropped (`https://alice:pw@host/v1` becomes `https://host/v1`, with
+  a note). A line or note that matches a secret pattern (`cosmos.scan`) is left out and counted. The notes
+  say when live runs cost money, when the working tree was dirty, when no commit is known, and to set API
+  keys yourself. The eval specs are read from the stored logs' headers when the popover opens, and only when
+  the manifest has no `argv` (which decides the command alone): `BlobStore.open` reads just the zip
+  directory and one small member of a `.eval`, or the first MB of a `.json`, which on S3 are a few ranged
+  GETs, never a download of the log. The server keeps the essentials of up to 2,048 headers by blob in
+  memory. A run-wide command reads at most 200 logs, for at most 10 seconds: the logs left, and those the
+  store failed to give, are counted in a note ("open Reproduce again"), and the next request goes on from
+  what was kept; a log the store failed to give is tried again after 5 minutes. A failing store never makes
+  the endpoint fail: one sample's command then says its log could not be read.
 
 ### Link previews
 
@@ -798,7 +810,9 @@ for a page the caller cannot open, learns nothing: run, sample and compare pages
 other page "cosmos". A logged-in browser gets the page's own title with " · cosmos": a run's name (else `Run
 <slug>`), a sample's `<scenario> / <condition> / epoch <n>`, `<sample A> vs <sample B>` on `/compare`,
 `Runs · <project>`, `Interventions · <project>`, `Search: <q>`, `Settings · <project>`, `Projects`, `API
-tokens`, `Admin`. The web app sets the same titles once it has loaded. `index.html` itself is never served
+tokens`, `Admin`, and on `/projects/new` `New project` for a site admin, else `Create a project` when
+`COSMOS_PROJECT_CREATION=open`, else `Request a project`. The web app sets the same titles once it has
+loaded. `index.html` itself is never served
 as a file.
 
 ### Frontend
@@ -827,8 +841,9 @@ as a file.
   selection and its messages (for highlights, part 8.3), `e` the next sample of the run grid with the same
   health level (the next sample when the server sends no `health.level`), `/` focus the page's search box
   or the header's, `g r` the run (the project's runs elsewhere), `g s` and `g i` search and interventions
-  (filtered to the run on run and sample pages), `?` an overlay listing every key and pointing to the
-  Feedback button. Keys are ignored while typing in a text field, with Ctrl, Cmd or Alt, and while a dialog
+  (filtered to the run on run and sample pages), `?` an overlay listing every key and, once spec 07 adds
+  the Feedback button, pointing to it (in the header, "Send feedback" in the user menu on phones;
+  `FEEDBACK_BUTTON` in `components/Shortcuts.tsx` until then). Keys are ignored while typing in a text field, with Ctrl, Cmd or Alt, and while a dialog
   is open. The focused message has a visible outline.
 - Exposure tab (Orbit samples with a roster, `lib/exposure.ts`): for a branch, a matrix of the posts the
   auditor wrote (injected by `inject_message`, generated by a generation op's `channel_post`, or otherwise
@@ -839,8 +854,10 @@ as a file.
 ### Fixtures and checks
 
 - `tests/test_reproduce.py` runs `command` on every fixture (mockrun, rollback, inspect, swarm) and on
-  manifests with `argv`; `tests/test_reading_tools.py` covers range comments, compare (also across runs and
-  projects), the reproduce endpoints and link previews; `tests/test_jobs.py` the 0015 round trip.
+  manifests with `argv`, and on arguments with secrets nested in them or in URLs; `tests/test_reading_tools.py`
+  covers range comments, compare (also across runs and projects), the reproduce endpoints (no log read for a
+  manifest with `argv`, a failing store, the time limit) and link previews; `tests/test_storage.py` the S3
+  ranged reads against a fake client; `tests/test_jobs.py` the 0015 round trip.
 - `web/src/lib/fixtures/rollback-l1.json` is the rollback fixture's `l1` sample as the API sends it, written
   by `scripts/make_web_fixtures.py` (`tests/test_web_fixtures.py` fails when it is stale); the exposure
   vitest tests run on it. Vitest also covers the hash parser, the key reader, compare refs and grid order.

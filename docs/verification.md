@@ -19,10 +19,10 @@ and the four fixtures uploaded with `cosmos upload --project default`.
 | Step | Result |
 | --- | --- |
 | `ruff check .` / `ruff format --check .` | clean |
-| `uv run pytest -q` | **450 passed** (428 at wave 1; 22 new: range comments, compare, reproduce on every fixture, link previews, the 0015 round trip, the web fixture) |
+| `uv run pytest -q` | **463 passed** (428 at wave 1; 22 new: range comments, compare, reproduce on every fixture, link previews, the 0015 round trip, the web fixture; 13 more with the review fixes below) |
 | `web`: `lint`, `test`, `build` | all pass; **149 vitest tests** (16 files); `index` 384.6 kB (118.2 kB gzip), CSS 64.0 kB (12.8 kB gzip) |
 | Upload the four fixtures | all `ready`: mockrun 36 samples, rollback 3, the Inspect eval set 8, the swarm log 2 |
-| `scripts/smoke_stack.py` | **1006 checks, 0 failed** (102 new: range comments, compare, reproduce, link previews, and the second project's compare, reproduce and page titles hidden) |
+| `scripts/smoke_stack.py` | **1012 checks, 0 failed** (108 new: range comments, compare, reproduce, link previews, and the second project's compare, reproduce and page titles hidden) |
 | `scripts/browser_check.cjs` | **167 page loads** + click-throughs, **0 console errors, 0 failed API calls** |
 
 The browser check now selects messages 1 to 3 of the rollback `l1` transcript with a click and a Shift-click,
@@ -39,6 +39,15 @@ a slash or before an `@`, a flag never breaks); a picked sample chip broke `2 br
 compare page of two identical transcripts read "then: 0 changed, 0 only in A, 0 only in B, 0 same" (it says
 they are alike now). The first run also caught the browser check's own mistakes (the overlay has 12 rows,
 not one per key).
+
+Review fixes, checked again with the same setup on 2026-10-30: the reproduce command leaves out a task or
+solver argument with a secret-like key anywhere inside it (`{"grader": {"api_key": ...}}`, `headers` with
+`Authorization`), a bearer token or a `password=` / `?api_key=` parameter, and drops the user and password of
+URLs; it reads no log when the manifest's `argv` decides the command, reads only log headers through
+`BlobStore.open` (ranged GETs on S3: under 1 MB fetched for an 8 MB `.eval` in `tests/test_storage.py`), stops
+after 10 seconds, and answers with a note when the store fails; `²` or a 5,000-digit id is a 400 or 422, not a
+500, and range seqs are at most nine digits; `/projects/new` is titled as the web app titles it; and the `?`
+overlay mentions the Feedback button only once spec 07 adds it.
 
 ## v2 wave 1: projects and Inspect ingest
 
@@ -479,6 +488,20 @@ now starts with its literal and is searched separately (0.16 s for the mockrun's
   names a baseline: `baselineSample` in `web/src/lib/compare.ts` returns null. Without a `health.level` on the
   run's samples, `e` goes to the next sample of the grid.
 - Reading tools (v2): `h` only sends the `cosmos:highlight` event; nothing makes a highlight until part 8.3.
+- Reading tools (v2): the `?` overlay points to the Feedback button only once spec 07 adds it:
+  `FEEDBACK_BUTTON` in `web/src/components/Shortcuts.tsx` stays false until the integrator sets it, and
+  `browser_check.cjs` fails while the overlay and the header disagree.
+- Reading tools (v2): a run's Reproduce reads its logs' eval specs when the popover opens (not at ingest),
+  kept per server process: on S3 a few ranged GETs per log, at most 200 logs and 10 seconds a request (the
+  rest are counted in a note and read on the next request). Two people opening the same run's popover at
+  once both read.
+- Reading tools (v2): a message or range comment is checked for its shape (seqs of at most nine digits), not
+  against the branch's messages (a compacted sample has none in the database until it is restored), so a
+  range past the transcript's end is stored and listed in the comment panel but marks no message.
+- Reading tools (v2): the reproduce command drops task and solver arguments by what their names and strings
+  look like (secret-like names at any depth, bearer tokens, `password=` or `?api_key=` parameters, vendor key
+  patterns) and strips the user and password from URLs; a secret under an innocent name in a plain string
+  (`-T note=hunter2`) still shows.
 - Reading tools (v2): an ma-auto-evals run uploaded without the runner's manifest gets the runner for its
   scenarios and conditions, not its exact flags (the notes say so); the popover cannot tell whether the commit
   it checks out is reachable from the reader's clone.
