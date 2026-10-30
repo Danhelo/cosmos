@@ -2831,8 +2831,10 @@ row ever covers another.
   setup's steps as they stand) and GitHub App (`/github/setup`, which is in this shell for site admins and a
   plain page for everyone else). Without an `installation_id` the GitHub App section is the App's status
   (from `GET /api/setup`): its name, owner, id and when it was registered, with "Install or change
-  repositories" (its install URL) and "App on GitHub"; without an App, "No GitHub App yet." and "Set up under
-  Server"; an App stored under another `COSMOS_SECRET_KEY` says so. With an installation it is still the page
+  repositories" (its install URL) and "App on GitHub"; an App set by environment variables says so, and takes
+  its install URL from a project's detail (`github_app.install_url`, when `COSMOS_GITHUB_APP_SLUG` is set);
+  without an App, "No GitHub App yet." and "Set up under Server"; an App stored under another
+  `COSMOS_SECRET_KEY` says so. With an installation it is still the page
   GitHub sends people to after an install. Once the server is claimed, `/setup` sends a signed-in site admin
   to `/admin/server` (with its query).
 - **Project settings** `/p/:project/settings/:tab` (URLs unchanged; `/settings/general` and an unknown tab
@@ -2849,8 +2851,9 @@ Compare runs`, project settings `<project> › Settings › <section>`, account 
 site admin pages `Site admin › <section>`. A crumb that would lead to the page itself (Settings on
 Notifications and on a project's General, Site admin on Overview) is text. On phones the shells' pages have no
 crumbs (the section select and the switcher or strip say where they are). A run that is not there ("Run not
-found.", on the run page and on Compare runs) is a calm page with a way back, like an unknown project; other
-failures keep the error box. Data pages use the wide frame; reading pages (search, inbox) are
+found.", on the run page and on Compare runs; "Baseline not found." when only a baseline named in `?base=` is
+missing, with a link to the automatic baseline) is a calm page with a way back to your projects, like an
+unknown project; other failures keep the error box. Data pages use the wide frame; reading pages (search, inbox) are
 left-aligned at `--w-reading`; the shells put a 200px section nav at the left with 24px before the page; the
 runs and interventions facet rails are as wide as the section nav, so at 1280 page titles start at only two
 x positions.
