@@ -4080,6 +4080,8 @@ a.chip:hover {
   }
   .consent-actions .btn {
     flex: 1;
+  }
+}
 
 /* ------------------------------------------------------------------ run health (clean / notice / dirty) */
 
