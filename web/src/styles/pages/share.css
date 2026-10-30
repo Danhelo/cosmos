@@ -2,61 +2,36 @@
 @layer pages {
 /* ------------------------------------------------------------------ share links */
 
-/* the Share dialog: a centred modal; on phones a bottom sheet like the comment sheet */
-.share-dialog {
-  width: min(560px, calc(100vw - 32px));
-  max-height: min(86vh, 760px);
-  overflow: auto;
-  overscroll-behavior: contain;
-  color: var(--text);
-  background: var(--surface);
-  border: 1px solid var(--border-strong);
-  border-radius: 10px;
-  box-shadow: 0 12px 40px rgb(0 0 0 / 22%);
-  padding: 0;
-}
-.share-dialog::backdrop {
-  background: rgb(0 0 0 / 40%);
-}
-.share-dialog-body {
-  padding: 14px 16px 16px;
-}
-.share-dialog-head {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-}
-.share-dialog-head .panel-title {
-  margin: 0;
-  font-size: 14px;
-  overflow-wrap: anywhere;
-}
-.share-dialog p {
-  margin: 8px 0;
+/* the Share dialog's content (the kit's Dialog draws the dialog) */
+.share-lede,
+.share-dialog .notice {
+  margin: 0 0 var(--s-8);
 }
 .share-form {
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
-  gap: 10px;
-  margin-top: 10px;
+  align-items: stretch;
+  gap: var(--s-12);
+  margin-top: var(--s-12);
 }
 .share-form .check {
-  white-space: normal;
   align-items: flex-start;
-  line-height: 1.35;
+  gap: var(--s-8);
+  white-space: normal;
+  line-height: var(--lh-13);
 }
 .share-form .check input {
-  margin-top: 2px;
+  margin-top: var(--s-2);
 }
-.share-form .field {
-  flex-wrap: wrap;
+/* the kit's dialog stacks each field's label over its control */
+.share-dialog .share-form .field {
+  margin: 0;
 }
-.share-note {
-  align-self: stretch;
+.share-form .field select {
+  align-self: flex-start;
 }
 .share-note input {
-  flex: 1 1 200px;
+  width: 100%;
   min-width: 0;
 }
 .share-range {
@@ -65,13 +40,16 @@
   padding: 0;
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 14px;
+  align-items: flex-end;
+  gap: var(--s-8) var(--s-16);
 }
 .share-range-bounds {
   display: inline-flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: var(--s-8);
+}
+.share-dialog .share-range-bounds .field {
+  margin: 0;
 }
 .share-range-bounds .filter-small {
   width: 72px;
@@ -83,20 +61,19 @@
 .share-actions {
   display: flex;
   justify-content: flex-end;
-  gap: 8px;
-  align-self: stretch;
-  margin-top: 4px;
+  gap: var(--s-8);
+  margin-top: var(--s-4);
 }
 .share-once {
-  margin-top: 10px;
+  margin-top: var(--s-12);
 }
 .share-url {
-  font-size: 12px;
+  font-size: var(--text-12);
   overflow-wrap: anywhere;
   word-break: break-all;
 }
 .share-links {
-  margin-top: 6px;
+  margin-top: var(--s-6);
 }
 .share-link-list {
   list-style: none;
@@ -106,8 +83,8 @@
 .share-link-list li {
   display: flex;
   align-items: flex-start;
-  gap: 8px;
-  padding: 8px 0;
+  gap: var(--s-8);
+  padding: var(--s-8) 0;
   border-top: 1px solid var(--border);
 }
 .share-link-list li:first-child {
@@ -117,7 +94,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: 2px 12px;
+  gap: var(--s-2) var(--s-12);
   flex: 1 1 auto;
   min-width: 0;
 }
@@ -131,34 +108,34 @@
 }
 .share-flags {
   display: inline-flex;
-  gap: 4px;
+  gap: var(--s-4);
 }
 .share-link-list .btn {
   flex: none;
 }
 .error-inline {
-  color: var(--danger);
+  color: var(--danger-fg);
 }
 
 /* a shared page: the banner under the bare header */
 .shared-project {
   max-width: 40vw;
   font-weight: 600;
-  color: var(--text-2);
+  color: var(--fg-2);
 }
 .shared-banner {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px 10px;
-  padding: 7px 16px;
-  font-size: 13px;
-  background: var(--info-bg);
+  gap: var(--s-4) 10px;
+  padding: 7px var(--s-16);
+  font-size: var(--text-13);
+  background: var(--accent-soft);
   border-bottom: 1px solid var(--border);
 }
 .shared-icon {
   flex: none;
-  color: var(--link);
+  color: var(--accent-fg);
 }
 /* next to the icon, wrapping inside itself on phones (instead of leaving the icon alone on a line) */
 .shared-text {
@@ -167,10 +144,10 @@
 }
 .shared-scope {
   margin-left: auto;
-  font-size: 12.5px;
+  font-size: var(--text-12);
 }
 .shared-gone {
-  margin-top: 48px;
+  margin-top: var(--s-48);
 }
 @media (max-width: 720px) {
   .share-dialog {
@@ -182,7 +159,7 @@
     max-height: 85vh;
     border: 0;
     border-top: 1px solid var(--border-strong);
-    border-radius: 10px 10px 0 0;
+    border-radius: var(--r-10) var(--r-10) 0 0;
   }
   .share-dialog-body {
     padding-bottom: calc(16px + env(safe-area-inset-bottom));

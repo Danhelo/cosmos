@@ -270,7 +270,7 @@ async function sharedViews(browser, ids, timings, config) {
       await readOnly(page, allowed, "shared comment panel");
     } else {
       const sheet = page.locator("dialog.comment-sheet");
-      await page.getByRole("button", { name: /^Comments/ }).click();
+      await page.getByRole("button", { name: /^Notes/ }).click();
       await sheet.locator(".thread .comment").first().waitFor({ timeout: 10000 });
       await readOnly(page, allowed, "shared comment sheet");
       await page.screenshot({ path: path.join(OUT, `shared-comments-sheet-${name}.png`) });
@@ -1203,10 +1203,17 @@ async function highlightFlow(page, ids, timings, name) {
   const row = page.locator(`#msg-${picked.seq}`);
   await row.locator("mark.hl-mark", { hasText: picked.quote }).first().waitFor({ timeout: 10000 });
   await row.locator(".hl-margin .hl-margin-seg").first().waitFor({ timeout: 10000 });
-  // the side block: open on wide screens, closed on phones until opened
+  // the Notes tab's block: in the rail on wide screens, in the rail's sheet on phones
   const block = page.locator("#sample-highlights");
-  if (!(await block.evaluate((d) => d.open))) await block.locator("summary").click();
-  await block.locator(".hl-card", { hasText: note }).waitFor({ timeout: 10000 });
+  const inNotes = async (look) => {
+    if (!wide) await page.locator(".rail-open", { hasText: "Notes" }).click();
+    if (!(await block.evaluate((d) => d.open))) await block.locator("summary").click();
+    await look();
+    if (wide) return;
+    await page.keyboard.press("Escape");
+    await page.locator("dialog.sample-sheet").waitFor({ state: "hidden", timeout: 10000 });
+  };
+  await inNotes(() => block.locator(".hl-card", { hasText: note }).waitFor({ timeout: 10000 }));
   await row.scrollIntoViewIfNeeded();
   await page.screenshot({ path: path.join(OUT, `highlight-marked-${name}.png`) });
 
@@ -1230,7 +1237,7 @@ async function highlightFlow(page, ids, timings, name) {
   await page.keyboard.type("interesting");
   await page.keyboard.press("Control+Enter");
   await dialog.waitFor({ state: "detached", timeout: 10000 });
-  await block.locator(".hl-card", { hasText: keyNote }).locator(".tag-chip", { hasText: "interesting" }).waitFor({ timeout: 10000 });
+  await inNotes(() => block.locator(".hl-card", { hasText: keyNote }).locator(".tag-chip", { hasText: "interesting" }).waitFor({ timeout: 10000 }));
 
   // without a selection, `h` highlights the focused message (the one its link selected), all of it
   await page.evaluate(() => window.getSelection().removeAllRanges());
@@ -1617,24 +1624,33 @@ async function chatOrder(page, ids) {
 async function swarm(page, ids) {
   await page.goto(`${BASE}/samples/${ids.swarmSample}`);
   await settle(page, "[id^=msg-]");
+  // the View control: the model chat or one agent's own conversation, the agent picked from a chip each
   const picker = page.locator(".agent-picker");
-  const pills = (await picker.locator(".agent-pill").allInnerTexts()).map((t) => t.split("\n")[0].trim());
-  if (pills.join(",") !== "All (chat),react-1,react-2,react-3") throw new Error(`agent picker shows ${pills.join(", ")}`);
-  if (!(await picker.locator(".agent-pill", { hasText: "react-2" }).locator(".answer-mark").count())) {
+  const views = (await picker.locator("button").allInnerTexts()).map((t) => t.trim());
+  if (views.join(",") !== "Model chat,One agent") throw new Error(`the View control shows ${views.join(", ")}`);
+  await picker.getByRole("button", { name: "One agent" }).click();
+  await page.waitForURL(/kind=agent&agent=react-2/, { timeout: 10000 });
+  const chips = page.locator(".agent-chips");
+  const pills = (await chips.locator(".agent-pill").allInnerTexts()).map((t) => t.split("\n")[0].trim());
+  if (pills.join(",") !== "react-1,react-2,react-3") throw new Error(`agent chips show ${pills.join(", ")}`);
+  if (!(await chips.locator(".agent-pill", { hasText: "react-2" }).locator(".answer-mark").count())) {
     throw new Error("the answer member is not starred");
   }
   for (const member of ["react-1", "react-3"]) {
-    await picker.locator(".agent-pill", { hasText: member }).click();
+    await chips.locator(".agent-pill", { hasText: member }).click();
     await page.waitForURL(new RegExp(`kind=agent&agent=${member}`), { timeout: 10000 });
     await page.locator(".branch-strip", { hasText: `${member}'s own conversation` }).waitFor({ timeout: 10000 });
     await settle(page, "[id^=msg-]");
-    const checked = await picker.locator("[aria-checked=true]").innerText();
-    if (!checked.startsWith(member)) throw new Error(`picked ${member}, ${checked} is checked`);
+    const pressed = await chips.locator("[aria-pressed=true]").innerText();
+    if (!pressed.startsWith(member)) throw new Error(`picked ${member}, ${pressed} is pressed`);
   }
   await page.screenshot({ path: path.join(OUT, "transcript-swarm-agent-light-1280.png"), fullPage: true });
-  await picker.locator(".agent-pill", { hasText: "All (chat)" }).click();
+  await picker.getByRole("button", { name: "Model chat" }).click();
   await page.waitForURL(/kind=chat/, { timeout: 10000 });
   await settle(page, "[id^=msg-]");
+
+  // the rail's Details tab: the framework panels and the store
+  await page.locator(".rail-tabs").getByRole("tab", { name: "Details" }).click();
 
   const panels = page.locator("details.panel-block");
   if ((await panels.count()) !== 2) throw new Error(`expected the ledger and metrics panels, got ${await panels.count()}`);
@@ -1674,7 +1690,9 @@ function healthPages(ids) {
     ["runs", `/p/${ids.project}`, "table.table tbody tr"],
     ["run-rollback", `/runs/${ids.roll}`, ".health-panel .flag-row"],
     ["run-swarm", `/runs/${ids.swarm}`, ".health-panel .flag-row"],
-    ["sample-rollback", `/samples/${ids.rollSample}`, ".health-block .flag-links a"],
+    // the outcome strip's flags; on phones the health banner (the strip leaves the health out there, so its
+    // hidden flags come first in the page and only a visible match will do)
+    ["sample-rollback", `/samples/${ids.rollSample}`, ".outcome-strip a.outcome-flag:visible, .rail-bar .health-banner:visible"],
     ["compare-rollback", `/runs/${ids.roll}/compare`, ".verdict"],
     ["compare-named", `/runs/${ids.roll}/compare?base=${ids.mock}&cells=all`, ".compare-table tbody tr"],
     ...(ids.regressed ? [["compare-regression", `/runs/${ids.regressed}/compare`, ".regression"]] : []),
@@ -1726,11 +1744,11 @@ async function health(page, ids) {
   if (chips !== 1) throw new Error(`the grid's notice filter shows ${chips} samples, not 1`);
   if (!(await page.locator(".grid-table .sample-chip.chip-notice").count())) throw new Error("the notice chip is not marked");
 
-  // a flagged sample: its health block links each rejected op to its moment
+  // a flagged sample: its outcome strip links each flag to its first op's moment
   await panel.locator(".flag-sample").first().click();
   await page.waitForURL(/\/samples\/\d+/, { timeout: 10000 });
-  await settle(page, ".health-block .flag-links a");
-  const op = page.locator(".health-block .flag-links a[href*='rev=']").first();
+  await settle(page, ".outcome-strip a.outcome-flag");
+  const op = page.locator(".outcome-strip a.outcome-flag[href*='rev=']").first();
   await op.waitFor({ timeout: 10000 });
   await op.click();
   await page.waitForURL(/[?&]rev=\d+/, { timeout: 10000 });
@@ -1807,7 +1825,7 @@ async function phone(page, ids, timings, name) {
   await page.goto(`${BASE}/samples/${ids.rollSample}?branch=branch-1`);
   await settle(page, "[id^=msg-]");
   const sheet = page.locator("dialog.comment-sheet");
-  await page.getByRole("button", { name: /^Comments/ }).click();
+  await page.getByRole("button", { name: /^Notes/ }).click();
   await sheet.locator(".thread").first().waitFor({ timeout: 10000 });
   await page.screenshot({ path: path.join(OUT, `transcript-comments-sheet-${name}.png`) });
   await page.keyboard.press("Escape");
@@ -1827,18 +1845,19 @@ async function phone(page, ids, timings, name) {
   const sideways = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
   if (sideways > 0) throw new Error(`swarm transcript scrolls sideways by ${sideways}px`);
 
-  // The side blocks sit two to a row while closed; an opened one takes the whole row, so the swarm ledger's
-  // tables fit and the store keys do not break mid-word.
+  // The Details tab, in the rail's sheet: each block takes the whole width, so the swarm ledger's tables fit
+  // and the store keys do not break mid-word.
+  await page.locator(".rail-open", { hasText: "Details" }).click();
   for (const block of [page.locator("details.panel-block").first(), page.locator("details.store-block")]) {
-    await block.locator("summary").click();
+    if (!(await block.evaluate((d) => d.open))) await block.locator("summary").click();
   }
   await page.locator("details.panel-block[open] .panel-table").first().waitFor({ timeout: 10000 });
   const fit = await page.evaluate(() => {
-    const side = document.querySelector(".transcript-side").getBoundingClientRect().width;
-    const open = [...document.querySelectorAll(".transcript-side > details[open]")];
+    const side = document.querySelector(".rail-details").getBoundingClientRect().width;
+    const open = [...document.querySelectorAll(".rail-details > details[open]")];
     return {
       narrow: open.filter((d) => d.getBoundingClientRect().width < side - 1).map((d) => d.querySelector("summary").textContent),
-      clipped: [...document.querySelectorAll(".transcript-side > details[open] .panel-table-wrap")].filter((w) => w.scrollWidth > w.clientWidth + 1).length,
+      clipped: [...document.querySelectorAll(".rail-details > details[open] .panel-table-wrap")].filter((w) => w.scrollWidth > w.clientWidth + 1).length,
     };
   });
   if (fit.narrow.length) throw new Error(`open side blocks share their row: ${fit.narrow.join(", ")}`);
@@ -1938,8 +1957,12 @@ async function readingTools(page, ids, timings, name) {
     await page.locator(".range-bar .share-button").click();
     const shareDialog = page.locator("dialog.share-dialog[open]");
     await shareDialog.waitFor({ timeout: 10000 });
+    // the title names the messages, the subtitle where they are
     const shareTitle = await shareDialog.locator("h2").first().innerText();
-    if (!shareTitle.includes(`messages #${from}–#${to} on branch-1`)) throw new Error(`the range's Share dialog is for ${shareTitle}`);
+    const sharePlace = await shareDialog.locator(".dialog-subtitle").first().innerText();
+    if (!shareTitle.includes(`messages #${from}–#${to}`) || !sharePlace.includes("branch-1")) {
+      throw new Error(`the range's Share dialog is for ${shareTitle} (${sharePlace})`);
+    }
     await page.keyboard.press("Escape");
     await shareDialog.waitFor({ state: "detached", timeout: 10000 });
 
@@ -2019,8 +2042,14 @@ async function readingTools(page, ids, timings, name) {
   ]) {
     await page.goto(`${BASE}${url}`);
     await settle(page, "main h1");
-    await page.locator(".repro-popover > summary").click();
-    const panel = page.locator(".repro-panel");
+    let panel = page.locator(".repro-panel");
+    if (label === "sample") {
+      await page.locator(".sample-head .overflow-menu > summary").click();
+      await page.getByRole("menuitem", { name: "Reproduce…" }).click();
+      panel = page.locator("dialog.repro-dialog[open]");
+    } else {
+      await page.locator(".repro-popover > summary").click();
+    }
     await panel.locator(".repro-line").first().waitFor({ timeout: 10000 });
     const commands = await panel.locator(".repro-code").innerText();
     if (!commands.includes(wanted)) throw new Error(`the ${label}'s Reproduce popover says ${commands}`);

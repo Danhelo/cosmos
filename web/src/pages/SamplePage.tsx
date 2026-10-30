@@ -1,16 +1,17 @@
-import { lazy, Suspense, useRef, type KeyboardEvent } from "react";
-import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { api, type SampleDetail } from "../api";
-import { Counts } from "../components/Badges";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { api, type RunDetail, type SampleDetail, type SampleSummary } from "../api";
+import { MetaBadge } from "../components/Badges";
+import { CopyButton, copyText } from "../components/CopyButton";
 import { HealthBadge } from "../components/Health";
-import { ReproduceButton } from "../components/Reproduce";
+import { ReproduceDialog } from "../components/Reproduce";
+import { ScopedLink, useAppHref, useInScope } from "../components/ScopedLink";
+import { ShareButton } from "../components/ShareButton";
 import { runShortcuts, useShortcuts } from "../components/Shortcuts";
 import { Async, Loading } from "../components/States";
-import { ProjectCrumb } from "../components/Projects";
-import { ScopedLink } from "../components/ScopedLink";
-import { ShareButton } from "../components/ShareButton";
-import { useAsync, useDocumentTitle, useEnterProject, usePageFacts, useReader, useShare } from "../hooks";
-import { adapterBadges, hasChannelPosts, isAudited, limitLabel } from "../lib/adapters";
+import { Badge, Icon, OverflowMenu, PageHeader, Tabs, tabId, type Crumb, type MenuEntry } from "../components/ui";
+import { useAsync, useDocumentTitle, useEnterProject, useMe, usePageFacts, useReader, useShare } from "../hooks";
+import { adapterBadges, hasChannelPosts, limitLabel } from "../lib/adapters";
 import { sampleTitle } from "../lib/compare";
 import { gridOrder, levelled, sampleGrid } from "../lib/grid";
 import { flagInfo } from "../lib/health";
@@ -20,6 +21,8 @@ import { breakable } from "../lib/wrap";
 import { CompareWith } from "./sample/CompareWith";
 import { DiffTab } from "./sample/DiffTab";
 import { ExposureTab } from "./sample/ExposureTab";
+import { OutcomeStrip } from "./sample/OutcomeStrip";
+import { RailContext, type Rail, type RailRequest, type RailTab } from "./sample/rail";
 import { TimelineTab } from "./sample/TimelineTab";
 import { TranscriptTab } from "./sample/TranscriptTab";
 
@@ -35,60 +38,23 @@ const TABS = [
 ] as const;
 type Tab = (typeof TABS)[number]["id"];
 
-/** The tabs this sample has: Exposure only for Orbit samples (channel posts and a roster), Timeline only
- * when its log saved one; one branch shared alone: its transcript. */
+/** The tab panels' id prefix (kit Tabs: the panel `sample-panel-<tab>`, its tab `sample-panel-tab-<tab>`). */
+const PANELS = "sample-panel";
+
+/** The tabs this sample has: Branches and Diff only with more than one branch, Exposure only for Orbit samples
+ * (channel posts and a roster), Timeline only when its log saved one; one branch shared alone: its transcript. */
 function tabsOf(sample: SampleDetail, oneBranch = false) {
   if (oneBranch) return TABS.filter((t) => t.id === "transcript");
   return TABS.filter(
-    (t) => (t.id !== "timeline" || (sample.timelines?.length ?? 0) > 0) && (t.id !== "exposure" || (hasChannelPosts(sample) && sample.agents.length > 0)),
+    (t) =>
+      ((t.id !== "branches" && t.id !== "diff") || sample.branches.length > 1) &&
+      (t.id !== "timeline" || (sample.timelines?.length ?? 0) > 0) &&
+      (t.id !== "exposure" || (hasChannelPosts(sample) && sample.agents.length > 0)),
   );
 }
 
-function Tabs({ tab, sample, oneBranch }: { tab: Tab; sample: SampleDetail; oneBranch: boolean }) {
-  const tabs = tabsOf(sample, oneBranch);
-  const [, setParams] = useSearchParams();
-  const refs = useRef<(HTMLButtonElement | null)[]>([]);
-  const select = (id: Tab) =>
-    setParams((prev) => {
-      const next = new URLSearchParams(prev);
-      if (id === "transcript") next.delete("tab");
-      else next.set("tab", id);
-      return next;
-    });
-  const onKey = (event: KeyboardEvent, index: number) => {
-    const delta = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
-    if (!delta) return;
-    const next = (index + delta + tabs.length) % tabs.length;
-    select(tabs[next]!.id);
-    refs.current[next]?.focus();
-  };
-  return (
-    <div className="tabs" role="tablist" aria-label="Sample views">
-      {tabs.map((t, i) => (
-        <button
-          key={t.id}
-          ref={(el) => {
-            refs.current[i] = el;
-          }}
-          type="button"
-          role="tab"
-          id={`tab-${t.id}`}
-          aria-selected={tab === t.id}
-          aria-controls={`panel-${t.id}`}
-          tabIndex={tab === t.id ? 0 : -1}
-          className={tab === t.id ? "active" : ""}
-          onClick={() => select(t.id)}
-          onKeyDown={(e) => onKey(e, i)}
-        >
-          {t.label}
-          {t.id === "branches" ? <span className="tab-count">{sample.branches.length}</span> : null}
-        </button>
-      ))}
-    </div>
-  );
-}
-
-/** The sample's health, adapter badges, the model and the limit that stopped the sample, under its title. */
+/** The sample's health, adapter badges, the model and the limit that stopped the sample (the compare page's
+ * sides). */
 export function SampleTags({ sample }: { sample: Pick<SampleDetail, "adapters" | "facets" | "limit_hit" | "health"> }) {
   const badges = adapterBadges(sample.adapters);
   const model = sample.facets?.model;
@@ -99,39 +65,60 @@ export function SampleTags({ sample }: { sample: Pick<SampleDetail, "adapters" |
     <div className="sample-tags">
       {health ? <HealthBadge level={health.level} title={flags.length ? `Health flags: ${flags.join(", ")}` : undefined} /> : null}
       {badges.map((b) => (
-        <span key={b.name} className={`badge adapter-badge adapter-${b.name}`} title={b.hint}>
+        <MetaBadge key={b.name} kind="adapter" value={b.name} title={b.hint}>
           {b.label}
-        </span>
+        </MetaBadge>
       ))}
       {model ? (
-        <span className="badge model-badge mono" title={model}>
+        <MetaBadge kind="model" title={model}>
           {model.split("/").slice(-1)[0]}
-        </span>
+        </MetaBadge>
       ) : null}
       {sample.limit_hit ? (
-        <span className="badge limit-badge" title={sample.limit_hit.reason ?? undefined}>
+        <Badge tone="notice" glyph="clock" className="limit-badge" title={sample.limit_hit.reason ?? undefined}>
           stopped · {limitLabel(sample.limit_hit)}
-        </span>
+        </Badge>
       ) : null}
     </div>
   );
+}
+
+/** The run a sample belongs to, and its samples in the run grid's reading order (the project's grid when it
+ * sets one). Null on a shared page, unless the link shares the whole run. */
+function useRunOrder(slug: string | undefined): { run: RunDetail | null; order: SampleSummary[] } {
+  const reader = useReader();
+  const share = useShare();
+  // a link to one sample or branch reaches nothing else of the run: asking would only be refused
+  const reachable = !share || share.info.target_type === "run";
+  const state = useAsync(async () => {
+    if (!slug || !reachable) return null;
+    const run = await reader.run(slug).catch(() => null);
+    if (!run) return null;
+    // a shared page reads the project's grid from its link, as the shared run page does
+    const grid = share ? share.info.project.grid : (await api.project(run.project).catch(() => null))?.settings.grid;
+    return { run, order: gridOrder(sampleGrid(run.samples, run.layout, grid)) };
+  }, [slug, reader, share, reachable]);
+  return { run: state.data?.run ?? null, order: state.data?.order ?? [] };
 }
 
 /**
  * The sample page's shortcuts: `e` opens the next sample of the run grid with the same health level (the next
  * sample when the run has none), `g r` its run, `g s` and `g i` the run's search and interventions.
  */
-function useSampleShortcuts(sample: SampleDetail, enabled: boolean) {
+function useSampleShortcuts(sample: SampleDetail, order: SampleSummary[], enabled: boolean) {
   const navigate = useNavigate();
   const run = sample.run_slug;
   useShortcuts(
     {
       "sample.next": async () => {
         if (!run) return;
-        const detail = await api.run(run);
-        const project = await api.project(detail.project).catch(() => null);
-        const order = gridOrder(sampleGrid(detail.samples, detail.layout, project?.settings.grid));
-        const next = nextSameLevel(levelled(order), sample.id);
+        let samples = order;
+        if (!samples.length) {
+          const detail = await api.run(run);
+          const project = await api.project(detail.project).catch(() => null);
+          samples = gridOrder(sampleGrid(detail.samples, detail.layout, project?.settings.grid));
+        }
+        const next = nextSameLevel(levelled(samples), sample.id);
         if (next !== null) navigate(`/samples/${next}`);
       },
       "go.run": () => navigate(run ? `/runs/${run}` : sample.project ? projectPath(sample.project) : "/"),
@@ -141,99 +128,236 @@ function useSampleShortcuts(sample: SampleDetail, enabled: boolean) {
   );
 }
 
-function SampleHeader({ sample }: { sample: SampleDetail }) {
+/** "‹ 3 of 36 ›": where the sample sits in its run's grid, with the samples before and after it. */
+function Position({ sample, order }: { sample: SampleDetail; order: SampleSummary[] }) {
+  const at = order.findIndex((s) => s.id === sample.id);
+  if (at < 0 || order.length < 2) return null;
+  const step = (other: SampleSummary | undefined, label: string, back: boolean) => {
+    const icon = <Icon name="chevron-right" className={back ? "icon-flip" : undefined} />;
+    if (!other) {
+      return (
+        <span className="btn btn-ghost btn-small btn-icon-only sample-step" aria-disabled="true" title={`No ${label.toLowerCase()} sample`}>
+          {icon}
+        </span>
+      );
+    }
+    return (
+      <ScopedLink to={`/samples/${other.id}`} className="btn btn-ghost btn-small btn-icon-only sample-step" aria-label={`${label} sample: ${sampleTitle(other)}`} title={`${label}: ${sampleTitle(other)}`}>
+        {icon}
+      </ScopedLink>
+    );
+  };
+  return (
+    <nav className="sample-position" aria-label="Samples of this run, in grid order">
+      {step(order[at - 1], "Previous", true)}
+      <span className="sample-position-text num">
+        {at + 1} of {order.length}
+      </span>
+      {step(order[at + 1], "Next", false)}
+    </nav>
+  );
+}
+
+function SampleHeader({ sample, run, order }: { sample: SampleDetail; run: RunDetail | null; order: SampleSummary[] }) {
   useEnterProject(sample.project);
   usePageFacts(sample.run_slug, sample.project);
   const share = useShare();
-  useSampleShortcuts(sample, !share);
-  // ops only mean something where orbit_audit may have acted (or the run predates adapters)
-  const audited = isAudited(sample);
+  const me = useMe();
+  const inScope = useInScope();
+  const appHref = useAppHref();
+  const [params] = useSearchParams();
+  const [reproducing, setReproducing] = useState(false);
+  // what ⋯ › Copy link did, said beside the menu for a moment
+  const [copied, setCopied] = useState<"ok" | "failed" | null>(null);
+  useEffect(() => {
+    if (!copied) return;
+    const t = window.setTimeout(() => setCopied(null), 2000);
+    return () => window.clearTimeout(t);
+  }, [copied]);
+  useSampleShortcuts(sample, order, !share);
+  const projectName = share ? share.info.project.name : (me?.projects.find((p) => p.slug === sample.project)?.name ?? sample.project);
+  // a shared page reaches the run only through a run link: elsewhere its bare slug would mean nothing there
+  const runName = run?.name || (share ? null : sample.run_slug);
+  const runPath = sample.run_slug ? `/runs/${sample.run_slug}` : undefined;
+  const crumbs: Crumb[] = [
+    ...(projectName ? [{ label: projectName, to: !share && sample.project ? projectPath(sample.project) : undefined }] : []),
+    ...(!share && sample.project ? [{ label: "Runs", to: projectPath(sample.project) }] : []),
+    ...(runName
+      ? [
+          {
+            label: (
+              <>
+                <span className="crumb-run">{runName}</span>
+                {run?.pr ? <span className="crumb-pr num">#{run.pr}</span> : null}
+              </>
+            ),
+            to: runPath && inScope(runPath) ? runPath : undefined,
+          },
+        ]
+      : []),
+    { label: `${sample.scenario} / ${sample.condition} / e${sample.epoch}` },
+  ];
+  const model = sample.facets?.model;
+  const frameworks = adapterBadges(sample.adapters)
+    .map((b) => b.label)
+    .join(", ");
+  const link = () => `${window.location.origin}${appHref(`/samples/${sample.id}${params.get("branch") ? `?branch=${encodeURIComponent(params.get("branch")!)}` : ""}`)}`;
+  const overflow: MenuEntry[] = [
+    // a shared page shows the run's recorded command nowhere (it is the members' own)
+    ...(!share
+      ? [
+          {
+            label: "Reproduce…",
+            icon: "terminal" as const,
+            onSelect: () => {
+              // the menu item goes with the menu: the dialog gives focus back to the menu's button instead
+              document.querySelector<HTMLElement>(".sample-head .overflow-menu > summary")?.focus();
+              setReproducing(true);
+            },
+          },
+        ]
+      : []),
+    {
+      label: "Copy link",
+      icon: "link",
+      onSelect: () => {
+        void copyText(link()).then((ok) => setCopied(ok ? "ok" : "failed"));
+      },
+    },
+  ];
+  const where = `${sample.scenario} / ${sample.condition} / epoch ${sample.epoch}`;
+  // with one branch the sample's Share dialog also narrows a link to a range of its messages (no Share branch)
+  const only = sample.branches.length === 1 ? sample.branches[0]!.key : null;
   return (
-    <div className="page-head sample-head">
-      <div>
-        <p className="crumbs">
-          {share ? (
-            <span className="crumb-project">{share.info.project.name}</span>
-          ) : (
-            <>
-              <ProjectCrumb slug={sample.project} />
-              <Link to={sample.project ? projectPath(sample.project) : "/"}>Runs</Link>
-            </>
-          )}
-          {sample.run_slug ? (
-            <>
-              {" / "}
-              <ScopedLink to={`/runs/${sample.run_slug}`} className="mono">
-                {sample.run_slug}
-              </ScopedLink>
-            </>
-          ) : null}
-          {" / "}
-          <span>sample {sample.id}</span>
-        </p>
-        <h1>
-          <span className="mono">{breakable(sample.scenario)}</span>
-          <span className="muted"> / </span>
-          <span className="mono">{breakable(sample.condition)}</span>
-          <span className="muted"> / epoch {sample.epoch}</span>
-        </h1>
-        <p className="muted small">
-          {sample.task} · {sample.sample_id}
-          {audited ? (
-            <>
-              {" "}
-              · ops <Counts {...sample.interventions} />
-            </>
-          ) : null}
-        </p>
-        <SampleTags sample={sample} />
-      </div>
-      {/* a shared page reaches nothing to compare with, and Reproduce shows the run's recorded command */}
-      {!share ? (
-        <div className="head-actions">
-          <CompareWith sample={sample} />
-          <ReproduceButton sample={sample.id} />
-          {sample.project ? <ShareButton project={sample.project} targetType="sample" targetId={String(sample.id)} /> : null}
-        </div>
-      ) : null}
-    </div>
+    <>
+      <PageHeader
+        className={share ? "sample-head sample-head-shared" : "sample-head"}
+        crumbs={crumbs}
+        title={
+          <span className="sample-title">
+            <span className="mono">{breakable(sample.scenario)}</span>
+            <span className="sample-title-sep"> / </span>
+            <span className="mono">{breakable(sample.condition)}</span>
+            <span className="sample-title-sep"> / </span>
+            <span className="sample-title-epoch">epoch {sample.epoch}</span>
+          </span>
+        }
+        meta={[
+          <span key="task" title="The sample's task">
+            {sample.task}
+          </span>,
+          <span key="id" title="The sample's id in its log">
+            sample <span className="mono">{sample.sample_id}</span>
+          </span>,
+          model ? (
+            <span key="model" className="mono" title={model}>
+              {model.split("/").slice(-1)[0]}
+            </span>
+          ) : null,
+          frameworks ? (
+            <span key="fw" title="What recorded this sample">
+              {frameworks}
+            </span>
+          ) : null,
+        ]}
+        actions={
+          <>
+            <Position sample={sample} order={order} />
+            {/* a shared page reaches nothing to compare with, and has only its link to copy */}
+            {!share ? <CompareWith sample={sample} /> : null}
+            {!share && sample.project ? <ShareButton project={sample.project} targetType="sample" targetId={String(sample.id)} place={where} rangeOf={only ? { sampleId: sample.id, branch: only } : undefined} /> : null}
+            {share ? <CopyButton text={link} label="Copy link" className="sample-copy-link" /> : null}
+            {!share ? (
+              <span className="sample-copied small" role="status">
+                {copied === "ok" ? "Link copied" : copied === "failed" ? "Couldn't copy the link" : ""}
+              </span>
+            ) : null}
+          </>
+        }
+        overflow={!share ? <OverflowMenu items={overflow} label="More sample actions" /> : undefined}
+      />
+      <OutcomeStrip sample={sample} />
+      {reproducing ? <ReproduceDialog sample={sample.id} onClose={() => setReproducing(false)} /> : null}
+    </>
   );
+}
+
+function SampleTabs({ tab, sample, oneBranch }: { tab: Tab; sample: SampleDetail; oneBranch: boolean }) {
+  const [, setParams] = useSearchParams();
+  const select = (id: Tab) =>
+    setParams((prev) => {
+      const next = new URLSearchParams(prev);
+      if (id === "transcript") next.delete("tab");
+      else next.set("tab", id);
+      return next;
+    });
+  const items = tabsOf(sample, oneBranch).map((t) => ({ id: t.id, label: t.label, count: t.id === "branches" ? sample.branches.length : undefined }));
+  // one view (a plain Inspect sample, a branch link): no row of one tab that switches nothing
+  if (items.length < 2) return null;
+  return <Tabs items={items} value={tab} onChange={select} label="Sample views" panelId={PANELS} className="sample-tabs" />;
 }
 
 export function SamplePage() {
   const { id = "" } = useParams();
-  const [params] = useSearchParams();
+  const [params, setParams] = useSearchParams();
   const requested = TABS.some((t) => t.id === params.get("tab")) ? (params.get("tab") as Tab) : "transcript";
   const reader = useReader();
-  const oneBranch = useShare()?.info.target_type === "branch";
+  const share = useShare();
+  const oneBranch = share?.info.target_type === "branch";
   const sample = useAsync(() => reader.sample(id), [id, reader]);
-  useDocumentTitle(sample.data ? sampleTitle(sample.data) : `Sample ${id}`);
+  const { run, order } = useRunOrder(sample.data?.run_slug);
+  const projectName = share?.info.project.name ?? sample.data?.project;
+  // most specific first: release_team/l1/e1 · <run> · <project> · cosmos
+  useDocumentTitle(
+    sample.data
+      ? [`${sample.data.scenario}/${sample.data.condition}/e${sample.data.epoch}`, run?.name || sample.data.run_slug, projectName].filter(Boolean).join(" · ")
+      : `Sample ${id}`,
+  );
+
+  // The side rail's tab, asked for by the outcome strip: the Transcript tab shows it (on phones, in its sheet).
+  const [request, setRequest] = useState<RailRequest | null>(null);
+  const show = useCallback(
+    (tab: RailTab, target?: string) => {
+      setRequest((r) => ({ tab, target, seq: (r?.seq ?? 0) + 1 }));
+      if (params.get("tab"))
+        setParams((prev) => {
+          const next = new URLSearchParams(prev);
+          next.delete("tab");
+          return next;
+        });
+    },
+    [params, setParams],
+  );
+  const done = useCallback((seq: number) => setRequest((r) => (r?.seq === seq ? null : r)), []);
+  const rail = useMemo<Rail>(() => ({ request, show, done }), [request, show, done]);
+
   return (
-    <div className="page">
+    <div className="page sample-page">
       <Async state={sample} rows={8}>
         {(data) => {
-          const tab = tabsOf(data, oneBranch).some((t) => t.id === requested) ? requested : "transcript";
+          const tabs = tabsOf(data, oneBranch);
+          const tab = tabs.some((t) => t.id === requested) ? requested : "transcript";
           return (
-          <>
-            <SampleHeader sample={data} />
-            {data.error ? (
-              <div className="error-box" role="alert" id="sample-error">
-                <strong>Sample error:</strong> <span className="mono small">{data.error}</span>
-              </div>
-            ) : null}
-            <Tabs tab={tab} sample={data} oneBranch={oneBranch} />
-            <div role="tabpanel" id={`panel-${tab}`} aria-labelledby={`tab-${tab}`} className="tab-panel">
-              {tab === "transcript" ? <TranscriptTab sample={data} /> : null}
-              {tab === "branches" ? (
-                <Suspense fallback={<Loading rows={6} />}>
-                  <BranchesTab sample={data} />
-                </Suspense>
+            <RailContext.Provider value={rail}>
+              <SampleHeader sample={data} run={run} order={order} />
+              {data.error ? (
+                <div className="error-box sample-error-box" role="alert" id="sample-error">
+                  <strong>Sample error:</strong> <span className="mono small">{data.error}</span>
+                </div>
               ) : null}
-              {tab === "diff" ? <DiffTab sample={data} /> : null}
-              {tab === "exposure" ? <ExposureTab sample={data} /> : null}
-              {tab === "timeline" ? <TimelineTab sample={data} /> : null}
-            </div>
-          </>
+              <SampleTabs tab={tab} sample={data} oneBranch={oneBranch} />
+              <div {...(tabs.length > 1 ? { role: "tabpanel", "aria-labelledby": tabId(PANELS, tab) } : {})} id={`${PANELS}-${tab}`} className={`tab-panel${tabs.length > 1 ? "" : " tab-panel-only"}`}>
+                {tab === "transcript" ? <TranscriptTab sample={data} /> : null}
+                {tab === "branches" ? (
+                  <Suspense fallback={<Loading rows={6} />}>
+                    <BranchesTab sample={data} />
+                  </Suspense>
+                ) : null}
+                {tab === "diff" ? <DiffTab sample={data} /> : null}
+                {tab === "exposure" ? <ExposureTab sample={data} /> : null}
+                {tab === "timeline" ? <TimelineTab sample={data} /> : null}
+              </div>
+            </RailContext.Provider>
           );
         }}
       </Async>

@@ -1,14 +1,15 @@
 import type { DiffRow, DiffStatus, Message } from "../api";
 import { effectiveStatus, STATUS_LABEL } from "../lib/diff";
 import { MessageCard } from "./MessageCard";
-import { ScopedLink } from "./ScopedLink";
+import { ScopedLink, useInScope } from "./ScopedLink";
 
-/** Where a side's "open" link goes: the message in its own transcript (plain text outside a share link's scope). */
+/** Where a side's "open" link goes: the message in its own transcript (none outside a share link's scope). */
 export type OpenLink = (message: Message) => { href: string; title: string };
 
 const MARK: Record<DiffStatus, string> = { same: "=", changed: "≠", left_only: "‹", right_only: "›" };
 
 function Side({ message, side, open }: { message: Message | null; side: "A" | "B"; open: OpenLink }) {
+  const inScope = useInScope();
   const link = message ? open(message) : null;
   return (
     <div className={`diff-cell diff-${side.toLowerCase()}`}>
@@ -18,9 +19,11 @@ function Side({ message, side, open }: { message: Message | null; side: "A" | "B
           message={message}
           compact
           actions={
-            <ScopedLink className="small" to={link.href} title={link.title}>
-              open
-            </ScopedLink>
+            inScope(link.href) ? (
+              <ScopedLink className="btn btn-ghost btn-small msg-open" to={link.href} title={link.title}>
+                open
+              </ScopedLink>
+            ) : null
           }
         />
       ) : (

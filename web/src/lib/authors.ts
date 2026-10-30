@@ -55,9 +55,9 @@ export interface LegendEntry {
 const LEGEND_ORDER: AuthorTone[] = ["neutral", "amber", "violet", "muted"];
 const LEGEND_TEXT: Record<AuthorTone, [string, string]> = {
   neutral: ["agent", "written by the agent itself"],
-  amber: ["auditor as <agent>", "written by the auditor in an agent's name; a rewrite shows under the post it changed"],
+  amber: ["auditor, writing as an agent", "written by the auditor in an agent's name; a rewrite shows under the post it changed"],
   violet: ["auditor", "the auditor speaking as itself"],
-  muted: ["system / user / tool", "harness, task and tool messages"],
+  muted: ["system, user or tool", "harness, task and tool messages"],
 };
 
 /** Legend rows for the tones present in `messages` (all tones when `messages` is empty). */

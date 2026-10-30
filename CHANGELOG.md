@@ -132,6 +132,15 @@ v2 turns cosmos from one team's server into something any lab can install and ru
   menu with aligned labels, and on phones it holds Send feedback and Docs instead of a Help button; the
   focused layout has one theme control and no site admin items. Where the search is a button, `/` opens it
   with the caret in the field, and the open search closes once focus leaves it.
+- The sample page is easier to read (SPEC.md, "v2: UI refresh › Reading"). Its header shows the run and the
+  sample's place in the grid (‹ n of N ›), with Compare with…, Share and ⋯ (Reproduce…, Copy link). Under it,
+  an outcome strip gives the health and flags, the scores, the answer (linked to its message), the ops and
+  the limit. Notes and Details sit in a rail beside the transcript, or in one sheet on smaller screens, and
+  the first message is on a phone's first screen. The toolbar is compact with a View control (Channel posts |
+  Model chat | One agent; "All (chat)" is now Model chat) and agent chips and stays at hand on phones too,
+  where Notes and Details float at the bottom; the message cards have one meta line with their actions always
+  shown, a selected range reads as a selection, and Share, highlight, Reproduce and the keyboard overlay are
+  one kind of dialog.
 
 ### Deploy notes
 

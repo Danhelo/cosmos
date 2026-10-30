@@ -127,7 +127,11 @@ export function MessageHighlightButton({ seq, count, onHighlight }: { seq: numbe
       type="button"
       className={`btn btn-ghost btn-small msg-hl${count ? " has-highlights" : ""}`}
       onMouseDown={(e) => e.preventDefault()} // a selection in the message stays, and becomes the quote
-      onClick={() => onHighlight(seq)}
+      onClick={(e) => {
+        onHighlight(seq);
+        // the mousedown kept focus where it was: take it, so the dialog gives it back here
+        e.currentTarget.focus({ preventScroll: true });
+      }}
       aria-label={count ? `${plural(count, "highlight")} on message #${seq}; highlight it again` : `Highlight message #${seq}`}
       title={count ? `${plural(count, "highlight")} here. Select text first to quote just that.` : "Highlight this message (select text first to quote just that)"}
     >
@@ -159,27 +163,25 @@ export interface HighlightsBlockProps {
   kind: MessageKind;
   agent: string | null;
   vocabulary?: readonly ProjectTag[];
-  wide: boolean;
   onJump: (h: Highlight) => void;
   onEdit: (h: Highlight) => void;
   onChanged: () => void;
 }
 
-/** The side column's list: the highlights on this view of the transcript, and how many are elsewhere. */
-export function HighlightsBlock({ project, items, error, branchKey, kind, agent, vocabulary, wide, onJump, onEdit, onChanged }: HighlightsBlockProps) {
+/** The Notes tab's list: the highlights on this view of the transcript, and how many are elsewhere. */
+export function HighlightsBlock({ project, items, error, branchKey, kind, agent, vocabulary, onJump, onEdit, onChanged }: HighlightsBlockProps) {
   const here = (items ?? []).filter((h) => inView(h, branchKey, kind, agent)).sort((a, b) => a.seq_from - b.seq_from || a.id - b.id);
   const elsewhere = (items ?? []).length - here.length;
   const ref = useRef<HTMLDetailsElement>(null);
-  // a new highlight opens the block again on wide screens; on phones it stays closed (it sits above the
-  // transcript, and opening it would push the message just highlighted down)
+  // a new highlight opens the block again
   const count = here.length;
   const seen = useRef(count);
   useLayoutEffect(() => {
-    if (wide && count > seen.current && ref.current) ref.current.open = true;
+    if (count > seen.current && ref.current) ref.current.open = true;
     seen.current = count;
-  }, [count, wide]);
+  }, [count]);
   return (
-    <details ref={ref} open={wide} key={`highlights-${wide}`} className="side-block hl-block" id="sample-highlights">
+    <details ref={ref} open className="side-block hl-block" id="sample-highlights">
       <summary>
         Highlights{items ? ` (${here.length})` : ""}
       </summary>

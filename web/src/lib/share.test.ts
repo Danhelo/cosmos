@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { SharedInfo } from "../api";
-import { defaultExpiry, expiryChoices, expiryText, inShareScope, landingPath, rangeTargetId, shareButtonMode, sharedToken, shareTargetLabel, targetPath } from "./share";
+import { defaultExpiry, expiryChoices, expiryText, inShareScope, landingPath, rangeTargetId, shareButtonMode, sharedToken, shareTargetLabel, shareTitle, targetPath } from "./share";
 
 const TOKEN = "css_abcd1234_0123456789abcdefghijklmnopqrstuv";
 
@@ -107,6 +107,14 @@ describe("targets", () => {
     expect(shareTargetLabel("sample", "12")).toBe("sample 12");
     expect(shareTargetLabel("branch", "12:branch-1")).toBe("branch-1 of sample 12");
     expect(shareTargetLabel("range", "12:branch-1:3-6")).toBe("messages #3–#6 on branch-1 of sample 12");
+  });
+
+  it("titles the Share dialog by kind, without the sample's id", () => {
+    expect(shareTitle("run", "r1")).toBe("Share this run");
+    expect(shareTitle("sample", "12")).toBe("Share this sample");
+    expect(shareTitle("branch", "12:branch-1")).toBe("Share this branch");
+    expect(shareTitle("range", "12:branch-1:3-6")).toBe("Share messages #3–#6");
+    expect(shareTitle("range", "12:branch-1:4-4")).toBe("Share message #4");
   });
   it("opens a link's target as a member's page", () => {
     expect(targetPath({ target_type: "run", target_id: "r1", run_slug: "r1" })).toBe("/runs/r1");

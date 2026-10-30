@@ -8,20 +8,20 @@
   list-style: none;
   display: flex;
   flex-wrap: wrap;
-  gap: 4px 16px;
-  margin: 0 0 8px;
+  gap: var(--s-4) var(--s-16);
+  margin: 0 0 var(--s-8);
   padding: 0;
-  color: var(--text-2);
+  color: var(--fg-2);
 }
 .exposure-legend li {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--s-6);
 }
 .exp-swatch {
   width: 12px;
   height: 12px;
-  border-radius: 3px;
+  border-radius: var(--r-3);
   border: 1px solid var(--border-strong);
 }
 .exposure-table th,
@@ -32,7 +32,7 @@
   position: static;
 }
 .exp-agent .badge {
-  margin-left: 6px;
+  margin-left: var(--s-6);
 }
 .exp-post {
   min-width: 240px;
@@ -44,38 +44,38 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px 8px;
+  gap: var(--s-4) var(--s-8);
 }
 .exp-post-head .badge {
   margin: 0;
 }
 .exp-post-text {
   margin-top: 3px;
-  font-size: 12.5px;
-  color: var(--text-2);
+  font-size: var(--text-12);
+  color: var(--fg-2);
   overflow-wrap: anywhere;
 }
 .exp-touch {
-  background: var(--amber-bg);
-  color: var(--amber-fg);
+  background: var(--author-as-bg);
+  color: var(--author-as-fg);
 }
 .exp-touch-rewritten {
   background: transparent;
-  box-shadow: inset 0 0 0 1px var(--amber-edge);
+  box-shadow: inset 0 0 0 1px var(--author-as-edge);
 }
 .exp-cell {
   white-space: nowrap;
-  font-size: 12px;
+  font-size: var(--text-12);
 }
 .exp-cell .rev {
-  margin-left: 2px;
+  margin-left: var(--s-2);
 }
 .exp-saw {
-  background: color-mix(in srgb, var(--amber-bg) 65%, var(--surface));
+  background: color-mix(in srgb, var(--author-as-bg) 65%, var(--surface));
 }
 .exp-rewrite {
-  background: var(--amber-bg);
-  box-shadow: inset 3px 0 0 var(--amber-edge);
+  background: var(--author-as-bg);
+  box-shadow: inset 3px 0 0 var(--author-as-edge);
 }
 .exp-original {
   background: var(--surface);
@@ -85,18 +85,18 @@
 }
 .exp-saw .exp-tag,
 .exp-rewrite .exp-tag {
-  color: var(--amber-fg);
+  color: var(--author-as-fg);
   font-weight: 600;
 }
 .exp-original .exp-tag {
-  color: var(--text-2);
+  color: var(--fg-2);
 }
 .exp-sender .exp-tag {
-  color: var(--muted);
+  color: var(--fg-muted);
   font-style: italic;
 }
 .exp-none {
-  color: var(--muted);
+  color: var(--fg-muted);
   text-align: center;
 }
 .exposure-table tbody tr:hover {

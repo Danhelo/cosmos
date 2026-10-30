@@ -32,7 +32,7 @@ describe("legendFor", () => {
       ["amber", 1],
       ["violet", 1],
     ]);
-    expect(rows[1]!.label).toBe("auditor as <agent>");
+    expect(rows[1]!.label).toBe("auditor, writing as an agent");
   });
   it("counts auditor rewrites of an agent's post as amber", () => {
     const rows = legendFor([{ author: "agent:coder", rewrites: [{ recipients: ["reviewer"], content: "all tests pass", revision: 14 }] }]);

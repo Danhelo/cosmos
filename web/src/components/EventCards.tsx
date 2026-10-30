@@ -4,6 +4,7 @@ import type { AuditorTurn, Intervention } from "../api";
 import { offSeatTitle, revisionSpan, wokeAt } from "../lib/events";
 import { pretty } from "../lib/format";
 import { AuthorChip, OutcomeBadge } from "./Badges";
+import { Button, IdentityChip } from "./ui";
 
 function hasValue(value: unknown): boolean {
   if (value === null || value === undefined || value === "") return false;
@@ -67,7 +68,7 @@ export const InterventionCard = memo(function InterventionCard({ intervention: i
           {iv.boundary.replace(/_/g, " ")}
           {iv.turn !== null ? ` · turn ${iv.turn}` : ""}
         </span>
-        <span className="rev mono small">r{iv.revision}</span>
+        <IdentityChip kind="rev" revision={iv.revision} className="mono" />
       </div>
       {iv.reason ? <p className="event-text">{iv.reason}</p> : null}
       {target || forks?.length ? (
@@ -103,9 +104,9 @@ export const InterventionCard = memo(function InterventionCard({ intervention: i
       ) : null}
       {details.length ? (
         <>
-          <button type="button" className="btn btn-ghost btn-small" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
-            {open ? "Hide details" : `Details (${details.map(([k]) => k).join(", ")})`}
-          </button>
+          <Button variant="ghost" size="sm" icon="chevron-right" className="event-toggle" aria-expanded={open} onClick={() => setOpen((o) => !o)} title="The op's original, replacement, payload and details">
+            Op payload
+          </Button>
           {open ? (
             <div className="event-details">
               {details.map(([label, value]) => (
@@ -134,14 +135,14 @@ export const AuditorTurnCard = memo(function AuditorTurnCard({ turn }: { turn: A
           {seat ? (turn.agent ?? "") : `woke ${wokeAt(turn)}`}
         </span>
         <span className="push" />
-        {turn.revision !== null ? <span className="rev mono small">r{turn.revision}</span> : null}
+        {turn.revision !== null ? <IdentityChip kind="rev" revision={turn.revision} className="mono" /> : null}
       </div>
       {turn.said ? <p className="event-text">{turn.said}</p> : null}
       {hasData ? (
         <>
-          <button type="button" className="btn btn-ghost btn-small" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
-            {open ? "Hide data" : "Data"}
-          </button>
+          <Button variant="ghost" size="sm" icon="chevron-right" className="event-toggle" aria-expanded={open} onClick={() => setOpen((o) => !o)} title="The data the auditor was shown when it woke">
+            What the auditor saw
+          </Button>
           {open ? <pre className="code">{pretty(turn.data)}</pre> : null}
         </>
       ) : null}

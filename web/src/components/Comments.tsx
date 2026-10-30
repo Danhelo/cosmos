@@ -156,26 +156,31 @@ export function CommentList({ items, onChanged, empty = "No comments yet.", onEm
         <ol className="comments" ref={listRef}>
           {items.map((c, i) => {
             const parent = c.parent_id ? byId.get(c.parent_id) : undefined;
+            // an agent's comment and a reply have a second line, which takes the "via" badge so the head (in
+            // a reply, indented in the 320px rail) keeps room for the name
+            const meta = c.author.kind === "agent" || Boolean(parent);
+            const via =
+              c.via && c.via !== "cosmos" ? (
+                <span className="badge comment-via" title={`Posted by ${c.via} for ${authorName(c.author)}`}>
+                  via {c.via}
+                </span>
+              ) : null;
             return (
               <li key={c.id} className={`comment${c.author.kind === "agent" ? " comment-agent" : ""}`} tabIndex={-1}>
                 <div className="comment-head">
                   <AuthorLine author={c.author} />
-                  {c.via && c.via !== "cosmos" ? (
-                    <span className="badge comment-via" title={`Posted by ${c.via} for ${authorName(c.author)}`}>
-                      via {c.via}
-                    </span>
-                  ) : null}
+                  {meta ? null : via}
                   <time className="muted small" dateTime={c.created_at} title={formatDate(c.created_at)}>
                     {timeAgo(c.created_at)}
-                    {c.edited_at ? " (edited)" : ""}
                   </time>
+                  {c.edited_at ? <span className="comment-edited muted small">(edited)</span> : null}
                   {mine(c) ? (
                     <button type="button" className="btn btn-ghost btn-small push" onClick={() => remove(c.id, i)} aria-label={`Delete comment by ${authorName(c.author)}`}>
                       Delete
                     </button>
                   ) : null}
                 </div>
-                {c.author.kind === "agent" || parent ? (
+                {meta ? (
                   <p className="comment-meta muted small">
                     {[
                       c.author.kind === "agent" ? c.author.model_label : "",
@@ -184,6 +189,7 @@ export function CommentList({ items, onChanged, empty = "No comments yet.", onEm
                     ]
                       .filter(Boolean)
                       .join(" · ")}
+                    {via}
                   </p>
                 ) : null}
                 <CommentBody comment={c} />

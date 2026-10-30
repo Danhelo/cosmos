@@ -4,6 +4,7 @@ import { allMessages, type SampleDetail } from "../../api";
 import { AuthorChip } from "../../components/Badges";
 import { ScopedLink } from "../../components/ScopedLink";
 import { Async, Empty } from "../../components/States";
+import { IdentityChip } from "../../components/ui";
 import { useAsync, useReader, useShare } from "../../hooks";
 import { parseAuthor } from "../../lib/authors";
 import { exposure, TOUCH_LABEL, type ExposureCell, type ExposureRow } from "../../lib/exposure";
@@ -12,7 +13,7 @@ import { messageHref } from "../../lib/links";
 import { defaultBranch } from "../../lib/tree";
 
 function Cell({ cell, row, agent }: { cell: ExposureCell; row: ExposureRow; agent: string }) {
-  const rev = cell.revision !== null ? <span className="rev mono">r{cell.revision}</span> : null;
+  const rev = cell.revision !== null ? <IdentityChip kind="rev" revision={cell.revision} className="mono" /> : null;
   if (cell.seen === "none") {
     return (
       <td className="exp-cell exp-none">

@@ -1,9 +1,11 @@
 import { Fragment } from "react";
 import { api, type Reproduce } from "../api";
 import { useAsync } from "../hooks";
+import { useCloseThen } from "./closing";
 import { CopyButton } from "./CopyButton";
 import { Popover } from "./Popover";
 import { Async } from "./States";
+import { Dialog } from "./ui";
 
 const TERMINAL = (
   <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" className="btn-icon">
@@ -28,11 +30,11 @@ function Word({ word }: { word: string }) {
   );
 }
 
-function Commands({ data, what }: { data: Reproduce; what: string }) {
+function Commands({ data, what, titled }: { data: Reproduce; what: string; titled: boolean }) {
   if (!data.lines.length) {
     return (
       <>
-        <p className="repro-title">Run {what} again</p>
+        {titled ? <p className="repro-title">Run {what} again</p> : null}
         <p className="small">cosmos cannot build a command for {what}.</p>
         <Notes notes={data.notes} />
       </>
@@ -41,7 +43,7 @@ function Commands({ data, what }: { data: Reproduce; what: string }) {
   return (
     <>
       <div className="repro-head">
-        <p className="repro-title">Run {what} again</p>
+        {titled ? <p className="repro-title">Run {what} again</p> : <p className="repro-title small muted">From the run&apos;s manifest and logs</p>}
         <span className="push" />
         <CopyButton text={data.lines.join("\n")} label={data.lines.length > 1 ? "Copy all" : "Copy"} />
       </div>
@@ -76,14 +78,24 @@ function Notes({ notes }: { notes: string[] }) {
   );
 }
 
-function Panel({ load, what }: { load: () => Promise<Reproduce>; what: string }) {
+function Panel({ load, what, titled = true }: { load: () => Promise<Reproduce>; what: string; titled?: boolean }) {
   const state = useAsync(load, []);
   return (
     <div className="repro" role="group" aria-label={`Reproduce ${what}`}>
       <Async state={state} rows={3}>
-        {(data) => <Commands data={data} what={what} />}
+        {(data) => <Commands data={data} what={what} titled={titled} />}
       </Async>
     </div>
+  );
+}
+
+/** The sample page's Reproduce (from its "⋯" menu): the commands that run one epoch of the sample's cell again. */
+export function ReproduceDialog({ sample, onClose }: { sample: number; onClose: () => void }) {
+  const { open, close } = useCloseThen(onClose);
+  return (
+    <Dialog open={open} onClose={() => close()} title="Run this sample again" subtitle="One epoch of its cell, with the run's recorded settings" icon="terminal" size={680} className="repro-dialog">
+      <Panel load={() => api.sampleReproduce(sample)} what="this sample" titled={false} />
+    </Dialog>
   );
 }
 

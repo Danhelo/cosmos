@@ -1,12 +1,14 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useState, type FormEvent, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { api, type ProjectDetail, type ShareLink, type ShareLinkCreated, type ShareTarget } from "../api";
 import { useAsync, useShare } from "../hooks";
 import { formatDate, plural, timeAgo } from "../lib/format";
 import { projectPath } from "../lib/projects";
-import { defaultExpiry, expiryChoices, expiryText, rangeTargetId, shareButtonMode, shareTargetLabel, targetPath } from "../lib/share";
+import { defaultExpiry, expiryChoices, expiryText, rangeTargetId, shareButtonMode, shareTargetLabel, shareTitle, targetPath } from "../lib/share";
+import { useCloseThen } from "./closing";
 import { CopyButton } from "./CopyButton";
 import { errorMessage, Feedback, useAction } from "./Forms";
+import { Button, cx, Dialog } from "./ui";
 
 const WHAT: Record<ShareTarget, string> = {
   run: "this run, its samples and their transcripts",
@@ -27,8 +29,10 @@ export interface ShareButtonProps {
   project: ProjectDetail | string;
   targetType: ShareTarget;
   targetId: string;
-  /** A branch's dialog can narrow the link to a range of its messages. */
+  /** A branch's dialog (or a sample's with one branch) can narrow the link to a range of its messages. */
   rangeOf?: { sampleId: number; branch: string };
+  /** Where the target is, in words, for the dialog's subtitle ("release_team / l1 / epoch 1 · branch-1"). */
+  place?: ReactNode;
   label?: string;
   className?: string;
 }
@@ -38,7 +42,7 @@ export interface ShareButtonProps {
  * account, and lists the target's live links. Uploaders and admins of a project with sharing on see it;
  * admins also while sharing is off, with where to turn it on. Never on a shared page.
  */
-export function ShareButton({ project, targetType, targetId, rangeOf, label = "Share", className = "" }: ShareButtonProps) {
+export function ShareButton({ project, targetType, targetId, rangeOf, place, label = "Share", className = "" }: ShareButtonProps) {
   const share = useShare();
   const slug = typeof project === "string" ? project : project.slug;
   const loaded = useAsync(() => (typeof project === "string" ? api.project(project) : Promise.resolve(project)), [slug, typeof project === "string" ? null : project]);
@@ -48,9 +52,9 @@ export function ShareButton({ project, targetType, targetId, rangeOf, label = "S
   if (!detail || mode === null) return null;
   return (
     <>
-      <button type="button" className={`btn btn-small share-button ${className}`} aria-haspopup="dialog" onClick={() => setOpen(true)} title={mode === "create" ? "Create a read-only link for people without an account" : "Sharing is off in this project"}>
+      <Button size="sm" className={cx("share-button", className)} aria-haspopup="dialog" onClick={() => setOpen(true)} title={mode === "create" ? "Create a read-only link for people without an account" : "Sharing is off in this project"}>
         {label}
-      </button>
+      </Button>
       {open ? (
         <ShareDialog
           project={detail}
@@ -59,6 +63,7 @@ export function ShareButton({ project, targetType, targetId, rangeOf, label = "S
           targetType={targetType}
           targetId={targetId}
           rangeOf={rangeOf}
+          place={place}
           onClose={() => setOpen(false)}
         />
       ) : null}
@@ -73,61 +78,38 @@ interface DialogProps {
   targetType: ShareTarget;
   targetId: string;
   rangeOf?: { sampleId: number; branch: string };
+  place?: ReactNode;
   onClose: () => void;
 }
 
-function ShareDialog({ project, enabled, maxDays, targetType, targetId, rangeOf, onClose }: DialogProps) {
-  const ref = useRef<HTMLDialogElement>(null);
-  const titleId = useId();
-  const trigger = useRef<Element | null>(null);
-  useLayoutEffect(() => {
-    trigger.current = document.activeElement;
-    const dialog = ref.current;
-    if (dialog && !dialog.open) dialog.showModal();
-    return () => {
-      if (trigger.current instanceof HTMLElement) trigger.current.focus({ preventScroll: true });
-    };
-  }, []);
-
+function ShareDialog({ project, enabled, maxDays, targetType, targetId, rangeOf, place, onClose }: DialogProps) {
+  // closed first, so focus goes back to the Share button; unmounted on the next render
+  const { open, close } = useCloseThen(onClose);
   return (
-    <dialog
-      ref={ref}
+    <Dialog
+      open={open}
+      onClose={() => close()}
+      title={shareTitle(targetType, targetId)}
+      subtitle={place ?? (enabled ? "A read-only link for people without an account" : undefined)}
+      icon="share"
       className="share-dialog"
-      aria-labelledby={titleId}
-      onCancel={(e) => {
-        e.preventDefault();
-        onClose();
-      }}
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
     >
-      <div className="share-dialog-body">
-        <div className="share-dialog-head">
-          <h2 id={titleId} className="panel-title">
-            Share {shareTargetLabel(targetType, targetId)}
-          </h2>
-          <button type="button" className="btn btn-ghost btn-small push" onClick={onClose}>
-            Close
-          </button>
+      {enabled ? (
+        <ShareForm project={project} maxDays={maxDays} targetType={targetType} targetId={targetId} rangeOf={rangeOf} onClose={() => close()} />
+      ) : (
+        <div className="notice" role="note">
+          Sharing is off in <strong>{project.name}</strong>. Turn it on in{" "}
+          <Link to={projectPath(project.slug, "/settings/sharing")} onClick={() => close()}>
+            the project&apos;s Sharing settings
+          </Link>{" "}
+          to let uploaders create read-only links.
         </div>
-        {enabled ? (
-          <ShareForm project={project} maxDays={maxDays} targetType={targetType} targetId={targetId} rangeOf={rangeOf} onClose={onClose} />
-        ) : (
-          <div className="notice" role="note">
-            Sharing is off in <strong>{project.name}</strong>. Turn it on in{" "}
-            <Link to={projectPath(project.slug, "/settings/sharing")} onClick={onClose}>
-              the project&apos;s Sharing settings
-            </Link>{" "}
-            to let uploaders create read-only links.
-          </div>
-        )}
-      </div>
-    </dialog>
+      )}
+    </Dialog>
   );
 }
 
-function ShareForm({ project, maxDays, targetType, targetId, rangeOf, onClose }: Omit<DialogProps, "enabled">) {
+function ShareForm({ project, maxDays, targetType, targetId, rangeOf, onClose }: Omit<DialogProps, "enabled" | "place">) {
   const choices = expiryChoices(maxDays);
   const [days, setDays] = useState<string>(String(defaultExpiry(maxDays)));
   const [comments, setComments] = useState(false);
@@ -183,12 +165,10 @@ function ShareForm({ project, maxDays, targetType, targetId, rangeOf, onClose }:
         <p className="small muted">Anyone holding it reads {WHAT[created.target_type]} without signing in. Revoke it below or in the project&apos;s Sharing settings.</p>
         <LiveLinks links={links.data?.items} onChanged={links.reload} />
         <div className="share-actions">
-          <button type="button" className="btn btn-small" onClick={() => setCreated(null)}>
-            Create another
-          </button>
-          <button type="button" className="btn btn-primary btn-small" onClick={onClose}>
+          <Button onClick={() => setCreated(null)}>Create another</Button>
+          <Button variant="primary" onClick={onClose}>
             Done
-          </button>
+          </Button>
         </div>
       </>
     );
@@ -196,7 +176,7 @@ function ShareForm({ project, maxDays, targetType, targetId, rangeOf, onClose }:
 
   return (
     <>
-      <p className="small muted">
+      <p className="small muted share-lede">
         Anyone with the link can read {WHAT[type]} without signing in, until the link expires or is revoked. Nothing else of {project.name} is reachable through it, and it never allows changes.
       </p>
       <form className="share-form" onSubmit={submit}>
@@ -251,12 +231,12 @@ function ShareForm({ project, maxDays, targetType, targetId, rangeOf, onClose }:
         </label>
         <Feedback error={create.error ?? (backwards ? "Enter a range: the first message's number, then the last's." : undefined)} />
         <div className="share-actions">
-          <button type="button" className="btn btn-ghost btn-small" onClick={onClose}>
+          <Button variant="ghost" onClick={onClose}>
             Cancel
-          </button>
-          <button type="submit" className="btn btn-primary btn-small" disabled={create.busy || !id}>
-            {create.busy ? "Creating…" : "Create link"}
-          </button>
+          </Button>
+          <Button type="submit" variant="primary" loading={create.busy} disabled={!id}>
+            Create link
+          </Button>
         </div>
       </form>
       <LiveLinks links={links.data?.items} onChanged={links.reload} />

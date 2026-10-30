@@ -139,8 +139,10 @@ export interface CommentPanelProps {
   onJump: (seq: number, to?: number) => void;
   drafts: Record<string, string>;
   onDraft: (targetId: string, body: string) => void;
-  /** Phones: the panel is a sheet with a Close button. */
-  onClose?: () => void;
+  /** Phones and narrow windows: the panel is in the rail's sheet (the page behind it is inert). */
+  inSheet?: boolean;
+  /** Focus the open thread once drawn: the sheet mounts the panel on opening, after the card asked. */
+  focusOnMount?: boolean;
   /** A shared page: comments are shown, never written. */
   readOnly?: boolean;
   /** The sample's project (for `@` in the comment boxes). */
@@ -150,7 +152,7 @@ export interface CommentPanelProps {
 
 
 /** Comments on the sample, the branch being viewed and its messages, with one comment box open at a time. */
-export function CommentPanel({ id, sampleId, branchKey, state, threads, open, onOpen, focusToken, messages, kind, loaded, transcriptSize, agent = null, onJump, drafts, onDraft, onClose, readOnly = false, project }: CommentPanelProps) {
+export function CommentPanel({ id, sampleId, branchKey, state, threads, open, onOpen, focusToken, messages, kind, loaded, transcriptSize, agent = null, onJump, drafts, onDraft, inSheet = false, focusOnMount = false, readOnly = false, project }: CommentPanelProps) {
   const panelRef = useRef<HTMLElement>(null);
   const appHref = useAppHref();
   const groupRef = useRef<HTMLHeadingElement>(null);
@@ -172,7 +174,7 @@ export function CommentPanel({ id, sampleId, branchKey, state, threads, open, on
   });
 
   // A message card asked for its thread: focus it once it is drawn (after the comments have loaded).
-  const focused = useRef(focusToken);
+  const focused = useRef(focusOnMount ? focusToken - 1 : focusToken);
   useEffect(() => {
     const el = openRef.current;
     if (focusToken === focused.current || !el) return;
@@ -207,9 +209,9 @@ export function CommentPanel({ id, sampleId, branchKey, state, threads, open, on
     const seq = dropped.current;
     dropped.current = null;
     if (seq === null || open || panelRef.current?.contains(document.activeElement)) return;
-    const card = onClose ? null : document.querySelector<HTMLElement>(`#msg-${seq} .msg-comments`);
+    const card = inSheet ? null : document.querySelector<HTMLElement>(`#msg-${seq} .msg-comments`);
     (card ?? groupRef.current)?.focus();
-  }, [open, onClose]);
+  }, [open, inSheet]);
 
   const other: MessageKind = kind === "chat" ? "channel" : "chat";
   const total = threadCount(threads);
@@ -220,11 +222,6 @@ export function CommentPanel({ id, sampleId, branchKey, state, threads, open, on
         <h2 id={`${id}-title`} className="panel-title">
           Comments{total ? <span className="tab-count">{total}</span> : null}
         </h2>
-        {onClose ? (
-          <button type="button" className="btn btn-ghost btn-small push" onClick={onClose}>
-            Close
-          </button>
-        ) : null}
       </div>
       {state.error ? (
         <ErrorBox error={state.error} onRetry={state.reload} title="Couldn't load the comments." />
@@ -330,7 +327,7 @@ export function CommentPanel({ id, sampleId, branchKey, state, threads, open, on
               );
             })
           ) : (
-            <p className="muted small">{readOnly ? "No message comments." : "No message comments yet. Each message has a comment button next to its link button; to comment on several, Shift-click a second message's # link."}</p>
+            <p className="muted small">{readOnly ? "No message comments." : "Press c on a message, or Shift-click a second # to comment on a range."}</p>
           )}
           {threads.elsewhere.size ? (
             <p className="muted small comment-elsewhere">
