@@ -2,6 +2,8 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import type { HealthLevel, RunDetail, SampleSummary } from "../../api";
 import { HealthBadge, HealthBar, HealthIcon, revealOnPage } from "../../components/Health";
+import { ScopedLink } from "../../components/ScopedLink";
+import { useShare } from "../../hooks";
 import { plural } from "../../lib/format";
 import { flagInfo, LEVELS, orderFlags, severityLevel } from "../../lib/health";
 
@@ -19,9 +21,9 @@ function FlagSamples({ samples, generic }: { samples: SampleSummary[]; generic: 
   return (
     <span className="flag-samples">
       {shown.map((s) => (
-        <Link key={s.id} to={`/samples/${s.id}`} className={`flag-sample health-${s.health?.level ?? "clean"}`} title={`${s.scenario} / ${s.condition}: ${s.sample_id} epoch ${s.epoch}`}>
+        <ScopedLink key={s.id} to={`/samples/${s.id}`} className={`flag-sample health-${s.health?.level ?? "clean"}`} title={`${s.scenario} / ${s.condition}: ${s.sample_id} epoch ${s.epoch}`}>
           {sampleLabel(s, generic)}
-        </Link>
+        </ScopedLink>
       ))}
       {samples.length > SHOWN ? (
         <button type="button" className="link-button small" onClick={() => setAll(!all)} aria-expanded={all}>
@@ -34,9 +36,11 @@ function FlagSamples({ samples, generic }: { samples: SampleSummary[]; generic: 
 
 /**
  * The run's health: its level, how many samples are at each level, and every flag that counts with the
- * samples that raised it (run-level parse warnings link to the warnings above).
+ * samples that raised it (run-level parse warnings link to the warnings above). A shared page shows the
+ * same without the comparison and the rules: the baseline is another run, which the link does not reach.
  */
 export function HealthPanel({ run, compareHref, rulesHref }: { run: RunDetail; compareHref: string; rulesHref: string }) {
+  const shared = useShare() !== null;
   const health = run.health;
   if (!health || run.status !== "ready") return null;
   const generic = run.layout === "inspect" || run.layout === "single";
@@ -63,14 +67,16 @@ export function HealthPanel({ run, compareHref, rulesHref }: { run: RunDetail; c
           </p>
           <HealthBar counts={health.samples} wide />
         </div>
-        <div className="health-actions">
-          <Link className="btn btn-small" to={compareHref}>
-            Compare with baseline
-          </Link>
-          <Link className="btn btn-ghost btn-small" to={rulesHref}>
-            Rules
-          </Link>
-        </div>
+        {shared ? null : (
+          <div className="health-actions">
+            <Link className="btn btn-small" to={compareHref}>
+              Compare with baseline
+            </Link>
+            <Link className="btn btn-ghost btn-small" to={rulesHref}>
+              Rules
+            </Link>
+          </div>
+        )}
       </div>
       {clean ? (
         <p className="health-allclear small">

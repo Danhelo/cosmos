@@ -1,8 +1,8 @@
 import type { ReactNode } from "react";
-import { Link } from "react-router-dom";
-import { api, type Intervention, type SampleDetail } from "../../api";
+import type { Intervention, SampleDetail } from "../../api";
 import { HealthBadge, HealthIcon, revealOnPage } from "../../components/Health";
-import { useAsync } from "../../hooks";
+import { ScopedLink } from "../../components/ScopedLink";
+import { useAsync, useReader, useShare } from "../../hooks";
 import { limitLabel } from "../../lib/adapters";
 import { flagInfo, orderFlags, severityLevel } from "../../lib/health";
 import { momentHref } from "../../lib/links";
@@ -19,24 +19,32 @@ function OnPage({ id, children }: { id: string; children: ReactNode }) {
   );
 }
 
-/** The sample's ops of one kind on every branch (original ones, not replays), each linked to its moment. */
+/** The sample's ops of one kind on every branch (original ones, not replays), each linked to its moment.
+ * A shared page has no interventions page: it lists the ops it reads (a branch link: its branch's) only. */
 function OpLinks({ sample, pick, all }: { sample: SampleDetail; pick: (op: Intervention) => boolean; all: string }) {
+  const reader = useReader();
+  const shared = useShare() !== null;
   const keys = sample.branches.map((b) => b.key).join(",");
   const ops = useAsync(
-    () => Promise.all(sample.branches.map((b) => api.events(sample.id, b.key))).then((events) => events.flatMap((e) => e.interventions).filter(pick)),
-    [sample.id, keys],
+    () => Promise.all(sample.branches.map((b) => reader.events(sample.id, b.key))).then((events) => events.flatMap((e) => e.interventions).filter(pick)),
+    [sample.id, keys, reader],
   );
   const shown = (ops.data ?? []).slice(0, OPS_SHOWN);
+  const more = (ops.data?.length ?? 0) - shown.length;
   return (
     <span className="flag-links">
       {shown.map((op) => (
-        <Link key={op.id} to={momentHref(sample.id, op.branch_key, op.revision)} title={op.reason || op.op}>
+        <ScopedLink key={op.id} to={momentHref(sample.id, op.branch_key, op.revision)} title={op.reason || op.op}>
           {op.op} · {op.branch_key} r{op.revision}
-        </Link>
+        </ScopedLink>
       ))}
-      <Link to={all} className="muted">
-        {(ops.data?.length ?? 0) > OPS_SHOWN ? `all ${ops.data!.length}` : "on the interventions page"}
-      </Link>
+      {shared ? (
+        more > 0 ? <span className="muted">and {more} more</span> : null
+      ) : (
+        <ScopedLink to={all} className="muted">
+          {more > 0 ? `all ${ops.data!.length}` : "on the interventions page"}
+        </ScopedLink>
+      )}
     </span>
   );
 }
@@ -55,7 +63,7 @@ function FlagDetail({ name, sample }: { name: string; sample: SampleDetail }) {
     case "incomplete_score":
       return Object.keys(sample.scores ?? {}).length ? <OnPage id="sample-scores">the scores</OnPage> : <span>no score recorded</span>;
     case "parse_warning":
-      return sample.run_slug ? <Link to={`/runs/${sample.run_slug}#run-warnings`}>the run's warnings</Link> : null;
+      return sample.run_slug ? <ScopedLink to={`/runs/${sample.run_slug}#run-warnings`}>the run's warnings</ScopedLink> : null;
     case "results_missing":
       return <span>not in the run's results JSON</span>;
     case "rejected_ops":

@@ -394,6 +394,9 @@ def compare_run(
         baseline, result = comparison(db, head, named)
     except NotComparable as exc:
         raise HTTPException(exc.status, str(exc)) from None
+    if baseline is not None and not caller.reaches_run(baseline):
+        # a share link reaches one run: the baseline is another, so the comparison is not shared
+        raise HTTPException(404, "run not found")
     head_summary, *base_summary = run_summaries(db, [head, *([baseline] if baseline else [])], settings)
     return {
         "head": head_summary,
