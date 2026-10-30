@@ -259,9 +259,9 @@ records the full `/s/<token>` URL: keep those logs private, or leave the path ou
 Every page has a **Feedback** button (in the user menu on phones) that sends a bug, an idea or a question,
 with the page details the sender sees and may trim, and optionally a screenshot. Site admins read and triage
 the reports on **Admin → Feedback**; senders follow theirs on **My feedback**. To turn reports into GitHub
-issues, install the GitHub App on a repository with Issues write and set `COSMOS_FEEDBACK_REPO=owner/name`;
-`COSMOS_FEEDBACK_AUTO_ISSUE=true` files every bug report as it arrives (by default only when a site admin
-presses **Create GitHub issue**). Issues never carry the screenshot, run names or transcript text, and name
+issues, install the GitHub App on a repository with Issues write (the App `/setup` registers asks for it) and
+set `COSMOS_FEEDBACK_REPO=owner/name`; `COSMOS_FEEDBACK_AUTO_ISSUE=true` files every bug report as it arrives
+(by default only when a site admin presses **Create GitHub issue**). Issues never carry the screenshot, run names or transcript text, and name
 the project only when its settings allow it. Reports say which app version the browser ran: a build from a
 git checkout reads the commit itself; for an image built without `.git`, set `COSMOS_VERSION` in
 `deploy/.env` (the compose build passes it on as the build arg `VITE_COSMOS_VERSION`).
