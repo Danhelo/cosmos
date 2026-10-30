@@ -127,7 +127,11 @@ export function MessageHighlightButton({ seq, count, onHighlight }: { seq: numbe
       type="button"
       className={`btn btn-ghost btn-small msg-hl${count ? " has-highlights" : ""}`}
       onMouseDown={(e) => e.preventDefault()} // a selection in the message stays, and becomes the quote
-      onClick={() => onHighlight(seq)}
+      onClick={(e) => {
+        onHighlight(seq);
+        // the mousedown kept focus where it was: take it, so the dialog gives it back here
+        e.currentTarget.focus({ preventScroll: true });
+      }}
       aria-label={count ? `${plural(count, "highlight")} on message #${seq}; highlight it again` : `Highlight message #${seq}`}
       title={count ? `${plural(count, "highlight")} here. Select text first to quote just that.` : "Highlight this message (select text first to quote just that)"}
     >
