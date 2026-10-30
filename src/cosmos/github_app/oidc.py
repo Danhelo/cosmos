@@ -361,6 +361,10 @@ def _commit(db: Session, settings: Settings, caller: CiCaller, sha: str) -> dict
     return data if isinstance(data, dict) else None
 
 
+ABBREVIATED = re.compile(r"[0-9a-f]{7,39}")
+"""An abbreviated commit sha: at least the 7 hex digits git prints by default."""
+
+
 def _merged_head(db: Session, settings: Settings, caller: CiCaller, merge_sha: str) -> str | None:
     """The PR head a pull request workflow's merge commit was made of: its second parent (the first is the
     base). It is the commit the workflow tested, even when the PR has moved on since."""
@@ -402,6 +406,11 @@ def ci_upload(
         branch = identity.ref.removeprefix("refs/heads/")
     given = manifest.get("sha")
     sha = str(given).strip().lower() if given not in (None, "") else head_sha
+    if sha not in accepted and ABBREVIATED.fullmatch(sha):
+        # Inspect logs name their commit abbreviated (`git rev-parse --short`), and so does a run uploaded
+        # from them: one of the workflow's commits that starts with it is that commit.
+        found = [full for full in accepted if full.startswith(sha)]
+        sha = found[0] if len(found) == 1 else sha
     if sha not in accepted:
         expected = " or ".join(sorted(accepted, key=lambda s: s != head_sha))
         raise HTTPException(

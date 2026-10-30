@@ -360,6 +360,20 @@ def test_a_push_upload_must_be_the_pushed_commit(ci_client, ci, run_dir):
     assert response.status_code == 422 and f"({SHA})" in response.json()["detail"]
 
 
+def test_an_abbreviated_sha_of_the_workflow_commit_is_the_workflow_commit(ci_client, ci, db, run_dir):
+    """Inspect records `git rev-parse --short HEAD` in its logs, and `cosmos upload` of plain Inspect logs
+    takes that as the run's sha: the workflow's commit abbreviated (7 or more hex digits) is that commit."""
+    slug = ci_upload(ci_client, run_dir, ci.oidc_token("org/evals"), {"sha": SHA[:7].upper()})
+    assert db.get(Commit, the_run(db, slug).commit_id).sha == SHA
+    ci.add_pull("org/evals", 5, HEAD, "feature/x")
+    slug = ci_upload(ci_client, run_dir, pr_token(ci, run_id="7002"), {"sha": HEAD[:9]})
+    assert db.get(Commit, the_run(db, slug).commit_id).sha == HEAD
+    for sha in (SHA[:6], NEWER[:7], f"{SHA[:7]}x"):
+        response = announce(ci_client, run_dir, ci.oidc_token("org/evals", run_id="7003"), {"sha": sha})
+        assert response.status_code == 422, sha
+        assert response.json()["detail"].startswith(f"manifest sha {sha.lower()} is not the commit")
+
+
 def test_a_pull_request_upload_takes_the_head_its_merge_commit_was_made_of(
     ci_client, ci, db, run_dir, app_settings
 ):

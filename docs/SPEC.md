@@ -1824,7 +1824,9 @@ GitHub App, so it does not take uploads from GitHub OIDC".
    `sha` is GitHub's merge commit), the PR head that merge commit was made of: its second parent
    (`GET /repos/{r}/commits/{sha}`, Contents read), else, when GitHub does not say, the current head of PR
    `N`. So a push to the PR while its workflow runs does not refuse the upload, and the check run goes on the
-   commit the workflow tested (`source.head_sha`). A manifest without `sha` takes the head. `pr` and `branch`
+   commit the workflow tested (`source.head_sha`). A manifest without `sha` takes the head. An abbreviated
+   `sha` (7 to 39 hex digits, as Inspect logs record `git rev-parse --short` and `cosmos upload` takes it from
+   them) that starts exactly one of those commits is that commit, and the run keeps its full sha. `pr` and `branch`
    come from GitHub (the PR's head branch, or `refs/heads/<branch>`; null for a tag), not from the manifest:
    they replace an earlier upload's on the commit row (`pr` only when GitHub names one: a push does not say
    the commit is in no PR), and a CI run's `RunSummary` shows its own (`source.pr` and the stored manifest's
