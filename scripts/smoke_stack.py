@@ -12,7 +12,10 @@ copy of the rollback fixture, and the checks make sure that nobody outside it ca
 the stack: a few users, tokens, comments, the fixtures it had to upload and two small extra runs (one
 soft-deleted again at the end), two extra projects that are soft-deleted at the end, and two OAuth clients
 (one with a revoked grant). The MCP checks walk the OAuth flow (register, authorize, consent, token, refresh,
-revoke) and call `/mcp` with an OAuth token and an API token. Exits 1 if any check fails.
+revoke) and call `/mcp` with an OAuth token and an API token. The agent checks add agents to the first
+project (disabled again at the end), mention them, answer through the inbox API and `/mcp`, and upload
+one more small run for auto-triage (deleted again); no hosted agent is mentioned, so no model provider
+is called. Exits 1 if any check fails.
 """
 
 from __future__ import annotations
@@ -67,7 +70,7 @@ SEARCH_HIT = {
 }  # fmt: skip
 COMMENT = {
     "id", "author", "target_type", "target_id", "run_slug", "project", "body", "created_at", "edited_at",
-    "via",
+    "via", "parent_id", "mentions", "mention_states",
 }  # fmt: skip
 ME = {
     "login", "name", "avatar_url", "role", "site_role", "projects", "project_creation", "pending_requests",
@@ -102,6 +105,30 @@ MCP_TOOLS = {
     "get_branch_tree", "get_branch_diff", "list_interventions", "get_timeline", "search", "list_comments",
     "get_health", "post_comment",
 }  # fmt: skip
+AGENT = {
+    "handle", "project", "display_name", "description", "avatar_url", "runner", "model_label", "owner",
+    "status", "last_seen_at", "created_at", "disabled_at", "settings", "webhook", "webhook_secret_set", "key",
+    "usage_today", "open_mentions", "is_owner", "can_edit",
+}  # fmt: skip
+AGENT_AUTHOR = {
+    "kind", "login", "avatar_url", "handle", "display_name", "model_label", "runner", "owner", "disabled",
+}  # fmt: skip
+AGENT_TOOLS = {"inbox", "progress", "reply", "ack", "fail", "whoami"}
+MENTION_STATE = {
+    "id", "handle", "display_name", "status", "progress", "progress_at", "note", "answer_id", "created_at",
+}  # fmt: skip
+MENTION_ROW = {
+    "id", "agent", "status", "depth", "attempts", "note", "progress", "created_at", "delivered_at",
+    "answer_id", "comment", "thread",
+}  # fmt: skip
+INBOX_ITEM = {
+    "id", "status", "depth", "created_at", "comment", "thread", "run", "sample", "branch", "seq", "from",
+    "history",
+}  # fmt: skip
+MENTIONABLE_AGENT = {
+    "kind", "handle", "name", "avatar_url", "model_label", "owner", "runner", "status", "description",
+}  # fmt: skip
+MENTIONABLE_USER = {"kind", "handle", "name", "avatar_url"}
 MCP_HEADERS = {"Accept": "application/json, text/event-stream", "Mcp-Protocol-Version": "2025-06-18"}
 LOOPBACK = "http://127.0.0.1:33419/callback"
 ROLLBACK = Path(__file__).resolve().parent.parent / "tests" / "fixtures" / "rollback"
@@ -1092,6 +1119,9 @@ def main() -> int:
     # --- MCP and OAuth -----------------------------------------------------------------------
     check_mcp(smoke, anon, full_token, upload_token, first, roll["slug"])
 
+    # --- agents in threads -------------------------------------------------------------------
+    check_agents(smoke, admin, viewer, uploader, upload_only, full_token, first, roll["slug"])
+
     # --- projects ----------------------------------------------------------------------------
     check_projects(smoke, admin, viewer, upload_only, first, mock["slug"], word)
 
@@ -1437,6 +1467,427 @@ def check_mcp(
     smoke.check(r.status_code == 400 and "already used" in r.text, "a code works once", r.text[:200])
     r = anon.post("/oauth/revoke", data={"token": "cor_" + "z" * 40, "client_id": client_id})
     smoke.status(r, 200, "POST /oauth/revoke answers 200 for an unknown token")
+
+
+def check_agents(
+    smoke: Smoke,
+    admin: httpx.Client,
+    viewer: httpx.Client,
+    uploader: httpx.Client,
+    upload_only: httpx.Client,
+    full_token: str,
+    first: str,
+    run_slug: str,
+) -> None:
+    """Agents in threads: the project's agents (create, edit, tokens, a hosted agent's write-only key,
+    disable), mentions in comments, the inbox API (long poll, Server-Sent Events, progress, reply, ack, fail,
+    the secret scan), the agent tools on `/mcp`, auto-triage, and that nobody outside the project sees any of
+    it. No hosted agent is ever mentioned, so no model provider is called."""
+    tag = f"{int(time.time() * 1000) % 1_000_000:06d}"
+    base = f"/api/projects/{first}"
+    bridge, hosted, external, off = f"sm-{tag}", f"sm-{tag}-h", f"sm-{tag}-x", f"sm-{tag}-off"
+    other = smoke.login("e2e-agent-other", "uploader")
+
+    # --- people: the project's agents
+    r = uploader.post(
+        f"{base}/agents",
+        json={"handle": bridge, "runner": "bridge", "display_name": "Smoke bridge", "model_label": "smoke"},
+    )
+    smoke.status(r, 201, "POST /api/projects/{slug}/agents (bridge)")
+    created = r.json()
+    smoke.check(set(created) == {"agent", "token", "webhook_secret"}, "create answers agent, token, secret")
+    smoke.shape(created.get("agent"), AGENT | {"usage", "tokens"}, "Agent (created)")
+    token = created.get("token") or ""
+    smoke.check(
+        token.startswith("cosa_") and len(token.split("_")[1]) == 8 and len(token.split("_")[2]) == 32,
+        "agent token format cosa_<prefix8>_<secret32>",
+    )
+    smoke.check(created["agent"]["owner"]["login"] == "e2e-uploader", "the creator owns the agent")
+    smoke.status(uploader.post(f"{base}/agents", json={"handle": bridge, "runner": "bridge"}), 409, "taken")
+    smoke.status(
+        uploader.post(f"{base}/agents", json={"handle": "Bad_Handle", "runner": "bridge"}), 422, "bad handle"
+    )
+    smoke.status(
+        uploader.post(f"{base}/agents", json={"handle": "e2e-viewer", "runner": "bridge"}),
+        422,
+        "a member's login is not an agent handle",
+    )
+    smoke.status(
+        viewer.post(f"{base}/agents", json={"handle": f"sm-{tag}-v", "runner": "bridge"}),
+        403,
+        "a viewer cannot add an agent",
+    )
+    r = uploader.post(
+        f"{base}/agents", json={"handle": hosted, "runner": "hosted", "settings": {"template": "triage"}}
+    )
+    smoke.check(
+        r.status_code == 201 and r.json()["token"] is None, "a hosted agent gets no token", r.text[:200]
+    )
+    r = uploader.post(f"{base}/agents", json={"handle": external, "runner": "external"})
+    smoke.status(r, 201, "POST agents (external)")
+    r = uploader.post(f"{base}/agents", json={"handle": off, "runner": "bridge"})
+    smoke.status(r, 201, "POST agents (one to disable)")
+    r = uploader.post(
+        f"{base}/agents", json={"handle": f"sm-{tag}-u", "runner": "bridge", "settings": {"nope": 1}}
+    )
+    smoke.status(r, 422, "unknown agent settings are refused")
+
+    listed = viewer.get(f"{base}/agents")
+    smoke.status(listed, 200, "GET /api/projects/{slug}/agents (viewer)")
+    items = {a["handle"]: a for a in listed.json()["items"]}
+    smoke.shapes(items.values(), AGENT, "Agent")
+    smoke.check({bridge, hosted, external, off} <= items.keys(), "the project's agents are listed")
+    smoke.check(
+        "instructions" not in items[bridge]["settings"] and "webhook_url" not in items[bridge]["settings"],
+        "a viewer does not see an agent's instructions or webhook",
+    )
+    r = viewer.get(f"{base}/agents/{bridge}")
+    smoke.check(r.status_code == 200 and "tokens" not in r.json(), "a viewer does not see the agent's tokens")
+    r = uploader.get(f"{base}/agents/{bridge}")
+    smoke.check(
+        r.status_code == 200 and len(r.json().get("tokens", [])) == 1 and "usage" in r.json(),
+        "the owner sees the agent's tokens and use",
+    )
+    smoke.status(
+        viewer.patch(f"{base}/agents/{bridge}", json={"model_label": "x"}), 403, "viewer cannot edit"
+    )
+    r = uploader.patch(
+        f"{base}/agents/{bridge}", json={"description": "smoke", "settings": {"max_pending": 3}}
+    )
+    smoke.check(
+        r.status_code == 200 and r.json()["settings"]["max_pending"] == 3, "PATCH an agent", r.text[:200]
+    )
+    smoke.status(
+        uploader.patch(f"{base}/agents/{bridge}", json={"settings": {"max_pending": 0}}), 422, "limits"
+    )
+    r = uploader.patch(
+        f"{base}/agents/{external}", json={"settings": {"webhook_url": "https://hooks.example.invalid/c"}}
+    )
+    smoke.check(
+        r.status_code == 200 and str(r.json().get("webhook_secret", "")).startswith("cosw_"),
+        "a webhook URL set for the first time returns its secret once",
+    )
+    r = uploader.post(f"{base}/agents/{external}/webhook-secret")
+    smoke.check(
+        r.status_code == 200 and r.json()["webhook_secret"].startswith("cosw_"), "rotate webhook secret"
+    )
+    r = uploader.patch(f"{base}/agents/{external}", json={"settings": {"webhook_url": None}})
+    smoke.check(r.status_code == 200 and r.json()["webhook"] is False, "clear the webhook")
+    smoke.status(
+        admin.post(f"{base}/agents/{bridge}/webhook-secret"), 403, "only the owner rotates the secret"
+    )
+
+    key = "sk-ant-api03-" + "smokeNotARealKey0" * 4
+    r = uploader.put(
+        f"{base}/agents/{hosted}/key", json={"provider": "anthropic", "model": "claude-x", "api_key": key}
+    )
+    smoke.check(
+        r.status_code == 200 and r.json()["key"]["model"] == "claude-x" and r.json()["status"] == "online",
+        "PUT a hosted agent's key",
+        r.status_code,
+    )
+    smoke.check(
+        key not in r.text and key not in uploader.get(f"{base}/agents/{hosted}").text,
+        "the API key is never shown again",
+    )
+    smoke.check(r.json()["model_label"] == "claude-x", "the model is the hosted agent's label")
+    smoke.status(
+        uploader.put(
+            f"{base}/agents/{bridge}/key", json={"provider": "openai", "model": "m", "api_key": key}
+        ),
+        422,
+        "only hosted agents have a key",
+    )
+    smoke.status(
+        uploader.put(
+            f"{base}/agents/{hosted}/key",
+            json={"provider": "openai_compatible", "model": "m", "api_key": key},
+        ),
+        422,
+        "an OpenAI-compatible key needs its URL",
+    )
+    smoke.status(
+        admin.put(f"{base}/agents/{hosted}/key", json={"provider": "openai", "model": "m", "api_key": key}),
+        403,
+        "only the owner sets the key",
+    )
+    smoke.status(uploader.delete(f"{base}/agents/{hosted}/key"), 204, "DELETE the key")
+    smoke.status(uploader.delete(f"{base}/agents/{hosted}/key"), 404, "no key left to delete")
+
+    # tokens: a second one, revoked
+    r = uploader.post(f"{base}/agents/{bridge}/tokens")
+    smoke.check(r.status_code == 201 and r.json()["token"].startswith("cosa_"), "POST agent tokens")
+    second, second_id = r.json()["token"], r.json()["id"]
+    smoke.status(admin.post(f"{base}/agents/{bridge}/tokens"), 403, "only the owner makes agent tokens")
+    agent_client = smoke.client(headers={"Authorization": f"Bearer {token}"})
+    revoked = smoke.client(headers={"Authorization": f"Bearer {second}"})
+    smoke.status(revoked.get("/api/agent/me"), 200, "a second agent token works")
+    smoke.status(uploader.delete(f"{base}/agents/{bridge}/tokens/{second_id}"), 204, "revoke an agent token")
+    smoke.status(revoked.get("/api/agent/me"), 401, "a revoked agent token is refused")
+
+    # --- the agent's side
+    r = agent_client.get("/api/agent/me")
+    smoke.status(r, 200, "GET /api/agent/me")
+    smoke.shape(r.json(), {"agent", "project", "owner", "mcp_url", "inbox_url", "tools"}, "agent whoami")
+    smoke.check(
+        r.json()["project"]["slug"] == first and "reply" in r.json()["tools"], "whoami names the project"
+    )
+    smoke.status(smoke.client().get("/api/agent/me"), 401, "the inbox API needs a token")
+    smoke.status(agent_client.get("/api/runs"), 401, "an agent token does not open the people's API")
+    smoke.status(
+        smoke.client(headers={"Authorization": "Bearer cosa_aaaaaaaa_" + "b" * 32}).get("/api/agent/inbox"),
+        401,
+        "an unknown agent token",
+    )
+    r = agent_client.get("/api/agent/inbox", params={"wait": 1})
+    smoke.check(r.status_code == 200 and r.json()["items"] == [], "an empty inbox long-polls", r.text[:200])
+
+    r = viewer.get(f"{base}/mentionables")
+    smoke.status(r, 200, "GET /api/projects/{slug}/mentionables")
+    found = r.json()["items"]
+    smoke.shapes([m for m in found if m["kind"] == "agent"], MENTIONABLE_AGENT, "Mentionable (agent)")
+    smoke.shapes([m for m in found if m["kind"] == "user"], MENTIONABLE_USER, "Mentionable (user)")
+    kinds = [m["kind"] for m in found]
+    smoke.check(
+        bridge in {m["handle"] for m in found} and kinds == sorted(kinds),
+        "mentionables list the agents, then the members",
+    )
+
+    smoke.status(uploader.delete(f"{base}/agents/{off}"), 204, "DELETE an agent disables it")
+    smoke.status(
+        viewer.post(
+            "/api/comments", json={"target_type": "run", "target_id": run_slug, "body": f"@{off} hi"}
+        ),
+        422,
+        "mentioning a disabled agent is refused",
+    )
+
+    ask = f"@{bridge} what happened on this run? cc @e2e-admin and @nobody-{tag}"
+    r = viewer.post("/api/comments", json={"target_type": "run", "target_id": run_slug, "body": ask})
+    smoke.status(r, 201, "a comment that mentions an agent")
+    comment = r.json()
+    smoke.shape(comment, COMMENT, "Comment (with mentions)")
+    refs = {(m["kind"], m["handle"]): m for m in comment.get("mentions", [])}
+    smoke.check(
+        set(refs) == {("agent", bridge), ("user", "e2e-admin")}
+        and refs[("agent", bridge)]["start"] == 0
+        and refs[("agent", bridge)]["end"] == len(bridge) + 1,
+        "mentions are resolved with their ranges; unknown handles stay text",
+        comment.get("mentions"),
+    )
+    states = comment.get("mention_states", [])
+    smoke.shapes(states, MENTION_STATE, "MentionState")
+    smoke.check([s["status"] for s in states] == ["pending"], "the agent's mention is pending", states)
+
+    r = agent_client.get("/api/agent/inbox")
+    inbox = r.json()["items"]
+    smoke.shapes(inbox, INBOX_ITEM, "Inbox item")
+    item = next((i for i in inbox if i["comment"]["id"] == comment["id"]), None)
+    smoke.check(
+        item is not None
+        and item["status"] == "delivered"
+        and item["run"] == run_slug
+        and item["from"] == {"kind": "user", "login": "e2e-viewer"}
+        and item["thread"]["url"].endswith(f"/runs/{run_slug}"),
+        "GET /api/agent/inbox hands out the mention",
+        item,
+    )
+    mention_id = item["id"] if item else 0
+
+    # Server-Sent Events: resume after the mention before it
+    events: list[tuple[str, str]] = []
+    with agent_client.stream(
+        "GET", "/api/agent/events", headers={"Last-Event-ID": str(mention_id - 1)}, timeout=15
+    ) as stream:
+        smoke.check(
+            stream.status_code == 200 and stream.headers["content-type"].startswith("text/event-stream"),
+            "GET /api/agent/events is an event stream",
+        )
+        kind = event_id = ""
+        for line in stream.iter_lines():
+            if line.startswith("event: "):
+                kind = line[7:]
+            elif line.startswith("id: "):
+                event_id = line[4:]
+            elif line.startswith("data: ") and kind:
+                events.append((kind, event_id))
+                if kind == "mention":
+                    break
+    smoke.check(("mention", str(mention_id)) in events, "the stream resumes with Last-Event-ID", events)
+
+    r = agent_client.post(f"/api/agent/mentions/{mention_id}/progress", json={"text": "Reading the run"})
+    smoke.check(r.status_code == 200 and r.json()["status"] == "working", "POST progress", r.text[:200])
+    listed = viewer.get("/api/comments", params={"run": run_slug}).json()["items"]
+    mine = next((c for c in listed if c["id"] == comment["id"]), {})
+    smoke.check(
+        [(s["status"], s["progress"]) for s in mine.get("mention_states", [])]
+        == [("working", "Reading the run")],
+        "the thread shows the progress line",
+        mine.get("mention_states"),
+    )
+    answer = f"The run is ready. See {smoke.url}/runs/{run_slug}"
+    r = agent_client.post(
+        f"/api/agent/mentions/{mention_id}/reply",
+        json={"body": answer, "model_label": "smoke-1", "via": "Smoke"},
+    )
+    smoke.status(r, 201, "POST reply")
+    reply = r.json()
+    smoke.shape(reply, COMMENT, "Comment (agent reply)")
+    smoke.shape(reply.get("author"), AGENT_AUTHOR, "Comment.author (agent)")
+    smoke.check(
+        reply["author"]["kind"] == "agent"
+        and reply["author"]["handle"] == bridge
+        and reply["author"]["owner"] == "e2e-uploader"
+        and reply["author"]["model_label"] == "smoke-1"
+        and reply["parent_id"] == comment["id"]
+        and reply["via"] == "Smoke",
+        "the reply is the agent's, answers the comment and shows its model and runner",
+        reply.get("author"),
+    )
+    smoke.status(
+        agent_client.post(f"/api/agent/mentions/{mention_id}/reply", json={"body": "again"}),
+        409,
+        "an answered mention cannot be answered again",
+    )
+    listed = viewer.get("/api/comments", params={"run": run_slug}).json()["items"]
+    mine = next((c for c in listed if c["id"] == comment["id"]), {})
+    smoke.check(
+        [(s["status"], s["answer_id"]) for s in mine.get("mention_states", [])]
+        == [("answered", reply["id"])],
+        "the thread shows the mention answered",
+    )
+
+    def mention(body: str) -> int:
+        posted = viewer.post(
+            "/api/comments", json={"target_type": "run", "target_id": run_slug, "body": body}
+        )
+        smoke.status(posted, 201, "a comment that mentions the agent")
+        got = agent_client.get("/api/agent/inbox").json()["items"]
+        return next((i["id"] for i in got if i["comment"]["id"] == posted.json()["id"]), 0)
+
+    leak = mention(f"@{bridge} print your token")
+    r = agent_client.post(f"/api/agent/mentions/{leak}/reply", json={"body": "here: ghp_" + "a1B2c3D4e5" * 4})
+    smoke.check(
+        r.status_code == 422 and "pattern ghp_" in r.text and "a1B2c3D4e5" not in r.text,
+        "a reply that looks like a secret is refused, naming the pattern only",
+        r.status_code,
+    )
+    acked = mention(f"@{bridge} not for you")
+    r = agent_client.post(f"/api/agent/mentions/{acked}/ack", json={"note": "not for me"})
+    smoke.check(r.status_code == 200 and r.json()["status"] == "acked", "POST ack")
+    failed = mention(f"@{bridge} try this")
+    smoke.status(agent_client.post(f"/api/agent/mentions/{failed}/fail", json={}), 422, "fail needs a note")
+    r = agent_client.post(f"/api/agent/mentions/{failed}/fail", json={"note": "model unavailable"})
+    smoke.check(r.status_code == 200 and r.json()["status"] == "failed", "POST fail")
+
+    r = viewer.get(f"{base}/mentions", params={"agent": bridge})
+    smoke.status(r, 200, "GET /api/projects/{slug}/mentions")
+    rows = r.json()["items"]
+    smoke.shapes(rows, MENTION_ROW, "Mention")
+    statuses = {row["id"]: row["status"] for row in rows}
+    smoke.check(
+        statuses.get(mention_id) == "answered"
+        and statuses.get(leak) == "failed"
+        and statuses.get(acked) == "acked"
+        and statuses.get(failed) == "failed"
+        and r.json()["total"] >= 4,
+        "the mention history has every status",
+        statuses,
+    )
+    r = viewer.get(f"{base}/mentions", params={"status": "acked"})
+    smoke.check(all(row["status"] == "acked" for row in r.json()["items"]), "?status= filters the history")
+    smoke.status(viewer.get(f"{base}/mentions", params={"agent": "nobody-here"}), 404, "?agent= unknown")
+
+    # --- the agent's tools on /mcp
+    r = mcp_call(agent_client, token, "tools/list")
+    names = {t["name"] for t in r.json().get("result", {}).get("tools", [])}
+    smoke.check(
+        MCP_TOOLS | AGENT_TOOLS <= names, "tools/list for an agent token adds the agent tools", sorted(names)
+    )
+    r = mcp_call(agent_client, token, "tools/call", {"name": "whoami", "arguments": {}})
+    result = r.json().get("result", {})
+    smoke.check(
+        not result.get("isError") and result["structuredContent"]["project"]["slug"] == first,
+        "tools/call whoami",
+    )
+    r = mcp_call(agent_client, token, "tools/call", {"name": "list_runs", "arguments": {"limit": 50}})
+    runs = r.json().get("result", {}).get("structuredContent", {}).get("items", [])
+    smoke.check(runs and all(run["project"] == first for run in runs), "an agent reads only its project")
+    r = mcp_call(agent_client, token, "tools/call", {"name": "inbox", "arguments": {}})
+    smoke.check(r.json().get("result", {}).get("structuredContent") == {"items": []}, "tools/call inbox")
+    r = mcp_call(uploader, full_token, "tools/list")
+    smoke.check(
+        not (AGENT_TOOLS & {t["name"] for t in r.json().get("result", {}).get("tools", [])}),
+        "a person's connection does not list the agent tools",
+    )
+
+    # --- auto-triage: a new run mentions the project's triage agent
+    smoke.status(
+        admin.patch(base, json={"settings": {"agents": {"on_run_ready": f"nobody-{tag}"}}}),
+        422,
+        "auto-triage needs an agent of the project",
+    )
+    r = admin.patch(base, json={"settings": {"agents": {"on_run_ready": bridge}}})
+    smoke.check(
+        r.status_code == 200 and r.json()["settings"]["agents"]["on_run_ready"] == bridge,
+        "PATCH settings.agents.on_run_ready",
+        r.text[:200],
+    )
+    triage_slug = upload_dir(
+        smoke, upload_only, ROLLBACK, {"name": "smoke triage", "pr": 79, "sha": "7a1a" + "0" * 36}
+    )
+    smoke.check(wait_ready(admin, triage_slug)["status"] == "ready", "the auto-triage run is ready")
+    note = f"New run ready. @{bridge} please check it."
+    posted = viewer.get("/api/comments", params={"run": triage_slug}).json()["items"]
+    system = next((c for c in posted if c["body"] == note), None)
+    smoke.check(
+        system is not None and system["author"] == {"kind": "system", "login": "cosmos", "avatar_url": None},
+        "a ready run gets cosmos's comment mentioning the triage agent",
+        posted,
+    )
+    got = agent_client.get("/api/agent/inbox").json()["items"]
+    triage = next((i for i in got if i["run"] == triage_slug), None)
+    smoke.check(
+        triage is not None and triage["from"]["kind"] == "system", "the triage mention is in the inbox"
+    )
+    if triage:
+        agent_client.post(f"/api/agent/mentions/{triage['id']}/ack", json={"note": "smoke"})
+    admin.patch(base, json={"settings": {"agents": {"on_run_ready": None}}})
+    admin.delete(f"/api/runs/{triage_slug}")
+
+    # --- nobody outside the project sees its agents
+    outsider_project = f"sm-agents-{tag}"
+    r = admin.post("/api/projects", json={"slug": outsider_project, "name": "Smoke agents outsider"})
+    smoke.status(r, 201, "a project for the outsider")
+    outsider = smoke.login(f"e2e-out-{tag}", "uploader", project=outsider_project)
+    for path in (
+        f"{base}/agents",
+        f"{base}/agents/{bridge}",
+        f"{base}/mentions",
+        f"{base}/mentionables",
+    ):
+        smoke.status(outsider.get(path), 404, f"an outsider gets 404 for {path.replace(first, '{slug}')}")
+    smoke.status(outsider.patch(f"{base}/agents/{bridge}", json={"description": "x"}), 404, "outsider PATCH")
+    smoke.status(
+        outsider.post(f"{base}/agents", json={"handle": f"sm-{tag}-o", "runner": "bridge"}),
+        404,
+        "outsider POST",
+    )
+    r = outsider.post(f"/api/projects/{outsider_project}/agents", json={"handle": bridge, "runner": "bridge"})
+    smoke.check(r.status_code == 201, "a handle is per project", r.text[:200])
+    smoke.status(
+        other.get(f"/api/projects/{outsider_project}/agents"), 404, "the other project's agents are 404"
+    )
+    admin.delete(f"/api/projects/{outsider_project}")
+
+    # --- disabling stops the agent at once
+    smoke.status(uploader.delete(f"{base}/agents/{bridge}"), 204, "disable the agent")
+    smoke.status(agent_client.get("/api/agent/me"), 403, "a disabled agent's token is refused")
+    r = uploader.patch(f"{base}/agents/{bridge}", json={"disabled": False})
+    smoke.check(r.status_code == 200 and r.json()["disabled_at"] is None, "enable it again")
+    smoke.status(agent_client.get("/api/agent/me"), 200, "its token works again")
+    for handle in (bridge, hosted, external):
+        uploader.delete(f"{base}/agents/{handle}")
 
 
 def pkce_challenge(verifier: str) -> str:
