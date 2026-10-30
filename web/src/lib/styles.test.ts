@@ -1,7 +1,8 @@
 // The style rules of the v2 UI refresh (docs/ui.md), read from the source with node's fs.
 //
 // For now this runs in report mode: it prints how many places break each rule, per file, and fails only when a
-// literal colour appears outside tokens.css that is not in BASELINE below. Remove entries from BASELINE as the
+// literal colour appears outside tokens.css that is not in BASELINE below, or when web/package.json's
+// dependencies differ from the refresh base's (PACKAGES). Remove entries from BASELINE as the
 // refresh removes those colours; never add one. To print the current list: STYLES_BASELINE=1 npx vitest run
 // src/lib/styles.test.ts.
 import { readdirSync, readFileSync } from "node:fs";
@@ -11,6 +12,27 @@ import { describe, expect, it } from "vitest";
 
 const SRC = fileURLToPath(new URL("..", import.meta.url));
 const STYLES = join(SRC, "styles");
+
+/** web/package.json's dependencies at the refresh base (ee04e5f): the refresh adds none (docs/ui.md). */
+const PACKAGES = {
+  dependencies: {
+    "@tanstack/react-virtual": "3.13.12",
+    "@xyflow/react": "12.8.6",
+    "html-to-image": "1.11.11",
+    react: "18.3.1",
+    "react-dom": "18.3.1",
+    "react-router-dom": "6.30.6",
+  },
+  devDependencies: {
+    "@types/node": "22.18.0",
+    "@types/react": "18.3.31",
+    "@types/react-dom": "18.3.7",
+    "@vitejs/plugin-react": "4.7.0",
+    typescript: "5.9.3",
+    vite: "6.4.4",
+    vitest: "3.2.4",
+  },
+};
 
 /** The literal colours each file had when the rules came in (A0). A file may lose entries, never gain one. */
 const BASELINE: Record<string, string[]> = {
@@ -188,6 +210,11 @@ describe("style rules (report mode)", () => {
       }
     }
     expect(added, "use a token from tokens.css instead of a literal colour").toEqual([]);
+  });
+
+  it("adds no npm dependency", () => {
+    const pkg = JSON.parse(readFileSync(join(SRC, "..", "package.json"), "utf8"));
+    expect({ dependencies: pkg.dependencies, devDependencies: pkg.devDependencies }).toEqual(PACKAGES);
   });
 
   it("prints the counts", () => {
