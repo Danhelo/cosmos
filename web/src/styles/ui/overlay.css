@@ -272,4 +272,17 @@ dialog::backdrop {
     min-height: var(--h-touch-sm);
   }
 }
+/* touch screens: no keyboard hint ("Ctrl+Enter to save"); the actions take the footer, and a footer with
+   nothing else in it goes */
+@media (hover: none) and (pointer: coarse) {
+  .dialog-hint {
+    display: none;
+  }
+  .dialog-actions {
+    flex: 1 1 auto;
+  }
+  .dialog-foot:not(:has(.dialog-actions > *)) {
+    display: none;
+  }
+}
 }
