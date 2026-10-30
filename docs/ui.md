@@ -150,8 +150,11 @@ What the kit adds for pages:
   for a tag's dot elsewhere.
 - **Overlays**: Dialog, Sheet and ConfirmDialog are raised (radius 10, `--shadow-overlay`) over the `--scrim`;
   under 720px every dialog is a bottom sheet with a sticky footer of 40px buttons. A Sheet is 680 wide and
-  bottom-anchored on larger screens. On touch screens a dialog's keyboard hint ("Ctrl+Enter to save") is
-  hidden and the actions take the footer.
+  bottom-anchored on larger screens. The footer's `hint` is a keyboard hint ("Ctrl+Enter to save") or the
+  footer action's status or error, next to the button that caused it (on a phone the sheet's sticky footer is
+  where the person looks after pressing it). On touch screens a keyboard hint is hidden and the actions take
+  the footer; a hint that holds `role="alert"`, `role="status"` or `.error-text` stays, so give an error one of
+  them. A hint too long to sit beside the actions gets its own row above them.
 - **Menus**: when a Popover's panel holds a `role="menu"`, opening it moves focus to the first item (Escape
   returns it to the button); with `menu` (OverflowMenu passes it) ArrowDown and ArrowUp on the button open it
   at the first and the last item.

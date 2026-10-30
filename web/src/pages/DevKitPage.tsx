@@ -117,7 +117,7 @@ function Kit() {
   const [starred, setStarred] = useState(true);
   const [offset, setOffset] = useState(50);
   const [filters, setFilters] = useState<string[]>(["op: rewrite_message", "outcome: rejected"]);
-  const [dialog, setDialog] = useState<"dialog" | "sheet" | "confirm" | null>(null);
+  const [dialog, setDialog] = useState<"dialog" | "error" | "sheet" | "confirm" | null>(null);
   return (
     <div className="page devkit">
       <PageHeader
@@ -654,6 +654,7 @@ function Kit() {
       <Section title="Dialog, Sheet, ConfirmDialog, Toast" note="one overlay system: raised, radius 10, the scrim behind">
         <div className="devkit-row">
           <Button onClick={() => setDialog("dialog")}>Open dialog</Button>
+          <Button onClick={() => setDialog("error")}>Dialog with an error</Button>
           <Button onClick={() => setDialog("sheet")}>Open sheet</Button>
           <Button variant="danger-ghost" icon="trash" onClick={() => setDialog("confirm")}>
             Delete…
@@ -669,12 +670,20 @@ function Kit() {
           <Button onClick={() => toast({ message: "Saved as “regressions”", action: { label: "Undo", onClick: () => undefined } })}>Toast</Button>
         </div>
         <Dialog
-          open={dialog === "dialog"}
+          open={dialog === "dialog" || dialog === "error"}
           onClose={() => setDialog(null)}
           title="Share this sample"
           subtitle="Anyone with the link can read it until it expires."
           icon="share"
-          hint="Ctrl+Enter to save"
+          hint={
+            dialog === "error" ? (
+              <span className="error-text" role="alert">
+                The note contains what looks like a GitHub token. Remove it and try again.
+              </span>
+            ) : (
+              "Ctrl+Enter to save"
+            )
+          }
           footer={
             <>
               <Button variant="ghost" onClick={() => setDialog(null)}>

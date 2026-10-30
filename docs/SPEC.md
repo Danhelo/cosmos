@@ -2793,7 +2793,8 @@ Step A1 sets the final look of the tokens and the kit ([`ui.md`](ui.md), "Tokens
   least 40px on wide screens (a floor: a row of several lines grows only by its text), with row actions and
   stacked rows under 720px; tab strips that scroll sideways show a fade or a shade at the cut-off edge; the
   health bar stretches to its container (`wide` spans a panel, `compact` is 64px); every dialog is radius 10
-  over the scrim and a bottom sheet under 720px, with no keyboard hint on touch screens; opening a menu (the
+  over the scrim and a bottom sheet under 720px, with no keyboard hint on touch screens (an error or a status
+  in the footer stays, as an alert or a status); opening a menu (the
   "⋯" button) moves focus to its first item, and ArrowDown or ArrowUp on the button opens it; the filter bar
   becomes a "Filters (n)" button and a sheet under 720px.
 - **Server pages**: the share link's 404 page, the sign-in and access pages and the OAuth error page

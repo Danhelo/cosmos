@@ -227,10 +227,17 @@ dialog::backdrop {
 }
 .dialog-foot {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--s-8);
   padding: var(--s-12) var(--s-16);
   border-top: 1px solid var(--border);
+}
+/* the hint takes the room the actions leave; one too long to fit beside them (an error) gets its own row above
+   them, so the buttons never stack */
+.dialog-hint {
+  flex: 1 1 auto;
+  min-width: 0;
 }
 .dialog-actions {
   display: flex;
@@ -272,16 +279,16 @@ dialog::backdrop {
     min-height: var(--h-touch-sm);
   }
 }
-/* touch screens: no keyboard hint ("Ctrl+Enter to save"); the actions take the footer, and a footer with
-   nothing else in it goes */
+/* touch screens: a keyboard hint ("Ctrl+Enter to save") goes and the actions take the footer. A hint that holds
+   an alert or a status (a send error, "Saving…") stays, and a footer goes only when nothing is left in it. */
 @media (hover: none) and (pointer: coarse) {
-  .dialog-hint {
+  .dialog-hint:not(:has([role=alert], [role=status], .error-text)) {
     display: none;
   }
   .dialog-actions {
     flex: 1 1 auto;
   }
-  .dialog-foot:not(:has(.dialog-actions > *)) {
+  .dialog-foot:not(:has(.dialog-actions > *, .dialog-hint [role=alert], .dialog-hint [role=status], .dialog-hint .error-text)) {
     display: none;
   }
 }
