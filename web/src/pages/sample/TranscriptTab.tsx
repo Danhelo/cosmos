@@ -517,10 +517,10 @@ export function TranscriptTab({ sample }: { sample: SampleDetail }) {
   // Highlights: every one of the sample (proposals too), marked on the messages of this view. A shared
   // page has none: share links never carry highlights, and nobody there can make one.
   const highlights = useAsync(
-    () => (share ? Promise.resolve({ items: [] as Highlight[], total: 0 }) : api.highlights({ sample: sample.id, confirmed: "any", limit: 500 })),
-    [sample.id, share],
+    () => (writes ? api.highlights({ sample: sample.id, confirmed: "any", limit: 500 }) : Promise.resolve({ items: [] as Highlight[], total: 0 })),
+    [sample.id, writes],
   );
-  const tags = useProjectTags(share ? undefined : sample.project, highlights.data?.total);
+  const tags = useProjectTags(writes ? sample.project : undefined, highlights.data?.total);
   const marks = useMemo(
     () => marksBySeq(highlights.data?.items ?? [], branchKey, kind, agent, [...bySeq.keys()]),
     [highlights.data, branchKey, kind, agent, bySeq],

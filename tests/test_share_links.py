@@ -539,6 +539,55 @@ def test_share_tokens_are_no_credential(world: World):
     ok(shared(world, made["token"]))
 
 
+def test_shared_pages_carry_no_highlights_or_notifications(world: World):
+    """Highlights, notifications, saved searches and tag vocabularies are members' own (docs/specs/08-researcher-ux.md):
+    no shared endpoint returns them, and a share token opens none of their endpoints."""
+    made = world.anna.post(
+        "/api/highlights",
+        json={
+            "sample_id": world.sample,
+            "branch_key": "branch-0",
+            "seq_from": 0,
+            "tags": ["shared-check"],
+            "note": "a note only members read",
+        },
+    )
+    assert made.status_code == 201, made.text
+    try:
+        link = world.share(target_type="run", target_id=world.run, include_comments=True, include_files=True)
+        token = link["token"]
+        paths = [
+            "",
+            f"/runs/{world.run}",
+            f"/samples/{world.sample}",
+            f"/samples/{world.sample}/branches/branch-0/messages",
+            f"/samples/{world.sample}/branches/branch-1/messages",
+            f"/samples/{world.sample}/branches/branch-0/events",
+            f"/samples/{world.sample}/timelines",
+            f"/samples/{world.sample}/diff",
+            f"/samples/{world.sample}/store",
+        ]
+        for path in paths:
+            body = shared(world, token, path).text
+            assert "shared-check" not in body and "a note only members read" not in body, path
+        assert "shared-check" not in shared(world, token, "/comments", sample=world.sample).text
+        for path in ("/highlights", "/notifications", "/saved-searches", "/projects/default/tags"):
+            assert shared(world, token, path).status_code in (404, 405), path
+        bearer = {"Authorization": f"Bearer {token}"}
+        for path in (
+            "/api/highlights",
+            f"/api/highlights?sample={world.sample}&confirmed=any",
+            "/api/highlights/export",
+            "/api/projects/default/tags",
+            "/api/notifications",
+            "/api/notifications/prefs",
+            "/api/saved-searches",
+        ):
+            assert world.anon.get(path, headers=bearer).status_code == 401, path
+    finally:
+        world.anna.delete(f"/api/highlights/{made.json()['id']}")
+
+
 def test_sample_link_reaches_one_sample(world: World):
     token = world.share(target_type="sample", target_id=str(world.sample))["token"]
     info = ok(shared(world, token))
