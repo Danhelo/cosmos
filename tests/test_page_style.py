@@ -34,9 +34,9 @@ def _hex(value: str) -> str:
 
 def _fetches(page: str) -> list[str]:
     """Whatever in `page` would make a browser fetch something, or run something."""
-    found = re.findall(r"""(?:src|srcset)\s*=\s*["'][^"']*""", page, re.I)
-    found += re.findall(r"""href\s*=\s*["'](?:[a-z][a-z0-9+.-]*:|//)[^"']*""", page, re.I)
-    found += re.findall(r"url\(|@import|<script|<link|<img|<iframe", page, re.I)
+    found = re.findall(r"""(?:src|srcset)\s*=\s*["'][^"']*""", page, re.IGNORECASE)
+    found += re.findall(r"""href\s*=\s*["'](?:[a-z][a-z0-9+.-]*:|//)[^"']*""", page, re.IGNORECASE)
+    found += re.findall(r"url\(|@import|<script|<link|<img|<iframe", page, re.IGNORECASE)
     return found
 
 
@@ -62,7 +62,9 @@ def test_auth_pages_have_the_brand_and_fetch_nothing():
     text = page.body.decode()
     assert page.headers["content-security-policy"] == PAGE_CSP
     assert page_style.BRAND_SVG in text
-    assert "<h1>Can&#x27;t &lt;sign&gt; in</h1>" in text and "<title>Can&#x27;t &lt;sign&gt; in · cosmos" in text
+    assert (
+        "<h1>Can&#x27;t &lt;sign&gt; in</h1>" in text and "<title>Can&#x27;t &lt;sign&gt; in · cosmos" in text
+    )
     assert "<p>Body <code>x</code></p>" in text
     assert _fetches(text) == []
 
