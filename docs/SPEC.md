@@ -2839,6 +2839,7 @@ Step C1 (the sample page and its transcript; no API change):
   overlay ends with three short hints: typing (Ctrl+Enter saves), @-mentions, and Send feedback in the Help
   (?) menu. A comment's head stays on one line, in a reply in the rail too: an agent's handle, a "via" chip and
   "(edited)" are cut with an ellipsis first, then a long name, down to a few letters; the time and Delete
-  keep their size.
+  keep their size. An agent's comment and a reply carry the "via" badge on their second line (model, owner,
+  what it answers) instead.
 - On a 390×844 phone the transcript (its first row: a message, or an auditor event before the first message)
   starts within 520px of the top of the sample page and of the shared page.

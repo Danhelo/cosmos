@@ -190,7 +190,7 @@
   border-left: 2px solid var(--tag-violet-edge);
   padding-left: 10px;
 }
-/* an agent's model and owner, and what a reply answers */
+/* an agent's model and owner, and what a reply answers (and the "via" badge, there instead of the head) */
 .comment-meta {
   margin: 1px 0 0;
   overflow-wrap: anywhere;
