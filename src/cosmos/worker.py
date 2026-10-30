@@ -65,8 +65,9 @@ DELETE_GRACE = timedelta(days=30)
 """Soft-deleted runs and projects are purged for good after this long."""
 ORPHAN_BLOB_GRACE = timedelta(days=1)
 REINDEXABLE = ("queued", "parsing", "ready", "failed")
-AGENTS_JOIN_SECONDS = 30.0
-"""How long a stopping worker waits for the agents' thread to finish its job."""
+AGENTS_JOIN_SECONDS = 20.0
+"""How long a stopping worker waits for the agents' thread to finish its job before it puts the job back in the
+queue and exits; under the compose file's `stop_grace_period` (30 s), so it happens before a SIGKILL."""
 MAX_ERROR = 10_000
 MAIL_EVERY = timedelta(minutes=1)
 """How often the worker sends due notification emails (when COSMOS_SMTP_URL and COSMOS_MAIL_FROM are set)."""
@@ -356,7 +357,7 @@ def run_worker(
     """Process jobs (parse, GitHub and health) until stopped (SIGTERM/SIGINT or `stop`), or with `once` until
     the queue is empty, and the agents' jobs on a thread of their own (with `once`, after the other jobs).
     Returns the number of jobs processed."""
-    from cosmos.agents.jobs import run_agents
+    from cosmos.agents.jobs import InFlight, run_agents
 
     check_credentials(settings)
     quiet_http_clients()  # httpx logs each URL at INFO, chat webhooks' (their secret) too
@@ -373,11 +374,12 @@ def run_worker(
     last_mail: datetime | None = None
     with _sessions(settings) as sessions:
         agents = None
+        in_flight = InFlight()
         if not once:
             agents = threading.Thread(
                 target=run_agents,
                 args=(settings, sessions, store, stop),
-                kwargs={"poll_interval": poll_interval},
+                kwargs={"poll_interval": poll_interval, "in_flight": in_flight},
                 name="cosmos-agents",
                 daemon=True,
             )
@@ -435,7 +437,15 @@ def run_worker(
         if once:
             processed += run_agents(settings, sessions, store, stop, once=True)
         elif agents is not None:
-            agents.join(timeout=AGENTS_JOIN_SECONDS)  # a model call in flight is abandoned; its job requeued
+            agents.join(timeout=AGENTS_JOIN_SECONDS)
+            # a model call or webhook still in flight is abandoned: its job goes back to the queue now for the
+            # next worker (the mention stays open), not after STALE_AFTER as a vanished worker's would
+            if agents.is_alive() and (job_id := in_flight.job_id) is not None:
+                with sessions() as db:
+                    if jobs.release(db, job_id):
+                        log.warning(
+                            "agent job %d was still running as the worker stopped: queued again", job_id
+                        )
     return processed
 
 

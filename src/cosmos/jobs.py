@@ -1,7 +1,7 @@
 """Postgres-backed job queue.
 
 `enqueue` joins the caller's transaction (commit it yourself, so the job appears atomically with the
-change that caused it). `claim`, `finish`, `fail` and `requeue_stale` commit, because queue state
+change that caused it). `claim`, `finish`, `fail`, `release` and `requeue_stale` commit, because queue state
 transitions must be durable and must release row locks immediately.
 """
 
@@ -95,6 +95,20 @@ def fail(
         job.run_after = func.now() + RETRY_AFTER * 10 ** max(job.attempts - 1, 0)
     db.commit()
     return requeue
+
+
+def release(db: Session, job_id: int) -> bool:
+    """Put back in the queue, due at once, a job its worker is leaving unfinished because it is stopping (a
+    deploy), without counting the attempt, so the next worker takes it up rather than `requeue_stale` half an
+    hour later. Only a job still `running`; returns whether it was."""
+    released = db.execute(
+        update(Job)
+        .where(Job.id == job_id, Job.status == "running")
+        .values(status="queued", run_after=None, attempts=func.greatest(Job.attempts - 1, 0))
+        .execution_options(synchronize_session=False)
+    ).rowcount
+    db.commit()
+    return bool(released)
 
 
 @dataclass

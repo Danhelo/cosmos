@@ -2636,7 +2636,12 @@ network included: every connection to the provider ends by the answer's deadline
 at most 4 MB of one model answer are read (more fails the call). Tool results
 are the registry's (each under 25,000 characters), a reply over 8,000 characters is cut, and the key is
 scrubbed from any provider error before it is stored. The reply's
-model label is the configured model. A stopping worker requeues the job.
+model label is the configured model. The answer is posted only if, once the model has answered, its mention is
+still open and its comment still there (read again under a row lock): an agent disabled, a comment deleted or
+the mention answered by another worker meanwhile gets no reply. A stopping worker requeues the job: between two
+model calls at once, and a call still in flight after 20 seconds (`AGENTS_JOIN_SECONDS`, under the compose
+file's 30 s `stop_grace_period`) is abandoned and its job put back in the queue, due at once and its attempt not
+counted, for the next worker; the mention stays open meanwhile.
 
 **Templates**: `cosmos/agents/templates/{triage,explain,diff,judge}.md` (`--template`, or a hosted agent's
 `settings.template`, default `explain`). A block `<!-- if tool:NAME -->…<!-- end if -->` is kept only when the

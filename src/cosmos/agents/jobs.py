@@ -26,6 +26,14 @@ SWEEP_EVERY = timedelta(minutes=1)
 """How often open mentions past AGENT_MENTION_HOURS are expired (inbox reads expire an agent's own too)."""
 
 
+class InFlight:
+    """The agent job the agents' thread is running (None between jobs), so a stopping worker that cannot wait
+    for it to end puts it back in the queue (`cosmos.worker.run_worker`)."""
+
+    def __init__(self) -> None:
+        self.job_id: int | None = None
+
+
 def sweep(db: Session, settings: Settings) -> int:
     """Expire every overdue mention. Commits; returns how many."""
     expired = mentions.expire_overdue(db, settings)
@@ -86,8 +94,10 @@ def run_agents(
     *,
     once: bool = False,
     poll_interval: float = 2.0,
+    in_flight: InFlight | None = None,
 ) -> int:
-    """Process agent jobs until `stop` is set (or, with `once`, until none is queued). Returns how many."""
+    """Process agent jobs until `stop` is set (or, with `once`, until none is queued). Returns how many. The
+    job being run is in `in_flight`."""
     processed = 0
     last_sweep: datetime | None = None
     while not stop.is_set():
@@ -106,7 +116,13 @@ def run_agents(
                     break
                 stop.wait(poll_interval)
                 continue
-            # the owner's access is re-checked with the App the first-run setup stored, as the API does
-            process(db, site_secrets.overlay(db, settings), store, job, stop=stop)
+            if in_flight is not None:
+                in_flight.job_id = job.id
+            try:
+                # the owner's access is re-checked with the App the first-run setup stored, as the API does
+                process(db, site_secrets.overlay(db, settings), store, job, stop=stop)
+            finally:
+                if in_flight is not None:
+                    in_flight.job_id = None
             processed += 1
     return processed

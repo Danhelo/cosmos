@@ -28,6 +28,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
+from cosmos import worker
 from cosmos.agents import hosted, prompt, service
 from cosmos.agents import jobs as agent_jobs
 from cosmos.auth import encrypt_token, utcnow
@@ -451,6 +452,78 @@ def test_a_stopping_worker_requeues_the_job(world: World):
     assert world.db.get(Job, job.id).status == "queued"  # type: ignore[union-attr]
     assert mention(world, mention_id).status in ("pending", "delivered", "working")
     assert fake.requests == []
+
+
+def test_a_worker_stopped_mid_call_puts_the_answer_back_at_once(
+    world: World, monkeypatch: pytest.MonkeyPatch
+):
+    """A worker told to stop (a deploy) while a hosted agent waits on its provider cannot wait for the answer:
+    its job goes back to the queue as the worker exits, not 30 minutes later as a vanished worker's would, so
+    the next worker answers the mention (which stayed open), and the abandoned call never posts twice."""
+    hosted_agent(world)
+    called, release = threading.Event(), threading.Event()
+
+    def slow(request: httpx.Request) -> httpx.Response:
+        called.set()
+        release.wait(30)
+        return httpx.Response(200, json=anthropic(text("The late answer of the stopped worker.")))
+
+    monkeypatch.setattr(service, "OUTBOUND_TRANSPORT", httpx.MockTransport(slow))
+    monkeypatch.setattr(worker, "AGENTS_JOIN_SECONDS", 0.5)
+    mention_id = ask(world, "@triage hello")
+    stop = threading.Event()
+    running = threading.Thread(
+        target=run_worker, args=(world.settings,), kwargs={"stop": stop, "poll_interval": 0.1}
+    )
+    running.start()
+    try:
+        assert called.wait(30)
+        stop.set()
+        running.join(30)
+        assert not running.is_alive()
+        world.db.expire_all()
+        job = world.db.scalar(select(Job).where(Job.mention_id == mention_id))
+        assert job is not None and (job.status, job.attempts, job.run_after) == ("queued", 0, None)
+        assert mention(world, mention_id).status == "working"
+
+        world.use_provider(Provider([anthropic(text("Answered by the next worker."))]))
+        assert run_worker(world.settings, once=True) == 1
+        assert mention(world, mention_id).status == "answered"
+    finally:
+        release.set()  # the abandoned call returns; its answer finds the mention answered
+        for thread_ in threading.enumerate():
+            if thread_.name == "cosmos-agents":
+                thread_.join(30)
+    replies = [c["body"] for c in thread(world) if c["author"]["kind"] == "agent"]
+    assert replies == ["Answered by the next worker."]
+
+
+def test_an_agent_disabled_or_a_comment_deleted_during_the_call_posts_nothing(world: World):
+    """The answer is checked against the mention and comment as they are once the model has answered, not as
+    the worker read them before the call: an agent disabled meanwhile (its mentions expired) or a comment
+    deleted meanwhile gets no reply."""
+    hosted_agent(world)
+    during: list[Callable[[], None]] = []
+
+    def provider(request: httpx.Request) -> httpx.Response:
+        during.pop(0)()  # what happens while the model thinks
+        return httpx.Response(200, json=anthropic(text("An answer that arrives too late.")))
+
+    world.use_provider(provider)  # type: ignore[arg-type]
+    mention_id = ask(world, "@triage hello")
+    during.append(lambda: world.uli.delete("/api/projects/default/agents/triage"))
+    run_worker(world.settings, once=True)
+    row = mention(world, mention_id)
+    assert row.status == "expired" and row.answered_comment_id is None
+
+    assert world.uli.patch("/api/projects/default/agents/triage", json={"disabled": False}).status_code == 200
+    mention_id = ask(world, "@triage hello again")
+    comment_id = world.db.scalar(select(Mention.comment_id).where(Mention.id == mention_id))
+    during.append(lambda: world.vera.delete(f"/api/comments/{comment_id}"))
+    run_worker(world.settings, once=True)
+    row = mention(world, mention_id)
+    assert row.status != "answered" and row.answered_comment_id is None
+    assert [c for c in thread(world) if c["author"]["kind"] == "agent"] == []
 
 
 def test_nothing_deleted_goes_to_the_provider(world: World):

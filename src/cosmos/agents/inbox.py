@@ -170,8 +170,12 @@ def take(
 
 
 def open_mention(db: Session, agent: Agent, mention_id: int) -> Mention:
-    """The agent's own mention, locked; 404 for anyone else's, 409 once it is finished."""
-    mention = db.get(Mention, mention_id, with_for_update=True)
+    """The agent's own mention, locked and read again; 404 for anyone else's, 409 once it is finished.
+
+    Read again: the hosted runner's session holds the mention from before its model call (sessions keep their
+    rows across commits), and a mention answered, expired or released meanwhile (its agent disabled, another
+    worker answering it) must not be answered a second time."""
+    mention = db.get(Mention, mention_id, with_for_update=True, populate_existing=True)
     if mention is None or mention.agent_id != agent.id:
         raise HTTPException(404, "mention not found")
     if mention.status not in OPEN_STATUSES:
@@ -230,8 +234,8 @@ def reply(
             return _fail_and_raise(
                 db, mention, 422, f"reply refused: it looked like it contained a secret (pattern {label})"
             )
-    comment = mention.comment
-    if comment.deleted_at is not None:
+    comment = db.get(Comment, mention.comment_id, populate_existing=True)  # deleted meanwhile?
+    if comment is None or comment.deleted_at is not None:
         return _fail_and_raise(db, mention, 409, "not answered: the comment was deleted")
     if label_text:  # shown on this reply already
         agent.model_label = label_text
