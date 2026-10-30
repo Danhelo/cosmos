@@ -293,6 +293,12 @@ mark.hl-mark {
 }
 
 /* the dialog that saves a highlight: its form (the kit's Dialog draws the dialog) */
+/* the dialog's subtitle: where the highlight is, wrapping between its parts only */
+.hl-place-part {
+  display: inline-block;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
 .hl-dialog-body {
   display: flex;
   flex-direction: column;

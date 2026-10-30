@@ -1,7 +1,7 @@
 // Highlights in the UI (docs/specs/08-researcher-ux.md "Highlights board"): tag chips and the tag box, the
 // highlight card the board and the transcript's side column share, and the dialog that saves or edits one.
 // Quotes, notes and tags are user text: rendered as text only.
-import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
+import { Fragment, useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { api, type Highlight, type HighlightCreate, type ProjectTag, type TagColor } from "../api";
 import { useAsync, useMe } from "../hooks";
@@ -285,6 +285,27 @@ function createBody({ sample_id, branch_key, seq_from, seq_to, quote, quote_star
   return { sample_id, branch_key, seq_from, seq_to, quote, quote_start, quote_end };
 }
 
+/** Where a highlight is ("release_team / l1 / epoch 1 · branch-1 #3"): each part kept whole, so a line wraps
+ * between the parts and never inside an identifier such as branch-1. */
+function PlaceLabel({ place }: { place: string }) {
+  const parts = place.split(" · ").map((part) => part.split(" / "));
+  return (
+    <span className="mono hl-place">
+      {parts.map((group, i) => (
+        <Fragment key={i}>
+          {i ? " · " : null}
+          {group.map((part, k) => (
+            <Fragment key={k}>
+              {k ? " / " : null}
+              <span className="hl-place-part">{part}</span>
+            </Fragment>
+          ))}
+        </Fragment>
+      ))}
+    </span>
+  );
+}
+
 /**
  * The modal that saves a new highlight (`draft`) or edits one (`editing`). Ctrl/Cmd+Enter saves, Escape
  * closes; focus goes back where it was.
@@ -332,7 +353,7 @@ export function HighlightDialog({ project, draft, editing, onClose, onSaved }: {
       open={done.open}
       onClose={() => done.close(null)}
       title={editing ? "Edit highlight" : "New highlight"}
-      subtitle={<span className="mono">{place}</span>}
+      subtitle={<PlaceLabel place={place} />}
       icon="highlighter"
       className="hl-dialog"
       hint={<span className="hide-sm">Ctrl+Enter to save</span>}

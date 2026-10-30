@@ -87,6 +87,14 @@ export function shareTargetLabel(type: ShareTarget, targetId: string): string {
   return `messages #${from}–#${to} on ${branch} of sample ${sample}`;
 }
 
+/** The Share dialog's title: what it shares, by kind ("Share this sample", "Share messages #3–#6"), never by a
+ * database id (the dialog's subtitle says where it is). */
+export function shareTitle(type: ShareTarget, targetId: string): string {
+  if (type !== "range") return `Share this ${type}`;
+  const [from, to] = (targetId.split(":")[2] ?? "").split("-");
+  return from === to ? `Share message #${from}` : `Share messages #${from}–#${to}`;
+}
+
 /** A link's target as a member's page: the run, the sample, the branch, the range's first message. */
 export function targetPath(link: { target_type: ShareTarget; target_id: string; run_slug: string }): string {
   if (link.target_type === "run") return `/runs/${encodeURIComponent(link.run_slug)}`;
