@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useMemo, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { api, type ProjectDetail, type RunDetail, type SampleDetail, type SampleSummary } from "../api";
+import { api, type RunDetail, type SampleDetail, type SampleSummary } from "../api";
 import { MetaBadge } from "../components/Badges";
 import { copyText } from "../components/CopyButton";
 import { HealthBadge } from "../components/Health";
@@ -84,18 +84,20 @@ export function SampleTags({ sample }: { sample: Pick<SampleDetail, "adapters" |
 }
 
 /** The run a sample belongs to, and its samples in the run grid's reading order (the project's grid when it
- * sets one). Null on a shared page that does not reach the run. */
+ * sets one). Null on a shared page, unless the link shares the whole run. */
 function useRunOrder(slug: string | undefined): { run: RunDetail | null; order: SampleSummary[] } {
   const reader = useReader();
   const share = useShare();
+  // a link to one sample or branch reaches nothing else of the run: asking would only be refused
+  const reachable = !share || share.info.target_type === "run";
   const state = useAsync(async () => {
-    if (!slug) return null;
+    if (!slug || !reachable) return null;
     const run = await reader.run(slug).catch(() => null);
     if (!run) return null;
-    // a shared page has no project settings: the run's own layout
-    const project: ProjectDetail | null = share ? null : await api.project(run.project).catch(() => null);
-    return { run, order: gridOrder(sampleGrid(run.samples, run.layout, project?.settings.grid)) };
-  }, [slug, reader, share]);
+    // a shared page reads the project's grid from its link, as the shared run page does
+    const grid = share ? share.info.project.grid : (await api.project(run.project).catch(() => null))?.settings.grid;
+    return { run, order: gridOrder(sampleGrid(run.samples, run.layout, grid)) };
+  }, [slug, reader, share, reachable]);
   return { run: state.data?.run ?? null, order: state.data?.order ?? [] };
 }
 
