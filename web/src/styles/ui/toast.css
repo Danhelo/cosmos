@@ -1,4 +1,5 @@
-/* Toasts (ToastProvider, useToast): an inverted surface at the bottom right, or bottom centre on phones. */
+/* Toasts (ToastProvider, useToast): an inverted surface (--fg fill, --bg text, 15:1) at the bottom right, or
+   bottom centre on phones; at most three, polite. */
 @layer ui {
 .toasts {
   position: fixed;

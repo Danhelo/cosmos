@@ -1,101 +1,154 @@
-/* Tabs (buttons and links), compact tabs and the segmented control. */
+/* Tabs (underline, as links or buttons), the old compact tabs, and the segmented control.
+
+   Tabs: 36 high, 13/500 --fg-2; the active one --fg with a 2px --accent-fg underline; counts are a neutral
+   small badge. On overflow the strip scrolls sideways behind an edge fade (Tabs sets data-overflow).
+   Segmented: only for view modes that exclude each other; a track with the active segment raised on it. */
 @layer ui {
-.segmented {
-  display: inline-flex;
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius);
-  overflow: hidden;
-}
-.segmented button {
-  border: 0;
-  background: var(--surface);
-  padding: 3px 10px;
-  font-size: 12.5px;
-  cursor: pointer;
-  min-height: 26px;
-}
-.segmented button + button {
-  border-left: 1px solid var(--border-strong);
-}
-.segmented button.active {
-  background: var(--surface-3);
-  font-weight: 600;
-}
 .tabs {
   display: flex;
-  gap: 2px;
+  gap: var(--s-4);
+  margin-bottom: var(--s-16);
   border-bottom: 1px solid var(--border);
-  margin-bottom: 14px;
   overflow-x: auto;
+  scrollbar-width: none;
 }
-.tabs button {
-  border: 0;
-  background: none;
-  padding: 8px 14px;
-  font-weight: 500;
-  color: var(--text-2);
-  cursor: pointer;
-  border-bottom: 2px solid transparent;
-  margin-bottom: -1px;
-  white-space: nowrap;
+.tabs::-webkit-scrollbar {
+  display: none;
 }
-.tabs button:hover {
-  color: var(--text);
+/* the edge fades: the strip hides what is cut off behind a gradient on that side */
+.tabs[data-overflow="end"] {
+  mask-image: linear-gradient(to right, var(--fg) calc(100% - 32px), transparent);
 }
-.tabs button.active {
-  color: var(--text);
-  border-bottom-color: var(--accent);
+.tabs[data-overflow="start"] {
+  mask-image: linear-gradient(to left, var(--fg) calc(100% - 32px), transparent);
 }
-.tab-count {
-  margin-left: 6px;
-  font-size: 11px;
-  background: var(--surface-3);
-  border-radius: 999px;
-  padding: 0 6px;
-  color: var(--muted);
+.tabs[data-overflow="both"] {
+  mask-image: linear-gradient(to right, transparent, var(--fg) 32px, var(--fg) calc(100% - 32px), transparent);
 }
+.tabs button,
 .tabs a {
   display: inline-flex;
   align-items: center;
-  padding: 8px 14px;
+  gap: var(--s-6);
+  min-height: var(--h-lg);
   margin-bottom: -1px;
+  padding: 0 var(--s-12);
+  border: 0;
   border-bottom: 2px solid transparent;
-  color: var(--text-2);
+  background: none;
+  color: var(--fg-2);
+  font-size: var(--text-13);
+  line-height: var(--lh-13);
   font-weight: 500;
   white-space: nowrap;
+  cursor: pointer;
 }
+.tabs button:hover,
 .tabs a:hover {
-  color: var(--text);
+  color: var(--fg);
   text-decoration: none;
 }
+.tabs button.active,
 .tabs a.active {
-  color: var(--text);
-  border-bottom-color: var(--accent);
+  color: var(--fg);
+  border-bottom-color: var(--accent-fg);
 }
-.tabs-compact {
-  margin: 8px 0 0;
-  border-bottom: 0;
-  gap: 4px;
+.tabs button:focus-visible,
+.tabs a:focus-visible {
+  outline-offset: -2px;
+  border-radius: var(--r-4) var(--r-4) 0 0;
 }
-.tabs-compact a {
-  padding: 4px 10px;
-  margin: 0;
-  border-bottom: 0;
-  border-radius: var(--radius);
-}
-.tabs-compact a.active {
+/* a count: a neutral small badge */
+.tab-count {
+  display: inline-block;
+  min-width: 18px;
+  height: 18px;
+  margin-left: var(--s-6);
+  padding: 0 var(--s-6);
+  border-radius: var(--r-full);
   background: var(--surface-3);
+  color: var(--fg-2);
+  font-size: var(--text-11);
+  line-height: 18px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+.tabs .tab-count {
+  margin-left: 0;
 }
 @media (max-width: 720px) {
+  .tabs button,
   .tabs a {
-    padding: 8px 9px;
+    padding: 0 var(--s-8);
   }
 }
-@media (max-width: 720px) {
-  /* five sample tabs fit a phone's width */
-  .tabs button {
-    padding: 8px 7px;
-    font-size: 13px;
+@media (hover: none) {
+  .tabs button,
+  .tabs a {
+    min-height: var(--h-touch);
+  }
+}
+
+/* the old compact tabs (a row of pills) */
+.tabs-compact {
+  margin: var(--s-8) 0 0;
+  border-bottom: 0;
+  gap: var(--s-4);
+}
+.tabs-compact a {
+  min-height: var(--h-md);
+  margin: 0;
+  padding: 0 var(--s-12);
+  border-bottom: 0;
+  border-radius: var(--r-6);
+}
+.tabs-compact a.active {
+  background: var(--surface-selected);
+  color: var(--fg);
+}
+
+/* ------------------------------------------------------------------ Segmented */
+
+.segmented {
+  display: inline-flex;
+  gap: var(--s-2);
+  padding: var(--s-2);
+  border-radius: var(--r-6);
+  background: var(--segment-track);
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+.segmented button {
+  min-height: 24px;
+  padding: 0 var(--s-8);
+  border: 0;
+  border-radius: var(--r-4);
+  background: transparent;
+  color: var(--fg-2);
+  font-size: var(--text-12);
+  line-height: var(--lh-12);
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.segmented button:hover:not(:disabled) {
+  color: var(--fg);
+}
+.segmented button.active {
+  background: var(--segment-thumb);
+  color: var(--fg);
+  box-shadow: var(--shadow-1);
+}
+.segmented button:disabled {
+  color: var(--fg-muted);
+  cursor: not-allowed;
+}
+.segmented button:focus-visible {
+  outline-offset: 0;
+}
+@media (hover: none) {
+  .segmented button {
+    min-height: 28px;
   }
 }
 }

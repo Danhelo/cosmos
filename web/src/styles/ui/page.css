@@ -1,63 +1,147 @@
-/* The page frame: widths, page heads, crumbs, side rails, facets. */
+/* The page frame: one centred container (--w-wide, a 20px gutter, 16 at 720 and below), reading pages capped at
+   --w-reading, a left rail of --w-nav; PageHeader and crumbs; side rails, SectionNav, FacetList, FilterBar. */
 @layer ui {
 .main {
   outline: none;
 }
 .page {
-  max-width: 1440px;
+  max-width: var(--w-wide);
   margin: 0 auto;
-  padding: 16px 20px 48px;
+  padding: var(--s-16) var(--s-20) var(--s-48);
 }
 .page-narrow {
-  max-width: 920px;
+  max-width: var(--w-reading);
 }
+/* a rail on the left (FacetList, SectionNav) and the content: titles start at 20 or 20 + 200 + 24 */
 .page-split {
   display: grid;
-  grid-template-columns: 232px minmax(0, 1fr);
-  gap: 20px;
+  grid-template-columns: var(--w-nav) minmax(0, 1fr);
+  gap: var(--s-24);
   align-items: start;
 }
+@media (max-width: 720px) {
+  .page {
+    padding: var(--s-12) var(--s-16) var(--s-48);
+  }
+  .page-split {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--s-16);
+  }
+}
+
+/* ------------------------------------------------------------------ PageHeader */
+
+/* crumbs, then the title row (h1 20/600, inline badges, a pin, at most two actions and an overflow menu), a
+   muted meta line, and an optional row of tabs */
 .page-head {
   display: flex;
   align-items: flex-end;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 8px 16px;
-  margin-bottom: 12px;
-}
-.page-head h1 .badge {
-  margin-left: 8px;
+  gap: var(--s-8) var(--s-16);
+  margin-bottom: var(--s-16);
 }
 .page-head h1 {
   overflow-wrap: anywhere; /* names wrap at their <wbr>s first (lib/wrap) */
 }
+.page-head h1 .badge {
+  margin-left: var(--s-8);
+}
+.page-head h1 .health-badge {
+  margin-left: var(--s-8);
+}
 .head-actions {
   display: flex;
-  gap: 6px;
+  align-items: center;
   flex-wrap: wrap;
+  gap: var(--s-8);
 }
+.head-sub {
+  margin: var(--s-4) 0 0;
+}
+.page-header-main {
+  min-width: 0;
+}
+.page-header-meta {
+  margin: var(--s-4) 0 0;
+  font-size: var(--text-13);
+  line-height: var(--lh-13);
+}
+.page-header-tabs {
+  flex-basis: 100%;
+  min-width: 0;
+}
+.page-header-tabs .tabs {
+  margin-bottom: 0;
+}
+
+/* crumbs: 12 muted, › between them, the last one the page itself */
 .crumbs {
-  margin: 0 0 3px;
-  font-size: 12px;
-  color: var(--muted);
+  margin: 0 0 var(--s-4);
+  font-size: var(--text-12);
+  line-height: var(--lh-12);
+  color: var(--fg-muted);
 }
+.crumbs a {
+  color: var(--fg-muted);
+}
+.crumbs a:hover {
+  color: var(--accent-fg);
+}
+.crumb-sep {
+  color: var(--fg-muted);
+}
+.crumb-project {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-4);
+  color: var(--fg-2);
+  font-weight: 500;
+  vertical-align: bottom;
+}
+.crumb-project .project-avatar {
+  width: 16px;
+  height: 16px;
+  border-radius: var(--r-4);
+  font-size: var(--text-11);
+}
+.page-narrow > .panel + .panel,
+.page-narrow > .notice + .panel {
+  margin-top: var(--s-16);
+}
+
+/* the badges under a run's or sample's title (adapters, layout, models) */
+.sample-tags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-4);
+  margin-top: var(--s-6);
+}
+.sample-tags .badge {
+  margin-left: 0;
+}
+
+/* ------------------------------------------------------------------ side rails */
 
 .sidebar {
   position: sticky;
-  top: calc(var(--topbar-h) + 16px);
-  max-height: calc(100vh - var(--topbar-h) - 32px);
+  top: calc(var(--topbar-h) + var(--s-16));
+  max-height: calc(100vh - var(--topbar-h) - var(--s-32));
   overflow: auto;
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: var(--s-16);
 }
+/* a micro label: 11/600 uppercase */
 .side-heading {
-  font-size: 11px;
+  margin: 0 0 var(--s-6) var(--s-8);
+  font-size: var(--text-11);
+  line-height: var(--lh-11);
   font-weight: 600;
   text-transform: uppercase;
-  letter-spacing: 0.06em;
-  color: var(--muted);
-  margin: 0 0 6px 8px;
+  letter-spacing: 0.04em;
+  color: var(--fg-muted);
 }
 .pick-list {
   list-style: none;
@@ -69,76 +153,63 @@
 }
 .pick-list button {
   width: 100%;
+  min-width: 0;
+  min-height: var(--h-md);
   display: flex;
   flex-direction: column;
   align-items: flex-start;
+  justify-content: center;
   gap: 1px;
-  text-align: left;
-  padding: 5px 8px;
+  padding: var(--s-4) var(--s-8);
   border: 0;
-  border-radius: var(--radius);
+  border-radius: var(--r-6);
   background: none;
+  color: var(--fg-2);
+  font-size: var(--text-13);
+  line-height: var(--lh-13);
+  text-align: left;
   cursor: pointer;
-  color: var(--text);
-  min-width: 0;
 }
 .pick-list button > * {
   max-width: 100%;
 }
 .pick-list button:hover {
-  background: var(--surface-3);
+  background: var(--surface-2);
+  color: var(--fg);
 }
+/* selected: the selection fill and an accent rail, never a ring */
 .pick-list button.active {
-  background: var(--info-bg);
+  background: var(--surface-selected);
+  color: var(--fg);
   box-shadow: inset 2px 0 0 var(--accent);
 }
 .facet-list button {
   flex-direction: row;
   align-items: center;
   justify-content: space-between;
+  gap: var(--s-8);
 }
 .facet-count {
-  font-family: var(--mono);
-  font-size: 11.5px;
-  color: var(--muted);
+  flex: none;
+  min-width: 20px;
+  padding: 0 var(--s-6);
+  border-radius: var(--r-full);
   background: var(--surface-3);
-  border-radius: 999px;
-  padding: 0 7px;
+  color: var(--fg-2);
+  font-size: var(--text-11);
+  line-height: 18px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
 }
-@media (max-width: 860px) {
-  .page-split {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .sidebar {
-    position: static;
-    max-height: none;
-  }
-  .sidebar .pick-list {
-    flex-direction: row;
-    flex-wrap: wrap;
-    gap: 4px;
-  }
-  .sidebar .pick-list button {
-    width: auto;
-    border: 1px solid var(--border);
-    background: var(--surface);
-    max-width: 260px;
-  }
-  .facets {
-    flex-direction: row;
-    flex-wrap: wrap;
-    gap: 10px 16px;
-  }
-}
-@media (max-width: 720px) {
-  .page {
-    padding: 12px 12px 40px;
-  }
+.facet-count-alert {
+  background: var(--notice-bg);
+  color: var(--notice-fg);
 }
 .facets {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: var(--s-16);
 }
 .facets-toggle > summary {
   list-style: none;
@@ -147,81 +218,40 @@
 .facets-toggle > summary::-webkit-details-marker {
   display: none;
 }
-@media (min-width: 861px) {
+@media (width > 720px) {
   .facets-toggle > summary {
     display: none;
   }
 }
-@media (max-width: 860px) {
-  .facets-toggle[open] > summary {
-    margin-bottom: 10px;
+@media (max-width: 720px) {
+  .sidebar {
+    position: static;
+    max-height: none;
+  }
+  .sidebar .pick-list {
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: var(--s-4);
+  }
+  .sidebar .pick-list button {
+    width: auto;
+    max-width: 260px;
+    border: 1px solid var(--border);
+    background: var(--surface);
   }
   .facets {
     flex-direction: row;
     flex-wrap: wrap;
-    gap: 10px 16px;
+    gap: var(--s-12) var(--s-16);
+  }
+  .facets-toggle[open] > summary {
+    margin-bottom: var(--s-12);
   }
 }
-.crumb-project {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  color: var(--text-2);
-  font-weight: 500;
-  vertical-align: bottom;
-}
-.crumb-project .project-avatar {
-  width: 16px;
-  height: 16px;
-  border-radius: 4px;
-  font-size: 9.5px;
-}
-.page-narrow > .panel + .panel,
-.page-narrow > .notice + .panel {
-  margin-top: 14px;
-}
 
-/* ------------------------------------------------------------------ Inspect runs: adapters, agents, panels, store */
+/* ------------------------------------------------------------------ SectionNav */
 
-/* Who read the run or sample: one badge per adapter, in run order. Amber stays the auditor's colour. */
-.sample-tags {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px;
-  margin-top: 6px;
-}
-.sample-tags .badge {
-  margin-left: 0;
-}
-.page-head h1 .health-badge {
-  margin-left: 4px;
-}
-
-/* ------------------------------------------------------------------ GitHub App */
-
-.head-sub {
-  margin: 4px 0 0;
-}
-
-/* ------------------------------------------------------------------ the kit's page parts (components/ui) */
-
-/* PageHeader: the crumbs, title and meta on the left, the actions on the right, the tabs on a row of their own */
-.page-header-main {
-  min-width: 0;
-}
-.page-header-meta {
-  margin: var(--s-4) 0 0;
-}
-.page-header-tabs {
-  flex-basis: 100%;
-  min-width: 0;
-}
-.page-header-tabs .tabs {
-  margin-bottom: 0;
-}
-
-/* SectionNav: a vertical list of sections in groups; under 720px the same items are a native select */
+/* a vertical list of sections in groups; under 720px the same items are a native select */
 .section-nav {
   display: flex;
   flex-direction: column;
@@ -277,15 +307,24 @@
   .section-nav-select {
     display: block;
     width: 100%;
+    min-height: var(--h-touch);
   }
 }
 
-/* FacetList: one section of values with counts, then the saved searches with their bell and remove buttons */
+/* ------------------------------------------------------------------ FacetList */
+
+/* one section of values with counts, then the saved searches with their bell and remove buttons */
 .facet-section {
   min-width: 0;
 }
 .facet-section > .side-heading ~ .side-heading {
   margin-top: var(--s-16);
+}
+.facet-value {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .facet-saved li {
   display: flex;
@@ -295,13 +334,57 @@
 .facet-saved li > button:first-child {
   flex: 1 1 auto;
 }
+.facet-saved .saved-bell,
+.facet-saved .saved-remove {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: var(--h-sm);
+  min-height: var(--h-sm);
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-6);
+  background: transparent;
+  color: var(--fg-muted);
+  cursor: pointer;
+}
+.facet-saved .saved-bell.on {
+  color: var(--accent-fg);
+}
+.facet-saved .saved-bell:hover,
+.facet-saved .saved-remove:hover {
+  background: var(--surface-2);
+  color: var(--fg);
+}
+@media (max-width: 720px) {
+  .facet-section .pick-list {
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: var(--s-4);
+  }
+  .facet-section .facet-list button {
+    width: auto;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    border-radius: var(--r-full);
+  }
+  .facet-section .facet-list button.active {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+    color: var(--accent-fg);
+    box-shadow: none;
+  }
+}
 
-/* FilterBar: the query and controls on one wrapping row, the active filters as removable chips below */
+/* ------------------------------------------------------------------ FilterBar */
+
+/* the query and up to four controls on one wrapping row, "More filters (n)", Clear; the active filters as
+   removable chips below; on phones the query and a "Filters (n)" button that opens a sheet */
 .filter-bar {
   display: flex;
   flex-direction: column;
   gap: var(--s-8);
-  margin-bottom: var(--s-12);
+  margin-bottom: var(--s-16);
   min-width: 0;
 }
 .filter-bar .filter-bar-row {
@@ -311,11 +394,58 @@
   display: inline-flex;
   align-items: center;
   gap: var(--s-4);
+  color: var(--fg-muted);
+  font-size: var(--text-12);
+  font-weight: 500;
+}
+.filter-bar-query {
+  flex: 1 1 220px;
+  min-width: 0;
+  max-width: 360px;
+}
+.filter-bar-query > input,
+.filter-bar-query input[type="search"] {
+  width: 100%;
+}
+.filter-bar-clear {
+  margin-left: auto;
+}
+.filter-bar-active {
+  align-items: center;
 }
 .filter-bar-more-body {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
   gap: var(--s-8);
+}
+.filter-bar-phone {
+  display: flex;
+  align-items: center;
+  gap: var(--s-8);
+}
+.filter-bar-phone .filter-bar-query {
+  max-width: none;
+}
+.filter-bar-sheet-body {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--s-12);
+}
+.filter-bar-sheet-body > * {
+  width: 100%;
+}
+.filter-bar-sheet-body select,
+.filter-bar-sheet-body input:not([type="checkbox"], [type="radio"]) {
+  width: 100%;
+  min-height: var(--h-touch);
+}
+.filter-bar-sheet-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-8);
+  padding-top: var(--s-12);
+  border-top: 1px solid var(--border);
 }
 }

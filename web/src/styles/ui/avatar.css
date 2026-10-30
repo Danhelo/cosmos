@@ -1,4 +1,6 @@
-/* User and project avatars, a person's name with avatar. */
+/* User and project avatars, and a person's name with their avatar. A user without a picture gets a neutral
+   initial; a project gets its initial on a hue derived from its slug (never amber or violet, which mean
+   authorship: components/Projects.tsx keeps the hue out of those ranges). */
 @layer ui {
 .user-menu img,
 .avatar-fallback {
@@ -9,13 +11,14 @@
 .avatar-fallback {
   display: inline-grid;
   place-items: center;
-  background: var(--violet-bg);
-  color: var(--violet-fg);
-  font-size: 11px;
-  font-weight: 700;
+  background: var(--surface-3);
+  color: var(--fg-2);
+  font-size: var(--text-11);
+  line-height: 1;
+  font-weight: 600;
 }
 
-/* avatars, role and request badges, storage */
+/* a project: its initial in a rounded square on its hue (the colours are set per element in tokens.css) */
 .project-avatar {
   --hue: 222;
   display: inline-grid;
@@ -23,31 +26,32 @@
   flex: none;
   width: 28px;
   height: 28px;
-  border-radius: 7px;
-  font-size: 13px;
-  font-weight: 700;
+  border-radius: var(--r-6);
+  background: var(--avatar-fill);
+  color: var(--avatar-ink);
+  box-shadow: inset 0 0 0 1px var(--avatar-line);
+  font-size: var(--text-13);
   line-height: 1;
-  color: hsl(var(--hue) 65% var(--avatar-fg));
-  background: hsl(var(--hue) 70% var(--avatar-bg));
-  box-shadow: inset 0 0 0 1px hsl(var(--hue) 45% var(--avatar-edge));
+  font-weight: 600;
   user-select: none;
 }
 .project-avatar-sm {
   width: 20px;
   height: 20px;
-  border-radius: 5px;
-  font-size: 11px;
+  border-radius: var(--r-4);
+  font-size: var(--text-11);
 }
 .project-avatar-lg {
   width: 40px;
   height: 40px;
-  border-radius: 10px;
-  font-size: 18px;
+  border-radius: var(--r-10);
+  font-size: var(--text-16);
 }
+
 .person {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--s-8);
   min-width: 0;
 }
 .person img,

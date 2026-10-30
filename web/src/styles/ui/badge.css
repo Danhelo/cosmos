@@ -1,56 +1,193 @@
-/* Badges: run, op and branch status, adapters and models, roles, requests, counts, health, feedback status, usage meters. */
+/* Badges (components/ui/Badge.tsx and the domain badges of components/Badges.tsx, Health.tsx, Projects.tsx):
+   status, op outcomes, branch statuses, metadata (framework, adapter, layout, model), roles, requests,
+   feedback statuses, counts, health, usage meters.
+
+   A badge is a pill (radius full: status and metadata; identity chips are square, ui/chip.css). Each tone sets
+   --tone-fg, --tone-bg, --tone-solid, --tone-on and --tone-edge; the variant picks how they are used:
+   soft (a status), outline (metadata and kinds) or solid (a count that needs action). */
 @layer ui {
 .badge {
+  --tone-fg: var(--neutral-fg);
+  --tone-bg: var(--neutral-bg);
+  --tone-solid: var(--neutral-solid);
+  --tone-on: var(--neutral-on-solid);
+  --tone-edge: var(--border-strong);
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 0 7px;
-  height: 19px;
-  border-radius: 999px;
-  font-size: 11.5px;
+  gap: var(--s-4);
+  height: 20px;
+  padding: 0 var(--s-8);
+  border-radius: var(--r-full);
+  background: var(--tone-bg);
+  color: var(--tone-fg);
+  font-size: var(--text-12);
+  line-height: var(--lh-12);
   font-weight: 500;
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
-  background: var(--surface-3);
-  color: var(--text-2);
   vertical-align: middle;
-  margin-left: 6px;
+  /* the old badge's gap to what precedes it; the kit's Badge has none (its parent sets the gap) */
+  margin-left: var(--s-6);
 }
-.badge:first-child {
+.badge:first-child,
+.badge.badge-sm,
+.badge.badge-md {
   margin-left: 0;
 }
-.run-ready,
-.outcome-applied {
-  background: var(--ok-bg);
-  color: var(--ok);
-}
-.run-failed,
-.outcome-rejected {
-  background: var(--danger-bg);
-  color: var(--danger);
-}
-.run-parsing,
-.run-queued,
-.run-uploading {
-  background: var(--info-bg);
-  color: var(--link);
-}
-.run-stalled {
-  background: var(--warn-bg);
-  color: var(--warn);
-}
-.off-seat {
-  background: var(--amber-bg);
-  color: var(--amber-fg);
-}
-.mock-badge {
-  background: var(--amber-bg);
-  color: var(--amber-fg);
-  font-weight: 600;
+.badge .icon {
+  flex: none;
 }
 
+/* tones (the kit's names, then the domain classes that mean the same) */
+.badge-info,
+.run-parsing,
+.run-queued,
+.run-uploading,
+.badge-new,
+.fb-status-new,
+.fb-status-planned {
+  --tone-fg: var(--info-fg);
+  --tone-bg: var(--info-bg);
+  --tone-solid: var(--info-solid);
+  --tone-on: var(--info-on-solid);
+  --tone-edge: color-mix(in srgb, var(--info-solid) 55%, transparent);
+}
+.badge-ok,
+.run-ready,
+.outcome-applied,
+.request-approved,
+.answer-badge,
+.fb-status-done {
+  --tone-fg: var(--ok-fg);
+  --tone-bg: var(--ok-bg);
+  --tone-solid: var(--ok-solid);
+  --tone-on: var(--ok-on-solid);
+  --tone-edge: color-mix(in srgb, var(--ok-solid) 55%, transparent);
+}
+.badge-notice,
+.badge-warn,
+.run-stalled,
+.request-pending,
+.limit-badge,
+.off-seat {
+  --tone-fg: var(--notice-fg);
+  --tone-bg: var(--notice-bg);
+  --tone-solid: var(--notice-solid);
+  --tone-on: var(--notice-on-solid);
+  --tone-edge: color-mix(in srgb, var(--notice-solid) 60%, transparent);
+}
+.badge-danger,
+.run-failed,
+.outcome-rejected,
+.request-declined {
+  --tone-fg: var(--danger-fg);
+  --tone-bg: var(--danger-bg);
+  --tone-solid: var(--danger-solid);
+  --tone-on: var(--danger-on-solid);
+  --tone-edge: color-mix(in srgb, var(--danger-solid) 55%, transparent);
+}
+
+/* variants */
+.badge-outline {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--tone-edge);
+}
+.badge-solid {
+  background: var(--tone-solid);
+  color: var(--tone-on);
+}
+
+/* sizes: md 20 (the default), sm 18 */
+.badge.badge-sm {
+  height: 18px;
+  padding: 0 var(--s-6);
+  font-size: var(--text-11);
+  line-height: var(--lh-11);
+}
+
+/* "new" counts: solid accent */
+.badge-new {
+  background: var(--tone-solid);
+  color: var(--tone-on);
+}
+
+/* op outcomes: rejected carries an x, so it never rests on colour */
+.badge.outcome-rejected::before {
+  content: "";
+  flex: none;
+  width: 8px;
+  height: 8px;
+  background: currentColor;
+  clip-path: polygon(20% 0, 50% 30%, 80% 0, 100% 20%, 70% 50%, 100% 80%, 80% 100%, 50% 70%, 20% 100%, 0 80%, 30% 50%, 0 20%);
+}
+.outcome-other {
+  --tone-fg: var(--fg-muted);
+}
+/* an op's event card (pages/transcript.css) takes the outcome's text colour from the same class */
+.outcome-applied:not(.badge),
+.outcome-rejected:not(.badge) {
+  color: var(--tone-fg);
+}
+
+/* off-seat: a health flag (notice) with its triangle */
+.badge.off-seat::before {
+  content: "";
+  flex: none;
+  width: 10px;
+  height: 9px;
+  background: var(--notice-solid);
+  clip-path: polygon(50% 0, 100% 100%, 0 100%);
+}
+
+/* metadata: framework, adapter, layout and model are neutral outline badges; nothing here is coloured */
+.adapter-badge,
+.layout-badge,
+.model-badge,
+.meta-badge,
+.mock-badge,
+.badge.fb-status-wontfix,
+.role-badge {
+  --tone-fg: var(--fg-2);
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+}
+.model-badge {
+  display: inline-block;
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: 20px;
+  font-family: var(--mono);
+  font-size: var(--text-11);
+}
+@media (max-width: 720px) {
+  .model-badge {
+    max-width: 180px;
+  }
+}
+/* roles: outline; admin is the strong one */
+.role-admin {
+  --tone-fg: var(--fg);
+  box-shadow: inset 0 0 0 1px var(--border-field);
+  font-weight: 600;
+}
+/* feedback statuses: new info soft, triaged neutral soft, planned info outline, done ok soft, won't fix
+   neutral outline */
+.badge.fb-status-planned {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--tone-edge);
+}
+/* the admin's status picker (pages/admin.css) reads the same variables */
+.fb-status-triaged,
+.fb-status-wontfix {
+  --tone-fg: var(--neutral-fg);
+  --tone-bg: var(--neutral-bg);
+}
+
+/* branch statuses as badges: a neutral pill with the status dot */
 [class*="branch-"].badge {
-  background: var(--surface-2);
-  color: var(--text);
+  --tone-fg: var(--fg);
+  --tone-bg: var(--surface-2);
   box-shadow: inset 0 0 0 1px var(--border);
 }
 [class*="branch-"].badge::before {
@@ -76,13 +213,14 @@
   background: var(--st-error);
 }
 
+/* status dots */
 .dot {
   display: inline-block;
   width: 8px;
   height: 8px;
+  margin-right: var(--s-4);
   border-radius: 50%;
   background: var(--st-unknown);
-  margin-right: 5px;
   vertical-align: 0;
 }
 .status-dot-completed {
@@ -100,163 +238,15 @@
 .status-dot-error {
   background: var(--st-error);
 }
-
-.counts {
-  font-family: var(--mono);
-  font-size: 12px;
-  display: inline-flex;
-  gap: 2px;
-}
-.count-applied {
-  color: var(--ok);
-}
-.count-rejected {
-  color: var(--danger);
-  font-weight: 600;
-}
-.badge-warn {
-  background: var(--warn-bg);
-  color: var(--warn);
-  margin-left: 6px;
-}
-.count-badge {
-  display: inline-grid;
-  place-items: center;
-  min-width: 18px;
-  height: 18px;
-  padding: 0 5px;
-  margin-left: 6px;
-  border-radius: 999px;
-  background: var(--accent);
-  color: var(--accent-text);
-  font-size: 11px;
-  font-weight: 700;
-  line-height: 1;
-  font-variant-numeric: tabular-nums;
-}
-.role-admin {
-  background: var(--violet-bg);
-  color: var(--violet-fg);
-}
-.role-uploader {
-  background: var(--info-bg);
-  color: var(--link);
-}
-.role-viewer {
-  background: var(--surface-3);
-  color: var(--text-2);
-}
-.request-pending {
-  background: var(--warn-bg);
-  color: var(--warn);
-}
-.request-approved {
-  background: var(--ok-bg);
-  color: var(--ok);
-}
-.request-declined {
-  background: var(--danger-bg);
-  color: var(--danger);
-}
-.usage {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  margin: 4px 0 10px;
-}
-.usage-compact {
-  gap: 3px;
-  margin: 0;
-  min-width: 140px;
-}
-.usage-track {
-  height: 8px;
-  border-radius: 999px;
-  background: var(--surface-3);
-  overflow: hidden;
-}
-.usage-compact .usage-track {
-  height: 6px;
-}
-.usage-fill {
-  height: 100%;
-  border-radius: 999px;
-}
-.usage-ok {
-  background: var(--st-completed);
-}
-.usage-warn {
-  background: var(--st-budget_exhausted);
-}
-.usage-danger {
-  background: var(--st-error);
-}
-.usage-label {
-  font-variant-numeric: tabular-nums;
-}
-.badge-new {
-  background: var(--accent);
-  color: var(--accent-text);
-}
-@media (max-width: 720px) {
-  .usage-compact {
-    min-width: 0;
-  }
-}
-.adapter-badge {
-  background: var(--surface-3);
-  color: var(--text-2);
-}
-.adapter-orbit {
-  background: var(--violet-bg);
-  color: var(--violet-fg);
-}
-.adapter-orbit_audit {
-  background: var(--amber-bg);
-  color: var(--amber-fg);
-}
-.adapter-inspect_swarm {
-  background: var(--info-bg);
-  color: var(--link);
-}
-.adapter-agents {
-  background: var(--muted-bg);
-  color: var(--muted-fg);
-  box-shadow: inset 0 0 0 1px var(--muted-edge);
-}
-.model-badge {
-  background: var(--surface);
-  box-shadow: inset 0 0 0 1px var(--border-strong);
-  color: var(--text);
-  max-width: 260px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  display: inline-block;
-  line-height: 19px;
-}
-.limit-badge {
-  background: var(--warn-bg);
-  color: var(--warn);
-}
-.layout-badge {
-  background: transparent;
-  box-shadow: inset 0 0 0 1px var(--border-strong);
-  color: var(--text-2);
-}
-.answer-badge {
-  background: var(--ok-bg);
-  color: var(--ok);
-  margin-left: 6px;
-}
 .status-dot {
   display: inline-block;
   flex: none;
   width: 7px;
   height: 7px;
+  margin-right: var(--s-4);
   border-radius: 50%;
   background: var(--st-unknown);
   vertical-align: 1px;
-  margin-right: 5px;
 }
 .status-ok {
   background: var(--st-completed);
@@ -271,145 +261,7 @@
   background: transparent;
   box-shadow: inset 0 0 0 1.5px var(--st-unknown);
 }
-@media (max-width: 720px) {
-  .model-badge {
-    max-width: 180px;
-  }
-}
 
-/* ------------------------------------------------------------------ run health (clean / notice / dirty) */
-
-/* each level has a shape (circle with a check, triangle, octagon with a cross), so it never rests on colour */
-.health-icon {
-  flex-shrink: 0;
-  vertical-align: -2px;
-}
-.health-icon-clean {
-  color: var(--st-completed);
-}
-.health-icon-notice {
-  color: var(--amber-edge);
-}
-.health-icon-dirty {
-  color: var(--st-error);
-}
-.health-glyph {
-  stroke: var(--surface);
-}
-.health-glyph-dot {
-  fill: var(--surface);
-}
-.badge.health-badge {
-  gap: 5px;
-  font-weight: 600;
-  padding: 0 8px 0 5px;
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 22%, transparent);
-}
-.badge.health-clean {
-  background: var(--ok-bg);
-  color: var(--ok);
-}
-.badge.health-notice {
-  background: var(--warn-bg);
-  color: var(--warn);
-}
-.badge.health-dirty {
-  background: var(--danger-bg);
-  color: var(--danger);
-}
-.badge.health-badge-lg {
-  height: 24px;
-  padding: 0 10px 0 6px;
-  font-size: 13px;
-  gap: 6px;
-}
-
-/* how many samples are clean, notice and dirty, as one bar */
-.health-bar {
-  display: inline-flex;
-  gap: 1px;
-  width: 64px;
-  height: 6px;
-  border-radius: 999px;
-  overflow: hidden;
-  background: var(--surface-3);
-  vertical-align: middle;
-  flex-shrink: 0;
-}
-.health-bar-wide {
-  width: 100%;
-  max-width: 560px;
-  height: 8px;
-}
-.health-seg {
-  min-width: 3px;
-}
-.health-seg-clean {
-  background: var(--st-completed);
-}
-.health-seg-notice {
-  background: var(--amber-edge);
-}
-.health-seg-dirty {
-  background: var(--st-error);
-}
-.health-counts {
-  font-size: 11.5px;
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-}
-.health-count-clean {
-  color: var(--ok);
-}
-.health-count-notice {
-  color: var(--warn);
-  font-weight: 600;
-}
-.health-count-dirty {
-  color: var(--danger);
-  font-weight: 600;
-}
-.fb-status-new {
-  --tone-fg: var(--link);
-  --tone-bg: var(--info-bg);
-}
-.fb-status-triaged {
-  --tone-fg: var(--violet-fg);
-  --tone-bg: var(--violet-bg);
-}
-.fb-status-planned {
-  --tone-fg: var(--amber-fg);
-  --tone-bg: var(--amber-bg);
-}
-.fb-status-done {
-  --tone-fg: var(--ok);
-  --tone-bg: var(--ok-bg);
-}
-.fb-status-wontfix {
-  --tone-fg: var(--muted-fg);
-  --tone-bg: var(--muted-bg);
-}
-.badge.fb-status {
-  color: var(--tone-fg);
-  background: var(--tone-bg);
-}
-.badge.fb-status-wontfix {
-  box-shadow: inset 0 0 0 1px var(--muted-edge);
-}
-
-/* ------------------------------------------------------------------ the kit's Badge and domain badges */
-
-/* The kit's Badge has no outer margin of its own (today's .badge has margin-left: 6px): the parent sets the
-   gap. Only the kit's Badge carries a size class, so no page changes. */
-.badge.badge-md,
-.badge.badge-sm {
-  margin-left: 0;
-}
-.badge.badge-sm {
-  height: 18px;
-  padding: 0 var(--s-6);
-  font-size: var(--text-11);
-}
 /* BranchStatus: a status dot and its label */
 .branch-status {
   display: inline-flex;
@@ -422,5 +274,177 @@
 }
 .branch-status .dot {
   margin-right: 0;
+}
+
+/* applied / rejected op counts */
+.counts {
+  display: inline-flex;
+  gap: var(--s-2);
+  font-size: var(--text-12);
+  font-variant-numeric: tabular-nums;
+}
+.count-applied {
+  color: var(--ok-fg);
+}
+.count-rejected {
+  color: var(--danger-fg);
+  font-weight: 600;
+}
+
+/* CountBadge: neutral (.tab-count, ui/tabs.css), or solid accent when it needs action */
+.count-badge {
+  display: inline-grid;
+  place-items: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 var(--s-6);
+  margin-left: var(--s-6);
+  border-radius: var(--r-full);
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: var(--text-11);
+  line-height: 1;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+/* storage against its quota */
+.usage {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-4);
+  margin: var(--s-4) 0 var(--s-12);
+}
+.usage-compact {
+  gap: var(--s-2);
+  margin: 0;
+  min-width: 140px;
+}
+.usage-track {
+  height: 8px;
+  border-radius: var(--r-full);
+  background: var(--surface-3);
+  overflow: hidden;
+}
+.usage-compact .usage-track {
+  height: 6px;
+}
+.usage-fill {
+  height: 100%;
+  border-radius: var(--r-full);
+}
+.usage-ok {
+  background: var(--ok-solid);
+}
+.usage-warn {
+  background: var(--notice-solid);
+}
+.usage-danger {
+  background: var(--danger-solid);
+}
+.usage-label {
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 720px) {
+  .usage-compact {
+    min-width: 0;
+  }
+}
+
+/* ------------------------------------------------------------------ run health (clean / notice / dirty) */
+
+/* each level has a shape (circle with a check, triangle, octagon with a cross), so it never rests on colour */
+.health-icon {
+  flex-shrink: 0;
+  vertical-align: -2px;
+}
+.health-icon-clean {
+  color: var(--health-clean);
+}
+.health-icon-notice {
+  color: var(--health-notice);
+}
+.health-icon-dirty {
+  color: var(--health-dirty);
+}
+.health-glyph {
+  stroke: var(--surface);
+}
+.health-glyph-dot {
+  fill: var(--surface);
+}
+/* HealthBadge: soft, with the glyph and the word */
+.badge.health-badge {
+  gap: var(--s-4);
+  padding: 0 var(--s-8) 0 var(--s-4);
+}
+.badge.health-clean {
+  --tone-fg: var(--ok-fg);
+  --tone-bg: var(--ok-bg);
+}
+.badge.health-notice {
+  --tone-fg: var(--notice-fg);
+  --tone-bg: var(--notice-bg);
+}
+.badge.health-dirty {
+  --tone-fg: var(--danger-fg);
+  --tone-bg: var(--danger-bg);
+}
+.badge.health-badge-lg {
+  height: 24px;
+  padding: 0 var(--s-12) 0 var(--s-6);
+  gap: var(--s-6);
+  font-size: var(--text-13);
+  line-height: var(--lh-13);
+}
+
+/* how many samples are clean, notice and dirty, as one bar: it fills its container; compact is 64px */
+.health-bar {
+  display: inline-flex;
+  flex: 1 0 64px;
+  gap: 1px;
+  width: 64px;
+  height: 6px;
+  border-radius: var(--r-full);
+  overflow: hidden;
+  background: var(--surface-3);
+  vertical-align: middle;
+}
+.health-bar-wide {
+  display: flex;
+  width: 100%;
+  height: 8px;
+}
+.health-bar-compact {
+  flex: none;
+  width: 64px;
+}
+.health-seg {
+  min-width: 3px;
+}
+.health-seg-clean {
+  background: var(--health-clean);
+}
+.health-seg-notice {
+  background: var(--health-notice);
+}
+.health-seg-dirty {
+  background: var(--health-dirty);
+}
+.health-counts {
+  font-size: var(--text-12);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.health-count-clean {
+  color: var(--ok-fg);
+}
+.health-count-notice {
+  color: var(--notice-fg);
+  font-weight: 600;
+}
+.health-count-dirty {
+  color: var(--danger-fg);
+  font-weight: 600;
 }
 }

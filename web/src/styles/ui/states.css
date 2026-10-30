@@ -1,14 +1,17 @@
-/* Loading skeletons, empty states, errors, notices and commands. */
+/* Loading skeletons, empty states, callouts (and the old notice and error boxes), commands. */
 @layer ui {
+/* ------------------------------------------------------------------ Skeleton */
+
+/* --surface-3 with a shimmer (static under reduced motion); widths come from classes, never inline styles */
 .loading {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 12px 0;
+  gap: var(--s-12);
+  padding: var(--s-12) 0;
 }
 .skeleton {
   height: 14px;
-  border-radius: 4px;
+  border-radius: var(--r-4);
   background: linear-gradient(90deg, var(--surface-3), var(--surface-2), var(--surface-3));
   background-size: 200% 100%;
   animation: shimmer 1.4s ease-in-out infinite;
@@ -26,174 +29,6 @@
     animation: none;
   }
 }
-.empty {
-  padding: 36px 16px;
-  text-align: center;
-  color: var(--muted);
-  background: var(--surface);
-  border: 1px dashed var(--border-strong);
-  border-radius: var(--radius);
-}
-.empty-title {
-  margin: 0 0 6px;
-  color: var(--text-2);
-  font-weight: 600;
-}
-.empty-body p {
-  margin: 4px 0;
-}
-.error-box {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px 10px;
-  padding: 10px 12px;
-  margin-bottom: 12px;
-  border-radius: var(--radius);
-  background: var(--danger-bg);
-  color: var(--danger);
-  border: 1px solid color-mix(in srgb, var(--danger) 30%, transparent);
-  overflow-wrap: anywhere;
-}
-.error-text {
-  color: var(--danger);
-  margin: 6px 0;
-  font-size: 12.5px;
-}
-.notice {
-  padding: 8px 12px;
-  margin-bottom: 12px;
-  border-radius: var(--radius);
-  background: var(--info-bg);
-  border: 1px solid var(--border);
-  font-size: 13px;
-}
-.notice-warn {
-  background: var(--warn-bg);
-  color: var(--warn);
-}
-.warn-text {
-  color: var(--warn);
-}
-
-/* ------------------------------------------------------------------ commands */
-
-.command {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: center;
-  gap: 4px 6px;
-  max-width: 100%;
-}
-.command code {
-  padding: 2px 6px;
-  line-height: 1.6;
-  overflow-wrap: normal;
-  color: var(--text);
-}
-
-/* ------------------------------------------------------------------ first-run setup (/setup) */
-
-.notice-ok {
-  background: var(--ok-bg);
-  color: var(--ok);
-}
-
-/* ------------------------------------------------------------------ the kit's Callout */
-
-/* The tone's look comes from today's classes (.notice, .notice-ok, .notice-warn, .error-box); these lay out
-   the icon, the title and the body. */
-.callout {
-  display: flex;
-  flex-wrap: nowrap;
-  align-items: flex-start;
-  gap: var(--s-8);
-  font-size: var(--text-13);
-  line-height: var(--lh-13);
-}
-.callout-icon {
-  flex: none;
-  margin-top: var(--s-2);
-}
-.callout-info .callout-icon {
-  color: var(--accent-fg);
-}
-.callout-ok .callout-icon {
-  color: var(--ok-fg);
-}
-.callout-notice .callout-icon {
-  color: var(--notice-fg);
-}
-.callout-danger .callout-icon {
-  color: var(--danger-fg);
-}
-.callout-body {
-  flex: 1 1 auto;
-  min-width: 0;
-}
-.callout-title {
-  display: block;
-  font-weight: 600;
-}
-.callout-body > p {
-  margin: var(--s-4) 0 0;
-}
-.callout-lg {
-  gap: var(--s-12);
-  padding: var(--s-12) var(--s-16);
-  font-size: var(--text-14);
-  line-height: var(--lh-14);
-}
-
-/* ------------------------------------------------------------------ the kit's EmptyState */
-
-/* An icon in a circle, a title, one muted line and an action. Dashed borders are for drop targets only. */
-.empty-state {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: var(--s-4);
-  border: 0;
-  background: transparent;
-}
-.empty-state-inline {
-  padding: var(--s-24);
-}
-.empty-state-page {
-  max-width: 480px;
-  margin: var(--s-48) auto;
-  padding: var(--s-48) var(--s-16);
-}
-.empty-state-icon {
-  display: inline-grid;
-  place-items: center;
-  width: 40px;
-  height: 40px;
-  margin-bottom: var(--s-8);
-  border-radius: 50%;
-  background: var(--surface-2);
-  color: var(--fg-muted);
-}
-.empty-state .empty-title {
-  margin: 0;
-  color: var(--fg);
-  font-size: var(--text-14);
-  line-height: var(--lh-14);
-}
-.empty-state .empty-body {
-  max-width: 48ch;
-  font-size: var(--text-13);
-  line-height: var(--lh-13);
-}
-.empty-state-action,
-.empty-state .command {
-  margin-top: var(--s-8);
-}
-
-/* ------------------------------------------------------------------ the kit's Skeleton */
-
-/* widths from classes (skeleton-w0..4), never from inline styles */
 .skeleton-w0 {
   width: 92%;
 }
@@ -223,6 +58,9 @@
   height: 32px;
   border-radius: 0;
 }
+.skeleton-table .skeleton:first-of-type {
+  border-radius: var(--r-6) var(--r-6) 0 0;
+}
 .skeleton-card {
   flex-direction: row;
   flex-wrap: wrap;
@@ -241,7 +79,190 @@
   height: 72px;
   border-radius: var(--r-6);
 }
-.skeleton-transcript .skeleton:nth-child(odd) {
+.skeleton-transcript .skeleton:nth-of-type(odd) {
   height: 48px;
+}
+
+/* ------------------------------------------------------------------ EmptyState */
+
+/* An icon in a circle, a title (14/600), one muted line (max 48ch) and an action. `inline` sits in a panel
+   (no border, p 24); `page` is centred (max 480, p 48). Dashed borders are for drop targets only. */
+.empty {
+  padding: var(--s-32) var(--s-16);
+  border: 1px solid var(--border);
+  border-radius: var(--r-6);
+  background: var(--surface);
+  color: var(--fg-muted);
+  text-align: center;
+  font-size: var(--text-13);
+  line-height: var(--lh-13);
+}
+.empty-title {
+  margin: 0 0 var(--s-6);
+  color: var(--fg);
+  font-size: var(--text-14);
+  line-height: var(--lh-14);
+  font-weight: 600;
+}
+.empty-body p {
+  margin: var(--s-4) 0;
+}
+.empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--s-4);
+}
+.empty-state-inline {
+  padding: var(--s-24);
+  border: 0;
+  background: transparent;
+}
+.empty-state-page {
+  max-width: 480px;
+  margin: var(--s-48) auto;
+  padding: var(--s-48) var(--s-16);
+  border: 0;
+  background: transparent;
+}
+.empty-state-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  margin-bottom: var(--s-8);
+  border-radius: 50%;
+  background: var(--surface-2);
+  color: var(--fg-muted);
+}
+.empty-state .empty-title {
+  margin: 0;
+}
+.empty-state .empty-body {
+  max-width: 48ch;
+}
+.empty-state .empty-body p {
+  margin: 0;
+}
+.empty-state-action,
+.empty-state .command {
+  margin-top: var(--s-12);
+}
+
+/* ------------------------------------------------------------------ Callout */
+
+/* A message in the flow of the page: a 16px icon, an optional 13/600 title and a 13 body on the tone's soft
+   fill, with an edge of its solid colour. The old .notice (info), .notice-ok, .notice-warn and .error-box
+   look the same. */
+.callout,
+.notice,
+.error-box {
+  --tone-solid: var(--info-solid);
+  --tone-bg: var(--info-bg);
+  --tone-fg: var(--info-fg);
+  margin-bottom: var(--s-12);
+  padding: var(--s-12) var(--s-16);
+  border: 1px solid color-mix(in srgb, var(--tone-solid) 30%, transparent);
+  border-radius: var(--r-6);
+  background: var(--tone-bg);
+  color: var(--fg);
+  font-size: var(--text-13);
+  line-height: var(--lh-13);
+  overflow-wrap: anywhere;
+}
+.callout-ok,
+.notice-ok {
+  --tone-solid: var(--ok-solid);
+  --tone-bg: var(--ok-bg);
+  --tone-fg: var(--ok-fg);
+}
+.callout-notice,
+.notice-warn {
+  --tone-solid: var(--notice-solid);
+  --tone-bg: var(--notice-bg);
+  --tone-fg: var(--notice-fg);
+}
+.callout-danger,
+.error-box {
+  --tone-solid: var(--danger-solid);
+  --tone-bg: var(--danger-bg);
+  --tone-fg: var(--danger-fg);
+}
+/* the old boxes keep their tone's text colour */
+.notice-ok,
+.notice-warn,
+.error-box {
+  color: var(--tone-fg);
+}
+.error-box {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-6) var(--s-12);
+}
+.error-box-icon {
+  color: var(--danger-solid);
+}
+.callout {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: flex-start;
+  gap: var(--s-8);
+}
+.callout-icon {
+  flex: none;
+  margin-top: 1px;
+  color: var(--tone-solid);
+}
+.callout-body {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.callout-title {
+  display: block;
+  color: var(--tone-fg);
+  font-weight: 600;
+}
+.callout-body > p {
+  margin: var(--s-4) 0 0;
+}
+.callout-body > :first-child {
+  margin-top: 0;
+}
+.callout-lg {
+  gap: var(--s-12);
+  padding: var(--s-16);
+  font-size: var(--text-14);
+  line-height: var(--lh-14);
+}
+.callout-lg .callout-title {
+  font-size: var(--text-16);
+  line-height: var(--lh-16);
+}
+
+.error-text {
+  margin: var(--s-6) 0;
+  color: var(--danger-fg);
+  font-size: var(--text-12);
+}
+.warn-text {
+  color: var(--notice-fg);
+}
+
+/* ------------------------------------------------------------------ commands */
+
+.command {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s-4) var(--s-6);
+  max-width: 100%;
+}
+.command code {
+  padding: var(--s-2) var(--s-6);
+  line-height: 1.6;
+  overflow-wrap: normal;
+  color: var(--fg);
 }
 }
