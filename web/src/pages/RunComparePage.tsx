@@ -383,7 +383,7 @@ function CompareBody({ cmp, base, onBase, changedOnly, onChangedOnly }: { cmp: C
   );
 }
 
-export function ComparePage() {
+export function RunComparePage() {
   const { slug = "" } = useParams();
   const [params, setParams] = useSearchParams();
   const base = params.get("base") || "auto";

@@ -190,7 +190,7 @@ function Result({ result, kind, agent, details }: { result: CompareResult; kind:
   );
 }
 
-export function CompareSamplesPage() {
+export function TranscriptComparePage() {
   const [params, setParams] = useSearchParams();
   const rawA = params.get("a") ?? "";
   const rawB = params.get("b") ?? "";
