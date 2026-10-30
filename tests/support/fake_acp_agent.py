@@ -16,6 +16,7 @@ requests. MODE:
 from __future__ import annotations
 
 import json
+import os
 import sys
 import time
 
@@ -25,9 +26,11 @@ record: dict = {"permissions": []}
 
 
 def save() -> None:
+    # Write then rename: the bridge may stop this process mid-write, and RECORD must stay whole.
     if RECORD:
-        with open(RECORD, "w") as fh:
+        with open(f"{RECORD}.tmp", "w") as fh:
             json.dump(record, fh)
+        os.replace(f"{RECORD}.tmp", RECORD)
 
 
 def send(message: dict) -> None:

@@ -40,6 +40,8 @@ REFUSED_KINDS = frozenset({"edit", "delete", "move", "execute", "fetch"})
 """Tool kinds whose permission requests are refused."""
 GRACE = 5.0
 """Seconds an agent gets to wind down after `session/cancel`."""
+EXIT_WAIT = 2.0
+"""Seconds an agent that has answered gets to exit on its own before it is stopped."""
 
 
 class _Closed(Exception):
@@ -249,6 +251,9 @@ class AcpRunner(Runner):
                 proc.stdin.close()
             except OSError:
                 pass
+        # An agent exits by itself once its stdin closes; give it a moment before stopping it.
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            proc.wait(timeout=EXIT_WAIT)
         _stop(proc)
         stop = result.get("stopReason")
         if stop == "refusal":

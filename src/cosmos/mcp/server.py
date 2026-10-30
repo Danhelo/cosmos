@@ -3,8 +3,8 @@
 Every request carries `Authorization: Bearer <token>` and is authenticated on its own (there is no MCP session
 to remember a caller): an OAuth access token cosmos issued for `{PUBLIC_URL}/mcp` (`coa_...`), a full-scope
 API token (`cos_...`) or an agent token (`cosa_...`, docs/specs/05-agents.md: the agent acts for its owner in
-its own project only, as a viewer, and also gets the agents' tools). Without one the answer is 401 with the `WWW-Authenticate` header that starts a
-client's OAuth flow. The token's user then goes through the same checks as on the REST API: disabled
+its own project only, as a viewer, and also gets the agents' tools). Without one the answer is 401 with the
+`WWW-Authenticate` header that starts a client's OAuth flow. The token's user then goes through the same checks as on the REST API: disabled
 accounts, the per-user rate limit (`count_request`) and the repo access re-check (`ensure_access`); each tool
 call loads the user's `Caller` (limited to a bound token's project) and runs `registry.call_tool`.
 

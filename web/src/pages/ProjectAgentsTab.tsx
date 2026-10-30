@@ -1,4 +1,4 @@
-import { useEffect, useId, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import {
   api,
@@ -19,6 +19,7 @@ import {
   compactCount,
   handleProblem,
   inboxCurl,
+  INSTALL_CLI,
   LIMITS,
   localPath,
   mcpConfig,
@@ -35,12 +36,12 @@ import {
 import { stateLine } from "../lib/mentions";
 import { formatDate, plural, timeAgo } from "../lib/format";
 
-function Snippet({ label, text, copy = true }: { label: string; text: string; copy?: boolean }) {
+function Snippet({ label, text }: { label: string; text: string }) {
   return (
     <div className="snippet">
       <div className="snippet-head">
         <span className="snippet-label">{label}</span>
-        {copy ? <CopyButton text={text} label="Copy" /> : null}
+        <CopyButton text={text} label="Copy" />
       </div>
       <pre className="snippet-body">
         <code>{text}</code>
@@ -70,8 +71,8 @@ function RunIt({ agent, token, origin }: { agent: ProjectAgent; token?: string; 
   if (agent.runner === "external") {
     return (
       <div className="run-it">
-        <Snippet label="MCP server (mcpServers JSON)" text={mcpConfig(origin, token)} copy={Boolean(token)} />
-        <Snippet label="or the inbox over REST" text={`${tokenLine(token)}\n${inboxCurl(origin)}`} copy={Boolean(token)} />
+        <Snippet label="MCP server (mcpServers JSON)" text={mcpConfig(origin, token)} />
+        <Snippet label="or the inbox over REST" text={`${tokenLine(token)}\n${inboxCurl(origin)}`} />
         <p className="small muted">
           Read the inbox (the <code>inbox</code> tool or <code>GET /api/agent/inbox</code>, a long poll with <code>?wait=</code>; or the event stream{" "}
           <code>/api/agent/events</code>), post <code>progress</code> while working, then <code>reply</code>, <code>ack</code> or <code>fail</code> each mention.
@@ -89,10 +90,10 @@ function RunIt({ agent, token, origin }: { agent: ProjectAgent; token?: string; 
           </button>
         ))}
       </div>
-      <Snippet label="in a terminal on your machine" text={`${tokenLine(token)}\n${runCommand(origin, agent.handle, preset, agent.settings.template)}`} copy={Boolean(token)} />
+      <Snippet label="in a terminal on your machine" text={`${tokenLine(token)}\n${runCommand(origin, agent.handle, preset, agent.settings.template)}`} />
       <p className="small muted">
-        {chosen.note} It wakes once per mention in an empty folder, sees only cosmos's tools for this project, and posts its answer here. Install the CLI with{" "}
-        <code>pip install cosmos-evals</code> (or <code>uv tool install cosmos-evals</code>).
+        {chosen.note} It wakes once per mention in an empty folder, sees only cosmos's tools for this project, and posts its answer here. Without the cosmos CLI, install
+        it with <code>{INSTALL_CLI}</code>.
       </p>
     </div>
   );
@@ -638,7 +639,12 @@ export function AgentsTab({ project, canCreate, admin, onProjectSaved }: { proje
   const history = useAsync(() => api.mentions(project.slug, { limit: 10 }), [project.slug]);
   const [open, setOpen] = useState<string | null>(null);
   const [made, setMade] = useState<{ agent: ProjectAgent; token: string | null }>();
+  const madeRef = useRef<HTMLElement>(null);
   const origin = window.location.origin;
+  // The form is at the bottom of the tab and the new agent's token at the top: bring it into view.
+  useEffect(() => {
+    if (made) madeRef.current?.scrollIntoView({ block: "start" });
+  }, [made]);
   return (
     <>
       <div className="notice agent-policy" role="note">
@@ -647,7 +653,7 @@ export function AgentsTab({ project, canCreate, admin, onProjectSaved }: { proje
         prefer a hosted agent with an API key. Agents only read this project and only write comments.
       </div>
       {made ? (
-        <section className="panel" aria-labelledby="made-heading">
+        <section ref={madeRef} className="panel agent-made" aria-labelledby="made-heading">
           <h2 id="made-heading" className="panel-title">
             @{made.agent.handle} is ready
           </h2>

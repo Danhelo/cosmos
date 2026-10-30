@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent, type SyntheticEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent, type SyntheticEvent } from "react";
 import { api, type Comment, type CommentAuthor, type MentionState, type Mentionable } from "../api";
 import { useAsync, useMe } from "../hooks";
 import { formatDate, timeAgo } from "../lib/format";
@@ -288,15 +288,23 @@ export function CommentForm({ targetType, targetId, onPosted, project, label = "
     if (found?.query !== query?.query) setActive(0);
   };
 
+  // Where the caret goes once a picked mention is in the text box. Placed as soon as the new text is in the
+  // DOM, before the next key press, so typing straight on lands after the mention.
+  const caret = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    const el = area.current;
+    if (caret.current === null || !el) return;
+    el.focus();
+    el.setSelectionRange(caret.current, caret.current);
+    caret.current = null;
+  }, [body]);
+
   const pick = (item: Mentionable) => {
     if (!query) return;
     const next = applyMention(body, query, item.handle);
+    caret.current = next.caret;
     setBody(next.text);
     setQuery(null);
-    requestAnimationFrame(() => {
-      area.current?.focus();
-      area.current?.setSelectionRange(next.caret, next.caret);
-    });
   };
 
   const submit = async (event?: FormEvent) => {

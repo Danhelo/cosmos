@@ -57,6 +57,9 @@ export const PRESETS: Preset[] = [
 
 export const TOKEN_ENV = "COSMOS_AGENT_TOKEN";
 
+/** How to get the cosmos CLI without a checkout (as the README says). */
+export const INSTALL_CLI = 'uv tool install "cosmos-evals @ git+https://github.com/Danhelo/cosmos"';
+
 /** The line that puts the agent token where `cosmos agent run` reads it (`<token>` when it is not shown). */
 export function tokenLine(token?: string): string {
   return `export ${TOKEN_ENV}=${token ?? "<agent token>"}`;

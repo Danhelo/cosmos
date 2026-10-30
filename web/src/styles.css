@@ -4282,6 +4282,9 @@ a.chip:hover {
 .agent-policy {
   margin-bottom: 14px;
 }
+.agent-made {
+  scroll-margin-top: calc(var(--topbar-h) + 16px);
+}
 .agent-list {
   list-style: none;
   margin: 0;
@@ -4307,6 +4310,8 @@ a.chip:hover {
   border: 0;
 }
 .agent-card .table-wrap {
+  width: fit-content;
+  max-width: 100%;
   margin: 0;
   border: 1px solid var(--border);
   border-radius: var(--radius);
