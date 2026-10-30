@@ -1,0 +1,57 @@
+/* The kit's gallery (/dev/kit, dev and mock builds only). DevKitPage imports this file, so it ships in that
+   page's chunk and never in the main bundle. */
+@layer pages {
+.devkit-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-12);
+  margin-bottom: var(--s-32);
+}
+.devkit-title {
+  margin: 0;
+  padding-bottom: var(--s-6);
+  border-bottom: 1px solid var(--border);
+  font-size: var(--text-16);
+  line-height: var(--lh-16);
+  font-weight: 600;
+}
+.devkit-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-8);
+}
+.devkit-columns {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  gap: var(--s-16);
+  align-items: start;
+}
+.devkit-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-12);
+  max-width: var(--w-form);
+}
+.devkit-popover {
+  padding: var(--s-12);
+}
+.devkit-icons {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+  gap: var(--s-8);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.devkit-icons li {
+  display: flex;
+  align-items: center;
+  gap: var(--s-6);
+}
+@media (max-width: 720px) {
+  .devkit-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+}

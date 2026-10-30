@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from "react";
+import { lazy, Suspense, useCallback, useMemo, useState } from "react";
 import { Link, Navigate, Outlet, Route, Routes, useLocation, useParams } from "react-router-dom";
 import { api, type Me } from "./api";
 import { Layout } from "./components/Layout";
@@ -29,6 +29,10 @@ import { SearchPage } from "./pages/SearchPage";
 import { SetupPage } from "./pages/SetupPage";
 import { TokensPage } from "./pages/TokensPage";
 import { TranscriptComparePage } from "./pages/TranscriptComparePage";
+
+/** The kit's gallery (`/dev/kit`): only dev and mock builds have the route, so production bundles carry none of it. */
+const DevKitPage =
+  import.meta.env.DEV || import.meta.env.VITE_MOCK === "1" ? lazy(() => import("./pages/DevKitPage").then((m) => ({ default: m.DevKitPage }))) : null;
 
 /** `/p/:project/*`: only for projects the caller can open (the API would 404 anyway). */
 function ProjectGate() {
@@ -123,6 +127,16 @@ function SignedInApp() {
               <Route path="admin/projects" element={<AdminProjectsPage />} />
               <Route path="admin/feedback" element={<AdminFeedbackPage />} />
               <Route path="admin/feedback/:id" element={<AdminFeedbackPage />} />
+              {DevKitPage ? (
+                <Route
+                  path="dev/kit"
+                  element={
+                    <Suspense fallback={<div className="page"><Loading rows={6} /></div>}>
+                      <DevKitPage />
+                    </Suspense>
+                  }
+                />
+              ) : null}
               <Route path="*" element={<NotFound />} />
             </Route>
           </Routes>
