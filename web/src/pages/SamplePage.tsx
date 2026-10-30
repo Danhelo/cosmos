@@ -320,7 +320,7 @@ export function SamplePage() {
             <RailContext.Provider value={rail}>
               <SampleHeader sample={data} run={run} order={order} />
               {data.error ? (
-                <div className="error-box sample-error" role="alert" id="sample-error">
+                <div className="error-box sample-error-box" role="alert" id="sample-error">
                   <strong>Sample error:</strong> <span className="mono small">{data.error}</span>
                 </div>
               ) : null}

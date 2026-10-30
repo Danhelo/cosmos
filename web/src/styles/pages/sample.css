@@ -67,7 +67,7 @@
 .icon-flip {
   transform: scaleX(-1);
 }
-.sample-error {
+.error-box.sample-error-box {
   margin: 0 0 var(--s-12);
 }
 .sample-tabs {
