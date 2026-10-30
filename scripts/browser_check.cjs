@@ -34,6 +34,10 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { chromium, request } = require("playwright");
 
+// The UI refresh's checks: one module per package (A: kit and contrast, B: shell, C: reading), each exporting
+// run(page, cfg, ctx). They run once per configuration, after the page tour and before the flows.
+const REFRESH_CHECKS = ["kit", "shell", "reading", "contrast"].map((name) => ({ name, ...require(`./browser_checks/${name}.cjs`) }));
+
 function arg(name, fallback) {
   const i = process.argv.indexOf(`--${name}`);
   return i > 0 ? process.argv[i + 1] : fallback;
@@ -2103,6 +2107,16 @@ async function readingTools(page, ids, timings, name) {
       }
       timings[`${label}@${name}`] = Date.now() - t0;
       await page.screenshot({ path: path.join(OUT, `${label}-${name}.png`) });
+    }
+    for (const check of REFRESH_CHECKS) {
+      const t0 = Date.now();
+      try {
+        await check.run(page, config, { base: BASE, out: OUT, ids, timings, problems });
+      } catch (err) {
+        problems.push(`${check.name}.cjs@${name}: ${err.message.split("\n")[0]}`);
+        await page.screenshot({ path: path.join(OUT, `${check.name}-failure-${name}.png`) });
+      }
+      timings[`${check.name}.cjs@${name}`] = Date.now() - t0;
     }
     // interactions() signs out, so it goes last
     const checks = {
