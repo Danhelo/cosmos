@@ -178,7 +178,7 @@ export function AdminUsersPage() {
         title="Users"
         meta={users.data ? [plural(users.data.items.length, "person", "people") + " signed in so far"] : undefined}
       />
-      <Panel flush aria-label="Users">
+      <Panel flush aria-label="Users" className="admin-users">
         <Async state={users} rows={4}>
           {({ items }) =>
             items.length ? (

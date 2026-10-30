@@ -254,10 +254,6 @@
 .header-search:focus-within .header-search-key {
   display: none;
 }
-.header-search-close,
-.search-toggle {
-  display: none;
-}
 
 /* icon buttons on the right: the search toggle (phones), the bell, Help and the person's menu */
 .topbar-end {
@@ -290,6 +286,11 @@
 .bell[open] > summary {
   background: var(--surface-2);
   color: var(--fg);
+}
+/* the search toggle and the search's close button are for phones only */
+.topbar-icon.header-search-close,
+.topbar-icon.search-toggle {
+  display: none;
 }
 .user-menu .avatar-20,
 .user-menu-who .avatar-28 {
@@ -416,7 +417,7 @@
   .switcher[open] > summary {
     max-width: 52vw;
   }
-  .search-toggle {
+  .topbar-icon.search-toggle {
     display: inline-grid;
   }
   .header-search {
@@ -440,7 +441,7 @@
     padding-right: var(--s-8);
     font-size: var(--text-16);
   }
-  .header-search-open .header-search-close {
+  .header-search-open .topbar-icon.header-search-close {
     display: inline-grid;
   }
   .project-strip {

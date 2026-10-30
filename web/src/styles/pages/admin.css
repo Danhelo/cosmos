@@ -1,12 +1,6 @@
 /* Site admin: storage, users, project requests, the feedback inbox. */
 @layer pages {
 /* admin */
-.admin-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: 16px;
-  align-items: start;
-}
 .stat-row {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
@@ -76,11 +70,6 @@
   height: 100%;
   background: var(--accent);
   opacity: 0.7;
-}
-@media (max-width: 1100px) {
-  .admin-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
 }
 @media (max-width: 720px) {
   .bytes-list li {
@@ -241,16 +230,10 @@
     grid-template-columns: minmax(80px, 140px) minmax(0, 1fr) 56px;
   }
 }
-.admin-grid {
-  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
-}
-.admin-grid .table td.small {
-  white-space: nowrap;
-}
-@media (max-width: 1100px) {
-  .admin-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
+/* the users table fills its flush panel (the generic panel rule pulls a table out by the panel's padding) */
+.admin-users > .table-wrap {
+  margin: 0;
+  border-top: 0;
 }
 @media (max-width: 720px) {
   .project-cell .project-avatar {
@@ -261,7 +244,7 @@
   }
 }
 
-/* the admins' inbox: list and report side by side, one at a time below 1000px */
+/* the admins' inbox: list and report side by side, one at a time up to 1100px */
 .fb-inbox {
   display: grid;
   grid-template-columns: minmax(300px, 440px) minmax(0, 1fr);
