@@ -2783,18 +2783,28 @@ Step A1 sets the final look of the tokens and the kit ([`ui.md`](ui.md), "Tokens
 - **Brand**: the mark is a ring in the text colour with an accent dot, in the top bar, the favicon and the
   server's own pages.
 - **Type**: sizes 11 to 24 on a fixed scale, tabular figures for numbers, and IBM Plex Mono for identifiers,
-  served by the app itself (`web/src/assets/fonts`, OFL); no font or stylesheet comes from another host.
-- **Kit**: buttons have one disabled look, darken on hover, a solid danger variant for confirmations and a
-  ghost danger variant for row actions, and are at least 40px tall on touch screens (small buttons and chips
-  32px); badges come in soft, outline and solid; fields stack their label, control, hint and error; tables have
-  40px rows, row actions and stacked rows under 720px; every dialog is radius 10 over the scrim and a bottom
-  sheet under 720px; the filter bar becomes a "Filters (n)" button and a sheet under 720px.
+  served by the app itself (`web/src/assets/fonts`, OFL); no font or stylesheet comes from another host. Mono
+  text is never emboldened by the browser: identifiers in titles and bold text are its 500 weight.
+- **Kit**: buttons have one disabled look in every variant (ghost and row actions included), darken on hover,
+  a solid danger variant for confirmations and a ghost danger variant for row actions, and are at least 40px
+  tall on touch screens (small buttons, chips, segments, list facets and the saved searches' icon buttons
+  32px); a disabled checkbox or radio is a grey box; badges come in soft, outline and solid; a facet count
+  that needs action is solid accent; fields stack their label, control, hint and error; table rows are at
+  least 40px on wide screens (a floor: a row of several lines grows only by its text), with row actions and
+  stacked rows under 720px; tab strips that scroll sideways show a fade or a shade at the cut-off edge; the
+  health bar stretches to its container (`wide` spans a panel, `compact` is 64px); every dialog is radius 10
+  over the scrim and a bottom sheet under 720px, with no keyboard hint on touch screens; opening a menu (the
+  "⋯" button) moves focus to its first item, and ArrowDown or ArrowUp on the button opens it; the filter bar
+  becomes a "Filters (n)" button and a sheet under 720px.
 - **Server pages**: the share link's 404 page, the sign-in and access pages and the OAuth error page
   (`src/cosmos/page_style.py`) use the app's colours per theme, its brand and its empty-state layout, inline
-  (their CSP is unchanged). The 404 page of a share link offers "Sign in to cosmos" (`/auth/login?next=/`).
-- **Checks**: `web/src/lib/styles.test.ts` fails on any break of the style rules in the kit's own files and
-  reports the rest per file; `scripts/browser_checks/kit.cjs` checks `/dev/kit` in a mock build in every
-  configuration, and `contrast.cjs` reports contrast per page (warnings until A3).
+  (their CSP is unchanged), and end with their one next step as a button: "Sign in to cosmos" on the 404 page
+  of a share link, "Sign in again" when signed out (with GitHub sign-in) and on the no-access page (all
+  `/auth/login?next=/`). A page with a list is left-aligned.
+- **Checks**: `web/src/lib/styles.test.ts` fails on any break of the style rules in the kit's own files, and
+  in every file on a `dangerouslySetInnerHTML` or a colour in an inline style; it reports the rest per file.
+  `scripts/browser_checks/kit.cjs` checks `/dev/kit` in a mock build in every configuration, and
+  `contrast.cjs` reports contrast per page (warnings until A3).
 
 ### Shell and pages
 

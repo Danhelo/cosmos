@@ -112,8 +112,10 @@ v2 turns cosmos from one team's server into something any lab can install and ru
   surfaces and one scrim for every dialog, buttons that stay readable when disabled, 40px touch targets on
   phones, a fixed type scale with tabular numbers, and IBM Plex Mono served by cosmos itself. The brand mark is
   a ring and an accent dot, also in the favicon. The pages the server writes itself (an expired share link,
-  sign-in and access pages, OAuth errors) look like the app in both themes; an expired share link offers
-  "Sign in to cosmos".
+  sign-in and access pages, OAuth errors) look like the app in both themes and end with one button: an
+  expired share link offers "Sign in to cosmos", the signed-out and no-access pages "Sign in again". Disabled
+  row actions and checkboxes look disabled, table rows keep their density, and the "⋯" menus take focus when
+  opened from the keyboard.
 
 ### Deploy notes
 
