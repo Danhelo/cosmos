@@ -70,7 +70,7 @@ export function Tabs<T extends string>({ items, value, onChange, label, panelId,
   const count = (n?: number) => (n !== undefined ? <span className="tab-count num">{n}</span> : null);
   if (asLinks) {
     return (
-      <nav ref={ref} className={cx("tabs", className)} aria-label={label}>
+      <nav ref={ref} className={cx("tabs", "ui-tabs", className)} aria-label={label}>
         {items.map((t) => (
           <NavLink key={t.id} to={t.to!} end={t.end} className={({ isActive }) => (isActive || t.id === value ? "active" : "")}>
             {t.label}
@@ -81,7 +81,7 @@ export function Tabs<T extends string>({ items, value, onChange, label, panelId,
     );
   }
   return (
-    <div ref={ref} className={cx("tabs", className)} role="tablist" aria-label={label} onKeyDown={onKey}>
+    <div ref={ref} className={cx("tabs", "ui-tabs", className)} role="tablist" aria-label={label} onKeyDown={onKey}>
       {items.map((t) => (
         <button
           key={t.id}

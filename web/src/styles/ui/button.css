@@ -126,18 +126,14 @@
   color: var(--accent-fg);
 }
 
-/* disabled: the same grey in every variant (4.96:1 and 5.55:1), never an opacity */
+/* disabled: the same grey in every variant, ghost and danger-ghost included, so a disabled row action never
+   reads as clickable (4.96:1 and 5.55:1), never an opacity */
 .btn:disabled,
 .btn[aria-disabled="true"] {
   background: var(--surface-2);
   border-color: var(--border);
   color: var(--fg-muted);
   cursor: not-allowed;
-}
-.btn-ghost:disabled,
-.btn-ghost[aria-disabled="true"] {
-  background: transparent;
-  border-color: transparent;
 }
 .btn-loading,
 .btn-loading:disabled {

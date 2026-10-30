@@ -33,6 +33,11 @@
   cursor: pointer;
   white-space: nowrap;
 }
+/* a disabled box's label is muted with it */
+.check:has(> input:disabled) {
+  color: var(--fg-muted);
+  cursor: not-allowed;
+}
 @media (hover: none) {
   .check {
     min-height: var(--h-touch-sm);

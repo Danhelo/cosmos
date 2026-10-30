@@ -49,6 +49,12 @@
 .devkit-bar {
   max-width: var(--w-form);
 }
+/* the default health bar in a row: it takes the room the badge and the counts leave */
+.devkit-bar-row {
+  display: flex;
+  align-items: center;
+  gap: var(--s-8);
+}
 .devkit-usage {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));

@@ -59,6 +59,9 @@
   --h-lg: 36px;
   --h-touch: 40px;
   --h-touch-sm: 32px;
+  /* table rows: at least this high (a floor, not padding: a row of several lines grows only by its text) */
+  --h-row: 40px;
+  --h-row-dense: 32px;
 
   /* motion */
   --dur: 140ms;
@@ -497,9 +500,11 @@
   --avatar-line: hsl(var(--hue) 45% var(--avatar-edge));
 }
 
-/* The brand mark until the shell uses --brand-ring itself: the shell colours the mark with --violet-edge, so
-   on the mark that name means the ring's colour (ui/icon.css colours the dot). */
-.brand svg {
+/* The brand mark until the shell and Home use --brand-ring themselves: they colour the mark (the top bar's and
+   the welcome page's .hero-mark) with --violet-edge, so on the mark that name means the ring's colour
+   (ui/icon.css colours the dot). */
+.brand svg,
+.hero-mark {
   --violet-edge: var(--brand-ring);
 }
 

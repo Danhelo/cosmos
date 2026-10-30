@@ -1,7 +1,8 @@
 /* Element defaults, focus, code and the small utilities (.muted, .small, .num, .sr-only, .show-sm, ...). */
 
 /* IBM Plex Mono 400 and 500, latin subset, self-hosted (SIL Open Font License: assets/fonts/OFL.txt). Font
-   faces sit outside the layers: they are not cascaded. */
+   faces sit outside the layers: they are not cascaded. The Medium face also answers 600 and 700, so mono text
+   in a bold context (a title, <strong>) uses the real Medium cut and is never emboldened by the browser. */
 @font-face {
   font-family: "IBM Plex Mono";
   font-style: normal;
@@ -13,7 +14,7 @@
 @font-face {
   font-family: "IBM Plex Mono";
   font-style: normal;
-  font-weight: 500;
+  font-weight: 500 700;
   font-display: swap;
   src: url("../assets/fonts/ibm-plex-mono-latin-500-normal.woff2") format("woff2");
   unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
@@ -75,6 +76,14 @@ code,
 kbd,
 pre {
   font-family: var(--mono);
+  /* Plex has 400 and 500 only: never a synthetic bold */
+  font-synthesis-weight: none;
+}
+/* identifiers in titles and bold text are mono 500 */
+:is(h1, h2, h3, strong, b) :is(.mono, code),
+:is(strong, b).mono,
+.mono :is(strong, b) {
+  font-weight: 500;
 }
 code,
 .mono {
@@ -159,6 +168,37 @@ input[type="radio"] {
   width: 15px;
   height: 15px;
   margin: 0;
+}
+/* disabled: drawn by us, a grey box with a muted mark, so it reads as disabled in both themes (the native
+   one barely changes in dark mode); no opacity */
+input[type="checkbox"]:disabled,
+input[type="radio"]:disabled {
+  appearance: none;
+  display: inline-grid;
+  place-content: center;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-3);
+  background: var(--surface-2);
+  cursor: not-allowed;
+}
+input[type="radio"]:disabled {
+  border-radius: 50%;
+}
+input[type="checkbox"]:disabled:checked::before {
+  content: "";
+  width: 4px;
+  height: 8px;
+  margin-top: calc(-1 * var(--s-2));
+  border: solid var(--fg-muted);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+input[type="radio"]:disabled:checked::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--fg-muted);
 }
 
 /* ------------------------------------------------------------------ utilities */

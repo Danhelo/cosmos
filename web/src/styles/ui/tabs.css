@@ -1,7 +1,9 @@
 /* Tabs (underline, as links or buttons), the old compact tabs, and the segmented control.
 
    Tabs: 36 high, 13/500 --fg-2; the active one --fg with a 2px --accent-fg underline; counts are a neutral
-   small badge. On overflow the strip scrolls sideways behind an edge fade (Tabs sets data-overflow).
+   small badge. On overflow the strip scrolls sideways behind an edge fade (Tabs sets data-overflow); a strip
+   without the component's script (the old .tabs markup) gets CSS-only shades at its cut-off edges. Phones
+   tighten the tabs so five fit at 390.
    Segmented: only for view modes that exclude each other; a track with the active segment raised on it. */
 @layer ui {
 .tabs {
@@ -15,6 +17,27 @@
 .tabs::-webkit-scrollbar {
   display: none;
 }
+/* The old .tabs markup has no script to set data-overflow: CSS-only edge shades stand in. Two covers in the
+   colour the strip sits on (--tabs-bg) scroll with the tabs (local) and hide two shades fixed at the strip's
+   edges (scroll), so a shade shows only on a side where tabs are cut off. The shade is --border-strong, which
+   reads in both themes. */
+.tabs:not(.ui-tabs, .tabs-compact) {
+  background:
+    linear-gradient(to right, var(--tabs-bg) 40%, transparent) left / var(--s-32) 100% no-repeat local,
+    linear-gradient(to left, var(--tabs-bg) 40%, transparent) right / var(--s-32) 100% no-repeat local,
+    linear-gradient(to right, var(--border-strong), transparent) left / var(--s-12) 100% no-repeat scroll,
+    linear-gradient(to left, var(--border-strong), transparent) right / var(--s-12) 100% no-repeat scroll;
+}
+.tabs {
+  --tabs-bg: var(--bg);
+}
+:is(.panel, .card, .table-wrap) .tabs {
+  --tabs-bg: var(--surface);
+}
+:is(.dialog, .popover-panel, .menu) .tabs {
+  --tabs-bg: var(--surface-raised);
+}
+
 /* the edge fades: the strip hides what is cut off behind a gradient on that side */
 .tabs[data-overflow="end"] {
   mask-image: linear-gradient(to right, var(--fg) calc(100% - 32px), transparent);
@@ -78,9 +101,12 @@
   margin-left: 0;
 }
 @media (max-width: 720px) {
+  .tabs {
+    gap: 0;
+  }
   .tabs button,
   .tabs a {
-    padding: 0 var(--s-8);
+    padding: 0 var(--s-6);
   }
 }
 @media (hover: none) {
@@ -148,7 +174,7 @@
 }
 @media (hover: none) {
   .segmented button {
-    min-height: 28px;
+    min-height: var(--h-touch-sm);
   }
 }
 }

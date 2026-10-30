@@ -6,7 +6,7 @@ export type Facet = {
   value: string;
   label: ReactNode;
   count?: number;
-  /** Marks a count that needs attention. */
+  /** Marks a count that needs someone's action (items waiting for review): a solid accent count. */
   alert?: boolean;
 };
 
@@ -36,7 +36,7 @@ export function FacetList({ label, facets, value, onPick, saved, savedValue, onP
           <li key={f.value}>
             <button type="button" className={f.value === value ? "active" : ""} aria-pressed={f.value === value} onClick={() => onPick(f.value === value ? undefined : f.value)}>
               <span className="facet-value">{f.label}</span>
-              {f.count !== undefined ? <span className={cx("facet-count", "num", f.alert && "facet-count-alert")}>{f.count}</span> : null}
+              {f.count !== undefined ? <span className={cx("facet-count", "num", f.alert && "facet-count-action")}>{f.count}</span> : null}
             </button>
           </li>
         ))}

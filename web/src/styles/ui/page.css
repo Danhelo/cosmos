@@ -202,9 +202,12 @@
   font-variant-numeric: tabular-nums;
   text-align: center;
 }
+/* a count that needs someone's action (waiting for review): solid accent, like CountBadge needsAction
+   (.facet-count-alert is the old pages' name for it) */
+.facet-count-action,
 .facet-count-alert {
-  background: var(--notice-bg);
-  color: var(--notice-fg);
+  background: var(--accent);
+  color: var(--on-accent);
 }
 .facets {
   display: flex;
@@ -355,6 +358,17 @@
 .facet-saved .saved-remove:hover {
   background: var(--surface-2);
   color: var(--fg);
+}
+/* touch screens: list items, facets and the saved searches' icon buttons are at least 32px to hit */
+@media (hover: none) {
+  .pick-list button {
+    min-height: var(--h-touch-sm);
+  }
+  .facet-saved .saved-bell,
+  .facet-saved .saved-remove {
+    width: var(--h-touch-sm);
+    min-height: var(--h-touch-sm);
+  }
 }
 @media (max-width: 720px) {
   .facet-section .pick-list {

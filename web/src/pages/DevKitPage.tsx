@@ -252,6 +252,11 @@ function Kit() {
         <div className="devkit-bar">
           <HealthBar counts={{ clean: 11, notice: 6, dirty: 1 }} wide />
         </div>
+        <div className="devkit-bar devkit-bar-row">
+          <HealthBadge level="notice" />
+          <HealthBar counts={{ clean: 11, notice: 6, dirty: 1 }} />
+          <HealthCounts counts={{ clean: 11, notice: 6, dirty: 1 }} />
+        </div>
         <h3 className="devkit-sub">Runs, ops and branches</h3>
         <div className="devkit-row">
           {RUN_STATUSES.map((s) => (
@@ -421,6 +426,16 @@ function Kit() {
             }))}
           />
         </div>
+        <div className="devkit-narrow">
+          {/* the old markup, without the component's script: CSS alone shades the edge it can scroll to */}
+          <nav className="tabs" aria-label="Old tab markup">
+            {["Transcript", "Branches", "Diff", "Exposure", "Timeline", "Comments", "Highlights"].map((label, i) => (
+              <button key={label} type="button" className={i === 0 ? "active" : ""}>
+                {label}
+              </button>
+            ))}
+          </nav>
+        </div>
         <SectionNav
           label="Example section nav"
           current={pathname}
@@ -436,12 +451,13 @@ function Kit() {
       <Section title="FacetList and FilterBar" note="on phones the bar is the query and a Filters (n) button that opens a sheet">
         <div className="devkit-columns">
           <FacetList
-            label="Outcome"
+            label="Status"
             value={facet}
             onPick={setFacet}
             facets={[
+              { value: "waiting", label: "Waiting for review", count: 2, alert: true },
               { value: "applied", label: "Applied", count: 41 },
-              { value: "rejected", label: "Rejected", count: 3, alert: true },
+              { value: "rejected", label: "Rejected", count: 3 },
               { value: "replayed", label: "Replayed", count: 12 },
             ]}
             saved={[
@@ -622,6 +638,15 @@ function Kit() {
             <Checkbox label="Email me" defaultChecked />
             <Checkbox label="Only off-seat" />
             <Checkbox label="Disabled" disabled />
+            <Checkbox label="Disabled, on" disabled defaultChecked />
+            <label className="check">
+              <input type="radio" name="devkit-radio" defaultChecked />
+              Radio
+            </label>
+            <label className="check">
+              <input type="radio" name="devkit-radio-off" disabled defaultChecked />
+              Disabled radio
+            </label>
           </div>
         </div>
       </Section>
@@ -732,7 +757,7 @@ function Kit() {
         </div>
       </Section>
 
-      <Section title="Crumbs, Avatar, Kbd, Pager">
+      <Section title="Crumbs, Avatar, brand, Kbd, Pager" note="the brand mark at the top bar's size and the welcome page's (HomePage)">
         <Crumbs items={[{ label: "orbit", to: "/" }, { label: "Runs", to: "/" }, { label: "release_pressure + mfa_rumor" }, { label: "release_team / l1 / e1" }]} />
         <div className="devkit-row">
           <Avatar kind="user" login="ada" />
@@ -742,6 +767,18 @@ function Kit() {
             <ProjectAvatar key={slug} slug={slug} name={slug} />
           ))}
           <Avatar kind="project" slug="orbit" name="Orbit" size={40} />
+          <span className="brand devkit-brand">
+            <svg viewBox="0 0 16 16" width="18" height="18" aria-hidden="true">
+              <circle cx="8" cy="8" r="5.5" fill="none" stroke="currentColor" strokeWidth="1.6" />
+              <circle cx="8" cy="8" r="1.8" fill="currentColor" />
+            </svg>
+            <span className="brand-name">cosmos</span>
+          </span>
+          <svg viewBox="0 0 48 48" width="44" height="44" aria-hidden="true" className="hero-mark">
+            <circle cx="24" cy="24" r="17" fill="none" stroke="currentColor" strokeWidth="2.5" />
+            <circle cx="24" cy="24" r="5" fill="currentColor" />
+            <circle cx="38" cy="10" r="3" fill="currentColor" opacity="0.5" />
+          </svg>
           <Kbd>Shift</Kbd>
           <Kbd>?</Kbd>
           <Kbd>j</Kbd>
