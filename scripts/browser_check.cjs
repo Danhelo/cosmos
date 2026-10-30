@@ -718,7 +718,7 @@ async function readingTools(page, ids, timings, name) {
     await settle(page, "main");
   }
 
-  // --- the overlay of every key, pointing to the Feedback button
+  // --- the overlay of every key, pointing to the Feedback button when the header has one (spec 07)
   await page.goto(`${BASE}/samples/${s}?branch=branch-1`);
   await settle(page, ".vrow[id^=msg-]");
   await page.evaluate(() => document.activeElement?.blur());
@@ -728,7 +728,10 @@ async function readingTools(page, ids, timings, name) {
   const listed = new Set(await keys.locator("kbd").allInnerTexts());
   const missing = ["j", "k", "n", "p", "[", "]", "c", "h", "e", "/", "g", "r", "s", "i", "?", "Shift"].filter((k) => !listed.has(k));
   if (missing.length) throw new Error(`the key overlay leaves out ${missing.join(" ")}`);
-  if (!/Feedback/.test(await keys.innerText())) throw new Error("the key overlay does not point to the Feedback button");
+  const feedbackButton = (await page.locator("header.topbar").getByRole("button", { name: /feedback/i, includeHidden: true }).count()) > 0;
+  if (/Feedback/.test(await keys.innerText()) !== feedbackButton) {
+    throw new Error(feedbackButton ? "the key overlay does not point to the Feedback button" : "the key overlay points to a Feedback button the header does not have");
+  }
   await onScreen(page, keys.locator(".keys-body"), "the key overlay");
   await page.screenshot({ path: path.join(OUT, `keys-overlay-${name}.png`) });
   await page.keyboard.press("Escape");

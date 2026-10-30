@@ -4,6 +4,14 @@ import { useCurrentProject } from "../hooks";
 import { createKeyReader, isTyping, SHORTCUTS, type Action, type FocusTarget, type ShortcutGroup } from "../lib/keys";
 import { projectPath } from "../lib/projects";
 
+/**
+ * Whether the app has the Feedback button of docs/specs/07-feedback.md (in the header, and "Send feedback" in
+ * the user menu on phones): the `?` overlay points to it only then.
+ * TODO(integrator): with spec 07 merged, set this to true (or drop it and let the sentence open the dialog
+ * through spec 07's `useOpenFeedback()`); browser_check.cjs fails while the two disagree.
+ */
+const FEEDBACK_BUTTON = false;
+
 /** What a page does on each shortcut it handles. */
 export type ShortcutHandlers = Partial<Record<Action, () => void>>;
 
@@ -137,7 +145,7 @@ function Keys({ keys }: { keys: string[] }) {
   );
 }
 
-/** The `?` overlay: every shortcut, grouped, and where to send feedback. */
+/** The `?` overlay: every shortcut, grouped, and where to send feedback (once there is a Feedback button). */
 function ShortcutHelp({ open, onClose }: { open: boolean; onClose: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);
   const opener = useRef<HTMLElement | null>(null);
@@ -202,7 +210,13 @@ function ShortcutHelp({ open, onClose }: { open: boolean; onClose: () => void })
           ))}
         </div>
         <p className="small muted keys-foot">
-          Shortcuts are off while you type in a text box. Found a bug, or missing something? The <strong>Feedback</strong> button in the header sends a report with the page you are on; it has no shortcut, so it never opens by accident.
+          Shortcuts are off while you type in a text box.
+          {FEEDBACK_BUTTON ? (
+            <>
+              {" "}
+              Found a bug, or missing something? The <strong>Feedback</strong> button in the header (<strong>Send feedback</strong> in the user menu on phones) sends a report with the page you are on; it has no shortcut, so it never opens by accident.
+            </>
+          ) : null}
         </p>
       </div>
     </dialog>
