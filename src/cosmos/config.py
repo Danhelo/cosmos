@@ -69,6 +69,14 @@ class Settings(BaseSettings):
     allowed_hosts: str = ""
     """Extra Host header values accepted besides PUBLIC_URL's host and localhost (comma list)."""
 
+    mcp: bool = True
+    """Serve the MCP endpoint (`/mcp`) and the OAuth authorization server in front of it."""
+    oauth_dcr: bool = True
+    """Allow OAuth dynamic client registration (RFC 7591) for clients without a metadata document."""
+    rate_limit_per_minute: int = Field(600, ge=0)
+    """Requests per user per minute across the API and MCP (uploads excepted), counted by each server
+    process; 0 turns the limit off."""
+
     @model_validator(mode="after")
     def _check(self) -> Settings:
         self.public_url = _normalise_url(self.public_url)
@@ -118,6 +126,11 @@ class Settings(BaseSettings):
     def default_quota_bytes(self) -> int | None:
         """The default project quota in bytes; None when unlimited."""
         return int(self.default_project_quota_gb * 1024**3) or None
+
+    @property
+    def mcp_url(self) -> str:
+        """The MCP endpoint, which is also the OAuth resource its tokens are bound to."""
+        return f"{self.public_url}/mcp"
 
     def run_url(self, slug: str) -> str:
         return f"{self.public_url}/runs/{slug}"

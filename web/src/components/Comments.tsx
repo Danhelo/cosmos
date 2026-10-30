@@ -48,6 +48,11 @@ export function CommentList({ items, onChanged, empty = "No comments yet.", onEm
             <li key={c.id} className="comment" tabIndex={-1}>
               <div className="comment-head">
                 <strong>{c.author.login}</strong>
+                {c.via ? (
+                  <span className="badge comment-via" title={`Posted by ${c.via} for ${c.author.login}`}>
+                    via {c.via}
+                  </span>
+                ) : null}
                 <time className="muted small" dateTime={c.created_at} title={formatDate(c.created_at)}>
                   {timeAgo(c.created_at)}
                   {c.edited_at ? " (edited)" : ""}

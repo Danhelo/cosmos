@@ -46,7 +46,7 @@ a {{ color: #4b3fd1; }}
 NO_ACCESS_TITLE = "You don't have access to any cosmos project"
 
 
-def _page(title: str, body: str, status_code: int = 200) -> HTMLResponse:
+def html_page(title: str, body: str, status_code: int = 200) -> HTMLResponse:
     return HTMLResponse(
         PAGE.format(title=html.escape(title), body=body),
         status_code=status_code,
@@ -80,14 +80,14 @@ def _no_access(request: Request, login: str) -> Response:
         "<li>ask for read access to a GitHub repository linked to a project.</li></ul>"
         '<p>Then <a href="/auth/login?next=/">sign in again</a>.</p>'
     )
-    return _page(NO_ACCESS_TITLE, body, 403)
+    return html_page(NO_ACCESS_TITLE, body, 403)
 
 
 @router.get("/auth/signed-out", include_in_schema=False)
 def signed_out(settings: SettingsDep) -> HTMLResponse:
     """Where "Sign out" lands: deliberately does not start a new login."""
     link = '<p><a href="/auth/login?next=/">Sign in again</a></p>' if settings.github_client_id else ""
-    return _page(
+    return html_page(
         "Signed out", f"<p>You are signed out of cosmos.</p>{link or _dev_login_hint(settings, '/')}"
     )
 
@@ -97,7 +97,7 @@ def login(request: Request, db: DbSession, settings: SettingsDep, next: str | No
     if not settings.github_client_id:
         if _wants_html(request):
             body = "<p>GitHub login is not configured on this cosmos instance.</p>"
-            return _page("Sign in", body + _dev_login_hint(settings, auth.safe_next(next)), 503)
+            return html_page("Sign in", body + _dev_login_hint(settings, auth.safe_next(next)), 503)
         hint = "; for local use open /auth/dev-login?login=<name>" if settings.dev_login_enabled else ""
         raise HTTPException(503, f"GitHub login is not configured{hint}")
     state = secrets.token_urlsafe(24)

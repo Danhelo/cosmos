@@ -120,6 +120,8 @@ function UserMenu() {
           {isSiteAdmin(me) ? " · site admin" : ""}
         </div>
         <Link to="/">Projects</Link>
+        <Link to="/settings/agents/connect">Connect an agent</Link>
+        <Link to="/settings/connected-apps">Connected apps</Link>
         <Link to="/settings/tokens">API tokens</Link>
         <button type="button" onClick={logout}>
           Sign out

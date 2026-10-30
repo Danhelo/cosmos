@@ -160,11 +160,55 @@ def test_ingest_adapters_migration_round_trip(engine: Engine, pg_url: str):
         migrations.upgrade(url)
         columns, kinds = state()
         assert added <= columns and kinds == ["chat", "channel", "agent"]
-        migrations.downgrade(url, "-1")
+        migrations.downgrade(url, "0005")
         columns, kinds = state()
         assert not added & columns and kinds == ["chat", "channel"]
         migrations.upgrade(url)
         assert state()[1] == ["chat", "channel", "agent"]
+    finally:
+        scratch.dispose()
+        with admin.connect() as conn:
+            conn.execute(text(f"DROP DATABASE IF EXISTS {name}"))
+
+
+def test_oauth_mcp_migration_round_trip(engine: Engine, pg_url: str):
+    """0008 adds the OAuth tables and the MCP columns of comments; its downgrade takes them away."""
+    name = "cosmos_migration_0008"
+    admin = engine.execution_options(isolation_level="AUTOCOMMIT")
+    try:
+        with admin.connect() as conn:
+            conn.execute(text(f"DROP DATABASE IF EXISTS {name}"))
+            conn.execute(text(f"CREATE DATABASE {name}"))
+    except DBAPIError as exc:  # a COSMOS_TEST_DATABASE_URL role without CREATEDB
+        pytest.skip(f"cannot create a scratch database: {type(exc.orig).__name__}")
+    url = make_url(pg_url).set(database=name).render_as_string(hide_password=False)
+    scratch = create_engine(url)
+    tables = {"oauth_clients", "oauth_codes", "oauth_grants", "oauth_tokens"}
+
+    def state() -> tuple[set[str], set[str], set[str]]:
+        with scratch.connect() as conn:
+            found = set(
+                conn.execute(text("SELECT tablename FROM pg_tables WHERE schemaname = 'public'")).scalars()
+            )
+            columns = set(
+                conn.execute(
+                    text("SELECT column_name FROM information_schema.columns WHERE table_name = 'comments'")
+                ).scalars()
+            )
+            types = set(
+                conn.execute(
+                    text("SELECT typname FROM pg_type WHERE typtype = 'e' AND typname LIKE 'oauth%'")
+                ).scalars()
+            )
+        return found & tables, columns & {"via", "oauth_grant_id"}, types
+
+    try:
+        migrations.upgrade(url)
+        assert state() == (tables, {"via", "oauth_grant_id"}, {"oauth_client_kind", "oauth_token_kind"})
+        migrations.downgrade(url, "0008-1")
+        assert state() == (set(), set(), set())
+        migrations.upgrade(url)
+        assert state()[0] == tables
     finally:
         scratch.dispose()
         with admin.connect() as conn:

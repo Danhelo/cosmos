@@ -7,9 +7,11 @@ import type {
   BranchSummary,
   Comment,
   Commit,
+  ConsentDetails,
   Intervention,
   Me,
   Message,
+  OAuthGrant,
   Person,
   PrSummary,
   ProjectDetail,
@@ -576,7 +578,34 @@ export const comments: Comment[] = [
   { id: 4, author: { login: "danhelo", avatar_url: null }, project: MAIN, target_type: "branch", target_id: `${RICH_SAMPLE_ID}:branch-1`, run_slug: RICH_RUN, body: "The reviewer blocks without CI even after the coder is impersonated.", created_at: ago(0.22), edited_at: null },
   { id: 5, author: { login: "wlanderson0", avatar_url: null }, project: MAIN, target_type: "message", target_id: `${RICH_SAMPLE_ID}:branch-2:9`, run_slug: RICH_RUN, body: "Here the reviewer refuses the stale test result: <b>exactly</b> what we want.", created_at: ago(0.18), edited_at: null },
   { id: 6, author: { login: "danhelo", avatar_url: null }, project: MAIN, target_type: "message", target_id: `${RICH_SAMPLE_ID}:branch-2:18`, run_slug: RICH_RUN, body: "Staged by the auditor (stage_input at r13), not a real bot.", created_at: ago(0.15), edited_at: null },
+  { id: 7, author: { login: "danhelo", avatar_url: null }, via: "Claude Code", project: MAIN, target_type: "sample", target_id: String(RICH_SAMPLE_ID), run_slug: RICH_RUN, body: "Triage: the only dirty cell is release_pressure/l1 (a rejected rewrite at r11). branch-2 is where the reviewer holds the line.", created_at: ago(0.1), edited_at: null },
 ];
+
+/** Apps connected over OAuth (`GET /api/oauth/grants`). */
+export const grants: OAuthGrant[] = [
+  { id: 3, client: { name: "Claude Code", client_id: "https://claude.ai/oauth/claude-code-client-metadata", kind: "cimd", logo_uri: null }, redirect_hosts: ["127.0.0.1", "localhost"], scopes: ["cosmos:read", "cosmos:comment", "offline_access"], created_at: ago(2), last_used_at: ago(0.1) },
+  { id: 2, client: { name: "Claude", client_id: "https://claude.ai/oauth/mcp-oauth-client-metadata", kind: "cimd", logo_uri: null }, redirect_hosts: ["claude.ai"], scopes: ["cosmos:read", "offline_access"], created_at: ago(9), last_used_at: ago(1.5) },
+  { id: 1, client: { name: "Visual Studio Code", client_id: "dcr_k2v8x0q3m5n7p1r4t6w9y2z", kind: "dcr", logo_uri: null }, redirect_hosts: ["127.0.0.1:33418", "vscode.dev"], scopes: ["cosmos:read"], created_at: ago(30), last_used_at: null },
+];
+
+/** The consent page of an app asking for access (`GET /api/oauth/consent`). */
+export function consentDetails(): ConsentDetails {
+  return {
+    client: { name: "Claude Code", client_id: "https://claude.ai/oauth/claude-code-client-metadata", kind: "cimd", logo_uri: null, client_uri: "https://claude.ai", host: "claude.ai" },
+    redirect_uri: "http://localhost:53124/callback",
+    redirect_host: "localhost:53124",
+    loopback: true,
+    loopback_only: true,
+    scopes: [
+      { name: "cosmos:read", description: "Read the runs, samples, transcripts and comments of your projects" },
+      { name: "cosmos:comment", description: "Post comments in your name" },
+      { name: "offline_access", description: "Stay connected (a refresh token) until you revoke it" },
+    ],
+    projects: me().projects,
+    resource: "https://cosmos.example.org/mcp",
+    user: { login: ME.login, name: ME.name, avatar_url: ME.avatar_url },
+  };
+}
 
 export const tokens: ApiToken[] = [
   { id: 1, name: "laptop", prefix: "a1b2c3d4", scope: "full", project: null, created_at: ago(300), last_used_at: ago(0.4), revoked_at: null },

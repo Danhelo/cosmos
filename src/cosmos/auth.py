@@ -27,6 +27,7 @@ from cosmos.db import DbSession
 from cosmos.github import GitHubError, TokenRefused
 from cosmos.models import ApiToken, ProjectRepo, User, WebSession
 from cosmos.projects import Caller, is_site_admin, load_caller
+from cosmos.ratelimit import RateLimited
 
 log = logging.getLogger(__name__)
 
@@ -279,7 +280,7 @@ def access_is_stale(settings: Settings, checked: datetime | None) -> bool:
     return checked is None or utcnow() - checked >= timedelta(minutes=settings.access_check_minutes)
 
 
-def _ensure_access(db: Session, settings: Settings, user: User) -> None:
+def ensure_access(db: Session, settings: Settings, user: User) -> None:
     """Checked on every request, for sessions and API tokens alike.
 
     Site admins always pass. Invites waiting for the user's login are accepted. Repo-based memberships
@@ -370,6 +371,27 @@ def _authenticate(request: Request, db: Session, settings: Settings) -> AuthCont
     return AuthContext(user=web_session.user, via="session")
 
 
+UNCOUNTED_PATHS = ("/api/uploads",)
+"""Not counted toward the per-user rate limit: an upload sends one request per file, and its size is bounded
+by the project's quota."""
+
+
+def count_request(request: Request, user: User) -> None:
+    """Count the request toward its user's rate limit (`RATE_LIMIT_PER_MINUTE`, shared by the API and MCP);
+    429 with `Retry-After` when it is used up."""
+    limiter = getattr(request.app.state, "rate_limiter", None)
+    if limiter is None or request.url.path.startswith(UNCOUNTED_PATHS):
+        return
+    try:
+        limiter.hit(user.id)
+    except RateLimited as exc:
+        raise HTTPException(
+            429,
+            f"too many requests: at most {limiter.limit} a minute; try again in {exc.retry_after} s",
+            headers={"Retry-After": str(exc.retry_after)},
+        ) from exc
+
+
 def optional_auth(request: Request, db: DbSession, settings: SettingsDep) -> AuthContext | None:
     ctx = _authenticate(request, db, settings)
     if ctx is None:
@@ -378,7 +400,8 @@ def optional_auth(request: Request, db: DbSession, settings: SettingsDep) -> Aut
         check_same_origin(request, settings)
     if ctx.user.disabled:
         raise HTTPException(403, "account disabled")
-    _ensure_access(db, settings, ctx.user)
+    count_request(request, ctx.user)
+    ensure_access(db, settings, ctx.user)
     return ctx
 
 

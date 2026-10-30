@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from "react";
+import { Link } from "react-router-dom";
 import { api, type ApiToken } from "../api";
 import { Command } from "../components/Command";
 import { CopyButton } from "../components/CopyButton";
@@ -57,7 +58,8 @@ export function TokensPage() {
       </div>
       <p className="muted">
         Tokens let the <code>cosmos</code> CLI and CI upload runs. A <strong>full</strong> token can do anything you can; an <strong>upload</strong> token can only upload. A token
-        bound to a project sees only that project; upload tokens are always bound to one.
+        bound to a project sees only that project; upload tokens are always bound to one. To use cosmos from Claude, ChatGPT, Codex or another agent, see{" "}
+        <Link to="/settings/agents/connect">Connect an agent</Link>.
       </p>
       <form className="panel token-form" onSubmit={create}>
         <h2 className="panel-title">New token</h2>

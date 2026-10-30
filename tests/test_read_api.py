@@ -230,6 +230,9 @@ def test_run_list_and_summary_shape(world: World):
         ({"q": "with report"}, {"report"}),
         ({"q": "feature/rollback"}, {"rollback", "report"}),
         ({"q": "no-such-thing"}, set()),
+        ({"branch": "feature/rollback"}, {"rollback", "report"}),
+        ({"branch": "main"}, {"mock"}),
+        ({"branch": "feature"}, set()),  # the whole name, not a prefix
         ({"pinned": "true"}, set()),
         ({"adapter": "orbit_audit"}, {"rollback", "report", "mock"}),
         ({"adapter": "inspect_swarm"}, set()),

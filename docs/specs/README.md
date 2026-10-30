@@ -84,9 +84,14 @@ renumber its migration (and `down_revision`) before merging.
 | `0009_health` | 06 |
 | `0010_feedback` | 07 |
 | `0011_share_links` | 09 |
-| `0012_agents` | 05 |
-| `0013_researcher_ux` | 08 |
-| `0014_site_secrets` | 10 |
+| `0012_site_secrets` | 10 |
+| `0013_researcher_ux` | 08b |
+| `0014_comment_ranges` | 08a |
+| `0015_agents` | 05 |
+
+These are the final numbers. Once every spec is merged, each revision's `down_revision` is the one above it;
+a spec merged before the one above it points at the newest merged revision until then. Specs 10, 08a and 05
+are renumbered when they are merged (their branches use `0014`, `0015` and `0012`).
 
 ## Rules for whoever builds these
 
