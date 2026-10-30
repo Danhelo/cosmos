@@ -1194,7 +1194,21 @@ async function notificationFlow(page, ids, timings, name) {
   await page.goto(`${BASE}/settings/notifications`);
   await settle(page, "table.prefs-table");
   await noSideways(page, "notification settings");
-  if (await page.locator("input[aria-label$='by email']").count()) throw new Error("email switches shown without SMTP");
+  // The email column shows only on a server that sends email (COSMOS_SMTP_URL and COSMOS_MAIL_FROM).
+  const { email_available: mailing } = await getJson(page.context(), "/api/notifications/prefs");
+  const emailSwitches = await page.locator("input[aria-label$='by email']").count();
+  if (!mailing && emailSwitches) throw new Error("email switches shown without SMTP");
+  if (mailing && !emailSwitches) throw new Error("no email switches on a server that sends email");
+  if (mailing) {
+    const mentions = page.getByRole("checkbox", { name: "Mentions by email" });
+    for (const want of [!(await mentions.isChecked()), await mentions.isChecked()]) {
+      const [put] = await Promise.all([
+        page.waitForResponse((res) => res.url().endsWith("/api/notifications/prefs") && res.request().method() === "PUT"),
+        mentions.setChecked(want),
+      ]);
+      if (!put.ok() || (await mentions.isChecked()) !== want) throw new Error(`toggling mention emails to ${want} failed`);
+    }
+  }
   const replies = page.getByRole("checkbox", { name: "Replies in the bell and inbox" });
   for (const want of [false, true]) {
     const [put] = await Promise.all([

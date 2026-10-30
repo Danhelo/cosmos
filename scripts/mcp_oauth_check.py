@@ -32,6 +32,13 @@ MCP_HEADERS = {"Accept": "application/json, text/event-stream", "Mcp-Protocol-Ve
 REDIRECT = "http://127.0.0.1:47011/callback"
 CLIENT_NAME = "oauth check client"
 ELSEWHERE = "oauth-check-elsewhere"
+READ_TOOLS = {
+    "list_projects", "list_runs", "get_run", "list_samples", "get_sample", "get_messages", "get_message",
+    "get_branch_tree", "get_branch_diff", "compare_samples", "list_interventions", "get_timeline", "search",
+    "list_comments", "get_health", "compare_runs", "list_highlights",
+}  # fmt: skip
+"""The tools a `cosmos:read` grant lists (docs/SPEC.md "v2: MCP server"): every tool but `post_comment` and
+`add_highlight`."""
 
 
 class Check:
@@ -236,9 +243,7 @@ def insider(check: Check, meta: dict[str, Any], client_id: str) -> dict[str, Any
     )
     tools = check.rpc(access, "tools/list").json()["result"]["tools"]
     names = [t["name"] for t in tools]
-    check(
-        len(tools) == 15 and "post_comment" not in names, "a read-only grant lists the 15 read tools", names
-    )
+    check(set(names) == READ_TOOLS, f"a read-only grant lists the {len(READ_TOOLS)} read tools", names)
     check(all(t["annotations"]["readOnlyHint"] is True for t in tools), "every listed tool is read-only")
 
     runs = check.call(access, "list_runs", {"limit": 50})

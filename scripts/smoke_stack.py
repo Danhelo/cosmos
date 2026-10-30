@@ -235,6 +235,12 @@ class Smoke:
             self.shape(item, keys, name)
 
 
+def github_url() -> str:
+    """The GitHub the server talks to: COSMOS_GITHUB_URL of the stack, when the caller passes it on (a fake
+    GitHub or GitHub Enterprise), else github.com."""
+    return os.environ.get("COSMOS_GITHUB_URL", "").rstrip("/") or "https://github.com"
+
+
 def upload_files(
     smoke: Smoke, client: httpx.Client, manifest: dict, files: dict[str, bytes], expected: int = 201
 ) -> tuple[str, list[str]]:
@@ -1145,7 +1151,7 @@ def check_distribution(
     smoke.status(r, 200, "POST /api/setup/github-app")
     started = r.json()
     smoke.check(
-        started.get("action", "").startswith("https://github.com/settings/apps/new?state=")
+        started.get("action", "").startswith(f"{github_url()}/settings/apps/new?state=")
         and json.loads(started.get("manifest", "{}")).get("redirect_url") == manifest.get("redirect_url"),
         "the manifest form posts to GitHub",
         started.get("action"),
@@ -1186,7 +1192,7 @@ def check_distribution(
     r = anon.get("/setup")
     smoke.check(r.status_code == 200 and "<div id=" in r.text, "GET /setup serves the app")
     smoke.check(
-        "form-action 'self' https://github.com" in r.headers.get("content-security-policy", ""),
+        f"form-action 'self' {github_url()}" in r.headers.get("content-security-policy", ""),
         "the app's CSP lets the manifest form post to GitHub",
         r.headers.get("content-security-policy"),
     )
