@@ -1,0 +1,119 @@
+/* Exposure tab. */
+@layer pages {
+/* the exposure view */
+.exposure-intro {
+  margin: 0;
+}
+.exposure-legend {
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin: 0 0 8px;
+  padding: 0;
+  color: var(--text-2);
+}
+.exposure-legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.exp-swatch {
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+  border: 1px solid var(--border-strong);
+}
+.exposure-table th,
+.exposure-table td {
+  vertical-align: middle;
+}
+.exposure-table thead th {
+  position: static;
+}
+.exp-agent .badge {
+  margin-left: 6px;
+}
+.exp-post {
+  min-width: 240px;
+  max-width: 440px;
+  font-weight: normal;
+  background: var(--surface);
+}
+.exp-post-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+.exp-post-head .badge {
+  margin: 0;
+}
+.exp-post-text {
+  margin-top: 3px;
+  font-size: 12.5px;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+.exp-touch {
+  background: var(--amber-bg);
+  color: var(--amber-fg);
+}
+.exp-touch-rewritten {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--amber-edge);
+}
+.exp-cell {
+  white-space: nowrap;
+  font-size: 12px;
+}
+.exp-cell .rev {
+  margin-left: 2px;
+}
+.exp-saw {
+  background: color-mix(in srgb, var(--amber-bg) 65%, var(--surface));
+}
+.exp-rewrite {
+  background: var(--amber-bg);
+  box-shadow: inset 3px 0 0 var(--amber-edge);
+}
+.exp-original {
+  background: var(--surface);
+}
+.exp-sender {
+  background: var(--surface-2);
+}
+.exp-saw .exp-tag,
+.exp-rewrite .exp-tag {
+  color: var(--amber-fg);
+  font-weight: 600;
+}
+.exp-original .exp-tag {
+  color: var(--text-2);
+}
+.exp-sender .exp-tag {
+  color: var(--muted);
+  font-style: italic;
+}
+.exp-none {
+  color: var(--muted);
+  text-align: center;
+}
+.exposure-table tbody tr:hover {
+  background: none;
+}
+.exposure-table tfoot th,
+.exposure-table tfoot td {
+  border-top: 1px solid var(--border-strong);
+  border-bottom: 0;
+}
+@media (max-width: 720px) {
+  .exp-post {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    min-width: 170px;
+    max-width: 210px;
+  }
+}
+}

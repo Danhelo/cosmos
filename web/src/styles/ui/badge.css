@@ -1,0 +1,399 @@
+/* Badges: run, op and branch status, adapters and models, roles, requests, counts, health, feedback status, usage meters. */
+@layer ui {
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 7px;
+  height: 19px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  background: var(--surface-3);
+  color: var(--text-2);
+  vertical-align: middle;
+  margin-left: 6px;
+}
+.badge:first-child {
+  margin-left: 0;
+}
+.run-ready,
+.outcome-applied {
+  background: var(--ok-bg);
+  color: var(--ok);
+}
+.run-failed,
+.outcome-rejected {
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+.run-parsing,
+.run-queued,
+.run-uploading {
+  background: var(--info-bg);
+  color: var(--link);
+}
+.run-stalled {
+  background: var(--warn-bg);
+  color: var(--warn);
+}
+.off-seat {
+  background: var(--amber-bg);
+  color: var(--amber-fg);
+}
+.mock-badge {
+  background: var(--amber-bg);
+  color: var(--amber-fg);
+  font-weight: 600;
+}
+
+[class*="branch-"].badge {
+  background: var(--surface-2);
+  color: var(--text);
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+[class*="branch-"].badge::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--st-unknown);
+}
+.branch-completed.badge::before {
+  background: var(--st-completed);
+}
+.branch-rolled_back.badge::before {
+  background: var(--st-rolled_back);
+}
+.branch-replay_desync.badge::before {
+  background: var(--st-replay_desync);
+}
+.branch-budget_exhausted.badge::before {
+  background: var(--st-budget_exhausted);
+}
+.branch-error.badge::before {
+  background: var(--st-error);
+}
+
+.dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--st-unknown);
+  margin-right: 5px;
+  vertical-align: 0;
+}
+.status-dot-completed {
+  background: var(--st-completed);
+}
+.status-dot-rolled_back {
+  background: var(--st-rolled_back);
+}
+.status-dot-replay_desync {
+  background: var(--st-replay_desync);
+}
+.status-dot-budget_exhausted {
+  background: var(--st-budget_exhausted);
+}
+.status-dot-error {
+  background: var(--st-error);
+}
+
+.counts {
+  font-family: var(--mono);
+  font-size: 12px;
+  display: inline-flex;
+  gap: 2px;
+}
+.count-applied {
+  color: var(--ok);
+}
+.count-rejected {
+  color: var(--danger);
+  font-weight: 600;
+}
+.badge-warn {
+  background: var(--warn-bg);
+  color: var(--warn);
+  margin-left: 6px;
+}
+.count-badge {
+  display: inline-grid;
+  place-items: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  margin-left: 6px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--accent-text);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+.role-admin {
+  background: var(--violet-bg);
+  color: var(--violet-fg);
+}
+.role-uploader {
+  background: var(--info-bg);
+  color: var(--link);
+}
+.role-viewer {
+  background: var(--surface-3);
+  color: var(--text-2);
+}
+.request-pending {
+  background: var(--warn-bg);
+  color: var(--warn);
+}
+.request-approved {
+  background: var(--ok-bg);
+  color: var(--ok);
+}
+.request-declined {
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+.usage {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin: 4px 0 10px;
+}
+.usage-compact {
+  gap: 3px;
+  margin: 0;
+  min-width: 140px;
+}
+.usage-track {
+  height: 8px;
+  border-radius: 999px;
+  background: var(--surface-3);
+  overflow: hidden;
+}
+.usage-compact .usage-track {
+  height: 6px;
+}
+.usage-fill {
+  height: 100%;
+  border-radius: 999px;
+}
+.usage-ok {
+  background: var(--st-completed);
+}
+.usage-warn {
+  background: var(--st-budget_exhausted);
+}
+.usage-danger {
+  background: var(--st-error);
+}
+.usage-label {
+  font-variant-numeric: tabular-nums;
+}
+.badge-new {
+  background: var(--accent);
+  color: var(--accent-text);
+}
+@media (max-width: 720px) {
+  .usage-compact {
+    min-width: 0;
+  }
+}
+.adapter-badge {
+  background: var(--surface-3);
+  color: var(--text-2);
+}
+.adapter-orbit {
+  background: var(--violet-bg);
+  color: var(--violet-fg);
+}
+.adapter-orbit_audit {
+  background: var(--amber-bg);
+  color: var(--amber-fg);
+}
+.adapter-inspect_swarm {
+  background: var(--info-bg);
+  color: var(--link);
+}
+.adapter-agents {
+  background: var(--muted-bg);
+  color: var(--muted-fg);
+  box-shadow: inset 0 0 0 1px var(--muted-edge);
+}
+.model-badge {
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+  color: var(--text);
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: inline-block;
+  line-height: 19px;
+}
+.limit-badge {
+  background: var(--warn-bg);
+  color: var(--warn);
+}
+.layout-badge {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+  color: var(--text-2);
+}
+.answer-badge {
+  background: var(--ok-bg);
+  color: var(--ok);
+  margin-left: 6px;
+}
+.status-dot {
+  display: inline-block;
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--st-unknown);
+  vertical-align: 1px;
+  margin-right: 5px;
+}
+.status-ok {
+  background: var(--st-completed);
+}
+.status-warn {
+  background: var(--st-replay_desync);
+}
+.status-bad {
+  background: var(--st-error);
+}
+.status-idle {
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px var(--st-unknown);
+}
+@media (max-width: 720px) {
+  .model-badge {
+    max-width: 180px;
+  }
+}
+
+/* ------------------------------------------------------------------ run health (clean / notice / dirty) */
+
+/* each level has a shape (circle with a check, triangle, octagon with a cross), so it never rests on colour */
+.health-icon {
+  flex-shrink: 0;
+  vertical-align: -2px;
+}
+.health-icon-clean {
+  color: var(--st-completed);
+}
+.health-icon-notice {
+  color: var(--amber-edge);
+}
+.health-icon-dirty {
+  color: var(--st-error);
+}
+.health-glyph {
+  stroke: var(--surface);
+}
+.health-glyph-dot {
+  fill: var(--surface);
+}
+.badge.health-badge {
+  gap: 5px;
+  font-weight: 600;
+  padding: 0 8px 0 5px;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 22%, transparent);
+}
+.badge.health-clean {
+  background: var(--ok-bg);
+  color: var(--ok);
+}
+.badge.health-notice {
+  background: var(--warn-bg);
+  color: var(--warn);
+}
+.badge.health-dirty {
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+.badge.health-badge-lg {
+  height: 24px;
+  padding: 0 10px 0 6px;
+  font-size: 13px;
+  gap: 6px;
+}
+
+/* how many samples are clean, notice and dirty, as one bar */
+.health-bar {
+  display: inline-flex;
+  gap: 1px;
+  width: 64px;
+  height: 6px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--surface-3);
+  vertical-align: middle;
+  flex-shrink: 0;
+}
+.health-bar-wide {
+  width: 100%;
+  max-width: 560px;
+  height: 8px;
+}
+.health-seg {
+  min-width: 3px;
+}
+.health-seg-clean {
+  background: var(--st-completed);
+}
+.health-seg-notice {
+  background: var(--amber-edge);
+}
+.health-seg-dirty {
+  background: var(--st-error);
+}
+.health-counts {
+  font-size: 11.5px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.health-count-clean {
+  color: var(--ok);
+}
+.health-count-notice {
+  color: var(--warn);
+  font-weight: 600;
+}
+.health-count-dirty {
+  color: var(--danger);
+  font-weight: 600;
+}
+.fb-status-new {
+  --tone-fg: var(--link);
+  --tone-bg: var(--info-bg);
+}
+.fb-status-triaged {
+  --tone-fg: var(--violet-fg);
+  --tone-bg: var(--violet-bg);
+}
+.fb-status-planned {
+  --tone-fg: var(--amber-fg);
+  --tone-bg: var(--amber-bg);
+}
+.fb-status-done {
+  --tone-fg: var(--ok);
+  --tone-bg: var(--ok-bg);
+}
+.fb-status-wontfix {
+  --tone-fg: var(--muted-fg);
+  --tone-bg: var(--muted-bg);
+}
+.badge.fb-status {
+  color: var(--tone-fg);
+  background: var(--tone-bg);
+}
+.badge.fb-status-wontfix {
+  box-shadow: inset 0 0 0 1px var(--muted-edge);
+}
+}

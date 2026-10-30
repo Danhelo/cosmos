@@ -1,0 +1,283 @@
+/* Diff tab and Compare transcripts (/compare). */
+@layer pages {
+/* diff */
+.diff-heads,
+.diff-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 24px minmax(0, 1fr);
+  gap: 0 6px;
+}
+.diff-heads {
+  position: sticky;
+  top: var(--topbar-h);
+  z-index: 5;
+  background: var(--bg);
+  padding: 6px 0;
+}
+.diff-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+}
+.diff-summary {
+  margin: 0 0 10px;
+}
+.diff-expand {
+  margin: 0 0 8px;
+}
+.diff-row {
+  padding: 3px 0;
+}
+.diff-cell {
+  position: relative;
+  min-width: 0;
+  border-radius: var(--radius);
+}
+.diff-side-label {
+  display: none;
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--muted);
+}
+.diff-head .diff-side-label {
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 4px;
+  background: var(--surface-3);
+}
+.diff-open {
+  position: absolute;
+  right: 8px;
+  bottom: 4px;
+  z-index: 1;
+}
+.diff-gutter {
+  display: grid;
+  place-items: center;
+  font-family: var(--mono);
+  color: var(--muted);
+}
+/* same rows recede through a lighter frame, not opacity (which drops text below AA contrast) */
+.diff-same .msg {
+  border-color: var(--border);
+  box-shadow: none;
+}
+.diff-same .msg-content {
+  color: var(--text-2);
+}
+/* changed rows keep their author fill (amber stays "auditor as") and get a blue frame */
+.diff-changed .msg {
+  box-shadow: inset 0 0 0 1px var(--diff-changed-edge);
+}
+.diff-changed .diff-gutter {
+  color: var(--diff-changed-edge);
+  background: var(--diff-changed);
+  border-radius: 4px;
+  font-weight: 700;
+}
+.diff-row-status {
+  display: none;
+}
+.diff-left_only .diff-a .msg {
+  background: var(--diff-left);
+}
+.diff-right_only .diff-b .msg {
+  background: var(--diff-right);
+}
+.diff-left_only .diff-gutter {
+  color: var(--danger);
+}
+.diff-right_only .diff-gutter {
+  color: var(--ok);
+}
+.diff-blank {
+  height: 100%;
+  min-height: 40px;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius);
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  font-size: 12px;
+  background: repeating-linear-gradient(-45deg, transparent 0 6px, var(--surface-2) 6px 12px);
+}
+.fork-marker {
+  margin: 10px 0;
+  padding: 10px 12px;
+  border: 1px solid var(--violet-edge);
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--violet-bg) 50%, var(--surface));
+}
+.fork-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+}
+.fork-label {
+  font-weight: 700;
+  font-family: var(--mono);
+  color: var(--violet-fg);
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+.fork-ops {
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+@media (max-width: 720px) {
+  .diff-heads {
+    display: none;
+  }
+  .diff-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+    padding: 6px 0;
+    border-bottom: 1px solid var(--border);
+  }
+  .diff-gutter {
+    display: none;
+  }
+  .diff-row-status {
+    display: block;
+    font-weight: 600;
+    color: var(--muted);
+  }
+  .diff-changed .diff-row-status {
+    color: var(--diff-changed-edge);
+  }
+  .diff-left_only .diff-row-status {
+    color: var(--danger);
+  }
+  .diff-right_only .diff-row-status {
+    color: var(--ok);
+  }
+  .diff-side-label {
+    display: inline-block;
+    margin: 0 0 2px 2px;
+  }
+  .diff-blank {
+    min-height: 28px;
+  }
+}
+
+/* the compare page */
+.compare-pick-fields {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-top: 8px;
+}
+.compare-pick-fields .field {
+  flex: 1 1 220px;
+}
+.compare-pick-fields input {
+  flex: 1;
+  min-width: 0;
+}
+.compare-sides {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.compare-side {
+  min-width: 0;
+  padding: 10px 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.compare-side-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+.compare-title {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.compare-label,
+.compare-side .diff-side-label {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  border-radius: 4px;
+  background: var(--surface-3);
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--muted);
+}
+.compare-meta {
+  margin: 4px 0 6px;
+  overflow-wrap: anywhere;
+}
+.compare-branch {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+}
+.compare-side .sample-tags {
+  margin-top: 6px;
+}
+.compare-swap {
+  align-self: center;
+}
+.compare-ops {
+  margin-bottom: 10px;
+}
+.compare-ops-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 12px;
+}
+.compare-ops-side {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.compare-split {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 10px 0;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+.compare-split::before,
+.compare-split::after {
+  content: "";
+  flex: 1;
+  border-top: 1px dashed var(--border-strong);
+}
+.diff-head .clip {
+  min-width: 0;
+}
+@media (max-width: 720px) {
+  .compare-sides {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .compare-swap {
+    justify-self: center;
+  }
+  .compare-ops-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+}

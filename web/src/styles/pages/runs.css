@@ -1,0 +1,17 @@
+/* Runs list. */
+@layer pages {
+.pr-select {
+  width: 100%;
+}
+.health-cell {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+}
+.health-cell-sub {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+}

@@ -1,0 +1,438 @@
+/* Transcript: messages, events, agent picker, ranges. */
+@layer pages {
+.branch-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  padding: 0 2px 10px;
+}
+
+.vlist {
+  position: relative;
+  width: 100%;
+}
+.vrow {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  padding-bottom: 6px;
+  scroll-margin-top: calc(var(--topbar-h) + 16px);
+}
+
+.msg {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--agent-edge);
+  border-radius: var(--radius);
+  padding: 7px 12px 9px;
+  min-width: 0;
+}
+.msg-amber {
+  border-left-color: var(--amber-edge);
+  background: color-mix(in srgb, var(--amber-bg) 45%, var(--surface));
+}
+.msg-violet {
+  border-left-color: var(--violet-edge);
+  background: color-mix(in srgb, var(--violet-bg) 45%, var(--surface));
+}
+.msg-muted {
+  border-left-color: var(--muted-edge);
+  background: var(--muted-bg);
+}
+.msg-highlight {
+  box-shadow: 0 0 0 2px var(--focus);
+  animation: flash 1.6s ease-out 1;
+}
+@keyframes flash {
+  from {
+    box-shadow: 0 0 0 6px color-mix(in srgb, var(--focus) 45%, transparent);
+  }
+}
+.msg-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 24px;
+  flex-wrap: wrap;
+}
+.msg-seq {
+  color: var(--muted);
+  font-size: 11.5px;
+  min-width: 28px;
+}
+.msg-addr {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.msg-copy {
+  opacity: 0;
+  transition: opacity 0.12s;
+}
+.msg:hover .msg-copy,
+.msg:focus-within .msg-copy,
+.msg-highlight .msg-copy {
+  opacity: 1;
+}
+@media (hover: none) {
+  .msg-copy {
+    opacity: 1;
+  }
+}
+.msg-content {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin-top: 4px;
+  font-size: 13.5px;
+  line-height: 1.5;
+}
+.msg-compact {
+  padding: 5px 10px 7px;
+}
+.msg-compact .msg-content {
+  font-size: 13px;
+}
+.tool-calls {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.tool-fn {
+  font-weight: 600;
+}
+
+.event {
+  margin: 0 0 0 28px;
+  padding: 6px 10px 7px;
+  border-radius: var(--radius);
+  border: 1px dashed var(--border-strong);
+  background: var(--surface-2);
+  font-size: 12.5px;
+  min-width: 0;
+}
+.event-auditor {
+  border-color: var(--violet-edge);
+  background: color-mix(in srgb, var(--violet-bg) 60%, var(--surface));
+}
+.event-op.outcome-applied {
+  border-color: color-mix(in srgb, var(--ok) 55%, transparent);
+}
+.event-op.outcome-rejected {
+  border-color: color-mix(in srgb, var(--danger) 55%, transparent);
+  background: color-mix(in srgb, var(--danger-bg) 50%, var(--surface));
+}
+.event-compact {
+  margin: 0;
+}
+.event-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+.event-head .badge {
+  margin: 0;
+}
+.event-kind {
+  font-size: 10.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  font-weight: 700;
+  color: var(--muted);
+}
+.event-auditor .event-kind {
+  color: var(--violet-fg);
+}
+.op-name {
+  font-weight: 600;
+}
+.event-text {
+  margin: 4px 0 2px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--text-2);
+}
+.event-details {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 8px;
+  margin-top: 4px;
+}
+.detail-original .code {
+  background: var(--diff-left);
+}
+.detail-replacement .code {
+  background: var(--diff-right);
+}
+@media (max-width: 720px) {
+  .event {
+    margin-left: 12px;
+  }
+  .msg {
+    padding: 6px 10px 8px;
+  }
+}
+.msg-addr {
+  flex: 1 1 auto;
+}
+@media (max-width: 720px) {
+  /* recipients matter (they are who saw an injected or rewritten post): wrap, never clip */
+  .msg-head {
+    flex-wrap: wrap;
+    row-gap: 2px;
+  }
+  .msg-addr {
+    white-space: normal;
+    overflow: visible;
+    overflow-wrap: anywhere;
+    flex-basis: 100%;
+    order: 10;
+  }
+  .msg-copy {
+    padding: 2px 6px;
+  }
+  .event-head .push {
+    flex-basis: 100%;
+    height: 0;
+  }
+}
+.msg-head .author,
+.msg-head .rev,
+.msg-head .msg-seq {
+  flex: none;
+}
+.msg-note {
+  margin: 2px 0 0;
+  color: var(--text-2);
+}
+.msg-rewrites {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+}
+.msg-rewrite {
+  border-left: 3px solid var(--amber-edge);
+  background: color-mix(in srgb, var(--amber-bg) 55%, var(--surface));
+  border-radius: 0 var(--radius) var(--radius) 0;
+  padding: 5px 10px 7px;
+}
+.msg-rewrite-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  color: var(--text-2);
+}
+.msg-rewrite .msg-content {
+  margin-top: 3px;
+}
+.event-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  align-items: center;
+  margin: 4px 0 2px;
+  color: var(--text-2);
+}
+.event-quiet {
+  margin: 0 0 0 28px;
+  color: var(--muted);
+}
+.quiet-toggle {
+  background: none;
+  border: 0;
+  padding: 2px 4px;
+  font: inherit;
+  color: var(--muted);
+  cursor: pointer;
+  border-radius: 4px;
+}
+.quiet-toggle:hover {
+  color: var(--text-2);
+  background: var(--surface-2);
+}
+.quiet-toggle:focus-visible {
+  outline: 2px solid var(--focus);
+}
+.quiet-list {
+  list-style: none;
+  margin: 2px 0 4px 18px;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.seat-badge {
+  margin-left: 6px;
+  background: var(--info-bg);
+  color: var(--link);
+}
+@media (max-width: 720px) {
+  .event-quiet {
+    margin-left: 12px;
+  }
+}
+
+/* Agent picker on the Transcript tab: the whole chat and channel posts, then one pill per agent. */
+.agent-picker {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: -4px 0 12px;
+}
+.agent-picker > .field-label {
+  margin-right: 2px;
+}
+.agent-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  padding: 2px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text-2);
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+  transition:
+    background 0.12s ease,
+    border-color 0.12s ease,
+    color 0.12s ease;
+}
+.agent-pill:hover {
+  border-color: var(--accent);
+  color: var(--text);
+}
+.agent-pill:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.agent-pill.active {
+  background: var(--info-bg);
+  border-color: var(--accent);
+  color: var(--text);
+  font-weight: 600;
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.agent-pill-all {
+  background: var(--surface-2);
+}
+/* a gap and a hairline between the transcript views and the agents */
+.agent-pill-all + .agent-pill:not(.agent-pill-all) {
+  position: relative;
+  margin-left: 13px;
+}
+.agent-pill-all + .agent-pill:not(.agent-pill-all)::before {
+  content: "";
+  position: absolute;
+  left: -11px;
+  top: 4px;
+  bottom: 4px;
+  width: 1px;
+  background: var(--border-strong);
+}
+.answer-mark {
+  color: var(--st-budget_exhausted);
+  font-size: 12px;
+  line-height: 1;
+}
+.agent-pill .status-dot {
+  margin-right: 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  .agent-pill {
+    transition: none;
+  }
+}
+.msg-in-range.msg-highlight {
+  box-shadow: 0 0 0 2px var(--focus);
+}
+.range-badge {
+  background: var(--info-bg);
+  color: var(--link);
+}
+
+/* a highlight's quote, inside a message and on cards */
+.msg {
+  position: relative;
+}
+
+/* a range of messages (#msg-12-18): one band in the gutter, each message framed */
+.vrow-range::before {
+  content: "";
+  position: absolute;
+  left: -9px;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  background: var(--focus);
+}
+.vrow-range-first::before {
+  border-radius: 3px 3px 0 0;
+}
+.vrow-range-last::before {
+  bottom: 6px;
+  border-radius: 0 0 3px 3px;
+}
+.vrow-range-first.vrow-range-last::before {
+  border-radius: 3px;
+}
+.msg-in-range {
+  box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--focus) 70%, transparent);
+}
+.vrow-range-first .msg-in-range {
+  animation: flash 1.6s ease-out 1;
+}
+/* the auditor event n / p moved to */
+.vrow:focus {
+  outline: none;
+}
+.vrow-cursor > .event,
+.vrow-cursor > .event-quiet {
+  box-shadow: 0 0 0 2px var(--focus);
+  border-radius: var(--radius);
+}
+.range-bar {
+  position: sticky;
+  top: calc(var(--topbar-h) + 4px);
+  z-index: 6;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  margin: 0 0 8px;
+  padding: 6px 8px 6px 12px;
+  background: color-mix(in srgb, var(--info-bg) 70%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--focus) 45%, var(--border));
+  border-left: 3px solid var(--focus);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  font-size: 13px;
+}
+.range-bar-label {
+  min-width: 0;
+}
+@media (max-width: 720px) {
+  .range-bar {
+    top: 4px;
+  }
+  .vrow-range::before {
+    left: -7px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .vrow-range-first .msg-in-range {
+    animation: none;
+  }
+}
+}

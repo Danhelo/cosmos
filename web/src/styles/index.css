@@ -1,0 +1,41 @@
+/* cosmos styles. The cascade layers, in order: a later layer wins over an earlier one whatever the
+   selectors' specificity, so a page rule beats a kit rule and a kit rule beats a base rule. Each file wraps its
+   rules in its layer; see docs/ui.md for who owns which file. */
+@layer tokens, base, ui, shell, pages;
+
+@import "./tokens.css";
+@import "./base.css";
+@import "./ui/button.css";
+@import "./ui/badge.css";
+@import "./ui/chip.css";
+@import "./ui/avatar.css";
+@import "./ui/overlay.css";
+@import "./ui/page.css";
+@import "./ui/forms.css";
+@import "./ui/tabs.css";
+@import "./ui/panel.css";
+@import "./ui/table.css";
+@import "./ui/states.css";
+@import "./ui/icon.css";
+@import "./ui/toast.css";
+@import "./shell.css";
+@import "./pages/run.css";
+@import "./pages/comments.css";
+@import "./pages/sample.css";
+@import "./pages/transcript.css";
+@import "./pages/branches.css";
+@import "./pages/diff.css";
+@import "./pages/search.css";
+@import "./pages/account.css";
+@import "./pages/admin.css";
+@import "./pages/interventions.css";
+@import "./pages/timeline.css";
+@import "./pages/home.css";
+@import "./pages/settings.css";
+@import "./pages/runs.css";
+@import "./pages/run-compare.css";
+@import "./pages/share.css";
+@import "./pages/setup.css";
+@import "./pages/highlights.css";
+@import "./pages/inbox.css";
+@import "./pages/exposure.css";

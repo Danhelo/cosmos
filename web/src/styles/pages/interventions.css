@@ -1,0 +1,40 @@
+/* Interventions. */
+@layer pages {
+@media (max-width: 720px) {
+  .audit-table thead {
+    display: none;
+  }
+  .audit-table tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: "moment outcome" "op op" "reason reason";
+    padding: 8px 10px;
+    border-bottom: 1px solid var(--border);
+    gap: 3px 8px;
+  }
+  .audit-table td {
+    display: block;
+    padding: 0;
+    border: 0;
+    min-width: 0;
+    max-width: none;
+  }
+  .audit-table .cell-moment {
+    grid-area: moment;
+    white-space: normal;
+  }
+  .audit-table .cell-outcome {
+    grid-area: outcome;
+  }
+  .audit-table .cell-op {
+    grid-area: op;
+  }
+  .audit-table .cell-op > div {
+    display: inline;
+    margin-left: 6px;
+  }
+  .audit-table .cell-reason {
+    grid-area: reason;
+  }
+}
+}

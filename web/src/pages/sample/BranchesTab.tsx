@@ -11,7 +11,7 @@ import {
   type Node,
   type NodeProps,
 } from "@xyflow/react";
-import "@xyflow/react/dist/base.css";
+import "../../styles/vendor/xyflow.css";
 import { useMemo, useState, type KeyboardEvent } from "react";
 import { useNavigate } from "react-router-dom";
 import { ScopedLink } from "../../components/ScopedLink";

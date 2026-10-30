@@ -1,0 +1,128 @@
+/* Branch tree. */
+@layer pages {
+/* branch tree */
+.flow-wrap {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  margin-bottom: 8px;
+  background-image: radial-gradient(var(--border) 1px, transparent 1px);
+  background-size: 16px 16px;
+}
+.flow-wrap .react-flow__pane {
+  cursor: grab;
+}
+.flow-node {
+  width: 210px;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-left: 5px solid var(--st-unknown);
+  border-radius: var(--radius);
+  padding: 7px 10px;
+  box-shadow: var(--shadow);
+  cursor: pointer;
+  color: var(--text);
+  font-size: 13px;
+}
+.flow-node:hover {
+  border-color: var(--accent);
+}
+.flow-node.status-completed {
+  border-left-color: var(--st-completed);
+}
+.flow-node.status-rolled_back {
+  border-left-color: var(--st-rolled_back);
+}
+.flow-node.status-replay_desync {
+  border-left-color: var(--st-replay_desync);
+}
+.flow-node.status-budget_exhausted {
+  border-left-color: var(--st-budget_exhausted);
+}
+.flow-node.status-error {
+  border-left-color: var(--st-error);
+}
+.flow-selected {
+  box-shadow: 0 0 0 2px var(--focus);
+}
+.flow-node-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-weight: 600;
+}
+.flow-node-body {
+  margin-top: 4px;
+  color: var(--text-2);
+}
+.flow-select {
+  display: inline-flex;
+  padding: 3px;
+  cursor: pointer;
+}
+.flow-node .react-flow__handle {
+  opacity: 0;
+  width: 1px;
+  height: 1px;
+  min-width: 0;
+  min-height: 0;
+}
+.flow-edge {
+  stroke: var(--border-strong);
+  stroke-width: 1.5;
+}
+.flow-edge-label {
+  position: absolute;
+  pointer-events: all;
+  max-width: 190px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 1px 6px;
+  font-size: 11px;
+  font-family: var(--mono);
+  color: var(--text-2);
+  cursor: help;
+}
+.flow-wrap .react-flow__controls {
+  box-shadow: var(--shadow);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+.flow-wrap .react-flow__controls-button {
+  background: var(--surface);
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  width: 26px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  color: var(--text);
+}
+.flow-wrap .react-flow__controls-button svg {
+  width: 12px;
+  height: 12px;
+  fill: currentColor;
+}
+.flow-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin: 0 2px 14px;
+  color: var(--text-2);
+}
+.fork-cell {
+  min-width: 200px;
+  max-width: 460px;
+  color: var(--text-2);
+}
+@media (max-width: 720px) {
+  .fork-cell {
+    min-width: 0;
+  }
+}
+}

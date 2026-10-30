@@ -1,0 +1,64 @@
+/* Menus and popovers. */
+@layer ui {
+.menu a,
+.menu button {
+  text-align: left;
+  padding: 6px 8px;
+  border-radius: 4px;
+  background: none;
+  border: 0;
+  cursor: pointer;
+  color: var(--text);
+}
+.menu a:hover,
+.menu button:hover {
+  background: var(--surface-2);
+  text-decoration: none;
+}
+.menu-meta {
+  padding: 6px 8px;
+  font-size: 12px;
+  color: var(--muted);
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 4px;
+}
+.menu-sep {
+  height: 1px;
+  margin: 4px 0;
+  background: var(--border);
+}
+/* Unread notifications in the bell menu. It sits next to .menu, whose links' background still wins over it, as
+   it did before the split. */
+.note-unread {
+  background: color-mix(in srgb, var(--info-bg) 55%, transparent);
+}
+/* popovers: Reproduce, Compare with… */
+.popover {
+  position: relative;
+}
+.popover > summary {
+  list-style: none;
+}
+.popover > summary::-webkit-details-marker {
+  display: none;
+}
+.popover[open] > summary {
+  background: var(--surface-3);
+}
+.popover-panel {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 30;
+  width: min(480px, calc(100vw - 24px));
+  max-height: calc(100vh - 120px);
+  overflow: auto;
+  padding: 12px 14px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 10px 30px rgb(16 24 40 / 14%), var(--shadow);
+  text-align: left;
+  white-space: normal;
+}
+}

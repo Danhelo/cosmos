@@ -1,0 +1,36 @@
+/* Panels and their title rows. */
+@layer ui {
+/* ------------------------------------------------------------------ panels, tables, states */
+
+.panel {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 12px 14px;
+  min-width: 0;
+}
+.panel-title {
+  font-size: 13px;
+  margin-bottom: 10px;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.sub-heading {
+  font-size: 12px;
+  margin: 16px 0 6px;
+  color: var(--text-2);
+}
+.panel-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  margin-bottom: 10px;
+}
+.panel-title-row .panel-title {
+  margin-bottom: 0;
+}
+}

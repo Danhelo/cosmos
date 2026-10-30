@@ -1,0 +1,46 @@
+/* Inbox and notification settings. */
+@layer pages {
+/* the inbox and notification settings */
+.inbox-filters {
+  align-items: flex-end;
+}
+.inbox-day {
+  margin-bottom: 16px;
+}
+.inbox-day .side-heading {
+  margin-left: 10px;
+}
+.note-list-page {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 4px;
+}
+.note-list-page .note-row {
+  padding: 10px 12px;
+}
+.note-list-page .note-excerpt {
+  -webkit-line-clamp: 4;
+  line-clamp: 4;
+}
+.inbox-empty-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  margin-bottom: 4px;
+  border-radius: 50%;
+  background: var(--surface-3);
+  color: var(--muted);
+}
+.prefs-table th[scope="row"] {
+  font-weight: normal;
+  white-space: normal;
+}
+.prefs-label {
+  font-weight: 600;
+}
+.prefs-table td.num {
+  width: 110px;
+}
+}

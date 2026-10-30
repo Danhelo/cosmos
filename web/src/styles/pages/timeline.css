@@ -1,0 +1,137 @@
+/* Timeline tab. */
+@layer pages {
+/* Timeline tab: Inspect timelines saved on the sample, one lane per branch, one row per wake. */
+.timeline {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.timeline-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+}
+.timeline-lane {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px 12px;
+  min-width: 0;
+}
+.timeline-lane-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 12px;
+  margin-bottom: 6px;
+  overflow-wrap: anywhere;
+}
+.timeline-rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.timeline-toggle {
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1fr) minmax(60px, 32%);
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  background: none;
+  border: 0;
+  padding: 3px 4px;
+  font: inherit;
+  color: var(--text-2);
+  text-align: left;
+  cursor: pointer;
+  border-radius: 4px;
+}
+.timeline-toggle:hover {
+  background: var(--surface-2);
+}
+.timeline-toggle:focus-visible {
+  outline: 2px solid var(--focus);
+}
+.timeline-busy > .timeline-toggle {
+  color: var(--text);
+  font-weight: 600;
+}
+.timeline-name {
+  font-family: var(--mono);
+  font-size: 0.85em;
+  overflow-wrap: anywhere;
+}
+.timeline-track {
+  position: relative;
+  height: 8px;
+  background: var(--surface-2);
+  border-radius: 4px;
+}
+.timeline-bar {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  min-width: 3px;
+  background: var(--violet-edge);
+  border-radius: 4px;
+}
+.timeline-busy .timeline-bar {
+  background: var(--amber-edge);
+}
+.timeline-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 4px 0 8px 22px;
+}
+.timeline-event {
+  padding: 2px 4px;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 720px) {
+  .timeline-toggle {
+    grid-template-columns: 14px minmax(0, 1fr);
+  }
+  .timeline-track {
+    display: none;
+  }
+  .timeline-body {
+    margin-left: 8px;
+  }
+}
+
+/* An agent's own timeline: one row per model or tool call, with its offset from the start */
+.timeline-flat-row {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr);
+  align-items: baseline;
+  gap: 8px;
+  padding: 1px 0;
+  border-left: 2px solid transparent;
+}
+.timeline-at {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.timeline-kind-model {
+  border-left-color: var(--violet-edge);
+}
+.timeline-kind-tool {
+  border-left-color: var(--st-replay_desync);
+}
+.timeline-kind-info {
+  border-left-color: var(--muted-edge);
+}
+@media (max-width: 720px) {
+  .timeline-flat-row {
+    grid-template-columns: 48px minmax(0, 1fr);
+    gap: 6px;
+  }
+}
+}

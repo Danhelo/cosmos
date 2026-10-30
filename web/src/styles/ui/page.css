@@ -1,0 +1,206 @@
+/* The page frame: widths, page heads, crumbs, side rails, facets. */
+@layer ui {
+.main {
+  outline: none;
+}
+.page {
+  max-width: 1440px;
+  margin: 0 auto;
+  padding: 16px 20px 48px;
+}
+.page-narrow {
+  max-width: 920px;
+}
+.page-split {
+  display: grid;
+  grid-template-columns: 232px minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
+}
+.page-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  margin-bottom: 12px;
+}
+.page-head h1 .badge {
+  margin-left: 8px;
+}
+.page-head h1 {
+  overflow-wrap: anywhere; /* names wrap at their <wbr>s first (lib/wrap) */
+}
+.head-actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.crumbs {
+  margin: 0 0 3px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.sidebar {
+  position: sticky;
+  top: calc(var(--topbar-h) + 16px);
+  max-height: calc(100vh - var(--topbar-h) - 32px);
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.side-heading {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+  margin: 0 0 6px 8px;
+}
+.pick-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.pick-list button {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  text-align: left;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: var(--radius);
+  background: none;
+  cursor: pointer;
+  color: var(--text);
+  min-width: 0;
+}
+.pick-list button > * {
+  max-width: 100%;
+}
+.pick-list button:hover {
+  background: var(--surface-3);
+}
+.pick-list button.active {
+  background: var(--info-bg);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+.facet-list button {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+.facet-count {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--muted);
+  background: var(--surface-3);
+  border-radius: 999px;
+  padding: 0 7px;
+}
+@media (max-width: 860px) {
+  .page-split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .sidebar {
+    position: static;
+    max-height: none;
+  }
+  .sidebar .pick-list {
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  .sidebar .pick-list button {
+    width: auto;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    max-width: 260px;
+  }
+  .facets {
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 10px 16px;
+  }
+}
+@media (max-width: 720px) {
+  .page {
+    padding: 12px 12px 40px;
+  }
+}
+.facets {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.facets-toggle > summary {
+  list-style: none;
+  cursor: pointer;
+}
+.facets-toggle > summary::-webkit-details-marker {
+  display: none;
+}
+@media (min-width: 861px) {
+  .facets-toggle > summary {
+    display: none;
+  }
+}
+@media (max-width: 860px) {
+  .facets-toggle[open] > summary {
+    margin-bottom: 10px;
+  }
+  .facets {
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 10px 16px;
+  }
+}
+.crumb-project {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--text-2);
+  font-weight: 500;
+  vertical-align: bottom;
+}
+.crumb-project .project-avatar {
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  font-size: 9.5px;
+}
+.page-narrow > .panel + .panel,
+.page-narrow > .notice + .panel {
+  margin-top: 14px;
+}
+
+/* ------------------------------------------------------------------ Inspect runs: adapters, agents, panels, store */
+
+/* Who read the run or sample: one badge per adapter, in run order. Amber stays the auditor's colour. */
+.sample-tags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin-top: 6px;
+}
+.sample-tags .badge {
+  margin-left: 0;
+}
+.page-head h1 .health-badge {
+  margin-left: 4px;
+}
+
+/* ------------------------------------------------------------------ GitHub App */
+
+.head-sub {
+  margin: 4px 0 0;
+}
+}

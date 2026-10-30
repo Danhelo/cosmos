@@ -1,0 +1,339 @@
+/* Compare runs (/runs/:slug/compare). */
+@layer pages {
+/* the comparison page */
+.compare-toolbar {
+  justify-content: space-between;
+}
+.baseline-picker {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  min-width: 0;
+}
+.baseline-picker .field {
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.baseline-picker select {
+  max-width: min(560px, 100%);
+}
+.baseline-search {
+  width: 180px;
+  max-width: 100%;
+}
+.versus {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: stretch;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.versus-card {
+  min-width: 0;
+  padding: 12px 14px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.versus-base {
+  box-shadow: inset 0 3px 0 var(--border-strong);
+}
+.versus-head {
+  box-shadow: inset 0 3px 0 var(--accent);
+}
+.versus-empty {
+  border-style: dashed;
+  background: transparent;
+}
+.versus-role {
+  margin: 0 0 4px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+}
+.versus-auto {
+  padding: 0 7px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-weight: 500;
+  text-transform: none;
+  letter-spacing: 0;
+}
+.versus-name {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.versus-ref {
+  margin: 3px 0 10px;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+.versus-health {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+.versus-health .badge {
+  margin-left: 0;
+}
+.versus-arrow {
+  align-self: center;
+  font-size: 20px;
+  color: var(--muted);
+}
+.verdict {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 16px;
+  padding: 12px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.verdict > div {
+  flex: 1;
+  min-width: 0;
+}
+.verdict .badge {
+  margin-left: 0;
+}
+.verdict-clean {
+  background: var(--ok-bg);
+  border-color: color-mix(in srgb, var(--st-completed) 35%, transparent);
+}
+.verdict-notice {
+  background: var(--warn-bg);
+  border-color: color-mix(in srgb, var(--amber-edge) 45%, transparent);
+}
+.verdict-dirty {
+  background: var(--danger-bg);
+  border-color: color-mix(in srgb, var(--st-error) 40%, transparent);
+}
+.verdict-none {
+  background: var(--surface-2);
+}
+.verdict-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 650;
+}
+.verdict-clean .verdict-title {
+  color: var(--ok);
+}
+.verdict-notice .verdict-title {
+  color: var(--warn);
+}
+.verdict-dirty .verdict-title {
+  color: var(--danger);
+}
+.verdict-sub {
+  margin: 2px 0 0;
+  color: var(--text-2);
+}
+.regression-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.regression {
+  display: grid;
+  grid-template-columns: 76px minmax(0, 1fr) auto;
+  grid-template-areas:
+    "level what values"
+    "level rule rule";
+  align-items: baseline;
+  gap: 3px 14px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: inset 3px 0 0 var(--edge, var(--border));
+}
+.regression-fail {
+  --edge: var(--st-error);
+}
+.regression-notice {
+  --edge: var(--amber-edge);
+}
+.regression-level {
+  grid-area: level;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+.regression-fail .regression-level {
+  color: var(--danger);
+}
+.regression-notice .regression-level {
+  color: var(--warn);
+}
+.regression-what {
+  grid-area: what;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+  min-width: 0;
+}
+.regression-metric {
+  font-weight: 600;
+}
+.regression-cell {
+  color: var(--text-2);
+}
+.regression-values {
+  grid-area: values;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.regression-rule {
+  grid-area: rule;
+  color: var(--text-2);
+}
+.small-sample {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 0 6px;
+  border-radius: 4px;
+  background: var(--surface-2);
+  color: var(--text-2);
+  white-space: nowrap;
+}
+.compare-panel {
+  margin-top: 16px;
+}
+.compare-table {
+  font-variant-numeric: tabular-nums;
+}
+.compare-table th.num,
+.compare-table td.num {
+  width: 1%;
+  padding-left: 14px;
+}
+.compare-group-row th {
+  background: var(--surface-2);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.compare-group-row .badge {
+  margin-left: 8px;
+}
+.compare-cell-name {
+  margin-right: 12px;
+}
+.compare-n {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.compare-metric {
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+.compare-metric .health-icon {
+  margin-right: 6px;
+}
+.metric-kind {
+  display: inline-block;
+  margin-right: 6px;
+  font-size: 10.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+}
+.compare-table tr.row-fail > * {
+  background: color-mix(in srgb, var(--danger-bg) 75%, transparent);
+}
+.compare-table tr.row-notice > * {
+  background: color-mix(in srgb, var(--warn-bg) 75%, transparent);
+}
+.compare-table tr.row-fail > th:first-child {
+  box-shadow: inset 3px 0 0 var(--st-error);
+}
+.compare-table tr.row-notice > th:first-child {
+  box-shadow: inset 3px 0 0 var(--amber-edge);
+}
+.regression-badge-fail.badge {
+  gap: 4px;
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+.regression-badge-notice.badge {
+  gap: 4px;
+  background: var(--warn-bg);
+  color: var(--warn);
+}
+.delta {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  white-space: nowrap;
+}
+.delta-arrow {
+  font-size: 9px;
+}
+.delta-fail {
+  color: var(--danger);
+  font-weight: 600;
+}
+.delta-notice {
+  color: var(--warn);
+  font-weight: 600;
+}
+.delta-good {
+  color: var(--ok);
+}
+.delta-neutral {
+  color: var(--text-2);
+}
+.delta-rel {
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--muted);
+}
+.strong {
+  font-weight: 600;
+}
+@media (max-width: 720px) {
+  .versus {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+  }
+  .versus-arrow {
+    justify-self: center;
+    line-height: 1;
+    transform: rotate(90deg);
+  }
+  .regression {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "level" "what" "values" "rule";
+  }
+  .delta-rel {
+    display: none;
+  }
+  .verdict {
+    flex-wrap: wrap;
+  }
+}
+}
