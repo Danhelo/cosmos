@@ -9,6 +9,9 @@ parse jobs go first, so a rules change on a big project does not hold up everyon
 It also runs the GitHub App's jobs (`process_github_job`): `github_event` handles the webhook deliveries
 waiting, `github_check` brings a CI run's check run and PR comment up to date. They are claimed with the
 parse jobs, ahead of health jobs.
+
+A second thread runs the agents' jobs (`cosmos.agents.jobs`: hosted replies, webhook pushes, expiry); it
+claims only those kinds, and the main loop never claims them.
 """
 
 from __future__ import annotations
@@ -30,6 +33,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
 from cosmos import jobs, notifications, saved_searches, site_secrets
+from cosmos.agents import notify as agent_notify
 from cosmos.api.uploads import idle_since
 from cosmos.auth import utcnow
 from cosmos.config import Settings
@@ -61,6 +65,8 @@ DELETE_GRACE = timedelta(days=30)
 """Soft-deleted runs and projects are purged for good after this long."""
 ORPHAN_BLOB_GRACE = timedelta(days=1)
 REINDEXABLE = ("queued", "parsing", "ready", "failed")
+AGENTS_JOIN_SECONDS = 30.0
+"""How long a stopping worker waits for the agents' thread to finish its job."""
 MAX_ERROR = 10_000
 MAIL_EVERY = timedelta(minutes=1)
 """How often the worker sends due notification emails (when COSMOS_SMTP_URL and COSMOS_MAIL_FROM are set)."""
@@ -154,7 +160,8 @@ def process_job(
 
     A failed reindex of a `ready` run keeps it `ready` (its previous rows are untouched) and records
     the error as `summary.reindex_error` instead. With `settings`, a run that is ready for the first time
-    or fails for the first time is announced (`after_run`).
+    or fails for the first time is announced (`after_run`), and one ready for the first time wakes the
+    project's auto-triage agent (`agents.on_run_ready`).
     """
     run = db.get(Run, job.run_id) if job.run_id is not None else None
     if run is None or run.deleted_at is not None or run.project.deleted_at is not None:
@@ -219,6 +226,7 @@ def process_job(
     jobs.finish(db, job.id)
     if settings is not None and first_ready:
         after_run(db, settings, run)
+        _on_run_ready(db, settings, run)
     log.info(
         "run %s ready: %d samples, %d messages, %d interventions, %d warnings",
         slug,
@@ -323,6 +331,18 @@ def send_mail(db: Session, settings: Settings) -> int:
         return 0
 
 
+def _on_run_ready(db: Session, settings: Settings, run: Run) -> None:
+    """Wake the project's auto-triage agent; a failure here never fails the run."""
+    from cosmos.agents.mentions import on_run_ready
+
+    try:
+        if on_run_ready(db, settings, run) is not None:
+            db.commit()
+    except Exception:
+        db.rollback()
+        log.exception("run %s: waking the auto-triage agent failed", run.slug)
+
+
 # --- the loop -------------------------------------------------------------------------------
 
 
@@ -334,19 +354,34 @@ def run_worker(
     stop: threading.Event | None = None,
 ) -> int:
     """Process jobs (parse, GitHub and health) until stopped (SIGTERM/SIGINT or `stop`), or with `once` until
-    the queue is empty. Returns the number of jobs processed."""
+    the queue is empty, and the agents' jobs on a thread of their own (with `once`, after the other jobs).
+    Returns the number of jobs processed."""
+    from cosmos.agents.jobs import run_agents
+
     check_credentials(settings)
     quiet_http_clients()  # httpx logs each URL at INFO, chat webhooks' (their secret) too
     stop = stop or threading.Event()
     if not once and threading.current_thread() is threading.main_thread():
         for sig in (signal.SIGTERM, signal.SIGINT):
             signal.signal(sig, lambda *_: stop.set())
+    # an agent's answer posted here (a hosted agent) notifies people as one posted through the API does
+    agent_notify.set_notifier(notifications.agent_notifier(settings))
     store = make_blob_store(settings)
     processed = 0
     last_stale_check: datetime | None = None
     last_upload_sweep: datetime | None = None
     last_mail: datetime | None = None
     with _sessions(settings) as sessions:
+        agents = None
+        if not once:
+            agents = threading.Thread(
+                target=run_agents,
+                args=(settings, sessions, store, stop),
+                kwargs={"poll_interval": poll_interval},
+                name="cosmos-agents",
+                daemon=True,
+            )
+            agents.start()
         while not stop.is_set():
             now = utcnow()
             if last_stale_check is None or now - last_stale_check >= STALE_CHECK_EVERY:
@@ -397,6 +432,10 @@ def run_worker(
                     # An App registered through /setup is stored, not in the environment (environment wins).
                     process_github_job(db, site_secrets.overlay(db, settings), job)
                 processed += 1
+        if once:
+            processed += run_agents(settings, sessions, store, stop, once=True)
+        elif agents is not None:
+            agents.join(timeout=AGENTS_JOIN_SECONDS)  # a model call in flight is abandoned; its job requeued
     return processed
 
 

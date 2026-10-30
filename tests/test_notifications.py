@@ -114,7 +114,7 @@ def world(pg_url: str, engine: Engine, tmp_path_factory: pytest.TempPathFactory)
 @pytest.fixture(autouse=True)
 def fresh(world: World) -> Iterator[None]:
     with world.engine.begin() as conn:
-        conn.execute(text("TRUNCATE notifications, notification_prefs, comments RESTART IDENTITY"))
+        conn.execute(text("TRUNCATE notifications, notification_prefs, comments RESTART IDENTITY CASCADE"))
         conn.execute(text("UPDATE users SET email = NULL"))
     yield
 
@@ -161,6 +161,7 @@ def test_mentions_and_replies(world: World):
     assert item["payload"] == {
         "comment_id": posted["id"],
         "author": "otto",
+        "author_kind": "user",
         "target_type": "message",
         "target_id": target,
         "run_slug": world.run,

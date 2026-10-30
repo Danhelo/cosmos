@@ -12,6 +12,7 @@ import { formatBytes, formatDate, plural, timeAgo } from "../lib/format";
 import { CI_OPTIONS } from "../lib/github";
 import { normalizeTag } from "../lib/highlights";
 import { bytesToGb, gbToBytes, hasRole, isSiteAdmin, normalizeRepo, projectPath, ROLES } from "../lib/projects";
+import { AgentsTab } from "./ProjectAgentsTab";
 import { HealthRulesTab } from "./settings/HealthRulesTab";
 
 const WEBHOOK = /^https:\/\/[^\s/@]+\/\S*$/;
@@ -24,6 +25,7 @@ const TABS = [
   { id: "storage", label: "Storage" },
   { id: "health", label: "Health rules" },
   { id: "sharing", label: "Sharing" },
+  { id: "agents", label: "Agents" },
 ] as const;
 type Tab = (typeof TABS)[number]["id"];
 
@@ -836,6 +838,7 @@ export function ProjectSettingsPage() {
                 {tab === "storage" ? <StorageTab project={p} onSaved={project.reload} /> : null}
                 {tab === "health" ? <HealthRulesTab project={p} admin={admin} /> : null}
                 {tab === "sharing" ? <SharingTab key={p.slug} project={p} admin={admin} onSaved={project.reload} /> : null}
+                {tab === "agents" ? <AgentsTab project={p} canCreate={hasRole(p.role, "uploader")} admin={admin} onProjectSaved={project.reload} /> : null}
               </div>
             </>
           );

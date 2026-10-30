@@ -1,7 +1,7 @@
 # 05 Agents in threads: @-mention an agent like a teammate
 
 Status: proposed · Depends on: [01](01-projects.md), [04](04-mcp-server.md); uses [06](06-health.md) and
-[08](08-researcher-ux.md) when present · Migration: `0012_agents`
+[08](08-researcher-ux.md) when present · Migration: `0016_agents`
 
 ## Goal
 
@@ -48,7 +48,7 @@ mentions and messages.
 
 ## Contract
 
-### Database (`0012_agents`)
+### Database (`0016_agents`)
 
 - `agents(id, project_id, handle, display_name, description, avatar_url null, owner_id fk users, runner enum
   bridge|hosted|external, model_label, settings jsonb, created_at, disabled_at null, last_seen_at null)`,

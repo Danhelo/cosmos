@@ -16,6 +16,7 @@ from starlette.responses import Response
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from cosmos import MIN_CLI_VERSION, __version__, feedback, notifications, site_secrets
+from cosmos.agents import notify as agent_notify
 from cosmos.api.previews import anonymous_head_tags, head_tags, render_index
 from cosmos.api.shared import limit_rate
 from cosmos.auth import CurrentUser
@@ -52,6 +53,7 @@ ROUTERS = (
     "highlights",
     "notifications",
     "saved_searches",
+    "agents",
 )
 MCP_ROUTERS = ("oauth",)
 """Mounted only with COSMOS_MCP on (with `/mcp` itself)."""
@@ -302,6 +304,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         feedback.set_issue_creator(create_issue, available=can_open_issues)
     # a status change notifies the reporter (the bell, and email in the daily digest)
     feedback.set_status_notifier(notifications.feedback_status_changed)
+    # a comment's mentions of people, and an agent's answer, go to the bell and email (docs/specs/05-agents.md)
+    agent_notify.set_notifier(notifications.agent_notifier(settings))
 
     @app.exception_handler(RequestValidationError)
     async def validation_error(_: Request, exc: RequestValidationError) -> JSONResponse:

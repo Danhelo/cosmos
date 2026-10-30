@@ -79,6 +79,9 @@ jobs:
           done
           /tmp/cli/bin/cosmos --version
           /tmp/cli/bin/cosmos upload --dry-run tests/fixtures/rollback
+          # The agent bridge (`cosmos agent run`) is a client command too, templates included.
+          /tmp/cli/bin/cosmos agent run --help > /dev/null
+          /tmp/cli/bin/python -c "from cosmos.agents import acp, bridge, prompt; assert prompt.template('triage')"
           # A server command explains the missing extra instead of a traceback.
           if /tmp/cli/bin/cosmos migrate 2> /tmp/migrate.err; then exit 1; fi
           grep -q "cosmos-evals\[server\]" /tmp/migrate.err

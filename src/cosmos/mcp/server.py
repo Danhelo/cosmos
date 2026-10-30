@@ -1,9 +1,10 @@
 """`/mcp`: the tool registry over MCP (streamable HTTP, stateless, JSON responses), built on the official SDK.
 
 Every request carries `Authorization: Bearer <token>` and is authenticated on its own (there is no MCP session
-to remember a caller): an OAuth access token cosmos issued for `{PUBLIC_URL}/mcp` (`coa_...`) or a full-scope
-API token (`cos_...`). Without one the answer is 401 with the `WWW-Authenticate` header that starts a
-client's OAuth flow. The token's user then goes through the same checks as on the REST API: disabled
+to remember a caller): an OAuth access token cosmos issued for `{PUBLIC_URL}/mcp` (`coa_...`), a full-scope
+API token (`cos_...`) or an agent token (`cosa_...`, docs/specs/05-agents.md: the agent acts for its owner in
+its own project only, as a viewer, and also gets the agents' tools). Without one the answer is 401 with the
+`WWW-Authenticate` header that starts a client's OAuth flow. The token's user then goes through the same checks as on the REST API: disabled
 accounts, the per-user rate limit (`count_request`) and the repo access re-check (`ensure_access`); each tool
 call loads the user's `Caller` (limited to a bound token's project) and runs `registry.call_tool`.
 
@@ -33,10 +34,11 @@ from starlette.responses import JSONResponse
 from starlette.types import Receive, Scope, Send
 
 from cosmos import __version__, oauth, site_secrets
+from cosmos.agents.service import AgentRefused, agent_caller, lookup_agent_token, touch
 from cosmos.auth import count_request, ensure_access, lookup_api_token, utcnow
 from cosmos.config import Settings
 from cosmos.mcp import prompts, registry
-from cosmos.models import User
+from cosmos.models import Agent, User
 from cosmos.projects import load_caller
 
 log = logging.getLogger(__name__)
@@ -69,6 +71,8 @@ class Principal:
     """The app's name, shown on the comments it posts ("via Codex")."""
     grant_id: int | None = None
     api_token_id: int | None = None
+    agent_id: int | None = None
+    """An agent token's agent: its comments are the agent's, and it acts as `agent_caller` says."""
 
 
 BearerResolver = Callable[[Session, Settings, str], Principal | None]
@@ -104,9 +108,32 @@ def _api_token_principal(db: Session, settings: Settings, token: str) -> Princip
     )
 
 
-BEARER_RESOLVERS: dict[str, BearerResolver] = {"coa_": _oauth_principal, "cos_": _api_token_principal}
-"""Token prefix -> who the token acts for (None: unknown, expired or revoked). Spec 05 adds its agent tokens
-here (`cosa_...`, limited to their project through `token_project_id`)."""
+def _agent_principal(db: Session, settings: Settings, token: str) -> Principal | None:
+    row = lookup_agent_token(db, token)
+    if row is None:
+        return None
+    agent = row.agent
+    try:
+        agent_caller(db, settings, agent)
+    except AgentRefused as exc:
+        raise HTTPException(exc.status, exc.detail) from exc
+    if touch(agent, row):
+        db.commit()
+    return Principal(
+        user_id=agent.owner_id,
+        scopes=frozenset({oauth.READ, oauth.COMMENT, registry.AGENT}),
+        token_project_id=agent.project_id,
+        agent_id=agent.id,
+    )
+
+
+BEARER_RESOLVERS: dict[str, BearerResolver] = {
+    "coa_": _oauth_principal,
+    "cos_": _api_token_principal,
+    "cosa_": _agent_principal,
+}
+"""Token prefix -> who the token acts for (None: unknown, expired or revoked). An agent token is limited to
+its project through `token_project_id` and `agent_caller`."""
 
 
 class Unauthorized(Exception):
@@ -145,7 +172,7 @@ def authenticate(state: State, request: Request) -> Principal:
             raise Unauthorized("the token's user no longer exists")
         if user.disabled:
             raise HTTPException(403, "account disabled")
-        count_request(request, user)
+        count_request(request, user, ("agent", principal.agent_id) if principal.agent_id else None)
         try:
             ensure_access(db, settings, user)
         except HTTPException as exc:
@@ -164,7 +191,16 @@ def run_tool(
         if user is None:
             raise registry.ToolError("your account no longer exists")
         settings = site_secrets.current(state)
-        caller = load_caller(db, settings, user, principal.token_project_id)
+        if principal.agent_id is not None:
+            agent = db.get(Agent, principal.agent_id)
+            if agent is None:
+                raise registry.ToolError("this agent no longer exists")
+            try:
+                caller = agent_caller(db, settings, agent)
+            except AgentRefused as exc:
+                raise registry.ToolError(exc.detail) from exc
+        else:
+            caller = load_caller(db, settings, user, principal.token_project_id)
         ctx = registry.ToolContext(
             db=db,
             settings=settings,
@@ -174,6 +210,7 @@ def run_tool(
             via=principal.via,
             grant_id=principal.grant_id,
             api_token_id=principal.api_token_id,
+            agent_id=principal.agent_id,
         )
         return registry.call_tool(ctx, name, arguments)
 

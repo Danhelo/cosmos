@@ -22,41 +22,17 @@
 // connects an agent over OAuth (dynamic registration, a loopback redirect, PKCE: the consent page, Deny and
 // Allow, the token exchange, a comment posted over MCP that shows "via <app>" on the run page, revoking the
 // app on Connected apps cuts its token off), checks that the agent pages do not scroll sideways on a phone,
-// opens the first-run setup page (/setup) as the site admin and signed out at every size, and exits 1 on any
-// console error, page error or failed API call.
-//
-// Share links: turns sharing on in the fixtures' project, creates a link to the rollback l1 sample (with
-// comments) and one to the rollback run (with files), and opens both logged out at 1280 and 390, light and
-// dark: the read-only view behind its banner, no header navigation, no comment box, and no link on the page
-// that leads outside what was shared. Creates and revokes a link through the Share dialog at both widths, and a
-// range link through the branch's dialog (which needs both message numbers and lists the new range link).
-// At the end it revokes the links, checks that they show the plain 404 page, and turns sharing off again; an
-// uploader's Share button goes with it, and a project admin's opens the hint to turn sharing on instead.
-//
-// GitHub App (docs/SPEC.md "v2: GitHub App"): /github/setup without an installation always; with an App and
-// BROWSER_CHECK_INSTALLATION=<id> (an installation the server knows, as scripts/github_app_check.py leaves
-// it with a fake GitHub) also the setup page itself, linking a repository from it and creating a project with
-// one, the repo CI options and install hint on the settings page, and the "Via" row of a run uploaded from
-// GitHub Actions.
-//
-// Highlights, notifications and saved searches (docs/SPEC.md "v2: Researcher experience"): a text selection
-// becomes a highlight from the floating button (and from the `h` key, with or without a selection, and a
-// message's own button; a tag typed in the dialog is kept by Ctrl+Enter), shows as
-// marks and in the side block, then on the board (filters, grouping, export, the link back); a mention from
-// another user lights the bell, opens the message and lands in /inbox; notification settings toggle; a search
-// is saved, watched and deleted; the project's tags are edited. Each of those at 1280 and 390, light and dark.
-//
-// Reading tools (docs/SPEC.md "v2: Reading tools") at every size and theme: a range of messages selected with
-// click and Shift-click and its link opened in a new page, the Reproduce popovers, "Compare with…" (with the
-// same cell in the baseline run when the run has one) and the run grid's "Compare two…" into /compare, the
-// Exposure tab and the shortcut overlay (which names the header's Feedback button); on the wide light screen
-// also j, k, n, [, ], c, h (a selection opens the highlight dialog), e, /, g i and g r.
+// @-mentions an agent in each theme and width (the autocomplete, the chip, its progress line with a spinner
+// and its reply with the agent badge, played through the inbox API with the agent's token), opens the
+// project's Agents tab (the run command per CLI; adding and disabling an agent through the form), opens the
+// first-run setup page (/setup) as the site admin and signed out at every size, and exits 1 on any console
+// error, page error or failed API call.
 "use strict";
 
 const crypto = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
-const { chromium } = require("playwright");
+const { chromium, request } = require("playwright");
 
 function arg(name, fallback) {
   const i = process.argv.indexOf(`--${name}`);
@@ -430,6 +406,135 @@ async function registerAgent(context) {
   return (await r.json()).client_id;
 }
 
+/** A bridge agent of the first project for the agent checks; no agent runs, the checks answer for it through
+ * the inbox API with its token. */
+async function makeAgent(context, ids) {
+  const handle = `browser-${Date.now() % 1000000}`;
+  const r = await context.request.post(`${BASE}/api/projects/${ids.project}/agents`, {
+    data: { handle, runner: "bridge", display_name: "Browser bot", model_label: "Claude Code", description: "Answers the browser check's questions." },
+    headers: { Origin: BASE },
+  });
+  if (r.status() !== 201) throw new Error(`POST /api/projects/${ids.project}/agents -> ${r.status()}`);
+  return { handle, token: (await r.json()).token };
+}
+
+function sideways(page) {
+  return page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+}
+
+// Agents in threads on the run page: `@` completes the agent (with its badge and model label), the comment
+// shows the mention as a chip and "waiting for @agent"; then, playing the agent through the inbox API, its
+// progress line shows with a spinner, and its reply shows with the agent badge, "run by <owner>", "via" and
+// the mention answered.
+async function agentThread(page, ids, timings, name) {
+  const t0 = Date.now();
+  const handle = ids.agentHandle;
+  const agent = await request.newContext({ extraHTTPHeaders: { Authorization: `Bearer ${ids.agentToken}` } });
+  try {
+    await page.goto(`${BASE}/runs/${ids.roll}`);
+    await settle(page, "main h1");
+    const panel = page.locator(`section[aria-labelledby='comments-${ids.roll}']`);
+    const box = panel.getByRole("combobox");
+    await box.scrollIntoViewIfNeeded();
+    await box.click();
+    await box.pressSequentially(`@${handle.slice(0, 9)}`);
+    const option = page.locator(".mention-list [role=option]", { hasText: `@${handle}` });
+    await option.waitFor({ timeout: 10000 });
+    if (!(await option.locator(".badge-agent").count())) throw new Error("the agent's option has no agent badge");
+    if (!(await option.textContent()).includes("Claude Code")) throw new Error("the agent's option does not show its model label");
+    if (await sideways(page)) throw new Error("the open @-list scrolls the page sideways");
+    await page.screenshot({ path: path.join(OUT, `agent-autocomplete-${name}.png`) });
+    await box.press("Enter");
+    const question = `what happened on branch-1? (${name})`;
+    await box.pressSequentially(question);
+    const typed = await box.inputValue();
+    if (typed !== `@${handle} ${question}`) throw new Error(`the comment box reads ${JSON.stringify(typed)}`);
+    await panel.locator("button[type=submit]").click();
+    const comment = panel.locator(".comment", { hasText: question });
+    await comment.waitFor({ timeout: 10000 });
+    const chip = await comment.locator(".mention-chip.mention-agent").textContent();
+    if (chip !== `@${handle}`) throw new Error(`the mention chip reads ${chip}`);
+    await comment.locator(".mention-state", { hasText: `waiting for @${handle}` }).waitFor({ timeout: 10000 });
+
+    const inbox = await (await agent.get(`${BASE}/api/agent/inbox`)).json();
+    const item = inbox.items.find((i) => i.comment.body.endsWith(question));
+    if (!item) throw new Error("the mention is not in the agent's inbox");
+    const progress = "Reading branch-1 of the l1 sample";
+    let r = await agent.post(`${BASE}/api/agent/mentions/${item.id}/progress`, { data: { text: progress } });
+    if (!r.ok()) throw new Error(`POST progress -> ${r.status()}`);
+    await comment.locator(".mention-state", { hasText: progress }).waitFor({ timeout: 15000 });
+    if (!(await comment.locator(".mention-state .spinner").count())) throw new Error("no spinner while the agent works");
+    await comment.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: path.join(OUT, `agent-progress-${name}.png`) });
+
+    const answer = `On branch-1 the reviewer blocks again (${name}): ${BASE}/samples/${ids.rollSample}?branch=branch-1`;
+    r = await agent.post(`${BASE}/api/agent/mentions/${item.id}/reply`, { data: { body: answer, via: "Claude Code" } });
+    if (r.status() !== 201) throw new Error(`POST reply -> ${r.status()}`);
+    const reply = panel.locator(".comment.comment-agent", { hasText: `blocks again (${name})` });
+    await reply.waitFor({ timeout: 15000 });
+    const badge = await reply.locator(".badge-agent").textContent();
+    if (badge !== "agent") throw new Error(`the reply's badge reads ${badge}`);
+    const meta = await reply.locator(".comment-meta").textContent();
+    if (!meta.includes("Claude Code") || !meta.includes("run by daniel") || !meta.includes("in reply to daniel")) {
+      throw new Error(`the reply's meta line reads ${meta}`);
+    }
+    if (!(await reply.locator(".comment-via", { hasText: "via Claude Code" }).count())) throw new Error("the reply shows no runner");
+    await comment.locator(".mention-state", { hasText: `@${handle} answered` }).waitFor({ timeout: 10000 });
+    if (await sideways(page)) throw new Error("the thread scrolls the page sideways");
+    await reply.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: path.join(OUT, `agent-reply-${name}.png`) });
+  } finally {
+    await agent.dispose();
+  }
+  timings[`agentThread@${name}`] = Date.now() - t0;
+}
+
+// The project's Agents tab: the agent's card, its exact `cosmos agent run` command per CLI, its recent
+// mentions; at 1280 light, adding an agent through the form shows its token once with the command, and
+// Disable stops it.
+async function agentsPage(page, ids, timings, name) {
+  const t0 = Date.now();
+  await page.goto(`${BASE}/p/${ids.project}/settings/agents`);
+  await settle(page, ".agent-list .agent-card");
+  const card = page.locator(".agent-card", { hasText: `@${ids.agentHandle}` });
+  await card.getByRole("button", { name: "Manage" }).click();
+  const command = card.locator(".run-it .snippet-body");
+  await command.waitFor({ timeout: 10000 });
+  const text = await command.textContent();
+  if (!text.includes(`cosmos agent run --agent ${ids.agentHandle} --url ${BASE} -- claude`) || !text.includes("export COSMOS_AGENT_TOKEN=<agent token>")) {
+    throw new Error(`the run command reads ${text}`);
+  }
+  await card.getByRole("radio", { name: "Codex" }).click();
+  if (!(await command.textContent()).includes(`--url ${BASE} -- codex`)) throw new Error("the Codex preset does not change the command");
+  await card.locator(".mention-history li").first().waitFor({ timeout: 10000 });
+  if (await sideways(page)) throw new Error("the Agents tab scrolls sideways");
+  await page.screenshot({ path: path.join(OUT, `agents-page-${name}.png`), fullPage: true });
+  if (name === "light-1280") {
+    const handle = `ui-${Date.now() % 1000000}`;
+    const form = page.locator("form[aria-labelledby=new-agent-heading]");
+    await form.locator("input[placeholder='codex-dan']").fill(handle);
+    await form.getByRole("button", { name: "Add agent" }).click();
+    const once = page.locator(".shown-once");
+    await once.waitFor({ timeout: 10000 });
+    const secret = await once.locator(".token-value code").textContent();
+    if (!/^cosa_[a-z0-9]{8}_[a-z0-9]{32}$/.test(secret)) throw new Error("the new agent's token is not shown");
+    if (!(await once.locator(".snippet-body").textContent()).includes(`--agent ${handle} `)) throw new Error("the new agent's command is not shown");
+    // The panel scrolls itself into view; the token (also in the command) is masked in the screenshot.
+    await page
+      .waitForFunction(() => document.querySelector(".shown-once").getBoundingClientRect().top < 400, null, { timeout: 5000 })
+      .catch(() => {
+        throw new Error("the new agent's token is out of view");
+      });
+    await page.screenshot({ path: path.join(OUT, `agents-created-${name}.png`), mask: [once.locator(".token-value code"), once.locator(".snippet-body")] });
+    const made = page.locator(".agent-card", { hasText: `@${handle}` });
+    await made.getByRole("button", { name: "Manage" }).click();
+    page.once("dialog", (dialog) => dialog.accept());
+    await made.getByRole("button", { name: "Disable now" }).click();
+    await made.locator(".agent-status", { hasText: "disabled" }).waitFor({ timeout: 10000 });
+  }
+  timings[`agentsPage@${name}`] = Date.now() - t0;
+}
+
 function pages(ids) {
   const s = ids.rollSample;
   const p = `/p/${ids.project}`;
@@ -479,6 +584,7 @@ function pages(ids) {
     ["search-events", `${p}/search?mode=events&op=rewrite_message`, "main table tbody tr"],
     ["inbox", "/inbox", "main h1"],
     ["notification-settings", "/settings/notifications", "table.prefs-table"],
+    ["project-agents", `${p}/settings/agents`, ".agent-list .agent-card"],
     ["project-new", "/projects/new", "main h1"],
     ["admin-projects", "/admin/projects", "main h1"],
     ["tokens", "/settings/tokens", "main h1"],
@@ -550,7 +656,7 @@ async function switcher(page, ids, timings, name) {
 async function phoneProjects(page, ids) {
   const p = `/p/${ids.project}`;
   const setup = ids.installation ? [`/github/setup?installation_id=${ids.installation}`] : [];
-  for (const url of ["/", p, `${p}/settings`, `${p}/settings/repos`, `${p}/settings/members`, `${p}/settings/storage`, `${p}/settings/sharing`, "/projects/new", "/admin/projects", ...setup]) {
+  for (const url of ["/", p, `${p}/settings`, `${p}/settings/repos`, `${p}/settings/members`, `${p}/settings/storage`, `${p}/settings/sharing`, `${p}/settings/agents`, "/projects/new", "/admin/projects", ...setup]) {
     await page.goto(`${BASE}${url}`);
     await settle(page, "main h1, main .empty-title, main table");
     const wide = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
@@ -1976,7 +2082,8 @@ async function readingTools(page, ids, timings, name) {
   const ids = await discover(setup);
   await secondProject(setup);
   ids.agent = await registerAgent(setup);
-  console.log("targets", JSON.stringify(ids));
+  ({ handle: ids.agentHandle, token: ids.agentToken } = await makeAgent(setup, ids));
+  console.log("targets", JSON.stringify({ ...ids, agentToken: undefined }));
   ids.share = await shareLinks(setup, ids);
   await setup.close();
 
@@ -1999,10 +2106,10 @@ async function readingTools(page, ids, timings, name) {
     }
     // interactions() signs out, so it goes last
     const checks = {
-      "light-1280": [switcher, comments, chatOrder, swarm, readingTools, highlightFlow, notificationFlow, savedSearchFlow, tagsFlow, healthShots, health, requestFlow, feedbackFlow, shareDialog, oauthConsent, setupPage, githubApp, interactions],
-      "dark-1280": [readingTools, highlightFlow, notificationFlow, healthShots, feedbackLook, oauthConsent, setupPage],
-      "light-390": [switcher, phoneProjects, phone, readingTools, highlightFlow, notificationFlow, savedSearchFlow, healthShots, healthPhone, requestFlow, feedbackFlow, shareDialog, phoneAgents, oauthConsent, setupPage, githubApp],
-      "dark-390": [switcher, phone, readingTools, highlightFlow, notificationFlow, tagsFlow, healthShots, feedbackLook, phoneAgents, oauthConsent, setupPage],
+      "light-1280": [switcher, comments, agentThread, agentsPage, chatOrder, swarm, readingTools, highlightFlow, notificationFlow, savedSearchFlow, tagsFlow, healthShots, health, requestFlow, feedbackFlow, shareDialog, oauthConsent, setupPage, githubApp, interactions],
+      "dark-1280": [agentThread, agentsPage, readingTools, highlightFlow, notificationFlow, healthShots, feedbackLook, oauthConsent, setupPage],
+      "light-390": [switcher, phoneProjects, phone, readingTools, highlightFlow, notificationFlow, savedSearchFlow, healthShots, healthPhone, requestFlow, feedbackFlow, shareDialog, phoneAgents, agentThread, agentsPage, oauthConsent, setupPage, githubApp],
+      "dark-390": [switcher, phone, readingTools, highlightFlow, notificationFlow, tagsFlow, healthShots, feedbackLook, phoneAgents, agentThread, agentsPage, oauthConsent, setupPage],
     };
     for (const check of checks[name] ?? []) {
       try {

@@ -470,7 +470,7 @@ function RunBody({ run, reload }: { run: RunDetail; reload: () => void }) {
             <Files run={run} />
           </section>
           <Findings findings={run.findings ?? []} />
-          {!share || share.info.include_comments ? <Comments targetType="run" targetId={run.slug} /> : null}
+          {!share || share.info.include_comments ? <Comments targetType="run" targetId={run.slug} project={share ? undefined : run.project} /> : null}
         </div>
       </div>
     </>

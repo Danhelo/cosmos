@@ -87,14 +87,15 @@ renumber its migration (and `down_revision`) before merging.
 | `0012_site_secrets` | 10 |
 | `0013_researcher_ux` | 08b |
 | `0014_comment_ranges` | 08a |
-| `0015_agents` | 05 |
+| `0015_job_retry_after` | cross-feature fixes (02, 06, 08) |
+| `0016_agents` | 05 |
 
-These are the final numbers. Once every spec is merged, each revision's `down_revision` is the one above it;
-a spec merged before the one above it points at the newest merged revision until then. Merged so far: `0005`
-to `0014`, one unbroken chain (`0007_github_app` revises `0006`, `0008_oauth_mcp` revises `0007`,
-`0013_researcher_ux` revises `0012`, and `0014_comment_ranges` revises `0013`). Spec 10 was renumbered from
-`0014` and 08a from `0015` when they merged; 05 is renumbered to `0015` when it merges (its branch uses
-`0012`).
+These are the final numbers. Each revision's `down_revision` is the one above it: `0005` to `0016` are
+merged, one unbroken chain (`0007_github_app` revises `0006`, `0008_oauth_mcp` revises `0007`,
+`0013_researcher_ux` revises `0012`, `0014_comment_ranges` revises `0013`, `0015_job_retry_after` revises
+`0014` and `0016_agents` revises `0015`). Spec 10 was renumbered from `0014` and 08a from `0015` when they
+merged; `0015` went to the retry delay of jobs that the cross-feature review added, and 05 was renumbered to
+`0016` when it merged (its branch used `0012`).
 
 ## Rules for whoever builds these
 

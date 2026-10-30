@@ -800,6 +800,7 @@ export function TranscriptTab({ sample }: { sample: SampleDetail }) {
       onDraft={setDraft}
       onClose={onClose}
       readOnly={!writes}
+      project={writes ? sample.project : undefined}
     />
   );
 

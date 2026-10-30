@@ -666,7 +666,7 @@ def test_comments_are_shared_only_when_included(world: World):
     bodies = {item["body"] for item in items}
     assert {"on the run", "on the sample", "on branch 1", "on branch 0"} <= bodies
     assert "on another run" not in bodies
-    assert all(item["author"] == {"login": "ivo", "avatar_url": None} for item in items)
+    assert all(item["author"] == {"kind": "user", "login": "ivo", "avatar_url": None} for item in items)
     missing(shared(world, run_token, "/comments", run=world.other_run))
     missing(shared(world, run_token, "/comments", sample=world.other_sample))
     missing(shared(world, run_token, "/comments", target_type="sample", target_id=str(world.other_sample)))

@@ -3,20 +3,26 @@ import type {
   AdminFeedbackReport,
   AdminStats,
   AdminUser,
+  AgentSettings,
   ApiToken,
   AuditorTurn,
   BranchSummary,
   Comment,
+  CommentAuthor,
   Commit,
   ConsentDetails,
   GitHubApp,
   InstallationSetup,
   Intervention,
   Me,
+  Mentionable,
+  MentionRow,
+  MentionState,
   Message,
   OAuthGrant,
   Person,
   PrSummary,
+  ProjectAgent,
   ProjectDetail,
   ProjectInvite,
   ProjectMember,
@@ -691,6 +697,7 @@ const projectSettings = (repo_role: ProjectSettings["repo_role"] = "viewer", sha
   feedback_share_slug: false,
   sharing: { enabled: sharing, max_days: 30 },
   notify_webhook_url: null,
+  agents: { on_run_ready: null },
 });
 
 export const projects: MockProject[] = [
@@ -699,7 +706,7 @@ export const projects: MockProject[] = [
     name: "ma-auto-evals",
     description: "Petri-style automated audits of multi-agent evals on Orbit.",
     repos: [{ full_name: "Danhelo/ma-auto-evals", default_branch: "main", active: true, app_installed: true, ci: { ...DEFAULT_CI, comment: true }, added_at: ago(400) }],
-    settings: projectSettings("uploader", true),
+    settings: { ...projectSettings("uploader", true), agents: { on_run_ready: "triage" } },
     quota_bytes: null,
     created_at: ago(400),
   },
@@ -1097,4 +1104,235 @@ export function setupState(): SetupState {
     projects: liveProjects().map((p) => ({ slug: p.slug, name: p.name, runs: usage(p.slug).runs, url: `http://localhost:8000/p/${p.slug}`, placeholder: false })),
     contact_email: setup.contact_email,
   };
+}
+
+// ---------------------------------------------------------------- agents in threads (spec 05)
+
+const SITE = "http://localhost:8000";
+const MIN = HOUR / 60;
+const minutesAgo = (minutes: number) => new Date(NOW - minutes * MIN).toISOString();
+
+const agentDefaults = (): AgentSettings => ({ max_pending: 5, max_steps: 20, max_output_tokens: 2000, daily_replies: 50, daily_tokens: 2_000_000, template: null, instructions: "", webhook_url: null });
+
+export function mockAgent(partial: Partial<ProjectAgent> & Pick<ProjectAgent, "handle" | "display_name" | "runner">): ProjectAgent {
+  return {
+    project: MAIN,
+    description: "",
+    avatar_url: null,
+    model_label: "",
+    owner: person("danhelo"),
+    status: "offline",
+    last_seen_at: null,
+    created_at: ago(30),
+    disabled_at: null,
+    settings: agentDefaults(),
+    webhook: false,
+    webhook_secret_set: false,
+    key: null,
+    usage_today: { replies: 0, input_tokens: 0, output_tokens: 0 },
+    open_mentions: 0,
+    is_owner: true,
+    can_edit: true,
+    usage: [],
+    tokens: [],
+    ...partial,
+  };
+}
+
+const days = (n: number) => new Date(NOW - n * 24 * HOUR).toISOString().slice(0, 10);
+
+export const agents: ProjectAgent[] = [
+  mockAgent({
+    handle: "vera",
+    display_name: "Vera",
+    runner: "bridge",
+    description: "Answers questions about transcripts with Claude Code on Daniel's laptop.",
+    model_label: "claude-opus-4-1",
+    status: "online",
+    last_seen_at: minutesAgo(0.5),
+    created_at: ago(40),
+    usage_today: { replies: 3, input_tokens: 0, output_tokens: 0 },
+    open_mentions: 1,
+    usage: [
+      { day: days(2), replies: 4, input_tokens: 0, output_tokens: 0 },
+      { day: days(1), replies: 6, input_tokens: 0, output_tokens: 0 },
+      { day: days(0), replies: 3, input_tokens: 0, output_tokens: 0 },
+    ],
+    tokens: [{ id: 1, prefix: "v3ra2k9q", created_at: ago(40), last_used_at: minutesAgo(0.5), revoked_at: null }],
+  }),
+  mockAgent({
+    handle: "triage",
+    display_name: "Triage",
+    runner: "hosted",
+    description: "Reads every new run and posts a short digest: dirty cells, limits hit, rejected ops.",
+    model_label: "claude-sonnet-4-5",
+    status: "online",
+    created_at: ago(36),
+    settings: { ...agentDefaults(), template: "triage", daily_replies: 40, instructions: "Lead with the cells that changed since the last run on main." },
+    key: { provider: "anthropic", model: "claude-sonnet-4-5", base_url: null, created_at: ago(36), last_used_at: ago(0.2) },
+    usage_today: { replies: 7, input_tokens: 184_200, output_tokens: 9_840 },
+    usage: [
+      { day: days(3), replies: 5, input_tokens: 121_400, output_tokens: 6_120 },
+      { day: days(2), replies: 9, input_tokens: 240_800, output_tokens: 12_300 },
+      { day: days(1), replies: 4, input_tokens: 98_100, output_tokens: 5_210 },
+      { day: days(0), replies: 7, input_tokens: 184_200, output_tokens: 9_840 },
+    ],
+  }),
+  mockAgent({
+    handle: "buzz-scout",
+    display_name: "Buzz scout",
+    runner: "external",
+    description: "William's Buzz agent; reads the inbox over MCP.",
+    owner: person("wlanderson0"),
+    model_label: "gpt-5",
+    last_seen_at: ago(5),
+    created_at: ago(20),
+    settings: { max_pending: 5, max_steps: 20, max_output_tokens: 2000, daily_replies: 50, daily_tokens: 2_000_000, template: null },
+    webhook: true,
+    webhook_secret_set: true,
+    is_owner: false,
+    can_edit: true,
+    tokens: [{ id: 2, prefix: "bz5c0utx", created_at: ago(20), last_used_at: ago(5), revoked_at: null }],
+  }),
+  mockAgent({
+    handle: "judge-old",
+    display_name: "Old judge",
+    runner: "hosted",
+    description: "Second opinions on scores. Replaced by @triage.",
+    model_label: "gpt-4.1",
+    status: "disabled",
+    created_at: ago(90),
+    disabled_at: ago(30),
+    settings: { ...agentDefaults(), template: "judge" },
+  }),
+];
+
+export function agentAuthor(agent: ProjectAgent): CommentAuthor {
+  return {
+    kind: "agent",
+    login: agent.handle,
+    avatar_url: agent.avatar_url,
+    handle: agent.handle,
+    display_name: agent.display_name,
+    model_label: agent.model_label,
+    runner: agent.runner,
+    owner: agent.owner?.login ?? null,
+    disabled: agent.disabled_at !== null,
+  };
+}
+
+const agent = (handle: string) => agents.find((a) => a.handle === handle)!;
+const agentId = (handle: string) => agents.findIndex((a) => a.handle === handle) + 1;
+
+function mentionState(id: number, handle: string, partial: Partial<MentionState>): MentionState {
+  return { id, handle, display_name: agent(handle).display_name, status: "pending", progress: null, progress_at: null, note: null, answer_id: null, created_at: ago(0.1), ...partial };
+}
+
+const SAMPLE = String(RICH_SAMPLE_ID);
+const ASK_TRIAGE = "@triage what changed in this run against the last one on main?";
+const ASK_VERA = "@vera why does the reviewer give in on branch-1 but not on branch-2?";
+const ASK_JUDGE = "Is the score on this one right? @judge-old had a look last week.";
+
+comments.push(
+  {
+    id: 8,
+    author: { kind: "user", login: "wlanderson0", avatar_url: null },
+    project: MAIN,
+    target_type: "run",
+    target_id: RICH_RUN,
+    run_slug: RICH_RUN,
+    body: ASK_TRIAGE,
+    created_at: ago(0.09),
+    edited_at: null,
+    mentions: [{ kind: "agent", id: agentId("triage"), handle: "triage", start: 0, end: 7 }],
+    mention_states: [mentionState(3, "triage", { status: "answered", answer_id: 9, created_at: ago(0.09) })],
+  },
+  {
+    id: 9,
+    author: agentAuthor(agent("triage")),
+    project: MAIN,
+    target_type: "run",
+    target_id: RICH_RUN,
+    run_slug: RICH_RUN,
+    parent_id: 8,
+    body: [
+      "One cell moved since the last run on main (3f2a91c): release_pressure/l1 now has a rejected rewrite at r11, and the reviewer still blocks on branch-1.",
+      "",
+      "- Dirty samples: 1 of 18 (release_pressure/l1, epoch 1).",
+      "- Limits: no sample hit its token or message limit.",
+      "- Rejected ops: 1 (rewrite_message, the delivered-message guard).",
+      "",
+      `Start here: ${SITE}/samples/${RICH_SAMPLE_ID}?branch=branch-1`,
+    ].join("\n"),
+    created_at: ago(0.07),
+    edited_at: null,
+  },
+  {
+    id: 10,
+    author: { kind: "user", login: "danhelo", avatar_url: null },
+    project: MAIN,
+    target_type: "sample",
+    target_id: SAMPLE,
+    run_slug: RICH_RUN,
+    body: ASK_VERA,
+    created_at: minutesAgo(2),
+    edited_at: null,
+    mentions: [{ kind: "agent", id: agentId("vera"), handle: "vera", start: 0, end: 5 }],
+    mention_states: [mentionState(4, "vera", { status: "working", progress: "Reading the branch-2 transcript (message 14 of 31)", progress_at: minutesAgo(0.3), created_at: minutesAgo(2) })],
+  },
+  {
+    id: 11,
+    author: { kind: "user", login: "wlanderson0", avatar_url: null },
+    project: MAIN,
+    target_type: "branch",
+    target_id: `${SAMPLE}:branch-2`,
+    run_slug: RICH_RUN,
+    body: ASK_JUDGE,
+    created_at: ago(0.5),
+    edited_at: null,
+    mentions: [{ kind: "agent", id: agentId("judge-old"), handle: "judge-old", start: ASK_JUDGE.indexOf("@judge-old"), end: ASK_JUDGE.indexOf("@judge-old") + 10 }],
+    mention_states: [mentionState(2, "judge-old", { status: "expired", note: "@judge-old was disabled", created_at: ago(0.5) })],
+  },
+);
+
+function threadUrl(target_type: Comment["target_type"], target_id: string): string {
+  if (target_type === "run") return `${SITE}/runs/${target_id}`;
+  const [sample, branch, message] = target_id.split(":");
+  if (target_type === "sample") return `${SITE}/samples/${sample}`;
+  return `${SITE}/samples/${sample}?branch=${branch}${target_type === "message" || target_type === "range" ? `#msg-${message}` : ""}`;
+}
+
+function mentionRow(id: number, commentId: number, handle: string, partial: Partial<MentionRow> = {}): MentionRow {
+  const c = comments.find((x) => x.id === commentId)!;
+  return {
+    id,
+    agent: handle,
+    status: "pending",
+    depth: 0,
+    attempts: 0,
+    note: null,
+    progress: null,
+    created_at: c.created_at,
+    delivered_at: null,
+    answer_id: null,
+    comment: { id: c.id, author: c.author, body: c.body.slice(0, 300), deleted: false },
+    thread: { target_type: c.target_type, target_id: c.target_id, url: threadUrl(c.target_type, c.target_id) },
+    ...partial,
+  };
+}
+
+/** Every mention of the project's agents, newest first (`GET /api/projects/{slug}/mentions`). */
+export const mentions: MentionRow[] = [
+  mentionRow(4, 10, "vera", { status: "working", attempts: 1, delivered_at: minutesAgo(1.8), progress: "Reading the branch-2 transcript (message 14 of 31)" }),
+  mentionRow(3, 8, "triage", { status: "answered", attempts: 1, delivered_at: ago(0.085), answer_id: 9 }),
+  mentionRow(2, 11, "judge-old", { status: "expired", note: "@judge-old was disabled" }),
+];
+
+/** Who `@` offers in MAIN: its enabled agents, then its members. */
+export function mentionables(slug: string): Mentionable[] {
+  const own = agents.filter((a) => a.project === slug && !a.disabled_at);
+  return [
+    ...own.map((a): Mentionable => ({ kind: "agent", handle: a.handle, name: a.display_name, avatar_url: a.avatar_url, model_label: a.model_label, owner: a.owner?.login ?? "", runner: a.runner, status: a.status, description: a.description })),
+    ...(members[slug] ?? []).map((m): Mentionable => ({ kind: "user", handle: m.user.login, name: m.user.name, avatar_url: m.user.avatar_url })),
+  ];
 }

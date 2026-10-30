@@ -23,8 +23,10 @@ src/cosmos/
   ingest/adapters/   one module per framework: orbit, orbit_audit, inspect_swarm, agents
   ingest/load.py     writes the parser's output into Postgres for one run
   reproduce.py       pure: the commands that run a run or a sample again, from its manifest or eval specs
+  agents/            agents in threads: mentions (the one @-mention parser), inbox, hosted runner, the
+                     `cosmos agent run` bridge (bridge.py, acp.py: CLI-only, no server imports), templates/
   api/               app.py (create_app) plus one router per area: runs, samples, uploads, comments, ...
-  cli.py             Typer app `cosmos`: upload, login, import-drive, doctor, and the server commands
+  cli.py             Typer app `cosmos`: upload, login, import-drive, doctor, agent run, and the server commands
   setup.py           first-run setup: the setup code and the GitHub App manifest flow
   site_secrets.py    values the server stores encrypted with SECRET_KEY (env vars win)
 web/                 React 18 + Vite + TypeScript app (see web/README.md)
@@ -39,8 +41,10 @@ deploy/              Dockerfile, entrypoint.sh, docker-compose*.yml, Caddyfile, 
 scripts/             make_fixtures.py, make_inspect_fixtures.py, make_swarm_log.py, make_web_fixtures.py,
                      compat_check.py, smoke_stack.py (API smoke test), mcp_oauth_check.py (an MCP client's
                      OAuth flow), browser_check.cjs (Playwright check), github_app_check.py (the GitHub App
-                     end to end, against tests/github_fake.py)
-tests/               pytest; conftest.py documents the shared fixtures
+                     end to end, against tests/github_fake.py), setup_check.py (first-run setup),
+                     agent_bridge_check.py (`cosmos agent run` against a running stack)
+tests/               pytest; conftest.py documents the shared fixtures; support/ holds fake agents for the
+                     bridge tests (an --exec script, an ACP agent)
 tests/fixtures/      mockrun and rollback run folders, inspect (an Inspect eval set) and swarm (one log)
 docs/                design, SPEC, self-hosting, deploy-helos, ci-upload, verification; specs/ holds the v2 feature specs
 .github/workflows/   ci.yml, release.yml (image to GHCR, package to PyPI, major tag), upload.yml (reusable

@@ -4,8 +4,12 @@ chat webhooks.
 Every source records its notification through `notify`, which applies the user's preferences
 (`notification_prefs`, else `DEFAULT_PREFS`). The sources wired here:
 
-- `comment_posted`: a mention of you (`@login` in a comment) and a reply in a thread you wrote in (a comment
-  on a target you commented on before), for people who can open the comment's project;
+- `agent_notifier`, installed as the notifier of `cosmos.agents.notify` by `create_app` and `run_worker`: a
+  mention of you (`@login` in a comment, found by `cosmos.agents.mentions`, the one mention parser; by a
+  person or an agent) and an agent's answer to a mention you wrote (a `reply` with `mention_id`);
+- `comment_posted`: a reply in a thread you wrote in (a comment on a target you commented on before), for the
+  people the comment's mentions did not tell already. Each person hears of a comment once, and only people
+  who can open the comment's project hear of it;
 - `run_finished`: a run you uploaded is ready or failed (kind `run_ready`, `payload.status`); a ready run
   whose comparison with its auto baseline (docs/specs/06-health.md) has `fail` or `notice` regressions
   (kind `regression`); and the project's chat webhook (`settings.notify_webhook_url`), with the run's health
@@ -15,7 +19,8 @@ Every source records its notification through `notify`, which applies the user's
 - `feedback_status_changed`: a site admin changed the status of your feedback report (docs/specs/07-feedback.md;
   installed with `cosmos.feedback.set_status_notifier` by `create_app`).
 
-CI bot users (`<owner>/<repo>[ci]`, docs/specs/02-github-app.md) get no notifications, so no emails either.
+CI bot users (`<owner>/<repo>[ci]`, docs/specs/02-github-app.md) and agents get no notifications, so no
+emails either: an agent hears of a mention through its inbox (docs/specs/05-agents.md).
 
 Emails (`send_due_mail`, run by the worker every minute when COSMOS_SMTP_URL and COSMOS_MAIL_FROM are set)
 are plain text with links: mentions go out within a minute, batched per user, everything else in one digest
@@ -28,7 +33,7 @@ import ipaddress
 import logging
 import re
 import socket
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from datetime import datetime, timedelta
 from typing import Any
 from urllib.parse import urlsplit
@@ -38,6 +43,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from cosmos import mail
+from cosmos.agents.notify import Notification as AgentNotification
 from cosmos.auth import recheck_access, utcnow
 from cosmos.config import Settings
 from cosmos.github_app.installations import CI_LOGIN_SUFFIX
@@ -80,8 +86,6 @@ IMMEDIATE_WINDOW = timedelta(hours=1)
 """A mention older than this when the worker gets to it goes in the digest instead."""
 DIGEST_WINDOW = timedelta(days=7)
 """How far back emails reach: a worker that was down, or emails just turned on, do not mail old news."""
-MENTION = re.compile(r"(?<![A-Za-z0-9_@./+-])@([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))(?![A-Za-z0-9-])")
-"""`@login` in a comment (GitHub logins), not inside an email address or a path."""
 MAX_BODY = 2000
 EXCERPT = 280
 ZWSP = chr(0x200B)
@@ -189,14 +193,6 @@ def notification_json(row: Notification, project: str | None) -> dict[str, Any]:
 # --- comments: mentions and replies ---------------------------------------------------------
 
 
-def mentioned_logins(body: str) -> list[str]:
-    """The `@login`s a comment names, lower-cased, first mention first."""
-    seen: dict[str, None] = {}
-    for match in MENTION.finditer(body):
-        seen.setdefault(match.group(1).lower(), None)
-    return list(seen)
-
-
 def _cut(text: str, limit: int) -> str:
     text = text.strip()
     return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
@@ -244,35 +240,70 @@ def comment_place(db: Session, comment: Comment, run: Run) -> tuple[str, str]:
     return f"{cell} · {branch} {label}", message_path(sample.id, branch, kind, low, agent, seq_to=high)
 
 
-def comment_posted(db: Session, settings: Settings, comment: Comment, run: Run) -> list[Notification]:
-    """Notify the people a new comment mentions, then everyone else who wrote in its thread (the comments on
-    the same target) that someone replied. Only people who can open the project hear of it, and never the
-    author. Flushes; the caller commits."""
-    author = comment.author
-    if author is None:
-        return []
+def comment_payload(db: Session, comment: Comment, run: Run) -> tuple[dict[str, Any], str]:
+    """(payload, path) of a notification about a comment: who wrote it (`author`, a login or an agent's
+    handle, with `author_kind` user or agent), where it is and the page that shows it."""
     where, path = comment_place(db, comment, run)
-    base = {
+    agent = comment.author_agent
+    payload = {
         "comment_id": comment.id,
-        "author": author.login,
+        "author": agent.handle if agent is not None else comment.author.login if comment.author else "cosmos",
+        "author_kind": "agent" if agent is not None else "user",
         "target_type": comment.target_type,
         "target_id": comment.target_id,
         "run_slug": run.slug,
         "run_name": run.name or None,
         "where": where,
     }
-    done = {author.id}
+    return payload, path
+
+
+def agent_notifier(settings: Settings) -> Callable[[Session, AgentNotification], None]:
+    """The notifier `cosmos.agents.notify` hands people's notifications to: a person a comment mentions
+    (`mention`, with the comment's text) and the person whose mention an agent answered (`agent_reply`,
+    recorded as a `reply` with `mention_id`, so it follows the replies preference). Only people who can open
+    the project are told (`notify` skips CI bot users and the kinds a person turned off)."""
+
+    def record(db: Session, note: AgentNotification) -> None:
+        comment = db.get(Comment, note.comment_id)
+        user = db.get(User, note.user_id)
+        run = db.get(Run, comment.run_id) if comment is not None and comment.run_id is not None else None
+        if (
+            comment is None
+            or run is None
+            or user is None
+            or not can_open(db, settings, user, note.project_id)
+        ):
+            return
+        payload, path = comment_payload(db, comment, run)
+        if note.kind == "mention":
+            notify(
+                db,
+                user.id,
+                note.project_id,
+                "mention",
+                {**payload, "body": _cut(comment.body, MAX_BODY)},
+                path,
+            )
+            return
+        payload |= {"excerpt": _excerpt(comment.body, EXCERPT), "mention_id": note.extra.get("mention_id")}
+        notify(db, user.id, note.project_id, "reply", payload, path)
+
+    return record
+
+
+def comment_posted(
+    db: Session, settings: Settings, comment: Comment, run: Run, *, told: Iterable[int] = ()
+) -> list[Notification]:
+    """Tell everyone who wrote in the new comment's thread (the comments on the same target) that someone
+    replied, but its author and the people in `told` (those its mentions told already, and the person an
+    agent's answer tells itself). Only people who can open the project hear of it. Flushes; the caller
+    commits."""
+    if comment.author is None and comment.author_agent is None:
+        return []  # cosmos's own comment (auto-triage) mentions an agent only
+    base, path = comment_payload(db, comment, run)
+    done = {*told, *([comment.author_id] if comment.author_id is not None else [])}
     created: list[Notification] = []
-    logins = mentioned_logins(comment.body)
-    if logins:
-        users = db.scalars(select(User).where(func.lower(User.login).in_(logins))).all()
-        for user in sorted(users, key=lambda u: logins.index(u.login.lower())):
-            if user.id in done or not can_open(db, settings, user, comment.project_id):
-                continue
-            done.add(user.id)
-            payload = {**base, "body": _cut(comment.body, MAX_BODY)}
-            if row := notify(db, user.id, comment.project_id, "mention", payload, path):
-                created.append(row)
     earlier = db.scalars(
         select(User)
         .join(Comment, Comment.author_id == User.id)
@@ -532,6 +563,8 @@ def _describe(row: Notification) -> str:
     match row.kind:
         case "mention":
             return f"@{p.get('author')} mentioned you on {where}"
+        case "reply" if p.get("mention_id") is not None:
+            return f"@{p.get('author')} answered you on {where}"
         case "reply":
             return f"@{p.get('author')} replied in a thread you wrote in, on {where}"
         case "run_ready":

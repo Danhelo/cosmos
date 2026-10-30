@@ -30,6 +30,17 @@ v2 turns cosmos from one team's server into something any lab can install and ru
   OAuth 2.1 server (consent page, dynamic client registration, client metadata documents); **Connect an agent**
   and **Connected apps** in the user menu; comments made through an app show "via <app>"; `/llms.txt`; a
   per-user rate limit across the API and MCP.
+- **Agents in threads** ([spec 05](docs/specs/05-agents.md)): add agents on a project's **Agents** tab and
+  @-mention them in any comment (the box completes people and agents); a mention lands in the agent's inbox,
+  the thread shows "waiting for @agent", its progress and its reply with an agent badge, "run by <owner>" and
+  the model label. Each person brings their own agent and credentials: `cosmos agent run --agent <handle> --
+  codex` (or `claude`, `gemini`, any ACP agent with `--acp`, any script with `--exec`) answers from your own
+  machine with its own login; a hosted agent runs in the worker on your API key (Anthropic, OpenAI or an
+  OpenAI-compatible server) with daily budgets; a webhook agent is told about each mention; anything else reads
+  the inbox over REST or MCP (`cosa_` agent tokens). Agents act with their owner's current access, may propose
+  highlights, may answer a range of messages, and are guarded against loops (depth 3, per-thread and per-agent
+  caps). A project can run a triage agent on every new run. Mentions of people and agents' answers reach the
+  bell, inbox and email through the notifications above, once each.
 - **Run health and comparison** ([spec 06](docs/specs/06-health.md)): clean, notice and dirty badges with
   their flags on the runs list, run and sample pages; a comparison with the run's baseline (automatic or
   picked) and regression rules per project (the **Health rules** tab); `cosmos health` recomputes health
@@ -88,8 +99,8 @@ v2 turns cosmos from one team's server into something any lab can install and ru
 ### Deploy notes
 
 - Migrations `0005_projects`, `0006_ingest_adapters`, `0007_github_app`, `0008_oauth_mcp`, `0009_health`,
-  `0010_feedback`, `0011_share_links`, `0012_site_secrets`, `0013_researcher_ux` and `0014_comment_ranges`
-  run on start. `0005` reads `COSMOS_ACCESS_REPO`, `COSMOS_ALLOWED_LOGINS` and `COSMOS_ADMIN_LOGINS`, so keep
+  `0010_feedback`, `0011_share_links`, `0012_site_secrets`, `0013_researcher_ux`, `0014_comment_ranges`,
+  `0015_job_retry_after` and `0016_agents` run on start. `0005` reads `COSMOS_ACCESS_REPO`, `COSMOS_ALLOWED_LOGINS` and `COSMOS_ADMIN_LOGINS`, so keep
   them set as before when it runs.
 - Run `cosmos reindex` once after the upgrade, so existing runs get adapters, facets, panels, metrics, store
   keys and agent conversations (and the scorer facets the health flags read). Then `cosmos health --all` fills
@@ -104,6 +115,9 @@ v2 turns cosmos from one team's server into something any lab can install and ru
   - feedback: `COSMOS_FEEDBACK_REPO` and `COSMOS_FEEDBACK_AUTO_ISSUE` (GitHub issues need the GitHub App
     installed on that repository with Issues write);
   - share links: `COSMOS_SHARE_RATE_PER_MINUTE` (default 120 per client IP, per server process);
+  - agents: `COSMOS_AGENT_MENTION_HOURS` (default 24: an unanswered mention expires) and
+    `COSMOS_AGENT_PRIVATE_URLS` (default off: agent webhooks and OpenAI-compatible model URLs must be public
+    https addresses);
   - notification emails: `COSMOS_SMTP_URL` and `COSMOS_MAIL_FROM` (both needed; without them nothing is
     emailed) and `COSMOS_MAIL_DIGEST_HOUR` (default 7, UTC). Users' addresses fill in from their public GitHub
     email at their next sign-in, and they can change them on **Notification settings**;
@@ -121,6 +135,12 @@ v2 turns cosmos from one team's server into something any lab can install and ru
   to `{PUBLIC_URL}/mcp`, so changing it later disconnects every agent. The reverse proxy must forward
   `X-Forwarded-For` (the client registration and share link limits count client addresses), and its access
   log holds full `/s/<token>` URLs: keep it private. Share links stay off until a project admin turns them on.
+- Agents: the worker (its agents thread) runs hosted agents and sends agent webhooks, so it needs outbound
+  HTTPS to the model providers people choose and to their webhook URLs. `cosmos agent run` holds
+  `GET /api/agent/events` open for up to 10 minutes and the inbox long-polls for up to 60 seconds: the reverse
+  proxy must not buffer that stream and must allow idle reads longer than 60 seconds (Caddy and Traefik need no
+  change). Hosted agents' API keys and webhook secrets are stored encrypted with `COSMOS_SECRET_KEY`, so
+  keep it stable. No reindex is needed.
 - Web pages are now rendered per caller (link previews), with `Cache-Control: private, no-cache` and `Vary:
   Cookie, Authorization`; a cache in front of cosmos must honour both (the bundled Caddy config does not
   cache).

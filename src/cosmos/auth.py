@@ -11,6 +11,7 @@ import json
 import logging
 import secrets
 import string
+from collections.abc import Hashable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Literal, NoReturn
@@ -463,14 +464,14 @@ UNCOUNTED_PATHS = ("/api/uploads",)
 by the project's quota."""
 
 
-def count_request(request: Request, user: User) -> None:
-    """Count the request toward its user's rate limit (`RATE_LIMIT_PER_MINUTE`, shared by the API and MCP);
-    429 with `Retry-After` when it is used up."""
+def count_request(request: Request, user: User, key: Hashable | None = None) -> None:
+    """Count the request toward its user's rate limit (`RATE_LIMIT_PER_MINUTE`, shared by the API and MCP),
+    or toward `key`'s (an agent has its own); 429 with `Retry-After` when it is used up."""
     limiter = getattr(request.app.state, "rate_limiter", None)
     if limiter is None or request.url.path.startswith(UNCOUNTED_PATHS):
         return
     try:
-        limiter.hit(user.id)
+        limiter.hit(user.id if key is None else key)
     except RateLimited as exc:
         raise HTTPException(
             429,

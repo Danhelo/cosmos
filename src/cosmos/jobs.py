@@ -28,13 +28,16 @@ RETRY_AFTER = timedelta(seconds=30)
 """A retried job waits this long after its first attempt, ten times as long after each later one (`fail`)."""
 
 
-def enqueue(db: Session, kind: str, run_id: int | None = None) -> Job:
-    """Queue a job, reusing an identical job that is still queued."""
+def enqueue(db: Session, kind: str, run_id: int | None = None, *, mention_id: int | None = None) -> Job:
+    """Queue a job (about a run, or an agent mention), reusing an identical job that is still queued."""
     same_run = Job.run_id.is_(None) if run_id is None else Job.run_id == run_id
-    existing = db.scalar(select(Job).where(Job.kind == kind, same_run, Job.status == "queued").limit(1))
+    same_mention = Job.mention_id.is_(None) if mention_id is None else Job.mention_id == mention_id
+    existing = db.scalar(
+        select(Job).where(Job.kind == kind, same_run, same_mention, Job.status == "queued").limit(1)
+    )
     if existing is not None:
         return existing
-    job = Job(kind=kind, run_id=run_id, status="queued", attempts=0)
+    job = Job(kind=kind, run_id=run_id, mention_id=mention_id, status="queued", attempts=0)
     db.add(job)
     db.flush()
     return job

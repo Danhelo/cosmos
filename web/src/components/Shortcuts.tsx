@@ -221,6 +221,12 @@ function ShortcutHelp({ open, shared, onClose }: { open: boolean; shared: boolea
           {!shared ? (
             <>
               {" "}
+              In a comment, <kbd>@</kbd> lists the project&apos;s people and agents: <kbd>↑</kbd> <kbd>↓</kbd> pick one, <kbd>Enter</kbd> or <kbd>Tab</kbd> puts it in, <kbd>Esc</kbd> closes the list. A mentioned agent answers in the thread.
+            </>
+          ) : null}
+          {!shared ? (
+            <>
+              {" "}
               Found a bug, or missing something? The <strong>Feedback</strong> button in the header (<strong>Send feedback</strong> in the user menu on phones) sends a report with the page you are on; it has no shortcut, so it never opens by accident.
             </>
           ) : null}

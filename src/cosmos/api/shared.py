@@ -216,14 +216,16 @@ def shared_comments(
     run: str | None = None,
     sample: int | None = None,
 ) -> dict:
-    """As `GET /api/comments`, when the link includes comments; authors without their avatars."""
+    """As `GET /api/comments`, when the link includes comments; authors without their avatars. An agent's
+    reply shows as one (`author.kind` agent, its handle, name and model label), with the mention states of
+    the comments that woke it."""
     scope = link.scope
     if not scope.comments:
         raise HTTPException(404, "comments are not shared")
     listed = comments.list_comments(link.caller, db, target_type, target_id, run, sample)
     return {
         "items": [
-            {**item, "author": {"login": item["author"]["login"], "avatar_url": None}}
+            {**item, "author": {**item["author"], "avatar_url": None}}
             for item in listed["items"]
             if _under(scope, item)
         ]

@@ -132,6 +132,42 @@ def test_cli_works_without_the_server_modules(tmp_path: Path) -> None:
     assert "doctor" in helped.stdout and "Server commands" in helped.stdout
 
 
+def test_the_agent_bridge_works_without_the_server_modules(tmp_path: Path) -> None:
+    """`cosmos agent run` (docs/specs/05-agents.md) is a client command: the bridge, its ACP client and the
+    templates import no server module, so it runs from the CLI-only install."""
+    helped = _cli_without_server("agent", "run", "--help", cwd=tmp_path)
+    assert helped.returncode == 0, helped.stderr
+    assert "--acp" in helped.stdout and "--exec" in helped.stdout
+    # it gets as far as the network: the server at port 9 does not answer
+    token = "cosa_abcd1234_" + "z" * 32
+    args = (
+        "agent",
+        "run",
+        "--agent",
+        "x",
+        "--url",
+        "http://127.0.0.1:9",
+        "--token",
+        token,
+        "--once",
+        "--exec",
+    )
+    tried = _cli_without_server(*args, "--", sys.executable, "-c", "print('hi')", cwd=tmp_path)
+    assert tried.returncode == 1 and "Traceback" not in tried.stderr, tried.stderr
+    assert "cannot reach the server" in tried.stderr
+    code = (
+        "import sys\n"
+        f"for name in {BLOCKED!r}:\n"
+        "    sys.modules[name] = None\n"
+        "from cosmos.agents import acp, bridge, prompt\n"
+        "assert prompt.template('triage').startswith('# Triage')\n"
+    )
+    imported = subprocess.run(
+        [sys.executable, "-c", code], check=False, capture_output=True, text=True, timeout=60
+    )
+    assert imported.returncode == 0, imported.stderr
+
+
 @pytest.mark.parametrize("command", ["migrate", "serve", "setup-code", "create-admin", "health"])
 def test_server_commands_explain_the_missing_extra(tmp_path: Path, command: str) -> None:
     args = [command, "ada"] if command == "create-admin" else [command]

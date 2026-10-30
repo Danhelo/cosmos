@@ -57,9 +57,11 @@ interface ThreadProps {
   level?: "h3" | "h4";
   /** A shared page: the comments only, no box. */
   readOnly?: boolean;
+  /** The sample's project: its comment boxes offer its people and agents after `@`. */
+  project?: string;
 }
 
-function ThreadBlock({ heading, subject, items, thread, open, onOpen, onCancel, target, onChanged, focusRef, drafts, onDraft, level: Title = "h3", readOnly = false }: ThreadProps) {
+function ThreadBlock({ heading, subject, items, thread, open, onOpen, onCancel, target, onChanged, focusRef, drafts, onDraft, level: Title = "h3", readOnly = false, project }: ThreadProps) {
   const titleRef = useRef<HTMLHeadingElement>(null);
   const commentButton = useRef<HTMLButtonElement>(null);
   // Cancel puts focus back on the button that opened the box.
@@ -95,6 +97,7 @@ function ThreadBlock({ heading, subject, items, thread, open, onOpen, onCancel, 
           targetType={target.target_type}
           targetId={target.target_id}
           onPosted={onChanged}
+          project={project}
           label={`Comment on ${subject}`}
           placeholder={`Comment on ${subject}…`}
           onCancel={() => {
@@ -140,12 +143,14 @@ export interface CommentPanelProps {
   onClose?: () => void;
   /** A shared page: comments are shown, never written. */
   readOnly?: boolean;
+  /** The sample's project (for `@` in the comment boxes). */
+  project?: string;
 }
 
 
 
 /** Comments on the sample, the branch being viewed and its messages, with one comment box open at a time. */
-export function CommentPanel({ id, sampleId, branchKey, state, threads, open, onOpen, focusToken, messages, kind, loaded, transcriptSize, agent = null, onJump, drafts, onDraft, onClose, readOnly = false }: CommentPanelProps) {
+export function CommentPanel({ id, sampleId, branchKey, state, threads, open, onOpen, focusToken, messages, kind, loaded, transcriptSize, agent = null, onJump, drafts, onDraft, onClose, readOnly = false, project }: CommentPanelProps) {
   const panelRef = useRef<HTMLElement>(null);
   const appHref = useAppHref();
   const groupRef = useRef<HTMLHeadingElement>(null);
@@ -208,7 +213,7 @@ export function CommentPanel({ id, sampleId, branchKey, state, threads, open, on
 
   const other: MessageKind = kind === "chat" ? "channel" : "chat";
   const total = threadCount(threads);
-  const common = { onOpen, onChanged, focusRef: openRef, drafts, onDraft, readOnly };
+  const common = { onOpen, onChanged, focusRef: openRef, drafts, onDraft, readOnly, project };
   return (
     <section id={id} className="comment-panel" aria-labelledby={`${id}-title`} ref={panelRef}>
       <div className="comment-panel-head">

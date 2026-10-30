@@ -134,6 +134,8 @@ jobs:
           uv pip install --python /tmp/cli/bin/python dist/*.whl
           /tmp/cli/bin/cosmos --version
           /tmp/cli/bin/cosmos upload --dry-run tests/fixtures/rollback
+          /tmp/cli/bin/cosmos agent run --help > /dev/null
+          /tmp/cli/bin/python -c "from cosmos.agents import acp, bridge, prompt; assert prompt.template('triage')"
           if /tmp/cli/bin/python -c "import fastapi" 2>/dev/null; then
             echo "::error::the base wheel pulled in the server dependencies"
             exit 1

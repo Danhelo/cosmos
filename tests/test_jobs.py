@@ -332,3 +332,55 @@ def test_comment_ranges_migration_round_trip(engine: Engine, pg_url: str):
         assert [tuple(row) for row in left] == [("message", "1:branch-0:3")]
         migrations.upgrade(url)
         assert targets()[-1] == "range"
+
+
+def test_agents_migration_round_trip(engine: Engine, pg_url: str):
+    """0016 adds the agents' tables, the agent columns of comments and jobs, and the foreign key of
+    `highlights.author_agent_id`; its downgrade deletes the agents' comments and takes the rest away."""
+    tables = {"agents", "agent_tokens", "agent_keys", "mentions", "agent_progress", "agent_usage"}
+    fk = "fk_highlights_author_agent_id_agents"
+    with scratch_database(engine, pg_url, "cosmos_migration_0016") as scratch:
+        url = scratch.url.render_as_string(hide_password=False)
+
+        def state() -> tuple[set[str], bool, list[str]]:
+            with scratch.connect() as conn:
+                found = set(
+                    conn.execute(
+                        text("SELECT tablename FROM pg_tables WHERE schemaname = 'public'")
+                    ).scalars()
+                )
+                linked = conn.execute(
+                    text("SELECT count(*) = 1 FROM pg_constraint WHERE conname = :n"), {"n": fk}
+                )
+                bodies = conn.execute(text("SELECT body FROM comments ORDER BY id")).scalars()
+                return found & tables, bool(linked.scalar()), list(bodies)
+
+        migrations.upgrade(url)
+        with scratch.begin() as conn:
+            owner = conn.execute(text("INSERT INTO users (login) VALUES ('ada') RETURNING id")).scalar()
+            agent = conn.execute(
+                text(
+                    "INSERT INTO agents (project_id, handle, display_name, owner_id, runner) "
+                    "VALUES (1, 'codex-ada', 'Codex', :owner, 'bridge') RETURNING id"
+                ),
+                {"owner": owner},
+            ).scalar()
+            conn.execute(
+                text(
+                    "INSERT INTO comments (project_id, target_type, target_id, body, author_id) "
+                    "VALUES (1, 'run', 'r', 'by ada', :owner)"
+                ),
+                {"owner": owner},
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO comments (project_id, target_type, target_id, body, author_agent_id) "
+                    "VALUES (1, 'run', 'r', 'by the agent', :agent)"
+                ),
+                {"agent": agent},
+            )
+        assert state() == (tables, True, ["by ada", "by the agent"])
+        migrations.downgrade(url, "0015")
+        assert state() == (set(), False, ["by ada"])
+        migrations.upgrade(url)
+        assert state()[:2] == (tables, True)

@@ -55,6 +55,9 @@ SECRET_PATTERNS: dict[str, bytes] = {
     # cosmos's API tokens `cos_<prefix8>_<secret32>` (auth.create_api_token) and the CI upload tokens
     # `cos_up_<payload>.<mac>`, both base64url (github_app.oidc.UPLOAD_TOKEN_PREFIX).
     "cos_": starts_word(b"cos_") + rb"(?:[a-z0-9]{8}_[a-z0-9]{32}|up_[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,})",
+    # agent tokens `cosa_<prefix8>_<secret32>` and webhook signing secrets `cosw_` (cosmos.agents.service).
+    "cosa_": starts_word(b"cosa_") + rb"[a-z0-9]{8}_[a-z0-9]{32}",
+    "cosw_": starts_word(b"cosw_") + rb"[a-z0-9]{40}",
 }
 _COMPILED = [(label, re.compile(pattern)) for label, pattern in SECRET_PATTERNS.items()]
 

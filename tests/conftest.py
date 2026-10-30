@@ -40,6 +40,9 @@ GitHub App
     app_settings    `settings` with the fake's GitHub App configured (so COSMOS_GITHUB_AUTH is `app`).
     github_sign_in  github_sign_in(client, github, login="octo"): sign in through /auth/login and the
                     callback, as the fake's user `login` (a plain function).
+    trickling_server
+                    context manager: with trickling_server() as url: an HTTP server on loopback that answers
+                    every request one header byte every 0.2 s, for deadline tests.
 """
 
 from __future__ import annotations
@@ -50,9 +53,13 @@ import json
 import os
 import shutil
 import socket
+import socketserver
 import subprocess
 import tempfile
+import threading
+import time
 from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlparse
@@ -474,3 +481,30 @@ def github_sign_in(client: TestClient, github: FakeGitHub, login: str = "octo") 
 def app_settings(settings: Settings, github: FakeGitHub) -> Settings:
     """`settings` with the fake GitHub's App: its id, key, client and webhook secret, and its URLs."""
     return settings.model_copy(update=github.settings())
+
+
+@contextmanager
+def trickling_server() -> Iterator[str]:
+    """An HTTP server on loopback that answers every request one header byte every 0.2 seconds, forever."""
+
+    class Slow(socketserver.BaseRequestHandler):
+        def handle(self) -> None:
+            self.request.recv(65536)
+            self.request.sendall(b"HTTP/1.1 200 OK\r\nX-Slow: ")
+            for _ in range(200):
+                time.sleep(0.2)
+                try:
+                    self.request.sendall(b"z")
+                except OSError:
+                    return
+
+    class Server(socketserver.ThreadingTCPServer):
+        daemon_threads = True
+        allow_reuse_address = True
+
+    with Server(("127.0.0.1", 0), Slow) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            yield f"http://127.0.0.1:{server.server_address[1]}/hook"
+        finally:
+            server.shutdown()

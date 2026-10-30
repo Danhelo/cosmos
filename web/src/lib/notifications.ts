@@ -5,8 +5,8 @@ import type { AppNotification, NotificationKind } from "../api";
 import { plural } from "./format";
 
 export const KINDS: { kind: NotificationKind; label: string; hint: string }[] = [
-  { kind: "mention", label: "Mentions", hint: "Someone wrote @you in a comment" },
-  { kind: "reply", label: "Replies", hint: "A new comment in a thread you wrote in" },
+  { kind: "mention", label: "Mentions", hint: "Someone, or an agent, wrote @you in a comment" },
+  { kind: "reply", label: "Replies", hint: "A new comment in a thread you wrote in, or an agent's answer to you" },
   { kind: "run_ready", label: "Your runs", hint: "A run you uploaded is ready, or failed to parse" },
   { kind: "regression", label: "Regressions", hint: "A run you uploaded did worse than its baseline" },
   { kind: "feedback_status", label: "Feedback", hint: "Your bug report or feedback changed status" },
@@ -44,6 +44,9 @@ export function describe(n: AppNotification): Described {
     case "mention":
       return { title: `@${text(p["author"])} mentioned you`, where, excerpt: text(p["body"]) || undefined, tone: "mention" };
     case "reply":
+      // an agent's answer to a mention you wrote carries the mention's id (docs/specs/05-agents.md)
+      if (p["mention_id"] !== undefined && p["mention_id"] !== null)
+        return { title: `@${text(p["author"])} answered you`, where, excerpt: text(p["excerpt"]) || undefined, tone: "reply" };
       return { title: `@${text(p["author"])} replied in a thread you wrote in`, where, excerpt: text(p["excerpt"]) || undefined, tone: "reply" };
     case "run_ready": {
       if (p["status"] === "failed") return { title: `Your ${run} failed to parse`, excerpt: text(p["error"]) || undefined, tone: "danger" };

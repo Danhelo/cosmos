@@ -27,6 +27,8 @@ KEY = "0123456789abcdefABCDEF0123456789"
         ("https://cosmos.example/s/css_abcd1234_0123456789abcdefghijklmnopqrstuv", "css_"),
         ("cosmos upload --token cos_abcd1234_0123456789abcdefghijklmnopqrstuv run/", "cos_"),
         ("COSMOS_TOKEN=cos_up_eyJyIjoiYWJjZCIsInJlcG8iOjF9.Zm9vYmFyYmF6cXV4", "cos_"),
+        ("Authorization: Bearer cosa_ab12cd34_" + "x7" * 16, "cosa_"),
+        ("signed with cosw_" + "q4" * 20, "cosw_"),
     ],
 )
 def test_finds_each_pattern(text: str, label: str) -> None:
@@ -87,6 +89,8 @@ def test_finds_secrets_in_json(secret: str, label: str, before: str, ascii_only:
         "cos_up_short",
         "math.cos_theta and np.cos_sim",
         "\\nask-ant-x and the\\ntask-0123456789abcdefABCDEF0123456789",  # a word after an escape
+        "cosa_ab12cd34",  # an agent token's prefix alone, as the Agents page lists it
+        "mycosa_ab12cd34_" + "x7" * 16,  # 'cosa_' inside a word
         "",
     ],
 )

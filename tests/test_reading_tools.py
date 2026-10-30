@@ -422,6 +422,7 @@ OTHER_PAGES = {
     "/p/default/highlights": "Highlights · default",
     "/p/default/settings/health": "Settings · default",
     "/p/default/settings/sharing": "Settings · default",
+    "/p/default/settings/agents": "Settings · default",
     "/inbox": "Inbox",
     "/settings/notifications": "Notification settings",
     "/settings/feedback": "My feedback",

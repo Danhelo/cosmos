@@ -117,9 +117,24 @@ def llms_txt(settings: SettingsDep) -> PlainTextResponse:
             f"- Server: {settings.mcp_url} (streamable HTTP; OAuth 2.1 sign-in with the person's cosmos "
             "account, or a cosmos API token as a bearer token)."
         )
-        tools = f"- Tools: {', '.join(registry.TOOLS)}."  # the registry's, so later specs' tools show up
+        # the registry's, so later specs' tools show up; the agents' own are listed apart
+        people = [name for name, t in registry.TOOLS.items() if t.scope != registry.AGENT]
+        own = [name for name, t in registry.TOOLS.items() if t.scope == registry.AGENT]
+        tools = f"- Tools: {', '.join(people)}."
+        agents = (
+            f"- An agent of a project (an agent token, cosa_...) also gets {', '.join(own)}: its inbox of "
+            "@-mentions, answered in the comment thread. The same over REST: GET /api/agent/inbox (a long "
+            "poll with ?wait=) or /api/agent/events (Server-Sent Events), then POST the reply to the mention."
+        )
         setup = f"- Setup for Claude, ChatGPT, Codex, Cursor, VS Code and Gemini CLI: {base}/settings/agents/connect"
-        mcp = "\n".join([server, textwrap.fill(tools, width=110, subsequent_indent="  "), setup])
+        mcp = "\n".join(
+            [
+                server,
+                textwrap.fill(tools, width=110, subsequent_indent="  "),
+                textwrap.fill(agents, width=110, subsequent_indent="  "),
+                setup,
+            ]
+        )
     else:
         mcp = "This server does not offer MCP (COSMOS_MCP is off); use the REST API."
     return PlainTextResponse(

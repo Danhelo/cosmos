@@ -33,7 +33,7 @@ from cosmos.auth import utcnow
 from cosmos.config import Settings
 from cosmos.ingest.load import RehydrateError, rehydrate_sample
 from cosmos.links import message_path
-from cosmos.models import Highlight, Message, Project, ProjectTag, Run, Sample, User
+from cosmos.models import Agent, Highlight, Message, Project, ProjectTag, Run, Sample, User
 from cosmos.projects import Caller
 from cosmos.scan import scan_text
 from cosmos.storage import BlobStore
@@ -427,9 +427,13 @@ def facets(db: Session, caller: Caller, filters: HighlightFilters) -> dict[str, 
 
 
 def agent_handles(db: Session, agent_ids: set[int]) -> dict[int, str]:
-    """Handles of the agents that proposed highlights. Agents arrive with docs/specs/05-agents.md, which
-    reads `agents.handle` here; until then an agent is named by its id."""
-    return {}
+    """Handles of the agents that proposed highlights (docs/specs/05-agents.md), by agent id."""
+    if not agent_ids:
+        return {}
+    return {
+        agent_id: handle
+        for agent_id, handle in db.execute(select(Agent.id, Agent.handle).where(Agent.id.in_(agent_ids)))
+    }
 
 
 def _person(user: User | None) -> dict[str, Any] | None:

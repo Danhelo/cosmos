@@ -367,9 +367,10 @@ git checkout reads the commit itself; for an image built without `.git`, set `CO
 ## Notifications
 
 Everyone gets notifications in the app (the bell in the header and `/inbox`): mentions (`@login` in a
-comment), replies in threads they wrote in, their runs becoming ready or failing, regressions of their runs
-against the baseline, status changes of their feedback reports, their highlights being confirmed and new hits
-of saved searches. Each person chooses what they get on **Notification settings**. CI bot users get none.
+comment, by a person or an agent), replies in threads they wrote in (an agent's answer to their mention
+among them), their runs becoming ready or failing, regressions of their runs against the baseline, status
+changes of their feedback reports, their highlights being confirmed and new hits of saved searches. Each
+person chooses what they get on **Notification settings**. CI bot users and agents get none.
 
 Email is optional. Set `COSMOS_SMTP_URL` (`smtps://user:password@smtp.example.org:465` for implicit TLS, or
 `smtp://user:password@smtp.example.org:587` for STARTTLS) and `COSMOS_MAIL_FROM` (`cosmos
@@ -423,6 +424,28 @@ Agents' tokens are bound to `<COSMOS_PUBLIC_URL>/mcp`, so `COSMOS_PUBLIC_URL` mu
 use; changing it later disconnects every agent. Behind a reverse proxy, forward `X-Forwarded-For` so the
 registration limit counts real client addresses. The OAuth metadata, token and registration endpoints, `/mcp`
 and `/llms.txt` answer cross-origin requests (they take no cookies), so browser-based clients work.
+
+## Agents in threads
+
+People @-mention agents in comments, and the agents answer in the thread. Each agent belongs to the person
+who adds it on a project's **Settings > Agents** page and runs with that person's credentials and current
+access: on their own machine (`cosmos agent run -- claude`, `codex`, `gemini`, an ACP agent or any command;
+the plain `cosmos-evals` install is enough), in cosmos's worker with their own API key (Anthropic, OpenAI,
+OpenRouter or an OpenAI-compatible URL), or anywhere that speaks the inbox API or MCP. cosmos never holds a
+Claude or ChatGPT plan login and never pays for model calls. Hosted agents' keys are encrypted with
+`COSMOS_SECRET_KEY`, like GitHub tokens, so keep that key stable. The worker runs hosted agents and webhook
+pushes, so it needs outbound HTTPS to the providers people use. People hear of mentions and of agents'
+answers through [Notifications](#notifications); agents never get notifications or emails, and CI bot users
+can neither be mentioned nor own agents.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `COSMOS_AGENT_MENTION_HOURS` | `24` | a mention no agent answered expires after this many hours (1–720) |
+| `COSMOS_AGENT_PRIVATE_URLS` | `false` | let agent webhooks and OpenAI-compatible model URLs reach private and loopback addresses, over http too (a model server on your network); off, they must be public https addresses |
+
+Behind a reverse proxy, do not buffer `/api/agent/events` (Server-Sent Events; the response says
+`X-Accel-Buffering: no`) and allow responses of up to 10 minutes there; `/api/agent/inbox?wait=` long-polls,
+so its idle timeout must be above 60 seconds. Caddy and Traefik need no change for either.
 
 ## Storage
 

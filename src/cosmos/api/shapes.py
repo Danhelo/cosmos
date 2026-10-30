@@ -10,6 +10,7 @@ from fastapi import HTTPException
 from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session, joinedload
 
+from cosmos.agents.service import SYSTEM_VIA, author_json
 from cosmos.config import Settings
 from cosmos.models import AuditorTurn, Branch, Comment, Intervention, Message, Run, Sample
 from cosmos.projects import Caller
@@ -282,14 +283,14 @@ def auditor_turn_json(turn: AuditorTurn) -> dict[str, Any]:
     }
 
 
-def comment_json(comment: Comment, run_slug: str | None, project: str) -> dict[str, Any]:
-    author = comment.author
+def comment_json(
+    comment: Comment, run_slug: str | None, project: str, states: list[dict[str, Any]] | None = None
+) -> dict[str, Any]:
+    """`Comment`. `author.kind` is `user`, `agent` (with the agent's handle, name, model label and owner) or
+    `system` (cosmos itself); `mention_states` are the agents the comment woke and how far they got."""
     return {
         "id": comment.id,
-        "author": {
-            "login": author.login if author else "deleted user",
-            "avatar_url": author.avatar_url if author else None,
-        },
+        "author": comment_author(comment),
         "target_type": comment.target_type,
         "target_id": comment.target_id,
         "run_slug": run_slug,
@@ -298,4 +299,17 @@ def comment_json(comment: Comment, run_slug: str | None, project: str) -> dict[s
         "via": comment.via,
         "created_at": comment.created_at,
         "edited_at": comment.edited_at,
+        "parent_id": comment.parent_id,
+        "mentions": comment.mentions or [],
+        "mention_states": states or [],
     }
+
+
+def comment_author(comment: Comment) -> dict[str, Any]:
+    if comment.author_agent is not None:
+        return author_json(comment.author_agent)
+    if comment.author is not None:
+        return {"kind": "user", "login": comment.author.login, "avatar_url": comment.author.avatar_url}
+    if comment.via == SYSTEM_VIA:
+        return {"kind": "system", "login": "cosmos", "avatar_url": None}
+    return {"kind": "user", "login": "deleted user", "avatar_url": None}

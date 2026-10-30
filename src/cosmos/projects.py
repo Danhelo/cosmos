@@ -93,6 +93,15 @@ class SharingSettings(BaseModel):
     shortens them, `cosmos.sharing.cap_links`). None: links may also never expire."""
 
 
+class AgentProjectSettings(BaseModel):
+    """`settings.agents` (docs/specs/05-agents.md): how the project uses its agents."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    on_run_ready: str | None = Field(None, pattern=r"^[a-z0-9][a-z0-9-]{1,30}$")
+    """The handle of an agent of the project that cosmos mentions on every run that becomes ready."""
+
+
 class ProjectSettings(BaseModel):
     """`projects.settings`. Later specs add their own keys; unknown keys are refused so typos show."""
 
@@ -118,6 +127,8 @@ class ProjectSettings(BaseModel):
     notify_webhook_url: str | None = Field(None, max_length=500, pattern=r"^https://[^\s/@]+/\S*$")
     """A Slack or Discord incoming webhook (https) told when a run is ready or failed
     (docs/specs/08-researcher-ux.md "Notifications"); shown to project admins only."""
+    agents: AgentProjectSettings = Field(default_factory=AgentProjectSettings)
+    """Auto-triage: the agent mentioned when a run is ready."""
 
 
 def project_settings(project: Project) -> ProjectSettings:

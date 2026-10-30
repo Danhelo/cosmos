@@ -22,6 +22,8 @@ describe("describe", () => {
       tone: "mention",
     });
     expect(describeNotification(n("reply", { author: "vera", where: "run x", excerpt: "agreed" }))).toMatchObject({ title: "@vera replied in a thread you wrote in", excerpt: "agreed" });
+    // an agent's answer to a mention you wrote
+    expect(describeNotification(n("reply", { author: "codex-dan", author_kind: "agent", mention_id: 4, where: "run x", excerpt: "Off-seat." }))).toMatchObject({ title: "@codex-dan answered you", excerpt: "Off-seat." });
     expect(describeNotification(n("highlight_confirmed", { confirmed_by: "pam", where: "w" }))).toMatchObject({ title: "@pam confirmed your highlight", tone: "highlight" });
   });
   it("tells runs ready from failed", () => {

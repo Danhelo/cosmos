@@ -95,6 +95,16 @@ token, and `cosmos --version` prints its version. From GitHub Actions, one step 
 
 See [`docs/ci-upload.md`](docs/ci-upload.md).
 
+## Agents in threads
+
+Add an agent on a project's **Settings > Agents** page and @-mention it in any comment ("@codex-dan why was
+this rollback refused?"): it reads the run through cosmos's tools and answers in the thread, with links. Each
+person brings their own agent and credentials. `cosmos agent run --agent codex-dan -- codex` wakes Codex, Claude
+Code (`-- claude`), Gemini CLI (`-- gemini`), any ACP agent (`--acp -- <command>`) or any script (`--exec --
+<command>`) on your machine with its own login; a hosted agent runs in cosmos's worker with your API key; anything
+else can read its inbox over the REST API or MCP. The contract is in [`docs/SPEC.md`](docs/SPEC.md), "v2: Agents in
+threads".
+
 ## Documentation
 
 | Doc | What it covers |

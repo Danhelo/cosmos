@@ -13,7 +13,7 @@ from datetime import timedelta
 from typing import Any
 from urllib.parse import urlencode
 
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, select
 
 from cosmos import highlights
 from cosmos.api import comments as comments_api
@@ -65,7 +65,7 @@ from cosmos.mcp.registry import (
     size,
     tool,
 )
-from cosmos.models import Branch, Comment, Highlight, Message, Run, Sample
+from cosmos.models import Agent, Branch, Comment, Highlight, Message, Run, Sample
 from cosmos.oauth import COMMENT
 from cosmos.scan import scan_text
 
@@ -1554,12 +1554,13 @@ def compare_runs(ctx: ToolContext, head: str, base: str | None = None, cursor: s
 def post_comment(ctx: ToolContext, target_type: str, target_id: str, body: str) -> dict[str, Any]:
     if (label := scan_text(body)) is not None:
         raise ToolError(f"comment refused (422): it looks like it contains a secret (pattern {label})")
+    agent = ctx.db.get(Agent, ctx.agent_id) if ctx.agent_id is not None else None
     if ctx.grant_id is not None:
         connection = Comment.oauth_grant_id == ctx.grant_id
     elif ctx.api_token_id is not None:
         connection = Comment.api_token_id == ctx.api_token_id
     else:
-        connection = None  # an in-process caller with its own limits (spec 05's agents)
+        connection = None  # an agent: its own limits (`cosmos.agents.mentions.check_agent_comment`)
     if connection is not None:
         recent = ctx.db.scalar(
             select(func.count())
@@ -1572,14 +1573,15 @@ def post_comment(ctx: ToolContext, target_type: str, target_id: str, body: str) 
             )
     comment = comments_api.add_comment(
         ctx.db,
-        ctx.settings,
         ctx.caller,
         target_type,
         target_id,
         body,
+        settings=ctx.settings,
         via=ctx.via,
         grant_id=ctx.grant_id,
         api_token_id=ctx.api_token_id,
+        agent=agent,
     )
     return {"comment": {**comment, "url": _comment_url(ctx, comment)}}
 
@@ -1692,14 +1694,16 @@ def add_highlight(
     tags: list[str] | None = None,
     note: str = "",
 ) -> dict[str, Any]:
+    # an agent's highlight is its own proposal (docs/specs/05-agents.md), counted against the agent
+    proposer = (
+        Highlight.author_agent_id == ctx.agent_id
+        if ctx.agent_id is not None
+        else and_(Highlight.author_id == ctx.caller.user.id, Highlight.via.is_not(None))
+    )
     recent = ctx.db.scalar(
         select(func.count())
         .select_from(Highlight)
-        .where(
-            Highlight.author_id == ctx.caller.user.id,
-            Highlight.via.is_not(None),
-            Highlight.created_at > utcnow() - timedelta(hours=1),
-        )
+        .where(proposer, Highlight.created_at > utcnow() - timedelta(hours=1))
     )
     if (recent or 0) >= HIGHLIGHTS_PER_HOUR:
         raise ToolError(f"highlight refused (429): at most {HIGHLIGHTS_PER_HOUR} highlights an hour")
@@ -1713,10 +1717,12 @@ def add_highlight(
         quote=quote,
         tags=tags or (),
         note=note,
-        # a proposal: it waits for a person to confirm it, named by the app that made it
-        via=ctx.via or "MCP",
+        # a proposal: it waits for a person to confirm it, named by the app or agent that made it
+        via=ctx.via or (None if ctx.agent_id is not None else "MCP"),
+        agent_id=ctx.agent_id,
         store=ctx.store,
         max_log_bytes=ctx.settings.max_log_bytes,
     )
     found = highlights.row_for(ctx.db, ctx.caller, row)
-    return {"highlight": highlights.highlight_json(found, ctx.settings)}
+    handles = highlights.agent_handles(ctx.db, {row.author_agent_id} if row.author_agent_id else set())
+    return {"highlight": highlights.highlight_json(found, ctx.settings, handles)}
