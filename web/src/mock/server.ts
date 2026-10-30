@@ -356,6 +356,7 @@ const routes: [string, RegExp, Handler][] = [
     (m, _q, body) => {
       const setup = installationSetup(Number(m[1]));
       const { project: slug, repos } = body as { project: string; repos: string[] };
+      if (repos.length > 20) fail(422, `repos: List should have at most 20 items after validation, not ${repos.length}`);
       const row = project(slug);
       for (const name of repos) {
         const repo = setup.repos.find((r) => r.full_name.toLowerCase() === name.toLowerCase()) ?? fail(422, `${name} is not in this installation, or you cannot read it`);

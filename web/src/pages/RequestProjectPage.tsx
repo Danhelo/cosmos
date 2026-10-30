@@ -5,8 +5,8 @@ import { Feedback, useAction } from "../components/Forms";
 import { ProjectAvatar, RequestStatusBadge } from "../components/Projects";
 import { Async, Loading } from "../components/States";
 import { useAsync, useDocumentTitle, useMe, useReloadMe, type AsyncState } from "../hooks";
-import { formatDate, timeAgo } from "../lib/format";
-import { readPrefill } from "../lib/github";
+import { formatDate, plural, timeAgo } from "../lib/format";
+import { MAX_LINK_REPOS, readPrefill } from "../lib/github";
 import { gbToBytes, isSiteAdmin, parseRepos, projectPath, slugify, slugProblem } from "../lib/projects";
 
 const REASON_MAX = 2000;
@@ -162,6 +162,7 @@ export function RequestProjectPage() {
       {prefill.installationId !== null && !blocked ? (
         <div className="notice" role="note">
           The repositories come from the cosmos GitHub App installation you just set up. Once the project exists, their workflows can upload runs without a stored token.
+          {prefill.dropped ? ` Only the first ${MAX_LINK_REPOS} are filled in (${plural(prefill.dropped, "more was", "more were")} left out): link the others in the project's settings once it exists.` : ""}
         </div>
       ) : null}
       {blocked ? (

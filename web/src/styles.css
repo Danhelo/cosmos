@@ -3873,8 +3873,15 @@ a.chip:hover {
   overflow-wrap: anywhere;
   cursor: pointer;
 }
-.setup-repo.is-linked .repo-name label {
+.setup-repo.is-linked .repo-name label,
+.setup-repo input:disabled ~ .repo-name label {
   cursor: default;
+}
+.setup-repo input:disabled ~ .repo-name label {
+  color: var(--text-2);
+}
+.setup-cap {
+  margin: 0 0 8px;
 }
 .setup-choices {
   display: grid;

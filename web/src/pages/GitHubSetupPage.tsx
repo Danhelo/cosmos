@@ -6,14 +6,18 @@ import { RepoIcon } from "../components/Projects";
 import { Async, Empty } from "../components/States";
 import { useAsync, useDocumentTitle, useReloadMe } from "../hooks";
 import { plural } from "../lib/format";
-import { linkable, newProjectLink } from "../lib/github";
+import { MAX_LINK_REPOS, firstChoice, linkable, newProjectLink } from "../lib/github";
 import { projectPath } from "../lib/projects";
 
-function RepoRow({ repo, checked, onToggle }: { repo: SetupRepo; checked: boolean; onToggle: (on: boolean) => void }) {
+function RepoRow({ repo, checked, disabled, onToggle }: { repo: SetupRepo; checked: boolean; disabled: boolean; onToggle: (on: boolean) => void }) {
   const id = `setup-${repo.full_name}`;
   return (
     <li className={repo.linked ? "setup-repo is-linked" : "setup-repo"}>
-      {repo.linked ? <RepoIcon /> : <input id={id} type="checkbox" checked={checked} onChange={(e) => onToggle(e.target.checked)} aria-describedby={`${id}-state`} />}
+      {repo.linked ? (
+        <RepoIcon />
+      ) : (
+        <input id={id} type="checkbox" checked={checked} disabled={disabled} onChange={(e) => onToggle(e.target.checked)} aria-describedby={`${id}-state`} />
+      )}
       <span className="repo-name">
         <label htmlFor={repo.linked ? undefined : id} className="mono">
           {repo.full_name}
@@ -43,13 +47,17 @@ function Setup({ setup, action, reload }: { setup: InstallationSetup; action: st
   const reloadMe = useReloadMe();
   const { installation, repos, projects } = setup;
   const open = linkable(repos);
-  const [chosen, setChosen] = useState<string[]>(open);
+  const [chosen, setChosen] = useState<string[]>(() => firstChoice(repos));
   const [project, setProject] = useState(projects[0]?.slug ?? "");
   const [linked, setLinked] = useState<string>();
   const link = useAction();
-  useEffect(() => setChosen(linkable(repos)), [repos]);
-  const toggle = (name: string, on: boolean) => setChosen((prev) => (on ? [...prev, name] : prev.filter((r) => r !== name)));
-  const all = open.length > 0 && chosen.length === open.length;
+  useEffect(() => setChosen(firstChoice(repos)), [repos]);
+  const toggle = (name: string, on: boolean) =>
+    setChosen((prev) => (!on ? prev.filter((r) => r !== name) : prev.length < MAX_LINK_REPOS ? [...prev, name] : prev));
+  // One link or project request takes at most MAX_LINK_REPOS repositories: a longer list is linked in turns.
+  const capped = open.length > MAX_LINK_REPOS;
+  const full = chosen.length >= MAX_LINK_REPOS;
+  const all = open.length > 0 && chosen.length === Math.min(open.length, MAX_LINK_REPOS);
   const canAsk = setup.can_create || setup.project_creation !== "admin";
   const newLabel = setup.can_create || setup.project_creation === "open" ? "Create a project with them" : "Request a project with them";
 
@@ -104,14 +112,20 @@ function Setup({ setup, action, reload }: { setup: InstallationSetup; action: st
             <>
               {open.length > 1 ? (
                 <label className="check setup-all">
-                  <input type="checkbox" checked={all} onChange={(e) => setChosen(e.target.checked ? open : [])} />
-                  Select all {open.length} unlinked
+                  <input type="checkbox" checked={all} onChange={(e) => setChosen(e.target.checked ? open.slice(0, MAX_LINK_REPOS) : [])} />
+                  {capped ? `Select the first ${MAX_LINK_REPOS} of ${open.length} unlinked` : `Select all ${open.length} unlinked`}
                 </label>
               ) : null}
+              {capped ? (
+                <p className="small muted setup-cap" role="status">
+                  {chosen.length} of at most {MAX_LINK_REPOS} chosen: link them, then come back for the next ones.
+                </p>
+              ) : null}
               <ul className="repo-list">
-                {repos.map((r) => (
-                  <RepoRow key={r.full_name} repo={r} checked={chosen.includes(r.full_name)} onToggle={(on) => toggle(r.full_name, on)} />
-                ))}
+                {repos.map((r) => {
+                  const checked = chosen.includes(r.full_name);
+                  return <RepoRow key={r.full_name} repo={r} checked={checked} disabled={full && !checked} onToggle={(on) => toggle(r.full_name, on)} />;
+                })}
               </ul>
               <p className="small muted">
                 Only repositories you can read are listed. A repository can be linked to one project; anyone who can read it on GitHub can open that project.

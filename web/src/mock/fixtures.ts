@@ -788,6 +788,19 @@ export const installations: Record<number, { installation: InstallationSetup["in
     /** Linked to a project the viewer is not a member of. */
     hidden: ["Danhelo/audit-notes"],
   },
+  /** An organization on "All repositories": more than one link takes (`/github/setup?installation_id=5150`). */
+  5150: {
+    installation: {
+      id: 5150,
+      account_login: "evals-lab",
+      account_type: "Organization",
+      target_repos: "all",
+      suspended: false,
+      manage_url: "https://github.com/organizations/evals-lab/settings/installations/5150",
+    },
+    repos: Array.from({ length: 24 }, (_, i) => ({ full_name: `evals-lab/suite-${String(i + 1).padStart(2, "0")}`, private: true, default_branch: "main" })),
+    hidden: [],
+  },
 };
 
 export function installationRepos(): Set<string> {
