@@ -55,6 +55,22 @@ The domain wrappers keep their files and names: `HealthBadge`, `HealthGlyph` and
 Their props are a contract: after A0 they only grow. `/dev/kit` (in `npm run dev` and in mock builds) shows
 each one in its variants and states.
 
+Every primitive is styled in `ui/*.css` with the semantic token names, so B and C can adopt it now: the
+dialog and sheet, menus, toasts, filter chips, SectionNav (a list, or a native select under 720px), FacetList,
+FilterBar, PageHeader, Panel and Card, Callout, EmptyState and Skeleton. The kit's classes are its own
+(`dialog-*`, `filter-chip-*`, `section-nav-*`, ...), so styling them changes no page. Where a look is today's,
+the primitive borrows today's class: Button variants, Badge tones (`badge-new`, `outcome-*`, `badge-warn`; its
+soft, outline and solid variants look alike until A1), Callout tones (`notice`, `error-box`), MetaBadge
+(`adapter-*`, `layout-badge`, `model-badge`) and the author chips. A1 sets the final token values and looks,
+those classes included.
+
+Two details of the contract:
+
+- `Badge` has no outer margin (today's `.badge` has `margin-left: 6px`); its parent sets the gap.
+  `PageHeader` keeps today's 8px between the title and its badges.
+- Button `Tabs` give each tab the id `tabId(panelId, id)` (`${panelId}-tab-${id}`), for the panel's
+  `aria-labelledby`; without a `panelId` the prefix is unique to the list, so two tab lists never share an id.
+
 *To come (A2):* each component's use, do and don't.
 
 ## Checks

@@ -11,7 +11,7 @@ export type AvatarProps =
 /** A person's picture (or initial), or a project's initial on its hue. */
 export function Avatar(props: AvatarProps) {
   const size = props.size ?? 20;
-  if (props.kind === "project") return <ProjectAvatar slug={props.slug} name={props.name} size={PROJECT_SIZE[size]} />;
+  if (props.kind === "project") return <ProjectAvatar slug={props.slug} name={props.name} size={PROJECT_SIZE[size]} className={props.className} />;
   if (props.src) return <img className={cx("avatar", `avatar-${size}`, props.className)} src={props.src} alt="" width={size} height={size} />;
   return (
     <span className={cx("avatar-fallback", `avatar-${size}`, props.className)} aria-hidden="true">

@@ -1,4 +1,4 @@
-import { useEffect, useRef, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useId, useRef, type KeyboardEvent, type ReactNode } from "react";
 import { NavLink } from "react-router-dom";
 import { cx } from "./cx";
 
@@ -12,12 +12,20 @@ export type TabItem<T extends string = string> = {
   end?: boolean;
 };
 
+/** The id of a button tab, for its panel's `aria-labelledby`: `${panelId}-tab-${id}`. */
+export function tabId(panelId: string, id: string): string {
+  return `${panelId}-tab-${id}`;
+}
+
 /**
  * Underline tabs, as links (items with `to`) or as buttons (a tablist: `value` and `onChange`, arrow keys move
- * between tabs). On overflow they scroll sideways and keep the active tab in view.
+ * between tabs). On overflow they scroll sideways and keep the active tab in view. A button tab's id is
+ * `tabId(panelId, id)` (with no panelId, a prefix unique to this list), so two lists never share an id.
  */
-export function Tabs<T extends string>({ items, value, onChange, label, panelId, className }: { items: TabItem<T>[]; value?: T; onChange?: (id: T) => void; /** The list's accessible name. */ label: string; /** Button tabs: the id prefix of their panels (`${panelId}-${id}`). */ panelId?: string; className?: string }) {
+export function Tabs<T extends string>({ items, value, onChange, label, panelId, className }: { items: TabItem<T>[]; value?: T; onChange?: (id: T) => void; /** The list's accessible name. */ label: string; /** Button tabs: the id prefix of their panels (`${panelId}-${id}`) and of the tabs themselves (`tabId`). */ panelId?: string; className?: string }) {
   const ref = useRef<HTMLDivElement>(null);
+  const ownId = useId();
+  const idOf = (id: T) => tabId(panelId ?? ownId, id);
   useEffect(() => {
     // scroll the strip only, never the page (scrollIntoView would move every scrolling ancestor)
     const strip = ref.current;
@@ -36,7 +44,7 @@ export function Tabs<T extends string>({ items, value, onChange, label, panelId,
     if (!next) return;
     event.preventDefault();
     onChange(next.id);
-    ref.current?.querySelector<HTMLElement>(`#tab-${next.id}`)?.focus();
+    document.getElementById(idOf(next.id))?.focus();
   };
   const count = (n?: number) => (n !== undefined ? <span className="tab-count num">{n}</span> : null);
   if (asLinks) {
@@ -58,7 +66,7 @@ export function Tabs<T extends string>({ items, value, onChange, label, panelId,
           key={t.id}
           type="button"
           role="tab"
-          id={`tab-${t.id}`}
+          id={idOf(t.id)}
           aria-selected={t.id === value}
           aria-controls={panelId ? `${panelId}-${t.id}` : undefined}
           tabIndex={t.id === value ? 0 : -1}

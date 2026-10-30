@@ -23,6 +23,7 @@ const MAX = 3;
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<Toast[]>([]);
   const next = useRef(1);
+  // one timer per toast on screen, oldest first (a Map keeps insertion order)
   const timers = useRef(new Map<number, number>());
   const dismiss = useCallback((id: number) => {
     setToasts((list) => list.filter((t) => t.id !== id));
@@ -34,6 +35,11 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       const t: Toast = { ...(typeof input === "string" ? { message: input } : input), id: next.current++ };
       setToasts((list) => [...list, t].slice(-MAX));
       timers.current.set(t.id, window.setTimeout(() => dismiss(t.id), t.duration ?? 4000));
+      // the toasts pushed out by this one go now: stop their timers too
+      for (const id of [...timers.current.keys()].slice(0, -MAX)) {
+        window.clearTimeout(timers.current.get(id));
+        timers.current.delete(id);
+      }
     },
     [dismiss],
   );

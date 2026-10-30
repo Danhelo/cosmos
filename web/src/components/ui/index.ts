@@ -20,5 +20,5 @@ export { Popover } from "./Popover";
 export { SectionNav, type SectionNavItem } from "./SectionNav";
 export { Segmented, type SegmentedOption } from "./Segmented";
 export { Skeleton, type SkeletonVariant } from "./Skeleton";
-export { Tabs, type TabItem } from "./Tabs";
+export { tabId, Tabs, type TabItem } from "./Tabs";
 export { ToastProvider, useConfirm, useToast, type ToastInput } from "./Toast";

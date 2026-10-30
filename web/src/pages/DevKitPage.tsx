@@ -37,6 +37,7 @@ import {
   Select,
   Sheet,
   Skeleton,
+  tabId,
   Tabs,
   Textarea,
   ToastProvider,
@@ -214,7 +215,7 @@ function Kit() {
       <Section title="Tabs and SectionNav">
         <Tabs
           label="Example tabs"
-          panelId="devkit-tab"
+          panelId="devkit-panel"
           value={tab}
           onChange={setTab}
           items={[
@@ -223,6 +224,9 @@ function Kit() {
             { id: "three", label: "Diff" },
           ]}
         />
+        <div role="tabpanel" id={`devkit-panel-${tab}`} aria-labelledby={tabId("devkit-panel", tab)} className="small muted">
+          Panel of the {tab === "one" ? "first" : tab === "two" ? "second" : "third"} tab.
+        </div>
         <Tabs
           label="Example link tabs"
           items={[

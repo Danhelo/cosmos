@@ -3,6 +3,7 @@ import type { ProjectRequest, Role } from "../api";
 import { useMe } from "../hooks";
 import { formatBytes } from "../lib/format";
 import { projectPath, quotaPct, quotaTone } from "../lib/projects";
+import { cx } from "./ui/cx";
 
 const HUES = [222, 262, 158, 32, 340, 196, 12, 288];
 
@@ -13,10 +14,10 @@ function hue(slug: string): number {
 }
 
 /** A project's initial on a colour derived from its slug, so projects are easy to tell apart. */
-export function ProjectAvatar({ slug, name, size = "md" }: { slug: string; name?: string; size?: "sm" | "md" | "lg" }) {
+export function ProjectAvatar({ slug, name, size = "md", className }: { slug: string; name?: string; size?: "sm" | "md" | "lg"; className?: string }) {
   const letter = (name || slug).trim().charAt(0).toUpperCase() || "?";
   return (
-    <span className={`project-avatar project-avatar-${size}`} style={{ ["--hue" as string]: hue(slug) }} aria-hidden="true">
+    <span className={cx("project-avatar", `project-avatar-${size}`, className)} style={{ ["--hue" as string]: hue(slug) }} aria-hidden="true">
       {letter}
     </span>
   );
