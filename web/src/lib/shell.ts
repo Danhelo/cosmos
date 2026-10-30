@@ -2,12 +2,38 @@
 // get the focused shell, the sections of the account, site admin and project settings shells, what waits for
 // a site admin, and document titles built from a page's crumbs. Pure.
 import type { Me } from "../api";
-import { isSiteAdmin, projectPath } from "./projects";
+import { isSiteAdmin, projectFromPath, projectPath, roleIn } from "./projects";
+import { scopeKey } from "./scope";
 
 /** Pages about one project: its own pages (`/p/<slug>/...`) and its runs' and samples' pages. Everywhere else
  * (home, inbox, account settings, site admin, transcript compare) the shell shows "All projects". */
 export function inProjectScope(pathname: string): boolean {
   return /^\/(p|runs|samples)\/./.test(pathname);
+}
+
+export interface ShellScope {
+  /** The project the header shows (its switcher, pages and search); undefined: "All projects". */
+  project?: string;
+  /** Not known yet (a run's or sample's page still loading): a placeholder, never another project's header. */
+  pending: boolean;
+}
+
+/**
+ * The project of the page in view, for the header: the one `/p/<slug>/...` names when the caller is in it;
+ * on a run's or sample's page the one it belongs to (`known`, from `lib/scope.ts`: undefined until the page
+ * has read it, null when it could not); nothing elsewhere. Never the project opened last.
+ */
+export function shellScope(pathname: string, me: Me | undefined, known: string | null | undefined): ShellScope {
+  if (!inProjectScope(pathname)) return { pending: false };
+  if (!me) return { pending: true };
+  if (pathname.startsWith("/p/")) {
+    const slug = projectFromPath(pathname);
+    return { project: roleIn(me, slug) ? slug : undefined, pending: false };
+  }
+  // an address under /runs or /samples that is no run's or sample's page (the not-found page)
+  if (!scopeKey(pathname)) return { pending: false };
+  if (known === undefined) return { pending: true };
+  return { project: known && roleIn(me, known) ? known : undefined, pending: false };
 }
 
 const FOCUSED_PATHS = new Set(["/oauth/consent", "/projects/new"]);
@@ -37,10 +63,20 @@ export function adminAttention(me: Me | undefined): Attention {
   return { requests, reports, total: requests + reports };
 }
 
-/** "2 project requests · 1 new report": what waits, in words (empty when nothing does). */
-export function attentionText({ requests, reports }: Attention): string {
-  const parts = [requests ? `${requests} project request${requests === 1 ? "" : "s"}` : "", reports ? `${reports} new report${reports === 1 ? "" : "s"}` : ""];
-  return parts.filter(Boolean).join(" · ");
+/** What waits, one part per kind with the site admin section it is in: the bell's "Needs attention" row and
+ * the Overview's callout show these as links. */
+export function attentionParts({ requests, reports }: Attention): { text: string; to: string }[] {
+  return [
+    ...(requests ? [{ text: `${requests} project request${requests === 1 ? "" : "s"}`, to: "/admin/projects" }] : []),
+    ...(reports ? [{ text: `${reports} new feedback report${reports === 1 ? "" : "s"}`, to: "/admin/feedback" }] : []),
+  ];
+}
+
+/** "2 project requests · 1 new feedback report": what waits, in words (empty when nothing does). */
+export function attentionText(attention: Attention): string {
+  return attentionParts(attention)
+    .map((p) => p.text)
+    .join(" · ");
 }
 
 /** One section of a shell's section nav (the kit's `SectionNavItem`). */
@@ -98,13 +134,15 @@ export function settingsPath(slug: string, tab: SettingsTab): string {
   return projectPath(slug, tab === "general" ? "/settings" : `/settings/${tab}`);
 }
 
-/** The project settings shell's sections, in their groups; `repos` counts the linked repositories. */
-export function settingsSections(slug: string, counts: { repos?: number } = {}): Section[] {
+/** The project settings shell's sections, in their groups; `repos` counts the linked repositories. `general`:
+ * another path that opens General (`/settings/general`, an unknown section), so General stays marked there. */
+export function settingsSections(slug: string, counts: { repos?: number } = {}, general?: string): Section[] {
   return SETTINGS_SECTIONS.map((s) => ({
     to: settingsPath(slug, s.id),
     label: s.label,
     group: s.group,
     end: s.id === "general" ? true : undefined,
+    also: s.id === "general" && general ? [general] : undefined,
     count: s.id === "repos" ? counts.repos : undefined,
   }));
 }

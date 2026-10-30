@@ -1,16 +1,17 @@
-import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent, type KeyboardEvent, type RefObject } from "react";
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { api, type Me } from "../api";
-import { useCurrentProject, useMe } from "../hooks";
+import { useMe, useMediaQuery } from "../hooks";
 import { isSiteAdmin, projectPath } from "../lib/projects";
-import { adminAttention, attentionText, inProjectScope, isFocusedPage } from "../lib/shell";
+import { knownProject, subscribeScope } from "../lib/scope";
+import { adminAttention, attentionText, isFocusedPage, shellScope } from "../lib/shell";
 import { applyTheme, loadTheme, nextTheme, type ThemeChoice } from "../lib/theme";
 import { CountBadge } from "./Badges";
 import { Bell } from "./Bell";
 import { FeedbackProvider, useOpenFeedback } from "./Feedback";
 import { ProjectAvatar, RoleBadge } from "./Projects";
 import { ShortcutsProvider } from "./Shortcuts";
-import { Badge, cx, Icon, Menu, Popover, Segmented, type IconName } from "./ui";
+import { Badge, cx, Icon, Menu, Popover, Segmented, type IconName, type MenuEntry } from "./ui";
 
 const THEME_LABEL: Record<ThemeChoice, string> = { system: "Auto", light: "Light", dark: "Dark" };
 const THEME_ICON: Record<ThemeChoice, IconName> = { system: "monitor", light: "sun", dark: "moon" };
@@ -63,6 +64,7 @@ function ThemeChooser() {
   };
   return (
     <div className="theme-chooser">
+      <Icon name={THEME_ICON[theme]} size={14} />
       <span className="theme-chooser-label">Theme</span>
       <Segmented<ThemeChoice>
         label="Theme"
@@ -132,9 +134,10 @@ function HeaderSearch({ project }: { project: string }) {
 
 /** The project switcher next to the mark: the project in view (or "All projects" above any one), every
  * project, and a way to get a new one. */
-function ProjectSwitcher({ project }: { project: string | undefined }) {
+function ProjectSwitcher({ project, pending }: { project: string | undefined; pending: boolean }) {
   const me = useMe();
-  if (!me) return <span className="switcher-placeholder" aria-hidden="true" />;
+  // the page's project is not known yet: no project's name until it is
+  if (!me || pending) return <span className="switcher-placeholder" aria-hidden="true" />;
   const current = me.projects.find((p) => p.slug === project);
   const canAsk = me.project_creation !== "admin" || isSiteAdmin(me);
   return (
@@ -200,12 +203,37 @@ const PROJECT_PAGES: { label: string; rest: string; end?: boolean }[] = [
   { label: "Settings", rest: "/settings" },
 ];
 
-/** The project's pages: in the header row on a wide screen, as a strip under it on a phone. */
+/** Which ends of a row that scrolls sideways hide something: those ends fade (`fade-start`, `fade-end`). */
+function useEdgeFades(ref: RefObject<HTMLElement>): string {
+  const [fades, setFades] = useState("");
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const measure = () => {
+      const start = el.scrollLeft > 1;
+      const end = el.scrollLeft + el.clientWidth < el.scrollWidth - 1;
+      setFades(cx(start && "fade-start", end && "fade-end"));
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    el.addEventListener("scroll", measure, { passive: true });
+    return () => {
+      observer.disconnect();
+      el.removeEventListener("scroll", measure);
+    };
+  }, [ref]);
+  return fades;
+}
+
+/** The project's pages: in the header row on a wide screen (scrolling sideways when the row is short), as a
+ * strip under it on a phone. */
 function ProjectNav({ project, className, label }: { project: string; className: string; label: string }) {
   const ref = useRef<HTMLElement>(null);
   const { pathname } = useLocation();
+  const fades = useEdgeFades(ref);
   useEffect(() => {
-    // keep the open page in view in the phone strip, scrolling the strip only (never the page)
+    // keep the open page in view when the row scrolls, scrolling the row only (never the page)
     const strip = ref.current;
     const active = strip?.querySelector<HTMLElement>("a.active");
     if (!strip || !active || strip.scrollWidth <= strip.clientWidth) return;
@@ -215,7 +243,7 @@ function ProjectNav({ project, className, label }: { project: string; className:
     else if (a.right > s.right - 16) strip.scrollLeft += a.right - (s.right - 16);
   }, [pathname, project]);
   return (
-    <nav ref={ref} className={className} aria-label={label}>
+    <nav ref={ref} className={cx(className, fades)} aria-label={label}>
       {PROJECT_PAGES.map((page) => (
         // a run's and a sample's pages are under Runs
         <NavLink key={page.label} to={projectPath(project, page.rest)} end={page.end} className={({ isActive }) => (isActive || (page.rest === "" && /^\/(runs|samples)\//.test(pathname)) ? "active" : "")}>
@@ -237,7 +265,8 @@ function openKeyboardHelp() {
   window.dispatchEvent(new KeyboardEvent("keydown", { key: "?", bubbles: true }));
 }
 
-/** Help "?": the keyboard shortcuts, feedback, the docs and the server's version. */
+/** Help "?": the keyboard shortcuts, feedback, the docs and the server's version. On a phone (no keyboard,
+ * and no room in the bar) its feedback and docs items are in the person's menu instead. */
 function HelpMenu({ me }: { me: Me }) {
   const openFeedback = useOpenFeedback();
   return (
@@ -257,25 +286,34 @@ function HelpMenu({ me }: { me: Me }) {
                   openKeyboardHelp();
                 },
               },
-              {
-                label: "Send feedback",
-                icon: "comment",
-                onSelect: () => {
-                  focusSummary(".help-menu");
-                  openFeedback();
-                },
-              },
+              feedbackItem(".help-menu", openFeedback),
               { label: "My feedback", icon: "clock", to: "/settings/feedback" },
               "separator",
               { label: "Docs", icon: "external", href: DOCS_URL },
               { label: "llms.txt, for agents", icon: "external", href: "/llms.txt" },
             ]}
           />
-          {me.version ? <div className="menu-foot mono">cosmos {me.version}</div> : null}
+          <Version me={me} />
         </>
       )}
     </Popover>
   );
+}
+
+/** Send feedback, from the menu `menu` (focus goes back to its button when the dialog closes). */
+function feedbackItem(menu: string, openFeedback: () => void): MenuEntry {
+  return {
+    label: "Send feedback",
+    icon: "comment",
+    onSelect: () => {
+      focusSummary(menu);
+      openFeedback();
+    },
+  };
+}
+
+function Version({ me }: { me: Me }) {
+  return me.version ? <div className="menu-foot mono">cosmos {me.version}</div> : null;
 }
 
 function UserAvatar({ me, size }: { me: Me; size: 20 | 28 }) {
@@ -288,16 +326,44 @@ function UserAvatar({ me, size }: { me: Me; size: 20 | 28 }) {
   );
 }
 
-/** The person's menu: who they are, their settings, site admin (with what waits there), the theme, sign out. */
-function UserMenu({ me }: { me: Me }) {
-  const admin = isSiteAdmin(me);
-  const attention = adminAttention(me);
+/**
+ * The person's menu: who they are, the theme, their settings, site admin (with what waits there) and sign out;
+ * on a phone also feedback and the docs (Help's items there). `focused` (the focused shell, where a decision
+ * such as an app's access is being made): who they are and sign out only.
+ */
+function UserMenu({ me, phone = false, focused = false }: { me: Me; phone?: boolean; focused?: boolean }) {
+  const openFeedback = useOpenFeedback();
+  const admin = isSiteAdmin(me) && !focused;
+  const attention = focused ? { requests: 0, reports: 0, total: 0 } : adminAttention(me);
   const waiting = attentionText(attention);
   const logout = async () => {
     await api.logout().catch(() => undefined);
     // Not /auth/login: with GitHub OAuth an authorized app would sign the user straight back in.
     window.location.assign(MOCK ? "/" : "/auth/signed-out");
   };
+  const signOut: MenuEntry = { label: "Sign out", onSelect: () => void logout() };
+  const items: MenuEntry[] = focused
+    ? [signOut]
+    : [
+        { label: "Settings", icon: "user", to: "/settings/notifications" },
+        ...(admin
+          ? [
+              {
+                label: (
+                  <span className="menu-label-count">
+                    Site admin
+                    {attention.total ? <CountBadge count={attention.total} needsAction title={waiting} /> : null}
+                  </span>
+                ),
+                icon: "gear" as const,
+                to: "/admin",
+              },
+            ]
+          : []),
+        ...(phone ? ["separator" as const, feedbackItem(".user-menu", openFeedback), { label: "Docs", icon: "external" as const, href: DOCS_URL }] : []),
+        "separator",
+        signOut,
+      ];
   return (
     <Popover
       className="user-menu topbar-menu"
@@ -325,38 +391,16 @@ function UserMenu({ me }: { me: Me }) {
               </Badge>
             ) : null}
           </div>
-          <Menu
-            label="Account"
-            onClose={close}
-            items={[
-              { label: "Settings", icon: "user", to: "/settings/notifications" },
-              ...(admin
-                ? [
-                    {
-                      label: (
-                        <span className="menu-label-count">
-                          Site admin
-                          {attention.total ? <CountBadge count={attention.total} needsAction title={waiting} /> : null}
-                        </span>
-                      ),
-                      icon: "gear" as const,
-                      to: "/admin",
-                    },
-                  ]
-                : []),
-            ]}
-          />
-          <div className="menu-sep" role="separator" />
-          <ThemeChooser />
-          <div className="menu-sep" role="separator" />
-          <Menu label="Sign out" onClose={close} items={[{ label: "Sign out", onSelect: () => void logout() }]} />
+          {focused ? null : <ThemeChooser />}
+          <Menu label="Account" onClose={close} className="user-menu-items" items={items} />
+          {phone && !focused ? <Version me={me} /> : null}
         </>
       )}
     </Popover>
   );
 }
 
-/** The focused shell: the mark, the theme and the person's menu around one centred column. */
+/** The focused shell: the mark, the theme and who is signed in around one centred column. */
 function FocusedChrome({ me }: { me: Me | undefined }) {
   return (
     <div className="app app-focused">
@@ -370,7 +414,7 @@ function FocusedChrome({ me }: { me: Me | undefined }) {
         <span className="push" />
         <div className="topbar-end">
           <ThemeToggle />
-          {me ? <UserMenu me={me} /> : null}
+          {me ? <UserMenu me={me} focused /> : null}
         </div>
       </header>
       <main id="main" className="main" tabIndex={-1}>
@@ -383,11 +427,13 @@ function FocusedChrome({ me }: { me: Me | undefined }) {
 export function Layout() {
   const me = useMe();
   const { pathname } = useLocation();
-  const { slug } = useCurrentProject();
-  // project scope: a project's pages and its runs' and samples' pages (lib/shell.ts)
-  const project = inProjectScope(pathname) && me?.projects.some((p) => p.slug === slug) ? slug : undefined;
+  // project scope: a project's pages (when the caller is in it) and its runs' and samples' pages once their
+  // project is known (lib/shell.ts, lib/scope.ts); never the project opened last
+  const known = useSyncExternalStore(subscribeScope, () => knownProject(pathname));
+  const { project, pending } = shellScope(pathname, me, known);
   const onSearch = /^\/p\/[^/]+\/search$/.test(pathname);
   const focused = isFocusedPage(pathname, me);
+  const phone = useMediaQuery("(max-width: 720px)");
   return (
     <FeedbackProvider>
       <ShortcutsProvider>
@@ -406,7 +452,7 @@ export function Layout() {
                 <span className="topbar-slash" aria-hidden="true">
                   /
                 </span>
-                <ProjectSwitcher project={project} />
+                <ProjectSwitcher project={project} pending={pending} />
               </div>
               {project ? <ProjectNav project={project} className="nav topbar-nav" label="Project" /> : null}
               <span className="push" />
@@ -414,11 +460,16 @@ export function Layout() {
               {project && !onSearch ? <HeaderSearch key={project} project={project} /> : null}
               <div className="topbar-end">
                 {me ? <Bell /> : null}
-                {me ? <HelpMenu me={me} /> : null}
-                {me ? <UserMenu me={me} /> : <span className="avatar-placeholder" aria-hidden="true" />}
+                {me && !phone ? <HelpMenu me={me} /> : null}
+                {me ? <UserMenu me={me} phone={phone} /> : <span className="avatar-placeholder" aria-hidden="true" />}
               </div>
             </header>
-            {project ? <ProjectNav project={project} className="project-strip" label="Project pages" /> : null}
+            {project ? (
+              <ProjectNav project={project} className="project-strip" label="Project pages" />
+            ) : pending ? (
+              // the strip's room, kept while the page's project is not known (nothing moves when it is)
+              <div className="project-strip" aria-hidden="true" />
+            ) : null}
             <main id="main" className="main" tabIndex={-1}>
               <Outlet />
             </main>

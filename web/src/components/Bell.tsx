@@ -1,13 +1,13 @@
 // The header's bell (docs/specs/08-researcher-ux.md "Notifications"): the unread count, and a drop-down of
 // the latest notifications with a way to the inbox and the settings. It asks again every minute, when the
 // window gets focus and when the menu opens.
-import { useCallback, useEffect, useState } from "react";
+import { Fragment, useCallback, useEffect, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { api, type AppNotification, type NotificationPage } from "../api";
 import { useDismiss, useMe } from "../hooks";
 import { timeAgo } from "../lib/format";
 import { countLabel, describe } from "../lib/notifications";
-import { adminAttention } from "../lib/shell";
+import { adminAttention, attentionParts, type Attention } from "../lib/shell";
 import { Icon } from "./ui";
 
 const POLL_MS = 60_000;
@@ -15,6 +15,20 @@ const SHOWN = 8;
 
 export function BellIcon() {
   return <Icon name="bell" className="bell-icon" />;
+}
+
+/** What waits in site admin, as links to its sections joined with " · " (the bell's row, the Overview's callout). */
+export function AttentionLinks({ attention }: { attention: Attention }) {
+  return (
+    <>
+      {attentionParts(attention).map((part, i) => (
+        <Fragment key={part.to}>
+          {i ? <span aria-hidden="true"> · </span> : null}
+          <Link to={part.to}>{part.text}</Link>
+        </Fragment>
+      ))}
+    </>
+  );
 }
 
 /** For site admins, the top of the bell: what waits in site admin (from `/api/me`, so nothing is fetched). */
@@ -25,17 +39,7 @@ function NeedsAttention() {
     <div className="bell-attention" role="group" aria-label="Needs attention">
       <span className="bell-attention-label">Needs attention</span>
       <span className="bell-attention-links">
-        {attention.requests ? (
-          <Link to="/admin/projects">
-            {attention.requests} project request{attention.requests === 1 ? "" : "s"}
-          </Link>
-        ) : null}
-        {attention.requests && attention.reports ? <span aria-hidden="true"> · </span> : null}
-        {attention.reports ? (
-          <Link to="/admin/feedback">
-            {attention.reports} new report{attention.reports === 1 ? "" : "s"}
-          </Link>
-        ) : null}
+        <AttentionLinks attention={attention} />
       </span>
     </div>
   );

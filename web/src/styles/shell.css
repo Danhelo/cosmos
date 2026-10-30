@@ -18,9 +18,9 @@
 }
 .topbar-start {
   display: flex;
+  flex: none;
   align-items: center;
   gap: var(--s-2);
-  min-width: 0;
 }
 .brand {
   display: inline-flex;
@@ -187,13 +187,43 @@
   padding: var(--s-4) var(--s-8);
 }
 
-/* the project's pages, in the header row: underline tabs as tall as the bar */
+/* the project's pages, in the header row: underline tabs as tall as the bar. A short row scrolls them sideways,
+   its ends faded where a page is out of view, so they never run under the switcher or the search. */
 .topbar-nav {
   display: flex;
+  flex: 0 1 auto;
   align-self: stretch;
   gap: var(--s-2);
   margin-left: var(--s-8);
   min-width: 0;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+}
+.topbar-nav::-webkit-scrollbar {
+  display: none;
+}
+.topbar-nav a {
+  flex: none;
+}
+/* the ends of a row of pages that scrolls sideways fade where something is out of view (Layout.tsx) */
+.topbar-nav,
+.project-strip {
+  --fade-start: 0px;
+  --fade-end: 0px;
+}
+.topbar-nav.fade-start,
+.project-strip.fade-start {
+  --fade-start: var(--s-24);
+}
+.topbar-nav.fade-end,
+.project-strip.fade-end {
+  --fade-end: var(--s-24);
+}
+.topbar-nav:is(.fade-start, .fade-end),
+.project-strip:is(.fade-start, .fade-end) {
+  -webkit-mask-image: linear-gradient(to right, transparent 0, currentColor var(--fade-start), currentColor calc(100% - var(--fade-end)), transparent 100%);
+  mask-image: linear-gradient(to right, transparent 0, currentColor var(--fade-start), currentColor calc(100% - var(--fade-end)), transparent 100%);
 }
 .topbar-nav a {
   display: inline-flex;
@@ -367,17 +397,31 @@
 .menu-label-count .count-badge {
   margin-left: 0;
 }
+/* the theme row lines up with the menu's items: its icon in their icon column, its label on their text edge */
 .theme-chooser {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: var(--s-12);
+  gap: var(--s-8);
   padding: var(--s-4) var(--s-8);
 }
+.theme-chooser > .icon {
+  flex: none;
+  color: var(--fg-muted);
+}
 .theme-chooser-label {
-  color: var(--fg-2);
+  color: var(--fg);
   font-size: var(--text-13);
   line-height: var(--lh-13);
+}
+.theme-chooser .segmented {
+  margin-left: auto;
+}
+/* an item without an icon (Sign out) keeps the icon column empty when others have one, so every label starts at
+   one edge */
+.user-menu-items:has(.menu-item > .icon) .menu-item:not(:has(> .icon)) .menu-label {
+  /* the 14px icon and the 8px gap after it */
+  margin-left: var(--s-2);
+  padding-left: var(--s-20);
 }
 
 /* the theme as one button (focused and shared shells) */
@@ -390,6 +434,8 @@
   display: none;
 }
 
+/* up to 1100px the search is a button that opens the field over the header row, so the switcher, the project's
+   pages and the menus keep one clean row */
 @media (max-width: 1100px) {
   .brand-name {
     display: none;
@@ -397,25 +443,9 @@
   .topbar-nav {
     margin-left: 0;
   }
-  .header-search {
-    flex-basis: 200px;
-  }
-}
-
-@media (max-width: 720px) {
-  .topbar {
-    gap: var(--s-4);
-    padding: 0 var(--s-6) 0 var(--s-12);
-  }
-  .topbar-slash,
-  .topbar-nav,
-  .header-search-key,
-  .brand .mock-badge {
-    display: none;
-  }
   .switcher > summary,
   .switcher[open] > summary {
-    max-width: 52vw;
+    max-width: 200px;
   }
   .topbar-icon.search-toggle {
     display: inline-grid;
@@ -429,11 +459,11 @@
     z-index: 1;
     display: flex;
     gap: var(--s-4);
-    padding: 0 var(--s-6) 0 var(--s-12);
+    padding: 0 var(--s-12) 0 var(--s-16);
     background: var(--surface);
   }
   .header-search-open .header-search-icon {
-    left: var(--s-24);
+    left: calc(var(--s-16) + var(--s-12));
   }
   .header-search-open input {
     flex: 1 1 auto;
@@ -441,8 +471,39 @@
     padding-right: var(--s-8);
     font-size: var(--text-16);
   }
+  .header-search-open .header-search-key {
+    display: none;
+  }
   .header-search-open .topbar-icon.header-search-close {
     display: inline-grid;
+  }
+}
+
+@media (max-width: 720px) {
+  .topbar {
+    gap: var(--s-4);
+    padding: 0 var(--s-6) 0 var(--s-12);
+  }
+  /* the switcher's name gives way first on a phone */
+  .topbar-start {
+    flex: 0 1 auto;
+    min-width: 0;
+  }
+  .topbar-slash,
+  .topbar-nav,
+  .header-search-key,
+  .brand .mock-badge {
+    display: none;
+  }
+  .switcher > summary,
+  .switcher[open] > summary {
+    max-width: 52vw;
+  }
+  .header-search.header-search-open {
+    padding: 0 var(--s-6) 0 var(--s-12);
+  }
+  .header-search-open .header-search-icon {
+    left: var(--s-24);
   }
   .project-strip {
     display: flex;
@@ -454,8 +515,6 @@
     scrollbar-width: none;
     background: var(--surface);
     border-bottom: 1px solid var(--border);
-    -webkit-mask-image: linear-gradient(to right, transparent 0, currentColor var(--s-8), currentColor calc(100% - var(--s-12)), transparent 100%);
-    mask-image: linear-gradient(to right, transparent 0, currentColor var(--s-8), currentColor calc(100% - var(--s-12)), transparent 100%);
   }
   .project-strip::-webkit-scrollbar {
     display: none;
@@ -525,10 +584,10 @@
   gap: var(--s-8);
 }
 
-/* pages with a facet rail (runs, interventions, highlights): the rail is as wide as a section nav, so page
-   titles start at only two x positions; one column on phones */
-@media (min-width: 720px) {
-  .page.page-split {
+/* the runs list and interventions: the facet rail is as wide as a section nav, so page titles start at only two
+   x positions; one column on phones, where the rails turn compact (RunsPage, InterventionsPage) */
+@media (width > 720px) {
+  .page.page-split.page-rail {
     grid-template-columns: var(--w-nav) minmax(0, 1fr);
     gap: var(--s-24);
   }
@@ -568,6 +627,11 @@
 .shell-nav-head .icon {
   color: var(--fg-muted);
 }
+/* the caller's role in the project, at the end of its name */
+.shell-nav-head .role-badge {
+  flex: none;
+  margin-left: auto;
+}
 .shell-body {
   min-width: 0;
   max-width: var(--w-reading);
@@ -588,6 +652,10 @@
     position: static;
   }
   .shell-nav-head {
+    display: none;
+  }
+  /* the select names the section and the switcher or the strip the scope: no crumbs to repeat them */
+  .shell-body .page-head .crumbs {
     display: none;
   }
 }
@@ -650,9 +718,17 @@
   letter-spacing: 0.04em;
   text-transform: uppercase;
 }
-.bell-attention-links a {
+/* the links sit on the label's left edge, as text (not the menu's padded rows with a hover fill) */
+.bell-menu .bell-attention-links a {
+  display: inline;
+  padding: 0;
+  border-radius: 0;
   color: var(--accent-fg);
   font-weight: 500;
+}
+.bell-menu .bell-attention-links a:hover {
+  background: none;
+  text-decoration: underline;
 }
 .bell-head {
   display: flex;

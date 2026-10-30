@@ -1,5 +1,6 @@
 // Typed client for the cosmos HTTP API (docs/SPEC.md "HTTP API").
 import { recordApiError } from "./lib/feedback";
+import { noteRunProject, noteSampleProject } from "./lib/scope";
 
 export type RunStatus = "uploading" | "queued" | "parsing" | "ready" | "failed";
 /** A member's role in one project. */
@@ -1375,6 +1376,27 @@ async function send<T>(method: string, path: string, body?: unknown): Promise<T>
 const get = <T>(path: string, query?: Query) => request<T>("GET", withQuery(path, query));
 const enc = encodeURIComponent;
 
+/** Note the project of what was read (`lib/scope.ts`, the header's scope on run and sample pages): `seen` with
+ * the answer, `failed` when there was none. */
+function noting<T>(answer: Promise<T>, seen: (data: T) => void, failed?: (error: unknown) => void): Promise<T> {
+  return answer.then(
+    (data) => {
+      seen(data);
+      return data;
+    },
+    (error: unknown) => {
+      failed?.(error);
+      throw error;
+    },
+  );
+}
+
+function noteRun(run: RunDetail): RunDetail {
+  noteRunProject(run.slug, run.project);
+  for (const s of run.samples) noteSampleProject(s.id, run.project);
+  return run;
+}
+
 export interface ProjectCreate {
   slug: string;
   name: string;
@@ -1428,16 +1450,30 @@ export const api = {
 
   prs: (project?: string) => get<{ items: PrSummary[] }>("/api/prs", { project }),
   commits: (query: Query) => get<Page<Commit>>("/api/commits", query),
-  runs: (query: Query) => get<Page<RunSummary>>("/api/runs", query),
-  run: (slug: string) => get<RunDetail>(`/api/runs/${enc(slug)}`),
+  runs: (query: Query) =>
+    noting(get<Page<RunSummary>>("/api/runs", query), (page) => {
+      for (const r of page.items) noteRunProject(r.slug, r.project);
+    }),
+  run: (slug: string) => noting(get<RunDetail>(`/api/runs/${enc(slug)}`), noteRun, () => noteRunProject(slug, null)),
   /** The run's samples, filtered by `health`, `scenario` and `condition`. */
   runSamples: (slug: string, query: Query = {}) => get<Page<SampleSummary>>(`/api/runs/${enc(slug)}/samples`, query),
   /** The run against `base` (a run slug) or, by default, the latest comparable run on the default branch. */
-  compare: (slug: string, base = "auto") => get<Comparison>(`/api/runs/${enc(slug)}/compare`, { base }),
+  compare: (slug: string, base = "auto") =>
+    noting(
+      get<Comparison>(`/api/runs/${enc(slug)}/compare`, { base }),
+      (cmp) => noteRunProject(cmp.head.slug, cmp.head.project),
+      // with the automatic baseline a 404 is the run's own
+      (error) => (base === "auto" && error instanceof ApiError && error.status === 404 ? noteRunProject(slug, null) : undefined),
+    ),
   pin: (slug: string, pinned: boolean) => request<RunSummary>(pinned ? "POST" : "DELETE", `/api/runs/${enc(slug)}/pin`),
   fileUrl: (slug: string, path: string) => `/api/runs/${enc(slug)}/files/${path.split("/").map(enc).join("/")}`,
 
-  sample: (id: number | string) => get<SampleDetail>(`/api/samples/${id}`),
+  sample: (id: number | string) =>
+    noting(
+      get<SampleDetail>(`/api/samples/${id}`),
+      (s) => noteSampleProject(id, s.project ?? null),
+      () => noteSampleProject(id, null),
+    ),
   messages: (id: number | string, branch: string, query: Query) =>
     get<Page<Message>>(`/api/samples/${id}/branches/${enc(branch)}/messages`, query),
   events: (id: number | string, branch: string, includeReplayed = false) =>

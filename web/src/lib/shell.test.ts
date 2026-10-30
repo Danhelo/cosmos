@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Me } from "../api";
-import { ACCOUNT_SECTIONS, adminAttention, adminSections, attentionText, documentTitle, inProjectScope, isFocusedPage, settingsPath, settingsSections, settingsTab } from "./shell";
+import { knownProject, noteRunProject, noteSampleProject, resetScope, scopeKey, subscribeScope } from "./scope";
+import { ACCOUNT_SECTIONS, adminAttention, adminSections, attentionParts, attentionText, documentTitle, inProjectScope, isFocusedPage, settingsPath, settingsSections, settingsTab, shellScope } from "./shell";
 
 const me = (over: Partial<Me> = {}): Me => ({
   login: "ada",
@@ -23,6 +24,56 @@ describe("project scope", () => {
   });
 });
 
+describe("the header's project", () => {
+  const two = me({ projects: [{ slug: "default", name: "default", role: "viewer" }, { slug: "red-team", name: "Red team", role: "admin" }] });
+  it("is the one a project's address names, when the caller is in it", () => {
+    expect(shellScope("/p/red-team/settings/members", two, undefined)).toEqual({ project: "red-team", pending: false });
+    expect(shellScope("/p/no-such-project", two, undefined)).toEqual({ project: undefined, pending: false });
+    expect(shellScope("/p/a%20b", me({ projects: [{ slug: "a b", name: "A", role: "viewer" }] }), undefined)).toEqual({ project: "a b", pending: false });
+  });
+  it("is the one a run or sample belongs to once known, never the project opened last", () => {
+    expect(shellScope("/runs/r8d2v5np", two, undefined)).toEqual({ pending: true });
+    expect(shellScope("/runs/r8d2v5np", two, "red-team")).toEqual({ project: "red-team", pending: false });
+    expect(shellScope("/samples/101", two, null)).toEqual({ project: undefined, pending: false });
+    // a project the caller is not in
+    expect(shellScope("/runs/k7q2m4xa/compare", two, "elsewhere")).toEqual({ project: undefined, pending: false });
+  });
+  it("is none above any project, and waits for /api/me", () => {
+    for (const path of ["/", "/inbox", "/settings/tokens", "/admin", "/compare"]) expect(shellScope(path, two, "default"), path).toEqual({ pending: false });
+    expect(shellScope("/p/default", undefined, undefined)).toEqual({ pending: true });
+    // an address under /runs that is no run's page
+    expect(shellScope("/runs/x/nope", two, undefined)).toEqual({ project: undefined, pending: false });
+  });
+});
+
+describe("what the app has seen of runs' and samples' projects", () => {
+  it("keys a run's pages and a sample's page", () => {
+    expect(scopeKey("/runs/k7q2m4xa")).toBe("run:k7q2m4xa");
+    expect(scopeKey("/runs/k7q2m4xa/compare")).toBe("run:k7q2m4xa");
+    expect(scopeKey("/samples/101")).toBe("sample:101");
+    expect(scopeKey("/runs/a%20b")).toBe("run:a b");
+    for (const path of ["/runs/x/files", "/p/default", "/samples/", "/"]) expect(scopeKey(path), path).toBeUndefined();
+  });
+  it("remembers projects and runs that could not be read, and tells its listeners", () => {
+    resetScope();
+    let calls = 0;
+    const stop = subscribeScope(() => calls++);
+    expect(knownProject("/runs/k7q2m4xa")).toBeUndefined();
+    noteRunProject("k7q2m4xa", "default");
+    noteSampleProject(101, "red-team");
+    noteRunProject("gone", null);
+    expect(knownProject("/runs/k7q2m4xa/compare")).toBe("default");
+    expect(knownProject("/samples/101")).toBe("red-team");
+    expect(knownProject("/runs/gone")).toBeNull();
+    noteRunProject("k7q2m4xa", "default"); // nothing new
+    expect(calls).toBe(3);
+    stop();
+    noteRunProject("other", "default");
+    expect(calls).toBe(3);
+    resetScope();
+  });
+});
+
 describe("focused pages", () => {
   it("are consent, the project request and the welcome page", () => {
     expect(isFocusedPage("/oauth/consent", me())).toBe(true);
@@ -40,7 +91,8 @@ describe("what waits for a site admin", () => {
   it("counts requests and new reports for site admins only", () => {
     const admin = me({ site_role: "site_admin", pending_requests: 2, new_feedback: 1 });
     expect(adminAttention(admin)).toEqual({ requests: 2, reports: 1, total: 3 });
-    expect(attentionText(adminAttention(admin))).toBe("2 project requests · 1 new report");
+    expect(attentionText(adminAttention(admin))).toBe("2 project requests · 1 new feedback report");
+    expect(attentionParts(adminAttention(admin)).map((p) => p.to)).toEqual(["/admin/projects", "/admin/feedback"]);
     expect(adminAttention(me({ pending_requests: 4, new_feedback: 4 }))).toEqual({ requests: 0, reports: 0, total: 0 });
     expect(attentionText(adminAttention(me({ site_role: "site_admin", pending_requests: 1, new_feedback: null })))).toBe("1 project request");
     expect(attentionText({ requests: 0, reports: 0, total: 0 })).toBe("");
@@ -64,6 +116,12 @@ describe("shell sections", () => {
     expect(items[0]).toMatchObject({ to: "/p/red-team/settings", label: "General", end: true });
     expect(items.find((i) => i.label === "Repositories & CI")).toMatchObject({ to: "/p/red-team/settings/repos", count: 3 });
     expect(items.at(-1)).toMatchObject({ to: "/p/red-team/settings/agents", label: "Agents" });
+    expect(items[0]?.also).toBeUndefined();
+  });
+  it("keeps General marked on another address that opens it", () => {
+    const items = settingsSections("red-team", {}, "/p/red-team/settings/general");
+    expect(items[0]?.also).toEqual(["/p/red-team/settings/general"]);
+    expect(items.slice(1).every((i) => !i.also)).toBe(true);
   });
   it("reads the settings tab from the URL", () => {
     expect(settingsTab("members")).toBe("members");
