@@ -10,6 +10,13 @@ earlier step, wrote. There are three ways, from simplest:
 
 All three run `cosmos upload`, with the same allowlist and secret scan as on a laptop.
 
+On a server with the cosmos GitHub App (see [`self-hosting.md`](self-hosting.md), "GitHub App"), a workflow
+uploads with nothing stored in the repository: GitHub Actions gives each job a short-lived OIDC token, and
+cosmos checks that it comes from a workflow of a repository linked to a project. The App then puts a `cosmos`
+check on the uploaded commit with the run's results and, when a project admin turns it on, keeps a comment on
+the pull request ([With the GitHub App](#with-the-github-app)). On a server without the App, or for CI
+outside GitHub, upload with an upload-scope token.
+
 ## The upload action
 
 ```yaml
@@ -45,8 +52,9 @@ releases, or an exact `@v2.x.y`.
 - a **token**: in cosmos, **API tokens** in the user menu (`/settings/tokens`), scope **upload**, bound to
   the project; store it as a repository secret (`COSMOS_TOKEN`) and pass it as `token`; or
 - **no token**: grant the job `permissions: id-token: write` and install the server's GitHub App on the
-  repository. The CLI then sends GitHub's OIDC token, and cosmos checks it against the repositories linked to
-  the project ([spec 02](specs/02-github-app.md)), so there is no secret to rotate.
+  repository. The action then runs `cosmos upload --github-oidc`, which sends GitHub's OIDC token, and cosmos
+  checks it against the repositories linked to projects ([With the GitHub App](#with-the-github-app)), so
+  there is no secret to rotate.
 
 Pull requests from forks get neither secrets nor OIDC tokens: the action then logs a notice and skips the
 upload instead of failing (`run-url` is empty).
@@ -115,6 +123,73 @@ jobs:
 
 This repository tests the action against a throwaway server on every change to it
 (`.github/workflows/action-test.yml`).
+
+## With the GitHub App
+
+### One-time setup
+
+1. Install the cosmos App on the repository whose workflow uploads (from `https://github.com/apps/<slug>`,
+   or the link on the project's **Settings → Repositories** page). A repository or organisation owner
+   approves the installation.
+2. Link the repository to the project its runs belong to: GitHub sends you to cosmos's setup page after
+   the installation, or a project admin adds it under **Settings → Repositories**.
+3. On that settings page each linked repository has four options for GitHub Actions:
+   - **Uploads from Actions** (on): workflows of this repository may upload with their OIDC token.
+   - **Check run** (on): a `cosmos` check on the uploaded commit, in progress while the run is read, then
+     with its results. "Re-run" on GitHub recomputes it.
+   - **PR comment** (off): one comment by the App on the pull request with the same summary, edited on every
+     upload (one comment per run name, so a `mock` and a `live` upload keep separate comments).
+   - **Pin on merge** (on): when the pull request is merged, its latest ready run is pinned.
+
+Nothing else is needed: no secret, no token, no variable in the repository.
+
+### The workflow
+
+The job needs `permissions: id-token: write` to ask for the OIDC token, and passes no `token`: the
+[ma-auto-evals example](#example-ma-auto-evals) above is such a workflow. It uploads as the repository's bot
+user, `<owner>/<repo>[ci]`, into the project that links the repository. The same step with the CLI directly:
+
+```yaml
+      - name: Upload to cosmos
+        env:
+          COSMOS_URL: https://cosmos.danhelo.com
+        run: |
+          uv tool install cosmos-evals
+          cosmos upload runs/ci --project ma-auto-evals --name mock --github-oidc
+```
+
+Inside GitHub Actions, `cosmos upload` uses the OIDC token by itself when no cosmos token is configured
+(`--github-oidc` forces it, `--no-github-oidc` turns it off). It asks GitHub for a token whose audience is the
+server URL (or `COSMOS_OIDC_AUDIENCE`, when the server sets another), sends it with the upload's first call,
+and continues with the short upload token the server returns (valid an hour, for that upload only).
+
+What cosmos checks, so a workflow cannot upload where it should not:
+
+- the token is GitHub's, made for this server, and at most ten minutes old;
+- its repository (by numeric id, so a renamed or re-created repository does not count) is linked to a
+  project, with the App installed and **Uploads from Actions** on; otherwise 403 "this repository is not set
+  up for cosmos uploads";
+- the run's commit is the workflow's: the pushed commit or, for a pull request, the PR head commit GitHub's
+  temporary merge commit was made of (its second parent), so a push to the PR while the workflow runs does
+  not refuse the upload, and the check run goes on the commit the workflow tested. The PR number and branch
+  come from GitHub, not from the run's manifest, and replace what an earlier upload of the same commit said.
+  A run whose `manifest.json` names another commit is refused (422), so check out the PR head as above,
+  because `experiments.run` records the checked-out commit;
+- blob uploads and `finish` come from the same workflow run.
+
+The check run (and the PR comment) reads the run's health and its comparison with the project's baseline
+(the latest ready run on its default branch): titled like "18 samples · clean" or "2 regressions vs main", it
+fails when the run failed to parse or a `fail` regression rule fires, is neutral for notices and samples that
+are not clean, and succeeds otherwise. Its summary has the samples per scenario × condition, the health flags
+and the regressions, with links to the run and the comparison.
+
+The run page shows where the run came from ("Via: GitHub Actions · cosmos #1234", linked to the workflow
+run). If the workflow stops before the upload finishes, the `cosmos` check run stays in progress until the
+server removes the abandoned upload (after `COSMOS_STALE_UPLOAD_HOURS`), then completes as neutral; deleting a
+CI run completes its check run the same way.
+
+Pull requests from forks get no OIDC token: the upload step prints a notice and skips without failing the
+job (when no cosmos token is configured, or with `--github-oidc`). Uploading fork PRs is not supported.
 
 ## The reusable workflow
 
@@ -209,4 +284,5 @@ COSMOS_URL=https://cosmos.example.org COSMOS_TOKEN=cos_... \
 
 It prints the run URL on stdout (progress goes to stderr) and exits non-zero on failure. `cosmos doctor`
 checks the URL, token and project first. On GitHub, `--comment-pr` posts the URL to the PR itself using
-`GITHUB_TOKEN` and `GITHUB_REPOSITORY`.
+`GITHUB_TOKEN` and `GITHUB_REPOSITORY`, and `--github-oidc` uploads with the job's OIDC token instead of
+`COSMOS_TOKEN` ([With the GitHub App](#with-the-github-app)).

@@ -36,7 +36,8 @@ deploy/              Dockerfile, entrypoint.sh, docker-compose*.yml, Caddyfile, 
                      github-app-manifest.json
 scripts/             make_fixtures.py, make_inspect_fixtures.py, make_swarm_log.py, compat_check.py,
                      smoke_stack.py (API smoke test), mcp_oauth_check.py (an MCP client's OAuth flow),
-                     browser_check.cjs (Playwright check)
+                     browser_check.cjs (Playwright check), github_app_check.py (the GitHub App end to
+                     end, against tests/github_fake.py)
 tests/               pytest; conftest.py documents the shared fixtures
 tests/fixtures/      mockrun and rollback run folders, inspect (an Inspect eval set) and swarm (one log)
 docs/                design, SPEC, self-hosting, deploy-helos, ci-upload, verification; specs/ holds the v2 feature specs

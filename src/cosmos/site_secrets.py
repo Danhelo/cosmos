@@ -28,7 +28,7 @@ from datetime import datetime
 from typing import Any
 
 from cryptography.fernet import Fernet, InvalidToken
-from pydantic import TypeAdapter, ValidationError
+from pydantic import SecretStr, TypeAdapter, ValidationError
 from sqlalchemy import delete, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
@@ -48,6 +48,8 @@ GITHUB_APP_SECRETS = (
 )
 """What the manifest flow stores, named after the `Settings` fields (`COSMOS_<NAME>`) they stand in for.
 `overlay` fills in those of them that `Settings` has (spec 02 adds the App's own fields)."""
+ENVIRONMENT_APP = ("github_client_id", "github_app_id")
+"""Set in the environment, these name its own sign-in app: then nothing stored is overlaid (`overlay`)."""
 GITHUB_APP_INFO = ("github_app_owner", "github_app_name", "github_app_html_url")
 """Shown on the setup page; nothing reads them as configuration."""
 REFRESH_SECONDS = 30.0
@@ -107,8 +109,11 @@ def remove(db: Session, *names: str) -> None:
 
 
 def from_environment(settings: Settings, name: str) -> str | None:
-    """The configured (environment) value of the `Settings` field `name`, when it has one."""
+    """The configured (environment) value of the `Settings` field `name`, when it has one (a secret field's
+    `SecretStr` is unwrapped, so an empty one counts as unset)."""
     value = getattr(settings, name, None)
+    if isinstance(value, SecretStr):
+        value = value.get_secret_value()
     return str(value) if value not in (None, "") else None
 
 
@@ -118,11 +123,21 @@ def resolve(db: Session, settings: Settings, name: str) -> str | None:
 
 
 def overlay(db: Session, settings: Settings) -> Settings:
-    """`settings` with each App secret that the environment leaves empty and the setup stored filled in."""
+    """`settings` with each App secret that the environment leaves empty and the setup stored filled in.
+
+    Only while the environment names no sign-in app of its own (no `COSMOS_GITHUB_CLIENT_ID` and no
+    `COSMOS_GITHUB_APP_ID`): one configured in the environment is never mixed with the stored App's id, key
+    or secrets. A key file (`COSMOS_GITHUB_APP_PRIVATE_KEY_FILE`) counts as the environment's private key."""
+    if any(
+        from_environment(settings, name) for name in ENVIRONMENT_APP if name in type(settings).model_fields
+    ):
+        return settings
     wanted = tuple(
         name
         for name in GITHUB_APP_SECRETS
-        if name in type(settings).model_fields and from_environment(settings, name) is None
+        if name in type(settings).model_fields
+        and from_environment(settings, name) is None
+        and not (name == "github_app_private_key" and getattr(settings, "github_app_private_key_file", None))
     )
     stored = get_many(db, settings, wanted) if wanted else {}
     if not stored:

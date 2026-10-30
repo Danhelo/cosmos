@@ -5,6 +5,10 @@ the uploaded paths, runs the parser, loads the result and marks the run `ready` 
 error). Uploaded blobs and `run_files` are never touched, so a failed run can always be reindexed. It also
 claims `health` jobs, which recompute a ready run's health from its rows after its project's rules changed;
 parse jobs go first, so a rules change on a big project does not hold up everyone's uploads.
+
+It also runs the GitHub App's jobs (`process_github_job`): `github_event` handles the webhook deliveries
+waiting, `github_check` brings a CI run's check run and PR comment up to date. They are claimed with the
+parse jobs, ahead of health jobs.
 """
 
 from __future__ import annotations
@@ -20,15 +24,20 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path, PurePosixPath
 
+import httpx
 from sqlalchemy import delete, exists, func, not_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
-from cosmos import jobs
+from cosmos import jobs, site_secrets
 from cosmos.api.uploads import idle_since
 from cosmos.auth import utcnow
 from cosmos.config import Settings
 from cosmos.db import make_engine, make_sessionmaker
+from cosmos.github import GitHubError
+from cosmos.github_app import checks, webhooks
+from cosmos.github_app.client import AppNotConfigured
+from cosmos.github_app.credentials import check_credentials
 from cosmos.health import forget_health, health_is_current, refresh_run_health
 from cosmos.ingest.load import compact_samples, load_run
 from cosmos.ingest.parse import ParsedRun, parse_run_dir
@@ -155,6 +164,8 @@ def process_job(db: Session, store: BlobStore, job: Job, *, max_log_bytes: int |
         run.status = "ready"
         run.error = None
         run.ready_at = run.ready_at or utcnow()
+        if not was_ready:
+            checks.queue_check(db, run)
         db.commit()
     except Exception as exc:
         db.rollback()
@@ -177,6 +188,8 @@ def process_job(db: Session, store: BlobStore, job: Job, *, max_log_bytes: int |
             else:
                 run.status = "queued" if requeued else "failed"
                 run.error = message[:MAX_ERROR]
+            if run.status == "failed" and not was_ready:
+                checks.queue_check(db, run)
             db.commit()
         return False
     jobs.finish(db, job.id)
@@ -219,6 +232,31 @@ def process_health_job(db: Session, job: Job) -> bool:
     return True
 
 
+def process_github_job(db: Session, settings: Settings, job: Job) -> bool:
+    """Run a `github_event` job (handle the webhook deliveries waiting) or a `github_check` job (sync the
+    run's check run and PR comment). GitHub not answering is retried; returns True on success."""
+    try:
+        if job.kind == jobs.GITHUB_EVENT:
+            handled = webhooks.process_deliveries(db)
+            log.info("job %d: handled %d GitHub webhook deliveries", job.id, handled)
+        else:
+            run = db.get(Run, job.run_id) if job.run_id is not None else None
+            if run is not None:
+                checks.sync_check_run(db, settings, run)
+    except (GitHubError, httpx.HTTPError) as exc:
+        db.rollback()
+        log.warning("job %d (%s) failed: %s", job.id, job.kind, exc)
+        jobs.fail(db, job.id, str(exc), retry=not isinstance(exc, AppNotConfigured))
+        return False
+    except Exception as exc:
+        db.rollback()
+        log.exception("job %d (%s) failed", job.id, job.kind)
+        jobs.fail(db, job.id, f"{type(exc).__name__}: {exc}")
+        return False
+    jobs.finish(db, job.id)
+    return True
+
+
 # --- the loop -------------------------------------------------------------------------------
 
 
@@ -229,8 +267,9 @@ def run_worker(
     poll_interval: float = POLL_SECONDS,
     stop: threading.Event | None = None,
 ) -> int:
-    """Process parse and health jobs until stopped (SIGTERM/SIGINT or `stop`), or with `once` until the
-    queue is empty. Returns the number of jobs processed."""
+    """Process jobs (parse, GitHub and health) until stopped (SIGTERM/SIGINT or `stop`), or with `once` until
+    the queue is empty. Returns the number of jobs processed."""
+    check_credentials(settings)
     stop = stop or threading.Event()
     if not once and threading.current_thread() is threading.main_thread():
         for sig in (signal.SIGTERM, signal.SIGINT):
@@ -252,17 +291,22 @@ def run_worker(
                     remove_stale_uploads(db, settings.stale_upload_hours, now)
                 last_upload_sweep = now
             with sessions() as db:
-                job = jobs.claim(db, [jobs.PARSE]) or jobs.claim(db, [jobs.HEALTH])
+                job = jobs.claim(db, [jobs.PARSE, jobs.GITHUB_EVENT, jobs.GITHUB_CHECK]) or jobs.claim(
+                    db, [jobs.HEALTH]
+                )
                 if job is None:
                     if once:
                         break
                     stop.wait(poll_interval)
                     continue
-                if job.kind == jobs.HEALTH:
-                    process_health_job(db, job)
-                else:
+                if job.kind == jobs.PARSE:
                     log.info("job %d: parsing run %s", job.id, job.run_id)
                     process_job(db, store, job, max_log_bytes=settings.max_log_bytes)
+                elif job.kind == jobs.HEALTH:
+                    process_health_job(db, job)
+                else:
+                    # An App registered through /setup is stored, not in the environment (environment wins).
+                    process_github_job(db, site_secrets.overlay(db, settings), job)
                 processed += 1
     return processed
 
@@ -320,8 +364,9 @@ def remove_stale_uploads(db: Session, hours: int, now: datetime | None = None) -
     """Soft-delete runs still `uploading` with nothing received for `hours`: abandoned uploads.
 
     Like an admin delete, they are purged with their unused blobs after DELETE_GRACE, and their share links
-    are revoked. A run whose blob is streaming in right now is skipped (the PUT holds a lock on it). Returns
-    the number removed.
+    are revoked. A run whose blob is streaming in right now is skipped (the PUT holds a lock on it). The
+    check run of an abandoned CI upload is completed, so it does not stay "in progress" on the pull request.
+    Returns the number removed.
     """
     now = now or utcnow()
     cutoff = now - timedelta(hours=hours)
@@ -342,6 +387,8 @@ def remove_stale_uploads(db: Session, hours: int, now: datetime | None = None) -
     if stale:
         revoke_run_links(db, list(stale), now)
         log.info("removed %d abandoned upload(s), idle for %d hours or more", len(stale), hours)
+        for run in db.scalars(select(Run).where(Run.id.in_(stale))):
+            checks.queue_check(db, run)
     db.commit()
     return len(stale)
 

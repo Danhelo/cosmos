@@ -782,6 +782,7 @@ def test_two_forwards_of_one_report_open_one_issue(
         return ISSUE_URL
 
     monkeypatch.setattr(feedback, "_issue_creator", slow_github)
+    monkeypatch.setattr(feedback, "_issue_check", None)  # create_app's check would find no GitHub App
     sessions = sessionmaker(engine, expire_on_commit=False)
     outcomes: dict[str, feedback.Forwarded] = {}
 

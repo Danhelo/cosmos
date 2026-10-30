@@ -240,14 +240,16 @@ def test_a_site_admin_signs_in_before_any_project_exists(make_app, settings: Set
 
 def test_installing_the_app_lands_on_the_setup_page(client: TestClient) -> None:
     """With user authorization on install, GitHub ignores the setup URL and sends the browser to the
-    callback URL with a code and no state. It lands on /setup; the code is not used (nobody signs in)."""
+    callback URL with a code and no state. It lands on spec 02's /github/setup, which links the installed
+    repositories to projects; the code is not used (nobody signs in)."""
     with respx.mock():  # any request to GitHub would fail the test
         response = client.get(
             "/auth/callback",
             params={"code": "c", "installation_id": "42", "setup_action": "install"},
             follow_redirects=False,
         )
-    assert response.status_code == 302 and response.headers["location"] == "/setup?github_app=installed"
+    assert response.status_code == 302
+    assert response.headers["location"] == "/github/setup?installation_id=42&setup_action=install"
     assert "set-cookie" not in response.headers
     assert client.get("/auth/callback", params={"code": "c"}).status_code == 400  # a sign-in needs its state
 

@@ -94,8 +94,8 @@ def _github_app(db: Session, request: Request) -> dict[str, Any]:
     shown = ("github_app_id", "github_app_slug", "github_client_id", *site_secrets.GITHUB_APP_INFO)
     stored = site_secrets.get_many(db, raw, shown)
     unreadable = "github_client_id" not in stored and db.get(SiteSecret, "github_client_id") is not None
-    if site_secrets.from_environment(raw, "github_client_id"):
-        source = "environment"
+    if any(site_secrets.from_environment(raw, name) for name in site_secrets.ENVIRONMENT_APP):
+        source = "environment"  # then nothing stored is used (`site_secrets.overlay`)
     elif "github_client_id" in stored:
         source = "setup"
     else:

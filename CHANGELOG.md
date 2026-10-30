@@ -15,6 +15,13 @@ v2 turns cosmos from one team's server into something any lab can install and ru
 - **Projects** ([spec 01](docs/specs/01-projects.md)): runs live in projects with members, roles, linked
   repositories, settings and quotas; site admins approve project requests. Isolation between projects on every
   endpoint.
+- **GitHub App** ([spec 02](docs/specs/02-github-app.md)): people sign in through a GitHub App that sees only
+  the repositories it is installed on; GitHub Actions upload with the workflow's OIDC token (`cosmos upload
+  --github-oidc`, automatic inside Actions without a token) as the repository's bot user; a `cosmos` check run
+  on every CI upload with the run's health and its comparison with the baseline, and optionally one PR comment
+  kept up to date; pin on merge; webhooks keep installations and repo links in step; `/github/setup` links the
+  installed repositories to projects; `cosmos github-sync`; the "Via" row on CI runs. Feedback reports become
+  issues through the App.
 - **Inspect ingest and adapters** ([spec 03](docs/specs/03-inspect-ingest.md)): any folder of Inspect logs or a
   single log, grouped by task and model; adapters for Orbit, orbit_audit, `inspect_swarm` and per-agent
   conversations; panels, metrics, limits and store values on the sample page.
@@ -56,8 +63,8 @@ v2 turns cosmos from one team's server into something any lab can install and ru
 
 ### Deploy notes
 
-- Migrations `0005_projects`, `0006_ingest_adapters`, `0008_oauth_mcp`, `0009_health`, `0010_feedback`,
-  `0011_share_links` and `0012_site_secrets` run on start. `0005` reads `COSMOS_ACCESS_REPO`,
+- Migrations `0005_projects`, `0006_ingest_adapters`, `0007_github_app`, `0008_oauth_mcp`, `0009_health`,
+  `0010_feedback`, `0011_share_links` and `0012_site_secrets` run on start. `0005` reads `COSMOS_ACCESS_REPO`,
   `COSMOS_ALLOWED_LOGINS` and `COSMOS_ADMIN_LOGINS`, so keep them set as before when it runs.
 - Run `cosmos reindex` once after the upgrade, so existing runs get adapters, facets, panels, metrics, store
   keys and agent conversations (and the scorer facets the health flags read). Then `cosmos health --all` fills
@@ -71,7 +78,17 @@ v2 turns cosmos from one team's server into something any lab can install and ru
     (default 600, per server process);
   - feedback: `COSMOS_FEEDBACK_REPO` and `COSMOS_FEEDBACK_AUTO_ISSUE` (GitHub issues need the GitHub App
     installed on that repository with Issues write);
-  - share links: `COSMOS_SHARE_RATE_PER_MINUTE` (default 120 per client IP, per server process).
+  - share links: `COSMOS_SHARE_RATE_PER_MINUTE` (default 120 per client IP, per server process);
+  - the GitHub App: `COSMOS_GITHUB_AUTH` (`app` when an App id is set, else `oauth`), `COSMOS_GITHUB_APP_ID`,
+    `COSMOS_GITHUB_APP_SLUG`, `COSMOS_GITHUB_APP_PRIVATE_KEY` (or `_FILE`), `COSMOS_GITHUB_WEBHOOK_SECRET`,
+    `COSMOS_OIDC_AUDIENCE` and `COSMOS_OIDC_ISSUER`; `COSMOS_GITHUB_CLIENT_ID` and `_SECRET` become the
+    App's.
+- The GitHub App: register it (by `/setup`, or by hand as in `docs/self-hosting.md` "GitHub App"), install it
+  on the linked repositories and run `cosmos github-sync` once. With an App id set, people sign in through
+  the App, and everyone whose access comes from a repository signs in once more; `COSMOS_GITHUB_AUTH=oauth`
+  keeps the OAuth app meanwhile. A private key file must be readable by both `web` and `worker`: either
+  refuses to start without it. Register a test App and run one workflow before switching a production server
+  (it was checked against a fake GitHub only).
 - `COSMOS_PUBLIC_URL` must be exactly the URL people use: it is the OAuth issuer, and agents' tokens are bound
   to `{PUBLIC_URL}/mcp`, so changing it later disconnects every agent. The reverse proxy must forward
   `X-Forwarded-For` (the client registration and share link limits count client addresses), and its access

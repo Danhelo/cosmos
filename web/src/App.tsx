@@ -12,6 +12,7 @@ import { ComparePage } from "./pages/ComparePage";
 import { ConnectAgentPage } from "./pages/ConnectAgentPage";
 import { ConnectedAppsPage } from "./pages/ConnectedAppsPage";
 import { ConsentPage } from "./pages/ConsentPage";
+import { GitHubSetupPage } from "./pages/GitHubSetupPage";
 import { HomePage } from "./pages/HomePage";
 import { InterventionsPage } from "./pages/InterventionsPage";
 import { MyFeedbackPage } from "./pages/MyFeedbackPage";
@@ -94,6 +95,7 @@ function SignedInApp() {
                 <Route path="settings/:tab" element={<ProjectSettingsPage />} />
               </Route>
               <Route path="projects/new" element={<RequestProjectPage />} />
+              <Route path="github/setup" element={<GitHubSetupPage />} />
               <Route path="runs/:slug" element={<RunPage />} />
               <Route path="runs/:slug/compare" element={<ComparePage />} />
               <Route path="samples/:id" element={<SamplePage />} />

@@ -149,10 +149,11 @@ def test_callback_without_any_project_lands_on_the_request_form(repo_client: Tes
 
 def test_callback_rejects_bad_state(repo_client: TestClient):
     start_login(repo_client)
-    response = repo_client.get(
-        "/auth/callback", params={"code": "c", "state": "forged"}, follow_redirects=False
-    )
-    assert response.status_code == 400
+    for state in ("forged", "f\u00f6rged"):  # non-ASCII is a 400 too, not a 500
+        response = repo_client.get(
+            "/auth/callback", params={"code": "c", "state": state}, follow_redirects=False
+        )
+        assert response.status_code == 400
 
 
 def test_allowed_and_admin_logins_need_no_repo_access(make_app, admin_mode: Settings):

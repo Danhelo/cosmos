@@ -1,7 +1,7 @@
 # cosmos v2 specs
 
 Proposed with Daniel on 2026-10-29 (brainstorm doc "cosmos: next features brainstorm"). Built so far: 01 and
-03 (wave 1), 04, 06, 07, 09 and 10 (wave 2); the others are proposed. Each file is one feature, written so it can be built
+03 (wave 1), 02, 04, 06, 07, 09 and 10 (wave 2); the others are proposed. Each file is one feature, written so it can be built
 as its own pull request by one agent or person, against `docs/SPEC.md` (the v1 contract) and `docs/design.md`
 (the agreed design). When a spec lands, its contract moves into SPEC.md in the same PR, as AGENTS.md requires.
 
@@ -90,8 +90,10 @@ renumber its migration (and `down_revision`) before merging.
 | `0015_agents` | 05 |
 
 These are the final numbers. Once every spec is merged, each revision's `down_revision` is the one above it;
-a spec merged before the one above it points at the newest merged revision until then. Specs 10, 08a and 05
-are renumbered when they are merged (their branches use `0014`, `0015` and `0012`).
+a spec merged before the one above it points at the newest merged revision until then. Merged so far: `0005`
+to `0012`, one unbroken chain (`0007_github_app` revises `0006`, and `0008_oauth_mcp` revises `0007`). Spec 10
+was renumbered from `0014` when it merged; 08a and 05 are renumbered when they merge (their branches use `0015`
+and `0012`).
 
 ## Rules for whoever builds these
 

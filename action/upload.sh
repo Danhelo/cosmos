@@ -19,6 +19,10 @@ fi
 
 dir="${INPUT_RUN_DIR:?the run-dir input is required}"
 args=(upload "$dir")
+if [ -z "${COSMOS_TOKEN:-}" ]; then
+  # No token: GitHub's OIDC token (`permissions: id-token: write`), checked by the server's GitHub App.
+  args+=(--github-oidc)
+fi
 pr="${INPUT_PR:-${EVENT_PR:-}}"
 if [ -n "$pr" ]; then args+=(--pr "$pr"); fi
 if [ -n "${INPUT_PROJECT:-}" ]; then args+=(--project "$INPUT_PROJECT"); fi

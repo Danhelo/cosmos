@@ -14,7 +14,7 @@ folder works; the branch, diff and intervention views appear when the logs conta
 
 This takes about five minutes, most of it the first image build. You need Docker Engine 24+ with the Compose
 plugin (v2.24+) and [uv](https://docs.astral.sh/uv/). cosmos runs on `http://localhost:8000` with a
-development login, so you do not need a GitHub OAuth app.
+development login, so you do not need a GitHub App.
 
 1. Get the code and create `deploy/.env`:
 
@@ -36,7 +36,7 @@ development login, so you do not need a GitHub OAuth app.
    `COMPOSE_FILE` adds `docker-compose.local.yml`, which publishes the app on `127.0.0.1:8000`; without it the
    stack has no host ports. Leave `COSMOS_PUBLIC_URL=http://localhost:8000` as it is: dev login is refused
    whenever `COSMOS_PUBLIC_URL` is https. `COSMOS_SECRET_KEY` may stay empty, but only on a local dev-login
-   instance without GitHub OAuth. Never turn on dev login on a server other people can reach.
+   instance without GitHub sign-in. Never turn on dev login on a server other people can reach.
 
 3. Start the stack (`web`, `worker` and Postgres). `web` and `worker` run the database migrations when they
    start.
@@ -101,9 +101,9 @@ See [`docs/ci-upload.md`](docs/ci-upload.md).
 | --- | --- |
 | [`docs/design.md`](docs/design.md) | The agreed design: goals, decisions, architecture, privacy |
 | [`docs/SPEC.md`](docs/SPEC.md) | The build contract: configuration, tables, HTTP API, CLI, routes |
-| [`docs/self-hosting.md`](docs/self-hosting.md) | Run your own server (one VM with compose and Caddy, Coolify, or existing Postgres and S3) and the first-run setup |
+| [`docs/self-hosting.md`](docs/self-hosting.md) | Run your own server (one VM with compose and Caddy, Coolify, or existing Postgres and S3), the first-run setup and the GitHub App |
 | [`docs/deploy-helos.md`](docs/deploy-helos.md) | Deploy the first server on helos-cloud with Coolify |
-| [`docs/ci-upload.md`](docs/ci-upload.md) | Upload runs from GitHub Actions: the upload action, the reusable workflow, the CLI |
+| [`docs/ci-upload.md`](docs/ci-upload.md) | Upload runs from GitHub Actions: the upload action without a stored secret, check runs and PR comments, the reusable workflow, the CLI |
 | [`docs/verification.md`](docs/verification.md) | What was verified end to end, how to repeat it, known gaps |
 | [`CHANGELOG.md`](CHANGELOG.md) | Releases, with the deploy notes for each |
 | [`CONTRIBUTING.md`](CONTRIBUTING.md) / [`SECURITY.md`](SECURITY.md) | How to contribute; how to report a vulnerability |

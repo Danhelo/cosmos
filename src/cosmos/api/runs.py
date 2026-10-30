@@ -24,6 +24,7 @@ from cosmos.api.shapes import (
 from cosmos.api.uploads import stalled_uploads
 from cosmos.auth import utcnow
 from cosmos.config import Settings
+from cosmos.github_app.checks import queue_check
 from cosmos.health import NotComparable, comparison, ensure_health
 from cosmos.models import Blob, Commit, Run, RunFile, Sample
 from cosmos.projects import Caller
@@ -432,6 +433,7 @@ def delete_run(slug: str, caller: CallerDep, db: DbSession) -> Response:
     caller.require(run.project_id, "admin")
     run.deleted_at = utcnow()
     revoke_run_links(db, [run.id], run.deleted_at)
+    queue_check(db, run)  # a CI run's check run says it was deleted
     db.commit()
     return Response(status_code=204)
 
@@ -445,6 +447,7 @@ def restore_run(slug: str, caller: CallerDep, db: DbSession, settings: SettingsD
         # Restoring an abandoned upload counts as activity: its uploader gets a full STALE_UPLOAD_HOURS
         # to resume it before the sweep removes it again.
         run.created_at = utcnow()
+    queue_check(db, run)
     db.commit()
     ensure_health(db, run)  # the rules may have changed while it was deleted (no recompute reached it)
     return run_summaries(db, [run], settings)[0]

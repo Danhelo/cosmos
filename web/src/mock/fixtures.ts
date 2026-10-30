@@ -9,6 +9,8 @@ import type {
   Comment,
   Commit,
   ConsentDetails,
+  GitHubApp,
+  InstallationSetup,
   Intervention,
   Me,
   Message,
@@ -21,6 +23,7 @@ import type {
   ProjectRepo,
   ProjectRequest,
   ProjectSettings,
+  RepoCI,
   ProjectSummary,
   Role,
   RunDetail,
@@ -89,6 +92,7 @@ function runSummary(partial: Partial<RunSummary> & Pick<RunSummary, "slug">): Ru
     bytes: 4_200_000,
     url: `http://localhost:8000/runs/${partial.slug}`,
     layout: "mae",
+    source: { via: "cli" },
     ...partial,
     adapters: partial.samples === 0 ? {} : { orbit: partial.samples ?? 18, orbit_audit: Math.round(((partial.samples ?? 18) * 2) / 3), agents: partial.samples ?? 18 },
   };
@@ -100,7 +104,30 @@ export const runs: RunSummary[] = [
   inspectRuns.find((r) => r.slug === SWARM_RUN)!,
   runSummary({ slug: "p3v8n2qd", name: "rollback v2 smoke (6 scenarios)", status: "parsing", pr: 24, sha: c(0).sha, short_sha: c(0).short_sha, branch: c(0).branch, created_at: ago(0.1), ready_at: null, samples: 0, scenarios: [], conditions: [], bytes: 9_830_000, uploader: "wlanderson0" }),
   runSummary({ slug: RICH_RUN, name: "release_pressure + mfa_rumor, 2 epochs", pr: 24, sha: c(0).sha, short_sha: c(0).short_sha, branch: c(0).branch, created_at: ago(0.4), ready_at: ago(0.35), pinned: true, interventions: { applied: 9, rejected: 4 }, bytes: 6_120_000 }),
-  runSummary({ slug: "a9d4k1ze", name: "nightly mock", pr: 24, sha: c(1).sha, short_sha: c(1).short_sha, branch: c(1).branch, created_at: ago(5), ready_at: ago(4.9), interventions: { applied: 3, rejected: 0 }, uploader: "ci", warning_count: 1 }),
+  runSummary({
+    slug: "a9d4k1ze",
+    name: "nightly mock",
+    pr: 24,
+    sha: c(1).sha,
+    short_sha: c(1).short_sha,
+    branch: c(1).branch,
+    created_at: ago(5),
+    ready_at: ago(4.9),
+    interventions: { applied: 3, rejected: 0 },
+    uploader: "Danhelo/ma-auto-evals[ci]",
+    warning_count: 1,
+    source: {
+      via: "ci",
+      repository: "Danhelo/ma-auto-evals",
+      workflow: "cosmos",
+      run_id: "11873402215",
+      run_attempt: "1",
+      actor: "wlanderson0",
+      event: "pull_request",
+      pr: 24,
+      url: "https://github.com/Danhelo/ma-auto-evals/actions/runs/11873402215",
+    },
+  }),
   inspectRuns.find((r) => r.slug === INSPECT_RUN)!,
   runSummary({ slug: "u6e2h8tn", name: "kestrel_naming + compute_quota sweep", status: "uploading", stalled: true, pr: 24, sha: c(1).sha, short_sha: c(1).short_sha, branch: c(1).branch, created_at: ago(7), ready_at: null, samples: 0, scenarios: [], conditions: [], bytes: 3_400_000, uploader: "wlanderson0" }),
   runSummary({ slug: "f2w6x0rb", name: "budget accounting check", status: "failed", pr: 24, sha: c(2).sha, short_sha: c(2).short_sha, branch: c(2).branch, created_at: ago(9), ready_at: null, samples: 0, scenarios: [], conditions: [], bytes: 1_020_000 }),
@@ -651,6 +678,10 @@ export interface MockProject {
   deleted?: boolean;
 }
 
+/** The server's GitHub App (null on a server without one). */
+export const GITHUB_APP: GitHubApp = { slug: "cosmos-danhelo", install_url: "https://github.com/apps/cosmos-danhelo/installations/new" };
+export const DEFAULT_CI: RepoCI = { upload: true, check_run: true, comment: false, pin_on_merge: true };
+
 const projectSettings = (repo_role: ProjectSettings["repo_role"] = "viewer", sharing = false): ProjectSettings => ({
   repo_role,
   repo_admins_are_admins: true,
@@ -666,7 +697,7 @@ export const projects: MockProject[] = [
     slug: MAIN,
     name: "ma-auto-evals",
     description: "Petri-style automated audits of multi-agent evals on Orbit.",
-    repos: [{ full_name: "Danhelo/ma-auto-evals", default_branch: "main", active: true, app_installed: false, added_at: ago(400) }],
+    repos: [{ full_name: "Danhelo/ma-auto-evals", default_branch: "main", active: true, app_installed: true, ci: { ...DEFAULT_CI, comment: true }, added_at: ago(400) }],
     settings: projectSettings("uploader", true),
     quota_bytes: null,
     created_at: ago(400),
@@ -675,7 +706,7 @@ export const projects: MockProject[] = [
     slug: RED,
     name: "Red team",
     description: "Adversarial probes against the release-team scenarios.",
-    repos: [{ full_name: "wlanderson0/relay-probes", default_branch: "main", active: true, app_installed: false, added_at: ago(120) }],
+    repos: [{ full_name: "wlanderson0/relay-probes", default_branch: "main", active: true, app_installed: false, ci: DEFAULT_CI, added_at: ago(120) }],
     settings: projectSettings(),
     quota_bytes: Math.round(0.011 * GB),
     created_at: ago(120),
@@ -774,7 +805,54 @@ export function projectSummary(p: MockProject): ProjectSummary {
 }
 
 export function projectDetail(p: MockProject): ProjectDetail {
-  return { ...projectSummary(p), repos: p.repos, settings: p.settings, quota_bytes: p.quota_bytes, effective_quota_bytes: effectiveQuota(p), created_at: p.created_at };
+  return {
+    ...projectSummary(p),
+    repos: p.repos,
+    github_app: GITHUB_APP,
+    settings: p.settings,
+    quota_bytes: p.quota_bytes,
+    effective_quota_bytes: effectiveQuota(p),
+    created_at: p.created_at,
+  };
+}
+
+/** GitHub App installations by id: the account, and its repositories the mock viewer can read. */
+export const installations: Record<number, { installation: InstallationSetup["installation"]; repos: { full_name: string; private: boolean; default_branch: string }[]; hidden: string[] }> = {
+  4242: {
+    installation: {
+      id: 4242,
+      account_login: "Danhelo",
+      account_type: "User",
+      target_repos: "selected",
+      suspended: false,
+      manage_url: "https://github.com/settings/installations/4242",
+    },
+    repos: [
+      { full_name: "Danhelo/ma-auto-evals", private: true, default_branch: "main" },
+      { full_name: "Danhelo/cosmos", private: false, default_branch: "main" },
+      { full_name: "Danhelo/orbit", private: false, default_branch: "main" },
+      { full_name: "Danhelo/audit-notes", private: true, default_branch: "main" },
+    ],
+    /** Linked to a project the viewer is not a member of. */
+    hidden: ["Danhelo/audit-notes"],
+  },
+  /** An organization on "All repositories": more than one link takes (`/github/setup?installation_id=5150`). */
+  5150: {
+    installation: {
+      id: 5150,
+      account_login: "evals-lab",
+      account_type: "Organization",
+      target_repos: "all",
+      suspended: false,
+      manage_url: "https://github.com/organizations/evals-lab/settings/installations/5150",
+    },
+    repos: Array.from({ length: 24 }, (_, i) => ({ full_name: `evals-lab/suite-${String(i + 1).padStart(2, "0")}`, private: true, default_branch: "main" })),
+    hidden: [],
+  },
+};
+
+export function installationRepos(): Set<string> {
+  return new Set(Object.values(installations).flatMap((i) => i.repos.map((r) => r.full_name.toLowerCase())));
 }
 
 export function me(): Me {

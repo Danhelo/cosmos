@@ -1,9 +1,9 @@
 """Login, logout, OAuth callback, dev login and `/api/me`.
 
-Signing in needs access to a project (a readable linked repo, an invite or ALLOWED_LOGINS), a pending invite,
-or the site admin role. When anyone may ask for a project (PROJECT_CREATION `approval` or `open`) a user
-without one signs in too and lands on the request form; with `admin` they get the "You don't have access to
-any cosmos project" page.
+Signing in goes through the GitHub App's user authorization, or v1's OAuth app (COSMOS_GITHUB_AUTH). It needs
+access to a project (a readable linked repo, an invite or ALLOWED_LOGINS), a pending invite, or the site admin
+role. When anyone may ask for a project (PROJECT_CREATION `approval` or `open`) a user without one signs in too
+and lands on the request form; with `admin` they get the "You don't have access to any cosmos project" page.
 """
 
 from __future__ import annotations
@@ -24,6 +24,8 @@ from cosmos.auth import CallerDep, SettingsDep, UploadCaller
 from cosmos.config import Settings
 from cosmos.db import DbSession
 from cosmos.feedback import own_reports
+from cosmos.github_app import login as github_login
+from cosmos.github_app.credentials import github_credentials
 from cosmos.models import PROJECT_ROLES, ApiToken, Feedback, Project, ProjectRequest, User, WebSession
 from cosmos.projects import ROLE_RANK
 
@@ -45,9 +47,6 @@ a {{ color: #4b3fd1; }}
 
 
 NO_ACCESS_TITLE = "You don't have access to any cosmos project"
-INSTALL_LANDING = "/setup?github_app=installed"
-"""Where GitHub's redirect after installing the App lands (see `callback`). TODO(integrator): spec 02's
-`/github/setup?installation_id=&setup_action=` page, which links the installed repositories to projects."""
 
 
 def html_page(title: str, body: str, status_code: int = 200) -> HTMLResponse:
@@ -64,7 +63,7 @@ def _wants_html(request: Request) -> bool:
 
 def _dev_login_hint(settings: Settings, next_url: str) -> str:
     if not settings.dev_login_enabled:
-        return "<p>Ask the administrator to configure a GitHub OAuth app.</p>"
+        return "<p>Ask the administrator to configure GitHub sign-in (the cosmos GitHub App).</p>"
     href = html.escape("/auth/dev-login?" + urlencode({"login": "dev", "next": next_url}), quote=True)
     return (
         f'<p>This is a local instance with dev login: <a href="{href}">sign in as <code>dev</code></a>.</p>'
@@ -101,7 +100,9 @@ def _no_access(
 @router.get("/auth/signed-out", include_in_schema=False)
 def signed_out(settings: SettingsDep) -> HTMLResponse:
     """Where "Sign out" lands: deliberately does not start a new login."""
-    link = '<p><a href="/auth/login?next=/">Sign in again</a></p>' if settings.github_client_id else ""
+    link = (
+        '<p><a href="/auth/login?next=/">Sign in again</a></p>' if github_credentials(settings).login else ""
+    )
     return html_page(
         "Signed out", f"<p>You are signed out of cosmos.</p>{link or _dev_login_hint(settings, '/')}"
     )
@@ -109,7 +110,7 @@ def signed_out(settings: SettingsDep) -> HTMLResponse:
 
 @router.get("/auth/login")
 def login(request: Request, db: DbSession, settings: SettingsDep, next: str | None = None) -> Response:
-    if not settings.github_client_id:
+    if not github_credentials(settings, db).login:
         if _wants_html(request) and setup.is_open(db, settings):
             return RedirectResponse("/setup", status_code=302)  # a new server: set it up first
         if _wants_html(request):
@@ -140,25 +141,26 @@ def callback(
     code: str = "",
     state: str = "",
     installation_id: int | None = None,
+    setup_action: str | None = None,
 ) -> Response:
     if not state and installation_id is not None:
-        # Installing the App, which requests user authorization on install (the manifest's
-        # `request_oauth_on_install`), makes GitHub ignore the setup URL and send the browser here, with a code
-        # but without the state a sign-in from cosmos carries. The code is not used, since without a state it
-        # could be anyone's: the landing page signs in properly.
-        return RedirectResponse(INSTALL_LANDING, status_code=302)
+        # Installing the GitHub App with "Request user authorization during installation" lands here, without
+        # the state a sign-in from cosmos carries. The code is not used: the setup page signs in properly
+        # (its API calls send a signed-out browser through /auth/login) and asks GitHub about the installation.
+        query = {"installation_id": installation_id, "setup_action": setup_action or "install"}
+        return RedirectResponse(f"/github/setup?{urlencode(query)}", status_code=302)
     decoded = auth.decode_state(settings, request.cookies.get(auth.STATE_COOKIE))
-    if decoded is None or not state or not secrets.compare_digest(decoded[0], state):
+    if decoded is None or not state or not secrets.compare_digest(decoded[0].encode(), state.encode()):
         raise HTTPException(400, "invalid OAuth state; please try logging in again")
     if not code:
         raise HTTPException(400, "missing OAuth code")
     next_url = decoded[1]
 
     try:
-        token = github.exchange_code(settings, code)
-        gh_user = github.fetch_github_user(settings, token)
+        tokens = github_login.exchange_code(settings, code, db)
+        gh_user = github.fetch_github_user(settings, tokens.access_token)
         login_name = str(gh_user["login"])
-        found = projects.check_repos(settings, token, projects.linked_repos(db))
+        found = projects.check_repos(settings, tokens.access_token, projects.linked_repos(db))
     except (github.GitHubError, httpx.HTTPError, KeyError) as exc:
         log.warning("GitHub login failed: %s", exc)
         raise HTTPException(502, "GitHub login failed") from exc
@@ -187,7 +189,7 @@ def callback(
         db.rollback()
         contact = site_secrets.get(db, setup.CONTACT_KEY, settings)
         return _no_access(request, login_name, contact, setup.is_open(db, settings))
-    user.gh_token_enc = auth.encrypt_token(settings, token)
+    auth.store_user_tokens(settings, user, tokens)
     cookie = auth.create_session(db, settings, user)
     db.commit()
 
@@ -257,7 +259,7 @@ def logout(request: Request, db: DbSession, settings: SettingsDep) -> Response:
         db.delete(web_session)
         db.flush()
         if not _still_in_use(db, user):
-            user.gh_token_enc = None  # nothing left that needs the repo-scope token
+            auth.forget_user_tokens(user)  # nothing left that needs the GitHub token
         db.commit()
     response = Response(status_code=204)
     response.delete_cookie(

@@ -11,7 +11,7 @@
   `comments.api_token_id` (comments posted over MCP are rate-limited per grant or API token).
 
 Revision ID: 0008
-Revises: 0006
+Revises: 0007
 Create Date: 2026-10-29
 """
 
@@ -22,8 +22,7 @@ from alembic import op
 from sqlalchemy.dialects import postgresql
 
 revision = "0008"
-# TODO(integrator): point at "0007" once 0007 (spec 02, GitHub App) is merged; until then 0006 is the head
-down_revision = "0006"
+down_revision = "0007"
 branch_labels = None
 depends_on = None
 

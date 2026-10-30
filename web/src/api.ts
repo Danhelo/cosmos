@@ -102,12 +102,33 @@ export interface ProjectSummary {
   url: string;
 }
 
+/** What the GitHub App does for a linked repository's GitHub Actions runs (`project_repos.ci`). */
+export interface RepoCI {
+  /** Workflows of the repository may upload runs with their OIDC token. */
+  upload: boolean;
+  /** A `cosmos` check run on the uploaded commit. */
+  check_run: boolean;
+  /** One comment on the pull request, updated in place. */
+  comment: boolean;
+  /** Pin a pull request's latest ready run when it is merged. */
+  pin_on_merge: boolean;
+}
+
 export interface ProjectRepo {
   full_name: string;
   default_branch: string | null;
+  /** False once the GitHub App lost the repository (uninstalled, suspended or removed from it). */
   active: boolean;
+  /** The server's GitHub App is installed on the repository (always false without an App). */
   app_installed: boolean;
+  ci: RepoCI;
   added_at?: string;
+}
+
+/** The server's GitHub App: where people install it on their repositories. */
+export interface GitHubApp {
+  slug: string | null;
+  install_url: string | null;
 }
 
 /** What a run page grid groups samples by: their names, or the task and model they ran (their facets). */
@@ -141,6 +162,8 @@ export interface SharingSettings {
 
 export interface ProjectDetail extends ProjectSummary {
   repos: ProjectRepo[];
+  /** Null when the server has no GitHub App (repo links then come from the OAuth app's access check). */
+  github_app: GitHubApp | null;
   settings: ProjectSettings;
   /** The project's own quota; null means the server default. */
   quota_bytes: number | null;
@@ -252,6 +275,8 @@ export interface RunSummary {
   layout?: RunLayout;
   /** Null until the run is ready. */
   health?: RunHealthSummary | null;
+  /** How the run arrived: `cosmos upload` with a token, or a GitHub Actions workflow with its OIDC token. */
+  source?: RunSource;
 }
 
 export interface LevelCounts {
@@ -368,6 +393,52 @@ export interface Comparison {
   rows: CompareRow[];
   regressions: Regression[];
   conclusion: Conclusion;
+}
+
+/** A GitHub Actions upload: the workflow run it came from (`url` links to it on GitHub). */
+export interface CiSource {
+  via: "ci";
+  repository: string | null;
+  workflow: string | null;
+  run_id: string | null;
+  run_attempt: string | null;
+  actor: string | null;
+  event: string | null;
+  pr: number | null;
+  url: string | null;
+}
+
+export type RunSource = { via: "cli" } | CiSource;
+
+/** A GitHub App installation, as the setup page shows it. */
+export interface GitHubInstallation {
+  id: number;
+  account_login: string;
+  account_type: string;
+  target_repos: "all" | "selected";
+  suspended: boolean;
+  /** The installation's settings on GitHub (repositories, permissions, uninstall). */
+  manage_url: string;
+}
+
+/** A repository of the installation that the caller can read. */
+export interface SetupRepo {
+  full_name: string;
+  private: boolean;
+  default_branch: string | null;
+  /** Linked to a live project: `project` names it when the caller can open it. */
+  linked: boolean;
+  project: { slug: string; name: string } | null;
+}
+
+export interface InstallationSetup {
+  installation: GitHubInstallation;
+  repos: SetupRepo[];
+  /** The projects the caller administers: where they can link repositories. */
+  projects: { slug: string; name: string }[];
+  /** Site admins create projects directly; others request one (`project_creation`). */
+  can_create: boolean;
+  project_creation: ProjectCreation;
 }
 
 /** An adapter that read a sample, and its version. */
@@ -982,6 +1053,8 @@ export interface ProjectCreate {
   name: string;
   description?: string;
   repos?: string[];
+  /** The GitHub App installation the repos come from (the setup page); they must all be in it. */
+  installation_id?: number | null;
 }
 
 export const api = {
@@ -1011,6 +1084,13 @@ export const api = {
   healthRules: (slug: string) => get<HealthRules>(`/api/projects/${enc(slug)}/health-rules`),
   /** Replaces the project's health rules and queues a recompute of its runs' health. */
   putHealthRules: (slug: string, body: HealthRulesInput) => request<HealthRules>("PUT", `/api/projects/${enc(slug)}/health-rules`, body),
+  /** Change what the GitHub App does for a linked repo's CI; fields left out keep their value. */
+  patchRepo: (slug: string, full_name: string, ci: Partial<RepoCI>) =>
+    request<{ items: ProjectRepo[] }>("PATCH", `/api/projects/${enc(slug)}/repos`, { full_name, ci }),
+  /** The setup page after installing the GitHub App: 404 unless the caller can read one of its repos. */
+  githubInstallation: (id: number) => get<InstallationSetup>(`/api/github/installations/${id}`),
+  linkInstallationRepos: (id: number, project: string, repos: string[]) =>
+    request<{ project: string; url: string; items: ProjectRepo[] }>("POST", `/api/github/installations/${id}/link`, { project, repos }),
 
   /** Newest first: the caller's own, or every request for site admins (100 at a time unless `limit`). */
   projectRequests: (status?: RequestStatus, limit?: number) => get<Page<ProjectRequest>>("/api/project-requests", { status, limit }),

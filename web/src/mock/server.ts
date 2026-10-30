@@ -11,9 +11,12 @@ import {
   type FeedbackStatus,
   type GridKey,
   type GridSettings,
+  type InstallationSetup,
   type Message,
   type ProjectCreate,
+  type ProjectRepo,
   type ProjectSettings,
+  type RepoCI,
   type RequestStatus,
   type Role,
   type RunDetail,
@@ -269,6 +272,27 @@ function checkRepos(repos: string[] = [], except?: string): string[] {
   });
 }
 
+/** A new repo link: the App counts as installed on the repositories of the mock installations. */
+function newLink(full_name: string): ProjectRepo {
+  return { full_name, default_branch: "main", active: true, app_installed: fx.installationRepos().has(full_name.toLowerCase()), ci: { ...fx.DEFAULT_CI }, added_at: now() };
+}
+
+function installationSetup(id: number): InstallationSetup {
+  const found = fx.installations[id] ?? notFound("installation");
+  const owner = (name: string) => fx.liveProjects().find((p) => p.repos.some((r) => r.full_name.toLowerCase() === name.toLowerCase()));
+  return {
+    installation: found.installation,
+    repos: found.repos.map((r) => {
+      const linked = owner(r.full_name);
+      const hidden = found.hidden.includes(r.full_name);
+      return { ...r, linked: Boolean(linked) || hidden, project: linked && !hidden ? { slug: linked.slug, name: linked.name } : null };
+    }),
+    projects: fx.liveProjects().map((p) => ({ slug: p.slug, name: p.name })),
+    can_create: true,
+    project_creation: "approval",
+  };
+}
+
 function createProject(body: ProjectCreate & { quota_bytes?: number | null }, admin = fx.ME) {
   const slug = body.slug.trim();
   checkSlug(slug);
@@ -277,7 +301,7 @@ function createProject(body: ProjectCreate & { quota_bytes?: number | null }, ad
     slug,
     name: body.name.trim(),
     description: (body.description ?? "").trim(),
-    repos: repos.map((full_name) => ({ full_name, default_branch: "main", active: true, app_installed: false, added_at: now() })),
+    repos: repos.map(newLink),
     settings: { repo_role: "viewer", repo_admins_are_admins: true, default_branch: null, grid: null, health: null, feedback_share_slug: false },
     quota_bytes: body.quota_bytes ?? null,
     created_at: now(),
@@ -616,8 +640,37 @@ const routes: [string, RegExp, Handler][] = [
       const row = project(m[1]!);
       const [repo] = checkRepos([(body as { full_name: string }).full_name], row.slug);
       if (row.repos.some((r) => r.full_name.toLowerCase() === repo!.toLowerCase())) fail(409, `${repo} is linked already`);
-      row.repos.push({ full_name: repo!, default_branch: "main", active: true, app_installed: false, added_at: now() });
+      row.repos.push(newLink(repo!));
       return { items: row.repos };
+    },
+  ],
+  [
+    "PATCH",
+    /^\/api\/projects\/([^/]+)\/repos$/,
+    (m, _q, body) => {
+      const row = project(m[1]!);
+      const { full_name, ci } = body as { full_name: string; ci: Partial<RepoCI> };
+      const link = row.repos.find((r) => r.full_name.toLowerCase() === full_name.toLowerCase()) ?? notFound("repo link");
+      if (Object.entries(ci).some(([key, value]) => !(key in fx.DEFAULT_CI) || typeof value !== "boolean")) fail(422, "ci: only upload, check_run, comment and pin_on_merge, as true or false");
+      link.ci = { ...link.ci, ...ci };
+      return { items: row.repos };
+    },
+  ],
+  ["GET", /^\/api\/github\/installations\/(\d+)$/, (m) => installationSetup(Number(m[1]))],
+  [
+    "POST",
+    /^\/api\/github\/installations\/(\d+)\/link$/,
+    (m, _q, body) => {
+      const setup = installationSetup(Number(m[1]));
+      const { project: slug, repos } = body as { project: string; repos: string[] };
+      if (repos.length > 20) fail(422, `repos: List should have at most 20 items after validation, not ${repos.length}`);
+      const row = project(slug);
+      for (const name of repos) {
+        const repo = setup.repos.find((r) => r.full_name.toLowerCase() === name.toLowerCase()) ?? fail(422, `${name} is not in this installation, or you cannot read it`);
+        if (repo.linked) fail(422, repo.project ? `${repo.full_name} is already linked to project ${repo.project.slug}` : `${repo.full_name} is already linked to another project`);
+        row.repos.push(newLink(repo.full_name));
+      }
+      return { project: row.slug, url: `http://localhost:8000/p/${row.slug}`, items: row.repos };
     },
   ],
   [

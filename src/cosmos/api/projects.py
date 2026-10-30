@@ -4,6 +4,9 @@ project requests site admins approve.
 Who may do what: any user lists the projects they can open and may ask for a new one; members read a
 project; its admins change it; site admins create, delete and approve. A project the caller cannot open is
 a 404, like its runs.
+
+With the GitHub App (docs/specs/02-github-app.md) a repo link also carries the App's installation and its CI
+settings (`ci`, changed with `PATCH /api/projects/{slug}/repos`).
 """
 
 from __future__ import annotations
@@ -13,15 +16,18 @@ from typing import Annotated, Any, Literal
 
 import httpx
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Query, Response
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, ValidationError
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session, joinedload
 
 from cosmos.api.shapes import MAX_LIMIT
-from cosmos.auth import CallerDep, SettingsDep, SiteAdmin, decrypt_token, utcnow
+from cosmos.auth import CallerDep, SettingsDep, SiteAdmin, user_token, utcnow
 from cosmos.config import Settings
 from cosmos.db import DbSession
 from cosmos.github import GitHubError, RepoAccess, TokenRefused, repo_access
+from cosmos.github_app import client, installations
+from cosmos.github_app.credentials import auth_mode, github_credentials, install_url
+from cosmos.github_app.installations import RepoCI, repo_ci
 from cosmos.health.rules import HealthRules, rules_json
 from cosmos.health.store import queue_project_health
 from cosmos.models import (
@@ -66,6 +72,8 @@ class ProjectCreate(BaseModel):
     description: str = Field("", max_length=2000)
     repos: list[str] = Field(default_factory=list, max_length=MAX_REPOS)
     quota_bytes: int | None = Field(None, ge=0)
+    installation_id: int | None = None
+    """The GitHub App installation the repos come from (the setup page); they must all be in it."""
 
 
 class ProjectPatch(BaseModel):
@@ -82,6 +90,8 @@ class RequestCreate(BaseModel):
     description: str = Field("", max_length=2000)
     repos: list[str] = Field(default_factory=list, max_length=MAX_REPOS)
     reason: str = Field("", max_length=2000)
+    installation_id: int | None = None
+    """As for ProjectCreate."""
 
 
 class RequestApprove(BaseModel):
@@ -107,6 +117,20 @@ class RepoBody(BaseModel):
     full_name: str = Field(min_length=3, max_length=300)
 
 
+class RepoCIPatch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    upload: StrictBool | None = None
+    check_run: StrictBool | None = None
+    comment: StrictBool | None = None
+    pin_on_merge: StrictBool | None = None
+
+
+class RepoPatch(BaseModel):
+    full_name: str = Field(min_length=3, max_length=300)
+    ci: RepoCIPatch
+
+
 # --- shapes ---------------------------------------------------------------------------------
 
 
@@ -116,14 +140,23 @@ def _person(user: User | None) -> dict | None:
     return {"id": user.id, "login": user.login, "name": user.name, "avatar_url": user.avatar_url}
 
 
-def _repo_json(repo: ProjectRepo) -> dict:
+def repo_json(repo: ProjectRepo) -> dict:
     return {
         "full_name": repo.full_name,
         "default_branch": repo.default_branch,
         "active": repo.active,
         "app_installed": repo.installation_id is not None,
+        "ci": repo_ci(repo).model_dump(),
         "added_at": repo.added_at,
     }
+
+
+def github_app_json(db: Session, settings: Settings) -> dict | None:
+    """`ProjectDetail.github_app`: the App's slug and install link, or None without an App."""
+    credentials = github_credentials(settings, db)
+    if not credentials.app:
+        return None
+    return {"slug": credentials.app_slug or None, "install_url": install_url(settings, credentials)}
 
 
 def summaries(db: Session, settings: Settings, opened: list[tuple[Project, str]]) -> list[dict]:
@@ -151,7 +184,8 @@ def detail(db: Session, settings: Settings, project: Project, role: str) -> dict
     (summary,) = summaries(db, settings, [(project, role)])
     return {
         **summary,
-        "repos": [_repo_json(repo) for repo in project.repos],
+        "repos": [repo_json(repo) for repo in project.repos],
+        "github_app": github_app_json(db, settings),
         "settings": project_settings(project).model_dump(),
         "quota_bytes": project.quota_bytes,
         "effective_quota_bytes": effective_quota(settings, project),
@@ -215,33 +249,83 @@ def _repo_names(names: list[str]) -> list[str]:
     return list(seen.values())
 
 
-def readable(settings: Settings, user: User, repos: list[str]) -> dict[str, RepoAccess]:
-    """Check that `user` can read each repo on GitHub (with their stored token); 422 naming the first one
-    they cannot. A dev-login user without a GitHub token is trusted (local instances only)."""
+SIGN_IN_AGAIN = "sign in with GitHub again so cosmos can check that you can read these repositories"
+
+
+def readable(
+    db: Session, settings: Settings, user: User, repos: list[str], *, site_admin: bool = False
+) -> dict[str, RepoAccess]:
+    """Check that `user` can read each repo on GitHub (with their stored token, refreshed when it is about to
+    expire); 422 naming the first one they cannot. A dev-login user without a GitHub token is trusted
+    (local instances only). With the GitHub App, a repo it is not installed on cannot be read.
+
+    A public repo, which anyone can read, also takes push access unless the user is a site admin: a link
+    decides who opens the project and, with the GitHub App, where the repository's CI uploads, check runs
+    and comments go, so it is not for whoever links the repo first."""
     if not repos:
         return {}
-    token = decrypt_token(settings, user.gh_token_enc)
+    try:
+        token = user_token(db, settings, user)
+    except TokenRefused as exc:
+        raise HTTPException(422, SIGN_IN_AGAIN) from exc
+    except (GitHubError, httpx.HTTPError) as exc:
+        log.warning("refreshing the GitHub token of %s failed: %s", user.login, exc)
+        raise HTTPException(502, "GitHub did not answer; try again in a minute") from exc
     if token is None:
         if settings.dev_login_enabled:
             return {repo: RepoAccess(repo) for repo in repos}
-        raise HTTPException(
-            422, "sign in with GitHub again so cosmos can check that you can read these repositories"
-        )
+        raise HTTPException(422, SIGN_IN_AGAIN)
     found: dict[str, RepoAccess] = {}
     for repo in repos:
         try:
             access = repo_access(settings, token, repo)
         except TokenRefused as exc:
-            raise HTTPException(
-                422, "sign in with GitHub again so cosmos can check that you can read these repositories"
-            ) from exc
+            raise HTTPException(422, SIGN_IN_AGAIN) from exc
         except (GitHubError, httpx.HTTPError) as exc:
             log.warning("repo check for %s failed: %s", repo, exc)
             raise HTTPException(502, "GitHub did not answer; try again in a minute") from exc
         if access is None:
+            if auth_mode(settings, db) == "app":
+                raise HTTPException(
+                    422,
+                    f"you cannot read {repo} on GitHub, or the cosmos GitHub App is not installed on it "
+                    "(install it there first)",
+                )
             raise HTTPException(422, f"you cannot read {repo} on GitHub (or it does not exist)")
+        if access.public and not access.push and not site_admin:
+            raise HTTPException(
+                422, f"{access.full_name} is public: linking it takes push access to it on GitHub"
+            )
         found[repo] = access
     return found
+
+
+def check_installation(
+    db: Session, settings: Settings, installation_id: int | None, access: dict[str, RepoAccess]
+) -> None:
+    """422 unless every repo is one the GitHub App installation `installation_id` covers (asked as the App)."""
+    if installation_id is None or not access:
+        return
+    if not github_credentials(settings, db).app:
+        raise HTTPException(422, "this server has no GitHub App, so installation_id cannot be used")
+    try:
+        covered = client.installation_repos(settings, installation_id, db=db)
+    except client.NotInstalled as exc:
+        raise HTTPException(422, f"installation {installation_id} does not exist") from exc
+    except (GitHubError, httpx.HTTPError) as exc:
+        log.warning("listing the repos of installation %s failed: %s", installation_id, exc)
+        raise HTTPException(502, "GitHub did not answer; try again in a minute") from exc
+    names = {str(repo["full_name"]).lower() for repo in covered}
+    for repo, found in access.items():
+        if (found.full_name or repo).lower() not in names:
+            raise HTTPException(422, f"{found.full_name or repo} is not in installation {installation_id}")
+
+
+def complete_links(db: Session, settings: Settings, project: Project) -> None:
+    """Fill in the GitHub App installation, repository id and default branch of each link that lacks them
+    (`installations.complete_link`; best effort, flushed)."""
+    for link in project.repos:
+        installations.complete_link(db, settings, link)
 
 
 def check_unlinked(db: Session, caller: Caller, repos: list[str], project_id: int | None = None) -> None:
@@ -363,8 +447,9 @@ def new_project(body: ProjectCreate, caller: SiteAdmin, db: DbSession, settings:
     slug = body.slug.strip()
     _check_slug(db, slug)
     repos = _repo_names(body.repos)
-    access = readable(settings, caller.user, repos)
+    access = readable(db, settings, caller.user, repos, site_admin=True)
     check_unlinked(db, caller, repos)
+    check_installation(db, settings, body.installation_id, access)
     project = create_project(
         db,
         slug=slug,
@@ -373,8 +458,10 @@ def new_project(body: ProjectCreate, caller: SiteAdmin, db: DbSession, settings:
         repos=access,
         created_by=caller.user.id,
         quota_bytes=body.quota_bytes,
+        installation_id=body.installation_id,
     )
     grant(db, project.id, caller.user.id, "admin")
+    complete_links(db, settings, project)
     db.commit()
     return detail(db, settings, project, "admin")
 
@@ -556,9 +643,9 @@ def remove_member(slug: str, user_id: int, caller: CallerDep, db: DbSession) -> 
 # --- repo links -----------------------------------------------------------------------------
 
 
-def _repos(db: Session, project: Project) -> dict:
+def repo_list(db: Session, project: Project) -> dict:
     db.refresh(project)
-    return {"items": [_repo_json(repo) for repo in project.repos]}
+    return {"items": [repo_json(repo) for repo in project.repos]}
 
 
 @router.post("/api/projects/{slug}/repos", status_code=201)
@@ -572,7 +659,7 @@ def add_repo(slug: str, body: RepoBody, caller: CallerDep, db: DbSession, settin
     )
     if existing is not None and existing.active:
         raise HTTPException(409, f"{existing.full_name} is linked already")
-    access = readable(settings, caller.user, [full_name])[full_name]
+    access = readable(db, settings, caller.user, [full_name], site_admin=caller.site_admin)[full_name]
     check_unlinked(db, caller, [full_name], project.id)
     if existing is None:
         existing = ProjectRepo(project_id=project.id, full_name=access.full_name or full_name)
@@ -580,8 +667,29 @@ def add_repo(slug: str, body: RepoBody, caller: CallerDep, db: DbSession, settin
     existing.active = True
     existing.github_repo_id = access.github_repo_id or existing.github_repo_id
     existing.default_branch = access.default_branch or existing.default_branch
+    db.flush()
+    installations.complete_link(db, settings, existing)
     db.commit()
-    return _repos(db, project)
+    return repo_list(db, project)
+
+
+@router.patch("/api/projects/{slug}/repos")
+def patch_repo(slug: str, body: RepoPatch, caller: CallerDep, db: DbSession) -> dict:
+    """Change what the GitHub App does for a linked repo's CI (`ci`: upload, check_run, comment,
+    pin_on_merge); fields left out keep their value."""
+    project = caller.project(slug, "admin")
+    row = db.scalar(
+        select(ProjectRepo).where(
+            ProjectRepo.project_id == project.id,
+            func.lower(ProjectRepo.full_name) == body.full_name.strip().lower(),
+        )
+    )
+    if row is None:
+        raise HTTPException(404, "repo link not found")
+    changes = body.ci.model_dump(exclude_none=True)
+    row.ci = RepoCI.model_validate({**repo_ci(row).model_dump(), **changes}).model_dump()
+    db.commit()
+    return repo_list(db, project)
 
 
 @router.delete("/api/projects/{slug}/repos")
@@ -607,7 +715,7 @@ def remove_repo(slug: str, body: RepoBody, caller: CallerDep, db: DbSession) -> 
     if readers:
         db.execute(update(User).where(User.id.in_(readers)).values(access_checked_at=None))
     db.commit()
-    return _repos(db, project)
+    return repo_list(db, project)
 
 
 # --- project requests -----------------------------------------------------------------------
@@ -642,8 +750,9 @@ def request_project(
         )
     repos = _repo_names(body.repos)
     # Readable first: a repo the requester cannot read is refused the same way whether it is linked or not.
-    access = readable(settings, caller.user, repos)
+    access = readable(db, settings, caller.user, repos, site_admin=caller.site_admin)
     check_unlinked(db, caller, repos)
+    check_installation(db, settings, body.installation_id, access)
     row = ProjectRequest(
         requested_by=caller.user.id,
         slug=slug,
@@ -652,11 +761,12 @@ def request_project(
         repos=[access[repo].full_name or repo for repo in repos],
         reason=body.reason.strip(),
         status="pending",
+        installation_id=body.installation_id if repos else None,
     )
     db.add(row)
     db.flush()
     if settings.project_creation == "open":
-        _approve(db, row, None)
+        complete_links(db, settings, _approve(db, row, None))
         row.note = "approved automatically"
     db.commit()
     db.refresh(row)
@@ -725,6 +835,7 @@ def approve_request(
         name=body.name,
         quota_bytes=body.quota_bytes,
     )
+    complete_links(db, settings, project)
     db.commit()
     return detail(db, settings, project, "admin")
 

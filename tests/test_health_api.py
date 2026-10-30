@@ -358,7 +358,8 @@ def test_check_summary_of_a_clean_run_without_a_baseline(db: Session, inspect_ru
     assert summary["title"] == "24 samples · clean" and summary["conclusion"] == "success"
     text = summary["summary_markdown"]
     assert "**24 samples**: 24 clean, 0 notice, 0 dirty" in text
-    assert "| arithmetic | alpha | 6 | 6 | 0 | 0 |" in text
+    assert "| Task | Model | Samples | Clean | Notice | Dirty |" in text  # an Inspect layout's cells
+    assert "| `arithmetic` | `alpha` | 6 | 6 | 0 | 0 |" in text
     assert "No health flags." in text and "No baseline" in text
     assert f"[Open the run in cosmos]({settings.run_url(run.slug)})" in text
     assert "](" not in check_summary(db, run)["summary_markdown"]  # no settings: no links
@@ -370,10 +371,11 @@ def test_check_summary_with_a_failing_regression(db: Session, inspect_runs, sett
     head = add_run(db, broken, "chkhead1", name="nightly", branch="feature", age=timedelta(days=1))
     summary = check_summary(db, head, settings=settings)
     assert summary["title"] == "4 regressions vs main" and summary["conclusion"] == "failure"
+    assert summary["title_markdown"] == "4 regressions vs `main`"  # the branch cannot mention or link
     text = summary["summary_markdown"]
     assert "| `error` | dirty | 8 |" in text
-    assert f"Compared with run `{base.slug}` (main @ `{base.commit.short_sha}`): **fail**." in text
-    assert "| fail | arithmetic | alpha | `dirty_rate` | 0 | 0.333 | +0.333 | 6 → 6 |" in text
+    assert f"Compared with run `{base.slug}` (`main` @ `{base.commit.short_sha}`): **fail**." in text
+    assert "| fail | `arithmetic` | `alpha` | `dirty_rate` | 0 | 0.333 | +0.333 | 6 → 6 |" in text
     assert f"({settings.run_url(head.slug)}/compare?base={base.slug})" in text
 
 
@@ -426,11 +428,14 @@ def test_check_summary_of_failed_and_pending_runs(db: Session):
     db.commit()
     assert check_summary(db, failed) == {
         "title": "parse failed",
-        "summary_markdown": "cosmos could not parse this run: none of the 2 log file(s) could be parsed:",
+        "title_markdown": "parse failed",
+        "summary_markdown": "cosmos could not parse this run:\n\n```text\nnone of the 2 log file(s) could be "
+        "parsed:\n```",
         "conclusion": "failure",
     }
     assert check_summary(db, pending) == {
         "title": "run parsing",
+        "title_markdown": "run parsing",
         "summary_markdown": "The run is still parsing.",
         "conclusion": "neutral",
     }

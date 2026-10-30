@@ -31,6 +31,12 @@
 // that leads outside what was shared. Creates and revokes a link through the Share dialog at both widths, and a
 // range link through the branch's dialog (which needs both message numbers and lists the new range link).
 // At the end it revokes the links, checks that they show the plain 404 page, and turns sharing off again.
+//
+// GitHub App (docs/SPEC.md "v2: GitHub App"): /github/setup without an installation always; with an App and
+// BROWSER_CHECK_INSTALLATION=<id> (an installation the server knows, as scripts/github_app_check.py leaves
+// it with a fake GitHub) also the setup page itself, linking a repository from it and creating a project with
+// one, the repo CI options and install hint on the settings page, and the "Via" row of a run uploaded from
+// GitHub Actions.
 "use strict";
 
 const crypto = require("node:crypto");
@@ -56,6 +62,7 @@ const SECOND = "browser-check";
 // The OAuth client the agent check registers, and the loopback redirect it "listens" on (page.route answers).
 const AGENT = "Browser check agent";
 const REDIRECT = "http://127.0.0.1:33418/callback";
+const INSTALLATION = Number(process.env.BROWSER_CHECK_INSTALLATION) || null;
 
 const problems = [];
 
@@ -102,6 +109,9 @@ async function discover(context) {
       break;
     }
   }
+  const all = (await getJson(context, `/api/runs?project=${encodeURIComponent(mock.project)}&status=ready&limit=100`)).items;
+  const ci = all.find((r) => r.source && r.source.via === "ci");
+  const { github_app: app } = await getJson(context, `/api/projects/${encodeURIComponent(mock.project)}`);
   return {
     project: mock.project,
     mock: mock.slug,
@@ -115,6 +125,8 @@ async function discover(context) {
     inspectSample: inspectDetail.samples[0].id,
     regressed,
     rollSamples: rollDetail.samples.map((s) => s.id),
+    ci: ci ? ci.slug : null,
+    installation: app && INSTALLATION ? INSTALLATION : null,
   };
 }
 
@@ -393,6 +405,9 @@ function pages(ids) {
     ["setup", "/setup", ".setup-steps .setup-step"],
     ["project-notfound", "/p/no-such-project", "main .empty-title"],
     ["notfound", "/no/such/page", "main .empty-title"],
+    ["github-setup-empty", "/github/setup", "main .empty-title"],
+    ...(ids.installation ? [["github-setup", `/github/setup?installation_id=${ids.installation}&setup_action=install`, ".setup-repo"]] : []),
+    ...(ids.ci ? [["run-ci", `/runs/${ids.ci}`, "main h1"]] : []),
   ];
 }
 
@@ -435,7 +450,8 @@ async function switcher(page, ids, timings, name) {
 // Phones: the projects pages do not scroll sideways.
 async function phoneProjects(page, ids) {
   const p = `/p/${ids.project}`;
-  for (const url of ["/", p, `${p}/settings`, `${p}/settings/repos`, `${p}/settings/members`, `${p}/settings/storage`, `${p}/settings/sharing`, "/projects/new", "/admin/projects"]) {
+  const setup = ids.installation ? [`/github/setup?installation_id=${ids.installation}`] : [];
+  for (const url of ["/", p, `${p}/settings`, `${p}/settings/repos`, `${p}/settings/members`, `${p}/settings/storage`, `${p}/settings/sharing`, "/projects/new", "/admin/projects", ...setup]) {
     await page.goto(`${BASE}${url}`);
     await settle(page, "main h1, main .empty-title, main table");
     const wide = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
@@ -817,6 +833,88 @@ async function feedbackLook(page, ids, timings, name) {
   await page.keyboard.press("Escape");
   await page.locator(".fb-dialog[open]").waitFor({ state: "detached", timeout: 5000 }).catch(() => undefined);
   if (await page.locator(".fb-dialog[open]").count()) throw new Error("Escape does not close the feedback dialog");
+}
+
+// The GitHub App (with an installation): the setup page names the first project for its linked repository,
+// links an unlinked one to the second project, and fills in /projects/new with it, where the site admin
+// creates a project; the first project's repo settings show the CI options (one toggled and back) and the
+// install hint; a run uploaded from GitHub Actions links to its workflow run. Links and projects made here are
+// removed again.
+async function githubApp(page, ids, timings, name) {
+  if (!ids.installation) return;
+  const t0 = Date.now();
+  const admin = page.context().request;
+  const sameOrigin = { headers: { Origin: BASE } };
+  const stamp = `${name.replace(/\D/g, "")}-${Date.now() % 1000000}`;
+  const slug = `app-${stamp}`;
+  const setupUrl = `${BASE}/github/setup?installation_id=${ids.installation}&setup_action=install`;
+  const { name: projectName } = await getJson(page.context(), `/api/projects/${ids.project}`);
+  let repo = null;
+  try {
+    await page.goto(setupUrl);
+    await settle(page, ".setup-repo");
+    await page.locator(".setup-repo.is-linked").getByRole("link", { name: projectName }).first().waitFor({ timeout: 10000 });
+    const unlinked = page.locator(".setup-repo:not(.is-linked)");
+    if (!(await unlinked.count())) throw new Error("the setup page offers no repository to link");
+    repo = (await unlinked.first().locator("label").textContent()).trim();
+    if (!(await unlinked.first().locator("input[type=checkbox]").isChecked())) throw new Error("unlinked repositories are not chosen at first");
+
+    // Link it to the second project from the setup page.
+    await page.locator("#setup-project").selectOption(SECOND);
+    await page.getByRole("button", { name: /^Link \d/ }).click();
+    await page.locator(".notice-ok", { hasText: "Browser check" }).waitFor({ timeout: 10000 });
+    await page.locator(".setup-repo.is-linked", { hasText: repo }).getByRole("link", { name: "Browser check" }).waitFor({ timeout: 10000 });
+    await page.screenshot({ path: path.join(OUT, `github-setup-linked-${name}.png`), fullPage: true });
+    const unlink = await admin.delete(`${BASE}/api/projects/${SECOND}/repos`, { data: { full_name: repo }, ...sameOrigin });
+    if (unlink.status() !== 200) throw new Error(`unlinking ${repo} -> ${unlink.status()}`);
+
+    // ...or create a project with it: /projects/new arrives filled in, with the installation.
+    await page.goto(setupUrl);
+    await settle(page, ".setup-repo");
+    await page.getByRole("link", { name: "Create a project with them" }).click();
+    await page.waitForURL(/\/projects\/new\?repos=.*installation_id=/, { timeout: 10000 });
+    await settle(page, "main form");
+    await page.locator(".notice", { hasText: "GitHub App installation" }).waitFor({ timeout: 10000 });
+    const repos = await page.getByLabel("GitHub repositories (optional)").inputValue();
+    if (repos.trim() !== repo) throw new Error(`/projects/new is filled in with ${repos}, not ${repo}`);
+    await page.getByLabel("Name", { exact: true }).fill(`App ${stamp}`);
+    await page.screenshot({ path: path.join(OUT, `project-new-from-app-${name}.png`), fullPage: true });
+    await page.getByRole("button", { name: "Create project" }).click();
+    await page.waitForURL(new RegExp(`/p/${slug}/settings$`), { timeout: 10000 });
+    const created = await getJson(page.context(), `/api/projects/${slug}`);
+    if (!created.repos.some((r) => r.full_name === repo && r.app_installed)) throw new Error(`the new project's link: ${JSON.stringify(created.repos)}`);
+  } finally {
+    await admin.delete(`${BASE}/api/projects/${slug}`, sameOrigin);
+  }
+
+  // The repo settings: CI options where the App is installed, the install hint where it is not.
+  await page.goto(`${BASE}/p/${ids.project}/settings/repos`);
+  await settle(page, "section[aria-labelledby=repos-heading]");
+  const options = page.locator(".repo-ci").first();
+  if ((await options.locator("input[type=checkbox]").count()) !== 4) throw new Error("a repository with the App does not show its 4 CI options");
+  const comment = options.getByLabel("PR comment");
+  const before = await comment.isChecked();
+  for (const want of [!before, before]) {
+    const saved = page.waitForResponse((r) => r.url().endsWith(`/api/projects/${ids.project}/repos`) && r.request().method() === "PATCH");
+    await comment.click();
+    if (!(await saved).ok()) throw new Error("PATCH repo CI failed");
+    await page.reload();
+    await settle(page, ".repo-ci");
+    if ((await page.locator(".repo-ci").first().getByLabel("PR comment").isChecked()) !== want) throw new Error(`PR comment is not ${want} after a reload`);
+  }
+  const hint = page.locator(".repo-hint a[href*='/installations/new']");
+  if (!(await hint.count())) throw new Error("a repository without the App shows no install link");
+  await page.screenshot({ path: path.join(OUT, `project-repos-app-${name}.png`), fullPage: true });
+
+  // A run from GitHub Actions: "Via" links to its workflow run.
+  if (ids.ci) {
+    await page.goto(`${BASE}/runs/${ids.ci}`);
+    await settle(page, "main h1");
+    const via = page.locator("dl.meta").getByRole("link", { name: /^GitHub Actions · / });
+    const href = await via.getAttribute("href", { timeout: 10000 });
+    if (!/\/actions\/runs\/\d+/.test(href)) throw new Error(`the CI run links to ${href}`);
+  }
+  timings[`githubApp@${name}`] = Date.now() - t0;
 }
 
 async function interactions(page, ids, timings) {
@@ -1248,9 +1346,9 @@ async function phone(page, ids, timings, name) {
     }
     // interactions() signs out, so it goes last
     const checks = {
-      "light-1280": [switcher, comments, chatOrder, swarm, healthShots, health, requestFlow, feedbackFlow, shareDialog, oauthConsent, setupPage, interactions],
+      "light-1280": [switcher, comments, chatOrder, swarm, healthShots, health, requestFlow, feedbackFlow, shareDialog, oauthConsent, setupPage, githubApp, interactions],
       "dark-1280": [healthShots, feedbackLook, oauthConsent, setupPage],
-      "light-390": [switcher, phoneProjects, phone, healthShots, healthPhone, requestFlow, feedbackFlow, shareDialog, phoneAgents, oauthConsent, setupPage],
+      "light-390": [switcher, phoneProjects, phone, healthShots, healthPhone, requestFlow, feedbackFlow, shareDialog, phoneAgents, oauthConsent, setupPage, githubApp],
       "dark-390": [switcher, phone, healthShots, feedbackLook, phoneAgents, oauthConsent, setupPage],
     };
     for (const check of checks[name] ?? []) {

@@ -14,11 +14,13 @@ from starlette.middleware.gzip import GZipMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from cosmos import MIN_CLI_VERSION, __version__
+from cosmos import MIN_CLI_VERSION, __version__, feedback
 from cosmos.api.shared import limit_rate
 from cosmos.auth import CurrentUser
 from cosmos.config import Settings, get_settings
 from cosmos.db import DbSession, make_engine, make_sessionmaker
+from cosmos.github_app.credentials import check_credentials
+from cosmos.github_app.issues import can_open_issues, create_issue
 from cosmos.oauth import FETCHES_PER_HOST, FETCHES_PER_USER, MetadataFetcher
 from cosmos.ratelimit import RateLimiter
 from cosmos.sharing import GONE, ViewCounter, open_link, redact_access_logs
@@ -41,6 +43,7 @@ ROUTERS = (
     "share_links",
     "shared",
     "setup",
+    "github",
 )
 MCP_ROUTERS = ("oauth",)
 """Mounted only with COSMOS_MCP on (with `/mcp` itself)."""
@@ -263,6 +266,7 @@ def _mount_spa(app: FastAPI, dist: Path) -> None:
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or get_settings()
+    check_credentials(settings)  # an unreadable App key stops the start, not every signed-in request
     # No Swagger/ReDoc pages (they load scripts from a CDN, which the CSP below blocks), and the schema
     # is served by an authenticated route below: nothing is readable without login.
     app = FastAPI(title="cosmos", version=__version__, docs_url=None, redoc_url=None, openapi_url=None)
@@ -278,9 +282,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.share_limiter = ShareRateLimiter(settings.share_rate_per_minute)
     app.state.share_views = ViewCounter()
     redact_access_logs()
-    # TODO(integrator): install the feedback seams here once their specs merge: spec 02's GitHub App with
-    # cosmos.feedback.set_issue_creator(create_issue, available=...) and spec 08b's notifications with
-    # cosmos.feedback.set_status_notifier(...). Until then GitHub forwarding is off (SPEC "v2: Feedback").
+    if not feedback.issue_creator_installed():  # once per process (a test may have installed its own)
+        feedback.set_issue_creator(create_issue, available=can_open_issues)
+    # TODO(integrator): install spec 08b's notifications here once it merges, with
+    # cosmos.feedback.set_status_notifier(...) (SPEC "v2: Feedback").
 
     @app.exception_handler(RequestValidationError)
     async def validation_error(_: Request, exc: RequestValidationError) -> JSONResponse:

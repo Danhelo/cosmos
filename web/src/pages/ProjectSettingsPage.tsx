@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { NavLink, useNavigate, useParams } from "react-router-dom";
-import { api, type GridKey, type GridSettings, type ProjectDetail, type ProjectMember, type Role } from "../api";
+import { api, type GridKey, type GridSettings, type ProjectDetail, type ProjectMember, type ProjectRepo, type RepoCI, type Role } from "../api";
 import { Feedback, ReadOnly, useAction } from "../components/Forms";
-import { ProjectAvatar, RoleBadge, UsageBar } from "../components/Projects";
+import { ProjectAvatar, RepoIcon, RoleBadge, UsageBar } from "../components/Projects";
 import { LiveLinks } from "../components/ShareButton";
 import { Async, Empty } from "../components/States";
 import { useAsync, useDocumentTitle, useMe, useReloadMe } from "../hooks";
 import { GRID_KEYS, gridLabel } from "../lib/adapters";
 import { formatBytes, formatDate, plural, timeAgo } from "../lib/format";
+import { CI_OPTIONS } from "../lib/github";
 import { bytesToGb, gbToBytes, hasRole, isSiteAdmin, normalizeRepo, projectPath, ROLES } from "../lib/projects";
 import { HealthRulesTab } from "./settings/HealthRulesTab";
 
@@ -181,6 +182,31 @@ function GeneralTab({ project, admin, onSaved }: { project: ProjectDetail; admin
 
 // --- repos ----------------------------------------------------------------------------------
 
+/** What the GitHub App does for the repository's Actions runs; project admins change it. */
+function RepoCIOptions({ slug, repo, admin, onChanged }: { slug: string; repo: ProjectRepo; admin: boolean; onChanged: () => void }) {
+  const save = useAction();
+  const [ci, setCi] = useState<RepoCI>(repo.ci);
+  useEffect(() => setCi(repo.ci), [repo.ci]);
+  const toggle = async (key: keyof RepoCI, on: boolean) => {
+    setCi((prev) => ({ ...prev, [key]: on }));
+    if (await save.run(() => api.patchRepo(slug, repo.full_name, { [key]: on }))) onChanged();
+    else setCi(repo.ci);
+  };
+  return (
+    <div className="repo-ci">
+      <fieldset disabled={!admin || save.busy} aria-label={`GitHub Actions options for ${repo.full_name}`}>
+        {CI_OPTIONS.map((option) => (
+          <label key={option.key} className="check" title={option.help}>
+            <input type="checkbox" checked={ci[option.key]} onChange={(e) => toggle(option.key, e.target.checked)} />
+            {option.label}
+          </label>
+        ))}
+      </fieldset>
+      {save.error ? <span className="error-text small">{save.error}</span> : null}
+    </div>
+  );
+}
+
 function ReposTab({ project, admin, onChanged }: { project: ProjectDetail; admin: boolean; onChanged: () => void }) {
   const [repo, setRepo] = useState("");
   const add = useAction();
@@ -215,12 +241,7 @@ function ReposTab({ project, admin, onChanged }: { project: ProjectDetail; admin
         <ul className="repo-list">
           {project.repos.map((r) => (
             <li key={r.full_name}>
-              <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" className="repo-icon">
-                <path
-                  fill="currentColor"
-                  d="M2 2.5A2.5 2.5 0 0 1 4.5 0h8.75a.75.75 0 0 1 .75.75v12.5a.75.75 0 0 1-.75.75h-2.5a.75.75 0 0 1 0-1.5h1.75v-2h-8a1 1 0 0 0-.71 1.71.75.75 0 0 1-1.07 1.05A2.5 2.5 0 0 1 2 11.5Zm10.5-1h-8a1 1 0 0 0-1 1v6.71A2.5 2.5 0 0 1 4.5 9h8ZM5 12.25a.25.25 0 0 1 .25-.25h3.5a.25.25 0 0 1 .25.25v3.25a.25.25 0 0 1-.4.2l-1.45-1.09a.25.25 0 0 0-.3 0L5.4 15.7a.25.25 0 0 1-.4-.2Z"
-                />
-              </svg>
+              <RepoIcon />
               <span className="repo-name">
                 <a href={`https://github.com/${r.full_name}`} target="_blank" rel="noopener noreferrer" className="mono">
                   {r.full_name}
@@ -238,6 +259,19 @@ function ReposTab({ project, admin, onChanged }: { project: ProjectDetail; admin
                 <button type="button" className="btn btn-ghost btn-small btn-danger" onClick={() => unlink(r.full_name)} disabled={remove.busy}>
                   Unlink
                 </button>
+              ) : null}
+              {project.github_app && r.app_installed ? <RepoCIOptions slug={project.slug} repo={r} admin={admin} onChanged={onChanged} /> : null}
+              {project.github_app && !r.app_installed ? (
+                <p className="repo-hint small warn-text">
+                  {project.github_app.install_url ? (
+                    <a href={project.github_app.install_url} target="_blank" rel="noopener noreferrer">
+                      Install the cosmos App on {r.full_name}
+                    </a>
+                  ) : (
+                    <>Install the cosmos App on {r.full_name}</>
+                  )}{" "}
+                  so its members can open this project, and for uploads from Actions and check runs.
+                </p>
               ) : null}
             </li>
           ))}
@@ -261,7 +295,21 @@ function ReposTab({ project, admin, onChanged }: { project: ProjectDetail; admin
       ) : (
         <ReadOnly>Only project admins link repositories.</ReadOnly>
       )}
-      {admin ? <p className="small muted">You need read access to a repository to link it. A repository can be linked to one project only.</p> : null}
+      {admin ? (
+        <p className="small muted">
+          You need read access to a repository to link it{project.github_app ? ", and the cosmos GitHub App installed on it" : ""}. A repository can be linked to one project
+          only.
+          {project.github_app?.install_url ? (
+            <>
+              {" "}
+              <a href={project.github_app.install_url} target="_blank" rel="noopener noreferrer">
+                Install the App
+              </a>{" "}
+              on more repositories: GitHub then brings you back here to link them.
+            </>
+          ) : null}
+        </p>
+      ) : null}
       <Feedback error={add.error} done={add.done} />
     </section>
   );

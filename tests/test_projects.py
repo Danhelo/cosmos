@@ -82,9 +82,11 @@ def test_site_admins_create_projects(admin_client: TestClient, uploader_client: 
                 "default_branch": None,
                 "active": True,
                 "app_installed": False,
+                "ci": {"upload": True, "check_run": True, "comment": False, "pin_on_merge": True},
                 "added_at": project["repos"][0]["added_at"],
             }
         ],
+        "github_app": None,
         "settings": {
             "repo_role": "uploader",
             "repo_admins_are_admins": False,
@@ -364,6 +366,7 @@ def test_adding_a_repo_checks_that_the_caller_can_read_it(make_app, settings, ma
             "default_branch": "trunk",
             "active": True,
             "app_installed": False,
+            "ci": {"upload": True, "check_run": True, "comment": False, "pin_on_merge": True},
             "added_at": None,
         }
     link = db.scalar(select(ProjectRepo).where(ProjectRepo.full_name == "Org/Open"))

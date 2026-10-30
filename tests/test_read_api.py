@@ -205,6 +205,7 @@ def test_run_list_and_summary_shape(world: World):
         "adapters": {"agents": 3, "orbit": 3, "orbit_audit": 2},
         "layout": "mae",
         "health": {"level": "notice", "samples": {"clean": 2, "notice": 1, "dirty": 0}},
+        "source": {"via": "cli"},
     }
     assert summary["bytes"] > 0 and summary["ready_at"]
     mock = next(r for r in body["items"] if r["slug"] == world.mock)

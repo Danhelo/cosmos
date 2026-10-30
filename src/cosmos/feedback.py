@@ -258,6 +258,11 @@ def set_issue_creator(creator: IssueCreator | None, available: IssueCheck | None
     _issue_check = available if creator is not None else None
 
 
+def issue_creator_installed() -> bool:
+    """Whether a function that opens GitHub issues is installed (`set_issue_creator`)."""
+    return _issue_creator is not None
+
+
 def forwarding_configured(settings: Settings) -> bool:
     """FEEDBACK_REPO is set and an issue creator is installed. Asks nobody: `forwarding_available` asks the
     creator's check too."""

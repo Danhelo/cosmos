@@ -16,6 +16,7 @@ from sqlalchemy import (
     DateTime,
     Enum,
     ForeignKey,
+    Identity,
     Index,
     Integer,
     MetaData,
@@ -43,6 +44,7 @@ OAUTH_CLIENT_KINDS = ("cimd", "dcr")
 OAUTH_TOKEN_KINDS = ("access", "refresh")
 FEEDBACK_KINDS = ("bug", "idea", "question")
 FEEDBACK_STATUSES = ("new", "triaged", "planned", "done", "wontfix")
+INSTALLATION_TARGETS = ("all", "selected")
 
 # Text search configuration of `messages.tsv`; query it with websearch_to_tsquery('english', q).
 TSV_CONFIG = "english"
@@ -87,6 +89,11 @@ class User(Base):
     """The site role: `site_admin` runs the server (admin pages, every project); roles in a project are
     `ProjectMember.role`."""
     gh_token_enc: Mapped[str | None] = mapped_column(Text)
+    """The user's GitHub access token, encrypted with SECRET_KEY (`cosmos.auth.encrypt_token`)."""
+    gh_refresh_enc: Mapped[str | None] = mapped_column(Text)
+    """The GitHub App's refresh token for it (encrypted); null for OAuth app tokens, which do not expire."""
+    gh_token_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    gh_refresh_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     access_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = _created()
     disabled: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
@@ -148,7 +155,10 @@ class ProjectRepo(Base):
     """A GitHub repository linked to a project: whoever can read it is a member."""
 
     __tablename__ = "project_repos"
-    __table_args__ = (UniqueConstraint("project_id", "full_name"),)
+    __table_args__ = (
+        UniqueConstraint("project_id", "full_name"),
+        Index("ix_project_repos_github_repo_id", "github_repo_id"),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"))
@@ -159,8 +169,28 @@ class ProjectRepo(Base):
     """The GitHub App installation that covers the repo (docs/specs/02-github-app.md)."""
     active: Mapped[bool] = mapped_column(Boolean, server_default=text("true"))
     added_at: Mapped[datetime] = _created()
+    ci: Mapped[dict[str, Any]] = mapped_column(server_default=text("'{}'::jsonb"))
+    """What the GitHub App does for the repo's CI: `upload`, `check_run`, `comment`, `pin_on_merge`
+    (`cosmos.github_app.installations.RepoCI` has the defaults)."""
 
     project: Mapped[Project] = relationship(back_populates="repos")
+
+
+class GitHubInstallation(Base):
+    """An installation of the cosmos GitHub App on an account, kept in step by its webhooks."""
+
+    __tablename__ = "github_installations"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
+    """GitHub's installation id."""
+    account_login: Mapped[str] = mapped_column(Text)
+    account_type: Mapped[str] = mapped_column(Text, server_default="User")
+    target_repos: Mapped[str] = mapped_column(
+        _enum("github_target_repos", INSTALLATION_TARGETS), server_default="selected"
+    )
+    suspended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = _created()
+    updated_at: Mapped[datetime] = _created()
 
 
 class ProjectMember(Base):
@@ -280,6 +310,9 @@ class Run(Base):
     health: Mapped[dict[str, Any]] = mapped_column(server_default=text("'{}'::jsonb"))
     """`cosmos.health.run_health`: {level, samples: {clean, notice, dirty}, flags, severity, warnings};
     empty until the run is loaded (or, for runs loaded before health existed, until `cosmos health`)."""
+    source: Mapped[dict[str, Any]] = mapped_column(server_default=text("'{}'::jsonb"))
+    """How the run arrived: `{via: "cli"}`, or from CI `{via: "ci", repository, repository_id, workflow,
+    run_id, run_attempt, actor, event, ref, head_sha, pr}` (`cosmos.github_app.oidc`); `{}` before 0007."""
 
     project: Mapped[Project] = relationship()
     commit: Mapped[Commit | None] = relationship()
@@ -612,6 +645,43 @@ class ShareLink(Base):
     project: Mapped[Project] = relationship()
     run: Mapped[Run] = relationship()
     creator: Mapped[User | None] = relationship()
+
+
+class CheckRun(Base):
+    """The `cosmos` check run the GitHub App keeps on a CI run's commit (`cosmos.github_app.checks`)."""
+
+    __tablename__ = "check_runs"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    run_id: Mapped[int] = mapped_column(ForeignKey("runs.id", ondelete="CASCADE"), unique=True)
+    repo: Mapped[str] = mapped_column(Text)
+    """The repository's full name when the check run was created."""
+    head_sha: Mapped[str] = mapped_column(Text)
+    github_check_id: Mapped[int] = mapped_column(BigInteger, index=True)
+    status: Mapped[str] = mapped_column(Text)
+    """`in_progress` or `completed`."""
+    conclusion: Mapped[str | None] = mapped_column(Text)
+    updated_at: Mapped[datetime] = _created()
+
+
+class GitHubDelivery(Base):
+    """A GitHub App webhook delivery: kept to drop redelivered ones (the newest 10,000) and handled by the
+    worker's `github_event` jobs."""
+
+    __tablename__ = "github_deliveries"
+    __table_args__ = (
+        Index("ix_github_deliveries_pending", "seq", postgresql_where=text("processed_at IS NULL")),
+    )
+
+    id: Mapped[str] = mapped_column(Text, primary_key=True)
+    """`X-GitHub-Delivery`."""
+    seq: Mapped[int] = mapped_column(BigInteger, Identity(always=True), unique=True)
+    event: Mapped[str] = mapped_column(Text)
+    action: Mapped[str | None] = mapped_column(Text)
+    payload: Mapped[dict[str, Any]] = mapped_column(server_default=text("'{}'::jsonb"))
+    received_at: Mapped[datetime] = _created()
+    processed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    error: Mapped[str | None] = mapped_column(Text)
 
 
 class Job(Base):

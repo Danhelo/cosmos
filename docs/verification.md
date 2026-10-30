@@ -4,8 +4,8 @@ What was run on 2026-10-21 to check that the parts of cosmos v1 work together, w
 repeat it. The v1 numbers are from its final run, after the review fixes (security, ingest and UX
 findings; see [Review fixes](#review-fixes)). Everything ran in a Linux sandbox (4 vCPU, 15.7 GiB RAM, Docker 29.9.1, amd64) whose outbound
 network goes through a TLS-intercepting egress proxy; the consequences are listed under
-[Sandbox limits](#sandbox-limits). [v2: MCP server](#v2-mcp-server), [v2 wave
-1](#v2-wave-1-projects-and-inspect-ingest), [v2: Projects](#v2-projects) and [v1.1](#v11) come first; the
+[Sandbox limits](#sandbox-limits). [v2: MCP server](#v2-mcp-server), [v2: GitHub App](#v2-github-app), [v2
+wave 1](#v2-wave-1-projects-and-inspect-ingest), [v2: Projects](#v2-projects) and [v1.1](#v11) come first; the
 sections after them are the v1 run, except [Known gaps](#known-gaps-not-fixed) and [How to
 repeat](#how-to-repeat), which are kept current.
 
@@ -86,6 +86,53 @@ there disconnects it (the next call fails and the app asks to sign in again).
 | Codex CLI (OAuth) | `[mcp_servers.cosmos] url = "{PUBLIC_URL}/mcp"` in `~/.codex/config.toml`, `codex mcp login cosmos` | loopback redirect; refresh after an hour without signing in again | not yet |
 | Codex CLI (bearer) | the same with `bearer_token_env_var = "COSMOS_TOKEN"` and a full API token | a token bound to one project sees only that project | not yet |
 | Cursor | `~/.cursor/mcp.json` with `{"mcpServers": {"cosmos": {"url": "{PUBLIC_URL}/mcp"}}}`, Connect in Settings, MCP | the private-use or loopback redirect it registers is accepted | not yet |
+
+## v2: GitHub App
+
+[`docs/specs/02-github-app.md`](specs/02-github-app.md), checked on 2026-10-29 and again on 2026-10-30 after
+the review fixes (contract in SPEC.md, "v2: GitHub App"); the numbers are from the second run. The host stack of [v2: Projects](#v2-projects) (a throwaway Postgres 16 cluster, `cosmos
+migrate` up to 0007, `cosmos serve` and `cosmos worker` with `COSMOS_DEV_LOGIN=true`), whose GitHub was the
+fake of `tests/github_fake.py` served over HTTP: github.com, the REST API and the Actions OIDC issuer, with an
+App key and an OIDC key it generates. Its env file set `COSMOS_GITHUB_APP_ID`, the private key file, the client
+id and secret, the webhook secret, `COSMOS_GITHUB_URL`, `COSMOS_GITHUB_API_URL` and `COSMOS_OIDC_ISSUER`, so
+the server ran in App mode. No real GitHub was involved (see [Known gaps](#known-gaps-not-fixed)).
+
+| Step | Result |
+| --- | --- |
+| `ruff check .` / `ruff format --check .` | clean |
+| `uv run pytest -q` | **499 passed** (90 in `tests/test_github_app.py` and `tests/test_github_ci.py`, against the fake as respx routes) |
+| `web`: `lint`, `test`, `build` | all pass; **117 vitest tests** (13 files); `index` 358.9 kB (110.8 kB gzip), CSS 56.9 + 11.4 kB |
+| `scripts/github_app_check.py` | **49 checks, 0 failed** |
+| `scripts/smoke_stack.py` | **948 checks, 0 failed** with the App; **899, 0 failed** on the same stack without one |
+| `scripts/browser_check.cjs` | **153 page loads** + click-throughs (143 without the App), **0 console errors, 0 failed API calls** |
+| server and worker logs | no GitHub token (`ghu_`, `ghr_`, `ghs_`), JWT, upload token, private key or fake secret in 1,701 lines |
+
+`github_app_check.py` installs the App on two repositories with a signed `installation` webhook, reads the
+setup page's API (the installation, its repositories, the projects the caller may link to), links one to the
+first project, links a third repository without the App the usual way (no installation), and turns the PR
+comment on. Then `cosmos upload` uploads the rollback fixture twice from pull request #5 with no cosmos token:
+it notices `ACTIONS_ID_TOKEN_REQUEST_URL`, sends the fake's OIDC token (merge sha) and continues with the
+upload token; between the two uploads the PR's head moves on, and the second run is still accepted and checked
+on the head its merge commit was made of. The runs carry PR 5, the PR's head branch and head sha, the bot uploader `e2e-org/evals[ci]`,
+the commit message read through the App, and `source` with the workflow run's URL; each gets a `cosmos` check
+run, completed `success` with "3 samples" and the scenario × condition table; the PR has one comment, edited
+by the second run. A `check_run.rerequested` delivery recomputes the check. Refused: a repository linked
+nowhere (403), another audience (401), a manifest of another commit (422), an upload token or another
+workflow run's OIDC token on someone else's upload (403). A merged `pull_request` pins the PR's latest CI
+run; `installation_repositories` removed and added make the link inactive and active again; `repository`
+renamed renames it. Last, someone signs in through the App (no `scope`, code exchanged, `/user` and the repo
+check with the expiring user token) and is a member of the first project through the linked repository; the
+callback after an install with user authorization lands on `/github/setup`.
+
+`smoke_stack.py` checks with or without an App: `RunSummary.source`, `ProjectDetail.github_app`, `Repo.ci`
+defaults and `PATCH /api/projects/{slug}/repos` (partial, unknown key, non-boolean, unknown repo, below
+admin), the webhook's answers (unsigned, wrong signature; with the secret: queued, duplicate, ping ignored,
+no delivery id, not JSON), the setup API's 401/404/403/422, and CI bearers (a forged OIDC JWT and a made-up
+upload token: 401 with an App, 403 without, and 401 on read endpoints). `browser_check.cjs` adds
+`/github/setup` (empty, and the installation at four sizes), links a repository to the second project from
+the setup page, creates a project from `/projects/new?repos=&installation_id=` (the server checks the
+installation), toggles a repo's PR comment option and back, finds the install hint, and follows the CI run's
+"Via" link; no setup or settings page scrolls sideways on a phone.
 
 ## v2 wave 1: projects and Inspect ingest
 
@@ -500,7 +547,9 @@ now starts with its literal and is searched separately (0.16 s for the mockrun's
   count and, if set, `COSMOS_ADMIN_WEBHOOK_URL`.
 - Projects (v2): each stale access check asks GitHub about every repo linked on the server, one request per
   distinct repo, inside the user's request (one request per user at a time does it). That is fine for a few
-  projects; the GitHub App of spec 02 replaces `repo_access` with installation lookups.
+  projects. The GitHub App (spec 02) keeps this shape: the user's App token is asked per repo (GitHub answers
+  404 for repos without the App, so those cost a request too), and a public repo adds the App's own
+  installation check, cached 10 minutes per process.
 - Share links (v2): the per-IP rate limit (`COSMOS_SHARE_RATE_PER_MINUTE`) and the once-an-hour view count
   live in each server process, so several web processes each allow the full rate and may count a visitor once
   each, and a restart forgets both. The IP is uvicorn's client address, which `cosmos serve` takes from
@@ -526,6 +575,36 @@ now starts with its literal and is searched separately (0.16 s for the mockrun's
   unfinished upload holds its share until it finishes or is removed as abandoned (`COSMOS_STALE_UPLOAD_HOURS`).
   Two uploads announced at the same moment can both pass the announce check; their blob PUTs then see the
   combined total and answer 507 if it is over.
+- GitHub App (v2): checked only against a fake GitHub (`tests/github_fake.py`, as respx routes in pytest and
+  as an HTTP server in the end-to-end run) built from GitHub's documented API: no real App registration,
+  installation, user authorization, Actions OIDC token, check run or webhook delivery has been through it.
+  Register a test App and run one workflow before switching cosmos.danhelo.com to `COSMOS_GITHUB_AUTH=app`.
+- GitHub App (v2): the installation-token, JWKS and "is the App installed" caches live in each process
+  (`web` and `worker` each fetch their own), and are lost on restart; that costs a few GitHub requests, not
+  correctness.
+- GitHub App (v2): the user token's refresh commits inside the request that needed it (GitHub retires the old
+  refresh token, so the new pair must be stored even if the request then fails); during the repo-access
+  re-check that commit also releases the user row's lock early, so a second request of the same user can
+  start its own re-check meanwhile. Both re-checks reach the same result.
+- GitHub App (v2): a webhook delivery whose handler fails is kept with its error and handled again only when
+  GitHub redelivers it (by hand, or through the API); nothing retries it on its own. `cosmos github-sync`
+  repairs installations and repo links, not pins or check reruns.
+- GitHub App (v2): the check run of a CI upload that never finishes (the workflow stopped, or the secret scan
+  refused a file) stays "in progress" until the stale-upload sweep removes the run after
+  `COSMOS_STALE_UPLOAD_HOURS` (default 24); only then is it completed as neutral.
+- GitHub App (v2): commits are shared by the uploads of a project. A CI upload writes GitHub's branch, and its
+  PR when GitHub names one, onto the commit row; a push names none, so a PR an earlier token upload claimed
+  for that commit stays on the row (and in the PR list), while the CI run itself shows GitHub's `pr: null`
+  and is never pinned for that PR.
+- GitHub App (v2): linking a private repository still takes only read access (as spec 01 says), so on a
+  repository many people may read, a read-only collaborator can link it first and decide where its CI
+  uploads go; public repositories take push access.
+- GitHub App (v2): a change of a project's health rules recomputes its runs' health (`health` jobs) but not
+  the check runs already completed on GitHub; "Re-run" on GitHub (`check_run.rerequested`) brings one up to
+  date.
+- GitHub App (v2): `docs/ci-upload.md` shows `uses: Danhelo/cosmos/action@v2` (the action is in `action/`,
+  and without a token it runs `cosmos upload --github-oidc`); until the `v2` tag is pushed, workflows use the
+  CLI step shown there.
 - Inspect ingest (v2): search leaves the agents' own conversations out (they repeat what each agent was sent,
   so every post would match once per reader); an agent's conversation is found through its transcript.
 - Inspect ingest (v2): this repository pins `inspect_ai` 0.3.263, while `inspect_swarm` needs 0.3.283 or
@@ -550,8 +629,8 @@ now starts with its literal and is searched separately (0.16 s for the mockrun's
   address and 16 KB each.
 - MCP (v2): client logos from metadata documents are not shown (the app's CSP keeps images same-origin); the
   consent page and Connected apps show an initial instead.
-- Run health (v2): the GitHub check run is not wired yet (spec 02); `cosmos.health.check_summary` is the seam
-  it calls. The MCP tools `get_health` and `compare_runs` call `cosmos.health.comparison`.
+- Run health (v2): the GitHub check run (spec 02) and its PR comment show `cosmos.health.check_summary`; the
+  MCP tools `get_health` and `compare_runs` call `cosmos.health.comparison`.
 - Run health (v2): runs parsed before `0009_health` have no `facets.scorers`, so a declared scorer that left
   no score at all is flagged only after `cosmos reindex`; `cosmos health --all` fills in everything else.
 - Run health (v2): a comparison with fewer than 3 samples on either side turns a `fail` rule into a notice,
@@ -565,10 +644,10 @@ now starts with its literal and is searched separately (0.16 s for the mockrun's
 - Run health (v2): the baseline goes by each run's own branch (its manifest's), but `RunSummary.branch` (a v1
   shape) still prefers its commit's, which is the branch of the first run uploaded at that sha; two runs at
   one sha from different branches show the same branch in the runs list.
-- Feedback (v2): GitHub issues need spec 02's GitHub App. Until its `create_issue` and the check that the App
-  is installed on the repo are installed with `cosmos.feedback.set_issue_creator`, forwarding is off whatever
-  `COSMOS_FEEDBACK_REPO` says (the inbox hides the button and `/issue` answers 409); the tests use a fake
-  creator, and no issue has been opened on GitHub.
+- Feedback (v2): GitHub issues go through spec 02's GitHub App (`create_app` installs its `create_issue` and
+  `can_open_issues`); they were opened against the fake GitHub only (`tests/github_fake.py`), never on GitHub.
+  The availability check does not see whether the installation has the Issues permission: without it the
+  button shows and the attempt answers 502.
 - Feedback (v2): an issue hides project slugs found in error texts by the list of projects, so a slug of a
   project that no longer exists stays in an error message (paths and queries that name a project are hidden
   whatever the name), and a slug that is also a common word (`default`, `main`) is hidden in error texts
@@ -589,8 +668,8 @@ now starts with its literal and is searched separately (0.16 s for the mockrun's
 - Distribution (v2): the GitHub App manifest flow is tested against a fake GitHub only. On real GitHub,
   `request_oauth_on_install` makes GitHub ignore the manifest's `setup_url` (it sends the user through OAuth
   to the callback URL instead), so the installation lands on `/auth/callback` with an `installation_id` and no
-  state. The callback forwards that to `/setup?github_app=installed` (tested with the shape GitHub documents,
-  not against GitHub); linking the installed repositories to projects waits for spec 02's `/github/setup`.
+  state. The callback forwards that to spec 02's `/github/setup?installation_id=&setup_action=` (tested with
+  the shape GitHub documents, not against GitHub), which links the installed repositories to projects.
 - Distribution (v2): the release workflow's `build` job (the web app copied into the wheel) has not run on
   GitHub; the same `uv build` with a stand-in `src/cosmos/web` was checked locally, and the wheel and sdist
   both carried `cosmos/web`.
@@ -627,4 +706,14 @@ NODE_PATH=$(npm root -g) PLAYWRIGHT_BROWSERS_PATH=/opt/pw-browsers \
 
 # 6
 docker stats --no-stream && (cd deploy && docker compose down -v)
+
+# 7: the GitHub App against the fake GitHub (on the host: Postgres, then serve and worker in this shell)
+uv run python tests/github_fake.py --port 9100 --state /tmp/fake-github &
+source /tmp/fake-github/env   # COSMOS_GITHUB_*, COSMOS_OIDC_ISSUER; with COSMOS_DEV_LOGIN=true and a SECRET_KEY
+uv run cosmos migrate && (uv run cosmos serve --port 8000 &) && (uv run cosmos worker &)
+# upload the fixtures as in 4, then
+uv run python scripts/github_app_check.py --url http://localhost:8000 --fake http://127.0.0.1:9100
+uv run python scripts/smoke_stack.py --url http://localhost:8000   # signs webhooks with the sourced secret
+BROWSER_CHECK_INSTALLATION=77 NODE_PATH=$(npm root -g) PLAYWRIGHT_BROWSERS_PATH=/opt/pw-browsers \
+  node scripts/browser_check.cjs --url http://localhost:8000 --out screens
 ```

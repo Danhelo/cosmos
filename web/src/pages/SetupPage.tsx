@@ -17,8 +17,10 @@ const STATUS_LABEL: Record<StepStatus, string> = { done: "Done", todo: "To do", 
 
 /** What GitHub's redirect back from the App manifest flow means (`?github_app=`). */
 const APP_OUTCOME: Record<string, { ok: boolean; text: string }> = {
-  created: { ok: true, text: "GitHub created the App and cosmos stored its keys. Install it on your repositories, then sign in with it." },
-  installed: { ok: true, text: "GitHub installed the App on the repositories you chose." },
+  created: {
+    ok: true,
+    text: "GitHub created the App and cosmos stored its keys. Install it on your repositories (GitHub then sends you to the page that links them to a project), then sign in with it.",
+  },
   denied: { ok: false, text: "GitHub came back to a browser that may no longer run the setup. Enter the setup code again, or sign in as a site admin." },
   expired: {
     ok: false,
@@ -189,11 +191,16 @@ function GithubAppStep({ state, onState }: { state: SetupState; onState: (s: Set
       ) : null}
       {app.source === "environment" ? (
         <p>
-          Sign-in uses the GitHub app set by <code>COSMOS_GITHUB_CLIENT_ID</code>. Environment variables always win over an App registered here.
+          Sign-in uses the GitHub app set by <code>COSMOS_GITHUB_CLIENT_ID</code> (or <code>COSMOS_GITHUB_APP_ID</code>). Environment variables always win
+          over an App registered here.
         </p>
       ) : app.source === "setup" ? (
         <>
           <p>People sign in with this GitHub App, and CI uploads can use it instead of tokens once it is installed on a repository.</p>
+          <p className="small muted">
+            After an installation GitHub sends you to the <Link to="/github/setup">GitHub App setup page</Link>, which links the installed repositories to a
+            project or starts a new one with them.
+          </p>
           <AppFacts app={app} />
           <div className="form-actions">
             {app.install_url ? (

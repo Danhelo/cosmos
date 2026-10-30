@@ -6048,3 +6048,80 @@ a.chip:hover {
     max-width: none;
   }
 }
+
+/* ------------------------------------------------------------------ GitHub App */
+
+.head-sub {
+  margin: 4px 0 0;
+}
+.setup-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.setup-body > .notice {
+  margin: 0;
+}
+.setup-all {
+  margin: 0 0 8px;
+}
+.setup-repo input[type="checkbox"] {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+}
+.setup-repo .repo-name label {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.setup-repo.is-linked .repo-name label,
+.setup-repo input:disabled ~ .repo-name label {
+  cursor: default;
+}
+.setup-repo input:disabled ~ .repo-name label {
+  color: var(--text-2);
+}
+.setup-cap {
+  margin: 0 0 8px;
+}
+.setup-choices {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+.setup-choices .panel p {
+  margin: 0 0 10px;
+}
+.repo-ci,
+.repo-hint {
+  flex-basis: 100%;
+  margin: 0;
+  padding-left: 26px;
+}
+.repo-ci fieldset {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+.repo-ci .check {
+  font-size: 12.5px;
+  color: var(--text-2);
+}
+.repo-ci fieldset:disabled .check {
+  cursor: default;
+}
+@media (max-width: 720px) {
+  .setup-choices {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .repo-ci,
+  .repo-hint {
+    padding-left: 0;
+  }
+}

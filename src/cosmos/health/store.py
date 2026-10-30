@@ -391,18 +391,13 @@ def comparison(db: Session, head: Run, base: Run | None = None) -> tuple[Run | N
 # --- check runs (docs/specs/02-github-app.md "Check runs and PR comments") ----------------------
 
 
-def _md(text: Any) -> str:
-    """Text for a Markdown table cell or line: no markup, no table breaks."""
-    value = re.sub(r"\s+", " ", str(text)).strip()
-    return re.sub(r"([\\`*_{}\[\]<>|#!~])", r"\\\1", value)
-
-
 def _code(text: Any) -> str:
     """Text as a Markdown code span in a table cell: fenced by more backticks than it holds in a row, and
-    its pipes escaped, so it can end neither the span nor the cell."""
+    its pipes escaped, so it can end neither the span nor the cell. Names from the logs go out this way, so
+    they cannot mention people, link or embed anything (in the PR comment as well)."""
     value = re.sub(r"\s+", " ", str(text)).strip().replace("|", "\\|")
     fence = "`" * (max(map(len, re.findall(r"`+", value)), default=0) + 1)
-    pad = " " if "`" in value else ""
+    pad = " " if "`" in value or not value else ""
     return f"{fence}{pad}{value}{pad}{fence}"
 
 
@@ -427,6 +422,17 @@ def _level_counts(counts: dict[str, int]) -> str:
     return " · ".join(parts) or "clean"
 
 
+def _axes(run: Run) -> tuple[str, str]:
+    """The column names of a run's cells: scenario × condition, or task × model for Inspect layouts."""
+    layout = (run.summary or {}).get("layout", "mae")
+    return ("Scenario", "Condition") if layout == "mae" else ("Task", "Model")
+
+
+def _fenced(text: str) -> str:
+    fence = "`" * max(3, max((len(run) for run in re.findall(r"`+", text)), default=0) + 1)
+    return f"{fence}text\n{text}\n{fence}"
+
+
 def _cells_table(db: Session, run: Run) -> list[str]:
     rows = db.execute(
         select(Sample.scenario, Sample.condition, Sample.health["level"].astext)
@@ -436,13 +442,14 @@ def _cells_table(db: Session, run: Run) -> list[str]:
     cells: dict[tuple[str, str], Counter[str]] = defaultdict(Counter)
     for scenario, condition, level in rows:
         cells[(scenario, condition)][level or "clean"] += 1
+    rows, cols = _axes(run)
     lines = [
-        "| Scenario | Condition | Samples | Clean | Notice | Dirty |",
+        f"| {rows} | {cols} | Samples | Clean | Notice | Dirty |",
         "| --- | --- | ---: | ---: | ---: | ---: |",
     ]
     for (scenario, condition), counts in list(cells.items())[:MAX_SUMMARY_ROWS]:
         lines.append(
-            f"| {_md(scenario)} | {_md(condition)} | {sum(counts.values())} | {counts['clean']} | "
+            f"| {_code(scenario)} | {_code(condition)} | {sum(counts.values())} | {counts['clean']} | "
             f"{counts['notice']} | {counts['dirty']} |"
         )
     if len(cells) > MAX_SUMMARY_ROWS:
@@ -464,17 +471,18 @@ def _flags_lines(health: dict[str, Any]) -> list[str]:
     return lines
 
 
-def _regression_lines(regressions: list[dict[str, Any]]) -> list[str]:
+def _regression_lines(run: Run, regressions: list[dict[str, Any]]) -> list[str]:
     if not regressions:
         return ["No regressions."]
+    rows, cols = _axes(run)
     lines = [
-        "| Level | Scenario | Condition | Metric | Base | Head | Δ | n |",
+        f"| Level | {rows} | {cols} | Metric | Base | Head | Δ | n |",
         "| --- | --- | --- | --- | ---: | ---: | ---: | --- |",
     ]
     for r in regressions[:MAX_SUMMARY_ROWS]:
         n = r.get("n") or {}
         lines.append(
-            f"| {r['level']} | {_md(r['scenario'])} | {_md(r['condition'])} | {_code(r['metric'])} | "
+            f"| {r['level']} | {_code(r['scenario'])} | {_code(r['condition'])} | {_code(r['metric'])} | "
             f"{_num(r['base'])} | {_num(r['head'])} | {_num(r['delta'], signed=True)} | "
             f"{n.get('base', '?')} → {n.get('head', '?')} |"
         )
@@ -484,23 +492,31 @@ def _regression_lines(regressions: list[dict[str, Any]]) -> list[str]:
 
 
 def check_summary(db: Session, run: Run, *, settings: Settings | None = None) -> dict[str, str]:
-    """What the GitHub App's `cosmos` check run says about a run: `{title, summary_markdown, conclusion}`.
+    """What the GitHub App's `cosmos` check run says about a run: `{title, title_markdown, summary_markdown,
+    conclusion}` (`cosmos.github_app.checks.summarize` sends it).
 
-    Title like "18 samples · clean" or "2 regressions vs main"; conclusion `failure` when the run failed to
-    parse or a `fail` regression rule fires against the baseline, `neutral` for notices (a regression
-    notice, or samples that are not clean), else `success`. With `settings`, the summary links the run and
-    the comparison. Reads only the run's own project.
+    Title like "18 samples · clean" or "2 regressions vs main" (plain text, as GitHub shows a check run's
+    title; `title_markdown` is the same with the base branch as a code span, for the PR comment); conclusion
+    `failure` when the run failed to parse or a `fail` regression rule fires against the baseline, `neutral`
+    for notices (a regression notice, or samples that are not clean), else `success`. With `settings`, the
+    summary links the run and the comparison. Reads only the run's own project.
     """
     link = settings.run_url(run.slug) if settings is not None else None
     if run.status == "failed":
-        error = (run.error or "no details recorded").strip().splitlines()[0][:500]
-        lines = [f"cosmos could not parse this run: {_md(error)}"]
+        error = ((run.error or "").strip().splitlines() or ["no details recorded"])[0][:500]
+        lines = [f"cosmos could not parse this run:\n\n{_fenced(error)}"]
         if link:
             lines.append(f"\n[Open the run]({link})")
-        return {"title": "parse failed", "summary_markdown": "\n".join(lines), "conclusion": "failure"}
+        return {
+            "title": "parse failed",
+            "title_markdown": "parse failed",
+            "summary_markdown": "\n".join(lines),
+            "conclusion": "failure",
+        }
     if run.status != "ready":
         return {
             "title": f"run {run.status}",
+            "title_markdown": f"run {run.status}",
             "summary_markdown": f"The run is still {run.status}.",
             "conclusion": "neutral",
         }
@@ -512,9 +528,11 @@ def check_summary(db: Session, run: Run, *, settings: Settings | None = None) ->
     result = compare_runs(db, run, base) if base is not None else None
     regressions = (result or {}).get("regressions") or []
     if regressions:
-        title = f"{_plural(len(regressions), 'regression')} vs {_base_label(base)}"  # type: ignore[arg-type]
+        label = _base_label(base)  # type: ignore[arg-type]
+        title = f"{_plural(len(regressions), 'regression')} vs {label}"
+        title_markdown = f"{_plural(len(regressions), 'regression')} vs {_code(label)}"
     else:
-        title = f"{_plural(total, 'sample')} · {_level_counts(counts)}"
+        title = title_markdown = f"{_plural(total, 'sample')} · {_level_counts(counts)}"
     if result is not None and result["conclusion"] == "fail":
         conclusion: CheckConclusion = "failure"
     elif (result is not None and result["conclusion"] == "notice") or health.get("level", "clean") != "clean":
@@ -544,9 +562,14 @@ def check_summary(db: Session, run: Run, *, settings: Settings | None = None) ->
         lines.append("No baseline: no earlier ready run of this project on its default branch shares a cell.")
     else:
         sha = base.commit.short_sha if base.commit else None
-        where = f" ({_md(_base_label(base))}{f' @ `{sha}`' if sha else ''})"
+        where = f" ({_code(_base_label(base))}{f' @ `{sha}`' if sha else ''})"
         lines.append(f"Compared with run `{base.slug}`{where}: **{result['conclusion']}**.")
-        lines += ["", *_regression_lines(regressions)]
+        lines += ["", *_regression_lines(run, regressions)]
         if link:
             lines.append(f"\n[Open the comparison]({link}/compare?base={base.slug})")
-    return {"title": title, "summary_markdown": "\n".join(lines), "conclusion": conclusion}
+    return {
+        "title": title,
+        "title_markdown": title_markdown,
+        "summary_markdown": "\n".join(lines),
+        "conclusion": conclusion,
+    }
