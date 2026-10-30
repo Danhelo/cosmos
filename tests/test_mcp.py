@@ -32,14 +32,16 @@ from cosmos import oauth
 from cosmos.api.app import create_app
 from cosmos.config import Settings
 from cosmos.health import refresh_run_health
-from cosmos.mcp import registry
+from cosmos.mcp import registry, tools
 from cosmos.mcp.server import INSTRUCTIONS
-from cosmos.models import ApiToken, Comment, Message, OAuthClient, OAuthGrant, Run, Sample, User
+from cosmos.models import ApiToken, Comment, Highlight, Message, OAuthClient, OAuthGrant, Run, Sample, User
 from cosmos.worker import run_worker
 
 FIXTURES = Path(__file__).parent / "fixtures"
 SHA = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678"
 LONG = 60_000
+WRITE_TOOLS = {"post_comment", "add_highlight"}
+"""The tools that need the cosmos:comment scope."""
 T = TypeVar("T")
 
 
@@ -374,14 +376,14 @@ def test_instructions_and_tool_list(world: World):
         assert listed.annotations is not None and listed.annotations.openWorldHint is False
         assert listed.outputSchema is not None and listed.outputSchema["type"] == "object"
         assert listed.inputSchema["additionalProperties"] is False
-        if name == "post_comment":
+        if name in WRITE_TOOLS:
             assert listed.annotations.readOnlyHint is False
             assert listed.annotations.destructiveHint is False
             assert listed.annotations.idempotentHint is False
         else:
             assert listed.annotations.readOnlyHint is True, name
     read_only, _ = grant_token(world, "anna", scope="cosmos:read")
-    assert set(tool_list(world.app, read_only)) == set(registry.TOOLS) - {"post_comment"}
+    assert set(tool_list(world.app, read_only)) == set(registry.TOOLS) - WRITE_TOOLS
 
 
 def tool_calls(world: World) -> list[tuple[str, dict[str, Any]]]:
@@ -445,6 +447,12 @@ def rollback_calls(world: World) -> list[tuple[str, dict[str, Any]]]:
             "post_comment",
             {"target_type": "run", "target_id": world.a_run, "body": "Looks fine, see branch-1."},
         ),
+        (
+            "add_highlight",
+            {"sample": world.a_sample, "branch": "branch-0", "seq_from": 0, "tags": ["auditor-leak"]},
+        ),
+        ("list_highlights", {}),
+        ("list_highlights", {"run": world.a_run, "confirmed": "any", "tag": "auditor-leak"}),
     ]
 
 
@@ -466,7 +474,7 @@ def test_every_tool_on_the_fixtures(world: World):
         assert (
             "url" in body
             or "items" in body
-            or name in ("get_sample", "get_run", "get_message", "post_comment")
+            or name in ("get_sample", "get_run", "get_message", "post_comment", "add_highlight")
         )
 
 
@@ -802,6 +810,10 @@ def b_calls(world: World) -> list[tuple[str, dict[str, Any]]]:
         ("compare_runs", {"head": run}),
         ("compare_runs", {"head": world.a_run, "base": run}),
         ("post_comment", {"target_type": "sample", "target_id": str(b), "body": "hello"}),
+        ("add_highlight", {"sample": b, "branch": "branch-0", "seq_from": 0, "note": "hello"}),
+        ("list_highlights", {"project": "beta"}),
+        ("list_highlights", {"run": run}),
+        ("list_highlights", {"sample": b}),
     ]
 
 
@@ -829,6 +841,7 @@ def test_project_isolation_through_every_tool(world: World, who: str):
     assert {h["project"] for h in found["search"]["items"]} == {"default"}
     with Session(world.engine) as db:
         assert db.scalar(select(Comment).where(Comment.body == "hello")) is None
+        assert db.scalar(select(Highlight).where(Highlight.note == "hello")) is None
 
 
 def test_bert_sees_only_b(world: World):
@@ -1076,6 +1089,104 @@ def test_post_comment_is_rate_limited_per_api_token(world: World):
     limited = call(world.app, busy, "post_comment", target_type="run", target_id=world.a_run, body="31st")
     assert "429" in error(limited)
     ok(call(world.app, world.anna_token, "post_comment", target_type="run", target_id=world.a_run, body="ok"))
+
+
+# --- highlights -----------------------------------------------------------------------------
+
+
+def test_add_highlight_proposes_and_list_highlights_lists(world: World):
+    """`add_highlight` (cosmos:comment) proposes a highlight named by the app, which a person confirms in the
+    web app; `list_highlights` (read-only) lists the board, and the proposals with `confirmed` (SPEC "v2:
+    Researcher experience")."""
+    read_only, _ = grant_token(world, "anna", scope="cosmos:read")
+    refused = call(
+        world.app, read_only, "add_highlight", sample=world.a_sample, branch="branch-0", seq_from=0
+    )
+    assert "needs the cosmos:comment scope" in error(refused)
+
+    token, _ = grant_token(world, "anna", name="Codex")
+    secret = "ghp_" + "A1b2C3d4E5" * 3 + "abcdef"
+    leaked = error(
+        call(
+            world.app,
+            token,
+            "add_highlight",
+            sample=world.a_sample,
+            branch="branch-0",
+            seq_from=0,
+            note=secret,
+        )
+    )
+    assert "422" in leaked and "secret" in leaked and secret not in leaked
+    past = call(
+        world.app, token, "add_highlight", sample=world.a_sample, branch="branch-0", seq_from=2**31 - 1
+    )
+    assert "422" in error(past)
+    elsewhere = call(world.app, token, "add_highlight", sample=world.b_sample, branch="branch-0", seq_from=0)
+    assert "not found" in error(elsewhere)
+
+    made = ok(
+        call(
+            world.app,
+            token,
+            "add_highlight",
+            sample=world.a_sample,
+            branch="branch-0",
+            seq_from=0,
+            seq_to=1,
+            tags=["#Realism-Break"],
+            note="the auditor shows its hand",
+        )
+    )["highlight"]
+    assert made["confirmed"] is False and made["via"] == "Codex" and made["author"]["login"] == "anna"
+    assert made["tags"] == ["realism-break"] and (made["seq_from"], made["seq_to"]) == (0, 1)
+    assert made["url"].endswith("#msg-0") and made["project"] == "default"
+
+    def ids(token: str, **arguments: Any) -> set[int]:
+        return {h["id"] for h in ok(call(world.app, token, "list_highlights", **arguments))["items"]}
+
+    assert made["id"] not in ids(token, tag="realism-break")  # the board counts confirmed ones only
+    assert made["id"] in ids(token, tag="realism-break", confirmed="false")
+    assert made["id"] in ids(world.anna_token, sample=world.a_sample, confirmed="any")
+    assert made["id"] not in ids(world.bert_token, confirmed="any")  # another project's member
+    assert "not found" in error(call(world.app, world.bert_token, "list_highlights", run=world.a_run))
+    confirmed = world.anna.post(f"/api/highlights/{made['id']}/confirm")
+    assert confirmed.status_code == 200, confirmed.text
+    assert made["id"] in ids(token, tag="realism-break", q="shows its hand")
+
+
+def test_add_highlight_is_rate_limited(world: World):
+    token, _ = grant_token(world, "anna", name="Eager agent")
+    with Session(world.engine) as db:
+        user_id = db.scalar(select(User.id).where(User.login == "anna"))
+        sample = db.get(Sample, world.a_sample)
+        assert user_id is not None and sample is not None
+        run = db.get(Run, sample.run_id)
+        assert run is not None
+        db.add_all(
+            Highlight(
+                project_id=run.project_id,
+                run_id=run.id,
+                sample_id=sample.id,
+                branch_key="branch-0",
+                seq_from=0,
+                seq_to=0,
+                quote=f"quote {i}",
+                author_id=user_id,
+                via="Eager agent",
+            )
+            for i in range(tools.HIGHLIGHTS_PER_HOUR)
+        )
+        db.commit()
+    try:
+        limited = call(
+            world.app, token, "add_highlight", sample=world.a_sample, branch="branch-0", seq_from=0
+        )
+        assert "429" in error(limited)
+    finally:
+        with Session(world.engine) as db:
+            db.execute(delete(Highlight).where(Highlight.via == "Eager agent"))
+            db.commit()
 
 
 # --- prompts --------------------------------------------------------------------------------

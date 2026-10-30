@@ -47,7 +47,7 @@ export function ConnectAgentPage() {
       </div>
       <p className="muted">
         Add cosmos to the agent you already use. It signs in as you and sees exactly the projects you can open: runs, transcripts, branch diffs, interventions, search and
-        comments. If you allow it, it can also post comments in your name, marked with the app's name.
+        comments. If you allow it, it can also post comments and propose highlights in your name, marked with the app's name.
       </p>
       <section className="panel connect-url" aria-labelledby="mcp-url-label">
         <span id="mcp-url-label" className="field-label">

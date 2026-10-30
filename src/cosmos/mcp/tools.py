@@ -14,6 +14,7 @@ from typing import Any
 
 from sqlalchemy import func, select
 
+from cosmos import highlights
 from cosmos.api import comments as comments_api
 from cosmos.api import interventions as interventions_api
 from cosmos.api import runs as runs_api
@@ -62,7 +63,7 @@ from cosmos.mcp.registry import (
     size,
     tool,
 )
-from cosmos.models import Branch, Comment, Message, Run, Sample
+from cosmos.models import Branch, Comment, Highlight, Message, Run, Sample
 from cosmos.oauth import COMMENT
 from cosmos.scan import scan_text
 
@@ -72,6 +73,8 @@ UNTRUSTED = (
 )
 COMMENTS_PER_HOUR = 30
 """Comments one connection (an OAuth grant, or an API token) may post an hour."""
+HIGHLIGHTS_PER_HOUR = 60
+"""Highlights one user may propose an hour through MCP clients (each waits for a person to confirm it)."""
 MESSAGE_CHUNK = 20_000
 """Characters of one message `get_message` returns per call."""
 
@@ -237,6 +240,38 @@ COMMENT_OUT = obj(
     body=STR,
     created_at=STR,
     edited_at=nullable(STR),
+    url=URL,
+)
+
+HIGHLIGHT_OUT = obj(
+    "id",
+    "quote",
+    "confirmed",
+    "url",
+    id=INT,
+    project=STR,
+    run_slug=STR,
+    run_name=nullable(STR),
+    sample_id=INT,
+    scenario=STR,
+    condition=STR,
+    epoch=INT,
+    branch_key=STR,
+    seq_from=INT,
+    seq_to=INT,
+    kind=STR,
+    agent=nullable(STR),
+    quote=STR,
+    quote_start=nullable(INT),
+    quote_end=nullable(INT),
+    tags=arr(STR),
+    note=STR,
+    author=obj("login", kind=STR, login=STR, avatar_url=nullable(STR)),
+    via=nullable(STR),
+    confirmed=BOOL,
+    confirmed_by=nullable(STR),
+    created_at=STR,
+    updated_at=STR,
     url=URL,
 )
 
@@ -1448,3 +1483,141 @@ def post_comment(ctx: ToolContext, target_type: str, target_id: str, body: str) 
         api_token_id=ctx.api_token_id,
     )
     return {"comment": {**comment, "url": _comment_url(ctx, comment)}}
+
+
+@tool(
+    "list_highlights",
+    title="List highlights",
+    description="Highlights: quotes from transcripts that people (and agents, once a person confirms them) "
+    "saved with tags and a note, newest first. Filter by project, run, sample, tag, author, scenario, "
+    "condition or words in the quote or note. `confirmed` false lists the proposals still waiting for a "
+    "person, any lists both. " + UNTRUSTED,
+    params={
+        "project": PROJECT,
+        "run": RUN,
+        "sample": SAMPLE,
+        "branch": BRANCH,
+        "tag": param(STR, "Only highlights with this tag (e.g. auditor-leak).", maxLength=41),
+        "author": param(STR, "Only highlights by this person's GitHub login.", maxLength=100),
+        "scenario": param(STR, "Only highlights in samples of this scenario.", maxLength=200),
+        "condition": param(STR, "Only highlights in samples of this condition.", maxLength=200),
+        "q": param(STR, "Words in the quote or the note.", maxLength=200),
+        "confirmed": param(
+            {"type": "string", "enum": ["true", "false", "any"]},
+            "true (default): what counts on the board; false: proposals waiting for a person; any: both.",
+        ),
+        "limit": _limit(100, 50),
+        "cursor": CURSOR,
+    },
+    output=_list_of(HIGHLIGHT_OUT),
+)
+def list_highlights(
+    ctx: ToolContext,
+    project: str | None = None,
+    run: str | None = None,
+    sample: int | str | None = None,
+    branch: str | None = None,
+    tag: str | None = None,
+    author: str | None = None,
+    scenario: str | None = None,
+    condition: str | None = None,
+    q: str | None = None,
+    confirmed: str = "true",
+    limit: int = 50,
+    cursor: str | None = None,
+) -> Paged:
+    offset = decode_cursor("list_highlights", cursor).get("o", 0)
+    sample_id = _sample_id(sample) if sample is not None else None
+    # a run or sample outside the caller's projects is "not found", as in every other tool
+    if run:
+        get_run(ctx.db, run, ctx.caller)
+    if sample_id is not None:
+        get_sample(ctx.db, sample_id, ctx.caller)
+    filters = highlights.HighlightFilters(
+        project=project or None,
+        run=run or None,
+        sample=sample_id,
+        branch=branch or None,
+        tag=tag or None,
+        author=author or None,
+        scenario=scenario or None,
+        condition=condition or None,
+        q=q or None,
+        confirmed=confirmed,  # type: ignore[arg-type]
+    )
+    rows, total = highlights.list_highlights(ctx.db, ctx.caller, filters, limit=limit, offset=offset)
+    handles = highlights.agent_handles(
+        ctx.db, {r.highlight.author_agent_id for r in rows if r.highlight.author_agent_id}
+    )
+    items = [highlights.highlight_json(r, ctx.settings, handles) for r in rows]
+    return Paged({"items": items, "total": total}, offset_cursor("list_highlights", offset, total))
+
+
+@tool(
+    "add_highlight",
+    title="Propose a highlight",
+    description="Propose a highlight: a quote from messages seq_from..seq_to of a branch, with tags and a note, "
+    "for the project's highlights board. It shows as proposed by you through this app and counts on the board "
+    "once a person confirms it. Without `quote`, it quotes the start of message seq_from. Tags are lower-case "
+    "words like auditor-leak (see list_highlights for the ones in use). Text that looks like a secret is "
+    f"refused. At most {HIGHLIGHTS_PER_HOUR} highlights an hour.",
+    params={
+        "sample": SAMPLE,
+        "branch": BRANCH,
+        "seq_from": param(NUMBER, "The first message (its seq, as in #msg-<seq> links)."),
+        "seq_to": param(NUMBER, "The last message, for a highlight over several (default: seq_from)."),
+        "quote": param(
+            STR, "The words to quote, from message seq_from.", minLength=1, maxLength=highlights.MAX_QUOTE
+        ),
+        "tags": param(
+            arr({**STR, "minLength": 1, "maxLength": 41}),
+            f"Up to {highlights.MAX_TAGS} tags.",
+            maxItems=highlights.MAX_TAGS,
+        ),
+        "note": param(STR, "Why it matters, plain text.", maxLength=highlights.MAX_NOTE),
+    },
+    required=("sample", "branch", "seq_from"),
+    output=obj("highlight", highlight=HIGHLIGHT_OUT),
+    scope=COMMENT,
+    read_only=False,
+    destructive=False,
+    idempotent=False,
+)
+def add_highlight(
+    ctx: ToolContext,
+    sample: int | str,
+    branch: str,
+    seq_from: int,
+    seq_to: int | None = None,
+    quote: str | None = None,
+    tags: list[str] | None = None,
+    note: str = "",
+) -> dict[str, Any]:
+    recent = ctx.db.scalar(
+        select(func.count())
+        .select_from(Highlight)
+        .where(
+            Highlight.author_id == ctx.caller.user.id,
+            Highlight.via.is_not(None),
+            Highlight.created_at > utcnow() - timedelta(hours=1),
+        )
+    )
+    if (recent or 0) >= HIGHLIGHTS_PER_HOUR:
+        raise ToolError(f"highlight refused (429): at most {HIGHLIGHTS_PER_HOUR} highlights an hour")
+    row = highlights.create_highlight(
+        ctx.db,
+        ctx.caller,
+        sample_id=_sample_id(sample),
+        branch_key=branch,
+        seq_from=seq_from,
+        seq_to=seq_to,
+        quote=quote,
+        tags=tags or (),
+        note=note,
+        # a proposal: it waits for a person to confirm it, named by the app that made it
+        via=ctx.via or "MCP",
+        store=ctx.store,
+        max_log_bytes=ctx.settings.max_log_bytes,
+    )
+    found = highlights.row_for(ctx.db, ctx.caller, row)
+    return {"highlight": highlights.highlight_json(found, ctx.settings)}

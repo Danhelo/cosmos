@@ -50,7 +50,7 @@ log = logging.getLogger(__name__)
 READ, COMMENT, OFFLINE = "cosmos:read", "cosmos:comment", "offline_access"
 SCOPES = {
     READ: "Read the runs, samples, transcripts and comments of your projects",
-    COMMENT: "Post comments in your name",
+    COMMENT: "Post comments and propose highlights in your name",
     OFFLINE: "Stay connected (a refresh token) until you revoke it",
 }
 """Every scope, in display order."""

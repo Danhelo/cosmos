@@ -636,7 +636,7 @@ export function consentDetails(): ConsentDetails {
     loopback_only: true,
     scopes: [
       { name: "cosmos:read", description: "Read the runs, samples, transcripts and comments of your projects" },
-      { name: "cosmos:comment", description: "Post comments in your name" },
+      { name: "cosmos:comment", description: "Post comments and propose highlights in your name" },
       { name: "offline_access", description: "Stay connected (a refresh token) until you revoke it" },
     ],
     projects: me().projects,
