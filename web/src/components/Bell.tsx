@@ -4,19 +4,40 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { api, type AppNotification, type NotificationPage } from "../api";
-import { useDismiss } from "../hooks";
+import { useDismiss, useMe } from "../hooks";
 import { timeAgo } from "../lib/format";
 import { countLabel, describe } from "../lib/notifications";
+import { adminAttention } from "../lib/shell";
+import { Icon } from "./ui";
 
 const POLL_MS = 60_000;
 const SHOWN = 8;
 
 export function BellIcon() {
+  return <Icon name="bell" className="bell-icon" />;
+}
+
+/** For site admins, the top of the bell: what waits in site admin (from `/api/me`, so nothing is fetched). */
+function NeedsAttention() {
+  const attention = adminAttention(useMe());
+  if (!attention.total) return null;
   return (
-    <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" className="bell-icon">
-      <path d="M8 2.2a3.8 3.8 0 0 0-3.8 3.8v2.4L3 10.6v.9h10v-.9l-1.2-2.2V6A3.8 3.8 0 0 0 8 2.2z" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" />
-      <path d="M6.5 13.2a1.6 1.6 0 0 0 3 0" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
-    </svg>
+    <div className="bell-attention" role="group" aria-label="Needs attention">
+      <span className="bell-attention-label">Needs attention</span>
+      <span className="bell-attention-links">
+        {attention.requests ? (
+          <Link to="/admin/projects">
+            {attention.requests} project request{attention.requests === 1 ? "" : "s"}
+          </Link>
+        ) : null}
+        {attention.requests && attention.reports ? <span aria-hidden="true"> · </span> : null}
+        {attention.reports ? (
+          <Link to="/admin/feedback">
+            {attention.reports} new report{attention.reports === 1 ? "" : "s"}
+          </Link>
+        ) : null}
+      </span>
+    </div>
   );
 }
 
@@ -104,6 +125,7 @@ export function Bell() {
         ) : null}
       </summary>
       <div className="menu bell-menu">
+        <NeedsAttention />
         <div className="bell-head">
           <strong>Notifications</strong>
           {unread ? (
@@ -135,7 +157,8 @@ export function Bell() {
           <Link to="/inbox">
             {page && page.total > page.items.length ? `See all ${page.total}` : "Open the inbox"}
           </Link>
-          <Link to="/settings/notifications" className="muted">
+          <Link to="/settings/notifications" className="bell-settings">
+            <Icon name="gear" size={14} />
             Settings
           </Link>
         </div>

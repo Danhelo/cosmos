@@ -1,33 +1,24 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
-import { NavLink, useNavigate, useParams } from "react-router-dom";
+import { useEffect, useState, type FormEvent } from "react";
+import { useNavigate, useParams } from "react-router-dom";
 import { api, type GridKey, type GridSettings, type ProjectDetail, type ProjectMember, type ProjectRepo, type ProjectTag, type RepoCI, type Role, type TagColor } from "../api";
 import { forgetProjectTags, TagChip } from "../components/Highlights";
 import { Feedback, ReadOnly, useAction } from "../components/Forms";
 import { ProjectAvatar, RepoIcon, RoleBadge, UsageBar } from "../components/Projects";
 import { LiveLinks } from "../components/ShareButton";
+import { ShellFrame } from "../components/Shells";
 import { Async, Empty } from "../components/States";
+import { PageHeader } from "../components/ui";
 import { useAsync, useDocumentTitle, useMe, useReloadMe } from "../hooks";
 import { GRID_KEYS, gridLabel } from "../lib/adapters";
 import { formatBytes, formatDate, plural, timeAgo } from "../lib/format";
 import { CI_OPTIONS } from "../lib/github";
 import { normalizeTag } from "../lib/highlights";
 import { bytesToGb, gbToBytes, hasRole, isSiteAdmin, normalizeRepo, projectPath, ROLES } from "../lib/projects";
+import { SETTINGS_SECTIONS, settingsPath, settingsSections, settingsTab } from "../lib/shell";
 import { AgentsTab } from "./ProjectAgentsTab";
 import { HealthRulesTab } from "./settings/HealthRulesTab";
 
 const WEBHOOK = /^https:\/\/[^\s/@]+\/\S*$/;
-
-const TABS = [
-  { id: "general", label: "General" },
-  { id: "repos", label: "Repositories" },
-  { id: "members", label: "Members" },
-  { id: "tags", label: "Tags" },
-  { id: "storage", label: "Storage" },
-  { id: "health", label: "Health rules" },
-  { id: "sharing", label: "Sharing" },
-  { id: "agents", label: "Agents" },
-] as const;
-type Tab = (typeof TABS)[number]["id"];
 
 // --- general --------------------------------------------------------------------------------
 
@@ -787,49 +778,35 @@ function SharingTab({ project, admin, onSaved }: { project: ProjectDetail; admin
 
 // --- page -----------------------------------------------------------------------------------
 
-/** On phones the tabs scroll sideways: bring the active one into view, without scrolling the page. */
-function revealActiveTab(nav: HTMLElement | null) {
-  const active = nav?.querySelector<HTMLElement>(".active");
-  if (!nav || !active) return;
-  const box = nav.getBoundingClientRect();
-  const tab = active.getBoundingClientRect();
-  if (tab.right > box.right) nav.scrollLeft += tab.right - box.right + 16;
-  else if (tab.left < box.left) nav.scrollLeft -= box.left - tab.left + 16;
-}
-
+/** `/p/<slug>/settings[/<section>]`: the project settings shell, its sections in four groups. */
 export function ProjectSettingsPage() {
   const { project: slug = "", tab: wanted } = useParams();
-  const tab: Tab = TABS.some((t) => t.id === wanted) ? (wanted as Tab) : "general";
+  const tab = settingsTab(wanted);
   const project = useAsync(() => api.project(slug), [slug]);
-  const tabs = useRef<HTMLElement>(null);
-  useEffect(() => revealActiveTab(tabs.current), [tab, project.data]);
-  useDocumentTitle(`Settings · ${project.data?.name ?? slug}`);
+  const name = project.data?.name ?? slug;
+  const section = SETTINGS_SECTIONS.find((s) => s.id === tab)!;
+  const crumbs = [
+    { label: name, to: projectPath(slug) },
+    { label: "Settings", to: settingsPath(slug, "general") },
+  ];
+  useDocumentTitle(section.label, crumbs);
   return (
-    <div className="page page-narrow">
+    <ShellFrame
+      label="Project settings"
+      sections={settingsSections(slug, { repos: project.data?.repos.length })}
+      head={
+        <>
+          <ProjectAvatar slug={slug} name={name} size="sm" />
+          <span>{name}</span>
+        </>
+      }
+    >
       <Async state={project} rows={6}>
         {(p) => {
           const admin = hasRole(p.role, "admin");
           return (
             <>
-              <div className="page-head">
-                <div className="project-title">
-                  <ProjectAvatar slug={p.slug} name={p.name} size="lg" />
-                  <div>
-                    <p className="crumbs">{p.name}</p>
-                    <h1>
-                      Settings <RoleBadge role={p.role} />
-                    </h1>
-                  </div>
-                </div>
-              </div>
-              <nav className="tabs" aria-label="Settings sections" ref={tabs}>
-                {TABS.map((t) => (
-                  <NavLink key={t.id} to={projectPath(p.slug, t.id === "general" ? "/settings" : `/settings/${t.id}`)} end className={({ isActive }) => (isActive || (t.id === "general" && tab === "general") ? "active" : "")}>
-                    {t.label}
-                    {t.id === "repos" ? <span className="tab-count">{p.repos.length}</span> : null}
-                  </NavLink>
-                ))}
-              </nav>
+              <PageHeader crumbs={[...crumbs, { label: section.label }]} title={section.label} badges={<RoleBadge role={p.role} />} />
               <div className="settings-body">
                 {tab === "general" ? <GeneralTab key={p.slug} project={p} admin={admin} onSaved={project.reload} /> : null}
                 {tab === "repos" ? <ReposTab project={p} admin={admin} onChanged={project.reload} /> : null}
@@ -844,6 +821,6 @@ export function ProjectSettingsPage() {
           );
         }}
       </Async>
-    </div>
+    </ShellFrame>
   );
 }

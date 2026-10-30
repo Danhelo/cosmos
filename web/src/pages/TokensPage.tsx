@@ -4,12 +4,14 @@ import { api, type ApiToken } from "../api";
 import { Command } from "../components/Command";
 import { CopyButton } from "../components/CopyButton";
 import { Async, Empty } from "../components/States";
+import { PageHeader } from "../components/ui";
 import { useAsync, useCurrentProject, useDocumentTitle, useMe } from "../hooks";
 import { formatDate, timeAgo } from "../lib/format";
 import { hasRole } from "../lib/projects";
+import { ACCOUNT_CRUMB } from "../lib/shell";
 
 export function TokensPage() {
-  useDocumentTitle("API tokens");
+  useDocumentTitle("API tokens", [ACCOUNT_CRUMB]);
   const me = useMe();
   const { slug: current } = useCurrentProject();
   const tokens = useAsync(() => api.tokens(), []);
@@ -52,10 +54,8 @@ export function TokensPage() {
   };
 
   return (
-    <div className="page page-narrow">
-      <div className="page-head">
-        <h1>API tokens</h1>
-      </div>
+    <>
+      <PageHeader crumbs={[ACCOUNT_CRUMB, { label: "API tokens" }]} title="API tokens" />
       <p className="muted">
         Tokens let the <code>cosmos</code> CLI and CI upload runs. A <strong>full</strong> token can do anything you can; an <strong>upload</strong> token can only upload. A token
         bound to a project sees only that project; upload tokens are always bound to one. To use cosmos from Claude, ChatGPT, Codex or another agent, see{" "}
@@ -178,6 +178,6 @@ export function TokensPage() {
           }
         </Async>
       </section>
-    </div>
+    </>
   );
 }

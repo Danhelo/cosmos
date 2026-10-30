@@ -1,7 +1,9 @@
 import { Link, useSearchParams } from "react-router-dom";
 import { CopyButton } from "../components/CopyButton";
+import { PageHeader } from "../components/ui";
 import { useDocumentTitle } from "../hooks";
 import { clientGuides, isClientId, mcpUrl, type Snippet, type Step } from "../lib/connect";
+import { ACCOUNT_CRUMB } from "../lib/shell";
 
 function SnippetBlock({ snippet }: { snippet: Snippet }) {
   return (
@@ -30,9 +32,11 @@ function Steps({ steps, start = 1 }: { steps: Step[]; start?: number }) {
   );
 }
 
+const CRUMBS = [ACCOUNT_CRUMB, { label: "Connected apps", to: "/settings/connected-apps" }];
+
 /** `/settings/agents/connect`: how to add cosmos to each agent, with the exact text to paste. */
 export function ConnectAgentPage() {
-  useDocumentTitle("Connect an agent");
+  useDocumentTitle("Connect an agent", CRUMBS);
   const origin = window.location.origin;
   const guides = clientGuides(origin);
   const [params, setParams] = useSearchParams();
@@ -41,10 +45,8 @@ export function ConnectAgentPage() {
   const pick = (id: string) => setParams(id === "claude" ? {} : { client: id }, { replace: true });
 
   return (
-    <div className="page page-narrow connect-page">
-      <div className="page-head">
-        <h1>Connect an agent</h1>
-      </div>
+    <>
+      <PageHeader crumbs={[...CRUMBS, { label: "Connect an agent" }]} title="Connect an agent" />
       <p className="muted">
         Add cosmos to the agent you already use. It signs in as you and sees exactly the projects you can open: runs, transcripts, branch diffs, interventions, search and
         comments. If you allow it, it can also post comments and propose highlights in your name, marked with the app's name.
@@ -114,6 +116,6 @@ export function ConnectAgentPage() {
           </li>
         </ul>
       </section>
-    </div>
+    </>
   );
 }

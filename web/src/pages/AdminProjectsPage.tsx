@@ -3,11 +3,13 @@ import { Link } from "react-router-dom";
 import { api, type ProjectRequest, type ProjectUsage } from "../api";
 import { Feedback, useAction } from "../components/Forms";
 import { ProjectAvatar, RequestStatusBadge, UsageBar } from "../components/Projects";
+import { CountBadge } from "../components/Badges";
 import { Async, Empty } from "../components/States";
+import { ButtonLink, PageHeader } from "../components/ui";
 import { useAsync, useDocumentTitle, useMe, useReloadMe } from "../hooks";
 import { formatDate, timeAgo } from "../lib/format";
 import { gbToBytes, isSiteAdmin, projectPath, slugProblem } from "../lib/projects";
-import { AdminNav } from "./AdminPage";
+import { ADMIN_CRUMB } from "../lib/shell";
 
 const NEVER = () => new Promise<never>(() => undefined);
 
@@ -222,7 +224,7 @@ function ProjectRow({ project }: { project: ProjectUsage }) {
 }
 
 export function AdminProjectsPage() {
-  useDocumentTitle("Admin · Projects");
+  useDocumentTitle("Projects & requests", [ADMIN_CRUMB]);
   const me = useMe();
   const reloadMe = useReloadMe();
   const admin = isSiteAdmin(me);
@@ -238,7 +240,6 @@ export function AdminProjectsPage() {
     [admin],
   );
   const stats = useAsync(() => (admin ? api.adminStats() : NEVER()), [admin]);
-  if (me && !admin) return <div className="page"><Empty title="Site admins only." /></div>;
   const decided = () => {
     requests.reload();
     stats.reload();
@@ -246,21 +247,19 @@ export function AdminProjectsPage() {
   };
   const pending = requests.data?.pending ?? [];
   return (
-    <div className="page">
-      <div className="page-head">
-        <div>
-          <h1>Admin</h1>
-          <AdminNav pending={requests.data ? pending.length : (me?.pending_requests ?? 0)} />
-        </div>
-        <div className="head-actions">
-          <Link to="/projects/new" className="btn btn-primary btn-small">
+    <>
+      <PageHeader
+        crumbs={[ADMIN_CRUMB, { label: "Projects & requests" }]}
+        title="Projects & requests"
+        actions={
+          <ButtonLink to="/projects/new" variant="primary" size="sm" icon="plus">
             New project
-          </Link>
-        </div>
-      </div>
+          </ButtonLink>
+        }
+      />
       <section className="panel" aria-labelledby="requests-heading">
         <h2 id="requests-heading" className="panel-title">
-          Project requests {pending.length ? <span className="count-badge">{pending.length}</span> : null}
+          Project requests {pending.length ? <CountBadge count={pending.length} needsAction /> : null}
         </h2>
         <Async state={requests} rows={3}>
           {({ decided: recent }) => (
@@ -328,6 +327,6 @@ export function AdminProjectsPage() {
           }}
         </Async>
       </section>
-    </div>
+    </>
   );
 }
