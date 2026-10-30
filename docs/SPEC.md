@@ -1619,8 +1619,11 @@ changes"). The name is `cosmos (<host>)`, cut to 34 characters.
   the environment leaves it empty (`site_secrets.current`, read again every 30 seconds and right after the
   setup stores or forgets an App); code outside a request calls `site_secrets.overlay(db, settings)` or
   `site_secrets.get(db, name) -> str | None` (the stored value) and `site_secrets.resolve(db, settings, name)`
-  (the environment's, else the stored one). The worker overlays the stored App for every GitHub job, and
-  `cosmos github-sync` before it reads the installations. Nothing stored is overlaid while the environment
+  (the environment's, else the stored one). The worker overlays the stored App for every GitHub job, for
+  announcing runs and for its notification emails, and `cosmos github-sync` before it reads the
+  installations. The web app's pages (their titles and link previews) and `/mcp` check the caller with
+  `site_secrets.current` too: the users' GitHub tokens are encrypted under the stored App's sign-in mode, so
+  an access check under the environment alone would not read them and would sign repo members out. Nothing stored is overlaid while the environment
   names a sign-in app of its own (`COSMOS_GITHUB_CLIENT_ID` or `COSMOS_GITHUB_APP_ID`), so two apps are never
   mixed, and `COSMOS_GITHUB_APP_PRIVATE_KEY_FILE` counts as the environment's private key. A secret field set
   to an empty value counts as unset. The stored names are `GITHUB_APP_SECRETS`: `github_app_id`,
@@ -1680,8 +1683,8 @@ both modes.
 secrets goes through `cosmos.github_app.credentials.github_credentials(settings, db=None)`. An App registered
 by the first-run setup ([10](specs/10-distribution.md)) is stored in `site_secrets` and reaches it through the
 settings, which are overlaid with the stored App where the environment names none ("v2: Distribution",
-"Environment variables win"): `SettingsDep` in the web app, and the worker and `cosmos github-sync` call
-`site_secrets.overlay` themselves. It reads no file: the key file is read when the App signs its JWT. `cosmos serve` (the
+"Environment variables win"): `SettingsDep` in the web app (and `site_secrets.current` for its pages and
+`/mcp`), and the worker and `cosmos github-sync` call `site_secrets.overlay` themselves. It reads no file: the key file is read when the App signs its JWT. `cosmos serve` (the
 app factory) and `cosmos worker` check the key once at startup (`check_credentials`) and refuse to start,
 naming the variable, when it cannot be read or is not an RSA private key; the login mode
 (`credentials.auth_mode`) and the stored-token encryption never read it. A key file that disappears later

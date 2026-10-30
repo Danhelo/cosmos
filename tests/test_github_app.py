@@ -22,7 +22,7 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 from typer.testing import CliRunner
 
-from cosmos import auth, cli, feedback, jobs, migrations, setup, site_secrets
+from cosmos import auth, cli, feedback, jobs, mail, migrations, notifications, setup, site_secrets
 from cosmos.api.app import create_app
 from cosmos.config import Settings
 from cosmos.github_app import client as app_client_module
@@ -822,6 +822,84 @@ def test_a_stored_app_is_used_by_the_worker_and_github_sync(
         assert deliver(client, "installation", installation_payload("suspend")).status_code == 202
     run_worker(bare, once=True)
     assert links(db)["org/evals"] == (False, INSTALLATION)
+
+
+def test_a_stored_app_refreshes_tokens_wherever_access_is_checked(
+    make_app, settings, github, world, db, monkeypatch, tmp_path
+):
+    """With the App stored by /setup (not in the environment), the access check reads a signed-in user's
+    GitHub token, and refreshes it when it expires, with the stored App everywhere it runs: the web app's
+    pages (their link previews), `/mcp`, and the worker's notification emails. Under the environment alone
+    the token does not decrypt (it is kept under the App's sign-in mode), so a repo member was signed out
+    by every page load and every MCP request, and their emails were held."""
+    stored = {k: v for k, v in github.settings().items() if k in site_secrets.GITHUB_APP_SECRETS}
+    urls = {k: v for k, v in github.settings().items() if k not in stored}
+    dist = tmp_path / "dist"
+    dist.mkdir()
+    (dist / "index.html").write_text("<html><head><title>cosmos</title></head><body></body></html>")
+    bare = settings.model_copy(
+        update={
+            **urls,
+            "github_client_id": "",
+            "github_client_secret": "",
+            "dev_login": False,
+            "web_dist": dist,
+            "smtp_url": "smtp://mail.example.org:587",
+            "mail_from": "cosmos <cosmos@example.org>",
+        }
+    )
+    site_secrets.put(db, bare, dict(stored))
+    db.commit()
+    keys = site_secrets.overlay(db, bare)  # App user tokens are encrypted under the App's sign-in mode
+
+    def expiring() -> str:
+        user = octo(db)
+        user.gh_token_expires_at = auth.utcnow() + timedelta(minutes=4)
+        user.access_checked_at = None
+        db.commit()
+        return auth.decrypt_token(keys, user.gh_token_enc)
+
+    def refreshed(old: str) -> bool:
+        token = auth.decrypt_token(keys, octo(db).gh_token_enc)
+        return token is not None and token != old and token in world.access_tokens
+
+    with TestClient(make_app(bare)) as client:
+        sign_in(client, world)
+        cos_token = client.post("/api/tokens", json={"name": "mcp", "scope": "full"}).json()["token"]
+
+        old = expiring()
+        page = client.get("/runs/nosuchrun")
+        assert page.status_code == 200 and "<title>" in page.text
+        assert refreshed(old), "a page load forgot the token"
+        assert client.get("/api/me").status_code == 200, "a page load signed the user out"
+
+        old = expiring()
+        initialize = {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t"}},
+        }
+        response = client.post(
+            "/mcp",
+            json=initialize,
+            headers={"Authorization": f"Bearer {cos_token}", "Accept": "application/json, text/event-stream"},
+        )
+        assert response.status_code == 200, response.text
+        assert refreshed(old), "/mcp forgot the token"
+        assert client.get("/api/me").status_code == 200, "/mcp signed the user out"
+
+    user = octo(db)
+    user.email = "octo@example.org"
+    notifications.notify(db, user.id, 1, "mention", {"author": "ada", "where": "a sample"}, "/samples/1")
+    old = expiring()
+    sent: list[str] = []
+    monkeypatch.setattr(
+        mail, "send", lambda _settings, mails: sent.extend(m["To"] for m in mails) or len(mails)
+    )
+    run_worker(bare, once=True)
+    assert refreshed(old), "the worker's email pass forgot the token"
+    assert sent == ["octo@example.org"]
 
 
 # --- the migration --------------------------------------------------------------------------

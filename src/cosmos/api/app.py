@@ -15,7 +15,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.responses import Response
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from cosmos import MIN_CLI_VERSION, __version__, feedback, notifications
+from cosmos import MIN_CLI_VERSION, __version__, feedback, notifications, site_secrets
 from cosmos.api.previews import anonymous_head_tags, head_tags, render_index
 from cosmos.api.shared import limit_rate
 from cosmos.auth import CurrentUser
@@ -272,8 +272,9 @@ def _mount_spa(app: FastAPI, dist: Path, settings: Settings) -> None:
             if candidate.is_relative_to(dist) and candidate.is_file() and candidate.name != "index.html":
                 cache = "public, max-age=31536000, immutable" if path.startswith("assets/") else "no-cache"
                 return FileResponse(candidate, headers={"Cache-Control": cache})
-        # The page's title and link preview depend on who asks (docs/specs/08-researcher-ux.md, 8.2).
-        page = render_index(template, head_tags(request, settings))
+        # The page's title and link preview depend on who asks (docs/specs/08-researcher-ux.md, 8.2). Who
+        # asks is checked as the API checks it: with the GitHub App the first-run setup stored, if any.
+        page = render_index(template, head_tags(request, site_secrets.current(request.app.state)))
         return HTMLResponse(page, headers={"Cache-Control": "private, no-cache", "Vary": SPA_VARY})
 
 

@@ -32,7 +32,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.types import Receive, Scope, Send
 
-from cosmos import __version__, oauth
+from cosmos import __version__, oauth, site_secrets
 from cosmos.auth import count_request, ensure_access, lookup_api_token, utcnow
 from cosmos.config import Settings
 from cosmos.mcp import prompts, registry
@@ -130,7 +130,7 @@ def challenge(settings: Settings, description: str | None = None) -> str:
 
 def authenticate(state: State, request: Request) -> Principal:
     """The request's principal; Unauthorized (401) or HTTPException (403, 429) otherwise."""
-    settings: Settings = state.settings
+    settings = site_secrets.current(state)  # the access check needs the App the first-run setup stored
     header = request.headers.get("authorization", "")
     if not header.lower().startswith("bearer "):
         raise Unauthorized()
@@ -163,10 +163,11 @@ def run_tool(
         user = db.get(User, principal.user_id)
         if user is None:
             raise registry.ToolError("your account no longer exists")
-        caller = load_caller(db, state.settings, user, principal.token_project_id)
+        settings = site_secrets.current(state)
+        caller = load_caller(db, settings, user, principal.token_project_id)
         ctx = registry.ToolContext(
             db=db,
-            settings=state.settings,
+            settings=settings,
             store=state.blob_store,
             caller=caller,
             scopes=principal.scopes,

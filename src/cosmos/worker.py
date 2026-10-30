@@ -331,7 +331,7 @@ def run_worker(
                     for run_id in stale.failed_runs:
                         if (run := db.get(Run, run_id)) is not None:
                             log.warning("run %s failed: %s", run.slug, run.error)
-                            after_run(db, settings, run)
+                            after_run(db, site_secrets.overlay(db, settings), run)
                 last_stale_check = now
             if last_upload_sweep is None or now - last_upload_sweep >= UPLOAD_SWEEP_EVERY:
                 with sessions() as db:
@@ -339,7 +339,9 @@ def run_worker(
                 last_upload_sweep = now
             if settings.mail_enabled and (last_mail is None or now - last_mail >= MAIL_EVERY):
                 with sessions() as db:
-                    if sent := send_mail(db, settings):
+                    # re-checking repo access before an email needs the users' tokens, which are kept
+                    # under the App the first-run setup stored when the environment names none
+                    if sent := send_mail(db, site_secrets.overlay(db, settings)):
                         log.info("sent %d notification email(s)", sent)
                 last_mail = now
             with sessions() as db:
@@ -353,7 +355,13 @@ def run_worker(
                     continue
                 if job.kind == jobs.PARSE:
                     log.info("job %d: parsing run %s", job.id, job.run_id)
-                    process_job(db, store, job, max_log_bytes=settings.max_log_bytes, settings=settings)
+                    process_job(
+                        db,
+                        store,
+                        job,
+                        max_log_bytes=settings.max_log_bytes,
+                        settings=site_secrets.overlay(db, settings),
+                    )
                 elif job.kind == jobs.HEALTH:
                     process_health_job(db, job)
                 else:
