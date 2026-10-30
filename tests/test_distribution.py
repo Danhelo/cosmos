@@ -28,6 +28,8 @@ ROOT = Path(__file__).resolve().parents[1]
 ROLLBACK = ROOT / "tests" / "fixtures" / "rollback"
 SERVER = "https://cosmos.test"
 TOKEN = "cos_abcdefgh_" + "y" * 32
+# Typer forces a colour terminal inside GitHub Actions, and Rich styles "-" and "-acp" separately
+ANSI = re.compile(r"\x1b\[[0-9;]*m")
 BLOCKED = (
     "fastapi",
     "starlette",
@@ -129,7 +131,8 @@ def test_cli_works_without_the_server_modules(tmp_path: Path) -> None:
 
     helped = _cli_without_server("--help", cwd=tmp_path)
     assert helped.returncode == 0, helped.stderr
-    assert "doctor" in helped.stdout and "Server commands" in helped.stdout
+    text = ANSI.sub("", helped.stdout)
+    assert "doctor" in text and "Server commands" in text
 
 
 def test_the_agent_bridge_works_without_the_server_modules(tmp_path: Path) -> None:
@@ -137,7 +140,8 @@ def test_the_agent_bridge_works_without_the_server_modules(tmp_path: Path) -> No
     templates import no server module, so it runs from the CLI-only install."""
     helped = _cli_without_server("agent", "run", "--help", cwd=tmp_path)
     assert helped.returncode == 0, helped.stderr
-    assert "--acp" in helped.stdout and "--exec" in helped.stdout
+    text = ANSI.sub("", helped.stdout)
+    assert "--acp" in text and "--exec" in text
     # it gets as far as the network: the server at port 9 does not answer
     token = "cosa_abcd1234_" + "z" * 32
     args = (
