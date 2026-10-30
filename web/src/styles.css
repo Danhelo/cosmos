@@ -4179,11 +4179,22 @@ a.chip:hover {
   justify-content: space-between;
 }
 .baseline-picker {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  min-width: 0;
+}
+.baseline-picker .field {
   flex-wrap: wrap;
   min-width: 0;
 }
 .baseline-picker select {
   max-width: min(560px, 100%);
+}
+.baseline-search {
+  width: 180px;
+  max-width: 100%;
 }
 .versus {
   display: grid;

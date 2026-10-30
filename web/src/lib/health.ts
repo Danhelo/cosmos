@@ -83,6 +83,44 @@ export function metricGroup(metric: string): MetricGroup {
   return "Other";
 }
 
+/** The comparison's metrics with a fixed name; the others are `score.<scorer>[.<field>]` and `metric.<name>`. */
+export const FIXED_METRICS = ["samples", "dirty_rate", "interventions.applied", "interventions.rejected", "interventions.off_seat"] as const;
+const METRIC_FAMILIES = ["score.", "metric."];
+
+/** Whether `value` matches the glob `pattern` as Python's `fnmatchcase` reads it: `*`, `?`, `[...]` and `[!...]`. */
+export function globMatch(pattern: string, value: string): boolean {
+  let source = "";
+  for (let i = 0; i < pattern.length; i += 1) {
+    const c = pattern[i]!;
+    if (c === "*") source += ".*";
+    else if (c === "?") source += ".";
+    else if (c === "[") {
+      const negated = pattern[i + 1] === "!";
+      const start = i + (negated ? 2 : 1);
+      // a `]` right after `[` or `[!` belongs to the set; without a closing `]` the `[` is literal
+      const close = pattern.indexOf("]", pattern[start] === "]" ? start + 1 : start);
+      if (close < 0) source += "\\[";
+      else {
+        source += `[${negated ? "^" : ""}${pattern.slice(start, close).replace(/[\\^\]]/g, "\\$&")}]`;
+        i = close;
+      }
+    } else source += c.replace(/[.+^${}()|\\[\]/]/g, "\\$&");
+  }
+  try {
+    return new RegExp(`^${source}$`, "s").test(value);
+  } catch {
+    return false; // a set Python reads differently, such as a reversed range
+  }
+}
+
+/** Whether a regression rule's metric glob can match a comparison metric, as the server checks it: it matches a
+ * fixed name, or starts with `score.` or `metric.` and more, or has a wildcard before it could differ from those. */
+export function namesAMetric(glob: string): boolean {
+  if (FIXED_METRICS.some((name) => globMatch(glob, name))) return true;
+  const literal = glob.split(/[*?[]/, 1)[0]!;
+  return METRIC_FAMILIES.some((family) => (literal.startsWith(family) && glob.length > family.length) || (literal !== glob && family.startsWith(literal)));
+}
+
 const INTERVENTION_LABEL: Record<string, string> = { applied: "ops applied", rejected: "ops rejected", off_seat: "off-seat ops" };
 
 /** A cell metric as people read it: `score.judge.accuracy` is “judge · accuracy”. */

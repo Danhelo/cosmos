@@ -209,6 +209,8 @@ export interface RunHealth extends RunHealthSummary {
   ignored?: Record<string, number>;
   /** Run-level parse warnings (not attributed to a sample). */
   warnings: number;
+  /** A hash of the flag severities the health was computed under. */
+  flags_hash?: string;
 }
 
 /** `SampleSummary.health`: the sample's level and its flags that count, with a count each. */

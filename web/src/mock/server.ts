@@ -316,8 +316,11 @@ const routes: [string, RegExp, Handler][] = [
     /^\/api\/projects\/([^/]+)\/health-rules$/,
     (m, _q, body) => {
       const row = project(m[1]!);
-      row.settings = { ...row.settings, health: checkRules(body) };
-      return { ...rulesJson(row.settings.health), recomputing: fx.runs.filter((r) => r.project === row.slug && r.status === "ready").length };
+      const rules = checkRules(body);
+      // health depends on the flag severities only: new regression rules recompute nothing
+      const sameFlags = JSON.stringify(Object.entries(row.settings.health?.flags ?? {}).sort()) === JSON.stringify(Object.entries(rules.flags ?? {}).sort());
+      row.settings = { ...row.settings, health: rules };
+      return { ...rulesJson(rules), recomputing: sameFlags ? 0 : fx.runs.filter((r) => r.project === row.slug && r.status === "ready").length };
     },
   ],
   ["GET", /^\/api\/projects\/([^/]+)\/members$/, (m) => ({ items: fx.members[project(m[1]!).slug] ?? [], invites: (fx.invites[project(m[1]!).slug] ?? []).filter((i) => !i.accepted_at) })],

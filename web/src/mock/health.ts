@@ -17,6 +17,7 @@ import type {
   SampleHealth,
   SampleSummary,
 } from "../api";
+import { globMatch, namesAMetric } from "../lib/health";
 
 export const FLAG_SEVERITY: Record<string, FlagSeverity> = {
   error: "dirty",
@@ -53,6 +54,8 @@ function severityOf(rules: HealthRulesInput | null | undefined, flag: string): F
 export function checkRules(body: unknown): HealthRulesInput {
   const input = (body ?? {}) as HealthRulesInput;
   const flags: Record<string, FlagSeverity> = {};
+  const given = Object.keys(input.flags ?? {}).length;
+  if (given > 100) fail(422, `flags: Dictionary should have at most 100 items after validation, not ${given}`);
   for (const [name, severity] of Object.entries(input.flags ?? {})) {
     if (!(name in FLAG_SEVERITY) && !ADAPTER_FLAG.test(name)) fail(422, `flags: unknown flag '${name}'`);
     if (!["dirty", "notice", "ignore"].includes(severity)) fail(422, `flags.${name}: Input should be 'dirty', 'notice' or 'ignore'`);
@@ -61,6 +64,7 @@ export function checkRules(body: unknown): HealthRulesInput {
   const regressions = input.regressions ?? null;
   for (const [i, rule] of (regressions ?? []).entries()) {
     if (!rule.metric?.trim()) fail(422, `regressions.${i}.metric: String should have at least 1 character`);
+    if (!namesAMetric(rule.metric)) fail(422, `regressions.${i}.metric: Value error, '${rule.metric}' names no comparison metric`);
     if (!Number.isFinite(rule.threshold) || rule.threshold < 0) fail(422, `regressions.${i}.threshold: Input should be greater than or equal to 0`);
   }
   if ((regressions?.length ?? 0) > 50) fail(422, "regressions: List should have at most 50 items");
@@ -166,11 +170,6 @@ const rank = (m: string) => {
   return i < 0 ? RANK.length : i;
 };
 
-function glob(pattern: string, value: string): boolean {
-  const re = new RegExp(`^${pattern.replace(/[.+^${}()|\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".")}$`);
-  return re.test(value);
-}
-
 function moved(rule: RegressionRule, base: number, head: number): boolean {
   let change = head - base;
   if (rule.relative) change = Math.abs(base) < 1e-9 ? (Math.abs(change) > 1e-9 ? Math.sign(change) * Infinity : 0) : change / Math.abs(base);
@@ -198,10 +197,10 @@ export function compare(base: Point[] | null, head: Point[], rules: HealthRulesI
       const vs = s.values[m] ?? [];
       return [vs.length ? vs.reduce((a, c) => a + c, 0) / vs.length : null, vs.length];
     };
-    // a side without samples in this cell has no values (as the server's)
+    // with a baseline, a run without samples in this cell has 0 there and no other values (as the server's)
     const cells: CompareCell[] = metrics.map((metric) => {
-      const [bv, bn] = b.samples ? stat(b, metric) : [null, 0];
-      const [hv, hn] = h.samples ? stat(h, metric) : [null, 0];
+      const [bv, bn] = base ? stat(b, metric) : [null, 0];
+      const [hv, hn] = stat(h, metric);
       return { metric, base: bv, head: hv, delta: bv !== null && hv !== null ? hv - bv : null, n: { base: bn, head: hn } };
     });
     return { scenario, condition, cells };
@@ -212,7 +211,7 @@ export function compare(base: Point[] | null, head: Point[], rules: HealthRulesI
       for (const cell of row.cells) {
         if (cell.base === null || cell.head === null) continue;
         for (const rule of rules?.regressions ?? DEFAULT_REGRESSIONS) {
-          if (!glob(rule.metric, cell.metric) || (rule.scenario && !glob(rule.scenario, row.scenario)) || (rule.condition && !glob(rule.condition, row.condition))) continue;
+          if (!globMatch(rule.metric, cell.metric) || (rule.scenario && !globMatch(rule.scenario, row.scenario)) || (rule.condition && !globMatch(rule.condition, row.condition))) continue;
           if (!moved(rule, cell.base, cell.head)) continue;
           const small = Math.min(cell.n.base, cell.n.head) < 3;
           regressions.push({ rule, scenario: row.scenario, condition: row.condition, metric: cell.metric, base: cell.base, head: cell.head, delta: cell.delta, n: cell.n, level: small ? "notice" : rule.level, small_sample: small });

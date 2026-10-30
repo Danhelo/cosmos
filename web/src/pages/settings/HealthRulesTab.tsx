@@ -5,7 +5,7 @@ import { HealthIcon } from "../../components/Health";
 import { Async } from "../../components/States";
 import { useAsync } from "../../hooks";
 import { plural } from "../../lib/format";
-import { flagInfo, ruleText } from "../../lib/health";
+import { flagInfo, namesAMetric, ruleText } from "../../lib/health";
 
 const SEVERITIES: FlagSeverity[] = ["dirty", "notice", "ignore"];
 const METRICS = ["dirty_rate", "samples", "score.*", "metric.*", "interventions.applied", "interventions.rejected", "interventions.off_seat"];
@@ -33,8 +33,15 @@ export function rulesBody(rules: HealthRules, flags: Record<string, FlagSeverity
   return { flags: changed, regressions: custom ? regressions : null };
 }
 
+function metricProblem(metric: string): string | null {
+  if (!metric.trim()) return "Name a metric (or a glob such as score.*).";
+  if (!namesAMetric(metric)) return `“${metric}” is no comparison metric: use samples, dirty_rate, score.<scorer>, metric.<name>, interventions.applied, .rejected or .off_seat, or a glob such as score.*.`;
+  return null;
+}
+
 function ruleProblem(rule: RegressionRule): string | null {
-  if (!rule.metric.trim()) return "Name a metric (or a glob such as score.*).";
+  const metric = metricProblem(rule.metric);
+  if (metric) return metric;
   if (!Number.isFinite(rule.threshold) || rule.threshold < 0) return "The threshold is a number of 0 or more.";
   return null;
 }
@@ -55,7 +62,7 @@ function RuleEditor({ rule, index, admin, onChange, onRemove }: { rule: Regressi
       <div className="rule-fields">
         <label className="rule-field rule-field-metric">
           <span className="form-label">Metric</span>
-          <input value={rule.metric} onChange={(e) => set({ metric: e.target.value })} list="health-metrics" maxLength={200} spellCheck={false} aria-invalid={!rule.metric.trim() || undefined} />
+          <input value={rule.metric} onChange={(e) => set({ metric: e.target.value })} list="health-metrics" maxLength={200} spellCheck={false} aria-invalid={Boolean(metricProblem(rule.metric)) || undefined} />
         </label>
         <label className="rule-field">
           <span className="form-label">Moves</span>
@@ -143,7 +150,7 @@ function RulesForm({ project, rules, admin, onSaved }: { project: ProjectDetail;
         </h2>
         <p className="muted small">
           How much each flag counts. A <strong>dirty</strong> flag makes its sample, and so its run, dirty; a <strong>notice</strong> is worth a look but the
-          results stand; an <strong>ignored</strong> flag does not count. Saving recomputes the health of every run of the project.
+          results stand; an <strong>ignored</strong> flag does not count. Saving new severities recomputes the health of the project's runs.
         </p>
         {!admin ? <ReadOnly>Only project admins change the health rules.</ReadOnly> : null}
         <div className="table-wrap">

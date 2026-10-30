@@ -9,9 +9,11 @@ import {
   formatDelta,
   formatNumber,
   formatValue,
+  globMatch,
   levelCountsText,
   metricGroup,
   metricLabel,
+  namesAMetric,
   orderFlags,
   regressionsByCell,
   relativeChange,
@@ -144,6 +146,25 @@ describe("comparison", () => {
     expect(ruleText(rule({ metric: "interventions.off_seat" }))).toBe("off-seat ops / sample up at all");
     expect(ruleText(rule({ metric: "dirty_rate", threshold: 0.1 }))).toBe("dirty rate up by more than 10 pp");
     expect(ruleText(rule({ metric: "score.judge", threshold: 0.5, scenario: "mfa_*", condition: "l1" }))).toBe("judge up by more than 0.5 (scenario mfa_*, condition l1)");
+  });
+  it("matches globs as fnmatch does", () => {
+    expect(globMatch("score.*", "score.judge.accuracy")).toBe(true);
+    expect(globMatch("score.*", "scores")).toBe(false);
+    expect(globMatch("l?", "l1")).toBe(true);
+    expect(globMatch("[ab]*", "beta")).toBe(true);
+    expect(globMatch("[!ab]*", "beta")).toBe(false);
+    expect(globMatch("[]x]", "]")).toBe(true);
+    expect(globMatch("a[b", "a[b")).toBe(true); // an unclosed set is literal
+    expect(globMatch("a.b", "axb")).toBe(false);
+    expect(globMatch("[z-a]", "m")).toBe(false);
+  });
+  it("accepts only rule metrics that can name a comparison metric, as the server does", () => {
+    for (const metric of ["dirty_rate", "samples", "score.*", "score.judge.accuracy", "metric.swarm.*", "interventions.*", "*", "*.accuracy", "dirty_rat?", "score*", "score.["]) {
+      expect(namesAMetric(metric)).toBe(true);
+    }
+    for (const metric of ["dirty-rate", "score", "score.", "scores.*", "interventions.offseat", "intervention*s", "x*"]) {
+      expect(namesAMetric(metric)).toBe(false);
+    }
   });
   it("titles a comparison the way a PR check does", () => {
     const base = { slug: "abc", branch: "main" } as never;

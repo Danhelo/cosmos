@@ -1,7 +1,8 @@
-import { Fragment } from "react";
+import { Fragment, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { api, ApiError, type CompareCell, type Comparison, type Regression, type RunSummary } from "../api";
 import { ConclusionBadge, HealthBadge, HealthBar, HealthCounts, HealthIcon } from "../components/Health";
+import { DebouncedInput } from "../components/DebouncedInput";
 import { ProjectCrumb } from "../components/Projects";
 import { Async, Empty } from "../components/States";
 import { useAsync, useDocumentTitle, useEnterProject } from "../hooks";
@@ -270,25 +271,56 @@ function CompareTable({ cmp, changedOnly }: { cmp: Comparison; changedOnly: bool
   );
 }
 
+/** How many of the project's ready runs the picker lists at a time; a search finds older ones. */
+const PICKER_RUNS = 100;
+
 function BaselinePicker({ cmp, base, onChange }: { cmp: Comparison; base: string; onChange: (base: string) => void }) {
-  const runs = useAsync(() => api.runs({ project: cmp.head.project, status: "ready", limit: 100 }), [cmp.head.project]);
-  const options = (runs.data?.items ?? []).filter((r) => r.slug !== cmp.head.slug);
+  const [query, setQuery] = useState("");
+  const runs = useAsync(() => api.runs({ project: cmp.head.project, status: "ready", q: query || undefined, limit: PICKER_RUNS }), [cmp.head.project, query]);
+  const found = runs.data?.items ?? [];
+  const total = runs.data?.total ?? 0;
+  const options = found.filter((r) => r.slug !== cmp.head.slug);
   if (cmp.base && base !== "auto" && !options.some((r) => r.slug === cmp.base!.slug)) options.unshift(cmp.base);
+  const status = runs.loading
+    ? "Searching…"
+    : query
+      ? total > found.length
+        ? `The ${found.length} newest of ${total} matching runs`
+        : `${plural(total, "run")} match${total === 1 ? "es" : ""}`
+      : total > found.length
+        ? `The ${found.length} newest of ${total} runs; search for an older one`
+        : null;
   return (
-    <label className="field baseline-picker">
-      <span className="field-label">Baseline</span>
-      <select value={base} onChange={(e) => onChange(e.target.value)} aria-describedby="baseline-hint">
-        <option value="auto">Auto (latest on the default branch)</option>
-        {options.map((r) => (
-          <option key={r.slug} value={r.slug}>
-            {truncate(r.name ?? r.slug, 48)} · {runRef(r)} · {timeAgo(r.created_at)}
-          </option>
-        ))}
-      </select>
-      <span id="baseline-hint" className="sr-only">
-        The run the head run is compared with
-      </span>
-    </label>
+    <div className="baseline-picker">
+      <label className="field">
+        <span className="field-label">Baseline</span>
+        <select value={base} onChange={(e) => onChange(e.target.value)} aria-describedby="baseline-hint">
+          <option value="auto">Auto (latest on the default branch)</option>
+          {options.map((r) => (
+            <option key={r.slug} value={r.slug}>
+              {truncate(r.name ?? r.slug, 48)} · {runRef(r)} · {timeAgo(r.created_at)}
+            </option>
+          ))}
+        </select>
+        <span id="baseline-hint" className="sr-only">
+          The run the head run is compared with
+        </span>
+      </label>
+      <DebouncedInput
+        type="search"
+        className="baseline-search"
+        placeholder="Find a run…"
+        aria-label="Find a baseline run by name, slug, branch or commit"
+        aria-describedby={status ? "baseline-found" : undefined}
+        value={query}
+        onCommit={setQuery}
+      />
+      {status ? (
+        <span id="baseline-found" className="small muted" role="status">
+          {status}
+        </span>
+      ) : null}
+    </div>
   );
 }
 
