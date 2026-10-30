@@ -11,19 +11,19 @@ repeat](#how-to-repeat), which are kept current.
 
 ## v2: MCP server
 
-[`docs/specs/04-mcp-server.md`](specs/04-mcp-server.md), checked on 2026-10-29 (contract in SPEC.md, "v2: MCP
-server"). Same setup as the projects check: a throwaway Postgres 16 cluster, `cosmos migrate` (to 0008),
+[`docs/specs/04-mcp-server.md`](specs/04-mcp-server.md), checked on 2026-10-29 and again on 2026-10-30 after the
+review fixes below (contract in SPEC.md, "v2: MCP server"). Same setup as the projects check: a throwaway Postgres 16 cluster, `cosmos migrate` (to 0008),
 `cosmos serve` and `cosmos worker` on the host with `COSMOS_DEV_LOGIN=true`, the four fixtures uploaded with
 the CLI into the first project, then the three scripts.
 
 | Step | Result |
 | --- | --- |
 | `ruff check .` / `ruff format --check .` | clean |
-| `uv run pytest -q` | **476 passed** (`tests/test_oauth.py`, and `tests/test_mcp.py` through the SDK's own client over the ASGI app) |
-| `web`: `lint`, `test`, `build` | all pass; **117 vitest tests** (13 files); `index` 363.5 kB (112.0 kB gzip), CSS 59.4 + 11.4 kB |
-| `scripts/smoke_stack.py` | **926 checks, 0 failed** |
+| `uv run pytest -q` | **488 passed** (`tests/test_oauth.py`, and `tests/test_mcp.py` through the SDK's own client over the ASGI app) |
+| `web`: `lint`, `test`, `build` | all pass; **117 vitest tests** (13 files); `index` 364.0 kB (112.1 kB gzip), CSS 59.4 + 11.4 kB |
+| `scripts/smoke_stack.py` | **928 checks, 0 failed** |
 | `scripts/browser_check.cjs` | **159 page loads** + click-throughs, **0 console errors, 0 failed API calls** |
-| `scripts/mcp_oauth_check.py` | **56 checks, 0 failed** |
+| `scripts/mcp_oauth_check.py` | **57 checks, 0 failed** |
 
 New checks. `smoke_stack.py` reads both metadata documents, gets the `401` with `resource_metadata` from `/mcp`
 without a token (and `invalid_token` with an unknown one), registers a public client, sends `/oauth/authorize`
@@ -49,6 +49,24 @@ whose token lists only that project, finds no runs, and gets "not found" from `g
 the real consent page in each theme and width: Deny answers `access_denied` with `state` and `iss`, Allow a
 code that the token endpoint exchanges, a comment posted over MCP shows "via Browser check agent" on the run
 page, and revoking the app on Connected apps makes `/mcp` answer 401.
+
+Review fixes (2026-10-30). A redirect URI must be printable ASCII without backslashes and name a plain host
+(`https://evil.example\@claude.ai/cb` was accepted and shown as claude.ai while a browser goes to evil.example;
+a requested loopback URI could hide another host the same way). `/oauth/authorize` sends a browser without a
+session to sign in before it looks at the request, and sends errors back only to an app the user approved
+before (an error page otherwise), so it is no open redirector. A client metadata document fetch now ends 5 s
+after it starts however slowly the server trickles its answer, uses a transport of its own (one fetch used to
+close the connections of every other), holds no database connection, is limited per user and per host, and
+fails with the same message whatever a host resolves to. A refresh checks `resource` and narrows the new access
+token to the `scope` asked for; registrations are at most 16 KB and keep only the RFC 7591 fields. On `/mcp`,
+`get_branch_diff` and `get_run` page their rows and grid (a long diff lost rows past the size cap), forged
+cursors and out-of-range numbers are refused instead of failing inside a query, comments over an API token are
+rate-limited like an OAuth app's, and the tool tests also run every read tool on the Inspect and swarm fixtures.
+With `COSMOS_MCP` off every MCP path is 404 for every method; `/llms.txt` names only real endpoints; Connected
+apps shows the redirect host, connected date and last use on phones. The smoke check adds that a bad request
+without a session goes to sign in and one for an unapproved app is an error page; `mcp_oauth_check.py` that an
+unresolvable client host reads the same as a private one; `browser_check.cjs` that the redirect host and dates
+are visible at 390 px.
 
 ### Real clients
 
@@ -465,9 +483,16 @@ now starts with its literal and is searched separately (0.16 s for the mockrun's
 - MCP (v2): no real MCP client has been connected yet; see [Real clients](#real-clients) for the list to
   check against a deployed server.
 - MCP (v2): the MCP SDK pinned here (`mcp` 1.30, the newest 1.x) speaks protocol revisions up to 2025-11-25.
-  The 2026-07-28 revision (no `initialize` handshake, `server/discover`) needs the 2.x SDK, a separate change.
-- MCP (v2): the per-user rate limit (`COSMOS_RATE_LIMIT_PER_MINUTE`) and the registration limit (10 an hour per
-  address) are kept in each server process's memory, so they reset on restart and multiply with `--workers`.
+  The 2026-07-28 revision (no `initialize` handshake, `server/discover`) needs the 2.x SDK, a separate change:
+  a client that speaks only 2026-07-28 gets `400 Unsupported protocol version` and cannot connect. Spec 04 says
+  the server must answer both revisions; that needs the owner's decision (wait for the SDK, or amend the spec).
+- MCP (v2): the per-user rate limit (`COSMOS_RATE_LIMIT_PER_MINUTE`), the registration limit (10 an hour per
+  address) and the client metadata fetch limits (30 an hour per user, 120 per host) are kept in each server
+  process's memory, so they reset on restart and multiply with `--workers`.
+- MCP (v2): a client metadata document fetch is bounded at 5 s from its first connection to its last byte, but
+  the name lookups before it are bounded only by the system resolver's own timeout.
+- MCP (v2): registered (DCR) clients are never removed, used or not; registration is limited to 10 an hour per
+  address and 16 KB each.
 - MCP (v2): client logos from metadata documents are not shown (the app's CSP keeps images same-origin); the
   consent page and Connected apps show an initial instead.
 

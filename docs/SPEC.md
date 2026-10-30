@@ -773,24 +773,33 @@ authorization server for it. Code: `cosmos.oauth` (the authorization server's ru
 | --- | --- |
 | GET `/.well-known/oauth-protected-resource/mcp`, `/.well-known/oauth-protected-resource` | RFC 9728: `{resource: "{PUBLIC_URL}/mcp", authorization_servers: [PUBLIC_URL], scopes_supported, bearer_methods_supported: ["header"], resource_name: "cosmos", resource_documentation: "{PUBLIC_URL}/llms.txt"}` |
 | GET `/.well-known/oauth-authorization-server`, `/.well-known/openid-configuration` | RFC 8414: `issuer = PUBLIC_URL`, `authorization_endpoint`, `token_endpoint`, `revocation_endpoint`, `registration_endpoint` (only with `COSMOS_OAUTH_DCR`), `response_types_supported: ["code"]`, `response_modes_supported: ["query"]`, `grant_types_supported: ["authorization_code","refresh_token"]`, `code_challenge_methods_supported: ["S256"]`, `token_endpoint_auth_methods_supported` and `revocation_endpoint_auth_methods_supported: ["none","client_secret_post","client_secret_basic"]`, `scopes_supported`, `client_id_metadata_document_supported: true`, `authorization_response_iss_parameter_supported: true`, `service_documentation` |
-| GET `/oauth/authorize` | `response_type=code`, `client_id`, `redirect_uri` (optional when the client has one), `code_challenge` (S256, required), `scope?`, `state?` (≤2000), `resource?`. An unknown client or a redirect URI it did not register is an HTML error page (400, never a redirect); other errors go back to the redirect URI (`error`, `error_description`, `state`, `iss`). Without a web session: 302 to `/auth/login?next=…` and back. Signed in: 302 to `/oauth/consent?request=<signed request, 10 minutes>` |
+| GET `/oauth/authorize` | `response_type=code`, `client_id`, `redirect_uri` (optional when the client has one), `code_challenge` (S256, required), `scope?`, `state?` (≤2000), `resource?`. Without a web session: 302 to `/auth/login?next=…` and back, before anything else (no client is looked up or fetched, nothing is redirected to an app: RFC 9700 4.11.2). Signed in: an unknown client or a redirect URI it did not register is an HTML error page (400, never a redirect); other errors (`error`, `error_description`, `state`, `iss`) go back to the redirect URI only when the user has a live grant for the client, and are an HTML error page (400) otherwise, so cosmos never sends anyone to an app they did not approve. Fetching a client metadata document over the limit is a 429 page. Valid: 302 to `/oauth/consent?request=<signed request, 10 minutes>` |
 | GET `/api/oauth/consent?request=` | session only (a token is 403; another user's request is 403; expired or tampered is 400): `{client{name, client_id, kind, logo_uri, client_uri, host}, redirect_uri, redirect_host, loopback, loopback_only, scopes[{name, description}], projects[{slug, name, role}], resource, user{login, name, avatar_url}}` |
 | POST `/api/oauth/consent` | session only, `{request, approve}` → `{redirect}`: the redirect URI with `code`, `state` and `iss`, or `error=access_denied`. The SPA sends the browser there |
-| POST `/oauth/token` | `application/x-www-form-urlencoded` only (anything else is 415). `authorization_code` (`code`, `redirect_uri`, `code_verifier`, `client_id`, `resource?`) and `refresh_token` (`refresh_token`, `client_id`, `scope?` narrower only). Answers `{access_token, token_type: "Bearer", expires_in: 3600, scope, iss, refresh_token?}` with `Cache-Control: no-store`; errors are RFC 6749 (`invalid_grant`, `invalid_client` 401 with `WWW-Authenticate: Basic` after Basic auth, `invalid_target`, `invalid_scope`, `unsupported_grant_type`) |
-| POST `/oauth/register` | RFC 7591, JSON. `redirect_uris` (1–10), `client_name?` (≤100), `token_endpoint_auth_method` `none` (public clients must ask for it), `client_secret_basic` (the default, as RFC 7591 says) or `client_secret_post` (the secret is returned once), `grant_types` ⊆ `authorization_code, refresh_token`, `response_types` = `code`, `application_type?` `web`/`native`, `logo_uri?`, `client_uri?` (https). 201 with the metadata, `client_id` (`dcr_…`) and `client_id_issued_at`. Errors `invalid_redirect_uri`, `invalid_client_metadata` (400). 10 an hour per client IP (429 with `Retry-After`). 404 when `COSMOS_OAUTH_DCR=false` |
+| POST `/oauth/token` | `application/x-www-form-urlencoded` only (anything else is 415). `authorization_code` (`code`, `redirect_uri`, `code_verifier`, `client_id`, `resource?`) and `refresh_token` (`refresh_token`, `client_id`, `resource?` (the grant's, else `invalid_target`), `scope?`: narrower only; the new access token gets just those scopes (`cosmos:read` always, unknown ones ignored) while the new refresh token keeps the grant's, so a later refresh may ask for all of them again). Answers `{access_token, token_type: "Bearer", expires_in: 3600, scope, iss, refresh_token?}` with `Cache-Control: no-store`; errors are RFC 6749 (`invalid_grant`, `invalid_client` 401 with `WWW-Authenticate: Basic` after Basic auth, `invalid_target`, `invalid_scope`, `unsupported_grant_type`) |
+| POST `/oauth/register` | RFC 7591, JSON, at most 16 KB (413 `invalid_client_metadata` beyond). `redirect_uris` (1–10), `client_name?` (≤100), `token_endpoint_auth_method` `none` (public clients must ask for it), `client_secret_basic` (the default, as RFC 7591 says) or `client_secret_post` (the secret is returned once), `grant_types` ⊆ `authorization_code, refresh_token`, `response_types` = `code`, `application_type?` `web`/`native`, `logo_uri?`, `client_uri?` (https); of other fields only `scope`, `contacts`, `tos_uri`, `policy_uri`, `software_id` and `software_version` are kept, the rest is dropped. 201 with the metadata, `client_id` (`dcr_…`) and `client_id_issued_at`. Errors `invalid_redirect_uri`, `invalid_client_metadata` (400). 10 an hour per client IP (429 with `Retry-After`). 404 when `COSMOS_OAUTH_DCR=false` |
 | POST `/oauth/revoke` | RFC 7009, form: `token` (access or refresh), `token_type_hint?`, client authentication as at the token endpoint. Always 200 for a well-formed request (unknown tokens and other clients' tokens are ignored); revoking either token of a grant ends the grant |
 
 Rules:
 
-- **Clients**: an `https` `client_id` is a Client ID Metadata Document. cosmos fetches it (https only; every host,
-  the document's and each redirect's, must resolve to public addresses only, checked again at connection time
-  so DNS rebinding cannot reach a private address; at most 3 redirects; 5 s; 16 KB; proxies are not used) and
-  caches it as long as its `Cache-Control` or `Expires` allows, at most 24 hours (not at all when they say
-  nothing). The document's `client_id` must equal the URL, it may not carry a secret and its
-  `token_endpoint_auth_method` must be `none`. Any other `client_id` must be registered.
+- **Clients**: an `https` `client_id` (printable ASCII with a plain host) is a Client ID Metadata Document.
+  cosmos fetches it (https only; every host, the document's and each redirect's, must resolve to public
+  addresses only, checked again at connection time so DNS rebinding cannot reach a private address; at most 3
+  redirects; 5 s in all, every connection, TLS handshake and read included, however slowly the server
+  answers; 16 KB; proxies are not used; a transport of its own per fetch; no database connection held while
+  it runs) and caches it as long as its `Cache-Control` or `Expires` allows, at most 24 hours (not at all when
+  they say nothing). Fetches are limited to 30 an hour per user and 120 an hour per host (per server process).
+  A host that does not resolve, or resolves to a private address, gets one message ("cannot be fetched from a
+  public address"; the log has the reason), so the answer tells nothing about the server's network. The
+  document's `client_id` must equal the URL, it may not carry a secret and its `token_endpoint_auth_method`
+  must be `none`. Any other `client_id` must be registered.
 - **Redirect URIs**: `https`, or `http` on a loopback host (`localhost`, `127.0.0.1`, `[::1]`), or (native
-  clients) a private-use scheme; no fragments, never `javascript:`, `data:`, `file:` and the like.
-  Matching is exact, except that a loopback URI matches on any port.
+  clients) a private-use scheme; no fragments, never `javascript:`, `data:`, `file:` and the like. A URI is
+  printable ASCII without backslashes, and an http(s) one's authority is just a host name or IP address and an
+  optional port 1–65535: no user info, no percent-escapes. Python and browsers read those differently
+  (`https://evil.example\@claude.ai/cb` goes to evil.example in a browser), and the host the consent page
+  shows must be where the browser goes. Matching is exact, except that a loopback URI matches on any port; a
+  requested loopback URI must pass the same rules.
 - **PKCE** S256 is required (43-character challenge, 43–128-character verifier). **Resource**: when given it must
   be `{PUBLIC_URL}/mcp` (`invalid_target` otherwise); grants and tokens are bound to it.
 - **Scopes**: `cosmos:read` (every read tool), `cosmos:comment` (`post_comment`), `offline_access` (a refresh
@@ -812,26 +821,28 @@ Lists take an opaque `cursor` and return `next_cursor` (null on the last page). 
 characters: long message bodies and tool output are cut (`truncated: true`) and lists shrink to fit (saying
 so). An error (unknown id, missing scope, bad argument) is a tool result with `isError: true`, not a protocol
 error. `tools/list` leaves out the tools the connection has no scope for (`post_comment` without
-`cosmos:comment`); calling one anyway says which scope to allow. The registry (`cosmos.mcp.registry`: `TOOLS`, `tool()`, `call_tool(name, args, ctx)`,
-`ToolContext`) is importable without MCP, for spec 05's agents.
+`cosmos:comment`); calling one anyway says which scope to allow. The registry (`cosmos.mcp.registry`: `TOOLS`,
+`tool()`, `call_tool(ctx, name, arguments)`, `ToolContext`) is importable without MCP, for spec 05's agents.
+Cursors are not signed: one whose offsets are not integers from 0 to 2³¹−1 is "invalid cursor", and so are ids,
+seqs, PR numbers and offsets beyond that range in arguments ("invalid arguments", or "not found").
 
 | Tool | Arguments | Returns |
 | --- | --- | --- |
 | `list_projects` | | the projects the caller can open |
 | `list_runs` | `project?, pr?, sha?, branch?, status?, health?, adapter?, q?, limit≤50, cursor?` | RunSummary items with `health` |
-| `get_run` | `run` | `run` (summary and health), `manifest`, `grid` (scenario × condition with health counts), `warnings` (≤50) and `warning_count`, `findings`, `error` |
+| `get_run` | `run, cursor?` | `run` (summary and health), `manifest`, `grid` (scenario × condition with health counts) with `grid_total` and `next_cursor` (a big grid comes in pages; later pages carry only `run` and the grid), `warnings` (≤50) and `warning_count`, `findings`, `error` |
 | `list_samples` | `run, scenario?, condition?, health?, has_error?, limit≤100, cursor?` | SampleSummary items with `health` |
 | `get_sample` | `sample` | agents, models, scores, results, branches (each with `url`), `default_branch`, panels, metrics, facets, store keys, timelines, seat, health |
 | `get_messages` | `sample, branch?` (default: the adopted branch), `kind?` (`chat|channel|agent`), `agent?, from_seq?, to_seq?, limit≤200, max_chars_per_message≤4000, cursor?` | messages with author labels, revisions, rewrites, `truncated` and `length` |
 | `get_message` | `sample, branch, seq, offset?` | one message in chunks of 20,000 characters (`next_offset`) |
 | `get_branch_tree` | `sample` | branches with parent, fork revision and reason, status, revisions, message count, `url`, and the `default_branch` |
-| `get_branch_diff` | `sample, a?, b?, kind?` | the diff rows, the fork revision, the common prefix and the ops at the fork |
+| `get_branch_diff` | `sample, a?, b?, kind?, limit≤200, cursor?` | the diff `rows` (equal runs collapsed to a count) with `total` and `next_cursor`, the fork revision, the common prefix, and the ops at the fork (first page only) |
 | `list_interventions` | `project?, run?, pr?, sha?, scenario?, condition?, op?, outcome?, actor?, off_seat?, include_replayed?, limit≤100, cursor?` | interventions (each with its moment's `url`) and facets |
 | `get_timeline` | `sample, name?, span?` | one timeline (or one span's subtree), cut to fit |
 | `search` | `q, project?, run?, limit≤50` | hits with headline excerpts (`**marked**`) |
 | `list_comments` | `run?` or `sample?` or `target_type + target_id`, `limit≤100, cursor?` | comments with `via` |
 | `get_health` | `run` | level, flags, sample counts, the samples needing attention; `comparison` (null until spec 06 is in) and `source` |
-| `post_comment` | `target_type, target_id, body≤8000` | the comment; needs `cosmos:comment`; secret-scanned (refused naming the pattern only); 30 an hour per grant |
+| `post_comment` | `target_type, target_id, body≤8000` | the comment; needs `cosmos:comment`; secret-scanned (refused naming the pattern only); 30 an hour per OAuth grant, or per API token for a bearer API token |
 
 Health: until spec 06 stores it, `cosmos.mcp.health` derives it on the fly (`source: "derived"`): dirty for
 an errored sample, a limit hit or run parse warnings; notice for rejected or off-seat interventions; clean
@@ -863,15 +874,17 @@ b?)`, each a short instruction naming the tool calls to start with.
   expires so a replay can revoke its grant.
 - `oauth_grants(id, client_id → oauth_clients, user_id → users, scope, resource, created_at, last_used_at null,
   revoked_at null)` and `oauth_tokens(token_hash pk, grant_id → oauth_grants, kind oauth_token_kind
-  access|refresh, expires_at, replaced_by null, created_at)`; all cascade on delete.
-- `comments` adds `via text null` and `oauth_grant_id → oauth_grants null` (indexed; set null on delete).
+  access|refresh, expires_at, replaced_by null, scope null, created_at)`; all cascade on delete. `scope` is set
+  on an access token from a refresh that asked for fewer scopes than its grant's.
+- `comments` adds `via text null`, `oauth_grant_id → oauth_grants null` and `api_token_id → api_tokens null`
+  (both indexed, set null on delete): the connection a comment was posted with over MCP, for its rate limit.
 - `0008` revises `0006` for now; it is re-chained after the other wave 2 migrations when they merge.
 
 ### Configuration
 
 | Var | Default | Meaning |
 | --- | --- | --- |
-| `COSMOS_MCP` | `true` | serve `/mcp`, the OAuth endpoints and the consent API (all 404 when off; `/llms.txt` stays) |
+| `COSMOS_MCP` | `true` | serve `/mcp`, the OAuth endpoints and the consent API (all 404 for every method when off; `/llms.txt` stays) |
 | `COSMOS_OAUTH_DCR` | `true` | allow dynamic client registration (`/oauth/register`) |
 | `COSMOS_RATE_LIMIT_PER_MINUTE` | `600` | requests per user per minute across the API and MCP, per server process; `0` turns it off |
 
@@ -887,7 +900,7 @@ b?)`, each a short instruction naming the tool calls to start with.
   header), VS Code's `.vscode/mcp.json` (with a token prompt variant), Gemini CLI's `settings.json` with `/mcp
   auth`, and a curl call to the REST API. Linked from the user menu and the API tokens page.
 - `/settings/connected-apps`: the user's grants (app, where it sends you back, scopes, connected, last used) with
-  Revoke.
+  Revoke. On phones the redirect hosts, the connected date and the last use move under the app's name.
 - `/oauth/consent?request=`: the consent page: the app's name (and the host that vouches for it, for a CIMD
   client), the redirect host in bold, a warning when the answer goes to a loopback address, the scopes, the
   user's projects with their roles, Allow and Deny. Client logos are not loaded (the app's CSP keeps images
