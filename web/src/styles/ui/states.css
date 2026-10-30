@@ -99,4 +99,149 @@
   background: var(--ok-bg);
   color: var(--ok);
 }
+
+/* ------------------------------------------------------------------ the kit's Callout */
+
+/* The tone's look comes from today's classes (.notice, .notice-ok, .notice-warn, .error-box); these lay out
+   the icon, the title and the body. */
+.callout {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: flex-start;
+  gap: var(--s-8);
+  font-size: var(--text-13);
+  line-height: var(--lh-13);
+}
+.callout-icon {
+  flex: none;
+  margin-top: var(--s-2);
+}
+.callout-info .callout-icon {
+  color: var(--accent-fg);
+}
+.callout-ok .callout-icon {
+  color: var(--ok-fg);
+}
+.callout-notice .callout-icon {
+  color: var(--notice-fg);
+}
+.callout-danger .callout-icon {
+  color: var(--danger-fg);
+}
+.callout-body {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.callout-title {
+  display: block;
+  font-weight: 600;
+}
+.callout-body > p {
+  margin: var(--s-4) 0 0;
+}
+.callout-lg {
+  gap: var(--s-12);
+  padding: var(--s-12) var(--s-16);
+  font-size: var(--text-14);
+  line-height: var(--lh-14);
+}
+
+/* ------------------------------------------------------------------ the kit's EmptyState */
+
+/* An icon in a circle, a title, one muted line and an action. Dashed borders are for drop targets only. */
+.empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--s-4);
+  border: 0;
+  background: transparent;
+}
+.empty-state-inline {
+  padding: var(--s-24);
+}
+.empty-state-page {
+  max-width: 480px;
+  margin: var(--s-48) auto;
+  padding: var(--s-48) var(--s-16);
+}
+.empty-state-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  margin-bottom: var(--s-8);
+  border-radius: 50%;
+  background: var(--surface-2);
+  color: var(--fg-muted);
+}
+.empty-state .empty-title {
+  margin: 0;
+  color: var(--fg);
+  font-size: var(--text-14);
+  line-height: var(--lh-14);
+}
+.empty-state .empty-body {
+  max-width: 48ch;
+  font-size: var(--text-13);
+  line-height: var(--lh-13);
+}
+.empty-state-action,
+.empty-state .command {
+  margin-top: var(--s-8);
+}
+
+/* ------------------------------------------------------------------ the kit's Skeleton */
+
+/* widths from classes (skeleton-w0..4), never from inline styles */
+.skeleton-w0 {
+  width: 92%;
+}
+.skeleton-w1 {
+  width: 75%;
+}
+.skeleton-w2 {
+  width: 58%;
+}
+.skeleton-w3 {
+  width: 83%;
+}
+.skeleton-w4 {
+  width: 66%;
+}
+.skeleton-text {
+  gap: var(--s-8);
+}
+.skeleton-text .skeleton {
+  height: 12px;
+}
+.skeleton-table {
+  gap: var(--s-2);
+}
+.skeleton-table .skeleton {
+  width: 100%;
+  height: 32px;
+  border-radius: 0;
+}
+.skeleton-card {
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: var(--s-12);
+}
+.skeleton-card .skeleton {
+  flex: 1 1 200px;
+  width: auto;
+  height: 96px;
+  border-radius: var(--r-6);
+}
+.skeleton-transcript {
+  gap: var(--s-12);
+}
+.skeleton-transcript .skeleton {
+  height: 72px;
+  border-radius: var(--r-6);
+}
+.skeleton-transcript .skeleton:nth-child(odd) {
+  height: 48px;
+}
 }

@@ -1,3 +1,48 @@
-/* Toasts (A1). */
+/* Toasts (ToastProvider, useToast): an inverted surface at the bottom right, or bottom centre on phones. */
 @layer ui {
+.toasts {
+  position: fixed;
+  right: var(--s-16);
+  bottom: var(--s-16);
+  z-index: var(--z-toast);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--s-8);
+  pointer-events: none;
+}
+.toast {
+  display: flex;
+  align-items: center;
+  gap: var(--s-12);
+  max-width: min(420px, calc(100vw - var(--s-32)));
+  min-height: var(--h-lg);
+  padding: var(--s-8) var(--s-16);
+  border-radius: var(--r-10);
+  background: var(--fg);
+  color: var(--bg);
+  box-shadow: var(--shadow-pop);
+  font-size: var(--text-13);
+  line-height: var(--lh-13);
+  pointer-events: auto;
+}
+.toast-message {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.toast .toast-action {
+  flex: none;
+  margin-left: auto;
+  color: inherit;
+  font-weight: 600;
+}
+.toast .toast-action:focus-visible {
+  outline-color: var(--bg);
+}
+@media (max-width: 720px) {
+  .toasts {
+    left: var(--s-16);
+    align-items: center;
+  }
+}
 }

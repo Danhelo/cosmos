@@ -203,4 +203,119 @@
 .head-sub {
   margin: 4px 0 0;
 }
+
+/* ------------------------------------------------------------------ the kit's page parts (components/ui) */
+
+/* PageHeader: the crumbs, title and meta on the left, the actions on the right, the tabs on a row of their own */
+.page-header-main {
+  min-width: 0;
+}
+.page-header-meta {
+  margin: var(--s-4) 0 0;
+}
+.page-header-tabs {
+  flex-basis: 100%;
+  min-width: 0;
+}
+.page-header-tabs .tabs {
+  margin-bottom: 0;
+}
+
+/* SectionNav: a vertical list of sections in groups; under 720px the same items are a native select */
+.section-nav {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-16);
+  width: var(--w-nav);
+  max-width: 100%;
+  min-width: 0;
+}
+.section-nav-label {
+  margin: 0 0 var(--s-6) var(--s-12);
+}
+.section-nav-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+}
+.section-nav-list a {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-8);
+  min-height: var(--h-md);
+  padding: var(--s-4) var(--s-12);
+  border-radius: var(--r-6);
+  color: var(--fg-2);
+  font-size: var(--text-13);
+  line-height: var(--lh-13);
+  font-weight: 500;
+}
+.section-nav-list a:hover {
+  background: var(--surface-2);
+  color: var(--fg);
+  text-decoration: none;
+}
+.section-nav-list a.active {
+  background: var(--surface-selected);
+  color: var(--fg);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+.section-nav-select {
+  display: none;
+}
+@media (max-width: 720px) {
+  .section-nav {
+    width: 100%;
+  }
+  .section-nav-group {
+    display: none;
+  }
+  .section-nav-select {
+    display: block;
+    width: 100%;
+  }
+}
+
+/* FacetList: one section of values with counts, then the saved searches with their bell and remove buttons */
+.facet-section {
+  min-width: 0;
+}
+.facet-section > .side-heading ~ .side-heading {
+  margin-top: var(--s-16);
+}
+.facet-saved li {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+}
+.facet-saved li > button:first-child {
+  flex: 1 1 auto;
+}
+
+/* FilterBar: the query and controls on one wrapping row, the active filters as removable chips below */
+.filter-bar {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-8);
+  margin-bottom: var(--s-12);
+  min-width: 0;
+}
+.filter-bar .filter-bar-row {
+  margin-bottom: 0;
+}
+.filter-bar-label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-4);
+}
+.filter-bar-more-body {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--s-8);
+}
 }

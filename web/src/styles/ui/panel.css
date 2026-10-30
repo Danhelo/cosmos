@@ -33,4 +33,42 @@
 .panel-title-row .panel-title {
   margin-bottom: 0;
 }
+
+/* ------------------------------------------------------------------ the kit's Panel and Card */
+
+.panel-meta {
+  font-weight: 400;
+}
+.panel-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-6);
+}
+/* flush: no body padding, for tables; the title row keeps its own */
+.panel-flush {
+  padding: 0;
+  overflow: hidden;
+}
+.panel-flush > .panel-title-row {
+  margin-bottom: 0;
+  padding: var(--s-12) var(--s-16);
+  border-bottom: 1px solid var(--border);
+}
+.panel-flush > .table {
+  margin: 0;
+}
+.panel-flush > .table-wrap {
+  margin: 0;
+  border-top: 0;
+}
+/* a Card is one link as a whole */
+.card {
+  display: block;
+  color: inherit;
+}
+.card:hover {
+  background: var(--surface-2);
+  text-decoration: none;
+}
 }

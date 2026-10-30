@@ -10,4 +10,16 @@
     transition: none;
   }
 }
+
+/* the kit's Icon (components/ui/Icon.tsx): a chevron-down turns half a turn while its disclosure is open */
+.icon {
+  flex: none;
+}
+.icon-chevron-down {
+  transition: transform var(--dur) var(--ease);
+}
+details[open] > summary .icon-chevron-down,
+[aria-expanded="true"] .icon-chevron-down {
+  transform: rotate(180deg);
+}
 }

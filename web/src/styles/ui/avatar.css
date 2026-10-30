@@ -57,4 +57,27 @@
   height: 22px;
   border-radius: 50%;
 }
+
+/* the kit's Avatar sizes (20, 28 and 40) */
+.avatar-20,
+.avatar-28,
+.avatar-40 {
+  flex: none;
+  border-radius: 50%;
+}
+.avatar-20 {
+  width: 20px;
+  height: 20px;
+  font-size: var(--text-11);
+}
+.avatar-28 {
+  width: 28px;
+  height: 28px;
+  font-size: var(--text-12);
+}
+.avatar-40 {
+  width: 40px;
+  height: 40px;
+  font-size: var(--text-16);
+}
 }

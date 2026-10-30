@@ -90,4 +90,26 @@
   flex: none;
   color: var(--muted);
 }
+
+/* ------------------------------------------------------------------ the kit's Button sizes */
+
+.btn-lg {
+  min-height: var(--h-lg);
+  padding: var(--s-6) var(--s-16);
+  font-size: var(--text-14);
+}
+.btn-icon-only {
+  padding-left: 0;
+  padding-right: 0;
+  width: var(--h-md);
+}
+.btn-small.btn-icon-only {
+  width: var(--h-sm);
+}
+.btn-lg.btn-icon-only {
+  width: var(--h-lg);
+}
+.btn-loading {
+  cursor: progress;
+}
 }
