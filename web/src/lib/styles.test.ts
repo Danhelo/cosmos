@@ -1,0 +1,202 @@
+// The style rules of the v2 UI refresh (docs/ui.md), read from the source with node's fs.
+//
+// For now this runs in report mode: it prints how many places break each rule, per file, and fails only when a
+// literal colour appears outside tokens.css that is not in BASELINE below. Remove entries from BASELINE as the
+// refresh removes those colours; never add one. To print the current list: STYLES_BASELINE=1 npx vitest run
+// src/lib/styles.test.ts.
+import { readdirSync, readFileSync } from "node:fs";
+import { join, relative } from "node:path";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+
+const SRC = fileURLToPath(new URL("..", import.meta.url));
+const STYLES = join(SRC, "styles");
+
+/** The literal colours each file had when the rules came in (A0). A file may lose entries, never gain one. */
+const BASELINE: Record<string, string[]> = {
+  "pages/comments.css": ["rgb(0 0 0 / 18%)", "rgb(0 0 0 / 40%)"],
+  "pages/highlights.css": ["rgb(0 0 0 / 28%)", "rgb(10 14 20 / 45%)", "rgb(16 24 40 / 14%)", "rgb(16 24 40 / 18%)"],
+  "pages/home.css": ["rgb(16 24 40 / 10%)"],
+  "pages/sample.css": ["rgb(0 0 0 / 24%)", "rgb(0 0 0 / 40%)"],
+  "pages/search.css": ["rgb(16 24 40 / 14%)"],
+  "pages/share.css": ["rgb(0 0 0 / 22%)", "rgb(0 0 0 / 40%)"],
+  "shell.css": ["rgb(0 0 0 / 18%)", "rgb(0 0 0 / 24%)", "rgb(10 14 20 / 45%)", "rgb(16 24 40 / 14%)", "rgb(16 24 40 / 14%)"],
+  "ui/avatar.css": ["hsl(var(--hue) 45% var(--avatar-edge))", "hsl(var(--hue) 65% var(--avatar-fg))", "hsl(var(--hue) 70% var(--avatar-bg))"],
+  "ui/overlay.css": ["rgb(16 24 40 / 14%)"],
+};
+
+/** The files besides ui/chip.css that may use the authorship colours. */
+const AUTHOR_FILES = new Set(["ui/chip.css", "pages/transcript.css", "pages/diff.css", "pages/exposure.css", "pages/highlights.css", "pages/comments.css", "pages/sample.css"]);
+const BREAKPOINTS = new Set([480, 720, 1100]);
+
+// CSS's named colours (transparent and currentColor are not literal colours)
+const NAMED = new Set(
+  "aliceblue antiquewhite aqua aquamarine azure beige bisque black blanchedalmond blue blueviolet brown burlywood cadetblue chartreuse chocolate coral cornflowerblue cornsilk crimson cyan darkblue darkcyan darkgoldenrod darkgray darkgreen darkgrey darkkhaki darkmagenta darkolivegreen darkorange darkorchid darkred darksalmon darkseagreen darkslateblue darkslategray darkslategrey darkturquoise darkviolet deeppink deepskyblue dimgray dimgrey dodgerblue firebrick floralwhite forestgreen fuchsia gainsboro ghostwhite gold goldenrod gray green greenyellow grey honeydew hotpink indianred indigo ivory khaki lavender lavenderblush lawngreen lemonchiffon lightblue lightcoral lightcyan lightgoldenrodyellow lightgray lightgreen lightgrey lightpink lightsalmon lightseagreen lightskyblue lightslategray lightslategrey lightsteelblue lightyellow lime limegreen linen magenta maroon mediumaquamarine mediumblue mediumorchid mediumpurple mediumseagreen mediumslateblue mediumspringgreen mediumturquoise mediumvioletred midnightblue mintcream mistyrose moccasin navajowhite navy oldlace olive olivedrab orange orangered orchid palegoldenrod palegreen paleturquoise palevioletred papayawhip peachpuff peru pink plum powderblue purple rebeccapurple red rosybrown royalblue saddlebrown salmon sandybrown seagreen seashell sienna silver skyblue slateblue slategray slategrey snow springgreen steelblue tan teal thistle tomato turquoise violet wheat white whitesmoke yellow yellowgreen".split(" "),
+);
+const COLOUR_FUNCTIONS = /\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\(/gi;
+
+type Rule = { prelude: string; body: string; media: string[] };
+type Decl = { prop: string; value: string; prelude: string };
+
+function walk(dir: string, ext: string): string[] {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(join(dir, e.name), ext) : e.name.endsWith(ext) ? [join(dir, e.name)] : []));
+}
+
+/** The innermost blocks of a stylesheet (style rules and keyframes), with the @media preludes around them. */
+function rules(css: string): Rule[] {
+  const text = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  const out: Rule[] = [];
+  const stack: { prelude: string; start: number }[] = [];
+  let mark = 0;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (c === "{") {
+      stack.push({ prelude: text.slice(mark, i).trim(), start: i + 1 });
+      mark = i + 1;
+    } else if (c === "}") {
+      const open = stack.pop();
+      if (!open) continue;
+      const body = text.slice(open.start, i);
+      if (!body.includes("{")) out.push({ prelude: open.prelude, body, media: stack.map((s) => s.prelude).filter((p) => p.startsWith("@media")) });
+      mark = i + 1;
+    } else if (c === ";") mark = i + 1;
+  }
+  return out;
+}
+
+function declarations(rule: Rule): Decl[] {
+  return rule.body
+    .split(";")
+    .map((d) => d.trim())
+    .filter(Boolean)
+    .flatMap((d) => {
+      const at = d.indexOf(":");
+      return at > 0 ? [{ prop: d.slice(0, at).trim().toLowerCase(), value: d.slice(at + 1).trim(), prelude: rule.prelude }] : [];
+    });
+}
+
+/** The literal colours in one declaration value: hex, colour functions (with their arguments) and named colours. */
+function colours(value: string): string[] {
+  const v = value.replace(/"[^"]*"|'[^']*'/g, "");
+  const found: string[] = [];
+  for (const m of v.matchAll(/#[0-9a-f]{3,8}\b/gi)) found.push(m[0].toLowerCase());
+  for (const m of v.matchAll(COLOUR_FUNCTIONS)) found.push(v.slice(m.index!, m.index! + m[0].length - 1) + balanced(v, m.index! + m[0].length - 1));
+  const words = v.replace(/var\([^)]*\)/g, "").replace(COLOUR_FUNCTIONS, "(");
+  for (const m of words.matchAll(/(?<![-\w])[a-z]+(?![-\w])/gi)) if (NAMED.has(m[0].toLowerCase())) found.push(m[0].toLowerCase());
+  return found;
+}
+
+/** The text of the bracketed expression that opens at `start` (a "{" or "("), brackets included. */
+function balanced(text: string, start: number): string {
+  let depth = 0;
+  for (let i = start; i < text.length; i++) {
+    if (text[i] === "{" || text[i] === "(") depth++;
+    else if ((text[i] === "}" || text[i] === ")") && --depth === 0) return text.slice(start, i + 1);
+  }
+  return text.slice(start);
+}
+
+const isSpacingToken = (part: string) => /^(0|auto|var\(--s-\d+\)|calc\(.*var\(--s-\d+\).*\)|-?var\(--s-\d+\))$/.test(part);
+const parts = (value: string) => value.match(/calc\([^)]*\)|var\([^)]*\)|[^\s]+/g) ?? [];
+
+const RULES = [
+  "literal colour",
+  "--violet-* or --amber-*",
+  "--author-* outside the authorship files",
+  "font-size not a --text-* token",
+  "font-weight not 400, 500 or 600",
+  "border-radius not a --r-* token",
+  "spacing not a --s-* token (warning)",
+  "breakpoint not 480, 720 or 1100",
+  "filter: brightness",
+  "opacity on :disabled",
+  "::backdrop rules (one allowed)",
+  "dangerouslySetInnerHTML",
+  "style={{ in TSX",
+  "colour in an inline style",
+] as const;
+type RuleName = (typeof RULES)[number];
+type Counts = Map<RuleName, Map<string, number>>;
+function bump(counts: Counts, rule: RuleName, file: string, by = 1) {
+  if (!by) return;
+  const perFile = counts.get(rule)!;
+  perFile.set(file, (perFile.get(file) ?? 0) + by);
+}
+
+function scan() {
+  const files = walk(STYLES, ".css").map((p) => ({ name: relative(STYLES, p).split("\\").join("/"), css: readFileSync(p, "utf8") }));
+  const literal: Record<string, string[]> = {};
+  const counts: Counts = new Map(RULES.map((r) => [r, new Map<string, number>()]));
+  for (const { name, css } of files) {
+    const tokens = name === "tokens.css";
+    for (const rule of rules(css)) {
+      const decls = declarations(rule);
+      for (const d of decls) {
+        const value = d.value.replace(/\s*!important$/, "");
+        if (!tokens) {
+          const found = colours(value);
+          if (found.length) (literal[name] ??= []).push(...found);
+          bump(counts, "literal colour", name, found.length);
+          bump(counts, "--violet-* or --amber-*", name, (value.match(/var\(--(violet|amber)-/g) ?? []).length);
+          if (!AUTHOR_FILES.has(name)) bump(counts, "--author-* outside the authorship files", name, (value.match(/var\(--author-/g) ?? []).length);
+        }
+        if (d.prop === "font-size" && !/^(var\(--text-\d+\)|inherit)$/.test(value)) bump(counts, "font-size not a --text-* token", name);
+        if (d.prop === "font" && /(^|\s)[\d.]+(px|rem|em|%)/.test(value)) bump(counts, "font-size not a --text-* token", name);
+        const weight = d.prop === "font-weight" ? value : d.prop === "font" ? (value.match(/(?:^|\s)([1-9]00)\s/)?.[1] ?? "") : "";
+        if (weight && !/^(400|500|600|normal|inherit)$/.test(weight)) bump(counts, "font-weight not 400, 500 or 600", name);
+        if (/^border(-[a-z]+)*-radius$/.test(d.prop) && parts(value).some((p) => !/^(0|50%|var\(--r-[a-z0-9]+\)|inherit|\/)$/.test(p))) bump(counts, "border-radius not a --r-* token", name);
+        if (/^(padding|margin)(-[a-z]+)*$|^(row-|column-)?gap$/.test(d.prop) && parts(value).some((p) => !isSpacingToken(p) && p !== "inherit")) bump(counts, "spacing not a --s-* token (warning)", name);
+        if (d.prop === "filter" && value.includes("brightness(")) bump(counts, "filter: brightness", name);
+        if (d.prop === "opacity" && /:disabled|\[disabled\]/.test(d.prelude)) bump(counts, "opacity on :disabled", name);
+      }
+      if (rule.prelude.includes("::backdrop")) bump(counts, "::backdrop rules (one allowed)", name);
+    }
+    for (const m of css.matchAll(/@media[^{]*/g)) {
+      for (const w of m[0].matchAll(/(?:min-|max-)?width\s*(?::|<=|>=|<|>)\s*(\d+)px/g)) if (!BREAKPOINTS.has(Number(w[1]))) bump(counts, "breakpoint not 480, 720 or 1100", name);
+    }
+  }
+  for (const path of walk(SRC, ".tsx")) {
+    const name = relative(SRC, path).split("\\").join("/");
+    const tsx = readFileSync(path, "utf8");
+    bump(counts, "dangerouslySetInnerHTML", name, (tsx.match(/dangerouslySetInnerHTML/g) ?? []).length);
+    const inline = [...tsx.matchAll(/style=\{\{/g)].map((m) => balanced(tsx, m.index! + 6));
+    bump(counts, "style={{ in TSX", name, inline.length);
+    bump(counts, "colour in an inline style", name, inline.filter((s) => colours(s.replace(/var\([^)]*\)/g, "")).length > 0).length);
+  }
+  return { files, literal, counts };
+}
+
+describe("style rules (report mode)", () => {
+  const { files, literal, counts } = scan();
+
+  it("reads the stylesheets", () => {
+    const names = files.map((f) => f.name);
+    expect(names).toContain("tokens.css");
+    expect(names).toContain("index.css");
+    expect(names.filter((n) => n.startsWith("ui/")).length).toBeGreaterThan(5);
+  });
+
+  it("adds no literal colour outside tokens.css", () => {
+    if (process.env.STYLES_BASELINE) console.log(JSON.stringify(Object.fromEntries(Object.entries(literal).sort().map(([f, list]) => [f, [...list].sort()])), null, 2));
+    const added: string[] = [];
+    for (const [file, list] of Object.entries(literal)) {
+      const allowed = [...(BASELINE[file] ?? [])];
+      for (const colour of list) {
+        const i = allowed.indexOf(colour);
+        if (i >= 0) allowed.splice(i, 1);
+        else added.push(`${file}: ${colour}`);
+      }
+    }
+    expect(added, "use a token from tokens.css instead of a literal colour").toEqual([]);
+  });
+
+  it("prints the counts", () => {
+    const lines = [...counts].map(([rule, perFile]) => {
+      const total = [...perFile.values()].reduce((a, b) => a + b, 0);
+      const top = [...perFile].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([f, n]) => `${f} ${n}`);
+      return `  ${rule}: ${total}${top.length ? ` (${top.slice(0, 6).join(", ")}${top.length > 6 ? `, +${top.length - 6} files` : ""})` : ""}`;
+    });
+    console.info(`UI refresh style rules, places that break them:\n${lines.join("\n")}`);
+    expect(lines).toHaveLength(RULES.length);
+  });
+});
