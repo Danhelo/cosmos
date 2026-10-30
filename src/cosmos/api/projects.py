@@ -249,10 +249,16 @@ def _repo_names(names: list[str]) -> list[str]:
 SIGN_IN_AGAIN = "sign in with GitHub again so cosmos can check that you can read these repositories"
 
 
-def readable(db: Session, settings: Settings, user: User, repos: list[str]) -> dict[str, RepoAccess]:
+def readable(
+    db: Session, settings: Settings, user: User, repos: list[str], *, site_admin: bool = False
+) -> dict[str, RepoAccess]:
     """Check that `user` can read each repo on GitHub (with their stored token, refreshed when it is about to
     expire); 422 naming the first one they cannot. A dev-login user without a GitHub token is trusted
-    (local instances only). With the GitHub App, a repo it is not installed on cannot be read."""
+    (local instances only). With the GitHub App, a repo it is not installed on cannot be read.
+
+    A public repo, which anyone can read, also takes push access unless the user is a site admin: a link
+    decides who opens the project and, with the GitHub App, where the repository's CI uploads, check runs
+    and comments go, so it is not for whoever links the repo first."""
     if not repos:
         return {}
     try:
@@ -283,6 +289,10 @@ def readable(db: Session, settings: Settings, user: User, repos: list[str]) -> d
                     "(install it there first)",
                 )
             raise HTTPException(422, f"you cannot read {repo} on GitHub (or it does not exist)")
+        if access.public and not access.push and not site_admin:
+            raise HTTPException(
+                422, f"{access.full_name} is public: linking it takes push access to it on GitHub"
+            )
         found[repo] = access
     return found
 
@@ -308,11 +318,11 @@ def check_installation(
             raise HTTPException(422, f"{found.full_name or repo} is not in installation {installation_id}")
 
 
-def find_installations(db: Session, settings: Settings, project: Project) -> None:
-    """Look up the GitHub App installation of each link that has none yet (best effort, flushed)."""
+def complete_links(db: Session, settings: Settings, project: Project) -> None:
+    """Fill in the GitHub App installation, repository id and default branch of each link that lacks them
+    (`installations.complete_link`; best effort, flushed)."""
     for link in project.repos:
-        if link.installation_id is None:
-            installations.lookup_installation(db, settings, link)
+        installations.complete_link(db, settings, link)
 
 
 def check_unlinked(db: Session, caller: Caller, repos: list[str], project_id: int | None = None) -> None:
@@ -434,7 +444,7 @@ def new_project(body: ProjectCreate, caller: SiteAdmin, db: DbSession, settings:
     slug = body.slug.strip()
     _check_slug(db, slug)
     repos = _repo_names(body.repos)
-    access = readable(db, settings, caller.user, repos)
+    access = readable(db, settings, caller.user, repos, site_admin=True)
     check_unlinked(db, caller, repos)
     check_installation(db, settings, body.installation_id, access)
     project = create_project(
@@ -448,7 +458,7 @@ def new_project(body: ProjectCreate, caller: SiteAdmin, db: DbSession, settings:
         installation_id=body.installation_id,
     )
     grant(db, project.id, caller.user.id, "admin")
-    find_installations(db, settings, project)
+    complete_links(db, settings, project)
     db.commit()
     return detail(db, settings, project, "admin")
 
@@ -622,7 +632,7 @@ def add_repo(slug: str, body: RepoBody, caller: CallerDep, db: DbSession, settin
     )
     if existing is not None and existing.active:
         raise HTTPException(409, f"{existing.full_name} is linked already")
-    access = readable(db, settings, caller.user, [full_name])[full_name]
+    access = readable(db, settings, caller.user, [full_name], site_admin=caller.site_admin)[full_name]
     check_unlinked(db, caller, [full_name], project.id)
     if existing is None:
         existing = ProjectRepo(project_id=project.id, full_name=access.full_name or full_name)
@@ -631,8 +641,7 @@ def add_repo(slug: str, body: RepoBody, caller: CallerDep, db: DbSession, settin
     existing.github_repo_id = access.github_repo_id or existing.github_repo_id
     existing.default_branch = access.default_branch or existing.default_branch
     db.flush()
-    if existing.installation_id is None:
-        installations.lookup_installation(db, settings, existing)
+    installations.complete_link(db, settings, existing)
     db.commit()
     return repo_list(db, project)
 
@@ -714,7 +723,7 @@ def request_project(
         )
     repos = _repo_names(body.repos)
     # Readable first: a repo the requester cannot read is refused the same way whether it is linked or not.
-    access = readable(db, settings, caller.user, repos)
+    access = readable(db, settings, caller.user, repos, site_admin=caller.site_admin)
     check_unlinked(db, caller, repos)
     check_installation(db, settings, body.installation_id, access)
     row = ProjectRequest(
@@ -730,7 +739,7 @@ def request_project(
     db.add(row)
     db.flush()
     if settings.project_creation == "open":
-        find_installations(db, settings, _approve(db, row, None))
+        complete_links(db, settings, _approve(db, row, None))
         row.note = "approved automatically"
     db.commit()
     db.refresh(row)
@@ -799,7 +808,7 @@ def approve_request(
         name=body.name,
         quota_bytes=body.quota_bytes,
     )
-    find_installations(db, settings, project)
+    complete_links(db, settings, project)
     db.commit()
     return detail(db, settings, project, "admin")
 

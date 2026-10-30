@@ -124,7 +124,9 @@ def use_github_oidc(github_oidc: bool | None, token: str | None) -> bool:
 def fork_pull_request() -> bool:
     """Whether this GitHub Actions run is for a pull request from a fork, which gets no OIDC token."""
     path = os.environ.get("GITHUB_EVENT_PATH")
-    if not path or not os.environ.get("GITHUB_EVENT_NAME", "").startswith("pull_request"):
+    if not os.environ.get("GITHUB_ACTIONS") or not path:
+        return False
+    if not os.environ.get("GITHUB_EVENT_NAME", "").startswith("pull_request"):
         return False
     try:
         event = json.loads(Path(path).read_text(encoding="utf-8"))
@@ -135,6 +137,14 @@ def fork_pull_request() -> bool:
     repo = head.get("repo") if isinstance(head, dict) else None
     name = repo.get("full_name") if isinstance(repo, dict) else None
     return isinstance(name, str) and name != os.environ.get("GITHUB_REPOSITORY")
+
+
+def skip_fork(github_oidc: bool | None, token: str | None) -> bool:
+    """A fork's pull request job would upload with GitHub OIDC (`--github-oidc`, or no cosmos token
+    configured) but gets no token: the upload is skipped, not failed, as the token-based workflow does."""
+    if github_oidc is False or (github_oidc is None and configured_token(token) is not None):
+        return False
+    return not os.environ.get(OIDC_REQUEST_URL) and fork_pull_request()
 
 
 def github_oidc_token(audience: str) -> str:
@@ -571,11 +581,11 @@ def do_upload(
         _echo_err("dry run: nothing uploaded")
         return
 
+    if skip_fork(github_oidc, token):
+        _echo_err("notice: pull requests from forks get no GitHub OIDC token; not uploading")
+        return
     if use_github_oidc(github_oidc, token):
         server = resolve_url(url)
-        if not os.environ.get(OIDC_REQUEST_URL) and fork_pull_request():
-            _echo_err("notice: pull requests from forks get no GitHub OIDC token; not uploading")
-            return
         api_token = github_oidc_token(os.environ.get("COSMOS_OIDC_AUDIENCE") or server)
         _echo_err("authenticating with the GitHub Actions OIDC token")
     else:
@@ -779,10 +789,15 @@ def worker(
     """Run the background worker (parses uploaded runs)."""
     import logging
 
+    from cosmos.github_app.credentials import CredentialsError
     from cosmos.worker import run_worker
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
-    processed = run_worker(_settings(), once=once)
+    try:
+        processed = run_worker(_settings(), once=once)
+    except CredentialsError as exc:
+        _echo_err(f"error: {exc}")
+        raise typer.Exit(1) from None
     if once:
         typer.echo(f"processed {processed} job(s)")
 
@@ -855,8 +870,8 @@ def do_create_project(slug: str, name: str | None, repos: list[str], description
             )
             if other is not None:
                 _fail(f"{repo} is already linked to project {other}")
+        from cosmos.api.projects import complete_links
         from cosmos.api.projects import create_project as insert_project
-        from cosmos.api.projects import find_installations
 
         project = insert_project(
             db,
@@ -865,7 +880,7 @@ def do_create_project(slug: str, name: str | None, repos: list[str], description
             description=description,
             repos={repo: RepoAccess(repo) for repo in names},
         )
-        find_installations(db, settings, project)
+        complete_links(db, settings, project)
     typer.echo(f"created project {slug}: {settings.project_url(slug)}")
 
 

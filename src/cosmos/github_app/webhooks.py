@@ -19,7 +19,7 @@ import logging
 from collections.abc import Callable
 from typing import Any
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -41,7 +41,9 @@ def signature_ok(secret: str, body: bytes, header: str | None) -> bool:
     if not secret or not header or not header.startswith("sha256="):
         return False
     expected = hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
-    return hmac.compare_digest(expected, header.removeprefix("sha256=").strip().lower())
+    given = header.removeprefix("sha256=").strip().lower()
+    # As bytes: compare_digest refuses str with non-ASCII characters, and a header may hold any.
+    return hmac.compare_digest(expected.encode(), given.encode("utf-8", "surrogatepass"))
 
 
 def record(db: Session, delivery: str, event: str, payload: dict[str, Any]) -> bool:
@@ -170,8 +172,9 @@ def on_pull_request(db: Session, payload: dict[str, Any]) -> None:
 
 def pin_merged(db: Session, repository_id: int, pr: int) -> list[Run]:
     """Pin the latest ready run of the merged PR in each project that links the repository with
-    `ci.pin_on_merge` on. A run counts when CI uploaded it from this repository, or, in a project that
-    links no other repository, when its commit names the PR (an upload from a laptop). Returns the runs."""
+    `ci.pin_on_merge` on. A run counts when CI uploaded it from this repository for this PR (GitHub's PR,
+    not a manifest's), or, in a project that links no other repository, when an upload from a laptop
+    names the PR. Returns the runs."""
     pinned: list[Run] = []
     links = db.scalars(
         select(ProjectRepo)
@@ -197,19 +200,22 @@ def pin_merged(db: Session, repository_id: int, pr: int) -> list[Run]:
         )
         candidates = db.scalars(
             select(Run)
-            .join(Commit, Commit.id == Run.commit_id)
+            .outerjoin(Commit, Commit.id == Run.commit_id)
             .where(
                 Run.project_id == link.project_id,
                 Run.deleted_at.is_(None),
                 Run.status == "ready",
-                Commit.pr == pr,
+                or_(Commit.pr == pr, Run.source["pr"].astext == str(pr)),
             )
             .order_by(Run.created_at.desc(), Run.id.desc())
         ).all()
         for run in candidates:
             source = run.source or {}
-            from_here = source.get("via") == "ci" and source.get("repository_id") == repository_id
-            if from_here or (source.get("via") != "ci" and only_repo):
+            if source.get("via") == "ci":
+                counts = source.get("repository_id") == repository_id and source.get("pr") == pr
+            else:
+                counts = only_repo and run.commit is not None and run.commit.pr == pr
+            if counts:
                 run.pinned = True
                 pinned.append(run)
                 break

@@ -19,7 +19,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from cosmos.api.projects import MAX_REPOS, SIGN_IN_AGAIN, check_unlinked, repo_list
+from cosmos.api.projects import MAX_REPOS, SIGN_IN_AGAIN, check_unlinked, readable, repo_list
 from cosmos.auth import CallerDep, SettingsDep, user_token
 from cosmos.config import Settings
 from cosmos.db import DbSession
@@ -108,10 +108,14 @@ def _installation_json(row: GitHubInstallation, settings: Settings) -> dict:
 
 
 def _caller_token(db: Session, settings: Settings, caller: Caller) -> str | None:
+    """The caller's GitHub token (refreshed when due); None for a dev login."""
     try:
         token = user_token(db, settings, caller.user)
     except TokenRefused as exc:
         raise HTTPException(401, SIGN_IN_AGAIN) from exc
+    except (GitHubError, httpx.HTTPError) as exc:
+        log.warning("refreshing the GitHub token of %s failed: %s", caller.user.login, exc)
+        raise HTTPException(502, "GitHub did not answer; try again in a minute") from exc
     if token is None and not settings.dev_login_enabled:
         raise HTTPException(401, SIGN_IN_AGAIN)
     return token
@@ -121,15 +125,16 @@ def readable_installation(
     db: Session, settings: Settings, caller: Caller, installation_id: int
 ) -> tuple[GitHubInstallation, list[dict[str, Any]]]:
     """The installation and its repositories the caller can read on GitHub; 404 when the App is not
-    configured, the installation does not exist or the caller cannot see it. Links in cosmos are brought in
-    step with what GitHub says (flushed)."""
+    configured, the installation does not exist or the caller cannot see it (with COSMOS_GITHUB_AUTH=oauth:
+    reads none of its repositories). Only then is it recorded, and links in cosmos brought in step with
+    what GitHub says (flushed), so probing installation ids learns and records nothing."""
     if not github_credentials(settings, db).app:
         raise HTTPException(404, "this server has no GitHub App")
+    token = _caller_token(db, settings, caller)
     try:
         data = client.get_installation(settings, installation_id, db=db)
-        if data is None or (row := installations.upsert_installation(db, data)) is None:
+        if data is None:
             raise HTTPException(404, "installation not found")
-        token = _caller_token(db, settings, caller)
         if token is None:  # dev login: local instances only
             repos = client.installation_repos(settings, installation_id, db=db)
         elif auth_mode(settings, db) == "app":
@@ -140,11 +145,15 @@ def readable_installation(
         else:
             covered = client.installation_repos(settings, installation_id, db=db)[:OAUTH_MODE_REPOS]
             repos = [repo for repo in covered if repo_access(settings, token, repo["full_name"]) is not None]
+            if not repos:  # GitHub does not say whether the user may see the installation itself
+                raise HTTPException(404, "installation not found")
     except TokenRefused as exc:
         raise HTTPException(401, SIGN_IN_AGAIN) from exc
     except (GitHubError, httpx.HTTPError) as exc:
         log.warning("reading GitHub App installation %s failed: %s", installation_id, exc)
         raise HTTPException(502, "GitHub did not answer; try again in a minute") from exc
+    if (row := installations.upsert_installation(db, data)) is None:
+        raise HTTPException(404, "installation not found")
     installations.attach_repos(db, installation_id, repos)
     return row, repos
 
@@ -212,13 +221,15 @@ def link_repos(
 ) -> dict:
     """Link repositories of the installation to a project the caller administers; returns its repo links."""
     project = caller.project(body.project.strip(), "admin")
-    _, repos = readable_installation(db, settings, caller, installation_id)
+    row, repos = readable_installation(db, settings, caller, installation_id)
     offered = {repo["full_name"].lower(): repo for repo in repos}
     chosen: list[dict[str, Any]] = []
     for name in dict.fromkeys(name.strip().lower() for name in body.repos):
         if name not in offered:
             raise HTTPException(422, f"{name} is not in this installation, or you cannot read it")
         chosen.append(offered[name])
+    public = [repo["full_name"] for repo in chosen if repo.get("private") is False]
+    readable(db, settings, caller.user, public, site_admin=caller.site_admin)  # public ones take push access
     check_unlinked(db, caller, [repo["full_name"] for repo in chosen], project.id)
     for repo in chosen:
         link = db.scalar(
@@ -230,7 +241,7 @@ def link_repos(
         if link is None:
             link = ProjectRepo(project_id=project.id, full_name=repo["full_name"])
             db.add(link)
-        link.active, link.installation_id = True, installation_id
+        link.active, link.installation_id = row.suspended_at is None, installation_id
         if isinstance(repo.get("id"), int):
             link.github_repo_id = repo["id"]
         if isinstance(repo.get("default_branch"), str):

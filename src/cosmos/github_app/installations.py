@@ -122,16 +122,24 @@ def recheck_members(db: Session, project_ids: Iterable[int]) -> None:
     db.flush()
 
 
+def installation_active(db: Session, installation_id: int) -> bool:
+    """Whether the links the installation covers may be active: not while GitHub has it suspended."""
+    row = db.get(GitHubInstallation, installation_id)
+    return row is None or row.suspended_at is None
+
+
 def attach_repos(db: Session, installation_id: int, repos: Iterable[dict[str, Any]]) -> list[ProjectRepo]:
-    """The installation covers `repos` (GitHub repository objects): their links get it, are active again and
-    learn the repository's id and name. Returns the links changed (flushed)."""
+    """The installation covers `repos` (GitHub repository objects): their links get it, are active again
+    (unless the installation is suspended) and learn the repository's id and name. Returns the links changed
+    (flushed)."""
+    active = installation_active(db, installation_id)
     changed: list[ProjectRepo] = []
     for repo in repos:
         if not isinstance(repo, dict) or (match := _repo_matches(repo)) is None:
             continue
         for link in db.scalars(select(ProjectRepo).where(match)):
             link.installation_id = installation_id
-            link.active = True
+            link.active = active
             if isinstance(repo.get("id"), int):
                 link.github_repo_id = repo["id"]
             if isinstance(branch := repo.get("default_branch"), str):
@@ -192,18 +200,32 @@ def rename_repo(db: Session, repo: dict[str, Any]) -> int:
     return renamed
 
 
-def lookup_installation(db: Session, settings: Settings, link: ProjectRepo) -> None:
-    """Fill in the installation that covers a new link's repository, asking GitHub as the App (best effort:
-    nothing happens without the App or when GitHub does not answer). Flushes."""
+def complete_link(db: Session, settings: Settings, link: ProjectRepo) -> None:
+    """Fill in what a link lacks from GitHub, asking as the App: the installation that covers its repository,
+    and the repository's id and default branch. CI uploads, pin on merge and the repository webhooks find a
+    link by that id, so a link made from names only (an approved project request, `cosmos create-project`)
+    needs it. Best effort: nothing changes without the App or when GitHub does not answer, and the setup
+    page, `cosmos github-sync` and the installation webhooks fill it in later. Flushes."""
+    if link.installation_id is not None and link.github_repo_id is not None:
+        return
     try:
         if not github_credentials(settings, db).app:
             return
         installation = client.repo_installation(settings, link.full_name, db=db)
+        row = upsert_installation(db, installation) if installation is not None else None
+        repo = None
+        if row is not None and row.suspended_at is None:  # a suspended installation gets no token
+            repo = client.installation_repo(settings, row.id, link.full_name, db=db)
     except (CredentialsError, GitHubError, httpx.HTTPError) as exc:
-        log.warning("looking up the GitHub App installation of %s failed: %s", link.full_name, exc)
+        log.warning("looking up %s as the GitHub App failed: %s", link.full_name, exc)
         return
-    if installation is not None and (row := upsert_installation(db, installation)) is not None:
-        link.installation_id = row.id
+    link.installation_id = row.id if row is not None else None
+    if row is not None and row.suspended_at is not None:
+        link.active = False
+    if repo is not None:
+        link.github_repo_id = link.github_repo_id or repo["id"]
+        if isinstance(branch := repo.get("default_branch"), str):
+            link.default_branch = link.default_branch or branch
     db.flush()
 
 
@@ -221,7 +243,7 @@ def sync_installation(db: Session, settings: Settings, installation_id: int) -> 
     repos = client.installation_repos(settings, installation_id, db=db)
     attach_repos(db, installation_id, repos)
     if row is not None and row.suspended_at is not None:
-        set_installation_active(db, installation_id, False)
+        set_installation_active(db, installation_id, False)  # links attach_repos did not see
     covered = {repo["id"] for repo in repos if isinstance(repo.get("id"), int)}
     gone = [
         {"id": link.github_repo_id, "full_name": link.full_name}

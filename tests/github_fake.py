@@ -7,7 +7,8 @@ installations and its users) and the Actions OIDC issuer (its JWKS, and a token 
 Tests mount it on a respx router (`fake.mount(router)`). `python tests/github_fake.py --port N --state DIR`
 serves it over HTTP for an end-to-end stack: point COSMOS_GITHUB_URL, COSMOS_GITHUB_API_URL and
 COSMOS_OIDC_ISSUER at it; it writes the App's private key and its settings to DIR (`DIR/env`, to source),
-`POST /_fake/<step>` sets up its world (`add_repo`, `add_user`, `install`, `add_pull`, `add_commit`, and
+`POST /_fake/<step>` sets up its world (`add_repo`, `add_user`, `install`, `add_pull`, `add_commit`,
+`add_merge`, and
 `authorize`, which returns the `code` GitHub would send a user's browser back with), `GET /_fake/state` shows
 what the App did (check runs, comments, issues), and `GET /oidc/_fake/id-token?repo=&audience=&claims=` hands
 out OIDC tokens like `ACTIONS_ID_TOKEN_REQUEST_URL` (bearer `fake-request-token`).
@@ -88,6 +89,9 @@ class FakeGitHub:
     installations: dict[int, dict[str, Any]] = field(default_factory=dict)
     pulls: dict[tuple[str, int], dict[str, Any]] = field(default_factory=dict)
     commits: dict[tuple[str, str], str] = field(default_factory=dict)
+    """Commit messages by (repo, sha)."""
+    parents: dict[tuple[str, str], list[str]] = field(default_factory=dict)
+    """Parent shas by (repo, sha): a pull request's merge commit has the base, then the PR's head."""
     check_runs: dict[int, dict[str, Any]] = field(default_factory=dict)
     comments: dict[int, dict[str, Any]] = field(default_factory=dict)
     issues: list[dict[str, Any]] = field(default_factory=list)
@@ -125,13 +129,23 @@ class FakeGitHub:
             "github_webhook_secret": WEBHOOK_SECRET,
         }
 
-    def add_user(self, login: str, *, reads: tuple[str, ...] = (), user_id: int | None = None) -> None:
+    def add_user(
+        self,
+        login: str,
+        *,
+        reads: tuple[str, ...] = (),
+        writes: tuple[str, ...] = (),
+        user_id: int | None = None,
+    ) -> None:
+        """A GitHub account that can read `reads` and push to `writes` (which it can read too)."""
+        known = self.users.get(login.lower(), {})
         self.users[login.lower()] = {
             "login": login,
-            "id": user_id or next(self._ids),
+            "id": user_id or known.get("id") or next(self._ids),
             "name": login.title(),
             "avatar_url": None,  # GitHub's are on avatars.githubusercontent.com; a browser check loads none
-            "reads": {name.lower() for name in reads},
+            "reads": {name.lower() for name in (*reads, *writes)},
+            "writes": {name.lower() for name in writes},
         }
 
     def add_repo(
@@ -171,6 +185,10 @@ class FakeGitHub:
 
     def add_pull(self, repo: str, number: int, head_sha: str, branch: str = "feature") -> None:
         self.pulls[(repo.lower(), number)] = {"number": number, "head": {"sha": head_sha, "ref": branch}}
+
+    def add_merge(self, repo: str, merge_sha: str, base_sha: str, head_sha: str) -> None:
+        """The merge commit GitHub makes for a pull request's workflow (`refs/pull/N/merge`)."""
+        self.parents[(repo.lower(), merge_sha.lower())] = [base_sha, head_sha]
 
     def authorize(self, login: str) -> str:
         """The `code` GitHub would send to the callback after `login` authorizes the App."""
@@ -278,6 +296,11 @@ class FakeGitHub:
     def _user_reads(self, user: dict[str, Any], repo: str) -> bool:
         return repo.lower() in user["reads"] and repo.lower() in self.repos
 
+    def _as_user(self, user: dict[str, Any], repo: dict[str, Any]) -> dict[str, Any]:
+        """The repository object as the user sees it, with their `permissions`."""
+        push = repo["full_name"].lower() in user["writes"]
+        return repo | {"permissions": {"admin": False, "push": push, "pull": True}}
+
     # --- the API ----------------------------------------------------------------------------
 
     def handle(self, method: str, url: str, headers: dict[str, str], body: bytes) -> Reply:
@@ -348,7 +371,9 @@ class FakeGitHub:
             visible = visible and (not repo["private"] or self._installed_on(full) is not None)
         if not visible:
             return 404, {"message": "Not Found"}
-        return 200, repo | {"permissions": {"admin": False, "pull": True}}
+        if installation is not None:
+            return 200, repo
+        return 200, self._as_user(user, repo)
 
     def _repo_installation(self, headers: dict, query: dict, body: bytes, owner: str, name: str) -> Reply:
         if not self._app_ok(headers):
@@ -397,7 +422,11 @@ class FakeGitHub:
         if user is None:
             return 401, {"message": "Bad credentials"}
         found = self.installations.get(int(installation))
-        repos = [self.repos[n] for n in (found or {}).get("repos", []) if self._user_reads(user, n)]
+        repos = [
+            self._as_user(user, self.repos[n])
+            for n in (found or {}).get("repos", [])
+            if self._user_reads(user, n)
+        ]
         if found is None or not repos:
             return 404, {"message": "Not Found"}
         return 200, {"total_count": len(repos), "repositories": self._page(repos, query)}
@@ -417,8 +446,11 @@ class FakeGitHub:
 
     def _get_commit(self, headers: dict, query: dict, body: bytes, owner: str, name: str, sha: str) -> Reply:
         full = self._repo_call(headers, owner, name)
-        message = self.commits.get((full or "", sha.lower()))
-        return (200, {"sha": sha, "commit": {"message": message}}) if full and message else (404, {})
+        key = (full or "", sha.lower())
+        if not full or (key not in self.commits and key not in self.parents):
+            return 404, {"message": "Not Found"}
+        parents = [{"sha": parent} for parent in self.parents.get(key, ["0" * 40])]
+        return 200, {"sha": sha, "commit": {"message": self.commits.get(key, "")}, "parents": parents}
 
     def _create_check(self, headers: dict, query: dict, body: bytes, owner: str, name: str) -> Reply:
         full = self._repo_call(headers, owner, name)
@@ -542,13 +574,18 @@ def serve(port: int, state_dir: Path) -> None:
     )
     control = {
         "add_repo": lambda body: fake.add_repo(body["full_name"], private=body.get("private", True)),
-        "add_user": lambda body: fake.add_user(body["login"], reads=tuple(body.get("reads", ()))),
+        "add_user": lambda body: fake.add_user(
+            body["login"], reads=tuple(body.get("reads", ())), writes=tuple(body.get("writes", ()))
+        ),
         "install": lambda body: fake.install(body["id"], body["account"], body["repos"]),
         "add_pull": lambda body: fake.add_pull(
             body["repo"], body["number"], body["head_sha"], body["branch"]
         ),
         "add_commit": lambda body: fake.commits.__setitem__(
             (body["repo"].lower(), body["sha"].lower()), body["message"]
+        ),
+        "add_merge": lambda body: fake.add_merge(
+            body["repo"], body["merge_sha"], body["base_sha"], body["head_sha"]
         ),
         "authorize": lambda body: {"code": fake.authorize(body["login"])},
     }

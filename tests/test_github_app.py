@@ -22,8 +22,12 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
 from cosmos import auth, migrations
+from cosmos.api.app import create_app
 from cosmos.config import Settings
+from cosmos.github_app import client as app_client_module
 from cosmos.github_app import installations, webhooks
+from cosmos.github_app.client import AppNotConfigured
+from cosmos.github_app.credentials import CredentialsError, auth_mode, github_credentials
 from cosmos.github_app.issues import create_issue
 from cosmos.models import (
     Commit,
@@ -45,7 +49,8 @@ INSTALLATION = 9
 
 @pytest.fixture
 def world(github: FakeGitHub, db: Session) -> FakeGitHub:
-    """org/evals (private, the App installed) linked to the first project; octo reads it."""
+    """org/evals (private, the App installed) linked to the first project; octo reads it, and pushes to the
+    public org/open."""
     evals = github.add_repo("org/evals", repo_id=11)
     github.add_repo("org/other", repo_id=12)
     github.add_repo("org/secret", repo_id=13)
@@ -53,7 +58,9 @@ def world(github: FakeGitHub, db: Session) -> FakeGitHub:
     github.add_repo("org/open-no-app", repo_id=15, private=False)
     github.add_repo("org/no-app", repo_id=16)
     github.install(INSTALLATION, "org", ["org/evals", "org/other", "org/secret", "org/open"])
-    github.add_user("octo", reads=("org/evals", "org/other", "org/open", "org/open-no-app", "org/no-app"))
+    github.add_user(
+        "octo", reads=("org/evals", "org/other", "org/open-no-app", "org/no-app"), writes=("org/open",)
+    )
     db.add(
         ProjectRepo(
             project_id=1, full_name="org/evals", github_repo_id=evals["id"], installation_id=INSTALLATION
@@ -212,6 +219,42 @@ def test_empty_variables_mean_the_defaults(monkeypatch):
     assert Settings().github_auth == "oauth"
 
 
+def test_an_unreadable_app_key_stops_the_start_not_every_request(make_app, app_settings, world, db, tmp_path):
+    """COSMOS_GITHUB_APP_PRIVATE_KEY_FILE that cannot be read (say, mounted only into the worker): the server
+    and the worker refuse to start with the reason. A key file that goes away later breaks only the App's
+    own calls: signing in, signed-in requests and webhooks do not read it."""
+    no_key = {"github_app_private_key": ""}
+    missing = app_settings.model_copy(update={**no_key, "github_app_private_key_file": tmp_path / "gone.pem"})
+    with pytest.raises(CredentialsError, match=r"cannot read COSMOS_GITHUB_APP_PRIVATE_KEY_FILE \("):
+        create_app(missing)
+    with pytest.raises(CredentialsError, match="COSMOS_GITHUB_APP_PRIVATE_KEY_FILE"):
+        run_worker(missing, once=True)
+    (tmp_path / "junk.pem").write_text("not a key")
+    junk = app_settings.model_copy(update={**no_key, "github_app_private_key_file": tmp_path / "junk.pem"})
+    with pytest.raises(CredentialsError, match="COSMOS_GITHUB_APP_PRIVATE_KEY_FILE: .*not a PEM RSA key"):
+        create_app(junk)
+    with pytest.raises(CredentialsError, match="^COSMOS_GITHUB_APP_PRIVATE_KEY: "):
+        create_app(app_settings.model_copy(update={"github_app_private_key": "not a key"}))
+
+    key = tmp_path / "app.pem"
+    key.write_text(world.app_key_pem)
+    from_file = app_settings.model_copy(
+        update={**no_key, "github_app_private_key_file": key, "dev_login": False}
+    )
+    with TestClient(make_app(from_file)) as client:
+        sign_in(client, world)
+        key.unlink()
+        assert auth_mode(from_file) == "app" and github_credentials(from_file).app
+        assert auth.decrypt_token(from_file, octo(db).gh_token_enc) is not None
+        assert client.get("/api/me").status_code == 200
+        assert client.get("/api/projects/default").json()["github_app"]["slug"] == APP_SLUG
+        assert client.get("/auth/login", follow_redirects=False).status_code == 302
+        assert deliver(client, "installation", installation_payload("suspend")).status_code == 202
+        app_client_module.clear_caches()
+        with pytest.raises(AppNotConfigured, match="cannot read COSMOS_GITHUB_APP_PRIVATE_KEY_FILE"):
+            app_client_module.installation_token(from_file, INSTALLATION)
+
+
 # --- the repo-access check ------------------------------------------------------------------
 
 
@@ -243,6 +286,35 @@ def test_repo_access_means_the_app_is_installed_and_the_user_reads_it(
     else:
         assert response.status_code == 422
         assert "cosmos GitHub App is not installed" in response.json()["detail"]
+
+
+def test_a_public_repo_is_linked_only_by_someone_who_can_push_to_it(
+    app_client, make_app, app_settings, world, db, make_project
+):
+    """Anyone reads a public repository, so reading it does not show it is yours: with the App, a link also
+    decides where the repository's CI uploads go. Linking a public repo takes push access (or a site admin);
+    a private one, read access, as before."""
+    db.execute(delete(ProjectRepo))
+    db.commit()
+    world.add_user("octo", reads=("org/evals", "org/other", "org/open"))
+    sign_in(app_client, world)
+    grant(db, 1, octo(db).id, "admin")
+    db.commit()
+    refused = app_client.post("/api/projects/default/repos", json={"full_name": "org/open"})
+    assert refused.status_code == 422
+    assert refused.json()["detail"] == "org/open is public: linking it takes push access to it on GitHub"
+    setup = f"/api/github/installations/{INSTALLATION}/link"
+    assert app_client.post(setup, json={"project": "default", "repos": ["org/open"]}).status_code == 422
+    request = {"slug": "open", "name": "Open", "repos": ["org/open"]}
+    assert app_client.post("/api/project-requests", json=request).status_code == 422
+    assert app_client.post("/api/projects/default/repos", json={"full_name": "org/evals"}).status_code == 201
+
+    world.add_user("octo", reads=("org/evals", "org/other"), writes=("org/open",))
+    assert app_client.post("/api/projects/default/repos", json={"full_name": "org/open"}).status_code == 201
+    with TestClient(make_app(app_settings)) as admin:  # a site admin decides which teams get projects
+        dev_login(admin, "ada", "admin")
+        body = {"slug": "public", "name": "Public", "repos": ["org/open-no-app"]}
+        assert admin.post("/api/projects", json=body).status_code == 201
 
 
 def test_a_link_without_the_app_shows_the_install_hint(app_client, world, db, make_project):
@@ -283,6 +355,20 @@ def test_webhooks_need_a_secret_and_a_valid_signature(make_app, app_settings, wo
     assert db.scalar(select(func.count()).select_from(GitHubDelivery)) == 1
     queued = db.scalars(select(Job).where(Job.kind == "github_event", Job.status == "queued")).all()
     assert len(queued) == 1
+
+
+def test_a_mangled_signature_is_401_not_500(app_client):
+    body = json.dumps({"action": "created"}).encode()
+    for value in ("sha256=\xe9", "sha256=" + "\xe9" * 64, "\xff"):
+        headers = {
+            "X-GitHub-Event": "installation",
+            "X-GitHub-Delivery": str(uuid.uuid4()),
+            "X-Hub-Signature-256": value.encode("latin-1"),
+        }
+        response = app_client.post("/api/github/webhook", content=body, headers=headers)
+        assert response.status_code == 401, response.text
+    assert webhooks.signature_ok("s", b"x", "sha256=\u2603") is False
+    assert auth.unsign(Settings(dev_login=True), "session", "abc.\u2603") is None
 
 
 def test_only_the_newest_delivery_ids_are_kept(app_client, db, monkeypatch):
@@ -375,7 +461,7 @@ def ci_run(db: Session, slug: str, pr: int, *, repository_id: int = 11, status: 
     commit = Commit(project_id=1, sha=slug.ljust(40, "0"), short_sha=slug[:7], pr=pr)
     db.add(commit)
     db.flush()
-    source = {"via": "ci", "repository_id": repository_id, "repository": "org/evals", "run_id": "1"}
+    source = {"via": "ci", "repository_id": repository_id, "repository": "org/evals", "run_id": "1", "pr": pr}
     run = Run(
         slug=slug, name=slug, status=status, manifest={}, project_id=1, commit_id=commit.id, source=source
     )
@@ -455,6 +541,46 @@ def test_the_setup_page_needs_a_login_and_the_app(client, make_app, settings, gi
     with TestClient(make_app(settings)) as plain:
         dev_login(plain, "dev", "admin")
         assert plain.get(f"/api/github/installations/{INSTALLATION}").status_code == 404
+
+
+def test_the_setup_page_keeps_a_suspended_installations_links_inactive(app_client, app_settings, world, db):
+    """GitHub suspended the installation: opening the setup page or linking from it leaves the links
+    inactive (no CI uploads, no repo-based access) until it is unsuspended."""
+    sign_in(app_client, world)
+    grant(db, 1, octo(db).id, "admin")
+    db.commit()
+    assert (
+        deliver(
+            app_client, "installation", installation_payload("suspend", suspended_at="2026-10-29T10:00:00Z")
+        ).status_code
+        == 202
+    )
+    world.installations[INSTALLATION]["suspended_at"] = "2026-10-29T10:00:00Z"
+    run_worker(app_settings, once=True)
+    assert links(db) == {"org/evals": (False, INSTALLATION)}
+    page = app_client.get(f"/api/github/installations/{INSTALLATION}")
+    assert page.status_code == 200 and page.json()["installation"]["suspended"] is True
+    assert links(db) == {"org/evals": (False, INSTALLATION)}
+    path = f"/api/github/installations/{INSTALLATION}/link"
+    assert app_client.post(path, json={"project": "default", "repos": ["org/other"]}).status_code == 200
+    assert links(db) == {"org/evals": (False, INSTALLATION), "org/other": (False, INSTALLATION)}
+    world.installations[INSTALLATION]["suspended_at"] = None
+    assert deliver(app_client, "installation", installation_payload("unsuspend")).status_code == 202
+    run_worker(app_settings, once=True)
+    assert links(db) == {"org/evals": (True, INSTALLATION), "org/other": (True, INSTALLATION)}
+
+
+def test_oauth_mode_shows_no_installation_the_caller_cannot_read(make_app, app_settings, world, db):
+    """With COSMOS_GITHUB_AUTH=oauth (the App configured for the change) the setup endpoint does not tell a
+    signed-in user which accounts installed the App, nor record installations they probe."""
+    world.user_token_ttl = 0
+    world.install(77, "elsewhere", ["org/secret"])
+    custom = app_settings.model_copy(update={"github_auth": "oauth", "dev_login": False})
+    with TestClient(make_app(custom)) as client:
+        sign_in(client, world)
+        assert client.get("/api/github/installations/77").status_code == 404
+        assert client.get(f"/api/github/installations/{INSTALLATION}").status_code == 200
+    assert db.get(GitHubInstallation, 77) is None
 
 
 def test_linking_repos_from_the_setup_page(app_client, world, db, make_project):

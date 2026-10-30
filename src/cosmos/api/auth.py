@@ -136,7 +136,7 @@ def callback(
         query = {"installation_id": installation_id, "setup_action": setup_action or "install"}
         return RedirectResponse(f"/github/setup?{urlencode(query)}", status_code=302)
     decoded = auth.decode_state(settings, request.cookies.get(auth.STATE_COOKIE))
-    if decoded is None or not state or not secrets.compare_digest(decoded[0], state):
+    if decoded is None or not state or not secrets.compare_digest(decoded[0].encode(), state.encode()):
         raise HTTPException(400, "invalid OAuth state; please try logging in again")
     if not code:
         raise HTTPException(400, "missing OAuth code")

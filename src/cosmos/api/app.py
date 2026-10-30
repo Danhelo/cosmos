@@ -17,6 +17,7 @@ from cosmos import __version__
 from cosmos.auth import CurrentUser
 from cosmos.config import Settings, get_settings
 from cosmos.db import make_engine, make_sessionmaker
+from cosmos.github_app.credentials import check_credentials
 from cosmos.storage import make_blob_store
 
 ROUTERS = (
@@ -113,6 +114,7 @@ def _mount_spa(app: FastAPI, dist: Path) -> None:
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or get_settings()
+    check_credentials(settings)  # an unreadable App key stops the start, not every signed-in request
     # No Swagger/ReDoc pages (they load scripts from a CDN, which the CSP below blocks), and the schema
     # is served by an authenticated route below: nothing is readable without login.
     app = FastAPI(title="cosmos", version=__version__, docs_url=None, redoc_url=None, openapi_url=None)

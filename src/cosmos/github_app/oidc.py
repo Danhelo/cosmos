@@ -8,8 +8,9 @@ A workflow with `permissions: id-token: write` asks GitHub for an OIDC token who
    minutes old;
 2. its `repository_id` names an active repo link with `ci.upload` on and the App installed (403 otherwise);
 3. the manifest's commit is the workflow's: the `sha` claim, or for a pull request (`ref` =
-   `refs/pull/N/merge`, whose `sha` is GitHub's merge commit) the PR's head, which the App looks up; `pr` and
-   `branch` come from GitHub (422 on a mismatch);
+   `refs/pull/N/merge`, whose `sha` is GitHub's merge commit) the PR head that merge commit was made of (its
+   second parent, which the App looks up; the PR's current head when GitHub does not say), even if the PR
+   has moved on since; `pr` and `branch` come from GitHub (422 on a mismatch);
 4. the run is uploaded by the repository's bot user (`<owner>/<repo>[ci]`, `uploader` in that project only)
    and `runs.source` records the workflow run;
 5. blob PUTs and `finish` take an OIDC token of the same workflow run, or the `upload_token` the first answer
@@ -61,13 +62,27 @@ LEEWAY = 60
 """Clock difference tolerated on `exp`, `nbf` and `iat`."""
 JWKS_TTL = timedelta(hours=1)
 JWKS_REFETCH_AFTER = timedelta(minutes=1)
-"""An unknown `kid` refetches the JWKS at most this often, so made-up tokens cannot hammer GitHub."""
+"""The JWKS is asked for at most this often, whether that worked or not, so made-up tokens cannot hammer
+GitHub (or tie up the server while GitHub is slow)."""
 NOT_SET_UP = "this repository is not set up for cosmos uploads"
 REQUIRED_CLAIMS = ("repository", "repository_id", "run_id", "sha", "ref", "event_name")
 PULL_REF = re.compile(r"^refs/pull/(\d+)/(?:merge|head)$")
 
-_jwks: dict[str, tuple[datetime, dict[str, rsa.RSAPublicKey]]] = {}
+
+@dataclass
+class _Jwks:
+    """An issuer's keys and when they were fetched; when they were last asked for, and why that failed."""
+
+    keys: dict[str, rsa.RSAPublicKey] = field(default_factory=dict)
+    fetched_at: datetime | None = None
+    tried_at: datetime | None = None
+    error: str | None = None
+
+
+_jwks: dict[str, _Jwks] = {}
 _jwks_lock = threading.Lock()
+_fetch_lock = threading.Lock()
+"""One JWKS fetch at a time: requests that need one meanwhile wait for it and use its answer."""
 
 
 def clear_caches() -> None:
@@ -139,21 +154,46 @@ def _fetch_jwks(settings: Settings) -> dict[str, rsa.RSAPublicKey]:
     return keys
 
 
+def _cached_key(issuer: str, kid: str, now: datetime) -> tuple[rsa.RSAPublicKey | None, bool]:
+    """The key `kid` from the cache, and whether the JWKS should be fetched first. Raises GitHubError while
+    the last fetch, less than JWKS_REFETCH_AFTER ago, failed and the key is not cached."""
+    with _jwks_lock:
+        state = _jwks.setdefault(issuer, _Jwks())
+        key = state.keys.get(kid)
+        if key is not None and state.fetched_at is not None and now - state.fetched_at < JWKS_TTL:
+            return key, False
+        if state.tried_at is None or now - state.tried_at >= JWKS_REFETCH_AFTER:
+            return key, True
+        if key is None and state.error is not None:
+            raise GitHubError(f"the OIDC issuer's keys could not be fetched a moment ago ({state.error})")
+        return key, False  # an unknown kid, or keys an hour old that could not be fetched again
+
+
 def signing_key(settings: Settings, kid: str) -> rsa.RSAPublicKey | None:
-    """The issuer's key `kid`, from the cached JWKS (fetched again when it is an hour old, or once a minute
-    at most while `kid` is unknown). Raises GitHubError or httpx.HTTPError when the JWKS cannot be fetched."""
-    now = datetime.now(UTC)
-    with _jwks_lock:
-        cached = _jwks.get(settings.oidc_issuer)
-    if cached is not None:
-        fetched, keys = cached
-        if kid in keys and now - fetched < JWKS_TTL:
-            return keys[kid]
-        if kid not in keys and now - fetched < JWKS_REFETCH_AFTER:
-            return None
-    keys = _fetch_jwks(settings)
-    with _jwks_lock:
-        _jwks[settings.oidc_issuer] = (now, keys)
+    """The issuer's key `kid`, from the cached JWKS. The JWKS is fetched again when it is an hour old or
+    `kid` is unknown, but at most once a minute, whether that worked or not, and by one request at a time.
+    Keys an hour old are used while the issuer cannot be reached. Raises GitHubError or httpx.HTTPError
+    when the key is not cached and the JWKS cannot be fetched."""
+    issuer = settings.oidc_issuer
+    key, due = _cached_key(issuer, kid, datetime.now(UTC))
+    if not due:
+        return key
+    with _fetch_lock:
+        now = datetime.now(UTC)
+        key, due = _cached_key(issuer, kid, now)  # fetched while this request waited
+        if not due:
+            return key
+        try:
+            keys = _fetch_jwks(settings)
+        except (GitHubError, httpx.HTTPError) as exc:
+            with _jwks_lock:
+                _jwks[issuer].tried_at, _jwks[issuer].error = now, str(exc) or type(exc).__name__
+            if key is not None:
+                log.warning("fetching the OIDC issuer's keys failed, using the cached ones: %s", exc)
+                return key
+            raise
+        with _jwks_lock:
+            _jwks[issuer] = _Jwks(keys=keys, fetched_at=now, tried_at=now)
     return keys.get(kid)
 
 
@@ -303,21 +343,37 @@ def _pull_request(db: Session, settings: Settings, caller: CiCaller, number: int
     return head
 
 
-def _commit_message(db: Session, settings: Settings, caller: CiCaller, sha: str) -> str | None:
-    """The first line of the commit's message (best effort; needs the App's Contents read permission)."""
+def _commit(db: Session, settings: Settings, caller: CiCaller, sha: str) -> dict[str, Any] | None:
+    """The repository's commit `sha` as GitHub describes it (best effort; needs the App's Contents read
+    permission)."""
     assert caller.link is not None and caller.link.installation_id is not None
     repository = caller.ci.repository or caller.link.full_name
     try:
         response = client.installation_call(
             settings, caller.link.installation_id, "GET", f"/repos/{repository}/commits/{sha}", db=db
         )
-        data = (
-            client.json_of(client.expect(response, "commit"), "commit")
-            if response.status_code == 200
-            else None
-        )
-    except (GitHubError, httpx.HTTPError):
+        if response.status_code != 200:
+            return None
+        data = client.json_of(response, "commit")
+    except (GitHubError, httpx.HTTPError) as exc:
+        log.warning("looking up commit %s of %s failed: %s", sha[:12], repository, exc)
         return None
+    return data if isinstance(data, dict) else None
+
+
+def _merged_head(db: Session, settings: Settings, caller: CiCaller, merge_sha: str) -> str | None:
+    """The PR head a pull request workflow's merge commit was made of: its second parent (the first is the
+    base). It is the commit the workflow tested, even when the PR has moved on since."""
+    parents = (_commit(db, settings, caller, merge_sha) or {}).get("parents")
+    if not isinstance(parents, list) or len(parents) != 2 or not isinstance(parents[1], dict):
+        return None
+    head = parents[1].get("sha")
+    return head.lower() if isinstance(head, str) and re.fullmatch(r"[0-9a-fA-F]{40,64}", head) else None
+
+
+def _commit_message(db: Session, settings: Settings, caller: CiCaller, sha: str) -> str | None:
+    """The first line of the commit's message (best effort)."""
+    data = _commit(db, settings, caller, sha)
     commit = data.get("commit") if isinstance(data, dict) else None
     message = commit.get("message") if isinstance(commit, dict) else None
     return message.strip().splitlines()[0][:500] if isinstance(message, str) and message.strip() else None
@@ -336,7 +392,10 @@ def ci_upload(
     if match := PULL_REF.match(identity.ref):
         pr = int(match.group(1))
         head = _pull_request(db, settings, caller, pr)
-        head_sha = head["sha"].lower()
+        if identity.ref.endswith("/head"):
+            head_sha = identity.sha
+        else:
+            head_sha = _merged_head(db, settings, caller, identity.sha) or head["sha"].lower()
         accepted.add(head_sha)
         branch = head.get("ref") if isinstance(head.get("ref"), str) else None
     elif identity.ref.startswith("refs/heads/"):

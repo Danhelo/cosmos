@@ -60,7 +60,9 @@ def unsign(settings: Settings, purpose: str, signed: str | None) -> str | None:
     if not signed or "." not in signed:
         return None
     value, mac = signed.rsplit(".", 1)
-    return value if hmac.compare_digest(mac, _hmac(settings, purpose, value)) else None
+    # Bytes, not str: compare_digest refuses non-ASCII text, and headers and cookies may hold any.
+    expected = _hmac(settings, purpose, value).encode()
+    return value if hmac.compare_digest(mac.encode("utf-8", "surrogatepass"), expected) else None
 
 
 def _fernet(settings: Settings) -> Fernet:

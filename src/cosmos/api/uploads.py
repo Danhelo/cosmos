@@ -222,7 +222,11 @@ def _str_or_none(value: Any) -> str | None:
     return str(value).strip() or None
 
 
-def upsert_commit(db: Session, manifest: dict[str, Any], project_id: int) -> Commit | None:
+def upsert_commit(
+    db: Session, manifest: dict[str, Any], project_id: int, *, verified: bool = False
+) -> Commit | None:
+    """The project's row for the manifest's commit. An upload fills in what the row lacks, so the first
+    upload's branch and PR stand; a CI upload's come from GitHub (`verified`) and replace them."""
     pr = _int_or_none(manifest.get("pr"), "pr")
     sha = _str_or_none(manifest.get("sha"))
     if sha is None:
@@ -238,8 +242,12 @@ def upsert_commit(db: Session, manifest: dict[str, Any], project_id: int) -> Com
         .on_conflict_do_nothing(index_elements=["project_id", "sha"])
     )
     commit = db.scalars(select(Commit).where(Commit.project_id == project_id, Commit.sha == sha)).one()
-    commit.branch = commit.branch or branch
-    commit.pr = commit.pr if commit.pr is not None else pr
+    if verified:
+        commit.branch = branch or commit.branch
+        commit.pr = pr if pr is not None else commit.pr  # a push says nothing about the commit's PR
+    else:
+        commit.branch = commit.branch or branch
+        commit.pr = commit.pr if commit.pr is not None else pr
     commit.message = commit.message or message
     return commit
 
@@ -373,7 +381,7 @@ def create_upload(
         content_types.setdefault(entry.sha256, CONTENT_TYPES.get(PurePosixPath(path).suffix.lower()))
 
     check_quota(db, settings, project, sizes)
-    commit = upsert_commit(db, manifest, project.id)
+    commit = upsert_commit(db, manifest, project.id, verified=isinstance(caller, CiCaller))
     for sha, size in sizes.items():
         db.execute(
             insert(Blob)

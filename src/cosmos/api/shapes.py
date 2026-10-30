@@ -71,15 +71,21 @@ def get_branch(db: Session, sample: Sample, key: str) -> Branch:
 def run_summary(run: Run, settings: Settings) -> dict[str, Any]:
     commit, summary, manifest = run.commit, run.summary or {}, run.manifest or {}
     counts = summary.get("interventions") or {}
+    pr = commit.pr if commit and commit.pr is not None else _int_or_none(manifest.get("pr"))
+    branch = (commit.branch if commit else None) or manifest.get("branch")
+    if (source := run.source or {}).get("via") == "ci":
+        # GitHub's word for this workflow run; the commit row is shared with other uploads of the commit.
+        pr = source.get("pr") if isinstance(source.get("pr"), int) else None
+        branch = manifest.get("branch") or branch
     return {
         "slug": run.slug,
         "project": run.project.slug,
         "name": run.name,
         "status": run.status,
-        "pr": commit.pr if commit and commit.pr is not None else _int_or_none(manifest.get("pr")),
+        "pr": pr,
         "sha": commit.sha if commit else None,
         "short_sha": commit.short_sha if commit else None,
-        "branch": (commit.branch if commit else None) or manifest.get("branch"),
+        "branch": branch,
         "uploader": run.uploader.login if run.uploader else None,
         "created_at": run.created_at,
         "ready_at": run.ready_at,

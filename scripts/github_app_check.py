@@ -9,8 +9,9 @@ The stack needs COSMOS_DEV_LOGIN=true (for the site admin this script acts as) a
 script installs the App (installation 77) on `e2e-org/evals` and `e2e-org/sandbox` with a signed `installation`
 webhook, links `e2e-org/evals` to the server's first project through the setup page's API (and
 `e2e-org/no-app`, which has no App, the usual way), then uploads the rollback fixture with `cosmos upload` from
-two workflow runs of pull request #5, authenticated with the fake's OIDC tokens. It checks the runs' source,
-commit and PR; the `cosmos` check run (completed, with its summary); the PR comment (edited by the second run,
+two workflow runs of pull request #5 (the PR's head moves on between them), authenticated with the fake's OIDC
+tokens. It checks the runs' source, commit and PR; the `cosmos` check run (completed, with its summary, on the
+head the merge commit was made of); the PR comment (edited by the second run,
 not duplicated); a rerequested check; refused OIDC uploads; pin on merge; installation and repository events;
 and signing in through the App (a user who reads `e2e-org/evals` becomes a member of the project).
 
@@ -44,6 +45,8 @@ EVALS, SANDBOX, NO_APP = f"{OWNER}/evals", f"{OWNER}/sandbox", f"{OWNER}/no-app"
 PR = 5
 HEAD = "5ead" + "0" * 36
 MERGE = "3e26" + "0" * 36
+NEWER = "2e3e" + "0" * 36
+"""Pushed to the PR after the workflow's merge commit was made: the uploads still name HEAD."""
 NAME = "ci rollback"
 READER = "octo-reader"
 REQUEST_TOKEN = "fake-request-token"
@@ -212,6 +215,7 @@ def main() -> int:
     repos = {name: check.world("add_repo", full_name=name) for name in (EVALS, SANDBOX, NO_APP)}
     installation = check.world("install", id=INSTALLATION, account=OWNER, repos=[EVALS, SANDBOX])
     check.world("add_pull", repo=EVALS, number=PR, head_sha=HEAD, branch="feature/ci")
+    check.world("add_merge", repo=EVALS, merge_sha=MERGE, base_sha="ba5e" + "0" * 36, head_sha=HEAD)
     check.world("add_commit", repo=EVALS, sha=HEAD, message="Run the mock suite in CI\n\nmore text")
     check.world("add_user", login=READER, reads=[EVALS])
     covered = [{"id": repos[n]["id"], "full_name": n} for n in (EVALS, SANDBOX)]
@@ -330,11 +334,18 @@ def main() -> int:
         first_comments,
     )
 
+    # someone pushes to the PR: the next workflow run of the same merge commit still uploads HEAD
+    check.world("add_pull", repo=EVALS, number=PR, head_sha=NEWER, branch="feature/ci")
     second = cli_upload(check, "9002")
     if second is None:
         return report(check)
     wait_ready(admin, second)
-    wait("the second check run", lambda: completed(check, second))
+    second_check = wait("the second check run", lambda: completed(check, second))
+    check.check(
+        bool(second_check) and second_check["head_sha"] == HEAD,
+        "a run of the PR's merge commit is checked on the head it tested, after the PR moved on",
+        second_check,
+    )
     edited = wait("the edited comment", lambda: [c for c in comments(check) if second in c["body"]])
     check.check(
         len(comments(check)) == 1 and bool(edited),

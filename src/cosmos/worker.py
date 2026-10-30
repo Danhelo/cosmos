@@ -34,6 +34,7 @@ from cosmos.db import make_engine, make_sessionmaker
 from cosmos.github import GitHubError
 from cosmos.github_app import checks, webhooks
 from cosmos.github_app.client import AppNotConfigured
+from cosmos.github_app.credentials import check_credentials
 from cosmos.ingest.load import compact_samples, load_run
 from cosmos.ingest.parse import ParsedRun, parse_run_dir
 from cosmos.logfiles import read_whole
@@ -234,6 +235,7 @@ def run_worker(
 ) -> int:
     """Process jobs (parse and GitHub) until stopped (SIGTERM/SIGINT or `stop`), or with `once` until the
     queue is empty. Returns the number of jobs processed."""
+    check_credentials(settings)
     stop = stop or threading.Event()
     if not once and threading.current_thread() is threading.main_thread():
         for sig in (signal.SIGTERM, signal.SIGINT):
@@ -298,7 +300,9 @@ def remove_stale_uploads(db: Session, hours: int, now: datetime | None = None) -
     """Soft-delete runs still `uploading` with nothing received for `hours`: abandoned uploads.
 
     Like an admin delete, they are purged with their unused blobs after DELETE_GRACE. A run whose
-    blob is streaming in right now is skipped (the PUT holds a lock on it). Returns the number removed.
+    blob is streaming in right now is skipped (the PUT holds a lock on it). The check run of an abandoned
+    CI upload is completed, so it does not stay "in progress" on the pull request. Returns the number
+    removed.
     """
     now = now or utcnow()
     cutoff = now - timedelta(hours=hours)
@@ -318,6 +322,8 @@ def remove_stale_uploads(db: Session, hours: int, now: datetime | None = None) -
         ).all()
     if stale:
         log.info("removed %d abandoned upload(s), idle for %d hours or more", len(stale), hours)
+        for run in db.scalars(select(Run).where(Run.id.in_(stale))):
+            checks.queue_check(db, run)
     db.commit()
     return len(stale)
 

@@ -11,13 +11,15 @@ import hashlib
 import json
 import logging
 import shutil
+import threading
 import time
 import uuid
+from datetime import timedelta
 from pathlib import Path
 
 import httpx
 import pytest
-from conftest import github_sign_in, upload
+from conftest import dev_login, github_sign_in, upload
 from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi.testclient import TestClient
 from github_fake import OIDC_KID, FakeGitHub, pem, sign_webhook
@@ -26,17 +28,19 @@ from sqlalchemy.orm import Session
 from typer.testing import CliRunner
 
 from cosmos import cli, jobs
+from cosmos.auth import utcnow
 from cosmos.config import Settings
-from cosmos.github_app import checks, oidc
+from cosmos.github_app import checks, oidc, webhooks
 from cosmos.github_app.issues import create_issue
 from cosmos.github_app.jwt import encode_rs256
 from cosmos.models import CheckRun, Commit, Job, Project, ProjectRepo, Run, User
-from cosmos.worker import run_worker
+from cosmos.worker import remove_stale_uploads, run_worker
 
 FIXTURE = Path(__file__).parent / "fixtures" / "mockrun"
 SHA = "a" * 40
 HEAD = "b" * 40
 MERGE = "c" * 40
+NEWER = "d" * 40
 INSTALLATION = 9
 
 
@@ -216,6 +220,36 @@ def test_a_forged_signature_or_unknown_key_is_refused(ci_client, ci, run_dir):
     assert len(jwks_calls) == 1  # an unknown kid refetches the keys at most once a minute
 
 
+def test_the_issuer_not_answering_is_asked_once_a_minute(ci_client, ci, run_dir):
+    """Made-up tokens cannot have the server fetch the JWKS on every request while the issuer fails."""
+    ci.down = True
+    bogus = encode_rs256(ci.oidc_claims("org/evals"), pem(ci.oidc_key), kid="made-up")
+    for _ in range(5):
+        assert announce(ci_client, run_dir, bogus).status_code == 503
+    assert len([call for call in ci.calls if call[1] == "/.well-known/jwks"]) == 1
+
+
+def test_concurrent_unknown_keys_fetch_the_jwks_once(app_settings, monkeypatch):
+    fetched: list[float] = []
+
+    def slow_fetch(settings: Settings) -> dict:
+        fetched.append(time.monotonic())
+        time.sleep(0.2)
+        return {}
+
+    monkeypatch.setattr(oidc, "_fetch_jwks", slow_fetch)
+    results: list[object] = []
+    threads = [
+        threading.Thread(target=lambda: results.append(oidc.signing_key(app_settings, "nope")))
+        for _ in range(8)
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert len(fetched) == 1 and results == [None] * 8
+
+
 def test_the_issuer_not_answering_is_503(ci_client, ci, run_dir):
     ci.down = True
     response = announce(ci_client, run_dir, ci.oidc_token("org/evals"))
@@ -248,6 +282,39 @@ def test_the_link_is_found_by_repository_id_not_name(ci_client, ci, db, run_dir)
     assert announce(ci_client, run_dir, ci.oidc_token("org/evals")).status_code == 201
     impostor = ci.oidc_token("org/evals", repository_id="999")
     assert announce(ci_client, run_dir, impostor).status_code == 403
+
+
+@pytest.mark.parametrize("how", ["approved request", "open creation", "cosmos create-project"])
+def test_a_project_made_without_the_repository_id_takes_ci_uploads(
+    make_app, app_settings, github, db, run_dir, monkeypatch, how: str
+):
+    """The setup page's path for a team that is not admin: request a project with the installation's repos
+    and have a site admin approve it (or open creation, or `cosmos create-project --repo`). The links learn
+    the repository's id and default branch from GitHub, so the workflow's first upload works."""
+    github.add_repo("org/evals", repo_id=11, default_branch="trunk")
+    github.install(INSTALLATION, "org", ["org/evals"])
+    github.add_user("octo", reads=("org/evals",))
+    if how == "cosmos create-project":
+        monkeypatch.setattr(cli, "_settings", lambda: app_settings)
+        cli.do_create_project("evals", "Evals", ["org/evals"], "")
+    else:
+        creation = "open" if how == "open creation" else "approval"
+        custom = app_settings.model_copy(update={"dev_login": False, "project_creation": creation})
+        with TestClient(make_app(custom)) as client:
+            github_sign_in(client, github)
+            body = {"slug": "evals", "name": "Evals", "repos": ["org/evals"], "installation_id": INSTALLATION}
+            request = client.post("/api/project-requests", json=body)
+            assert request.status_code == 201, request.text
+        if how == "approved request":
+            with TestClient(make_app(app_settings)) as admin:
+                dev_login(admin, "ada", "admin")
+                approve = f"/api/project-requests/{request.json()['id']}/approve"
+                assert admin.post(approve, json={}).status_code == 201
+    link = db.scalar(select(ProjectRepo).where(ProjectRepo.full_name == "org/evals"))
+    assert (link.github_repo_id, link.installation_id, link.default_branch) == (11, INSTALLATION, "trunk")
+    with TestClient(make_app(app_settings)) as client:
+        slug = ci_upload(client, run_dir, github.oidc_token("org/evals"))
+    assert the_run(db, slug).project.slug == "evals"
 
 
 def test_without_the_app_oidc_uploads_are_refused(make_app, settings, ci, run_dir):
@@ -293,6 +360,52 @@ def test_a_push_upload_must_be_the_pushed_commit(ci_client, ci, run_dir):
     assert response.status_code == 422 and f"({SHA})" in response.json()["detail"]
 
 
+def test_a_pull_request_upload_takes_the_head_its_merge_commit_was_made_of(
+    ci_client, ci, db, run_dir, app_settings
+):
+    """Someone pushes to the PR while its workflow runs: the workflow's merge commit still names the head it
+    tested, and the check run goes on that commit, not on the newer one."""
+    ci.add_pull("org/evals", 5, HEAD, "feature/x")
+    ci.add_merge("org/evals", MERGE, "e" * 40, HEAD)
+    ci.add_pull("org/evals", 5, NEWER, "feature/x")
+    slug = ci_upload(ci_client, run_dir, pr_token(ci), {"sha": HEAD})
+    run = the_run(db, slug)
+    assert run.source["head_sha"] == HEAD and db.get(Commit, run.commit_id).sha == HEAD
+    newer = announce(ci_client, run_dir, pr_token(ci, run_id="7002"), {"sha": NEWER})
+    assert newer.status_code == 422 and f"({HEAD} or {MERGE})" in newer.json()["detail"]
+    run_worker(app_settings, once=True)
+    (check,) = checks_of(ci)
+    assert check["head_sha"] == HEAD
+
+
+@pytest.mark.parametrize("event", ["pull_request", "push"])
+def test_branch_and_pr_of_a_ci_run_come_from_github_not_an_earlier_upload(
+    ci_client, ci, db, run_dir, make_user, make_token, admin_client, event: str
+):
+    """An uploader's manifest named the commit's PR and branch first; a CI upload of that commit puts
+    GitHub's on it, and only GitHub's PR pins the CI run on merge."""
+    token = make_token(make_user("uli"), scope="upload")
+    upload(ci_client, run_dir, {"sha": HEAD, "pr": 99, "branch": "made-up"}, headers=bearer(token))
+    if event == "pull_request":
+        ci.add_pull("org/evals", 5, HEAD, "feature/x")
+        slug = ci_upload(ci_client, run_dir, pr_token(ci), {"sha": HEAD})
+        expected = (5, "feature/x")
+    else:
+        slug = ci_upload(ci_client, run_dir, ci.oidc_token("org/evals", sha=HEAD), {"sha": HEAD})
+        expected = (None, "main")
+    run = the_run(db, slug)
+    run.status = "ready"
+    db.commit()
+    shown = admin_client.get(f"/api/runs/{slug}").json()
+    assert (shown["pr"], shown["branch"]) == expected
+    assert webhooks.pin_merged(db, 11, 99) == []
+    if event == "pull_request":
+        assert (db.get(Commit, run.commit_id).pr, db.get(Commit, run.commit_id).branch) == expected
+        listed = [r["slug"] for r in admin_client.get("/api/runs", params={"pr": 5}).json()["items"]]
+        assert slug in listed
+        assert [pinned.slug for pinned in webhooks.pin_merged(db, 11, 5)] == [slug]
+
+
 def test_a_manifest_without_a_sha_takes_the_workflow_commit_and_its_message(ci_client, ci, db, run_dir):
     ci.commits[("org/evals", SHA)] = "Fix the rollback\n\nLonger body."
     slug = ci_upload(ci_client, run_dir, ci.oidc_token("org/evals"), {})
@@ -331,6 +444,12 @@ def test_another_workflow_run_cannot_continue_the_upload(ci_client, ci, db, run_
     expired = ci_client.post(f"/api/uploads/{slug}/finish", headers=bearer(stale))
     assert expired.status_code == 401 and "expired" in expired.json()["detail"]
     assert ci_client.post(f"/api/uploads/{slug}/finish", headers=bearer("cos_up_forged.x")).status_code == 401
+
+
+def test_a_mangled_upload_token_is_401_not_500(ci_client, ci):
+    headers = {"Authorization": "Bearer cos_up_abc.\xe9".encode("latin-1")}
+    response = ci_client.post("/api/uploads/abcd2345/finish", headers=headers)
+    assert response.status_code == 401 and response.json()["detail"] == "invalid upload token"
 
 
 def test_ci_tokens_open_nothing_but_uploads(ci_client, ci, run_dir):
@@ -437,6 +556,36 @@ def test_github_not_answering_retries_the_check(ci_client, ci, db, run_dir, app_
     db.execute(update(Job).where(Job.kind == jobs.GITHUB_CHECK).values(status="queued", attempts=0))
     db.commit()
     run_worker(app_settings, once=True)
+    (check,) = checks_of(ci)
+    assert check["conclusion"] == "success"
+
+
+def test_an_abandoned_ci_upload_completes_its_check(ci_client, ci, db, run_dir, app_settings):
+    """The workflow was cancelled after announcing the upload: the stale-upload sweep removes the run and its
+    check run stops being in progress (a required check would block the PR forever)."""
+    created = announce(ci_client, run_dir, ci.oidc_token("org/evals")).json()
+    run_worker(app_settings, once=True)
+    (check,) = checks_of(ci)
+    assert check["status"] == "in_progress"
+    assert remove_stale_uploads(db, app_settings.stale_upload_hours, utcnow() + timedelta(days=2)) == 1
+    run_worker(app_settings, once=True)
+    (check,) = checks_of(ci)
+    assert (check["status"], check["conclusion"]) == ("completed", "neutral")
+    assert check["output"]["title"] == "the upload was not finished"
+    assert the_run(db, created["run_slug"]).deleted_at is not None
+
+
+def test_deleting_and_restoring_a_ci_run_updates_its_check(ci_client, ci, db, run_dir, app_settings):
+    slug = ci_upload(ci_client, run_dir, ci.oidc_token("org/evals"))
+    run_worker(app_settings, once=True)
+    with TestClient(ci_client.app) as admin:
+        dev_login(admin, "ada", "admin")
+        assert admin.delete(f"/api/runs/{slug}").status_code == 204
+        run_worker(app_settings, once=True)
+        (check,) = checks_of(ci)
+        assert (check["conclusion"], check["output"]["title"]) == ("neutral", "the run was deleted")
+        assert admin.post(f"/api/runs/{slug}/restore").status_code == 200
+        run_worker(app_settings, once=True)
     (check,) = checks_of(ci)
     assert check["conclusion"] == "success"
 
@@ -636,12 +785,25 @@ def test_cli_github_oidc_needs_the_id_token_permission(cli_env, run_dir, monkeyp
     assert result.exit_code == 1 and "permissions: id-token: write" in result.output
 
 
-def test_cli_skips_fork_pull_requests(cli_env, run_dir, tmp_path, monkeypatch):
+@pytest.mark.parametrize("flags", [["--github-oidc"], []])
+def test_cli_skips_fork_pull_requests(cli_env, run_dir, tmp_path, monkeypatch, flags: list[str]):
+    """A fork's pull_request job gets no OIDC token: the step says so and passes, with `--github-oidc` or
+    without any flag (docs/ci-upload.md runs `cosmos upload` with none)."""
     monkeypatch.delenv("ACTIONS_ID_TOKEN_REQUEST_URL")
     event = tmp_path / "event.json"
     event.write_text(json.dumps({"pull_request": {"head": {"repo": {"full_name": "fork/evals"}}}}))
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
     monkeypatch.setenv("GITHUB_EVENT_PATH", str(event))
     monkeypatch.setenv("GITHUB_EVENT_NAME", "pull_request")
     monkeypatch.setenv("GITHUB_REPOSITORY", "org/evals")
-    result = CliRunner().invoke(cli.app, ["upload", str(run_dir), "--url", SERVER, "--github-oidc"])
-    assert result.exit_code == 0 and "forks get no GitHub OIDC token" in result.output
+    result = CliRunner().invoke(cli.app, ["upload", str(run_dir), "--url", SERVER, *flags])
+    assert result.exit_code == 0, result.output
+    assert "forks get no GitHub OIDC token" in result.output
+
+
+def test_cli_still_needs_a_token_outside_a_fork_pull_request(cli_env, run_dir, monkeypatch):
+    monkeypatch.delenv("ACTIONS_ID_TOKEN_REQUEST_URL")
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "push")
+    result = CliRunner().invoke(cli.app, ["upload", str(run_dir), "--url", SERVER])
+    assert result.exit_code == 1 and "no API token" in result.output

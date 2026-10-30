@@ -100,6 +100,17 @@ def summarize(db: Session, settings: Settings, run: Run) -> CheckSummary:
     return CheckSummary("success", title, "\n".join(lines) + "\n")
 
 
+def _deleted(run: Run) -> CheckSummary:
+    if run.status == "uploading":
+        return CheckSummary(
+            "neutral",
+            "the upload was not finished",
+            "The upload never finished (the workflow stopped, or a file was refused), so cosmos removed "
+            "the run. Run the workflow again to upload it.\n",
+        )
+    return CheckSummary("neutral", "the run was deleted", "The run was deleted in cosmos.\n")
+
+
 def queue_check(db: Session, run: Run) -> None:
     """Queue bringing a CI run's check run up to date (joins the caller's transaction)."""
     if (run.source or {}).get("via") == "ci":
@@ -130,11 +141,7 @@ def sync_check_run(db: Session, settings: Settings, run: Run) -> None:
     done = run.status in ("ready", "failed") or run.deleted_at is not None
     result = None
     if done:
-        result = (
-            CheckSummary("neutral", "the run was deleted", "The run was deleted in cosmos.\n")
-            if run.deleted_at is not None
-            else summarize(db, settings, run)
-        )
+        result = summarize(db, settings, run) if run.deleted_at is None else _deleted(run)
     if prefs.check_run:
         _sync_check(db, settings, run, link, result)
     if result is not None and prefs.comment and isinstance(source.get("pr"), int) and run.deleted_at is None:
@@ -168,6 +175,8 @@ def _sync_check(
             },
         }
     row = db.scalar(select(CheckRun).where(CheckRun.run_id == run.id))
+    if row is None and run.deleted_at is not None:
+        return  # nothing on GitHub to complete
     if row is None:
         head_sha = str((run.source or {}).get("head_sha") or "")
         response = client.installation_call(

@@ -58,7 +58,8 @@ def looks_like_jwt(token: str) -> bool:
 
 
 @lru_cache(maxsize=4)
-def _private_key(pem: str) -> rsa.RSAPrivateKey:
+def load_private_key(pem: str) -> rsa.RSAPrivateKey:
+    """The RSA private key of a PEM; raises JwtError when it is not one."""
     try:
         key = serialization.load_pem_private_key(pem.encode(), password=None)
     except (ValueError, TypeError) as exc:
@@ -76,7 +77,7 @@ def encode_rs256(claims: dict[str, Any], private_key_pem: str, *, kid: str | Non
     signing_input = ".".join(
         b64url_encode(json.dumps(part, separators=(",", ":")).encode()) for part in (header, claims)
     )
-    signature = _private_key(private_key_pem).sign(
+    signature = load_private_key(private_key_pem).sign(
         signing_input.encode(), padding.PKCS1v15(), hashes.SHA256()
     )
     return f"{signing_input}.{b64url_encode(signature)}"

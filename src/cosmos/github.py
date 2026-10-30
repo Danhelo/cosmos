@@ -32,6 +32,10 @@ class RepoAccess:
     github_repo_id: int | None = None
     default_branch: str | None = None
     admin: bool = False
+    push: bool = False
+    """They can push to it (or maintain or administer it)."""
+    public: bool = False
+    """Anyone can read it, so reading it says nothing about whose it is."""
 
 
 def github_headers(token: str) -> dict[str, str]:
@@ -89,11 +93,14 @@ def repo_access(settings: Settings, token: str, full_name: str) -> RepoAccess | 
     permissions = data.get("permissions") if isinstance(data.get("permissions"), dict) else {}
     repo_id = data.get("id")
     branch = data.get("default_branch")
+    visibility = data.get("visibility")
     access = RepoAccess(
         full_name=str(data.get("full_name") or full_name),
         github_repo_id=repo_id if isinstance(repo_id, int) else None,
         default_branch=branch if isinstance(branch, str) else None,
         admin=bool(permissions.get("admin")),
+        push=any(permissions.get(level) is True for level in ("push", "maintain", "admin")),
+        public=visibility == "public" if isinstance(visibility, str) else data.get("private") is False,
     )
     if data.get("private") is False and auth_mode(settings) == "app":
         from cosmos.github_app.client import app_installed  # it imports this module

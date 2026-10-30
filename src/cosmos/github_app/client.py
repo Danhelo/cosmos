@@ -52,10 +52,7 @@ def clear_caches() -> None:
 
 def app_credentials(settings: Settings, db: Session | None = None) -> GitHubCredentials:
     """The credentials, when the App can act as itself; raises AppNotConfigured otherwise."""
-    try:
-        credentials = github_credentials(settings, db)
-    except CredentialsError as exc:
-        raise AppNotConfigured(str(exc)) from None
+    credentials = github_credentials(settings, db)
     if not credentials.app:
         raise AppNotConfigured("the GitHub App is not configured (COSMOS_GITHUB_APP_ID and its private key)")
     return credentials
@@ -65,9 +62,11 @@ def app_jwt(credentials: GitHubCredentials) -> str:
     """The App's JWT: valid for nine minutes (GitHub allows ten), backdated a minute for clock drift."""
     now = int(time.time())
     try:
-        return encode_rs256(
-            {"iat": now - 60, "exp": now + 540, "iss": credentials.app_id}, credentials.private_key
-        )
+        private_key = credentials.private_key()
+    except CredentialsError as exc:
+        raise AppNotConfigured(str(exc)) from None
+    try:
+        return encode_rs256({"iat": now - 60, "exp": now + 540, "iss": credentials.app_id}, private_key)
     except JwtError as exc:
         raise AppNotConfigured(f"the GitHub App's private key cannot sign: {exc}") from None
 
@@ -166,6 +165,18 @@ def repo_installation(settings: Settings, full_name: str, *, db: Session | None 
         return None
     data = json_of(expect(response, f"installation of {full_name}"), "installation")
     return data if isinstance(data, dict) else None
+
+
+def installation_repo(
+    settings: Settings, installation_id: int, full_name: str, *, db: Session | None = None
+) -> dict | None:
+    """The repository as the installation sees it (`GET /repos/{owner}/{repo}`: its id, default branch), or
+    None when the installation does not cover it."""
+    response = installation_call(settings, installation_id, "GET", f"/repos/{full_name}", db=db)
+    if response.status_code in (403, 404):
+        return None
+    data = json_of(expect(response, f"repository {full_name}"), "repository")
+    return data if isinstance(data, dict) and isinstance(data.get("id"), int) else None
 
 
 def app_installed(settings: Settings, full_name: str, *, db: Session | None = None) -> bool:
