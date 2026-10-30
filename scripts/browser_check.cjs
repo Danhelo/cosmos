@@ -1959,8 +1959,12 @@ async function readingTools(page, ids, timings, name) {
     await page.locator(".range-bar .share-button").click();
     const shareDialog = page.locator("dialog.share-dialog[open]");
     await shareDialog.waitFor({ timeout: 10000 });
+    // the title names the messages, the subtitle where they are
     const shareTitle = await shareDialog.locator("h2").first().innerText();
-    if (!shareTitle.includes(`messages #${from}–#${to} on branch-1`)) throw new Error(`the range's Share dialog is for ${shareTitle}`);
+    const sharePlace = await shareDialog.locator(".dialog-subtitle").first().innerText();
+    if (!shareTitle.includes(`messages #${from}–#${to}`) || !sharePlace.includes("branch-1")) {
+      throw new Error(`the range's Share dialog is for ${shareTitle} (${sharePlace})`);
+    }
     await page.keyboard.press("Escape");
     await shareDialog.waitFor({ state: "detached", timeout: 10000 });
 
