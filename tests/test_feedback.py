@@ -281,6 +281,12 @@ def test_secrets_in_the_text_or_the_context_are_refused(uploader_client: TestCli
         "/api/feedback", json={"kind": "bug", "body": "it broke", "context": {"query": f"?q={FAKE_KEY}"}}
     )
     assert in_query.status_code == 422
+    cosmos_token = "cos_abcd1234_" + "t" * 32  # cosmos's own API tokens too: an issue may be public
+    with_token = uploader_client.post(
+        "/api/feedback", json={"kind": "bug", "body": f"cosmos upload --token {cosmos_token} run/"}
+    )
+    assert with_token.status_code == 422
+    assert "pattern cos_" in with_token.json()["detail"] and cosmos_token not in with_token.text
     assert db.scalar(select(func.count()).select_from(Feedback)) == 0
 
 

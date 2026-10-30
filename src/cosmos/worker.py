@@ -42,6 +42,7 @@ from cosmos.health import forget_health, health_is_current, refresh_run_health
 from cosmos.ingest.load import compact_samples, load_run
 from cosmos.ingest.parse import ParsedRun, parse_run_dir
 from cosmos.logfiles import read_whole
+from cosmos.logs import quiet_http_clients
 from cosmos.models import Blob, Commit, Feedback, Job, Project, Run, RunFile, Sample
 from cosmos.scan import TooLarge, scan_file, zip_declared_size
 from cosmos.sharing import revoke_run_links
@@ -311,6 +312,7 @@ def run_worker(
     """Process jobs (parse, GitHub and health) until stopped (SIGTERM/SIGINT or `stop`), or with `once` until
     the queue is empty. Returns the number of jobs processed."""
     check_credentials(settings)
+    quiet_http_clients()  # httpx logs each URL at INFO, chat webhooks' (their secret) too
     stop = stop or threading.Event()
     if not once and threading.current_thread() is threading.main_thread():
         for sig in (signal.SIGTERM, signal.SIGINT):

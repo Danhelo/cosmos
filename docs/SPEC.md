@@ -310,7 +310,14 @@ Additions:
 - **Diff**: `fork_revision` and the listed ops are computed against the lowest common ancestor of `a` and
   `b`, so non parent/child pairs report the real divergence.
 - **Secret scanning** is by content for every file, `.eval` logs included (zip members decompressed, bounded
-  by `COSMOS_MAX_LOG_MB`), on the CLI and on every received blob; the manifest JSON is scanned too.
+  by `COSMOS_MAX_LOG_MB`), on the CLI and on every received blob; the manifest JSON is scanned too. The
+  patterns `scan.py` checks "not inside a word" (`sk-…`, `sk-or-v1-`, `sk-ant-`, `hf_`, `css_`, `coa_`, `cor_`,
+  `cos_`) also match after an escape that ends in a letter or digit (`\n`, `\t`, `\r`, `\b`, `\f`, `\uXXXX`,
+  `%XX`): every log is JSON, so a key at the start of a line follows `\n`. cosmos's own API tokens
+  (`cos_<prefix8>_<secret32>`) and CI upload tokens (`cos_up_<payload>.<mac>`) are secrets too (`cos_`).
+  Comments are scanned too: `POST` and `PATCH /api/comments` refuse a body holding a secret with 422 "body:
+  contains a secret matching pattern X; ..." (naming the pattern, never the text), as feedback, highlights and
+  MCP's `post_comment` do, since a comment goes on into mentions, emails, share links and what agents read.
   Blobs reused through dedup or uploaded before scanning existed (`scanned_at IS NULL`) are scanned at
   `finish` and by the worker; a hit fails the run without loading it.
 - **Size cap**: `COSMOS_MAX_LOG_MB` (default 512): a larger uncompressed `.eval` is refused at upload (413)
@@ -421,6 +428,10 @@ the site role, and the frontend's `/` is the project list.
   have no row). Once the first project is deleted, `ALLOWED_LOGINS` and dev logins without `?project=` open
   nothing; they never move to the next oldest project. Site admins are `admin` in every project. An `invite`
   row wins over the repo-derived role.
+- A **public** repository link counts only for those who can push to it (`permissions.push`, `maintain` or
+  `admin`), the access that linking one takes: every GitHub account reads a public repository, so reading it
+  makes nobody a member. Others who should open such a project are invited. Losing push access removes the
+  `repo` row at the next check, as lost access does.
 - Repo-derived role: `settings.repo_role` (default `uploader`); `admin` for repo admins when
   `settings.repo_admins_are_admins`. It is derived again at every check, so a lost repo admin right or a changed
   `repo_role` applies, unless a project admin set the member's role (`PATCH .../members/{id}` on a `repo`
@@ -443,6 +454,10 @@ the site role, and the frontend's `/` is the project list.
   `ApiToken` gains `project` (slug or null). A bound token manages only its own project's tokens: a token it
   creates is bound to the same project (`project` omitted included; another project is a 404), and
   `GET /api/tokens` and `DELETE /api/tokens/{id}` see only tokens bound to that project (404 for the others).
+  What covers the whole account is 403 for a bound token: project requests (`GET` and `POST
+  /api/project-requests`), the GitHub App setup page's API (`/api/github/installations/{id}` and its
+  `/link`, which ask GitHub with the owner's GitHub access), the notification settings (`GET` and `PUT
+  /api/notifications/prefs`), connected apps (`/api/oauth/grants`) and the first-run setup's claim.
 - Login: OAuth asks for `repo` when any repo link exists, `ACCESS_REPO` is set or `PROJECT_CREATION` is not
   `admin`, else `read:user`. The callback accepts pending invites and checks every linked repo. With
   `PROJECT_CREATION=admin` a user who can open no project and is not a site admin is refused with 403 "You
@@ -475,8 +490,8 @@ New endpoints (all need a login; `member` = can open the project):
 | DELETE `/api/projects/{slug}/members/{user_id}` | project admin | | 204; 409 for a `repo` member (unlink the repo or change their GitHub access); also drops their role override |
 | POST `/api/projects/{slug}/repos` | project admin | `{full_name}` (owner/name or a github.com URL) | 201 `{items:[Repo]}`; 409 when linked here already; the caller must be able to read it (422, checked first, so a repo they cannot read never shows whether it is linked), then 422 "X is already linked to project S" (or "to another project" when the caller cannot open S) |
 | DELETE `/api/projects/{slug}/repos` | project admin | `{full_name}` | `{items:[Repo]}`; 404 when not linked. With no link left the `repo` members are removed; otherwise they are re-checked at their next request and keep their row and role while they read another linked repo |
-| POST `/api/project-requests` | any user | `{slug, name, description?, repos?:[full_name], reason≤2000}` | 201 `ProjectRequest`; 403 when `PROJECT_CREATION=admin`; 409 when the slug is taken or a pending request has it; 429 when the caller already has 3 pending requests; each repo must be readable by the requester (checked first) and not linked to a project; in `open` mode it is approved at once (`note: "approved automatically"`) |
-| GET `/api/project-requests` | any user (own) / site admin (all) | `?status=pending\|approved\|declined&limit=100(≤500)&offset=0` | `{items:[ProjectRequest], total}`, newest first |
+| POST `/api/project-requests` | any user, not a bound token (403) | `{slug, name, description?, repos?:[full_name], reason≤2000}` | 201 `ProjectRequest`; 403 when `PROJECT_CREATION=admin`; 409 when the slug is taken or a pending request has it; 429 when the caller already has 3 pending requests; each repo must be readable by the requester (checked first) and not linked to a project; in `open` mode it is approved at once (`note: "approved automatically"`) |
+| GET `/api/project-requests` | any user (own) / site admin (all), not a bound token (403) | `?status=pending\|approved\|declined&limit=100(≤500)&offset=0` | `{items:[ProjectRequest], total}`, newest first |
 | POST `/api/project-requests/{id}/approve` | site admin | `{slug?, name?, quota_bytes?}` | 201 `ProjectDetail`; creates the project with the requested repos, the requester its admin; 409 once decided |
 | POST `/api/project-requests/{id}/decline` | site admin | `{note?}` | `ProjectRequest`; 409 once decided; the same slug can be requested again |
 
@@ -1330,10 +1345,13 @@ This changes design.md's v1 "no public share links".
   (one older than that expires), so lowering it, or setting it where it was null, leaves no link outliving
   the new cap; raising it again does not lengthen them. Creating a link reads the settings under a share lock
   on the project row, so a link made during such a PATCH is capped as well.
-- A link **opens** while it is neither revoked nor expired, its project is live with `sharing.enabled`, and
-  its run (and sample and branch) still exist. Otherwise every shared endpoint answers 404 `{"detail": "This
-  link is no longer available"}`, the same for every reason, and `/s/<token>` is a plain HTML page saying
-  so. Turning sharing off closes the project's links without revoking them: those still live open again if it
+- A link **opens** while it is neither revoked nor expired, its project is live with `sharing.enabled`, its
+  run (and sample and branch) still exist, and its creator could still create it: their account is not
+  disabled and has `uploader` in the link's project (a `repo` member's role as their last access check left
+  it). Otherwise every shared endpoint answers 404 `{"detail": "This link is no longer available"}`, the same
+  for every reason, and `/s/<token>` is a plain HTML page saying so. So removing a member, lowering their role
+  below `uploader` or disabling their account closes their links without revoking them (the Sharing tab still
+  lists them as `live`); their role back reopens those still live. Revoke them to close them for good. Turning sharing off closes the project's links without revoking them: those still live open again if it
   is turned back on. Deleting a run (`DELETE /api/runs/{slug}`, or the sweep of abandoned uploads) revokes its
   live links instead, so restoring the run does not reopen them; they then list as revoked.
 - What a link **reaches**, enforced by the access layer (`Caller.share`, a `ShareScope`; `get_run`,
@@ -1366,7 +1384,10 @@ This changes design.md's v1 "no public share links".
 - Tokens are never logged: uvicorn's access and error logs blank the secret part (`css_<prefix>_…`) of
   anything that starts like a token (`css_`, eight letters or digits, `_`, then letters or digits, in any
   case), so a link cut short, re-cased or run on into other text is blanked too. The creating response is the
-  only one that holds a token.
+  only one that holds a token. The same filter (`cosmos.logs.RedactSecrets`) blanks the value of a `code` query
+  parameter: GitHub's redirect to `/api/setup/github-app/callback?code=` carries a manifest code that GitHub
+  exchanges, for an hour and with nothing else, for the App's private key and secrets, and a callback that
+  ends `denied`, `expired` or `failed` leaves it unspent (sign-in's `/auth/callback?code=` too).
 
 ### API
 
@@ -1791,8 +1812,8 @@ links in step (after downtime, or before webhooks were set up).
 
 | Method + path | Who | Body | Response |
 | --- | --- | --- | --- |
-| GET `/api/github/installations/{id}` | any user | | `InstallationSetup`; 404 without an App, for an installation that does not exist or one the caller cannot see (with `GITHUB_AUTH=oauth`: one of whose repositories they read none); 401 when their GitHub token is gone or refused; 502 when GitHub does not answer |
-| POST `/api/github/installations/{id}/link` | project admin | `{project, repos:[full_name] (1 to 20)}` | `{project, url, items:[Repo]}`; 404 for a project the caller cannot open, 403 below admin; 422 when a repo is not one the page offers ("not in this installation, or you cannot read it"), is public and the caller cannot push to it, or is linked to another project |
+| GET `/api/github/installations/{id}` | any user, not a bound token (403) | | `InstallationSetup`; 404 without an App, for an installation that does not exist or one the caller cannot see (with `GITHUB_AUTH=oauth`: one of whose repositories they read none); 401 when their GitHub token is gone or refused; 502 when GitHub does not answer |
+| POST `/api/github/installations/{id}/link` | project admin, not a bound token (403) | `{project, repos:[full_name] (1 to 20)}` | `{project, url, items:[Repo]}`; 404 for a project the caller cannot open, 403 below admin; 422 when a repo is not one the page offers ("not in this installation, or you cannot read it"), is public and the caller cannot push to it, or is linked to another project |
 
 `InstallationSetup {installation:{id, account_login, account_type, target_repos, suspended, manage_url (the
 installation's settings on GitHub)}, repos:[{full_name, private, default_branch, linked, project:{slug,
@@ -1918,7 +1939,8 @@ it would ask for a token.
 Register the App ([`self-hosting.md`](self-hosting.md), "GitHub App"), set the variables above, run `cosmos
 migrate`, install the App on the linked repositories and run `cosmos github-sync`. With `GITHUB_APP_ID` set the
 server signs people in through the App, and everyone with repo-based access signs in once more. Nothing needs
-`cosmos reindex`.
+`cosmos reindex`. A project linked to a public repository loses the `repo` members who cannot push to it at
+their next access check; invite those who should stay.
 
 ## v2: Researcher experience: highlights, notifications, saved searches
 
@@ -2018,7 +2040,9 @@ only that project's.
   `{"text": ...}` (`{"content": ...}` to Discord) with `cosmos: run <name> is ready (<n> samples, <health
   level>[; <regression summary>]): <url>` or `... failed: <url>`; user text is escaped (no `<...>` links, no
   `@` pings). Best effort, 10 s timeout, no redirects, and only when every address the host resolves to is
-  public (no loopback, private or link-local addresses); failures are logged without the URL.
+  public (no loopback, private or link-local addresses); failures are logged without the URL. The URL is the
+  webhook's secret, and httpx logs every request's URL at INFO, so the server and the worker keep the `httpx`
+  and `httpcore` loggers to warnings (`cosmos.logs.quiet_http_clients`).
 - **Email** (optional, `COSMOS_SMTP_URL` and `COSMOS_MAIL_FROM`): the worker runs `send_due_mail` every minute.
   Unread mentions from the last hour go out at once, one email per user per pass; everything else the user
   wants by email (mentions older than an hour included) waits for one digest a day, sent after
@@ -2048,7 +2072,7 @@ only that project's.
 | PUT `/api/projects/{slug}/tags` | uploader | `{items:[{tag, color=gray, description≤300}] (≤100)}` | the same shape; replaces the vocabulary (highlights keep their tags); 422 for a bad tag, a duplicate, an unknown colour or a secret |
 | GET `/api/notifications` | any user | `?unread=1&kind=&limit=30(≤200)&offset=0` | `{items:[Notification], total, unread}`; only kinds the user wants on the web, about projects they can open now (and none, for a bound token: only its project) |
 | POST `/api/notifications/read` | any user | `{ids:[id]}` (≤500) or `{all: true}` | `{unread}`; 400 with neither; ids that are not the caller's (or not visible: another project, or a kind kept off the web, whose email must still go out) are ignored, and `all` marks only the visible ones |
-| GET `/api/notifications/prefs` | any user | | `NotificationPrefs` |
+| GET `/api/notifications/prefs` | any user, not a bound token (403) | | `NotificationPrefs` |
 | PUT `/api/notifications/prefs` | any user, not a bound token (403) | `{email?: "" clears, items?:[{kind, web?, email?}]}` | `NotificationPrefs`; what is left out stays; 422 for an address that is not one |
 | GET `/api/saved-searches` | any user | `?project=` | `{items:[SavedSearch]}`: the caller's own, by name |
 | POST `/api/saved-searches` | member | `{project, name≤100, query: SearchQuery, notify=false}` | 201 `SavedSearch`; 409 for a name the caller already uses in the project (case-insensitive) or a 51st search there; 422 for an empty query |
@@ -2073,7 +2097,9 @@ Changed:
   `agent:<id>`, and `assistant` for a model's reply in a log without agents; the auditor writing as an agent;
   the auditor), `agent` (who wrote or posted it) and `kind=chat|channel`.
 - `GET /api/interventions` adds `q`: words in an op's reason, payload, original or replacement.
-- `POST /api/comments` notifies the people a comment mentions and those who wrote in its thread.
+- `POST /api/comments` notifies the people a comment mentions and those who wrote in its thread. Deleting
+  the comment removes those `mention` and `reply` notifications (read or not, so an email still to go is not
+  sent); editing it gives them its new text (`body`, `excerpt`), so the old text stays in no inbox.
 - `ProjectDetail.settings` adds `notify_webhook_url` (null for anyone but a project admin);
   `PATCH /api/projects/{slug}` takes it (`null` removes it; anything but an https URL without a user name is
   a 422).

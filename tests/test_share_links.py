@@ -29,13 +29,13 @@ from cosmos.api import runs as runs_api
 from cosmos.api.app import create_app
 from cosmos.config import Settings
 from cosmos.ingest.load import compact_samples
+from cosmos.logs import RedactSecrets
 from cosmos.models import Message, Run, Sample, ShareLink
 from cosmos.projects import ShareScope, share_caller
 from cosmos.scan import scan_text
 from cosmos.sharing import (
     GONE,
     RateLimiter,
-    RedactShareTokens,
     ViewCounter,
     parse_target,
     redact,
@@ -828,6 +828,44 @@ def test_abandoned_uploads_revoke_their_links(world: World):
         assert db.get(ShareLink, link["id"]).revoked_at is not None
 
 
+def test_links_close_once_their_creator_cannot_share(world: World):
+    """A link opens only while its creator could still create it: an enabled account with `uploader` in the
+    link's project. Removing them, a lower role or a disabled account closes their links, so offboarding does
+    not leave a never-expiring link (with the raw logs) behind; their role back reopens the links still live."""
+    with TestClient(world.app) as uli:
+        dev_login(uli, "uli", "uploader")
+        made = uli.post(
+            "/api/share-links",
+            json={"target_type": "run", "target_id": world.run, "include_files": True, "expires_in_days": 30},
+        )
+        assert made.status_code == 201, made.text
+    token, members = made.json()["token"], "/api/projects/default/members"
+    with world.db() as db:
+        uli_id = db.scalar(text("SELECT id FROM users WHERE login = 'uli'"))
+    files = ok(shared(world, token, f"/runs/{world.run}"))["files"]
+    eval_file = next(f["path"] for f in files if f["path"].endswith(".eval"))
+    assert shared(world, token, f"/runs/{world.run}/files/{eval_file}").status_code == 200
+    other = world.share(target_type="run", target_id=world.run)["token"]  # anna's: not touched
+
+    assert world.boss.patch(f"{members}/{uli_id}", json={"role": "viewer"}).status_code == 200
+    gone(shared(world, token))
+    gone(shared(world, token, f"/runs/{world.run}/files/{eval_file}"))
+    assert world.anon.get(f"/s/{token}").status_code == 404
+    ok(shared(world, other))
+    assert world.boss.patch(f"{members}/{uli_id}", json={"role": "uploader"}).status_code == 200
+    ok(shared(world, token))
+
+    assert world.boss.delete(f"{members}/{uli_id}").status_code == 204
+    gone(shared(world, token, f"/runs/{world.run}"))
+    with TestClient(world.app) as uli:
+        dev_login(uli, "uli", "uploader")  # back in the project
+    ok(shared(world, token))
+    assert world.ada.patch(f"/api/admin/users/{uli_id}", json={"disabled": True}).status_code == 200
+    gone(shared(world, token))
+    gone(shared(world, token, f"/runs/{world.run}/files/{eval_file}"))
+    ok(shared(world, other))
+
+
 def test_deleted_projects_close_their_links(world: World):
     """A deleted project's links are no longer available, on the API and the page."""
     beta = "/api/projects/beta"
@@ -927,7 +965,7 @@ def test_tokens_are_not_logged(world: World, caplog: pytest.LogCaptureFixture):
     token, secret = made["token"], made["token"][13:]
     # uvicorn's access log line, through the filter create_app installs
     access = logging.getLogger("uvicorn.access")
-    assert any(isinstance(f, RedactShareTokens) for f in access.filters)
+    assert any(isinstance(f, RedactSecrets) for f in access.filters)
     with caplog.at_level(logging.DEBUG):
         access.info('%s - "%s %s HTTP/%s" %d', "1.2.3.4", "GET", f"/s/{token}", "1.1", 200)
         logging.getLogger("uvicorn.error").info(f"while serving /api/shared/{token}/runs/x")

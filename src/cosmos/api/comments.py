@@ -23,6 +23,7 @@ from cosmos.auth import utcnow
 from cosmos.config import Settings
 from cosmos.models import Comment, Project, Run
 from cosmos.projects import Caller
+from cosmos.scan import scan_text
 
 router = APIRouter(tags=["comments"])
 
@@ -54,6 +55,19 @@ def _sample_id(value: str) -> int:
     if sample_id is None or sample_id > 2**31 - 1:  # a number beyond any id (a Postgres integer)
         raise HTTPException(404, "sample not found")
     return sample_id
+
+
+def comment_text(body: str) -> str:
+    """The comment's text: 400 when it is empty, 422 when it holds a secret (it goes on into mentions,
+    emails, share links and what agents read)."""
+    text = body.strip()
+    if not text:
+        raise HTTPException(400, "comment body is empty")
+    if (label := scan_text(text)) is not None:
+        raise HTTPException(
+            422, f"body: contains a secret matching pattern {label}; remove it and post again"
+        )
+    return text
 
 
 def resolve_target(db: Session, target_type: str, target_id: str, caller: Caller) -> tuple[str, Run]:
@@ -165,9 +179,7 @@ def add_comment(
     """Post a comment as the caller (commits); `via` names the app that posted it for them over MCP, with
     the OAuth grant or API token it used. The people it mentions (`@login`) and those who wrote in its
     thread are notified."""
-    text = body.strip()
-    if not text:
-        raise HTTPException(400, "comment body is empty")
+    text = comment_text(body)
     normalised, run = resolve_target(db, target_type, target_id.strip(), caller)
     comment = Comment(
         project_id=run.project_id,
@@ -196,19 +208,22 @@ def create_comment(body: CommentCreate, caller: CallerDep, db: DbSession, settin
 
 @router.patch("/api/comments/{comment_id}")
 def edit_comment(comment_id: int, body: CommentEdit, caller: CallerDep, db: DbSession) -> dict:
+    """Change a comment's text; the notifications about it carry the new text."""
     comment, run_slug, project = _editable(db, comment_id, caller)
-    text = body.body.strip()
-    if not text:
-        raise HTTPException(400, "comment body is empty")
-    comment.body = text
+    comment.body = comment_text(body.body)
     comment.edited_at = utcnow()
+    db.flush()
+    notifications.comment_changed(db, comment)
     db.commit()
     return comment_json(comment, run_slug, project)
 
 
 @router.delete("/api/comments/{comment_id}", status_code=204)
 def delete_comment(comment_id: int, caller: CallerDep, db: DbSession) -> Response:
+    """Delete a comment; the mentions and replies it caused go with it."""
     comment, _, _ = _editable(db, comment_id, caller)
     comment.deleted_at = utcnow()
+    db.flush()
+    notifications.comment_changed(db, comment)
     db.commit()
     return Response(status_code=204)

@@ -127,7 +127,9 @@ def readable_installation(
     """The installation and its repositories the caller can read on GitHub; 404 when the App is not
     configured, the installation does not exist or the caller cannot see it (with COSMOS_GITHUB_AUTH=oauth:
     reads none of its repositories). Only then is it recorded, and links in cosmos brought in step with
-    what GitHub says (flushed), so probing installation ids learns and records nothing."""
+    what GitHub says (flushed), so probing installation ids learns and records nothing. A token bound to a
+    project is refused: this asks GitHub with the account's own GitHub access."""
+    caller.require_account("use the GitHub App setup page")
     if not github_credentials(settings, db).app:
         raise HTTPException(404, "this server has no GitHub App")
     token = _caller_token(db, settings, caller)
@@ -220,6 +222,7 @@ def link_repos(
     installation_id: int, body: LinkBody, caller: CallerDep, db: DbSession, settings: SettingsDep
 ) -> dict:
     """Link repositories of the installation to a project the caller administers; returns its repo links."""
+    caller.require_account("use the GitHub App setup page")
     project = caller.project(body.project.strip(), "admin")
     row, repos = readable_installation(db, settings, caller, installation_id)
     offered = {repo["full_name"].lower(): repo for repo in repos}

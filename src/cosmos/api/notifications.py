@@ -114,7 +114,9 @@ def mark_read(body: ReadBody, caller: CallerDep, db: DbSession) -> dict:
 @router.get("/api/notifications/prefs")
 def get_prefs(caller: CallerDep, db: DbSession, settings: SettingsDep) -> dict:
     """For every kind whether it shows on the web and is emailed; `email_available` is false when the server
-    sends no email (COSMOS_SMTP_URL and COSMOS_MAIL_FROM unset)."""
+    sends no email (COSMOS_SMTP_URL and COSMOS_MAIL_FROM unset). Not for a token bound to a project: they
+    cover every project, and hold the account's email address."""
+    caller.require_account("read notification settings")
     return notifications.prefs_json(db, settings, caller.user)
 
 
@@ -122,8 +124,7 @@ def get_prefs(caller: CallerDep, db: DbSession, settings: SettingsDep) -> dict:
 def put_prefs(body: PrefsBody, caller: CallerDep, db: DbSession, settings: SettingsDep) -> dict:
     """Change the address emails go to and any (kind, channel) choice; what is left out stays as it is. A
     token bound to a project cannot: these settings cover every project."""
-    if caller.token_project_id is not None:
-        raise HTTPException(403, "a token bound to a project cannot change notification settings")
+    caller.require_account("change notification settings")
     if body.email is not None:
         address = body.email.strip()
         if address and not re.fullmatch(EMAIL_PATTERN, address):

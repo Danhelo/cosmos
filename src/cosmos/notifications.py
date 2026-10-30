@@ -34,7 +34,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 import httpx
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from cosmos import mail
@@ -292,6 +292,26 @@ def comment_posted(db: Session, settings: Settings, comment: Comment, run: Run) 
         if row := notify(db, user.id, comment.project_id, "reply", payload, path):
             created.append(row)
     return created
+
+
+def comment_changed(db: Session, comment: Comment) -> None:
+    """Keep a comment's old text out of the notifications about it: once it is deleted its mentions and
+    replies go (so an email still to go is not sent), and after an edit they carry the new text. Flushes; the
+    caller commits."""
+    about = (
+        Notification.project_id == comment.project_id,
+        Notification.kind.in_(("mention", "reply")),
+        Notification.payload["comment_id"].as_integer() == comment.id,
+    )
+    if comment.deleted_at is not None:
+        db.execute(delete(Notification).where(*about).execution_options(synchronize_session=False))
+        return
+    for row in db.scalars(select(Notification).where(*about)):
+        if row.kind == "mention":
+            row.payload = {**row.payload, "body": _cut(comment.body, MAX_BODY)}
+        else:
+            row.payload = {**row.payload, "excerpt": _excerpt(comment.body, EXCERPT)}
+    db.flush()
 
 
 # --- runs -----------------------------------------------------------------------------------

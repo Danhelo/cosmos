@@ -4,11 +4,12 @@ transcript, for people without an account.
 A link's token is `css_<prefix8>_<secret32>`. Only its sha256 is stored; the prefix finds the row and names
 the link in lists. A visitor through a link is a `cosmos.projects.Caller` with a `ShareScope`: a viewer of
 the link's project who reaches its target and nothing else (`share_caller`). A link opens while it is
-neither revoked nor expired, its project is live with sharing turned on, and its run (and sample) still
-exist; otherwise it is "no longer available", the same for every reason.
+neither revoked nor expired, its project is live with sharing turned on, its run (and sample) still exist,
+and its creator could still create it (an enabled account with `uploader` in the project); otherwise it is
+"no longer available", the same for every reason.
 
-Tokens are never logged: `RedactShareTokens` blanks their secret part in uvicorn's access log, where the
-`/s/<token>` page and the `/api/shared/<token>/...` calls would otherwise show them.
+Tokens are never logged: `cosmos.logs.RedactSecrets` blanks their secret part (`redact`) in uvicorn's access
+log, where the `/s/<token>` page and the `/api/shared/<token>/...` calls would otherwise show them.
 
 A link's life is capped by its project's `sharing.max_days`, counted from its creation: lowering the cap
 shortens the live links at once (`cap_links`). Deleting a run revokes its live links (`revoke_run_links`),
@@ -19,7 +20,6 @@ from __future__ import annotations
 
 import hashlib
 import hmac
-import logging
 import re
 import secrets
 import string
@@ -33,8 +33,9 @@ from datetime import UTC, datetime, timedelta
 from sqlalchemy import ColumnElement, and_, or_, select, update
 from sqlalchemy.orm import Session, joinedload
 
+from cosmos.config import Settings
 from cosmos.models import Branch, Project, Run, Sample, ShareLink
-from cosmos.projects import Caller, ShareScope, project_settings, share_caller
+from cosmos.projects import Caller, ShareScope, has_role, project_roles, project_settings, share_caller
 
 TOKEN_ALPHABET = string.ascii_lowercase + string.digits
 TOKEN_PATTERN = re.compile(r"css_([a-z0-9]{8})_[a-z0-9]{32}")
@@ -92,25 +93,6 @@ def redact(text: str) -> str:
     return REDACT_PATTERN.sub(r"\1…", text)
 
 
-class RedactShareTokens(logging.Filter):
-    """Blanks share tokens in a log record's message and arguments (uvicorn's access log)."""
-
-    def filter(self, record: logging.LogRecord) -> bool:
-        if isinstance(record.msg, str):
-            record.msg = redact(record.msg)
-        if isinstance(record.args, tuple):
-            record.args = tuple(redact(arg) if isinstance(arg, str) else arg for arg in record.args)
-        return True
-
-
-def redact_access_logs() -> None:
-    """Install `RedactShareTokens` on uvicorn's loggers (once per process)."""
-    for name in ("uvicorn.access", "uvicorn.error"):
-        logger = logging.getLogger(name)
-        if not any(isinstance(f, RedactShareTokens) for f in logger.filters):
-            logger.addFilter(RedactShareTokens())
-
-
 # --- targets ----------------------------------------------------------------------------------
 
 
@@ -165,7 +147,18 @@ class OpenedLink:
     caller: Caller
 
 
-def open_link(db: Session, token: str) -> OpenedLink | None:
+def creator_shares(db: Session, settings: Settings, link: ShareLink) -> bool:
+    """Whether the link's creator could create it now: an account that is not disabled, with `uploader` in the
+    link's project. Removing them from the project, a lower role or disabling the account closes their links
+    (a `repo` member's role is as their last access check left it); their role back reopens the live ones."""
+    creator = link.creator
+    if creator is None or creator.disabled:
+        return False
+    opened = project_roles(db, settings, creator).get(link.project_id)
+    return opened is not None and has_role(opened.role, "uploader")
+
+
+def open_link(db: Session, settings: Settings, token: str) -> OpenedLink | None:
     """The link `token` names when it opens now (see the module docstring), else None."""
     link = find_link(db, token)
     if link is None or link_state(link) != "live":
@@ -173,6 +166,8 @@ def open_link(db: Session, token: str) -> OpenedLink | None:
     project: Project = link.project
     run: Run = link.run
     if project.deleted_at is not None or not project_settings(project).sharing.enabled:
+        return None
+    if not creator_shares(db, settings, link):
         return None
     if run.deleted_at is not None or run.project_id != project.id:
         return None

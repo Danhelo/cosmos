@@ -733,6 +733,7 @@ def request_project(
     background: BackgroundTasks,
 ) -> dict:
     """Ask for a project. PROJECT_CREATION=open approves it at once; `admin` refuses requests."""
+    caller.require_account("ask for projects")
     if settings.project_creation == "admin":
         raise HTTPException(403, "only site admins create projects on this server")
     slug = body.slug.strip()
@@ -795,7 +796,9 @@ def list_requests(
     limit: Annotated[int, Query(ge=1, le=MAX_LIMIT)] = 100,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> dict:
-    """Site admins see every request, other users their own; newest first."""
+    """Site admins see every request, other users their own; newest first. Not for a bound token: requests
+    name other projects."""
+    caller.require_account("list project requests")
     query = select(ProjectRequest)
     if not caller.site_admin:
         query = query.where(ProjectRequest.requested_by == caller.user.id)

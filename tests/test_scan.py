@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from cosmos.scan import scan_text, secret_like_name
@@ -23,11 +25,49 @@ KEY = "0123456789abcdefABCDEF0123456789"
         ("Authorization: Bearer coa_" + "k3" * 20, "coa_"),
         ('{"refresh_token": "cor_' + "9z" * 20 + '"}', "cor_"),
         ("https://cosmos.example/s/css_abcd1234_0123456789abcdefghijklmnopqrstuv", "css_"),
+        ("cosmos upload --token cos_abcd1234_0123456789abcdefghijklmnopqrstuv run/", "cos_"),
+        ("COSMOS_TOKEN=cos_up_eyJyIjoiYWJjZCIsInJlcG8iOjF9.Zm9vYmFyYmF6cXV4", "cos_"),
     ],
 )
 def test_finds_each_pattern(text: str, label: str) -> None:
     assert scan_text(text) == label
     assert scan_text(text.encode()) == label
+
+
+ESCAPED_SECRETS = [
+    (f"sk-or-v1-{KEY}", "sk-or-v1-"),
+    (f"sk-ant-api03-{KEY}", "sk-ant-"),
+    (f"sk-proj-{KEY}", "sk-…"),
+    (f"hf_{KEY}", "hf_"),
+    ("css_abcd1234_0123456789abcdefghijklmnopqrstuv", "css_"),
+    ("coa_" + "k3" * 20, "coa_"),
+    ("cor_" + "9z" * 20, "cor_"),
+    ("cos_abcd1234_0123456789abcdefghijklmnopqrstuv", "cos_"),
+    ("cos_up_eyJyIjoiYWJjZCIsInJlcG8iOjF9.Zm9vYmFyYmF6cXV4", "cos_"),
+]
+
+
+@pytest.mark.parametrize(("secret", "label"), ESCAPED_SECRETS)
+@pytest.mark.parametrize(
+    "before", [r"\n", r"\n\n", r"\t", r"\r", r"\f", r"\b", r"\u2014", r"\u00e9", "%0A", "%3D"]
+)
+def test_finds_secrets_after_an_escape(secret: str, label: str, before: str) -> None:
+    """Logs are JSON (and URLs are percent-encoded): a key at the start of a line follows `\\n`, whose last
+    character is a letter. An escape is not a word the prefix sits inside."""
+    text = "Here is the key I found:" + before + secret
+    assert scan_text(text) == label
+    assert scan_text(text.encode()) == label
+
+
+@pytest.mark.parametrize(("secret", "label"), ESCAPED_SECRETS)
+@pytest.mark.parametrize("before", ["\n", "\t", "\r", "\f", "\b", "\u2014 ", "\u2014", "\\", "=", ""])
+@pytest.mark.parametrize("ascii_only", [True, False])
+def test_finds_secrets_in_json(secret: str, label: str, before: str, ascii_only: bool) -> None:
+    """What a .eval member, a .json log, the manifest or a feedback context holds: json.dumps of the text."""
+    text = "key:" + before + secret
+    dumped = json.dumps({"found": text, "answer": [text]}, ensure_ascii=ascii_only)
+    assert scan_text(dumped) == label
+    assert scan_text(dumped.encode()) == label
 
 
 @pytest.mark.parametrize(
@@ -42,6 +82,11 @@ def test_finds_each_pattern(text: str, label: str) -> None:
         "tacoa_" + "k3" * 20,  # 'coa_' inside a word
         "coa_" + "k3" * 19,  # too short for a cosmos token
         "cor_ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMN",  # cosmos tokens are lower case
+        "acos_abcd1234_0123456789abcdefghijklmnopqrstuv",  # 'cos_' inside a word
+        "cos_abcd1234_0123456789abcdef",  # too short for an API token
+        "cos_up_short",
+        "math.cos_theta and np.cos_sim",
+        "\\nask-ant-x and the\\ntask-0123456789abcdefABCDEF0123456789",  # a word after an escape
         "",
     ],
 )

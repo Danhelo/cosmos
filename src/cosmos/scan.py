@@ -17,24 +17,44 @@ from typing import BinaryIO
 if sys.version_info < (3, 14):  # stdlib zipfile reads zstd members from 3.14 on
     import zipfile_zstd  # noqa: F401  (patches zipfile; a dependency of the pinned inspect-ai)
 
+ESCAPES = (rb"\\[nrtbf]", rb"\\u[0-9A-Fa-f]{4}", rb"%[0-9A-Fa-f]{2}")
+"""What may end in a letter or digit and still be no word of its own: a JSON (or Python) escape such as `\\n`,
+`\\t` or `\\u2014`, and a percent-encoded byte such as `%0A`. Every log is JSON, so a key at the start of a
+line follows `\\n`, whose last character is the letter `n`."""
+
+
+def starts_word(prefix: bytes) -> bytes:
+    """`prefix` (a literal) where it starts a word: not preceded by a letter or digit, unless that letter or digit
+    ends an escape (`ESCAPES`). Python's look-behinds have a fixed width, so each case is its own, and they sit
+    after the literal (as the look-behind of the literal plus what precedes it), so the pattern still starts with
+    the literal."""
+    literal = re.escape(prefix)
+    cases = [rb"(?<![A-Za-z0-9]" + literal + rb")"]
+    cases += [rb"(?<=" + escape + literal + rb")" for escape in ESCAPES]
+    return literal + rb"(?:" + rb"|".join(cases) + rb")"
+
+
 # Every pattern starts with a literal, so each compiles to a fast prefix search (40x faster than one
-# alternation); "not preceded by an alphanumeric" checks therefore sit after the literal, not before it.
+# alternation); "starts a word" checks (`starts_word`) therefore sit after the literal, not before it.
 # Listed most specific first: when two patterns match at the same position the first names the hit.
 SECRET_PATTERNS: dict[str, bytes] = {
-    "sk-or-v1-": rb"sk-or-v1-(?<![A-Za-z0-9]sk-or-v1-)",
-    "sk-ant-": rb"sk-ant-(?<![A-Za-z0-9]sk-ant-)",
-    "sk-…": rb"sk-(?<![A-Za-z0-9]sk-)[A-Za-z0-9_-]{20,}",
+    "sk-or-v1-": starts_word(b"sk-or-v1-"),
+    "sk-ant-": starts_word(b"sk-ant-"),
+    "sk-…": starts_word(b"sk-") + rb"[A-Za-z0-9_-]{20,}",
     "AKIA…": rb"AKIA[0-9A-Z]{16}",
     "ghp_": rb"ghp_",
     "github_pat_": rb"github_pat_",
     "gho_/ghs_/ghu_/ghr_": rb"gh[osur]_[A-Za-z0-9]{30,}",
-    "hf_": rb"hf_(?<![A-Za-z0-9]hf_)[A-Za-z0-9]{30,}",
+    "hf_": starts_word(b"hf_") + rb"[A-Za-z0-9]{30,}",
     "AIza…": rb"AIza[0-9A-Za-z_-]{35}",
-    "css_": rb"css_(?<![A-Za-z0-9]css_)[a-z0-9]{8}_[a-z0-9]{32}",
+    "css_": starts_word(b"css_") + rb"[a-z0-9]{8}_[a-z0-9]{32}",
     "PRIVATE KEY": rb"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----",
     # cosmos's own OAuth tokens for MCP clients (cosmos.oauth): access `coa_`, refresh `cor_`.
-    "coa_": rb"coa_(?<![A-Za-z0-9]coa_)[a-z0-9]{40}",
-    "cor_": rb"cor_(?<![A-Za-z0-9]cor_)[a-z0-9]{40}",
+    "coa_": starts_word(b"coa_") + rb"[a-z0-9]{40}",
+    "cor_": starts_word(b"cor_") + rb"[a-z0-9]{40}",
+    # cosmos's API tokens `cos_<prefix8>_<secret32>` (auth.create_api_token) and the CI upload tokens
+    # `cos_up_<payload>.<mac>`, both base64url (github_app.oidc.UPLOAD_TOKEN_PREFIX).
+    "cos_": starts_word(b"cos_") + rb"(?:[a-z0-9]{8}_[a-z0-9]{32}|up_[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,})",
 }
 _COMPILED = [(label, re.compile(pattern)) for label, pattern in SECRET_PATTERNS.items()]
 

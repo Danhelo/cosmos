@@ -294,6 +294,7 @@ class FakeGitHub:
         return None
 
     def _user_reads(self, user: dict[str, Any], repo: str) -> bool:
+        """Explicit read access, as listed for the user (GET /repos also lets anyone read a public repo)."""
         return repo.lower() in user["reads"] and repo.lower() in self.repos
 
     def _as_user(self, user: dict[str, Any], repo: dict[str, Any]) -> dict[str, Any]:
@@ -366,9 +367,11 @@ class FakeGitHub:
             user = self._user(headers)
             if user is None:
                 return 401, {"message": "Bad credentials"}
-            # A user-to-server token sees a private repo only where the App is installed.
-            visible = repo is not None and self._user_reads(user, full)
-            visible = visible and (not repo["private"] or self._installed_on(full) is not None)
+            # Any token reads a public repo (with `permissions.pull`); a user-to-server token sees a private
+            # repo only where the user reads it and the App is installed.
+            visible = repo is not None and (
+                not repo["private"] or (self._user_reads(user, full) and self._installed_on(full) is not None)
+            )
         if not visible:
             return 404, {"message": "Not Found"}
         if installation is not None:

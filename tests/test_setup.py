@@ -340,6 +340,26 @@ def test_manifest_callback_checks_state_and_authority(make_app, fresh: Settings,
         assert stranger.post("/api/setup/github-app", json={}).status_code == 403
 
 
+def test_codes_stay_out_of_the_access_log(make_app, fresh: Settings, caplog) -> None:
+    """A manifest code is redeemed for the App's private key and secrets with nothing else, for an hour, and a
+    callback that ends `denied`, `expired` or `failed` leaves it unspent: uvicorn's access log blanks the `code`
+    of a query string (sign-in's too), as it blanks share tokens."""
+    make_app(fresh)  # installs the access log's filter
+    access = logging.getLogger("uvicorn.access")
+    with caplog.at_level(logging.INFO):
+        for path in (
+            "/api/setup/github-app/callback?code=0a1b2c3d4e5f60718293&state=abc",
+            "/auth/callback?state=xyz&code=9f8e7d6c5b4a&next=/",
+            "/api/setup/github-app/callback?Code=MiXeDcAsE1234",
+        ):
+            access.info('%s - "%s %s HTTP/%s" %d', "1.2.3.4", "GET", path, "1.1", 302)
+        logging.getLogger("uvicorn.error").info("while serving /auth/callback?code=errorlog5678")
+    for code in ("0a1b2c3d4e5f60718293", "9f8e7d6c5b4a", "MiXeDcAsE1234", "errorlog5678"):
+        assert code not in caplog.text
+    assert "/api/setup/github-app/callback?code=…&state=abc" in caplog.text
+    assert "/auth/callback?state=xyz&code=…&next=/" in caplog.text
+
+
 def test_a_refused_conversion_stores_nothing(make_app, fresh: Settings, code: str, db) -> None:
     with TestClient(make_app(fresh)) as browser:
         assert claim(browser, code).status_code == 200

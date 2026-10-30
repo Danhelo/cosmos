@@ -280,6 +280,36 @@ def test_a_bound_token_sees_only_its_project(world: World):
     ]
 
 
+def test_a_bound_token_reaches_nothing_account_wide(world: World):
+    """What covers the whole account is refused to a token bound to a project (403): the owner's project
+    requests (they name other projects), asking for a project, the GitHub App setup page (it asks GitHub with
+    the owner's GitHub access) and the notification settings (every project's, and the email address)."""
+    asked = world.bo.post(
+        "/api/project-requests", json={"slug": "bo-secret", "name": "Secret", "reason": "not for CI"}
+    )
+    assert asked.status_code == 201, asked.text
+    bound = {"Authorization": f"Bearer {world.bo_token}"}
+    try:
+        refused = [
+            ("GET", "/api/project-requests", None),
+            ("POST", "/api/project-requests", {"slug": "made-by-ci", "name": "Made by CI"}),
+            ("GET", "/api/github/installations/9", None),
+            ("POST", "/api/github/installations/9/link", {"project": "default", "repos": ["org/evals"]}),
+            ("GET", "/api/notifications/prefs", None),
+            ("PUT", "/api/notifications/prefs", {"email": "ci@example.com"}),
+        ]
+        for method, path, body in refused:
+            response = world.anon.request(method, path, json=body, headers=bound)
+            assert response.status_code == 403, (method, path, response.text)
+            assert response.json()["detail"].startswith("a token bound to a project cannot"), response.text
+        assert [r["slug"] for r in world.bo.get("/api/project-requests").json()["items"]] == ["bo-secret"]
+        assert world.bo.get("/api/notifications/prefs").status_code == 200
+        assert world.ada.get("/api/project-requests", params={"status": "pending"}).json()["total"] == 1
+    finally:
+        decided = world.ada.post(f"/api/project-requests/{asked.json()['id']}/decline", json={})
+        assert decided.status_code == 200, decided.text
+
+
 def test_a_bound_token_cannot_make_or_manage_tokens_beyond_its_project(world: World):
     """A token bound to A makes only tokens bound to A, and lists and revokes only those: a leaked CI token
     cannot become the owner's full access, nor a site admin's."""

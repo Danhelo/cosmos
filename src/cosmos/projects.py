@@ -280,6 +280,12 @@ class Caller:
         if not has_role(opened.role, role):
             raise HTTPException(403, f"requires the {role} role in project {opened.project.slug}")
 
+    def require_account(self, what: str) -> None:
+        """403 for a token bound to a project: `what` covers the whole account, beyond that project (its
+        other projects, its GitHub access, its email), which a token handed to CI must not reach."""
+        if self.token_project_id is not None:
+            raise HTTPException(403, f"a token bound to a project cannot {what}")
+
     def scope(self, slug: str | None) -> list[int]:
         """Project ids a list endpoint covers: `?project=<slug>` alone, else every project the caller opens."""
         if slug:
@@ -405,6 +411,8 @@ def linked_repos(db: Session, project_id: int | None = None) -> list[ProjectRepo
 def check_repos(settings: Settings, token: str, links: Iterable[ProjectRepo]) -> dict[int, RepoAccess]:
     """The projects whose linked repos the token's user can read: {project id: their best access}.
 
+    A public repository counts only for those who can push to it (or administer it), as linking one takes:
+    every GitHub account reads a public repository, so reading it says nothing about whose team they are on.
     Each repo is asked about once. Raises GitHubError or httpx.HTTPError when GitHub cannot answer.
     """
     answers: dict[str, RepoAccess | None] = {}
@@ -414,7 +422,9 @@ def check_repos(settings: Settings, token: str, links: Iterable[ProjectRepo]) ->
         if key not in answers:
             answers[key] = repo_access(settings, token, link.full_name)
         access = answers[key]
-        if access is not None and (link.project_id not in found or access.admin):
+        if access is None or (access.public and not (access.push or access.admin)):
+            continue
+        if link.project_id not in found or access.admin:
             found[link.project_id] = access
     return found
 

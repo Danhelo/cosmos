@@ -1032,6 +1032,13 @@ def test_post_comment_scope_secret_scan_and_via(world: World):
     )
     message = error(leaked)
     assert "422" in message and "secret" in message and secret not in message
+    # its own credential too, an API token (cos_) as well as an OAuth one: a transcript cannot make it post them
+    for own in (world.anna_token, token):
+        leaked = call(
+            world.app, own, "post_comment", target_type="run", target_id=world.a_run, body=f"mine:\n{own}"
+        )
+        message = error(leaked)
+        assert "422" in message and own not in message
 
     posted = ok(
         call(

@@ -485,6 +485,14 @@ def check_projects(
         [t["project"] for t in listed_tokens],
     )
     smoke.status(bound.delete(f"/api/tokens/{unbound_id}"), 404, "a bound token cannot revoke an unbound one")
+    # what covers the whole account: other projects' requests, GitHub access, the email address
+    for method, path, body in (
+        ("GET", "/api/project-requests", None),
+        ("POST", "/api/project-requests", {"slug": "smoke-bound-made", "name": "Made by a bound token"}),
+        ("GET", "/api/github/installations/1", None),
+        ("GET", "/api/notifications/prefs", None),
+    ):
+        smoke.status(bound.request(method, path, json=body), 403, f"a bound token: {method} {path} is a 403")
     for token_id in (escape_id, unbound_id):
         smoke.status(admin.delete(f"/api/tokens/{token_id}"), 204, "revoke a smoke token")
 

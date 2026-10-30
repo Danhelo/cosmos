@@ -23,9 +23,10 @@ from cosmos.config import Settings, get_settings
 from cosmos.db import DbSession, make_engine, make_sessionmaker
 from cosmos.github_app.credentials import check_credentials
 from cosmos.github_app.issues import can_open_issues, create_issue
+from cosmos.logs import quiet_http_clients, redact_access_logs
 from cosmos.oauth import FETCHES_PER_HOST, FETCHES_PER_USER, MetadataFetcher
 from cosmos.ratelimit import RateLimiter
-from cosmos.sharing import GONE, ViewCounter, open_link, redact_access_logs
+from cosmos.sharing import GONE, ViewCounter, open_link
 from cosmos.sharing import RateLimiter as ShareRateLimiter
 from cosmos.storage import make_blob_store
 
@@ -255,7 +256,7 @@ def _mount_spa(app: FastAPI, dist: Path, settings: Settings) -> None:
     def shared_page(token: str, request: Request, db: DbSession) -> Response:
         """A share link's pages: the app, or a plain 404 page once the link does not open."""
         limit_rate(request)
-        if open_link(db, token) is None:
+        if open_link(db, settings, token) is None:
             return HTMLResponse(GONE_PAGE, status_code=404)
         # Titled as for someone logged out, whoever opens it: the link is what gets pasted around.
         page = render_index(template, anonymous_head_tags(request.url.path, settings))
@@ -296,6 +297,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.share_limiter = ShareRateLimiter(settings.share_rate_per_minute)
     app.state.share_views = ViewCounter()
     redact_access_logs()
+    quiet_http_clients()
     if not feedback.issue_creator_installed():  # once per process (a test may have installed its own)
         feedback.set_issue_creator(create_issue, available=can_open_issues)
     # a status change notifies the reporter (the bell, and email in the daily digest)

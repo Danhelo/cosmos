@@ -47,9 +47,9 @@ def limit_rate(request: Request) -> None:
         )
 
 
-def opened_link(token: str, request: Request, db: DbSession) -> OpenedLink:
+def opened_link(token: str, request: Request, db: DbSession, settings: SettingsDep) -> OpenedLink:
     limit_rate(request)
-    opened = open_link(db, token)
+    opened = open_link(db, settings, token)
     if opened is None:
         raise HTTPException(404, GONE)
     return opened

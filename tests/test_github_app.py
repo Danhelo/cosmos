@@ -13,7 +13,7 @@ from datetime import timedelta
 from urllib.parse import parse_qs, urlparse
 
 import pytest
-from conftest import dev_login
+from conftest import FIXTURES, dev_login, upload
 from conftest import github_sign_in as sign_in
 from fastapi.testclient import TestClient
 from github_fake import APP_SLUG, CLIENT_ID, FakeGitHub, sign_webhook
@@ -316,6 +316,46 @@ def test_a_public_repo_is_linked_only_by_someone_who_can_push_to_it(
         dev_login(admin, "ada", "admin")
         body = {"slug": "public", "name": "Public", "repos": ["org/open-no-app"]}
         assert admin.post("/api/projects", json=body).status_code == 201
+
+
+def test_a_public_repo_link_makes_members_only_of_those_who_push_to_it(
+    make_app, app_settings, world, db, make_project
+):
+    """Any GitHub account reads a public repository (`permissions.pull`), so a public link makes members only of
+    those who can push to it (or administer it), as linking one takes. A stranger who signs in gets nothing:
+    no member row, no run, no way past the PROJECT_CREATION=admin gate."""
+    project = make_project("oss", repos=("org/open",))
+    world.add_user("octo", reads=("org/evals",), writes=("org/open",))
+    world.add_user("reader", reads=("org/open",))  # an org member with read access only: like anyone else
+    world.add_user("mallory")
+    settings = app_settings.model_copy(update={"dev_login": False, "project_creation": "admin"})
+    app = make_app(settings)
+    with TestClient(app) as lead:
+        sign_in(lead, world, "octo")
+        assert {"slug": "oss", "name": "oss", "role": "uploader"} in lead.get("/api/me").json()["projects"]
+        slug = upload(lead, FIXTURES / "rollback", {"project": "oss"})
+    for login in ("mallory", "reader"):
+        with TestClient(app) as stranger:
+            response = stranger.get("/auth/login", params={"next": "/"}, follow_redirects=False)
+            state = parse_qs(urlparse(response.headers["location"]).query)["state"][0]
+            code = world.authorize(login)
+            response = stranger.get(
+                "/auth/callback", params={"code": code, "state": state}, follow_redirects=False
+            )
+            assert response.status_code == 403, response.text  # no project, and creating one is admin-only
+            assert stranger.get("/api/me").status_code == 401
+            assert stranger.get(f"/api/runs/{slug}").status_code == 401
+        user = db.scalar(select(User).where(User.login == login))
+        assert user is None or db.get(ProjectMember, (project.id, user.id)) is None
+
+    # with project creation open the stranger signs in, and still sees nothing of oss
+    with TestClient(make_app(app_settings.model_copy(update={"dev_login": False}))) as stranger:
+        sign_in(stranger, world, "mallory")
+        assert "oss" not in [p["slug"] for p in stranger.get("/api/me").json()["projects"]]
+        assert stranger.get(f"/api/runs/{slug}").status_code == 404
+    db.expire_all()
+    mallory = db.scalar(select(User).where(User.login == "mallory"))
+    assert db.get(ProjectMember, (project.id, mallory.id)) is None
 
 
 def test_a_link_without_the_app_shows_the_install_hint(app_client, world, db, make_project):

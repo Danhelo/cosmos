@@ -683,6 +683,17 @@ now starts with its literal and is searched separately (0.16 s for the mockrun's
 - Share links (v2): the link's token is in the page's URL (`/s/<token>/...`), so it is in the visitor's
   browser history and in a reverse proxy's access log (cosmos's own logs blank it). `Referrer-Policy:
   no-referrer` keeps it out of requests to other sites.
+- Share links (v2): a link opens only while its creator is an enabled `uploader` of its project, but a `repo`
+  member's role is as their last access check left it, so the links of someone who lost GitHub access and
+  never signs in again keep opening until an admin disables the account or revokes them.
+- Secret scan: a key right after a JSON escape (`\n`, `\t`, `\uXXXX`) or a percent-encoded byte, and cosmos's own
+  `cos_` tokens, were not found before the cross-feature review. Blobs scanned before then are not scanned
+  again (`scanned_at` is set), and their text is already parsed into messages; there is no command that
+  re-scans stored runs.
+- Comments: `POST /api/comments` has no per-token limit; MCP's `post_comment` keeps its 30 an hour per app or
+  token, and the general per-user rate limit covers the REST API.
+- Projects (v2): only `public` repositories count as readable by anyone. An `internal` repository (GitHub
+  Enterprise) is treated as private, so every member of the enterprise who can read it gets the link's role.
 - Projects (v2): blobs are shared across projects by sha256, so someone who knows the exact hash of another
   project's file can confirm the server holds it and read it through a run of their own (SPEC.md "Shared
   blobs"). Full hashes are not shown anywhere.

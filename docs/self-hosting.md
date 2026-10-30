@@ -143,7 +143,9 @@ The code works once and expires after 24 hours. Lost it? Restart `web`, or print
    sends GitHub the manifest (the same as [`deploy/github-app-manifest.json`](../deploy/github-app-manifest.json),
    with your URL); you confirm on GitHub, and cosmos stores the new App's id, private key, client secret and
    webhook secret in its database, encrypted with `COSMOS_SECRET_KEY`. Name an organisation to register it
-   there (you need to own it). Then **Install on repositories** for the repositories whose people and CI should
+   there (you need to own it). GitHub's redirect back carries a code that buys those credentials for an hour;
+   cosmos's own logs blank it, but a reverse proxy's access log records the full
+   `/api/setup/github-app/callback?code=...` URL, so keep those logs private. Then **Install on repositories** for the repositories whose people and CI should
    reach cosmos; GitHub sends you to `/github/setup`, which links the installed repositories to a project (or
    fills in a new one with them). `/setup` links there too.
 3. **Sign in** with GitHub. You are now the site admin; more admins: `cosmos create-admin LOGIN`, or the
@@ -279,7 +281,8 @@ all, so the two are never mixed.
 administer (at most 20 at a time), or fills in a new project request with them. A repository the App is not
 installed on cannot be linked, and its readers do not become project members. A **public** repository, which
 anyone can read, is linked only by someone who can push to it (or by a site admin): with the App, its link
-also decides where the repository's CI uploads and check runs go. While GitHub has an installation suspended,
+also decides where the repository's CI uploads and check runs go. For the same reason a public link makes
+members only of those who can push to the repository; invite anyone else who should see the project. While GitHub has an installation suspended,
 its repositories' links stay inactive.
 
 **CI tokens** must be minted for this server: `COSMOS_OIDC_AUDIENCE` is the `aud` they must carry, by default
@@ -343,7 +346,8 @@ Share links: a project admin can let members share a run, sample, branch or rang
 who have no account (project settings, **Sharing**; off by default, links live at most 30 days unless the admin
 changes it, and lowering it shortens the links already made). Anyone holding a link reads what it was made for
 at `/s/<token>` until it expires or is revoked (deleting a run revokes its links), and nothing else of the
-project. Requests through share links are limited per client IP address to
+project. A link also stops opening once its creator could no longer make it: removed from the project, below
+`uploader`, or a disabled account. Requests through share links are limited per client IP address to
 `COSMOS_SHARE_RATE_PER_MINUTE` (default 120) per server process; `cosmos serve` takes the client address from
 the proxy's `X-Forwarded-For`. The tokens never appear in cosmos's own logs, but a reverse proxy's access log
 records the full `/s/<token>` URL: keep those logs private, or leave the path out of them.

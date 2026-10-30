@@ -8,6 +8,7 @@ module; the notifications, preferences and comments each test writes are removed
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import timedelta
@@ -455,6 +456,27 @@ def test_run_ready_tells_its_uploader_and_the_chat(world: World, webhook: str):
     assert not again.called and len(inbox(world.otto)["items"]) == 1
 
 
+def test_the_worker_logs_no_webhook_url(world: World, webhook: str, caplog: pytest.LogCaptureFixture):
+    """A chat webhook's URL is its secret, and httpx logs every request's URL at INFO, the level `cosmos
+    worker` logs at: the worker keeps httpx to warnings."""
+    quiet = {name: logging.getLogger(name).level for name in ("httpx", "httpcore")}
+    for name in quiet:
+        logging.getLogger(name).setLevel(logging.NOTSET)  # as in a fresh `cosmos worker` process
+    try:
+        caplog.set_level(logging.INFO)  # what `cosmos worker` sets with logging.basicConfig
+        with respx.mock(assert_all_called=True) as router:
+            route = router.post(webhook).respond(200)
+            upload(world.otto, FIXTURES / "rollback", {"sha": SHA})
+            assert run_worker(world.settings, once=True) == 1
+        assert route.called
+        assert caplog.records  # the worker does log at INFO
+        secret = webhook.split("/services/", 1)[1]
+        assert not [r.name for r in caplog.records if secret in r.getMessage()]
+    finally:
+        for name, level in quiet.items():
+            logging.getLogger(name).setLevel(level)
+
+
 def test_a_regression_tells_the_uploader_and_the_chat(world: World, webhook: str):
     """A run whose comparison with its auto baseline has regressions (docs/specs/06-health.md): its uploader
     gets a `regression` notification linking the comparison, besides `run_ready`, and the chat message names
@@ -660,6 +682,58 @@ def test_mentions_are_emailed_at_once_batched_per_user(world: World, outbox: lis
     with Session(world.engine) as db:
         emailed = db.scalars(select(Notification.kind).where(Notification.emailed_at.is_not(None))).all()
         assert sorted(emailed) == ["mention", "mention", "mention"]
+
+
+def test_comments_with_a_secret_are_refused(world: World):
+    """Every comment write scans its text, as MCP's post_comment and highlights do: the text would go on into
+    mentions, emails and shared pages."""
+    key = "sk-ant-api03-" + "F" * 40
+    target = {"target_type": "run", "target_id": world.run}
+    refused = world.uli.post("/api/comments", json={**target, "body": f"@vera the key is {key}"})
+    assert refused.status_code == 422 and "pattern sk-ant-" in refused.json()["detail"]
+    assert key not in refused.text
+    own = world.uli.post("/api/tokens", json={"name": "mine"}).json()["token"]
+    as_token = world.anon.post(
+        "/api/comments",
+        json={**target, "body": f"my token:\n{own}"},
+        headers={"Authorization": f"Bearer {own}"},
+    )
+    assert as_token.status_code == 422 and "pattern cos_" in as_token.json()["detail"]
+    posted = comment(world.uli, "run", world.run, "@vera fine")
+    edited = world.uli.patch(f"/api/comments/{posted['id']}", json={"body": f"@vera the key is {key}"})
+    assert edited.status_code == 422 and key not in edited.text
+    assert (
+        world.uli.get("/api/comments", params={"run": world.run}).json()["items"][0]["body"] == "@vera fine"
+    )
+    assert inbox(world.vera)["items"][0]["payload"]["body"] == "@vera fine"
+    with Session(world.engine) as db:
+        assert db.scalar(select(Comment.id).where(Comment.body.contains(key))) is None
+
+
+def test_deleting_or_editing_a_comment_takes_its_text_out_of_notifications(
+    world: World, outbox: list[EmailMessage]
+):
+    """A deleted comment's mentions and replies go (the unsent email with them); an edit's notifications
+    carry the new text, so the old one stays neither in the inbox nor in an email still to go."""
+    world.vera.put("/api/notifications/prefs", json={"email": "vera@example.org"})
+    target = f"{world.sample}:branch-0:1"
+    comment(world.otto, "message", target, "first look")
+    gone = comment(world.uli, "message", target, "@vera the password is hunter2, sorry")
+    kept = comment(world.uli, "message", target, "@vera old words")
+    assert kinds(world.vera) == ["mention", "mention"] and kinds(world.otto) == ["reply", "reply"]
+    assert world.uli.delete(f"/api/comments/{gone['id']}").status_code == 204
+    edited = world.uli.patch(f"/api/comments/{kept['id']}", json={"body": "@vera new words"})
+    assert edited.status_code == 200
+    for client in (world.vera, world.otto):
+        items = inbox(client)["items"]
+        assert [n["payload"]["comment_id"] for n in items] == [kept["id"]]
+        assert "hunter2" not in str(items) and "old words" not in str(items)
+    assert inbox(world.vera)["items"][0]["payload"]["body"] == "@vera new words"
+    assert inbox(world.otto)["items"][0]["payload"]["excerpt"] == "@vera new words"
+    assert send(world) == 1
+    (sent,) = outbox
+    assert "new words" in sent.get_content() and "hunter2" not in sent.get_content()
+    assert "old words" not in sent.get_content()
 
 
 def test_daily_digest(world: World, outbox: list[EmailMessage]):
