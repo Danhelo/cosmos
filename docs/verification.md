@@ -70,6 +70,39 @@ bug turned up: Inspect lets a model role name several models (`model_roles: {rol
 eval that did lost every sample to a warning (`'list' object has no attribute 'model'`). Such a role now lists
 its models in `facets.model_roles` and `models.roles`.
 
+## v2: Researcher experience (spec 08, parts 8.3, 8.7, 8.8)
+
+Highlights, notifications and saved searches (SPEC.md "v2: Researcher experience"), checked on 2026-10-30 on
+their branch with the same setup as wave 1 below (throwaway Postgres 16, `cosmos migrate` up to 0013,
+`cosmos serve` and `cosmos worker` with dev login, the four fixtures uploaded with the CLI into the first
+project).
+
+| Step | Result |
+| --- | --- |
+| `ruff check .` / `ruff format --check .` | clean |
+| `uv run pytest -q` | **483 passed** (55 new: highlights, notifications and email, saved searches, migration 0013) |
+| `web`: `lint`, `test`, `build`, `build:mock` | all pass; 138 vitest tests (15 files); `index` 401.0 kB (123.3 kB gzip), CSS 72.0 kB (14.2 kB gzip) |
+| `scripts/smoke_stack.py` | **1068 checks, 0 failed** |
+| `scripts/browser_check.cjs` | **179 page loads** + click-throughs, **0 problems** |
+| Extra checks outside the repository | 25 passed, 0 problems in the browser |
+
+The extra checks covered what the scripts cannot reach over HTTP: highlights proposed through an MCP client
+(`create_highlight(..., via=...)`, the call spec 04's `add_highlight` makes) stay off the board and out of the
+exports, wait under "Waiting for confirmation", are confirmed over HTTP and in the browser (at 1280 light and
+390 dark), and tell their author; and notification emails went through `cosmos.mail.send` and smtplib to an
+in-process SMTP sink over a socketpair: a mention emailed at once with the comment's lines and its link, the
+reply held for the next day's digest without its text, nothing sent twice.
+
+The run found two bugs the unit tests and mock mode had not: saving a highlight from the transcript always
+failed with a 422, because the dialog sent its display-only `place` with the body (the mock accepted it; it
+now refuses unknown fields like the API), and saving a search reloaded the page without its query, because
+the save form was nested in the search form. Fixed with them: the save search popover left the screen at
+1280, notification places broke inside `branch-1`, and the transcript's side block opened by itself on phones
+after a highlight, pushing the message down. Not reached: a real SMTP server with STARTTLS or implicit TLS
+(unit tests use a fake `smtplib`), a chat webhook delivery (it refuses non-public hosts; unit tests use
+`respx`), and the `h` key itself, which spec 08a's key handler sends as `cosmos:highlight-selection` (the
+browser check sends that event).
+
 ## v2: Projects
 
 [`docs/specs/01-projects.md`](specs/01-projects.md), checked on 2026-10-29 (contract in SPEC.md, "v2:
