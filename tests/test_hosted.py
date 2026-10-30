@@ -12,14 +12,17 @@ from __future__ import annotations
 import json
 import logging
 import threading
+import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
 import httpx
 import pytest
-from conftest import upload
+import respx
+from conftest import trickling_server, upload
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select, update
@@ -27,9 +30,23 @@ from sqlalchemy.orm import Session
 
 from cosmos.agents import hosted, prompt, service
 from cosmos.agents import jobs as agent_jobs
+from cosmos.auth import encrypt_token, utcnow
 from cosmos.config import Settings
 from cosmos.mcp import registry
-from cosmos.models import Agent, AgentToken, AgentUsage, Comment, Job, Mention, Message
+from cosmos.models import (
+    Agent,
+    AgentKey,
+    AgentToken,
+    AgentUsage,
+    Comment,
+    Job,
+    Mention,
+    Message,
+    ProjectMember,
+    ProjectRepo,
+    Run,
+    User,
+)
 from cosmos.oauth import READ
 from cosmos.scan import scan_text
 from cosmos.storage import make_blob_store
@@ -383,6 +400,78 @@ def test_a_stopping_worker_requeues_the_job(world: World):
     assert world.db.get(Job, job.id).status == "queued"  # type: ignore[union-attr]
     assert mention(world, mention_id).status in ("pending", "delivered", "working")
     assert fake.requests == []
+
+
+def test_nothing_deleted_goes_to_the_provider(world: World):
+    """A mention whose comment (or run) was deleted before the worker took it expires unsent."""
+    hosted_agent(world)
+    fake = world.use_provider(Provider([anthropic(text("never sent"))] * 2))
+    deleted = ask(world, "@triage oops, pasted private notes ZEBRA")
+    comment_id = world.db.scalar(select(Mention.comment_id).where(Mention.id == deleted))
+    assert world.vera.delete(f"/api/comments/{comment_id}").status_code == 204
+    run_worker(world.settings, once=True)
+    row = mention(world, deleted)
+    assert (row.status, row.note) == ("expired", "not answered: the comment was deleted")
+
+    on_run = ask(world, "@triage look at this run")
+    world.db.execute(update(Run).where(Run.slug == world.run).values(deleted_at=utcnow()))
+    world.db.commit()
+    run_worker(world.settings, once=True)
+    row = mention(world, on_run)
+    assert (row.status, row.note) == ("expired", "not answered: the run was deleted")
+    assert fake.requests == []
+
+
+def test_the_owners_access_is_rechecked_before_answering(world: World):
+    """The owner lost the repo that gave them the project and never signed in again: the worker's re-check
+    (as one of their requests would make) finds it, and the agent no longer reads or sends anything."""
+    world.db.add(ProjectRepo(project_id=1, full_name="org/repo"))
+    uli = world.db.scalar(select(User).where(User.login == "uli"))
+    assert uli is not None
+    world.db.execute(update(ProjectMember).where(ProjectMember.user_id == uli.id).values(source="repo"))
+    uli.gh_token_enc = encrypt_token(world.settings, "gho_uli")
+    uli.access_checked_at = utcnow()  # checked just now: their own requests below do not ask GitHub
+    world.db.commit()
+    hosted_agent(world)
+    fake = world.use_provider(Provider([anthropic(text("never sent"))]))
+    mention_id = ask(world, "@triage still there?")
+    world.db.execute(
+        update(User).where(User.id == uli.id).values(access_checked_at=utcnow() - timedelta(hours=2))
+    )
+    world.db.commit()
+    with respx.mock(assert_all_called=True) as github:
+        github.get("https://api.github.com/repos/org/repo").respond(404)
+        run_worker(world.settings, once=True)
+    row = mention(world, mention_id)
+    assert row.status == "failed" and "can no longer open" in row.note
+    assert fake.requests == []
+
+
+def test_a_slow_provider_is_cut_off_at_the_deadline(world: World, monkeypatch: pytest.MonkeyPatch):
+    """A server behind an OpenAI-compatible URL that answers a byte at a time cannot hold the worker past
+    the answer's deadline, though each byte comes well within the read timeout."""
+    monkeypatch.setattr(world.settings, "agent_private_urls", True)  # the test server is on loopback
+    monkeypatch.setattr(hosted, "DEADLINE", 1.0)
+    hosted_agent(world, "helper", provider="openai_compatible", key=OPENAI_KEY, model="local")
+    with trickling_server() as url:
+        world.db.execute(update(AgentKey).values(base_url=url.removesuffix("/hook") + "/v1"))
+        world.db.commit()
+        mention_id = ask(world, "@helper hello")
+        started = time.monotonic()
+        run_worker(world.settings, once=True)
+    assert time.monotonic() - started < 10
+    row = mention(world, mention_id)
+    assert row.status == "failed" and row.note.startswith("no answer within")
+
+
+def test_an_oversized_answer_is_not_read(world: World, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(hosted, "MAX_ANSWER_BYTES", 2048)
+    hosted_agent(world)
+    world.use_provider(Provider([anthropic(text("x" * 5000))]))
+    mention_id = ask(world, "@triage hello")
+    run_worker(world.settings, once=True)
+    row = mention(world, mention_id)
+    assert (row.status, row.note) == ("failed", "Anthropic sent an answer over 2 KB")
 
 
 # --- the planted injection --------------------------------------------------------------------

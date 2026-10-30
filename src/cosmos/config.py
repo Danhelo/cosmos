@@ -81,7 +81,8 @@ class Settings(BaseSettings):
     """An agent mention nobody answered for this long expires ("@x didn't answer")."""
     agent_private_urls: bool = False
     """Let agent webhooks and hosted agents' OpenAI-compatible URLs reach private and loopback addresses (a
-    model server on the local network); off, they must resolve to public addresses only."""
+    model server on the local network) and use http; off, they must be https and resolve to public addresses
+    only."""
 
     @model_validator(mode="after")
     def _check(self) -> Settings:

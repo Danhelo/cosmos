@@ -6,8 +6,8 @@
 - `agent_tokens`: agent credentials (`cosa_<prefix8>_<secret32>`, hashed) for the inbox API and `/mcp`.
 - `agent_keys`: a hosted agent's provider, model and API key (encrypted).
 - `mentions`: an agent's inbox: one row per agent @-mentioned in a comment, with its status and its depth in
-  a chain of agent mentions; `agent_progress`: the latest progress line of each; `agent_usage`: a hosted
-  agent's replies and tokens per day.
+  a chain of agent-to-agent mentions; `agent_progress`: the latest progress line of each; `agent_usage`: a
+  hosted agent's replies and tokens per day.
 - `comments`: `author_agent_id` (an agent's comment; at most one of it and `author_id`), `mentions` (the
   resolved @-mentions with their ranges) and `parent_id` (the comment a reply answers).
 - `jobs.mention_id`: the mention of an `agent_reply` or `agent_webhook` job.
@@ -142,7 +142,7 @@ def upgrade() -> None:
             "status", sa.Enum(*STATUSES, name="mention_status"), server_default="pending", nullable=False
         ),
         sa.Column("attempts", sa.Integer(), server_default=sa.text("0"), nullable=False),
-        sa.Column("depth", sa.Integer(), server_default=sa.text("1"), nullable=False),
+        sa.Column("depth", sa.Integer(), server_default=sa.text("0"), nullable=False),
         _created(),
         sa.Column("delivered_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("answered_comment_id", sa.Integer(), nullable=True),

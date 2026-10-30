@@ -230,6 +230,8 @@ def run_worker(
     if not once and threading.current_thread() is threading.main_thread():
         for sig in (signal.SIGTERM, signal.SIGINT):
             signal.signal(sig, lambda *_: stop.set())
+    # TODO(integrator): `cosmos.agents.notify.set_notifier(...)` with spec 08's notifications, as in
+    # create_app.
     store = make_blob_store(settings)
     processed = 0
     last_stale_check: datetime | None = None

@@ -65,9 +65,9 @@ def _auth(ctx: ToolContext) -> AgentAuth:
     "inbox",
     title="Read your inbox",
     description="The mentions waiting for you, oldest first: who asked, their comment, the thread's page and "
-    "earlier comments, and the run, sample, branch and message it is about. Reading marks them delivered. "
-    "Answer each with reply (or ack when it is not for you, fail when you cannot); post progress while you "
-    "work. " + DATA,
+    "earlier comments, and the run, sample, branch and message it is about. Reading marks them delivered; "
+    "one you started (status working) stays here until you finish it. Answer each with reply (or ack when it "
+    "is not for you, fail when you cannot); post progress while you work. " + DATA,
     params={
         "limit": param(INT, "Mentions to take (at most 20).", minimum=1, maximum=20, default=10),
         "after": param(NUMBER, "Only mentions with a higher id."),

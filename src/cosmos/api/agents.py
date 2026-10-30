@@ -34,14 +34,16 @@ from cosmos.agents.service import (
     AgentAuth,
     AgentRefused,
     AgentSettings,
-    agent_caller,
+    acting_caller,
     agent_json,
+    agent_settings,
     avatar_problem,
     can_edit,
     create_agent_token,
     encrypt,
     find_agent,
     handle_problem,
+    https_problem,
     lookup_agent_token,
     merge_settings,
     new_webhook_secret,
@@ -51,7 +53,7 @@ from cosmos.agents.service import (
 )
 from cosmos.api.comments import AUTHORS, thread_url
 from cosmos.api.shapes import MAX_LIMIT, comment_author
-from cosmos.auth import CallerDep, SettingsDep, count_request, ensure_access
+from cosmos.auth import CallerDep, SettingsDep, count_request
 from cosmos.config import Settings
 from cosmos.db import DbSession
 from cosmos.models import (
@@ -77,9 +79,12 @@ POLL_SECONDS = 2.0
 """How often a long poll or an event stream looks for new mentions."""
 HEARTBEAT_SECONDS = 25.0
 STREAM_SECONDS = 600.0
-"""An event stream ends after this long; the client reconnects with `Last-Event-ID` (and a revoked token or a
-disabled agent is noticed at once anyway)."""
+"""An event stream ends after this long; the client reconnects with `Last-Event-ID` (a revoked token, a
+disabled agent or an owner out of the project is noticed within a round anyway)."""
 MAX_WAIT = 60
+OWNER_LIMITS = ("max_steps", "max_output_tokens", "daily_replies", "daily_tokens")
+"""A hosted agent's limits on its owner's API key: a project admin who is not its owner may lower them but
+not raise them (nor change its instructions, which go out under that key)."""
 Runner = Literal["bridge", "hosted", "external"]
 MentionStatus = Literal["pending", "delivered", "working", "answered", "acked", "failed", "expired"]
 
@@ -155,7 +160,7 @@ def _owned(db: Session, caller: Caller, slug: str, handle: str) -> Agent:
     return agent
 
 
-def _settings(agent: Agent, changes: dict[str, Any]) -> AgentSettings:
+def _settings(settings: Settings, caller: Caller, agent: Agent, changes: dict[str, Any]) -> AgentSettings:
     try:
         prefs = merge_settings(agent, changes)
     except ValidationError as exc:
@@ -167,7 +172,30 @@ def _settings(agent: Agent, changes: dict[str, Any]) -> AgentSettings:
         raise HTTPException(
             422, f"settings.instructions: it looks like it contains a secret (pattern {label})"
         )
+    if (
+        "webhook_url" in changes
+        and prefs.webhook_url
+        and (problem := https_problem(settings, prefs.webhook_url))
+    ):
+        raise HTTPException(422, f"settings.webhook_url: {problem}")
+    if agent.runner == "hosted" and agent.owner_id != caller.user.id:
+        _keep_owner_limits(agent, agent_settings(agent), prefs)
     return prefs
+
+
+def _keep_owner_limits(agent: Agent, before: AgentSettings, after: AgentSettings) -> None:
+    """403 when someone other than its owner raises a hosted agent's limits or changes its instructions:
+    its owner pays for what runs on their key."""
+    owner = f"the owner of @{agent.handle} ({agent.owner.login})"
+    for name in OWNER_LIMITS:
+        if getattr(after, name) > getattr(before, name):
+            raise HTTPException(
+                403, f"settings.{name}: only {owner} can raise it, as the agent runs on their API key"
+            )
+    if after.template != before.template or after.instructions.strip() != before.instructions.strip():
+        raise HTTPException(
+            403, f"only {owner} can change its instructions, as the agent runs on their API key"
+        )
 
 
 def _webhook_secret(settings: Settings, agent: Agent, prefs: AgentSettings) -> str | None:
@@ -200,7 +228,7 @@ def create_agent(
     and its webhook secret once when it has a webhook URL."""
     project = caller.project(slug, "uploader")
     handle = body.handle.strip().lstrip("@").lower()
-    if problem := handle_problem(db, project.id, handle):
+    if problem := handle_problem(db, settings, project.id, handle):
         raise HTTPException(422, problem)
     if find_agent(db, project.id, handle) is not None:
         raise HTTPException(409, f"@{handle} is taken in this project")
@@ -222,7 +250,7 @@ def create_agent(
     )
     db.add(agent)
     db.flush()
-    prefs = _settings(agent, body.settings or {})
+    prefs = _settings(settings, caller, agent, body.settings or {})
     agent.settings = prefs.model_dump(exclude_defaults=True)
     secret = _webhook_secret(settings, agent, prefs)
     token = None if body.runner == "hosted" else create_agent_token(db, agent)[1]
@@ -259,7 +287,7 @@ def patch_agent(
         agent.avatar_url = body.avatar_url
     secret = None
     if body.settings is not None:
-        prefs = _settings(agent, body.settings)
+        prefs = _settings(settings, caller, agent, body.settings)
         agent.settings = prefs.model_dump(exclude_defaults=True)
         secret = _webhook_secret(settings, agent, prefs)
     if body.disabled is True and agent.disabled_at is None:
@@ -327,8 +355,8 @@ def _base_url(settings: Settings, body: KeyBody) -> str | None:
         raise HTTPException(422, "base_url: an OpenAI-compatible provider needs its URL (…/v1)")
     if not plain_url(url) or not url.startswith(("https://", "http://")):
         raise HTTPException(422, "base_url: an http(s) URL with a plain host name")
-    if url.startswith("http://") and not settings.agent_private_urls:
-        raise HTTPException(422, "base_url: use https (http is only for COSMOS_AGENT_PRIVATE_URLS servers)")
+    if problem := https_problem(settings, url):
+        raise HTTPException(422, f"base_url: {problem}")
     return url
 
 
@@ -346,6 +374,8 @@ def put_key(
     key = body.api_key.strip()
     if not key or any(char.isspace() for char in key):
         raise HTTPException(422, "api_key: paste the key alone")
+    if (label := scan_text(body.model)) is not None:  # the model is shown on every reply
+        raise HTTPException(422, f"model: it looks like a secret (pattern {label}); paste the key in api_key")
     row = db.get(AgentKey, agent.id) or AgentKey(agent_id=agent.id)
     row.provider, row.model, row.base_url = body.provider, body.model.strip(), _base_url(settings, body)
     row.key_enc = encrypt(settings, key)
@@ -384,7 +414,7 @@ def _mention_row(settings: Settings, mention: Mention, progress: AgentProgress |
         "comment": {
             "id": comment.id,
             "author": comment_author(comment),
-            "body": comment.body[:300],
+            "body": None if comment.deleted_at is not None else comment.body[:300],
             "deleted": comment.deleted_at is not None,
         },
         "thread": {
@@ -493,13 +523,7 @@ def agent_auth(request: Request, db: DbSession, settings: SettingsDep) -> AgentA
     agent = token.agent
     count_request(request, agent.owner, ("agent", agent.id))
     try:
-        ensure_access(db, settings, agent.owner)
-    except HTTPException as exc:
-        if exc.status_code != 401:
-            raise
-        raise HTTPException(403, f"the owner of @{agent.handle} must sign in to cosmos again") from exc
-    try:
-        caller = agent_caller(db, settings, agent)
+        caller = acting_caller(db, settings, agent)
     except AgentRefused as exc:
         raise HTTPException(exc.status, exc.detail) from exc
     touch(agent, token)
@@ -515,13 +539,17 @@ def me(auth: AgentDep, db: DbSession, settings: SettingsDep) -> dict:
     return agent_inbox.whoami(db, settings, auth)
 
 
-def _take(state: State, agent_id: int, token_id: int, after: int | None, limit: int) -> list[dict] | None:
-    """One look at the inbox in its own session; None when the agent or its token stopped working."""
+def _take(state: State, agent_id: int, token_id: int, after: int | None, limit: int) -> list[dict]:
+    """One look at the inbox in its own session, checked like a request of its own: AgentRefused when the
+    token was revoked or the agent can no longer act (disabled; its owner disabled, out of the project or
+    asked to sign in again). Marks the agent seen, so one listening on a long stream stays online."""
     with state.sessionmaker() as db:
         agent = db.get(Agent, agent_id)
         token = db.get(AgentToken, token_id)
-        if agent is None or token is None or token.revoked_at is not None or agent.disabled_at is not None:
-            return None
+        if agent is None or token is None or token.revoked_at is not None:
+            raise AgentRefused(401, "the agent token was revoked")
+        acting_caller(db, state.settings, agent)
+        touch(agent, token)  # take() commits
         items = agent_inbox.take(db, state.settings, agent, after=after, limit=limit)
         return jsonable_encoder(items)
 
@@ -533,15 +561,17 @@ async def get_inbox(
     wait: Annotated[int, Query(ge=0, le=MAX_WAIT)] = 0,
     limit: Annotated[int, Query(ge=1, le=50)] = 20,
 ) -> dict:
-    """Pending and delivered mentions, oldest first, marked delivered. With `?wait=N` (at most 60 seconds) an
-    empty inbox waits up to N seconds for a mention to arrive (a long poll)."""
+    """The open mentions (pending, delivered, and working ones nobody finished), oldest first; pending ones
+    are marked delivered. With `?wait=N` (at most 60 seconds) an empty inbox waits up to N seconds for a
+    mention to arrive (a long poll)."""
     state, agent_id = request.app.state, auth.agent.id
     token_id = auth.token.id if auth.token is not None else 0
     deadline = time.monotonic() + wait
     while True:
-        items = await anyio.to_thread.run_sync(_take, state, agent_id, token_id, None, limit)
-        if items is None:
-            raise HTTPException(401, "the agent token was revoked or the agent disabled")
+        try:
+            items = await anyio.to_thread.run_sync(_take, state, agent_id, token_id, None, limit)
+        except AgentRefused as exc:
+            raise HTTPException(exc.status, exc.detail) from exc
         if items or time.monotonic() >= deadline or await request.is_disconnected():
             return {"items": items}
         await anyio.sleep(min(POLL_SECONDS, max(0.0, deadline - time.monotonic())))
@@ -561,8 +591,10 @@ async def events(
 ) -> StreamingResponse:
     """Server-Sent Events: a `mention` event (id = the mention's id, data = the inbox item) for each mention as
     it arrives, a `heartbeat` every 25 seconds. A client that reconnects with `Last-Event-ID` gets the open
-    mentions after that one; without it, every pending and delivered mention first. The stream ends after
-    10 minutes (reconnect), or with a `closed` event when the token is revoked or the agent disabled."""
+    mentions after that one; without it, every open mention first (a runner that stopped mid-answer picks
+    its `working` ones up again). The stream ends after 10 minutes (reconnect), or with a `closed` event
+    once the agent can no longer act (the token revoked, the agent disabled, its owner out of the project:
+    checked every round, as each request is)."""
     after = int(last_event_id) if last_event_id and last_event_id.isdigit() else None
     state, agent_id = request.app.state, auth.agent.id
     token_id = auth.token.id if auth.token is not None else 0
@@ -572,9 +604,10 @@ async def events(
         started = beat = time.monotonic()
         yield "retry: 5000\n\n"
         while time.monotonic() - started < STREAM_SECONDS:
-            items = await anyio.to_thread.run_sync(_take, state, agent_id, token_id, cursor, 20)
-            if items is None:
-                yield _event("closed", {"detail": "the agent token was revoked or the agent disabled"})
+            try:
+                items = await anyio.to_thread.run_sync(_take, state, agent_id, token_id, cursor, 20)
+            except AgentRefused as exc:
+                yield _event("closed", {"detail": exc.detail})
                 return
             for item in items:
                 cursor = item["id"]

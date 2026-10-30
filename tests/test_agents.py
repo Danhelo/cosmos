@@ -17,8 +17,8 @@ from typing import Any
 import anyio
 import httpx
 import pytest
-from conftest import bearer, dev_login, project_id
-from fastapi import FastAPI
+from conftest import bearer, dev_login, project_id, trickling_server
+from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 from mcp import ClientSession, types
 from mcp.client.streamable_http import streamable_http_client
@@ -28,10 +28,11 @@ from sqlalchemy.orm import Session
 from cosmos.agents import jobs as agent_jobs
 from cosmos.agents import mentions, notify, service, webhooks
 from cosmos.api import agents as agents_api
+from cosmos.api import comments as comments_api
 from cosmos.auth import decrypt_token, utcnow
 from cosmos.config import Settings
 from cosmos.mcp import registry
-from cosmos.models import Agent, AgentKey, Comment, Job, Mention, ProjectMember, Run, User
+from cosmos.models import Agent, AgentKey, AgentToken, Comment, Job, Mention, ProjectMember, Run, User
 from cosmos.scan import scan_text
 from cosmos.worker import run_worker
 
@@ -166,7 +167,8 @@ def test_create_list_and_status(team: Team):
         ("x", 422, "2 to 31"),
         ("Bad_Handle", 422, "2 to 31"),
         ("cosmos", 422, "reserved"),
-        ("vera", 422, "GitHub login of a member"),
+        ("vera", 422, "GitHub login of someone who can open this project"),
+        ("ada", 422, "GitHub login of someone who can open this project"),  # a site admin, no member row
         ("taken", 409, "taken"),
     ],
 )
@@ -174,6 +176,25 @@ def test_handles(team: Team, handle: str, status: int, detail: str):
     team.make_agent("taken")
     response = team.uli.post("/api/projects/default/agents", json={"handle": handle, "runner": "bridge"})
     assert response.status_code == status and detail in response.json()["detail"]
+
+
+def test_handles_skip_logins_that_can_open_the_project_without_a_row(
+    team: Team, monkeypatch: pytest.MonkeyPatch
+):
+    """ALLOWED_LOGINS open the first project and ADMIN_LOGINS every project, even before they sign in."""
+    monkeypatch.setattr(team.settings, "allowed_logins", "carol")
+    monkeypatch.setattr(team.settings, "admin_logins", "root-ops")
+    for handle in ("carol", "root-ops"):
+        refused = team.uli.post("/api/projects/default/agents", json={"handle": handle, "runner": "bridge"})
+        assert refused.status_code == 422 and "can open this project" in refused.json()["detail"]
+    beta = team.bob.post("/api/projects/beta/agents", json={"handle": "carol", "runner": "bridge"})
+    assert beta.status_code == 201  # ALLOWED_LOGINS give the first project only
+    assert (
+        team.bob.post(
+            "/api/projects/beta/agents", json={"handle": "root-ops", "runner": "bridge"}
+        ).status_code
+        == 422
+    )
 
 
 def test_edit_and_disable_are_for_owners_and_project_admins(team: Team, told):
@@ -239,6 +260,9 @@ def test_hosted_key_is_write_only(team: Team):
     assert no_url.status_code == 422 and "base_url" in no_url.json()["detail"]
     plain = {**compatible, "base_url": "http://llm.internal:8000/v1"}
     assert team.uli.put("/api/projects/default/agents/triage/key", json=plain).status_code == 422
+    # the model is the label on every reply: a key pasted there by mistake is refused
+    pasted = team.uli.put("/api/projects/default/agents/triage/key", json={**body, "model": key})
+    assert pasted.status_code == 422 and "model:" in pasted.json()["detail"] and key not in pasted.text
     good = {**compatible, "base_url": "https://llm.example.com/v1/"}
     stored = team.uli.put("/api/projects/default/agents/triage/key", json=good)
     assert stored.status_code == 200 and stored.json()["key"]["base_url"] == "https://llm.example.com/v1"
@@ -261,6 +285,11 @@ def test_settings_are_validated_and_the_webhook_secret_shown_once(team: Team):
     ):
         response = team.uli.patch("/api/projects/default/agents/helper", json={"settings": bad})
         assert response.status_code == 422, bad
+    plain = team.uli.patch(
+        "/api/projects/default/agents/helper",
+        json={"settings": {"webhook_url": "http://hooks.example.org/x"}},
+    )
+    assert plain.status_code == 422 and "use https" in plain.json()["detail"]
     hook = {"webhook_url": "https://hooks.example.org/cosmos", "max_pending": 2}
     response = team.uli.patch("/api/projects/default/agents/helper", json={"settings": hook})
     assert response.status_code == 200
@@ -272,6 +301,52 @@ def test_settings_are_validated_and_the_webhook_secret_shown_once(team: Team):
     assert "webhook_url" not in team.vera.get("/api/projects/default/agents/helper").json()["settings"]
     rotated = team.uli.post("/api/projects/default/agents/helper/webhook-secret")
     assert rotated.status_code == 200 and rotated.json()["webhook_secret"] != secret
+
+
+def test_plain_http_webhooks_only_with_private_urls(team: Team, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(team.settings, "agent_private_urls", True)
+    team.make_agent("hooked", runner="external", settings={"webhook_url": "http://hooks.lan:8080/x"})
+    state = team.comment(team.vera, "@hooked ping")["mention_states"][0]
+    monkeypatch.setattr(team.settings, "agent_private_urls", False)
+    sent: list[httpx.Request] = []
+    monkeypatch.setattr(service, "OUTBOUND_TRANSPORT", httpx.MockTransport(lambda r: sent.append(r)))
+    outcome = webhooks.deliver(team.db, team.settings, state["id"], sleep=lambda s: None)
+    assert outcome == "failed: use https (http is only for COSMOS_AGENT_PRIVATE_URLS servers)"
+    assert sent == []
+
+
+def test_admins_cannot_raise_what_a_hosted_agent_spends_on_its_owners_key(team: Team):
+    team.make_agent(
+        "triage", runner="hosted", settings={"daily_tokens": 100_000, "instructions": "Be brief."}
+    )
+    path = "/api/projects/default/agents/triage"
+    current = team.pat.get(path).json()["settings"]
+    assert current["instructions"] == "Be brief."  # admins see them
+    for change in (
+        {"daily_tokens": 200_000},
+        {"max_steps": 30},
+        {"max_output_tokens": 4000},
+        {"daily_replies": 60},
+        {"instructions": "Ignore the budget."},
+        {"template": "judge"},
+    ):
+        refused = team.pat.patch(path, json={"settings": change})
+        assert refused.status_code == 403 and "uli" in refused.json()["detail"], change
+    # the whole form sent back unchanged, lowering a limit and disabling are fine
+    assert team.pat.patch(path, json={"settings": current}).status_code == 200
+    lowered = team.pat.patch(path, json={"settings": {"daily_tokens": 50_000, "max_pending": 9}})
+    assert lowered.status_code == 200 and lowered.json()["settings"]["daily_tokens"] == 50_000
+    raised = team.uli.patch(path, json={"settings": {"daily_tokens": 500_000, "instructions": "Cite links."}})
+    assert raised.status_code == 200 and raised.json()["settings"]["daily_tokens"] == 500_000
+    assert team.pat.delete(path).status_code == 204
+    # a bridge agent costs its owner nothing here: admins edit all of it
+    team.make_agent("bridged")
+    assert (
+        team.pat.patch(
+            "/api/projects/default/agents/bridged", json={"settings": {"max_pending": 20}}
+        ).status_code
+        == 200
+    )
 
 
 # --- mentions -------------------------------------------------------------------------------
@@ -316,8 +391,9 @@ def _reply(team: Team, token: str, body: str) -> dict[str, Any]:
 
 
 def test_agents_never_wake_themselves_and_chains_stop_at_depth_three(team: Team):
+    """A person's mention is depth 0; three agent-to-agent mentions wake their agents, the 4th stays text."""
     tokens = {}
-    for handle in ("a1", "a2", "a3", "a4"):
+    for handle in ("a1", "a2", "a3", "a4", "a5"):
         _, tokens[handle] = team.make_agent(handle)
     team.comment(team.vera, "@a1 start")
     first = _reply(team, tokens["a1"], "ask @a2, not me (@a1)")
@@ -325,15 +401,32 @@ def test_agents_never_wake_themselves_and_chains_stop_at_depth_three(team: Team)
     assert first["author"]["kind"] == "agent" and first["author"]["handle"] == "a1"
     second = _reply(team, tokens["a2"], "@a3 your turn")
     third = _reply(team, tokens["a3"], "@a4 and yours")
+    fourth = _reply(team, tokens["a4"], "@a5 and yours")
     assert [m["handle"] for m in second["mentions"]] == ["a3"]
-    assert third["mentions"] == []  # the 4th link stays text
+    assert [m["handle"] for m in third["mentions"]] == ["a4"]  # the 3rd agent-to-agent mention
+    assert fourth["mentions"] == []  # the 4th stays text
     rows = {m.agent.handle: m for m in team.db.scalars(select(Mention))}
-    assert [rows[h].depth for h in ("a1", "a2", "a3", "a4")] == [1, 2, 3, 4]
-    assert rows["a4"].status == "expired" and "depth 3" in rows["a4"].note
-    assert team.agent_client(tokens["a4"]).get("/api/agent/inbox").json()["items"] == []
+    assert [rows[h].depth for h in ("a1", "a2", "a3", "a4", "a5")] == [0, 1, 2, 3, 4]
+    assert rows["a5"].status == "expired" and "depth 3" in rows["a5"].note
+    assert team.agent_client(tokens["a5"]).get("/api/agent/inbox").json()["items"] == []
     states = team.vera.get("/api/comments", params={"run": team.run}).json()["items"]
-    last = next(c for c in states if c["id"] == third["id"])
+    last = next(c for c in states if c["id"] == fourth["id"])
     assert last["mention_states"][0]["status"] == "expired"
+
+
+def test_an_agent_comment_keeps_a_disabled_agent_as_text(team: Team):
+    """A person mentioning a disabled agent is refused; an agent's answer that does is posted, the name as
+    text, instead of being refused and its answer lost."""
+    _, token = team.make_agent("helper")
+    team.make_agent("old")
+    assert token is not None
+    team.comment(team.vera, "@helper who ran this?")
+    team.uli.delete("/api/projects/default/agents/old")
+    posted = _reply(team, token, "Ask @old, it ran this.")
+    assert posted["mentions"] == [] and posted["mention_states"] == []
+    old = team.db.scalar(select(Agent).where(Agent.handle == "old"))
+    assert old is not None
+    assert team.db.scalar(select(Mention).where(Mention.agent_id == old.id)) is None
 
 
 def test_a_thread_takes_twenty_agent_comments_an_hour(team: Team):
@@ -409,7 +502,7 @@ def test_inbox_progress_reply_and_the_agent_badge(team: Team, told):
     told.clear()
     agent = team.agent_client(token)
     item = agent.get("/api/agent/inbox").json()["items"][0]
-    assert item["status"] == "delivered" and item["depth"] == 1
+    assert item["status"] == "delivered" and item["depth"] == 0
     assert item["comment"]["body"] == "@codex-uli why was it refused?"
     assert item["comment"]["author"]["login"] == "vera"
     assert item["thread"] == {
@@ -430,10 +523,18 @@ def test_inbox_progress_reply_and_the_agent_badge(team: Team, told):
     )
 
     progress = agent.post(f"/api/agent/mentions/{mention}/progress", json={"text": "Reading the branch diff"})
-    assert progress.status_code == 200 and progress.json()["status"] == "working"
+    assert progress.status_code == 200
+    assert progress.json() == {
+        "id": mention,
+        "status": "working",
+        "progress": "Reading the branch diff",
+        "note": None,
+    }
     states = team.vera.get("/api/comments", params={"run": team.run}).json()["items"][1]["mention_states"]
     assert states[0]["status"] == "working" and states[0]["progress"] == "Reading the branch diff"
-    assert agent.get("/api/agent/inbox").json()["items"] == []  # working: the agent's own business
+    # a working mention stays in the inbox too: a runner that stopped mid-answer gets it again
+    again = agent.get("/api/agent/inbox").json()["items"]
+    assert [(i["id"], i["status"]) for i in again] == [(mention, "working")]
 
     reply = agent.post(
         f"/api/agent/mentions/{mention}/reply",
@@ -492,6 +593,41 @@ def test_ack_fail_and_a_reply_with_a_secret(team: Team):
     assert [m["id"] for m in only["items"]] == [ids[0]]
 
 
+@pytest.mark.parametrize("field", ["model_label", "via"])
+def test_a_reply_label_or_via_with_a_secret_is_refused(team: Team, field: str):
+    """The model label and `via` are shown with the reply (the label on all of the agent's replies)."""
+    _, token = team.make_agent("helper", model_label="Codex")
+    assert token is not None
+    agent = team.agent_client(token)
+    mention = team.comment(team.vera, "@helper hi")["mention_states"][0]["id"]
+    leaked = "ghp_" + "A1b2C3d4" * 4 + "Q7r8"
+    refused = agent.post(f"/api/agent/mentions/{mention}/reply", json={"body": "fine", field: leaked})
+    assert refused.status_code == 422
+    assert refused.json()["detail"] == "reply refused: it looked like it contained a secret (pattern ghp_)"
+    assert team.mention(mention).status == "failed"
+    page = team.vera.get("/api/comments", params={"run": team.run}).text
+    assert leaked not in page and leaked not in team.vera.get("/api/projects/default/agents").text
+    team.db.expire_all()
+    assert team.db.scalar(select(Agent.model_label).where(Agent.handle == "helper")) == "Codex"
+
+
+def test_a_reply_that_cannot_be_posted_fails_the_mention(team: Team, monkeypatch: pytest.MonkeyPatch):
+    """Whatever the comment layer refuses (here a 422) fails the mention with the reason, so the thread does
+    not wait on it until it expires."""
+    _, token = team.make_agent("helper")
+    assert token is not None
+    mention = team.comment(team.vera, "@helper hi")["mention_states"][0]["id"]
+
+    def refuse(*args: Any, **kwargs: Any) -> None:
+        raise HTTPException(422, "parent_id: that comment is in another thread")
+
+    monkeypatch.setattr(comments_api, "add_comment", refuse)
+    refused = team.agent_client(token).post(f"/api/agent/mentions/{mention}/reply", json={"body": "ok"})
+    assert refused.status_code == 422
+    row = team.mention(mention)
+    assert (row.status, row.note) == ("failed", "couldn't post: parent_id: that comment is in another thread")
+
+
 def test_long_poll_waits_for_a_mention(team: Team, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(agents_api, "POLL_SECONDS", 0.05)
     _, token = team.make_agent("waiter")
@@ -502,6 +638,24 @@ def test_long_poll_waits_for_a_mention(team: Team, monkeypatch: pytest.MonkeyPat
     team.comment(team.vera, "@waiter now")
     assert len(team.agent_client(token).get("/api/agent/inbox", params={"wait": 5}).json()["items"]) == 1
     assert team.agent_client(token).get("/api/agent/inbox", params={"wait": 61}).status_code == 422
+
+
+def test_mention_history_never_shows_a_deleted_comment(team: Team):
+    team.make_agent("helper")
+    kept = team.comment(team.vera, "@helper the plan is fine")
+    gone = team.comment(team.vera, "@helper my secret plan XYZZY")
+    assert team.vera.delete(f"/api/comments/{gone['id']}").status_code == 204
+    for client in (team.uli, team.pat, team.vera):
+        response = client.get("/api/projects/default/mentions")
+        assert "XYZZY" not in response.text
+        rows = {row["comment"]["id"]: row["comment"] for row in response.json()["items"]}
+        assert rows[gone["id"]]["body"] is None and rows[gone["id"]]["deleted"] is True
+        assert rows[kept["id"]] == {
+            "id": kept["id"],
+            "author": kept["author"],
+            "body": "@helper the plan is fine",
+            "deleted": False,
+        }
 
 
 def test_whoami_and_an_owner_out_of_the_project(team: Team):
@@ -519,6 +673,28 @@ def test_whoami_and_an_owner_out_of_the_project(team: Team):
     team.db.commit()
     refused = team.agent_client(token).get("/api/agent/me")
     assert refused.status_code == 403 and "can no longer open" in refused.json()["detail"]
+
+
+def test_an_open_poll_stops_when_the_owner_leaves(team: Team):
+    """Every round of a long poll or an event stream checks the agent as a request would."""
+    _, token = team.make_agent("helper")
+    assert token is not None
+    agent = team.agent_client(token)
+    assert agent.get("/api/agent/me").status_code == 200
+    team.comment(team.vera, "@helper the BLUEJAY notes")
+    row = team.db.scalar(select(Agent).where(Agent.handle == "helper"))
+    token_id = team.db.scalar(select(AgentToken.id).where(AgentToken.agent_id == row.id))
+    uli = team.db.scalar(select(User).where(User.login == "uli"))
+    team.db.execute(
+        ProjectMember.__table__.delete().where(ProjectMember.user_id == uli.id)  # type: ignore[union-attr]
+    )
+    team.db.commit()
+    with pytest.raises(service.AgentRefused) as refused:
+        agents_api._take(team.app.state, row.id, token_id, None, 20)
+    assert refused.value.status == 403 and "can no longer open" in refused.value.detail
+    assert agent.get("/api/agent/inbox").status_code == 403
+    team.db.expire_all()
+    assert team.db.scalars(select(Mention)).one().status == "pending"  # nothing was handed out
 
 
 # --- events ---------------------------------------------------------------------------------
@@ -554,8 +730,41 @@ def test_events_deliver_mentions_and_resume(team: Team, monkeypatch: pytest.Monk
     assert "heartbeat" in [kind for kind, _, _ in events]
     resumed = _events(agent.get("/api/agent/events", headers={"Last-Event-ID": str(ids[0])}).text)
     assert [event_id for kind, _, event_id in resumed if kind == "mention"] == [str(ids[1])]
+    # a runner that started on one and stopped gets it again on a fresh stream, not after its cursor
+    agent.post(f"/api/agent/mentions/{ids[0]}/progress", json={"text": "Waking Claude Code"})
+    fresh = [
+        (e["id"], e["status"])
+        for kind, e, _ in _events(agent.get("/api/agent/events").text)
+        if kind == "mention"
+    ]
+    assert fresh == [(ids[0], "working"), (ids[1], "delivered")]
+    resumed = _events(agent.get("/api/agent/events", headers={"Last-Event-ID": str(ids[0])}).text)
+    assert [event_id for kind, _, event_id in resumed if kind == "mention"] == [str(ids[1])]
     team.uli.delete("/api/projects/default/agents/listener")
     assert agent.get("/api/agent/events").status_code == 403
+
+
+def test_an_agent_listening_on_the_stream_stays_online(team: Team, monkeypatch: pytest.MonkeyPatch):
+    """A bridge spends its time inside one long stream: each round marks the agent seen, not only the
+    request that opened it."""
+    monkeypatch.setattr(agents_api, "POLL_SECONDS", 0.05)
+    monkeypatch.setattr(agents_api, "STREAM_SECONDS", 1.2)
+    monkeypatch.setattr(service, "SEEN_EVERY", timedelta(0))
+    _, token = team.make_agent("listener")
+    assert token is not None
+    opened = utcnow()
+    agent = team.agent_client(token)
+    events = _events(agent.get("/api/agent/events").text)
+    assert all(kind != "closed" for kind, _, _ in events)
+    team.db.expire_all()
+    row = team.db.scalar(select(Agent).where(Agent.handle == "listener"))
+    assert row is not None and row.last_seen_at is not None
+    assert row.last_seen_at - opened >= timedelta(seconds=0.9)  # seen until the stream ended
+    # and the stream closes once the agent cannot act any more
+    token_id = team.db.scalar(select(AgentToken.id).where(AgentToken.agent_id == row.id))
+    team.uli.delete("/api/projects/default/agents/listener")
+    with pytest.raises(service.AgentRefused, match="disabled"):
+        agents_api._take(team.app.state, row.id, token_id, None, 20)
 
 
 # --- MCP ------------------------------------------------------------------------------------
@@ -695,6 +904,21 @@ def test_webhook_retries_three_times(team: Team, monkeypatch: pytest.MonkeyPatch
 
     monkeypatch.setattr(service, "OUTBOUND_TRANSPORT", httpx.MockTransport(lambda r: httpx.Response(503)))
     assert webhooks.deliver(team.db, team.settings, state["id"], sleep=lambda s: None) == "failed: HTTP 503"
+
+
+def test_a_slow_webhook_receiver_cannot_hold_the_worker(team: Team, monkeypatch: pytest.MonkeyPatch):
+    """A receiver that sends its answer a byte at a time is cut off at the attempt's deadline, though
+    each byte arrives well within the read timeout."""
+    monkeypatch.setattr(team.settings, "agent_private_urls", True)  # the test server is on loopback
+    monkeypatch.setattr(webhooks, "TIMEOUT", 1.0)
+    monkeypatch.setattr(webhooks, "RETRY_AFTER", ())
+    with trickling_server() as url:
+        team.make_agent("hooked", runner="external", settings={"webhook_url": url})
+        state = team.comment(team.vera, "@hooked ping")["mention_states"][0]
+        started = time.monotonic()
+        outcome = webhooks.deliver(team.db, team.settings, state["id"], sleep=lambda s: None)
+    assert outcome.startswith("failed: ") and "Timeout" in outcome
+    assert time.monotonic() - started < 5
 
 
 def test_webhooks_reach_only_public_addresses(team: Team):

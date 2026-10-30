@@ -32,6 +32,9 @@ Helpers
                     POST /api/uploads, PUT of every missing blob, and finish (run ends up `queued`). `run_dir`
                     may be a single log, uploaded under its own name.
     mockrun_dir     Path of tests/fixtures/mockrun (real `experiments.run --mock` output).
+    trickling_server
+                    context manager: with trickling_server() as url: an HTTP server on loopback that answers
+                    every request one header byte every 0.2 s, for deadline tests.
 """
 
 from __future__ import annotations
@@ -42,9 +45,13 @@ import json
 import os
 import shutil
 import socket
+import socketserver
 import subprocess
 import tempfile
+import threading
+import time
 from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -426,3 +433,30 @@ def upload_run() -> Callable[..., str]:
 @pytest.fixture(scope="session")
 def mockrun_dir() -> Path:
     return FIXTURES / "mockrun"
+
+
+@contextmanager
+def trickling_server() -> Iterator[str]:
+    """An HTTP server on loopback that answers every request one header byte every 0.2 seconds, forever."""
+
+    class Slow(socketserver.BaseRequestHandler):
+        def handle(self) -> None:
+            self.request.recv(65536)
+            self.request.sendall(b"HTTP/1.1 200 OK\r\nX-Slow: ")
+            for _ in range(200):
+                time.sleep(0.2)
+                try:
+                    self.request.sendall(b"z")
+                except OSError:
+                    return
+
+    class Server(socketserver.ThreadingTCPServer):
+        daemon_threads = True
+        allow_reuse_address = True
+
+    with Server(("127.0.0.1", 0), Slow) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            yield f"http://127.0.0.1:{server.server_address[1]}/hook"
+        finally:
+            server.shutdown()

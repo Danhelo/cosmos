@@ -199,6 +199,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.oauth_fetcher = MetadataFetcher()
     app.state.fetch_user_limiter = RateLimiter(FETCHES_PER_USER, 3600)
     app.state.fetch_host_limiter = RateLimiter(FETCHES_PER_HOST, 3600)
+    # TODO(integrator): with spec 08's notifications merged, hand them the agents' mention and reply
+    # notifications here and in `run_worker`: `cosmos.agents.notify.set_notifier(...)` (SPEC.md, "Agents").
 
     @app.exception_handler(RequestValidationError)
     async def validation_error(_: Request, exc: RequestValidationError) -> JSONResponse:

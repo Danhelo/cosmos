@@ -203,15 +203,15 @@ def add_comment(
     api_token_id: int | None = None,
     agent: Agent | None = None,
     parent_id: int | None = None,
-    depth: int | None = None,
+    answering_depth: int | None = None,
     commit: bool = True,
 ) -> dict:
     """Post a comment as the caller, or as `agent` (whose caller is its owner's, limited to its project);
     commits unless `commit` is false (then it flushes). `via` names the app or runner that posted it, with
     the OAuth grant or API token it used over MCP. `parent_id` is the comment it answers.
 
-    Its `@handle`s wake agents and notify people (`cosmos.agents.mentions`). `depth` is the chain depth of
-    the mention an agent answers, so the agents its reply mentions sit one deeper; None works it out.
+    Its `@handle`s wake agents and notify people (`cosmos.agents.mentions`). `answering_depth` is the chain
+    depth of the mention an agent answers, so the agents its reply mentions sit one deeper; None works it out.
     """
     text = body.strip()
     if not text:
@@ -224,9 +224,9 @@ def add_comment(
     if parent_id is not None:
         _check_parent(db, parent_id, run.project_id, target_type, normalised)
     found = mentions.resolve(db, settings, run.project_id, text)
-    mentions.refuse_disabled(found)
-    if depth is None:
-        depth = mentions.chain_depth(db, agent, run.project_id, target_type, normalised)
+    if agent is None:
+        mentions.refuse_disabled(found)
+    depth = mentions.chain_depth(db, agent, run.project_id, target_type, normalised, answering_depth)
     comment = Comment(
         project_id=run.project_id,
         author_id=None if agent is not None else caller.user.id,
@@ -238,13 +238,13 @@ def add_comment(
         via=via,
         oauth_grant_id=grant_id,
         api_token_id=api_token_id,
-        mentions=mentions.stored(found, agent, depth + 1),
+        mentions=mentions.stored(found, agent, depth),
         parent_id=parent_id,
     )
     db.add(comment)
     db.flush()
     db.refresh(comment)  # loads the author for the notifications
-    mentions.create_mentions(db, comment, found, author=agent, depth=depth + 1)
+    mentions.create_mentions(db, comment, found, author=agent, depth=depth)
     url, where = thread_url(settings, target_type, normalised), thread_label(target_type, normalised)
     mentions.notify_people(db, comment, found, url, where)
     if commit:

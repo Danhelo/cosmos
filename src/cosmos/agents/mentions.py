@@ -1,16 +1,17 @@
 """`@handle` in a comment: resolving it, the loop guards, mention rows and their expiry.
 
 A handle names an agent of the comment's project or a person who can open it (their GitHub login); agents
-win when both match (an agent's handle may not be a member's login when it is made). Unknown handles stay
-plain text. Mentioning a disabled agent is refused (422) so the writer knows.
+win when both match (an agent's handle may not be such a login when it is made). Unknown handles stay
+plain text. A person mentioning a disabled agent is refused (422) so they know; in an agent's comment the
+mention of a disabled agent stays text, so its answer is not lost over a name.
 
 Mentions of agents become rows in `mentions` (their inbox); mentions of people become notifications
 (`cosmos.agents.notify`). Loop guards:
 
 - an agent never wakes itself;
-- a chain of agent mentions stops at depth 3: a person's mention is depth 1, an agent's is one more than the
-  mention it answers (or the deepest of its mentions in the thread, or 1); the 4th link is kept as text, with
-  a note on an expired mention row;
+- a chain of agent-to-agent mentions stops at depth 3: a person's (or cosmos's) mention is depth 0, an
+  agent's is one more than the mention it answers (or than the deepest of its mentions in the thread, or 0);
+  the 4th agent-to-agent mention is kept as text, with a note on an expired mention row;
 - at most 20 agent comments per thread (comment target) an hour; a mention in a thread at that cap is
   expired with a note, and an agent's comment there is refused (429);
 - at most `settings.max_pending` open mentions per agent; more are expired with a note.
@@ -95,7 +96,7 @@ def resolve(db: Session, settings: Settings, project_id: int, body: str) -> list
 
 
 def refuse_disabled(resolved: list[Resolved]) -> None:
-    """422 naming the first disabled agent the comment mentions."""
+    """422 naming the first disabled agent a person's comment mentions."""
     for item in resolved:
         if item.agent is not None and item.agent.disabled_at is not None:
             raise HTTPException(
@@ -150,11 +151,21 @@ def check_agent_comment(
         raise HTTPException(429, f"an agent may post at most {AGENT_COMMENTS_PER_HOUR} comments an hour")
 
 
-def chain_depth(db: Session, agent: Agent | None, project_id: int, target_type: str, target_id: str) -> int:
-    """The depth of the mentions a new comment makes, minus one: 0 for a person; for an agent that answers no
-    particular mention, the deepest of its mentions in the thread, or 1."""
+def chain_depth(
+    db: Session,
+    agent: Agent | None,
+    project_id: int,
+    target_type: str,
+    target_id: str,
+    answering: int | None = None,
+) -> int:
+    """The depth of the mentions a new comment makes: 0 for a person's; for an agent's, one more than the
+    depth of the mention it answers (`answering`), or than the deepest of its mentions in the thread (0 when
+    it has none there)."""
     if agent is None:
         return 0
+    if answering is not None:
+        return answering + 1
     deepest = db.scalar(
         select(func.max(Mention.depth))
         .join(Comment, Comment.id == Mention.comment_id)
@@ -165,15 +176,23 @@ def chain_depth(db: Session, agent: Agent | None, project_id: int, target_type: 
             Comment.target_id == target_id,
         )
     )
-    return deepest or 1
+    return (deepest or 0) + 1
+
+
+def _text_only(item: Resolved, author: Agent | None) -> bool:
+    """An agent's mention that an agent's comment keeps as text: its own handle, or a disabled agent's."""
+    agent = item.agent
+    return (
+        author is not None and agent is not None and (agent.id == author.id or agent.disabled_at is not None)
+    )
 
 
 def stored(resolved: list[Resolved], author: Agent | None, depth: int) -> list[dict[str, Any]]:
-    """`comments.mentions`: every resolved mention but an agent's own handle, and none of agents once the
-    chain is too deep (they stay text)."""
+    """`comments.mentions`: every resolved mention but those an agent's comment keeps as text (`_text_only`),
+    and none of agents once the chain is too deep (they stay text)."""
     kept = []
     for item in resolved:
-        if item.kind == "agent" and author is not None and item.id == author.id:
+        if _text_only(item, author):
             continue
         if item.kind == "agent" and depth > MAX_DEPTH:
             continue
@@ -205,7 +224,7 @@ def create_mentions(
     seen: set[int] = set()
     for item in resolved:
         agent = item.agent
-        if agent is None or agent.id in seen or (author is not None and agent.id == author.id):
+        if agent is None or agent.id in seen or _text_only(item, author):
             continue
         seen.add(agent.id)
         row = Mention(project_id=comment.project_id, comment_id=comment.id, agent_id=agent.id, depth=depth)
@@ -213,7 +232,7 @@ def create_mentions(
         if depth > MAX_DEPTH:
             row.status, row.note = (
                 "expired",
-                f"not woken: a chain of agent mentions stops at depth {MAX_DEPTH}",
+                f"not woken: a chain of agent-to-agent mentions stops at depth {MAX_DEPTH}",
             )
         elif thread_full:
             row.status = "expired"
@@ -341,9 +360,9 @@ def on_run_ready(db: Session, settings: Settings, run: Run) -> Comment | None:
         run_id=run.id,
         body=body,
         via=SYSTEM_VIA,
-        mentions=stored(found, None, 1),
+        mentions=stored(found, None, 0),
     )
     db.add(comment)
     db.flush()
-    create_mentions(db, comment, found, author=None, depth=1)
+    create_mentions(db, comment, found, author=None, depth=0)
     return comment

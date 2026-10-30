@@ -296,7 +296,7 @@ def _time_left(deadline: float, timeout: float | None, error: type[Exception]) -
     """The timeout for the next network operation of a fetch that must end by `deadline`."""
     left = deadline - time.monotonic()
     if left <= 0:
-        raise error("the client metadata document took longer than 5 seconds")
+        raise error("the request ran past its deadline")
     return left if timeout is None else min(timeout, left)
 
 
@@ -369,6 +369,35 @@ class _PublicOnlyBackend(httpcore.NetworkBackend):
         self._inner.sleep(seconds)
 
 
+class _DeadlineBackend(httpcore.NetworkBackend):
+    """Connects to any address (a server the operator allowed on the local network), each connection ending
+    by `deadline` (`_DeadlineStream`)."""
+
+    def __init__(self, deadline: float, inner: httpcore.NetworkBackend | None = None) -> None:
+        self._inner = inner or httpcore.SyncBackend()
+        self._deadline = deadline
+
+    def connect_tcp(
+        self,
+        host: str,
+        port: int,
+        timeout: float | None = None,
+        local_address: str | None = None,
+        socket_options: Iterable[Any] | None = None,
+    ) -> httpcore.NetworkStream:
+        timeout = _time_left(self._deadline, timeout, httpcore.ConnectTimeout)
+        stream = self._inner.connect_tcp(
+            host, port, timeout=timeout, local_address=local_address, socket_options=socket_options
+        )
+        return _DeadlineStream(stream, self._deadline)
+
+    def connect_unix_socket(self, *args: Any, **kwargs: Any) -> httpcore.NetworkStream:
+        raise httpcore.ConnectError("unix sockets are not allowed")
+
+    def sleep(self, seconds: float) -> None:
+        self._inner.sleep(seconds)
+
+
 @functools.cache
 def _ssl_context() -> ssl.SSLContext:
     return httpx.create_ssl_context()
@@ -383,6 +412,16 @@ def guarded_transport(
     # httpx has no public option for the network backend; its pool is the documented httpcore one.
     transport._pool = httpcore.ConnectionPool(
         ssl_context=_ssl_context(), network_backend=_PublicOnlyBackend(resolve, deadline)
+    )
+    return transport
+
+
+def deadline_transport(deadline: float) -> httpx.HTTPTransport:
+    """An httpx transport that connects to any address, each connection ending by `deadline`
+    (`_DeadlineBackend`): for servers the operator allowed on the local network."""
+    transport = httpx.HTTPTransport()
+    transport._pool = httpcore.ConnectionPool(
+        ssl_context=_ssl_context(), network_backend=_DeadlineBackend(deadline)
     )
     return transport
 

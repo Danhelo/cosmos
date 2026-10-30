@@ -4,6 +4,10 @@ The inbox API (`cosmos.api.agents`) and the MCP tools (`cosmos.agents.tools`) bo
 agent and the caller it acts as (`service.agent_caller`). A mention moves `pending` -> `delivered` (it was
 handed to the agent) -> `working` (a progress line) -> `answered`, `acked` or `failed`; `expired` when nobody
 answered in time (`mentions.expire_overdue`). A finished mention cannot change again (409).
+
+The inbox hands out every open mention, `working` ones too: a runner that stopped or crashed after its first
+progress line never finished it, and its next run must see it again. Whoever reads the inbox in a loop gets
+the same open mention more than once (the event stream's `Last-Event-ID` and the bridge skip repeats).
 """
 
 from __future__ import annotations
@@ -32,8 +36,6 @@ from cosmos.config import Settings
 from cosmos.models import Agent, AgentProgress, Comment, Mention, Run
 from cosmos.scan import SECRET_PATTERNS, scan_text
 
-INBOX_STATUSES = ("pending", "delivered")
-"""What the inbox hands out: mentions nobody started on (a `working` one is the agent's own business)."""
 HISTORY = 10
 """Earlier comments of the thread an inbox item carries."""
 HISTORY_CHARS = 2000
@@ -119,7 +121,7 @@ def item_json(db: Session, settings: Settings, mention: Mention) -> dict[str, An
     }
 
 
-def _gone(db: Session, mention: Mention) -> str | None:
+def gone(db: Session, mention: Mention) -> str | None:
     """Why a mention can no longer be answered although nobody did: its comment or its run was deleted."""
     comment = mention.comment
     if comment.deleted_at is not None:
@@ -133,12 +135,12 @@ def _gone(db: Session, mention: Mention) -> str | None:
 def take(
     db: Session, settings: Settings, agent: Agent, *, after: int | None = None, limit: int = 50
 ) -> list[dict[str, Any]]:
-    """The agent's pending and delivered mentions, oldest first (after the mention id `after`), marked
+    """The agent's open mentions, oldest first (after the mention id `after`); pending ones are marked
     delivered (commits). Overdue ones expire first; those whose comment or run is gone are dropped."""
     mentions.expire_overdue(db, settings, agent.id)
     query = (
         select(Mention)
-        .where(Mention.agent_id == agent.id, Mention.status.in_(INBOX_STATUSES))
+        .where(Mention.agent_id == agent.id, Mention.status.in_(OPEN_STATUSES))
         .options(joinedload(Mention.comment), joinedload(Mention.agent))
         .order_by(Mention.id)
         .limit(limit)
@@ -149,7 +151,7 @@ def take(
     items = []
     now = utcnow()
     for mention in db.scalars(query):
-        if (why := _gone(db, mention)) is not None:
+        if (why := gone(db, mention)) is not None:
             mention.status, mention.note = "expired", f"not answered: {why}"
             continue
         items.append(item_json(db, settings, mention))
@@ -191,7 +193,7 @@ def progress(db: Session, agent: Agent, mention_id: int, text: str) -> dict[str,
         .on_conflict_do_update(index_elements=["mention_id"], set_={"text": line, "updated_at": now})
     )
     db.commit()
-    return {"id": mention.id, "status": mention.status, "progress": line}
+    return {"id": mention.id, "status": mention.status, "progress": line, "note": mention.note}
 
 
 def reply(
@@ -207,8 +209,9 @@ def reply(
     """Post the agent's answer in the mention's thread (`parent_id` = the mention's comment), mark the
     mention `answered` and tell its writer. Returns the comment.
 
-    A reply that looks like it holds a secret is refused (422) and fails the mention, naming the pattern
-    only. A thread at its agent-comment cap fails it too (429).
+    A reply that looks like it holds a secret, in its body or in the model label or `via` shown with it, is
+    refused (422) and fails the mention, naming the pattern only. A reply that cannot be posted at all (the
+    thread is gone, or at its agent-comment cap: 429) fails it too, with the reason.
     """
     agent = auth.agent
     text = body.strip()
@@ -216,16 +219,19 @@ def reply(
         raise HTTPException(422, "body: a reply cannot be empty")
     if len(text) > MAX_REPLY:
         raise HTTPException(422, f"body: a reply is at most {MAX_REPLY} characters")
+    label_text = (model_label or "").strip()[:100]
+    via = (via or "").strip()[:60] or None
     mention = open_mention(db, agent, mention_id)
-    if (label := scan_text(text)) is not None:
-        return _fail_and_raise(
-            db, mention, 422, f"reply refused: it looked like it contained a secret (pattern {label})"
-        )
+    for value in (text, label_text, via or ""):
+        if (label := scan_text(value)) is not None:
+            return _fail_and_raise(
+                db, mention, 422, f"reply refused: it looked like it contained a secret (pattern {label})"
+            )
     comment = mention.comment
     if comment.deleted_at is not None:
         return _fail_and_raise(db, mention, 409, "not answered: the comment was deleted")
-    if model_label is not None and model_label.strip():  # shown on this reply already
-        agent.model_label = model_label.strip()[:100]
+    if label_text:  # shown on this reply already
+        agent.model_label = label_text
     try:
         posted = comments_api.add_comment(
             db,
@@ -237,15 +243,13 @@ def reply(
             via=via,
             agent=agent,
             parent_id=comment.id,
-            depth=mention.depth,
+            answering_depth=mention.depth,
             commit=False,
         )
-    except HTTPException as exc:
+    except HTTPException as exc:  # the thread is gone (404), or full of agent comments (429), ...
         db.rollback()
-        if exc.status_code in (404, 429):  # the thread is gone, or full of agent comments
-            mention = open_mention(db, agent, mention_id)
-            return _fail_and_raise(db, mention, exc.status_code, f"couldn't post: {exc.detail}")
-        raise
+        mention = open_mention(db, agent, mention_id)
+        return _fail_and_raise(db, mention, exc.status_code, f"couldn't post: {exc.detail}")
     mention.status, mention.answered_comment_id = "answered", posted["id"]
     record_usage(db, agent.id, replies=1)
     if comment.author_id is not None:

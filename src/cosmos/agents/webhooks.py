@@ -2,9 +2,10 @@
 
 The worker POSTs `{"event": "mention", "mention_id": ..., "agent": ..., "project": ...}` to the URL, signed
 with the agent's webhook secret (shown once when it is made): `X-Cosmos-Signature: sha256=<hex HMAC-SHA256
-of the raw body>`. A failed delivery (a network error, a timeout or any status but 2xx) is retried 3 times,
-after 2, 10 and 30 seconds. The push only says that something is waiting: the agent then reads its inbox
-with its token, so a forged or replayed push gains nothing.
+of the raw body>`. Each attempt ends within 10 seconds however slowly the receiver answers, and only its
+status is read, never its body. A failed delivery (a network error, a timeout or any status but 2xx) is
+retried 3 times, after 2, 10 and 30 seconds. The push only says that something is waiting: the agent then
+reads its inbox with its token, so a forged or replayed push gains nothing.
 """
 
 from __future__ import annotations
@@ -19,7 +20,7 @@ from collections.abc import Callable
 import httpx
 from sqlalchemy.orm import Session
 
-from cosmos.agents.service import OPEN_STATUSES, agent_settings, decrypt, outbound_client
+from cosmos.agents.service import OPEN_STATUSES, agent_settings, decrypt, https_problem, outbound_client
 from cosmos.config import Settings
 from cosmos.models import Mention
 
@@ -29,6 +30,7 @@ SIGNATURE_HEADER = "X-Cosmos-Signature"
 RETRY_AFTER = (2.0, 10.0, 30.0)
 """Seconds before each retry: 3 retries after the first attempt."""
 TIMEOUT = 10.0
+"""Seconds one attempt may take in all."""
 
 
 def sign(secret: str, body: bytes) -> str:
@@ -58,6 +60,9 @@ def deliver(
     secret = decrypt(settings, agent.webhook_secret_enc)
     if agent.disabled_at is not None or not url or not secret:
         return "skipped"
+    if problem := https_problem(settings, url):  # stored before AGENT_PRIVATE_URLS was turned off
+        log.warning("webhook of @%s: mention %d not delivered: %s", agent.handle, mention_id, problem)
+        return f"failed: {problem}"
     body = json.dumps(
         {"event": "mention", "mention_id": mention.id, "agent": agent.handle, "project": agent.project.slug},
         separators=(",", ":"),
@@ -71,21 +76,22 @@ def deliver(
     handle = agent.handle
     db.commit()  # no transaction stays open across the network calls
     why = ""
-    with outbound_client(settings, TIMEOUT) as client:
-        for attempt, pause in enumerate((0.0, *RETRY_AFTER)):
-            if pause:
-                sleep(pause)
-            try:
-                response = client.post(url, content=body, headers=headers)
-            except httpx.HTTPError as exc:
-                why = type(exc).__name__
-            else:
-                if response.is_success:
-                    log.info("webhook of @%s: mention %d sent", handle, mention_id)
-                    return "sent"
-                why = f"HTTP {response.status_code}"
-            log.info(
-                "webhook of @%s: attempt %d for mention %d failed: %s", handle, attempt + 1, mention_id, why
-            )
+    for attempt, pause in enumerate((0.0, *RETRY_AFTER)):
+        if pause:
+            sleep(pause)
+        try:
+            with (
+                outbound_client(settings, TIMEOUT, deadline=time.monotonic() + TIMEOUT) as client,
+                client.stream("POST", url, content=body, headers=headers) as response,
+            ):
+                status = response.status_code  # the body is never read
+        except httpx.HTTPError as exc:
+            why = type(exc).__name__
+        else:
+            if 200 <= status < 300:
+                log.info("webhook of @%s: mention %d sent", handle, mention_id)
+                return "sent"
+            why = f"HTTP {status}"
+        log.info("webhook of @%s: attempt %d for mention %d failed: %s", handle, attempt + 1, mention_id, why)
     log.warning("webhook of @%s: mention %d not delivered: %s", handle, mention_id, why)
     return f"failed: {why}"

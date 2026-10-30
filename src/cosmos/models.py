@@ -563,8 +563,8 @@ class Mention(Base):
     agent_id: Mapped[int] = mapped_column(ForeignKey("agents.id", ondelete="CASCADE"))
     status: Mapped[str] = mapped_column(_enum("mention_status", MENTION_STATUSES), server_default="pending")
     attempts: Mapped[int] = mapped_column(Integer, server_default=text("0"))
-    depth: Mapped[int] = mapped_column(Integer, server_default=text("1"))
-    """Place in a chain of mentions: 1 for a person's, one more for each agent that mentions the next."""
+    depth: Mapped[int] = mapped_column(Integer, server_default=text("0"))
+    """Place in a chain of mentions: 0 for a person's, one more for each agent that mentions the next."""
     created_at: Mapped[datetime] = _created()
     delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     answered_comment_id: Mapped[int | None] = mapped_column(ForeignKey("comments.id", ondelete="SET NULL"))

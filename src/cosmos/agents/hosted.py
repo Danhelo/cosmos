@@ -14,7 +14,12 @@ status and a short message with the key cut out.
 
 Limits (`AgentSettings`): `max_steps` model calls per answer, `max_output_tokens` per call, and per UTC day
 `daily_replies` and `daily_tokens` (input plus output). Over a daily limit the mention fails with "daily
-budget reached"; an answer may also take at most `DEADLINE` seconds.
+budget reached". An answer may take at most `DEADLINE` seconds, network included (a provider, or a server
+behind an OpenAI-compatible URL, that answers a byte at a time is cut off), and at most `MAX_ANSWER_BYTES` of
+each model answer are read.
+
+The agent acts only while its owner could: their access is re-checked first (`service.acting_caller`), and a
+mention whose comment or run was deleted meanwhile is expired before anything is sent to the provider.
 """
 
 from __future__ import annotations
@@ -36,7 +41,7 @@ from cosmos.agents.service import (
     OPEN_STATUSES,
     AgentAuth,
     AgentRefused,
-    agent_caller,
+    acting_caller,
     agent_settings,
     decrypt,
     outbound_client,
@@ -69,6 +74,10 @@ ANTHROPIC_VERSION = "2023-06-01"
 TIMEOUT = httpx.Timeout(120.0, connect=10.0)
 DEADLINE = 600.0
 """Seconds one answer may take in all (the bridge's default `--timeout`)."""
+MAX_ANSWER_BYTES = 4 * 1024 * 1024
+"""The most of one model answer read (32,000 output tokens are far less); a larger one fails the call."""
+MAX_ERROR_BYTES = 64 * 1024
+"""The most of an error answer read, for its message."""
 RETRY_AFTER = (2.0, 8.0)
 """Seconds before each retry of a model call that hit a network error, a 429 or a 5xx."""
 WRITE_TOOLS = ("add_highlight",)
@@ -268,38 +277,60 @@ def call_model(
     tools: list[registry.Tool],
     *,
     sleep: Callable[[float], None] = time.sleep,
+    deadline: float | None = None,
 ) -> Turn:
-    """One model call, retried after a network error, a 429 or a 5xx; ProviderError when it fails."""
+    """One model call, retried after a network error, a 429 or a 5xx unless the retry would start after
+    `deadline` (time.monotonic); ProviderError when it fails."""
     why = ""
     for pause in (0.0, *RETRY_AFTER):
         if pause:
+            if deadline is not None and time.monotonic() + pause >= deadline:
+                break
             sleep(pause)
         try:
-            response = client.send(provider.request(messages, tools))
+            status, body = _fetch(client, provider, provider.request(messages, tools))
         except httpx.HTTPError as exc:
             why = f"could not reach {provider.name} ({type(exc).__name__})"
             continue
-        status = response.status_code
         if status == 429 or status >= 500:
             why = f"{provider.name} answered HTTP {status}"
             continue
         if status in (401, 403):
             raise ProviderError(f"{provider.name} refused the API key (HTTP {status})")
-        if not response.is_success:
-            detail = provider.clean(_error_message(response))
+        if not 200 <= status < 300:
+            detail = provider.clean(_error_message(body))
             raise ProviderError(
                 f"{provider.name} refused the request (HTTP {status})" + (f": {detail}" if detail else "")
             )
         try:
-            return provider.parse(response.json())
+            return provider.parse(json.loads(body))
         except (ValueError, KeyError, IndexError, TypeError, AttributeError):
             raise ProviderError(f"{provider.name} sent an answer cosmos could not read") from None
     raise ProviderError(why)
 
 
-def _error_message(response: httpx.Response) -> str:
+def _fetch(client: httpx.Client, provider: Provider, request: httpx.Request) -> tuple[int, bytes]:
+    """Send `request`; its status and at most MAX_ANSWER_BYTES of its answer (the start of an error's).
+    ProviderError when a successful answer is larger."""
+    response = client.send(request, stream=True)
     try:
-        body = response.json()
+        ok = response.is_success
+        limit = MAX_ANSWER_BYTES if ok else MAX_ERROR_BYTES
+        body = bytearray()
+        for chunk in response.iter_bytes():
+            body += chunk
+            if len(body) > limit:
+                if ok:
+                    raise ProviderError(f"{provider.name} sent an answer over {limit // 1024:,} KB")
+                break
+        return response.status_code, bytes(body[:limit])
+    finally:
+        response.close()
+
+
+def _error_message(raw: bytes) -> str:
+    try:
+        body = json.loads(raw)
     except ValueError:
         return ""
     error = body.get("error") if isinstance(body, dict) else None
@@ -364,12 +395,16 @@ def answer(
     mention = db.get(Mention, mention_id)
     if mention is None or mention.status not in OPEN_STATUSES or mention.agent.runner != "hosted":
         return "skipped"
+    if (why := inbox.gone(db, mention)) is not None:  # what its writer deleted never goes to the provider
+        mention.status, mention.note = "expired", f"not answered: {why}"
+        db.commit()
+        return "skipped"
     agent = mention.agent
     key = db.get(AgentKey, agent.id)
     if key is None:
         return _fail(db, mention_id, f"@{agent.handle} has no API key: its owner sets one on the Agents page")
     try:
-        caller = agent_caller(db, settings, agent)
+        caller = acting_caller(db, settings, agent)
     except AgentRefused as exc:
         return _fail(db, mention_id, exc.detail)
     if over_budget(db, agent):
@@ -399,21 +434,22 @@ def answer(
         agent_id=agent.id,
     )
     _progress(db, mention, "Reading the thread")
-    started = time.monotonic()
-    with outbound_client(settings, TIMEOUT) as client:
+    deadline = time.monotonic() + DEADLINE
+    late = f"no answer within {int(DEADLINE // 60)} minutes"
+    with outbound_client(settings, TIMEOUT, deadline=deadline) as client:
         for step in range(prefs.max_steps):
             if stopping():
                 raise Stopped
-            if time.monotonic() - started > DEADLINE:
-                return _fail(db, mention_id, f"no answer within {int(DEADLINE // 60)} minutes")
+            if time.monotonic() >= deadline:
+                return _fail(db, mention_id, late)
             if not _still_open(db, mention_id):  # disabled, expired or answered meanwhile
                 db.commit()
                 return "skipped"
             db.commit()  # no transaction stays open across the model call
             try:
-                turn = call_model(client, provider, messages, tools, sleep=sleep)
+                turn = call_model(client, provider, messages, tools, sleep=sleep, deadline=deadline)
             except ProviderError as exc:
-                return _fail(db, mention_id, str(exc))
+                return _fail(db, mention_id, late if time.monotonic() >= deadline else str(exc))
             record_usage(db, agent.id, input_tokens=turn.input_tokens, output_tokens=turn.output_tokens)
             key = db.get(AgentKey, agent.id)
             if key is not None:

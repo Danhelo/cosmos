@@ -19,12 +19,13 @@ from typing import Any, Literal
 from urllib.parse import urlsplit
 
 import httpx
+from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
-from cosmos.auth import decrypt_token, encrypt_token
+from cosmos.auth import decrypt_token, encrypt_token, ensure_access
 from cosmos.config import Settings
 from cosmos.models import (
     Agent,
@@ -33,11 +34,10 @@ from cosmos.models import (
     AgentUsage,
     Mention,
     ProjectInvite,
-    ProjectMember,
     User,
 )
-from cosmos.oauth import guarded_transport, plain_url
-from cosmos.projects import Caller, Opened, load_caller
+from cosmos.oauth import deadline_transport, guarded_transport, plain_url
+from cosmos.projects import Caller, Opened, first_project, load_caller, project_roles
 
 HANDLE_PATTERN = r"^[a-z0-9][a-z0-9-]{1,30}$"
 RESERVED_HANDLES = frozenset({"cosmos", "system", "all", "here", "everyone", "channel", "agent", "agents"})
@@ -129,24 +129,29 @@ def merge_settings(agent: Agent, changes: dict[str, Any]) -> AgentSettings:
 # --- names ----------------------------------------------------------------------------------
 
 
-def handle_problem(db: Session, project_id: int, handle: str) -> str | None:
-    """Why `handle` cannot name a new agent of the project, or None (a taken handle is checked apart)."""
+def handle_problem(db: Session, settings: Settings, project_id: int, handle: str) -> str | None:
+    """Why `handle` cannot name a new agent of the project, or None (a taken handle is checked apart).
+
+    A handle may not be the GitHub login of anyone who can open the project, whatever gives them access (a
+    member row, site admin, ALLOWED_LOGINS for the first project) or will (an invite): `@login` resolves to
+    the agent first, so that person could no longer be mentioned there."""
     if not re.fullmatch(HANDLE_PATTERN, handle):
         return "a handle is 2 to 31 lower-case letters, digits and dashes, starting with a letter or digit"
     if handle in RESERVED_HANDLES:
         return f"@{handle} is reserved"
-    member = db.scalar(
-        select(User.login)
-        .join(ProjectMember, ProjectMember.user_id == User.id)
-        .where(ProjectMember.project_id == project_id, func.lower(User.login) == handle)
-    )
+    people = db.scalars(select(User).where(func.lower(User.login) == handle))
+    opens = any(project_id in project_roles(db, settings, user) for user in people)
     invited = db.scalar(
         select(ProjectInvite.id).where(
             ProjectInvite.project_id == project_id, ProjectInvite.github_login == handle
         )
     )
-    if member is not None or invited is not None:
-        return f"@{handle} is the GitHub login of a member of this project; choose another handle"
+    first = first_project(db)
+    listed = handle in settings.admin_login_set or (
+        first is not None and first.id == project_id and handle in settings.allowed_login_set
+    )
+    if opens or invited is not None or listed:
+        return f"@{handle} is the GitHub login of someone who can open this project; choose another handle"
     return None
 
 
@@ -243,6 +248,21 @@ def agent_caller(db: Session, settings: Settings, agent: Agent) -> Caller:
     )
 
 
+def acting_caller(db: Session, settings: Settings, agent: Agent) -> Caller:
+    """`agent_caller` after re-checking its owner's access as a request of theirs would
+    (`cosmos.auth.ensure_access`: repo memberships are re-checked every ACCESS_CHECK_MINUTES), so an agent
+    stops acting once its owner lost the repo that gave them the project, even if they never sign in again.
+
+    Raises AgentRefused (403 when the owner must sign in to cosmos again)."""
+    try:
+        ensure_access(db, settings, agent.owner)
+    except HTTPException as exc:
+        if exc.status_code == 401:
+            raise AgentRefused(403, f"the owner of @{agent.handle} must sign in to cosmos again") from exc
+        raise AgentRefused(exc.status_code, str(exc.detail)) from exc
+    return agent_caller(db, settings, agent)
+
+
 @dataclass
 class AgentAuth:
     """An authenticated agent request: the agent, the token it used and the caller it acts as."""
@@ -281,15 +301,29 @@ OUTBOUND_TRANSPORT: httpx.BaseTransport | None = None
 """Replaces the network for `outbound_client` (tests set an `httpx.MockTransport`; never set in production)."""
 
 
-def outbound_client(settings: Settings, timeout: float, **kwargs: Any) -> httpx.Client:
+def outbound_client(settings: Settings, timeout: float, deadline: float, **kwargs: Any) -> httpx.Client:
     """A client for URLs an agent's owner chose (webhooks, model providers, OpenAI-compatible servers): it
     connects only to public addresses (checked when it connects, so DNS rebinding cannot reach a private one)
-    unless AGENT_PRIVATE_URLS allows the local network; no proxies from the environment; no redirects."""
+    unless AGENT_PRIVATE_URLS allows the local network; no proxies from the environment; no redirects.
+
+    Every connection ends by `deadline` (time.monotonic), however slowly the server sends its answer:
+    httpx's own `timeout` applies to each read, so a server trickling a byte at a time would hold the worker
+    forever. Callers also cap how much of an answer they read."""
     if OUTBOUND_TRANSPORT is not None:
         kwargs["transport"] = OUTBOUND_TRANSPORT
-    elif not settings.agent_private_urls:
-        kwargs["transport"] = guarded_transport()
+    elif settings.agent_private_urls:
+        kwargs["transport"] = deadline_transport(deadline)
+    else:
+        kwargs["transport"] = guarded_transport(deadline=deadline)
     return httpx.Client(timeout=timeout, trust_env=False, follow_redirects=False, **kwargs)
+
+
+def https_problem(settings: Settings, url: str) -> str | None:
+    """Why `url` (a webhook or model server an owner chose) may not be used: plain http, unless
+    AGENT_PRIVATE_URLS allows servers on the local network, which often have no TLS."""
+    if url.startswith("http://") and not settings.agent_private_urls:
+        return "use https (http is only for COSMOS_AGENT_PRIVATE_URLS servers)"
+    return None
 
 
 # --- shapes ---------------------------------------------------------------------------------
