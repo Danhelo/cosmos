@@ -87,6 +87,7 @@ def test_site_admins_create_projects(admin_client: TestClient, uploader_client: 
             "repo_admins_are_admins": False,
             "default_branch": None,
             "grid": None,
+            "agents": {"on_run_ready": None},
         },
         "quota_bytes": None,
         "effective_quota_bytes": 20 * 1024**3,
@@ -150,6 +151,7 @@ def test_project_settings(new_client, admin_client: TestClient):
         "repo_admins_are_admins": True,
         "default_branch": None,
         "grid": None,
+        "agents": {"on_run_ready": None},
     }
     typo = boss.patch("/api/projects/default", json={"settings": {"repo_rol": "viewer"}})
     assert typo.status_code == 422 and "repo_rol" in typo.json()["detail"]

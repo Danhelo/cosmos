@@ -8,6 +8,7 @@ answered in time (`mentions.expire_overdue`). A finished mention cannot change a
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from fastapi import HTTPException
@@ -29,7 +30,7 @@ from cosmos.api import comments as comments_api
 from cosmos.api.shapes import comment_author
 from cosmos.config import Settings
 from cosmos.models import Agent, AgentProgress, Comment, Mention, Run
-from cosmos.scan import scan_text
+from cosmos.scan import SECRET_PATTERNS, scan_text
 
 INBOX_STATUSES = ("pending", "delivered")
 """What the inbox hands out: mentions nobody started on (a `working` one is the agent's own business)."""
@@ -39,6 +40,9 @@ HISTORY_CHARS = 2000
 MAX_PROGRESS = 200
 MAX_REPLY = 8000
 MAX_NOTE = 500
+_REFUSAL = re.compile(r"\(pattern (?:" + "|".join(re.escape(label) for label in SECRET_PATTERNS) + r")\)")
+"""A refusal's "(pattern ghp_)": a runner that refused a reply itself says so in its note, and the label
+alone (one of the scanner's own, nothing more) is not a secret."""
 
 
 # --- inbox items ----------------------------------------------------------------------------
@@ -220,6 +224,8 @@ def reply(
     comment = mention.comment
     if comment.deleted_at is not None:
         return _fail_and_raise(db, mention, 409, "not answered: the comment was deleted")
+    if model_label is not None and model_label.strip():  # shown on this reply already
+        agent.model_label = model_label.strip()[:100]
     try:
         posted = comments_api.add_comment(
             db,
@@ -241,8 +247,6 @@ def reply(
             return _fail_and_raise(db, mention, exc.status_code, f"couldn't post: {exc.detail}")
         raise
     mention.status, mention.answered_comment_id = "answered", posted["id"]
-    if model_label is not None and model_label.strip():
-        agent.model_label = model_label.strip()[:100]
     record_usage(db, agent.id, replies=1)
     if comment.author_id is not None:
         notify(
@@ -278,7 +282,7 @@ def finish(db: Session, agent: Agent, mention_id: int, status: str, note: str | 
     text = " ".join((note or "").split())[:MAX_NOTE] or None
     if status == "failed" and not text:
         raise HTTPException(422, "note: say why the mention could not be answered")
-    if text is not None and (label := scan_text(text)) is not None:
+    if text is not None and (label := scan_text(_REFUSAL.sub("", text))) is not None:
         raise HTTPException(422, f"note refused: it looked like it contained a secret (pattern {label})")
     mention = open_mention(db, agent, mention_id)
     mention.status, mention.note = status, text

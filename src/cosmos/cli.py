@@ -1,7 +1,7 @@
 """`cosmos` command line: upload runs to a cosmos server, and run/administer the server itself.
 
-`upload`, `import-drive` and `login` are plain HTTP clients and never import server modules; the server
-commands import them lazily so the client works from a minimal install.
+`upload`, `import-drive`, `login` and `agent run` are plain HTTP clients and never import server modules;
+the server commands import them lazily so the client works from a minimal install.
 """
 
 from __future__ import annotations
@@ -652,6 +652,154 @@ def login(
 ) -> None:
     """Store the server URL, an API token and a default project in ~/.config/cosmos/config.json (0600)."""
     _run(do_login, url, token, project)
+
+
+# --- agent run (the bridge runner, cosmos.agents.bridge) ------------------------------------
+
+agent_app = typer.Typer(
+    name="agent",
+    help="Run an agent of a project on this machine: it answers the agent's @-mentions.",
+    no_args_is_help=True,
+)
+app.add_typer(agent_app)
+
+
+def do_agent_run(
+    handle: str,
+    command: list[str],
+    *,
+    url: str | None,
+    token: str | None,
+    acp: bool,
+    exec_: bool,
+    template: str | None,
+    model_label: str | None,
+    timeout: float,
+    max_per_hour: int,
+    concurrency: int,
+    once: bool,
+    client: httpx.Client | None = None,
+) -> int:
+    """Run the bridge (`cosmos agent run`); returns how many mentions it answered (with --once)."""
+    import signal
+    import threading
+
+    from cosmos.agents.bridge import Bridge, BridgeError, make_runner_factory
+    from cosmos.agents.prompt import TEMPLATES
+
+    url = (url or os.environ.get("COSMOS_URL") or load_config().get("url") or "").rstrip("/")
+    token = (token or os.environ.get("COSMOS_AGENT_TOKEN") or "").strip()
+    if not url:
+        _fail("no server URL: pass --url, set COSMOS_URL or run `cosmos login --url URL`")
+    if not token:
+        _fail("no agent token: pass --token or set COSMOS_AGENT_TOKEN (the Agents page shows it once)")
+    if not token.startswith("cosa_"):
+        _fail("that is not an agent token (cosa_...): make one on the project's Agents page")
+    if template is not None and template not in TEMPLATES:
+        _fail(f"--template must be one of {', '.join(TEMPLATES)}")
+    stop = threading.Event()
+    try:
+        make_runner = make_runner_factory(command, acp=acp, exec_=exec_, url=url)
+        own = client is None
+        client = client or httpx.Client(
+            base_url=url,
+            headers={"Authorization": f"Bearer {token}", "User-Agent": "cosmos-agent-run"},
+            timeout=TIMEOUT,
+            follow_redirects=False,
+        )
+        bridge = Bridge(
+            client,
+            make_runner,
+            handle=handle,
+            token=token,
+            template=template,
+            model_label=model_label,
+            concurrency=concurrency,
+            timeout=timeout,
+            max_per_hour=max_per_hour,
+            say=typer.echo,
+            stop=stop,
+        )
+        try:
+            if once:
+                outcomes = bridge.run_once()
+                return sum(1 for o in outcomes if o.status == "answered")
+            if threading.current_thread() is threading.main_thread():
+                for sig in (signal.SIGTERM, signal.SIGINT):
+                    signal.signal(sig, lambda *_: stop.set())
+            bridge.serve()
+            return 0
+        finally:
+            if own:
+                client.close()
+    except BridgeError as exc:
+        _fail(str(exc))
+    except httpx.HTTPError as exc:
+        _fail(f"cannot reach {url}: {exc.__class__.__name__}")
+
+
+@agent_app.command("run")
+def agent_run(
+    command: Annotated[
+        list[str],
+        typer.Argument(
+            help="The agent's command, after --: claude, codex, gemini, or any command with --acp or --exec."
+        ),
+    ],
+    agent: Annotated[str, typer.Option("--agent", help="The agent's handle (the token must be its own).")],
+    url: UrlOpt = None,
+    token: Annotated[
+        str | None,
+        typer.Option(
+            "--token", help="Agent token cosa_... (default: COSMOS_AGENT_TOKEN).", show_default=False
+        ),
+    ] = None,
+    acp: Annotated[bool, typer.Option("--acp", help="Speak the Agent Client Protocol over stdio.")] = False,
+    exec_: Annotated[
+        bool,
+        typer.Option(
+            "--exec", help="Run the command with the mention JSON on stdin; its stdout is the reply."
+        ),
+    ] = False,
+    template: Annotated[
+        str | None, typer.Option("--template", help="Instructions to add: triage, explain, diff or judge.")
+    ] = None,
+    model_label: Annotated[
+        str | None, typer.Option("--model-label", help='Shown on the replies, e.g. "Codex · gpt-5".')
+    ] = None,
+    timeout: Annotated[float, typer.Option("--timeout", help="Seconds one answer may take.", min=1)] = 600.0,
+    max_per_hour: Annotated[
+        int, typer.Option("--max-per-hour", help="Answers an hour, at most.", min=1)
+    ] = 20,
+    concurrency: Annotated[
+        int, typer.Option("--concurrency", help="Mentions answered at the same time.", min=1, max=16)
+    ] = 1,
+    once: Annotated[bool, typer.Option("--once", help="Answer the mentions waiting now, then exit.")] = False,
+) -> None:
+    """Answer an agent's @-mentions with a local agent CLI, using its own login.
+
+    \b
+    cosmos agent run --agent codex-dan -- codex
+    cosmos agent run --agent claude-dan -- claude
+    cosmos agent run --agent gem -- gemini
+    cosmos agent run --agent mine --acp -- my-acp-agent --stdio
+    cosmos agent run --agent script --exec -- ./answer.sh
+    """
+    _run(
+        do_agent_run,
+        agent,
+        command,
+        url=url,
+        token=token,
+        acp=acp,
+        exec_=exec_,
+        template=template,
+        model_label=model_label,
+        timeout=timeout,
+        max_per_hour=max_per_hour,
+        concurrency=concurrency,
+        once=once,
+    )
 
 
 # --- server commands (lazy imports) ---------------------------------------------------------

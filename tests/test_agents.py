@@ -1,0 +1,797 @@
+"""Agents in threads (docs/specs/05-agents.md): the agents API, mentions and their loop guards, the inbox over
+REST, Server-Sent Events and MCP, webhook pushes, auto-triage, notifications and project isolation.
+
+The hosted runner is tested in test_hosted.py, the bridge (`cosmos agent run`) in test_bridge.py.
+"""
+
+from __future__ import annotations
+
+import json
+import time
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass
+from datetime import timedelta
+from pathlib import Path
+from typing import Any
+
+import anyio
+import httpx
+import pytest
+from conftest import bearer, dev_login, project_id
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from mcp import ClientSession, types
+from mcp.client.streamable_http import streamable_http_client
+from sqlalchemy import select, update
+from sqlalchemy.orm import Session
+
+from cosmos.agents import jobs as agent_jobs
+from cosmos.agents import mentions, notify, service, webhooks
+from cosmos.api import agents as agents_api
+from cosmos.auth import decrypt_token, utcnow
+from cosmos.config import Settings
+from cosmos.mcp import registry
+from cosmos.models import Agent, AgentKey, Comment, Job, Mention, ProjectMember, Run, User
+from cosmos.scan import scan_text
+from cosmos.worker import run_worker
+
+FIXTURES = Path(__file__).parent / "fixtures"
+
+
+@dataclass
+class Team:
+    """The first project ("default") with a run, and a second project ("beta") with its own."""
+
+    app: FastAPI
+    settings: Settings
+    db: Session
+    uli: TestClient  # uploader: makes and owns agents
+    vera: TestClient  # viewer
+    pat: TestClient  # admin of the first project
+    bob: TestClient  # uploader of beta only
+    run: str
+    beta_run: str
+    clients: list[TestClient]
+
+    def agent_client(self, token: str) -> TestClient:
+        client = TestClient(self.app, headers=bearer(token))
+        self.clients.append(client)
+        return client
+
+    def make_agent(
+        self, handle: str, runner: str = "bridge", owner: TestClient | None = None, **fields: Any
+    ) -> tuple[dict[str, Any], str | None]:
+        response = (owner or self.uli).post(
+            "/api/projects/default/agents", json={"handle": handle, "runner": runner, **fields}
+        )
+        assert response.status_code == 201, response.text
+        return response.json()["agent"], response.json()["token"]
+
+    def comment(
+        self, client: TestClient, body: str, target: tuple[str, str] | None = None, **extra: Any
+    ) -> dict[str, Any]:
+        target_type, target_id = target or ("run", self.run)
+        response = client.post(
+            "/api/comments", json={"target_type": target_type, "target_id": target_id, "body": body, **extra}
+        )
+        assert response.status_code == 201, response.text
+        return response.json()
+
+    def mention(self, mention_id: int) -> Mention:
+        self.db.expire_all()
+        found = self.db.get(Mention, mention_id)
+        assert found is not None
+        return found
+
+
+def bare_run(db: Session, slug: str, project: str | None = None) -> str:
+    """A ready run with no samples (comments only need the run)."""
+    db.add(Run(slug=slug, project_id=project_id(db, project), status="ready", name=slug))
+    db.commit()
+    return slug
+
+
+@pytest.fixture
+def team(
+    app: FastAPI, settings: Settings, db: Session, new_client: Callable[..., TestClient]
+) -> Iterator[Team]:
+    admin = new_client("ada", "admin")
+    assert admin.post("/api/projects", json={"slug": "beta", "name": "Beta"}).status_code == 201
+    team = Team(
+        app=app,
+        settings=settings,
+        db=db,
+        uli=new_client("uli", "uploader"),
+        vera=new_client("vera", "viewer"),
+        pat=new_client("pat", "admin", "default"),
+        bob=new_client("bob", "uploader", "beta"),
+        run=bare_run(db, "run-a"),
+        beta_run=bare_run(db, "run-b", "beta"),
+        clients=[],
+    )
+    yield team
+    for client in team.clients:
+        client.close()
+
+
+@pytest.fixture
+def told() -> Iterator[list[notify.Notification]]:
+    """The notifications sent during the test."""
+    seen: list[notify.Notification] = []
+    notify.set_notifier(lambda db, n: seen.append(n))
+    yield seen
+    notify.set_notifier(None)
+
+
+# --- parsing --------------------------------------------------------------------------------
+
+
+def test_parse_finds_handles_with_code_point_ranges():
+    body = "🙂 @Codex-Dan, cc @vera. mail a@b.com, path ./x/@y, @@double, @-dash, end @triage"
+    found = mentions.parse(body)
+    assert [h for h, _, _ in found] == ["codex-dan", "vera", "triage"]
+    for handle, start, end in found:
+        assert body[start:end].lower() == f"@{handle}"
+    assert found[0][1] == 2  # code points: the emoji is one
+
+
+# --- the agents API -------------------------------------------------------------------------
+
+
+def test_create_list_and_status(team: Team):
+    agent, token = team.make_agent("codex-uli", model_label="Codex · gpt-5", description="answers questions")
+    assert token is not None and token.startswith("cosa_") and scan_text(token) == "cosa_"
+    assert agent["owner"]["login"] == "uli" and agent["runner"] == "bridge" and agent["status"] == "offline"
+    assert agent["is_owner"] and agent["can_edit"] and len(agent["tokens"]) == 1
+    assert token not in json.dumps(agent)
+    hosted, none = team.make_agent("triage", runner="hosted")
+    assert none is None and hosted["status"] == "offline" and hosted["key"] is None
+
+    listed = team.vera.get("/api/projects/default/agents").json()["items"]
+    assert [a["handle"] for a in listed] == ["codex-uli", "triage"]
+    assert not listed[0]["can_edit"] and "webhook_url" not in listed[0]["settings"]
+    assert team.agent_client(token).get("/api/agent/me").status_code == 200
+    seen = team.vera.get("/api/projects/default/agents/codex-uli").json()
+    assert seen["status"] == "online" and "tokens" not in seen
+
+    refused = team.vera.post("/api/projects/default/agents", json={"handle": "mine", "runner": "bridge"})
+    assert refused.status_code == 403
+    assert team.bob.get("/api/projects/default/agents").status_code == 404
+    assert team.bob.get("/api/projects/default/agents/codex-uli").status_code == 404
+
+
+@pytest.mark.parametrize(
+    ("handle", "status", "detail"),
+    [
+        ("x", 422, "2 to 31"),
+        ("Bad_Handle", 422, "2 to 31"),
+        ("cosmos", 422, "reserved"),
+        ("vera", 422, "GitHub login of a member"),
+        ("taken", 409, "taken"),
+    ],
+)
+def test_handles(team: Team, handle: str, status: int, detail: str):
+    team.make_agent("taken")
+    response = team.uli.post("/api/projects/default/agents", json={"handle": handle, "runner": "bridge"})
+    assert response.status_code == status and detail in response.json()["detail"]
+
+
+def test_edit_and_disable_are_for_owners_and_project_admins(team: Team, told):
+    _, token = team.make_agent("helper")
+    assert token is not None
+    edit = {"description": "new"}
+    assert team.vera.patch("/api/projects/default/agents/helper", json=edit).status_code == 403
+    assert team.pat.patch("/api/projects/default/agents/helper", json=edit).status_code == 200
+    mention_id = team.comment(team.vera, "@helper hi")["mention_states"][0]["id"]
+
+    assert team.pat.delete("/api/projects/default/agents/helper").status_code == 204
+    me = team.agent_client(token).get("/api/agent/me")
+    assert me.status_code == 403 and "disabled" in me.json()["detail"]
+    assert team.mention(mention_id).status == "expired"
+    assert team.mention(mention_id).note == "@helper was disabled"
+    refused = team.vera.post(
+        "/api/comments", json={"target_type": "run", "target_id": team.run, "body": "@helper again?"}
+    )
+    assert refused.status_code == 422 and "disabled" in refused.json()["detail"]
+
+    back = team.uli.patch("/api/projects/default/agents/helper", json={"disabled": False})
+    assert back.status_code == 200 and back.json()["status"] == "offline"
+    assert team.agent_client(token).get("/api/agent/me").status_code == 200
+
+
+def test_tokens_new_and_revoked(team: Team):
+    _, first = team.make_agent("helper")
+    assert first is not None
+    assert team.pat.post("/api/projects/default/agents/helper/tokens").status_code == 403
+    made = team.uli.post("/api/projects/default/agents/helper/tokens")
+    assert made.status_code == 201
+    second = made.json()["token"]
+    for token in (first, second):
+        assert team.agent_client(token).get("/api/agent/me").status_code == 200
+    tokens = team.uli.get("/api/projects/default/agents/helper").json()["tokens"]
+    assert {t["prefix"] for t in tokens} == {first.split("_")[1], second.split("_")[1]}
+    old = next(t for t in tokens if t["prefix"] == first.split("_")[1])
+    assert team.uli.delete(f"/api/projects/default/agents/helper/tokens/{old['id']}").status_code == 204
+    assert team.agent_client(first).get("/api/agent/me").status_code == 401
+    assert team.agent_client(second).get("/api/agent/me").status_code == 200
+    # an agent token is for /api/agent and /mcp only
+    assert team.agent_client(second).get("/api/runs").status_code == 401
+
+
+def test_hosted_key_is_write_only(team: Team):
+    team.make_agent("triage", runner="hosted")
+    key = "sk-ant-api03-" + "k" * 40
+    body = {"provider": "anthropic", "model": "claude-sonnet-4-5", "api_key": key}
+    assert team.pat.put("/api/projects/default/agents/triage/key", json=body).status_code == 403
+    response = team.uli.put("/api/projects/default/agents/triage/key", json=body)
+    assert response.status_code == 200
+    assert response.json()["key"]["provider"] == "anthropic" and response.json()["status"] == "online"
+    assert response.json()["model_label"] == "claude-sonnet-4-5"
+    for client in (team.uli, team.vera, team.pat):
+        for path in ("/api/projects/default/agents", "/api/projects/default/agents/triage"):
+            assert key not in client.get(path).text
+    row = team.db.get(AgentKey, team.db.scalar(select(Agent.id).where(Agent.handle == "triage")))
+    assert row is not None and key not in row.key_enc
+    assert decrypt_token(team.settings, row.key_enc) == key
+
+    compatible = {**body, "provider": "openai_compatible"}
+    no_url = team.uli.put("/api/projects/default/agents/triage/key", json=compatible)
+    assert no_url.status_code == 422 and "base_url" in no_url.json()["detail"]
+    plain = {**compatible, "base_url": "http://llm.internal:8000/v1"}
+    assert team.uli.put("/api/projects/default/agents/triage/key", json=plain).status_code == 422
+    good = {**compatible, "base_url": "https://llm.example.com/v1/"}
+    stored = team.uli.put("/api/projects/default/agents/triage/key", json=good)
+    assert stored.status_code == 200 and stored.json()["key"]["base_url"] == "https://llm.example.com/v1"
+
+    team.make_agent("bridged")
+    refused = team.uli.put("/api/projects/default/agents/bridged/key", json=body)
+    assert refused.status_code == 422 and "not a hosted agent" in refused.json()["detail"]
+    assert team.uli.delete("/api/projects/default/agents/triage/key").status_code == 204
+    assert team.uli.get("/api/projects/default/agents/triage").json()["status"] == "offline"
+
+
+def test_settings_are_validated_and_the_webhook_secret_shown_once(team: Team):
+    team.make_agent("helper")
+    for bad in (
+        {"colour": "red"},
+        {"max_pending": 0},
+        {"daily_tokens": 10},
+        {"webhook_url": "ftp://example.org/hook"},
+        {"instructions": "use ghp_" + "a" * 36},
+    ):
+        response = team.uli.patch("/api/projects/default/agents/helper", json={"settings": bad})
+        assert response.status_code == 422, bad
+    hook = {"webhook_url": "https://hooks.example.org/cosmos", "max_pending": 2}
+    response = team.uli.patch("/api/projects/default/agents/helper", json={"settings": hook})
+    assert response.status_code == 200
+    secret = response.json()["webhook_secret"]
+    assert secret.startswith("cosw_") and scan_text(secret) == "cosw_"
+    again = team.uli.patch("/api/projects/default/agents/helper", json={"settings": {"max_pending": 3}})
+    assert "webhook_secret" not in again.json() and again.json()["settings"]["max_pending"] == 3
+    assert again.json()["settings"]["webhook_url"] == hook["webhook_url"]
+    assert "webhook_url" not in team.vera.get("/api/projects/default/agents/helper").json()["settings"]
+    rotated = team.uli.post("/api/projects/default/agents/helper/webhook-secret")
+    assert rotated.status_code == 200 and rotated.json()["webhook_secret"] != secret
+
+
+# --- mentions -------------------------------------------------------------------------------
+
+
+def test_mentions_become_chips_inbox_items_and_notifications(team: Team, told):
+    team.make_agent("triage-bot")
+    body = "@triage-bot look at this, cc @vera and @nobody (and me, @uli)"
+    comment = team.comment(team.uli, body)
+    kinds = [(m["kind"], m["handle"]) for m in comment["mentions"]]
+    assert kinds == [("agent", "triage-bot"), ("user", "vera"), ("user", "uli")]
+    for m in comment["mentions"]:
+        assert body[m["start"] : m["end"]] == f"@{m['handle']}"
+    assert [s["handle"] for s in comment["mention_states"]] == ["triage-bot"]
+    assert comment["mention_states"][0]["status"] == "pending"
+    # people are told, not the author; nobody stays text
+    assert [(n.kind, n.text) for n in told] == [("mention", f"uli mentioned you on run {team.run}")]
+    vera = team.db.scalar(select(User).where(User.login == "vera"))
+    assert vera is not None and told[0].user_id == vera.id and told[0].url.endswith(f"/runs/{team.run}")
+    listed = team.vera.get("/api/comments", params={"run": team.run}).json()["items"]
+    assert listed[0]["mention_states"][0]["status"] == "pending"
+    # the client's own mentions are never trusted
+    forged = team.comment(
+        team.vera,
+        "no handles here",
+        mentions=[{"kind": "agent", "id": 1, "handle": "triage-bot", "start": 0, "end": 3}],
+    )
+    assert forged["mentions"] == [] and forged["mention_states"] == []
+    # an edit wakes nobody new and keeps the old mentions at their new places
+    edited = team.uli.patch(f"/api/comments/{comment['id']}", json={"body": "now @vera and @triage-bot"})
+    assert {m["handle"] for m in edited.json()["mentions"]} == {"vera", "triage-bot"}
+    assert len(team.db.scalars(select(Mention)).all()) == 1
+
+
+def _reply(team: Team, token: str, body: str) -> dict[str, Any]:
+    client = team.agent_client(token)
+    items = client.get("/api/agent/inbox").json()["items"]
+    assert len(items) == 1, items
+    response = client.post(f"/api/agent/mentions/{items[0]['id']}/reply", json={"body": body})
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+def test_agents_never_wake_themselves_and_chains_stop_at_depth_three(team: Team):
+    tokens = {}
+    for handle in ("a1", "a2", "a3", "a4"):
+        _, tokens[handle] = team.make_agent(handle)
+    team.comment(team.vera, "@a1 start")
+    first = _reply(team, tokens["a1"], "ask @a2, not me (@a1)")
+    assert [m["handle"] for m in first["mentions"]] == ["a2"]
+    assert first["author"]["kind"] == "agent" and first["author"]["handle"] == "a1"
+    second = _reply(team, tokens["a2"], "@a3 your turn")
+    third = _reply(team, tokens["a3"], "@a4 and yours")
+    assert [m["handle"] for m in second["mentions"]] == ["a3"]
+    assert third["mentions"] == []  # the 4th link stays text
+    rows = {m.agent.handle: m for m in team.db.scalars(select(Mention))}
+    assert [rows[h].depth for h in ("a1", "a2", "a3", "a4")] == [1, 2, 3, 4]
+    assert rows["a4"].status == "expired" and "depth 3" in rows["a4"].note
+    assert team.agent_client(tokens["a4"]).get("/api/agent/inbox").json()["items"] == []
+    states = team.vera.get("/api/comments", params={"run": team.run}).json()["items"]
+    last = next(c for c in states if c["id"] == third["id"])
+    assert last["mention_states"][0]["status"] == "expired"
+
+
+def test_a_thread_takes_twenty_agent_comments_an_hour(team: Team):
+    _, token = team.make_agent("chatty", settings={"max_pending": 3})
+    assert token is not None
+    early = team.comment(team.vera, "@chatty first")["mention_states"][0]["id"]
+    agent_id = team.db.scalar(select(Agent.id).where(Agent.handle == "chatty"))
+    pid = project_id(team.db)
+    run_id = team.db.scalar(select(Run.id).where(Run.slug == team.run))
+    for i in range(mentions.THREAD_AGENT_COMMENTS_PER_HOUR):
+        team.db.add(
+            Comment(
+                project_id=pid,
+                author_agent_id=agent_id,
+                target_type="run",
+                target_id=team.run,
+                run_id=run_id,
+                body=f"note {i}",
+            )
+        )
+    team.db.commit()
+    comment = team.comment(team.vera, "@chatty again?")
+    state = comment["mention_states"][0]
+    assert state["status"] == "expired" and "20 agent comments" in state["note"]
+    # the agent's own comments there are refused, and the mention it was answering fails
+    agent = team.agent_client(token)
+    refused = agent.post(f"/api/agent/mentions/{early}/reply", json={"body": "one more"})
+    assert refused.status_code == 429
+    assert team.mention(early).status == "failed" and team.mention(early).note.startswith("couldn't post")
+    # elsewhere the agent still answers
+    team.comment(team.vera, "@chatty here?", target=("run", bare_run(team.db, "run-c")))
+    items = agent.get("/api/agent/inbox").json()["items"]
+    assert [i["thread"]["target_id"] for i in items] == ["run-c"]
+
+
+def test_more_open_mentions_than_max_pending_expire(team: Team):
+    team.make_agent("slow", settings={"max_pending": 1})
+    first = team.comment(team.vera, "@slow one")["mention_states"][0]
+    second = team.comment(team.vera, "@slow two")["mention_states"][0]
+    assert first["status"] == "pending"
+    assert second["status"] == "expired" and "1 open mentions" in second["note"]
+
+
+def test_unanswered_mentions_expire(team: Team):
+    _, token = team.make_agent("sleepy")
+    assert token is not None
+    state = team.comment(team.vera, "@sleepy wake up")["mention_states"][0]
+    hours = team.settings.agent_mention_hours
+    team.db.execute(update(Mention).values(created_at=utcnow() - timedelta(hours=hours, minutes=1)))
+    team.db.commit()
+    assert team.agent_client(token).get("/api/agent/inbox").json()["items"] == []
+    row = team.mention(state["id"])
+    assert row.status == "expired" and row.note == f"no answer within {hours} hours"
+    # the worker's sweep expires every agent's, not only those of agents that look
+    other = team.comment(team.vera, "@sleepy again")["mention_states"][0]
+    team.db.execute(
+        update(Mention).where(Mention.id == other["id"]).values(created_at=utcnow() - timedelta(days=2))
+    )
+    team.db.commit()
+    assert agent_jobs.sweep(team.db, team.settings) == 1
+    assert team.mention(other["id"]).status == "expired"
+
+
+# --- the inbox over REST ----------------------------------------------------------------------
+
+
+def test_inbox_progress_reply_and_the_agent_badge(team: Team, told):
+    _, token = team.make_agent("codex-uli", model_label="Codex")
+    _, other = team.make_agent("other")
+    assert token is not None and other is not None
+    earlier = team.comment(team.uli, "the rollback in branch-1 was refused")
+    asked = team.comment(team.vera, "@codex-uli why was it refused?")
+    told.clear()
+    agent = team.agent_client(token)
+    item = agent.get("/api/agent/inbox").json()["items"][0]
+    assert item["status"] == "delivered" and item["depth"] == 1
+    assert item["comment"]["body"] == "@codex-uli why was it refused?"
+    assert item["comment"]["author"]["login"] == "vera"
+    assert item["thread"] == {
+        "target_type": "run",
+        "target_id": team.run,
+        "url": f"http://testserver/runs/{team.run}",
+        "project": "default",
+    }
+    assert (item["run"], item["sample"], item["branch"], item["seq"]) == (team.run, None, None, None)
+    assert item["from"] == {"kind": "user", "login": "vera"}
+    assert [h["body"] for h in item["history"]] == [earlier["body"]]
+    # a delivered mention stays in the inbox until it is answered
+    assert [i["id"] for i in agent.get("/api/agent/inbox").json()["items"]] == [item["id"]]
+    mention = item["id"]
+    assert (
+        team.agent_client(other).post(f"/api/agent/mentions/{mention}/reply", json={"body": "x"}).status_code
+        == 404
+    )
+
+    progress = agent.post(f"/api/agent/mentions/{mention}/progress", json={"text": "Reading the branch diff"})
+    assert progress.status_code == 200 and progress.json()["status"] == "working"
+    states = team.vera.get("/api/comments", params={"run": team.run}).json()["items"][1]["mention_states"]
+    assert states[0]["status"] == "working" and states[0]["progress"] == "Reading the branch diff"
+    assert agent.get("/api/agent/inbox").json()["items"] == []  # working: the agent's own business
+
+    reply = agent.post(
+        f"/api/agent/mentions/{mention}/reply",
+        json={"body": "Because the op was off-seat.", "model_label": "Codex · gpt-5", "via": "Codex CLI"},
+    )
+    assert reply.status_code == 201
+    posted = reply.json()
+    assert posted["parent_id"] == asked["id"] and posted["via"] == "Codex CLI"
+    assert posted["author"] == {
+        "kind": "agent",
+        "login": "codex-uli",
+        "avatar_url": None,
+        "handle": "codex-uli",
+        "display_name": "codex-uli",
+        "model_label": "Codex · gpt-5",
+        "runner": "bridge",
+        "owner": "uli",
+        "disabled": False,
+    }
+    row = team.mention(mention)
+    assert row.status == "answered" and row.answered_comment_id == posted["id"]
+    assert [(n.kind, n.extra["mention_id"]) for n in told] == [("agent_reply", mention)]
+    assert told[0].text == f"@codex-uli answered you on run {team.run}"
+    again = agent.post(f"/api/agent/mentions/{mention}/reply", json={"body": "twice"})
+    assert again.status_code == 409
+    usage = team.uli.get("/api/projects/default/agents/codex-uli").json()["usage_today"]
+    assert usage["replies"] == 1
+
+
+def test_ack_fail_and_a_reply_with_a_secret(team: Team):
+    _, token = team.make_agent("helper")
+    assert token is not None
+    agent = team.agent_client(token)
+    ids = [team.comment(team.vera, f"@helper question {i}")["mention_states"][0]["id"] for i in range(3)]
+    agent.get("/api/agent/inbox")
+    assert agent.post(f"/api/agent/mentions/{ids[0]}/ack", json={"note": "not for me"}).json() == {
+        "id": ids[0],
+        "status": "acked",
+        "note": "not for me",
+    }
+    assert agent.post(f"/api/agent/mentions/{ids[1]}/fail", json={}).status_code == 422
+    failed = agent.post(f"/api/agent/mentions/{ids[1]}/fail", json={"note": "the log is compacted"})
+    assert failed.json()["status"] == "failed"
+    secret = "here it is: ghp_" + "x" * 36
+    refused = agent.post(f"/api/agent/mentions/{ids[2]}/reply", json={"body": secret})
+    assert refused.status_code == 422
+    assert refused.json()["detail"] == "reply refused: it looked like it contained a secret (pattern ghp_)"
+    row = team.mention(ids[2])
+    assert row.status == "failed" and "ghp_" in row.note and "x" * 36 not in row.note
+    bodies = [c["body"] for c in team.vera.get("/api/comments", params={"run": team.run}).json()["items"]]
+    assert secret not in bodies
+    history = team.vera.get("/api/projects/default/mentions", params={"agent": "helper"}).json()
+    assert history["total"] == 3
+    assert [m["status"] for m in history["items"]] == ["failed", "failed", "acked"]
+    only = team.vera.get("/api/projects/default/mentions", params={"status": "acked"}).json()
+    assert [m["id"] for m in only["items"]] == [ids[0]]
+
+
+def test_long_poll_waits_for_a_mention(team: Team, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(agents_api, "POLL_SECONDS", 0.05)
+    _, token = team.make_agent("waiter")
+    assert token is not None
+    started = time.monotonic()
+    empty = team.agent_client(token).get("/api/agent/inbox", params={"wait": 1})
+    assert empty.json() == {"items": []} and time.monotonic() - started >= 1
+    team.comment(team.vera, "@waiter now")
+    assert len(team.agent_client(token).get("/api/agent/inbox", params={"wait": 5}).json()["items"]) == 1
+    assert team.agent_client(token).get("/api/agent/inbox", params={"wait": 61}).status_code == 422
+
+
+def test_whoami_and_an_owner_out_of_the_project(team: Team):
+    _, token = team.make_agent("helper")
+    assert token is not None
+    me = team.agent_client(token).get("/api/agent/me").json()
+    assert me["agent"]["handle"] == "helper" and me["owner"]["login"] == "uli"
+    assert me["project"] == {"slug": "default", "name": "default", "url": "http://testserver/p/default"}
+    assert me["mcp_url"] == "http://testserver/mcp"
+    assert {"inbox", "reply", "get_run", "post_comment"} <= set(me["tools"])
+    uli = team.db.scalar(select(User).where(User.login == "uli"))
+    team.db.execute(
+        ProjectMember.__table__.delete().where(ProjectMember.user_id == uli.id)  # type: ignore[union-attr]
+    )
+    team.db.commit()
+    refused = team.agent_client(token).get("/api/agent/me")
+    assert refused.status_code == 403 and "can no longer open" in refused.json()["detail"]
+
+
+# --- events ---------------------------------------------------------------------------------
+
+
+def _events(text: str) -> list[tuple[str, Any, str | None]]:
+    events = []
+    for block in text.split("\n\n"):
+        fields = dict(line.split(": ", 1) for line in block.splitlines() if ": " in line)
+        if "event" in fields:
+            events.append((fields["event"], json.loads(fields["data"]), fields.get("id")))
+    return events
+
+
+def test_events_deliver_mentions_and_resume(team: Team, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(agents_api, "POLL_SECONDS", 0.05)
+    monkeypatch.setattr(agents_api, "HEARTBEAT_SECONDS", 0.2)
+    monkeypatch.setattr(agents_api, "STREAM_SECONDS", 0.6)
+    _, token = team.make_agent("listener")
+    assert token is not None
+    ids = [team.comment(team.vera, f"@listener {i}")["mention_states"][0]["id"] for i in range(2)]
+    agent = team.agent_client(token)
+    response = agent.get("/api/agent/events")
+    assert response.headers["content-type"].startswith("text/event-stream")
+    assert response.headers["cache-control"] == "no-cache"
+    assert response.text.startswith("retry: 5000\n\n")
+    events = _events(response.text)
+    assert [(kind, event_id) for kind, _, event_id in events if kind == "mention"] == [
+        ("mention", str(ids[0])),
+        ("mention", str(ids[1])),
+    ]
+    assert events[0][1]["comment"]["body"] == "@listener 0"
+    assert "heartbeat" in [kind for kind, _, _ in events]
+    resumed = _events(agent.get("/api/agent/events", headers={"Last-Event-ID": str(ids[0])}).text)
+    assert [event_id for kind, _, event_id in resumed if kind == "mention"] == [str(ids[1])]
+    team.uli.delete("/api/projects/default/agents/listener")
+    assert agent.get("/api/agent/events").status_code == 403
+
+
+# --- MCP ------------------------------------------------------------------------------------
+
+
+def _mcp(app: FastAPI, token: str, script: Callable[[ClientSession], Any]) -> Any:
+    async def main() -> Any:
+        async with (
+            httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app),
+                base_url="http://testserver",
+                headers=bearer(token),
+                timeout=60,
+            ) as client,
+            streamable_http_client("http://testserver/mcp", http_client=client) as (read, write, _),
+            ClientSession(read, write) as session,
+        ):
+            await session.initialize()
+            return await script(session)
+
+    return anyio.run(main)
+
+
+def _result(result: types.CallToolResult) -> dict[str, Any]:
+    assert isinstance(result.content[0], types.TextContent)
+    if result.isError:
+        return {"tool_error": result.content[0].text}
+    return json.loads(result.content[0].text)
+
+
+def test_mcp_tools_with_an_agent_token(team: Team, make_token):
+    _, token = team.make_agent("mcp-agent")
+    assert token is not None
+    team.comment(team.vera, "@mcp-agent what do you see?")
+
+    async def script(session: ClientSession) -> dict[str, Any]:
+        tools = {t.name for t in (await session.list_tools()).tools}
+        out: dict[str, Any] = {"tools": tools}
+        out["whoami"] = _result(await session.call_tool("whoami", {}))
+        out["inbox"] = _result(await session.call_tool("inbox", {}))
+        mention = out["inbox"]["items"][0]["id"]
+        out["progress"] = _result(
+            await session.call_tool("progress", {"mention": mention, "text": "Looking"})
+        )
+        out["own_run"] = _result(await session.call_tool("get_run", {"run": team.run}))
+        out["beta_run"] = _result(await session.call_tool("get_run", {"run": team.beta_run}))
+        out["reply"] = _result(
+            await session.call_tool(
+                "reply", {"mention": mention, "body": "Nothing yet: the run has no samples."}
+            )
+        )
+        out["note"] = _result(
+            await session.call_tool(
+                "post_comment", {"target_type": "run", "target_id": team.run, "body": "fyi"}
+            )
+        )
+        return out
+
+    out = _mcp(team.app, token, script)
+    assert {"inbox", "progress", "reply", "ack", "fail", "whoami", "get_run", "post_comment"} <= out["tools"]
+    assert out["whoami"]["agent"]["handle"] == "mcp-agent"
+    assert out["progress"]["status"] == "working"
+    assert "tool_error" not in out["own_run"] and out["own_run"]["run"]["slug"] == team.run
+    assert "not found" in out["beta_run"]["tool_error"]
+    assert out["reply"]["comment"]["url"] == f"http://testserver/runs/{team.run}"
+    comments = team.vera.get("/api/comments", params={"run": team.run}).json()["items"]
+    authors = [(c["author"]["kind"], c["author"]["login"]) for c in comments]
+    assert authors == [("user", "vera"), ("agent", "mcp-agent"), ("agent", "mcp-agent")]
+    assert comments[1]["parent_id"] == comments[0]["id"] and comments[2]["parent_id"] is None
+
+    # people's connections never list the agents' tools, and cannot call them
+    uli = team.db.scalar(select(User).where(User.login == "uli"))
+    people = make_token(uli)
+
+    async def as_person(session: ClientSession) -> tuple[set[str], dict[str, Any]]:
+        tools = {t.name for t in (await session.list_tools()).tools}
+        return tools, _result(await session.call_tool("inbox", {}))
+
+    tools, refused = _mcp(team.app, people, as_person)
+    assert not tools & {t.name for t in registry.TOOLS.values() if t.scope == registry.AGENT}
+    assert "for agents" in refused["tool_error"]
+
+
+# --- webhooks -------------------------------------------------------------------------------
+
+
+def test_webhook_push_is_signed(team: Team, monkeypatch: pytest.MonkeyPatch):
+    sent: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(request)
+        return httpx.Response(204)
+
+    monkeypatch.setattr(service, "OUTBOUND_TRANSPORT", httpx.MockTransport(handler))
+    response = team.uli.post(
+        "/api/projects/default/agents",
+        json={
+            "handle": "hooked",
+            "runner": "external",
+            "settings": {"webhook_url": "https://hooks.example.org/x"},
+        },
+    )
+    secret = response.json()["webhook_secret"]
+    state = team.comment(team.vera, "@hooked ping")["mention_states"][0]
+    assert team.db.scalar(select(Job.kind).where(Job.mention_id == state["id"])) == mentions.AGENT_WEBHOOK
+    run_worker(team.settings, once=True)
+    assert len(sent) == 1
+    request = sent[0]
+    assert str(request.url) == "https://hooks.example.org/x"
+    assert json.loads(request.content) == {
+        "event": "mention",
+        "mention_id": state["id"],
+        "agent": "hooked",
+        "project": "default",
+    }
+    signature = request.headers[webhooks.SIGNATURE_HEADER]
+    assert signature.startswith("sha256=") and webhooks.verify(secret, request.content, signature)
+    assert not webhooks.verify("cosw_" + "0" * 40, request.content, signature)
+    assert secret not in request.content.decode() and secret not in str(request.headers)
+    assert team.mention(state["id"]).status == "pending"  # a push only says something is waiting
+
+
+def test_webhook_retries_three_times(team: Team, monkeypatch: pytest.MonkeyPatch):
+    answers = iter([500, 502, 503, 200])
+    calls: list[int] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(1)
+        return httpx.Response(next(answers))
+
+    monkeypatch.setattr(service, "OUTBOUND_TRANSPORT", httpx.MockTransport(handler))
+    team.make_agent("hooked", runner="external", settings={"webhook_url": "https://hooks.example.org/x"})
+    state = team.comment(team.vera, "@hooked ping")["mention_states"][0]
+    pauses: list[float] = []
+    assert webhooks.deliver(team.db, team.settings, state["id"], sleep=pauses.append) == "sent"
+    assert len(calls) == 4 and pauses == list(webhooks.RETRY_AFTER)
+
+    monkeypatch.setattr(service, "OUTBOUND_TRANSPORT", httpx.MockTransport(lambda r: httpx.Response(503)))
+    assert webhooks.deliver(team.db, team.settings, state["id"], sleep=lambda s: None) == "failed: HTTP 503"
+
+
+def test_webhooks_reach_only_public_addresses(team: Team):
+    """Without a test transport, the client refuses a private address before connecting."""
+    team.make_agent("hooked", runner="external", settings={"webhook_url": "https://127.0.0.1:9/x"})
+    state = team.comment(team.vera, "@hooked ping")["mention_states"][0]
+    outcome = webhooks.deliver(team.db, team.settings, state["id"], sleep=lambda s: None)
+    assert outcome.startswith("failed: ")
+
+
+# --- auto-triage ----------------------------------------------------------------------------
+
+
+def test_a_ready_run_wakes_the_triage_agent(team: Team, upload_run):
+    _, token = team.make_agent("triage")
+    assert token is not None
+    refused = team.pat.patch(
+        "/api/projects/default", json={"settings": {"agents": {"on_run_ready": "nobody"}}}
+    )
+    assert refused.status_code == 422
+    assert (
+        team.vera.patch(
+            "/api/projects/default", json={"settings": {"agents": {"on_run_ready": "triage"}}}
+        ).status_code
+        == 403
+    )
+    on = team.pat.patch("/api/projects/default", json={"settings": {"agents": {"on_run_ready": "triage"}}})
+    assert on.status_code == 200
+    slug = upload_run(team.uli, FIXTURES / "inspect", {"sha": "1234abc"})
+    run_worker(team.settings, once=True)
+    comments = team.vera.get("/api/comments", params={"run": slug}).json()["items"]
+    assert len(comments) == 1
+    system = comments[0]
+    assert system["author"] == {"kind": "system", "login": "cosmos", "avatar_url": None}
+    assert system["body"] == "New run ready. @triage please check it."
+    assert system["mention_states"][0]["handle"] == "triage"
+    items = team.agent_client(token).get("/api/agent/inbox").json()["items"]
+    assert items[0]["run"] == slug and items[0]["from"] == {"kind": "system", "login": "cosmos"}
+    # a reindex of a ready run does not ask again
+    team.uli.post(f"/api/runs/{slug}/reindex")
+    run_worker(team.settings, once=True)
+    assert len(team.vera.get("/api/comments", params={"run": slug}).json()["items"]) == 1
+
+
+# --- isolation ------------------------------------------------------------------------------
+
+
+def test_agents_stay_in_their_project(team: Team):
+    _, token = team.make_agent("alpha")
+    assert token is not None
+    beta = team.bob.post("/api/projects/beta/agents", json={"handle": "beta-bot", "runner": "bridge"})
+    assert beta.status_code == 201
+    beta_token = beta.json()["token"]
+    # handles resolve in the comment's project only
+    comment = team.comment(team.vera, "@beta-bot can you see this?")
+    assert comment["mentions"] == [] and comment["mention_states"] == []
+    team.comment(team.bob, "@alpha hello from beta", target=("run", team.beta_run))
+    assert team.agent_client(token).get("/api/agent/inbox").json()["items"] == []
+    assert team.agent_client(beta_token).get("/api/agent/inbox").json()["items"] == []
+    mention = team.comment(team.vera, "@alpha hi")["mention_states"][0]["id"]
+    assert (
+        team.agent_client(beta_token)
+        .post(f"/api/agent/mentions/{mention}/progress", json={"text": "x"})
+        .status_code
+        == 404
+    )
+    for path in ("agents", "agents/alpha", "mentions", "mentionables"):
+        assert team.bob.get(f"/api/projects/default/{path}").status_code == 404
+    assert team.vera.get("/api/projects/beta/agents").status_code == 404
+
+
+def test_mentionables_list_enabled_agents_then_members(team: Team):
+    team.make_agent("zeta", model_label="Gemini 2.5")
+    team.make_agent("gone")
+    team.uli.delete("/api/projects/default/agents/gone")
+    items = team.vera.get("/api/projects/default/mentionables").json()["items"]
+    assert items[0] == {
+        "kind": "agent",
+        "handle": "zeta",
+        "name": "zeta",
+        "avatar_url": None,
+        "model_label": "Gemini 2.5",
+        "owner": "uli",
+        "runner": "bridge",
+        "status": "offline",
+        "description": "",
+    }
+    assert [i["handle"] for i in items[1:]] == ["pat", "uli", "vera"]
+
+
+def test_mention_states_after_the_agent_answers(team: Team, db: Session):
+    """The comment list shows who answered: the answer's id, and no progress once finished."""
+    _, token = team.make_agent("fast")
+    assert token is not None
+    team.comment(team.vera, "@fast quick one")
+    reply = _reply(team, token, "done")
+    states = team.vera.get("/api/comments", params={"run": team.run}).json()["items"][0]["mention_states"]
+    assert states[0]["status"] == "answered" and states[0]["answer_id"] == reply["id"]
+    assert states[0]["progress"] is None
+    dev_login(team.vera, "vera", "viewer")  # still a viewer: reading needs nothing more
