@@ -1331,6 +1331,11 @@ This changes design.md's v1 "no public share links".
   - nothing else of the project: no project by slug, no runs list, search, interventions, members or users.
     A share-link visitor is a viewer of the link's project with no user, and `Caller.project_ids` is empty
     for them, so every list endpoint stays closed to them too.
+- Run health ([`v2: Run health`](#v2-run-health)) is shared as members see it: `RunDetail.health`,
+  `SampleDetail.health` and the summaries' `health` (levels, sample counts, flag counts and severities; a
+  branch link's sample health is the whole sample's). The comparison with a baseline is not: the baseline is
+  another run, which a link never reaches. There is no shared compare endpoint, and `GET
+  /api/runs/{slug}/compare` answers 404 when the caller's link does not reach the baseline it found.
 - `include_comments`: the shared comments endpoint answers 404 without it. Comments keep their authors'
   GitHub logins; `avatar_url` is null. `include_files`: the run's stored files (run links only: a `.eval`
   and the run's reports hold its other samples too, so a sample, branch or range link would reach past its
@@ -1370,7 +1375,9 @@ This changes design.md's v1 "no public share links".
   include_files}`. Spec 09 lists the first four; the rest is what the page needs to lay itself out without
   another call (`grid` is the project's run grid setting).
 - Everything outside the link's scope, and every endpoint above for a link that does not open, is a 404.
-  The token is not an API token (`Authorization: Bearer css_...` is a 401).
+  The token is not an API token or a session: `Authorization: Bearer css_...` is a 401 everywhere else,
+  `/mcp`, the OAuth consent, the health rules, feedback and every write included. The shared endpoints are
+  reads only.
 - Headers on `/api/shared/*` and `/s/*`: `X-Robots-Tag: noindex, nofollow`, `Referrer-Policy: no-referrer`,
   `Cache-Control: private, no-store` (they replace the route's own), with the usual CSP. Shared run files are
   framed like the private ones.
@@ -1403,7 +1410,10 @@ This changes design.md's v1 "no public share links".
   mode, read through `/api/shared/<token>/...`: no comment box, no pin, share, interventions or search links;
   the transcript's comments (with `include_comments`) read-only; tabs a branch link does not reach are
   hidden. A link that would leave the shared scope (another run, the project, a sample of another run, a
-  branch a branch link does not reach) is plain text. A path outside the scope says "This page is not part of
+  branch a branch link does not reach) is plain text. The run's Health panel and the sample's Health block
+  are shown without "Compare with baseline", "Rules" or the interventions page (a sample's flagged ops are
+  listed as far as the link reads them), and a shared page has no Feedback button (nor collects errors for
+  one). A path outside the scope says "This page is not part of
   the shared link."; a link that does not open says "This link is no longer available."
 - Mock mode serves `/s/css_demo0001_0123456789abcdefghijklmnopqrstuv` (the rich sample with comments) and the
   share-link endpoints.

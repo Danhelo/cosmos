@@ -508,6 +508,9 @@ now starts with its literal and is searched separately (0.16 s for the mockrun's
   (through a proxy that appends to it, or directly when uvicorn is reachable), so the limit slows casual
   scraping, not a determined client. Tokens are 32 random characters, so guessing one is not the threat the
   limit guards against.
+- Share links (v2): opening a shared run or sample can recompute its stale health (`ensure_health`, as a
+  member's read does). That writes derived health only, never what the visitor sends, and is rate-limited per
+  IP like every shared request.
 - Share links (v2): the link's token is in the page's URL (`/s/<token>/...`), so it is in the visitor's
   browser history and in a reverse proxy's access log (cosmos's own logs blank it). `Referrer-Policy:
   no-referrer` keeps it out of requests to other sites.
