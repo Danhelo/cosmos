@@ -147,7 +147,17 @@ What the kit adds for pages:
   labelled by its `data-label`.
 - **Forms** (CSS): `.form-section-title` (16/600 with a hairline above) separates the sections of a long form.
 - **Tag colours**: `FilterChip`'s `dot` draws `<span class="chip-dot tag-dot-<name>">`; use the same classes
-  for a tag's dot elsewhere.
+  for a tag's dot elsewhere. A tag's hue (`--tag-<hue>-*`) belongs to that tag's own rules (`.tag-<hue>`,
+  `.tag-dot-<hue>`); a rule that shows a tag's colour reads the generic `--tag-fg`, `--tag-bg` and `--tag-edge`
+  those classes set. Anything else stays off the tag hues: the @-mention bots, for one, are neutral (an outline
+  `badge-agent`, a grey mention chip and reply rail), since their violet read as the auditor's.
+- **EmptyState**: `heading` (`"h1"`, `"h2"` or `"h3"`) makes the title a heading; a page that is only an
+  empty state (a not-found or gone page) uses `h1`. `components/States.tsx`'s `Empty` passes it through, and
+  `pages/NotFound.tsx`'s `ItemNotFound` is the not-found page for a run or sample (`EmptyState` page, search
+  icon, `h1`, a way back).
+- **Disclosures**: `DisclosureIcon` (`components/ui/Icon.tsx`) is the one disclosure glyph, a chevron that
+  turns down when its `<details>` is open or its button is `aria-expanded="true"`; a `<summary>` that holds it
+  drops the browser's own marker.
 - **Overlays**: Dialog, Sheet and ConfirmDialog are raised (radius 10, `--shadow-overlay`) over the `--scrim`;
   under 720px every dialog is a bottom sheet with a sticky footer of 40px buttons. A Sheet is 680 wide and
   bottom-anchored on larger screens. The footer's `hint` is a keyboard hint ("Ctrl+Enter to save") or the
@@ -156,8 +166,16 @@ What the kit adds for pages:
   the footer; a hint that holds `role="alert"`, `role="status"` or `.error-text` stays, so give an error one of
   them. A hint too long to sit beside the actions gets its own row above them.
 - **Menus**: when a Popover's panel holds a `role="menu"`, opening it moves focus to the first item (Escape
-  returns it to the button); with `menu` (OverflowMenu passes it) ArrowDown and ArrowUp on the button open it
-  at the first and the last item.
+  returns it to the button); with `menu` (OverflowMenu and the topbar's Help and avatar menus pass it) the
+  button says `aria-haspopup="menu"` and ArrowDown and ArrowUp on it open it at the first and the last item.
+  Choosing an item that moves focus nowhere (Copy link, a link in a new tab) closes the menu and gives focus
+  back to the button. A `Menu` entry can be a radio group (`MenuRadios`: `menuitemradio` buttons in a
+  `role="group"` inside the menu, reached by the arrow keys like any item, the menu staying open); the avatar
+  menu's theme choice is one.
+- **Focus after a control goes away**: a control that replaces itself (a "Compare two…" that becomes a pick
+  bar, "Approve…" that becomes a form, "Mark all read" once nothing is unread, a revoked link's Revoke) hands
+  focus to what replaces it (the first field, the new link's Copy button, the list or row with
+  `tabIndex={-1}`), and back to the control on Cancel.
 - **FacetList**: `alert` marks a count that needs someone's action (items waiting for review) as a solid
   accent count, like `CountBadge needsAction`; amber stays for notices.
 - **Tabs**: on overflow the component (`.ui-tabs`) fades the cut-off edge; the old `.tabs` markup (no script)
@@ -187,7 +205,8 @@ Two details of the contract:
   `ui/*.css`, `pages/dev-kit.css`, `components/ui/*`, `main.tsx`, `lib/wrap.tsx` and the generic components)
   a break fails the test. A `dangerouslySetInnerHTML` or a colour in an inline style fails it in every file.
   Elsewhere the rules are warnings until A3: the test prints the count per rule and file, and fails only on a
-  new literal colour (against `BASELINE`). It also fails when the two dark token blocks differ or
+  new literal colour (against `BASELINE`) or a new use of a tag's hue outside that tag's rules (against
+  `TAG_HUE_BASELINE`: the highlights' amber, which C2 moves to a token of its own). It also fails when the two dark token blocks differ or
   `package.json`'s dependencies change. A font face's descriptors (`@font-face`) are not checked.
 - `scripts/browser_checks/{kit,shell,reading,contrast}.cjs` run inside `scripts/browser_check.cjs`, once per
   configuration (light and dark, 1280 and 390), with the tour's page list in `ctx.pages`.
@@ -202,8 +221,11 @@ Two details of the contract:
   - `contrast.cjs` audits text (4.5:1, 3:1 when large; disabled controls included; text hidden with
     `aria-hidden` is decoration), field edges (3:1 against the fill and the background around; disabled fields
     are exempt) and the health, status, chip and tag graphics (3:1). At 1280 in both themes it audits the
-    pages of the contrast list and writes `contrast-<config>.txt` (page › kind › selector › ratio): warnings
-    until A3.
+    pages of the contrast list (`PAGES` in `contrast.cjs`; Settings › Agents with a disabled agent among them)
+    and writes `contrast-<config>.txt` (page › kind › selector › ratio): warnings until A3.
+  - On touch configurations `shell.cjs` checks 40px topbar controls and 32px run page actions, and
+    `reading.cjs` 32px controls in the sample header, the transcript toolbar, a note's "Show the replayed ops",
+    the timeline's rows and the branch tree's zoom buttons (an inline link in a sentence is exempt).
 - The server writes a few pages itself (the share link's 404, sign-in and access pages, the OAuth error page).
   `src/cosmos/page_style.py` gives them the app's colours per theme, the brand and the EmptyState layout,
   all inline, and each ends with its one next step as a button (`page_style.button`; `html_page(...,

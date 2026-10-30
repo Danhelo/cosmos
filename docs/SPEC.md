@@ -2780,7 +2780,8 @@ Step A1 sets the final look of the tokens and the kit ([`ui.md`](ui.md), "Tokens
 
 - **Colours**: one meaning per colour. The accent (`#3b5bdb` light, `#4a67e8` dark) marks actions, links and
   the selection; ok, notice and danger are status; metadata (adapters, layouts, models, roles, the mock badge)
-  is a neutral outline; violet and amber edges mean authorship only. Dark mode has raised surfaces for
+  is a neutral outline; violet and amber edges mean authorship only, and a tag's hue marks that tag only (the
+  @-mention bots' badge, mention chips and reply rail are neutral). Dark mode has raised surfaces for
   overlays, a selected-row fill, a 3:1 field edge (`--border-field`), one `--scrim` behind every dialog, and
   notice solids with dark text. Branch statuses (rolled back is slate), tag dots, six agent hues and the
   timeline kinds have their own tokens.
@@ -2799,15 +2800,19 @@ Step A1 sets the final look of the tokens and the kit ([`ui.md`](ui.md), "Tokens
   health bar stretches to its container (`wide` spans a panel, `compact` is 64px); every dialog is radius 10
   over the scrim and a bottom sheet under 720px, with no keyboard hint on touch screens (an error or a status
   in the footer stays, as an alert or a status); opening a menu (the
-  "⋯" button) moves focus to its first item, and ArrowDown or ArrowUp on the button opens it; the filter bar
-  becomes a "Filters (n)" button and a sheet under 720px.
+  "⋯" button, Help, the avatar menu) moves focus to its first item, its button says it opens a menu, and
+  ArrowDown or ArrowUp on the button opens it; choosing an item that opens nothing gives focus back to the
+  button; a menu can hold a radio group (the avatar menu's Theme), reached by the arrow keys; the filter bar
+  becomes a "Filters (n)" button and a sheet under 720px. A page that is only an empty state (a not-found or
+  gone page) titles it as its `h1`; every disclosure uses one chevron that turns when open.
 - **Server pages**: the share link's 404 page, the sign-in and access pages and the OAuth error page
   (`src/cosmos/page_style.py`) use the app's colours per theme, its brand and its empty-state layout, inline
   (their CSP is unchanged), and end with their one next step as a button: "Sign in to cosmos" on the 404 page
   of a share link, "Sign in again" when signed out (with GitHub sign-in) and on the no-access page (all
   `/auth/login?next=/`). A page with a list is left-aligned.
 - **Checks**: `web/src/lib/styles.test.ts` fails on any break of the style rules in the kit's own files, and
-  in every file on a `dangerouslySetInnerHTML` or a colour in an inline style; it reports the rest per file.
+  in every file on a `dangerouslySetInnerHTML` or a colour in an inline style, and on a new use of a tag's hue
+  outside that tag's rules; it reports the rest per file.
   `scripts/browser_checks/kit.cjs` checks `/dev/kit` in a mock build in every configuration, and
   `contrast.cjs` reports contrast per page (warnings until A3).
 
@@ -2838,9 +2843,10 @@ sideways, faded at the end that hides one, so no part of the row ever covers ano
 - **Help** (`?` icon): Keyboard shortcuts (the `?` overlay), Send feedback (the feedback dialog), My
   feedback, Docs (the repository's README) and `llms.txt`, with the server's version at the foot. A dialog
   opened from Help gives focus back to Help when it closes.
-- **Avatar menu**: the person's name and login (and "site admin"), Theme (Auto, Light, Dark), then one menu:
-  Settings (the account shell), Site admin (site admins, with the count of what waits) and Sign out; the
-  arrow keys move through all three. A dot on the avatar tells a site admin that project requests or new
+- **Avatar menu**: the person's name and login (and "site admin"), then one menu: Settings (the account
+  shell), Site admin (site admins, with the count of what waits), Theme (Auto, Light, Dark, as radio items
+  that keep the menu open) and Sign out; the arrow keys move through all of them. Help and the avatar button
+  say they open a menu, and ArrowDown on them opens it. A dot on the avatar tells a site admin that project requests or new
   feedback reports wait.
 - **Bell**: for a site admin with something waiting, a "Needs attention" row above the notifications links
   to the requests and the new reports ("2 project requests · 1 new feedback report", the same words as the
@@ -2876,7 +2882,9 @@ sideways, faded at the end that hides one, so no part of the row ever covers ano
 - **Project settings** `/p/:project/settings/:tab` (URLs unchanged; `/settings/general` and an unknown tab
   open General, which the nav marks): the sections in groups: Project (General, Members), Data (Repositories
   & CI, Storage), Review (Health rules, Highlight tags, Sharing) and Automation (Agents). The nav's head names
-  the project with the caller's role in it; the sections' titles carry no role.
+  the project (cut only when it does not fit) with the caller's role in it under the name; the sections'
+  titles carry no role. On Agents a disabled agent's card is a grey card whose text and controls keep full
+  contrast.
 
 **Pages.** Every page of the shell starts with the kit's `PageHeader`: crumbs (the last one is the page
 itself), the title with its badges, a muted meta line and at most two actions. A project's own pages (Runs,
@@ -2892,7 +2900,12 @@ missing, with a link to the automatic baseline) is a calm page with a way back t
 unknown project; other failures keep the error box. Data pages use the wide frame; reading pages (search, inbox) are
 left-aligned at `--w-reading`; the shells put a 200px section nav at the left with 24px before the page; the
 runs and interventions facet rails are as wide as the section nav, so at 1280 page titles start at only two
-x positions.
+x positions. On phones the interventions' rail opens from **Filters (n active)** (it said "Facets").
+
+**Focus.** A control that replaces itself hands focus to what replaces it, and back on Cancel: "Mark all
+read" in the bell to "all caught up", the run page's "Compare two…" to the grid's first tick box, a project
+request's "Approve…" and "Decline…" to the form's first field. On touch screens the run page's header actions
+and its "Upload manifest" disclosure are 32px high.
 
 **Document titles** name the page, then its crumbs from the nearest to the farthest (leaving out "Runs" and a
 PR), then "cosmos": `Members · Settings · default · cosmos`, `<run> · <project> · cosmos`, `Compare runs ·
@@ -2924,14 +2937,17 @@ Step C1 (the sample page and its transcript; no API change):
   eN`; a shared page leaves out Runs and links nothing it cannot open. The title is `scenario / condition /
   epoch N` (the names in mono). The meta line (task, sample id, model, what recorded it) is left out on phones;
   the Details tab has it. Actions: **‹ n of N ›** (the sample's place in its run's grid, in the grid's order:
-  links to the previous and next samples), **Compare with…**, **Share**, and **⋯** with
+  links to the previous and next samples; at either end the missing step is a muted chevron that is not a
+  button), **Compare with…** ("Compare" on phones, where the position and the actions share one row from
+  360px with touch-size buttons), **Share**, and **⋯** with
   **Reproduce…** (a dialog with the commands that run one epoch of the sample's cell again) and **Copy link**
   ("Link copied" shows beside the menu for a moment). A shared page shows the position and a **Copy link**
   button only, on the title's row, and leaves the run out of its crumbs unless the link shares the run (a
   bare slug says nothing there). The Share dialog is titled by what it shares ("Share this sample", "Share
   this branch", "Share messages #2–#5"), never by an id, with where it is (`scenario / condition / epoch N`,
   and the branch) under the title. With one branch there is no **Share branch**: the sample's Share dialog
-  offers "Only a range of messages" instead.
+  offers "Only a range of messages" instead. A sample that is not there is a calm "Sample not found." page
+  with a way back, like a run.
 - **Outcome strip** under the title: the health badge and each flag (a link to the first op that raised it, to
   the error box for `error`, else to its line in Details); the scorers as `name: value` (two, then "+n more",
   which opens Details); the **answer** on one line, `★ agent` and the first line of the answering agent's last
@@ -2955,6 +2971,9 @@ Step C1 (the sample page and its transcript; no API change):
   wider screens have the strip's health instead. Pressing `c` on a message, a range or a flag's link opens
   the tab it needs. A link in the sheet that shows something on the page (an op's moment, the error, an
   agent's conversation) closes the sheet first. A shared link that leaves comments out has no Notes tab.
+  While the bar floats, keyboard focus and in-page jumps stop above it. The rail's blocks, the store's keys,
+  the JSON viewer and the op cards use one disclosure chevron; the JSON viewer's keys, strings and numbers are
+  in text shades, not in the authorship or status colours.
 - **Toolbar** (sticky under the top bar, on phones too, as one compact row): the branch (with several),
   **View** as a segmented control (Channel posts | Model chat | One agent; "All (chat)" is now **Model
   chat**; the view showing does nothing when picked again), the auditor toggles (in an **Options** menu on
@@ -2969,12 +2988,25 @@ Step C1 (the sample page and its transcript; no API change):
   actions (copy, highlight, comment) are always shown, quiet in the muted text colour (at least 4.5:1, never
   faded: phones have no hover), the full text colour on hover; on touch screens they are 40px targets. The
   Diff tab's and Compare transcripts' **open** (to the message in its own transcript) is a link-coloured
-  button at the card's end; outside a share link's scope there is none. A selected range of messages is a
+  button at the card's end; outside a share link's scope there is none. A comment count keeps the actions in
+  place (cards with and without comments line up). A selected range of messages is a
   selection, not a focus ring: each card tinted and edged in the accent (an auditor-written card keeps its
   tint), with one accent band in the gutter; the ring stays for the focused or linked message.
 - **Dialogs** are the kit's Dialog: Share, New and Edit highlight (Ctrl+Enter saves), Reproduce and the
   keyboard overlay (`?`, or `openShortcutHelp()` from `components/Shortcuts.tsx` for a menu). Each closes with
-  Escape and gives focus back to what opened it; on phones each is a bottom sheet.
+  Escape and gives focus back to what opened it; on phones each is a bottom sheet. In Share, Create link moves
+  focus to the new link's Copy link and Create another back to the form; revoking a link moves it to the list
+  (which says when no live link is left), as it does in Settings › Sharing.
+- **Highlight button.** The button that floats over a text selection sits above it, or below it near the top
+  of the screen and always on touch screens (where the system's selection menu is above), and stays on screen
+  and clear of the phone's Notes bar.
+- **Touch sizes.** On touch screens the header's and the toolbar's controls (the branch select included), a
+  replayed message's "Show the replayed ops", the timeline's rows and the branch tree's zoom buttons are at
+  least 32px high. The branch tree's edges are not Tab stops.
+- **Shared pages.** A share link that stops opening while it is read ("This link is no longer available",
+  with Sign in to cosmos; "Too many requests through share links." with Try again) and an address outside
+  what the link shares (with Open what was shared) are calm full pages like the server's own 404 page. The
+  top bar keeps the project's name 8px from the slash, as the switcher has it.
 - **Copy.** The author that is the auditor writing as an agent reads "auditor, writing as an agent" (amber);
   "What the auditor saw" and "Op payload" on op cards, as buttons with a chevron that turns when open; Notes
   with no comments says "Press c on a message, or Shift-click a second # to comment on a range." The keyboard

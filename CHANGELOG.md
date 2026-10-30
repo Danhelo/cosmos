@@ -142,6 +142,15 @@ v2 turns cosmos from one team's server into something any lab can install and ru
   where Notes and Details float at the bottom; the message cards have one meta line with their actions always
   shown, a selected range reads as a selection, and Share, highlight, Reproduce and the keyboard overlay are
   one kind of dialog.
+- UI refresh (review fixes): the @-mention bots are drawn in neutral greys, so violet means the auditor only;
+  a missing sample and a share link that stops opening are calm full pages like the others, with a heading
+  and a way on; Highlights has the same header as its sibling pages; on phones the sample header fits one row
+  and focus never hides under the floating Notes bar; the theme choice is inside the avatar menu, and Help and
+  the avatar button announce their menus; choosing a menu item, marking all read, starting a comparison,
+  approving a request or creating and revoking a share link keep keyboard focus where the work goes on; one
+  disclosure chevron on the sample page, a JSON viewer in text shades, aligned message actions, a project
+  name that is no longer cut in the settings nav, readable disabled agents, and 32px touch targets on the run
+  page, the timeline and the branch tree (whose edges are no longer Tab stops).
 
 ### Deploy notes
 
