@@ -67,7 +67,8 @@ export function adminSections(attention: Attention): Section[] {
     { to: "/admin", label: "Overview", end: true },
     { to: "/admin/users", label: "Users" },
     { to: "/admin/projects", label: "Projects & requests", count: attention.requests || undefined },
-    { to: "/admin/feedback", label: "Feedback", count: attention.reports || undefined },
+    // a report's own page (`/admin/feedback/:id`) keeps Feedback open, the phone select included
+    { to: "/admin/feedback", label: "Feedback", count: attention.reports || undefined, also: ["/admin/feedback"] },
     { to: "/admin/server", label: "Server" },
     { to: "/github/setup", label: "GitHub App" },
   ];

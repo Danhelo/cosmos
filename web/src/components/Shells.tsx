@@ -3,7 +3,7 @@
 // settings. The nav sits at the left of the page frame and turns into a select on phones (the kit's SectionNav).
 import type { ReactNode } from "react";
 import { Outlet, useLocation } from "react-router-dom";
-import { useMe } from "../hooks";
+import { useDocumentTitle, useMe } from "../hooks";
 import { isSiteAdmin } from "../lib/projects";
 import { ACCOUNT_SECTIONS, adminAttention, adminSections, type Section } from "../lib/shell";
 import { Loading } from "./States";
@@ -55,15 +55,7 @@ export function AdminShell({ children }: { children?: ReactNode }) {
       </div>
     );
   }
-  if (!isSiteAdmin(me)) {
-    return (
-      <div className="page page-reading">
-        <EmptyState variant="page" icon="gear" title="Site admins only.">
-          These pages manage the whole server. A site admin can make you one.
-        </EmptyState>
-      </div>
-    );
-  }
+  if (!isSiteAdmin(me)) return <SiteAdminsOnly />;
   return (
     <ShellFrame
       label="Site admin"
@@ -79,6 +71,17 @@ export function AdminShell({ children }: { children?: ReactNode }) {
     >
       {children ?? <Outlet />}
     </ShellFrame>
+  );
+}
+
+function SiteAdminsOnly() {
+  useDocumentTitle("Site admins only");
+  return (
+    <div className="page page-reading">
+      <EmptyState variant="page" icon="gear" title="Site admins only.">
+        These pages manage the whole server. A site admin can make you one.
+      </EmptyState>
+    </div>
   );
 }
 

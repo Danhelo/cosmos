@@ -580,10 +580,11 @@ export function SetupPage() {
 /** `/admin/server`: the same steps for a site admin, inside the app; each can be changed here later. */
 export function AdminServerPage() {
   useDocumentTitle("Server", [ADMIN_CRUMB]);
+  // in the site admin shell, as wide as its other sections
   return (
-    <div className="setup-page">
+    <>
       <PageHeader crumbs={[ADMIN_CRUMB, { label: "Server" }]} title="Server" meta={["Sign-in, the GitHub App, the first project, storage and the contact email, as the first-run setup left them"]} />
       <SetupSteps inAdmin />
-    </div>
+    </>
   );
 }
