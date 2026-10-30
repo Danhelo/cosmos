@@ -2,13 +2,18 @@
 // project strip heights on phones, header actions, the h1 edge, list rows above the fold. browser_check.cjs
 // calls run() once per configuration.
 //
-// B1 (the shell): the header's scope (a project's switcher, pages and search only on that project's pages;
-// "All projects" elsewhere), the phone topbar (at most 56px) and project strip (at most 44px, its open page
-// fully in view), no sideways scroll with the switcher, Help, avatar menu or bell open, touch targets of 40px
-// in the topbar on touch screens, the Help menu (the key overlay and the feedback dialog open from it, Esc
-// closes them and focus goes back to Help), the site admin's attention row and dot, the settings sections as a
-// select on phones, `/setup` sending a signed-in site admin to Site admin › Server once the server is claimed,
-// and, at 1280, page titles that start at only two x positions.
+// B1 (the shell): the header's scope (a project's switcher, pages and search only on that project's pages and
+// only when the caller is in it; "All projects" elsewhere and on a project or run that is not there), the
+// phone topbar (at most 56px, no Help: its items are in the avatar menu) and project strip (at most 44px, its
+// open page fully in view), no sideways scroll with the switcher, Help, avatar menu or bell open, the avatar
+// menu as one menu whose arrow keys reach Sign out, touch targets of 40px in the topbar on touch screens, the
+// Help menu (the key overlay and the feedback dialog open from it, Esc closes them and focus goes back to
+// Help), where the key overlay says feedback is sent from, the site admin's attention row and dot, the focused
+// shell's one theme control, the settings sections as a select on phones (General marked on any address that
+// opens it), `/setup` sending a signed-in site admin to Site admin › Server once the server is claimed, Site
+// admin › GitHub App as a status page, the run's crumbs (its PR a chip, not a level) and its calm not-found
+// page; at 1280, page titles that start at only two x positions, and at 768 and 1024 a topbar whose parts
+// never overlap, every project page in view.
 "use strict";
 
 const path = require("node:path");
@@ -20,7 +25,7 @@ const path = require("node:path");
  */
 async function run(page, cfg, ctx) {
   const phone = cfg.viewport.width < 720;
-  const checks = [scope, menus, helpMenu, attention, setupRedirect, ...(phone ? [phoneTopbar, settingsSelect, touchTargets] : [titleEdge])];
+  const checks = [scope, missing, menus, helpMenu, overlayFeedback, attention, focusedShell, settingsGeneral, setupRedirect, githubApp, runCrumbs, ...(phone ? [phoneTopbar, settingsSelect, touchTargets] : [titleEdge, tabletTopbar])];
   for (const check of checks) {
     const t0 = Date.now();
     try {
@@ -78,12 +83,35 @@ async function scope(page, cfg, ctx) {
   }
 }
 
+// A project the caller is not in and a run that is not there: "All projects", no project's pages or search
+// (the header never claims the project opened last). On a page of its own, so their 404s are not the tour's.
+async function missing(page, cfg, ctx) {
+  const other = await page.context().newPage();
+  try {
+    for (const [url, title] of [
+      ["/p/no-such-project", "Project not found."],
+      ["/runs/no-such-run", "Run not found."],
+    ]) {
+      await open(other, ctx, url, "main .empty-title");
+      const h = await header(other);
+      if (!h.label.startsWith("All projects") || h.pages || h.search) throw new Error(`${url}: the header shows a project (${JSON.stringify(h)})`);
+      const shown = (await other.locator("main .empty-title").first().textContent())?.trim();
+      if (shown !== title) throw new Error(`${url} says "${shown}", not "${title}"`);
+      if (await other.locator("main .error-box").count()) throw new Error(`${url} shows an error box`);
+    }
+  } finally {
+    await other.close();
+  }
+}
+
 // The switcher, Help, the avatar menu and the bell: each opens on screen, without sideways scroll.
 async function menus(page, cfg, ctx) {
   await open(page, ctx, `/p/${ctx.ids.project}`, "table.table tbody tr, main .empty-title");
+  const phone = cfg.viewport.width < 720;
+  if (phone && (await page.locator(".help-menu").count())) throw new Error("the phone topbar has the Help button");
   for (const [what, summary, panel] of [
     ["the switcher", ".switcher > summary", ".switcher-menu"],
-    ["the Help menu", ".help-menu > summary", ".help-menu .menu"],
+    ...(phone ? [] : [["the Help menu", ".help-menu > summary", ".help-menu .menu"]]),
     ["the avatar menu", ".user-menu > summary", ".user-menu .menu"],
     ["the bell", ".bell > summary", ".bell-menu"],
   ]) {
@@ -95,27 +123,42 @@ async function menus(page, cfg, ctx) {
     const wide = await sideways(page);
     if (wide > 0) throw new Error(`${what} open scrolls the page sideways by ${wide}px`);
     await page.screenshot({ path: path.join(ctx.out, `shell-${what.replace(/^the /, "").replace(/ /g, "-")}-${cfg.name}.png`) });
+    if (what === "the avatar menu") {
+      // one menu: the arrow keys go from its first item down to Sign out
+      if ((await box.locator("[role=menu]").count()) !== 1) throw new Error("the avatar menu is more than one menu");
+      await box.locator("[role=menuitem]").first().focus();
+      const seen = [];
+      for (let i = 0; i < 8 && !seen.includes("Sign out"); i++) {
+        seen.push(await page.evaluate(() => document.activeElement?.textContent?.trim() ?? ""));
+        await page.keyboard.press("ArrowDown");
+      }
+      if (!seen.includes("Sign out")) throw new Error(`the avatar menu's arrow keys never reach Sign out: ${seen.join(" > ")}`);
+      // on a phone it has Help's feedback and docs
+      if (phone && !(await box.getByRole("menuitem", { name: "Send feedback" }).count())) throw new Error("the phone's avatar menu has no Send feedback");
+    }
     // Esc closes it; failing that, its button does
     await page.keyboard.press("Escape");
     if (await page.locator(`${summary.replace(" > summary", "")}[open]`).count()) await page.locator(summary).click();
   }
 }
 
-/** Focus is on Help's summary (where a dialog opened from Help gives it back). */
-async function focusOnHelp(page) {
-  return page.evaluate(() => document.activeElement?.closest(".help-menu") !== null && document.activeElement?.tagName === "SUMMARY");
+/** Focus is on the summary of `menu` (where a dialog opened from that menu gives it back). */
+async function focusOn(page, menu) {
+  return page.evaluate((sel) => document.activeElement?.closest(sel) !== null && document.activeElement?.tagName === "SUMMARY", menu);
 }
 
 // Help: Keyboard shortcuts opens the key overlay and Send feedback the feedback dialog; Esc closes each and
 // focus goes back to Help. The feedback dialog is the kit's: radius 10 (its top corners on a phone's sheet).
+// On a phone Send feedback is in the avatar menu, and focus goes back to the avatar.
 async function helpMenu(page, cfg, ctx) {
   await open(page, ctx, `/p/${ctx.ids.project}`, "table.table tbody tr, main .empty-title");
+  const menu = cfg.viewport.width < 720 ? ".user-menu" : ".help-menu";
   for (const [item, dialog] of [
-    ["Keyboard shortcuts", "dialog.keys-dialog[open]"],
+    ...(menu === ".help-menu" ? [["Keyboard shortcuts", "dialog.keys-dialog[open]"]] : []),
     ["Send feedback", "dialog.fb-dialog[open]"],
   ]) {
-    await page.locator(".help-menu > summary").click();
-    await page.locator(".help-menu .menu").getByRole("menuitem", { name: item }).click();
+    await page.locator(`${menu} > summary`).click();
+    await page.locator(`${menu} .menu`).getByRole("menuitem", { name: item }).click();
     const opened = page.locator(dialog);
     await opened.waitFor({ timeout: 10000 });
     if (item === "Send feedback") {
@@ -126,9 +169,37 @@ async function helpMenu(page, cfg, ctx) {
     await page.keyboard.press("Escape");
     await page.waitForFunction((sel) => !document.querySelector(sel), dialog, { timeout: 5000 }).catch(() => undefined);
     if (await page.locator(dialog).count()) throw new Error(`Esc leaves ${item} open`);
-    if (!(await focusOnHelp(page))) throw new Error(`after ${item} focus is not back on Help`);
-    if (await page.locator(".help-menu[open]").count()) throw new Error(`Help stays open after ${item}`);
+    if (!(await focusOn(page, menu))) throw new Error(`after ${item} focus is not back on ${menu}`);
+    if (await page.locator(`${menu}[open]`).count()) throw new Error(`${menu} stays open after ${item}`);
   }
+}
+
+// The key overlay says where feedback is sent from: Send feedback in the Help (?) menu, not the header's old
+// Feedback button. The overlay's text is the reading package's (Shortcuts.tsx); once its build has
+// openShortcutHelp() (the overlay opens on the `cosmos:shortcut-help` event) the wording must be the new one,
+// before that a stale pointer is printed as a note.
+async function overlayFeedback(page, cfg, ctx) {
+  if (cfg.viewport.width < 720) return;
+  await open(page, ctx, `/p/${ctx.ids.project}`, "table.table tbody tr, main .empty-title");
+  await page.evaluate(() => window.dispatchEvent(new Event("cosmos:shortcut-help")));
+  const current = await page
+    .locator("dialog.keys-dialog[open]")
+    .waitFor({ timeout: 1500 })
+    .then(() => true)
+    .catch(() => false);
+  if (!current) {
+    await page.locator(".help-menu > summary").click();
+    await page.locator(".help-menu .menu").getByRole("menuitem", { name: "Keyboard shortcuts" }).click();
+  }
+  const keys = page.locator("dialog.keys-dialog[open]");
+  await keys.waitFor({ timeout: 10000 });
+  const text = await keys.innerText();
+  await page.keyboard.press("Escape");
+  const right = /Send feedback/.test(text) && /Help/.test(text) && !/Feedback button in the header/.test(text);
+  if (right) return;
+  const what = `the key overlay points to "${(text.match(/[^.]*Feedback[^.]*\./) ?? [""])[0].trim()}", not Send feedback in the Help (?) menu`;
+  if (current) throw new Error(what);
+  console.log(`shell.cjs note@${cfg.name}: ${what} (Shortcuts.tsx, the reading package's)`);
 }
 
 // What waits for a site admin: the avatar's dot, Site admin's count in the avatar menu and the bell's row.
@@ -145,6 +216,64 @@ async function attention(page, cfg, ctx) {
   if (Boolean(row) !== waiting > 0) throw new Error(`the bell's "Needs attention" row is ${row ? "shown" : "missing"} with ${waiting} waiting`);
   if (row) await page.screenshot({ path: path.join(ctx.out, `shell-bell-admin-${cfg.name}.png`) });
   await page.keyboard.press("Escape");
+}
+
+// The focused shell (a project request; an app asking for access): one theme control, and the person's menu
+// with who they are and Sign out only (no site admin, no theme, no attention dot).
+async function focusedShell(page, cfg, ctx) {
+  await open(page, ctx, "/projects/new", "main form, main h1");
+  if ((await page.locator("header.topbar .theme-toggle").count()) !== 1) throw new Error("the focused shell has no theme button");
+  if (await page.locator(".user-menu > summary .attention-dot").count()) throw new Error("the focused shell's avatar has the attention dot");
+  await page.locator(".user-menu > summary").click();
+  await page.locator(".user-menu [role=menuitem]").first().waitFor({ timeout: 10000 });
+  const items = await page.locator(".user-menu [role=menuitem]").allInnerTexts();
+  if (items.map((t) => t.trim()).join() !== "Sign out") throw new Error(`the focused shell's person menu offers ${items.join(", ")}`);
+  if (await page.locator(".user-menu .theme-chooser").count()) throw new Error("the focused shell offers the theme twice");
+  await page.keyboard.press("Escape");
+}
+
+// /settings/general and an unknown section open General, and the nav marks it.
+async function settingsGeneral(page, cfg, ctx) {
+  const p = `/p/${ctx.ids.project}`;
+  for (const url of [`${p}/settings/general`, `${p}/settings/no-such-section`]) {
+    await open(page, ctx, url);
+    const h1 = (await page.locator("main h1").first().textContent())?.trim();
+    if (h1 !== "General") throw new Error(`${url} opens "${h1}"`);
+    if (cfg.viewport.width >= 720) {
+      const marked = await page.locator("main .section-nav a.active").allInnerTexts();
+      if (marked.map((t) => t.trim()).join() !== "General") throw new Error(`${url}: the nav marks ${JSON.stringify(marked)}`);
+    } else {
+      const chosen = await page.locator("main .section-nav select").evaluate((el) => el.selectedOptions[0]?.textContent);
+      if (chosen !== "General") throw new Error(`${url}: the sections select shows ${chosen}`);
+    }
+  }
+}
+
+// Site admin › GitHub App without an installation is the App's status (installed or not), never the bare
+// "No installation given." of GitHub's landing page.
+async function githubApp(page, cfg, ctx) {
+  const me = await (await page.context().request.get(`${ctx.base}/api/me`)).json();
+  if (me.site_role !== "site_admin") return;
+  await open(page, ctx, "/github/setup", "main h1");
+  if (!(await page.locator("main .section-nav a.active", { hasText: "GitHub App" }).count()) && cfg.viewport.width >= 720) throw new Error("GitHub App is not marked in the site admin nav");
+  const empty = (await page.locator("main .empty-title").allInnerTexts()).join(" ");
+  if (/No installation given/.test(empty)) throw new Error("Site admin › GitHub App opens GitHub's landing page with no installation");
+  const setup = await (await page.context().request.get(`${ctx.base}/api/setup`)).json();
+  const app = setup.github_app;
+  if (app?.source) {
+    if (app.install_url && !(await page.locator(`main a[href="${app.install_url}"]`).count())) throw new Error("the GitHub App section has no install link");
+  } else if (!(await page.locator('main a[href="/admin/server"]').count())) {
+    throw new Error("without an App, the GitHub App section does not lead to Server");
+  }
+}
+
+// The run's crumbs end at the run, its PR a chip (as on a sample's page), with no "PR #n" level of their own.
+async function runCrumbs(page, cfg, ctx) {
+  await open(page, ctx, `/runs/${ctx.ids.roll}`);
+  const crumbs = (await page.locator("main .page-head .crumbs").first().innerText()).replace(/\s+/g, " ").trim();
+  if (/PR #\d+/.test(crumbs)) throw new Error(`the run's crumbs have a PR level: ${crumbs}`);
+  const levels = crumbs.split("›").map((t) => t.trim());
+  if (levels.length !== 3 || levels[1] !== "Runs") throw new Error(`the run's crumbs are ${JSON.stringify(levels)}`);
 }
 
 // Once the server is claimed, /setup takes a signed-in site admin to Site admin › Server, the same steps.
@@ -243,6 +372,41 @@ async function titleEdge(page, cfg, ctx) {
     edges.set(x, [...(edges.get(x) ?? []), url]);
   }
   if (edges.size > 2) throw new Error(`page titles start at ${edges.size} x positions: ${JSON.stringify(Object.fromEntries(edges))}`);
+}
+
+// 768 and 1024 (a tablet, a small laptop window; desktop configurations only): one clean topbar row whose
+// parts never overlap, every project page fully in view and no sideways scroll.
+async function tabletTopbar(page, cfg, ctx) {
+  const saved = page.viewportSize();
+  const p = `/p/${ctx.ids.project}`;
+  try {
+    for (const width of [768, 1024]) {
+      await page.setViewportSize({ width, height: saved.height });
+      for (const url of [p, `${p}/settings/members`, `/runs/${ctx.ids.roll}`]) {
+        await open(page, ctx, url);
+        const found = await page.evaluate(() => {
+          const bar = document.querySelector("header.topbar");
+          const parts = [...bar.children].filter((el) => !el.classList.contains("push") && el.checkVisibility() && el.getBoundingClientRect().width > 0);
+          const boxes = parts.map((el) => ({ what: el.className.split(" ").find(Boolean) ?? el.tagName, box: el.getBoundingClientRect() }));
+          const overlaps = [];
+          for (let i = 0; i < boxes.length; i++)
+            for (let j = i + 1; j < boxes.length; j++)
+              if (boxes[i].box.right > boxes[j].box.left + 0.5 && boxes[j].box.right > boxes[i].box.left + 0.5) overlaps.push(`${boxes[i].what} and ${boxes[j].what}`);
+          const nav = document.querySelector("header.topbar .topbar-nav");
+          const n = nav?.getBoundingClientRect();
+          const cut = nav ? [...nav.querySelectorAll("a")].filter((a) => a.getBoundingClientRect().left < n.left - 0.5 || a.getBoundingClientRect().right > n.right + 0.5).map((a) => a.textContent) : ["(no project pages)"];
+          return { overlaps, cut, height: bar.getBoundingClientRect().height, wide: document.documentElement.scrollWidth - innerWidth };
+        });
+        if (found.overlaps.length) throw new Error(`${url} at ${width}px: ${found.overlaps.join(", ")} overlap`);
+        if (found.cut.length) throw new Error(`${url} at ${width}px: ${found.cut.join(", ")} not fully in view`);
+        if (found.height > 56) throw new Error(`${url} at ${width}px: the topbar is ${found.height}px tall`);
+        if (found.wide > 0) throw new Error(`${url} at ${width}px scrolls sideways by ${found.wide}px`);
+      }
+      await page.screenshot({ path: path.join(ctx.out, `shell-topbar-${width}-${cfg.name}.png`), clip: { x: 0, y: 0, width, height: 64 } });
+    }
+  } finally {
+    await page.setViewportSize(saved);
+  }
 }
 
 module.exports = { run };

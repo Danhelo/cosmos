@@ -952,10 +952,11 @@ async function oauthConsent(page, ids, timings, name) {
   timings[`oauthConsent@${name}`] = Date.now() - t0;
 }
 
-/** Open the feedback dialog: Send feedback in the header's Help menu, at every width. */
+/** Open the feedback dialog: Send feedback in the header's Help menu, or in the user menu on a phone. */
 async function openFeedback(page, name) {
-  await page.locator(".help-menu > summary").click();
-  await page.locator(".help-menu .menu").getByRole("menuitem", { name: "Send feedback" }).click();
+  const menu = name.endsWith("390") ? ".user-menu" : ".help-menu";
+  await page.locator(`${menu} > summary`).click();
+  await page.locator(`${menu} .menu`).getByRole("menuitem", { name: "Send feedback" }).click();
   await page.locator(".fb-dialog[open]").waitFor({ timeout: 10000 });
   await page.waitForTimeout(250); // the opening animation
 }
@@ -1991,7 +1992,7 @@ async function readingTools(page, ids, timings, name) {
     await settle(page, "main");
   }
 
-  // --- the overlay of every key, pointing to the Feedback button when the header has one (spec 07)
+  // --- the overlay of every key
   await page.goto(`${BASE}/samples/${s}?branch=branch-1`);
   await settle(page, ".vrow[id^=msg-]");
   await page.evaluate(() => document.activeElement?.blur());
@@ -2001,11 +2002,7 @@ async function readingTools(page, ids, timings, name) {
   const listed = new Set(await keys.locator("kbd").allInnerTexts());
   const missing = ["j", "k", "n", "p", "[", "]", "c", "h", "e", "/", "g", "r", "s", "i", "?", "Shift"].filter((k) => !listed.has(k));
   if (missing.length) throw new Error(`the key overlay leaves out ${missing.join(" ")}`);
-  // the header offers feedback in its Help menu (or, before the UI refresh, a Feedback button)
-  const feedbackButton = (await page.locator("header.topbar .help-menu").count()) > 0 || (await page.locator("header.topbar").getByRole("button", { name: /feedback/i, includeHidden: true }).count()) > 0;
-  if (/Feedback/.test(await keys.innerText()) !== feedbackButton) {
-    throw new Error(feedbackButton ? "the key overlay does not point to the Feedback button" : "the key overlay points to a Feedback button the header does not have");
-  }
+  // where the overlay says feedback is sent from is the shell's: browser_checks/shell.cjs (overlayFeedback)
   await onScreen(page, keys.locator(".keys-body"), "the key overlay");
   await page.screenshot({ path: path.join(OUT, `keys-overlay-${name}.png`) });
   await page.keyboard.press("Escape");
