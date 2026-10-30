@@ -2795,9 +2795,10 @@ is a blank placeholder with no project pages or search (on phones the strip's ro
 **Header** (`components/Layout.tsx`): the mark, then the switcher (every project of the caller, "All projects"
 and "New project…" when the caller may create or request one; its chevron turns 180° while open), the project
 pages, the search (`/` focuses it), the bell, **Help** and the avatar menu. Up to 1100px the search is a button
-that opens the field over the row (as on phones) and the switcher's name is cut short sooner; when the row is
-still too short for the project pages they scroll sideways, faded at the end that hides one, so no part of the
-row ever covers another.
+that opens the field over the row (as on phones) and the switcher's name is cut short sooner; `/` still opens
+the field there with the caret in it, Esc or × closes it back to its button, and it also closes once focus
+leaves it (what was typed stays). When the row is still too short for the project pages they scroll
+sideways, faded at the end that hides one, so no part of the row ever covers another.
 
 - **Help** (`?` icon): Keyboard shortcuts (the `?` overlay), Send feedback (the feedback dialog), My
   feedback, Docs (the repository's README) and `llms.txt`, with the server's version at the foot. A dialog

@@ -13,7 +13,8 @@
 // opens it), `/setup` sending a signed-in site admin to Site admin › Server once the server is claimed, Site
 // admin › GitHub App as a status page, the run's crumbs (its PR a chip, not a level) and its calm not-found
 // page; at 1280, page titles that start at only two x positions, and at 768 and 1024 a topbar whose parts
-// never overlap, every project page in view.
+// never overlap, every project page in view; wherever the search is a button (phones, 768, 1024), `/` opening
+// the field with the caret in it and Escape going back to the button.
 "use strict";
 
 const path = require("node:path");
@@ -324,6 +325,32 @@ async function phoneTopbar(page, cfg, ctx) {
   await page.keyboard.press("Escape");
   await page.waitForFunction(() => document.activeElement?.classList.contains("search-toggle"), null, { timeout: 5000 });
   await page.screenshot({ path: path.join(ctx.out, `shell-strip-${cfg.name}.png`) });
+  // a phone or tablet with a keyboard: / opens it too
+  await slashOpensSearch(page, ctx, `${p}/interventions`, `${cfg.viewport.width}px`);
+}
+
+// Where the search is a button (up to 1100px): `/` (Shortcuts.tsx) still focuses the field, which opens over
+// the row with the caret in it; Escape puts it away and focus goes back to the button; Tab passes the field
+// by while it is put away.
+async function slashOpensSearch(page, ctx, url, where) {
+  await open(page, ctx, url);
+  await page.evaluate(() => document.activeElement?.blur());
+  await page.keyboard.press("/");
+  const state = () =>
+    page.evaluate(() => {
+      const el = document.activeElement;
+      return { id: el?.id || el?.tagName, shown: el?.id === "global-search" && el.checkVisibility() && el.getBoundingClientRect().width > 1, open: !!document.querySelector(".header-search-open") };
+    });
+  await page.waitForFunction(() => document.activeElement?.id === "global-search" && document.querySelector(".header-search-open"), null, { timeout: 5000 }).catch(() => undefined);
+  const found = await state();
+  if (found.id !== "global-search" || !found.shown || !found.open) throw new Error(`${url} at ${where}: / leaves ${JSON.stringify(found)}, not the open search field`);
+  await page.keyboard.press("Escape");
+  await page.waitForFunction(() => document.activeElement?.classList.contains("search-toggle"), null, { timeout: 5000 }).catch(() => undefined);
+  const back = await page.evaluate(() => ({ toggle: !!document.activeElement?.classList.contains("search-toggle"), open: !!document.querySelector(".header-search-open") }));
+  if (!back.toggle || back.open) throw new Error(`${url} at ${where}: Escape leaves ${JSON.stringify(back)}, not the search button with the field put away`);
+  await page.keyboard.press("Tab");
+  const next = await page.evaluate(() => document.activeElement?.id || document.activeElement?.className);
+  if (next === "global-search") throw new Error(`${url} at ${where}: Tab from the search button stops on the field put away`);
 }
 
 // Phones: the settings sections are a select, and picking one opens it.
@@ -388,7 +415,7 @@ async function titleEdge(page, cfg, ctx) {
 }
 
 // 768 and 1024 (a tablet, a small laptop window; desktop configurations only): one clean topbar row whose
-// parts never overlap, every project page fully in view and no sideways scroll.
+// parts never overlap, every project page fully in view, no sideways scroll, and `/` opening the search.
 async function tabletTopbar(page, cfg, ctx) {
   const saved = page.viewportSize();
   const p = `/p/${ctx.ids.project}`;
@@ -399,7 +426,8 @@ async function tabletTopbar(page, cfg, ctx) {
         await open(page, ctx, url);
         const found = await page.evaluate(() => {
           const bar = document.querySelector("header.topbar");
-          const parts = [...bar.children].filter((el) => !el.classList.contains("push") && el.checkVisibility() && el.getBoundingClientRect().width > 0);
+          // the search field put away is clipped to 1px (it stays focusable for the / key), not a part of the row
+          const parts = [...bar.children].filter((el) => !el.classList.contains("push") && el.checkVisibility() && el.getBoundingClientRect().width > 1);
           const boxes = parts.map((el) => ({ what: el.className.split(" ").find(Boolean) ?? el.tagName, box: el.getBoundingClientRect() }));
           const overlaps = [];
           for (let i = 0; i < boxes.length; i++)
@@ -416,6 +444,7 @@ async function tabletTopbar(page, cfg, ctx) {
         if (found.wide > 0) throw new Error(`${url} at ${width}px scrolls sideways by ${found.wide}px`);
       }
       await page.screenshot({ path: path.join(ctx.out, `shell-topbar-${width}-${cfg.name}.png`), clip: { x: 0, y: 0, width, height: 64 } });
+      await slashOpensSearch(page, ctx, `${p}/settings/members`, `${width}px`);
     }
   } finally {
     await page.setViewportSize(saved);

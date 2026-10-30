@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent, type KeyboardEvent, type RefObject } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type FocusEvent, type FormEvent, type KeyboardEvent, type RefObject } from "react";
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { api, type Me } from "../api";
 import { useMe, useMediaQuery } from "../hooks";
@@ -81,13 +81,17 @@ function ThemeChooser() {
 }
 
 /**
- * The project's message search. On a wide screen a field in the header; on a phone a button that opens the
- * field over the header row (Escape or the close button puts it away).
+ * The project's message search. On a wide screen a field in the header; up to 1100px a button that opens the
+ * field over the header row (Escape, the close button or moving focus out of it puts it away). The field put
+ * away is only clipped, not removed, so the `/` key (Shortcuts.tsx) can still focus it, and focusing it opens
+ * it; Tab passes it by, the button is its stop.
  */
 function HeaderSearch({ project }: { project: string }) {
   const navigate = useNavigate();
   const [q, setQ] = useState("");
   const [open, setOpen] = useState(false);
+  // the breakpoint in shell.css where the field becomes the button
+  const collapsed = useMediaQuery("(max-width: 1100px)");
   const input = useRef<HTMLInputElement>(null);
   const toggle = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -110,21 +114,39 @@ function HeaderSearch({ project }: { project: string }) {
       close();
     }
   };
+  // the open field covers the whole row: once focus is elsewhere (Tab past the close button, a click on the
+  // page) it goes away, keeping what was typed
+  const onBlur = (event: FocusEvent<HTMLFormElement>) => {
+    if (open && !event.currentTarget.contains(event.relatedTarget as Node | null)) setOpen(false);
+  };
+  const shut = collapsed && !open;
   return (
     <>
       <button ref={toggle} type="button" className="topbar-icon search-toggle" aria-label="Search messages" aria-expanded={open} title="Search messages" onClick={() => setOpen(true)}>
         <Icon name="search" />
       </button>
-      <form className={cx("header-search", open && "header-search-open")} role="search" onSubmit={submit} onKeyDown={onKey}>
+      <form className={cx("header-search", open && "header-search-open")} role="search" onSubmit={submit} onKeyDown={onKey} onBlur={onBlur}>
         <Icon name="search" size={14} className="header-search-icon" />
         <label htmlFor="global-search" className="sr-only">
           Search messages
         </label>
-        <input ref={input} id="global-search" type="search" placeholder="Search messages…" value={q} onChange={(e) => setQ(e.target.value)} />
+        <input
+          ref={input}
+          id="global-search"
+          type="search"
+          placeholder="Search messages…"
+          value={q}
+          tabIndex={shut ? -1 : undefined}
+          onFocus={() => {
+            if (collapsed) setOpen(true);
+          }}
+          onChange={(e) => setQ(e.target.value)}
+        />
         <kbd className="header-search-key" aria-hidden="true">
           /
         </kbd>
-        <button type="button" className="topbar-icon header-search-close" aria-label="Close search" onClick={close}>
+        {/* the press keeps focus in the field (a button that takes no focus on click would let it close first) */}
+        <button type="button" className="topbar-icon header-search-close" aria-label="Close search" onMouseDown={(e) => e.preventDefault()} onClick={close}>
           <Icon name="x" />
         </button>
       </form>

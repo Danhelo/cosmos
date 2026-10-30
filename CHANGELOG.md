@@ -121,7 +121,8 @@ v2 turns cosmos from one team's server into something any lab can install and ru
   button and the header's parts no longer overlap; Site admin › GitHub App shows the App and its install link;
   a run's crumbs show its PR as a chip; a missing run is a calm "Run not found." page; the avatar menu is one
   menu with aligned labels, and on phones it holds Send feedback and Docs instead of a Help button; the
-  focused layout has one theme control and no site admin items.
+  focused layout has one theme control and no site admin items. Where the search is a button, `/` opens it
+  with the caret in the field, and the open search closes once focus leaves it.
 
 ### Deploy notes
 
