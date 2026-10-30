@@ -215,8 +215,16 @@ function Setup({ setup, action, reload }: { setup: InstallationSetup; action: st
 /** Site admin › GitHub App without an installation: the App this server signs in and takes CI uploads with,
  * and the way to install it on repositories (or to register one under Server when there is none). */
 function AppStatus() {
+  const me = useMe();
   const setup = useAsync(() => api.setup(), []);
   const app = setup.data?.github_app;
+  // The setup state has no install link for an App set by environment variables; a project's detail has it
+  // (when COSMOS_GITHUB_APP_SLUG is set).
+  const first = me?.projects[0]?.slug;
+  const ask = !!app?.source && !app.install_url && !!first;
+  const detail = useAsync(() => (ask && first ? api.project(first) : Promise.resolve(null)), [ask, first]);
+  const installUrl = app?.install_url ?? detail.data?.github_app?.install_url ?? null;
+  const linkKnown = !ask || !detail.loading;
   return (
     <>
       <PageHeader
@@ -226,8 +234,8 @@ function AppStatus() {
         actions={
           app?.source ? (
             <>
-              {app.install_url ? (
-                <a className={buttonClass({ variant: "primary", size: "sm" })} href={app.install_url} target="_blank" rel="noopener noreferrer">
+              {installUrl ? (
+                <a className={buttonClass({ variant: "primary", size: "sm" })} href={installUrl} target="_blank" rel="noopener noreferrer">
                   <Icon name="external" size={14} />
                   Install or change repositories
                 </a>
@@ -282,6 +290,12 @@ function AppStatus() {
                   <>
                     {" "}
                     It comes from <code>COSMOS_GITHUB_APP_ID</code> and the other <code>COSMOS_GITHUB_*</code> variables, which win over an App registered here.
+                    {installUrl || !linkKnown ? null : (
+                      <>
+                        {" "}
+                        Set <code>COSMOS_GITHUB_APP_SLUG</code> too for an install link here.
+                      </>
+                    )}
                   </>
                 )}
               </p>
