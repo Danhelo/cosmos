@@ -14,7 +14,12 @@
 // switches agents, panels and store values, checks the phone samples grid, side blocks and comment sheet,
 // checks that no projects page scrolls sideways on a phone, has a newcomer without a project (who cannot
 // open the first project's runs) request one that the site admin approves on /admin/projects, and exits 1
-// on any console error, page error or failed API call.
+// on any console error, page error or failed API call. Highlights, notifications and saved searches (docs/SPEC.md
+// "v2: Researcher experience"): a text selection becomes a highlight from the floating button (and from the
+// `h` key's `cosmos:highlight-selection` event and a message's own button), shows as marks and in the side
+// block, then on the board (filters, grouping, export, the link back); a mention from another user lights
+// the bell, opens the message and lands in /inbox; notification settings toggle; a search is saved, watched
+// and deleted; the project's tags are edited. Each of those at 1280 and 390, light and dark.
 "use strict";
 
 const fs = require("node:fs");
@@ -127,6 +132,14 @@ function pages(ids) {
     ["project-repos", `${p}/settings/repos`, "section[aria-labelledby=repos-heading]"],
     ["project-members", `${p}/settings/members`, "section[aria-labelledby=members-heading] table tbody tr"],
     ["project-storage", `${p}/settings/storage`, "section[aria-labelledby=storage-heading]"],
+    ["highlights", `${p}/highlights`, "main .hl-card, main .hl-welcome"],
+    ["highlights-by-run", `${p}/highlights?group=run`, "main .hl-card, main .hl-welcome"],
+    ["highlights-current", "/highlights", "main .hl-card, main .hl-welcome"],
+    ["project-tags", `${p}/settings/tags`, "form[aria-labelledby=tags-heading] .tag-editor, form[aria-labelledby=tags-heading] .empty-title"],
+    ["search-filtered", `${p}/search?q=${encodeURIComponent(ids.word)}&kind=chat`, "main mark"],
+    ["search-events", `${p}/search?mode=events&op=rewrite_message`, "main table tbody tr"],
+    ["inbox", "/inbox", "main h1"],
+    ["notification-settings", "/settings/notifications", "table.prefs-table"],
     ["project-new", "/projects/new", "main h1"],
     ["admin-projects", "/admin/projects", "main h1"],
     ["tokens", "/settings/tokens", "main h1"],
@@ -297,6 +310,295 @@ async function requestFlow(page, ids, timings, name) {
     await admin.delete(`${BASE}/api/projects/${slug}`, sameOrigin);
   }
   timings[`requestFlow@${name}`] = Date.now() - t0;
+}
+
+/** Select `length` characters of the first message text long enough for them, after `skip` such texts. */
+async function selectText(page, skip = 0, length = 18) {
+  return page.evaluate(
+    ([skip, length]) => {
+      let seen = 0;
+      for (const row of document.querySelectorAll('.vrow[id^="msg-"]')) {
+        const content = row.querySelector(".msg > .msg-content");
+        if (!content) continue;
+        const walker = document.createTreeWalker(content, NodeFilter.SHOW_TEXT);
+        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+          const at = node.textContent.search(/\S/);
+          if (at < 0 || node.textContent.length - at < length + 2) continue;
+          if (seen++ < skip) break;
+          row.scrollIntoView({ block: "center" });
+          const range = document.createRange();
+          range.setStart(node, at);
+          range.setEnd(node, at + length);
+          const selection = window.getSelection();
+          selection.removeAllRanges();
+          selection.addRange(range);
+          return { seq: Number(row.id.slice(4)), quote: range.toString().trim() };
+        }
+      }
+      return null;
+    },
+    [skip, length],
+  );
+}
+
+/** The page does not scroll sideways. */
+async function noSideways(page, what) {
+  const wide = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  if (wide > 0) throw new Error(`${what} scrolls sideways by ${wide}px`);
+}
+
+/** The element is inside the viewport. */
+async function onScreen(page, locator, what) {
+  const box = await locator.boundingBox();
+  const { width, height } = page.viewportSize();
+  if (!box || box.x < -0.5 || box.y < -0.5 || box.x + box.width > width + 0.5 || box.y + box.height > height + 0.5) {
+    throw new Error(`${what} leaves the screen: ${JSON.stringify(box)}`);
+  }
+}
+
+// A selection in a message becomes a highlight: the floating button, the dialog (tag + note), the quote marked
+// in the message with a margin mark, the side block; the `h` key's event and the message's own button open the
+// dialog too. Then the board: filter by the tag, group by run, export, and the card's link back to the message.
+async function highlightFlow(page, ids, timings, name) {
+  const t0 = Date.now();
+  const s = ids.rollSample;
+  const note = `browser check ${name} ${Date.now() % 1000000}`;
+  const wide = page.viewportSize().width > 999;
+  // the model chat: its system prompt leaves long unmarked text however many highlights earlier runs left
+  await page.goto(`${BASE}/samples/${s}?branch=branch-1&kind=chat`);
+  await settle(page, "[id^=msg-]");
+  const picked = await selectText(page);
+  if (!picked) throw new Error("no message text to select");
+  const button = page.locator(".hl-float");
+  await button.waitFor({ timeout: 10000 });
+  await onScreen(page, button, "the floating Highlight button");
+  await page.waitForTimeout(300); // its pop-in animation
+  await page.screenshot({ path: path.join(OUT, `highlight-button-${name}.png`) });
+  await button.click();
+  const dialog = page.locator("dialog.hl-dialog[open]");
+  await dialog.waitFor({ timeout: 10000 });
+  const quoted = (await dialog.locator(".hl-dialog-quote").textContent()).trim();
+  if (quoted !== picked.quote) throw new Error(`the dialog quotes "${quoted}", not the selection "${picked.quote}"`);
+  await page.keyboard.type("realism-break");
+  await page.keyboard.press("Enter");
+  await dialog.locator(".tag-input .tag-chip", { hasText: "realism-break" }).waitFor({ timeout: 5000 });
+  await dialog.locator("textarea").fill(note);
+  await onScreen(page, dialog.locator(".hl-dialog-body"), "the highlight dialog");
+  await page.screenshot({ path: path.join(OUT, `highlight-dialog-${name}.png`) });
+  await dialog.getByRole("button", { name: "Save highlight" }).click();
+  await dialog.waitFor({ state: "detached", timeout: 10000 });
+  const row = page.locator(`#msg-${picked.seq}`);
+  await row.locator("mark.hl-mark", { hasText: picked.quote }).first().waitFor({ timeout: 10000 });
+  await row.locator(".hl-margin").first().waitFor({ timeout: 10000 });
+  // the side block: open on wide screens, closed on phones until opened
+  const block = page.locator("#sample-highlights");
+  if (!(await block.evaluate((d) => d.open))) await block.locator("summary").click();
+  await block.locator(".hl-card", { hasText: note }).waitFor({ timeout: 10000 });
+  await row.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: path.join(OUT, `highlight-marked-${name}.png`) });
+
+  // the `h` key (spec 08a's handler sends this event) opens the dialog for the selection
+  const again = await selectText(page, 0, 12);
+  if (!again) throw new Error("no message text to select again");
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent("cosmos:highlight-selection")));
+  await dialog.waitFor({ timeout: 10000 });
+  const second = (await dialog.locator(".hl-dialog-quote").textContent()).trim();
+  if (second !== again.quote) throw new Error(`the h key quotes "${second}", not "${again.quote}"`);
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "detached", timeout: 10000 });
+
+  // a message's own button highlights the whole message when nothing is selected in it
+  await page.evaluate(() => window.getSelection().removeAllRanges());
+  await row.locator(".msg-hl").click();
+  await dialog.waitFor({ timeout: 10000 });
+  const whole = (await dialog.locator(".hl-dialog-quote").textContent()).trim();
+  if (whole.length <= picked.quote.length) throw new Error(`the message button quotes "${whole}"`);
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await dialog.waitFor({ state: "detached", timeout: 10000 });
+
+  // the board
+  await page.goto(`${BASE}/p/${ids.project}/highlights`);
+  await settle(page, "main .hl-card");
+  const card = page.locator(".hl-card", { hasText: note });
+  await card.waitFor({ timeout: 10000 });
+  await noSideways(page, "the highlights board");
+  if (!wide) await page.locator(".facets-toggle > summary").click();
+  await page.locator(".facet-list button", { hasText: "realism-break" }).first().click();
+  await page.waitForURL(/tag=realism-break/, { timeout: 10000 });
+  await settle(page, "main .hl-card");
+  const tagged = await page.locator(".hl-card").count();
+  const matching = await page.locator(".hl-card", { has: page.locator(".tag-chip", { hasText: "realism-break" }) }).count();
+  if (!tagged || tagged !== matching) throw new Error(`the tag filter shows ${tagged} cards, ${matching} with the tag`);
+  if (!wide) await page.locator(".facets-toggle > summary").click();
+  await page.getByRole("radio", { name: "By run" }).click();
+  await page.waitForURL(/group=run/, { timeout: 10000 });
+  await page.locator(".hl-group .hl-group-title a").first().waitFor({ timeout: 10000 });
+  await page.screenshot({ path: path.join(OUT, `highlights-board-${name}.png`), fullPage: true });
+  await page.locator(".export-menu > summary").click();
+  const menu = page.locator(".export-list");
+  await menu.waitFor({ timeout: 5000 });
+  await onScreen(page, menu, "the export menu");
+  const [download] = await Promise.all([page.waitForEvent("download", { timeout: 15000 }), menu.getByRole("link", { name: /Markdown/ }).click()]);
+  const file = await download.path();
+  const text = fs.readFileSync(file, "utf8");
+  if (!text.startsWith("# Highlights: ") || !text.includes("## realism-break") || !text.includes(note)) {
+    throw new Error(`the Markdown export misses the highlight: ${text.slice(0, 200)}`);
+  }
+  if (!download.suggestedFilename().endsWith(".md")) throw new Error(`export named ${download.suggestedFilename()}`);
+  await page.keyboard.press("Escape");
+  await page.locator(".hl-card", { hasText: note }).locator("a.hl-place").click();
+  await page.waitForURL(new RegExp(`/samples/${s}\\?.*#msg-${picked.seq}$`), { timeout: 10000 });
+  await page.waitForSelector(`#msg-${picked.seq}`, { timeout: 10000 });
+  timings[`highlights@${name}`] = Date.now() - t0;
+}
+
+// Someone mentions this user: the bell shows the count, its menu lists the mention, opening it goes to the
+// message and marks it read; /inbox lists it, "Mark all read" empties the count; notification settings
+// toggle a kind (no email column: the e2e stack sends no email).
+async function notificationFlow(page, ids, timings, name) {
+  const t0 = Date.now();
+  const friendLogin = `friend-${name}`;
+  const friend = await page.context().browser().newContext();
+  const r = await friend.request.get(`${BASE}/auth/dev-login?login=${friendLogin}&role=viewer`);
+  if (!r.ok()) throw new Error(`friend dev-login -> ${r.status()}`);
+  const chat = await getJson(friend, `/api/samples/${ids.rollSample}/branches/branch-1/messages?limit=3`);
+  const seq = chat.items[chat.items.length - 1].seq;
+  const posted = await friend.request.post(`${BASE}/api/comments`, {
+    data: { target_type: "message", target_id: `${ids.rollSample}:branch-1:${seq}`, body: `@daniel have a look (${name})` },
+    headers: { Origin: BASE },
+  });
+  if (posted.status() !== 201) throw new Error(`friend comment -> ${posted.status()}`);
+  await friend.close();
+
+  await page.goto(`${BASE}/p/${ids.project}`);
+  await settle(page, "table.table tbody tr");
+  const count = page.locator(".bell-count");
+  await count.waitFor({ timeout: 10000 });
+  const before = (await count.textContent()).trim();
+  await page.locator(".bell-button").click();
+  const menu = page.locator(".bell-menu");
+  await menu.waitFor({ timeout: 5000 });
+  const row = menu.locator(".note-row.note-unread", { hasText: friendLogin }).first();
+  await row.waitFor({ timeout: 10000 });
+  await onScreen(page, menu, "the bell menu");
+  await noSideways(page, "the open bell menu");
+  await page.screenshot({ path: path.join(OUT, `bell-${name}.png`) });
+  await row.click();
+  await page.waitForURL(new RegExp(`/samples/${ids.rollSample}\\?.*#msg-${seq}$`), { timeout: 10000 });
+  await page.waitForSelector(`#msg-${seq}`, { timeout: 10000 });
+  if (await page.locator(".bell").getAttribute("open")) throw new Error("the bell menu stays open after opening a notification");
+  await page.waitForFunction(
+    (was) => {
+      const now = document.querySelector(".bell-count")?.textContent?.trim();
+      return was === "9+" || now !== was;
+    },
+    before,
+    { timeout: 10000 },
+  );
+
+  await page.goto(`${BASE}/inbox`);
+  await settle(page, "main .note-row");
+  await page.locator("main .note-row", { hasText: friendLogin }).first().waitFor({ timeout: 10000 });
+  await noSideways(page, "the inbox");
+  await page.screenshot({ path: path.join(OUT, `inbox-${name}.png`), fullPage: true });
+  const markAll = page.getByRole("button", { name: "Mark all read" });
+  if (await markAll.isEnabled()) {
+    await markAll.click();
+    await count.waitFor({ state: "detached", timeout: 10000 });
+  }
+  await page.getByRole("radio", { name: "Unread" }).click();
+  await page.waitForURL(/unread=1/, { timeout: 10000 });
+  await page.locator("main .empty-title").waitFor({ timeout: 10000 });
+
+  await page.goto(`${BASE}/settings/notifications`);
+  await settle(page, "table.prefs-table");
+  await noSideways(page, "notification settings");
+  if (await page.locator("input[aria-label$='by email']").count()) throw new Error("email switches shown without SMTP");
+  const replies = page.getByRole("checkbox", { name: "Replies in the bell and inbox" });
+  for (const want of [false, true]) {
+    const [put] = await Promise.all([
+      page.waitForResponse((res) => res.url().endsWith("/api/notifications/prefs") && res.request().method() === "PUT"),
+      replies.setChecked(want),
+    ]);
+    if (!put.ok() || (await replies.isChecked()) !== want) throw new Error(`toggling replies to ${want} failed`);
+  }
+  await page.screenshot({ path: path.join(OUT, `notification-settings-${name}.png`), fullPage: true });
+  timings[`notifications@${name}`] = Date.now() - t0;
+}
+
+// Search with filters, save it (watching new runs), see it marked as saved, switch to interventions, and
+// delete the saved search again.
+async function savedSearchFlow(page, ids, timings, name) {
+  const t0 = Date.now();
+  const label = `browser ${name} ${Date.now() % 1000000}`;
+  // a search saved by an earlier, failed attempt would show "Saved as" instead of the Save button
+  const request = page.context().request;
+  for (const old of (await getJson(page.context(), `/api/saved-searches?project=${ids.project}`)).items) {
+    if (old.name.startsWith("browser ")) await request.delete(`${BASE}/api/saved-searches/${old.id}`, { headers: { Origin: BASE } });
+  }
+  await page.goto(`${BASE}/p/${ids.project}/search?q=${encodeURIComponent(ids.word)}`);
+  await settle(page, "main mark");
+  await page.getByRole("combobox", { name: "Messages" }).selectOption("chat");
+  await page.waitForURL(/kind=chat/, { timeout: 10000 });
+  await settle(page, "main mark");
+  await page.locator(".save-search > summary").click();
+  const form = page.locator(".save-search-form");
+  await form.waitFor({ timeout: 5000 });
+  await onScreen(page, form, "the save search form");
+  await form.locator("input:not([type=checkbox])").fill(label);
+  await form.getByRole("button", { name: "Save" }).click();
+  await page.locator(".saved-as", { hasText: label }).waitFor({ timeout: 10000 });
+  const chip = page.locator(".saved-searches li", { hasText: label });
+  await chip.waitFor({ timeout: 10000 });
+  const bell = chip.locator(".saved-bell");
+  if ((await bell.getAttribute("aria-pressed")) !== "true") throw new Error("a new saved search does not watch new runs");
+  await bell.click();
+  await page.waitForFunction((l) => [...document.querySelectorAll(".saved-searches li")].some((li) => li.textContent.includes(l) && li.querySelector(".saved-bell")?.getAttribute("aria-pressed") === "false"), label, { timeout: 10000 });
+  await noSideways(page, "the search page");
+  await page.screenshot({ path: path.join(OUT, `search-saved-${name}.png`), fullPage: true });
+
+  await page.getByRole("radio", { name: "Interventions" }).click();
+  await page.waitForURL(/mode=events/, { timeout: 10000 });
+  // the words carry over to the other mode; clear them to list the op's interventions
+  await page.locator("#search-q").fill("");
+  await page.locator("#search-q").press("Enter");
+  await page.waitForURL((url) => !url.searchParams.has("q"), { timeout: 10000 });
+  await page.getByRole("textbox", { name: "Op" }).fill("rewrite_message");
+  await page.waitForURL(/op=rewrite_message/, { timeout: 10000 });
+  await settle(page, "main table tbody tr");
+
+  await page.locator(".saved-searches a", { hasText: label }).click();
+  await page.waitForURL(/kind=chat/, { timeout: 10000 });
+  page.once("dialog", (d) => d.accept());
+  await page.getByRole("button", { name: `Delete saved search ${label}` }).click();
+  await chip.waitFor({ state: "detached", timeout: 10000 });
+  timings[`saved-search@${name}`] = Date.now() - t0;
+}
+
+// The project's tag vocabulary: add a tag with a colour, save, see it, remove it and save again.
+async function tagsFlow(page, ids, timings, name) {
+  const t0 = Date.now();
+  await page.goto(`${BASE}/p/${ids.project}/settings/tags`);
+  await settle(page, "form[aria-labelledby=tags-heading]");
+  const form = page.locator("form[aria-labelledby=tags-heading]");
+  await form.getByRole("button", { name: "Add a tag" }).click();
+  const fresh = form.locator(".tag-editor li").last();
+  await fresh.locator(".tag-editor-name").fill("browser-check");
+  await fresh.getByRole("radio", { name: "teal" }).click();
+  await fresh.locator("input.grow").fill("added by the browser check");
+  await form.getByRole("button", { name: "Save tags" }).click();
+  await form.getByText("Saved.").waitFor({ timeout: 10000 });
+  await page.reload();
+  await settle(page, "form[aria-labelledby=tags-heading] .tag-editor");
+  const row = form.locator(".tag-editor li", { has: page.locator("input[value='browser-check']") });
+  await row.waitFor({ timeout: 10000 });
+  if ((await row.getByRole("radio", { name: "teal" }).getAttribute("aria-checked")) !== "true") throw new Error("the tag's colour was not saved");
+  await noSideways(page, "the tags tab");
+  await page.screenshot({ path: path.join(OUT, `project-tags-edit-${name}.png`), fullPage: true });
+  await row.getByRole("button", { name: "Remove browser-check" }).click();
+  await form.getByRole("button", { name: "Save tags" }).click();
+  await form.getByText("Saved.").waitFor({ timeout: 10000 });
+  timings[`tags@${name}`] = Date.now() - t0;
 }
 
 async function interactions(page, ids, timings) {
@@ -600,15 +902,17 @@ async function phone(page, ids, timings, name) {
     }
     // interactions() signs out, so it goes last
     const checks = {
-      "light-1280": [switcher, comments, chatOrder, swarm, requestFlow, interactions],
-      "light-390": [switcher, phoneProjects, phone, requestFlow],
-      "dark-390": [switcher, phone],
+      "light-1280": [switcher, comments, chatOrder, swarm, highlightFlow, notificationFlow, savedSearchFlow, tagsFlow, requestFlow, interactions],
+      "dark-1280": [highlightFlow, notificationFlow],
+      "light-390": [switcher, phoneProjects, phone, highlightFlow, notificationFlow, savedSearchFlow, requestFlow],
+      "dark-390": [switcher, phone, highlightFlow, notificationFlow, tagsFlow],
     };
     for (const check of checks[name] ?? []) {
       try {
         await check(page, ids, timings, name);
       } catch (err) {
-        problems.push(`${check.name}@${name}: ${err.message.split("\n")[0]}`);
+        const waiting = err.message.split("\n").find((line) => line.includes("waiting for"));
+        problems.push(`${check.name}@${name}: ${err.message.split("\n")[0]}${waiting ? ` (${waiting.trim()})` : ""}`);
         await page.screenshot({ path: path.join(OUT, `${check.name}-failure-${name}.png`) });
       }
     }
