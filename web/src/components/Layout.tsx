@@ -10,7 +10,7 @@ import { CountBadge } from "./Badges";
 import { Bell } from "./Bell";
 import { FeedbackProvider, useOpenFeedback } from "./Feedback";
 import { ProjectAvatar, RoleBadge } from "./Projects";
-import { ShortcutsProvider } from "./Shortcuts";
+import { ShortcutsProvider, useShortcuts } from "./Shortcuts";
 import { Badge, cx, Icon, Menu, Popover, Segmented, type IconName, type MenuEntry } from "./ui";
 
 const THEME_LABEL: Record<ThemeChoice, string> = { system: "Auto", light: "Light", dark: "Dark" };
@@ -82,21 +82,36 @@ function ThemeChooser() {
 
 /**
  * The project's message search. On a wide screen a field in the header; up to 1100px a button that opens the
- * field over the header row (Escape, the close button or moving focus out of it puts it away). The field put
- * away is only clipped, not removed, so the `/` key (Shortcuts.tsx) can still focus it, and focusing it opens
- * it; Tab passes it by, the button is its stop.
+ * field over the header row (Escape, the close button or moving focus out of it puts it away). `/` focuses the
+ * field, opening it first where it is a button.
  */
 function HeaderSearch({ project }: { project: string }) {
   const navigate = useNavigate();
   const [q, setQ] = useState("");
   const [open, setOpen] = useState(false);
-  // the breakpoint in shell.css where the field becomes the button
-  const collapsed = useMediaQuery("(max-width: 1100px)");
   const input = useRef<HTMLInputElement>(null);
   const toggle = useRef<HTMLButtonElement>(null);
   useEffect(() => {
-    if (open) input.current?.focus();
+    if (!open) return;
+    input.current?.focus();
+    input.current?.select();
   }, [open]);
+  useShortcuts({
+    search: () => {
+      // the page's own search box comes first, as in Shortcuts.tsx's default
+      const own = document.querySelector<HTMLInputElement>("main [data-shortcut='search']");
+      if (own) {
+        own.focus();
+        own.select();
+      } else if (!open && toggle.current?.getClientRects().length) {
+        // the field is put away (shell.css shows the button instead up to 1100px): open it, which focuses it
+        setOpen(true);
+      } else {
+        input.current?.focus();
+        input.current?.select();
+      }
+    },
+  });
   const close = () => {
     setOpen(false);
     toggle.current?.focus();
@@ -119,7 +134,6 @@ function HeaderSearch({ project }: { project: string }) {
   const onBlur = (event: FocusEvent<HTMLFormElement>) => {
     if (open && !event.currentTarget.contains(event.relatedTarget as Node | null)) setOpen(false);
   };
-  const shut = collapsed && !open;
   return (
     <>
       <button ref={toggle} type="button" className="topbar-icon search-toggle" aria-label="Search messages" aria-expanded={open} title="Search messages" onClick={() => setOpen(true)}>
@@ -130,18 +144,7 @@ function HeaderSearch({ project }: { project: string }) {
         <label htmlFor="global-search" className="sr-only">
           Search messages
         </label>
-        <input
-          ref={input}
-          id="global-search"
-          type="search"
-          placeholder="Search messages…"
-          value={q}
-          tabIndex={shut ? -1 : undefined}
-          onFocus={() => {
-            if (collapsed) setOpen(true);
-          }}
-          onChange={(e) => setQ(e.target.value)}
-        />
+        <input ref={input} id="global-search" type="search" placeholder="Search messages…" value={q} onChange={(e) => setQ(e.target.value)} />
         <kbd className="header-search-key" aria-hidden="true">
           /
         </kbd>

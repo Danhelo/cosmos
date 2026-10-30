@@ -450,15 +450,8 @@
   .topbar-icon.search-toggle {
     display: inline-grid;
   }
-  /* put away, the field is clipped rather than removed, so the `/` key can still focus it, which opens it */
-  .header-search:not(.header-search-open) {
-    position: absolute;
-    width: 1px;
-    min-width: 0;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
+  .header-search {
+    display: none;
   }
   .header-search.header-search-open {
     position: absolute;

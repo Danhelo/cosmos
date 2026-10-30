@@ -329,9 +329,8 @@ async function phoneTopbar(page, cfg, ctx) {
   await slashOpensSearch(page, ctx, `${p}/interventions`, `${cfg.viewport.width}px`);
 }
 
-// Where the search is a button (up to 1100px): `/` (Shortcuts.tsx) still focuses the field, which opens over
-// the row with the caret in it; Escape puts it away and focus goes back to the button; Tab passes the field
-// by while it is put away.
+// Where the search is a button (up to 1100px): `/` opens the field over the row with the caret in it; Escape
+// puts it away and focus goes back to the button, and Tab from there goes on along the row.
 async function slashOpensSearch(page, ctx, url, where) {
   await open(page, ctx, url);
   await page.evaluate(() => document.activeElement?.blur());
@@ -349,8 +348,8 @@ async function slashOpensSearch(page, ctx, url, where) {
   const back = await page.evaluate(() => ({ toggle: !!document.activeElement?.classList.contains("search-toggle"), open: !!document.querySelector(".header-search-open") }));
   if (!back.toggle || back.open) throw new Error(`${url} at ${where}: Escape leaves ${JSON.stringify(back)}, not the search button with the field put away`);
   await page.keyboard.press("Tab");
-  const next = await page.evaluate(() => document.activeElement?.id || document.activeElement?.className);
-  if (next === "global-search") throw new Error(`${url} at ${where}: Tab from the search button stops on the field put away`);
+  const next = await page.evaluate(() => ({ id: document.activeElement?.id, open: !!document.querySelector(".header-search-open") }));
+  if (next.id === "global-search" || next.open) throw new Error(`${url} at ${where}: Tab from the search button opens the search again`);
 }
 
 // Phones: the settings sections are a select, and picking one opens it.
@@ -426,8 +425,7 @@ async function tabletTopbar(page, cfg, ctx) {
         await open(page, ctx, url);
         const found = await page.evaluate(() => {
           const bar = document.querySelector("header.topbar");
-          // the search field put away is clipped to 1px (it stays focusable for the / key), not a part of the row
-          const parts = [...bar.children].filter((el) => !el.classList.contains("push") && el.checkVisibility() && el.getBoundingClientRect().width > 1);
+          const parts = [...bar.children].filter((el) => !el.classList.contains("push") && el.checkVisibility() && el.getBoundingClientRect().width > 0);
           const boxes = parts.map((el) => ({ what: el.className.split(" ").find(Boolean) ?? el.tagName, box: el.getBoundingClientRect() }));
           const overlaps = [];
           for (let i = 0; i < boxes.length; i++)
