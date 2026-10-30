@@ -2783,36 +2783,60 @@ Step C1 (the sample page and its transcript; no API change):
   epoch N` (the names in mono). The meta line (task, sample id, model, what recorded it) is left out on phones;
   the Details tab has it. Actions: **‹ n of N ›** (the sample's place in its run's grid, in the grid's order:
   links to the previous and next samples), **Compare with…**, **Share**, and **⋯** with
-  **Reproduce…** (a dialog with the commands that run one epoch of the sample's cell again) and **Copy link**.
-  A shared page shows the position and **⋯ › Copy link** only.
+  **Reproduce…** (a dialog with the commands that run one epoch of the sample's cell again) and **Copy link**
+  ("Link copied" shows beside the menu for a moment). A shared page shows the position and a **Copy link**
+  button only, on the title's row, and leaves the run out of its crumbs unless the link shares the run (a
+  bare slug says nothing there). The Share dialog is titled by what it shares ("Share this sample", "Share
+  this branch", "Share messages #2–#5"), never by an id, with where it is (`scenario / condition / epoch N`,
+  and the branch) under the title. With one branch there is no **Share branch**: the sample's Share dialog
+  offers "Only a range of messages" instead.
 - **Outcome strip** under the title: the health badge and each flag (a link to the first op that raised it, to
   the error box for `error`, else to its line in Details); the scorers as `name: value` (two, then "+n more",
   which opens Details); the **answer** on one line, `★ agent` and the first line of the answering agent's last
   post, linking to that message (`#msg-n`), or the answer a scorer read; for an audited sample the ops (✓
-  applied, ✗ rejected) and the adopted branch when there are several; the limit that stopped the sample. On
-  phones the strip keeps the scorers, the answer and the limit; the health is the banner below.
+  applied, ✗ rejected, a glyph beside each count) on every branch ("across 3 branches"); the **adopted**
+  branch as an item of its own when there are several; the limit that stopped the sample. On phones the
+  strip keeps the scorers, the answer with the ops at its end, and the limit; the health is the banner over
+  the transcript and the adopted branch the toolbar's branch menu.
 - **Tabs.** Transcript, Branches (with the branch count) and Diff (both only with more than one branch),
-  Exposure (Orbit samples), Timeline.
+  Exposure (Orbit samples), Timeline. A sample with one view (a plain Inspect sample, a branch link) has no
+  tab row.
 - **Rail: Notes | Details.** Above 1100px a sticky column beside the transcript with two tabs: **Notes** (the
   comments and highlights on the branch being read, with their count) and **Details** (health, scores
-  and the results row, the sample's facts, authors, agents with their status, ★ answer and seat, metrics,
-  framework panels, store). At 1100px and below the same two tabs open in one sheet (a right drawer above
-  720px, a bottom sheet on phones) from **Notes (n)** and **Details** at the end of the toolbar, next to a
-  one-line health banner when the sample is not clean. Pressing `c` on a message, a range or a flag's link
-  opens the tab it needs. A shared link that leaves comments out has no Notes tab.
-- **Toolbar** (sticky under the top bar above 720px): the branch (with several), **View** as a segmented
-  control (Channel posts | Model chat | One agent; "All (chat)" is now **Model chat**), the auditor toggles
-  (in an **Options** menu on phones) and **? Keys**. The One agent view picks its agent with a chip per agent
-  (status dot, ★ on the answer; a select above seven).
+  and the results row, the sample's facts, the branch being read (its status, messages, its own ops,
+  auditor turns and why it ended), authors, agents with their status, ★ answer and seat, metrics,
+  framework panels, store). The rail's tabs are as high as the toolbar beside them and stick at the same
+  place, so their lines meet. At 1100px and below the same two tabs open in one sheet (a right drawer above
+  720px, a bottom sheet on phones) from **Notes (n)** and **Details**: at the end of the toolbar above 720px,
+  and on phones in a bar that floats at the bottom of the screen while the transcript scrolls. On phones a
+  one-line health banner over the transcript (when the sample is not clean) opens Details at the health;
+  wider screens have the strip's health instead. Pressing `c` on a message, a range or a flag's link opens
+  the tab it needs. A link in the sheet that shows something on the page (an op's moment, the error, an
+  agent's conversation) closes the sheet first. A shared link that leaves comments out has no Notes tab.
+- **Toolbar** (sticky under the top bar, on phones too, as one compact row): the branch (with several),
+  **View** as a segmented control (Channel posts | Model chat | One agent; "All (chat)" is now **Model
+  chat**; the view showing does nothing when picked again), the auditor toggles (in an **Options** menu on
+  phones) and **? Keys**. A transcript without any of these controls (a plain Inspect sample) has its message
+  count there instead, and on phones that toolbar scrolls away. The range bar and a message scrolled to sit
+  under whatever stays at the top (the top bar where it is sticky, then the toolbar). The One agent view
+  picks its agent with a chip per agent (status dot, ★ on the answer; a select above seven). Under the
+  toolbar, the branch strip says where the branch forked, why it ended, a shared range, its child branches
+  and its counts (left out on phones, where Details has them).
 - **Message cards.** A 3px rail in the author's colour plus a hairline border; one 12px meta line: `#n`, the
   author chip, the route (from → to), the revision chip (`rN`, titled "Orbit revision N") at the right. The
-  actions (copy, highlight, comment) show at 40% opacity until the card is hovered, focused, highlighted or
-  commented; on touch screens they are 40px targets.
+  actions (copy, highlight, comment) are always shown, quiet in the muted text colour (at least 4.5:1, never
+  faded: phones have no hover), the full text colour on hover; on touch screens they are 40px targets. The
+  Diff tab's and Compare transcripts' **open** (to the message in its own transcript) is a link-coloured
+  button at the card's end; outside a share link's scope there is none. A selected range of messages is a
+  selection, not a focus ring: each card tinted and edged in the accent (an auditor-written card keeps its
+  tint), with one accent band in the gutter; the ring stays for the focused or linked message.
 - **Dialogs** are the kit's Dialog: Share, New and Edit highlight (Ctrl+Enter saves), Reproduce and the
   keyboard overlay (`?`, or `openShortcutHelp()` from `components/Shortcuts.tsx` for a menu). Each closes with
   Escape and gives focus back to what opened it; on phones each is a bottom sheet.
 - **Copy.** The author that is the auditor writing as an agent reads "auditor, writing as an agent" (amber);
-  "What the auditor saw" and "Op payload" on op cards; Notes with no comments says "Press c on a message, or
-  Shift-click a second # to comment on a range."
+  "What the auditor saw" and "Op payload" on op cards, as buttons with a chevron that turns when open; Notes
+  with no comments says "Press c on a message, or Shift-click a second # to comment on a range." The keyboard
+  overlay ends with three short hints: typing (Ctrl+Enter saves), @-mentions, and Send feedback in the Help
+  (?) menu. A comment's head stays on one line (a long name or "via" chip is cut with an ellipsis).
 - On a 390×844 phone the transcript (its first row: a message, or an auditor event before the first message)
   starts within 520px of the top of the sample page and of the shared page.

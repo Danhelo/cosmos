@@ -112,8 +112,10 @@ v2 turns cosmos from one team's server into something any lab can install and ru
   an outcome strip gives the health and flags, the scores, the answer (linked to its message), the ops and
   the limit. Notes and Details sit in a rail beside the transcript, or in one sheet on smaller screens, and
   the first message is on a phone's first screen. The toolbar is compact with a View control (Channel posts |
-  Model chat | One agent; "All (chat)" is now Model chat) and agent chips, the message cards have one meta
-  line, and Share, highlight, Reproduce and the keyboard overlay are one kind of dialog.
+  Model chat | One agent; "All (chat)" is now Model chat) and agent chips and stays at hand on phones too,
+  where Notes and Details float at the bottom; the message cards have one meta line with their actions always
+  shown, a selected range reads as a selection, and Share, highlight, Reproduce and the keyboard overlay are
+  one kind of dialog.
 
 ### Deploy notes
 
