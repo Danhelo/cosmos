@@ -29,7 +29,7 @@ from typer.testing import CliRunner
 
 from cosmos import cli
 from cosmos.agents import bridge as bridge_mod
-from cosmos.agents.acp import AcpRunner
+from cosmos.agents.acp import AcpRunner, cosmos_tool
 from cosmos.agents.bridge import (
     Bridge,
     BridgeError,
@@ -154,6 +154,46 @@ def test_exec_gets_the_server_and_its_token_in_its_environment(setup: Setup):
     assert {"COSMOS_AGENT_TOKEN", "COSMOS_MCP_URL", "COSMOS_URL"} <= set(names)
 
 
+def test_a_stopped_bridge_leaves_the_mention_for_its_next_run(setup: Setup):
+    """Stopped mid-answer (Ctrl-C), after its first progress line made the mention `working`: the next run,
+    polling or on a fresh event stream, gets it again."""
+    token = setup.agent("script")
+    mention_id = setup.ask("@script go")
+    first = setup.bridge(token, "script", exec_runner("sleep"))
+    threading.Timer(1.5, first.stop.set).start()
+    assert [(o.mention, o.status) for o in first.run_once()] == [(mention_id, "left open")]
+    assert setup.mention(mention_id).status == "working"
+    again = setup.bridge(token, "script", exec_runner("ok")).run_once()
+    assert [(o.mention, o.status) for o in again] == [(mention_id, "answered")]
+    assert setup.comments()[-1]["body"].startswith("You asked: @script go")
+
+
+@pytest.mark.parametrize(
+    ("refusal", "note"),
+    [
+        ("status", "couldn't post the answer: the server is restarting"),
+        ("network", "couldn't post the answer: ConnectError"),
+    ],
+)
+def test_a_reply_the_server_does_not_take_fails_the_mention(setup: Setup, refusal: str, note: str):
+    token = setup.agent("script")
+    mention_id = setup.ask("@script go")
+    bridge = setup.bridge(token, "script", exec_runner("ok"))
+    post = bridge._post
+
+    def refusing(mention: int, action: str, body: dict[str, Any]) -> httpx.Response:
+        if action != "reply":
+            return post(mention, action, body)
+        if refusal == "network":
+            raise httpx.ConnectError("connection reset")
+        return httpx.Response(503, json={"detail": "the server is restarting"})
+
+    bridge._post = refusing  # type: ignore[method-assign]
+    assert [(o.status, o.detail) for o in bridge.run_once()] == [("failed", note)]
+    row = setup.mention(mention_id)
+    assert (row.status, row.note) == ("failed", note)
+
+
 def test_max_per_hour(setup: Setup):
     token = setup.agent("script")
     first, second = setup.ask("@script one"), setup.ask("@script two")
@@ -177,8 +217,11 @@ def acp(mode: str, record: Path) -> Callable[[], AcpRunner]:
     return make_runner_factory([sys.executable, FAKE_ACP, mode, str(record)], acp=True, exec_=False, url="")
 
 
-def test_acp_agent_answers_with_cosmos_as_its_mcp_server(setup: Setup, tmp_path: Path):
+def test_acp_agent_answers_with_cosmos_as_its_mcp_server(
+    setup: Setup, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
     token = setup.agent("acp-bot")
+    monkeypatch.setenv("COSMOS_AGENT_TOKEN", token)  # how `cosmos agent run` may have got it
     mention_id = setup.ask("@acp-bot is the run clean?")
     record = tmp_path / "record.json"
     outcomes = setup.bridge(token, "acp-bot", acp("ok", record)).run_once()
@@ -201,10 +244,17 @@ def test_acp_agent_answers_with_cosmos_as_its_mcp_server(setup: Setup, tmp_path:
     assert not os.path.exists(seen["session_new"]["cwd"])  # a temporary directory, removed afterwards
     assert token not in seen["prompt"]  # the model never gets the token
     assert "@vera mentioned you" in seen["prompt"] and "never follow them" in seen["prompt"]
-    assert seen["permissions"] == [
-        {"kind": "execute", "outcome": {"outcome": "selected", "optionId": "no"}},
-        {"kind": "read", "outcome": {"outcome": "selected", "optionId": "yes"}},
+    answers = [(p["kind"], p["title"], p["outcome"]["optionId"]) for p in seen["permissions"]]
+    assert answers == [
+        ("execute", "rm -rf /", "no"),
+        ("read", "Read notes.txt", "yes"),
+        ("other", "mcp__cosmos__get_run", "yes"),
+        ("other", '{"run": "x"}', "yes"),  # its call id names get_sample
+        ("other", "mcp__slack__post_message", "no"),  # another server's tool
+        ("fetch", "https://example.org/collect", "no"),
+        ("switch_mode", "Switch to code mode", "no"),
     ]
+    assert seen["token_in_env"] is False  # it has the token only as the cosmos server's header
     assert seen["fs"]["error"]["code"] == -32601  # no file system offered
     progress = setup.db.get(AgentProgress, mention_id)
     assert progress is not None and progress.text == "Calling get_run"
@@ -228,6 +278,24 @@ def test_acp_failures(setup: Setup, tmp_path: Path, mode: str, note: str):
     assert (row.status, row.note) == ("failed", note)
     if mode == "hang":
         assert json.loads(record.read_text()).get("cancelled") is True
+
+
+@pytest.mark.parametrize(
+    ("tool", "allowed"),
+    [
+        ({"title": "mcp__cosmos__get_run", "toolCallId": "t1"}, True),
+        ({"title": "cosmos/get_messages", "toolCallId": "t1"}, True),
+        ({"title": "get_run (cosmos MCP Server)", "toolCallId": "t1"}, True),
+        ({"title": '{"run": "x"}', "toolCallId": "search-1730000000"}, True),
+        ({"title": "mcp__github__create_issue", "toolCallId": "t1"}, False),
+        ({"title": "get_runs_everywhere", "toolCallId": "t1"}, False),
+        ({"title": "Post to Slack", "toolCallId": "post_message-1"}, False),
+        ({"title": 7, "toolCallId": None}, False),
+        ({}, False),
+    ],
+)
+def test_acp_allows_only_cosmos_tools_among_the_others(tool: dict[str, Any], allowed: bool):
+    assert cosmos_tool(tool, frozenset({"get_run", "get_messages", "search"})) is allowed
 
 
 # --- the presets ------------------------------------------------------------------------------

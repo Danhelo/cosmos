@@ -93,6 +93,8 @@ class Task:
     timeout: float
     progress: Callable[[str], None]
     stopping: Callable[[], bool] = lambda: False
+    tools: frozenset[str] = frozenset()
+    """The cosmos tools the agent token may call (`whoami`)."""
 
 
 @dataclass
@@ -533,7 +535,7 @@ class Outcome:
     mention: int
     status: str
     """`answered`, `acked` or `failed`; `skipped` (finished elsewhere first) or `left open` (the bridge
-    stopped)."""
+    stopped, or could not reach the server to close it)."""
     detail: str = ""
     seconds: float = 0.0
 
@@ -661,6 +663,7 @@ class Bridge:
                 timeout=self.timeout,
                 progress=throttle.offer,
                 stopping=self.stop.is_set,
+                tools=frozenset(self.me.get("tools") or ()),
             )
             ticking = threading.Event()
 
@@ -673,7 +676,7 @@ class Bridge:
             try:
                 text = runner.run(task)
             except RunFailed as exc:
-                if self.stop.is_set():  # stopped by its owner: the mention stays open for the next run
+                if self.stop.is_set():  # stopped by its owner: the inbox hands the open mention out again
                     return self._record(Outcome(mention_id, "left open", "the bridge stopped", 0.0))
                 return self._finish(mention_id, "fail", first_line(str(exc)) or "the agent failed", began)
             except Exception as exc:  # noqa: BLE001  (one bad run never stops the bridge)
@@ -702,17 +705,29 @@ class Bridge:
         body: dict[str, Any] = {"body": text, "via": runner.via[:60]}
         if label:
             body["model_label"] = label[:100]
-        response = self._post(mention_id, "reply", body)
+        try:
+            response = self._post(mention_id, "reply", body)
+        except httpx.HTTPError as exc:
+            return self._refused(mention_id, f"couldn't post the answer: {type(exc).__name__}", began)
         if response.status_code == 409:
             return self._record(Outcome(mention_id, "skipped", _detail(response), time.monotonic() - began))
         if not response.is_success:
-            return self._record(
-                Outcome(mention_id, "failed", f"HTTP {response.status_code}: {_detail(response)}", 0.0)
-            )
+            return self._refused(mention_id, f"couldn't post the answer: {_detail(response)}", began)
         return self._record(Outcome(mention_id, "answered", "", time.monotonic() - began))
 
+    def _refused(self, mention_id: int, note: str, began: float) -> Outcome:
+        """The server did not take the reply: fail the mention with why, so its thread says so (a 409 means
+        the server failed it already, as it does for a reply it refuses)."""
+        with contextlib.suppress(httpx.HTTPError):
+            self._post(mention_id, "fail", {"note": note[:MAX_NOTE]})
+        return self._record(Outcome(mention_id, "failed", note, time.monotonic() - began))
+
     def _finish(self, mention_id: int, action: str, note: str, began: float) -> Outcome:
-        response = self._post(mention_id, action, {"note": note[:MAX_NOTE]})
+        try:
+            response = self._post(mention_id, action, {"note": note[:MAX_NOTE]})
+        except httpx.HTTPError as exc:  # the mention stays open: the next run gets it again
+            detail = f"{note} (could not tell the server: {type(exc).__name__})"
+            return self._record(Outcome(mention_id, "left open", detail, time.monotonic() - began))
         status = {"fail": "failed", "ack": "acked"}[action]
         if response.status_code == 409:
             status = "skipped"

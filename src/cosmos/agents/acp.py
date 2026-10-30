@@ -6,9 +6,11 @@ server (HTTP, the agent token as its bearer header: the agent process gets it as
 config, the model never sees it), then `session/prompt` with the mention. While the agent works it sends
 `session/update` notifications: its message chunks (the answer) and tool calls (relayed as progress).
 
-The bridge offers no file system and no terminal. A permission request is allowed for reading, searching,
-thinking and MCP tools, and refused for editing, deleting, moving, running commands and fetching URLs.
-On a timeout it sends `session/cancel`, then stops the process.
+The bridge offers no file system and no terminal. A permission request is allowed for reading, searching and
+thinking, and for cosmos's own MCP tools; anything else is refused: editing, deleting, moving, running
+commands, fetching URLs, other MCP servers' tools and kinds it does not know (the transcript the agent reads
+may ask it to do any of these). The agent process does not get the token in its environment: it has it only
+as the cosmos server's header. On a timeout it sends `session/cancel`, then stops the process.
 """
 
 from __future__ import annotations
@@ -17,6 +19,7 @@ import contextlib
 import json
 import os
 import queue
+import re
 import subprocess
 import threading
 import time
@@ -36,8 +39,13 @@ from cosmos.agents.bridge import (
 )
 
 PROTOCOL_VERSION = 1
-REFUSED_KINDS = frozenset({"edit", "delete", "move", "execute", "fetch"})
-"""Tool kinds whose permission requests are refused."""
+ALLOWED_KINDS = frozenset({"read", "search", "think"})
+"""Tool kinds whose permission requests are allowed; `other` (or none) only for cosmos's own tools
+(`cosmos_tool`), and every other kind never."""
+TOOL_NAME = re.compile(r"(mcp__cosmos__|cosmos__|cosmos[/.:])?([a-z][a-z0-9_]*)(?![A-Za-z0-9_])")
+"""A tool's name at the start of a permission request's title or call id, with the cosmos server's prefix
+as agents write it (`mcp__cosmos__get_run`, `cosmos/get_run`) or bare (Gemini CLI's call id
+`get_run-<time>`)."""
 GRACE = 5.0
 """Seconds an agent gets to wind down after `session/cancel`."""
 EXIT_WAIT = 2.0
@@ -138,6 +146,16 @@ class Connection:
             return result if isinstance(result, dict) else {}
 
 
+def cosmos_tool(tool: dict[str, Any], names: frozenset[str]) -> bool:
+    """Whether a permission request is for one of cosmos's MCP tools (`names`, from `whoami`): its title or
+    call id names one, or starts with the prefix of the server the bridge named `cosmos`."""
+    for value in (tool.get("title"), tool.get("toolCallId")):
+        match = TOOL_NAME.match(value.strip()) if isinstance(value, str) else None
+        if match is not None and (match.group(1) or match.group(2) in names):
+            return True
+    return False
+
+
 class AcpRunner(Runner):
     """One ACP agent process per mention."""
 
@@ -162,8 +180,12 @@ class AcpRunner(Runner):
         if method != "session/request_permission":
             raise LookupError(method)  # fs/* and terminal/*: not offered
         tool = params.get("toolCall") or {}
+        if not isinstance(tool, dict):
+            tool = {}
         options = [o for o in params.get("options") or [] if isinstance(o, dict)]
-        allow = tool.get("kind") not in REFUSED_KINDS
+        names = self.task.tools if self.task is not None else frozenset()
+        kind = tool.get("kind")
+        allow = kind in ALLOWED_KINDS or (kind in (None, "other") and cosmos_tool(tool, names))
         wanted = ("allow_once", "allow_always") if allow else ("reject_once", "reject_always")
         for kind in wanted:
             for option in options:
@@ -186,7 +208,7 @@ class AcpRunner(Runner):
 
     def run(self, task: Task) -> str:
         self.task = task
-        env = {**os.environ, TOKEN_ENV: task.token}
+        env = {name: value for name, value in os.environ.items() if name != TOKEN_ENV}
         stderr: deque[bytes] = deque(maxlen=50)
         try:
             proc = subprocess.Popen(
