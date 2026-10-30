@@ -6,13 +6,15 @@ tuples below.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any, ClassVar
 
 from sqlalchemy import (
     BigInteger,
     Boolean,
+    CheckConstraint,
     Computed,
+    Date,
     DateTime,
     Enum,
     ForeignKey,
@@ -40,6 +42,9 @@ COMMENT_TARGETS = ("run", "sample", "branch", "message")
 JOB_STATUSES = ("queued", "running", "done", "failed")
 OAUTH_CLIENT_KINDS = ("cimd", "dcr")
 OAUTH_TOKEN_KINDS = ("access", "refresh")
+AGENT_RUNNERS = ("bridge", "hosted", "external")
+AGENT_PROVIDERS = ("anthropic", "openai", "openrouter", "openai_compatible")
+MENTION_STATUSES = ("pending", "delivered", "working", "answered", "acked", "failed", "expired")
 
 # Text search configuration of `messages.tsv`; query it with websearch_to_tsquery('english', q).
 TSV_CONFIG = "english"
@@ -440,7 +445,10 @@ class AuditorTurn(Base):
 
 class Comment(Base):
     __tablename__ = "comments"
-    __table_args__ = (Index("ix_comments_target_type_target_id", "target_type", "target_id"),)
+    __table_args__ = (
+        Index("ix_comments_target_type_target_id", "target_type", "target_id"),
+        CheckConstraint("author_id IS NULL OR author_agent_id IS NULL", name="ck_comments_one_author"),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
@@ -465,7 +473,129 @@ class Comment(Base):
     )
     """The API token it was posted with over MCP (rate-limited per token, like a grant)."""
 
+    author_agent_id: Mapped[int | None] = mapped_column(
+        ForeignKey("agents.id", ondelete="SET NULL"), index=True
+    )
+    """The agent that wrote it (then `author_id` is NULL). With neither, cosmos itself posted it (`via`
+    "cosmos": the auto-triage comment)."""
+    mentions: Mapped[list[Any]] = mapped_column(server_default=text("'[]'::jsonb"))
+    """The people and agents it @-mentions: [{kind: user|agent, id, handle, start, end}], ranges in Unicode
+    code points of `body` (`cosmos.agents.mentions`)."""
+    parent_id: Mapped[int | None] = mapped_column(ForeignKey("comments.id", ondelete="SET NULL"), index=True)
+    """The comment this one answers (an agent's reply to its mention). Threads stay flat per target."""
+
     author: Mapped[User | None] = relationship()
+    author_agent: Mapped[Agent | None] = relationship()
+
+
+class Agent(Base):
+    """A project member you @-mention in comments (docs/specs/05-agents.md). Its owner runs it: `bridge` (the
+    owner's machine wakes a local agent CLI), `hosted` (cosmos's worker calls a model with the owner's API key)
+    or `external` (anything that reads the inbox)."""
+
+    __tablename__ = "agents"
+    __table_args__ = (UniqueConstraint("project_id", "handle"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    handle: Mapped[str] = mapped_column(Text)
+    display_name: Mapped[str] = mapped_column(Text)
+    description: Mapped[str] = mapped_column(Text, server_default="")
+    avatar_url: Mapped[str | None] = mapped_column(Text)
+    owner_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    runner: Mapped[str] = mapped_column(_enum("agent_runner", AGENT_RUNNERS))
+    model_label: Mapped[str] = mapped_column(Text, server_default="")
+    """Shown on its replies ("Codex · gpt-5"): set by the owner, reported by a runner, or a hosted agent's
+    configured model."""
+    settings: Mapped[dict[str, Any]] = mapped_column(server_default=text("'{}'::jsonb"))
+    """`cosmos.agents.service.AgentSettings`: limits, template, webhook URL."""
+    webhook_secret_enc: Mapped[str | None] = mapped_column(Text)
+    """The secret that signs its webhook calls, encrypted like `users.gh_token_enc`."""
+    created_at: Mapped[datetime] = _created()
+    disabled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    """Its last call with an agent token (online = in the last 2 minutes)."""
+
+    owner: Mapped[User] = relationship()
+    project: Mapped[Project] = relationship()
+
+
+class AgentToken(Base):
+    """An agent's credential for the inbox API and `/mcp`: `cosa_<prefix8>_<secret32>`, stored hashed."""
+
+    __tablename__ = "agent_tokens"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    agent_id: Mapped[int] = mapped_column(ForeignKey("agents.id", ondelete="CASCADE"), index=True)
+    prefix: Mapped[str] = mapped_column(Text, unique=True)
+    token_hash: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = _created()
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    agent: Mapped[Agent] = relationship()
+
+
+class AgentKey(Base):
+    """A hosted agent's model provider and API key (encrypted; write-only through the API)."""
+
+    __tablename__ = "agent_keys"
+
+    agent_id: Mapped[int] = mapped_column(ForeignKey("agents.id", ondelete="CASCADE"), primary_key=True)
+    provider: Mapped[str] = mapped_column(_enum("agent_provider", AGENT_PROVIDERS))
+    base_url: Mapped[str | None] = mapped_column(Text)
+    model: Mapped[str] = mapped_column(Text)
+    key_enc: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = _created()
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class Mention(Base):
+    """An agent @-mentioned in a comment: an item of its inbox until it answers, acks or fails it, or it
+    expires."""
+
+    __tablename__ = "mentions"
+    __table_args__ = (Index("ix_mentions_agent_id_status", "agent_id", "status"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    comment_id: Mapped[int] = mapped_column(ForeignKey("comments.id", ondelete="CASCADE"), index=True)
+    agent_id: Mapped[int] = mapped_column(ForeignKey("agents.id", ondelete="CASCADE"))
+    status: Mapped[str] = mapped_column(_enum("mention_status", MENTION_STATUSES), server_default="pending")
+    attempts: Mapped[int] = mapped_column(Integer, server_default=text("0"))
+    depth: Mapped[int] = mapped_column(Integer, server_default=text("1"))
+    """Place in a chain of mentions: 1 for a person's, one more for each agent that mentions the next."""
+    created_at: Mapped[datetime] = _created()
+    delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    answered_comment_id: Mapped[int | None] = mapped_column(ForeignKey("comments.id", ondelete="SET NULL"))
+    note: Mapped[str | None] = mapped_column(Text)
+
+    agent: Mapped[Agent] = relationship()
+    comment: Mapped[Comment] = relationship(foreign_keys=[comment_id])
+
+
+class AgentProgress(Base):
+    """The latest progress line of a mention being worked on ("Reading get_run ...")."""
+
+    __tablename__ = "agent_progress"
+
+    mention_id: Mapped[int] = mapped_column(ForeignKey("mentions.id", ondelete="CASCADE"), primary_key=True)
+    text: Mapped[str] = mapped_column(Text)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
+class AgentUsage(Base):
+    """What a hosted agent used on one day (UTC), for its daily limits."""
+
+    __tablename__ = "agent_usage"
+
+    agent_id: Mapped[int] = mapped_column(ForeignKey("agents.id", ondelete="CASCADE"), primary_key=True)
+    day: Mapped[date] = mapped_column(Date, primary_key=True)
+    replies: Mapped[int] = mapped_column(Integer, server_default=text("0"))
+    input_tokens: Mapped[int] = mapped_column(BigInteger, server_default=text("0"))
+    output_tokens: Mapped[int] = mapped_column(BigInteger, server_default=text("0"))
 
 
 class OAuthClient(Base):
@@ -562,6 +692,8 @@ class Job(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     kind: Mapped[str] = mapped_column(Text)
     run_id: Mapped[int | None] = mapped_column(ForeignKey("runs.id", ondelete="CASCADE"), index=True)
+    mention_id: Mapped[int | None] = mapped_column(ForeignKey("mentions.id", ondelete="CASCADE"), index=True)
+    """The mention an agent job (`agent_reply`, `agent_webhook`) is about."""
     status: Mapped[str] = mapped_column(_enum("job_status", JOB_STATUSES), server_default="queued")
     attempts: Mapped[int] = mapped_column(Integer, server_default=text("0"))
     error: Mapped[str | None] = mapped_column(Text)

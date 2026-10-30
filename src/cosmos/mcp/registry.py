@@ -58,6 +58,8 @@ class ToolContext:
     """The OAuth grant behind the call (its comments are rate-limited per grant)."""
     api_token_id: int | None = None
     """The API token behind the call, when not a grant (its comments are rate-limited per token)."""
+    agent_id: int | None = None
+    """The agent behind the call (docs/specs/05-agents.md): its comments are the agent's, not the user's."""
 
 
 @dataclass
@@ -98,6 +100,8 @@ class Tool:
 
 
 TOOLS: dict[str, Tool] = {}
+AGENT = "cosmos:agent"
+"""The scope of an agent token's own tools (`inbox`, `reply`, ...); OAuth never grants it."""
 
 
 def tool(
@@ -151,6 +155,10 @@ def call_tool(ctx: ToolContext, name: str, arguments: dict[str, Any] | None) -> 
     found = TOOLS.get(name)
     if found is None:
         raise ToolError(f"unknown tool {name!r}")
+    if found.scope == AGENT and AGENT not in ctx.scopes:
+        raise ToolError(
+            f"{name} is for agents: connect with an agent token (cosa_...) from the project's Agents page"
+        )
     if found.scope not in ctx.scopes:
         raise ToolError(
             f"{name} needs the {found.scope} scope, which this connection was not given; "

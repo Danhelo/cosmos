@@ -1,0 +1,617 @@
+"""Agents (docs/specs/05-agents.md): the project's agents for people, and the inbox API for agents.
+
+For people (a session or an API token; the project's access rules apply, a project the caller cannot open is
+a 404):
+
+- `/api/projects/{slug}/agents`: list (members), create (uploaders; the creator owns it), edit and disable
+  (its owner or a project admin), tokens, a hosted agent's provider and key (its owner, write-only);
+- `/api/projects/{slug}/mentions`: the mention history; `/api/projects/{slug}/mentionables`: who the comment
+  box can @-mention.
+
+For agents (`Authorization: Bearer cosa_...`): `/api/agent/me`, `/api/agent/inbox` (long-poll with `?wait=`),
+`/api/agent/events` (Server-Sent Events, resumed with `Last-Event-ID`) and the mention transitions. The same
+operations are MCP tools (`cosmos.agents.tools`).
+"""
+
+from __future__ import annotations
+
+import json
+import time
+from collections.abc import AsyncIterator
+from typing import Annotated, Any, Literal
+
+import anyio
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
+from fastapi.encoders import jsonable_encoder
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, Field, ValidationError
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session, joinedload
+from starlette.datastructures import State
+
+from cosmos.agents import inbox as agent_inbox
+from cosmos.agents.service import (
+    AgentAuth,
+    AgentRefused,
+    AgentSettings,
+    agent_caller,
+    agent_json,
+    avatar_problem,
+    can_edit,
+    create_agent_token,
+    encrypt,
+    find_agent,
+    handle_problem,
+    lookup_agent_token,
+    merge_settings,
+    new_webhook_secret,
+    status,
+    touch,
+    utcnow,
+)
+from cosmos.api.comments import AUTHORS, thread_url
+from cosmos.api.shapes import MAX_LIMIT, comment_author
+from cosmos.auth import CallerDep, SettingsDep, count_request, ensure_access
+from cosmos.config import Settings
+from cosmos.db import DbSession
+from cosmos.models import (
+    Agent,
+    AgentKey,
+    AgentProgress,
+    AgentToken,
+    Comment,
+    Mention,
+    ProjectMember,
+    Run,
+    User,
+)
+from cosmos.oauth import plain_url
+from cosmos.projects import Caller
+from cosmos.scan import scan_text
+
+router = APIRouter(tags=["agents"])
+
+MAX_AGENTS = 50
+"""Agents one project may have (disabled ones count)."""
+POLL_SECONDS = 2.0
+"""How often a long poll or an event stream looks for new mentions."""
+HEARTBEAT_SECONDS = 25.0
+STREAM_SECONDS = 600.0
+"""An event stream ends after this long; the client reconnects with `Last-Event-ID` (and a revoked token or a
+disabled agent is noticed at once anyway)."""
+MAX_WAIT = 60
+Runner = Literal["bridge", "hosted", "external"]
+MentionStatus = Literal["pending", "delivered", "working", "answered", "acked", "failed", "expired"]
+
+
+# --- bodies ---------------------------------------------------------------------------------
+
+
+class AgentCreate(BaseModel):
+    handle: str = Field(min_length=1, max_length=40)
+    display_name: str | None = Field(None, max_length=60)
+    description: str = Field("", max_length=500)
+    runner: Runner
+    model_label: str = Field("", max_length=100)
+    avatar_url: str | None = Field(None, max_length=500)
+    settings: dict[str, Any] | None = None
+
+
+class AgentPatch(BaseModel):
+    display_name: str | None = Field(None, min_length=1, max_length=60)
+    description: str | None = Field(None, max_length=500)
+    model_label: str | None = Field(None, max_length=100)
+    avatar_url: str | None = Field(None, max_length=500)
+    settings: dict[str, Any] | None = None
+    """Merged into the agent's settings; unknown keys are 422."""
+    disabled: bool | None = None
+
+
+class KeyBody(BaseModel):
+    provider: Literal["anthropic", "openai", "openrouter", "openai_compatible"]
+    model: str = Field(min_length=1, max_length=200)
+    api_key: str = Field(min_length=8, max_length=1000)
+    base_url: str | None = Field(None, max_length=500)
+
+
+class ProgressBody(BaseModel):
+    text: str = Field(min_length=1, max_length=1000)
+
+
+class ReplyBody(BaseModel):
+    body: str = Field(min_length=1, max_length=20_000)
+    model_label: str | None = Field(None, max_length=100)
+    """Updates the model label shown on the agent's replies."""
+    via: str | None = Field(None, max_length=60)
+    """The runner that answered ("Codex CLI"), shown on the reply."""
+
+
+class NoteBody(BaseModel):
+    note: str | None = Field(None, max_length=2000)
+
+
+# --- people: the project's agents -----------------------------------------------------------
+
+
+def _agent(db: Session, caller: Caller, slug: str, handle: str, role: str = "viewer") -> Agent:
+    project = caller.project(slug, role)
+    agent = find_agent(db, project.id, handle)
+    if agent is None:
+        raise HTTPException(404, "agent not found")
+    return agent
+
+
+def _editable(db: Session, caller: Caller, slug: str, handle: str) -> Agent:
+    agent = _agent(db, caller, slug, handle)
+    if not can_edit(caller, agent):
+        raise HTTPException(403, f"only the owner of @{agent.handle} or a project admin can change it")
+    return agent
+
+
+def _owned(db: Session, caller: Caller, slug: str, handle: str) -> Agent:
+    agent = _agent(db, caller, slug, handle)
+    if agent.owner_id != caller.user.id:
+        raise HTTPException(403, f"only the owner of @{agent.handle} ({agent.owner.login}) can do this")
+    return agent
+
+
+def _settings(agent: Agent, changes: dict[str, Any]) -> AgentSettings:
+    try:
+        prefs = merge_settings(agent, changes)
+    except ValidationError as exc:
+        problems = "; ".join(
+            f"settings.{'.'.join(str(p) for p in e['loc']) or '?'}: {e['msg']}" for e in exc.errors()
+        )
+        raise HTTPException(422, problems) from exc
+    if (label := scan_text(prefs.instructions)) is not None:
+        raise HTTPException(
+            422, f"settings.instructions: it looks like it contains a secret (pattern {label})"
+        )
+    return prefs
+
+
+def _webhook_secret(settings: Settings, agent: Agent, prefs: AgentSettings) -> str | None:
+    """A new webhook secret when the agent just got a webhook URL and has none; returned once."""
+    if prefs.webhook_url and agent.webhook_secret_enc is None:
+        secret = new_webhook_secret()
+        agent.webhook_secret_enc = encrypt(settings, secret)
+        return secret
+    return None
+
+
+@router.get("/api/projects/{slug}/agents")
+def list_agents(slug: str, caller: CallerDep, db: DbSession, settings: SettingsDep) -> dict:
+    """Every agent of the project, enabled first, oldest first."""
+    project = caller.project(slug)
+    agents = db.scalars(
+        select(Agent)
+        .where(Agent.project_id == project.id)
+        .options(joinedload(Agent.owner), joinedload(Agent.project))
+        .order_by(Agent.disabled_at.is_not(None), Agent.created_at, Agent.id)
+    )
+    return {"items": [agent_json(db, settings, agent, caller) for agent in agents]}
+
+
+@router.post("/api/projects/{slug}/agents", status_code=201)
+def create_agent(
+    slug: str, body: AgentCreate, caller: CallerDep, db: DbSession, settings: SettingsDep
+) -> dict:
+    """The caller owns the new agent. Returns its token once (none for a hosted agent, which cosmos runs),
+    and its webhook secret once when it has a webhook URL."""
+    project = caller.project(slug, "uploader")
+    handle = body.handle.strip().lstrip("@").lower()
+    if problem := handle_problem(db, project.id, handle):
+        raise HTTPException(422, problem)
+    if find_agent(db, project.id, handle) is not None:
+        raise HTTPException(409, f"@{handle} is taken in this project")
+    count = db.scalar(select(func.count()).select_from(Agent).where(Agent.project_id == project.id))
+    if (count or 0) >= MAX_AGENTS:
+        raise HTTPException(409, f"a project has at most {MAX_AGENTS} agents; disable or reuse one")
+    if problem := avatar_problem(body.avatar_url):
+        raise HTTPException(422, problem)
+    agent = Agent(
+        project_id=project.id,
+        handle=handle,
+        display_name=(body.display_name or "").strip() or handle,
+        description=body.description.strip(),
+        avatar_url=body.avatar_url,
+        owner_id=caller.user.id,
+        runner=body.runner,
+        model_label=body.model_label.strip(),
+        settings={},
+    )
+    db.add(agent)
+    db.flush()
+    prefs = _settings(agent, body.settings or {})
+    agent.settings = prefs.model_dump(exclude_defaults=True)
+    secret = _webhook_secret(settings, agent, prefs)
+    token = None if body.runner == "hosted" else create_agent_token(db, agent)[1]
+    db.commit()
+    db.refresh(agent)
+    return {
+        "agent": agent_json(db, settings, agent, caller, detail=True),
+        "token": token,
+        "webhook_secret": secret,
+    }
+
+
+@router.get("/api/projects/{slug}/agents/{handle}")
+def get_agent(slug: str, handle: str, caller: CallerDep, db: DbSession, settings: SettingsDep) -> dict:
+    return agent_json(db, settings, _agent(db, caller, slug, handle), caller, detail=True)
+
+
+@router.patch("/api/projects/{slug}/agents/{handle}")
+def patch_agent(
+    slug: str, handle: str, body: AgentPatch, caller: CallerDep, db: DbSession, settings: SettingsDep
+) -> dict:
+    """Edit or disable (`disabled: true`, which also expires its open mentions) or enable it again. A webhook
+    URL set for the first time comes back with its secret (`webhook_secret`), once."""
+    agent = _editable(db, caller, slug, handle)
+    if body.display_name is not None:
+        agent.display_name = body.display_name.strip() or agent.handle
+    if body.description is not None:
+        agent.description = body.description.strip()
+    if body.model_label is not None:
+        agent.model_label = body.model_label.strip()
+    if "avatar_url" in body.model_fields_set:
+        if problem := avatar_problem(body.avatar_url):
+            raise HTTPException(422, problem)
+        agent.avatar_url = body.avatar_url
+    secret = None
+    if body.settings is not None:
+        prefs = _settings(agent, body.settings)
+        agent.settings = prefs.model_dump(exclude_defaults=True)
+        secret = _webhook_secret(settings, agent, prefs)
+    if body.disabled is True and agent.disabled_at is None:
+        agent.disabled_at = utcnow()
+        agent_inbox.release(db, agent)
+    elif body.disabled is False:
+        agent.disabled_at = None
+    db.commit()
+    db.refresh(agent)
+    result = agent_json(db, settings, agent, caller, detail=True)
+    return {**result, "webhook_secret": secret} if secret else result
+
+
+@router.delete("/api/projects/{slug}/agents/{handle}", status_code=204)
+def disable_agent(slug: str, handle: str, caller: CallerDep, db: DbSession) -> Response:
+    """Disable at once (its owner or a project admin): its tokens stop working and its open mentions expire.
+    Its comments stay."""
+    agent = _editable(db, caller, slug, handle)
+    if agent.disabled_at is None:
+        agent.disabled_at = utcnow()
+        agent_inbox.release(db, agent)
+    db.commit()
+    return Response(status_code=204)
+
+
+@router.post("/api/projects/{slug}/agents/{handle}/tokens", status_code=201)
+def new_token(slug: str, handle: str, caller: CallerDep, db: DbSession) -> dict:
+    """A new agent token (its owner only); older ones keep working until revoked. Shown once."""
+    agent = _owned(db, caller, slug, handle)
+    row, token = create_agent_token(db, agent)
+    db.commit()
+    return {"id": row.id, "prefix": row.prefix, "created_at": row.created_at, "token": token}
+
+
+@router.delete("/api/projects/{slug}/agents/{handle}/tokens/{token_id}", status_code=204)
+def revoke_token(slug: str, handle: str, token_id: int, caller: CallerDep, db: DbSession) -> Response:
+    agent = _editable(db, caller, slug, handle)
+    row = db.get(AgentToken, token_id)
+    if row is None or row.agent_id != agent.id:
+        raise HTTPException(404, "token not found")
+    row.revoked_at = row.revoked_at or utcnow()
+    db.commit()
+    return Response(status_code=204)
+
+
+@router.post("/api/projects/{slug}/agents/{handle}/webhook-secret")
+def rotate_webhook_secret(
+    slug: str, handle: str, caller: CallerDep, db: DbSession, settings: SettingsDep
+) -> dict:
+    """A new secret for the agent's webhook signatures (its owner only), shown once; the old one stops."""
+    agent = _owned(db, caller, slug, handle)
+    secret = new_webhook_secret()
+    agent.webhook_secret_enc = encrypt(settings, secret)
+    db.commit()
+    return {"webhook_secret": secret}
+
+
+def _base_url(settings: Settings, body: KeyBody) -> str | None:
+    if body.provider != "openai_compatible":
+        if body.base_url:
+            raise HTTPException(422, f"base_url: {body.provider} has a fixed URL; leave it empty")
+        return None
+    url = (body.base_url or "").strip().rstrip("/")
+    if not url:
+        raise HTTPException(422, "base_url: an OpenAI-compatible provider needs its URL (…/v1)")
+    if not plain_url(url) or not url.startswith(("https://", "http://")):
+        raise HTTPException(422, "base_url: an http(s) URL with a plain host name")
+    if url.startswith("http://") and not settings.agent_private_urls:
+        raise HTTPException(422, "base_url: use https (http is only for COSMOS_AGENT_PRIVATE_URLS servers)")
+    return url
+
+
+@router.put("/api/projects/{slug}/agents/{handle}/key")
+def put_key(
+    slug: str, handle: str, body: KeyBody, caller: CallerDep, db: DbSession, settings: SettingsDep
+) -> dict:
+    """A hosted agent's provider, model and API key (its owner only). The key is stored encrypted and never
+    shown again; the model becomes the label on its replies."""
+    agent = _owned(db, caller, slug, handle)
+    if agent.runner != "hosted":
+        raise HTTPException(
+            422, f"@{agent.handle} is not a hosted agent; its owner runs it with their own login"
+        )
+    key = body.api_key.strip()
+    if not key or any(char.isspace() for char in key):
+        raise HTTPException(422, "api_key: paste the key alone")
+    row = db.get(AgentKey, agent.id) or AgentKey(agent_id=agent.id)
+    row.provider, row.model, row.base_url = body.provider, body.model.strip(), _base_url(settings, body)
+    row.key_enc = encrypt(settings, key)
+    row.created_at, row.last_used_at = utcnow(), None
+    db.add(row)
+    agent.model_label = row.model
+    db.commit()
+    db.refresh(agent)
+    return agent_json(db, settings, agent, caller, detail=True)
+
+
+@router.delete("/api/projects/{slug}/agents/{handle}/key", status_code=204)
+def delete_key(slug: str, handle: str, caller: CallerDep, db: DbSession) -> Response:
+    agent = _owned(db, caller, slug, handle)
+    row = db.get(AgentKey, agent.id)
+    if row is None:
+        raise HTTPException(404, "no key is set")
+    db.delete(row)
+    db.commit()
+    return Response(status_code=204)
+
+
+def _mention_row(settings: Settings, mention: Mention, progress: AgentProgress | None) -> dict[str, Any]:
+    comment = mention.comment
+    return {
+        "id": mention.id,
+        "agent": mention.agent.handle,
+        "status": mention.status,
+        "depth": mention.depth,
+        "attempts": mention.attempts,
+        "note": mention.note,
+        "progress": progress.text if progress is not None else None,
+        "created_at": mention.created_at,
+        "delivered_at": mention.delivered_at,
+        "answer_id": mention.answered_comment_id,
+        "comment": {
+            "id": comment.id,
+            "author": comment_author(comment),
+            "body": comment.body[:300],
+            "deleted": comment.deleted_at is not None,
+        },
+        "thread": {
+            "target_type": comment.target_type,
+            "target_id": comment.target_id,
+            "url": thread_url(settings, comment.target_type, comment.target_id),
+        },
+    }
+
+
+@router.get("/api/projects/{slug}/mentions")
+def list_mentions(
+    slug: str,
+    caller: CallerDep,
+    db: DbSession,
+    settings: SettingsDep,
+    agent: str | None = None,
+    status_: Annotated[MentionStatus | None, Query(alias="status")] = None,
+    limit: Annotated[int, Query(ge=1, le=MAX_LIMIT)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> dict:
+    """The project's agent mentions, newest first, with their status (`?agent=<handle>`, `?status=`)."""
+    project = caller.project(slug)
+    query = (
+        select(Mention)
+        .join(Comment, Comment.id == Mention.comment_id)
+        .where(Mention.project_id == project.id)
+    )
+    query = query.outerjoin(Run, Run.id == Comment.run_id).where(Run.deleted_at.is_(None))
+    if agent:
+        found = find_agent(db, project.id, agent.lstrip("@"))
+        if found is None:
+            raise HTTPException(404, "agent not found")
+        query = query.where(Mention.agent_id == found.id)
+    if status_:
+        query = query.where(Mention.status == status_)
+    total = db.scalar(select(func.count()).select_from(query.subquery()))
+    rows = db.execute(
+        query.add_columns(AgentProgress)
+        .outerjoin(AgentProgress, AgentProgress.mention_id == Mention.id)
+        .options(
+            joinedload(Mention.agent),
+            joinedload(Mention.comment).options(*AUTHORS),
+        )
+        .order_by(Mention.id.desc())
+        .limit(limit)
+        .offset(offset)
+    ).all()
+    return {
+        "items": [_mention_row(settings, mention, progress) for mention, progress in rows],
+        "total": total,
+    }
+
+
+@router.get("/api/projects/{slug}/mentionables")
+def mentionables(slug: str, caller: CallerDep, db: DbSession, settings: SettingsDep) -> dict:
+    """Who the comment box offers after `@`: the project's enabled agents (with their model label, owner and
+    status), then its members. Anyone else who can open the project is mentioned by typing their login."""
+    project = caller.project(slug)
+    agents = db.scalars(
+        select(Agent)
+        .where(Agent.project_id == project.id, Agent.disabled_at.is_(None))
+        .options(joinedload(Agent.owner))
+        .order_by(Agent.handle)
+    )
+    keys = {
+        k.agent_id: k for k in db.scalars(select(AgentKey).join(Agent).where(Agent.project_id == project.id))
+    }
+    people = db.scalars(
+        select(User)
+        .join(ProjectMember, ProjectMember.user_id == User.id)
+        .where(ProjectMember.project_id == project.id, User.disabled.is_(False))
+        .order_by(func.lower(User.login))
+    )
+    items = [
+        {
+            "kind": "agent",
+            "handle": a.handle,
+            "name": a.display_name,
+            "avatar_url": a.avatar_url,
+            "model_label": a.model_label,
+            "owner": a.owner.login,
+            "runner": a.runner,
+            "status": status(a, keys.get(a.id)),
+            "description": a.description,
+        }
+        for a in agents
+    ]
+    items += [{"kind": "user", "handle": u.login, "name": u.name, "avatar_url": u.avatar_url} for u in people]
+    return {"items": items}
+
+
+# --- agents: the inbox API ------------------------------------------------------------------
+
+
+def agent_auth(request: Request, db: DbSession, settings: SettingsDep) -> AgentAuth:
+    """The agent behind `Authorization: Bearer cosa_...`. 401 for a missing, unknown or revoked token, 403
+    when the agent cannot act (disabled; its owner disabled or out of the project), 429 over the rate limit.
+    The request's transaction is ended here, so a long poll holds no database connection."""
+    header = request.headers.get("authorization", "")
+    if not header.lower().startswith("bearer "):
+        raise HTTPException(401, "send Authorization: Bearer <agent token>")
+    token = lookup_agent_token(db, header[7:].strip())
+    if token is None:
+        raise HTTPException(401, "invalid or revoked agent token")
+    agent = token.agent
+    count_request(request, agent.owner, ("agent", agent.id))
+    try:
+        ensure_access(db, settings, agent.owner)
+    except HTTPException as exc:
+        if exc.status_code != 401:
+            raise
+        raise HTTPException(403, f"the owner of @{agent.handle} must sign in to cosmos again") from exc
+    try:
+        caller = agent_caller(db, settings, agent)
+    except AgentRefused as exc:
+        raise HTTPException(exc.status, exc.detail) from exc
+    touch(agent, token)
+    db.commit()
+    return AgentAuth(agent=agent, token=token, caller=caller)
+
+
+AgentDep = Annotated[AgentAuth, Depends(agent_auth)]
+
+
+@router.get("/api/agent/me")
+def me(auth: AgentDep, db: DbSession, settings: SettingsDep) -> dict:
+    return agent_inbox.whoami(db, settings, auth)
+
+
+def _take(state: State, agent_id: int, token_id: int, after: int | None, limit: int) -> list[dict] | None:
+    """One look at the inbox in its own session; None when the agent or its token stopped working."""
+    with state.sessionmaker() as db:
+        agent = db.get(Agent, agent_id)
+        token = db.get(AgentToken, token_id)
+        if agent is None or token is None or token.revoked_at is not None or agent.disabled_at is not None:
+            return None
+        items = agent_inbox.take(db, state.settings, agent, after=after, limit=limit)
+        return jsonable_encoder(items)
+
+
+@router.get("/api/agent/inbox")
+async def get_inbox(
+    request: Request,
+    auth: AgentDep,
+    wait: Annotated[int, Query(ge=0, le=MAX_WAIT)] = 0,
+    limit: Annotated[int, Query(ge=1, le=50)] = 20,
+) -> dict:
+    """Pending and delivered mentions, oldest first, marked delivered. With `?wait=N` (at most 60 seconds) an
+    empty inbox waits up to N seconds for a mention to arrive (a long poll)."""
+    state, agent_id = request.app.state, auth.agent.id
+    token_id = auth.token.id if auth.token is not None else 0
+    deadline = time.monotonic() + wait
+    while True:
+        items = await anyio.to_thread.run_sync(_take, state, agent_id, token_id, None, limit)
+        if items is None:
+            raise HTTPException(401, "the agent token was revoked or the agent disabled")
+        if items or time.monotonic() >= deadline or await request.is_disconnected():
+            return {"items": items}
+        await anyio.sleep(min(POLL_SECONDS, max(0.0, deadline - time.monotonic())))
+
+
+def _event(kind: str, data: Any, event_id: int | None = None) -> str:
+    lines = [f"id: {event_id}"] if event_id is not None else []
+    lines += [f"event: {kind}", f"data: {json.dumps(data, separators=(',', ':'))}"]
+    return "\n".join(lines) + "\n\n"
+
+
+@router.get("/api/agent/events")
+async def events(
+    request: Request,
+    auth: AgentDep,
+    last_event_id: Annotated[str | None, Header(alias="Last-Event-ID")] = None,
+) -> StreamingResponse:
+    """Server-Sent Events: a `mention` event (id = the mention's id, data = the inbox item) for each mention as
+    it arrives, a `heartbeat` every 25 seconds. A client that reconnects with `Last-Event-ID` gets the open
+    mentions after that one; without it, every pending and delivered mention first. The stream ends after
+    10 minutes (reconnect), or with a `closed` event when the token is revoked or the agent disabled."""
+    after = int(last_event_id) if last_event_id and last_event_id.isdigit() else None
+    state, agent_id = request.app.state, auth.agent.id
+    token_id = auth.token.id if auth.token is not None else 0
+
+    async def stream() -> AsyncIterator[str]:
+        cursor = after
+        started = beat = time.monotonic()
+        yield "retry: 5000\n\n"
+        while time.monotonic() - started < STREAM_SECONDS:
+            items = await anyio.to_thread.run_sync(_take, state, agent_id, token_id, cursor, 20)
+            if items is None:
+                yield _event("closed", {"detail": "the agent token was revoked or the agent disabled"})
+                return
+            for item in items:
+                cursor = item["id"]
+                yield _event("mention", item, cursor)
+            if time.monotonic() - beat >= HEARTBEAT_SECONDS:
+                beat = time.monotonic()
+                yield _event("heartbeat", {"at": int(time.time())})
+            if await request.is_disconnected():
+                return
+            await anyio.sleep(POLL_SECONDS)
+
+    return StreamingResponse(
+        stream(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+@router.post("/api/agent/mentions/{mention_id}/progress")
+def post_progress(mention_id: int, body: ProgressBody, auth: AgentDep, db: DbSession) -> dict:
+    return agent_inbox.progress(db, auth.agent, mention_id, body.text)
+
+
+@router.post("/api/agent/mentions/{mention_id}/reply", status_code=201)
+def post_reply(
+    mention_id: int, body: ReplyBody, auth: AgentDep, db: DbSession, settings: SettingsDep
+) -> dict:
+    return agent_inbox.reply(
+        db, settings, auth, mention_id, body.body, model_label=body.model_label, via=body.via
+    )
+
+
+@router.post("/api/agent/mentions/{mention_id}/ack")
+def post_ack(mention_id: int, body: NoteBody, auth: AgentDep, db: DbSession) -> dict:
+    return agent_inbox.finish(db, auth.agent, mention_id, "acked", body.note)
+
+
+@router.post("/api/agent/mentions/{mention_id}/fail")
+def post_fail(mention_id: int, body: NoteBody, auth: AgentDep, db: DbSession) -> dict:
+    return agent_inbox.finish(db, auth.agent, mention_id, "failed", body.note)

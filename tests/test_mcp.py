@@ -368,7 +368,9 @@ def test_instructions_and_tool_list(world: World):
     first = INSTRUCTIONS[:512]
     assert "cosmos" in first and "untrusted" in first and "`url`" in first
     tools = tool_list(world.app, world.anna_token)
-    assert set(tools) == set(registry.TOOLS)
+    # every tool but the agents' own (`inbox`, `reply`, ...), which only agent tokens get
+    people = {name for name, t in registry.TOOLS.items() if t.scope != registry.AGENT}
+    assert set(tools) == people
     for name, listed in tools.items():
         assert listed.annotations is not None and listed.annotations.openWorldHint is False
         assert listed.outputSchema is not None and listed.outputSchema["type"] == "object"
@@ -380,7 +382,7 @@ def test_instructions_and_tool_list(world: World):
         else:
             assert listed.annotations.readOnlyHint is True, name
     read_only, _ = grant_token(world, "anna", scope="cosmos:read")
-    assert set(tool_list(world.app, read_only)) == set(registry.TOOLS) - {"post_comment"}
+    assert set(tool_list(world.app, read_only)) == people - {"post_comment"}
 
 
 def tool_calls(world: World) -> list[tuple[str, dict[str, Any]]]:
@@ -447,7 +449,7 @@ def rollback_calls(world: World) -> list[tuple[str, dict[str, Any]]]:
 def test_every_tool_on_the_fixtures(world: World):
     tools = tool_list(world.app, world.anna_token)
     calls = tool_calls(world)
-    assert {name for name, _ in calls} == set(registry.TOOLS)
+    assert {name for name, _ in calls} == {n for n, t in registry.TOOLS.items() if t.scope != registry.AGENT}
 
     async def script(session: ClientSession) -> list[types.CallToolResult]:
         return [await session.call_tool(name, arguments) for name, arguments in calls]
@@ -788,7 +790,8 @@ def b_calls(world: World) -> list[tuple[str, dict[str, Any]]]:
 def test_project_isolation_through_every_tool(world: World, who: str):
     token = {"anna": world.anna_token, "bo_bound": world.bo_token}.get(who) or grant_token(world, "anna")[0]
     calls = b_calls(world)
-    assert {name for name, _ in calls} >= set(registry.TOOLS) - {"list_projects"}
+    people = {n for n, t in registry.TOOLS.items() if t.scope != registry.AGENT}
+    assert {name for name, _ in calls} >= people - {"list_projects"}
 
     async def script(session: ClientSession) -> dict[str, Any]:
         return {

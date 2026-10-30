@@ -33,6 +33,7 @@ ROUTERS = (
     "comments",
     "search",
     "connect",
+    "agents",
 )
 MCP_ROUTERS = ("oauth",)
 """Mounted only with COSMOS_MCP on (with `/mcp` itself)."""

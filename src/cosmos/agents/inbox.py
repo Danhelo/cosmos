@@ -1,0 +1,318 @@
+"""What an agent does with its mentions: read its inbox, say what it is doing, reply, ack or fail.
+
+The inbox API (`cosmos.api.agents`) and the MCP tools (`cosmos.agents.tools`) both call these, with the
+agent and the caller it acts as (`service.agent_caller`). A mention moves `pending` -> `delivered` (it was
+handed to the agent) -> `working` (a progress line) -> `answered`, `acked` or `failed`; `expired` when nobody
+answered in time (`mentions.expire_overdue`). A finished mention cannot change again (409).
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from fastapi import HTTPException
+from sqlalchemy import select, update
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.orm import Session, joinedload
+
+from cosmos.agents import mentions
+from cosmos.agents.notify import Notification, notify
+from cosmos.agents.service import (
+    OPEN_STATUSES,
+    AgentAuth,
+    agent_json,
+    person,
+    record_usage,
+    utcnow,
+)
+from cosmos.api import comments as comments_api
+from cosmos.api.shapes import comment_author
+from cosmos.config import Settings
+from cosmos.models import Agent, AgentProgress, Comment, Mention, Run
+from cosmos.scan import scan_text
+
+INBOX_STATUSES = ("pending", "delivered")
+"""What the inbox hands out: mentions nobody started on (a `working` one is the agent's own business)."""
+HISTORY = 10
+"""Earlier comments of the thread an inbox item carries."""
+HISTORY_CHARS = 2000
+MAX_PROGRESS = 200
+MAX_REPLY = 8000
+MAX_NOTE = 500
+
+
+# --- inbox items ----------------------------------------------------------------------------
+
+
+def _anchor(target_type: str, target_id: str) -> dict[str, Any]:
+    """The sample, branch and message a thread is on (None where it is not that deep)."""
+    parts = target_id.split(":") if target_type != "run" else []
+    return {
+        "sample": int(parts[0]) if parts else None,
+        "branch": parts[1] if len(parts) > 1 else None,
+        "seq": int(parts[2]) if len(parts) > 2 else None,
+    }
+
+
+def _from(comment: Comment) -> dict[str, Any]:
+    author = comment_author(comment)
+    if author["kind"] == "agent":
+        return {"kind": "agent", "handle": author["handle"]}
+    return {"kind": author["kind"], "login": author["login"]}
+
+
+def item_json(db: Session, settings: Settings, mention: Mention) -> dict[str, Any]:
+    """An inbox item: the comment that mentions the agent, its thread (with its page), the run, sample,
+    branch and message it is on, who wrote it, and the thread's earlier comments."""
+    comment = mention.comment
+    run = db.get(Run, comment.run_id) if comment.run_id is not None else None
+    earlier = list(
+        db.scalars(
+            select(Comment)
+            .where(
+                Comment.project_id == comment.project_id,
+                Comment.target_type == comment.target_type,
+                Comment.target_id == comment.target_id,
+                Comment.deleted_at.is_(None),
+                Comment.id < comment.id,
+            )
+            .options(*comments_api.AUTHORS)
+            .order_by(Comment.id.desc())
+            .limit(HISTORY)
+        )
+    )
+    return {
+        "id": mention.id,
+        "status": mention.status,
+        "depth": mention.depth,
+        "created_at": mention.created_at,
+        "comment": {
+            "id": comment.id,
+            "body": comment.body,
+            "author": comment_author(comment),
+            "created_at": comment.created_at,
+            "mentions": comment.mentions or [],
+        },
+        "thread": {
+            "target_type": comment.target_type,
+            "target_id": comment.target_id,
+            "url": comments_api.thread_url(settings, comment.target_type, comment.target_id),
+            "project": mention.agent.project.slug,
+        },
+        "run": run.slug if run is not None else None,
+        **_anchor(comment.target_type, comment.target_id),
+        "from": _from(comment),
+        "history": [
+            {
+                "id": c.id,
+                "author": comment_author(c),
+                "body": c.body[:HISTORY_CHARS],
+                "truncated": len(c.body) > HISTORY_CHARS,
+                "created_at": c.created_at,
+            }
+            for c in reversed(earlier)
+        ],
+    }
+
+
+def _gone(db: Session, mention: Mention) -> str | None:
+    """Why a mention can no longer be answered although nobody did: its comment or its run was deleted."""
+    comment = mention.comment
+    if comment.deleted_at is not None:
+        return "the comment was deleted"
+    run = db.get(Run, comment.run_id) if comment.run_id is not None else None
+    if run is not None and run.deleted_at is not None:
+        return "the run was deleted"
+    return None
+
+
+def take(
+    db: Session, settings: Settings, agent: Agent, *, after: int | None = None, limit: int = 50
+) -> list[dict[str, Any]]:
+    """The agent's pending and delivered mentions, oldest first (after the mention id `after`), marked
+    delivered (commits). Overdue ones expire first; those whose comment or run is gone are dropped."""
+    mentions.expire_overdue(db, settings, agent.id)
+    query = (
+        select(Mention)
+        .where(Mention.agent_id == agent.id, Mention.status.in_(INBOX_STATUSES))
+        .options(joinedload(Mention.comment), joinedload(Mention.agent))
+        .order_by(Mention.id)
+        .limit(limit)
+        .with_for_update(of=Mention, skip_locked=True)
+    )
+    if after is not None:
+        query = query.where(Mention.id > after)
+    items = []
+    now = utcnow()
+    for mention in db.scalars(query):
+        if (why := _gone(db, mention)) is not None:
+            mention.status, mention.note = "expired", f"not answered: {why}"
+            continue
+        items.append(item_json(db, settings, mention))
+        if mention.status == "pending":
+            mention.status, mention.delivered_at = "delivered", now
+            items[-1]["status"] = "delivered"
+        mention.attempts += 1
+    db.commit()
+    return items
+
+
+# --- transitions ----------------------------------------------------------------------------
+
+
+def open_mention(db: Session, agent: Agent, mention_id: int) -> Mention:
+    """The agent's own mention, locked; 404 for anyone else's, 409 once it is finished."""
+    mention = db.get(Mention, mention_id, with_for_update=True)
+    if mention is None or mention.agent_id != agent.id:
+        raise HTTPException(404, "mention not found")
+    if mention.status not in OPEN_STATUSES:
+        raise HTTPException(409, f"the mention is {mention.status} already")
+    return mention
+
+
+def progress(db: Session, agent: Agent, mention_id: int, text: str) -> dict[str, Any]:
+    """Show `text` (one line, at most 200 characters) under the mention; it is now `working`. Commits."""
+    line = " ".join(text.split())[:MAX_PROGRESS]
+    if not line:
+        raise HTTPException(422, "text: a progress line cannot be empty")
+    if (label := scan_text(line)) is not None:
+        raise HTTPException(422, f"progress refused: it looked like it contained a secret (pattern {label})")
+    mention = open_mention(db, agent, mention_id)
+    now = utcnow()
+    mention.status = "working"
+    mention.delivered_at = mention.delivered_at or now
+    db.execute(
+        insert(AgentProgress)
+        .values(mention_id=mention.id, text=line, updated_at=now)
+        .on_conflict_do_update(index_elements=["mention_id"], set_={"text": line, "updated_at": now})
+    )
+    db.commit()
+    return {"id": mention.id, "status": mention.status, "progress": line}
+
+
+def reply(
+    db: Session,
+    settings: Settings,
+    auth: AgentAuth,
+    mention_id: int,
+    body: str,
+    *,
+    model_label: str | None = None,
+    via: str | None = None,
+) -> dict[str, Any]:
+    """Post the agent's answer in the mention's thread (`parent_id` = the mention's comment), mark the
+    mention `answered` and tell its writer. Returns the comment.
+
+    A reply that looks like it holds a secret is refused (422) and fails the mention, naming the pattern
+    only. A thread at its agent-comment cap fails it too (429).
+    """
+    agent = auth.agent
+    text = body.strip()
+    if not text:
+        raise HTTPException(422, "body: a reply cannot be empty")
+    if len(text) > MAX_REPLY:
+        raise HTTPException(422, f"body: a reply is at most {MAX_REPLY} characters")
+    mention = open_mention(db, agent, mention_id)
+    if (label := scan_text(text)) is not None:
+        return _fail_and_raise(
+            db, mention, 422, f"reply refused: it looked like it contained a secret (pattern {label})"
+        )
+    comment = mention.comment
+    if comment.deleted_at is not None:
+        return _fail_and_raise(db, mention, 409, "not answered: the comment was deleted")
+    try:
+        posted = comments_api.add_comment(
+            db,
+            auth.caller,
+            comment.target_type,
+            comment.target_id,
+            text,
+            settings=settings,
+            via=via,
+            agent=agent,
+            parent_id=comment.id,
+            depth=mention.depth,
+            commit=False,
+        )
+    except HTTPException as exc:
+        db.rollback()
+        if exc.status_code in (404, 429):  # the thread is gone, or full of agent comments
+            mention = open_mention(db, agent, mention_id)
+            return _fail_and_raise(db, mention, exc.status_code, f"couldn't post: {exc.detail}")
+        raise
+    mention.status, mention.answered_comment_id = "answered", posted["id"]
+    if model_label is not None and model_label.strip():
+        agent.model_label = model_label.strip()[:100]
+    record_usage(db, agent.id, replies=1)
+    if comment.author_id is not None:
+        notify(
+            db,
+            Notification(
+                kind="agent_reply",
+                user_id=comment.author_id,
+                project_id=comment.project_id,
+                comment_id=posted["id"],
+                actor={"kind": "agent", "handle": agent.handle, "owner": agent.owner.login},
+                text=f"@{agent.handle} answered you on "
+                + comments_api.thread_label(comment.target_type, comment.target_id),
+                url=comments_api.thread_url(settings, comment.target_type, comment.target_id),
+                extra={
+                    "mention_id": mention.id,
+                    "target_type": comment.target_type,
+                    "target_id": comment.target_id,
+                },
+            ),
+        )
+    db.commit()
+    return posted
+
+
+def _fail_and_raise(db: Session, mention: Mention, status: int, note: str) -> Any:
+    mention.status, mention.note = "failed", note[:MAX_NOTE]
+    db.commit()
+    raise HTTPException(status, note)
+
+
+def finish(db: Session, agent: Agent, mention_id: int, status: str, note: str | None) -> dict[str, Any]:
+    """`acked` (done without a reply, e.g. "not for me") or `failed` ("couldn't answer: <note>"). Commits."""
+    text = " ".join((note or "").split())[:MAX_NOTE] or None
+    if status == "failed" and not text:
+        raise HTTPException(422, "note: say why the mention could not be answered")
+    if text is not None and (label := scan_text(text)) is not None:
+        raise HTTPException(422, f"note refused: it looked like it contained a secret (pattern {label})")
+    mention = open_mention(db, agent, mention_id)
+    mention.status, mention.note = status, text
+    db.commit()
+    return {"id": mention.id, "status": mention.status, "note": mention.note}
+
+
+def whoami(db: Session, settings: Settings, auth: AgentAuth) -> dict[str, Any]:
+    """The agent, its project and its owner, where to reach cosmos, and the MCP tools its token may call
+    (a runner keeps a template's `<!-- if tool:X -->` blocks by them)."""
+    from cosmos.mcp.registry import AGENT, available  # cosmos.mcp imports this module's tools
+    from cosmos.oauth import COMMENT, READ
+
+    agent = auth.agent
+    return {
+        "agent": agent_json(db, settings, agent),
+        "project": {
+            "slug": agent.project.slug,
+            "name": agent.project.name,
+            "url": settings.project_url(agent.project.slug),
+        },
+        "owner": person(agent.owner),
+        "mcp_url": settings.mcp_url if settings.mcp else None,
+        "inbox_url": f"{settings.public_url}/api/agent/inbox",
+        "tools": [t.name for t in available({READ, COMMENT, AGENT})],
+    }
+
+
+def release(db: Session, agent: Agent) -> int:
+    """Expire the open mentions of an agent that was just disabled (flushes); returns how many."""
+    result = db.execute(
+        update(Mention)
+        .where(Mention.agent_id == agent.id, Mention.status.in_(OPEN_STATUSES))
+        .values(status="expired", note=f"@{agent.handle} was disabled")
+        .execution_options(synchronize_session=False)
+    )
+    return result.rowcount or 0

@@ -19,14 +19,16 @@ PARSE = "parse"
 MAX_ATTEMPTS = 3
 
 
-def enqueue(db: Session, kind: str, run_id: int | None = None) -> Job:
-    """Queue a job, reusing an identical job that is still queued."""
+def enqueue(db: Session, kind: str, run_id: int | None = None, *, mention_id: int | None = None) -> Job:
+    """Queue a job (about a run, or an agent mention), reusing an identical job that is still queued."""
     existing = db.scalar(
-        select(Job).where(Job.kind == kind, Job.run_id == run_id, Job.status == "queued").limit(1)
+        select(Job)
+        .where(Job.kind == kind, Job.run_id == run_id, Job.mention_id == mention_id, Job.status == "queued")
+        .limit(1)
     )
     if existing is not None:
         return existing
-    job = Job(kind=kind, run_id=run_id, status="queued", attempts=0)
+    job = Job(kind=kind, run_id=run_id, mention_id=mention_id, status="queued", attempts=0)
     db.add(job)
     db.flush()
     return job

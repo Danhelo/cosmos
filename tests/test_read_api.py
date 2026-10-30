@@ -604,7 +604,7 @@ def test_comment_lifecycle_and_permissions(world: World):
     )
     assert created.status_code == 201, created.text
     comment = created.json()
-    assert comment["author"] == {"login": "vera", "avatar_url": None}
+    assert comment["author"] == {"kind": "user", "login": "vera", "avatar_url": None}
     assert (comment["target_type"], comment["target_id"], comment["run_slug"]) == (
         "run",
         world.rollback,

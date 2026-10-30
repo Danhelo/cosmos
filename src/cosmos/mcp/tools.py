@@ -60,7 +60,7 @@ from cosmos.mcp.registry import (
     size,
     tool,
 )
-from cosmos.models import Branch, Comment, Message, Sample
+from cosmos.models import Agent, Branch, Comment, Message, Sample
 from cosmos.oauth import COMMENT
 from cosmos.scan import scan_text
 
@@ -1253,12 +1253,13 @@ def get_health(ctx: ToolContext, run: str) -> dict[str, Any]:
 def post_comment(ctx: ToolContext, target_type: str, target_id: str, body: str) -> dict[str, Any]:
     if (label := scan_text(body)) is not None:
         raise ToolError(f"comment refused (422): it looks like it contains a secret (pattern {label})")
+    agent = ctx.db.get(Agent, ctx.agent_id) if ctx.agent_id is not None else None
     if ctx.grant_id is not None:
         connection = Comment.oauth_grant_id == ctx.grant_id
     elif ctx.api_token_id is not None:
         connection = Comment.api_token_id == ctx.api_token_id
     else:
-        connection = None  # an in-process caller with its own limits (spec 05's agents)
+        connection = None  # an agent: its own limits (`cosmos.agents.mentions.check_agent_comment`)
     if connection is not None:
         recent = ctx.db.scalar(
             select(func.count())
@@ -1275,8 +1276,10 @@ def post_comment(ctx: ToolContext, target_type: str, target_id: str, body: str) 
         target_type,
         target_id,
         body,
+        settings=ctx.settings,
         via=ctx.via,
         grant_id=ctx.grant_id,
         api_token_id=ctx.api_token_id,
+        agent=agent,
     )
     return {"comment": {**comment, "url": _comment_url(ctx, comment)}}

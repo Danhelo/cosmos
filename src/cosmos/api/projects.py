@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session, joinedload
 
+from cosmos.agents.service import find_agent
 from cosmos.api.shapes import MAX_LIMIT
 from cosmos.auth import CallerDep, SettingsDep, SiteAdmin, decrypt_token, utcnow
 from cosmos.config import Settings
@@ -405,6 +406,13 @@ def patch_project(
                 f"settings.{'.'.join(str(p) for p in e['loc'])}: {e['msg']}" for e in exc.errors()
             )
             raise HTTPException(422, problems) from exc
+        handle = prefs.agents.on_run_ready
+        if handle and handle != before.agents.on_run_ready:
+            agent = find_agent(db, project.id, handle)
+            if agent is None or agent.disabled_at is not None:
+                raise HTTPException(
+                    422, f"settings.agents.on_run_ready: @{handle} is not an enabled agent of this project"
+                )
         project.settings = prefs.model_dump()
         derives = ("repo_role", "repo_admins_are_admins")
         if any(getattr(prefs, key) != getattr(before, key) for key in derives):

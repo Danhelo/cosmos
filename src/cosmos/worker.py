@@ -3,6 +3,7 @@
 `run_worker` claims `parse` jobs, materialises the run's stored files in a temp folder that mirrors
 the uploaded paths, runs the parser, loads the result and marks the run `ready` (or `failed` with the
 error). Uploaded blobs and `run_files` are never touched, so a failed run can always be reindexed.
+A second thread runs the agents' jobs (`cosmos.agents.jobs`: hosted replies, webhook pushes, expiry).
 """
 
 from __future__ import annotations
@@ -47,6 +48,8 @@ DELETE_GRACE = timedelta(days=30)
 """Soft-deleted runs and projects are purged for good after this long."""
 ORPHAN_BLOB_GRACE = timedelta(days=1)
 REINDEXABLE = ("queued", "parsing", "ready", "failed")
+AGENTS_JOIN_SECONDS = 30.0
+"""How long a stopping worker waits for the agents' thread to finish its job."""
 MAX_ERROR = 10_000
 
 
@@ -126,11 +129,19 @@ def _check_parse(parsed: ParsedRun) -> None:
         raise ParseFailure(f"none of the {parsed.logs} log file(s) could be parsed:\n{detail}")
 
 
-def process_job(db: Session, store: BlobStore, job: Job, *, max_log_bytes: int | None = None) -> bool:
+def process_job(
+    db: Session,
+    store: BlobStore,
+    job: Job,
+    *,
+    max_log_bytes: int | None = None,
+    settings: Settings | None = None,
+) -> bool:
     """Parse and load the job's run. Returns True on success; failures are recorded on the run.
 
     A failed reindex of a `ready` run keeps it `ready` (its previous rows are untouched) and records
-    the error as `summary.reindex_error` instead.
+    the error as `summary.reindex_error` instead. With `settings`, a run that is ready for the first time
+    wakes the project's auto-triage agent (`agents.on_run_ready`).
     """
     run = db.get(Run, job.run_id) if job.run_id is not None else None
     if run is None or run.deleted_at is not None:
@@ -152,6 +163,8 @@ def process_job(db: Session, store: BlobStore, job: Job, *, max_log_bytes: int |
         run.error = None
         run.ready_at = run.ready_at or utcnow()
         db.commit()
+        if settings is not None and not was_ready:
+            _on_run_ready(db, settings, run)
     except Exception as exc:
         db.rollback()
         if isinstance(exc, ParseFailure):
@@ -186,6 +199,18 @@ def process_job(db: Session, store: BlobStore, job: Job, *, max_log_bytes: int |
     return True
 
 
+def _on_run_ready(db: Session, settings: Settings, run: Run) -> None:
+    """Wake the project's auto-triage agent; a failure here never fails the run."""
+    from cosmos.agents.mentions import on_run_ready
+
+    try:
+        if on_run_ready(db, settings, run) is not None:
+            db.commit()
+    except Exception:
+        db.rollback()
+        log.exception("run %s: waking the auto-triage agent failed", run.slug)
+
+
 # --- the loop -------------------------------------------------------------------------------
 
 
@@ -197,7 +222,10 @@ def run_worker(
     stop: threading.Event | None = None,
 ) -> int:
     """Process parse jobs until stopped (SIGTERM/SIGINT or `stop`), or with `once` until the queue is
-    empty. Returns the number of jobs processed."""
+    empty, and the agents' jobs on a thread of their own (with `once`, after the parse jobs). Returns the
+    number of jobs processed."""
+    from cosmos.agents.jobs import run_agents
+
     stop = stop or threading.Event()
     if not once and threading.current_thread() is threading.main_thread():
         for sig in (signal.SIGTERM, signal.SIGINT):
@@ -207,6 +235,16 @@ def run_worker(
     last_stale_check: datetime | None = None
     last_upload_sweep: datetime | None = None
     with _sessions(settings) as sessions:
+        agents = None
+        if not once:
+            agents = threading.Thread(
+                target=run_agents,
+                args=(settings, sessions, store, stop),
+                kwargs={"poll_interval": poll_interval},
+                name="cosmos-agents",
+                daemon=True,
+            )
+            agents.start()
         while not stop.is_set():
             now = utcnow()
             if last_stale_check is None or now - last_stale_check >= STALE_CHECK_EVERY:
@@ -226,8 +264,12 @@ def run_worker(
                     stop.wait(poll_interval)
                     continue
                 log.info("job %d: parsing run %s", job.id, job.run_id)
-                process_job(db, store, job, max_log_bytes=settings.max_log_bytes)
+                process_job(db, store, job, max_log_bytes=settings.max_log_bytes, settings=settings)
                 processed += 1
+        if once:
+            processed += run_agents(settings, sessions, store, stop, once=True)
+        elif agents is not None:
+            agents.join(timeout=AGENTS_JOIN_SECONDS)  # a model call in flight is abandoned; its job requeued
     return processed
 
 

@@ -75,6 +75,15 @@ class GridSettings(BaseModel):
         return self
 
 
+class AgentProjectSettings(BaseModel):
+    """`settings.agents` (docs/specs/05-agents.md): how the project uses its agents."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    on_run_ready: str | None = Field(None, pattern=r"^[a-z0-9][a-z0-9-]{1,30}$")
+    """The handle of an agent of the project that cosmos mentions on every run that becomes ready."""
+
+
 class ProjectSettings(BaseModel):
     """`projects.settings`. Later specs add their own keys; unknown keys are refused so typos show."""
 
@@ -89,6 +98,8 @@ class ProjectSettings(BaseModel):
     grid: GridSettings | None = None
     """The run page grid of every run in the project; None: the run layout's (Scenario x Condition for
     ma-auto-evals runs, Task x Model for other Inspect logs)."""
+    agents: AgentProjectSettings = Field(default_factory=AgentProjectSettings)
+    """Auto-triage: the agent mentioned when a run is ready."""
 
 
 def project_settings(project: Project) -> ProjectSettings:

@@ -34,6 +34,9 @@ SECRET_PATTERNS: dict[str, bytes] = {
     # cosmos's own OAuth tokens for MCP clients (cosmos.oauth): access `coa_`, refresh `cor_`.
     "coa_": rb"coa_(?<![A-Za-z0-9]coa_)[a-z0-9]{40}",
     "cor_": rb"cor_(?<![A-Za-z0-9]cor_)[a-z0-9]{40}",
+    # agent tokens `cosa_<prefix8>_<secret32>` and webhook signing secrets `cosw_` (cosmos.agents.service).
+    "cosa_": rb"cosa_(?<![A-Za-z0-9]cosa_)[a-z0-9]{8}_[a-z0-9]{32}",
+    "cosw_": rb"cosw_(?<![A-Za-z0-9]cosw_)[a-z0-9]{40}",
 }
 _COMPILED = [(label, re.compile(pattern)) for label, pattern in SECRET_PATTERNS.items()]
 

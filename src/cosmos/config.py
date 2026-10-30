@@ -77,6 +77,12 @@ class Settings(BaseSettings):
     """Requests per user per minute across the API and MCP (uploads excepted), counted by each server
     process; 0 turns the limit off."""
 
+    agent_mention_hours: int = Field(24, ge=1, le=720)
+    """An agent mention nobody answered for this long expires ("@x didn't answer")."""
+    agent_private_urls: bool = False
+    """Let agent webhooks and hosted agents' OpenAI-compatible URLs reach private and loopback addresses (a
+    model server on the local network); off, they must resolve to public addresses only."""
+
     @model_validator(mode="after")
     def _check(self) -> Settings:
         self.public_url = _normalise_url(self.public_url)
