@@ -8,12 +8,14 @@ import { useAsync, useDocumentTitle, useMe, useReloadMe } from "../hooks";
 import { GRID_KEYS, gridLabel } from "../lib/adapters";
 import { formatBytes, formatDate, plural, timeAgo } from "../lib/format";
 import { bytesToGb, gbToBytes, hasRole, isSiteAdmin, normalizeRepo, projectPath, ROLES } from "../lib/projects";
+import { AgentsTab } from "./ProjectAgentsTab";
 
 const TABS = [
   { id: "general", label: "General" },
   { id: "repos", label: "Repositories" },
   { id: "members", label: "Members" },
   { id: "storage", label: "Storage" },
+  { id: "agents", label: "Agents" },
 ] as const;
 type Tab = (typeof TABS)[number]["id"];
 
@@ -517,6 +519,7 @@ export function ProjectSettingsPage() {
                 {tab === "repos" ? <ReposTab project={p} admin={admin} onChanged={project.reload} /> : null}
                 {tab === "members" ? <MembersTab project={p} admin={admin} /> : null}
                 {tab === "storage" ? <StorageTab project={p} onSaved={project.reload} /> : null}
+                {tab === "agents" ? <AgentsTab project={p} canCreate={hasRole(p.role, "uploader")} admin={admin} onProjectSaved={project.reload} /> : null}
               </div>
             </>
           );

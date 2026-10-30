@@ -1,5 +1,25 @@
 // In-browser stand-in for the cosmos API, used when VITE_MOCK=1.
-import { ApiError, type AuditRow, type Comment, type DiffRow, type GridKey, type GridSettings, type Message, type ProjectCreate, type ProjectSettings, type RequestStatus, type Role, type RunSummary } from "../api";
+import {
+  ApiError,
+  type AgentCreate,
+  type AgentProvider,
+  type AgentSettings,
+  type AuditRow,
+  type Comment,
+  type DiffRow,
+  type GridKey,
+  type GridSettings,
+  type MentionRef,
+  type MentionState,
+  type Message,
+  type ProjectAgent,
+  type ProjectCreate,
+  type ProjectSettings,
+  type RequestStatus,
+  type Role,
+  type RunSummary,
+} from "../api";
+import { handleProblem } from "../lib/agents";
 import { rowStatus } from "../lib/diff";
 import { normalizeRepo, slugProblem } from "../lib/projects";
 import * as fx from "./fixtures";
@@ -184,7 +204,7 @@ function createProject(body: ProjectCreate & { quota_bytes?: number | null }, ad
     name: body.name.trim(),
     description: (body.description ?? "").trim(),
     repos: repos.map((full_name) => ({ full_name, default_branch: "main", active: true, app_installed: false, added_at: now() })),
-    settings: { repo_role: "viewer", repo_admins_are_admins: true, default_branch: null, grid: null },
+    settings: { repo_role: "viewer", repo_admins_are_admins: true, default_branch: null, grid: null, agents: { on_run_ready: null } },
     quota_bytes: body.quota_bytes ?? null,
     created_at: now(),
   };
@@ -212,6 +232,82 @@ function member(slug: string, id: string) {
   return fx.members[slug]?.find((m) => m.user.id === Number(id)) ?? notFound("member");
 }
 
+// --- agents in threads (spec 05) ------------------------------------------------------------------
+
+let nextAgentTokenId = 100;
+let nextMentionId = 100;
+const fakeSecret = (n: number) => Array.from({ length: n }, () => "abcdefghijklmnopqrstuvwxyz0123456789"[Math.floor(Math.random() * 36)]).join("");
+
+function agentOf(slug: string, handle: string): ProjectAgent {
+  const p = project(slug).slug;
+  return fx.agents.find((a) => a.project === p && a.handle === decodeURIComponent(handle).replace(/^@/, "")) ?? notFound("agent");
+}
+
+function agentToken(agent: ProjectAgent) {
+  const prefix = fakeSecret(8);
+  const row = { id: nextAgentTokenId++, prefix, created_at: now(), last_used_at: null, revoked_at: null };
+  agent.tokens = [row, ...(agent.tokens ?? [])];
+  return { row, token: `cosa_${prefix}_${fakeSecret(32)}` };
+}
+
+function hostedStatus(agent: ProjectAgent) {
+  if (agent.runner === "hosted" && !agent.disabled_at) agent.status = agent.key ? "online" : "offline";
+}
+
+/** The `@handle`s of a body that name an agent of the project or a member, with code point ranges. */
+function findMentions(slug: string | undefined, body: string): MentionRef[] {
+  if (!slug) return [];
+  const found: MentionRef[] = [];
+  // as the server's cosmos.agents.mentions.MENTION
+  for (const match of body.matchAll(/(^|[^\w@./+-])@([A-Za-z0-9][A-Za-z0-9-]{0,38})(?![\w-])/g)) {
+    const handle = match[2]!;
+    const at = match.index! + match[1]!.length;
+    const start = Array.from(body.slice(0, at)).length;
+    const agent = fx.agents.find((a) => a.project === slug && a.handle === handle.toLowerCase());
+    const person = fx.members[slug]?.find((m) => m.user.login.toLowerCase() === handle.toLowerCase());
+    if (agent) found.push({ kind: "agent", id: fx.agents.indexOf(agent) + 1, handle: agent.handle, start, end: start + 1 + handle.length });
+    else if (person) found.push({ kind: "user", id: person.user.id, handle: person.user.login, start, end: start + 1 + handle.length });
+  }
+  return found;
+}
+
+/** A mocked agent at work: it picks the mention up, reports progress, then answers in the thread. */
+function simulateAgent(comment: Comment, state: MentionState) {
+  const agent = fx.agents.find((a) => a.handle === state.handle)!;
+  const row = fx.mentions.find((r) => r.id === state.id);
+  const step = (ms: number, apply: () => void) => setTimeout(apply, ms);
+  step(1500, () => {
+    state.status = "working";
+    state.progress = agent.runner === "hosted" ? "Calling get_run" : "Waking Claude Code";
+    state.progress_at = now();
+    if (row) Object.assign(row, { status: "working", attempts: 1, delivered_at: now(), progress: state.progress });
+  });
+  step(4500, () => {
+    state.progress = "Reading the transcript";
+    state.progress_at = now();
+    if (row) row.progress = state.progress;
+  });
+  step(8000, () => {
+    const reply: Comment = {
+      id: nextCommentId++,
+      author: fx.agentAuthor(agent),
+      project: comment.project,
+      target_type: comment.target_type,
+      target_id: comment.target_id,
+      run_slug: comment.run_slug,
+      parent_id: comment.id,
+      via: agent.runner === "bridge" ? "Claude Code" : null,
+      body: "In this mock I only pretend to read the thread. A real agent answers here, in under 300 words, with links to the messages it read.",
+      created_at: now(),
+      edited_at: null,
+    };
+    fx.comments.push(reply);
+    Object.assign(state, { status: "answered", progress: null, progress_at: null, answer_id: reply.id });
+    if (row) Object.assign(row, { status: "answered", progress: null, answer_id: reply.id });
+    agent.usage_today.replies += 1;
+  });
+}
+
 const routes: [string, RegExp, Handler][] = [
   ["GET", /^\/api\/me$/, () => fx.me()],
   ["POST", /^\/auth\/logout$/, () => undefined],
@@ -228,6 +324,8 @@ const routes: [string, RegExp, Handler][] = [
       if (patch.name !== undefined) row.name = patch.name.trim() || fail(422, "the name cannot be empty");
       if (patch.description !== undefined) row.description = patch.description.trim();
       if (patch.settings?.grid) checkGrid(patch.settings.grid);
+      const triage = patch.settings?.agents?.on_run_ready;
+      if (triage && !fx.agents.some((a) => a.project === row.slug && a.handle === triage && !a.disabled_at)) fail(422, `settings.agents.on_run_ready: @${triage} is not an enabled agent of this project`);
       if (patch.settings) row.settings = { ...row.settings, ...patch.settings };
       if ("quota_bytes" in patch) row.quota_bytes = patch.quota_bytes ?? null;
       return fx.projectDetail(row);
@@ -240,6 +338,135 @@ const routes: [string, RegExp, Handler][] = [
       project(m[1]!).deleted = true;
     },
   ],
+  ["GET", /^\/api\/projects\/([^/]+)\/agents$/, (m) => ({ items: fx.agents.filter((a) => a.project === project(m[1]!).slug).sort((a, b) => Number(!!a.disabled_at) - Number(!!b.disabled_at)) })],
+  [
+    "POST",
+    /^\/api\/projects\/([^/]+)\/agents$/,
+    (m, _q, body) => {
+      const slug = project(m[1]!).slug;
+      const input = body as AgentCreate;
+      const handle = input.handle.trim().replace(/^@/, "").toLowerCase();
+      const problem = handleProblem(handle) ?? (handle.length < 2 ? "2 to 31 lower-case letters, digits and dashes" : null);
+      if (problem) fail(422, `a handle is ${problem}`);
+      if (fx.agents.some((a) => a.project === slug && a.handle === handle)) fail(409, `@${handle} is taken in this project`);
+      const agent = fx.mockAgent({
+        handle,
+        project: slug,
+        runner: input.runner,
+        display_name: input.display_name?.trim() || handle,
+        description: input.description ?? "",
+        model_label: input.model_label ?? "",
+        owner: fx.ME,
+        created_at: now(),
+        usage: [],
+        tokens: [],
+      });
+      fx.agents.push(agent);
+      const token = input.runner === "hosted" ? null : agentToken(agent).token;
+      return { agent, token, webhook_secret: null };
+    },
+  ],
+  ["GET", /^\/api\/projects\/([^/]+)\/agents\/([^/]+)$/, (m) => agentOf(m[1]!, m[2]!)],
+  [
+    "PATCH",
+    /^\/api\/projects\/([^/]+)\/agents\/([^/]+)$/,
+    (m, _q, body) => {
+      const agent = agentOf(m[1]!, m[2]!);
+      const patch = body as { display_name?: string; description?: string; model_label?: string; settings?: Partial<AgentSettings>; disabled?: boolean };
+      if (patch.display_name !== undefined) agent.display_name = patch.display_name.trim() || agent.handle;
+      if (patch.description !== undefined) agent.description = patch.description.trim();
+      if (patch.model_label !== undefined) agent.model_label = patch.model_label.trim();
+      let webhook_secret: string | undefined;
+      if (patch.settings) {
+        const url = patch.settings.webhook_url?.trim() || null;
+        if (url && !/^https?:\/\/[^\s/@]+/.test(url)) fail(422, "settings.webhook_url: the webhook URL must be an http(s) URL with a plain host name");
+        agent.settings = { ...agent.settings, ...patch.settings, webhook_url: url };
+        agent.webhook = Boolean(url);
+        if (url && !agent.webhook_secret_set) {
+          agent.webhook_secret_set = true;
+          webhook_secret = `cosw_${fakeSecret(40)}`;
+        }
+      }
+      if (patch.disabled === true && !agent.disabled_at) Object.assign(agent, { disabled_at: now(), status: "disabled" });
+      if (patch.disabled === false) Object.assign(agent, { disabled_at: null, status: "offline" });
+      hostedStatus(agent);
+      return webhook_secret ? { ...agent, webhook_secret } : agent;
+    },
+  ],
+  [
+    "DELETE",
+    /^\/api\/projects\/([^/]+)\/agents\/([^/]+)$/,
+    (m) => {
+      const agent = agentOf(m[1]!, m[2]!);
+      if (!agent.disabled_at) Object.assign(agent, { disabled_at: now(), status: "disabled", open_mentions: 0 });
+    },
+  ],
+  [
+    "POST",
+    /^\/api\/projects\/([^/]+)\/agents\/([^/]+)\/tokens$/,
+    (m) => {
+      const agent = agentOf(m[1]!, m[2]!);
+      if (!agent.is_owner) fail(403, `only ${agent.owner?.login ?? "its owner"} can make tokens for @${agent.handle}`);
+      const { row, token } = agentToken(agent);
+      return { id: row.id, prefix: row.prefix, created_at: row.created_at, token };
+    },
+  ],
+  [
+    "DELETE",
+    /^\/api\/projects\/([^/]+)\/agents\/([^/]+)\/tokens\/(\d+)$/,
+    (m) => {
+      const row = agentOf(m[1]!, m[2]!).tokens?.find((t) => t.id === Number(m[3])) ?? notFound("token");
+      row.revoked_at ??= now();
+    },
+  ],
+  [
+    "POST",
+    /^\/api\/projects\/([^/]+)\/agents\/([^/]+)\/webhook-secret$/,
+    (m) => {
+      agentOf(m[1]!, m[2]!).webhook_secret_set = true;
+      return { webhook_secret: `cosw_${fakeSecret(40)}` };
+    },
+  ],
+  [
+    "PUT",
+    /^\/api\/projects\/([^/]+)\/agents\/([^/]+)\/key$/,
+    (m, _q, body) => {
+      const agent = agentOf(m[1]!, m[2]!);
+      if (agent.runner !== "hosted") fail(422, `@${agent.handle} is not a hosted agent; its owner runs it with their own login`);
+      const input = body as { provider: AgentProvider; model: string; api_key: string; base_url?: string | null };
+      if (!input.api_key.trim() || /\s/.test(input.api_key.trim())) fail(422, "api_key: paste the key alone");
+      if (input.provider === "openai_compatible" && !input.base_url) fail(422, "base_url: an OpenAI-compatible provider needs its URL (…/v1)");
+      agent.key = { provider: input.provider, model: input.model.trim(), base_url: input.provider === "openai_compatible" ? (input.base_url ?? null) : null, created_at: now(), last_used_at: null };
+      agent.model_label = agent.key.model;
+      hostedStatus(agent);
+      return agent;
+    },
+  ],
+  [
+    "DELETE",
+    /^\/api\/projects\/([^/]+)\/agents\/([^/]+)\/key$/,
+    (m) => {
+      const agent = agentOf(m[1]!, m[2]!);
+      if (!agent.key) notFound("key");
+      agent.key = null;
+      hostedStatus(agent);
+    },
+  ],
+  [
+    "GET",
+    /^\/api\/projects\/([^/]+)\/mentions$/,
+    (m, q) => {
+      const slug = project(m[1]!).slug;
+      const handle = q.get("agent");
+      if (handle) agentOf(slug, handle);
+      const own = new Set(fx.agents.filter((a) => a.project === slug).map((a) => a.handle));
+      return page(
+        fx.mentions.filter((r) => own.has(r.agent) && (!handle || r.agent === handle.replace(/^@/, "")) && matches(r.status, q.get("status"))),
+        q,
+      );
+    },
+  ],
+  ["GET", /^\/api\/projects\/([^/]+)\/mentionables$/, (m) => ({ items: fx.mentionables(project(m[1]!).slug) })],
   ["GET", /^\/api\/projects\/([^/]+)\/members$/, (m) => ({ items: fx.members[project(m[1]!).slug] ?? [], invites: (fx.invites[project(m[1]!).slug] ?? []).filter((i) => !i.accepted_at) })],
   [
     "POST",
@@ -436,7 +663,18 @@ const routes: [string, RegExp, Handler][] = [
       const { target_type, target_id, body: text } = body as Pick<Comment, "target_type" | "target_id" | "body">;
       const run_slug = target_type === "run" ? target_id : (fx.mockSample(Number(target_id.split(":")[0]))?.detail.run_slug ?? null);
       const projectSlug = fx.runs.find((r) => r.slug === run_slug)?.project;
-      const comment: Comment = { id: nextCommentId++, author: { login: fx.ME.login, avatar_url: null }, project: projectSlug, target_type, target_id, run_slug, body: text, created_at: new Date().toISOString(), edited_at: null };
+      const mentions = findMentions(projectSlug, text);
+      const woken = mentions.flatMap((ref) => fx.agents.filter((a) => ref.kind === "agent" && a.project === projectSlug && a.handle === ref.handle));
+      const off = woken.find((a) => a.disabled_at);
+      if (off) fail(422, `@${off.handle} is disabled and cannot be mentioned; ask its owner or a project admin`);
+      const comment: Comment = { id: nextCommentId++, author: { kind: "user", login: fx.ME.login, avatar_url: null }, project: projectSlug, target_type, target_id, run_slug, body: text, created_at: now(), edited_at: null, mentions, mention_states: [] };
+      for (const agent of new Set(woken)) {
+        const state: MentionState = { id: nextMentionId++, handle: agent.handle, display_name: agent.display_name, status: "pending", progress: null, progress_at: null, note: null, answer_id: null, created_at: now() };
+        comment.mention_states!.push(state);
+        const url = `http://localhost:8000/${target_type === "run" ? `runs/${target_id}` : `samples/${target_id.split(":")[0]}`}`;
+        fx.mentions.unshift({ id: state.id, agent: agent.handle, status: state.status, depth: 0, attempts: 0, note: null, progress: null, created_at: state.created_at, delivered_at: null, answer_id: null, comment: { id: comment.id, author: comment.author, body: text.slice(0, 300), deleted: false }, thread: { target_type, target_id, url } });
+        simulateAgent(comment, state);
+      }
       fx.comments.push(comment);
       return comment;
     },

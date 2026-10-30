@@ -66,6 +66,8 @@ export interface ProjectSettings {
   default_branch: string | null;
   /** The run page grid of the project's runs; null: the run layout's (Scenario × Condition, or Task × Model). */
   grid?: GridSettings | null;
+  /** `on_run_ready`: the agent asked to check each new run (auto-triage), by handle. */
+  agents?: { on_run_ready: string | null };
 }
 
 export interface ProjectDetail extends ProjectSummary {
@@ -476,9 +478,54 @@ export interface SearchResult {
   limit?: number;
 }
 
+/** Who wrote a comment: a person, an agent of the project, or cosmos itself (the auto-triage comment). */
+export type CommentAuthor =
+  | { kind?: "user"; login: string; avatar_url: string | null }
+  | {
+      kind: "agent";
+      /** The agent's handle. */
+      login: string;
+      avatar_url: string | null;
+      handle: string;
+      display_name: string;
+      model_label: string;
+      runner: AgentRunner;
+      /** The login of the person who runs it. */
+      owner: string | null;
+      disabled: boolean;
+    }
+  | { kind: "system"; login: "cosmos"; avatar_url: null };
+
+/** An `@handle` of a comment: its range in the body counts Unicode code points. */
+export interface MentionRef {
+  kind: "user" | "agent";
+  id: number;
+  handle: string;
+  start: number;
+  end: number;
+}
+
+export type MentionStatus = "pending" | "delivered" | "working" | "answered" | "acked" | "failed" | "expired";
+
+/** An agent a comment mentioned, and how far it got. */
+export interface MentionState {
+  id: number;
+  handle: string;
+  display_name: string;
+  status: MentionStatus;
+  /** The agent's latest progress line, while it works. */
+  progress: string | null;
+  progress_at: string | null;
+  /** Why it failed, expired or was closed without a reply. */
+  note: string | null;
+  /** The reply's comment id. */
+  answer_id: number | null;
+  created_at: string;
+}
+
 export interface Comment {
   id: number;
-  author: { login: string; avatar_url: string | null };
+  author: CommentAuthor;
   target_type: "run" | "sample" | "branch" | "message";
   target_id: string;
   run_slug: string | null;
@@ -486,9 +533,113 @@ export interface Comment {
   body: string;
   created_at: string;
   edited_at: string | null;
-  /** The app that posted it for its author over MCP ("Codex"); null for comments made on the site. */
+  /** The app that posted it for its author over MCP ("Codex"), or the runner of an agent's reply. */
   via?: string | null;
+  /** The comment this one answers (an agent's reply to the comment that mentioned it). */
+  parent_id?: number | null;
+  mentions?: MentionRef[];
+  mention_states?: MentionState[];
 }
+
+export type AgentRunner = "bridge" | "hosted" | "external";
+export type AgentProvider = "anthropic" | "openai" | "openrouter" | "openai_compatible";
+export type AgentTemplate = "triage" | "explain" | "diff" | "judge";
+
+export interface AgentSettings {
+  max_pending: number;
+  max_steps: number;
+  max_output_tokens: number;
+  daily_replies: number;
+  daily_tokens: number;
+  template: AgentTemplate | null;
+  /** Its owner and the project's admins only. */
+  instructions?: string;
+  webhook_url?: string | null;
+}
+
+export interface AgentUsage {
+  replies: number;
+  input_tokens: number;
+  output_tokens: number;
+}
+
+export interface AgentTokenInfo {
+  id: number;
+  prefix: string;
+  created_at: string;
+  last_used_at: string | null;
+  revoked_at: string | null;
+}
+
+/** An agent of a project (`/api/projects/{slug}/agents`). */
+export interface ProjectAgent {
+  handle: string;
+  project: string;
+  display_name: string;
+  description: string;
+  avatar_url: string | null;
+  runner: AgentRunner;
+  model_label: string;
+  owner: { login: string; name: string | null; avatar_url: string | null } | null;
+  /** `online`: seen in the last 2 minutes (a hosted agent: it has a key). */
+  status: "online" | "offline" | "disabled";
+  last_seen_at: string | null;
+  created_at: string;
+  disabled_at: string | null;
+  settings: AgentSettings;
+  webhook: boolean;
+  webhook_secret_set: boolean;
+  /** A hosted agent's provider and model; never the key. */
+  key: { provider: AgentProvider; model: string; base_url: string | null; created_at: string; last_used_at: string | null } | null;
+  usage_today: AgentUsage;
+  open_mentions: number;
+  is_owner: boolean;
+  can_edit: boolean;
+  /** One agent: 14 days of use. */
+  usage?: (AgentUsage & { day: string })[];
+  /** One agent, for its owner and the project's admins. */
+  tokens?: AgentTokenInfo[];
+}
+
+export interface AgentCreate {
+  handle: string;
+  runner: AgentRunner;
+  display_name?: string;
+  description?: string;
+  model_label?: string;
+  settings?: Partial<AgentSettings>;
+}
+
+/** A mention in the project's history (`/api/projects/{slug}/mentions`). */
+export interface MentionRow {
+  id: number;
+  agent: string;
+  status: MentionStatus;
+  depth: number;
+  attempts: number;
+  note: string | null;
+  progress: string | null;
+  created_at: string;
+  delivered_at: string | null;
+  answer_id: number | null;
+  comment: { id: number; author: CommentAuthor; body: string; deleted: boolean };
+  thread: { target_type: Comment["target_type"]; target_id: string; url: string };
+}
+
+/** Who the comment box offers after `@`. */
+export type Mentionable =
+  | {
+      kind: "agent";
+      handle: string;
+      name: string;
+      avatar_url: string | null;
+      model_label: string;
+      owner: string;
+      runner: AgentRunner;
+      status: ProjectAgent["status"];
+      description: string;
+    }
+  | { kind: "user"; handle: string; name: string | null; avatar_url: string | null };
 
 export interface OAuthClientInfo {
   name: string;
@@ -698,10 +849,35 @@ export const api = {
   search: (query: Query) => get<SearchResult>("/api/search", query),
 
   comments: (query: Query) => get<{ items: Comment[] }>("/api/comments", query),
-  addComment: (body: { target_type: Comment["target_type"]; target_id: string; body: string }) =>
+  addComment: (body: { target_type: Comment["target_type"]; target_id: string; body: string; parent_id?: number }) =>
     request<Comment>("POST", "/api/comments", body),
   editComment: (id: number, body: string) => request<Comment>("PATCH", `/api/comments/${id}`, { body }),
   deleteComment: (id: number) => request<void>("DELETE", `/api/comments/${id}`),
+
+  agents: (slug: string) => get<{ items: ProjectAgent[] }>(`/api/projects/${enc(slug)}/agents`),
+  agent: (slug: string, handle: string) => get<ProjectAgent>(`/api/projects/${enc(slug)}/agents/${enc(handle)}`),
+  /** The token comes back once (none for a hosted agent); the webhook secret once when it has a webhook. */
+  createAgent: (slug: string, body: AgentCreate) =>
+    request<{ agent: ProjectAgent; token: string | null; webhook_secret: string | null }>("POST", `/api/projects/${enc(slug)}/agents`, body),
+  patchAgent: (
+    slug: string,
+    handle: string,
+    body: { display_name?: string; description?: string; model_label?: string; settings?: Partial<AgentSettings>; disabled?: boolean },
+  ) => request<ProjectAgent & { webhook_secret?: string }>("PATCH", `/api/projects/${enc(slug)}/agents/${enc(handle)}`, body),
+  disableAgent: (slug: string, handle: string) => request<void>("DELETE", `/api/projects/${enc(slug)}/agents/${enc(handle)}`),
+  newAgentToken: (slug: string, handle: string) =>
+    request<{ id: number; prefix: string; created_at: string; token: string }>("POST", `/api/projects/${enc(slug)}/agents/${enc(handle)}/tokens`),
+  revokeAgentToken: (slug: string, handle: string, id: number) =>
+    request<void>("DELETE", `/api/projects/${enc(slug)}/agents/${enc(handle)}/tokens/${id}`),
+  rotateWebhookSecret: (slug: string, handle: string) =>
+    request<{ webhook_secret: string }>("POST", `/api/projects/${enc(slug)}/agents/${enc(handle)}/webhook-secret`),
+  putAgentKey: (slug: string, handle: string, body: { provider: AgentProvider; model: string; api_key: string; base_url?: string | null }) =>
+    request<ProjectAgent>("PUT", `/api/projects/${enc(slug)}/agents/${enc(handle)}/key`, body),
+  deleteAgentKey: (slug: string, handle: string) => request<void>("DELETE", `/api/projects/${enc(slug)}/agents/${enc(handle)}/key`),
+  /** Newest first. */
+  mentions: (slug: string, query: { agent?: string; status?: MentionStatus; limit?: number; offset?: number } = {}) =>
+    get<Page<MentionRow>>(`/api/projects/${enc(slug)}/mentions`, query),
+  mentionables: (slug: string) => get<{ items: Mentionable[] }>(`/api/projects/${enc(slug)}/mentionables`),
 
   tokens: () => get<{ items: ApiToken[] }>("/api/tokens"),
   createToken: (name: string, scope: ApiToken["scope"], project?: string | null) =>

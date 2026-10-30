@@ -305,7 +305,7 @@ function RunBody({ run, reload }: { run: RunDetail; reload: () => void }) {
             <Files run={run} />
           </section>
           <Findings findings={run.findings ?? []} />
-          <Comments targetType="run" targetId={run.slug} />
+          <Comments targetType="run" targetId={run.slug} project={run.project} />
         </div>
       </div>
     </>

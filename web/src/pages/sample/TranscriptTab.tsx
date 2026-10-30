@@ -549,6 +549,7 @@ export function TranscriptTab({ sample }: { sample: SampleDetail }) {
       drafts={drafts}
       onDraft={setDraft}
       onClose={onClose}
+      project={sample.project}
     />
   );
 
