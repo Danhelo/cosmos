@@ -97,9 +97,12 @@ code {{ padding: 0 4px; border-radius: 4px; background: var(--surface-3); color:
 """
 
 
-def page(title: str, body: str, *, icon: str = "user", action: str = "", head: str = "") -> str:
+def page(
+    title: str, body: str, *, icon: str = "user", action: str = "", head: str = "", tab: str = ""
+) -> str:
     """A whole page: the top bar with the brand, then `icon`, the title (escaped here) and `body` (HTML the
-    caller escaped), with an optional `action` (HTML) under it. `head` adds tags to the <head>."""
+    caller escaped), with an optional `action` (HTML) under it. `head` adds tags to the <head>; `tab` is a
+    shorter title for the browser tab (escaped here), the title when empty."""
     paths = ICONS[icon]
     action_html = f'<div class="action">{action}</div>' if action else ""
     return f"""<!doctype html>
@@ -107,7 +110,7 @@ def page(title: str, body: str, *, icon: str = "user", action: str = "", head: s
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-{head}<title>{html.escape(title)} · cosmos</title>
+{head}<title>{html.escape(tab or title)} · cosmos</title>
 <style>{STYLE}</style>
 </head>
 <body>

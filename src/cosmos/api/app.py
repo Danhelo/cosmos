@@ -101,6 +101,7 @@ GONE_PAGE = page_style.page(
     icon="link",
     action='<a class="button" href="/auth/login?next=/">Sign in to cosmos</a>',
     head='<meta name="robots" content="noindex, nofollow">\n',
+    tab="Link not available",
 )
 
 

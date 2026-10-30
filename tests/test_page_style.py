@@ -50,7 +50,8 @@ def test_colours_are_the_apps_tokens(theme, selector):
 
 def test_gone_page_has_the_brand_and_fetches_nothing():
     assert page_style.BRAND_SVG in GONE_PAGE and ">cosmos</span>" in GONE_PAGE
-    assert f"<h1>{GONE}</h1>" in GONE_PAGE
+    assert f"<h1>{GONE}</h1>" in GONE_PAGE and GONE_PAGE.count(GONE) == 1
+    assert "<title>Link not available · cosmos</title>" in GONE_PAGE
     assert 'href="/auth/login?next=/">Sign in to cosmos</a>' in GONE_PAGE
     assert '<meta name="robots" content="noindex, nofollow">' in GONE_PAGE
     assert "prefers-color-scheme: dark" in GONE_PAGE
