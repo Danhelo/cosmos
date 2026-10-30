@@ -122,17 +122,20 @@ async function run(page, cfg, ctx) {
   if (!/epoch \d+$/.test(head.title)) problems.push(`reading@${name}: the sample's title reads "${head.title}"`);
   if (head.buttons.length > 3 || !head.overflow) problems.push(`reading@${name}: the sample header shows ${head.buttons.join(", ")}${head.overflow ? " and ⋯" : " and no ⋯"}`);
   if (!head.strip) problems.push(`reading@${name}: the sample has no outcome strip`);
-  // the rollback sample is not clean: its flags link to their first op, and below 1100px the banner says so
+  // the rollback sample is not clean: its flags link to their first op, and on phones (where the strip leaves
+  // the health out) a banner over the transcript says so; wider screens have the strip alone
   if (!phone && !(await page.locator(".outcome-strip a.outcome-flag[href*='rev=']").count())) problems.push(`reading@${name}: the outcome strip links no flag to its op`);
-  if (!desk && !(await page.locator(".rail-bar .health-banner").count())) problems.push(`reading@${name}: the not-clean sample has no health banner`);
+  const banners = await page.locator(".rail-banner .health-banner").count();
+  if (phone && !banners) problems.push(`reading@${name}: the not-clean sample has no health banner`);
+  if (!phone && banners) problems.push(`reading@${name}: the health banner repeats the outcome strip's health`);
   if ((await sideways(page)) > 0) problems.push(`reading@${name}: the sample page scrolls sideways`);
 
-  // the message actions show, dimmed, without a hover
+  // the message actions show at full strength without a hover (quiet by their colour, never faded)
   const dim = await page.evaluate(() => {
-    const action = document.querySelector(".vrow[id^=msg-] .msg-actions > *");
-    return action ? Number(getComputedStyle(action).opacity) : null;
+    const actions = [...document.querySelectorAll(".vrow[id^=msg-] .msg-actions > *")].slice(0, 6);
+    return actions.length ? Math.min(...actions.map((a) => Number(getComputedStyle(a).opacity))) : null;
   });
-  if (dim === null || dim < 0.3) problems.push(`reading@${name}: a message's actions are hidden (opacity ${dim})`);
+  if (dim === null || dim < 1) problems.push(`reading@${name}: a message's actions are faded (opacity ${dim})`);
 
   // --- the rail: beside the transcript on wide screens; below 1100px one sheet with Notes | Details
   const shapes = [];
@@ -163,6 +166,39 @@ async function run(page, cfg, ctx) {
     await page.screenshot({ path: path.join(out, `sample-sheet-details-${name}.png`) });
     await page.keyboard.press("Escape");
     await sheet.waitFor({ state: "detached", timeout: 10000 });
+    // the toolbar stays under the top while the transcript scrolls
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight / 2));
+    await page.waitForTimeout(300);
+    const stuck = await page.evaluate(() => {
+      const bar = document.querySelector(".transcript-toolbar")?.getBoundingClientRect();
+      const top = document.querySelector("header.topbar");
+      const under = top && ["sticky", "fixed"].includes(getComputedStyle(top).position) ? top.getBoundingClientRect().bottom : 0;
+      return bar ? Math.abs(bar.top - under) <= 1 : false;
+    });
+    if (!stuck) problems.push(`reading@${name}: the transcript toolbar scrolls away`);
+    // the banner opens Details at the health; an op's link there closes the sheet and lands on its moment
+    await page.evaluate(() => window.scrollTo(0, 0));
+    if (!phone) {
+      await details.click();
+    } else {
+      await page.locator(".rail-banner .health-banner").click();
+    }
+    const op = sheet.locator(".flag-links a[href*='rev=']").first();
+    await op.waitFor({ timeout: 10000 });
+    await op.click();
+    await sheet.waitFor({ state: "detached", timeout: 10000 }).catch(() => problems.push(`reading@${name}: an op's link leaves the sheet open over its moment`));
+    await page.waitForFunction(() => /^#msg-\d+/.test(location.hash), null, { timeout: 10000 }).catch(() => null);
+    await page.waitForTimeout(600);
+    const landed = await page.evaluate(() => {
+      const seq = location.hash.match(/^#msg-(\d+)/)?.[1];
+      const row = seq ? document.getElementById(`msg-${seq}`) : null;
+      if (!row) return `no message (${location.hash || "no hash"})`;
+      const box = row.getBoundingClientRect();
+      return box.bottom > 0 && box.top < window.innerHeight ? "" : `#msg-${seq} off screen at ${Math.round(box.top)}px`;
+    });
+    if (landed) problems.push(`reading@${name}: an op's link in the sheet lands on ${landed}`);
+    await page.goto(sample);
+    await settle(page, ".vrow[id^=msg-]");
   }
 
   // --- the dialogs: each opens, stays on screen, closes with Escape and gives focus back
