@@ -2781,32 +2781,44 @@ at `/dev/kit` (dev and mock builds only) were added, and the compare pages are n
 Step B1 (package B: the shell, the shells with a section nav, page headers and titles). No API, table or
 variable changes; the link preview titles follow the new document titles (below).
 
-**Scope.** A page is in a project's scope when its path is `/p/:project/...`, `/runs/:slug` or `/samples/:id`
-(and the caller is in that project). There the header shows the project switcher with the project, the
-project's pages (Runs, Highlights, Interventions, Settings; Runs is open on run and sample pages too) and the
-message search (not on the project's own search page). Everywhere else (`/`, `/inbox`, `/compare`, account
-settings, site admin) the switcher says "All projects" and there are no project pages or search.
+**Scope.** A page is in a project's scope when its path is `/p/:project/...` and the caller is in that
+project, or when it is `/runs/:slug` (and its compare page) or `/samples/:id` and the run or sample belongs to
+a project the caller is in. There the header shows the project switcher with the project, the project's pages
+(Runs, Highlights, Interventions, Settings; Runs is open on run and sample pages too) and the message search
+(not on the project's own search page). Everywhere else (`/`, `/inbox`, `/compare`, account settings, site
+admin, a project the caller is not in, a run or sample that is not there) the switcher says "All projects"
+and there are no project pages or search. The header never shows the project opened last in place of the
+page's own: a run's or sample's project is the one the app read with it (`lib/scope.ts`; the API client notes
+the project of every run and sample it reads, and of every run in a list), and until it is known the switcher
+is a blank placeholder with no project pages or search (on phones the strip's room is kept).
 
 **Header** (`components/Layout.tsx`): the mark, then the switcher (every project of the caller, "All projects"
 and "New project…" when the caller may create or request one; its chevron turns 180° while open), the project
-pages, the search (`/` focuses it), the bell, **Help** and the avatar menu.
+pages, the search (`/` focuses it), the bell, **Help** and the avatar menu. Up to 1100px the search is a button
+that opens the field over the row (as on phones) and the switcher's name is cut short sooner; when the row is
+still too short for the project pages they scroll sideways, faded at the end that hides one, so no part of the
+row ever covers another.
 
 - **Help** (`?` icon): Keyboard shortcuts (the `?` overlay), Send feedback (the feedback dialog), My
   feedback, Docs (the repository's README) and `llms.txt`, with the server's version at the foot. A dialog
   opened from Help gives focus back to Help when it closes.
-- **Avatar menu**: the person's name and login (and "site admin"), Settings (the account shell), Site admin
-  (site admins, with the count of what waits), Theme (Auto, Light, Dark) and Sign out. A dot on the avatar
-  tells a site admin that project requests or new feedback reports wait.
+- **Avatar menu**: the person's name and login (and "site admin"), Theme (Auto, Light, Dark), then one menu:
+  Settings (the account shell), Site admin (site admins, with the count of what waits) and Sign out; the
+  arrow keys move through all three. A dot on the avatar tells a site admin that project requests or new
+  feedback reports wait.
 - **Bell**: for a site admin with something waiting, a "Needs attention" row above the notifications links
-  to the requests and the new reports; the footer links to the notification settings.
-- **Phones** (up to 720px): one 48px row (the mark, the switcher, a search button, the bell, Help, the
-  avatar); the search opens over the row and Esc or × closes it back to its button. In a project's scope a
-  40px strip below lists the project's pages and scrolls sideways, with the open page kept in view. Under
-  `(hover: none)` the row's buttons are 40px.
+  to the requests and the new reports ("2 project requests · 1 new feedback report", the same words as the
+  Overview's callout); the footer links to the notification settings.
+- **Phones** (up to 720px): one 48px row (the mark, the switcher, a search button, the bell and the avatar;
+  no Help: Send feedback, Docs and the version are in the avatar menu there); the search opens over the row
+  and Esc or × closes it back to its button. In a project's scope a 40px strip below lists the project's
+  pages and scrolls sideways, with the open page kept in view. Under `(hover: none)` the row's buttons are
+  40px.
 
 **Shells.**
 
-- **Focused** (the mark, the theme toggle and the avatar menu around one centred column of `--w-form`):
+- **Focused** (the mark, the theme toggle and a person menu with who is signed in and Sign out only, around
+  one centred column of `--w-form`; no site admin, attention dot or second theme control beside a decision):
   `/oauth/consent` (the card names who is signed in), `/projects/new`, and `/` for someone in no project yet
   (the welcome). `/setup` keeps its own focused page (it works before anyone can sign in).
 - **Account settings** `/settings/*` (a section nav; a select on phones): Notifications
@@ -2817,18 +2829,28 @@ pages, the search (`/` focuses it), the bell, **Help** and the avatar menu.
   waits, storage), **Users** (`/admin/users`, new: everyone who signed in, with site roles), Projects &
   requests (`/admin/projects`), Feedback (`/admin/feedback`), **Server** (`/admin/server`, new: the first-run
   setup's steps as they stand) and GitHub App (`/github/setup`, which is in this shell for site admins and a
-  plain page for everyone else). Once the server is claimed, `/setup` sends a signed-in site admin to
-  `/admin/server` (with its query).
-- **Project settings** `/p/:project/settings/:tab` (URLs unchanged; an unknown tab opens General): the
-  sections in groups: Project (General, Members), Data (Repositories & CI, Storage), Review (Health rules,
-  Highlight tags, Sharing) and Automation (Agents).
+  plain page for everyone else). Without an `installation_id` the GitHub App section is the App's status
+  (from `GET /api/setup`): its name, owner, id and when it was registered, with "Install or change
+  repositories" (its install URL) and "App on GitHub"; without an App, "No GitHub App yet." and "Set up under
+  Server"; an App stored under another `COSMOS_SECRET_KEY` says so. With an installation it is still the page
+  GitHub sends people to after an install. Once the server is claimed, `/setup` sends a signed-in site admin
+  to `/admin/server` (with its query).
+- **Project settings** `/p/:project/settings/:tab` (URLs unchanged; `/settings/general` and an unknown tab
+  open General, which the nav marks): the sections in groups: Project (General, Members), Data (Repositories
+  & CI, Storage), Review (Health rules, Highlight tags, Sharing) and Automation (Agents). The nav's head names
+  the project with the caller's role in it; the sections' titles carry no role.
 
 **Pages.** Every page of the shell starts with the kit's `PageHeader`: crumbs (the last one is the page
 itself), the title with its badges, a muted meta line and at most two actions. A project's own pages (Runs,
 Highlights, Interventions, Search) and the top-level pages (Projects, Inbox) have no crumbs; a run is
-`<project> › Runs › [PR #n ›] <run>`, a run comparison (now titled "Compare runs") `<project> › Runs › <run> ›
+`<project> › Runs › <run> #n` (its PR a chip after its name, as on a sample's page, linking to the runs of that
+PR; never a level of its own), a run comparison (now titled "Compare runs") `<project> › Runs › <run> #n ›
 Compare runs`, project settings `<project> › Settings › <section>`, account pages `Settings › <section>` and
-site admin pages `Site admin › <section>`. Data pages use the wide frame; reading pages (search, inbox) are
+site admin pages `Site admin › <section>`. A crumb that would lead to the page itself (Settings on
+Notifications and on a project's General, Site admin on Overview) is text. On phones the shells' pages have no
+crumbs (the section select and the switcher or strip say where they are). A run that is not there ("Run not
+found.", on the run page and on Compare runs) is a calm page with a way back, like an unknown project; other
+failures keep the error box. Data pages use the wide frame; reading pages (search, inbox) are
 left-aligned at `--w-reading`; the shells put a 200px section nav at the left with 24px before the page; the
 runs and interventions facet rails are as wide as the section nav, so at 1280 page titles start at only two
 x positions.
@@ -2842,7 +2864,14 @@ cosmos` for others). Link previews for a signed-in browser (`api/previews.py`) u
 replace the ones listed under "v2: Reading tools › Link previews" for these pages; signed out they are still
 "cosmos run" and "cosmos".
 
-**Feedback** opens from Help (and from My feedback); the dialog is the kit's `Dialog` (a bottom sheet on
-phones). The header's Feedback button and the avatar menu's Send feedback are gone.
+**Feedback** opens from Help (on phones from the avatar menu, and from My feedback); the dialog is the kit's
+`Dialog` (a bottom sheet on phones). The header's Feedback button is gone. The `?` overlay's sentence about
+feedback ("v2: Reading tools") should now point to Send feedback in the Help (?) menu; that copy is the
+reading package's, and the browser check (`browser_checks/shell.cjs`) requires it once that package's overlay
+is in (A3 folds this into "v2: Reading tools").
+
+**Mock mode** (`web/src/mock/`): `/setup?mock_setup=open` shows the first-run page before anyone claimed the
+server and `/setup?mock_setup=code` after the setup code was entered (any code but `WRONG` is accepted);
+without the flag the mock server is claimed and `/setup` sends its site admin to `/admin/server`.
 
 ### Reading

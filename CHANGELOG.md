@@ -116,6 +116,12 @@ v2 turns cosmos from one team's server into something any lab can install and ru
   consent page, project requests and the welcome page a focused layout, phones a one-row header with a
   strip of the project's pages, and every page a header with crumbs. Page titles and signed-in link previews
   name the page, then where it sits (`Members · Settings · default · cosmos`).
+- UI refresh, the shell (review fixes): the header never shows the project opened last on a project you are
+  not in, a run that is not there or while another project's run loads; from 720 to 1100px the search is a
+  button and the header's parts no longer overlap; Site admin › GitHub App shows the App and its install link;
+  a run's crumbs show its PR as a chip; a missing run is a calm "Run not found." page; the avatar menu is one
+  menu with aligned labels, and on phones it holds Send feedback and Docs instead of a Help button; the
+  focused layout has one theme control and no site admin items.
 
 ### Deploy notes
 
