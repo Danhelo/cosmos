@@ -8,8 +8,10 @@
   flex-direction: column;
   gap: 10px;
 }
-/* one line in a 320px rail too: the name, an agent's handle and an app's "via" chip give way (cut with an
-   ellipsis); the time and Delete keep their size, Delete at the end */
+/* one line in a 320px rail too, and in a reply indented inside it: an agent's handle, an app's "via" chip
+   and "edited" give way first (cut with an ellipsis), then the name, down to a few letters; the time and
+   Delete keep their size, Delete at the end. The weights make the first three take all of the cut before
+   the name takes any. */
 .comment-head {
   display: flex;
   align-items: center;
@@ -19,22 +21,30 @@
 .comment-head > * {
   flex: none;
 }
+/* the gap spaces the badges here */
+.comment-head > .badge {
+  margin: 0;
+}
 .comment-head > strong,
 .comment-head > .comment-via,
-.comment-head > span.muted {
-  flex: 0 1 auto;
+.comment-head > span.muted,
+.comment-head > .comment-edited {
+  flex: 0 1000 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* the name gives way last: whole up to half the line */
 .comment-head > strong {
-  flex: none;
+  flex-shrink: 1;
+  min-width: 3em;
   max-width: 50%;
 }
 .comment-head time {
   white-space: nowrap;
+}
+.comment-head > .comment-edited {
+  margin-left: calc(-1 * var(--s-4));
 }
 .comment-head > .push {
   margin-left: auto;

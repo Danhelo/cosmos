@@ -167,8 +167,8 @@ export function CommentList({ items, onChanged, empty = "No comments yet.", onEm
                   ) : null}
                   <time className="muted small" dateTime={c.created_at} title={formatDate(c.created_at)}>
                     {timeAgo(c.created_at)}
-                    {c.edited_at ? " (edited)" : ""}
                   </time>
+                  {c.edited_at ? <span className="comment-edited muted small">(edited)</span> : null}
                   {mine(c) ? (
                     <button type="button" className="btn btn-ghost btn-small push" onClick={() => remove(c.id, i)} aria-label={`Delete comment by ${authorName(c.author)}`}>
                       Delete
