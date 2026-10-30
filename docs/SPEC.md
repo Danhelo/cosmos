@@ -739,3 +739,118 @@ Existing runs get adapters, facets, panels, metrics, store keys and agent conver
 `cosmos reindex`; until then their samples have the defaults and the UI treats them as before. The reindex
 also reads the samples of an eval that binds a model role to several models, which v1 (and wave 1 before
 this was fixed) dropped with a warning each.
+
+## v2: Reading tools
+
+Built from parts 8.1, 8.2, 8.4, 8.5, 8.6 and 8.9 of [`specs/08-researcher-ux.md`](specs/08-researcher-ux.md);
+migration `0015_comment_ranges`. The tools researchers read runs with every day: links to a range of messages,
+link previews that leak nothing, any two transcripts side by side, the command that runs a sample again,
+keyboard shortcuts and the exposure view. (Highlights, notifications and saved searches, parts 8.3, 8.7 and
+8.8, are a separate change.) Every endpoint below goes through the projects access layer: a run or sample
+the caller cannot open is a 404, for each side of a comparison too.
+
+### Database (`0015_comment_ranges`)
+
+- `comment_target` gains `range`: a comment on messages `<from>` to `<to>` (both included) of one branch,
+  target id `<sample id>:<branch key>:<from>-<to>`. `POST /api/comments` stores it lowest first (`4-2` is
+  `2-4`); a target that is not two numbers is a 400, an unknown sample or branch a 404. The sample's comments
+  (`GET /api/comments?sample=`) list range comments with its message comments; `?target_type=range&target_id=`
+  finds one range's, in either order. The downgrade deletes range comments and drops the value.
+
+### HTTP API
+
+| Method + path | Query | Response |
+| --- | --- | --- |
+| GET `/api/compare/samples` | `a=` and `b=` (`<sample id>` or `<sample id>:<branch key>`; no branch: the adopted branch, else the newest), `kind=chat\|channel\|agent` (default `chat`), `agent=` (required with `kind=agent`) | `CompareResult` |
+| GET `/api/runs/{slug}/reproduce` | | `{lines: [str], notes: [str]}`: how to run the whole run again |
+| GET `/api/samples/{id}/reproduce` | | `{lines, notes}`: how to run this sample again (one epoch of its cell) |
+
+- `CompareResult` = the branch diff's shape (`/api/samples/{id}/diff`): `{a, b, kind, agent, fork_revision:
+  null, common_prefix, rows: [{left, right, status}], interventions: {a: [Intervention], b: [Intervention]},
+  samples: {a: SampleSummary + {branch}, b: ...}}`. `a` and `b` echo `<sample id>:<branch key>` with the
+  branch picked. Rows are aligned as the branch diff aligns two branches; two samples share no fork, so
+  `fork_revision` is null and each side lists the applied, not replayed ops that shaped its own transcript:
+  its branch's, and each ancestor's from before the next branch on its path forked. A malformed `a` or `b`,
+  an unknown `kind`, or `kind=agent` without `agent` is a 422; an unknown sample or branch a 404.
+- Reproduce (`cosmos.reproduce.command(run, sample) -> {lines, notes}`, a pure function): for an
+  ma-auto-evals run whose manifest has `argv`, `git checkout <sha>` then `uv run python -m experiments.run`
+  with that `argv` (without `--out`, `--results-name` and `--no-manifest`); for one sample narrowed with
+  `--scenario`, `--conditions` (or `--condition` when the run used it) and `--epochs 1`. An ma-auto-evals run
+  uploaded without `argv` whose logs name the `ma-auto-evals` repository gets the runner for its scenarios and
+  conditions (`--mock` when every model is `mockllm/`). Any other run: `git checkout <eval.revision.commit>`
+  when the logs have one (grouped by commit), then `inspect eval <task_file>@<task>` (or the registered
+  task name) with `--model`, `--model-role role=model`, `-T k=v` (the args as passed when the log has
+  them), `--solver` with `-S k=v`, the eval's message, token, time and working limits, and for one sample
+  `--sample-id <id> --epochs 1`; at most 20 distinct `inspect eval` lines per run. Model arguments, base URLs
+  and environment variables are never included, nor a task or solver argument whose name says key, token,
+  secret, password, credential or auth; a line or note that matches a secret pattern (`cosmos.scan`) is left
+  out and counted. The notes say when live runs cost money, when the working tree was dirty, when no commit
+  is known, and to set API keys yourself. The eval specs are read from the stored logs' headers when the
+  popover opens (the server keeps the essentials of up to 2,048 by blob in memory; a run-wide command reads
+  at most 200 logs).
+
+### Link previews
+
+Every page the server's SPA fallback serves gets its `<title>` and Open Graph tags (`og:title`,
+`og:site_name` = the server's host, `og:type` = `website`) from the route, with `Cache-Control: private,
+no-cache` and `Vary: Cookie, Authorization`. A request without a session (Slack's unfurler, for example), or
+for a page the caller cannot open, learns nothing: run, sample and compare pages are "cosmos run", every
+other page "cosmos". A logged-in browser gets the page's own title with " · cosmos": a run's name (else `Run
+<slug>`), a sample's `<scenario> / <condition> / epoch <n>`, `<sample A> vs <sample B>` on `/compare`,
+`Runs · <project>`, `Interventions · <project>`, `Search: <q>`, `Settings · <project>`, `Projects`, `API
+tokens`, `Admin`. The web app sets the same titles once it has loaded. `index.html` itself is never served
+as a file.
+
+### Frontend
+
+- Range links (`lib/ranges.ts`): `#msg-12-18` on a transcript selects messages 12 to 18 in either view (seqs
+  run on from the channel posts into the model chat), scrolls to 12 and outlines the range as one band;
+  `#msg-12` is still one message. Shift-click on a message's `#` link extends the selection from the message
+  last clicked (else the range's first). A sticky bar names the selection and has "Copy link", "Comment"
+  (the range's thread, with its count) and "Clear"; a message's own "Copy link" inside the range copies the
+  range's link. The comment panel lists range threads (`#12–#18`) among the message threads, in the order of
+  their first message; their link selects the range again.
+- `/compare?a=<sample>[:<branch>]&b=...&kind=&agent=`: both sides' sample, run and branch (a picker), a swap
+  button, the message kind (channel posts when either side has them, model chat, one agent's conversation
+  with an agent picker; default: channel posts when both sides have them, else the chat), the rows with the
+  branch diff's alignment, status gutter and colours (`components/DiffRows.tsx`, shared with the Diff tab),
+  the alike start folded, a "they differ from here" marker, and each side's auditor ops. Without two
+  samples it asks for them (an id, `id:branch` or a link to a sample page). Entry points: "Compare with…" on
+  the sample page (the other epochs of the cell, the same cell in the baseline run once run health is there,
+  any sample by id or link) and "Compare two…" on the run grid (tick two samples).
+- Reproduce: a button on the run page (ready runs) and the sample page opens a popover that loads the
+  commands, shows them one per line (wrapping between words; a long path also after a slash or before an
+  `@`, a flag never) with "Copy all", and lists the notes.
+- Keyboard (`lib/keys.ts`, `components/Shortcuts.tsx`): `j`/`k` next and previous message (focused, as its
+  link focuses it), `n`/`p` next and previous auditor event or intervention (outlined and focused), `[`/`]`
+  previous and next branch, `c` comment on the focused message or the selected range, `h` sends a `cosmos:highlight` event on `window` with the
+  selection and its messages (for highlights, part 8.3), `e` the next sample of the run grid with the same
+  health level (the next sample when the server sends no `health.level`), `/` focus the page's search box
+  or the header's, `g r` the run (the project's runs elsewhere), `g s` and `g i` search and interventions
+  (filtered to the run on run and sample pages), `?` an overlay listing every key and pointing to the
+  Feedback button. Keys are ignored while typing in a text field, with Ctrl, Cmd or Alt, and while a dialog
+  is open. The focused message has a visible outline.
+- Exposure tab (Orbit samples with a roster, `lib/exposure.ts`): for a branch, a matrix of the posts the
+  auditor wrote (injected by `inject_message`, generated by a generation op's `channel_post`, or otherwise
+  auditor-written) or rewrote, against the agents; a cell says whether the agent saw the post, saw the
+  auditor's rewrite instead, saw the post as its sender wrote it, is the agent it went out as, or never saw
+  it, with the revision; a footer counts each agent's exposure.
+
+### Fixtures and checks
+
+- `tests/test_reproduce.py` runs `command` on every fixture (mockrun, rollback, inspect, swarm) and on
+  manifests with `argv`; `tests/test_reading_tools.py` covers range comments, compare (also across runs and
+  projects), the reproduce endpoints and link previews; `tests/test_jobs.py` the 0015 round trip.
+- `web/src/lib/fixtures/rollback-l1.json` is the rollback fixture's `l1` sample as the API sends it, written
+  by `scripts/make_web_fixtures.py` (`tests/test_web_fixtures.py` fails when it is stale); the exposure
+  vitest tests run on it. Vitest also covers the hash parser, the key reader, compare refs and grid order.
+- `scripts/smoke_stack.py` checks range comments, the compare and reproduce endpoints and logged-out and
+  logged-in titles; `scripts/browser_check.cjs` selects a range and opens its link in a new page, comments on
+  it, presses `j`, `k`, `n`, `[`, `]`, `c`, `h`, `e`, `/`, `g i`, `g r` and `?`, opens the compare page from
+  the run grid and from "Compare with…", the Reproduce popovers and the Exposure tab, at 1280 and 390 px,
+  light and dark.
+
+### Deploy
+
+Migration `0015_comment_ranges` adds the enum value (no data change, no reindex). Nothing to configure: link
+previews use `COSMOS_PUBLIC_URL`'s host.

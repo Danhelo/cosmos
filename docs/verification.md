@@ -4,9 +4,41 @@ What was run on 2026-10-21 to check that the parts of cosmos v1 work together, w
 repeat it. The v1 numbers are from its final run, after the review fixes (security, ingest and UX
 findings; see [Review fixes](#review-fixes)). Everything ran in a Linux sandbox (4 vCPU, 15.7 GiB RAM, Docker 29.9.1, amd64) whose outbound
 network goes through a TLS-intercepting egress proxy; the consequences are listed under
-[Sandbox limits](#sandbox-limits). [v2 wave 1](#v2-wave-1-projects-and-inspect-ingest), [v2:
-Projects](#v2-projects) and [v1.1](#v11) come first; the sections after them are the v1 run, except [Known
-gaps](#known-gaps-not-fixed) and [How to repeat](#how-to-repeat), which are kept current.
+[Sandbox limits](#sandbox-limits). [v2: Reading tools](#v2-reading-tools), [v2 wave
+1](#v2-wave-1-projects-and-inspect-ingest), [v2: Projects](#v2-projects) and [v1.1](#v11) come first; the
+sections after them are the v1 run, except [Known gaps](#known-gaps-not-fixed) and [How to
+repeat](#how-to-repeat), which are kept current.
+
+## v2: Reading tools
+
+Parts 8.1, 8.2, 8.4, 8.5, 8.6 and 8.9 of [`docs/specs/08-researcher-ux.md`](specs/08-researcher-ux.md),
+checked on 2026-10-30 (contract in SPEC.md, "v2: Reading tools"). Same setup as wave 1: a throwaway Postgres
+16 cluster, `cosmos migrate` (up to 0015), `cosmos serve` and `cosmos worker` with `COSMOS_DEV_LOGIN=true`,
+and the four fixtures uploaded with `cosmos upload --project default`.
+
+| Step | Result |
+| --- | --- |
+| `ruff check .` / `ruff format --check .` | clean |
+| `uv run pytest -q` | **450 passed** (428 at wave 1; 22 new: range comments, compare, reproduce on every fixture, link previews, the 0015 round trip, the web fixture) |
+| `web`: `lint`, `test`, `build` | all pass; **149 vitest tests** (16 files); `index` 384.6 kB (118.2 kB gzip), CSS 64.0 kB (12.8 kB gzip) |
+| Upload the four fixtures | all `ready`: mockrun 36 samples, rollback 3, the Inspect eval set 8, the swarm log 2 |
+| `scripts/smoke_stack.py` | **1006 checks, 0 failed** (102 new: range comments, compare, reproduce, link previews, and the second project's compare, reproduce and page titles hidden) |
+| `scripts/browser_check.cjs` | **167 page loads** + click-throughs, **0 console errors, 0 failed API calls** |
+
+The browser check now selects messages 1 to 3 of the rollback `l1` transcript with a click and a Shift-click,
+opens the link in a new page (the same band and bar, the first message on screen), comments on the range,
+steps with `j`, `k`, `n`, `[` and `]`, checks that `c` opens the focused message's thread, that `h` sends the
+selection as a `cosmos:highlight` event, and `e`, `/`, `g i` and `g r`; opens the key overlay, both Reproduce
+popovers, "Compare with…" (another epoch) and "Compare two…" on the run grid into `/compare`, and the Exposure
+tab, at 1280 and 390, light and dark, with no sideways scroll on a phone.
+
+The screenshots were looked at in all four configurations. Fixed: `j` and `k` moved the highlight but left the
+focus where it was, so Tab and screen readers did not follow (they focus the message now, as its link does); on
+a phone a reproduce command's long `scripts/...py@task` ran past the popover (a long word may now break after
+a slash or before an `@`, a flag never breaks); a picked sample chip broke `2 br` over two lines; and the
+compare page of two identical transcripts read "then: 0 changed, 0 only in A, 0 only in B, 0 same" (it says
+they are alike now). The first run also caught the browser check's own mistakes (the overlay has 12 rows,
+not one per key).
 
 ## v2 wave 1: projects and Inspect ingest
 
@@ -443,6 +475,15 @@ now starts with its literal and is searched separately (0.16 s for the mockrun's
 - Inspect ingest (v2): a project's `settings.grid` groups the run page grid by `scenario`, `condition`, `task`
   or `model` only; other facets (solver, tags, task args) are not grid keys, and the runs list still counts
   scenarios and conditions.
+- Reading tools (v2): "Compare with…" has no "same cell in the baseline run" entry until run health (spec 06)
+  names a baseline: `baselineSample` in `web/src/lib/compare.ts` returns null. Without a `health.level` on the
+  run's samples, `e` goes to the next sample of the grid.
+- Reading tools (v2): `h` only sends the `cosmos:highlight` event; nothing makes a highlight until part 8.3.
+- Reading tools (v2): an ma-auto-evals run uploaded without the runner's manifest gets the runner for its
+  scenarios and conditions, not its exact flags (the notes say so); the popover cannot tell whether the commit
+  it checks out is reachable from the reader's clone.
+- Reading tools (v2): link previews are rendered per caller, so a cache in front of cosmos must honour
+  `Cache-Control: private` and `Vary: Cookie, Authorization` (the bundled Caddy config does not cache).
 
 ## How to repeat
 
