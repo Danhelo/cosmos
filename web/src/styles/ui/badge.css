@@ -401,7 +401,7 @@
 /* how many samples are clean, notice and dirty, as one bar: it fills its container; compact is 64px */
 .health-bar {
   display: inline-flex;
-  flex: 1 0 64px;
+  flex-shrink: 0;
   gap: 1px;
   width: 64px;
   height: 6px;
@@ -411,12 +411,11 @@
   vertical-align: middle;
 }
 .health-bar-wide {
-  display: flex;
   width: 100%;
+  max-width: 560px;
   height: 8px;
 }
 .health-bar-compact {
-  flex: none;
   width: 64px;
 }
 .health-seg {
