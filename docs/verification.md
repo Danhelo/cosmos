@@ -100,8 +100,28 @@ the save form was nested in the search form. Fixed with them: the save search po
 1280, notification places broke inside `branch-1`, and the transcript's side block opened by itself on phones
 after a highlight, pushing the message down. Not reached: a real SMTP server with STARTTLS or implicit TLS
 (unit tests use a fake `smtplib`), a chat webhook delivery (it refuses non-public hosts; unit tests use
-`respx`), and the `h` key itself, which spec 08a's key handler sends as `cosmos:highlight-selection` (the
-browser check sends that event).
+`respx`), and the `h` key itself, which spec 08a's key handler sends as `cosmos:highlight` (the browser
+check sends that event, with 08a's detail).
+
+Review fixes, checked again on 2026-10-30 (same setup): `pytest` **499 passed**; web lint, 140 vitest tests,
+`build` and `build:mock` pass; `smoke_stack.py` **1070 checks, 0 failed**; `browser_check.cjs` **179 page loads,
+0 problems** (it now sends spec 08a's `cosmos:highlight` event with and without a selection and saves a tag
+still being typed with Ctrl+Enter); the extra checks 25 passed. What changed:
+
+- Emails: a line break in a run, scenario or branch name made the Subject header raise, which stopped the
+  whole pass and rolled back what earlier users had been sent, so they got it again every minute. Subjects are
+  one line now, and each user's mail is sent and marked in a transaction of their own. A membership from a
+  linked GitHub repo is re-checked with the stored token (as a request does) before an email carries that
+  project's news, and the email waits while it cannot be. "Mark all read" no longer marks kinds kept off the
+  web (their emails still go out), and a cleared address stays cleared at the next login (`email_chosen`).
+- A run failed by the stale-job check (its job killed MAX_ATTEMPTS workers) is announced like any other failed
+  run. Search's `author=agent` finds a plain Inspect log's `assistant` replies. Comments on a range (spec 08a)
+  and any other target shape notify instead of failing the comment.
+- Highlights: on a compacted sample the messages are restored before the seqs are checked (seqs are capped at
+  2^31-1), and the transcript marks the messages it shows instead of walking a highlight's range. The Markdown
+  export escapes everything it did not write. The margin mark stacks one segment per tag colour, in the text
+  marks' order; Ctrl/Cmd+Enter keeps a tag still being typed; the `h` listener uses spec 08a's
+  `cosmos:highlight` event and, without a selection, highlights the message it names.
 
 ## v2: Projects
 
@@ -486,7 +506,11 @@ now starts with its literal and is searched separately (0.16 s for the mockrun's
   `add_highlight` and `list_highlights` are spec 04's to wire to `cosmos.highlights`.
 - Researcher experience (v2): a run is announced (uploader notification, chat webhook, saved searches) once,
   when it is first ready or first fails. A reindex of a failed run that fails on a storage error, is retried
-  and fails again announces the failure a second time.
+  and fails again (or whose job kills MAX_ATTEMPTS workers) announces the failure a second time.
+- Researcher experience (v2): notifications are recorded on the membership cosmos knows; a repo member who
+  lost the repo sees them only after the access re-check of their next request (which hides them), and gets
+  their emails only after the same check with their stored token. Saved searches with `notify` keep running
+  for such a member until that check removes the membership.
 - Researcher experience (v2): a saved search with `notify` counts the hits in each new run, not hits that
   are new since the last check; a reindex does not check again. The digest hour is one UTC hour for everyone,
   and notifications are kept forever (nothing prunes them yet).

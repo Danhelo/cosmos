@@ -146,8 +146,10 @@ Email is optional. Set `COSMOS_SMTP_URL` (`smtps://user:password@smtp.example.or
 worker sends mentions within a minute and everything else as one digest a day after
 `COSMOS_MAIL_DIGEST_HOUR` (UTC, default 7). Emails are plain text with links and never carry transcript
 text, only the comment that mentions you. A user's address starts as their public GitHub email and can be
-changed on the settings page. The password is never logged; cosmos refuses to send it over a connection
-without TLS.
+changed or cleared on the settings page (a later login does not fill it again). Someone who is a member
+through a linked repository is emailed about that project only after their access was checked within
+`COSMOS_ACCESS_CHECK_MINUTES`; the worker checks it again with their stored GitHub token when it is older. The
+password is never logged; cosmos refuses to send it over a connection without TLS.
 
 A project admin can also set a Slack or Discord incoming webhook under **Settings → General → Chat
 notifications**: cosmos posts there when a run of the project is ready or fails to parse. Only public https

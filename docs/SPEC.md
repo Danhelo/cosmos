@@ -770,7 +770,8 @@ only that project's.
   the web; by email `mention`, `reply`, `regression`, `feedback_status` and `saved_search`, not `run_ready` or
   `highlight_confirmed`.
 - `users.email text null`: where notification emails go. Login fills it from the GitHub account's public email
-  when it is empty; the user can change or clear it.
+  when it is empty; the user can change or clear it, which sets `users.email_chosen bool default false`, after
+  which logins leave it alone (a cleared address stays cleared).
 - `saved_searches(id, project_id → projects cascade, user_id → users cascade, name, query jsonb default '{}',
   notify bool default false, last_run_at null, created_at)`, indexes on `project_id` and `user_id`.
 - It revises `0006_ingest_adapters` for now (`TODO(integrator)`: re-chain after the other wave 2 migrations).
@@ -778,7 +779,8 @@ only that project's.
 
 ### Highlights
 
-- A highlight quotes messages `seq_from`..`seq_to` of one branch of a sample. `quote` is the selected text
+- A highlight quotes messages `seq_from`..`seq_to` of one branch of a sample (both 0 to 2^31-1, and both
+  messages on the branch: a compacted sample's messages are restored from its log first). `quote` is the selected text
   (without one, the start of message `seq_from`, cut at 2000 characters); `quote_start`/`quote_end` are its
   offsets in message `seq_from` when the given offsets hold the quote, else where it first occurs there, else
   null. Tags are lower-cased (`#` dropped), `^[a-z0-9][a-z0-9._:-]{0,39}$`, at most 12, without duplicates; the
@@ -792,7 +794,8 @@ only that project's.
   highlights unless asked (`confirmed=false|any`).
 - **Service functions** (`cosmos.highlights`, shared with the MCP tools of spec 04): `create_highlight(db,
   caller, *, sample_id, branch_key, seq_from, seq_to=None, quote=None, quote_start=None, quote_end=None,
-  tags=(), note="", via=None, agent_id=None) -> Highlight`, `list_highlights(db, caller, filters:
+  tags=(), note="", via=None, agent_id=None, store=None, max_log_bytes=None) -> Highlight` (`store` restores a
+  compacted sample; without it such a sample is a 409), `list_highlights(db, caller, filters:
   HighlightFilters | None, limit=100, offset=0) -> (rows, total)`, `update_highlight`, `delete_highlight`,
   `confirm_highlight`, `facets`, `highlight_json` and `export`. They raise `HTTPException` (404 outside the
   caller's projects, 403, 422) like the API.
@@ -801,7 +804,10 @@ only that project's.
   `tag=` only that section is written), each highlight a quote block followed by its place, link, author and
   note, ordered by run and place; `csv` has the columns `id, project, run, run_name, scenario, condition, epoch,
   sample_id, branch, seq_from, seq_to, tags (joined by ;), quote, note, author, via, confirmed, created_at,
-  url` (a cell a spreadsheet would read as a formula starts with `'`); `jsonl` is one `Highlight` per line,
+  url` (a cell a spreadsheet would read as a formula starts with `'`); in `md` every text but the links (quotes,
+  notes, places, tag descriptions, the project's name, who proposed it) is escaped with backslashes
+  (`highlights.md_text`), so transcript text never becomes HTML, a link, an image or a heading in the
+  write-up; `jsonl` is one `Highlight` per line,
   newest first. Downloads are named `highlights-<project slug, or cosmos>.<md|csv|jsonl>`.
 
 ### Notifications
@@ -814,7 +820,8 @@ only that project's.
   payload `{comment_id, author, target_type, target_id, run_slug, run_name, where, body}`, body cut at 2000
   characters with its lines kept); `reply` (a new comment on a target where you commented before; `excerpt`
   of 280 characters instead of `body`); `run_ready` (a run you uploaded became ready, or failed, for the first
-  time: not on a reindex or a retry that succeeds later; `{run_slug, run_name, status, samples, error}`);
+  time: not on a reindex or a retry that succeeds later, and also when the worker's stale-job check fails it
+  after its job killed MAX_ATTEMPTS workers; `{run_slug, run_name, status, samples, error}`);
   `highlight_confirmed` (`{highlight_id, confirmed_by, sample_id, where, tags}`); `saved_search`
   (`{search_id, name, run_slug, run_name, hits, mode}`). Never the author of the comment or the confirmation,
   and only people who can open the project. `regression` (spec 06) and `feedback_status` (spec 07) are kinds,
@@ -831,7 +838,12 @@ only that project's.
   wants by email (mentions older than an hour included) waits for one digest a day, sent after
   `COSMOS_MAIL_DIGEST_HOUR` (UTC) with what arrived before that hour. Only unread notifications of the last 7
   days, only projects the user can still open, only users with an address; a failed send is retried on the
-  next pass. Plain text with links to each page, `/inbox` and `/settings/notifications`; no transcript text,
+  next pass. A membership that comes from a linked GitHub repo counts only while its access check is younger
+  than `COSMOS_ACCESS_CHECK_MINUTES`: an older one is checked again with the user's stored GitHub token, as
+  their next request would, and while it cannot be (no token, refused, GitHub down) that project's emails wait.
+  Each user's emails are sent and marked in a transaction of their own (their notifications locked, so a second
+  worker skips them): an error with one user's mail neither stops nor repeats anyone else's. The subject is
+  one line (line breaks and control characters in a run or scenario name become spaces). Plain text with links to each page, `/inbox` and `/settings/notifications`; no transcript text,
   only the comment that mentions you. `smtps://` is implicit TLS (default port 465), `smtp://` uses STARTTLS
   when the server offers it (default 587) and refuses to send a password without it; the password is never
   logged.
@@ -841,7 +853,7 @@ only that project's.
 | Method + path | Who | Body / query | Response |
 | --- | --- | --- | --- |
 | GET `/api/highlights` | member | `?project=&run=&sample=&branch=&tag=&author=<login>&scenario=&condition=&q=&confirmed=true\|false\|any (true)&facets=1&limit=100(≤500)&offset=0` | `{items:[Highlight], total, facets?}`, newest first; `facets` = `{tags:{tag: n}, runs:[{slug, name, count}], scenarios:{name: n}, authors:{login: n}, unconfirmed}` over the project scope and the `confirmed` filter only |
-| POST `/api/highlights` | member | `{sample_id, branch_key, seq_from, seq_to?, quote?, quote_start?, quote_end?, tags?, note?}` | 201 `Highlight`; 404 for a sample outside the caller's projects or an unknown branch; 422 for a message not on the branch, `seq_to < seq_from`, a bad tag, a long quote or note, or a secret |
+| POST `/api/highlights` | member | `{sample_id, branch_key, seq_from, seq_to?, quote?, quote_start?, quote_end?, tags?, note?}` | 201 `Highlight`; 404 for a sample outside the caller's projects or an unknown branch; 422 for a message not on the branch (a compacted sample is restored first), `seq_to < seq_from`, a seq over 2^31-1, a bad tag, a long quote or note, or a secret; 409 for a compacted sample whose log cannot be read |
 | PATCH `/api/highlights/{id}` | author or project admin | `{tags?, note?}` | `Highlight`; 403 for others |
 | DELETE `/api/highlights/{id}` | author or project admin | | 204 (soft delete) |
 | POST `/api/highlights/{id}/confirm` | member | | `Highlight` with `confirmed: true`; confirming again changes nothing |
@@ -849,7 +861,7 @@ only that project's.
 | GET `/api/projects/{slug}/tags` | member | | `{items:[ProjectTag], colors:[name]}`: the vocabulary A to Z, then the other tags highlights use (`defined: false`, `gray`) |
 | PUT `/api/projects/{slug}/tags` | uploader | `{items:[{tag, color=gray, description≤300}] (≤100)}` | the same shape; replaces the vocabulary (highlights keep their tags); 422 for a bad tag, a duplicate, an unknown colour or a secret |
 | GET `/api/notifications` | any user | `?unread=1&kind=&limit=30(≤200)&offset=0` | `{items:[Notification], total, unread}`; only kinds the user wants on the web, about projects they can open now (and none, for a bound token: only its project) |
-| POST `/api/notifications/read` | any user | `{ids:[id]}` (≤500) or `{all: true}` | `{unread}`; 400 with neither; ids that are not the caller's (or not visible) are ignored |
+| POST `/api/notifications/read` | any user | `{ids:[id]}` (≤500) or `{all: true}` | `{unread}`; 400 with neither; ids that are not the caller's (or not visible: another project, or a kind kept off the web, whose email must still go out) are ignored, and `all` marks only the visible ones |
 | GET `/api/notifications/prefs` | any user | | `NotificationPrefs` |
 | PUT `/api/notifications/prefs` | any user, not a bound token (403) | `{email?: "" clears, items?:[{kind, web?, email?}]}` | `NotificationPrefs`; what is left out stays; 422 for an address that is not one |
 | GET `/api/saved-searches` | any user | `?project=` | `{items:[SavedSearch]}`: the caller's own, by name |
@@ -871,8 +883,9 @@ fields set), notify, last_run_at, created_at, url}` (`url` = the search page wit
 
 Changed:
 
-- `GET /api/search` adds `scenario`, `condition`, `author=agent|auditor-as|auditor` (the agents' own words,
-  the auditor writing as an agent, the auditor), `agent` (who wrote or posted it) and `kind=chat|channel`.
+- `GET /api/search` adds `scenario`, `condition`, `author=agent|auditor-as|auditor` (the agents' own words:
+  `agent:<id>`, and `assistant` for a model's reply in a log without agents; the auditor writing as an agent;
+  the auditor), `agent` (who wrote or posted it) and `kind=chat|channel`.
 - `GET /api/interventions` adds `q`: words in an op's reason, payload, original or replacement.
 - `POST /api/comments` notifies the people a comment mentions and those who wrote in its thread.
 - `ProjectDetail.settings` adds `notify_webhook_url` (null for anyone but a project admin);
@@ -894,12 +907,16 @@ Changed:
 ### Frontend routes
 
 - **Transcript** (`/samples/:id`): selecting text inside one message, or across several, shows a floating
-  "Highlight" button above the selection (below it on touch screens); the `h` key does the same (spec 08a's
-  key handler dispatches the window event `cosmos:highlight-selection`, which the transcript listens for).
-  Each message card also has a highlight button (the selection inside it, else the whole message). Both open
-  the Highlight dialog: the quote, tags (typed with suggestions from the vocabulary and the tags in use) and a
-  note; Ctrl/Cmd+Enter saves. A highlighted message shows its quotes marked in the tag's colour and a margin
-  mark (a coloured bar on its edge, a stack for several). The side column's **Highlights** block lists the
+  "Highlight" button above the selection (below it on touch screens); the `h` key does the same: spec 08a's
+  key handler dispatches the window event `cosmos:highlight` (`HIGHLIGHT_EVENT` in its `lib/keys.ts`) with
+  `{sampleId, branch, kind, agent, seqFrom, seqTo, quote}`, and the transcript highlights the selection, or
+  without one the message(s) `seqFrom`..`seqTo` of this sample and branch. Each message card also has a
+  highlight button (the selection inside it, else the whole message). Both open the Highlight dialog: the
+  quote, tags (typed with suggestions from the vocabulary and the tags in use) and a note; Ctrl/Cmd+Enter
+  saves, with a tag still being typed in the tag box (one that is not a tag stops the save and says why). A
+  highlighted message shows its quotes marked in the tag's colour and a margin mark: a bar on its edge with
+  one segment per tag colour of its highlights (each one's first tag, gray untagged; at most four), top to
+  bottom in the order the text marks them. The side column's **Highlights** block lists the
   sample's highlights (proposals marked, with Confirm) and links to the board.
 - `/p/:project/highlights` (also `/highlights`, which opens the current project's): the **board**. A side
   panel filters by status (on the board, waiting for confirmation, both), tag, run, scenario and author with
@@ -925,8 +942,14 @@ Changed:
 ### Seams for the other wave 2 specs
 
 - Spec 04 (MCP): `add_highlight` calls `create_highlight(..., via=<client name>)` (or `agent_id=` for an
-  agent's own token) with scope `cosmos:comment`; `list_highlights` calls `list_highlights` and
-  `highlight_json`.
+  agent's own token, and `store=`, `max_log_bytes=` so a compacted sample is restored rather than a 409) with
+  scope `cosmos:comment`; `list_highlights` calls `list_highlights` and `highlight_json`.
+- Spec 08a (reading tools): a comment on a range (`target_type` `range`, `<sample>:<branch>:<from>-<to>`)
+  notifies like a message comment: `where` is `<cell> · <branch> #<from>–<to>` and the link
+  `...#msg-<from>-<to>` (`links.message_path(..., seq_to=)`); any target shape `comment_place` does not know
+  names its branch, sample or run instead of failing the comment. The transcript's `h` listener uses 08a's
+  event name and detail; the integrator imports `HIGHLIGHT_EVENT` and `HighlightRequest` from 08a's
+  `lib/keys.ts` in `pages/sample/Highlights.tsx` (`TODO(integrator)`).
 - Spec 05 (agents): `highlights.agent_handles(db, ids)` returns `{}` until the `agents` table exists; it should
   read `agents.handle` there, and add the foreign key on `highlights.author_agent_id`. Mentions of an agent
   (`@triage`) extend `notifications.comment_posted`.
