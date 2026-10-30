@@ -39,6 +39,8 @@ class CommentEdit(BaseModel):
 def _sample_id(value: str) -> int:
     if not value.isdigit():
         raise HTTPException(400, f"invalid sample id {value!r}")
+    if int(value) > 2**31 - 1:  # beyond any id (a Postgres integer)
+        raise HTTPException(404, "sample not found")
     return int(value)
 
 
@@ -136,8 +138,10 @@ def add_comment(
     *,
     via: str | None = None,
     grant_id: int | None = None,
+    api_token_id: int | None = None,
 ) -> dict:
-    """Post a comment as the caller (commits); `via` names the app that posted it for them (MCP)."""
+    """Post a comment as the caller (commits); `via` names the app that posted it for them over MCP, with
+    the OAuth grant or API token it used."""
     text = body.strip()
     if not text:
         raise HTTPException(400, "comment body is empty")
@@ -151,6 +155,7 @@ def add_comment(
         body=text,
         via=via,
         oauth_grant_id=grant_id,
+        api_token_id=api_token_id,
     )
     db.add(comment)
     db.commit()

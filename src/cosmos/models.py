@@ -460,6 +460,10 @@ class Comment(Base):
         ForeignKey("oauth_grants.id", ondelete="SET NULL"), index=True
     )
     """The OAuth grant it was posted with (its comments are rate-limited per grant)."""
+    api_token_id: Mapped[int | None] = mapped_column(
+        ForeignKey("api_tokens.id", ondelete="SET NULL"), index=True
+    )
+    """The API token it was posted with over MCP (rate-limited per token, like a grant)."""
 
     author: Mapped[User | None] = relationship()
 

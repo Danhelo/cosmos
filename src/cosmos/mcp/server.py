@@ -67,6 +67,7 @@ class Principal:
     via: str | None = None
     """The app's name, shown on the comments it posts ("via Codex")."""
     grant_id: int | None = None
+    api_token_id: int | None = None
 
 
 BearerResolver = Callable[[Session, Settings, str], Principal | None]
@@ -98,6 +99,7 @@ def _api_token_principal(db: Session, settings: Settings, token: str) -> Princip
         scopes=frozenset({oauth.READ, oauth.COMMENT}),
         token_project_id=row.project_id,
         via="MCP",
+        api_token_id=row.id,
     )
 
 
@@ -169,6 +171,7 @@ def run_tool(
             scopes=principal.scopes,
             via=principal.via,
             grant_id=principal.grant_id,
+            api_token_id=principal.api_token_id,
         )
         return registry.call_tool(ctx, name, arguments)
 

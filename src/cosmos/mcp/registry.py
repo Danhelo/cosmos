@@ -34,6 +34,9 @@ MAX_RESULT_CHARS = 25_000
 """Every result's JSON stays under this many characters (lists get shorter pages, long text is cut)."""
 SHRINK_STEPS = ((4000, 100), (2000, 50), (1000, 30), (500, 20), (200, 10), (80, 5))
 """(longest string, longest list) tried in turn when a result is still too big."""
+MAX_INT = 2**31 - 1
+"""The largest id, seq, PR number or offset a tool takes (a Postgres `integer`), in arguments and cursors:
+bigger numbers are refused before they reach a query."""
 
 
 class ToolError(Exception):
@@ -53,15 +56,19 @@ class ToolContext:
     """The app calling for the user, shown on its comments ("via Codex")."""
     grant_id: int | None = None
     """The OAuth grant behind the call (its comments are rate-limited per grant)."""
+    api_token_id: int | None = None
+    """The API token behind the call, when not a grant (its comments are rate-limited per token)."""
 
 
 @dataclass
 class Paged:
-    """A list result: `body` holds `items`; `next_cursor(kept)` is the cursor after the first `kept` items
-    (None when nothing follows), so `call_tool` can cut a page that is too big and still continue."""
+    """A paged result: `body[key]` is the page's list (`items`, or `rows` of a diff, `grid` of a run);
+    `next_cursor(kept)` is the cursor after its first `kept` entries (None when nothing follows), so
+    `call_tool` can cut a page that is too big and still continue."""
 
     body: dict[str, Any]
     next_cursor: Callable[[int], str | None]
+    key: str = "items"
 
 
 @dataclass(frozen=True)
@@ -160,7 +167,7 @@ def call_tool(ctx: ToolContext, name: str, arguments: dict[str, Any] | None) -> 
         ctx.db.rollback()
         raise ToolError(_http_message(exc)) from exc
     if isinstance(result, Paged):
-        return fit(jsonable_encoder(result.body), result.next_cursor)
+        return fit(jsonable_encoder(result.body), result.next_cursor, result.key)
     return fit(jsonable_encoder(result))
 
 
@@ -194,22 +201,25 @@ def shrink(value: Any, max_chars: int, max_items: int) -> Any:
     return value
 
 
-def fit(result: dict[str, Any], next_cursor: Callable[[int], str | None] | None = None) -> dict[str, Any]:
-    """Keep `result` under MAX_RESULT_CHARS: a list result first keeps fewer items (its `next_cursor` then
-    continues after the last one kept), then long strings and lists are cut and `truncated` is set."""
+def fit(
+    result: dict[str, Any], next_cursor: Callable[[int], str | None] | None = None, key: str = "items"
+) -> dict[str, Any]:
+    """Keep `result` under MAX_RESULT_CHARS: a paged result first keeps fewer entries of its list `key` (its
+    `next_cursor` then continues after the last one kept), then long strings and lists are cut and
+    `truncated` is set."""
     if next_cursor is not None:
-        items = result.get("items", [])
+        items = result.get(key, [])
         kept = len(items)
         if size(result) > MAX_RESULT_CHARS and kept > 1:
             low, high = 1, kept
             while low < high:
                 middle = (low + high + 1) // 2
-                if size({**result, "items": items[:middle]}) <= MAX_RESULT_CHARS:
+                if size({**result, key: items[:middle]}) <= MAX_RESULT_CHARS:
                     low = middle
                 else:
                     high = middle - 1
             kept = low
-        result = {**result, "items": items[:kept], "next_cursor": next_cursor(kept)}
+        result = {**result, key: items[:kept], "next_cursor": next_cursor(kept)}
     if size(result) <= MAX_RESULT_CHARS:
         return result
     for max_chars, max_items in SHRINK_STEPS:
@@ -219,7 +229,7 @@ def fit(result: dict[str, Any], next_cursor: Callable[[int], str | None] | None 
         if size(smaller) <= MAX_RESULT_CHARS:
             return smaller
     return (
-        {"truncated": True, "items": [], "next_cursor": result.get("next_cursor")}
+        {"truncated": True, key: [], "next_cursor": result.get("next_cursor")}
         if next_cursor
         else {"truncated": True}
     )
@@ -234,13 +244,14 @@ def cut_text(text: str | None, limit: int) -> tuple[str, bool]:
 # --- cursors --------------------------------------------------------------------------------
 
 
-def encode_cursor(tool_name: str, **state: Any) -> str:
+def encode_cursor(tool_name: str, **state: int) -> str:
     raw = json.dumps({"t": tool_name, **state}, separators=(",", ":")).encode()
     return base64.urlsafe_b64encode(raw).decode().rstrip("=")
 
 
-def decode_cursor(tool_name: str, cursor: str | None) -> dict[str, Any]:
-    """The state a cursor from `tool_name` carries ({} for none); ToolError for a damaged or foreign one."""
+def decode_cursor(tool_name: str, cursor: str | None) -> dict[str, int]:
+    """The state a cursor from `tool_name` carries ({} for none); ToolError for a damaged, forged or foreign
+    one. Cursors are not signed, so every value is checked to be an offset or seq (0 to `MAX_INT`)."""
     if not cursor:
         return {}
     try:
@@ -249,6 +260,9 @@ def decode_cursor(tool_name: str, cursor: str | None) -> dict[str, Any]:
         raise ToolError("invalid cursor: pass the next_cursor of the previous page unchanged") from exc
     if not isinstance(state, dict) or state.pop("t", None) != tool_name:
         raise ToolError(f"invalid cursor: it does not come from {tool_name}")
+    for value in state.values():
+        if type(value) is not int or not 0 <= value <= MAX_INT:
+            raise ToolError("invalid cursor: pass the next_cursor of the previous page unchanged")
     return state
 
 
@@ -297,6 +311,8 @@ def moment_url(settings: Settings, sample_id: int, branch: str, revision: int | 
 
 STR: dict[str, Any] = {"type": "string"}
 INT: dict[str, Any] = {"type": "integer"}
+NUMBER: dict[str, Any] = {"type": "integer", "minimum": 0, "maximum": MAX_INT}
+"""An id, seq, PR number or offset argument."""
 NUM: dict[str, Any] = {"type": "number"}
 BOOL: dict[str, Any] = {"type": "boolean"}
 ANY: dict[str, Any] = {}

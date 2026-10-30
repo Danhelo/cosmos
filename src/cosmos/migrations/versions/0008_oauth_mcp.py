@@ -7,8 +7,8 @@
 - `oauth_grants`: what a user allowed an app (scopes on the `{PUBLIC_URL}/mcp` resource).
 - `oauth_tokens`: access and refresh tokens of a grant, hashed; refresh tokens rotate (`replaced_by`); an
   access token from a refresh that asked for fewer scopes keeps them (`scope`).
-- `comments.via` (the app that posted a comment over MCP) and `comments.oauth_grant_id` (comments are
-  rate-limited per grant).
+- `comments.via` (the app that posted a comment over MCP), and `comments.oauth_grant_id` and
+  `comments.api_token_id` (comments posted over MCP are rate-limited per grant or API token).
 
 Revision ID: 0008
 Revises: 0006
@@ -141,9 +141,22 @@ def upgrade() -> None:
         ondelete="SET NULL",
     )
     op.create_index(op.f("ix_comments_oauth_grant_id"), "comments", ["oauth_grant_id"], unique=False)
+    op.add_column("comments", sa.Column("api_token_id", sa.Integer(), nullable=True))
+    op.create_foreign_key(
+        op.f("fk_comments_api_token_id_api_tokens"),
+        "comments",
+        "api_tokens",
+        ["api_token_id"],
+        ["id"],
+        ondelete="SET NULL",
+    )
+    op.create_index(op.f("ix_comments_api_token_id"), "comments", ["api_token_id"], unique=False)
 
 
 def downgrade() -> None:
+    op.drop_index(op.f("ix_comments_api_token_id"), table_name="comments")
+    op.drop_constraint(op.f("fk_comments_api_token_id_api_tokens"), "comments", type_="foreignkey")
+    op.drop_column("comments", "api_token_id")
     op.drop_index(op.f("ix_comments_oauth_grant_id"), table_name="comments")
     op.drop_constraint(op.f("fk_comments_oauth_grant_id_oauth_grants"), "comments", type_="foreignkey")
     op.drop_column("comments", "oauth_grant_id")

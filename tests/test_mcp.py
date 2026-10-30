@@ -7,6 +7,7 @@ Like test_isolation.py, the world (two projects with a parsed run each) is built
 
 from __future__ import annotations
 
+import base64
 import json
 import secrets
 from collections.abc import Awaitable, Callable, Iterator
@@ -24,7 +25,7 @@ from fastapi.testclient import TestClient
 from mcp import ClientSession, types
 from mcp.client.streamable_http import streamable_http_client
 from mcp.shared.exceptions import McpError
-from sqlalchemy import Engine, select, update
+from sqlalchemy import Engine, delete, func, select, update
 from sqlalchemy.orm import Session
 
 from cosmos import oauth
@@ -32,7 +33,7 @@ from cosmos.api.app import create_app
 from cosmos.config import Settings
 from cosmos.mcp import registry
 from cosmos.mcp.server import INSTRUCTIONS
-from cosmos.models import Comment, Message, OAuthClient, OAuthGrant, User
+from cosmos.models import ApiToken, Comment, Message, OAuthClient, OAuthGrant, Sample, User
 from cosmos.worker import run_worker
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -52,6 +53,13 @@ class World:
     a_sample: int
     b_sample: int
     long_seq: int  # a message of the A sample made LONG characters long
+    inspect_run: str  # A: tests/fixtures/inspect (an eval set: task x model, no auditor)
+    swarm_run: str  # A: tests/fixtures/swarm (inspect_swarm members, a ledger, a token limit)
+    inspect_sample: int
+    swarm_samples: list[int]
+    timelines: dict[int, list[str]]  # timeline names of the inspect and swarm samples
+    agents: dict[int, list[str]]  # agent names of the swarm samples
+    first_seq: dict[int, int]  # the first message of branch-0 of the inspect and swarm samples
     anna_token: str  # full-scope API token
     bert_token: str  # full-scope API token, B only
     bo_token: str  # bo views A and B; this token is bound to A
@@ -82,13 +90,24 @@ def world(pg_url: str, engine: Engine, tmp_path_factory: pytest.TempPathFactory)
     a_run = upload(clients["anna"], FIXTURES / "rollback", manifest)
     b_run = upload(clients["bert"], FIXTURES / "rollback", manifest)
     upload(clients["anna"], FIXTURES / "mockrun", {"sha": SHA, "branch": "main", "pr": 8})
-    assert run_worker(settings, once=True) == 3
+    inspect_run = upload(clients["anna"], FIXTURES / "inspect", {"sha": "1234abc", "pr": 41})
+    swarm_run = upload(clients["anna"], next((FIXTURES / "swarm").glob("*.eval")), {"sha": "5678def"})
+    assert run_worker(settings, once=True) == 5
 
     def l1(client: TestClient, slug: str) -> int:
         samples = client.get(f"/api/runs/{slug}").json()["samples"]
         return next(s["id"] for s in samples if s["condition"] == "l1")
 
     a_sample, b_sample = l1(clients["anna"], a_run), l1(clients["bert"], b_run)
+
+    def sample_ids(slug: str) -> list[int]:
+        return [s["id"] for s in clients["anna"].get(f"/api/runs/{slug}").json()["samples"]]
+
+    inspect_sample, swarm_samples = sample_ids(inspect_run)[0], sample_ids(swarm_run)
+    details = {i: clients["anna"].get(f"/api/samples/{i}").json() for i in [inspect_sample, *swarm_samples]}
+    timelines = {i: [t["name"] for t in d["timelines"]] for i, d in details.items()}
+    agents = {i: [a["name"] for a in details[i]["agents"]] for i in swarm_samples}
+    assert all(agents.values()) and any(timelines.values())
     clients["bert"].post(
         "/api/comments", json={"target_type": "sample", "target_id": str(b_sample), "body": "beta only"}
     )
@@ -106,6 +125,13 @@ def world(pg_url: str, engine: Engine, tmp_path_factory: pytest.TempPathFactory)
         long_seq = message.seq
         db.execute(update(Message).where(Message.id == message.id).values(content="x" * LONG))
         db.commit()
+        first_seq = dict(
+            db.execute(
+                select(Message.sample_fk, func.min(Message.seq))
+                .where(Message.sample_fk.in_(timelines), Message.branch_key == "branch-0")
+                .group_by(Message.sample_fk)
+            ).all()
+        )
 
     def token(client: TestClient, **body: str) -> str:
         made = client.post("/api/tokens", json={"name": "mcp", **body})
@@ -123,6 +149,13 @@ def world(pg_url: str, engine: Engine, tmp_path_factory: pytest.TempPathFactory)
             a_sample=a_sample,
             b_sample=b_sample,
             long_seq=long_seq,
+            inspect_run=inspect_run,
+            swarm_run=swarm_run,
+            inspect_sample=inspect_sample,
+            swarm_samples=swarm_samples,
+            timelines=timelines,
+            agents=agents,
+            first_seq=first_seq,
             anna_token=token(clients["anna"]),
             bert_token=token(clients["bert"]),
             bo_token=token(clients["bo"], project="default"),
@@ -351,7 +384,39 @@ def test_instructions_and_tool_list(world: World):
 
 
 def tool_calls(world: World) -> list[tuple[str, dict[str, Any]]]:
-    """A call of every tool, on the A world."""
+    """A call of every tool on the A world, and the read tools on the inspect and swarm fixtures too."""
+    return [*rollback_calls(world), *inspect_calls(world)]
+
+
+def inspect_calls(world: World) -> list[tuple[str, dict[str, Any]]]:
+    calls: list[tuple[str, dict[str, Any]]] = []
+    for run in (world.inspect_run, world.swarm_run):
+        calls += [
+            ("get_run", {"run": run}),
+            ("list_samples", {"run": run}),
+            ("get_health", {"run": run}),
+            ("list_comments", {"run": run}),
+            ("list_interventions", {"run": run}),
+            ("search", {"q": "answer", "run": run}),
+        ]
+    for sample in (world.inspect_sample, *world.swarm_samples):
+        calls += [
+            ("get_sample", {"sample": sample}),
+            ("get_messages", {"sample": sample, "limit": 200}),
+            ("get_message", {"sample": sample, "branch": "branch-0", "seq": world.first_seq[sample]}),
+            ("get_branch_tree", {"sample": sample}),
+            ("get_branch_diff", {"sample": sample}),
+            ("get_timeline", {"sample": sample}),
+            *[("get_timeline", {"sample": sample, "name": name}) for name in world.timelines[sample]],
+            *[
+                ("get_messages", {"sample": sample, "kind": "agent", "agent": agent, "limit": 200})
+                for agent in world.agents.get(sample, [])
+            ],
+        ]
+    return calls
+
+
+def rollback_calls(world: World) -> list[tuple[str, dict[str, Any]]]:
     return [
         ("list_projects", {}),
         ("list_runs", {}),
@@ -406,7 +471,7 @@ def test_tool_results(world: World):
         return ok(call(world.app, world.anna_token, name, **arguments))
 
     runs = run("list_runs")
-    assert runs["total"] == 2 and {r["slug"] for r in runs["items"]} >= {world.a_run}
+    assert runs["total"] == 4 and {r["slug"] for r in runs["items"]} >= {world.a_run, world.inspect_run}
     assert runs["items"][0]["url"].startswith("http://testserver/runs/")
     # both runs share one commit, whose branch is the first upload's
     assert run("list_runs", branch="feature/rollback")["total"] == 2
@@ -501,7 +566,7 @@ def test_paging_cursors(world: World):
         }
 
     found = with_session(world.app, world.anna_token, script)
-    assert len(found["runs"]) == 2 and len({r["slug"] for r in found["runs"]}) == 2
+    assert len(found["runs"]) == 4 and len({r["slug"] for r in found["runs"]}) == 4
     assert len(found["samples"]) == 3
     assert [m["seq"] for m in found["messages"]] == [m["seq"] for m in found["all_messages"]]
     assert [o["id"] for o in found["ops"]] == [o["id"] for o in found["all_ops"]]
@@ -529,6 +594,146 @@ def test_a_page_too_big_is_cut_and_continues(world: World):
     if body["next_cursor"]:
         state = registry.decode_cursor("get_messages", body["next_cursor"])
         assert state["from"] > body["items"][-1]["seq"]
+
+
+async def walk_pages(
+    session: ClientSession, name: str, arguments: dict[str, Any], key: str = "items"
+) -> list[dict[str, Any]]:
+    """Every page of a paged tool result, following next_cursor."""
+    pages: list[dict[str, Any]] = []
+    cursor = None
+    for _ in range(100):
+        body = ok(await session.call_tool(name, {**arguments, **({"cursor": cursor} if cursor else {})}))
+        assert registry.size(body) <= registry.MAX_RESULT_CHARS and key in body
+        pages.append(body)
+        cursor = body["next_cursor"]
+        if cursor is None:
+            return pages
+    raise AssertionError("cursor never ended")
+
+
+def test_a_long_diff_comes_in_pages(world: World):
+    """A rollback that changes the conversation: 60 long channel posts only on branch-1. Every row of the
+    diff is reachable, page by page, and the ops at the fork come with the first page."""
+    with Session(world.engine) as db:
+        template = db.scalar(
+            select(Message)
+            .where(
+                Message.sample_fk == world.a_sample,
+                Message.branch_key == "branch-1",
+                Message.kind == "channel",
+            )
+            .order_by(Message.seq.desc())
+            .limit(1)
+        )
+        assert template is not None
+        last = template.seq
+        added = [
+            Message(
+                sample_fk=world.a_sample,
+                branch_key="branch-1",
+                seq=last + 1 + i,
+                kind="channel",
+                role=template.role,
+                agent=template.agent,
+                channel=template.channel,
+                sender=template.sender,
+                recipients=template.recipients,
+                author=template.author,
+                content=f"post {i}: " + "words " * 400,
+                revision=template.revision,
+            )
+            for i in range(60)
+        ]
+        db.add_all(added)
+        db.commit()
+        added_ids = [m.id for m in added]
+    try:
+        expected = world.anna.get(f"/api/samples/{world.a_sample}/diff").json()["rows"]
+        pages = with_session(
+            world.app,
+            world.anna_token,
+            lambda s: walk_pages(s, "get_branch_diff", {"sample": world.a_sample, "limit": 200}, "rows"),
+        )
+    finally:
+        with Session(world.engine) as db:
+            db.execute(delete(Message).where(Message.id.in_(added_ids)))
+            db.commit()
+    assert len(pages) > 1
+    rows = [row for page in pages for row in page["rows"]]
+    assert all(page["total"] == len(rows) for page in pages)
+    assert sum(row.get("count", 0) for row in rows) == sum(1 for r in expected if r["status"] == "same")
+    changed = [row for row in rows if row["status"] != "same"]
+    assert len(changed) == sum(1 for r in expected if r["status"] != "same")
+    assert changed[-1]["right"]["seq"] == last + 60
+    assert [op["op"] for op in pages[0]["interventions"]] == ["replace_generation"]
+    assert all("interventions" not in page for page in pages[1:])
+    assert all(page["a"] == "branch-0" and page["b"] == "branch-1" for page in pages)
+
+
+def test_a_big_run_grid_comes_in_pages(world: World):
+    """An eval set of many tasks x models: every cell of the grid is reachable, page by page."""
+    with Session(world.engine) as db:
+        run_id = db.scalar(select(Sample.run_id).where(Sample.id == world.inspect_sample))
+        added = [
+            Sample(run_id=run_id, scenario=f"task-{i:03}", condition="gamma", epoch=1, sample_id="1")
+            for i in range(150)
+        ]
+        db.add_all(added)
+        db.commit()
+        added_ids = [s.id for s in added]
+    try:
+        pages = with_session(
+            world.app,
+            world.anna_token,
+            lambda s: walk_pages(s, "get_run", {"run": world.inspect_run}, "grid"),
+        )
+    finally:
+        with Session(world.engine) as db:
+            db.execute(delete(Sample).where(Sample.id.in_(added_ids)))
+            db.commit()
+    assert len(pages) > 1
+    cells = [(c["scenario"], c["condition"]) for page in pages for c in page["grid"]]
+    assert len(cells) == len(set(cells)) == pages[0]["grid_total"] == 4 + 150
+    assert "manifest" in pages[0] and all("manifest" not in page for page in pages[1:])
+    assert all(page["run"]["slug"] == world.inspect_run for page in pages)
+
+
+def test_forged_cursors_and_huge_numbers_are_refused(world: World):
+    def forged(name: str, **state: Any) -> str:
+        raw = json.dumps({"t": name, **state}).encode()
+        return base64.urlsafe_b64encode(raw).decode().rstrip("=")
+
+    calls = []
+    for name, arguments, key in (
+        ("list_runs", {}, "o"),
+        ("list_samples", {"run": world.a_run}, "o"),
+        ("list_interventions", {}, "o"),
+        ("list_comments", {"run": world.a_run}, "o"),
+        ("get_run", {"run": world.a_run}, "o"),
+        ("get_branch_diff", {"sample": world.a_sample}, "o"),
+        ("get_messages", {"sample": world.a_sample}, "from"),
+    ):
+        for value in (-1, "x", True, 2**40, None, [1]):
+            calls.append((name, {**arguments, "cursor": forged(name, **{key: value})}))
+
+    async def script(session: ClientSession) -> list[types.CallToolResult]:
+        return [await session.call_tool(name, arguments) for name, arguments in calls]
+
+    for (name, arguments), result in zip(
+        calls, with_session(world.app, world.anna_token, script), strict=True
+    ):
+        assert error(result).startswith("invalid cursor"), (name, arguments)
+    # numbers beyond any id or seq are refused before they reach a query
+    for name, arguments, expected in (
+        ("get_sample", {"sample": "9" * 20}, "invalid arguments"),
+        ("get_sample", {"sample": "9" * 10}, "not found"),
+        ("get_messages", {"sample": world.a_sample, "from_seq": 10**30}, "invalid arguments"),
+        ("get_message", {"sample": world.a_sample, "branch": "branch-0", "seq": 2**40}, "invalid arguments"),
+        ("list_runs", {"pr": 10**30}, "invalid arguments"),
+        ("post_comment", {"target_type": "sample", "target_id": "9" * 20, "body": "x"}, "not found"),
+    ):
+        assert expected in error(call(world.app, world.anna_token, name, **arguments)), (name, arguments)
 
 
 def test_invalid_arguments_are_tool_errors(world: World):
@@ -683,6 +888,35 @@ def test_post_comment_is_rate_limited_per_grant(world: World):
     assert "429" in error(limited)
     other, _ = grant_token(world, "anna", name="Calm agent")
     ok(call(world.app, other, "post_comment", target_type="run", target_id=world.a_run, body="fine"))
+
+
+def test_post_comment_is_rate_limited_per_api_token(world: World):
+    """A bearer API token (Claude Code, Codex, Cursor without OAuth) counts like a grant."""
+    made = world.anna.post("/api/tokens", json={"name": "busy script"})
+    assert made.status_code == 201, made.text
+    busy = made.json()["token"]
+    with Session(world.engine) as db:
+        token_id = db.scalar(select(ApiToken.id).where(ApiToken.name == "busy script"))
+        posted = ok(call(world.app, busy, "post_comment", target_type="run", target_id=world.a_run, body="1"))
+        comment = db.get(Comment, posted["comment"]["id"])
+        assert comment is not None and comment.api_token_id == token_id and comment.oauth_grant_id is None
+        db.add_all(
+            Comment(
+                project_id=comment.project_id,
+                author_id=comment.author_id,
+                target_type="run",
+                target_id=world.a_run,
+                run_id=comment.run_id,
+                body=f"note {i}",
+                via="MCP",
+                api_token_id=token_id,
+            )
+            for i in range(29)
+        )
+        db.commit()
+    limited = call(world.app, busy, "post_comment", target_type="run", target_id=world.a_run, body="31st")
+    assert "429" in error(limited)
+    ok(call(world.app, world.anna_token, "post_comment", target_type="run", target_id=world.a_run, body="ok"))
 
 
 # --- prompts --------------------------------------------------------------------------------
