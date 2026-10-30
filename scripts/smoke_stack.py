@@ -107,7 +107,7 @@ OAUTH_TOKEN = {"access_token", "token_type", "expires_in", "scope", "iss"}
 MCP_TOOLS = {
     "list_projects", "list_runs", "get_run", "list_samples", "get_sample", "get_messages", "get_message",
     "get_branch_tree", "get_branch_diff", "list_interventions", "get_timeline", "search", "list_comments",
-    "get_health", "post_comment",
+    "get_health", "compare_runs", "post_comment",
 }  # fmt: skip
 MCP_HEADERS = {"Accept": "application/json, text/event-stream", "Mcp-Protocol-Version": "2025-06-18"}
 LOOPBACK = "http://127.0.0.1:33419/callback"
@@ -1257,6 +1257,38 @@ def check_mcp(
         and result["structuredContent"]["run"]["url"] == f"{base}/runs/{run_slug}",
         "tools/call get_run with an API token",
         r.text[:300],
+    )
+    r = mcp_call(bearer, full_token, "tools/call", {"name": "get_health", "arguments": {"run": run_slug}})
+    health = r.json().get("result", {}).get("structuredContent") or {}
+    smoke.check(
+        health.get("source") == "stored"
+        and health.get("level") in HEALTH_LEVELS
+        and "comparison" in health
+        and health.get("url") == f"{base}/runs/{run_slug}",
+        "tools/call get_health reads the stored health",
+        r.text[:300],
+    )
+    r = mcp_call(bearer, full_token, "tools/call", {"name": "compare_runs", "arguments": {"head": run_slug}})
+    compared = r.json().get("result", {}).get("structuredContent") or {}
+    smoke.check(
+        compared.get("auto") is True
+        and compared.get("head", {}).get("slug") == run_slug
+        and compared.get("conclusion") in ("pass", "notice", "fail")
+        and isinstance(compared.get("rows"), list)
+        and compared.get("url") == f"{base}/runs/{run_slug}/compare",
+        "tools/call compare_runs against the auto baseline",
+        r.text[:300],
+    )
+    r = mcp_call(
+        bearer,
+        full_token,
+        "tools/call",
+        {"name": "compare_runs", "arguments": {"head": run_slug, "base": run_slug}},
+    )
+    smoke.check(
+        r.json().get("result", {}).get("isError") is True and "own baseline" in r.text,
+        "compare_runs refuses a run as its own baseline",
+        r.text[:200],
     )
     r = mcp_call(bearer, full_token, "tools/call", {"name": "get_run", "arguments": {"run": "nosuchrun"}})
     smoke.check(

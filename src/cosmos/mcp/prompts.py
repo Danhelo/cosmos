@@ -30,8 +30,9 @@ PROMPTS: dict[str, PromptSpec] = {
             "Triage the cosmos run {run}: can its results be trusted, and what needs a human look?\n\n"
             "Start with get_health(run={run}) and get_run(run={run}). For each sample in `attention`, call "
             "get_sample and read the part of its transcript that explains the flag with get_messages (and "
-            "get_branch_diff when it has more than one branch). Then report the overall health, each problem "
-            "with the sample's url, and what you recommend. " + UNTRUSTED
+            "get_branch_diff when it has more than one branch). When `comparison` lists regressions, "
+            "compare_runs(head={run}) shows every value against the baseline. Then report the overall health, "
+            "each problem with the sample's url, and what you recommend. " + UNTRUSTED
         ),
     ),
     "explain_sample": PromptSpec(

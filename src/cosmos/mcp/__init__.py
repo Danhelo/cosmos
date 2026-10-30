@@ -3,7 +3,7 @@
 - `registry`: what a tool is, `call_tool(ctx, name, arguments)` and the 25,000-character result cap. Importing
   this package registers the tools in `tools`, so `registry.TOOLS` is complete.
 - `tools`: the tools, plain functions over the HTTP API's own lookups and the caller's access.
-- `health`: run and sample health for the tools (derived until spec 06 stores it).
+- `health`: the run and sample health spec 06 stores, shaped for the tools.
 - `prompts`: the MCP prompts.
 - `server`: the `/mcp` endpoint (official SDK, streamable HTTP, stateless) and its bearer-token check.
 

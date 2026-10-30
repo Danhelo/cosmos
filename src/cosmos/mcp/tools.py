@@ -30,6 +30,7 @@ from cosmos.api.shapes import (
     sample_summary,
 )
 from cosmos.auth import utcnow
+from cosmos.health import NotComparable, comparison, ensure_health
 from cosmos.mcp import health as health_rules
 from cosmos.mcp.registry import (
     ANY,
@@ -38,6 +39,7 @@ from cosmos.mcp.registry import (
     INT,
     MAX_INT,
     MAX_RESULT_CHARS,
+    NUM,
     NUMBER,
     STR,
     URL,
@@ -60,7 +62,7 @@ from cosmos.mcp.registry import (
     size,
     tool,
 )
-from cosmos.models import Branch, Comment, Message, Sample
+from cosmos.models import Branch, Comment, Message, Run, Sample
 from cosmos.oauth import COMMENT
 from cosmos.scan import scan_text
 
@@ -105,15 +107,18 @@ def _sample_id(value: int | str) -> int:
 # --- output schemas -------------------------------------------------------------------------
 
 COUNTS = obj(applied=INT, rejected=INT)
+LEVEL = {"type": "string", "enum": list(health_rules.LEVELS)}
+SAMPLE_COUNTS = obj(clean=INT, notice=INT, dirty=INT)
 HEALTH_OUT = obj(
     "level",
-    level={"type": "string", "enum": list(health_rules.LEVELS)},
+    level=LEVEL,
     flags={"type": "object", "additionalProperties": INT},
+    severity={"type": "object", "additionalProperties": STR},
     source=STR,
 )
 RUN_HEALTH_OUT = {
     **HEALTH_OUT,
-    "properties": {**HEALTH_OUT["properties"], "samples": obj(clean=INT, notice=INT, dirty=INT)},
+    "properties": {**HEALTH_OUT["properties"], "samples": SAMPLE_COUNTS, "warnings": INT},
 }
 PROJECT_OUT = obj(
     "slug", "url", slug=STR, name=STR, description=STR, role=STR, runs=INT, last_run_at=nullable(STR), url=URL
@@ -138,7 +143,7 @@ RUN_OUT = obj(
     interventions=COUNTS,
     adapters={"type": "object"},
     layout=STR,
-    health=RUN_HEALTH_OUT,
+    health=nullable(RUN_HEALTH_OUT),
     url=URL,
 )
 SAMPLE_OUT = obj(
@@ -157,7 +162,7 @@ SAMPLE_OUT = obj(
     branches=INT,
     interventions=COUNTS,
     limit_hit=nullable({"type": "object"}),
-    health=HEALTH_OUT,
+    health=nullable(HEALTH_OUT),
     url=URL,
 )
 BRANCH_OUT = obj(
@@ -369,9 +374,11 @@ def list_runs(
     if health:
         query = query.where(health_rules.run_condition(health))
     runs, total = runs_api.page_runs(ctx.db, query, limit, offset)
-    levels = health_rules.run_health(ctx.db, runs)
     summaries = runs_api.run_summaries(ctx.db, runs, ctx.settings)
-    items = [{**summary, "health": levels[run.id]} for run, summary in zip(runs, summaries, strict=True)]
+    items = [
+        {**summary, "health": health_rules.run_health(run)}
+        for run, summary in zip(runs, summaries, strict=True)
+    ]
     return Paged({"items": items, "total": total}, offset_cursor("list_runs", offset, total))
 
 
@@ -398,8 +405,8 @@ def list_runs(
                 samples=INT,
                 epochs=INT,
                 errors=INT,
-                level=STR,
-                health=obj(clean=INT, notice=INT, dirty=INT),
+                level=LEVEL,
+                health=SAMPLE_COUNTS,
                 url=URL,
             )
         ),
@@ -414,6 +421,7 @@ def list_runs(
 def get_run_tool(ctx: ToolContext, run: str, cursor: str | None = None) -> Paged:
     offset = decode_cursor("get_run", cursor).get("o", 0)
     the_run = get_run(ctx.db, run, ctx.caller)
+    ensure_health(ctx.db, the_run)
     summary = runs_api.run_summaries(ctx.db, [the_run], ctx.settings)[0]
     samples = list(
         ctx.db.scalars(
@@ -422,13 +430,12 @@ def get_run_tool(ctx: ToolContext, run: str, cursor: str | None = None) -> Paged
             .order_by(Sample.scenario, Sample.condition, Sample.epoch, Sample.sample_id)
         )
     )
-    levels = health_rules.sample_health(ctx.db, samples)
     cells: dict[tuple[str, str], list[Sample]] = defaultdict(list)
     for sample in samples:
         cells[(sample.scenario, sample.condition)].append(sample)
     grid = []
     for (scenario, condition), members in cells.items():
-        counted = Counter(levels[s.id]["level"] for s in members)
+        counted = Counter((s.health or {}).get("level", "clean") for s in members)
         worst = next((level for level in ("dirty", "notice") if counted[level]), "clean")
         grid.append(
             {
@@ -443,7 +450,7 @@ def get_run_tool(ctx: ToolContext, run: str, cursor: str | None = None) -> Paged
             }
         )
     body: dict[str, Any] = {
-        "run": {**summary, "health": health_rules.run_health(ctx.db, [the_run])[the_run.id]},
+        "run": {**summary, "health": health_rules.run_health(the_run)},
         "grid": grid[offset:],
         "grid_total": len(grid),
     }
@@ -490,6 +497,7 @@ def list_samples(
 ) -> Paged:
     offset = decode_cursor("list_samples", cursor).get("o", 0)
     the_run = get_run(ctx.db, run, ctx.caller)
+    ensure_health(ctx.db, the_run)
     query = select(Sample).where(Sample.run_id == the_run.id)
     if scenario:
         query = query.where(Sample.scenario == scenario)
@@ -510,11 +518,10 @@ def list_samples(
     )
     ids = [s.id for s in samples]
     branches, interventions = branch_counts(ctx.db, ids), intervention_counts(ctx.db, ids)
-    levels = health_rules.sample_health(ctx.db, samples)
     items = [
         {
             **sample_summary(s, the_run, branches.get(s.id, 0), interventions.get(s.id)),
-            "health": levels[s.id],
+            "health": health_rules.sample_health(s),
             "url": sample_url(ctx.settings, s.id),
         }
         for s in samples
@@ -580,7 +587,7 @@ def get_sample_tool(ctx: ToolContext, sample: int | str) -> dict[str, Any]:
         "sample": {
             **{key: detail.get(key) for key in summary_keys},
             "branches": len(branches),
-            "health": health_rules.sample_health(ctx.db, [row])[row.id],
+            "health": health_rules.sample_health(row),
             "url": sample_url(ctx.settings, sample_id),
         },
         "agents": detail["agents"],
@@ -1148,22 +1155,67 @@ def list_comments(
     return Paged({"items": items, "total": len(found)}, offset_cursor("list_comments", offset, len(found)))
 
 
+REGRESSION_OUT = obj(
+    "scenario",
+    "condition",
+    "metric",
+    "level",
+    rule=obj(
+        metric=STR,
+        scenario=nullable(STR),
+        condition=nullable(STR),
+        direction=STR,
+        threshold=NUM,
+        relative=BOOL,
+        level=STR,
+    ),
+    scenario=STR,
+    condition=STR,
+    metric=STR,
+    base=nullable(NUM),
+    head=nullable(NUM),
+    delta=nullable(NUM),
+    n=obj(base=INT, head=INT),
+    level={"type": "string", "enum": ["notice", "fail"]},
+    small_sample=BOOL,
+)
+CONCLUSION = {"type": "string", "enum": ["pass", "notice", "fail"]}
+MAX_REGRESSIONS = 50
+"""Regressions a comparison lists (worst first); `regressions_total` counts them all."""
+
+
+def _compare_url(ctx: ToolContext, head: Run, base: Run | None) -> str:
+    """The comparison page: `/runs/<head>/compare`, with `?base=` for a named baseline."""
+    return f"{run_url(ctx.settings, head.slug)}/compare" + (f"?base={base.slug}" if base is not None else "")
+
+
+def _run_out(ctx: ToolContext, run: Run) -> dict[str, Any]:
+    return {**runs_api.run_summaries(ctx.db, [run], ctx.settings)[0], "health": health_rules.run_health(run)}
+
+
 @tool(
     "get_health",
     title="Get run health",
-    description="Whether a run's results can be trusted: its health level (clean, notice, dirty), the flags "
-    "behind it (errors, limits hit, parse warnings, rejected and off-seat ops) with counts, and the samples "
-    "that need attention, each with a link. `comparison` (against a baseline run) is null until run "
-    "comparison is available on this server.",
+    description="Whether a run's results can be trusted: its health level (clean, notice, dirty) under its "
+    "project's rules, the flags behind it (errors, limits hit, incomplete scores, parse warnings, rejected "
+    "and off-seat ops, ...) with how many samples have each and its severity, and the samples that need "
+    "attention, each with a link. `comparison` is the run against its auto baseline (the latest earlier "
+    "ready run of the project on its default branch, with the same name, sharing a scenario and condition): "
+    "the conclusion and the regressions the project's rules found; null when there is no baseline. Use "
+    "compare_runs for every value, or to pick the baseline. A run that is not ready has no health yet "
+    "(`level` null).",
     params={"run": RUN},
     required=("run",),
     output=obj(
         "level",
         "samples",
         run=STR,
-        level=STR,
+        status=STR,
+        level={"type": ["string", "null"], "enum": [*health_rules.LEVELS, None]},
         flags={"type": "object", "additionalProperties": INT},
-        samples=obj(clean=INT, notice=INT, dirty=INT),
+        severity={"type": "object", "additionalProperties": STR},
+        samples=SAMPLE_COUNTS,
+        warnings=INT,
         attention=arr(
             obj(
                 "id",
@@ -1172,54 +1224,169 @@ def list_comments(
                 scenario=STR,
                 condition=STR,
                 epoch=INT,
-                level=STR,
+                level=LEVEL,
                 flags={"type": "object"},
                 url=URL,
             )
         ),
         attention_total=INT,
-        comparison=nullable({"type": "object"}),
+        comparison=nullable(
+            obj(
+                "base",
+                "conclusion",
+                "regressions",
+                base=RUN_OUT,
+                conclusion=CONCLUSION,
+                regressions=arr(REGRESSION_OUT),
+                regressions_total=INT,
+                url=URL,
+            )
+        ),
         source=STR,
         url=URL,
     ),
 )
 def get_health(ctx: ToolContext, run: str) -> dict[str, Any]:
     the_run = get_run(ctx.db, run, ctx.caller)
-    overall = health_rules.run_health(ctx.db, [the_run])[the_run.id]
-    samples = list(
-        ctx.db.scalars(
-            select(Sample)
-            .where(Sample.run_id == the_run.id)
-            .order_by(Sample.scenario, Sample.condition, Sample.epoch, Sample.sample_id)
-        )
-    )
-    levels = health_rules.sample_health(ctx.db, samples)
+    ensure_health(ctx.db, the_run)
+    overall = health_rules.run_health(the_run)
+    body: dict[str, Any] = {
+        "run": the_run.slug,
+        "status": the_run.status,
+        "level": None,
+        "flags": {},
+        "severity": {},
+        "samples": {level: 0 for level in health_rules.LEVELS},
+        "warnings": 0,
+        "attention": [],
+        "attention_total": 0,
+        "comparison": None,
+        "source": health_rules.SOURCE,
+        "url": run_url(ctx.settings, the_run.slug),
+    }
+    if overall is None:  # not ready (or its samples are gone): nothing to weigh yet
+        return body
     rank = {"dirty": 0, "notice": 1}
     attention = sorted(
-        (s for s in samples if levels[s.id]["level"] != "clean"), key=lambda s: rank[levels[s.id]["level"]]
+        ctx.db.scalars(
+            select(Sample)
+            .where(Sample.run_id == the_run.id, Sample.health["level"].astext.in_(tuple(rank)))
+            .order_by(Sample.scenario, Sample.condition, Sample.epoch, Sample.sample_id)
+        ),
+        key=lambda s: rank[s.health["level"]],
     )
-    return {
-        "run": the_run.slug,
+    body |= {
         "level": overall["level"],
         "flags": overall["flags"],
+        "severity": overall["severity"],
         "samples": overall["samples"],
+        "warnings": overall["warnings"],
         "attention": [
             {
                 "id": s.id,
                 "scenario": s.scenario,
                 "condition": s.condition,
                 "epoch": s.epoch,
-                "level": levels[s.id]["level"],
-                "flags": levels[s.id]["flags"],
+                "level": s.health["level"],
+                "flags": s.health.get("flags") or {},
                 "url": sample_url(ctx.settings, s.id),
             }
             for s in attention[:50]
         ],
         "attention_total": len(attention),
-        "comparison": None,
-        "source": overall["source"],
-        "url": run_url(ctx.settings, the_run.slug),
     }
+    try:
+        baseline, result = comparison(ctx.db, the_run)
+    except NotComparable:
+        return body
+    if baseline is not None:
+        regressions = result["regressions"]
+        body["comparison"] = {
+            "base": _run_out(ctx, baseline),
+            "conclusion": result["conclusion"],
+            "regressions": regressions[:MAX_REGRESSIONS],
+            "regressions_total": len(regressions),
+            "url": _compare_url(ctx, the_run, None),
+        }
+    return body
+
+
+@tool(
+    "compare_runs",
+    title="Compare two runs",
+    description="A run (`head`) against a baseline run of the same project, cell by cell: one row per "
+    "(scenario, condition) with each metric's base and head value, the change (`delta`) and how many samples "
+    "each value is the mean of (`n`). Metrics: samples, dirty_rate, score.<scorer>[.<field>] means, "
+    "metric.<name> means, interventions applied, rejected and off-seat per sample. `regressions` are the "
+    "cells the project's regression rules flag (fail or notice; with fewer than 3 samples on a side a rule "
+    "can only raise a notice), worst first, and `conclusion` is fail, notice or pass. Without `base` the "
+    "auto baseline is used (the latest earlier ready run on the project's default branch, with the same "
+    "name, sharing a scenario and condition); when there is none, `base` is null and the rows hold the "
+    "head's values only. Both runs must be ready. Many rows come in pages: pass next_cursor as `cursor`; "
+    "later pages carry only the runs, the conclusion and the rest of the rows.",
+    params={
+        "head": param(STR, "Slug of the run to compare (the 8 characters in /runs/<slug>)."),
+        "base": param(STR, "Slug of the baseline run, in the same project. Default: the auto baseline."),
+        "cursor": CURSOR,
+    },
+    required=("head",),
+    output=obj(
+        "head",
+        "base",
+        "conclusion",
+        "rows",
+        head=RUN_OUT,
+        base=nullable(RUN_OUT),
+        auto=BOOL,
+        conclusion=CONCLUSION,
+        regressions=arr(REGRESSION_OUT),
+        regressions_total=INT,
+        rows=arr(
+            obj(
+                "scenario",
+                "condition",
+                "cells",
+                scenario=STR,
+                condition=STR,
+                cells=arr(
+                    obj(
+                        "metric",
+                        metric=STR,
+                        base=nullable(NUM),
+                        head=nullable(NUM),
+                        delta=nullable(NUM),
+                        n=obj(base=INT, head=INT),
+                    )
+                ),
+            )
+        ),
+        rows_total=INT,
+        next_cursor=CURSOR_OUT,
+        url=URL,
+    ),
+)
+def compare_runs(ctx: ToolContext, head: str, base: str | None = None, cursor: str | None = None) -> Paged:
+    offset = decode_cursor("compare_runs", cursor).get("o", 0)
+    the_head = get_run(ctx.db, head, ctx.caller)
+    named = get_run(ctx.db, base, ctx.caller) if base is not None else None
+    try:
+        baseline, result = comparison(ctx.db, the_head, named)
+    except NotComparable as exc:
+        raise ToolError(f"{exc} (HTTP {exc.status})") from exc
+    rows = result["rows"]
+    body: dict[str, Any] = {
+        "head": _run_out(ctx, the_head),
+        "base": _run_out(ctx, baseline) if baseline is not None else None,
+        "auto": named is None,
+        "conclusion": result["conclusion"],
+        "rows": rows[offset:],
+        "rows_total": len(rows),
+        "url": _compare_url(ctx, the_head, named),
+    }
+    if offset == 0:
+        regressions = result["regressions"]
+        body |= {"regressions": regressions[:MAX_REGRESSIONS], "regressions_total": len(regressions)}
+    return Paged(body, offset_cursor("compare_runs", offset, len(rows)), key="rows")
 
 
 # --- writing --------------------------------------------------------------------------------

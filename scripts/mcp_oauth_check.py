@@ -237,7 +237,7 @@ def insider(check: Check, meta: dict[str, Any], client_id: str) -> dict[str, Any
     tools = check.rpc(access, "tools/list").json()["result"]["tools"]
     names = [t["name"] for t in tools]
     check(
-        len(tools) == 14 and "post_comment" not in names, "a read-only grant lists the 14 read tools", names
+        len(tools) == 15 and "post_comment" not in names, "a read-only grant lists the 15 read tools", names
     )
     check(all(t["annotations"]["readOnlyHint"] is True for t in tools), "every listed tool is read-only")
 
@@ -338,6 +338,7 @@ def outsider(check: Check, meta: dict[str, Any], client_id: str, first: dict[str
         ("search", {"q": first["word"], "run": slug}),
         ("list_comments", {"run": slug}),
         ("get_health", {"run": slug}),
+        ("compare_runs", {"head": slug}),
     ):
         result = check.call(token, name, arguments)
         check(

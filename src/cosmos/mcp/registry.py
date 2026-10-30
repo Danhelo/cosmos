@@ -4,7 +4,7 @@ A tool is a plain function `fn(ctx, **arguments) -> dict` registered with `@tool
 arguments)` checks the scope, validates the arguments against the tool's input schema, runs it and returns a
 JSON-safe result under `MAX_RESULT_CHARS`. `/mcp` (`cosmos.mcp.server`) serves the registry over MCP; spec
 05's hosted agents call `call_tool` in-process with their own `ToolContext`, and later specs register more
-tools the same way (`compare_runs`, `add_highlight`, `inbox`, ...).
+tools the same way (`add_highlight`, `inbox`, ...).
 
 Tools see data only through `ctx.caller` (a `cosmos.projects.Caller`) and the HTTP API's own lookups, so a
 row in a project the caller cannot open is "not found" here exactly as it is a 404 there.

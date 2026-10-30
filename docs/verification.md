@@ -33,7 +33,7 @@ wrong verifier `invalid_grant`), calls `list_runs` and `post_comment` with the O
 `via` on the REST API, which itself refuses the OAuth token), refreshes (the refresh token rotates), lists and
 revokes the grant (another user sees nothing and gets a 404), and checks that the revoked tokens, the grant's
 refresh token and the used code no longer work. With a full API token it calls `initialize` (JSON, no
-`Mcp-Session-Id`), `tools/list` (the 15 SPEC tools, each with a title and an output schema, only
+`Mcp-Session-Id`), `tools/list` (the 16 SPEC tools, each with a title and an output schema, only
 `post_comment` not read-only) and `get_run`; an upload token is 403, `GET /mcp` 405, CORS preflights on
 `/oauth/token` are answered and `/llms.txt` names the MCP URL. `mcp_oauth_check.py` follows a client's
 discovery from the `401` header to both metadata documents, has two CIMD `client_id`s on local addresses
@@ -44,7 +44,9 @@ cookie
 refresh rotation, and a reused refresh token revoking the grant), then a member of another project only,
 whose token lists only that project, finds no runs, and gets "not found" from `get_run`, `list_samples`,
 `get_sample`, `get_messages`, `get_branch_tree`, `get_branch_diff`, `get_timeline`, `list_interventions`,
-`search`, `list_comments` and `get_health` on the first project's run and sample. `browser_check.cjs` opens the connect page for every client at 1280 and 390
+`search`, `list_comments`, `get_health` and `compare_runs` on the first project's run and sample.
+`smoke_stack.py` also calls `get_health` (the stored health) and `compare_runs` (the auto baseline, and a run
+refused as its own baseline) with an API token. `browser_check.cjs` opens the connect page for every client at 1280 and 390
 (no sideways scroll on a phone), Connected apps and the empty consent page, then connects an agent through
 the real consent page in each theme and width: Deny answers `access_denied` with `state` and `iss`, Allow a
 code that the token endpoint exchanges, a comment posted over MCP shows "via Browser check agent" on the run
@@ -535,8 +537,8 @@ now starts with its literal and is searched separately (0.16 s for the mockrun's
   address and 16 KB each.
 - MCP (v2): client logos from metadata documents are not shown (the app's CSP keeps images same-origin); the
   consent page and Connected apps show an initial instead.
-- Run health (v2): the GitHub check run and the MCP tools `get_health` and `compare_runs` are not wired yet
-  (specs 02 and 04); `cosmos.health.check_summary` and `cosmos.health.comparison` are the seams they call.
+- Run health (v2): the GitHub check run is not wired yet (spec 02); `cosmos.health.check_summary` is the seam
+  it calls. The MCP tools `get_health` and `compare_runs` call `cosmos.health.comparison`.
 - Run health (v2): runs parsed before `0009_health` have no `facets.scorers`, so a declared scorer that left
   no score at all is flagged only after `cosmos reindex`; `cosmos health --all` fills in everything else.
 - Run health (v2): a comparison with fewer than 3 samples on either side turns a `fail` rule into a notice,

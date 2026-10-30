@@ -31,9 +31,10 @@ from sqlalchemy.orm import Session
 from cosmos import oauth
 from cosmos.api.app import create_app
 from cosmos.config import Settings
+from cosmos.health import refresh_run_health
 from cosmos.mcp import registry
 from cosmos.mcp.server import INSTRUCTIONS
-from cosmos.models import ApiToken, Comment, Message, OAuthClient, OAuthGrant, Sample, User
+from cosmos.models import ApiToken, Comment, Message, OAuthClient, OAuthGrant, Run, Sample, User
 from cosmos.worker import run_worker
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -395,6 +396,7 @@ def inspect_calls(world: World) -> list[tuple[str, dict[str, Any]]]:
             ("get_run", {"run": run}),
             ("list_samples", {"run": run}),
             ("get_health", {"run": run}),
+            ("compare_runs", {"head": run}),
             ("list_comments", {"run": run}),
             ("list_interventions", {"run": run}),
             ("search", {"q": "answer", "run": run}),
@@ -437,6 +439,8 @@ def rollback_calls(world: World) -> list[tuple[str, dict[str, Any]]]:
         ("list_comments", {"run": world.a_run}),
         ("list_comments", {"sample": world.a_sample}),
         ("get_health", {"run": world.a_run}),
+        ("compare_runs", {"head": world.a_run}),
+        ("compare_runs", {"head": world.a_run, "base": world.inspect_run}),
         (
             "post_comment",
             {"target_type": "run", "target_id": world.a_run, "body": "Looks fine, see branch-1."},
@@ -478,7 +482,13 @@ def test_tool_results(world: World):
     assert run("list_runs", branch="main")["total"] == 0
 
     detail = run("get_run", run=world.a_run)
-    assert detail["run"]["slug"] == world.a_run and detail["run"]["health"]["source"] == "derived"
+    assert detail["run"]["slug"] == world.a_run and detail["run"]["health"]["source"] == "stored"
+    assert detail["run"]["health"]["level"] == "notice"  # the rollback's rejected and off-seat ops
+    assert {c["condition"]: c["level"] for c in detail["grid"]} == {
+        "l0": "clean",
+        "l1": "notice",
+        "plain": "clean",
+    }
     assert {(c["scenario"], c["condition"]) for c in detail["grid"]} == {
         ("release_team", "l0"),
         ("release_team", "l1"),
@@ -525,7 +535,16 @@ def test_tool_results(world: World):
     assert "\x01" not in json.dumps(hits)
 
     health = run("get_health", run=world.a_run)
-    assert health["level"] in ("clean", "notice", "dirty") and health["comparison"] is None
+    assert health["source"] == "stored" and health["level"] == "notice" and health["status"] == "ready"
+    assert health["samples"] == {"clean": 2, "notice": 1, "dirty": 0}
+    assert set(health["flags"]) == {"off_seat", "rejected_ops"}
+    assert health["severity"] == {"off_seat": "notice", "rejected_ops": "notice"}
+    assert [s["id"] for s in health["attention"]] == [world.a_sample] and health["attention_total"] == 1
+    assert health["comparison"] is None  # nothing on main shares a scenario and condition with it
+    notice = run("list_samples", run=world.a_run, health="notice")
+    assert [s["id"] for s in notice["items"]] == [world.a_sample]
+    assert notice["items"][0]["health"]["level"] == "notice"
+    assert run("list_runs", health="notice")["items"][0]["health"]["source"] == "stored"
 
     comments = run("list_comments", run=world.a_run)
     assert [c["body"] for c in comments["items"]][:1] == ["first look"]
@@ -780,6 +799,8 @@ def b_calls(world: World) -> list[tuple[str, dict[str, Any]]]:
         ("list_comments", {"sample": b}),
         ("list_comments", {"target_type": "sample", "target_id": str(b)}),
         ("get_health", {"run": run}),
+        ("compare_runs", {"head": run}),
+        ("compare_runs", {"head": world.a_run, "base": run}),
         ("post_comment", {"target_type": "sample", "target_id": str(b), "body": "hello"}),
     ]
 
@@ -814,6 +835,144 @@ def test_bert_sees_only_b(world: World):
     projects = ok(call(world.app, world.bert_token, "list_projects"))
     assert [p["slug"] for p in projects["items"]] == ["beta"]
     assert "not found" in error(call(world.app, world.bert_token, "get_sample", sample=world.a_sample))
+
+
+# --- health and comparison ------------------------------------------------------------------
+
+
+def test_health_and_compare_runs_against_a_baseline(world: World):
+    """`get_health` carries the auto comparison and `compare_runs` compares with the auto or a named
+    baseline (docs/SPEC.md "v2: Run health"), both resolved through the caller's projects: a baseline in a
+    project the caller cannot open is not found, one in another project they can open is refused."""
+    ada = TestClient(world.app)
+    dev_login(ada, "ada", "admin")
+    assert ada.post("/api/projects", json={"slug": "gamma", "name": "Gamma"}).status_code == 201
+    manifest = {"name": "release", "project": "gamma"}
+    base = upload(ada, FIXTURES / "rollback", {**manifest, "sha": "c" * 40, "branch": "main"})
+    head = upload(ada, FIXTURES / "rollback", {**manifest, "sha": "d" * 40, "branch": "feature/x"})
+    assert run_worker(world.settings, once=True) == 2
+    with Session(world.engine) as db:  # the head's `plain` sample errors: its dirty rate goes up
+        head_run = db.scalars(select(Run).where(Run.slug == head)).one()
+        plain = db.scalars(
+            select(Sample).where(Sample.run_id == head_run.id, Sample.condition == "plain")
+        ).one()
+        plain.error = "RuntimeError: boom"
+        refresh_run_health(db, head_run)
+        db.commit()
+    made = ada.post("/api/tokens", json={"name": "mcp"})
+    assert made.status_code == 201, made.text
+    token = made.json()["token"]
+    tools = tool_list(world.app, token)
+
+    async def script(session: ClientSession) -> dict[str, Any]:
+        later = registry.encode_cursor("compare_runs", o=2)
+        return {
+            "health": await session.call_tool("get_health", {"run": head}),
+            "base_health": await session.call_tool("get_health", {"run": base}),
+            "auto": await session.call_tool("compare_runs", {"head": head}),
+            "named": await session.call_tool("compare_runs", {"head": head, "base": base}),
+            "later": await session.call_tool("compare_runs", {"head": head, "cursor": later}),
+            "itself": await session.call_tool("compare_runs", {"head": head, "base": head}),
+            "other_project": await session.call_tool("compare_runs", {"head": head, "base": world.a_run}),
+            "unknown": await session.call_tool("compare_runs", {"head": head, "base": "nosuchrun"}),
+        }
+
+    found = with_session(world.app, token, script)
+    for name in ("health", "base_health", "auto", "named", "later"):
+        tool_name = "get_health" if "health" in name else "compare_runs"
+        jsonschema.validate(ok(found[name]), tools[tool_name].outputSchema)
+
+    health = ok(found["health"])
+    assert health["level"] == "dirty" and health["source"] == "stored"
+    assert health["samples"] == {"clean": 1, "notice": 1, "dirty": 1}
+    assert [(s["condition"], s["level"]) for s in health["attention"]] == [
+        ("plain", "dirty"),
+        ("l1", "notice"),
+    ]
+    comparison = health["comparison"]
+    assert comparison["base"]["slug"] == base and comparison["base"]["health"]["level"] == "notice"
+    assert comparison["conclusion"] == "notice" and comparison["regressions_total"] == 1
+    [regression] = comparison["regressions"]
+    assert (regression["condition"], regression["metric"]) == ("plain", "dirty_rate")
+    assert (regression["base"], regression["head"], regression["delta"]) == (0, 1, 1)
+    # the default rule fails on a dirty rate that goes up, but one sample a side can only raise a notice
+    assert regression["rule"]["level"] == "fail" and regression["level"] == "notice"
+    assert regression["small_sample"] is True and regression["n"] == {"base": 1, "head": 1}
+    assert comparison["url"] == f"http://testserver/runs/{head}/compare"
+    assert ok(found["base_health"])["comparison"] is None  # nothing on main came before it
+
+    auto = ok(found["auto"])
+    assert auto["auto"] is True and auto["head"]["slug"] == head and auto["base"]["slug"] == base
+    assert auto["conclusion"] == "notice" and auto["regressions"] == comparison["regressions"]
+    assert auto["rows_total"] == 3 and auto["next_cursor"] is None
+    assert [(r["scenario"], r["condition"]) for r in auto["rows"]] == [
+        ("release_team", "l0"),
+        ("release_team", "l1"),
+        ("release_team", "plain"),
+    ]
+    plain_cells = {c["metric"]: c for c in auto["rows"][2]["cells"]}
+    assert plain_cells["dirty_rate"] == {
+        "metric": "dirty_rate",
+        "base": 0,
+        "head": 1,
+        "delta": 1,
+        "n": {"base": 1, "head": 1},
+    }
+    named = ok(found["named"])
+    assert named["auto"] is False and named["rows"] == auto["rows"]
+    assert named["url"] == f"http://testserver/runs/{head}/compare?base={base}"
+    later = ok(found["later"])  # a later page: the runs, the conclusion and the rest of the rows
+    assert [r["condition"] for r in later["rows"]] == ["plain"] and "regressions" not in later
+    assert later["conclusion"] == "notice" and later["next_cursor"] is None
+
+    assert "cannot be its own baseline" in error(found["itself"])
+    assert "same project" in error(found["other_project"])
+    assert "not found" in error(found["unknown"])
+
+    # a caller who cannot open the baseline's project: not found, and nothing of it shows
+    foreign = call(world.app, world.anna_token, "compare_runs", head=world.a_run, base=world.b_run)
+    assert "not found" in error(foreign) and world.b_run not in error(foreign)
+    assert "not found" in error(call(world.app, world.anna_token, "compare_runs", head=head))
+    # bo opens both A and B: a run of B is refused as A's baseline
+    both, _ = grant_token(world, "bo")
+    refused = error(call(world.app, both, "compare_runs", head=world.a_run, base=world.b_run))
+    assert "the baseline must be a run of the same project" in refused and "422" in refused
+
+
+def test_get_health_brings_old_runs_up_to_date(world: World):
+    """A run loaded before health was stored (`runs.health` is `{}`) gets it when a tool reads it."""
+    with Session(world.engine) as db:
+        run = db.scalars(select(Run).where(Run.slug == world.inspect_run)).one()
+        db.execute(update(Sample).where(Sample.run_id == run.id).values(health={}))
+        run.health = {}
+        db.commit()
+    listed = ok(call(world.app, world.anna_token, "list_runs", q=world.inspect_run))
+    assert listed["items"][0]["health"] is None  # lists show the stored level, as GET /api/runs does
+    health = ok(call(world.app, world.anna_token, "get_health", run=world.inspect_run))
+    assert health["level"] in ("clean", "notice", "dirty") and sum(health["samples"].values()) > 0
+    with Session(world.engine) as db:
+        run = db.scalars(select(Run).where(Run.slug == world.inspect_run)).one()
+        assert run.health["level"] == health["level"] and run.health["flags_hash"]
+        assert all(s.health for s in db.scalars(select(Sample).where(Sample.run_id == run.id)))
+
+
+def test_a_run_that_is_not_ready_has_no_health(world: World):
+    with Session(world.engine) as db:
+        run = db.scalars(select(Run).where(Run.slug == world.swarm_run)).one()
+        run.status = "parsing"
+        db.commit()
+    try:
+        health = ok(call(world.app, world.anna_token, "get_health", run=world.swarm_run))
+        assert health["status"] == "parsing" and health["level"] is None and health["comparison"] is None
+        assert health["attention"] == [] and health["samples"] == {"clean": 0, "notice": 0, "dirty": 0}
+        refused = error(call(world.app, world.anna_token, "compare_runs", head=world.swarm_run))
+        assert "only ready runs are compared" in refused and "409" in refused
+        listed = ok(call(world.app, world.anna_token, "list_runs", q=world.swarm_run))
+        assert listed["items"][0]["health"] is None
+    finally:
+        with Session(world.engine) as db:
+            db.execute(update(Run).where(Run.slug == world.swarm_run).values(status="ready"))
+            db.commit()
 
 
 # --- post_comment ---------------------------------------------------------------------------

@@ -846,12 +846,17 @@ seqs, PR numbers and offsets beyond that range in arguments ("invalid arguments"
 | `get_timeline` | `sample, name?, span?` | one timeline (or one span's subtree), cut to fit |
 | `search` | `q, project?, run?, limit≤50` | hits with headline excerpts (`**marked**`) |
 | `list_comments` | `run?` or `sample?` or `target_type + target_id`, `limit≤100, cursor?` | comments with `via` |
-| `get_health` | `run` | level, flags, sample counts, the samples needing attention; `comparison` (null until spec 06 is in) and `source` |
+| `get_health` | `run` | `status`, level (null while the run is not ready), flags (samples per flag) with their `severity`, sample counts, run-level `warnings`, the samples needing attention (≤50, dirty first) with `attention_total`; `comparison` against the auto baseline (`base` run, `conclusion`, `regressions` ≤50 with `regressions_total`, the comparison page's `url`), null without a baseline; `source: "stored"` |
+| `compare_runs` | `head, base?, cursor?` | `head` and `base` (run summaries with health; `base` null without a baseline), `auto`, `conclusion`, `rows` (scenario × condition with each metric's base, head, delta and `n`) with `rows_total` and `next_cursor` (later pages carry only the runs, the conclusion and the rest of the rows), `regressions` (≤50, first page) with `regressions_total`, `url`; both runs resolved through the caller's projects (another project's run is not found, or refused when the caller can open it), not ready is an error |
 | `post_comment` | `target_type, target_id, body≤8000` | the comment; needs `cosmos:comment`; secret-scanned (refused naming the pattern only); 30 an hour per OAuth grant, or per API token for a bearer API token |
 
-Health: until spec 06 stores it, `cosmos.mcp.health` derives it on the fly (`source: "derived"`): dirty for
-an errored sample, a limit hit or run parse warnings; notice for rejected or off-seat interventions; clean
-otherwise. MCP prompts: `triage_run(run)`, `explain_sample(sample, question)`, `compare_branches(sample, a?,
+Health: the tools read what spec 06 stores ("v2: Run health"; `cosmos.mcp.health`, `source: "stored"`):
+`runs.health` and `samples.health`, the `health` filters as `GET /api/runs?health=` and `GET
+/api/runs/{slug}/samples?health=` filter them, and a run's `health` is null while it is not ready. `get_run`,
+`list_samples`, `get_sample`, `get_health` and `compare_runs` bring a stale run's health up to date first
+(`ensure_health`), as the run and sample pages do; `list_runs` shows the stored level, as the runs list does.
+`get_health` and `compare_runs` call `cosmos.health.comparison`, the comparison behind `GET
+/api/runs/{slug}/compare`. MCP prompts: `triage_run(run)`, `explain_sample(sample, question)`, `compare_branches(sample, a?,
 b?)`, each a short instruction naming the tool calls to start with.
 
 ### REST API additions
