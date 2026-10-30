@@ -163,8 +163,8 @@ MCP_TOOLS = {
 MCP_WRITE_TOOLS = {"post_comment", "add_highlight"}
 AGENT = {
     "handle", "project", "display_name", "description", "avatar_url", "runner", "model_label", "owner",
-    "status", "last_seen_at", "created_at", "disabled_at", "settings", "webhook", "webhook_secret_set", "key",
-    "usage_today", "open_mentions", "is_owner", "can_edit",
+    "status", "last_seen_at", "created_at", "disabled_at", "disabled_by", "can_enable", "settings", "webhook",
+    "webhook_secret_set", "key", "usage_today", "open_mentions", "is_owner", "can_edit",
 }  # fmt: skip
 AGENT_AUTHOR = {
     "kind", "login", "avatar_url", "handle", "display_name", "model_label", "runner", "owner", "disabled",
@@ -2844,6 +2844,14 @@ def check_agents(
     r = uploader.patch(f"{base}/agents/{bridge}", json={"disabled": False})
     smoke.check(r.status_code == 200 and r.json()["disabled_at"] is None, "enable it again")
     smoke.status(agent_client.get("/api/agent/me"), 200, "its token works again")
+    smoke.status(admin.delete(f"{base}/agents/{bridge}"), 204, "a project admin disables it")
+    smoke.status(
+        uploader.patch(f"{base}/agents/{bridge}", json={"disabled": False}),
+        403,
+        "its owner cannot undo an admin's disable",
+    )
+    r = admin.patch(f"{base}/agents/{bridge}", json={"disabled": False})
+    smoke.check(r.status_code == 200 and r.json()["disabled_by"] is None, "a project admin enables it again")
     for handle in (bridge, hosted, external):
         uploader.delete(f"{base}/agents/{handle}")
 

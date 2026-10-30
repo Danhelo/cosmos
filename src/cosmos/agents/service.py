@@ -278,6 +278,19 @@ def can_edit(caller: Caller, agent: Agent) -> bool:
     return agent.owner_id == caller.user.id or caller.can(agent.project_id, "admin")
 
 
+def disabled_by_admin(agent: Agent) -> bool:
+    """Disabled by someone other than its owner (a project or site admin, or a user since deleted)."""
+    return agent.disabled_at is not None and agent.disabled_by_id != agent.owner_id
+
+
+def can_enable(caller: Caller, agent: Agent) -> bool:
+    """Whether `caller` may enable the agent again (and, as its owner, mint its tokens while it is
+    disabled): an admin's disable is undone only by a project admin, so its owner cannot run it again."""
+    if not can_edit(caller, agent):
+        return False
+    return not disabled_by_admin(agent) or caller.can(agent.project_id, "admin")
+
+
 # --- secrets at rest ------------------------------------------------------------------------
 
 
@@ -404,6 +417,8 @@ def agent_json(
         "last_seen_at": agent.last_seen_at,
         "created_at": agent.created_at,
         "disabled_at": agent.disabled_at,
+        "disabled_by": person(agent.disabled_by) if agent.disabled_at is not None else None,
+        "can_enable": agent.disabled_at is not None and caller is not None and can_enable(caller, agent),
         "settings": prefs,
         "webhook": bool(agent_settings(agent).webhook_url),
         "webhook_secret_set": agent.webhook_secret_enc is not None,

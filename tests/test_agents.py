@@ -197,6 +197,34 @@ def test_handles_skip_logins_that_can_open_the_project_without_a_row(
     )
 
 
+def test_a_person_who_joins_later_wins_their_handle_back(
+    team: Team, told, new_client: Callable[..., TestClient]
+):
+    """An agent made under a login before that person could open the project does not take over their
+    mentions once they join: `@carol` reaches carol (notified), the agent is not woken, and the comment box
+    no longer offers the agent under her name. Auto-triage set to that handle posts nothing."""
+    team.make_agent("carol")
+    new_client("carol", "viewer")  # joins afterwards
+    comment = team.comment(team.vera, "@carol can you look?")
+    assert [(m["kind"], m["handle"]) for m in comment["mentions"]] == [("user", "carol")]
+    assert comment["mention_states"] == []
+    carol = team.db.scalar(select(User).where(User.login == "carol"))
+    assert carol is not None and [n.user_id for n in told if n.kind == "mention"] == [carol.id]
+    assert team.db.scalar(select(Mention)) is None
+    offered = team.vera.get("/api/projects/default/mentionables").json()["items"]
+    assert [m["kind"] for m in offered if m["handle"] == "carol"] == ["user"]
+    team.db.add(Run(slug="run-t", project_id=project_id(team.db), status="ready", name="run-t"))
+    team.db.commit()
+    run = team.db.scalar(select(Run).where(Run.slug == "run-t"))
+    assert run is not None
+    patched = team.pat.patch(
+        "/api/projects/default", json={"settings": {"agents": {"on_run_ready": "carol"}}}
+    )
+    assert patched.status_code == 200, patched.text
+    team.db.refresh(run)
+    assert mentions.on_run_ready(team.db, team.settings, run) is None
+
+
 def test_edit_and_disable_are_for_owners_and_project_admins(team: Team, told):
     _, token = team.make_agent("helper")
     assert token is not None
@@ -215,9 +243,55 @@ def test_edit_and_disable_are_for_owners_and_project_admins(team: Team, told):
     )
     assert refused.status_code == 422 and "disabled" in refused.json()["detail"]
 
+    back = team.pat.patch("/api/projects/default/agents/helper", json={"disabled": False})
+    assert back.status_code == 200 and back.json()["status"] == "offline"
+    assert back.json()["disabled_by"] is None
+    assert team.agent_client(token).get("/api/agent/me").status_code == 200
+
+
+def test_an_admins_disable_is_undone_only_by_an_admin(team: Team):
+    """A project admin's disable sticks: the agent's owner (even one demoted to viewer) cannot enable it
+    again or mint tokens for it; only a project admin can. Its owner still undoes their own disable."""
+    _, token = team.make_agent("helper")
+    assert token is not None
+    assert team.uli.delete("/api/projects/default/agents/helper").status_code == 204
+    own = team.uli.get("/api/projects/default/agents/helper").json()
+    assert own["disabled_by"]["login"] == "uli" and own["can_enable"] is True
     back = team.uli.patch("/api/projects/default/agents/helper", json={"disabled": False})
     assert back.status_code == 200 and back.json()["status"] == "offline"
+
+    uli = team.db.scalar(select(User).where(User.login == "uli"))
+    assert uli is not None
+    demoted = team.pat.patch(f"/api/projects/default/members/{uli.id}", json={"role": "viewer"})
+    assert demoted.status_code == 200, demoted.text
+    assert team.pat.delete("/api/projects/default/agents/helper").status_code == 204
+    seen = team.uli.get("/api/projects/default/agents/helper").json()
+    assert seen["disabled_by"]["login"] == "pat" and seen["can_enable"] is False
+    assert team.pat.get("/api/projects/default/agents/helper").json()["can_enable"] is True
+
+    refused = team.uli.patch("/api/projects/default/agents/helper", json={"disabled": False})
+    assert refused.status_code == 403 and "project admin" in refused.json()["detail"]
+    assert team.uli.post("/api/projects/default/agents/helper/tokens").status_code == 403
+    # disabling it again as its owner does not take the admin's disable over
+    assert team.uli.patch("/api/projects/default/agents/helper", json={"disabled": True}).status_code == 200
+    again = team.uli.patch("/api/projects/default/agents/helper", json={"disabled": False})
+    assert again.status_code == 403
+    me = team.agent_client(token).get("/api/agent/me")
+    assert me.status_code == 403 and "disabled" in me.json()["detail"]
+
+    assert team.pat.patch("/api/projects/default/agents/helper", json={"disabled": False}).status_code == 200
     assert team.agent_client(token).get("/api/agent/me").status_code == 200
+    assert team.uli.post("/api/projects/default/agents/helper/tokens").status_code == 201
+
+
+def test_an_admin_takes_over_an_owners_disable(team: Team):
+    """An admin who disables an agent its owner had already disabled makes it an admin's disable."""
+    team.make_agent("helper")
+    assert team.uli.delete("/api/projects/default/agents/helper").status_code == 204
+    assert team.pat.delete("/api/projects/default/agents/helper").status_code == 204
+    assert team.uli.get("/api/projects/default/agents/helper").json()["disabled_by"]["login"] == "pat"
+    refused = team.uli.patch("/api/projects/default/agents/helper", json={"disabled": False})
+    assert refused.status_code == 403
 
 
 def test_tokens_new_and_revoked(team: Team):
@@ -263,6 +337,16 @@ def test_hosted_key_is_write_only(team: Team):
     # the model is the label on every reply: a key pasted there by mistake is refused
     pasted = team.uli.put("/api/projects/default/agents/triage/key", json={**body, "model": key})
     assert pasted.status_code == 422 and "model:" in pasted.json()["detail"] and key not in pasted.text
+    # so is a key in the base URL (some gateways take it in the path or query), shown to every member
+    for leaky in (
+        "https://llm.example.com/v1?key=sk-proj-" + "Wm4" * 15,
+        f"https://llm.example.com/{key}/v1",
+    ):
+        refused = team.uli.put(
+            "/api/projects/default/agents/triage/key", json={**compatible, "base_url": leaky}
+        )
+        assert refused.status_code == 422 and refused.json()["detail"].startswith("base_url: ")
+        assert "api_key" in refused.json()["detail"] and "Wm4" not in refused.text and key not in refused.text
     good = {**compatible, "base_url": "https://llm.example.com/v1/"}
     stored = team.uli.put("/api/projects/default/agents/triage/key", json=good)
     assert stored.status_code == 200 and stored.json()["key"]["base_url"] == "https://llm.example.com/v1"
@@ -272,6 +356,57 @@ def test_hosted_key_is_write_only(team: Team):
     assert refused.status_code == 422 and "not a hosted agent" in refused.json()["detail"]
     assert team.uli.delete("/api/projects/default/agents/triage/key").status_code == 204
     assert team.uli.get("/api/projects/default/agents/triage").json()["status"] == "offline"
+
+
+def test_what_every_member_sees_of_an_agent_is_secret_scanned(team: Team):
+    """Its name, description and model label show in the Agents tab, the comment box and on every reply (and
+    on share links): one that looks like a secret is refused (422 naming the field and pattern), as its
+    instructions and a hosted agent's model are."""
+    key = "sk-proj-" + "Wm4" * 15
+    for field, value in (
+        ("display_name", "ghp_" + "a1b2c3" * 6),
+        ("description", f"key {key}"),
+        ("model_label", f"Codex {key}"),
+    ):
+        made = team.uli.post(
+            "/api/projects/default/agents", json={"handle": "leaky", "runner": "bridge", field: value}
+        )
+        assert made.status_code == 422, made.text
+        assert made.json()["detail"].startswith(f"{field}: it looks like it contains a secret (pattern ")
+        assert value not in made.text
+    team.make_agent("helper")
+    for field, value in (
+        ("display_name", "x ghp_" + "a1b2c3" * 6),
+        ("description", key),
+        ("model_label", key),
+    ):
+        patched = team.uli.patch("/api/projects/default/agents/helper", json={field: value})
+        assert patched.status_code == 422 and patched.json()["detail"].startswith(f"{field}: ")
+    seen = team.vera.get("/api/projects/default/mentionables").text
+    assert key not in seen and "a1b2c3" * 6 not in seen
+
+
+def test_a_note_cannot_hide_a_secret_behind_a_refusal_label(team: Team):
+    """An ack or fail note may quote a refusal ("(pattern ghp_)"), but a secret next to such a label, or cut
+    in two by one, is still found (422), and nothing is stored."""
+    _, token = team.make_agent("helper")
+    assert token is not None
+    agent = team.agent_client(token)
+    mention_id = team.comment(team.vera, "@helper question")["mention_states"][0]["id"]
+    agent.get("/api/agent/inbox")
+    cosa = "cosa_abcdefgh_" + "a1" * 16
+    ant = "sk-ant-api03-" + "Ab9" * 10
+    for note in (
+        f"x(pattern ghp_){cosa} and token(pattern sk-ant-){ant}",
+        f"split {cosa[:16]}(pattern ghp_){cosa[16:]}",
+    ):
+        for action in ("fail", "ack"):
+            refused = agent.post(f"/api/agent/mentions/{mention_id}/{action}", json={"note": note})
+            assert refused.status_code == 422, (action, note, refused.text)
+            assert refused.json()["detail"].startswith("note refused: ")
+    assert team.mention(mention_id).note is None
+    quoted = "reply refused: it looked like it contained a secret (pattern ghp_)"
+    assert agent.post(f"/api/agent/mentions/{mention_id}/fail", json={"note": quoted}).status_code == 200
 
 
 def test_settings_are_validated_and_the_webhook_secret_shown_once(team: Team):
@@ -310,7 +445,7 @@ def test_plain_http_webhooks_only_with_private_urls(team: Team, monkeypatch: pyt
     monkeypatch.setattr(team.settings, "agent_private_urls", False)
     sent: list[httpx.Request] = []
     monkeypatch.setattr(service, "OUTBOUND_TRANSPORT", httpx.MockTransport(lambda r: sent.append(r)))
-    outcome = webhooks.deliver(team.db, team.settings, state["id"], sleep=lambda s: None)
+    outcome = webhooks.deliver(team.db, team.settings, state["id"])
     assert outcome == "failed: use https (http is only for COSMOS_AGENT_PRIVATE_URLS servers)"
     assert sent == []
 
@@ -412,6 +547,40 @@ def test_agents_never_wake_themselves_and_chains_stop_at_depth_three(team: Team)
     states = team.vera.get("/api/comments", params={"run": team.run}).json()["items"]
     last = next(c for c in states if c["id"] == fourth["id"])
     assert last["mention_states"][0]["status"] == "expired"
+
+
+def test_an_agents_own_comment_elsewhere_keeps_the_chain_depth(team: Team):
+    """A comment an agent posts on its own (MCP `post_comment`) is one deeper than the deepest mention it is
+    working on or was handed in the last hour, not only than its mentions in that thread: two agents cannot
+    restart their chain by hopping to another thread, before or after answering."""
+    tokens: dict[str, str | None] = {}
+    for handle in ("a1", "a2"):
+        _, tokens[handle] = team.make_agent(handle)
+    a1, a2 = str(tokens["a1"]), str(tokens["a2"])
+    team.comment(team.vera, "@a1 start")
+    _reply(team, a1, "@a2 over to you")  # depth 1
+    _reply(team, a2, "@a1 back to you")  # depth 2
+    _reply(team, a1, "@a2 once more")  # depth 3: a2 is woken at the limit
+    other = bare_run(team.db, "run-z")
+
+    async def hop(session: ClientSession) -> dict[str, Any]:
+        body = {"target_type": "run", "target_id": other, "body": "@a1 continue here"}
+        return _result(await session.call_tool("post_comment", body))
+
+    def a1_woken() -> list[int]:
+        team.db.expire_all()
+        rows = team.db.scalars(
+            select(Mention).join(Agent).where(Agent.handle == "a1").order_by(Mention.id.desc())
+        )
+        return [row.depth for row in rows if row.status == "pending"]
+
+    posted = _mcp(team.app, a2, hop)
+    assert posted["comment"]["mentions"] == [] and a1_woken() == []
+    assert team.agent_client(a1).get("/api/agent/inbox").json()["items"] == []
+
+    _reply(team, a2, "done")  # answering first does not reset it either
+    posted = _mcp(team.app, a2, hop)
+    assert posted["comment"]["mentions"] == [] and a1_woken() == []
 
 
 def test_an_agent_comment_keeps_a_disabled_agent_as_text(team: Team):
@@ -887,23 +1056,49 @@ def test_webhook_push_is_signed(team: Team, monkeypatch: pytest.MonkeyPatch):
     assert team.mention(state["id"]).status == "pending"  # a push only says something is waiting
 
 
-def test_webhook_retries_three_times(team: Team, monkeypatch: pytest.MonkeyPatch):
+def _webhook_job(team: Team, mention_id: int) -> Job:
+    team.db.expire_all()
+    job = team.db.scalar(select(Job).where(Job.mention_id == mention_id, Job.kind == mentions.AGENT_WEBHOOK))
+    assert job is not None
+    return job
+
+
+def test_webhook_retries_three_times_without_holding_the_worker(team: Team, monkeypatch: pytest.MonkeyPatch):
+    """A failed push is tried again 3 times, 2, 10 and 30 s later, each time as the job queued again: the
+    worker's agents thread never sleeps on it, so other agents' jobs run in between."""
     answers = iter([500, 502, 503, 200])
-    calls: list[int] = []
+    calls: list[str] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
-        calls.append(1)
-        return httpx.Response(next(answers))
+        calls.append(request.url.host)
+        return httpx.Response(next(answers) if request.url.host == "hooks.example.org" else 204)
 
     monkeypatch.setattr(service, "OUTBOUND_TRANSPORT", httpx.MockTransport(handler))
     team.make_agent("hooked", runner="external", settings={"webhook_url": "https://hooks.example.org/x"})
+    team.make_agent("other", runner="external", settings={"webhook_url": "https://other.example.org/x"})
     state = team.comment(team.vera, "@hooked ping")["mention_states"][0]
-    pauses: list[float] = []
-    assert webhooks.deliver(team.db, team.settings, state["id"], sleep=pauses.append) == "sent"
-    assert len(calls) == 4 and pauses == list(webhooks.RETRY_AFTER)
+    delays = []
+    for attempt in range(1, 5):
+        if attempt == 2:  # another agent's push queued meanwhile goes out before the retry is due
+            team.comment(team.vera, "@other ping")
+        started = time.monotonic()
+        run_worker(team.settings, once=True)
+        assert time.monotonic() - started < 2, "the worker waited for a retry"
+        job = _webhook_job(team, state["id"])
+        assert job.attempts == attempt
+        if job.status == "queued":
+            assert job.run_after is not None
+            delays.append(round((job.run_after - utcnow()).total_seconds()))
+            team.db.execute(update(Job).where(Job.id == job.id).values(run_after=utcnow()))  # due now
+            team.db.commit()
+    assert calls.count("hooks.example.org") == 4 and calls.count("other.example.org") == 1
+    assert calls.index("other.example.org") == 2
+    assert job.status == "done" and delays == [2, 10, 30]
 
     monkeypatch.setattr(service, "OUTBOUND_TRANSPORT", httpx.MockTransport(lambda r: httpx.Response(503)))
-    assert webhooks.deliver(team.db, team.settings, state["id"], sleep=lambda s: None) == "failed: HTTP 503"
+    assert webhooks.deliver(team.db, team.settings, state["id"]) == "retry: HTTP 503"
+    last = webhooks.deliver(team.db, team.settings, state["id"], attempt=webhooks.ATTEMPTS)
+    assert last == "failed: HTTP 503"
 
 
 def test_a_slow_webhook_receiver_cannot_hold_the_worker(team: Team, monkeypatch: pytest.MonkeyPatch):
@@ -911,13 +1106,12 @@ def test_a_slow_webhook_receiver_cannot_hold_the_worker(team: Team, monkeypatch:
     each byte arrives well within the read timeout."""
     monkeypatch.setattr(team.settings, "agent_private_urls", True)  # the test server is on loopback
     monkeypatch.setattr(webhooks, "TIMEOUT", 1.0)
-    monkeypatch.setattr(webhooks, "RETRY_AFTER", ())
     with trickling_server() as url:
         team.make_agent("hooked", runner="external", settings={"webhook_url": url})
         state = team.comment(team.vera, "@hooked ping")["mention_states"][0]
         started = time.monotonic()
-        outcome = webhooks.deliver(team.db, team.settings, state["id"], sleep=lambda s: None)
-    assert outcome.startswith("failed: ") and "Timeout" in outcome
+        outcome = webhooks.deliver(team.db, team.settings, state["id"])
+    assert outcome.startswith("retry: ") and "Timeout" in outcome
     assert time.monotonic() - started < 5
 
 
@@ -925,7 +1119,7 @@ def test_webhooks_reach_only_public_addresses(team: Team):
     """Without a test transport, the client refuses a private address before connecting."""
     team.make_agent("hooked", runner="external", settings={"webhook_url": "https://127.0.0.1:9/x"})
     state = team.comment(team.vera, "@hooked ping")["mention_states"][0]
-    outcome = webhooks.deliver(team.db, team.settings, state["id"], sleep=lambda s: None)
+    outcome = webhooks.deliver(team.db, team.settings, state["id"], attempt=webhooks.ATTEMPTS)
     assert outcome.startswith("failed: ")
 
 

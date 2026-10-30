@@ -1125,6 +1125,8 @@ export function mockAgent(partial: Partial<ProjectAgent> & Pick<ProjectAgent, "h
     last_seen_at: null,
     created_at: ago(30),
     disabled_at: null,
+    disabled_by: null,
+    can_enable: false,
     settings: agentDefaults(),
     webhook: false,
     webhook_secret_set: false,
@@ -1203,6 +1205,8 @@ export const agents: ProjectAgent[] = [
     status: "disabled",
     created_at: ago(90),
     disabled_at: ago(30),
+    disabled_by: person("danhelo"),
+    can_enable: true,
     settings: { ...agentDefaults(), template: "judge" },
   }),
 ];
@@ -1328,9 +1332,10 @@ export const mentions: MentionRow[] = [
   mentionRow(2, 11, "judge-old", { status: "expired", note: "@judge-old was disabled" }),
 ];
 
-/** Who `@` offers in MAIN: its enabled agents, then its members. */
+/** Who `@` offers in MAIN: its enabled agents (not one a member's login took over), then its members. */
 export function mentionables(slug: string): Mentionable[] {
-  const own = agents.filter((a) => a.project === slug && !a.disabled_at);
+  const logins = new Set((members[slug] ?? []).map((m) => m.user.login.toLowerCase()));
+  const own = agents.filter((a) => a.project === slug && !a.disabled_at && !logins.has(a.handle));
   return [
     ...own.map((a): Mentionable => ({ kind: "agent", handle: a.handle, name: a.display_name, avatar_url: a.avatar_url, model_label: a.model_label, owner: a.owner?.login ?? "", runner: a.runner, status: a.status, description: a.description })),
     ...(members[slug] ?? []).map((m): Mentionable => ({ kind: "user", handle: m.user.login, name: m.user.name, avatar_url: m.user.avatar_url })),

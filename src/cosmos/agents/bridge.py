@@ -40,7 +40,7 @@ from typing import Any
 import httpx
 
 from cosmos.agents import prompt
-from cosmos.scan import scan_text
+from cosmos.scan import scan_note, scan_text
 
 TOKEN_ENV = "COSMOS_AGENT_TOKEN"
 """The variable a launched CLI reads the agent token from (its MCP config refers to it)."""
@@ -64,6 +64,18 @@ class RunFailed(Exception):
 
 class RunTimeout(RunFailed):
     pass
+
+
+REFUSED_NOTE = "the agent's note was refused: it looked like it contained a secret"
+
+
+def scrubbed(note: str, label: str) -> str:
+    """A note to send instead of `note`, which looked like it held a secret (pattern `label`): what comes
+    before its first ": " (such as "<command> exited with status 1") when that part is clean, never the rest."""
+    head = note.split(": ", 1)[0].strip() if ": " in note else ""
+    if not head or scan_note(head) is not None:
+        head = "the agent failed"
+    return f"{head}: its message looked like it contained a secret (pattern {label})"
 
 
 def first_line(text: str, limit: int = 300) -> str:
@@ -723,14 +735,25 @@ class Bridge:
         return self._record(Outcome(mention_id, "failed", note, time.monotonic() - began))
 
     def _finish(self, mention_id: int, action: str, note: str, began: float) -> Outcome:
+        """Fail or ack the mention with `note`. A note that looks like it holds a secret (an agent's error line
+        quoting a key) is neither sent nor printed: a scrubbed one is. One the server refuses all the same (a
+        pattern this bridge does not know) is sent again as REFUSED_NOTE, so the mention is not left open."""
+        if (label := scan_note(note)) is not None:
+            note = scrubbed(note, label)
         try:
             response = self._post(mention_id, action, {"note": note[:MAX_NOTE]})
+            if response.status_code == 422:
+                note = REFUSED_NOTE
+                response = self._post(mention_id, action, {"note": note})
         except httpx.HTTPError as exc:  # the mention stays open: the next run gets it again
             detail = f"{note} (could not tell the server: {type(exc).__name__})"
             return self._record(Outcome(mention_id, "left open", detail, time.monotonic() - began))
         status = {"fail": "failed", "ack": "acked"}[action]
         if response.status_code == 409:
             status = "skipped"
+        elif not response.is_success:  # the mention stays open: the next run gets it again
+            detail = f"{note} (the server answered HTTP {response.status_code}: {_detail(response)})"
+            return self._record(Outcome(mention_id, "left open", detail, time.monotonic() - began))
         return self._record(Outcome(mention_id, status, note, time.monotonic() - began))
 
     def _record(self, outcome: Outcome) -> Outcome:

@@ -247,9 +247,14 @@ def get_highlight(db: Session, caller: Caller, highlight_id: int) -> Highlight:
 
 
 def _editable(db: Session, caller: Caller, highlight_id: int) -> Highlight:
+    """Its author, the owner of the agent that proposed it (as for the agent's comments) or a project admin."""
     row = get_highlight(db, caller, highlight_id)
-    if row.author_id != caller.user.id and not caller.can(row.project_id, "admin"):
-        raise HTTPException(403, "only its author or a project admin can change a highlight")
+    agent = db.get(Agent, row.author_agent_id) if row.author_agent_id is not None else None
+    own = row.author_id == caller.user.id or (agent is not None and agent.owner_id == caller.user.id)
+    if not own and not caller.can(row.project_id, "admin"):
+        raise HTTPException(
+            403, "only its author (or its agent's owner) or a project admin can change a highlight"
+        )
     return row
 
 
@@ -261,7 +266,7 @@ def update_highlight(
     tags: Iterable[str] | None = None,
     note: str | None = None,
 ) -> Highlight:
-    """Change a highlight's tags or note (its author or a project admin; committed)."""
+    """Change a highlight's tags or note (its author, its agent's owner or a project admin; committed)."""
     row = _editable(db, caller, highlight_id)
     if tags is not None:
         row.tags = normalise_tags(tags)
@@ -273,7 +278,7 @@ def update_highlight(
 
 
 def delete_highlight(db: Session, caller: Caller, highlight_id: int) -> None:
-    """Soft-delete a highlight (its author or a project admin; committed)."""
+    """Soft-delete a highlight (its author, its agent's owner or a project admin; committed)."""
     row = _editable(db, caller, highlight_id)
     row.deleted_at = utcnow()
     db.commit()
@@ -426,14 +431,17 @@ def facets(db: Session, caller: Caller, filters: HighlightFilters) -> dict[str, 
     }
 
 
-def agent_handles(db: Session, agent_ids: set[int]) -> dict[int, str]:
-    """Handles of the agents that proposed highlights (docs/specs/05-agents.md), by agent id."""
+def agent_handles(db: Session, agent_ids: set[int]) -> dict[int, tuple[str, str]]:
+    """The handles and owners' logins of the agents that proposed highlights (docs/specs/05-agents.md), by
+    agent id."""
     if not agent_ids:
         return {}
-    return {
-        agent_id: handle
-        for agent_id, handle in db.execute(select(Agent.id, Agent.handle).where(Agent.id.in_(agent_ids)))
-    }
+    rows = db.execute(
+        select(Agent.id, Agent.handle, User.login)
+        .join(User, User.id == Agent.owner_id)
+        .where(Agent.id.in_(agent_ids))
+    )
+    return {agent_id: (handle, owner) for agent_id, handle, owner in rows}
 
 
 def _person(user: User | None) -> dict[str, Any] | None:
@@ -441,12 +449,12 @@ def _person(user: User | None) -> dict[str, Any] | None:
 
 
 def highlight_json(
-    row: HighlightRow, settings: Settings, handles: dict[int, str] | None = None
+    row: HighlightRow, settings: Settings, handles: dict[int, tuple[str, str]] | None = None
 ) -> dict[str, Any]:
     h = row.highlight
     if h.author_agent_id is not None:
-        handle = (handles or {}).get(h.author_agent_id) or f"agent-{h.author_agent_id}"
-        author: dict[str, Any] = {"kind": "agent", "login": handle, "avatar_url": None}
+        handle, owner = (handles or {}).get(h.author_agent_id) or (f"agent-{h.author_agent_id}", None)
+        author: dict[str, Any] = {"kind": "agent", "login": handle, "avatar_url": None, "owner": owner}
     elif h.author is not None:
         author = {"kind": "user", **(_person(h.author) or {})}
     else:

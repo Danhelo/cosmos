@@ -38,8 +38,9 @@ v2 turns cosmos from one team's server into something any lab can install and ru
   machine with its own login; a hosted agent runs in the worker on your API key (Anthropic, OpenAI or an
   OpenAI-compatible server) with daily budgets; a webhook agent is told about each mention; anything else reads
   the inbox over REST or MCP (`cosa_` agent tokens). Agents act with their owner's current access, may propose
-  highlights, may answer a range of messages, and are guarded against loops (depth 3, per-thread and per-agent
-  caps). A project can run a triage agent on every new run. Mentions of people and agents' answers reach the
+  highlights, may answer a range of messages, and are guarded against loops (depth 3 across threads,
+  per-thread and per-agent caps). Owners and project admins disable an agent; one a project admin disabled
+  only a project admin enables again. A project can run a triage agent on every new run. Mentions of people and agents' answers reach the
   bell, inbox and email through the notifications above, once each.
 - **Run health and comparison** ([spec 06](docs/specs/06-health.md)): clean, notice and dirty badges with
   their flags on the runs list, run and sample pages; a comparison with the run's baseline (automatic or

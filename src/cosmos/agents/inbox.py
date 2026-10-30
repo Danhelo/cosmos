@@ -12,7 +12,6 @@ the same open mention more than once (the event stream's `Last-Event-ID` and the
 
 from __future__ import annotations
 
-import re
 from typing import Any
 
 from fastapi import HTTPException
@@ -34,7 +33,7 @@ from cosmos.api import comments as comments_api
 from cosmos.api.shapes import comment_author
 from cosmos.config import Settings
 from cosmos.models import Agent, AgentProgress, Comment, Mention, Run
-from cosmos.scan import SECRET_PATTERNS, scan_text
+from cosmos.scan import scan_note, scan_text
 
 HISTORY = 10
 """Earlier comments of the thread an inbox item carries."""
@@ -42,9 +41,6 @@ HISTORY_CHARS = 2000
 MAX_PROGRESS = 200
 MAX_REPLY = 8000
 MAX_NOTE = 500
-_REFUSAL = re.compile(r"\(pattern (?:" + "|".join(re.escape(label) for label in SECRET_PATTERNS) + r")\)")
-"""A refusal's "(pattern ghp_)": a runner that refused a reply itself says so in its note, and the label
-alone (one of the scanner's own, nothing more) is not a secret."""
 
 
 # --- inbox items ----------------------------------------------------------------------------
@@ -293,7 +289,7 @@ def finish(db: Session, agent: Agent, mention_id: int, status: str, note: str | 
     text = " ".join((note or "").split())[:MAX_NOTE] or None
     if status == "failed" and not text:
         raise HTTPException(422, "note: say why the mention could not be answered")
-    if text is not None and (label := scan_text(_REFUSAL.sub("", text))) is not None:
+    if text is not None and (label := scan_note(text)) is not None:  # may quote a refusal's "(pattern X)"
         raise HTTPException(422, f"note refused: it looked like it contained a secret (pattern {label})")
     mention = open_mention(db, agent, mention_id)
     mention.status, mention.note = status, text

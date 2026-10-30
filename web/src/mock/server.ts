@@ -660,6 +660,14 @@ const OWNER_LIMITS = ["max_steps", "max_output_tokens", "daily_replies", "daily_
 
 const fakeSecret = (n: number) => Array.from({ length: n }, () => "abcdefghijklmnopqrstuvwxyz0123456789"[Math.floor(Math.random() * 36)]).join("");
 
+/** The server's secret scan of what every member sees with an agent, in miniature. */
+function refuseShownSecrets(fields: Record<string, string | null | undefined>, hint = "") {
+  for (const [name, value] of Object.entries(fields)) {
+    const hit = value ? /gh[pousr]_[A-Za-z0-9]{36}|sk-(?:ant-|or-v1-|proj-)?[A-Za-z0-9_-]{20,}|cosa_[a-z0-9]{8}_[a-z0-9]{32}/.exec(value) : null;
+    if (hit) fail(422, `${name}: it looks like it contains a secret (pattern ${hit[0].startsWith("gh") ? "ghp_" : hit[0].startsWith("cosa_") ? "cosa_" : "sk-…"})${hint}`);
+  }
+}
+
 function agentOf(slug: string, handle: string): ProjectAgent {
   const p = project(slug).slug;
   return fx.agents.find((a) => a.project === p && a.handle === decodeURIComponent(handle).replace(/^@/, "")) ?? notFound("agent");
@@ -687,8 +695,9 @@ function findMentions(slug: string | undefined, body: string): MentionRef[] {
     const start = Array.from(body.slice(0, at)).length;
     const agent = fx.agents.find((a) => a.project === slug && a.handle === handle.toLowerCase());
     const person = fx.members[slug]?.find((m) => m.user.login.toLowerCase() === handle.toLowerCase());
-    if (agent) found.push({ kind: "agent", id: fx.agents.indexOf(agent) + 1, handle: agent.handle, start, end: start + 1 + handle.length });
-    else if (person) found.push({ kind: "user", id: person.user.id, handle: person.user.login, start, end: start + 1 + handle.length });
+    // a person who can open the project wins over an agent of the same handle
+    if (person) found.push({ kind: "user", id: person.user.id, handle: person.user.login, start, end: start + 1 + handle.length });
+    else if (agent) found.push({ kind: "agent", id: fx.agents.indexOf(agent) + 1, handle: agent.handle, start, end: start + 1 + handle.length });
   }
   return found;
 }
@@ -787,6 +796,7 @@ const routes: [string, RegExp, Handler][] = [
       const problem = handleProblem(handle) ?? (handle.length < 2 ? "2 to 31 lower-case letters, digits and dashes" : null);
       if (problem) fail(422, `a handle is ${problem}`);
       if (fx.agents.some((a) => a.project === slug && a.handle === handle)) fail(409, `@${handle} is taken in this project`);
+      refuseShownSecrets({ display_name: input.display_name, description: input.description, model_label: input.model_label });
       const agent = fx.mockAgent({
         handle,
         project: slug,
@@ -811,6 +821,8 @@ const routes: [string, RegExp, Handler][] = [
     (m, _q, body) => {
       const agent = agentOf(m[1]!, m[2]!);
       const patch = body as { display_name?: string; description?: string; model_label?: string; settings?: Partial<AgentSettings>; disabled?: boolean };
+      if (patch.disabled === false && agent.disabled_at && !agent.can_enable) fail(403, `@${agent.handle} was disabled by ${agent.disabled_by?.login ?? "a project admin"}; only a project admin can enable it again`);
+      refuseShownSecrets({ display_name: patch.display_name, description: patch.description, model_label: patch.model_label });
       if (patch.display_name !== undefined) agent.display_name = patch.display_name.trim() || agent.handle;
       if (patch.description !== undefined) agent.description = patch.description.trim();
       if (patch.model_label !== undefined) agent.model_label = patch.model_label.trim();
@@ -835,8 +847,8 @@ const routes: [string, RegExp, Handler][] = [
           webhook_secret = `cosw_${fakeSecret(40)}`;
         }
       }
-      if (patch.disabled === true && !agent.disabled_at) Object.assign(agent, { disabled_at: now(), status: "disabled" });
-      if (patch.disabled === false) Object.assign(agent, { disabled_at: null, status: "offline" });
+      if (patch.disabled === true && !agent.disabled_at) Object.assign(agent, { disabled_at: now(), disabled_by: fx.ME, can_enable: true, status: "disabled" });
+      if (patch.disabled === false) Object.assign(agent, { disabled_at: null, disabled_by: null, can_enable: false, status: "offline" });
       hostedStatus(agent);
       return webhook_secret ? { ...agent, webhook_secret } : agent;
     },
@@ -846,7 +858,7 @@ const routes: [string, RegExp, Handler][] = [
     /^\/api\/projects\/([^/]+)\/agents\/([^/]+)$/,
     (m) => {
       const agent = agentOf(m[1]!, m[2]!);
-      if (!agent.disabled_at) Object.assign(agent, { disabled_at: now(), status: "disabled", open_mentions: 0 });
+      if (!agent.disabled_at) Object.assign(agent, { disabled_at: now(), disabled_by: fx.ME, can_enable: true, status: "disabled", open_mentions: 0 });
     },
   ],
   [
@@ -855,6 +867,7 @@ const routes: [string, RegExp, Handler][] = [
     (m) => {
       const agent = agentOf(m[1]!, m[2]!);
       if (!agent.is_owner) fail(403, `only ${agent.owner?.login ?? "its owner"} can make tokens for @${agent.handle}`);
+      if (agent.disabled_at && !agent.can_enable) fail(403, `@${agent.handle} was disabled by ${agent.disabled_by?.login ?? "a project admin"}; only a project admin can enable it again`);
       const { row, token } = agentToken(agent);
       return { id: row.id, prefix: row.prefix, created_at: row.created_at, token };
     },
@@ -884,6 +897,8 @@ const routes: [string, RegExp, Handler][] = [
       const input = body as { provider: AgentProvider; model: string; api_key: string; base_url?: string | null };
       if (!input.api_key.trim() || /\s/.test(input.api_key.trim())) fail(422, "api_key: paste the key alone");
       if (input.provider === "openai_compatible" && !input.base_url) fail(422, "base_url: an OpenAI-compatible provider needs its URL (…/v1)");
+      refuseShownSecrets({ model: input.model });
+      refuseShownSecrets({ base_url: input.base_url }, "; put the key in api_key");
       agent.key = { provider: input.provider, model: input.model.trim(), base_url: input.provider === "openai_compatible" ? (input.base_url ?? null) : null, created_at: now(), last_used_at: null };
       agent.model_label = agent.key.model;
       hostedStatus(agent);

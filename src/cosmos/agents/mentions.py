@@ -2,9 +2,10 @@
 
 This is cosmos's one mention parser: notifications (`cosmos.notifications`) take the people it finds.
 
-A handle names an agent of the comment's project or a person who can open it (their GitHub login); agents
-win when both match (an agent's handle may not be such a login when it is made). Unknown handles stay
-plain text, and so do CI bot users (`<owner>/<repo>[ci]`, who never read). A person mentioning a disabled
+A handle names an agent of the comment's project or a person who can open it (their GitHub login). An
+agent's handle may not be such a login when it is made; when both match anyway (the person joined later), the
+person wins, so `@login` always reaches them and that agent can no longer be mentioned there. Unknown handles
+stay plain text, and so do CI bot users (`<owner>/<repo>[ci]`, who never read). A person mentioning a disabled
 agent is refused (422) so they know; in an agent's comment the mention of a disabled agent stays text, so its
 answer is not lost over a name.
 
@@ -13,8 +14,9 @@ Mentions of agents become rows in `mentions` (their inbox); mentions of people b
 
 - an agent never wakes itself;
 - a chain of agent-to-agent mentions stops at depth 3: a person's (or cosmos's) mention is depth 0, an
-  agent's is one more than the mention it answers (or than the deepest of its mentions in the thread, or 0);
-  the 4th agent-to-agent mention is kept as text, with a note on an expired mention row;
+  agent's is one more than the mention it answers (a comment that answers none: than the deepest of its
+  mentions in the thread, open, or handed to it in the last hour, or 0); the 4th agent-to-agent mention is
+  kept as text, with a note on an expired mention row;
 - at most 20 agent comments per thread (comment target) an hour; a mention in a thread at that cap is
   expired with a note, and an agent's comment there is refused (429);
 - at most `settings.max_pending` open mentions per agent; more are expired with a note.
@@ -31,7 +33,7 @@ from datetime import timedelta
 from typing import Any, Literal
 
 from fastapi import HTTPException
-from sqlalchemy import func, select, update
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.orm import Session
 
 from cosmos import jobs
@@ -47,6 +49,8 @@ log = logging.getLogger(__name__)
 MENTION = re.compile(r"(?<![\w@./+-])@([A-Za-z0-9][A-Za-z0-9-]{0,38})(?![\w-])")
 """`@` and a GitHub login or agent handle, not inside an e-mail address, a path or a longer word."""
 MAX_DEPTH = 3
+CHAIN_HOURS = 1
+"""A comment an agent posts on its own continues the chains of the mentions handed to it this long ago."""
 THREAD_AGENT_COMMENTS_PER_HOUR = 20
 AGENT_COMMENTS_PER_HOUR = 30
 """Comments one agent may post an hour besides its replies (like an OAuth grant or API token over MCP)."""
@@ -86,17 +90,24 @@ def resolve(db: Session, settings: Settings, project_id: int, body: str) -> list
         a.handle: a
         for a in db.scalars(select(Agent).where(Agent.project_id == project_id, Agent.handle.in_(handles)))
     }
-    people: dict[str, User] = {}
-    for user in db.scalars(select(User).where(func.lower(User.login).in_(handles - set(agents)))):
-        if not user.disabled and not is_ci_user(user) and project_id in project_roles(db, settings, user):
-            people[user.login.lower()] = user
+    people = people_named(db, settings, project_id, handles)
     found: list[Resolved] = []
     for handle, start, end in tokens:
-        if (agent := agents.get(handle)) is not None:
-            found.append(Resolved("agent", agent.id, agent.handle, start, end, agent=agent))
-        elif (user := people.get(handle)) is not None:
+        if (user := people.get(handle)) is not None:
             found.append(Resolved("user", user.id, user.login, start, end, user=user))
+        elif (agent := agents.get(handle)) is not None:
+            found.append(Resolved("agent", agent.id, agent.handle, start, end, agent=agent))
     return found
+
+
+def people_named(db: Session, settings: Settings, project_id: int, handles: set[str]) -> dict[str, User]:
+    """The people among `handles` (GitHub logins, lower-cased) who can open the project and may be mentioned
+    there (not disabled, not CI bot users), by lower-cased login."""
+    people: dict[str, User] = {}
+    for user in db.scalars(select(User).where(func.lower(User.login).in_(handles))):
+        if not user.disabled and not is_ci_user(user) and project_id in project_roles(db, settings, user):
+            people[user.login.lower()] = user
+    return people
 
 
 def refuse_disabled(resolved: list[Resolved]) -> None:
@@ -164,13 +175,15 @@ def chain_depth(
     answering: int | None = None,
 ) -> int:
     """The depth of the mentions a new comment makes: 0 for a person's; for an agent's, one more than the
-    depth of the mention it answers (`answering`), or than the deepest of its mentions in the thread (0 when
-    it has none there)."""
+    depth of the mention it answers (`answering`). A comment that answers no mention (`post_comment`) is one
+    deeper than the deepest of the agent's mentions in the thread, open anywhere, or handed to it anywhere in
+    the last hour (0 when there is none): the chain goes on wherever the agent posts, so two agents cannot
+    restart it by moving to another thread, before or after they answer."""
     if agent is None:
         return 0
     if answering is not None:
         return answering + 1
-    deepest = db.scalar(
+    in_thread = db.scalar(
         select(func.max(Mention.depth))
         .join(Comment, Comment.id == Mention.comment_id)
         .where(
@@ -180,7 +193,17 @@ def chain_depth(
             Comment.target_id == target_id,
         )
     )
-    return (deepest or 0) + 1
+    working = db.scalar(
+        select(func.max(Mention.depth)).where(
+            Mention.agent_id == agent.id,
+            Mention.depth <= MAX_DEPTH,  # deeper ones never woke it
+            or_(
+                Mention.status.in_(OPEN_STATUSES),
+                Mention.delivered_at > utcnow() - timedelta(hours=CHAIN_HOURS),
+            ),
+        )
+    )
+    return max(in_thread or 0, working or 0) + 1
 
 
 def _text_only(item: Resolved, author: Agent | None) -> bool:
@@ -359,6 +382,9 @@ def on_run_ready(db: Session, settings: Settings, run: Run) -> Comment | None:
         return None
     body = f"New run ready. @{agent.handle} please check it."
     found = resolve(db, settings, run.project_id, body)
+    if not any(item.agent is not None for item in found):  # a person who joined later has the handle now
+        log.info("run %s: auto-triage handle @%s names a person of the project", run.slug, handle)
+        return None
     comment = Comment(
         project_id=run.project_id,
         target_type="run",

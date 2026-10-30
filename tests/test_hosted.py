@@ -285,6 +285,12 @@ def test_a_hosted_agents_highlight_is_its_own_proposal(world: World):
     assert row.author_agent_id == agent.id and row.author_id is None and row.confirmed_by is None
     listed = world.vera.get("/api/highlights", params={"confirmed": "false"}).json()["items"]
     assert [(h["author"]["kind"], h["author"]["login"]) for h in listed] == [("agent", "triage")]
+    # its owner cleans up after it, as with its comments; other people cannot
+    assert world.vera.patch(f"/api/highlights/{row.id}", json={"note": "x"}).status_code == 403
+    assert world.vera.delete(f"/api/highlights/{row.id}").status_code == 403
+    edited = world.uli.patch(f"/api/highlights/{row.id}", json={"note": "Checked by uli."})
+    assert edited.status_code == 200, edited.text
+    assert world.uli.delete(f"/api/highlights/{row.id}").status_code == 204
 
 
 def test_a_range_comment_gives_the_agent_its_range(world: World):
@@ -569,6 +575,94 @@ def test_the_owners_access_is_rechecked_before_answering(world: World):
     row = mention(world, mention_id)
     assert row.status == "failed" and "can no longer open" in row.note
     assert fake.requests == []
+
+
+def _remove_owner(world: World) -> None:
+    world.db.execute(
+        ProjectMember.__table__.delete().where(
+            ProjectMember.project_id == 1,
+            ProjectMember.user_id == select(User.id).where(User.login == "uli").scalar_subquery(),
+        )
+    )
+    world.db.commit()
+
+
+def _disable_owner(world: World) -> None:
+    world.db.execute(update(User).where(User.login == "uli").values(disabled=True))
+    world.db.commit()
+
+
+@pytest.mark.parametrize(
+    ("change", "note"),
+    [
+        (_remove_owner, "can no longer open project default"),
+        (_disable_owner, "the owner of @triage is disabled"),
+    ],
+)
+def test_an_owner_who_loses_the_project_mid_answer_stops_the_agent(
+    world: World, change: Callable[[World], None], note: str
+):
+    """The owner's access is checked again after every model call, not only before the first: once they are
+    removed from the project or disabled, the agent reads nothing more for them (no tool result goes to
+    their provider) and posts nothing; the mention fails with the reason."""
+    hosted_agent(world)
+    sent: list[httpx.Request] = []
+    script = [anthropic(use("get_run", {"run": world.run})), anthropic(text("The run looks clean."))]
+
+    def provider(request: httpx.Request) -> httpx.Response:
+        sent.append(request)
+        if len(sent) == 1:
+            change(world)  # while the model thinks
+        return httpx.Response(200, json=script.pop(0))
+
+    world.use_provider(provider)  # type: ignore[arg-type]
+    mention_id = ask(world, "@triage is this run clean?")
+    run_worker(world.settings, once=True)
+    row = mention(world, mention_id)
+    assert row.status == "failed" and note in (row.note or ""), row.note
+    assert len(sent) == 1, "a tool result went to the provider after the owner lost the project"
+    assert (
+        world.db.scalar(select(func.count()).select_from(Comment).where(Comment.author_agent_id.is_not(None)))
+        == 0
+    )
+
+
+def _delete_comment(world: World, mention_id: int) -> None:
+    comment_id = world.db.scalar(select(Mention.comment_id).where(Mention.id == mention_id))
+    assert world.vera.delete(f"/api/comments/{comment_id}").status_code == 204
+
+
+def _delete_run(world: World, mention_id: int) -> None:
+    world.db.execute(update(Run).where(Run.slug == world.run).values(deleted_at=utcnow()))
+    world.db.commit()
+
+
+@pytest.mark.parametrize(
+    ("change", "why"), [(_delete_comment, "the comment was deleted"), (_delete_run, "the run was deleted")]
+)
+def test_what_is_deleted_mid_answer_goes_to_the_provider_no_more(
+    world: World, change: Callable[[World, int], None], why: str
+):
+    """A comment or run deleted while the agent works is not sent to the provider again with the next call
+    (the conversation carries the mention and earlier tool results): the mention expires before it."""
+    hosted_agent(world)
+    sent: list[httpx.Request] = []
+    script = [anthropic(use("get_run", {"run": world.run})), anthropic(text("Done."))]
+    asked: list[int] = []
+
+    def provider(request: httpx.Request) -> httpx.Response:
+        sent.append(request)
+        if len(sent) == 1:
+            change(world, asked[0])
+        return httpx.Response(200, json=script.pop(0))
+
+    world.use_provider(provider)  # type: ignore[arg-type]
+    asked.append(ask(world, "@triage our unreleased codename is BLUEFALCON-7, please check this run"))
+    run_worker(world.settings, once=True)
+    row = mention(world, asked[0])
+    assert (row.status, row.note) == ("expired", f"not answered: {why}")
+    assert len(sent) == 1
+    assert all(b"BLUEFALCON" not in r.content for r in sent[1:])
 
 
 def test_a_slow_provider_is_cut_off_at_the_deadline(world: World, monkeypatch: pytest.MonkeyPatch):

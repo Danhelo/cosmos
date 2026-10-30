@@ -965,6 +965,54 @@ def test_a_stored_app_refreshes_tokens_wherever_access_is_checked(
     assert sent == ["octo@example.org"]
 
 
+def test_a_stored_app_lets_an_agent_listen_without_signing_its_owner_out(
+    make_app, settings, github, world, db
+):
+    """The agent inbox's long poll and event stream check the owner's access every round, with the App the
+    first-run setup stored, as the request that opened them did. Under the environment alone the owner's
+    token did not decrypt: every round refused the agent (403, "must sign in again") and signed its owner
+    out of every browser, so no bridge could listen on such a server."""
+    stored = {k: v for k, v in github.settings().items() if k in site_secrets.GITHUB_APP_SECRETS}
+    urls = {k: v for k, v in github.settings().items() if k not in stored}
+    bare = settings.model_copy(
+        update={**urls, "github_client_id": "", "github_client_secret": "", "dev_login": False}
+    )
+    site_secrets.put(db, bare, dict(stored))
+    db.commit()
+
+    def sessions() -> int:
+        return db.scalar(
+            select(func.count()).select_from(WebSession).where(WebSession.user_id == octo(db).id)
+        )
+
+    with TestClient(make_app(bare)) as client:
+        sign_in(client, world)
+        created = client.post("/api/projects/default/agents", json={"handle": "helper", "runner": "bridge"})
+        assert created.status_code == 201, created.text
+        headers = {"Authorization": f"Bearer {created.json()['token']}"}
+        assert client.get("/api/agent/me", headers=headers).status_code == 200
+        db.add(Run(slug="run-a", project_id=1, status="ready", name="run-a"))
+        db.commit()
+        comment = {"target_type": "run", "target_id": "run-a", "body": "@helper have a look"}
+        assert client.post("/api/comments", json=comment).status_code == 201
+        before = sessions()
+
+        inbox = client.get("/api/agent/inbox", headers=headers)
+        assert inbox.status_code == 200, inbox.text
+        [item] = inbox.json()["items"]
+        with client.stream("GET", "/api/agent/events", headers=headers) as stream:
+            lines = stream.iter_lines()
+            assert [next(lines) for _ in range(4)] == [
+                "retry: 5000",
+                "",
+                f"id: {item['id']}",
+                "event: mention",
+            ]
+            stream.close()
+        assert sessions() == before, "a look at the inbox signed the owner out"
+        assert client.get("/api/me").status_code == 200
+
+
 # --- the migration --------------------------------------------------------------------------
 
 

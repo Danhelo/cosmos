@@ -268,7 +268,7 @@ HIGHLIGHT_OUT = obj(
     quote_end=nullable(INT),
     tags=arr(STR),
     note=STR,
-    author=obj("login", kind=STR, login=STR, avatar_url=nullable(STR)),
+    author=obj("login", kind=STR, login=STR, avatar_url=nullable(STR), owner=nullable(STR)),
     via=nullable(STR),
     confirmed=BOOL,
     confirmed_by=nullable(STR),

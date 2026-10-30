@@ -587,10 +587,14 @@ class Agent(Base):
     """The secret that signs its webhook calls, encrypted like `users.gh_token_enc`."""
     created_at: Mapped[datetime] = _created()
     disabled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    disabled_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    """Who disabled it. Unless that was its owner, only a project admin may enable it again (or mint its
+    tokens meanwhile); a disable whose author was deleted counts as an admin's."""
     last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     """Its last call with an agent token (online = in the last 2 minutes)."""
 
-    owner: Mapped[User] = relationship()
+    owner: Mapped[User] = relationship(foreign_keys=[owner_id])
+    disabled_by: Mapped[User | None] = relationship(foreign_keys=[disabled_by_id])
     project: Mapped[Project] = relationship()
 
 

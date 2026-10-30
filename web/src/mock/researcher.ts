@@ -98,7 +98,7 @@ function highlights(): Highlight[] {
       quote: s.words,
       tags: s.tags,
       note: s.note,
-      author: { kind: s.agent ? "agent" : "user", login: s.by, avatar_url: null },
+      author: s.agent ? { kind: "agent", login: s.by, avatar_url: null, owner: "danhelo" } : { kind: "user", login: s.by, avatar_url: null },
       via: s.via ?? null,
       confirmed: s.confirmed ?? true,
       confirmed_by: (s.confirmed ?? true) ? s.by : null,

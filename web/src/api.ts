@@ -880,6 +880,10 @@ export interface ProjectAgent {
   last_seen_at: string | null;
   created_at: string;
   disabled_at: string | null;
+  /** Who disabled it. Unless that was its owner, only a project admin enables it again. */
+  disabled_by: { login: string; name: string | null; avatar_url: string | null } | null;
+  /** Disabled, and the caller may enable it again. */
+  can_enable: boolean;
   settings: AgentSettings;
   webhook: boolean;
   webhook_secret_set: boolean;
@@ -1181,6 +1185,8 @@ export interface HighlightAuthor {
   kind: "user" | "agent";
   login: string;
   avatar_url: string | null;
+  /** An agent's owner, who may edit and delete its highlights. */
+  owner?: string | null;
 }
 
 /** A quote from a transcript saved with tags and a note (`GET /api/highlights`). */

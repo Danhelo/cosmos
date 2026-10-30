@@ -5,6 +5,7 @@ Usage: answer_exec.py MODE
 
 - `ok`: two progress lines on stderr, then an answer that quotes the comment and links its thread;
 - `fail`: a line on stderr and exit status 2;
+- `failsecret`: a line on stderr that looks like it holds a key, and exit status 1;
 - `sleep`: sleeps far longer than the test's timeout;
 - `empty`: prints nothing (the bridge then acks the mention);
 - `secret`: prints an answer that looks like it holds a token;
@@ -29,6 +30,9 @@ if mode == "ok":
 elif mode == "fail":
     print("boom: the model is unavailable", file=sys.stderr)
     sys.exit(2)
+elif mode == "failsecret":
+    print("auth failed for key sk-ant-api03-" + "Ab9" * 12, file=sys.stderr)
+    sys.exit(1)
 elif mode == "sleep":
     time.sleep(60)
 elif mode == "empty":

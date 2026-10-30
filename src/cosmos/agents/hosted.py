@@ -18,8 +18,9 @@ budget reached". An answer may take at most `DEADLINE` seconds, network included
 behind an OpenAI-compatible URL, that answers a byte at a time is cut off), and at most `MAX_ANSWER_BYTES` of
 each model answer are read.
 
-The agent acts only while its owner could: their access is re-checked first (`service.acting_caller`), and a
-mention whose comment or run was deleted meanwhile is expired before anything is sent to the provider.
+The agent acts only while its owner could: their access is re-checked (`service.acting_caller`) before each
+model call and again once the model answered, before its tools run or its reply is posted; and a mention
+whose comment or run was deleted meanwhile is expired before anything more is sent to the provider.
 """
 
 from __future__ import annotations
@@ -54,6 +55,7 @@ from cosmos.config import Settings
 from cosmos.mcp import registry
 from cosmos.models import Agent, AgentKey, AgentProgress, AgentUsage, Mention
 from cosmos.oauth import COMMENT, READ
+from cosmos.projects import Caller
 from cosmos.scan import scan_text
 from cosmos.storage import BlobStore
 
@@ -356,6 +358,38 @@ def _still_open(db: Session, mention_id: int) -> bool:
     return mention is not None and mention.status in OPEN_STATUSES
 
 
+def _expire(db: Session, mention_id: int, note: str) -> str:
+    """Expire the mention with `note`, if it is still open. Commits."""
+    db.rollback()
+    mention = db.get(Mention, mention_id, populate_existing=True, with_for_update=True)
+    if mention is not None and mention.status in OPEN_STATUSES:
+        mention.status, mention.note = "expired", note[: inbox.MAX_NOTE]
+    db.commit()
+    return "skipped"
+
+
+def _recheck(db: Session, settings: Settings, mention_id: int, agent: Agent) -> Caller | str:
+    """Before each model call and once it answered: the caller the agent acts as now, read again, since the
+    world moved on while the model thought. Or how the answer ends instead, before anything more is read for
+    the provider or posted: `skipped` when the mention closed meanwhile (its agent disabled, the mention
+    expired or answered elsewhere) or its comment or run was deleted (it expires), `failed: ...` when the owner
+    can no longer act for it (disabled, out of the project). Commits."""
+    db.commit()
+    db.expire_all()  # the session keeps the rows it read across commits
+    mention = db.get(Mention, mention_id)
+    if mention is None or mention.status not in OPEN_STATUSES:
+        db.commit()
+        return "skipped"
+    if (why := inbox.gone(db, mention)) is not None:  # what its writer deleted never goes out again
+        return _expire(db, mention_id, f"not answered: {why}")
+    try:
+        caller = acting_caller(db, settings, agent)
+    except AgentRefused as exc:
+        return _fail(db, mention_id, exc.detail)
+    db.commit()
+    return caller
+
+
 def _fail(db: Session, mention_id: int, note: str) -> str:
     """Fail the mention with `note` (shown as "couldn't answer: note"), if it is still open. Commits."""
     db.rollback()
@@ -396,9 +430,7 @@ def answer(
     if mention is None or mention.status not in OPEN_STATUSES or mention.agent.runner != "hosted":
         return "skipped"
     if (why := inbox.gone(db, mention)) is not None:  # what its writer deleted never goes to the provider
-        mention.status, mention.note = "expired", f"not answered: {why}"
-        db.commit()
-        return "skipped"
+        return _expire(db, mention_id, f"not answered: {why}")
     agent = mention.agent
     key = db.get(AgentKey, agent.id)
     if key is None:
@@ -442,10 +474,9 @@ def answer(
                 raise Stopped
             if time.monotonic() >= deadline:
                 return _fail(db, mention_id, late)
-            if not _still_open(db, mention_id):  # disabled, expired or answered meanwhile
-                db.commit()
-                return "skipped"
-            db.commit()  # no transaction stays open across the model call
+            now = _recheck(db, settings, mention_id, agent)  # commits: no transaction spans the call
+            if isinstance(now, str):
+                return now
             try:
                 turn = call_model(client, provider, messages, tools, sleep=sleep, deadline=deadline)
             except ProviderError as exc:
@@ -455,6 +486,10 @@ def answer(
             if key is not None:
                 key.last_used_at = utcnow()
             db.commit()
+            now = _recheck(db, settings, mention_id, agent)  # the tools and the reply act as of now
+            if isinstance(now, str):
+                return now
+            ctx.caller = auth.caller = now
             if not turn.calls:
                 return _post(db, settings, auth, mention_id, turn.text, provider.model)
             if over_budget(db, agent):

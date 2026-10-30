@@ -61,7 +61,11 @@ def process(
         elif job.kind == mentions.AGENT_REPLY:
             outcome = hosted.answer(db, settings, store, mention_id, stopping=stop.is_set, sleep=stop.wait)
         elif job.kind == mentions.AGENT_WEBHOOK:
-            outcome = webhooks.deliver(db, settings, mention_id, sleep=stop.wait)
+            outcome = webhooks.deliver(db, settings, mention_id, attempt=job.attempts)
+            if outcome.startswith(webhooks.RETRY):  # queued again: the thread goes on with other jobs
+                after = webhooks.retry_after(job.attempts)
+                jobs.fail(db, job_id, outcome, retry=True, max_attempts=webhooks.ATTEMPTS, after=after)
+                return False
         else:
             jobs.fail(db, job_id, f"unknown job kind {job.kind}")
             return False

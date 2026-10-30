@@ -79,11 +79,17 @@ def finish(db: Session, job_id: int) -> None:
 
 
 def fail(
-    db: Session, job_id: int, error: str, *, retry: bool = False, max_attempts: int = MAX_ATTEMPTS
+    db: Session,
+    job_id: int,
+    error: str,
+    *,
+    retry: bool = False,
+    max_attempts: int = MAX_ATTEMPTS,
+    after: timedelta | None = None,
 ) -> bool:
     """Record a failure. With `retry`, requeue while attempts < max_attempts, due RETRY_AFTER after the first
-    attempt and ten times as long after each later one, so a service that does not answer for a moment does
-    not use them all up at once. Returns True if requeued."""
+    attempt and ten times as long after each later one (or `after` from now), so a service that does not
+    answer for a moment does not use them all up at once. Returns True if requeued."""
     job = db.get(Job, job_id, populate_existing=True)
     if job is None:
         return False
@@ -92,7 +98,9 @@ def fail(
     job.error = error[:10_000]
     job.finished_at = None if requeue else func.now()
     if requeue:
-        job.run_after = func.now() + RETRY_AFTER * 10 ** max(job.attempts - 1, 0)
+        job.run_after = func.now() + (
+            after if after is not None else RETRY_AFTER * 10 ** max(job.attempts - 1, 0)
+        )
     db.commit()
     return requeue
 

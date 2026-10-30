@@ -1,8 +1,9 @@
 """Agents in threads (docs/specs/05-agents.md).
 
 - `agents`: project members you @-mention in comments, each with an owner (who runs it and is responsible
-  for it), a runner (`bridge`, `hosted`, `external`), a model label, settings (limits, template, webhook) and
-  the encrypted secret that signs its webhook calls.
+  for it), a runner (`bridge`, `hosted`, `external`), a model label, settings (limits, template, webhook),
+  the encrypted secret that signs its webhook calls, and who disabled it (only a project admin undoes an
+  admin's disable).
 - `agent_tokens`: agent credentials (`cosa_<prefix8>_<secret32>`, hashed) for the inbox API and `/mcp`.
 - `agent_keys`: a hosted agent's provider, model and API key (encrypted).
 - `mentions`: an agent's inbox: one row per agent @-mentioned in a comment, with its status and its depth in
@@ -66,7 +67,11 @@ def upgrade() -> None:
         sa.Column("webhook_secret_enc", sa.Text(), nullable=True),
         _created(),
         sa.Column("disabled_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("disabled_by_id", sa.Integer(), nullable=True),
         sa.Column("last_seen_at", sa.DateTime(timezone=True), nullable=True),
+        sa.ForeignKeyConstraint(
+            ["disabled_by_id"], ["users.id"], name=op.f("fk_agents_disabled_by_id_users"), ondelete="SET NULL"
+        ),
         sa.ForeignKeyConstraint(
             ["owner_id"], ["users.id"], name=op.f("fk_agents_owner_id_users"), ondelete="CASCADE"
         ),

@@ -146,6 +146,43 @@ def test_exec_failures(setup: Setup, mode: str, status: str, note: str):
     assert len(setup.comments()) == 1  # nothing posted
 
 
+def test_a_failure_that_looks_like_a_secret_fails_the_mention_scrubbed(setup: Setup):
+    """The agent's error line holds what looks like a key: the bridge never sends or prints it, and the
+    mention still ends `failed` (the server would refuse the note, leaving it `working` for a day)."""
+    token = setup.agent("script")
+    mention_id = setup.ask("@script go")
+    bridge = setup.bridge(token, "script", exec_runner("failsecret"))
+    bridge.run_once()
+    row = setup.mention(mention_id)
+    assert row.status == "failed"
+    assert row.note == (
+        "answer_exec.py exited with status 1: its message looked like it contained a secret (pattern sk-ant-)"
+    )
+    assert not any("api03" in line for line in bridge.said)  # type: ignore[attr-defined]
+
+
+def test_a_scrubbed_note_keeps_only_a_clean_head():
+    key = "sk-ant-api03-" + "Ab9" * 12
+    assert bridge_mod.scrubbed(f"codex exited with status 1: bad key {key}", "sk-ant-") == (
+        "codex exited with status 1: its message looked like it contained a secret (pattern sk-ant-)"
+    )
+    for note in (f"{key}: boom", f"no colon here {key}"):
+        assert bridge_mod.scrubbed(note, "sk-ant-").startswith("the agent failed: its message")
+
+
+def test_a_note_the_server_refuses_is_sent_again_plain(setup: Setup, monkeypatch: pytest.MonkeyPatch):
+    """A note the server refuses (a pattern this bridge does not know yet) is sent again as a plain one, so
+    the mention is closed rather than left open."""
+    monkeypatch.setattr(bridge_mod, "scan_note", lambda text: None)
+    token = setup.agent("script")
+    mention_id = setup.ask("@script go")
+    bridge = setup.bridge(token, "script", exec_runner("failsecret"))
+    bridge.run_once()
+    row = setup.mention(mention_id)
+    assert (row.status, row.note) == ("failed", bridge_mod.REFUSED_NOTE)
+    assert not any("api03" in line for line in bridge.said)  # type: ignore[attr-defined]
+
+
 def test_exec_gets_the_server_and_its_token_in_its_environment(setup: Setup):
     token = setup.agent("script")
     setup.ask("@script env")

@@ -468,18 +468,20 @@ function AgentDetail({ slug, handle, onChanged, origin }: { slug: string; handle
           </div>
           {agent.can_edit ? (
             <div className="agent-section agent-danger">
-              <button
-                type="button"
-                className={`btn btn-small${agent.disabled_at ? "" : " btn-danger"}`}
-                disabled={toggle.busy}
-                onClick={async () => {
-                  if (!agent.disabled_at && !window.confirm(`Disable @${agent.handle}? Its tokens stop working at once and its open mentions expire.`)) return;
-                  if (await toggle.run(() => (agent.disabled_at ? api.patchAgent(slug, agent.handle, { disabled: false }) : api.disableAgent(slug, agent.handle)))) changed();
-                }}
-              >
-                {agent.disabled_at ? "Enable again" : "Disable now"}
-              </button>
-              <span className="small muted">{agent.disabled_at ? `Disabled ${timeAgo(agent.disabled_at)}.` : "Stops it at once; its comments stay."}</span>
+              {!agent.disabled_at || agent.can_enable ? (
+                <button
+                  type="button"
+                  className={`btn btn-small${agent.disabled_at ? "" : " btn-danger"}`}
+                  disabled={toggle.busy}
+                  onClick={async () => {
+                    if (!agent.disabled_at && !window.confirm(`Disable @${agent.handle}? Its tokens stop working at once and its open mentions expire.`)) return;
+                    if (await toggle.run(() => (agent.disabled_at ? api.patchAgent(slug, agent.handle, { disabled: false }) : api.disableAgent(slug, agent.handle)))) changed();
+                  }}
+                >
+                  {agent.disabled_at ? "Enable again" : "Disable now"}
+                </button>
+              ) : null}
+              <span className="small muted">{agent.disabled_at ? disabledNote(agent) : "Stops it at once; its comments stay."}</span>
               <Feedback error={toggle.error} />
             </div>
           ) : null}
@@ -487,6 +489,12 @@ function AgentDetail({ slug, handle, onChanged, origin }: { slug: string; handle
       )}
     </Async>
   );
+}
+
+function disabledNote(agent: ProjectAgent): string {
+  const by = agent.disabled_by ? ` by ${agent.disabled_by.login}` : "";
+  const admins = agent.can_enable ? "" : " Only a project admin can enable it again.";
+  return `Disabled ${timeAgo(agent.disabled_at!)}${by}.${admins}`;
 }
 
 function AgentCard({ slug, agent, open, onToggle, onChanged, origin }: { slug: string; agent: ProjectAgent; open: boolean; onToggle: () => void; onChanged: () => void; origin: string }) {

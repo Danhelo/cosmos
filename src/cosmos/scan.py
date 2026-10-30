@@ -122,6 +122,21 @@ def labels_in(data: bytes | str) -> set[str]:
     return {_COMPILED[i][0] for i in at.values()}
 
 
+_REFUSAL = re.compile(r"\(pattern (?:" + "|".join(re.escape(label) for label in SECRET_PATTERNS) + r")\)")
+"""A refusal's "(pattern ghp_)", as cosmos and its bridge write it: the label alone (one of the scanner's own,
+nothing more) is no secret, though some labels match their own pattern."""
+
+
+def scan_note(text: str) -> str | None:
+    """`scan_text` for a note that may quote a refusal ("... a secret (pattern ghp_)"). The text is scanned with
+    each label taken out and again with each label turned into a space: so a secret cut in two by a label is
+    found joined up, and one right after a label is found starting a word, as it reads once stored."""
+    for masked in (_REFUSAL.sub("", text), _REFUSAL.sub(" ", text)):
+        if (label := scan_text(masked)) is not None:
+            return label
+    return None
+
+
 def scan_stream(fh: BinaryIO, *, limit: int | None = None, counted: list[int] | None = None) -> str | None:
     """Scan a binary stream in chunks. `counted[0]` accumulates bytes read; past `limit` raises TooLarge."""
     tail = b""

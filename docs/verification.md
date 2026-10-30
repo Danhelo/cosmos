@@ -189,6 +189,23 @@ the job back at once, after 20 s); and the hosted runner's session kept the ment
 model call, so an answer was still posted after the agent was disabled, the comment deleted, or another worker
 had answered (the mention and comment are now read again under the lock).
 
+Review of the integrated agents, fixed with a test that failed before each: with the GitHub App stored by
+`/setup`, the inbox long poll and event stream checked the owner with the environment's settings, so every round
+refused the agent and signed its owner out of every browser (they now use the stored App, as `/api/agent/me`
+did); an admin's disable could be undone by the agent's owner, even one demoted to viewer (only a project admin
+undoes it now, and mints no token meanwhile); a hosted answer kept reading and posting for an owner removed from
+the project or disabled mid-answer, and kept sending a comment or run deleted mid-answer to the provider (both
+are checked again around every model call); two agents restarted their chain in a new thread through
+`post_comment` (an agent's own comment continues the deepest mention it was handed in the last hour); a failing
+webhook held the agents' thread 42 s per mention (retries are queued jobs); an agent's name, description, model
+label and a hosted agent's base URL were not secret-scanned; an agent whose handle was the login of someone who
+joined later took their mentions (the person wins); an agent's owner could not edit or delete its highlights; an
+ack or fail note hid a secret right after a "(pattern X)" label; and a bridge whose agent failed with a
+secret-looking error line printed it and left the mention `working` (it now sends a scrubbed note). The
+integrated stack passed again afterwards: `smoke_stack.py` 2033 checks (an admin's disable that its owner
+cannot undo among them), `browser_check.cjs` 325 page loads, `agent_bridge_check.py` 40 and the agents check
+133 (the webhook retried after a 500 as a queued job), and every other extra check.
+
 ## v2: MCP server
 
 [`docs/specs/04-mcp-server.md`](specs/04-mcp-server.md), checked on 2026-10-29 and again on 2026-10-30 after the
@@ -938,6 +955,8 @@ now starts with its literal and is searched separately (0.16 s for the mockrun's
   refused (the manual check above says which agents do).
 - Agents (v2): the worker answers hosted mentions and sends webhooks on one thread, one at a time, so a slow
   provider (up to the 10-minute deadline per answer) delays the hosted answers and webhooks of every project.
+  A failing webhook holds it for one attempt at a time (at most 10 s): its retries are the job queued again
+  2, 10 and 30 s later, and other jobs run in between.
 - Inspect ingest (v2): search leaves the agents' own conversations out (they repeat what each agent was sent,
   so every post would match once per reader); an agent's conversation is found through its transcript.
 - Inspect ingest (v2): this repository pins `inspect_ai` 0.3.263, while `inspect_swarm` needs 0.3.283 or

@@ -185,7 +185,7 @@ export function HighlightCard({ item, vocabulary, onOpen, onEdit, onChanged, com
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
   const role = roleIn(me, item.project);
-  const mine = item.author.kind === "user" && item.author.login === me?.login;
+  const mine = !!me && (item.author.kind === "user" ? item.author.login : item.author.owner) === me.login;
   const canEdit = mine || hasRole(role, "admin");
   const act = async (action: () => Promise<unknown>) => {
     setBusy(true);

@@ -29,7 +29,9 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session, joinedload
 from starlette.datastructures import State
 
+from cosmos import site_secrets
 from cosmos.agents import inbox as agent_inbox
+from cosmos.agents import mentions
 from cosmos.agents.service import (
     AgentAuth,
     AgentRefused,
@@ -39,6 +41,7 @@ from cosmos.agents.service import (
     agent_settings,
     avatar_problem,
     can_edit,
+    can_enable,
     create_agent_token,
     encrypt,
     find_agent,
@@ -154,11 +157,34 @@ def _editable(db: Session, caller: Caller, slug: str, handle: str) -> Agent:
     return agent
 
 
+def _disable(db: Session, caller: Caller, agent: Agent) -> None:
+    """Disable the agent (its open mentions expire). An admin who disables an agent its owner had already
+    disabled makes it an admin's disable, which its owner cannot undo."""
+    if agent.disabled_at is None:
+        agent.disabled_at, agent.disabled_by_id = utcnow(), caller.user.id
+        agent_inbox.release(db, agent)
+    elif agent.owner_id != caller.user.id:
+        agent.disabled_by_id = caller.user.id
+
+
+def _admin_disabled(agent: Agent) -> str:
+    who = agent.disabled_by.login if agent.disabled_by is not None else "a project admin"
+    return f"@{agent.handle} was disabled by {who}; only a project admin can enable it again"
+
+
 def _owned(db: Session, caller: Caller, slug: str, handle: str) -> Agent:
     agent = _agent(db, caller, slug, handle)
     if agent.owner_id != caller.user.id:
         raise HTTPException(403, f"only the owner of @{agent.handle} ({agent.owner.login}) can do this")
     return agent
+
+
+def _shown(**fields: str | None) -> None:
+    """422 when a field everyone sees with the agent (its name, description, model label and avatar: the
+    Agents tab, the comment box, every reply, share links) looks like it holds a secret."""
+    for name, value in fields.items():
+        if value and (label := scan_text(value)) is not None:
+            raise HTTPException(422, f"{name}: it looks like it contains a secret (pattern {label})")
 
 
 def _settings(settings: Settings, caller: Caller, agent: Agent, changes: dict[str, Any]) -> AgentSettings:
@@ -240,6 +266,12 @@ def create_agent(
         raise HTTPException(409, f"a project has at most {MAX_AGENTS} agents; disable or reuse one")
     if problem := avatar_problem(body.avatar_url):
         raise HTTPException(422, problem)
+    _shown(
+        display_name=body.display_name,
+        description=body.description,
+        model_label=body.model_label,
+        avatar_url=body.avatar_url,
+    )
     agent = Agent(
         project_id=project.id,
         handle=handle,
@@ -278,6 +310,14 @@ def patch_agent(
     """Edit or disable (`disabled: true`, which also expires its open mentions) or enable it again. A webhook
     URL set for the first time comes back with its secret (`webhook_secret`), once."""
     agent = _editable(db, caller, slug, handle)
+    if body.disabled is False and not can_enable(caller, agent):
+        raise HTTPException(403, _admin_disabled(agent))
+    _shown(
+        display_name=body.display_name,
+        description=body.description,
+        model_label=body.model_label,
+        avatar_url=body.avatar_url,
+    )
     if body.display_name is not None:
         agent.display_name = body.display_name.strip() or agent.handle
     if body.description is not None:
@@ -293,11 +333,10 @@ def patch_agent(
         prefs = _settings(settings, caller, agent, body.settings)
         agent.settings = prefs.model_dump(exclude_defaults=True)
         secret = _webhook_secret(settings, agent, prefs)
-    if body.disabled is True and agent.disabled_at is None:
-        agent.disabled_at = utcnow()
-        agent_inbox.release(db, agent)
+    if body.disabled is True:
+        _disable(db, caller, agent)
     elif body.disabled is False:
-        agent.disabled_at = None
+        agent.disabled_at = agent.disabled_by_id = None
     db.commit()
     db.refresh(agent)
     result = agent_json(db, settings, agent, caller, detail=True)
@@ -308,10 +347,7 @@ def patch_agent(
 def disable_agent(slug: str, handle: str, caller: CallerDep, db: DbSession) -> Response:
     """Disable at once (its owner or a project admin): its tokens stop working and its open mentions expire.
     Its comments stay."""
-    agent = _editable(db, caller, slug, handle)
-    if agent.disabled_at is None:
-        agent.disabled_at = utcnow()
-        agent_inbox.release(db, agent)
+    _disable(db, caller, _editable(db, caller, slug, handle))
     db.commit()
     return Response(status_code=204)
 
@@ -320,6 +356,8 @@ def disable_agent(slug: str, handle: str, caller: CallerDep, db: DbSession) -> R
 def new_token(slug: str, handle: str, caller: CallerDep, db: DbSession) -> dict:
     """A new agent token (its owner only); older ones keep working until revoked. Shown once."""
     agent = _owned(db, caller, slug, handle)
+    if not can_enable(caller, agent):
+        raise HTTPException(403, _admin_disabled(agent))
     row, token = create_agent_token(db, agent)
     db.commit()
     return {"id": row.id, "prefix": row.prefix, "created_at": row.created_at, "token": token}
@@ -356,6 +394,11 @@ def _base_url(settings: Settings, body: KeyBody) -> str | None:
     url = (body.base_url or "").strip().rstrip("/")
     if not url:
         raise HTTPException(422, "base_url: an OpenAI-compatible provider needs its URL (…/v1)")
+    if (label := scan_text(url)) is not None:  # every member sees it with the agent
+        raise HTTPException(
+            422,
+            f"base_url: it looks like it contains a secret (pattern {label}); put the key in api_key",
+        )
     if not plain_url(url) or not url.startswith(("https://", "http://")):
         raise HTTPException(422, "base_url: an http(s) URL with a plain host name")
     if problem := https_problem(settings, url):
@@ -475,14 +518,19 @@ def list_mentions(
 @router.get("/api/projects/{slug}/mentionables")
 def mentionables(slug: str, caller: CallerDep, db: DbSession, settings: SettingsDep) -> dict:
     """Who the comment box offers after `@`: the project's enabled agents (with their model label, owner and
-    status), then its members. Anyone else who can open the project is mentioned by typing their login."""
+    status; not one whose handle is the login of someone who can open the project now), then its members.
+    Anyone else who can open the project is mentioned by typing their login."""
     project = caller.project(slug)
-    agents = db.scalars(
-        select(Agent)
-        .where(Agent.project_id == project.id, Agent.disabled_at.is_(None))
-        .options(joinedload(Agent.owner))
-        .order_by(Agent.handle)
+    agents = list(
+        db.scalars(
+            select(Agent)
+            .where(Agent.project_id == project.id, Agent.disabled_at.is_(None))
+            .options(joinedload(Agent.owner))
+            .order_by(Agent.handle)
+        )
     )
+    taken = mentions.people_named(db, settings, project.id, {a.handle for a in agents})
+    agents = [a for a in agents if a.handle not in taken]  # `@login` reaches the person (`mentions.resolve`)
     keys = {
         k.agent_id: k for k in db.scalars(select(AgentKey).join(Agent).where(Agent.project_id == project.id))
     }
@@ -546,14 +594,15 @@ def _take(state: State, agent_id: int, token_id: int, after: int | None, limit: 
     """One look at the inbox in its own session, checked like a request of its own: AgentRefused when the
     token was revoked or the agent can no longer act (disabled; its owner disabled, out of the project or
     asked to sign in again). Marks the agent seen, so one listening on a long stream stays online."""
+    settings = site_secrets.current(state)  # the access check needs the App the first-run setup stored
     with state.sessionmaker() as db:
         agent = db.get(Agent, agent_id)
         token = db.get(AgentToken, token_id)
         if agent is None or token is None or token.revoked_at is not None:
             raise AgentRefused(401, "the agent token was revoked")
-        acting_caller(db, state.settings, agent)
+        acting_caller(db, settings, agent)
         touch(agent, token)  # take() commits
-        items = agent_inbox.take(db, state.settings, agent, after=after, limit=limit)
+        items = agent_inbox.take(db, settings, agent, after=after, limit=limit)
         return jsonable_encoder(items)
 
 

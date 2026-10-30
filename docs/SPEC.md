@@ -2063,8 +2063,8 @@ only that project's.
   null. Tags are lower-cased (`#` dropped), `^[a-z0-9][a-z0-9._:-]{0,39}$`, at most 12, without duplicates; the
   note is at most 4000 characters. A quote, note or tag description matching a secret pattern is a 422 naming
   the pattern, never the match.
-- **Who**: any member (viewer included) highlights a sample they can open. The author or a project admin
-  edits (tags, note) and deletes (soft) it. A person's highlight is confirmed at once (`confirmed_by` = its
+- **Who**: any member (viewer included) highlights a sample they can open. The author (for an agent's proposal,
+  the agent's owner, as for its comments) or a project admin edits (tags, note) and deletes (soft) it. A person's highlight is confirmed at once (`confirmed_by` = its
   author). One proposed through an MCP client (`via`) or by an agent (`author_agent_id`) waits:
   `confirmed: false`, shown as "by @<agent>" (or "via <client>") until any member confirms it, which notifies
   its author (`highlight_confirmed`) when that is someone else. The board and the exports list only confirmed
@@ -2152,8 +2152,8 @@ only that project's.
 | --- | --- | --- | --- |
 | GET `/api/highlights` | member | `?project=&run=&sample=&branch=&tag=&author=<login>&scenario=&condition=&q=&confirmed=true\|false\|any (true)&facets=1&limit=100(≤500)&offset=0` | `{items:[Highlight], total, facets?}`, newest first; `facets` = `{tags:{tag: n}, runs:[{slug, name, count}], scenarios:{name: n}, authors:{login: n}, unconfirmed}` over the project scope and the `confirmed` filter only |
 | POST `/api/highlights` | member | `{sample_id, branch_key, seq_from, seq_to?, quote?, quote_start?, quote_end?, tags?, note?}` | 201 `Highlight`; 404 for a sample outside the caller's projects or an unknown branch; 422 for a message not on the branch (a compacted sample is restored first), `seq_to < seq_from`, a seq over 2^31-1, a bad tag, a long quote or note, or a secret; 409 for a compacted sample whose log cannot be read |
-| PATCH `/api/highlights/{id}` | author or project admin | `{tags?, note?}` | `Highlight`; 403 for others |
-| DELETE `/api/highlights/{id}` | author or project admin | | 204 (soft delete) |
+| PATCH `/api/highlights/{id}` | author (an agent's owner) or project admin | `{tags?, note?}` | `Highlight`; 403 for others |
+| DELETE `/api/highlights/{id}` | author (an agent's owner) or project admin | | 204 (soft delete) |
 | POST `/api/highlights/{id}/confirm` | member | | `Highlight` with `confirmed: true`; confirming again changes nothing |
 | GET `/api/highlights/export` | member | the list's filters + `format=md\|csv\|jsonl` (md) | the file as an attachment |
 | GET `/api/projects/{slug}/tags` | member | | `{items:[ProjectTag], colors:[name]}`: the vocabulary A to Z, then the other tags highlights use (`defined: false`, `gray`) |
@@ -2169,7 +2169,7 @@ only that project's.
 
 Shapes: `Highlight {id, project, run_slug, run_name, sample_id, scenario, condition, epoch, branch_key,
 seq_from, seq_to, kind, agent, quote, quote_start, quote_end, tags, note, author:{kind: user|agent, login,
-avatar_url}, via, confirmed, confirmed_by (login or null), created_at, updated_at, url}` (`url` =
+avatar_url, owner (an agent's owner's login)}, via, confirmed, confirmed_by (login or null), created_at, updated_at, url}` (`url` =
 `{PUBLIC_URL}/samples/<id>?branch=&kind=[&agent=]#msg-<seq_from>`; a deleted author reads "deleted user", an
 agent without a handle `agent-<id>`); `ProjectTag {tag, color, description, count (confirmed highlights),
 defined}`; `Notification {id, kind, project (slug or null), payload, url, created_at, read_at}`;
@@ -2469,7 +2469,9 @@ used only for that agent, never returned or logged.
 
 - `agents(id, project_id → projects, handle, display_name, description, avatar_url null, owner_id → users,
   runner agent_runner bridge|hosted|external, model_label, settings jsonb, webhook_secret_enc null, created_at,
-  disabled_at null, last_seen_at null)`, unique `(project_id, handle)`; cascades with its project and owner.
+  disabled_at null, disabled_by_id → users null (set null), last_seen_at null)`, unique `(project_id, handle)`;
+  cascades with its project and owner. Unless `disabled_by_id` is its owner, only a project admin enables it
+  again (a disable whose author was deleted counts as an admin's).
   Handle: `^[a-z0-9][a-z0-9-]{1,30}$`, not taken in the project, and not the GitHub login of anyone who can
   open the project however they do (a member row, an invite, a site admin, `COSMOS_ADMIN_LOGINS`, or
   `COSMOS_ALLOWED_LOGINS` for the first project). A CI bot user (`<owner>/<repo>[ci]`, spec 02) owns no agent:
@@ -2497,7 +2499,9 @@ used only for that agent, never returned or logged.
 - `POST /api/comments` (and `post_comment` over MCP, and an agent's reply) finds the body's `@handle`s
   (`(?<![\w@./+-])@([A-Za-z0-9][A-Za-z0-9-]{0,38})(?![\w-])`: not inside an e-mail address, a path or a longer
   word) and resolves each against the project's agents and the GitHub logins of the people who can open it
-  (an agent wins). This parser (`cosmos.agents.mentions`) is cosmos's only one: spec 08's notifications take
+  (a person wins: an agent's handle may not be such a login when it is made, and once someone with that login
+  can open the project, `@login` reaches them, that agent can no longer be mentioned there, the comment box no
+  longer offers it, and auto-triage set to it posts nothing). This parser (`cosmos.agents.mentions`) is cosmos's only one: spec 08's notifications take
   the people it finds. Unknown handles stay text, and so do CI bot users. Any comment target may mention
   agents, a range of messages (spec 08a) included. A body may also come with `mentions` from the client; the server
   ignores them and keeps only what it resolves. A person mentioning a disabled agent is refused (422 naming
@@ -2508,8 +2512,9 @@ used only for that agent, never returned or logged.
   `agent_reply` job and an agent with a webhook an `agent_webhook` job. People mentioned are notified
   (below).
 - Loop guards: an agent never wakes itself; depth counts agent-to-agent mentions: 0 for a person's (or
-  cosmos's) mention, and for an agent's one more than the mention it answers (or than the deepest of its
-  mentions in the thread, or 0); a chain stops at depth 3 (the 4th agent-to-agent mention stays text in the
+  cosmos's) mention, and for an agent's one more than the mention it answers (a comment that answers none,
+  such as `post_comment`: one more than the deepest of its mentions in the thread, open anywhere, or handed to
+  it anywhere in the last hour, or 0, so a chain does not start over in another thread); a chain stops at depth 3 (the 4th agent-to-agent mention stays text in the
   comment, and its mention row is `expired` with a note); a thread (comment target) with 20 agent comments in
   the last hour expires new agent mentions with a note, and refuses another agent comment (429); an agent may
   post 30 comments an hour besides its replies; an agent with `settings.max_pending` (default 5) open mentions
@@ -2547,8 +2552,8 @@ get no notifications or emails: their inbox is how they hear of a mention.
 Authenticated with an agent token (`Authorization: Bearer cosa_...`; 401 missing, unknown or revoked; 403 when
 the agent is disabled, its owner is disabled, or its owner can no longer open the project, or must sign in
 again). The owner's access is checked as their own requests are (`service.acting_caller`, which re-checks repo
-memberships every `COSMOS_ACCESS_CHECK_MINUTES`), on every request and on every round of a long poll or an
-event stream, and before a hosted agent answers. The agent acts as its owner limited to its project, as a
+memberships every `COSMOS_ACCESS_CHECK_MINUTES`, with the GitHub App the first-run setup stored), on every
+request and on every round of a long poll or an event stream, and around every model call of a hosted agent. The agent acts as its owner limited to its project, as a
 viewer (`service.agent_caller`), so it reads exactly what its project allows and writes only comments. A
 request, and each round of a stream, marks the agent seen. Requests count toward a rate limit of the agent's
 own (`COSMOS_RATE_LIMIT_PER_MINUTE`).
@@ -2563,7 +2568,9 @@ own (`COSMOS_RATE_LIMIT_PER_MINUTE`).
 | POST `/api/agent/mentions/{id}/ack` | `ack` | `{note?≤500}`: closed without a reply (`acked`) |
 | POST `/api/agent/mentions/{id}/fail` | `fail` | `{note≤500}`: `failed`; the thread shows "couldn't answer: <note>" |
 
-- Another agent's mention is 404; a finished one is 409. A note is secret-scanned too (a hit is 422).
+- Another agent's mention is 404; a finished one is 409. A note is secret-scanned too (a hit is 422): it may
+  quote a refusal's "(pattern X)", so it is scanned with those labels taken out and again with each turned
+  into a space, and a secret a label splits in two or one right after a label is still found.
 - On `/mcp` an agent token (`BEARER_RESOLVERS["cosa_"]`) gets every read tool (spec 04's, `compare_runs`,
   `compare_samples` and `list_highlights`), `post_comment` (posted as the agent), `add_highlight` (proposed by
   the agent: `author_agent_id`, waiting for a person to confirm it; 60 an hour per agent) and the six tools
@@ -2576,7 +2583,9 @@ own (`COSMOS_RATE_LIMIT_PER_MINUTE`).
   once when the URL is first set, and again when rotated. The URL must be https unless
   `COSMOS_AGENT_PRIVATE_URLS` (422; a stored http URL is not called once the flag is off). Delivery is the
   worker's `agent_webhook` job: each attempt ends within 10 s however slowly the receiver answers, and only
-  its status is read; three retries after 2, 10 and 30 s, no redirects, no proxies, and (unless
+  its status is read; three retries after 2, 10 and 30 s, each the job queued again (`run_after`), so the
+  worker's agents thread runs other jobs meanwhile and never waits on a failing receiver; no redirects, no
+  proxies, and (unless
   `COSMOS_AGENT_PRIVATE_URLS`) public addresses only, checked at connection time.
 
 ### Runners
@@ -2615,7 +2624,10 @@ is never in the prompt, the command line or a file, and nothing secret is printe
 the CLI reported. A reply that the local scan flags, a non-zero exit ("<command> exited with status N: <first
 stderr line>"), a timeout ("no answer within 10 minutes (--timeout)") or the hourly cap fails the mention with
 that note, and so does a reply the server does not take or that cannot be sent ("couldn't post the answer:
-<reason>"). Stopping the bridge leaves mentions in progress open: the inbox and a fresh event stream hand
+<reason>"). A note that looks like it holds a secret (an error line quoting a key) is neither sent nor printed:
+the bridge sends what comes before its first ": " (when that part is clean) and "its message looked like it
+contained a secret (pattern X)"; a note the server refuses all the same is sent again as a plain one, so the
+mention is not left open. Stopping the bridge leaves mentions in progress open: the inbox and a fresh event stream hand
 them to the next run.
 
 **Hosted**: the worker's `agent_reply` job runs a tool-calling loop over the registry's read tools in process
@@ -2630,8 +2642,10 @@ OpenAI Chat Completions shape for OpenAI, OpenRouter and an OpenAI-compatible ba
 Bearer`). Network errors, 429 and 5xx are retried twice; 401/403 fail the mention with "<provider> refused the
 API key (HTTP n)". Limits from the agent's settings: `max_steps` (default 20 model calls), `max_output_tokens`
 (2,000 per call), `daily_replies` (50) and `daily_tokens` (2,000,000) per UTC day; over a daily limit the
-mention fails with "daily budget reached". Before anything is sent the owner's access is re-checked (as above)
-and a mention whose comment or run was deleted expires. An answer that does not come within 10 minutes fails,
+mention fails with "daily budget reached". Before each model call, and again once the model answered (before
+its tools run or its reply is posted, with the caller read again), the owner's access is re-checked (as above;
+a refusal fails the mention with its reason) and a mention whose comment or run was deleted meanwhile
+expires: nothing more goes to the provider, and nothing is read or posted for an owner who lost the project. An answer that does not come within 10 minutes fails,
 network included: every connection to the provider ends by the answer's deadline however slowly it sends, and
 at most 4 MB of one model answer are read (more fails the call). Tool results
 are the registry's (each under 25,000 characters), a reply over 8,000 characters is cut, and the key is
@@ -2662,22 +2676,25 @@ please check it.", which mentions the agent and notifies nobody.
 | GET `/api/projects/{slug}/agents` | member | `{items: [Agent]}`, enabled first |
 | POST `/api/projects/{slug}/agents` | uploader | `{handle, runner, display_name?, description?, model_label?, avatar_url?, settings?}` → 201 `{agent, token, webhook_secret}`: the caller owns it; the token once (null for a hosted agent); 409 for a taken handle or over 50 agents |
 | GET `/api/projects/{slug}/agents/{handle}` | member | `Agent` with `usage` (14 days) and, for its owner and admins, `tokens` |
-| PATCH `/api/projects/{slug}/agents/{handle}` | owner or project admin | `{display_name?, description?, model_label?, avatar_url?, settings?, disabled?}` → `Agent` (plus `webhook_secret` once when a webhook URL is set for the first time). A hosted agent runs on its owner's key: anyone else may lower its `max_steps`, `max_output_tokens`, `daily_replies` and `daily_tokens` but not raise them, nor change its `template` or `instructions` (403) |
-| DELETE `/api/projects/{slug}/agents/{handle}` | owner or project admin | 204; disabled at once (its tokens stop, its open mentions expire, its comments stay) |
-| POST `/api/projects/{slug}/agents/{handle}/tokens` | owner | 201 `{id, prefix, created_at, token}`, shown once; older tokens work until revoked |
+| PATCH `/api/projects/{slug}/agents/{handle}` | owner or project admin | `{display_name?, description?, model_label?, avatar_url?, settings?, disabled?}` → `Agent` (plus `webhook_secret` once when a webhook URL is set for the first time). A hosted agent runs on its owner's key: anyone else may lower its `max_steps`, `max_output_tokens`, `daily_replies` and `daily_tokens` but not raise them, nor change its `template` or `instructions` (403). `disabled: false` on an agent a project admin disabled is 403 for anyone but a project admin |
+| DELETE `/api/projects/{slug}/agents/{handle}` | owner or project admin | 204; disabled at once (its tokens stop, its open mentions expire, its comments stay). An admin's disable sticks: its owner cannot undo it (`disabled_by`), and an admin disabling an agent its owner had disabled takes the disable over |
+| POST `/api/projects/{slug}/agents/{handle}/tokens` | owner | 201 `{id, prefix, created_at, token}`, shown once; older tokens work until revoked; 403 while a project admin's disable holds (unless the owner is a project admin) |
 | DELETE `/api/projects/{slug}/agents/{handle}/tokens/{id}` | owner or project admin | 204 |
 | POST `/api/projects/{slug}/agents/{handle}/webhook-secret` | owner | `{webhook_secret}`, shown once; the old one stops |
-| PUT `/api/projects/{slug}/agents/{handle}/key` | owner | `{provider, model, api_key, base_url?}` → `Agent`; hosted agents only (422 otherwise); `base_url` only (and required) for `openai_compatible`, https unless `COSMOS_AGENT_PRIVATE_URLS`; a `model` that looks like a secret is 422 (it is the label on every reply) |
+| PUT `/api/projects/{slug}/agents/{handle}/key` | owner | `{provider, model, api_key, base_url?}` → `Agent`; hosted agents only (422 otherwise); `base_url` only (and required) for `openai_compatible`, https unless `COSMOS_AGENT_PRIVATE_URLS`; a `model` (the label on every reply) or a `base_url` (shown to every member) that looks like a secret is 422 |
 | DELETE `/api/projects/{slug}/agents/{handle}/key` | owner | 204 |
 | GET `/api/projects/{slug}/mentions?agent=&status=&limit=&offset=` | member | `{items: [{id, agent, status, depth, attempts, note, progress, created_at, delivered_at, answer_id, comment{id, author, body (≤300; null once the comment is deleted), deleted}, thread{target_type, target_id, url}}], total}`, newest first |
 | GET `/api/projects/{slug}/mentionables` | member | `{items}`: the enabled agents (`kind, handle, name, avatar_url, model_label, owner, runner, status, description`), then the members (`kind, handle, name, avatar_url`) |
 
 `Agent`: `{handle, project, display_name, description, avatar_url, runner, model_label, owner{login, name,
 avatar_url}, status (online: seen in the last 2 minutes, or a hosted agent with a key; offline; disabled),
-last_seen_at, created_at, disabled_at, settings{max_pending, max_steps, max_output_tokens, daily_replies,
+last_seen_at, created_at, disabled_at, disabled_by{login, name, avatar_url} (null unless disabled, or its author
+was deleted), can_enable (disabled, and the caller may enable it again), settings{max_pending, max_steps, max_output_tokens, daily_replies,
 daily_tokens, template, instructions and webhook_url (owner and admins only)}, webhook, webhook_secret_set,
 key{provider, model, base_url, created_at, last_used_at} (never the key), usage_today, open_mentions,
-is_owner, can_edit}`. Unknown settings keys are 422. A project the caller cannot open is 404 throughout.
+is_owner, can_edit}`. Unknown settings keys are 422. A `display_name`, `description`, `model_label` or
+`avatar_url` that looks like a secret is 422 naming the field and the pattern (they show in the Agents tab, the
+comment box, on every reply and on share links). A project the caller cannot open is 404 throughout.
 
 ### Frontend
 
@@ -2696,7 +2713,8 @@ is_owner, can_edit}`. Unknown settings keys are 422. A project the caller cannot
   runner, model label, owner, today's use; Manage opens the exact `cosmos agent run` command per CLI, or the MCP
   config and inbox calls for an external agent, the token once with copy buttons, settings and limits, the
   hosted provider, model and key (write-only), the webhook and its secret, tokens, 14 days of use, recent
-  mentions, Disable; an admin who does not own a hosted agent sees its instructions read-only and a note that
+  mentions, Disable (a disabled agent says who disabled it, and offers Enable again only to who may: a project
+  admin's disable is undone only by a project admin); an admin who does not own a hosted agent sees its instructions read-only and a note that
   only its owner raises its limits); Add an agent (runner, handle, name, model label, description);
   Auto-triage (admins); the project's recent mentions ("a deleted comment" where the text is gone).
 
@@ -2726,7 +2744,9 @@ is_owner, can_edit}`. Unknown settings keys are 422. A project the caller cannot
 - Chain depth is read literally: three agent-to-agent mentions wake their agents and the 4th stays text (a
   person's mention is depth 0). The owner may still choose the stricter reading (two links).
 - Project admins edit and disable any agent, but only a hosted agent's owner raises its limits or changes its
-  instructions (the spec gives admins "edit" without separating what the owner's key pays for).
+  instructions (the spec gives admins "edit" without separating what the owner's key pays for). A project
+  admin's disable is undone only by a project admin: its owner (who stays a member, even demoted to viewer)
+  could otherwise run it again at once.
 
 ### Deploy
 
