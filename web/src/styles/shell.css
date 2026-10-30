@@ -584,15 +584,6 @@
   gap: var(--s-8);
 }
 
-/* the runs list and interventions: the facet rail is as wide as a section nav, so page titles start at only two
-   x positions; one column on phones, where the rails turn compact (RunsPage, InterventionsPage) */
-@media (width > 720px) {
-  .page.page-split.page-rail {
-    grid-template-columns: var(--w-nav) minmax(0, 1fr);
-    gap: var(--s-24);
-  }
-}
-
 /* the account, site admin and project settings shells: a section nav at the left of the page */
 .page.page-shell {
   display: grid;

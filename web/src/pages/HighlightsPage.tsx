@@ -162,7 +162,7 @@ export function HighlightsPage() {
   const [fresh, setFresh] = useState(0);
   const tags = useProjectTags(project, fresh);
   const [editing, setEditing] = useState<Highlight>();
-  const wide = useMediaQuery("(min-width: 861px)");
+  const wide = useMediaQuery("(width > 720px)");
   const facets = board.data?.facets;
   const vocabulary = tags.data ?? [];
   const canTag = hasRole(roleIn(me, project), "uploader");
