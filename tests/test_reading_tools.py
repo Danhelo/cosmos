@@ -7,18 +7,26 @@ rollback fixture in a second project), so the tests restore any state they chang
 
 from __future__ import annotations
 
+import logging
 import re
 from collections.abc import Iterator
+from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from typing import BinaryIO
 
 import pytest
 from conftest import _truncate, dev_login, upload
 from fastapi.testclient import TestClient
 from sqlalchemy import Engine
 
+from cosmos.api import reproduce as reproduce_api
 from cosmos.api.app import create_app
+from cosmos.api.previews import new_project_title
 from cosmos.config import Settings
+from cosmos.models import User
+from cosmos.projects import Caller
+from cosmos.storage import BlobStore
 from cosmos.worker import run_worker
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -36,13 +44,16 @@ INDEX = """<!doctype html>
 
 @dataclass
 class World:
+    ada: TestClient  # site admin
     vera: TestClient  # viewer of the first project
     olga: TestClient  # viewer of the second project only
     anon: TestClient
+    settings: Settings
     rollback: str
     inspect: str
     swarm: str
     other: str  # the rollback fixture again, in the second project
+    runner: str  # the rollback fixture again, with the runner's argv in its manifest
 
 
 @pytest.fixture(scope="module")
@@ -71,9 +82,10 @@ def world(pg_url: str, engine: Engine, tmp_path_factory: pytest.TempPathFactory)
     inspect = upload(uli, FIXTURES / "inspect", {})
     swarm = upload(uli, next((FIXTURES / "swarm").glob("*.eval")), {})
     other = upload(ada, FIXTURES / "rollback", {"project": "other", "name": "secret other run"})
-    assert run_worker(settings, once=True) == 4
+    runner = upload(uli, FIXTURES / "rollback", {"sha": "6560a1f", "argv": ["--mock", "--scenario", "all"]})
+    assert run_worker(settings, once=True) == 5
     try:
-        yield World(vera, olga, anon, rollback, inspect, swarm, other)
+        yield World(ada, vera, olga, anon, settings, rollback, inspect, swarm, other, runner)
     finally:
         for client in (ada, uli, vera, olga, anon):
             client.close()
@@ -131,12 +143,24 @@ def test_range_comments(world: World):
             (f"{l1}:branch-9:2-4", 404),
             ("999999:branch-0:1-2", 404),
             ("x:branch-0:1-2", 400),
+            # what the web app cannot show is refused: seqs of at most nine ASCII digits
+            (f"{l1}:branch-1:0-{'9' * 200}", 400),
+            (f"{l1}:branch-1:1-1234567890", 400),
+            (f"{l1}:branch-1:1-\u00b2", 400),
+            (f"{l1}:branch-1:\u0661-2", 400),
+            ("\u00b2:branch-1:1-2", 400),
         ]
         for target_id, status in bad:
             response = world.vera.post(
                 "/api/comments", json={"target_type": "range", "target_id": target_id, "body": "x"}
             )
             assert response.status_code == status, (target_id, response.text)
+        for target_id in (f"{l1}:branch-1:\u00b2", f"{l1}:branch-1:1234567890"):
+            response = world.vera.post(
+                "/api/comments", json={"target_type": "message", "target_id": target_id, "body": "x"}
+            )
+            assert response.status_code == 400, (target_id, response.text)
+        assert get(world.vera, "/api/comments", sample=l1)["items"] == listed
         # a range in a project the caller cannot open is a 404, as for every comment target
         theirs = sample_of(world, world.rollback, condition="l1")
         assert (
@@ -232,6 +256,9 @@ def test_compare_errors_and_access(world: World):
         ({"a": str(l1), "b": "999999"}, 404),
         ({"a": str(l1), "b": str(l1), "kind": "agent"}, 422),
         ({"a": str(l1), "b": str(l1), "kind": "trace"}, 422),
+        ({"a": "\u00b2", "b": str(l1)}, 422),  # a digit to isdigit(), not to int()
+        ({"a": str(l1), "b": "\u0661:branch-0"}, 422),
+        ({"a": "9" * 5000, "b": str(l1)}, 422),  # more digits than int() reads
         ({"a": str(l1), "b": str(other)}, 404),  # a sample of a project vera cannot open
     ]
     for params, status in cases:
@@ -271,6 +298,103 @@ def test_reproduce_commands(world: World):
     )
     # twice: the second answer comes from the cached eval spec
     assert get(world.vera, f"/api/samples/{add}/reproduce") == one
+
+
+class CountingStore:
+    """The app's blob store, counting what is opened, or failing with `error`."""
+
+    def __init__(self, store: BlobStore) -> None:
+        self.store, self.opened, self.error = store, 0, None
+
+    def open(self, key: str) -> AbstractContextManager[BinaryIO]:
+        self.opened += 1
+        if self.error is not None:
+            raise self.error
+        return self.store.open(key)
+
+    def __getattr__(self, name: str):
+        return getattr(self.store, name)
+
+
+@contextmanager
+def counting_store(world: World) -> Iterator[CountingStore]:
+    """Count the app's blob reads, with nothing kept from earlier reads of log headers."""
+    app = world.vera.app
+    real = app.state.blob_store
+    app.state.blob_store = counting = CountingStore(real)
+    reproduce_api._specs.clear()
+    try:
+        yield counting
+    finally:
+        app.state.blob_store = real
+        reproduce_api._specs.clear()
+
+
+def test_reproduce_reads_no_log_when_the_manifest_has_argv(world: World):
+    with counting_store(world) as store:
+        whole = get(world.vera, f"/api/runs/{world.runner}/reproduce")
+        assert whole["lines"] == [
+            "git checkout 6560a1f",
+            "uv run python -m experiments.run --mock --scenario all",
+        ]
+        l1 = sample_of(world, world.runner, condition="l1")["id"]
+        assert get(world.vera, f"/api/samples/{l1}/reproduce")["lines"][-1] == (
+            "uv run python -m experiments.run --mock --scenario release_team --conditions l1 --epochs 1"
+        )
+        assert store.opened == 0
+        get(world.vera, f"/api/runs/{world.rollback}/reproduce")  # no argv: its logs decide
+        assert store.opened == 3
+
+
+def test_reproduce_answers_when_the_store_fails(
+    world: World, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+):
+    add = sample_of(world, world.inspect, sample_id="add", condition="beta")["id"]
+    clock = [1000.0]
+    monkeypatch.setattr(reproduce_api, "_now", lambda: clock[0])
+    with counting_store(world) as store, caplog.at_level(logging.WARNING, "cosmos.api.reproduce"):
+        store.error = RuntimeError("the bucket is down")  # no OSError, as botocore's ClientError
+        out = get(world.vera, f"/api/runs/{world.inspect}/reproduce")
+        assert out["lines"] == [] and store.opened == 4
+        assert (
+            "4 of the run's logs could not be read just now, so their evals are left out: open Reproduce again "
+            "for them."
+        ) in out["notes"]
+        one = get(world.vera, f"/api/samples/{add}/reproduce")
+        assert one["lines"] == [] and "could not be read" in one["notes"][0]
+        assert "the bucket is down" in caplog.text
+        # a failure is kept for a while: the store is not asked again at once
+        get(world.vera, f"/api/runs/{world.inspect}/reproduce")
+        assert store.opened == 4
+        store.error = None
+        clock[0] += reproduce_api.RETRY_SECONDS
+        assert get(world.vera, f"/api/runs/{world.inspect}/reproduce")["lines"][0] == "git checkout 20dce5e"
+        assert store.opened == 8
+        # what was read is kept for good
+        clock[0] += 10 * reproduce_api.RETRY_SECONDS
+        assert get(world.vera, f"/api/samples/{add}/reproduce")["lines"][0] == "git checkout 20dce5e"
+        assert store.opened == 8
+
+
+def test_reproduce_stops_reading_logs_when_out_of_time(world: World, monkeypatch: pytest.MonkeyPatch):
+    clock = [1000.0]
+
+    def tick() -> float:
+        clock[0] += 1.0
+        return clock[0]
+
+    monkeypatch.setattr(reproduce_api, "_now", tick)
+    monkeypatch.setattr(reproduce_api, "READ_SECONDS", 2.5)
+    with counting_store(world) as store:
+        first = get(world.vera, f"/api/runs/{world.inspect}/reproduce")
+        assert store.opened == 2 and len(first["lines"]) == 3
+        assert any(
+            note.startswith("2 of the run's logs could not be read just now") for note in first["notes"]
+        )
+        # the next request goes on from what was kept
+        second = get(world.vera, f"/api/runs/{world.inspect}/reproduce")
+        assert store.opened == 4 and len(second["lines"]) == 5
+        assert not any("could not be read" in note for note in second["notes"])
 
 
 def test_reproduce_access(world: World):
@@ -315,7 +439,7 @@ def test_logged_out_link_previews_say_only_cosmos_run(world: World):
     assert "rollback" not in page and "release_team" not in page
 
 
-def test_logged_in_browsers_get_the_page_title(world: World):
+def test_logged_in_browsers_get_the_page_title(world: World, caplog: pytest.LogCaptureFixture):
     l1 = sample_of(world, world.rollback, condition="l1")["id"]
     plain = sample_of(world, world.rollback, condition="plain")["id"]
     title, og = head(world.vera, f"/runs/{world.rollback}")
@@ -333,6 +457,27 @@ def test_logged_in_browsers_get_the_page_title(world: World):
     assert head(world.vera, "/p/default/settings/members")[0] == "Settings · default · cosmos"
     assert head(world.vera, "/")[0] == "Projects · cosmos"
     assert head(world.vera, "/settings/tokens")[0] == "API tokens · cosmos"
+    # /projects/new as the web app titles it for each caller
+    assert head(world.vera, "/projects/new")[0] == "Request a project · cosmos"
+    assert head(world.ada, "/projects/new")[0] == "New project · cosmos"
+    assert head(world.anon, "/projects/new")[0] == "cosmos"
+    member = Caller(user=User(login="mo"), site_admin=False, opened={})
+    admin = Caller(user=User(login="sa"), site_admin=True, opened={})
+    for mode, wanted in (
+        ("approval", "Request a project"),
+        ("admin", "Request a project"),
+        ("open", "Create a project"),
+    ):
+        settings = world.settings.model_copy(update={"project_creation": mode})
+        assert (
+            new_project_title(member, settings) == wanted
+            and new_project_title(admin, settings) == "New project"
+        )
+    # an id that is a digit only to isdigit() is no sample, and titles quietly
+    with caplog.at_level(logging.ERROR, "cosmos.api.previews"):
+        assert head(world.vera, "/samples/\u00b2")[0] == "cosmos run"
+        assert head(world.vera, f"/compare?a=\u00b2&b={l1}")[0] == "Compare · cosmos"
+    assert "could not title" not in caplog.text
     # what the caller cannot open is titled as for someone logged out
     assert head(world.vera, f"/runs/{world.other}")[0] == "cosmos run"
     assert head(world.vera, "/p/other")[0] == "cosmos"

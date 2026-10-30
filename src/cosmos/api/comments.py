@@ -17,7 +17,7 @@ from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session, joinedload
 
 from cosmos.api.deps import CallerDep, DbSession
-from cosmos.api.shapes import comment_json, get_branch, get_run, get_sample
+from cosmos.api.shapes import SEQ, comment_json, get_branch, get_run, get_sample, parse_sample_id
 from cosmos.auth import utcnow
 from cosmos.models import Comment, Project, Run
 from cosmos.projects import Caller
@@ -46,9 +46,10 @@ class CommentEdit(BaseModel):
 
 
 def _sample_id(value: str) -> int:
-    if not value.isdigit():
+    sample_id = parse_sample_id(value)
+    if sample_id is None:
         raise HTTPException(400, f"invalid sample id {value!r}")
-    return int(value)
+    return sample_id
 
 
 def resolve_target(db: Session, target_type: str, target_id: str, caller: Caller) -> tuple[str, Run]:
@@ -69,7 +70,7 @@ def resolve_target(db: Session, target_type: str, target_id: str, caller: Caller
     if target_type == "range":
         low, high = _range(parts[2])
         return f"{sample.id}:{branch.branch_key}:{low}-{high}", run
-    if not parts[2].isdigit():
+    if not SEQ.fullmatch(parts[2]):
         raise HTTPException(400, f"invalid message seq {parts[2]!r}")
     return f"{sample.id}:{branch.branch_key}:{int(parts[2])}", run
 
@@ -77,8 +78,10 @@ def resolve_target(db: Session, target_type: str, target_id: str, caller: Caller
 def _range(value: str) -> tuple[int, int]:
     """`from-to` as two message seqs, lowest first (`18-12` is the same range as `12-18`)."""
     low, dash, high = value.partition("-")
-    if not dash or not low.isdigit() or not high.isdigit():
-        raise HTTPException(400, f"invalid message range {value!r}: use <from>-<to>, e.g. 12-18")
+    if not dash or not SEQ.fullmatch(low) or not SEQ.fullmatch(high):
+        raise HTTPException(
+            400, f"invalid message range {value!r}: use <from>-<to> (at most nine digits each), e.g. 12-18"
+        )
     return min(int(low), int(high)), max(int(low), int(high))
 
 

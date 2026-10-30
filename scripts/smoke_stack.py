@@ -1285,6 +1285,8 @@ def check_reading_tools(
         (f"{l1}:branch-1:a-b", 400),
         (f"{l1}:branch-9:1-2", 404),
         ("999999:branch-0:1-2", 404),
+        (f"{l1}:branch-1:1-1234567890", 400),  # more digits than the web app reads
+        (f"{l1}:branch-1:1-\u00b2", 400),  # a digit to isdigit(), not to int()
     ):
         r = viewer.post("/api/comments", json={"target_type": "range", "target_id": target_id, "body": "x"})
         smoke.status(r, status, f"range comment on {target_id!r}")
@@ -1357,8 +1359,11 @@ def check_reading_tools(
         ({"a": str(l1), "b": str(l1), "kind": "trace"}, 422),
         ({"a": str(l1), "b": f"{l1}:branch-7"}, 404),
         ({"a": str(l1), "b": "999999"}, 404),
+        ({"a": "\u00b2", "b": str(l1)}, 422),
+        ({"a": "9" * 5000, "b": str(l1)}, 422),
     ):
-        smoke.status(admin.get(compare, params=params), status, f"GET /api/compare/samples {params}")
+        label = {k: v if len(v) < 20 else f"{v[:8]}…" for k, v in params.items()}
+        smoke.status(admin.get(compare, params=params), status, f"GET /api/compare/samples {label}")
     smoke.status(anon.get(compare, params={"a": str(l1), "b": str(l1)}), 401, "compare without auth")
 
     # reproduce
@@ -1428,11 +1433,18 @@ def check_reading_tools(
         (f"/p/{first}", f"Runs · {name}"),
         (f"/p/{first}/interventions", f"Interventions · {name}"),
         ("/settings/tokens", "API tokens"),
+        ("/projects/new", "New project"),  # as the web app titles it for a site admin
     ):
         title, og = head_of(admin.get(path))
         smoke.check(
             title == f"{want} · cosmos" and og.get("og:title") == want, f"logged in, {path} is titled", title
         )
+    viewer_title = head_of(viewer.get("/projects/new"))[0]
+    smoke.check(
+        viewer_title in ("Request a project · cosmos", "Create a project · cosmos"),
+        "logged in, /projects/new is titled for someone who is not a site admin",
+        viewer_title,
+    )
     smoke.status(anon.get("/index.html"), 200, "GET /index.html")
     smoke.check(
         head_of(anon.get("/index.html"))[0] == "cosmos", "index.html is served through the SPA fallback"

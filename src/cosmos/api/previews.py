@@ -16,7 +16,7 @@ from collections.abc import Mapping
 from fastapi import HTTPException, Request
 from sqlalchemy.orm import Session
 
-from cosmos.api.shapes import get_run, get_sample
+from cosmos.api.shapes import get_run, get_sample, parse_sample_id
 from cosmos.auth import optional_auth
 from cosmos.config import Settings
 from cosmos.models import Sample
@@ -29,7 +29,6 @@ RUN_PAGES = re.compile(r"^/(runs|samples|compare)(/|$)")
 """Pages about a run: logged out, they are all "cosmos run"."""
 STATIC_TITLES = {
     "/": "Projects",
-    "/projects/new": "Request a project",
     "/settings/tokens": "API tokens",
     "/admin": "Admin",
     "/admin/projects": "Admin · Projects",
@@ -46,7 +45,17 @@ def generic_title(path: str) -> str:
     return f"{SITE} run" if RUN_PAGES.match(path) else SITE
 
 
-def page_title(db: Session, caller: Caller, path: str, query: Mapping[str, str]) -> str | None:
+def new_project_title(caller: Caller, settings: Settings) -> str:
+    """`/projects/new` as the web app titles it (`RequestProjectPage`): a site admin creates the project, and
+    so does anyone when `COSMOS_PROJECT_CREATION=open`; everyone else asks for one."""
+    if caller.site_admin:
+        return "New project"
+    return "Create a project" if settings.project_creation == "open" else "Request a project"
+
+
+def page_title(
+    db: Session, caller: Caller, settings: Settings, path: str, query: Mapping[str, str]
+) -> str | None:
     """The page's own title for `caller` (without the " · cosmos" suffix), or None when it has none or the
     caller cannot open what it shows."""
     parts = [p for p in path.split("/") if p]
@@ -54,8 +63,8 @@ def page_title(db: Session, caller: Caller, path: str, query: Mapping[str, str])
         if len(parts) == 2 and parts[0] == "runs":
             run = get_run(db, parts[1], caller)
             return run.name or f"Run {run.slug}"
-        if len(parts) == 2 and parts[0] == "samples" and parts[1].isdigit():
-            return sample_title(get_sample(db, int(parts[1]), caller)[0])
+        if len(parts) == 2 and parts[0] == "samples" and (sample_id := parse_sample_id(parts[1])) is not None:
+            return sample_title(get_sample(db, sample_id, caller)[0])
         if parts == ["compare"]:
             sides = [_compare_side(db, caller, query.get(name, "")) for name in ("a", "b")]
             return " vs ".join(sides) if all(sides) else "Compare"
@@ -69,14 +78,16 @@ def page_title(db: Session, caller: Caller, path: str, query: Mapping[str, str])
         if page == "Search" and query.get("q", "").strip():
             return f"Search: {query['q'].strip()}"
         return f"{page} · {opened.project.name}"
+    if parts == ["projects", "new"]:
+        return new_project_title(caller, settings)
     return STATIC_TITLES.get("/" + "/".join(parts))
 
 
 def _compare_side(db: Session, caller: Caller, ref: str) -> str | None:
-    sample_part = ref.partition(":")[0]
-    if not sample_part.isdigit():
+    sample_id = parse_sample_id(ref.strip().partition(":")[0])
+    if sample_id is None:
         return None
-    return sample_title(get_sample(db, int(sample_part), caller)[0])
+    return sample_title(get_sample(db, sample_id, caller)[0])
 
 
 def caller_of(request: Request, db: Session, settings: Settings) -> Caller | None:
@@ -100,7 +111,7 @@ def head_tags(request: Request, settings: Settings) -> str:
         with request.app.state.sessionmaker() as db:
             caller = caller_of(request, db, settings)
             if caller is not None:
-                title = page_title(db, caller, path, request.query_params)
+                title = page_title(db, caller, settings, path, request.query_params)
     except Exception:  # a preview never breaks the page itself
         log.exception("could not title %s", path)
     og_title = title or generic_title(path)

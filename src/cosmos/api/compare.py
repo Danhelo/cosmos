@@ -23,6 +23,7 @@ from cosmos.api.shapes import (
     intervention_counts,
     intervention_json,
     message_json,
+    parse_sample_id,
     sample_summary,
 )
 from cosmos.models import Branch, Intervention, Message, Run, Sample
@@ -58,9 +59,10 @@ def history_ops(branches: dict[str, Branch], key: str, live_ops: list[Interventi
 def _side(db: Session, caller: Caller, name: str, ref: str) -> tuple[Sample, Run, dict[str, Branch], Branch]:
     """The sample and branch `ref` names (`<sample id>[:<branch key>]`)."""
     sample_part, _, branch_part = ref.strip().partition(":")
-    if not sample_part.isdigit():
-        raise HTTPException(422, f"{name} must look like {REF_SHAPE}, not {ref!r}")
-    sample, run = get_sample(db, int(sample_part), caller)
+    sample_id = parse_sample_id(sample_part)
+    if sample_id is None:
+        raise HTTPException(422, f"{name} must look like {REF_SHAPE}, not {ref[:80]!r}")
+    sample, run = get_sample(db, sample_id, caller)
     rows = list(db.scalars(select(Branch).where(Branch.sample_id == sample.id)))
     branches = {b.branch_key: b for b in rows}
     branch = branches.get(branch_part) if branch_part else default_branch(rows)
