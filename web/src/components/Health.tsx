@@ -46,7 +46,11 @@ export function ConclusionBadge({ conclusion, large }: { conclusion: Conclusion;
   return <HealthBadge level={conclusionLevel(conclusion)} label={CONCLUSION_LABEL[conclusion]} title={hint} large={large} />;
 }
 
-/** How many samples are clean, notice and dirty, as one stacked bar (`compact`: 64px, for table rows). */
+/**
+ * How many samples are clean, notice and dirty, as one stacked bar. It stretches to its container (in a row,
+ * the room its neighbours leave, at least 64px); `wide` spans the container at 8px high (a panel's bar);
+ * `compact` is 64px (table rows).
+ */
 export function HealthBar({ counts, wide, compact }: { counts: LevelCounts; wide?: boolean; compact?: boolean }) {
   const total = counts.clean + counts.notice + counts.dirty;
   const text = levelCountsText(counts);

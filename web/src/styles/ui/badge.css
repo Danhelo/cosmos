@@ -398,24 +398,33 @@
   line-height: var(--lh-13);
 }
 
-/* how many samples are clean, notice and dirty, as one bar: it fills its container; compact is 64px */
+/* how many samples are clean, notice and dirty, as one bar. By default it stretches to its container: in a
+   row it takes the room its neighbours leave (at least 64px), elsewhere the whole width; in a column its flex
+   basis would be its height, so the height is capped. wide spans the container and is 8px high (a panel's
+   bar); compact is 64px. */
 .health-bar {
   display: inline-flex;
-  flex-shrink: 0;
+  flex: 1 1 64px;
   gap: 1px;
-  width: 64px;
+  width: 100%;
+  min-width: 64px;
   height: 6px;
+  min-height: 6px;
+  max-height: 6px;
   border-radius: var(--r-full);
   overflow: hidden;
   background: var(--surface-3);
   vertical-align: middle;
 }
 .health-bar-wide {
-  width: 100%;
-  max-width: 560px;
+  display: flex;
+  flex: 1 1 100%;
   height: 8px;
+  min-height: 8px;
+  max-height: 8px;
 }
 .health-bar-compact {
+  flex: none;
   width: 64px;
 }
 .health-seg {
