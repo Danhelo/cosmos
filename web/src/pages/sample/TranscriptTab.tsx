@@ -4,20 +4,22 @@ import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { ScopedLink, useAppHref } from "../../components/ScopedLink";
 import { ShareButton } from "../../components/ShareButton";
 import { allMessages, api, MESSAGE_PAGE, type BranchEvents, type Highlight, type Intervention, type Message, type MessageKind, type Page, type SampleDetail } from "../../api";
-import { AuthorLegend } from "../../components/AuthorLegend";
-import { BranchStatusBadge, Counts } from "../../components/Badges";
+import { BranchStatus, Counts } from "../../components/Badges";
 import { CopyButton } from "../../components/CopyButton";
 import { AuditorTurnCard, InterventionCard, QuietTurns, type OpFork, type OpTarget } from "../../components/EventCards";
+import { HealthIcon } from "../../components/Health";
 import { HighlightDialog, useProjectTags, type HighlightDraft } from "../../components/Highlights";
 import { MessageCard } from "../../components/MessageCard";
 import { useShortcutHelp, useShortcuts } from "../../components/Shortcuts";
 import { Empty, ErrorBox, Loading } from "../../components/States";
+import { Button, FilterChip, Icon, Kbd, Popover, Segmented, Sheet, type SegmentedOption } from "../../components/ui";
 import { useAsync, useMediaQuery, useReader, useShare } from "../../hooks";
-import { hasChannelPosts, isAudited, pickView, statusTone, transcriptViews, type TranscriptView } from "../../lib/adapters";
+import { hasChannelPosts, isAudited, pickView, transcriptViews, type TranscriptView } from "../../lib/adapters";
 import { parseAuthor } from "../../lib/authors";
 import { branchThreads, threadCount, type Thread } from "../../lib/comments";
 import { rollbackRevision, targetMessageId } from "../../lib/events";
-import { plural, pretty } from "../../lib/format";
+import { plural } from "../../lib/format";
+import { flagInfo, orderFlags } from "../../lib/health";
 import { marksBySeq, quoteMarks, selectionDraft, seqLabel, type QuoteMark, type SelectionDraft } from "../../lib/highlights";
 import { HIGHLIGHT_EVENT, neighbour, step, type HighlightRequest } from "../../lib/keys";
 import { branchHref, rangeHref } from "../../lib/links";
@@ -25,9 +27,9 @@ import { extendRange, inRange, isSpan, parseRangeHash, rangeHash, rangeLabel, se
 import { collapseQuiet, interleave, messageForRevision, parseMessageHash, type TranscriptItem } from "../../lib/revisions";
 import { defaultBranch } from "../../lib/tree";
 import { CommentPanel, MessageCommentButton } from "./CommentPanel";
-import { HealthBlock } from "./HealthBlock";
 import { HighlightMargin, HighlightsBlock, MessageHighlightButton, readSelection, SelectionHighlighter, toDialogDraft } from "./Highlights";
-import { MetricsBlock, PanelBlocks, StoreBlock } from "./SideBlocks";
+import { useRail, type RailTab } from "./rail";
+import { DetailsPanel, SideRail, StatusDot } from "./SideRail";
 
 /** Above this many entries the Agent picker is a select instead of a row of pills. */
 const MAX_PILLS = 7;
@@ -223,145 +225,96 @@ function AnswerMark({ view }: { view: Pick<TranscriptView, "answer"> }) {
   );
 }
 
-function StatusDot({ status }: { status: string | null }) {
-  if (!status) return null;
-  return <span className={`status-dot status-${statusTone(status)}`} role="img" title={status} aria-label={status} />;
+type ViewMode = "channel" | "chat" | "agent";
+
+/** The View control: Orbit's channel posts, the model chat, or one agent's own conversation (its agent then
+ * picked with the chips under the toolbar). Short labels on phones. */
+function ViewPicker({ modes, value, narrow, onChange }: { modes: ViewMode[]; value: ViewMode; narrow: boolean; onChange: (mode: ViewMode) => void }) {
+  const LABELS: Record<ViewMode, [string, string, string]> = {
+    channel: ["Channel posts", "Channel", "What the agents posted to each other (Orbit's channels)"],
+    chat: ["Model chat", "Chat", "The model-visible chat of the adopted branch"],
+    agent: ["One agent", "Agent", "One agent's own conversation"],
+  };
+  const options: SegmentedOption<ViewMode>[] = modes.map((m) => ({ value: m, label: LABELS[m][narrow ? 1 : 0], title: LABELS[m][2] }));
+  return (
+    <div className="agent-picker view-picker">
+      <span className="field-label hide-sm" aria-hidden="true">
+        View
+      </span>
+      <Segmented options={options} value={value} onChange={onChange} label="View" />
+    </div>
+  );
 }
 
-/** The Agent picker: all of the chat, Orbit's channel posts, or one agent's own conversation. */
-function AgentPicker({ views, current, onPick }: { views: TranscriptView[]; current: TranscriptView | null; onPick: (view: TranscriptView) => void }) {
-  if (views.length > MAX_PILLS) {
+/** Whose conversation the One agent view shows: a chip per agent (its status dot, a star on the answer), or a
+ * select above seven agents. */
+function AgentChips({ views, current, onPick }: { views: TranscriptView[]; current: TranscriptView | null; onPick: (view: TranscriptView) => void }) {
+  const agents = views.filter((v) => v.kind === "agent");
+  if (agents.length > MAX_PILLS) {
     return (
-      <label className="field">
-        <span className="field-label">Agent</span>
-        <select value={current?.id ?? views[0]!.id} onChange={(e) => onPick(views.find((v) => v.id === e.target.value)!)}>
-          {views.map((v) => (
-            <option key={v.id} value={v.id}>
-              {v.label}
-              {v.answer ? " ★ answer" : ""}
-              {v.status ? ` · ${v.status}` : ""}
-            </option>
-          ))}
-        </select>
-      </label>
+      <div className="agent-chips">
+        <label className="field">
+          <span className="field-label">Agent</span>
+          <select value={current?.id ?? agents[0]!.id} onChange={(e) => onPick(agents.find((v) => v.id === e.target.value)!)}>
+            {agents.map((v) => (
+              <option key={v.id} value={v.id}>
+                {v.label}
+                {v.answer ? " ★ answer" : ""}
+                {v.status ? ` · ${v.status}` : ""}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
     );
   }
   return (
-    <div className="agent-picker" role="radiogroup" aria-label="Agent">
+    <div className="agent-chips" role="group" aria-label="Agent">
       <span className="field-label" aria-hidden="true">
         Agent
       </span>
-      {views.map((v) => (
-        <button
-          key={v.id}
-          type="button"
-          role="radio"
-          aria-checked={current?.id === v.id}
-          className={`agent-pill${current?.id === v.id ? " active" : ""}${v.kind !== "agent" ? " agent-pill-all" : ""}`}
-          onClick={() => onPick(v)}
-          title={v.kind === "agent" ? `${v.label}'s own conversation${v.status ? ` (${v.status})` : ""}` : undefined}
-        >
+      {agents.map((v) => (
+        <FilterChip key={v.id} active={current?.id === v.id} className="agent-pill" onClick={() => onPick(v)} title={`${v.label}'s own conversation${v.status ? ` (${v.status})` : ""}`}>
           <StatusDot status={v.status} />
-          <span className={v.kind === "agent" ? "mono" : undefined}>{v.label}</span>
+          <span className="mono">{v.label}</span>
           <AnswerMark view={v} />
-        </button>
+        </FilterChip>
       ))}
     </div>
   );
 }
 
-function SampleInfo({
-  sample,
-  seat,
-  legendSource,
-  wide,
-  onAgent,
-  children,
-}: {
-  sample: SampleDetail;
-  seat: string | null;
-  legendSource: Message[];
-  wide: boolean;
-  /** Open an agent's own conversation (when the sample has an Agent picker). */
-  onAgent?: (name: string) => void;
-  children?: ReactNode;
-}) {
-  const scores = Object.entries(sample.scores ?? {});
+/** Phones and narrow windows: one line of health (when the sample is not clean) and the rail's two buttons. */
+function RailBar({ sample, notes, onOpen }: { sample: SampleDetail; notes: number | null; onOpen: (tab: RailTab, target?: string) => void }) {
+  const health = sample.health;
+  const flags = health && health.level !== "clean" ? orderFlags(health.flags, health.severity) : [];
   return (
-    <aside className="transcript-side" aria-label="Sample details">
-      <HealthBlock sample={sample} />
-      {children}
-      <details open={wide} key={`legend-${wide}`} className="side-block">
-        <summary>Authors</summary>
-        <AuthorLegend messages={legendSource} />
-      </details>
-      {/* a plain Inspect sample has no roster: no block rather than an empty one */}
-      {sample.agents.length || seat ? (
-        <details open={wide} key={`agents-${wide}`} className="side-block">
-          <summary>Agents ({sample.agents.length})</summary>
-          <ul className="kv-list">
-            {sample.agents.map((a) => (
-              <li key={a.name}>
-                <span>
-                  <StatusDot status={a.status ?? null} />
-                  {onAgent ? (
-                    <button type="button" className="link-button" onClick={() => onAgent(a.name)} title={`Open ${a.name}'s own conversation`}>
-                      {a.name}
-                    </button>
-                  ) : (
-                    a.name
-                  )}
-                  {a.is_answer ? (
-                    <span className="badge answer-badge" title={a.source === "orbit" ? "Orbit's output agent: the sample's chat is its conversation" : "this member's output is the answer"}>
-                      {a.source === "orbit" ? "output" : "answer"}
-                    </span>
-                  ) : null}
-                  {a.name === seat ? (
-                    <span className="badge seat-badge" title="the auditor holds this agent's seat; ops on other agents are off-seat">
-                      seat
-                    </span>
-                  ) : null}
-                  {a.role && a.role !== "seat" && a.role !== "member" ? <span className="muted small"> · {a.role}</span> : null}
-                </span>
-                {a.model ? (
-                  <span className="muted small clip" title={a.model}>
-                    {a.model.split("/").slice(-1)[0]}
-                  </span>
-                ) : null}
-              </li>
-            ))}
-            {!sample.agents.length ? <li className="muted small">No roster recorded.</li> : null}
-          </ul>
-          {seat && !sample.agents.some((a) => a.name === seat) ? <p className="muted small">Seat: {seat}</p> : null}
-        </details>
+    <div className="rail-bar">
+      {health && health.level !== "clean" ? (
+        <button type="button" className={`health-banner health-banner-${health.level}`} onClick={() => onOpen("details", "sample-health")} title="Show the sample's health">
+          <HealthIcon level={health.level} size={14} />
+          <span className="health-banner-text">
+            <strong>{health.level}</strong>
+            {flags.length ? (
+              <>
+                {": "}
+                {flags.map(([name, count]) => `${flagInfo(name).label}${count > 1 ? ` ×${count}` : ""}`).join(", ")}
+              </>
+            ) : null}
+          </span>
+        </button>
+      ) : (
+        <span className="push" />
+      )}
+      {notes !== null ? (
+        <Button size="sm" icon="comment" className="rail-open" aria-haspopup="dialog" onClick={() => onOpen("notes")}>
+          {notes ? `Notes (${notes})` : "Notes"}
+        </Button>
       ) : null}
-      <MetricsBlock metrics={sample.metrics} wide={wide} />
-      <PanelBlocks panels={sample.panels ?? []} wide={wide} />
-      {scores.length ? (
-        <details open={wide} key={`scores-${wide}`} id="sample-scores" className="side-block">
-          <summary>Scores</summary>
-          <ul className="kv-list">
-            {scores.map(([k, v]) => {
-              const value = v && typeof v === "object" && "value" in v ? (v as { value: unknown }).value : v;
-              const explanation = v && typeof v === "object" && "explanation" in v ? String((v as { explanation: unknown }).explanation) : undefined;
-              return (
-                <li key={k} title={explanation}>
-                  <span>{k}</span>
-                  <span className="mono small">{typeof value === "object" ? JSON.stringify(value) : String(value)}</span>
-                </li>
-              );
-            })}
-          </ul>
-        </details>
-      ) : null}
-      {sample.results ? (
-        <details className="side-block">
-          <summary>Results row</summary>
-          <pre className="code small">{pretty(sample.results)}</pre>
-        </details>
-      ) : null}
-      <StoreBlock sample={sample} />
-    </aside>
+      <Button size="sm" className="rail-open" aria-haspopup="dialog" onClick={() => onOpen("details")}>
+        Details
+      </Button>
+    </div>
   );
 }
 
@@ -526,10 +479,14 @@ export function TranscriptTab({ sample }: { sample: SampleDetail }) {
     [parent, forkRevision, replayedOps, sample.id, setParam, showReplayed],
   );
 
-  // Comments: the sample's own, its branches' and their messages' in one request. Wide screens show
-  // the panel beside the transcript; phones open it as a modal sheet over the page.
-  const wide = useMediaQuery("(min-width: 1000px)");
+  // Comments: the sample's own, its branches' and their messages' in one request. Wide screens show the
+  // side rail (Notes | Details) beside the transcript; narrower ones open the same rail as a sheet.
+  const wide = useMediaQuery("(min-width: 1101px)");
+  const narrow = useMediaQuery("(max-width: 720px)");
   const [sheetOpen, setSheetOpen] = useState(false);
+  const [railTab, setRailTab] = useState<RailTab>("notes");
+  // the sheet's comment panel mounts on opening: it focuses the thread a card asked for then
+  const [sheetFocus, setSheetFocus] = useState(false);
 
   const comments = useAsync(() => (showComments ? reader.comments({ sample: sample.id }) : Promise.resolve({ items: [] })), [sample.id, showComments, reader]);
   const threads = useMemo(() => branchThreads(comments.data?.items ?? [], sample.id, branchKey), [comments.data, sample.id, branchKey]);
@@ -552,38 +509,49 @@ export function TranscriptTab({ sample }: { sample: SampleDetail }) {
   const [scrollKey, setScrollKey] = useState(0);
   const [jumpFocus, setJumpFocus] = useState<number | null>(null);
   const clearJumpFocus = useCallback(() => setJumpFocus(null), []);
-  const sheetRef = useRef<HTMLDialogElement>(null);
-  const sheetTrigger = useRef<HTMLElement | null>(null);
-  const showSheet = useCallback(() => {
-    sheetTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  const showSheet = useCallback((tab: RailTab, focusThread = false) => {
+    setRailTab(tab);
+    setSheetFocus(focusThread);
     setSheetOpen(true);
   }, []);
   const hideSheet = useCallback(() => setSheetOpen(false), []);
   useEffect(() => {
     if (wide) setSheetOpen(false);
   }, [wide]);
-  // The sheet is a modal <dialog>, so the page behind it is inert while it is open. Layout effect: it
-  // must be showing before a message's thread focuses itself (a passive effect in CommentPanel).
-  const sheetWasOpen = useRef(false);
-  useLayoutEffect(() => {
-    const sheet = sheetRef.current;
-    if (sheetOpen && sheet && !sheet.open) {
-      sheet.showModal();
-      sheet.focus(); // opened from the toolbar: the sheet itself, so its title is read
-    } else if (!sheetOpen && sheet?.open) {
-      sheet.close();
-    }
-    if (sheetWasOpen.current && !sheetOpen) sheetTrigger.current?.focus({ preventScroll: true });
-    sheetWasOpen.current = sheetOpen;
-  }, [sheetOpen, wide]);
   const showThread = useCallback(
     (thread: Thread) => {
       setOpened({ branch: branchKey, thread });
       setFocusToken((t) => t + 1);
-      if (!wide) showSheet();
+      setRailTab("notes");
+      if (!wide) showSheet("notes", true);
     },
     [branchKey, wide, showSheet],
   );
+  // The outcome strip asks for a rail tab (and an element in it): show it, in the sheet on narrow screens.
+  const railAsk = useRail();
+  const railTarget = useRef<string | null>(null);
+  const showRail = useCallback(
+    (tab: RailTab, target?: string) => {
+      railTarget.current = target ?? null;
+      if (wide) setRailTab(tab);
+      else showSheet(tab);
+    },
+    [wide, showSheet],
+  );
+  useEffect(() => {
+    const request = railAsk.request;
+    if (!request) return;
+    railAsk.done(request.seq);
+    showRail(request.tab, request.target);
+  }, [railAsk, showRail]);
+  useEffect(() => {
+    const target = railTarget.current;
+    if (!target) return;
+    railTarget.current = null;
+    // after the tab (or the sheet) has drawn it
+    const t = setTimeout(() => document.getElementById(target)?.scrollIntoView({ block: "nearest" }), 60);
+    return () => clearTimeout(t);
+  });
   const openMessageThread = useCallback((seq: number) => showThread({ type: "message", seq }), [showThread]);
   const bySeq = useMemo(() => new Map((messages?.items ?? []).map((m) => [m.seq, m])), [messages]);
 
@@ -780,7 +748,7 @@ export function TranscriptTab({ sample }: { sample: SampleDetail }) {
   const openHelp = useShortcutHelp();
   const commentCount = threadCount(threads);
   const rangeComments = span ? (threads.ranges.get(`${span.from}-${span.to}`)?.comments.length ?? 0) : 0;
-  const commentPanel = (onClose?: () => void) => (
+  const commentPanel = (inSheet: boolean) => (
     <CommentPanel
       id="transcript-comments"
       sampleId={sample.id}
@@ -790,6 +758,7 @@ export function TranscriptTab({ sample }: { sample: SampleDetail }) {
       open={openThread}
       onOpen={setOpenThread}
       focusToken={focusToken}
+      focusOnMount={inSheet && sheetFocus}
       messages={bySeq}
       kind={kind}
       loaded={Boolean(loaded)}
@@ -798,86 +767,144 @@ export function TranscriptTab({ sample }: { sample: SampleDetail }) {
       onJump={jumpTo}
       drafts={drafts}
       onDraft={setDraft}
-      onClose={onClose}
+      inSheet={inSheet}
       readOnly={!writes}
       project={writes ? sample.project : undefined}
     />
   );
+  const highlightsCount = writes ? (highlights.data?.items ?? []).filter((h) => h.branch_key === branchKey).length : 0;
+  // Notes: the comments (when the page shows them) and the highlights (members only); none on a shared page
+  // whose link leaves comments out.
+  const notes = (inSheet: boolean) =>
+    showComments || writes ? (
+      <div className="rail-notes">
+        {showComments ? commentPanel(inSheet) : null}
+        {writes ? (
+          <HighlightsBlock
+            project={sample.project}
+            items={highlights.data?.items}
+            error={highlights.error}
+            branchKey={branchKey}
+            kind={kind}
+            agent={agent}
+            vocabulary={tags.data}
+            onJump={(h) => void jumpTo(h.seq_from)}
+            onEdit={(h) => setDialog({ editing: h })}
+            onChanged={highlights.reload}
+          />
+        ) : null}
+      </div>
+    ) : null;
+  const notesCount = showComments || writes ? commentCount + highlightsCount : null;
+  const rail = (inSheet: boolean) => (
+    <SideRail
+      id={inSheet ? "sample-sheet" : "sample-rail"}
+      tab={railTab}
+      onTab={setRailTab}
+      notes={notes(inSheet)}
+      notesCount={notesCount ?? undefined}
+      details={<DetailsPanel sample={sample} seat={seat} legendSource={messages?.items ?? []} wide={!inSheet} onAgent={views.length ? (name) => (hideSheet(), openAgent(name)) : undefined} />}
+    />
+  );
+
+  // The sticky toolbar's height, for what sits under it (the range bar, a message scrolled to): it wraps on
+  // narrower windows.
+  const layoutRef = useRef<HTMLDivElement>(null);
+  const toolbarRef = useRef<HTMLDivElement>(null);
+  // the modes of the View control: Orbit's channel posts, the model chat, one agent's own conversation
+  const modes: ViewMode[] = views.length ? [...(channels ? (["channel"] as const) : []), "chat", "agent"] : channels ? ["channel", "chat"] : [];
+  useLayoutEffect(() => {
+    const layout = layoutRef.current;
+    const toolbar = toolbarRef.current;
+    if (!layout || !toolbar) return;
+    const measure = () => layout.style.setProperty("--toolbar-h", `${Math.ceil(toolbar.getBoundingClientRect().height)}px`);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(toolbar);
+    return () => observer.disconnect();
+  }, []);
 
   const applied = ownOps.filter((i) => i.outcome === "applied").length;
   const rejected = ownOps.length - applied;
+  const pickMode = (mode: ViewMode) => {
+    if (mode !== "agent") return setParam({ kind: mode, agent: null });
+    const agents = views.filter((v) => v.kind === "agent");
+    const first = agents.find((v) => v.answer) ?? agents[0];
+    if (first) pickAgentView(first);
+  };
+  const toggles =
+    kind !== "agent" && audited ? (
+      <>
+        <label className="check">
+          <input type="checkbox" checked={showEvents} onChange={(e) => setParam({ events: e.target.checked ? null : "0" }, { keepHash: true })} />
+          Auditor events
+        </label>
+        <label className="check">
+          <input type="checkbox" checked={showReplayed} onChange={(e) => setParam({ replayed: e.target.checked ? "1" : null }, { keepHash: true })} />
+          Replayed ops
+        </label>
+      </>
+    ) : null;
 
   return (
-    <div className="transcript-layout">
+    <div className="transcript-layout" ref={layoutRef}>
       <div className="transcript-main" ref={transcriptRef}>
-        <div className="toolbar" role="group" aria-label="Transcript options">
-          <label className="field">
-            <span className="field-label">Branch</span>
-            <select value={branchKey} onChange={(e) => setParam({ branch: e.target.value })}>
-              {sample.branches.map((b) => (
-                <option key={b.key} value={b.key}>
-                  {b.key} · {b.status ?? "running"}
-                </option>
-              ))}
-            </select>
-          </label>
-          {views.length || !channels ? null : (
-            <div className="segmented" role="radiogroup" aria-label="Message kind">
-              {(["channel", "chat"] as const).map((k) => (
-                <button key={k} type="button" role="radio" aria-checked={kind === k} className={kind === k ? "active" : ""} onClick={() => setParam({ kind: k })}>
-                  {k === "channel" ? "Channel posts" : "Model chat"}
-                </button>
-              ))}
-            </div>
-          )}
-          {kind !== "agent" && audited ? (
-            <>
-              <label className="check">
-                <input type="checkbox" checked={showEvents} onChange={(e) => setParam({ events: e.target.checked ? null : "0" }, { keepHash: true })} />
-                Auditor events
-              </label>
-              <label className="check">
-                <input type="checkbox" checked={showReplayed} onChange={(e) => setParam({ replayed: e.target.checked ? "1" : null }, { keepHash: true })} />
-                Replayed ops
-              </label>
-            </>
+        <div className="transcript-toolbar" role="group" aria-label="Transcript options" ref={toolbarRef}>
+          {sample.branches.length > 1 ? (
+            <label className="toolbar-branch">
+              <select value={branchKey} onChange={(e) => setParam({ branch: e.target.value })} aria-label="Branch">
+                {sample.branches.map((b) => (
+                  <option key={b.key} value={b.key}>
+                    {narrow ? b.key : `${b.key} · ${b.status ?? "running"}`}
+                  </option>
+                ))}
+              </select>
+            </label>
           ) : null}
-          {!wide && showComments ? (
-            <button type="button" className="btn btn-small" aria-haspopup="dialog" aria-expanded={sheetOpen} onClick={() => (sheetOpen ? hideSheet() : showSheet())}>
-              Comments{commentCount ? ` (${commentCount})` : ""}
+          {modes.length ? <ViewPicker modes={modes} value={kind} narrow={narrow} onChange={pickMode} /> : null}
+          {toggles ? (
+            narrow ? (
+              <Popover label={<Icon name="filter" size={14} />} ariaLabel="Transcript options" title="Auditor events and replayed ops" className="toolbar-options" panelClassName="toolbar-options-panel">
+                {() => <div className="toolbar-options-body">{toggles}</div>}
+              </Popover>
+            ) : (
+              <span className="toolbar-toggles">{toggles}</span>
+            )
+          ) : null}
+          {!narrow ? (
+            <button type="button" className="keys-hint" onClick={openHelp} title="Keyboard shortcuts: j and k step through the messages">
+              <Kbd>?</Kbd> Keys
             </button>
           ) : null}
-          <span className="push" />
-          <button type="button" className="link-button muted small hide-sm" onClick={openHelp} title="Keyboard shortcuts">
-            <kbd>j</kbd> <kbd>k</kbd> to step · <kbd>?</kbd> all keys
-          </button>
+          {/* below 1100px: the health in one line and the rail's sheet buttons, at the toolbar's end */}
+          {!wide ? <RailBar sample={sample} notes={notesCount} onOpen={showRail} /> : null}
         </div>
-        {views.length ? <AgentPicker views={views} current={currentView} onPick={pickAgentView} /> : null}
-        {branch ? (
-          <div className="branch-strip small">
-            <BranchStatusBadge status={branch.status} />
-            <span className="mono">{branch.key}</span>
+        {kind === "agent" && views.length ? <AgentChips views={views} current={currentView} onPick={pickAgentView} /> : null}
+        {/* a phone's strip for one branch would hold nothing: its counts are in Details, its Share the sample's */}
+        {branch && (!narrow || sample.branches.length > 1 || sharedRange) ? (
+          <div className="branch-strip">
+            {narrow && sample.branches.length > 1 ? <BranchStatus status={branch.status} /> : null}
             {parent ? (
-              <span className="muted">
+              <span className="branch-fork" title={branch.fork_reason || undefined}>
                 forked from{" "}
                 <ScopedLink to={branchHref(sample.id, parent)} className="mono">
                   {parent}
                 </ScopedLink>{" "}
                 at r{branch.fork_revision ?? "?"}
-                {branch.fork_reason ? `: ${branch.fork_reason}` : ""}
+                {branch.fork_reason ? <span className="muted">: {branch.fork_reason}</span> : null}
               </span>
-            ) : (
-              <span className="muted">root branch</span>
-            )}
-            {branch.reason ? <span className="muted">· ended: {branch.reason}</span> : null}
+            ) : sample.branches.length > 1 ? (
+              <span className="branch-fork muted">root branch</span>
+            ) : null}
+            {branch.reason ? <span className="muted branch-ended">ended: {branch.reason}</span> : null}
             {sharedRange ? (
               <span className="badge range-badge" title="The messages this link was shared for are outlined">
                 shared #{sharedRange.from}–#{sharedRange.to}
               </span>
             ) : null}
             {children.map((child) => (
-              <span key={child.key} className="nowrap">
-                →{" "}
+              <span key={child.key} className="nowrap branch-child">
+                <Icon name="git-branch" size={14} />{" "}
                 <ScopedLink to={branchHref(sample.id, child.key)} className="mono">
                   {child.key}
                 </ScopedLink>{" "}
@@ -886,13 +913,13 @@ export function TranscriptTab({ sample }: { sample: SampleDetail }) {
             ))}
             <span className="push" />
             {loaded && agent ? (
-              <span className="muted">
+              <span className="muted branch-counts">
                 {plural(loaded.messages.total, "message")} in <span className="mono">{agent}</span>&apos;s own conversation
               </span>
             ) : loaded && !audited ? (
-              <span className="muted">{plural(loaded.messages.total, "message")}</span>
+              <span className="muted branch-counts">{plural(loaded.messages.total, "message")}</span>
             ) : loaded ? (
-              <span className="muted">
+              <span className="muted branch-counts">
                 {plural(loaded.messages.total, "message")} · ops <Counts applied={applied} rejected={rejected} /> · {plural(events.auditor_turns.length, "auditor turn")}
                 {replayedOps ? (
                   <>
@@ -904,7 +931,7 @@ export function TranscriptTab({ sample }: { sample: SampleDetail }) {
                 ) : null}
               </span>
             ) : null}
-            {!share && sample.project ? (
+            {!share && sample.project && sample.branches.length > 1 ? (
               <ShareButton project={sample.project} targetType="branch" targetId={`${sample.id}:${branch.key}`} rangeOf={{ sampleId: sample.id, branch: branch.key }} label="Share branch" />
             ) : null}
           </div>
@@ -975,43 +1002,16 @@ export function TranscriptTab({ sample }: { sample: SampleDetail }) {
           </Empty>
         )}
       </div>
-      <SampleInfo sample={sample} seat={seat} legendSource={messages?.items ?? []} wide={wide} onAgent={views.length ? openAgent : undefined}>
-        {wide && showComments ? commentPanel() : null}
-        {writes ? (
-          <HighlightsBlock
-            project={sample.project}
-            items={highlights.data?.items}
-            error={highlights.error}
-            branchKey={branchKey}
-            kind={kind}
-            agent={agent}
-            vocabulary={tags.data}
-            wide={wide}
-            onJump={(h) => void jumpTo(h.seq_from)}
-            onEdit={(h) => setDialog({ editing: h })}
-            onChanged={highlights.reload}
-          />
-        ) : null}
-      </SampleInfo>
+      {wide ? (
+        <aside className="transcript-side sample-rail" aria-label="Notes and details">
+          {rail(false)}
+        </aside>
+      ) : null}
       {dialog && sample.project && writes ? <HighlightDialog project={sample.project} draft={dialog.draft} editing={dialog.editing} onClose={() => setDialog(null)} onSaved={savedHighlight} /> : null}
-      {!wide && showComments ? (
-        // Kept mounted while closed (hidden by the browser); Escape and a tap on the backdrop close it.
-        <dialog
-          ref={sheetRef}
-          className="comment-sheet"
-          aria-labelledby="transcript-comments-title"
-          tabIndex={-1}
-          onCancel={(e) => {
-            e.preventDefault();
-            hideSheet();
-          }}
-          onClose={hideSheet}
-          onClick={(e) => {
-            if (e.target === e.currentTarget) hideSheet();
-          }}
-        >
-          <div className="comment-sheet-body">{commentPanel(hideSheet)}</div>
-        </dialog>
+      {!wide ? (
+        <Sheet open={sheetOpen} onClose={hideSheet} title="Notes and details" className="comment-sheet sample-sheet">
+          {rail(true)}
+        </Sheet>
       ) : null}
     </div>
   );

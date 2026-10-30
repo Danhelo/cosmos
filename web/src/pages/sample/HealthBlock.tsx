@@ -19,16 +19,29 @@ function OnPage({ id, children }: { id: string; children: ReactNode }) {
   );
 }
 
+/** The sample's ops on every branch (original ones, not replays), in branch order. A shared page reads the
+ * branches its link shows (a branch link: its branch's). */
+export function useSampleOps(sample: SampleDetail) {
+  const reader = useReader();
+  const keys = sample.branches.map((b) => b.key).join(",");
+  return useAsync(
+    () => Promise.all(sample.branches.map((b) => reader.events(sample.id, b.key).catch(() => null))).then((events) => events.flatMap((e) => e?.interventions ?? [])),
+    [sample.id, keys, reader],
+  );
+}
+
+/** Which ops a health flag is about: the rejected ones, or the applied ones off the auditor's seat. */
+export const FLAG_OPS: Record<string, (op: Intervention) => boolean> = {
+  rejected_ops: (op) => op.outcome === "rejected",
+  off_seat: (op) => op.off_seat && op.outcome === "applied",
+};
+
 /** The sample's ops of one kind on every branch (original ones, not replays), each linked to its moment.
  * A shared page has no interventions page: it lists the ops it reads (a branch link: its branch's) only. */
 function OpLinks({ sample, pick, all }: { sample: SampleDetail; pick: (op: Intervention) => boolean; all: string }) {
-  const reader = useReader();
   const shared = useShare() !== null;
-  const keys = sample.branches.map((b) => b.key).join(",");
-  const ops = useAsync(
-    () => Promise.all(sample.branches.map((b) => reader.events(sample.id, b.key))).then((events) => events.flatMap((e) => e.interventions).filter(pick)),
-    [sample.id, keys, reader],
-  );
+  const loaded = useSampleOps(sample);
+  const ops = { data: loaded.data?.filter(pick) };
   const shown = (ops.data ?? []).slice(0, OPS_SHOWN);
   const more = (ops.data?.length ?? 0) - shown.length;
   return (
@@ -67,9 +80,9 @@ function FlagDetail({ name, sample }: { name: string; sample: SampleDetail }) {
     case "results_missing":
       return <span>not in the run's results JSON</span>;
     case "rejected_ops":
-      return <OpLinks sample={sample} pick={(op) => op.outcome === "rejected"} all={interventions("outcome=rejected")} />;
+      return <OpLinks sample={sample} pick={FLAG_OPS.rejected_ops!} all={interventions("outcome=rejected")} />;
     case "off_seat":
-      return <OpLinks sample={sample} pick={(op) => op.off_seat && op.outcome === "applied"} all={interventions("off_seat=true")} />;
+      return <OpLinks sample={sample} pick={FLAG_OPS.off_seat!} all={interventions("off_seat=true")} />;
     case "auditor_refused":
       return <span>shown as auditor turns in the transcript</span>;
     default:
@@ -85,7 +98,7 @@ export function HealthBlock({ sample }: { sample: SampleDetail }) {
   const flags = orderFlags(health.flags, health.severity);
   const ignored = Object.keys(health.ignored ?? {});
   return (
-    <section className={`side-block health-block health-block-${health.level}`} aria-labelledby="sample-health-heading">
+    <section id="sample-health" className={`side-block health-block health-block-${health.level}`} aria-labelledby="sample-health-heading">
       <div className="health-block-head">
         <h2 id="sample-health-heading" className="health-block-title">
           Health

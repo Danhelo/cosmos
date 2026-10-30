@@ -1,4 +1,4 @@
-/* Comments: run comments, transcript threads, the comment sheet, agents in threads. */
+/* Comments: run comments, transcript threads (the sample rail's Notes tab), agents in threads. */
 @layer pages {
 .comments {
   list-style: none;
@@ -12,7 +12,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 2px 8px;
+  gap: var(--s-2) var(--s-8);
 }
 .comment-head time {
   white-space: nowrap;
@@ -26,7 +26,7 @@
   display: flex;
   flex-direction: column;
   align-items: flex-end;
-  gap: 6px;
+  gap: var(--s-6);
 }
 
 /* ------------------------------------------------------------------ transcript comments */
@@ -34,133 +34,83 @@
 .comment-panel {
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: var(--radius);
-  padding: 8px 10px 10px;
+  border-radius: var(--r-6);
+  padding: var(--s-8) 10px 10px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--s-8);
   min-width: 0;
 }
 .comment-panel-head {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--s-8);
 }
 .comment-panel .panel-title {
   margin: 0;
 }
 .thread {
   border-top: 1px solid var(--border);
-  padding-top: 8px;
+  padding-top: var(--s-8);
   min-width: 0;
 }
 .thread-head {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--s-6);
   min-height: 26px;
-  margin-bottom: 2px;
+  margin-bottom: var(--s-2);
 }
 .thread-title {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: var(--s-6);
   min-width: 0;
   margin: 0;
-  font-size: 12px;
+  font-size: var(--text-12);
   font-weight: 600;
-  color: var(--text-2);
+  color: var(--fg-2);
 }
 .thread-title:focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
 .thread-open .thread-title {
-  color: var(--text);
+  color: var(--fg);
 }
 .comment-group {
-  margin: 6px 0 0;
-  font-size: 11.5px;
+  margin: var(--s-6) 0 0;
+  font-size: var(--text-11);
   font-weight: 600;
-  color: var(--muted);
+  color: var(--fg-muted);
 }
 .comment-panel .comments {
-  gap: 8px;
-  margin-bottom: 6px;
+  gap: var(--s-8);
+  margin-bottom: var(--s-6);
 }
 .comment-panel .comment-body {
-  font-size: 13px;
+  font-size: var(--text-13);
 }
 .comment-form-actions {
   display: flex;
-  gap: 6px;
+  gap: var(--s-6);
 }
 .comment-elsewhere {
   margin: 0;
   border-top: 1px solid var(--border);
-  padding-top: 8px;
+  padding-top: var(--s-8);
 }
+/* a message card's comment button (dim with the card's other actions until it has comments) */
 .msg-comments {
-  gap: 3px;
-  padding: 2px 6px;
-  opacity: 0;
-  transition: opacity 0.12s;
-}
-.msg-comments.has-comments,
-.msg:hover .msg-comments,
-.msg:focus-within .msg-comments,
-.msg-highlight .msg-comments {
-  opacity: 1;
+  gap: var(--s-4);
 }
 .msg-comments.has-comments {
-  color: var(--link);
+  color: var(--accent-fg);
   font-weight: 600;
-}
-@media (hover: none) {
-  .msg-comments {
-    opacity: 1;
-  }
 }
 .bubble-icon {
   flex: none;
-}
-/* a modal <dialog> (top layer): a bottom sheet over a dimmed, inert page */
-.comment-sheet {
-  position: fixed;
-  inset: auto 0 0;
-  margin: 0;
-  width: 100%;
-  max-width: none;
-  max-height: min(75vh, 640px);
-  overflow: auto;
-  overscroll-behavior: contain;
-  color: var(--text);
-  background: var(--surface);
-  border: 0;
-  border-top: 1px solid var(--border-strong);
-  border-radius: 10px 10px 0 0;
-  box-shadow: 0 -6px 24px rgb(0 0 0 / 18%);
-  padding: 0;
-}
-.comment-sheet::backdrop {
-  background: rgb(0 0 0 / 40%);
-}
-.comment-sheet-body {
-  padding: 4px 16px calc(12px + env(safe-area-inset-bottom));
-}
-.comment-sheet:focus {
-  outline: none;
-}
-.comment-sheet:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: -2px;
-}
-.comment-sheet .comment-panel {
-  border: 0;
-  border-radius: 0;
-  padding: 8px 0 0;
-  background: none;
 }
 .comment-via {
   display: inline-block;
@@ -168,8 +118,8 @@
   overflow: hidden;
   text-overflow: ellipsis;
   line-height: 19px;
-  background: var(--info-bg);
-  color: var(--text-2);
+  background: var(--accent-soft);
+  color: var(--fg-2);
 }
 
 /* ------------------------------------------------------------------ agents in threads (spec 05) */
@@ -182,30 +132,30 @@
   flex: none;
 }
 .comment-head .avatar-fallback {
-  font-size: 10.5px;
+  font-size: var(--text-11);
 }
 .avatar.avatar-agent,
 .avatar-fallback.avatar-agent,
 .comment-head .avatar-agent {
-  border-radius: 6px;
+  border-radius: var(--r-6);
 }
 .avatar-fallback.avatar-agent {
-  background: var(--agent-bg);
-  color: var(--agent-fg);
-  box-shadow: inset 0 0 0 1px var(--agent-edge);
+  background: var(--author-agent-bg);
+  color: var(--author-agent-fg);
+  box-shadow: inset 0 0 0 1px var(--author-agent-edge);
 }
 .avatar-fallback.avatar-system {
-  background: var(--muted-bg);
-  color: var(--muted-fg);
-  box-shadow: inset 0 0 0 1px var(--muted-edge);
+  background: var(--author-harness-bg);
+  color: var(--author-harness-fg);
+  box-shadow: inset 0 0 0 1px var(--author-harness-edge);
 }
 .badge-agent {
-  background: var(--violet-bg);
-  color: var(--violet-fg);
-  border-color: var(--violet-edge);
+  background: var(--tag-violet-bg);
+  color: var(--tag-violet-fg);
+  border-color: var(--tag-violet-edge);
 }
 .comment-agent {
-  border-left: 2px solid var(--violet-edge);
+  border-left: 2px solid var(--tag-violet-edge);
   padding-left: 10px;
 }
 /* an agent's model and owner, and what a reply answers */
@@ -216,16 +166,16 @@
 
 /* an @-mention in a comment body: text in a tinted chip, never markup */
 .mention-chip {
-  background: var(--info-bg);
-  color: var(--link);
+  background: var(--accent-soft);
+  color: var(--accent-fg);
   padding: 0 3px;
-  border-radius: 4px;
+  border-radius: var(--r-4);
   font-weight: 500;
   white-space: nowrap;
 }
 .mention-chip.mention-agent {
-  background: var(--violet-bg);
-  color: var(--violet-fg);
+  background: var(--tag-violet-bg);
+  color: var(--tag-violet-fg);
 }
 
 /* what became of the agents a comment mentioned */
@@ -241,8 +191,8 @@
   display: flex;
   align-items: baseline;
   gap: 7px;
-  font-size: 12.5px;
-  color: var(--text-2);
+  font-size: var(--text-12);
+  color: var(--fg-2);
   min-width: 0;
 }
 .mention-state-text {
@@ -254,13 +204,13 @@
   white-space: nowrap;
 }
 .mention-state-done {
-  color: var(--ok);
+  color: var(--ok-fg);
 }
 .mention-state-warn {
-  color: var(--warn);
+  color: var(--notice-fg);
 }
 .mention-state-muted {
-  color: var(--muted);
+  color: var(--fg-muted);
 }
 .spinner {
   display: inline-block;
@@ -312,24 +262,24 @@
   max-height: 264px;
   overflow-y: auto;
   margin: 0;
-  padding: 4px;
+  padding: var(--s-4);
   list-style: none;
   background: var(--surface);
   border: 1px solid var(--border-strong);
-  border-radius: var(--radius);
-  box-shadow: var(--shadow);
+  border-radius: var(--r-6);
+  box-shadow: var(--shadow-1);
 }
 .mention-option {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 5px 8px;
-  border-radius: calc(var(--radius) - 2px);
+  gap: var(--s-8);
+  padding: 5px var(--s-8);
+  border-radius: var(--r-4);
   cursor: pointer;
   min-width: 0;
 }
 .mention-option.active {
-  background: var(--info-bg);
+  background: var(--accent-soft);
 }
 .mention-option .avatar,
 .mention-option .avatar-fallback {
@@ -355,7 +305,7 @@
 .agent-status {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--s-4);
 }
 .agent-status .status-dot {
   margin-right: 1px;

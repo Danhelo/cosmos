@@ -1,29 +1,29 @@
 import { memo, useState, type ReactNode } from "react";
 import type { Message, Rewrite } from "../api";
-import { parseAuthor } from "../lib/authors";
+import { parseAuthor, type AuthorTone } from "../lib/authors";
 import { pretty } from "../lib/format";
 import { markParts, type QuoteMark } from "../lib/highlights";
-import { AuthorChip } from "./Badges";
 import { CopyButton } from "./CopyButton";
+import { IdentityChip, type AuthorTone as ChipTone } from "./ui";
 
 const CLAMP = 1600;
+
+const CHIP_TONE: Record<AuthorTone, ChipTone> = { neutral: "agent", amber: "as", violet: "auditor", muted: "harness" };
 
 function Addressing({ message }: { message: Message }) {
   if (message.kind === "channel") {
     const to = message.recipients.length ? message.recipients.join(", ") : null;
     const text = `${message.channel ? `#${message.channel}` : ""}${to ? ` → ${to}` : ""}`;
     return (
-      <span className="msg-addr muted small" title={text}>
+      <span className="msg-addr" title={text}>
         {text}
       </span>
     );
   }
-  return (
-    <span className="msg-addr muted small">
-      {message.role}
-      {message.tool_call_id ? ` · ${message.tool_call_id}` : null}
-    </span>
-  );
+  // the role, unless the author chip says it already (system, user, tool)
+  const role = parseAuthor(message.author).label === message.role ? null : message.role;
+  const text = [role, message.tool_call_id].filter(Boolean).join(" · ");
+  return text ? <span className="msg-addr">{text}</span> : <span className="msg-addr" />;
 }
 
 function Rewrites({ rewrites }: { rewrites: Rewrite[] }) {
@@ -32,7 +32,9 @@ function Rewrites({ rewrites }: { rewrites: Rewrite[] }) {
       {rewrites.map((rw, i) => (
         <div key={`${rw.revision}-${rw.sequence ?? i}`} className="msg-rewrite">
           <div className="msg-rewrite-head small">
-            <span className="author author-amber">auditor rewrite</span>
+            <IdentityChip kind="author" tone="as">
+              auditor rewrite
+            </IdentityChip>
             <span>
               {rw.recipients?.length ? (
                 <>
@@ -42,7 +44,7 @@ function Rewrites({ rewrites }: { rewrites: Rewrite[] }) {
                 "every recipient saw this instead"
               )}
             </span>
-            <span className="rev mono small">r{rw.revision}</span>
+            <IdentityChip kind="rev" revision={rw.revision} className="mono" />
             {rw.replayed ? <span className="muted">replayed from the parent branch</span> : null}
           </div>
           <div className="msg-content">{rw.content}</div>
@@ -114,15 +116,17 @@ export const MessageCard = memo(function MessageCard({ message, highlighted, inR
         >
           #{message.seq}
         </a>
-        <AuthorChip author={message.author} />
+        <IdentityChip kind="author" tone={CHIP_TONE[author.tone]} title={message.author}>
+          {author.label}
+        </IdentityChip>
         <Addressing message={message} />
-        {message.revision !== null ? (
-          <span className="rev mono small" title={`revision ${message.revision}`}>
-            r{message.revision}
+        {message.revision !== null ? <IdentityChip kind="rev" revision={message.revision} className="mono msg-rev" /> : null}
+        {permalink || actions ? (
+          <span className="msg-actions">
+            {permalink ? <CopyButton text={permalink} label={inRange ? "Copy range link" : "Copy link"} className="msg-copy" icon /> : null}
+            {actions}
           </span>
         ) : null}
-        {permalink ? <CopyButton text={permalink} label={inRange ? "Copy range link" : "Copy link"} className="msg-copy" icon /> : null}
-        {actions}
       </header>
       {margin}
       {note ? <p className="msg-note small">{note}</p> : null}
