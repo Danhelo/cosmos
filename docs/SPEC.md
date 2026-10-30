@@ -2772,6 +2772,30 @@ at `/dev/kit` (dev and mock builds only) were added, and the compare pages are n
 
 ### Tokens and kit
 
+Step A1 sets the final look of the tokens and the kit ([`ui.md`](ui.md), "Tokens" and "The kit"):
+
+- **Colours**: one meaning per colour. The accent (`#3b5bdb` light, `#4a67e8` dark) marks actions, links and
+  the selection; ok, notice and danger are status; metadata (adapters, layouts, models, roles, the mock badge)
+  is a neutral outline; violet and amber edges mean authorship only. Dark mode has raised surfaces for
+  overlays, a selected-row fill, a 3:1 field edge (`--border-field`), one `--scrim` behind every dialog, and
+  notice solids with dark text. Branch statuses (rolled back is slate), tag dots, six agent hues and the
+  timeline kinds have their own tokens.
+- **Brand**: the mark is a ring in the text colour with an accent dot, in the top bar, the favicon and the
+  server's own pages.
+- **Type**: sizes 11 to 24 on a fixed scale, tabular figures for numbers, and IBM Plex Mono for identifiers,
+  served by the app itself (`web/src/assets/fonts`, OFL); no font or stylesheet comes from another host.
+- **Kit**: buttons have one disabled look, darken on hover, a solid danger variant for confirmations and a
+  ghost danger variant for row actions, and are at least 40px tall on touch screens (small buttons and chips
+  32px); badges come in soft, outline and solid; fields stack their label, control, hint and error; tables have
+  40px rows, row actions and stacked rows under 720px; every dialog is radius 10 over the scrim and a bottom
+  sheet under 720px; the filter bar becomes a "Filters (n)" button and a sheet under 720px.
+- **Server pages**: the share link's 404 page, the sign-in and access pages and the OAuth error page
+  (`page_style.py`) use the app's colours per theme, its brand and its empty-state layout, inline (their CSP is
+  unchanged). The 404 page of a share link offers "Sign in to cosmos" (`/auth/login?next=/`).
+- **Checks**: `web/src/lib/styles.test.ts` fails on any break of the style rules in the kit's own files and
+  reports the rest per file; `scripts/browser_checks/kit.cjs` checks `/dev/kit` in a mock build in every
+  configuration, and `contrast.cjs` reports contrast per page (warnings until A3).
+
 ### Shell and pages
 
 ### Reading
