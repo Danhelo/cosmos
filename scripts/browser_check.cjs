@@ -522,6 +522,9 @@ async function setupPage(page, ids, timings, name) {
     if (new URL(signedOut.url()).pathname !== "/setup") throw new Error(`signed out, /setup went to ${signedOut.url()}`);
     const text = await signedOut.locator(".setup-closed").innerText();
     if (!text.includes("This server is set up")) throw new Error(`signed out /setup says: ${text}`);
+    // Neither the feedback button nor any project UI is shown to someone who is not signed in.
+    const leaked = await signedOut.locator(".feedback-button, .switcher, .user-menu, .nav").count();
+    if (leaked) throw new Error(`signed out /setup shows ${leaked} signed-in control(s)`);
     await signedOut.screenshot({ path: path.join(OUT, `setup-signed-out-${name}.png`) });
   } finally {
     await anon.close();
