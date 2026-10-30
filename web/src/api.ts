@@ -1,6 +1,6 @@
 // Typed client for the cosmos HTTP API (docs/SPEC.md "HTTP API").
 import { recordApiError } from "./lib/feedback";
-import { noteRunProject, noteSampleProject } from "./lib/scope";
+import { noteRunProject, noteRunUnread, noteSampleProject } from "./lib/scope";
 
 export type RunStatus = "uploading" | "queued" | "parsing" | "ready" | "failed";
 /** A member's role in one project. */
@@ -1462,8 +1462,13 @@ export const api = {
     noting(
       get<Comparison>(`/api/runs/${enc(slug)}/compare`, { base }),
       (cmp) => noteRunProject(cmp.head.slug, cmp.head.project),
-      // with the automatic baseline a 404 is the run's own
-      (error) => (base === "auto" && error instanceof ApiError && error.status === 404 ? noteRunProject(slug, null) : undefined),
+      // With the automatic baseline a 404 is the run's own. With a named one it may be the baseline's, and the
+      // compare page reads the run to tell (which notes it); any other failure leaves the header without one.
+      (error) => {
+        const missing = error instanceof ApiError && error.status === 404;
+        if (missing && base === "auto") noteRunProject(slug, null);
+        else if (!missing) noteRunUnread(slug);
+      },
     ),
   pin: (slug: string, pinned: boolean) => request<RunSummary>(pinned ? "POST" : "DELETE", `/api/runs/${enc(slug)}/pin`),
   fileUrl: (slug: string, path: string) => `/api/runs/${enc(slug)}/files/${path.split("/").map(enc).join("/")}`,

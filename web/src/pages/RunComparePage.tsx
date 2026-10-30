@@ -388,7 +388,22 @@ export function RunComparePage() {
   const me = useMe();
   const head = cmp.data?.head.slug === slug ? cmp.data.head : undefined;
   const notFound = cmp.error instanceof ApiError && cmp.error.status === 404;
-  useDocumentTitle(notFound ? "Run not found" : "Compare runs", head ? compareCrumbs(head, projectName(me, head.project)) : [`Run ${slug}`]);
+  // A baseline picked by its slug that is not there: whether the run itself is (which also gives the header
+  // the run's project).
+  const named = notFound && base !== "auto";
+  const run = useAsync(
+    () =>
+      named
+        ? api.run(slug).then(
+            () => ({ slug, there: true }),
+            () => ({ slug, there: false }),
+          )
+        : Promise.resolve(null),
+    [named, slug],
+  );
+  const checked = named && run.data?.slug === slug ? run.data : undefined;
+  const baseMissing = !!checked?.there;
+  useDocumentTitle(notFound ? (baseMissing ? "Baseline not found" : "Run not found") : "Compare runs", head ? compareCrumbs(head, projectName(me, head.project)) : [`Run ${slug}`]);
   const set = (key: string, value: string | null) =>
     setParams(
       (prev) => {
@@ -403,13 +418,13 @@ export function RunComparePage() {
     // the run, or the baseline picked by its slug, is not there
     return (
       <div className="page page-reading">
-        {base === "auto" ? (
-          <RunNotFound />
-        ) : (
-          <RunNotFound>
-            The run or its baseline <span className="mono">{base}</span> was deleted, or is in a project you cannot open.{" "}
+        {named && !checked ? null : baseMissing ? (
+          <RunNotFound title="Baseline not found.">
+            The baseline <span className="mono">{base}</span> was deleted, or is in a project you cannot open.{" "}
             <Link to={`/runs/${encodeURIComponent(slug)}/compare`}>Compare with the automatic baseline</Link>
           </RunNotFound>
+        ) : (
+          <RunNotFound />
         )}
       </div>
     );

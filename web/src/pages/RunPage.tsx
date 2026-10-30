@@ -502,16 +502,16 @@ export function runCrumbs(
 }
 
 /** A run that is not there (deleted, or in a project the caller cannot open): a calm page, not an error. */
-export function RunNotFound({ children }: { children?: ReactNode }) {
+export function RunNotFound({ title = "Run not found.", children }: { title?: string; children?: ReactNode }) {
   const shared = useShare() !== null;
   return (
     <EmptyState
       variant="page"
       icon="search"
-      title="Run not found."
+      title={title}
       action={
         <ButtonLink to="/" size="sm">
-          {shared ? "Back to what was shared" : "See your projects"}
+          {shared ? "Back to what was shared" : "Back to your projects"}
         </ButtonLink>
       }
     >

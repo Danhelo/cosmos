@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Me } from "../api";
-import { knownProject, noteRunProject, noteSampleProject, resetScope, scopeKey, subscribeScope } from "./scope";
+import { knownProject, noteRunProject, noteRunUnread, noteSampleProject, resetScope, scopeKey, subscribeScope } from "./scope";
 import { ACCOUNT_SECTIONS, adminAttention, adminSections, attentionParts, attentionText, documentTitle, inProjectScope, isFocusedPage, settingsPath, settingsSections, settingsTab, shellScope } from "./shell";
 
 const me = (over: Partial<Me> = {}): Me => ({
@@ -67,9 +67,15 @@ describe("what the app has seen of runs' and samples' projects", () => {
     expect(knownProject("/runs/gone")).toBeNull();
     noteRunProject("k7q2m4xa", "default"); // nothing new
     expect(calls).toBe(3);
+    // a failed comparison: none for a run not seen yet, the project kept for one seen
+    noteRunUnread("k7q2m4xa");
+    noteRunUnread("unseen");
+    expect(knownProject("/runs/k7q2m4xa")).toBe("default");
+    expect(knownProject("/runs/unseen/compare")).toBeNull();
+    expect(calls).toBe(4);
     stop();
     noteRunProject("other", "default");
-    expect(calls).toBe(3);
+    expect(calls).toBe(4);
     resetScope();
   });
 });

@@ -35,6 +35,12 @@ export function noteRunProject(slug: string, project: string | null): void {
   note(`run:${slug}`, project);
 }
 
+/** A run that a call about it could not read (a comparison that failed, perhaps over its baseline): none, unless
+ * its project is known already. */
+export function noteRunUnread(slug: string): void {
+  if (!known.has(`run:${slug}`)) note(`run:${slug}`, null);
+}
+
 /** A sample's project, or null when the sample could not be read. */
 export function noteSampleProject(id: number | string, project: string | null): void {
   note(`sample:${id}`, project);
