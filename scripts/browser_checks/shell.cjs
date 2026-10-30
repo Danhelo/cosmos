@@ -125,7 +125,8 @@ async function menus(page, cfg, ctx) {
     await page.screenshot({ path: path.join(ctx.out, `shell-${what.replace(/^the /, "").replace(/ /g, "-")}-${cfg.name}.png`) });
     if (what === "the avatar menu") {
       // one menu: the arrow keys go from its first item down to Sign out
-      if ((await box.locator("[role=menu]").count()) !== 1) throw new Error("the avatar menu is more than one menu");
+      const lists = await page.locator(".user-menu [role=menu]").count();
+      if (lists !== 1) throw new Error(`the avatar menu has ${lists} menus, not one`);
       await box.locator("[role=menuitem]").first().focus();
       const seen = [];
       for (let i = 0; i < 8 && !seen.includes("Sign out"); i++) {
@@ -261,7 +262,19 @@ async function githubApp(page, cfg, ctx) {
   const setup = await (await page.context().request.get(`${ctx.base}/api/setup`)).json();
   const app = setup.github_app;
   if (app?.source) {
-    if (app.install_url && !(await page.locator(`main a[href="${app.install_url}"]`).count())) throw new Error("the GitHub App section has no install link");
+    // an App set by environment variables has its install link in a project's detail, not in the setup state
+    let url = app.install_url;
+    const first = me.projects?.[0]?.slug;
+    if (!url && first) url = (await (await page.context().request.get(`${ctx.base}/api/projects/${encodeURIComponent(first)}`)).json()).github_app?.install_url;
+    if (url) {
+      await page
+        .locator(`main a[href="${url}"]`)
+        .first()
+        .waitFor({ timeout: 10000 })
+        .catch(() => {
+          throw new Error("the GitHub App section has no install link");
+        });
+    }
   } else if (!(await page.locator('main a[href="/admin/server"]').count())) {
     throw new Error("without an App, the GitHub App section does not lead to Server");
   }

@@ -602,7 +602,8 @@ function pages(ids) {
     ["setup", "/setup", ".setup-steps .setup-step"],
     ["project-notfound", "/p/no-such-project", "main .empty-title"],
     ["notfound", "/no/such/page", "main .empty-title"],
-    ["github-setup-empty", "/github/setup", "main .empty-title"],
+    // a site admin gets the GitHub App section (the App's status), anyone else an empty state
+    ["github-setup-empty", "/github/setup", "main .empty-title, main #github-app-heading"],
     ...(ids.installation ? [["github-setup", `/github/setup?installation_id=${ids.installation}&setup_action=install`, ".setup-repo"]] : []),
     ...(ids.ci ? [["run-ci", `/runs/${ids.ci}`, "main h1"]] : []),
   ];
