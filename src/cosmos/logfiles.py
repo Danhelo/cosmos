@@ -10,7 +10,7 @@ import json
 import re
 import zipfile
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 
 import cosmos.scan  # noqa: F401  (zstd zip members, as in `.eval` logs)
 
@@ -54,24 +54,36 @@ def eval_spec(path: Path) -> dict[str, Any] | None:
 def log_head(path: Path) -> dict[str, Any] | None:
     """The start of an Inspect log: its ``eval`` spec and its ``plan`` (the solvers it ran; left out of a
     ``.json`` log whose plan does not fit in HEAD_BYTES), or None when the file is not a readable log."""
+    if path.suffix.lower() not in (".eval", ".json"):
+        return None
     try:
-        if path.suffix.lower() == ".eval":
-            with zipfile.ZipFile(path) as archive:
+        with path.open("rb") as fh:
+            return read_log_head(fh, path.suffix)
+    except OSError:
+        return None
+
+
+def read_log_head(fh: BinaryIO, suffix: str) -> dict[str, Any] | None:
+    """``log_head`` of an open, seekable log whose name ends in ``suffix``, reading only what it needs: the
+    directory and one small member of a ``.eval``, the first HEAD_BYTES of a ``.json``. None when it is not a
+    readable log; an error of ``fh`` itself (such as a blob store's) is raised."""
+    try:
+        if suffix.lower() == ".eval":
+            with zipfile.ZipFile(fh) as archive:
                 names = set(archive.namelist())
                 member = next((m for m in SPEC_MEMBERS if m in names), None)
                 if member is None or archive.getinfo(member).file_size > HEAD_BYTES:
                     return None
                 found = json.loads(archive.read(member))
                 head = {key: found.get(key) for key in ("eval", "plan")} if isinstance(found, dict) else {}
-        elif path.suffix.lower() == ".json":
-            with path.open("rb") as fh:
-                start = fh.read(HEAD_BYTES)
+        elif suffix.lower() == ".json":
+            start = fh.read(HEAD_BYTES)
             if INSPECT_JSON_HEAD.match(start) is None:
                 return None
             head = _json_head(start.decode("utf-8", errors="replace"))
         else:
             return None
-    except (OSError, ValueError, zipfile.BadZipFile, AttributeError, NotImplementedError):
+    except (ValueError, EOFError, zipfile.BadZipFile, AttributeError, NotImplementedError):
         return None
     return head if isinstance(head.get("eval"), dict) else None
 

@@ -12,7 +12,16 @@ import pytest
 from cosmos.ingest.output import ParsedSample
 from cosmos.ingest.parse import parse_run_dir
 from cosmos.logfiles import log_head
-from cosmos.reproduce import KEY_NOTE, MAX_EVALS, NO_ARGV_NOTE, RunInfo, SampleInfo, command, eval_essentials
+from cosmos.reproduce import (
+    KEY_NOTE,
+    MAX_EVALS,
+    NO_ARGV_NOTE,
+    RunInfo,
+    SampleInfo,
+    command,
+    eval_essentials,
+    reads_logs,
+)
 
 FIXTURES = Path(__file__).parent / "fixtures"
 RUNNER = "uv run python -m experiments.run"
@@ -189,6 +198,33 @@ def test_argv_flags_kept_as_the_runner_got_them(fixtures: dict[str, Fixture]):
     assert command(quoted.run)["lines"] == ["git checkout abc1234", RUNNER]
 
 
+def test_the_logs_are_read_only_when_the_manifest_has_no_argv(fixtures: dict[str, Fixture]):
+    assert not reads_logs({"sha": "abc1234", "argv": ["--mock"]}) and not reads_logs({"argv": []})
+    assert reads_logs(None) and reads_logs({}) and reads_logs({"argv": "--mock"})
+    assert reads_logs({"argv": ["--mock", 3]})
+    # with argv, logs left unread do not matter, so no note counts them
+    mock = with_manifest(fixtures["mockrun"], {"argv": ["--mock"]})
+    run = RunInfo(mock.run.manifest, mock.run.layout, mock.run.scenarios, mock.run.conditions, 2, [], 5)
+    assert not any("could not be read" in note for note in command(run)["notes"])
+
+
+def test_logs_left_unread_are_counted(fixtures: dict[str, Fixture]):
+    inspect = fixtures["inspect"].run
+    partial = RunInfo(None, "inspect", evals=inspect.evals[:2], unread=2)
+    out = command(partial)
+    assert out["lines"][0] == "git checkout 20dce5e" and len(out["lines"]) == 3
+    assert (
+        "2 of the run's logs could not be read just now, so their evals are left out: open Reproduce again "
+        "for them."
+    ) in out["notes"]
+    assert out["notes"][-1] == KEY_NOTE
+    nothing = command(RunInfo(None, "inspect", unread=4))
+    assert nothing["lines"] == [] and any("4 of the run's logs" in note for note in nothing["notes"])
+    # one sample's command never counts the run's logs
+    sample = fixtures["inspect"].info(fixtures["inspect"].samples[0])
+    assert not any("of the run's logs" in note for note in command(partial, sample)["notes"])
+
+
 def test_a_manifest_without_argv_is_not_a_runner_command(fixtures: dict[str, Fixture]):
     inspect = fixtures["inspect"].run
     run = RunInfo(
@@ -249,6 +285,76 @@ def test_inspect_eval_from_an_eval_spec_without_secrets():
     assert any("api_key is left out" in note for note in out["notes"])
     sample = command(run, SampleInfo("grade", "gpt-4o", 1, "q 7", essentials))
     assert sample["lines"][-1].endswith("--time-limit 90.5 --sample-id 'q 7' --epochs 1")
+
+
+def test_secrets_inside_arguments_and_urls_are_left_out():
+    """A secret nested in a task or solver argument, or in a URL, never reaches the command."""
+    spec = {
+        "task": "my_task",
+        "task_file": "tasks/t.py",
+        "model": "m/x",
+        "task_args": {
+            "grader": {"model": "openai/gpt-4o", "api_key": "hunter2-not-a-real-key"},
+            "base_url": "https://alice:s3cretpw@llm.internal.example/v1",
+            "mirrors": ["https://bob:hunter3@a.example/x", "ftp://files.example/y"],
+            "headers": {"Authorization": "Bearer abc.def"},
+            "judges": [{"name": "j", "options": {"Cookie": "session=abc"}}],
+            "grader_model_args": {"temperature": 0},
+            "database_url": "postgres://u:pw4@db.internal/evals",
+            "conn": "host=db user=u password=pw5",
+            "dataset": "https://data.example/q.json?api_key=k6&page=2",
+            "hook": "Bearer eyJhbGciOi.payload",
+            "sas": "https://acct.blob.example/c/f?sv=2024&sig=k7",
+            "db_pass": "pw8",
+            "contact": "https://example.org/team?mail=ada@example.org",
+            "level": 2,
+        },
+        "solver": "agent",
+        "solver_args": {
+            "tools": [{"web": {"proxy": "http://carol:pw9@proxy.example:3128"}}],
+            "client": {"x": {"jwt": "j"}},
+        },
+    }
+    out = command(RunInfo(manifest=None, layout="inspect", evals=[eval_essentials(spec)]))
+    assert out["lines"] == [
+        (
+            "inspect eval tasks/t.py@my_task --model m/x -T base_url=https://llm.internal.example/v1 "
+            '-T \'mirrors=["https://a.example/x", "ftp://files.example/y"]\' '
+            "-T database_url=postgres://db.internal/evals "
+            "-T 'contact=https://example.org/team?mail=ada@example.org' -T level=2 --solver agent "
+            '-S \'tools=[{"web": {"proxy": "http://proxy.example:3128"}}]\''
+        )
+    ]
+    text = "\n".join(out["lines"] + out["notes"])
+    for secret in ("hunter", "s3cret", "alice", "bob", "carol", "abc.def", "session=", "pw4", "pw5", "k6"):
+        assert secret not in text, secret
+    for secret in ("eyJ", "k7", "pw8", "pw9", "jwt"):
+        assert secret not in "\n".join(out["lines"]), secret
+    notes = out["notes"]
+    for name in ("grader", "headers", "judges", "conn", "dataset", "hook", "sas"):
+        assert any(note.startswith(f"The task argument {name} is left out") for note in notes), name
+    assert (
+        "The task argument grader is left out: the name of a key inside it (api_key) says it may hold a secret."
+        in notes
+    )
+    assert "The task argument grader_model_args is left out: its name says it may hold a secret." in notes
+    assert "The task argument db_pass is left out: its name says it may hold a secret." in notes
+    assert (
+        "The solver argument client is left out: the name of a key inside it (jwt) says it may hold a secret."
+        in notes
+    )
+    assert "The user and password in the URLs of the task argument base_url are left out." in notes
+    assert "The user and password in the URLs of the solver argument tools are left out." in notes
+
+
+def test_deeply_nested_arguments_are_walked_without_recursion():
+    deep: object = {"api_key": "x"}
+    for _ in range(5000):
+        deep = [deep]
+    spec = {"task": "t", "task_file": "t.py", "model": "m/x", "task_args": {"deep": deep, "level": 1}}
+    out = command(RunInfo(manifest=None, layout="inspect", evals=[spec]))
+    assert out["lines"] == ["inspect eval t.py@t --model m/x -T level=1"]
+    assert any(note.startswith("The task argument deep is left out") for note in out["notes"])
 
 
 def test_a_line_matching_a_secret_pattern_is_left_out():

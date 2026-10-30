@@ -13,7 +13,9 @@ manifest, layout, scenarios and conditions) and the eval specs of its Inspect lo
   limits from the log's eval spec; for one sample `--sample-id <id> --epochs 1`.
 
 Model arguments, base URLs and environment variables are never included (they can hold secrets), nor is a
-task or solver argument whose name says it is a secret; a line that matches a secret pattern is left out.
+task or solver argument whose name, or the name of a key inside it, says it is a secret, or that holds a
+secret-looking parameter (`?api_key=`, `password=`) or bearer token; URLs lose any user and password, and a line
+that matches a secret pattern is left out.
 """
 
 from __future__ import annotations
@@ -21,7 +23,7 @@ from __future__ import annotations
 import json
 import re
 import shlex
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
@@ -48,7 +50,17 @@ LIMITS = (
 )
 """Limits of the eval (`eval.config`) that `inspect eval` takes as flags: a sample stopped by one is only
 reproduced with it."""
-SECRET_NAME = re.compile(r"key|token|secret|passw|credential|auth", re.IGNORECASE)
+SECRET_NAME = re.compile(
+    r"key|token|secret|passw|passphrase|pwd|credential|auth|bearer|cookie|jwt|dsn|signature|model_args"
+    r"|(?:^|[_-])pass(?:$|[_-])",
+    re.IGNORECASE,
+)
+"""A task or solver argument, or a key inside one, whose name says it may hold a secret."""
+PARAM = re.compile(r"(?:^|[?&;,\s])([A-Za-z_][\w.-]*)\s*=")
+"""A `name=` parameter inside a string: of a URL's query (`?api_key=`) or of a DSN (`password=`)."""
+BEARER = re.compile(r"\bbearer\s+\S", re.IGNORECASE)
+USERINFO = re.compile(r"(\b[A-Za-z][A-Za-z0-9+.-]*://)[^/?#\s\"']*@")
+"""The user and password of a URL (`https://alice:pw@host`): up to the last `@` before the host's end."""
 MAX_EVALS = 20
 """At most this many `inspect eval` lines for a run; the rest are counted in a note."""
 SPEC_KEYS = (
@@ -76,7 +88,8 @@ KEY_NOTE = (
 @dataclass(frozen=True)
 class RunInfo:
     """What `command` needs of a run: its upload manifest and layout, the scenarios and conditions of its
-    samples and their highest epoch, and the eval specs of its logs (for a run-wide command; path order)."""
+    samples and their highest epoch, and the eval specs of its logs (for a run-wide command; path order;
+    only when `reads_logs`), with the number of logs that could not be read this time."""
 
     manifest: dict[str, Any] | None
     layout: str = "mae"
@@ -84,6 +97,8 @@ class RunInfo:
     conditions: list[str] = field(default_factory=list)
     epochs: int = 1
     evals: list[dict[str, Any] | None] = field(default_factory=list)
+    unread: int = 0
+    """Logs left out of `evals` for now: the store failed, or reading took too long."""
 
 
 @dataclass(frozen=True)
@@ -112,6 +127,11 @@ def eval_essentials(spec: dict[str, Any] | None) -> dict[str, Any] | None:
     return out
 
 
+def reads_logs(manifest: dict[str, Any] | None) -> bool:
+    """Whether `command` reads the eval specs of the run's logs: not when the manifest's `argv` decides it."""
+    return _argv(manifest) is None
+
+
 def command(run: RunInfo, sample: SampleInfo | None = None) -> dict[str, list[str]]:
     """`{lines, notes}`: shell lines to run in order, and what to know before running them."""
     argv = _argv(run.manifest)
@@ -122,6 +142,11 @@ def command(run: RunInfo, sample: SampleInfo | None = None) -> dict[str, list[st
         lines, notes = _runner_from_logs(run, sample, [spec for spec in specs if spec])
     else:
         lines, notes = _inspect(run, sample)
+    if sample is None and argv is None and run.unread:
+        notes.append(
+            f"{run.unread} of the run's logs could not be read just now, so their evals are left out: open "
+            "Reproduce again for them."
+        )
     return _without_secrets(lines, [*notes, KEY_NOTE])
 
 
@@ -307,12 +332,47 @@ def _inspect_eval(spec: dict[str, Any], sample: SampleInfo | None, notes: list[s
 def _args(flag: str, values: dict[str, Any], what: str, notes: list[str]) -> list[str]:
     words: list[str] = []
     for key, value in values.items():
-        if SECRET_NAME.search(key):
-            notes.append(f"The {what} argument {key} is left out: its name says it may hold a secret.")
+        if reason := _secret(key, value):
+            notes.append(f"The {what} argument {key} is left out: {reason}.")
             continue
         text = value if isinstance(value, str) else json.dumps(value, default=str)
-        words += [flag, f"{key}={text}"]
+        bare = USERINFO.sub(r"\1", text)
+        if bare != text:
+            notes.append(f"The user and password in the URLs of the {what} argument {key} are left out.")
+        words += [flag, f"{key}={bare}"]
     return words
+
+
+def _secret(name: str, value: Any) -> str | None:
+    """Why an argument may hold a secret (its name, a key inside its value, a parameter or a bearer token in
+    one of its strings), or None."""
+    if SECRET_NAME.search(name):
+        return "its name says it may hold a secret"
+    for kind, text in _inside(value):
+        if kind == "key" and SECRET_NAME.search(text):
+            return f"the name of a key inside it ({text[:40]}) says it may hold a secret"
+        if kind == "text" and (
+            BEARER.search(text)
+            or any(SECRET_NAME.search(p) or p.lower() == "sig" for p in PARAM.findall(text))
+        ):
+            return "it holds what looks like a password, token or key"
+    return None
+
+
+def _inside(value: Any) -> Iterator[tuple[str, str]]:
+    """`("key", name)` for each key of a dict and `("text", string)` for each string inside `value`, at any
+    depth (without recursion: a log's JSON can nest deeper than the stack)."""
+    stack = [value]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, str):
+            yield "text", item
+        elif isinstance(item, dict):
+            for key, inner in item.items():
+                yield "key", str(key)
+                stack.append(inner)
+        elif isinstance(item, list | tuple):
+            stack.extend(item)
 
 
 def _passed(spec: dict[str, Any], key: str) -> dict[str, Any]:

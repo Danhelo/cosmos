@@ -2,18 +2,22 @@
 
 from __future__ import annotations
 
+import errno
+import io
 import os
 import shutil
 import tempfile
 from collections.abc import Iterator
 from contextlib import AbstractContextManager, contextmanager
 from pathlib import Path
-from typing import TYPE_CHECKING, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Any, BinaryIO, Protocol, runtime_checkable
 
 if TYPE_CHECKING:
     from cosmos.config import Settings
 
 CHUNK = 1024 * 1024
+RANGE_CHUNK = 256 * 1024
+"""What an S3 blob opened with `S3BlobStore.open` fetches at least per read: one ranged GET."""
 
 
 def blob_key(sha256: str) -> str:
@@ -38,6 +42,11 @@ class BlobStore(Protocol):
 
     def local_file(self, key: str) -> AbstractContextManager[Path]:
         """Context manager yielding a local `Path` with the blob's content (temp copy for S3)."""
+
+    def open(self, key: str) -> AbstractContextManager[BinaryIO]:
+        """Context manager yielding the blob as a seekable binary file. S3 fetches only the bytes read, so
+        reading one member of a big zip does not download the whole blob, and raises BlobReadError when the
+        store fails."""
 
     def staging_dir(self) -> Path:
         """Directory for temporary upload files (on the same filesystem as the store when possible)."""
@@ -88,6 +97,11 @@ class DiskBlobStore:
     def local_file(self, key: str) -> Iterator[Path]:
         yield self._path(key)
 
+    @contextmanager
+    def open(self, key: str) -> Iterator[BinaryIO]:
+        with self._path(key).open("rb") as fh:
+            yield fh
+
     def staging_dir(self) -> Path:
         path = self.root / ".staging"
         path.mkdir(parents=True, exist_ok=True)
@@ -96,13 +110,20 @@ class DiskBlobStore:
 
 class S3BlobStore:
     def __init__(
-        self, bucket: str, prefix: str = "", endpoint_url: str | None = None, staging: Path | None = None
+        self,
+        bucket: str,
+        prefix: str = "",
+        endpoint_url: str | None = None,
+        staging: Path | None = None,
+        client: Any = None,
     ):
-        import boto3  # optional dependency: `pip install cosmos-evals[s3]`
+        if client is None:
+            import boto3  # optional dependency: `pip install cosmos-evals[s3]`
 
+            client = boto3.client("s3", endpoint_url=endpoint_url or None)
         self.bucket = bucket
         self.prefix = prefix.strip("/")
-        self.client = boto3.client("s3", endpoint_url=endpoint_url or None)
+        self.client = client
         self._staging = staging
 
     def _key(self, key: str) -> str:
@@ -143,10 +164,83 @@ class S3BlobStore:
             self.client.download_file(self.bucket, self._key(key), str(path))
             yield path
 
+    @contextmanager
+    def open(self, key: str) -> Iterator[BinaryIO]:
+        raw = S3RangeReader(self.client, self.bucket, self._key(key))
+        with io.BufferedReader(raw, RANGE_CHUNK) as fh:
+            yield fh
+
     def staging_dir(self) -> Path:
         path = self._staging or Path(tempfile.gettempdir()) / "cosmos-staging"
         path.mkdir(parents=True, exist_ok=True)
         return path
+
+
+class BlobReadError(Exception):
+    """The store failed to give a blob's bytes. Not an OSError, so that a reader such as `zipfile` does not
+    take a failing store for a bad file."""
+
+
+class S3RangeReader(io.RawIOBase):
+    """An S3 object as a seekable raw file: each read is one ranged GET of the bytes asked for (wrap it in a
+    `BufferedReader` for small reads), so nothing is fetched that is not read."""
+
+    def __init__(self, client: Any, bucket: str, key: str) -> None:
+        super().__init__()
+        self._client, self._bucket, self._key = client, bucket, key
+        try:
+            self.size = int(client.head_object(Bucket=bucket, Key=key)["ContentLength"])
+        except Exception as exc:
+            raise BlobReadError(f"could not open {key}: {exc}") from exc
+        self._pos = 0
+
+    def readable(self) -> bool:
+        return True
+
+    def seekable(self) -> bool:
+        return True
+
+    def tell(self) -> int:
+        return self._pos
+
+    def seek(self, offset: int, whence: int = io.SEEK_SET) -> int:
+        if whence == io.SEEK_SET:
+            pos = offset
+        elif whence == io.SEEK_CUR:
+            pos = self._pos + offset
+        elif whence == io.SEEK_END:
+            pos = self.size + offset
+        else:
+            raise ValueError(f"invalid whence {whence!r}")
+        if pos < 0:
+            raise OSError(errno.EINVAL, "negative seek position")  # as a file says (zipfile relies on it)
+        self._pos = pos
+        return pos
+
+    def readinto(self, buffer: Any) -> int:
+        view = memoryview(buffer).cast("B")
+        want = min(len(view), self.size - self._pos)
+        if want <= 0:
+            return 0
+        try:
+            response = self._client.get_object(
+                Bucket=self._bucket, Key=self._key, Range=f"bytes={self._pos}-{self._pos + want - 1}"
+            )
+        except Exception as exc:
+            raise BlobReadError(f"could not read {self._key}: {exc}") from exc
+        body = response["Body"]
+        if not response.get("ContentRange"):  # the store sends the whole object: do not read it
+            body.close()
+            raise BlobReadError(f"the store ignored the byte range asked for {self._key}")
+        try:
+            data = body.read(want)
+        except Exception as exc:
+            raise BlobReadError(f"could not read {self._key}: {exc}") from exc
+        finally:
+            body.close()
+        view[: len(data)] = data
+        self._pos += len(data)
+        return len(data)
 
 
 def fetch_blob(store: BlobStore, key: str, dest: Path) -> None:
