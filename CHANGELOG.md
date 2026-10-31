@@ -161,6 +161,13 @@ v2 turns cosmos from one team's server into something any lab can install and ru
   disclosure chevron on the sample page, a JSON viewer in text shades, aligned message actions, a project
   name that is no longer cut in the settings nav, readable disabled agents, and 32px touch targets on the run
   page, the timeline and the branch tree (whose edges are no longer Tab stops).
+- UI refresh, reading (review fixes): in a health queue the triage bar holds the sample's position (the
+  header no longer repeats it), fits one row on phones, and `e` / `Shift+E` follow the queue and stop at its
+  ends; the timeline shows the ops a wake queued for later and never folds such a wake; agents get far-apart
+  hues and initials that tell `react-1` from `react-2`; a prompt's preview skips blank lines and a highlighted
+  message never folds; on phones each branch is a card with Diff with parent on its line; Compare
+  transcripts lists the runs of the project it is opened in, with run names in Recently viewed; tag
+  suggestions are tag chips; `Esc` clears a range unless a popover or a menu has it.
 
 ### Deploy notes
 

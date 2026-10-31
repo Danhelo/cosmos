@@ -3026,20 +3026,29 @@ Step C2 (reading tools; no API change):
   text it posted. Rejected and off-seat ops, ops with no message (a rollback) and auditor turns that said
   something keep their cards; wakes that said nothing are one quiet row with the ops they queued. `n` and `p`
   stop at the folded messages too. In Model chat, system, user and tool messages fold to two lines (**Show
-  prompt**, **Show result** for a tool); a long prompt that repeats an earlier one is one line, "Same system
-  prompt as #2", which opens it.
-- **Agent hues.** In a sample with several agents each agent has a hue (`--agent-1` to `--agent-6`, in the
-  roster's order; `agentHue` in `lib/authors.ts`), a dot with its initial in the author chip, the One agent
-  chips, Details' Agents, Exposure's columns, the timeline's rows, the branch diff and Compare transcripts.
+  prompt**, **Show result** for a tool; blank lines do not count, so the two lines are text); a long prompt
+  that repeats an earlier one is one line, "Same system prompt as #2", which opens it. A message with a
+  highlight never folds or clamps, so its marks stay in view. On phones the provenance row keeps "written by
+  the auditor at rN" whole and cuts the list of ops after it.
+- **Agent hues.** In a sample with several agents each agent has a hue (`--agent-1` to `--agent-6` given in
+  the roster's order as teal, blue, pink, olive, cyan, slate, so the first four are far apart; `agentHue` in
+  `lib/authors.ts`), a dot with an initial that tells the agents apart (`react-1`, `react-2` → 1, 2; `team-red`,
+  `team-blue` → R, B; `agentInitials`) in the author chip, the One agent chips, Details' Agents, Exposure's
+  columns and posts, the timeline's rows, the branch diff and Compare transcripts.
   The hue never replaces the authorship colours. Details' Agents names the output agent "★ output agent (its
   answer is scored)".
 - **Timeline.** A wake's row reads its revision, the agent (with its hue), the boundary it woke at and the ops
-  it queued, with a count badge for its applied and rejected ops; two or more wakes in a row that queued
-  nothing and said nothing fold into one row ("3 quiet wakes r19–r23"). Markers on the track are green when
-  applied, red with × when rejected, grey without ops. Swarm rows carry a dot in their kind's hue.
+  it queued, with a count badge for its applied and rejected ops; an op it queued that applies at a later
+  boundary reads "queued rewrite_message" (muted) instead of "no ops". Two or more wakes in a row that queued
+  nothing (recorded or still queued) and said nothing fold into one row ("3 quiet wakes r19–r23"). Markers
+  on the track are green when applied, red with × when rejected, grey without ops. Swarm rows carry a dot in
+  their kind's hue. A lane's title is the branch's or member's id (the link) with the rest of its name as a
+  muted note after it.
 - **Branches.** The tree's canvas fits the tree (160 to 420px high). The table shows the whole fork reason and
-  each branch's Open and **Diff with parent** (under the branch on phones); on touch screens its checkboxes,
-  its branch links and a message card's `#n` link are at least 32px high.
+  each branch's Open and **Diff with parent**; on phones each branch is a card: its checkbox, its name (which
+  opens it), its status (the reason under it) and Diff with parent on one line, the fork reason under them in
+  two lines with **Show all** when it is longer. On touch screens its checkboxes, its branch links and a
+  message card's `#n` link are at least 32px high.
 - **Exposure.** "injected", "generated" and "rewritten" are neutral outline badges; only the cells where an
   agent read the auditor's text keep the authorship tint.
 - **Range bar.** A selected range offers **Comment**, **Highlight** (the New highlight dialog for the range),
@@ -3051,13 +3060,20 @@ Step C2 (reading tools; no API change):
   (not while a menu or a popover has focus); **y** copies the link to the focused message or the range
   ("Link copied" as a toast); **s** opens Share for the range, else for the sample; **1**–**5** switch to the
   sample's tabs in order; **e** / **Shift+E** go to the next or previous sample of the run with the same
-  health level, keeping a `queue` parameter.
+  health level. In a health queue they follow the queue (the triage bar's steps) and stop at its ends, where
+  a toast says there is no later or earlier sample; outside the queue `e` goes to its first sample.
 - **Triage bar.** A sample opened with `?queue=health:<level>` (`clean`, `notice` or `dirty`; anything else
-  shows nothing) has a bar above its header: the level's badge ("Notice queue"), "n of N in this run" (or that
-  the sample is not in the queue), previous and next in the queue (the links keep the parameter, as `e` and
-  `Shift+E` do) and **Back to run**.
+  shows nothing) has a bar above its header: the level's badge ("Notice queue"), "n of N in this run" (or
+  "This sample is not notice; the queue has N samples"), previous and next in the queue (the links keep the
+  parameter, as `e` and `Shift+E` do) and **Back to run**. The bar holds the position, so the header leaves
+  its ‹ n of N › out. On phones the bar is one row: the badge, "n/N" ("–/N" outside the queue), the steps and
+  an arrow back to the run.
 - **Compare with…** lists, in this order: the same scenario's other conditions, the same cell's other epochs,
   the same cell in the baseline run, the samples viewed lately, and any sample (an id or a link).
+- **Compare transcripts' picker** offers the latest ready runs of the project it is opened in (of every
+  project you can read at `/compare/transcripts` with none) and says which; the samples viewed lately show
+  their run's name; the branch select names the adopted branch ("Adopted branch (branch-2)"), or the newest
+  when none was adopted.
 - **Compare transcripts** has the page header (Project › Runs › Compare transcripts). Without two sides it
   shows a picker: for A and for B, a run (the project's 30 latest ready runs) › a cell (`scenario /
   condition`, the baseline condition first) › an epoch › a branch (with several); a link's `a` and `b` fill
