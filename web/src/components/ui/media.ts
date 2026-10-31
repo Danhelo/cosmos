@@ -3,8 +3,11 @@ import { useEffect, useState } from "react";
 /** The phone layout's media query: the kit switches to sheets and selects below this width. */
 export const PHONE_QUERY = "(max-width: 720px)";
 
-/** Wide enough for a side column beside the content (the 1100 breakpoint: two columns become one below it). */
-export const COLUMNS_QUERY = "(min-width: 1101px)";
+/**
+ * Wide enough for a side column beside the content: the exact complement of the CSS's `(max-width: 1100px)`,
+ * where two columns become one, so a fractional width (browser zoom) between 1100 and 1101 matches one of them.
+ */
+export const COLUMNS_QUERY = "(width > 1100px)";
 
 /** Whether a media query matches, kept up to date as the window changes. False where there is no window. */
 export function useMediaQuery(query: string): boolean {
