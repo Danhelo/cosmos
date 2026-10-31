@@ -2827,7 +2827,7 @@ the kit" and "Checks"):
   `useConfirm()` asks through the kit's ConfirmDialog and answers true or false (a second question answers an
   open one with false). `CopyButton` uses the kit's icons and toasts a failed copy.
 - **PageHeader** puts the pin, the actions and the "⋯" menu on the title's row, centred on it; a title too long
-  to share the row moves them to a row of their own. **SectionNav** marks an item with `end` current on its
+  to share the row moves them to a row of their own. On phones they come after the meta line. **SectionNav** marks an item with `end` current on its
   own path only, picks the longest prefix otherwise (the phone select alike, which shows counts as "Name
   (n)"), and `alert` makes a count the solid accent one. A table in a flush panel runs edge to edge. The kit
   has a sign-out icon and its own media query hooks (`usePhone`, `COLUMNS_QUERY`).
