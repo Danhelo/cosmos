@@ -350,6 +350,8 @@ async function run(page, cfg, ctx) {
   else {
     await page.locator(".range-bar").waitFor({ timeout: 5000 }).catch(() => problems.push(`reading@${name}: Shift+J selects no range bar`));
     if (!(await page.locator(".range-bar .range-highlight").count())) problems.push(`reading@${name}: the range bar has no Highlight`);
+    // the range's Share… shows once the project's sharing settings have loaded
+    await page.locator(".range-bar .share-button").waitFor({ timeout: 10000 }).catch(() => problems.push(`reading@${name}: the range bar has no Share…`));
     await page.keyboard.press("s");
     const dialog = page.locator("dialog.share-dialog[open]");
     await dialog.waitFor({ timeout: 10000 }).catch(() => null);
@@ -370,8 +372,9 @@ async function run(page, cfg, ctx) {
   if (level) {
     await page.goto(`${base}/samples/${ids.rollSample}?queue=health:${level}`);
     await settle(page, ".vrow[id^=msg-]");
-    // the bar shows once the run's grid order has loaded
-    const bar = await page.locator(".triage-bar").textContent({ timeout: 10000 }).catch(() => null);
+    // the bar shows once the run's grid order has loaded; its text as shown (the phone and desktop wordings
+    // are both in the DOM)
+    const bar = await page.locator(".triage-bar").innerText({ timeout: 10000 }).catch(() => null);
     if (!bar || !(phone ? /\d+\/\d+/ : /\d+ of \d+/).test(bar)) problems.push(`reading@${name}: the ${level} queue shows ${JSON.stringify(bar)} for a triage bar`);
     if (await page.locator(".sample-head .sample-position").count()) problems.push(`reading@${name}: in a queue the header still shows the run-wide position beside the triage bar`);
     const steps = await page.locator(".triage-bar .triage-steps a").evaluateAll((els) => els.map((a) => ({ href: a.getAttribute("href"), title: a.getAttribute("title") })));
@@ -412,6 +415,8 @@ async function run(page, cfg, ctx) {
 
   // --- the toolbar's Options menu on phones; the View control's agent chips (a swarm sample)
   if (phone) {
+    await page.goto(sample);
+    await settle(page, ".vrow[id^=msg-]");
     await page.locator(".toolbar-options > summary").click();
     await page.locator(".toolbar-options-body .check").first().waitFor({ timeout: 10000 });
     if ((await sideways(page)) > 0) problems.push(`reading@${name}: the Options menu pushes the page sideways`);
@@ -420,7 +425,14 @@ async function run(page, cfg, ctx) {
   }
   await page.goto(`${base}/samples/${ids.swarmSample}?kind=agent&agent=react-2`);
   await settle(page, ".agent-chips .agent-pill");
-  const chips = await page.locator(".agent-chips .agent-pill").evaluateAll((els) => els.map((el) => ({ text: el.textContent.trim(), pressed: el.getAttribute("aria-pressed") })));
+  // a chip's text without its hue dot's initial
+  const chips = await page.locator(".agent-chips .agent-pill").evaluateAll((els) =>
+    els.map((el) => {
+      const copy = el.cloneNode(true);
+      copy.querySelectorAll(".chip-agent-dot").forEach((dot) => dot.remove());
+      return { text: copy.textContent.trim(), pressed: el.getAttribute("aria-pressed") };
+    }),
+  );
   const pressed = chips.filter((c) => c.pressed === "true").map((c) => c.text);
   if (chips.length !== 3 || pressed.length !== 1 || !pressed[0].startsWith("react-2")) problems.push(`reading@${name}: the agent chips are ${JSON.stringify(chips)}`);
   if ((await sideways(page)) > 0) problems.push(`reading@${name}: the agent chips push the page sideways`);
