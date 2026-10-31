@@ -1,7 +1,10 @@
 /* Toasts (ToastProvider, useToast): an inverted surface (--fg fill, --bg text, 15:1) at the bottom right, or
-   bottom centre on phones; at most three, polite. While a modal dialog is open they live inside it (above its
-   backdrop); in a phone's bottom sheet they move to the top of the screen, off the sheet's buttons. A page with
-   something fixed at the bottom of the screen (a dock) lifts them with --toast-lift on :root or body. */
+   on phones one full-width stack inside the gutters, every toast the same height (an action sits in the
+   padding); at most three, polite. While a modal dialog is open they live inside it (above its backdrop); in a
+   phone's bottom sheet they move to the top of the screen, off the sheet's buttons. A new toast slides in
+   (.toast-enter); one that moved with the stack appears in place (.toast-moved, a quick fade on phones). A
+   page with something fixed at the bottom of the screen (a dock) lifts them with --toast-lift on :root or
+   body. */
 @layer ui {
 .toasts {
   position: fixed;
@@ -30,6 +33,8 @@
   line-height: var(--lh-13);
   font-weight: 500;
   pointer-events: auto;
+}
+.toast-enter {
   animation: toast-in var(--dur) var(--ease);
 }
 .toast-icon {
@@ -47,9 +52,11 @@
   padding-right: var(--s-4);
   overflow-wrap: anywhere;
 }
+/* the action sits in the toast's padding, so a toast with Undo is as tall as one without */
 .toast .toast-action {
   flex: none;
   min-height: var(--h-sm);
+  margin-block: calc(-1 * var(--s-4));
   margin-left: auto;
   padding: 0 var(--s-8);
   border-radius: var(--r-6);
@@ -66,18 +73,41 @@
   outline: 2px solid var(--bg);
   outline-offset: 0;
 }
+/* what a failed copy held (CopyButton's copyFailed), in a read-only field on the inverted surface */
+.toast-message:has(> .toast-copy-field) {
+  flex: 1 1 auto;
+}
+.toast .toast-copy-field {
+  display: block;
+  width: 100%;
+  min-height: var(--h-sm);
+  margin-top: var(--s-6);
+  border-color: color-mix(in srgb, var(--bg) 55%, var(--fg));
+  background: transparent;
+  color: inherit;
+  font-family: var(--mono);
+  font-size: var(--text-12);
+  line-height: var(--lh-12);
+}
+.toast .toast-copy-field:focus-visible {
+  outline-color: var(--bg);
+  border-color: var(--bg);
+}
 @keyframes toast-in {
   from {
     opacity: 0;
     transform: translateY(var(--s-4));
   }
 }
-@media (prefers-reduced-motion: reduce) {
-  .toast {
-    animation: none;
+@keyframes toast-fade {
+  from {
+    opacity: 0;
   }
 }
 @media (hover: none) {
+  .toast {
+    min-height: var(--h-touch);
+  }
   .toast .toast-action {
     min-height: var(--h-touch-sm);
   }
@@ -85,15 +115,25 @@
 @media (max-width: 720px) {
   .toasts {
     left: var(--s-16);
-    align-items: center;
+    align-items: stretch;
   }
   .toast {
+    width: 100%;
     max-width: 100%;
+  }
+  .toast-moved {
+    animation: toast-fade var(--dur) var(--ease);
   }
   /* in a bottom sheet the toasts go to the top of the screen */
   dialog .toasts {
     top: max(var(--s-16), env(safe-area-inset-top));
     bottom: auto;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .toast-enter,
+  .toast-moved {
+    animation: none;
   }
 }
 }
