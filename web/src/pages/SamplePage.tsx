@@ -9,15 +9,16 @@ import { ScopedLink, useAppHref, useInScope } from "../components/ScopedLink";
 import { ShareButton } from "../components/ShareButton";
 import { runShortcuts, useShortcuts } from "../components/Shortcuts";
 import { Async, Loading } from "../components/States";
-import { Badge, Icon, OverflowMenu, PageHeader, Tabs, tabId, useToast, type Crumb, type MenuEntry } from "../components/ui";
+import { Badge, buttonClass, Icon, OverflowMenu, PageHeader, Tabs, tabId, useToast, type Crumb, type MenuEntry } from "../components/ui";
 import { useAsync, useDocumentTitle, useEnterProject, useMe, usePageFacts, useReader, useShare } from "../hooks";
 import { adapterBadges, hasChannelPosts, limitLabel } from "../lib/adapters";
 import { sampleTitle } from "../lib/compare";
-import { gridOrder, levelled, sampleGrid } from "../lib/grid";
+import { gridOrder, healthLevel, levelled, sampleGrid } from "../lib/grid";
 import { flagInfo } from "../lib/health";
-import { nextSameLevel } from "../lib/keys";
+import { healthQueue, nextSameLevel } from "../lib/keys";
 import { projectPath } from "../lib/projects";
 import { noteRecent } from "../lib/recent";
+import { plural } from "../lib/format";
 import { breakable } from "../lib/wrap";
 import { ItemNotFound } from "./NotFound";
 import { CompareWith } from "./sample/CompareWith";
@@ -103,26 +104,38 @@ function useRunOrder(slug: string | undefined): { run: RunDetail | null; order: 
   return { run: state.data?.run ?? null, order: state.data?.order ?? [] };
 }
 
+/** A sample's link that keeps the triage queue it was opened in (`?queue=health:<level>`). */
+function sampleLink(id: number, queue: string | null): string {
+  return queue ? `/samples/${id}?${new URLSearchParams({ queue }).toString()}` : `/samples/${id}`;
+}
+
 /**
- * The sample page's shortcuts: `e` opens the next sample of the run grid with the same health level (the next
- * sample when the run has none), `g r` its run, `g s` and `g i` the run's search and interventions.
+ * The sample page's shortcuts: `e` (`E`) opens the next (previous) sample of the run grid with the same health
+ * level (the next sample when the run has none), `s` shares the selected range else the sample, `g r` its
+ * run, `g s` and `g i` the run's search and interventions.
  */
 function useSampleShortcuts(sample: SampleDetail, order: SampleSummary[], enabled: boolean) {
   const navigate = useNavigate();
+  const [params] = useSearchParams();
+  const queue = healthQueue(params.get("queue")) ? params.get("queue") : null;
   const run = sample.run_slug;
+  const sameLevel = async (delta: 1 | -1) => {
+    if (!run) return;
+    let samples = order;
+    if (!samples.length) {
+      const detail = await api.run(run);
+      const project = await api.project(detail.project).catch(() => null);
+      samples = gridOrder(sampleGrid(detail.samples, detail.layout, project?.settings.grid));
+    }
+    const next = nextSameLevel(levelled(samples), sample.id, delta);
+    if (next !== null) navigate(sampleLink(next, queue));
+  };
   useShortcuts(
     {
-      "sample.next": async () => {
-        if (!run) return;
-        let samples = order;
-        if (!samples.length) {
-          const detail = await api.run(run);
-          const project = await api.project(detail.project).catch(() => null);
-          samples = gridOrder(sampleGrid(detail.samples, detail.layout, project?.settings.grid));
-        }
-        const next = nextSameLevel(levelled(samples), sample.id);
-        if (next !== null) navigate(`/samples/${next}`);
-      },
+      "sample.next": () => void sameLevel(1),
+      "sample.prev": () => void sameLevel(-1),
+      // the range bar's Share… when a range is selected, else the sample's Share
+      share: () => document.querySelector<HTMLButtonElement>(".range-bar .share-button, .sample-head .share-button")?.click(),
       "go.run": () => navigate(run ? `/runs/${run}` : sample.project ? projectPath(sample.project) : "/"),
       ...runShortcuts(navigate, sample.project, run),
     },
@@ -158,6 +171,61 @@ function Position({ sample, order }: { sample: SampleDetail; order: SampleSummar
         {at + 1} of {order.length}
       </span>
       {step(order[at + 1], "Next", false)}
+    </nav>
+  );
+}
+
+/**
+ * The triage bar of a sample opened from a health queue (`?queue=health:<level>`: the run's health panel links
+ * its samples so): where the sample sits among the run's samples at that level, in grid order, the ones before
+ * and after it (`E` and `e` too), and the way back to the run. An unknown queue shows nothing.
+ */
+function TriageBar({ sample, order }: { sample: SampleDetail; order: SampleSummary[] }) {
+  const [params] = useSearchParams();
+  const inScope = useInScope();
+  const raw = params.get("queue");
+  const level = healthQueue(raw);
+  if (!level || !raw || !order.length) return null;
+  const queue = order.filter((s) => healthLevel(s) === level);
+  const at = queue.findIndex((s) => s.id === sample.id);
+  const before = at > 0 ? queue[at - 1] : undefined;
+  const after = at >= 0 ? queue[at + 1] : queue[0];
+  const runPath = sample.run_slug ? `/runs/${sample.run_slug}` : null;
+  const step = (other: SampleSummary | undefined, label: string, back: boolean, key: string) => {
+    const icon = <Icon name="chevron-right" className={back ? "icon-flip" : undefined} />;
+    return other ? (
+      <ScopedLink to={sampleLink(other.id, raw)} className={buttonClass({ variant: "ghost", size: "sm", iconOnly: true })} aria-label={`${label} ${level} sample: ${sampleTitle(other)}`} title={`${label} (${key}): ${sampleTitle(other)}`}>
+        {icon}
+      </ScopedLink>
+    ) : (
+      <span className="sample-step sample-step-none" aria-hidden="true">
+        {icon}
+      </span>
+    );
+  };
+  return (
+    <nav className="triage-bar" aria-label={`The run's ${level} samples`}>
+      <HealthBadge level={level} label={`${level[0]!.toUpperCase()}${level.slice(1)} queue`} />
+      <span className="triage-position">
+        {at >= 0 ? (
+          <>
+            <span className="num">{at + 1}</span> of <span className="num">{queue.length}</span> in this run
+          </>
+        ) : queue.length ? (
+          <>This sample is not {level}; the queue has {plural(queue.length, "sample")}</>
+        ) : (
+          <>No {level} samples left in this run</>
+        )}
+      </span>
+      <span className="triage-steps">
+        {step(before, "Previous", true, "E")}
+        {step(after, at >= 0 ? "Next" : "First", false, "e")}
+      </span>
+      {runPath && inScope(runPath) ? (
+        <ScopedLink to={runPath} className={`${buttonClass({ variant: "ghost", size: "sm" })} triage-back`}>
+          Back to run
+        </ScopedLink>
+      ) : null}
     </nav>
   );
 }
@@ -229,6 +297,7 @@ function SampleHeader({ sample, run, order }: { sample: SampleDetail; run: RunDe
   const only = sample.branches.length === 1 ? sample.branches[0]!.key : null;
   return (
     <>
+      <TriageBar sample={sample} order={order} />
       <PageHeader
         className={share ? "sample-head sample-head-shared" : "sample-head"}
         crumbs={crumbs}
@@ -286,6 +355,12 @@ function SampleTabs({ tab, sample, oneBranch }: { tab: Tab; sample: SampleDetail
       return next;
     });
   const items = tabsOf(sample, oneBranch).map((t) => ({ id: t.id, label: t.label, count: t.id === "branches" ? sample.branches.length : undefined }));
+  // 1–5: the sample's tabs in their order (the ones this sample has)
+  const nth = (n: number) => () => {
+    const item = items[n - 1];
+    if (item && items.length > 1) select(item.id);
+  };
+  useShortcuts({ "tab.1": nth(1), "tab.2": nth(2), "tab.3": nth(3), "tab.4": nth(4), "tab.5": nth(5) });
   // one view (a plain Inspect sample, a branch link): no row of one tab that switches nothing
   if (items.length < 2) return null;
   return <Tabs items={items} value={tab} onChange={select} label="Sample views" panelId={PANELS} className="sample-tabs" />;

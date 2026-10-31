@@ -4,10 +4,10 @@ import { api, ApiError, type SharedInfo } from "../api";
 import { Brand, ThemeToggle } from "../components/Layout";
 import { ShortcutsProvider } from "../components/Shortcuts";
 import { Loading } from "../components/States";
-import { Button, ButtonLink, buttonClass, EmptyState } from "../components/ui";
+import { Button, ButtonLink, buttonClass, Callout, EmptyState, ToastProvider } from "../components/ui";
 import { ShareContext, useAsync, useDocumentTitle, useShare, type Share } from "../hooks";
 import { formatDate } from "../lib/format";
-import { inShareScope, landingPath, shareTargetLabel } from "../lib/share";
+import { inShareScope, landingPath, sharedWhat } from "../lib/share";
 import { RunPage } from "./RunPage";
 import { SamplePage } from "./SamplePage";
 
@@ -43,9 +43,9 @@ function SharedLayout() {
           <ThemeToggle />
         </div>
       </header>
-      {info ? <SharedBanner info={info} /> : null}
       <main id="main" className="main" tabIndex={-1}>
-        {/* reading keys only: j / k, n / p, [ / ], c (threads with comments) and ? */}
+        {info ? <SharedBanner info={info} /> : null}
+        {/* reading keys only: j / k, Shift+J / K, Esc, n / p, [ / ], 1-5, c (threads with comments), y and ? */}
         <ShortcutsProvider shared>
           <Outlet />
         </ShortcutsProvider>
@@ -54,32 +54,32 @@ function SharedLayout() {
   );
 }
 
+/** What the page is: an info Callout at the top of the page, with who shared it, until when, and what it shows. */
 function SharedBanner({ info }: { info: SharedInfo }) {
   return (
-    <div className="shared-banner" role="note" aria-label="About this shared page">
-      <svg className="shared-icon" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
-        <path d="M6.5 9.5l3-3M7 4.5l1-1a2.5 2.5 0 013.5 3.5l-1 1M9 11.5l-1 1A2.5 2.5 0 014.5 9l1-1" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-      </svg>
-      <span className="shared-text">
-        {info.shared_by ? (
-          <>
-            Shared by <strong>{info.shared_by}</strong>
-          </>
-        ) : (
-          "Shared"
-        )}
-        {" · "}
-        {info.expires_at ? (
-          <>
-            expires <time dateTime={info.expires_at}>{formatDate(info.expires_at)}</time>
-          </>
-        ) : (
-          "does not expire"
-        )}
-        {" · "}
-        <span className="nowrap">read-only</span>
-      </span>
-      <span className="muted shared-scope">{shareTargetLabel(info.target_type, info.target_id)}</span>
+    <div className="shared-banner-wrap" aria-label="About this shared page" role="region">
+      <Callout tone="info" icon="link" role="note" className="shared-banner">
+        <span className="shared-text">
+          {info.shared_by ? (
+            <>
+              Shared by <strong>{info.shared_by}</strong>
+            </>
+          ) : (
+            "Shared"
+          )}
+          {" · "}
+          {info.expires_at ? (
+            <>
+              expires <time dateTime={info.expires_at}>{formatDate(info.expires_at)}</time>
+            </>
+          ) : (
+            "does not expire"
+          )}
+          {" · "}
+          <span className="nowrap">read-only</span>
+        </span>
+        <span className="shared-scope">{sharedWhat(info)}</span>
+      </Callout>
     </div>
   );
 }
@@ -185,14 +185,17 @@ export function SharedApp({ token }: { token: string }) {
   const landing = landingPath(share.info);
   return (
     <ShareContext.Provider value={share}>
-      <Routes>
-        <Route element={<SharedLayout />}>
-          <Route index element={<Navigate to={landing} replace />} />
-          <Route path="runs/:slug" element={<InScope page={<RunPage />} />} />
-          <Route path="samples/:id" element={<InScope page={<SamplePage />} />} />
-          <Route path="*" element={<OutsideLink />} />
-        </Route>
-      </Routes>
+      {/* "Link copied" and the like, as on members' pages */}
+      <ToastProvider>
+        <Routes>
+          <Route element={<SharedLayout />}>
+            <Route index element={<Navigate to={landing} replace />} />
+            <Route path="runs/:slug" element={<InScope page={<RunPage />} />} />
+            <Route path="samples/:id" element={<InScope page={<SamplePage />} />} />
+            <Route path="*" element={<OutsideLink />} />
+          </Route>
+        </Routes>
+      </ToastProvider>
     </ShareContext.Provider>
   );
 }

@@ -6,14 +6,14 @@ import { ShareButton } from "../../components/ShareButton";
 import { allMessages, api, MESSAGE_PAGE, type BranchEvents, type Highlight, type Intervention, type Message, type MessageKind, type Page, type SampleDetail } from "../../api";
 import { BranchStatus, Counts } from "../../components/Badges";
 import { AgentDot } from "../../components/AgentDot";
-import { CopyButton } from "../../components/CopyButton";
+import { CopyButton, copyText } from "../../components/CopyButton";
 import { AuditorTurnCard, InterventionCard, QuietTurns, type OpFork, type OpTarget } from "../../components/EventCards";
 import { HealthIcon } from "../../components/Health";
 import { HighlightDialog, useProjectTags, type HighlightDraft } from "../../components/Highlights";
 import { MessageCard } from "../../components/MessageCard";
 import { useShortcutHelp, useShortcuts } from "../../components/Shortcuts";
 import { Empty, ErrorBox, Loading } from "../../components/States";
-import { Button, FilterChip, Icon, Kbd, Popover, Segmented, Sheet, type SegmentedOption } from "../../components/ui";
+import { Button, FilterChip, Icon, Kbd, Popover, Segmented, Sheet, useToast, type SegmentedOption } from "../../components/ui";
 import { useAsync, useMediaQuery, useReader, useShare } from "../../hooks";
 import { hasChannelPosts, isAudited, pickView, transcriptViews, type TranscriptView } from "../../lib/adapters";
 import { authorHues, parseAuthor, rosterHues } from "../../lib/authors";
@@ -22,7 +22,7 @@ import { rollbackRevision, targetMessageId } from "../../lib/events";
 import { plural } from "../../lib/format";
 import { flagInfo, orderFlags } from "../../lib/health";
 import { marksBySeq, quoteMarks, selectionDraft, seqLabel, type QuoteMark, type SelectionDraft } from "../../lib/highlights";
-import { HIGHLIGHT_EVENT, neighbour, step, type HighlightRequest } from "../../lib/keys";
+import { growRange, HIGHLIGHT_EVENT, neighbour, step, type HighlightRequest } from "../../lib/keys";
 import { branchHref, rangeHref } from "../../lib/links";
 import { extendRange, inRange, isSpan, parseRangeHash, rangeHash, rangeLabel, seqsInRange, type MessageRange } from "../../lib/ranges";
 import { collapseQuiet, foldScaffolding, interleave, messageForRevision, parseMessageHash, repeatedPrompts, type TranscriptItem } from "../../lib/revisions";
@@ -65,6 +65,8 @@ interface ListProps {
   actionsFor: (message: Message) => ReactNode;
   /** The messages a share link's range outlines. */
   inShared?: (seq: number) => boolean;
+  /** The range a shared link shows: outlined, with the selection's band in the gutter. */
+  shared?: MessageRange | null;
   /** Highlighted quotes in a message's text, and its margin mark. */
   marksFor?: (message: Message) => QuoteMark[] | undefined;
   marginFor?: (message: Message) => ReactNode;
@@ -74,7 +76,7 @@ interface ListProps {
   repeats?: Map<number, number>;
 }
 
-function VirtualTranscript({ items, highlightSeq, range, cursor, scrollKey, focusSeq, onFocused, permalink, onAnchor, seat, opContext, noteFor, actionsFor, inShared, marksFor, marginFor, hueFor, repeats }: ListProps) {
+function VirtualTranscript({ items, highlightSeq, range, cursor, scrollKey, focusSeq, onFocused, permalink, onAnchor, seat, opContext, noteFor, actionsFor, inShared, shared, marksFor, marginFor, hueFor, repeats }: ListProps) {
   const listRef = useRef<HTMLDivElement>(null);
   const [margin, setMargin] = useState(0);
   useLayoutEffect(() => {
@@ -122,11 +124,13 @@ function VirtualTranscript({ items, highlightSeq, range, cursor, scrollKey, focu
     return () => clearTimeout(t);
   }, [cursor, items, virtualizer]);
 
-  // A range is one band from its first to its last message, events between them included.
+  // A range is one band from its first to its last message, events between them included; the range a
+  // shared link shows has the same band when nothing else is selected.
   const span = isSpan(range) ? range : null;
+  const banded = span ?? shared ?? null;
   const band = useMemo(() => {
-    if (!span) return null;
-    const inside = (it: TranscriptItem) => it.type === "message" && inRange(span, it.message.seq);
+    if (!banded) return null;
+    const inside = (it: TranscriptItem) => it.type === "message" && inRange(banded, it.message.seq);
     const first = items.findIndex(inside);
     if (first < 0) return null;
     let last = first;
@@ -134,7 +138,7 @@ function VirtualTranscript({ items, highlightSeq, range, cursor, scrollKey, focu
       if (inside(it)) last = i;
     });
     return { first, last };
-  }, [items, span]);
+  }, [items, banded]);
 
   useEffect(() => {
     if (focusSeq === null || focusSeq !== highlightSeq) return;
@@ -203,8 +207,8 @@ function VirtualTranscript({ items, highlightSeq, range, cursor, scrollKey, focu
 }
 
 /** The selected range of messages: its link, a comment on it (none on a read-only page without comments on
- * it), a share link for it, and a way out. */
-function RangeBar({ range, shown, comments, link, onComment, share, onClear }: { range: MessageRange; shown: number; comments: number; link: () => string; onComment?: () => void; share?: ReactNode; onClear: () => void }) {
+ * it), a highlight of it and a share link for it (members who may), and a way out. */
+function RangeBar({ range, shown, comments, link, onComment, onHighlight, share, onClear }: { range: MessageRange; shown: number; comments: number; link: () => string; onComment?: () => void; onHighlight?: () => void; share?: ReactNode; onClear: () => void }) {
   const size = range.to - range.from + 1;
   return (
     <div className="range-bar" role="region" aria-label="Selected messages">
@@ -215,14 +219,19 @@ function RangeBar({ range, shown, comments, link, onComment, share, onClear }: {
       <span className="push" />
       <CopyButton text={link} label="Copy link" className="range-copy" />
       {onComment ? (
-        <button type="button" className="btn btn-small" onClick={onComment}>
+        <Button size="sm" icon="comment" onClick={onComment}>
           {comments ? `Comments (${comments})` : "Comment"}
-        </button>
+        </Button>
+      ) : null}
+      {onHighlight ? (
+        <Button size="sm" icon="highlighter" className="range-highlight" onClick={onHighlight}>
+          Highlight
+        </Button>
       ) : null}
       {share}
-      <button type="button" className="btn btn-ghost btn-small" onClick={onClear} aria-label="Clear the selection">
+      <Button size="sm" variant="ghost" onClick={onClear} aria-label="Clear the selection" title="Clear the selection (Esc)">
         Clear
-      </button>
+      </Button>
     </div>
   );
 }
@@ -707,6 +716,7 @@ export function TranscriptTab({ sample }: { sample: SampleDetail }) {
   // Keyboard: j / k messages, n / p auditor events, [ / ] branches, c comment, h highlight (?: all keys).
   // `cursor` is the event n / p moved to; a message link or j / k puts the cursor back on the messages.
   const [cursor, setCursor] = useState<string | null>(null);
+  const toast = useToast();
   useEffect(() => setCursor(null), [location.hash, viewKey]);
   const position = () => {
     const atCursor = cursor === null ? -1 : items.findIndex((it) => it.key === cursor);
@@ -734,6 +744,22 @@ export function TranscriptTab({ sample }: { sample: SampleDetail }) {
       delta,
     );
     if (i !== null) setCursor(items[i]!.key);
+  };
+  // Shift+J / Shift+K: the range grows (or shrinks) a message at its far end, the anchor staying put
+  const growTo = (delta: 1 | -1) => {
+    const seqs = items.flatMap((it) => (it.type === "message" ? [it.message.seq] : []));
+    const next = growRange(seqs, range, anchorSeq.current, delta);
+    if (!next || !range) return;
+    if (anchorSeq.current === null || !inRange(range, anchorSeq.current)) anchorSeq.current = delta > 0 ? range.from : range.to;
+    navigate({ search: location.search, hash: rangeHash(next) }, { replace: true });
+    // the end that moved stays on screen
+    const end = next.from === anchorSeq.current ? next.to : next.from;
+    window.setTimeout(() => document.getElementById(`msg-${end}`)?.scrollIntoView({ block: "nearest" }), 60);
+  };
+  // y: the focused message's link, the selected range's, else the page's
+  const copyLink = () => {
+    const text = span ? linkTo(span) : highlightSeq !== null ? permalink(highlightSeq) : window.location.href.split("#")[0]!;
+    void copyText(text).then((ok) => toast(ok ? (span ? `Link to ${rangeLabel(span)} copied` : highlightSeq !== null ? `Link to #${highlightSeq} copied` : "Link copied") : "Couldn't copy the link"));
   };
   const moveBranch = (delta: 1 | -1) => {
     const keys = [...sample.branches].sort((x, y) => x.index - y.index).map((b) => b.key);
@@ -764,6 +790,10 @@ export function TranscriptTab({ sample }: { sample: SampleDetail }) {
     {
       "message.next": () => moveMessage(1),
       "message.prev": () => moveMessage(-1),
+      "range.next": () => growTo(1),
+      "range.prev": () => growTo(-1),
+      ...(range ? { "range.clear": () => navigate({ search: location.search, hash: "" }, { replace: true }) } : {}),
+      "copy.link": copyLink,
       "event.next": () => moveEvent(1),
       "event.prev": () => moveEvent(-1),
       "branch.next": () => moveBranch(1),
@@ -955,7 +985,7 @@ export function TranscriptTab({ sample }: { sample: SampleDetail }) {
           ) : null}
           {plain && counts ? <span className="toolbar-count">{counts}</span> : null}
           {!narrow ? (
-            <button type="button" className="keys-hint" onClick={openHelp} title="Keyboard shortcuts: j and k step through the messages">
+            <button type="button" className="keys-hint" onClick={openHelp} title="Keyboard shortcuts: j / k messages, Shift+J / K a range, 1–5 the tabs">
               <Kbd>?</Kbd> Keys
             </button>
           ) : null}
@@ -1020,9 +1050,18 @@ export function TranscriptTab({ sample }: { sample: SampleDetail }) {
                 comments={rangeComments}
                 link={() => linkTo(span)}
                 onComment={showComments && (writes || rangeComments) ? () => showThread({ type: "range", ...span }) : undefined}
+                onHighlight={writes ? () => highlightMessage(span.from, span.to) : undefined}
                 share={
                   writes && sample.project ? (
-                    <ShareButton project={sample.project} targetType="range" targetId={`${sample.id}:${branchKey}:${span.from}-${span.to}`} place={`${samplePlace} · ${branchKey}`} label="Share" className="range-share" />
+                    <ShareButton
+                      project={sample.project}
+                      targetType="range"
+                      targetId={`${sample.id}:${branchKey}:${span.from}-${span.to}`}
+                      range={{ ...span, branch: branchKey }}
+                      place={`${samplePlace} · ${branchKey}`}
+                      label="Share…"
+                      className="range-share"
+                    />
                   ) : null
                 }
                 onClear={() => navigate({ search: location.search, hash: "" }, { replace: true })}
@@ -1044,6 +1083,7 @@ export function TranscriptTab({ sample }: { sample: SampleDetail }) {
               noteFor={noteFor}
               actionsFor={actionsFor}
               inShared={sharedRange ? inShared : undefined}
+              shared={sharedRange}
               marksFor={marksFor}
               marginFor={marginFor}
               hueFor={hueFor}

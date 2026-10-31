@@ -76,6 +76,30 @@
 .compare-label-short {
   display: none;
 }
+/* a sample opened from a health queue (?queue=health:<level>): its place in the queue, steps, back to the run */
+.triage-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-4) var(--s-12);
+  margin: 0 0 var(--s-12);
+  padding: var(--s-4) var(--s-8) var(--s-4) var(--s-12);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-6);
+  font-size: var(--text-13);
+  line-height: var(--lh-13);
+}
+.triage-position {
+  color: var(--fg-2);
+}
+.triage-steps {
+  display: inline-flex;
+  align-items: center;
+}
+.triage-back {
+  margin-left: auto;
+}
 .icon-flip {
   transform: scaleX(-1);
 }
@@ -889,10 +913,11 @@ span.outcome-answer-text {
   display: inline-flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 3px;
+  gap: var(--s-2);
 }
 .keys-sep,
-.keys-then {
+.keys-then,
+.keys-plus {
   color: var(--fg-muted);
   font-size: var(--text-11);
 }

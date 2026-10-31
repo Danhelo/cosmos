@@ -116,6 +116,8 @@ export function ShortcutsProvider({ children, shared = false }: { children: Reac
       if (event.defaultPrevented || isTyping(event.target as FocusTarget | null)) return;
       const action = read(event, event.timeStamp || Date.now());
       if (!action || (sharedRef.current && !SHARED_ACTIONS.has(action))) return;
+      // Esc belongs to what has focus first: a menu or popover closes on it, and the selected range stays
+      if (action === "range.clear" && (event.target as Element | null)?.closest?.("details, [role='menu'], [role='listbox']")) return;
       // An open dialog (the comment sheet, this overlay) owns the keyboard; `?` still closes the overlay.
       if (document.querySelector("dialog[open]")) {
         if (action === "help" && helpRef.current) {
@@ -144,16 +146,31 @@ export function ShortcutsProvider({ children, shared = false }: { children: Reac
 
 const GROUPS: ShortcutGroup[] = ["Transcript", "Samples", "Go to", "Help"];
 
-function Keys({ keys }: { keys: string[] }) {
+/** One key, or a chord (`Shift+J`: two keys with a plus between them). */
+function Key({ name }: { name: string }) {
+  const parts = name.length > 1 && name.includes("+") ? name.split("+") : [name];
+  return (
+    <>
+      {parts.map((part, i) => (
+        <Fragment key={part}>
+          {i ? <span className="keys-plus">+</span> : null}
+          <kbd>{part}</kbd>
+        </Fragment>
+      ))}
+    </>
+  );
+}
+
+function Keys({ keys, join = "/" }: { keys: string[]; join?: "/" | "–" }) {
   return (
     <span className="keys">
       {keys.map((k, i) => (
         <Fragment key={k}>
-          {i ? <span className="keys-sep">/</span> : null}
+          {i ? <span className="keys-sep">{join}</span> : null}
           {k.split(" ").map((part, j) => (
             <Fragment key={part}>
               {j ? <span className="keys-then">then</span> : null}
-              <kbd>{part}</kbd>
+              <Key name={part} />
             </Fragment>
           ))}
         </Fragment>
@@ -176,7 +193,7 @@ function ShortcutHelp({ open, shared, onClose }: { open: boolean; shared: boolea
                 {shown.filter((s) => s.group === group).map((s) => (
                   <div key={s.action} className="keys-row">
                     <dt>
-                      <Keys keys={s.keys} />
+                      <Keys keys={s.keys} join={s.join} />
                     </dt>
                     <dd>{s.label}</dd>
                   </div>

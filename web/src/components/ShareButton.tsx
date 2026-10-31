@@ -31,6 +31,8 @@ export interface ShareButtonProps {
   targetId: string;
   /** A branch's dialog (or a sample's with one branch) can narrow the link to a range of its messages. */
   rangeOf?: { sampleId: number; branch: string };
+  /** The range a `range` link shares (the transcript's range bar): shown read-only in the dialog. */
+  range?: { from: number; to: number; branch: string };
   /** Where the target is, in words, for the dialog's subtitle ("release_team / l1 / epoch 1 · branch-1"). */
   place?: ReactNode;
   label?: string;
@@ -42,7 +44,7 @@ export interface ShareButtonProps {
  * account, and lists the target's live links. Uploaders and admins of a project with sharing on see it;
  * admins also while sharing is off, with where to turn it on. Never on a shared page.
  */
-export function ShareButton({ project, targetType, targetId, rangeOf, place, label = "Share", className = "" }: ShareButtonProps) {
+export function ShareButton({ project, targetType, targetId, rangeOf, range, place, label = "Share", className = "" }: ShareButtonProps) {
   const share = useShare();
   const slug = typeof project === "string" ? project : project.slug;
   const loaded = useAsync(() => (typeof project === "string" ? api.project(project) : Promise.resolve(project)), [slug, typeof project === "string" ? null : project]);
@@ -63,6 +65,7 @@ export function ShareButton({ project, targetType, targetId, rangeOf, place, lab
           targetType={targetType}
           targetId={targetId}
           rangeOf={rangeOf}
+          range={range}
           place={place}
           onClose={() => setOpen(false)}
         />
@@ -78,11 +81,12 @@ interface DialogProps {
   targetType: ShareTarget;
   targetId: string;
   rangeOf?: { sampleId: number; branch: string };
+  range?: { from: number; to: number; branch: string };
   place?: ReactNode;
   onClose: () => void;
 }
 
-function ShareDialog({ project, enabled, maxDays, targetType, targetId, rangeOf, place, onClose }: DialogProps) {
+function ShareDialog({ project, enabled, maxDays, targetType, targetId, rangeOf, range, place, onClose }: DialogProps) {
   // closed first, so focus goes back to the Share button; unmounted on the next render
   const { open, close } = useCloseThen(onClose);
   return (
@@ -95,7 +99,7 @@ function ShareDialog({ project, enabled, maxDays, targetType, targetId, rangeOf,
       className="share-dialog"
     >
       {enabled ? (
-        <ShareForm project={project} maxDays={maxDays} targetType={targetType} targetId={targetId} rangeOf={rangeOf} onClose={() => close()} />
+        <ShareForm project={project} maxDays={maxDays} targetType={targetType} targetId={targetId} rangeOf={rangeOf} range={range} onClose={() => close()} />
       ) : (
         <div className="notice" role="note">
           Sharing is off in <strong>{project.name}</strong>. Turn it on in{" "}
@@ -109,7 +113,7 @@ function ShareDialog({ project, enabled, maxDays, targetType, targetId, rangeOf,
   );
 }
 
-function ShareForm({ project, maxDays, targetType, targetId, rangeOf, onClose }: Omit<DialogProps, "enabled" | "place">) {
+function ShareForm({ project, maxDays, targetType, targetId, rangeOf, range: fixed, onClose }: Omit<DialogProps, "enabled" | "place">) {
   const choices = expiryChoices(maxDays);
   const [days, setDays] = useState<string>(String(defaultExpiry(maxDays)));
   const [comments, setComments] = useState(false);
@@ -191,7 +195,18 @@ function ShareForm({ project, maxDays, targetType, targetId, rangeOf, onClose }:
         Anyone with the link can read {WHAT[type]} without signing in, until the link expires or is revoked. Nothing else of {project.name} is reachable through it, and it never allows changes.
       </p>
       <form className="share-form" ref={formRef} onSubmit={submit}>
-        {rangeOf ? (
+        {fixed ? (
+          <p className="share-range share-range-fixed">
+            <span className="field-label">Messages</span>
+            <span>
+              <span className="mono">
+                {fixed.from === fixed.to ? `#${fixed.from}` : `#${fixed.from}–#${fixed.to}`}
+              </span>{" "}
+              on <span className="mono">{fixed.branch}</span>
+              <span className="muted"> · the range selected in the transcript</span>
+            </span>
+          </p>
+        ) : rangeOf ? (
           <fieldset className="share-range">
             <label className="check">
               <input type="checkbox" checked={ranged} onChange={(e) => setRanged(e.target.checked)} />
