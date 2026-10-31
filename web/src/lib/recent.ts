@@ -8,7 +8,9 @@ export interface RecentSample {
   /** `scenario / condition / epoch N`. */
   title: string;
   project: string | null;
+  /** The run's slug, and its name when the page knew it (entries kept before names were kept have none). */
   run: string | null;
+  runName?: string | null;
   /** When it was viewed (ms since the epoch). */
   at: number;
 }
@@ -41,9 +43,14 @@ export function readRecent(storage: Store | null = store()): RecentSample[] {
   }
 }
 
-/** Put a sample at the top of the list (once), keeping the newest RECENT_MAX. */
-export function noteRecent(sample: Pick<SampleSummary, "id" | "scenario" | "condition" | "epoch" | "project" | "run_slug">, now = Date.now(), storage: Store | null = store()): RecentSample[] {
-  const entry: RecentSample = { id: sample.id, title: sampleTitle(sample), project: sample.project ?? null, run: sample.run_slug ?? null, at: now };
+/** Put a sample at the top of the list (once), keeping the newest RECENT_MAX; its run's name when given. */
+export function noteRecent(
+  sample: Pick<SampleSummary, "id" | "scenario" | "condition" | "epoch" | "project" | "run_slug">,
+  now = Date.now(),
+  storage: Store | null = store(),
+  runName: string | null = null,
+): RecentSample[] {
+  const entry: RecentSample = { id: sample.id, title: sampleTitle(sample), project: sample.project ?? null, run: sample.run_slug ?? null, runName, at: now };
   const next = [entry, ...readRecent(storage).filter((r) => r.id !== sample.id)].slice(0, RECENT_MAX);
   try {
     storage?.setItem(KEY, JSON.stringify(next));

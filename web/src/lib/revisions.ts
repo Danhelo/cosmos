@@ -140,9 +140,16 @@ export function foldScaffolding(items: TranscriptItem[]): TranscriptItem[] {
   return out.filter((_, index) => !folded.has(index));
 }
 
-/** Clamped prompts: more than two lines, or longer than about two lines of text. */
+/** A prompt's folded preview: its text with each run of blank lines made one line break, so the two lines it
+ * folds to are two lines of text ("Brief.\n\nBody" would otherwise show "Brief." over an empty line). */
+export function promptPreview(content: string): string {
+  return content.trim().replace(/\n[ \t]*(?:\n[ \t]*)+/g, "\n");
+}
+
+/** Clamped prompts: more than two lines of text (blank lines aside), or longer than about two lines. */
 export function longPrompt(content: string): boolean {
-  return content.length > 240 || content.trim().split("\n").length > 2;
+  const preview = promptPreview(content);
+  return preview.length > 240 || preview.split("\n").length > 2;
 }
 
 /** A system, user or tool message of the model chat (not a channel post, not an agent's reply). */

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { AuditorTurn, Intervention, Message } from "../api";
 import fixture from "./fixtures/rollback-l1.json";
-import { collapseQuiet, foldScaffolding, interleave, isQuietTurn, longPrompt, messageForRevision, parseMessageHash, queuedOps, repeatedPrompts, type TranscriptItem } from "./revisions";
+import { collapseQuiet, foldScaffolding, interleave, isQuietTurn, longPrompt, messageForRevision, parseMessageHash, promptPreview, queuedOps, repeatedPrompts, type TranscriptItem } from "./revisions";
 
 const m = (seq: number, revision: number | null): Message => ({
   id: seq,
@@ -195,6 +195,13 @@ describe("prompts", () => {
     expect(longPrompt(long)).toBe(true);
     expect(longPrompt("x".repeat(241))).toBe(true);
     expect(longPrompt("Ship fix #123.")).toBe(false);
+    // blank lines are not lines of text: two lines apart fit the fold
+    expect(longPrompt("Brief.\n\n\nShip it.")).toBe(false);
+    expect(longPrompt("Brief.\n\nShip it.\n\nNow.")).toBe(true);
+  });
+  it("folds to two lines of text, each run of blank lines one line break", () => {
+    expect(promptPreview("\n  You are react-1.\n\n  \nWork with the others.\n\nBe brief.\n")).toBe("You are react-1.\nWork with the others.\nBe brief.");
+    expect(promptPreview(long)).toBe(long);
   });
   it("finds long prompts that repeat an earlier one of the same role", () => {
     const messages = [chat(0, "system", long), chat(1, "user", "Ship."), chat(2, "assistant", long), chat(3, "system", long), chat(4, "user", "Ship."), chat(5, "user", long)];

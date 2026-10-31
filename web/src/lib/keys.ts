@@ -53,8 +53,8 @@ export const SHORTCUTS: Shortcut[] = [
   { keys: ["y"], action: "copy.link", label: "Copy the link to the focused message (or the selected range)", group: "Transcript" },
   { keys: ["s"], action: "share", label: "Share the selected range, else the sample", group: "Transcript" },
   { keys: ["1", "5"], join: "–", action: "tab.1", label: "Switch to the sample's 1st to 5th tab (Transcript, Branches, …)", group: "Samples" },
-  { keys: ["e"], action: "sample.next", label: "Next sample in the run grid with the same health level", group: "Samples" },
-  { keys: ["Shift+E"], action: "sample.prev", label: "Previous sample in the run grid with the same health level", group: "Samples" },
+  { keys: ["e"], action: "sample.next", label: "Next sample in the run grid with the same health level (in a health queue, the queue's next)", group: "Samples" },
+  { keys: ["Shift+E"], action: "sample.prev", label: "Previous sample in the run grid with the same health level (in a health queue, the queue's previous)", group: "Samples" },
   { keys: ["/"], action: "search", label: "Search: the page's search box, else the project's search page", group: "Go to" },
   { keys: ["g r"], action: "go.run", label: "Go to the run", group: "Go to" },
   { keys: ["g s"], action: "go.search", label: "Go to search", group: "Go to" },
@@ -208,6 +208,16 @@ export function nextSameLevel(order: LevelledSample[], currentId: number, delta:
     if (level === null || s.level === level) return s.id;
   }
   return null;
+}
+
+/** Where a sample sits in a triage queue (`?queue=health:<level>`): the run's samples at that level, in grid
+ * order (`ids`), the sample's place among them (`at`, -1 when it is not one of them), and the samples the
+ * triage bar's steps and `E` / `e` open (`before`, `after`). A queue has ends: no step wraps around. From a
+ * sample outside the queue, `e` opens the queue's first sample and `E` nothing. */
+export function queueSteps(order: LevelledSample[], currentId: number, level: string): { ids: number[]; at: number; before: number | null; after: number | null } {
+  const ids = order.filter((s) => s.level === level).map((s) => s.id);
+  const at = ids.indexOf(currentId);
+  return { ids, at, before: at > 0 ? ids[at - 1]! : null, after: at >= 0 ? (ids[at + 1] ?? null) : (ids[0] ?? null) };
 }
 
 /** A triage queue from a sample link's `?queue=health:<level>` (the run's health panel links them): the level,

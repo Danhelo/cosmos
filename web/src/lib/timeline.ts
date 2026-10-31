@@ -1,4 +1,5 @@
 import type { AuditorTurn, BranchEvents, Intervention, TimelineEventNode, TimelineNode, TimelineSpanNode } from "../api";
+import { queuedOps } from "./revisions";
 
 export const INTERVENTION_RECORD = "orbit_audit_intervention";
 export const TURN_RECORDS = ["orbit_audit_auditor_turn", "orbit_audit_seat_turn"];
@@ -41,6 +42,16 @@ export function opCounts(span: TimelineSpanNode): { applied: number; rejected: n
 export function firstMoment(span: TimelineSpanNode): { branch: string; revision: number | null } | null {
   const hit = events(span).find((e) => e.record && e.record !== BRANCH_RECORD && e.branch);
   return hit ? { branch: hit.branch!, revision: hit.revision ?? null } : null;
+}
+
+/** A lane's title, its id apart from the note after it: "branch-1 (forked from branch-0 @ r17)" is the
+ * branch id `branch-1` (the link) and "forked from branch-0 @ r17" (context, set apart). */
+export function laneTitle(span: Pick<TimelineSpanNode, "id" | "name">): { id: string; note: string | null } {
+  const name = span.name.trim();
+  if (!span.id || !name.startsWith(span.id) || !/^($|[\s(])/.test(name.slice(span.id.length))) return { id: name, note: null };
+  const rest = name.slice(span.id.length).trim();
+  const note = /^\((.*)\)$/.exec(rest)?.[1]?.trim() ?? rest;
+  return { id: span.id, note: note || null };
 }
 
 /** Branch events per branch key, indexed for the timeline's record references. */
@@ -127,7 +138,8 @@ export function offsetLabel(at: string | null, range: [number, number] | null): 
   return `+${s < 10 ? s.toFixed(2) : s < 100 ? s.toFixed(1) : Math.round(s).toLocaleString()} s`;
 }
 
-/** What a wake row says: its revision, the agent and boundary it woke at, the ops it queued (not replays) and
+/** What a wake row says: its revision, the agent and boundary it woke at, the ops recorded in it (not
+ * replays), the ops its turn queued that are not among those (they apply later, outside the wake's span) and
  * whether its turn said anything; from its turn record, else from its first op. Null for a span that is not
  * a wake (no turn and no op recorded in it). */
 export interface WakeFacts {
@@ -135,6 +147,7 @@ export interface WakeFacts {
   agent: string | null;
   boundary: string | null;
   ops: Intervention[];
+  queued: string[];
   said: boolean;
 }
 
@@ -144,11 +157,13 @@ export function wakeFacts(span: TimelineSpanNode, index: RecordIndex): WakeFacts
   const ops = inside.filter((e) => !e.replayed).map((e) => index.intervention(e)).filter((op): op is Intervention => Boolean(op));
   if (!turn && !ops.length) return null;
   const first = ops[0];
+  const recorded = new Set(ops.map((op) => op.op));
   return {
     revision: turn?.revision ?? first?.revision ?? null,
     agent: turn?.agent ?? first?.agents[0] ?? null,
     boundary: turn?.boundary ?? first?.boundary ?? null,
     ops,
+    queued: [...new Set(turn ? queuedOps(turn) : [])].filter((name) => !recorded.has(name)),
     said: Boolean(turn?.said.trim()),
   };
 }
@@ -156,8 +171,9 @@ export function wakeFacts(span: TimelineSpanNode, index: RecordIndex): WakeFacts
 export type LaneRow = { type: "node"; node: TimelineNode } | { type: "quiet"; spans: TimelineSpanNode[]; revisions: number[] };
 
 /**
- * A lane's rows, with each run of two or more quiet wakes (no op recorded, and nothing said) folded into one
- * row ("5 quiet wakes r19–r25").
+ * A lane's rows, with each run of two or more quiet wakes (no op recorded or queued, and nothing said) folded
+ * into one row ("5 quiet wakes r19–r25"). A wake whose turn queued an op is where the auditor decided to
+ * intervene: it never folds.
  */
 export function foldQuietWakes(items: TimelineNode[], index: RecordIndex): LaneRow[] {
   const rows: LaneRow[] = [];
@@ -170,7 +186,7 @@ export function foldQuietWakes(items: TimelineNode[], index: RecordIndex): LaneR
   for (const node of items) {
     const facts = node.type === "span" ? wakeFacts(node, index) : null;
     const counts = node.type === "span" ? opCounts(node) : null;
-    if (node.type === "span" && facts && !facts.ops.length && !facts.said && counts && !counts.applied && !counts.rejected) {
+    if (node.type === "span" && facts && !facts.ops.length && !facts.queued.length && !facts.said && counts && !counts.applied && !counts.rejected) {
       run.push({ span: node, revision: facts.revision });
       continue;
     }

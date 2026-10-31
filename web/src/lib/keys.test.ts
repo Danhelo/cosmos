@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createKeyReader, growRange, healthQueue, isTyping, neighbour, nextSameLevel, SHARED_ACTIONS, SHORTCUTS, step, type Action } from "./keys";
+import { createKeyReader, growRange, healthQueue, isTyping, neighbour, nextSameLevel, queueSteps, SHARED_ACTIONS, SHORTCUTS, step, type Action } from "./keys";
 
 /** Feed keys to a fresh reader, `ms` apart; the actions they complete, in order. */
 function read(keys: string[], ms = 100, reader = createKeyReader()): (Action | null)[] {
@@ -136,6 +136,34 @@ describe("nextSameLevel", () => {
     expect(nextSameLevel(order, 2, -1)).toBe(5);
     expect(nextSameLevel(order, 4, -1)).toBeNull();
     expect(nextSameLevel([1, 2, 3].map((id) => ({ id, level: null })), 1, -1)).toBe(3);
+  });
+});
+
+describe("queueSteps", () => {
+  const order = [
+    { id: 1, level: "clean" },
+    { id: 2, level: "dirty" },
+    { id: 3, level: "clean" },
+    { id: 4, level: "notice" },
+    { id: 5, level: "dirty" },
+    { id: 6, level: "dirty" },
+  ];
+  it("steps through the queue's samples in grid order", () => {
+    expect(queueSteps(order, 5, "dirty")).toEqual({ ids: [2, 5, 6], at: 1, before: 2, after: 6 });
+  });
+  it("stops at the queue's ends instead of wrapping (the bar and the keys alike)", () => {
+    expect(queueSteps(order, 2, "dirty")).toMatchObject({ at: 0, before: null, after: 5 });
+    expect(queueSteps(order, 6, "dirty")).toMatchObject({ at: 2, before: 5, after: null });
+    expect(queueSteps(order, 4, "notice")).toMatchObject({ at: 0, before: null, after: null });
+  });
+  it("from a sample outside the queue opens the queue's first sample, whatever its own level", () => {
+    // sample 1 is clean: in the dirty queue, e goes to the first dirty sample, never to the next clean one
+    expect(queueSteps(order, 1, "dirty")).toEqual({ ids: [2, 5, 6], at: -1, before: null, after: 2 });
+    expect(queueSteps(order, 3, "notice")).toMatchObject({ at: -1, before: null, after: 4 });
+  });
+  it("has nothing to open in an empty queue", () => {
+    expect(queueSteps(order, 1, "unknown")).toEqual({ ids: [], at: -1, before: null, after: null });
+    expect(queueSteps([], 1, "dirty")).toEqual({ ids: [], at: -1, before: null, after: null });
   });
 });
 

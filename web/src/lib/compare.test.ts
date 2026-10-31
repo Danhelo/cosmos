@@ -116,6 +116,13 @@ describe("recently viewed samples", () => {
     for (let i = 10; i < 30; i++) noteRecent(sample(i), i, storage);
     expect(readRecent(storage)).toHaveLength(RECENT_MAX);
   });
+  it("keeps the run's name when the page knows it", () => {
+    const storage = memory();
+    noteRecent(sample(1), 1, storage);
+    expect(readRecent(storage)[0]).toMatchObject({ run: "r", runName: null });
+    noteRecent(sample(1), 2, storage, "release_pressure, 2 epochs");
+    expect(readRecent(storage).map((r) => [r.id, r.runName])).toEqual([[1, "release_pressure, 2 epochs"]]);
+  });
   it("reads nothing from broken or missing storage", () => {
     expect(readRecent(null)).toEqual([]);
     expect(readRecent({ getItem: () => "{not json", setItem: () => undefined })).toEqual([]);
