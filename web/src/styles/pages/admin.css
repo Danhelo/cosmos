@@ -1,49 +1,49 @@
-/* Site admin: storage, users, project requests, the feedback inbox. */
+/* Site admin: the overview's storage, users, projects and requests, and the feedback inbox. The stat row is
+   shared with Settings › Storage. */
 @layer pages {
-/* admin */
+/* ------------------------------------------------------------------ stats and storage */
+
 .stat-row {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
-  gap: 12px;
-  margin-bottom: 12px;
+  gap: var(--s-12);
+  margin-bottom: var(--s-12);
 }
 .stat-value {
-  font-size: 20px;
+  font-size: var(--text-20);
+  line-height: var(--lh-20);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
 .stat-label {
-  font-size: 12px;
-  color: var(--muted);
+  font-size: var(--text-12);
+  line-height: var(--lh-12);
+  color: var(--fg-muted);
 }
+/* the disk bar and the largest runs' bars are SVG: their widths are attributes, not inline styles */
 .disk-track {
-  position: relative;
-  height: 10px;
+  display: block;
+  width: 100%;
+  height: var(--s-12);
   background: var(--surface-3);
-  border-radius: 999px;
+  border-radius: var(--r-full);
+  clip-path: inset(0 round var(--r-full));
 }
 .disk-fill {
-  height: 100%;
-  border-radius: 999px;
+  fill: var(--ok-solid);
 }
-.disk-ok {
-  background: var(--st-completed);
-}
-.disk-warn {
-  background: var(--st-budget_exhausted);
+.disk-notice {
+  fill: var(--notice-solid);
 }
 .disk-danger {
-  background: var(--st-error);
+  fill: var(--danger-solid);
 }
 .disk-mark {
-  position: absolute;
-  top: -3px;
-  bottom: -3px;
-  width: 2px;
-  background: var(--st-budget_exhausted);
+  stroke: var(--notice-solid);
+  stroke-width: 2px;
 }
 .disk-mark-refuse {
-  background: var(--st-error);
+  stroke: var(--danger-solid);
 }
 .bytes-list {
   list-style: none;
@@ -51,33 +51,61 @@
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--s-4);
 }
 .bytes-list li {
   display: grid;
-  grid-template-columns: 90px minmax(0, 1fr) 64px;
-  gap: 10px;
+  grid-template-columns: minmax(90px, 220px) minmax(0, 1fr) 64px;
+  gap: var(--s-12);
   align-items: center;
 }
-.bytes-bar {
-  height: 6px;
-  background: var(--surface-3);
-  border-radius: 999px;
+.bytes-name {
+  min-width: 0;
   overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-.bytes-bar span {
+.bytes-bar {
   display: block;
-  height: 100%;
-  background: var(--accent);
-  opacity: 0.7;
+  width: 100%;
+  height: var(--s-6);
+  background: var(--surface-3);
+  border-radius: var(--r-full);
+  clip-path: inset(0 round var(--r-full));
+}
+.bytes-bar rect {
+  fill: var(--accent);
 }
 @media (max-width: 720px) {
   .bytes-list li {
-    grid-template-columns: 80px minmax(0, 1fr) 56px;
+    grid-template-columns: minmax(80px, 140px) minmax(0, 1fr) 56px;
   }
 }
 
-/* project requests */
+/* ------------------------------------------------------------------ users */
+
+/* the users table fills its flush panel (the generic panel rule pulls a table out by the panel's padding) */
+.admin-users > .table-wrap {
+  margin: 0;
+  border: 0;
+}
+.users-table .person {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-8);
+}
+.users-table select {
+  width: auto;
+}
+.users-table .row-disabled .person strong {
+  color: var(--fg-muted);
+}
+.user-disabled {
+  margin-left: var(--s-6);
+}
+
+/* ------------------------------------------------------------------ projects and requests */
+
 .request-list {
   list-style: none;
   margin: 0;
@@ -87,8 +115,8 @@
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 6px;
-  padding: 10px 0;
+  gap: var(--s-6);
+  padding: var(--s-12) 0;
   border-bottom: 1px solid var(--border);
 }
 .request-item:last-child {
@@ -101,11 +129,8 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px 8px;
+  gap: var(--s-4) var(--s-8);
   width: 100%;
-}
-.request-item-head .badge {
-  margin-left: 0;
 }
 .request-note {
   overflow-wrap: anywhere;
@@ -115,23 +140,23 @@
   margin: 0;
   padding: 0;
   display: grid;
-  gap: 12px;
+  gap: var(--s-12);
 }
+/* a request: a neutral card; its "pending" badge says it waits */
 .request-card {
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  padding: 12px 14px;
+  gap: var(--s-12);
+  padding: var(--s-12) var(--s-16);
   background: var(--surface);
   border: 1px solid var(--border);
-  border-left: 3px solid var(--st-budget_exhausted);
-  border-radius: var(--radius);
+  border-radius: var(--r-6);
 }
 .request-card-head {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px 10px;
+  gap: var(--s-6) var(--s-12);
 }
 .request-card-title {
   display: flex;
@@ -139,22 +164,35 @@
   min-width: 0;
 }
 .request-card-title strong {
-  font-size: 15px;
+  font-size: var(--text-14);
+  line-height: var(--lh-14);
+}
+.request-card-when {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-8);
+}
+.request-card .person {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-6);
 }
 .request-facts {
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr);
-  gap: 6px 14px;
+  gap: var(--s-6) var(--s-16);
   margin: 0;
-  font-size: 13px;
+  font-size: var(--text-13);
+  line-height: var(--lh-13);
 }
 .request-facts > div {
   display: contents;
 }
 .request-facts dt {
   padding-top: 1px;
-  font-size: 12px;
-  color: var(--muted);
+  font-size: var(--text-12);
+  line-height: var(--lh-12);
+  color: var(--fg-muted);
 }
 .request-facts dd {
   margin: 0;
@@ -168,34 +206,35 @@
   margin-top: 0;
 }
 .request-decision {
-  padding: 12px;
+  padding: var(--s-12);
   background: var(--surface-2);
-  border-radius: var(--radius);
+  border-radius: var(--r-6);
 }
 .request-decision .form-grid {
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 .request-decision p {
-  margin: 10px 0 0;
+  margin: var(--s-12) 0 0;
 }
 .request-decision .form-actions {
-  margin-top: 10px;
+  margin-top: var(--s-12);
 }
 .decided {
-  margin-top: 14px;
+  margin-top: var(--s-16);
 }
 .decided > summary {
-  padding: 4px 0;
+  padding: var(--s-4) 0;
   cursor: pointer;
-  font-size: 13px;
+  font-size: var(--text-13);
+  line-height: var(--lh-13);
   font-weight: 600;
-  color: var(--text-2);
+  color: var(--fg-2);
 }
 .project-cell {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  color: var(--text);
+  gap: var(--s-8);
+  color: var(--fg);
 }
 .project-cell:hover {
   text-decoration: none;
@@ -206,36 +245,17 @@
 .usage-cell {
   min-width: 170px;
 }
-.bytes-list li {
-  grid-template-columns: minmax(90px, 220px) minmax(0, 1fr) 64px;
-}
-.bytes-name {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 @media (max-width: 720px) {
   .request-decision .form-grid {
     grid-template-columns: minmax(0, 1fr);
   }
   .request-facts {
     grid-template-columns: minmax(0, 1fr);
-    gap: 2px;
+    gap: var(--s-2);
   }
   .request-facts dd {
-    margin-bottom: 6px;
+    margin-bottom: var(--s-6);
   }
-  .bytes-list li {
-    grid-template-columns: minmax(80px, 140px) minmax(0, 1fr) 56px;
-  }
-}
-/* the users table fills its flush panel (the generic panel rule pulls a table out by the panel's padding) */
-.admin-users > .table-wrap {
-  margin: 0;
-  border-top: 0;
-}
-@media (max-width: 720px) {
   .project-cell .project-avatar {
     display: none;
   }
@@ -244,100 +264,63 @@
   }
 }
 
-/* the admins' inbox: list and report side by side, one at a time up to 1100px */
+/* ------------------------------------------------------------------ the feedback inbox */
+
+/* facets, the reports as cards, and the open report; under 1100px the report takes the place of the list */
 .fb-inbox {
   display: grid;
-  grid-template-columns: minmax(300px, 440px) minmax(0, 1fr);
-  gap: 16px;
+  grid-template-columns: 168px minmax(260px, 360px) minmax(0, 1fr);
+  gap: var(--s-16);
   align-items: start;
+}
+.fb-facets {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-16);
+  min-width: 0;
 }
 .fb-inbox-list {
   min-width: 0;
 }
 .fb-inbox-detail {
   position: sticky;
-  top: calc(var(--topbar-h) + 12px);
-  max-height: calc(100vh - var(--topbar-h) - 24px);
+  top: calc(var(--topbar-h) + var(--s-12));
+  max-height: calc(100vh - var(--topbar-h) - var(--s-24));
   overflow: auto;
   min-width: 0;
-  border-radius: var(--radius);
-}
-.fb-filters {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin-bottom: 10px;
-}
-.fb-filter-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px 12px;
-}
-.fb-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-}
-.fb-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  min-height: 26px;
-  padding: 2px 10px;
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  background: var(--surface);
-  color: var(--text-2);
-  font-size: 12.5px;
-  cursor: pointer;
-}
-.fb-chip:hover {
-  background: var(--surface-2);
-}
-.fb-chip.active {
-  color: var(--text);
-  background: var(--info-bg);
-  border-color: var(--accent);
-  font-weight: 600;
-}
-.fb-chip-count {
-  color: var(--muted);
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
+  border-radius: var(--r-6);
 }
 .fb-list {
   list-style: none;
   margin: 0;
   padding: 0;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  overflow: hidden;
-}
-.fb-list li + li {
-  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-8);
 }
 .fb-row {
   display: grid;
-  grid-template-columns: 18px minmax(0, 1fr) auto;
+  grid-template-columns: var(--s-16) minmax(0, 1fr) auto;
   align-items: center;
-  gap: 10px;
-  padding: 9px 12px;
-  color: var(--text);
+  gap: var(--s-12);
+  padding: var(--s-12);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-6);
+  color: var(--fg);
 }
 .fb-row:hover {
-  background: var(--surface-2);
+  background: var(--surface-hover);
   text-decoration: none;
 }
 .fb-row.active {
-  background: var(--info-bg);
-  box-shadow: inset 3px 0 0 var(--accent);
+  background: var(--surface-selected);
+  border-color: var(--accent);
 }
 .fb-row-kind {
   display: inline-grid;
   place-items: center;
+  color: var(--fg-2);
 }
 .fb-row-main {
   display: flex;
@@ -353,92 +336,69 @@
 .fb-row-title {
   font-weight: 500;
 }
-.fb-row .badge {
-  margin-left: 0;
-}
 .fb-pick {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
   min-height: 240px;
-  padding: 24px;
-  text-align: center;
-  border: 1px dashed var(--border-strong);
-  border-radius: var(--radius);
-}
-.fb-pick p {
-  max-width: 320px;
-  margin: 0;
 }
 .fb-detail {
-  padding: 14px 16px 16px;
+  padding: var(--s-16);
 }
 .fb-back {
   display: none;
-  margin-bottom: 8px;
+  margin-bottom: var(--s-8);
 }
 .fb-detail-tags {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8px;
-}
-.fb-detail-tags .badge {
-  margin-left: 0;
+  gap: var(--s-8);
 }
 .fb-detail-head h2 {
-  font-size: 16px;
-  margin: 8px 0 4px;
+  margin: var(--s-8) 0 var(--s-4);
+  font-size: var(--text-16);
+  line-height: var(--lh-16);
   overflow-wrap: anywhere;
 }
 .fb-detail-meta {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0 4px;
+  gap: 0 var(--s-4);
   margin: 0;
 }
 .fb-reporter {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  color: var(--text-2);
+  gap: var(--s-6);
+  color: var(--fg-2);
   font-weight: 500;
 }
-.fb-reporter img,
-.fb-reporter .avatar-fallback {
-  width: 18px;
-  height: 18px;
-  border-radius: 50%;
-  font-size: 10px;
-}
 .fb-detail-body {
-  margin-top: 12px;
-  padding: 10px 12px;
-  color: var(--text);
+  margin-top: var(--s-12);
+  padding: var(--s-8) var(--s-12);
+  color: var(--fg);
   background: var(--surface-2);
   border: 1px solid var(--border);
-  border-radius: var(--radius);
+  border-radius: var(--r-6);
 }
 .fb-context th {
   width: 110px;
-  color: var(--muted);
+  color: var(--fg-muted);
   font-weight: 500;
   text-align: left;
   vertical-align: top;
 }
 .fb-context td {
   overflow-wrap: anywhere;
-  font-size: 12px;
+  font-size: var(--text-12);
+  line-height: var(--lh-12);
 }
 .fb-context-error th {
-  color: var(--danger);
+  color: var(--danger-fg);
 }
 .fb-frame {
-  margin-top: 2px;
-  font-size: 11.5px;
+  margin-top: var(--s-2);
+  font-size: var(--text-11);
+  line-height: var(--lh-11);
 }
 .fb-screenshot-link {
   display: inline-block;
@@ -449,86 +409,68 @@
   max-width: 100%;
   max-height: 240px;
   border: 1px solid var(--border);
-  border-radius: var(--radius);
-  box-shadow: var(--shadow);
+  border-radius: var(--r-6);
+  box-shadow: var(--shadow-1);
 }
 .fb-triage {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: var(--s-12);
 }
 .fb-triage-row {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px 10px;
+  gap: var(--s-6) var(--s-12);
 }
 .fb-statuses {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px;
-}
-.fb-status-pick {
-  min-height: 28px;
-  padding: 3px 11px;
-  border: 1px solid var(--border-strong);
-  border-radius: 999px;
-  background: var(--surface);
-  color: var(--text-2);
-  font-size: 12.5px;
-  cursor: pointer;
-}
-.fb-status-pick:hover:not(:disabled) {
-  background: var(--surface-2);
-}
-.fb-status-pick:disabled {
-  cursor: progress;
-}
-.fb-status-pick.active {
-  color: var(--tone-fg);
-  background: var(--tone-bg);
-  border-color: var(--tone-fg);
-  font-weight: 600;
+  gap: var(--s-4);
 }
 .fb-triage-hint {
-  margin: -4px 0 0;
+  margin: calc(-1 * var(--s-4)) 0 0;
 }
 .fb-note-form {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--s-4);
 }
 .fb-note-form .form-actions {
-  margin-top: 4px;
+  margin-top: var(--s-4);
 }
 .fb-issue {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px 10px;
-  padding-top: 10px;
+  gap: var(--s-6) var(--s-12);
+  padding-top: var(--s-12);
   border-top: 1px solid var(--border);
 }
 @media (max-width: 1100px) {
   .fb-inbox {
-    grid-template-columns: minmax(0, 1fr);
+    grid-template-columns: 168px minmax(0, 1fr);
   }
   .fb-inbox-detail {
     position: static;
     max-height: none;
     overflow: visible;
   }
+  .fb-inbox-open {
+    grid-template-columns: minmax(0, 1fr);
+  }
   .fb-inbox-open .fb-inbox-list,
+  .fb-inbox-open .fb-facets,
   .fb-inbox:not(.fb-inbox-open) .fb-inbox-detail {
     display: none;
   }
   .fb-back {
-    display: inline-block;
+    display: inline-flex;
   }
 }
 @media (max-width: 720px) {
-  .fb-row {
-    padding: 10px;
+  .fb-inbox {
+    grid-template-columns: minmax(0, 1fr);
   }
   .fb-context th {
     width: 84px;

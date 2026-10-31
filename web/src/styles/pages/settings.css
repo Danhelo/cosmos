@@ -430,7 +430,7 @@
   margin: var(--s-12) calc(-1 * var(--s-12)) calc(-1 * var(--s-12));
   padding: var(--s-12);
   background: var(--surface);
-  border-radius: 0 0 calc(var(--r-6) - 1px) calc(var(--r-6) - 1px);
+  border-radius: 0 0 var(--r-4) var(--r-4);
 }
 .agent-card fieldset {
   min-width: 0;
