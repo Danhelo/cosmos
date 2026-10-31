@@ -5,12 +5,13 @@ import { Command } from "../components/Command";
 import { Feedback, errorMessage, useAction } from "../components/Forms";
 import { Brand, ThemeToggle } from "../components/Layout";
 import { ErrorBox, Loading } from "../components/States";
-import { PageHeader } from "../components/ui";
+import { Badge, Button, ButtonLink, buttonClass, Callout, Checkbox, Field, Icon, Input, PageHeader, ToastProvider, useConfirm, useToast } from "../components/ui";
 import { useAsync, useDocumentTitle } from "../hooks";
 import { formatBytes, formatDate, timeAgo } from "../lib/format";
 import { slugify, slugProblem } from "../lib/projects";
 import { setupStepStates, type StepStatus } from "../lib/setup";
 import { ADMIN_CRUMB } from "../lib/shell";
+import { DiskBar } from "./AdminPage";
 
 const MOCK = import.meta.env.VITE_MOCK === "1";
 const OWNER_PATTERN = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/;
@@ -31,25 +32,21 @@ const APP_OUTCOME: Record<string, { ok: boolean; text: string }> = {
   failed: { ok: false, text: "GitHub did not hand over the new App's keys. Try again; the server log says what went wrong." },
 };
 
-function CheckIcon() {
-  return (
-    <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
-      <path d="M3.5 8.5 6.5 11.5 12.5 4.5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  );
-}
+const STATUS_TONE: Record<StepStatus, "ok" | "info" | "neutral"> = { done: "ok", todo: "info", waiting: "neutral", optional: "neutral" };
 
 function Step({ n, title, status, children }: { n: number; title: string; status: StepStatus; children: ReactNode }) {
   return (
     <li className={`panel setup-step setup-step-${status}`} aria-labelledby={`setup-step-${n}`}>
       <div className="setup-step-head">
         <span className="setup-step-n" aria-hidden="true">
-          {status === "done" ? <CheckIcon /> : n}
+          {status === "done" ? <Icon name="check" size={14} /> : n}
         </span>
         <h2 id={`setup-step-${n}`} className="setup-step-title">
           {title}
         </h2>
-        <span className={`badge setup-badge setup-badge-${status}`}>{STATUS_LABEL[status]}</span>
+        <Badge tone={STATUS_TONE[status]} size="sm" className="setup-badge">
+          {STATUS_LABEL[status]}
+        </Badge>
       </div>
       <div className="setup-step-body">{children}</div>
     </li>
@@ -76,11 +73,11 @@ function ClaimStep({ state, onState }: { state: SetupState; onState: (s: SetupSt
   };
   return (
     <>
-      <p className="small muted form-intro">
-        This server has no site admin yet. When it started, it printed a one-time setup code to its log. The code works once and
-        expires after 24 hours.
+      <p className="setup-intro">
+        This server has no site admin yet. When it started, it printed a one-time setup code to its log. The code works once and expires after 24
+        hours.
       </p>
-      <ul className="setup-commands small">
+      <ul className="setup-commands">
         <li>
           <span className="muted">Read the log</span>
           <Command text="docker compose logs web" />
@@ -90,15 +87,14 @@ function ClaimStep({ state, onState }: { state: SetupState; onState: (s: SetupSt
           <Command text="docker compose exec web cosmos setup-code" />
         </li>
       </ul>
-      <p className="small muted">
-        Not on Docker? The code is in the output of <code>cosmos serve</code>, and <code>cosmos setup-code</code> prints a new one where the server
-        runs.
+      <p className="setup-intro">
+        Not on Docker? The code is in the output of <code>cosmos serve</code>, and <code>cosmos setup-code</code> prints a new one where the server runs.
       </p>
       <form className="inline-form setup-code-form" onSubmit={submit}>
         <label htmlFor="setup-code" className="sr-only">
           Setup code
         </label>
-        <input
+        <Input
           id="setup-code"
           className="mono"
           value={code}
@@ -110,17 +106,19 @@ function ClaimStep({ state, onState }: { state: SetupState; onState: (s: SetupSt
           disabled={claim.busy}
           autoFocus
         />
-        <button type="submit" className="btn btn-primary" disabled={claim.busy || !code.trim()}>
+        <Button type="submit" variant="primary" loading={claim.busy} disabled={!code.trim()}>
           {claim.busy ? "Checking…" : "Use the code"}
-        </button>
+        </Button>
       </form>
       <Feedback error={claim.error} />
     </>
   );
 }
 
-/** What is known of the server's GitHub App: its name, owner, id and when it was registered here. */
+/** What is known of the server's GitHub App: its name, owner, id and when it was registered here. Nothing
+ * when none of them is (an App set by environment variables names only its client id). */
 export function AppFacts({ app }: { app: SetupGithubApp }) {
+  if (!app.name && !app.owner && !app.app_id && !app.created_at) return null;
   return (
     <dl className="request-facts setup-facts">
       {app.name ? (
@@ -159,6 +157,8 @@ function GithubAppStep({ state, onState }: { state: SetupState; onState: (s: Set
   const formRef = useRef<HTMLFormElement>(null);
   const start = useAction();
   const forget = useAction();
+  const confirm = useConfirm();
+  const toast = useToast();
   const outcome = APP_OUTCOME[params.get("github_app") ?? ""];
 
   useEffect(() => {
@@ -181,79 +181,94 @@ function GithubAppStep({ state, onState }: { state: SetupState; onState: (s: Set
     });
   };
   const onForget = async () => {
-    if (!window.confirm("Forget the GitHub App stored here? Sign-in with it stops until you register an App again. The App itself stays on GitHub.")) return;
-    await forget.run(async () => onState(await api.forgetGithubApp()));
+    const ok = await confirm({
+      title: "Forget the GitHub App stored here?",
+      body: "Sign-in with it stops until you register an App again. The App itself stays on GitHub.",
+      confirmLabel: "Forget the App",
+    });
+    if (!ok) return;
+    if (await forget.run(async () => onState(await api.forgetGithubApp()))) toast("GitHub App forgotten");
   };
 
   return (
     <>
       {outcome ? (
-        <div className={outcome.ok ? "notice notice-ok" : "notice notice-warn"} role={outcome.ok ? "status" : "alert"}>
+        <Callout tone={outcome.ok ? "ok" : "notice"} role={outcome.ok ? "status" : "alert"} className="setup-outcome">
           {outcome.text}
-        </div>
+        </Callout>
       ) : null}
       {app.source === "environment" ? (
         <p>
-          Sign-in uses the GitHub app set by <code>COSMOS_GITHUB_CLIENT_ID</code> (or <code>COSMOS_GITHUB_APP_ID</code>). Environment variables always win
+          Sign-in uses the GitHub App set by <code>COSMOS_GITHUB_CLIENT_ID</code> (or <code>COSMOS_GITHUB_APP_ID</code>). Environment variables always win
           over an App registered here.
         </p>
       ) : app.source === "setup" ? (
         <>
-          <p>People sign in with this GitHub App, and CI uploads can use it instead of tokens once it is installed on a repository.</p>
-          <p className="small muted">
-            After an installation GitHub sends you to the <Link to="/github/setup">GitHub App setup page</Link>, which links the installed repositories to a
-            project or starts a new one with them.
+          <p className="setup-done-line">
+            <Icon name="circle-check" className="setup-done-icon" />
+            <span>
+              People sign in with <strong>{app.name ?? "this GitHub App"}</strong>, and CI uploads can use it instead of tokens on the repositories it is
+              installed on.
+            </span>
           </p>
           <AppFacts app={app} />
+          <p className="setup-intro">
+            Installing it on more repositories, or fewer, happens on GitHub; GitHub then sends you to the <Link to="/github/setup">GitHub App page</Link>,
+            which links the repositories to a project.
+          </p>
           <div className="form-actions">
             {app.install_url ? (
-              <a className="btn btn-primary" href={app.install_url} rel="noreferrer">
-                Install on repositories
+              <a className={buttonClass({ variant: "primary" })} href={app.install_url} rel="noreferrer">
+                <Icon name="external" size={14} />
+                <span>Change repositories on GitHub</span>
               </a>
             ) : null}
             {app.html_url ? (
-              <a className="btn" href={app.html_url} rel="noreferrer">
+              <a className={buttonClass({ variant: "secondary" })} href={app.html_url} rel="noreferrer">
                 App settings on GitHub
               </a>
             ) : null}
-            <button type="button" className="btn btn-ghost btn-danger" onClick={onForget} disabled={forget.busy}>
-              Forget this App
-            </button>
+            <Button variant="danger-ghost" onClick={onForget} loading={forget.busy}>
+              Forget this App…
+            </Button>
             <Feedback error={forget.error} />
           </div>
         </>
       ) : (
         <>
           {app.unreadable ? (
-            <div className="notice notice-warn" role="alert">
+            <Callout tone="notice" role="alert" className="setup-outcome">
               An App is stored, but it was saved under another <code>COSMOS_SECRET_KEY</code> and cannot be read. Register a new one.
-            </div>
+            </Callout>
           ) : null}
-          <p className="small muted form-intro">
-            cosmos signs people in with a GitHub App that this server owns. GitHub creates it from the manifest below in one step; the server then
-            stores its keys encrypted with <code>COSMOS_SECRET_KEY</code>. Prefer environment variables? Create the App by hand from{" "}
+          <p className="setup-intro">
+            cosmos signs people in with a GitHub App that this server owns. GitHub creates it from the manifest below in one step; the server then stores
+            its keys encrypted with <code>COSMOS_SECRET_KEY</code>. Prefer environment variables? Create the App by hand from{" "}
             <code>deploy/github-app-manifest.json</code> and set the <code>COSMOS_GITHUB_*</code> variables instead.
           </p>
-          <form className="form-grid" onSubmit={create} noValidate>
-            <label className="form-row">
-              <span className="form-label">Organisation (optional)</span>
-              <input
-                value={owner}
-                onChange={(e) => setOwner(e.target.value.trim())}
-                placeholder="your GitHub account"
-                aria-invalid={ownerProblem ? true : undefined}
-                aria-describedby="setup-owner-help"
-                spellCheck={false}
-                autoCapitalize="off"
-              />
-              <span id="setup-owner-help" className={ownerProblem ? "field-error" : "field-help"}>
-                {ownerProblem ?? "Empty: the App belongs to the account you are signed in to on GitHub. An organisation needs you as its owner."}
-              </span>
-            </label>
-            <div className="form-row setup-create">
-              <button type="submit" className="btn btn-primary" disabled={start.busy || Boolean(post)}>
+          <form className="setup-app-form" onSubmit={create} noValidate>
+            <Field
+              label="Organisation (optional)"
+              error={ownerProblem}
+              hint={ownerProblem ? undefined : "Empty: the App belongs to the account you are signed in to on GitHub. An organisation needs you as its owner."}
+            >
+              {(id, describedBy) => (
+                <Input
+                  id={id}
+                  value={owner}
+                  onChange={(e) => setOwner(e.target.value.trim())}
+                  placeholder="your GitHub account"
+                  aria-invalid={ownerProblem ? true : undefined}
+                  aria-describedby={describedBy}
+                  spellCheck={false}
+                  autoCapitalize="off"
+                />
+              )}
+            </Field>
+            <div className="setup-create">
+              <Button type="submit" variant="primary" loading={start.busy || Boolean(post)}>
                 {post ? "Opening GitHub…" : start.busy ? "Preparing…" : "Create the App on GitHub"}
-              </button>
+              </Button>
               <Feedback error={start.error} />
             </div>
           </form>
@@ -287,10 +302,10 @@ function SignInStep({ state }: { state: SetupState }) {
   }
   return (
     <>
-      <p className="small muted form-intro">Sign in from this browser to become the site admin.</p>
+      <p className="setup-intro">Sign in from this browser to become the site admin.</p>
       <div className="form-actions setup-sign-in">
         {state.sign_in.github ? (
-          <a className="btn btn-primary" href="/auth/login?next=/setup">
+          <a className={buttonClass({ variant: "primary" })} href="/auth/login?next=/setup">
             Sign in with GitHub
           </a>
         ) : null}
@@ -300,10 +315,8 @@ function SignInStep({ state }: { state: SetupState }) {
             <label htmlFor="setup-dev-login" className="sr-only">
               Login name
             </label>
-            <input id="setup-dev-login" name="login" value={login} onChange={(e) => setLogin(e.target.value)} placeholder="login" pattern={"[A-Za-z0-9\\-]+"} required />
-            <button type="submit" className="btn">
-              Dev login
-            </button>
+            <Input id="setup-dev-login" name="login" value={login} onChange={(e) => setLogin(e.target.value)} placeholder="login" pattern={"[A-Za-z0-9\\-]+"} required />
+            <Button type="submit">Dev login</Button>
           </form>
         ) : null}
       </div>
@@ -333,7 +346,7 @@ function ProjectStep({ state, onCreated }: { state: SetupState; onCreated: () =>
             </li>
           ))}
         </ul>
-        <p className="small muted">
+        <p className="setup-intro">
           More from <Link to="/projects/new">New project</Link>. Upload to one with <Command text={`cosmos upload RUN_DIR --project ${state.projects[0]!.slug}`} copy={false} />
         </p>
       </>
@@ -354,49 +367,54 @@ function ProjectStep({ state, onCreated }: { state: SetupState; onCreated: () =>
   };
   return (
     <form onSubmit={submit} noValidate>
-      <p className="small muted form-intro">Runs live in projects. Link repositories and invite people in the project's settings later.</p>
+      <p className="setup-intro">Runs live in projects. Link repositories and invite people in the project&apos;s settings later.</p>
       {placeholder ? (
-        <p className="small muted form-intro">
-          When it created its database, cosmos made an empty project, <span className="mono">{placeholder.slug}</span>. Create your first project in
-          its place, or keep it and give it a name in its <Link to={`/p/${placeholder.slug}/settings`}>settings</Link>.
+        <p className="setup-intro">
+          When it created its database, cosmos made an empty project, <span className="mono">{placeholder.slug}</span>. Create your first project in its
+          place, or keep it and give it a name in its <Link to={`/p/${placeholder.slug}/settings`}>settings</Link>.
         </p>
       ) : null}
-      <fieldset className="form-grid" disabled={create.busy}>
-        <label className="form-row">
-          <span className="form-label">Name</span>
-          <input value={name} onChange={(e) => setName(e.target.value)} maxLength={100} placeholder="Evals" />
-        </label>
-        <label className="form-row">
-          <span className="form-label">URL</span>
-          <span className="input-prefix">
-            <span className="input-prefix-text mono" aria-hidden="true">
-              /p/
+      <fieldset className="form-grid setup-project-fields" disabled={create.busy}>
+        <Field label="Name">{(id) => <Input id={id} value={name} onChange={(e) => setName(e.target.value)} maxLength={100} placeholder="Evals" />}</Field>
+        <Field label="URL" error={effective && problem ? problem : undefined}>
+          {(id, describedBy) => (
+            <span className="input-prefix">
+              <span className="input-prefix-text mono" aria-hidden="true">
+                /p/
+              </span>
+              <Input
+                id={id}
+                className="mono"
+                value={effective}
+                onChange={(e) => {
+                  setSlugEdited(true);
+                  setSlug(e.target.value.toLowerCase());
+                }}
+                maxLength={39}
+                aria-invalid={effective && problem ? true : undefined}
+                aria-describedby={describedBy}
+                placeholder="evals"
+              />
             </span>
-            <input
-              className="mono"
-              value={effective}
-              onChange={(e) => {
-                setSlugEdited(true);
-                setSlug(e.target.value.toLowerCase());
-              }}
-              maxLength={39}
-              aria-invalid={effective && problem ? true : undefined}
-              placeholder="evals"
-            />
-          </span>
-          {effective && problem ? <span className="field-error">{problem}</span> : null}
-        </label>
+          )}
+        </Field>
         {placeholder ? (
-          <label className="check form-row-wide setup-replace">
-            <input type="checkbox" checked={replace} onChange={(e) => setReplace(e.target.checked)} />
-            Delete the empty project <span className="mono">{placeholder.slug}</span>
-          </label>
+          <Checkbox
+            className="form-row-wide setup-replace"
+            checked={replace}
+            onChange={(e) => setReplace(e.target.checked)}
+            label={
+              <span>
+                Delete the empty project <span className="mono">{placeholder.slug}</span>
+              </span>
+            }
+          />
         ) : null}
       </fieldset>
       <div className="form-actions">
-        <button type="submit" className="btn btn-primary" disabled={create.busy || !name.trim() || Boolean(problem)}>
+        <Button type="submit" variant="primary" loading={create.busy} disabled={!name.trim() || Boolean(problem)}>
           {create.busy ? "Creating…" : "Create project"}
-        </button>
+        </Button>
         <Feedback error={create.error} />
       </div>
     </form>
@@ -407,7 +425,6 @@ function StorageStep({ state, check, onCheck }: { state: SetupState; check?: Sto
   const run = useAction();
   const storage = check ?? state.storage!;
   const disk = storage.disk;
-  const tone = disk ? (disk.pct >= storage.refuse_pct ? "danger" : disk.pct >= storage.warn_pct ? "warn" : "ok") : "ok";
   return (
     <>
       <dl className="request-facts setup-facts">
@@ -424,21 +441,15 @@ function StorageStep({ state, check, onCheck }: { state: SetupState; check?: Sto
             <dt>Disk</dt>
             <dd>
               {formatBytes(disk.free)} free of {formatBytes(disk.total)} ({disk.pct.toFixed(0)}% used)
-              <div className="disk setup-disk">
-                <div className="disk-track" role="meter" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(disk.pct)} aria-label="Disk used">
-                  <div className={`disk-fill disk-${tone}`} style={{ width: `${Math.min(100, disk.pct)}%` }} />
-                  <div className="disk-mark" style={{ left: `${storage.warn_pct}%` }} title={`warn at ${storage.warn_pct}%`} />
-                  <div className="disk-mark disk-mark-refuse" style={{ left: `${storage.refuse_pct}%` }} title={`uploads refused at ${storage.refuse_pct}%`} />
-                </div>
-              </div>
+              <DiskBar pct={disk.pct} warn={storage.warn_pct} refuse={storage.refuse_pct} className="setup-disk" />
             </dd>
           </div>
         ) : null}
       </dl>
       <div className="form-actions">
-        <button type="button" className="btn" disabled={run.busy} onClick={() => run.run(async () => onCheck(await api.checkStorage()))}>
+        <Button loading={run.busy} onClick={() => run.run(async () => onCheck(await api.checkStorage()))}>
           {run.busy ? "Checking…" : check ? "Check again" : "Check storage"}
-        </button>
+        </Button>
         {check ? (
           check.ok ? (
             <span className="ok-text small" role="status">
@@ -461,22 +472,24 @@ function StorageStep({ state, check, onCheck }: { state: SetupState; check?: Sto
 function ContactStep({ state, onState }: { state: SetupState; onState: (s: SetupState) => void }) {
   const [email, setEmail] = useState(state.contact_email ?? "");
   const save = useAction();
+  const toast = useToast();
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    await save.run(async () => onState(await api.setContact(email.trim())), email.trim() ? "Saved." : "Removed.");
+    const value = email.trim();
+    if (await save.run(async () => onState(await api.setContact(value)))) toast(value ? "Contact email saved" : "Contact email removed");
   };
   return (
     <form onSubmit={submit}>
-      <p className="small muted form-intro">Shown to people who sign in but cannot open any project yet, so they know whom to ask. Leave it empty for none.</p>
+      <p className="setup-intro">Shown to people who sign in but cannot open any project yet, so they know whom to ask. Leave it empty for none.</p>
       <div className="inline-form">
         <label htmlFor="setup-email" className="sr-only">
           Contact email
         </label>
-        <input id="setup-email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="evals-admins@example.org" maxLength={254} disabled={save.busy} />
-        <button type="submit" className="btn" disabled={save.busy || email.trim() === (state.contact_email ?? "")}>
+        <Input id="setup-email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="evals-admins@example.org" maxLength={254} disabled={save.busy} />
+        <Button type="submit" loading={save.busy} disabled={email.trim() === (state.contact_email ?? "")}>
           Save
-        </button>
-        <Feedback error={save.error} done={save.done} />
+        </Button>
+        <Feedback error={save.error} />
       </div>
     </form>
   );
@@ -491,11 +504,11 @@ function Closed({ state }: { state: SetupState }) {
       </p>
       <div className="form-actions">
         {state.user ? (
-          <Link to="/" className="btn btn-primary">
+          <ButtonLink to="/" variant="primary">
             Open cosmos
-          </Link>
+          </ButtonLink>
         ) : (
-          <a className="btn btn-primary" href="/auth/login?next=/setup">
+          <a className={buttonClass({ variant: "primary" })} href="/auth/login?next=/setup">
             Sign in
           </a>
         )}
@@ -515,7 +528,8 @@ function SetupSteps({ inAdmin = false }: { inAdmin?: boolean }) {
   const [fresh, setFresh] = useState<SetupState>();
   const [check, setCheck] = useState<StorageCheck>();
   const state = fresh ?? loaded.data;
-  const reload = () => api.setup().then(setFresh, (e: unknown) => window.alert(errorMessage(e)));
+  const toast = useToast();
+  const reload = () => api.setup().then(setFresh, (e: unknown) => toast(errorMessage(e)));
 
   if (loaded.error && !state) return <ErrorBox error={loaded.error} onRetry={loaded.reload} />;
   if (!state) return <Loading rows={8} />;
@@ -554,27 +568,30 @@ function SetupSteps({ inAdmin = false }: { inAdmin?: boolean }) {
  * focused shell: the mark and the theme around one column. */
 export function SetupPage() {
   useDocumentTitle("Set up cosmos");
+  // outside the signed-in app's layout, so with its own toasts and confirmations
   return (
-    <div className="app app-focused">
-      <a className="skip-link" href="#main">
-        Skip to content
-      </a>
-      <header className="topbar topbar-focused">
-        <Link to="/" className="brand" aria-label="cosmos home">
-          <Brand />
-        </Link>
-        <span className="push" />
-        <div className="topbar-end">
-          <ThemeToggle />
-        </div>
-      </header>
-      <main id="main" className="main" tabIndex={-1}>
-        <div className="page page-form-wide setup-page">
-          <PageHeader title="Set up cosmos" meta={["First-run setup"]} />
-          <SetupSteps />
-        </div>
-      </main>
-    </div>
+    <ToastProvider>
+      <div className="app app-focused">
+        <a className="skip-link" href="#main">
+          Skip to content
+        </a>
+        <header className="topbar topbar-focused">
+          <Link to="/" className="brand" aria-label="cosmos home">
+            <Brand />
+          </Link>
+          <span className="push" />
+          <div className="topbar-end">
+            <ThemeToggle />
+          </div>
+        </header>
+        <main id="main" className="main" tabIndex={-1}>
+          <div className="page page-form-wide setup-page">
+            <PageHeader title="Set up cosmos" meta={["First-run setup"]} />
+            <SetupSteps />
+          </div>
+        </main>
+      </div>
+    </ToastProvider>
   );
 }
 

@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import { api, type AdminUser, type SiteRole } from "../api";
 import { Async } from "../components/States";
 import { AttentionLinks } from "../components/Bell";
-import { Avatar, Badge, Button, Callout, EmptyState, PageHeader, Panel, Select, useConfirm, useToast } from "../components/ui";
+import { Avatar, Badge, Button, Callout, cx, EmptyState, PageHeader, Panel, Select, useConfirm, useToast } from "../components/ui";
 import { useAsync, useDocumentTitle, useMe } from "../hooks";
 import { formatBytes, formatMonths, plural, timeAgo } from "../lib/format";
 import { isSiteAdmin, projectPath } from "../lib/projects";
@@ -11,10 +11,11 @@ import { ADMIN_CRUMB, adminAttention } from "../lib/shell";
 
 /** The disk in use, with marks where uploads warn and where they are refused. Drawn in SVG, whose widths and
  * positions are attributes (no inline styles). */
-function DiskBar({ pct, warn, refuse }: { pct: number; warn: number; refuse: number }) {
+/** The disk's use as a bar, with marks where uploads warn and where they are refused (also on Server). */
+export function DiskBar({ pct, warn, refuse, className }: { pct: number; warn: number; refuse: number; className?: string }) {
   const tone = pct >= refuse ? "danger" : pct >= warn ? "notice" : "ok";
   return (
-    <div className="disk">
+    <div className={cx("disk", className)}>
       <svg className="disk-track" role="meter" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(pct)} aria-label="Disk used">
         <rect className={`disk-fill disk-${tone}`} x="0" y="0" height="100%" width={`${Math.min(100, Math.max(0, pct))}%`} />
         <line className="disk-mark" x1={`${warn}%`} x2={`${warn}%`} y1="0" y2="100%">

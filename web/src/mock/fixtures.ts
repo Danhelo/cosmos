@@ -1102,10 +1102,27 @@ export const setupMode: { value?: "claimed" | "open" | "code" } = {};
 
 export function currentSetupMode(): "claimed" | "open" | "code" {
   if (!setupMode.value) {
-    const wanted = typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("mock_setup");
+    const query = new URLSearchParams(typeof window === "undefined" ? "" : window.location.search);
+    const wanted = query.get("mock_setup");
     setupMode.value = wanted === "open" || wanted === "code" ? wanted : "claimed";
+    // GitHub's redirect back from the manifest flow (`?github_app=created`): the App is registered by then
+    if (query.get("github_app") === "created" && !setup.app.source) registerSetupApp(ME.login);
   }
   return setupMode.value;
+}
+
+/** Register the mock's GitHub App, as GitHub's redirect back from the manifest flow does on a server. */
+export function registerSetupApp(owner: string) {
+  Object.assign(setup.app, {
+    source: "setup",
+    app_id: "424242",
+    slug: "cosmos-localhost",
+    name: "cosmos (localhost)",
+    owner,
+    html_url: "https://github.com/apps/cosmos-localhost",
+    install_url: "https://github.com/apps/cosmos-localhost/installations/new",
+    created_at: new Date().toISOString(),
+  });
 }
 
 export function setupState(): SetupState {

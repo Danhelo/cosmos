@@ -3,8 +3,8 @@ import { Link, useSearchParams } from "react-router-dom";
 import { api, type InstallationSetup, type SetupRepo } from "../api";
 import { Feedback, useAction } from "../components/Forms";
 import { RepoIcon } from "../components/Projects";
-import { Async, Empty } from "../components/States";
-import { ButtonLink, buttonClass, Callout, EmptyState, Icon, PageHeader, Panel, type Crumb } from "../components/ui";
+import { Async } from "../components/States";
+import { Badge, Button, ButtonLink, buttonClass, Callout, Checkbox, EmptyState, Icon, PageHeader, Panel, Select, type Crumb } from "../components/ui";
 import { useAsync, useDocumentTitle, useMe, useReloadMe } from "../hooks";
 import { plural } from "../lib/format";
 import { MAX_LINK_REPOS, firstChoice, linkable, newProjectLink } from "../lib/github";
@@ -40,7 +40,7 @@ function RepoRow({ repo, checked, disabled, onToggle }: { repo: SetupRepo; check
         </span>
       </span>
       <span className="repo-badges">
-        <span className="badge">{repo.private ? "private" : "public"}</span>
+        <Badge size="sm">{repo.private ? "private" : "public"}</Badge>
       </span>
     </li>
   );
@@ -101,28 +101,27 @@ function Setup({ setup, action, reload }: { setup: InstallationSetup; action: st
       />
       <div className="setup-body">
         {installation.suspended ? (
-          <div className="notice notice-warn" role="status">
-            <strong>This installation is suspended</strong> on GitHub. Its repositories stay linked but inactive: uploads from Actions and check runs stop until it is unsuspended.
-          </div>
+          <Callout tone="notice" role="status" title="This installation is suspended on GitHub">
+            Its repositories stay linked but inactive: uploads from Actions and check runs stop until it is unsuspended.
+          </Callout>
         ) : null}
         {linked ? (
-          <div className="notice notice-ok" role="status">
+          <Callout tone="ok" role="status">
             Linked to <strong>{projects.find((p) => p.slug === linked)?.name ?? linked}</strong>. Workflows of these repositories can now upload with their OIDC token.{" "}
             <Link to={projectPath(linked, "/settings/repos")}>Open its repository settings</Link>
-          </div>
+          </Callout>
         ) : null}
 
-        <section className="panel" aria-labelledby="setup-repos-heading">
-          <h2 id="setup-repos-heading" className="panel-title">
-            Repositories <span className="muted small">{repos.length} you can read</span>
-          </h2>
+        <Panel title="Repositories" titleId="setup-repos-heading" meta={`${repos.length} you can read`}>
           {repos.length ? (
             <>
               {open.length > 1 ? (
-                <label className="check setup-all">
-                  <input type="checkbox" checked={all} onChange={(e) => setChosen(e.target.checked ? open.slice(0, MAX_LINK_REPOS) : [])} />
-                  {capped ? `Select the first ${MAX_LINK_REPOS} of ${open.length} unlinked` : `Select all ${open.length} unlinked`}
-                </label>
+                <Checkbox
+                  className="setup-all"
+                  checked={all}
+                  onChange={(e) => setChosen(e.target.checked ? open.slice(0, MAX_LINK_REPOS) : [])}
+                  label={capped ? `Select the first ${MAX_LINK_REPOS} of ${open.length} unlinked` : `Select all ${open.length} unlinked`}
+                />
               ) : null}
               {capped ? (
                 <p className="small muted setup-cap" role="status">
@@ -135,16 +134,16 @@ function Setup({ setup, action, reload }: { setup: InstallationSetup; action: st
                   return <RepoRow key={r.full_name} repo={r} checked={checked} disabled={full && !checked} onToggle={(on) => toggle(r.full_name, on)} />;
                 })}
               </ul>
-              <p className="small muted">
+              <p className="small muted setup-repos-note">
                 Only repositories you can read are listed. A repository can be linked to one project; anyone who can read it on GitHub can open that project.
               </p>
             </>
           ) : (
-            <Empty title="No repositories to show.">
-              <p>You cannot read any repository of this installation. Ask someone who can, or add repositories to it on GitHub.</p>
-            </Empty>
+            <EmptyState icon="git-branch" title="No repositories to show.">
+              You cannot read any repository of this installation. Ask someone who can, or add repositories to it on GitHub.
+            </EmptyState>
           )}
-        </section>
+        </Panel>
 
         {open.length ? (
           <div className="setup-choices">
@@ -159,16 +158,16 @@ function Setup({ setup, action, reload }: { setup: InstallationSetup; action: st
                     <label className="sr-only" htmlFor="setup-project">
                       Project
                     </label>
-                    <select id="setup-project" className="grow" value={project} onChange={(e) => setProject(e.target.value)} disabled={link.busy}>
+                    <Select id="setup-project" className="grow" value={project} onChange={(e) => setProject(e.target.value)} disabled={link.busy}>
                       {projects.map((p) => (
                         <option key={p.slug} value={p.slug}>
                           {p.name}
                         </option>
                       ))}
-                    </select>
-                    <button type="submit" className="btn btn-primary btn-small" disabled={link.busy || !chosen.length}>
+                    </Select>
+                    <Button type="submit" variant="primary" loading={link.busy} disabled={!chosen.length}>
                       {link.busy ? "Linking…" : chosen.length ? `Link ${plural(chosen.length, "repository", "repositories")}` : "Choose repositories"}
-                    </button>
+                    </Button>
                   </div>
                 </>
               ) : (
@@ -190,13 +189,9 @@ function Setup({ setup, action, reload }: { setup: InstallationSetup; action: st
                         : "A site admin reviews your request; once approved, you are its admin."}
                   </p>
                   {chosen.length ? (
-                    <Link className="btn btn-small" to={newProjectLink(chosen, installation.id)}>
-                      {newLabel}
-                    </Link>
+                    <ButtonLink to={newProjectLink(chosen, installation.id)}>{newLabel}</ButtonLink>
                   ) : (
-                    <button type="button" className="btn btn-small" disabled>
-                      Choose repositories
-                    </button>
+                    <Button disabled>Choose repositories</Button>
                   )}
                 </>
               ) : (
@@ -232,21 +227,11 @@ function AppStatus() {
         title="GitHub App"
         meta={["Sign-in and CI uploads through GitHub"]}
         actions={
-          app?.source ? (
-            <>
-              {installUrl ? (
-                <a className={buttonClass({ variant: "primary", size: "sm" })} href={installUrl} target="_blank" rel="noopener noreferrer">
-                  <Icon name="external" size={14} />
-                  Install or change repositories
-                </a>
-              ) : null}
-              {app.html_url ? (
-                <a className={buttonClass({ size: "sm" })} href={app.html_url} target="_blank" rel="noopener noreferrer">
-                  <Icon name="external" size={14} />
-                  App on GitHub
-                </a>
-              ) : null}
-            </>
+          app?.html_url ? (
+            <a className={buttonClass({ size: "sm" })} href={app.html_url} target="_blank" rel="noopener noreferrer">
+              <Icon name="external" size={14} />
+              App on GitHub
+            </a>
           ) : undefined
         }
       />
@@ -279,16 +264,28 @@ function AppStatus() {
           return (
             <Panel title="This server's App" titleId="github-app-heading" meta={app.source === "environment" ? "set by environment variables" : "registered here"}>
               <AppFacts app={app} />
-              <p className="small muted">
+              <EmptyState
+                icon="git-branch"
+                className="github-install"
+                title="Install it on the repositories whose runs you share"
+                action={
+                  installUrl ? (
+                    <a className={buttonClass({ variant: "primary", size: "sm" })} href={installUrl} target="_blank" rel="noopener noreferrer">
+                      <Icon name="external" size={14} />
+                      Install or change repositories
+                    </a>
+                  ) : undefined
+                }
+              >
                 After an installation GitHub brings you back to this page, to link the installed repositories to a project or start a new one with them.
+              </EmptyState>
+              <p className="small muted github-app-source">
                 {app.source === "setup" ? (
                   <>
-                    {" "}
                     To register another App or forget this one, see <Link to="/admin/server">Server</Link>.
                   </>
                 ) : (
                   <>
-                    {" "}
                     It comes from <code>COSMOS_GITHUB_APP_ID</code> and the other <code>COSMOS_GITHUB_*</code> variables, which win over an App registered here.
                     {installUrl || !linkKnown ? null : (
                       <>
@@ -326,6 +323,15 @@ export function GitHubSetupPage() {
     );
   }
   if (admin) return <AppStatus />;
+  return <NoInstallation crumbs={crumbs} />;
+}
+
+/** `/github/setup` without an installation, for someone who is not a site admin: what the page is for, and
+ * the App's install link when the server knows it (a project's detail carries it). */
+function NoInstallation({ crumbs }: { crumbs: Crumb[] }) {
+  const first = useMe()?.projects[0]?.slug;
+  const detail = useAsync(() => (first ? api.project(first) : Promise.resolve(null)), [first]);
+  const installUrl = detail.data?.github_app?.install_url ?? null;
   return (
     <>
       <PageHeader crumbs={[...crumbs, { label: "GitHub App" }]} title="GitHub App" />
@@ -334,9 +340,17 @@ export function GitHubSetupPage() {
         icon="git-branch"
         title="No installation given."
         action={
-          <ButtonLink to="/" size="sm">
-            See your projects
-          </ButtonLink>
+          <>
+            {installUrl ? (
+              <a className={buttonClass({ variant: "primary", size: "sm" })} href={installUrl} target="_blank" rel="noopener noreferrer">
+                <Icon name="external" size={14} />
+                Install the App on GitHub
+              </a>
+            ) : null}
+            <ButtonLink to="/" size="sm">
+              Back to your projects
+            </ButtonLink>
+          </>
         }
       >
         GitHub opens this page after you install the cosmos GitHub App, with the installation in its address.

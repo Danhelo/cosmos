@@ -1335,7 +1335,7 @@ const routes: [string, RegExp, Handler][] = [
     (_, _q, body) => {
       if (fx.currentSetupMode() === "claimed") fail(409, "this server has a site admin already; sign in instead");
       // any code but WRONG works here (the server checks the one it printed)
-      if (((body as { code?: string } | undefined)?.code ?? "").trim().toUpperCase() === "WRONG") fail(403, "wrong or expired setup code (`cosmos setup-code` prints a new one)");
+      if (((body as { code?: string } | undefined)?.code ?? "").trim().toUpperCase() === "WRONG") fail(403, "wrong or expired setup code; run cosmos setup-code where the server runs for a new one");
       fx.setupMode.value = "code";
       return fx.setupState();
     },
@@ -1345,17 +1345,7 @@ const routes: [string, RegExp, Handler][] = [
     /^\/api\/setup\/github-app$/,
     (_, _q, body) => {
       // No GitHub here: register the App at once, as GitHub's redirect back would.
-      const owner = (body as { owner?: string } | undefined)?.owner ?? fx.ME.login;
-      Object.assign(fx.setup.app, {
-        source: "setup",
-        app_id: "424242",
-        slug: "cosmos-localhost",
-        name: "cosmos (localhost)",
-        owner,
-        html_url: "https://github.com/apps/cosmos-localhost",
-        install_url: "https://github.com/apps/cosmos-localhost/installations/new",
-        created_at: now(),
-      });
+      fx.registerSetupApp((body as { owner?: string } | undefined)?.owner || fx.ME.login);
       return { action: "https://github.com/settings/apps/new?state=mock", manifest: JSON.stringify(fx.SETUP_MANIFEST) };
     },
   ],
