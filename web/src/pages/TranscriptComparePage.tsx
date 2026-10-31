@@ -1,69 +1,30 @@
-import { useMemo, useState, type FormEvent } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { useMemo, useRef, useState } from "react";
+import { Link, useSearchParams } from "react-router-dom";
 import { api, type CompareResult, type CompareSide, type Intervention, type MessageKind, type SampleDetail } from "../api";
 import { BranchStatusBadge } from "../components/Badges";
-import { DiffRowView, type OpenLink } from "../components/DiffRows";
+import { DiffRowView, type HueOf, type OpenLink } from "../components/DiffRows";
 import { InterventionCard } from "../components/EventCards";
-import { ProjectCrumb } from "../components/Projects";
 import { Async, Empty, ErrorBox, Loading } from "../components/States";
-import { DisclosureIcon } from "../components/ui";
-import { useAsync, useDocumentTitle, useEnterProject, useMe } from "../hooks";
+import { Button, DisclosureIcon, PageHeader, Segmented, Select, type Crumb } from "../components/ui";
+import { useAsync, useCurrentProject, useDocumentTitle, useEnterProject, useMe } from "../hooks";
 import { hasChannelPosts } from "../lib/adapters";
+import { authorHues } from "../lib/authors";
 import { defaultKind, parseRef, refString, sampleTitle } from "../lib/compare";
 import { splitAtFork, summarize } from "../lib/diff";
 import { plural } from "../lib/format";
-import { branchHref, compareHref, messageHref } from "../lib/links";
+import { branchHref, messageHref } from "../lib/links";
 import { projectPath } from "../lib/projects";
 import { defaultBranch } from "../lib/tree";
 import { breakable } from "../lib/wrap";
+import { ComparePick } from "./ComparePick";
 import { SampleTags } from "./SamplePage";
+import { useStickyTop } from "./sample/stickyTop";
 
 const PREFIX_TAIL = 2;
 
 /** A side in the sticky header: the sample and the branch compared. */
 const sideName = (side: CompareSide) => `${sampleTitle(side)} · ${side.branch}`;
 const KIND_LABEL: Record<MessageKind, string> = { channel: "Channel posts", chat: "Model chat", agent: "One agent" };
-
-/** Two sample ids or links to compare, for a page opened without them (or with ones it cannot read). */
-function PickForm({ a, b, problem }: { a: string; b: string; problem?: string }) {
-  const navigate = useNavigate();
-  const [left, setLeft] = useState(a);
-  const [right, setRight] = useState(b);
-  const [error, setError] = useState(problem);
-  const submit = (event: FormEvent) => {
-    event.preventDefault();
-    const refA = parseRef(left);
-    const refB = parseRef(right);
-    if (!refA || !refB) {
-      setError(`${!refA ? "A" : "B"} is not a sample: give its id (812), id and branch (812:branch-1), or a link to it.`);
-      return;
-    }
-    navigate(compareHref(refString(refA), refString(refB)));
-  };
-  return (
-    <form className="panel compare-pick" onSubmit={submit}>
-      <p className="small muted">Any two transcripts: epochs of a cell, conditions, runs or projects you can open. Paste a sample&apos;s link or type its id.</p>
-      <div className="compare-pick-fields">
-        <label className="field grow">
-          <span className="field-label">A</span>
-          <input value={left} onChange={(e) => setLeft(e.target.value)} placeholder="812, 812:branch-1 or a sample link" aria-label="Sample A" autoFocus={!a} />
-        </label>
-        <label className="field grow">
-          <span className="field-label">B</span>
-          <input value={right} onChange={(e) => setRight(e.target.value)} placeholder="815 or a sample link" aria-label="Sample B" />
-        </label>
-        <button type="submit" className="btn btn-primary">
-          Compare
-        </button>
-      </div>
-      {error ? (
-        <p className="error-text" role="alert">
-          {error}
-        </p>
-      ) : null}
-    </form>
-  );
-}
 
 /** One side's sample, run and branch picker. */
 function SideCard({ label, side, detail, onBranch }: { label: "A" | "B"; side: CompareSide; detail: SampleDetail | undefined; onBranch: (branch: string) => void }) {
@@ -95,13 +56,13 @@ function SideCard({ label, side, detail, onBranch }: { label: "A" | "B"; side: C
         {detail && detail.branches.length > 1 ? (
           <label className="field">
             <span className="field-label">Branch</span>
-            <select value={side.branch} onChange={(e) => onBranch(e.target.value)}>
+            <Select size="sm" value={side.branch} onChange={(e) => onBranch(e.target.value)}>
               {detail.branches.map((b) => (
                 <option key={b.key} value={b.key}>
                   {b.key} · {b.status ?? "running"}
                 </option>
               ))}
-            </select>
+            </Select>
           </label>
         ) : (
           <span className="mono small">{side.branch}</span>
@@ -137,7 +98,8 @@ function Result({ result, kind, agent, details }: { result: CompareResult; kind:
   const open =
     (side: CompareSide): OpenLink =>
     (message) => ({ href: messageHref(side.id, side.branch, kind, message.seq, agent), title: `Open #${message.seq} in its transcript` });
-  const rowProps = { openA: open(result.samples.a), openB: open(result.samples.b) };
+  const hues = (detail: SampleDetail | undefined): HueOf | undefined => (detail ? authorHues(detail.agents) : undefined);
+  const rowProps = { openA: open(result.samples.a), openB: open(result.samples.b), hueA: hues(details[0]), hueB: hues(details[1]) };
   const opsCount = result.interventions.a.length + result.interventions.b.length;
   return (
     <>
@@ -173,9 +135,9 @@ function Result({ result, kind, agent, details }: { result: CompareResult; kind:
         </div>
       </div>
       {hidden ? (
-        <button type="button" className="btn btn-small diff-expand" onClick={() => setShowPrefix(true)}>
+        <Button size="sm" className="diff-expand" onClick={() => setShowPrefix(true)}>
           Show {plural(hidden, "identical message")} at the start
-        </button>
+        </Button>
       ) : null}
       {prefix.slice(hidden).map((row, i) => (
         <DiffRowView key={`p${i}`} row={row} {...rowProps} />
@@ -236,27 +198,19 @@ export function TranscriptComparePage() {
   const swap = () => set({ a: rawB, b: rawA });
   const channels = (detailA && hasChannelPosts(detailA)) || (detailB && hasChannelPosts(detailB));
   const kinds: MessageKind[] = [...(channels ? (["channel"] as const) : []), "chat", ...(agents.length ? (["agent"] as const) : [])];
-  const project = data?.samples.a.project;
+  const current = useCurrentProject().slug;
+  const project = data?.samples.a.project ?? (ready ? undefined : current);
+  const projectName = project && (me?.projects.find((p) => p.slug === project)?.name ?? project);
+  const crumbs: Crumb[] = [...(project ? [{ label: projectName, to: projectPath(project) }, { label: "Runs", to: projectPath(project) }] : []), { label: "Compare transcripts" }];
+  const page = useRef<HTMLDivElement>(null);
+  // the A and B heads stick under the top bar where it stays on screen
+  useStickyTop(page, undefined, [Boolean(data)]);
 
   return (
-    <div className="page compare-page">
-      <div className="page-head">
-        <div>
-          <p className="crumbs">
-            {project ? (
-              <>
-                <ProjectCrumb slug={project} />
-                <Link to={projectPath(project)}>Runs</Link>
-                {" / "}
-              </>
-            ) : null}
-            <span>Compare</span>
-          </p>
-          <h1>Compare transcripts</h1>
-        </div>
-      </div>
+    <div className="page compare-page" ref={page}>
+      <PageHeader crumbs={crumbs} title="Compare transcripts" />
       {!ready ? (
-        <PickForm a={rawA} b={rawB} problem={rawA || rawB ? "Give two samples to compare: an id, an id and branch (812:branch-1), or a link to each." : undefined} />
+        <ComparePick project={project} a={rawA} b={rawB} problem={rawA || rawB ? "Give two samples to compare: an id, an id and branch (812:branch-1), or a link to each." : undefined} />
       ) : details.error ? (
         <ErrorBox error={details.error} onRetry={details.reload} />
       ) : !details.data || !data ? (
@@ -269,27 +223,19 @@ export function TranscriptComparePage() {
         <>
           <div className="compare-sides">
             <SideCard label="A" side={data.samples.a} detail={detailA} onBranch={(branch) => set({ a: refString({ sample: data.samples.a.id, branch }) })} />
-            <button type="button" className="btn btn-ghost btn-small compare-swap" onClick={swap} aria-label="Swap A and B" title="Swap A and B">
-              ⇄
-            </button>
+            <Button variant="ghost" size="sm" icon="swap" iconOnly className="compare-swap" onClick={swap} aria-label="Swap A and B" title="Swap A and B" />
             <SideCard label="B" side={data.samples.b} detail={detailB} onBranch={(branch) => set({ b: refString({ sample: data.samples.b.id, branch }) })} />
           </div>
-          <div className="toolbar" role="group" aria-label="Compare options">
-            <div className="segmented" role="radiogroup" aria-label="Message kind">
-              {kinds.map((k) => (
-                <button key={k} type="button" role="radio" aria-checked={kind === k} className={kind === k ? "active" : ""} onClick={() => set({ kind: k, agent: k === "agent" ? (agent ?? agents[0] ?? null) : null })}>
-                  {KIND_LABEL[k]}
-                </button>
-              ))}
-            </div>
+          <div className="toolbar compare-toolbar" role="group" aria-label="Compare options">
+            {kinds.length > 1 ? <Segmented label="Message kind" value={kind} options={kinds.map((k) => ({ value: k, label: KIND_LABEL[k] }))} onChange={(k) => set({ kind: k, agent: k === "agent" ? (agent ?? agents[0] ?? null) : null })} /> : null}
             {kind === "agent" ? (
               <label className="field">
                 <span className="field-label">Agent</span>
-                <select value={agent ?? ""} onChange={(e) => set({ agent: e.target.value })}>
+                <Select size="sm" value={agent ?? ""} onChange={(e) => set({ agent: e.target.value })}>
                   {agents.map((name) => (
                     <option key={name}>{name}</option>
                   ))}
-                </select>
+                </Select>
               </label>
             ) : null}
             {result.loading ? (

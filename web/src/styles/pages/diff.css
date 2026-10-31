@@ -168,19 +168,106 @@
   }
 }
 
-/* the compare page */
-.compare-pick-fields {
+/* the compare page: with nothing to compare, the pickers, the recently viewed samples and the paste form */
+.compare-start {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-12);
+}
+.compare-pick-intro {
+  margin: 0 0 var(--s-12);
+}
+.compare-pick-sides {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: var(--s-12) var(--s-16);
+}
+.compare-pick-side {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  margin: 0;
+  padding: var(--s-12);
+  border: 1px solid var(--border);
+  border-radius: var(--r-6);
+}
+.compare-pick-side legend {
+  display: flex;
+  align-items: center;
+  gap: var(--s-6);
+  padding: 0 var(--s-4);
+  font-size: var(--text-13);
+  font-weight: 600;
+}
+.compare-pick-side select {
+  width: 100%;
+  min-width: 0;
+}
+.compare-pick-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: var(--s-8);
+  margin-top: var(--s-16);
+}
+/* fields side by side: the kit's 16 between stacked fields does not apply */
+.compare-pick-row > .ui-field + .ui-field,
+.compare-pick-fields > .ui-field + .ui-field {
+  margin-top: 0;
+}
+.compare-pick-actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--s-8) var(--s-12);
+  margin-top: var(--s-12);
+}
+.compare-recent-title {
+  margin: 0 0 var(--s-8);
+  font-size: var(--text-14);
+  font-weight: 600;
+}
+.compare-recent-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.compare-recent-list li {
+  display: grid;
+  grid-template-columns: minmax(0, auto) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--s-4) var(--s-12);
+  padding: var(--s-4) 0;
+  border-top: 1px solid var(--border);
+}
+.compare-recent-list li:first-child {
+  border-top: 0;
+}
+.compare-recent-name {
+  overflow-wrap: anywhere;
+}
+.compare-recent-use {
+  display: flex;
+  gap: var(--s-4);
+}
+.compare-paste > form {
+  padding-top: var(--s-8);
+}
+.compare-paste p {
+  margin: 0;
+}
+.compare-pick-fields {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--s-8) var(--s-12);
   margin-top: var(--s-8);
 }
-.compare-pick-fields .field {
+.compare-pick-fields .ui-field {
   flex: 1 1 220px;
+  min-width: 0;
 }
 .compare-pick-fields input {
-  flex: 1;
+  width: 100%;
   min-width: 0;
 }
 .compare-sides {
@@ -271,8 +358,15 @@
   min-width: 0;
 }
 @media (max-width: 720px) {
-  .compare-sides {
+  .compare-sides,
+  .compare-pick-sides {
     grid-template-columns: minmax(0, 1fr);
+  }
+  .compare-recent-list li {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .compare-recent-list li > .muted {
+    grid-row: 2;
   }
   .compare-swap {
     justify-self: center;

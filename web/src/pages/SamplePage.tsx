@@ -9,7 +9,7 @@ import { ScopedLink, useAppHref, useInScope } from "../components/ScopedLink";
 import { ShareButton } from "../components/ShareButton";
 import { runShortcuts, useShortcuts } from "../components/Shortcuts";
 import { Async, Loading } from "../components/States";
-import { Badge, Icon, OverflowMenu, PageHeader, Tabs, tabId, type Crumb, type MenuEntry } from "../components/ui";
+import { Badge, Icon, OverflowMenu, PageHeader, Tabs, tabId, useToast, type Crumb, type MenuEntry } from "../components/ui";
 import { useAsync, useDocumentTitle, useEnterProject, useMe, usePageFacts, useReader, useShare } from "../hooks";
 import { adapterBadges, hasChannelPosts, limitLabel } from "../lib/adapters";
 import { sampleTitle } from "../lib/compare";
@@ -17,6 +17,7 @@ import { gridOrder, levelled, sampleGrid } from "../lib/grid";
 import { flagInfo } from "../lib/health";
 import { nextSameLevel } from "../lib/keys";
 import { projectPath } from "../lib/projects";
+import { noteRecent } from "../lib/recent";
 import { breakable } from "../lib/wrap";
 import { ItemNotFound } from "./NotFound";
 import { CompareWith } from "./sample/CompareWith";
@@ -170,14 +171,12 @@ function SampleHeader({ sample, run, order }: { sample: SampleDetail; run: RunDe
   const appHref = useAppHref();
   const [params] = useSearchParams();
   const [reproducing, setReproducing] = useState(false);
-  // what ⋯ › Copy link did, said beside the menu for a moment
-  const [copied, setCopied] = useState<"ok" | "failed" | null>(null);
-  useEffect(() => {
-    if (!copied) return;
-    const t = window.setTimeout(() => setCopied(null), 2000);
-    return () => window.clearTimeout(t);
-  }, [copied]);
+  const toast = useToast();
   useSampleShortcuts(sample, order, !share);
+  // this viewer's recently viewed samples (this browser keeps them), for Compare with… and /compare
+  useEffect(() => {
+    if (!share) noteRecent(sample);
+  }, [sample, share]);
   const projectName = share ? share.info.project.name : (me?.projects.find((p) => p.slug === sample.project)?.name ?? sample.project);
   // a shared page reaches the run only through a run link: elsewhere its bare slug would mean nothing there
   const runName = run?.name || (share ? null : sample.run_slug);
@@ -221,7 +220,7 @@ function SampleHeader({ sample, run, order }: { sample: SampleDetail; run: RunDe
       label: "Copy link",
       icon: "link",
       onSelect: () => {
-        void copyText(link()).then((ok) => setCopied(ok ? "ok" : "failed"));
+        void copyText(link()).then((ok) => toast(ok ? "Link copied" : "Couldn't copy the link"));
       },
     },
   ];
@@ -267,11 +266,6 @@ function SampleHeader({ sample, run, order }: { sample: SampleDetail; run: RunDe
             {!share ? <CompareWith sample={sample} /> : null}
             {!share && sample.project ? <ShareButton project={sample.project} targetType="sample" targetId={String(sample.id)} place={where} rangeOf={only ? { sampleId: sample.id, branch: only } : undefined} /> : null}
             {share ? <CopyButton text={link} label="Copy link" className="sample-copy-link" /> : null}
-            {!share ? (
-              <span className="sample-copied small" role="status">
-                {copied === "ok" ? "Link copied" : copied === "failed" ? "Couldn't copy the link" : ""}
-              </span>
-            ) : null}
           </>
         }
         overflow={!share ? <OverflowMenu items={overflow} label="More sample actions" /> : undefined}

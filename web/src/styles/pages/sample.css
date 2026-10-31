@@ -79,19 +79,6 @@
 .icon-flip {
   transform: scaleX(-1);
 }
-/* what ⋯ › Copy link did, for a moment */
-.sample-copied {
-  align-self: center;
-  color: var(--fg-2);
-  white-space: nowrap;
-}
-.sample-copied:empty {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip: rect(0 0 0 0);
-}
 /* a shared page's one action (Copy link) stays on the title's row */
 .sample-head-shared .page-header-main {
   flex: 1 1 0;
