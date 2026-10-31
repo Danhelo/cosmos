@@ -1,6 +1,23 @@
 import { useEffect, useRef, useState } from "react";
 import { Icon } from "./ui/Icon";
-import { useToast } from "./ui/Toast";
+import { useToast, type ToastInput } from "./ui/Toast";
+
+/**
+ * The toast for a copy the browser refused: the cause, and the text in a read-only field that selects itself
+ * when it gets focus, so it can still be copied by hand. It stays 12 s (the clock stops while it has focus).
+ */
+export function copyFailed(value: string): ToastInput {
+  return {
+    tone: "danger",
+    duration: 12000,
+    message: (
+      <>
+        Couldn't copy: the browser blocked the clipboard. Copy it from here:
+        <input className="toast-copy-field" readOnly value={value} aria-label="The text to copy" spellCheck={false} onFocus={(e) => e.currentTarget.select()} />
+      </>
+    ),
+  };
+}
 
 export async function copyText(text: string): Promise<boolean> {
   try {
@@ -21,8 +38,10 @@ export async function copyText(text: string): Promise<boolean> {
 }
 
 /**
- * A copy button: "Copied" in place for a moment, or a toast saying the copy failed (inside a ToastProvider).
- * With `icon`, narrow screens show only a link icon (the label stays for screen readers).
+ * A copy button: "Copied" in place for a moment, or a toast saying the copy failed (inside a ToastProvider)
+ * with the text in a read-only field, selected when it gets focus, so it can still be copied by hand (most
+ * copy buttons copy a link that is not on the page). With `icon`, narrow screens show only a link icon (the
+ * label stays for screen readers).
  */
 export function CopyButton({ text, label = "Copy", className = "", icon = false }: { text: string | (() => string); label?: string; className?: string; icon?: boolean }) {
   const [copied, setCopied] = useState(false);
@@ -30,13 +49,14 @@ export function CopyButton({ text, label = "Copy", className = "", icon = false 
   const timer = useRef(0);
   useEffect(() => () => window.clearTimeout(timer.current), []);
   const click = async () => {
-    const ok = await copyText(typeof text === "function" ? text() : text);
+    const value = typeof text === "function" ? text() : text;
+    const ok = await copyText(value);
     if (ok) {
       setCopied(true);
       window.clearTimeout(timer.current);
       timer.current = window.setTimeout(() => setCopied(false), 1500);
     } else {
-      toast({ message: "Copy failed: select the text and copy it yourself", tone: "danger" });
+      toast(copyFailed(value));
     }
   };
   return (
