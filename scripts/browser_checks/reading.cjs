@@ -51,7 +51,8 @@ async function smallControls(page, required, optional = []) {
           .filter((el) => el.matches(C) && el.checkVisibility({ visibilityProperty: true }) && el.getBoundingClientRect().width > 0);
         if (needed && !controls.length) problems.push(`no control in ${selector}`);
         for (const el of controls) {
-          const b = el.getBoundingClientRect();
+          // a checkbox's target is the label around it
+          const b = (el.matches("input[type=checkbox], input[type=radio]") && el.closest("label")) ? el.closest("label").getBoundingClientRect() : el.getBoundingClientRect();
           // an inline link in a sentence is exempt (WCAG 2.5.8); the sentence's own buttons are not
           if (el.tagName === "A" && getComputedStyle(el).display === "inline" && el.closest(".msg-note")) continue;
           if (b.height < min) problems.push(`${(el.getAttribute("aria-label") || el.textContent.trim()).slice(0, 28) || el.className} ${Math.round(b.height)}px`);
@@ -176,13 +177,13 @@ async function run(page, cfg, ctx) {
   // touch screens: the header's and the toolbar's controls, the note's "Show the replayed ops", the timeline's
   // rows and the branch tree's zoom buttons reach a finger's size
   if (cfg.hasTouch) {
-    const small = await smallControls(page, [".sample-head .head-actions", ".transcript-toolbar"], [".msg-note"]);
+    const small = await smallControls(page, [".sample-head .head-actions", ".transcript-toolbar", ".vrow .msg-head"], [".msg-note"]);
     await page.goto(`${base}/samples/${ids.rollSample}?tab=timeline`);
     await settle(page, ".timeline-toggle");
     small.push(...(await smallControls(page, [".timeline-toggle"])));
     await page.goto(`${base}/samples/${ids.rollSample}?tab=branches`);
     await settle(page, ".react-flow__controls");
-    small.push(...(await smallControls(page, [".react-flow__controls"])));
+    small.push(...(await smallControls(page, [".react-flow__controls", ".table .branch-check", ".table .branch-name-link"])));
     if (small.length) problems.push(`reading@${name}: controls under ${TOUCH_MIN}px on a touch screen: ${small.join("; ")}`);
     await page.goto(sample);
     await settle(page, ".vrow[id^=msg-]");

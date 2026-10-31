@@ -80,6 +80,14 @@
 .branch-check-cell {
   width: 1px;
 }
+@media (hover: none) {
+  /* the table's branch link, a finger's target like the checkbox beside it */
+  .branch-name-link {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--h-touch-sm);
+  }
+}
 .branch-diff-link {
   display: block;
   padding: var(--s-6) 0;

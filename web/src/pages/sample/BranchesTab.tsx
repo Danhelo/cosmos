@@ -209,7 +209,7 @@ export function BranchesTab({ sample }: { sample: SampleDetail }) {
                     </label>
                   </td>
                   <td>
-                    <ScopedLink to={`/samples/${sample.id}?branch=${encodeURIComponent(b.key)}`} className="mono nowrap">
+                    <ScopedLink to={`/samples/${sample.id}?branch=${encodeURIComponent(b.key)}`} className="mono nowrap branch-name-link">
                       {b.key}
                     </ScopedLink>
                     {/* phones: the row's actions column is off screen; its diff sits under the branch */}
