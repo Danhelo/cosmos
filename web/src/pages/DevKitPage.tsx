@@ -3,7 +3,7 @@ import { useLocation } from "react-router-dom";
 import type { BranchStatus as BranchStatusValue, RunStatus, TagColor } from "../api";
 import { BranchStatus, BranchStatusBadge, CountBadge, Counts, MetaBadge, OutcomeBadge, RunStatusBadge } from "../components/Badges";
 import { Command } from "../components/Command";
-import { CopyButton } from "../components/CopyButton";
+import { CopyButton, copyFailed } from "../components/CopyButton";
 import { ConclusionBadge, HealthBadge, HealthBar, HealthCounts, HealthGlyph } from "../components/Health";
 import { Pager } from "../components/Pager";
 import { ProjectAvatar, RequestStatusBadge, RoleBadge, UsageBar } from "../components/Projects";
@@ -632,6 +632,14 @@ function Kit() {
           <Field label="Disabled" hint="Set by the server.">
             {(id, describedBy) => <Input id={id} aria-describedby={describedBy} disabled defaultValue="read only" />}
           </Field>
+          <Field label="Disabled select" hint="Your own role: another admin changes it.">
+            {(id, describedBy) => (
+              <Select id={id} aria-describedby={describedBy} disabled defaultValue="admin">
+                <option value="admin">site admin</option>
+                <option value="member">member</option>
+              </Select>
+            )}
+          </Field>
           <div className="devkit-row">
             <Input size="sm" aria-label="Small input" placeholder="sm 26" />
             <Input aria-label="Medium input" placeholder="md 30" />
@@ -672,7 +680,8 @@ function Kit() {
           </Button>
           <Button onClick={() => toast({ message: "Saved as “regressions”", action: { label: "Undo", onClick: () => undefined } })}>Toast</Button>
           <Button onClick={() => toast({ message: "Rules saved", tone: "ok" })}>Saved note</Button>
-          <Button onClick={() => toast({ message: "Copy failed: the browser blocked the clipboard", tone: "danger" })}>Failure note</Button>
+          <Button onClick={() => toast({ message: "Couldn't copy: the browser blocked the clipboard", tone: "danger" })}>Failure note</Button>
+          <Button onClick={() => toast(copyFailed("https://cosmos.test/samples/101#msg-4"))}>Copy refused</Button>
         </div>
         <Dialog
           open={dialog === "dialog" || dialog === "error"}
@@ -779,6 +788,9 @@ function Kit() {
 
       <Section title="Crumbs, Avatar, brand, Kbd, Pager" note="the brand mark at the top bar's size and the welcome page's (HomePage)">
         <Crumbs items={[{ label: "orbit", to: "/" }, { label: "Runs", to: "/" }, { label: "release_pressure + mfa_rumor" }, { label: "release_team / l1 / e1" }]} />
+        <div className="devkit-compact-head">
+          <PageHeader compact title="Runs" meta={["12 total", "compact: one short action stays on the title's row on phones"]} actions={<Button icon="arrow-down">Export</Button>} />
+        </div>
         <div className="devkit-row">
           <Avatar kind="user" login="ada" />
           <Avatar kind="user" login="ada" size={28} />
