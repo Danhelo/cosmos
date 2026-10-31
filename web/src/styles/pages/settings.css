@@ -304,6 +304,14 @@
 .agent-card-disabled {
   background: var(--surface-2);
 }
+/* ...but its open Manage panel is on --surface, edge to edge under the card's head, since the field border
+   reaches 3:1 against --surface only */
+.agent-card-disabled .agent-detail {
+  margin: 10px -12px -10px;
+  padding: 12px 12px 10px;
+  background: var(--surface);
+  border-radius: 0 0 calc(var(--r-6) - 1px) calc(var(--r-6) - 1px);
+}
 .agent-card fieldset {
   min-width: 0;
   margin: 0;

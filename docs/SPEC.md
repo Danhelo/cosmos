@@ -2884,7 +2884,7 @@ sideways, faded at the end that hides one, so no part of the row ever covers ano
   & CI, Storage), Review (Health rules, Highlight tags, Sharing) and Automation (Agents). The nav's head names
   the project (cut only when it does not fit) with the caller's role in it under the name; the sections'
   titles carry no role. On Agents a disabled agent's card is a grey card whose text and controls keep full
-  contrast.
+  contrast; its open Manage panel is on an enabled card's colour, so its fields keep their 3:1 edges.
 
 **Pages.** Every page of the shell starts with the kit's `PageHeader`: crumbs (the last one is the page
 itself), the title with its badges, a muted meta line and at most two actions. A project's own pages (Runs,
