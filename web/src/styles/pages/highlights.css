@@ -220,7 +220,7 @@ mark.hl-mark {
   overflow: hidden;
 }
 .hl-card-compact {
-  padding: var(--s-8) 10px;
+  padding: var(--s-8) var(--s-12);
   gap: var(--s-6);
 }
 .hl-card-compact .hl-quote {
@@ -258,20 +258,20 @@ mark.hl-mark {
   color: var(--fg-2);
 }
 .hl-context {
-  margin: -2px 0 0;
+  margin: calc(var(--s-2) * -1) 0 0;
 }
 .hl-foot {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: var(--s-4) 10px;
+  gap: var(--s-4) var(--s-12);
   margin-top: auto;
 }
 .hl-by {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: var(--s-6);
   min-width: 0;
 }
 .hl-avatar {
@@ -355,13 +355,13 @@ mark.hl-mark {
 
 /* the board */
 .hl-group {
-  margin-bottom: 22px;
+  margin-bottom: var(--s-24);
 }
 .hl-group-head {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--s-4) 10px;
+  gap: var(--s-4) var(--s-12);
   margin: 0 0 var(--s-8);
   padding-bottom: var(--s-6);
   border-bottom: 1px solid var(--border);
@@ -388,7 +388,7 @@ mark.hl-mark {
   padding: 0;
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr));
-  gap: 10px;
+  gap: var(--s-12);
 }
 .facet-value {
   min-width: 0;
@@ -399,7 +399,7 @@ mark.hl-mark {
 .hl-welcome {
   max-width: 620px;
   margin: var(--s-12) auto;
-  padding: var(--s-32) var(--s-24) 26px;
+  padding: var(--s-32) var(--s-24) var(--s-24);
   text-align: center;
   background: var(--surface);
   border: 1px dashed var(--border-strong);
@@ -415,7 +415,7 @@ mark.hl-mark {
   font-size: var(--text-16);
 }
 .hl-welcome p {
-  margin: 0 auto 10px;
+  margin: 0 auto var(--s-12);
   color: var(--fg-2);
 }
 .export-menu {

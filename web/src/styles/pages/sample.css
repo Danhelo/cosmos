@@ -629,7 +629,7 @@ span.outcome-answer-text {
 .facts {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
-  gap: 3px var(--s-12);
+  gap: var(--s-4) var(--s-12);
   margin: 0 0 var(--s-8);
   font-size: var(--text-12);
 }
@@ -646,7 +646,7 @@ span.outcome-answer-text {
   overflow-wrap: anywhere;
 }
 .metric-group + .metric-group {
-  margin-top: 10px;
+  margin-top: var(--s-12);
 }
 .metric-group-name {
   margin: 0 0 var(--s-4);
@@ -669,8 +669,8 @@ span.outcome-answer-text {
   align-items: baseline;
   gap: var(--s-6);
   width: 100%;
-  padding: 3px var(--s-6);
-  margin: 0 -6px;
+  padding: var(--s-4) var(--s-6);
+  margin: 0 calc(var(--s-6) * -1);
   border: 0;
   border-radius: var(--r-4);
   background: none;
@@ -719,7 +719,7 @@ span.outcome-answer-text {
 }
 .json-children {
   margin-left: var(--s-6);
-  padding-left: 10px;
+  padding-left: var(--s-12);
   border-left: 1px solid var(--border);
 }
 .json-leaf {
@@ -748,7 +748,7 @@ span.outcome-answer-text {
 
 /* the sample page's health block, at the top of the side column */
 .health-block {
-  padding: 9px 11px;
+  padding: var(--s-8) var(--s-12);
 }
 .health-block-notice {
   box-shadow: inset 3px 0 0 var(--health-notice);
@@ -804,7 +804,7 @@ span.outcome-answer-text {
 }
 .repro-code {
   margin: 0;
-  padding: var(--s-8) 10px;
+  padding: var(--s-8) var(--s-12);
   max-height: 260px;
   overflow-wrap: break-word;
 }
@@ -821,8 +821,8 @@ span.outcome-answer-text {
   user-select: none;
 }
 .repro-notes {
-  margin: 10px 0 0;
-  padding-left: 18px;
+  margin: var(--s-12) 0 0;
+  padding-left: var(--s-20);
   color: var(--fg-2);
 }
 .repro-notes li + li {
@@ -830,7 +830,7 @@ span.outcome-answer-text {
 }
 .compare-menu-heading {
   display: block;
-  margin: 10px 0 var(--s-4);
+  margin: var(--s-12) 0 var(--s-4);
   font-size: var(--text-11);
   font-weight: 600;
   text-transform: uppercase;
@@ -853,7 +853,7 @@ span.outcome-answer-text {
   align-items: center;
   justify-content: space-between;
   gap: var(--s-8);
-  padding: 5px var(--s-8);
+  padding: var(--s-6) var(--s-8);
   border-radius: var(--r-4);
   color: var(--fg);
 }
@@ -878,11 +878,11 @@ span.outcome-answer-text {
 /* the ? overlay's content (the kit's Dialog draws the dialog) */
 .keys-groups {
   column-count: 2;
-  column-gap: 28px;
+  column-gap: var(--s-24);
 }
 .keys-group {
   break-inside: avoid;
-  margin-bottom: 14px;
+  margin-bottom: var(--s-16);
 }
 .keys-group h3 {
   margin: 0 0 var(--s-6);
@@ -901,7 +901,7 @@ span.outcome-answer-text {
 .keys-row {
   display: grid;
   grid-template-columns: 112px minmax(0, 1fr);
-  gap: 10px;
+  gap: var(--s-12);
   align-items: baseline;
   font-size: var(--text-13);
 }

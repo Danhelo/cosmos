@@ -22,13 +22,13 @@
   font-weight: 600;
 }
 .diff-summary {
-  margin: 0 0 10px;
+  margin: 0 0 var(--s-12);
 }
 .diff-expand {
   margin: 0 0 var(--s-8);
 }
 .diff-row {
-  padding: 3px 0;
+  padding: var(--s-4) 0;
 }
 .diff-cell {
   position: relative;
@@ -106,8 +106,8 @@
   background: repeating-linear-gradient(-45deg, transparent 0 6px, var(--surface-2) 6px 12px);
 }
 .fork-marker {
-  margin: 10px 0;
-  padding: 10px var(--s-12);
+  margin: var(--s-12) 0;
+  padding: var(--s-12);
   border: 1px solid var(--author-auditor-edge);
   border-radius: var(--r-6);
   background: color-mix(in srgb, var(--author-auditor-bg) 50%, var(--surface));
@@ -116,7 +116,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--s-4) 10px;
+  gap: var(--s-4) var(--s-12);
 }
 .fork-label {
   font-weight: 500;
@@ -278,7 +278,7 @@
 }
 .compare-side {
   min-width: 0;
-  padding: 10px var(--s-12);
+  padding: var(--s-12);
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--r-6);
@@ -324,7 +324,7 @@
   align-self: center;
 }
 .compare-ops {
-  margin-bottom: 10px;
+  margin-bottom: var(--s-12);
 }
 .compare-ops-grid {
   display: grid;
@@ -340,8 +340,8 @@
 .compare-split {
   display: flex;
   align-items: center;
-  gap: 10px;
-  margin: 10px 0;
+  gap: var(--s-12);
+  margin: var(--s-12) 0;
   color: var(--fg-muted);
   font-size: var(--text-11);
   font-weight: 600;
