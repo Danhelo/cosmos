@@ -2816,6 +2816,28 @@ Step A1 sets the final look of the tokens and the kit ([`ui.md`](ui.md), "Tokens
   `scripts/browser_checks/kit.cjs` checks `/dev/kit` in a mock build in every configuration, and
   `contrast.cjs` reports contrast per page (warnings until A3).
 
+Step A2 finishes the kit's shared parts and the checks ([`ui.md`](ui.md), "Toasts and confirmations", "Using
+the kit" and "Checks"):
+
+- **Toasts and confirmations**: `ToastProvider` (mounted once per app shell; a nested one passes through),
+  `useToast()` and `useConfirm()`. A toast says what an action did, stays 4 s (6 s with an action such as
+  Undo, the clock stopped while the pointer or focus is on it), at most three at a time, the same plain note
+  twice shown once; `tone` `ok` adds a check, `danger` an alert icon and `role="alert"`. While a modal dialog
+  is open the toasts are inside it, above its backdrop (at the top of the screen in a phone's bottom sheet).
+  `useConfirm()` asks through the kit's ConfirmDialog and answers true or false (a second question answers an
+  open one with false). `CopyButton` uses the kit's icons and toasts a failed copy.
+- **PageHeader** puts the pin, the actions and the "⋯" menu on the title's row, centred on it; a title too long
+  to share the row moves them to a row of their own. **SectionNav** marks an item with `end` current on its
+  own path only, picks the longest prefix otherwise (the phone select alike, which shows counts as "Name
+  (n)"), and `alert` makes a count the solid accent one. A table in a flush panel runs edge to edge. The kit
+  has a sign-out icon and its own media query hooks (`usePhone`, `COLUMNS_QUERY`).
+- **Checks**: `contrast.cjs` audits every configuration (both themes at 1280 and 390), the parts that show only
+  after a click (menus, dialogs, sheets, a theme picked against the system's), and the shared sample signed
+  out. It traces each failure through the cascade to the stylesheet and the package that owns it, writes
+  `contrast-<config>.txt` and `.json` per owner and a `contrast-summary.txt`, and fails on a failure owned by
+  a package in `CONTRAST_GATE` (default `A`: the kit's own CSS has none; A3 widens it). It and `kit.cjs` also
+  run alone against a mock build (`npm run build:mock`).
+
 ### Shell and pages
 
 Step B1 (package B: the shell, the shells with a section nav, page headers and titles). No API, table or

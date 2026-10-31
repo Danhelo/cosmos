@@ -116,6 +116,9 @@ v2 turns cosmos from one team's server into something any lab can install and ru
   expired share link offers "Sign in to cosmos", the signed-out and no-access pages "Sign in again". Disabled
   row actions and checkboxes look disabled, table rows keep their density, and the "⋯" menus take focus when
   opened from the keyboard.
+- UI refresh, the kit's shared parts: short notes ("toasts") after an action, with Undo where it applies,
+  which pause under the pointer, show a failure with an icon and stay visible above an open dialog; one
+  confirmation dialog for destructive actions; page actions on the title's row; a failed copy says so.
 - UI refresh, the shell: the header shows a project's switcher, pages and search only on that project's pages
   ("All projects" elsewhere); a **Help** menu holds the keyboard shortcuts, Send feedback (the header's
   Feedback button is gone), My feedback and the docs; the avatar menu holds Settings, Site admin, the theme

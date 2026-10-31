@@ -1,7 +1,7 @@
 # Web UI: tokens, kit and styles
 
-How the web app's styles are organised, and who owns what during the v2 UI refresh (SPEC.md, "v2: UI
-refresh"). The refresh fills in the section marked *to come*.
+How the web app's styles are organised, how to build a page with the kit, and who owns what during the v2 UI
+refresh (SPEC.md, "v2: UI refresh").
 
 ## Stylesheets and cascade layers
 
@@ -60,6 +60,7 @@ two blocks differ. Change both.
 | `--info-*`, `--neutral-*` | aliases | | info is the accent; neutral is the grey of `--fg-muted` |
 | `--shadow-1` / `-pop` / `-overlay` | | | cards on hover; popovers and menus; dialogs and sheets |
 | `--scrim` | `rgb(15 20 30 / 40%)` | `rgb(0 0 0 / 60%)` | every dialog's `::backdrop` (one rule, `ui/overlay.css`) |
+| `--toast-ok` / `--toast-danger` | `#5fcf8e` `#ff7b84` | `#1d7a46` `#b4232c` | a toast's icon, on its inverted (`--fg`) fill |
 
 Notice solid fills take dark text (`--notice-on-solid`, 5:1): white on amber is 3.6:1.
 
@@ -165,6 +166,9 @@ What the kit adds for pages:
   where the person looks after pressing it). On touch screens a keyboard hint is hidden and the actions take
   the footer; a hint that holds `role="alert"`, `role="status"` or `.error-text` stays, so give an error one of
   them. A hint too long to sit beside the actions gets its own row above them.
+- **Popovers** draw their panel's content only while open (Chromium gives a closed `<details>` content a
+  box anyway), so a check waits for something inside `.popover-panel`, or uses `checkVisibility()`, not
+  the panel itself.
 - **Menus**: when a Popover's panel holds a `role="menu"`, opening it moves focus to the first item (Escape
   returns it to the button); with `menu` (OverflowMenu and the topbar's Help and avatar menus pass it) the
   button says `aria-haspopup="menu"` and ArrowDown and ArrowUp on it open it at the first and the last item.
@@ -191,7 +195,69 @@ Two details of the contract:
 - Button `Tabs` give each tab the id `tabId(panelId, id)` (`${panelId}-tab-${id}`), for the panel's
   `aria-labelledby`; without a `panelId` the prefix is unique to the list, so two tab lists never share an id.
 
-*To come (A2):* each component's use, do and don't.
+- **PageHeader**: the title's row holds the h1 with its badges at the left and the pin, at most two actions
+  and the "⋯" menu at the right, centred on the title's line; a title too long to share the row pushes the
+  actions onto a row of their own (at the right; at the left on phones), so the title is never squeezed. The
+  meta line and the tabs come under it.
+- **SectionNav**: an item with `end` is current on its own path only (Overview at `/admin`); otherwise the
+  item whose path is the longest prefix of the page's, by whole segments, is current, in the links and in the
+  phone select alike (`sectionNavSelected`). The select shows each count as "Feedback (3)"; `alert` makes an
+  item's count the solid accent one, as in FacetList.
+- **Flush panels**: a `.table-wrap` inside `Panel flush` runs edge to edge under the title row's hairline
+  (the non-flush panel's wrap bleeds into its padding instead).
+- **Media queries in code**: `usePhone()` (or `useMediaQuery(PHONE_QUERY)`) and `COLUMNS_QUERY` (1101px and
+  up: a side column beside the content) from the kit, never a literal query, so a page switches where the
+  CSS does. `hooks.ts` has its own `useMediaQuery`; A3 keeps one.
+- **Icons**: `log-out` is the avatar menu's Sign out.
+
+### Toasts and confirmations
+
+Mount `ToastProvider` once per app shell: `Layout` (B) and `SharedApp` (C). One mounted inside another
+passes through to the outer one, so there is never a second stack. Then:
+
+- `const toast = useToast(); toast("Saved")`, or `toast({ message, action: { label: "Undo", onClick },
+  tone, duration })`. Say what an action did, in a few words, after it worked: "Saved", "Copied", "Token
+  created", "Deleted" with Undo. `tone: "ok"` adds a check; `tone: "danger"` is a failure ("Copy failed")
+  with its icon, announced at once (`role="alert"`). A toast stays 4 s (6 s with an action), the clock stops
+  while the pointer or focus is on the toasts, at most three show (the oldest goes), and the same plain note
+  twice is one toast. They sit bottom right (bottom centre on phones); a page with something fixed at the
+  bottom of the screen lifts them with `--toast-lift` on `:root` or `body`.
+- While a modal dialog is open the page behind it is inert (and hidden from screen readers), so the toasts
+  move into the topmost open dialog: above its backdrop, clickable and announced. In a phone's bottom sheet
+  they go to the top of the screen, off the sheet's buttons.
+- `const confirm = useConfirm(); if (await confirm({ title, body, confirmLabel, danger, typeToConfirm }))
+  …`: the kit's ConfirmDialog (the consequence, Cancel, a danger primary; `typeToConfirm` for the worst
+  ones), answered true or false; focus goes back to the control that asked. A second question while one is
+  open answers the first with false. Outside a provider it falls back to `window.confirm`.
+- Not for: errors a person must act on (a form's error goes next to its field, a failed load is an
+  `ErrorBox`), anything that must stay on screen, or the outcome of a dialog's own action while the dialog
+  stays open (use its footer `hint`). `CopyButton` keeps its in-place "Copied" and toasts only a failure.
+
+### Using the kit: what each part is for
+
+| Part | Use it for | Do | Don't |
+|---|---|---|---|
+| `Button` | an action | one `primary` per view (the main action); `secondary` for the rest; `ghost` in toolbars and dialog footers (Cancel); `danger` only as a confirmation's primary; `danger-ghost` for row actions (Remove, Revoke) that open a ConfirmDialog; `iconOnly` with an `aria-label` | colour a button by hand; put a destructive action outside a confirmation; disable a button without saying why nearby |
+| `ButtonLink` | navigation that looks like a button (a page's "New project…") | use it when the target is a route | use it for an action that changes data |
+| `Badge` | a short label | `soft` for status (tone ok, notice, danger, info), `outline` for metadata (neutral: adapter, model, role), `solid` for a count that needs action; a `glyph` with a status | use amber or violet for anything but notice (amber) and authorship (violet); give it a margin (its parent sets the gap) |
+| `IdentityChip` | who or what: an author, an agent, a revision, a code slug, a key | the `author` tones are the authorship colours; `agent` takes its hue dot from the roster | use it for a status or a filter |
+| `FilterChip` | one filter value that can be on or off, or an active filter with × | `active` for the selection (soft accent fill and edge), a `count`, a tag `dot`, `onRemove` with a `removeLabel` | draw a ring for selection (rings are focus); use it for mutually exclusive views (that is `Segmented`) |
+| `Segmented` | two to four mutually exclusive views of the same content | short labels; keep the choice in the URL when it is shareable | use it for filters or navigation between pages |
+| `Tabs` | sections of one object (Transcript, Branches, Diff) or one area | counts as numbers; link tabs (`to`) when each tab has a URL; `panelId` for button tabs | nest tabs in tabs; use them for filters |
+| `SectionNav` | the sections of a settings-like area (account, site admin, project settings) | groups with labels; `end` on an overview item; `alert` on counts waiting for someone | use it for list filters (that is `FacetList`) |
+| `FacetList` | a list page's left rail of filter values with counts, and saved searches | one section per dimension; `alert` on counts that need action | put more than one control per row |
+| `FilterBar` | the filters above a list | the query first, up to four controls, the rest under More filters; active filters as removable chips; `count` when you know better | build a row of selects by hand; let it wrap at 1280 |
+| `PageHeader`, `Crumbs` | the top of every page | crumbs from the area down (no database ids), the h1, at most two actions and an `OverflowMenu`, the meta line | put a fourth button in the header; repeat the crumbs' project in the title |
+| `Panel`, `Card` | a group of content; a whole-card link | `title`, `meta` and `actions` in the header; `flush` for a table; `Card` when the whole box goes somewhere | nest panels; give a resting panel a shadow |
+| `Callout` | a message about the page or a section (info, ok, notice, danger) | a `title` when it has more than a line; `lg` for a verdict | use it for a field's error (that goes under the field) |
+| `EmptyState` | nothing to show yet, or not found | one line of why and one way on (`action` or `command`); `variant="page"` and `heading="h1"` when it is the whole page | a dashed box (dashed borders are for drop targets) |
+| `Skeleton` | loading where the layout is known | the variant that matches what comes (`table`, `rows`, `transcript`) | spin a spinner for a whole page |
+| `Field` + `Input`, `Select`, `Textarea`, `Checkbox` | every form control | a visible label, a `hint`, an `error` with the field; `size` to match a toolbar | a placeholder as the only label; a border colour of your own |
+| `Dialog`, `Sheet`, `ConfirmDialog` | a task that needs the person's attention; a phone's secondary panels | a title, a body that scrolls, Cancel then the primary in the footer, a keyboard `hint`; `Sheet` for phone panels | open a dialog from a dialog; build a modal by hand (one backdrop rule, one look) |
+| `Popover`, `Menu`, `OverflowMenu` | a small panel or a list of commands under a button | `menu` when the panel is a `Menu`; icons and `kbd` hints on items; `danger` items that confirm | put a form of several fields in a menu (use a Dialog) |
+| `ToastProvider`, `useToast`, `useConfirm` | what an action did; asking before a destructive one | see "Toasts and confirmations" | toast an error a person must fix |
+| `Avatar`, `Kbd`, `IconToggle` | a person or project; a key; a pressed state (Pin, Star) | `IconToggle` with a `label` and `pressedLabel` | colour a person's fallback avatar (it is neutral) |
+| `Icon` | every glyph | `title` when the icon alone carries meaning, otherwise it is decorative | draw an SVG or use a Unicode glyph as an icon |
 
 ## Checks
 
@@ -216,14 +282,36 @@ Two details of the contract:
     dialog, sheet, popover and menu open, every dialog's radius, shadow and backdrop, Esc and focus return,
     bottom sheets under 720px, the filter bar's sheet, a 2px focus outline on a button, link, tab, FilterChip
     and menu item, the touch heights (buttons, chips, segments, facets and the saved searches' buttons), the
-    overflow menu from the keyboard (Enter, ArrowDown, Esc, ArrowUp), the toasts, and contrast with zero
-    failures. It saves `kit-<config>.png`.
+    overflow menu from the keyboard (Enter, ArrowDown, Esc, ArrowUp), the toasts (at most three; the clock
+    stopped under the pointer; a failure as one `role="alert"` toast with its icon; inside an open dialog on
+    top of it and, on a phone, off the sheet's buttons; back on the page when it closes), `useConfirm` (Cancel
+    answers it, focus returns), the section nav's phone select (current item, counts) and its alert count,
+    PageHeader's actions on the title's row (on a row of their own from the left on phones), a table in a
+    flush panel edge to edge, and contrast with zero failures on the page, in every dialog and on the
+    toasts. It saves `kit-<config>.png`.
   - `contrast.cjs` audits text (4.5:1, 3:1 when large; disabled controls included; text hidden with
     `aria-hidden` is decoration), field edges (3:1 against the fill and the background around; disabled fields
-    are exempt) and the health, status, chip and tag graphics (3:1). At 1280 in both themes it audits the
-    pages of the contrast list (`PAGES` in `contrast.cjs`; Settings › Agents with a disabled agent among them,
-    audited again with that agent's Manage panel open, `OPENED`) and writes `contrast-<config>.txt` (page ›
-    kind › selector › ratio): warnings until A3.
+    are exempt) and the health, toast, status, chip and tag graphics (3:1). In every configuration it audits
+    the pages of the contrast list (`PAGES`), the parts that show only after a click (`OPENED`: the switcher,
+    Help, avatar and bell menus, the feedback, share, Reproduce, highlight and keyboard dialogs, the sample's
+    "⋯" menu, Compare with…, its Details rail and, on phones, its Notes and Details sheets and the runs
+    filter sheet, Settings › Agents with a disabled agent's Manage panel open, and four pages with the other
+    theme picked, so a rule that reads the system's theme instead of the tokens shows), and the shared sample
+    signed out (with its Notes sheet on phones). A part in a dialog is read alone, since the page behind is
+    inert. To add a part, give its page's label, the steps that open it and the root to read; mark it
+    `optional` while the control is still being built.
+  - Each failure is traced to the rules that decide it (the text's colour, an opacity on the way, the
+    background behind it, a field's edge), through the cascade (layers, specificity, order) and the build's one
+    `@layer` block per stylesheet, to the stylesheet and so the package that owns it: a failure is a page's
+    (B or C) when one of its rules takes part, else the kit's (A). `contrast-<config>.txt` lists the failures
+    by owner, each with its rules (`colour pages/run.css .seg-count = var(--fg-muted) · opacity …`),
+    `contrast-<config>.json` has the same as data, and `contrast-summary.txt` folds every configuration into
+    one list per owner. A failure whose owner is in the gate is a problem: `CONTRAST_GATE` (default `A`; A3
+    sets `A,B,C`, or `all` for an unknown owner too). Package A's own CSS has none.
+  - Without a server: `npm run build:mock`, then `node scripts/browser_checks/contrast.cjs` (`--dist DIR`,
+    `--out DIR`, `--configs light-1280,…`, `--only REGEX`, `--gate A,B,C`) audits the mock app's pages of
+    the same list and parts (`MOCK_PAGES`), and `node scripts/browser_checks/kit.cjs` runs the gallery
+    checks; each exits 1 on a problem. `mock.cjs` serves the build for both.
   - On touch configurations `shell.cjs` checks 40px topbar controls and 32px run page actions, and
     `reading.cjs` 32px controls in the sample header, the transcript toolbar, a note's "Show the replayed ops",
     the timeline's rows and the branch tree's zoom buttons (an inline link in a sentence is exempt).
