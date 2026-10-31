@@ -195,21 +195,29 @@ Two details of the contract:
 - Button `Tabs` give each tab the id `tabId(panelId, id)` (`${panelId}-tab-${id}`), for the panel's
   `aria-labelledby`; without a `panelId` the prefix is unique to the list, so two tab lists never share an id.
 
-- **PageHeader**: the title's row holds the h1 with its badges at the left and the pin, at most two actions
-  and the "⋯" menu at the right, centred on the title's line; a title too long to share the row pushes the
-  actions onto a row of their own (at the right; at the left on phones), so the title is never squeezed. The
-  meta line and the tabs come under the title's row, on every width (a phone keeps a short title's one action,
-  Export or New project, beside it at the right). Keep to two actions and the "⋯" menu, or the phone shows rows of buttons
-  between the title and its meta line.
-- **SectionNav**: an item with `end` is current on its own path only (Overview at `/admin`); otherwise the
-  item whose path is the longest prefix of the page's, by whole segments, is current, in the links and in the
-  phone select alike (`sectionNavSelected`). The select shows each count as "Feedback (3)"; `alert` makes an
+- **PageHeader**: the source order, and so the reading and focus order, is the title, the meta line, then the
+  actions, on every width. On wide screens the title's row holds the h1 with its badges at the left and the
+  pin, at most two actions and the "⋯" menu at the right, centred on the title's line, with the meta line under
+  that row; a title too long to share the row pushes the actions onto a row of their own, at the right, so the
+  title is never squeezed. On phones the meta line comes right under the title and the actions after it, from
+  the left (beside the title, at the right, when there is no meta line and they fit). A header with one short
+  action (Export, New project…) passes `compact`: on phones that action stays on the title's row, above the
+  meta line. The tabs come last.
+- **SectionNav**: one item is current, by one rule (`sectionNavSelected`) for the links and the phone select
+  alike: an exact match, then an item's `also` paths, then the item whose path is the longest prefix of the
+  page's, by whole segments, leaving out the `end` items (Overview at `/admin` is current there only). The
+  current link has `class="active"` and `aria-current="page"`, also when it is current through `also`.
+  `current` defaults to the location's path. The select shows each count as "Feedback (3)"; `alert` makes an
   item's count the solid accent one, as in FacetList.
 - **Flush panels**: a `.table-wrap` inside `Panel flush` runs edge to edge under the title row's hairline
   (the non-flush panel's wrap bleeds into its padding instead).
-- **Media queries in code**: `usePhone()` (or `useMediaQuery(PHONE_QUERY)`) and `COLUMNS_QUERY` (1101px and
-  up: a side column beside the content) from the kit, never a literal query, so a page switches where the
-  CSS does. `hooks.ts` has its own `useMediaQuery`; A3 keeps one.
+- **Media queries in code**: `usePhone()` (or `useMediaQuery(PHONE_QUERY)`, `(max-width: 720px)`) and
+  `COLUMNS_QUERY` (`(width > 1100px)`, the exact complement of the CSS's `(max-width: 1100px)`, so a
+  fractional width under zoom matches one of the two: a side column beside the content) from the kit, never a
+  literal query, so a page switches where the CSS does. `hooks.ts` has its own `useMediaQuery`; A3 keeps one.
+- **Disabled controls** are drawn by the tokens alone (`--fg-muted` on `--surface-2`, 4.96:1 light, 5.5 dark);
+  `base.css` sets `opacity: 1` on them, which undoes the browser's own fade of a disabled select (Chromium's
+  0.7 takes its text under 3:1). The lint allows that reset and no other opacity on `:disabled`.
 - **Icons**: `log-out` is the avatar menu's Sign out.
 
 ### Toasts and confirmations
@@ -219,17 +227,25 @@ passes through to the outer one, so there is never a second stack. Then:
 
 - `const toast = useToast(); toast("Saved")`, or `toast({ message, action: { label: "Undo", onClick },
   tone, duration })`. Say what an action did, in a few words, after it worked: "Saved", "Copied", "Token
-  created", "Deleted" with Undo. `tone: "ok"` adds a check; `tone: "danger"` is a failure ("Copy failed")
-  with its icon, announced at once (`role="alert"`). A toast stays 4 s (6 s with an action), the clock stops
-  while the pointer or focus is on the toasts, at most three show (the oldest goes), and the same plain note
-  twice is one toast. They sit bottom right (bottom centre on phones); a page with something fixed at the
-  bottom of the screen lifts them with `--toast-lift` on `:root` or `body`.
+  created", "Deleted" with Undo. `tone: "ok"` adds a check; `tone: "danger"` is a failure ("Couldn't copy")
+  with its icon, announced at once (`role="alert"`). A toast stays 4 s (6 s with an action), at most three
+  show (the oldest goes), and the same plain note twice is one toast. The clock stops while the pointer or the
+  keyboard focus is on the toasts and runs again as soon as neither is, also when the focused toast goes (its
+  Undo pressed from the keyboard, a newer toast pushing it out); focus then goes back to where it was before
+  it entered the toasts. They sit bottom right; on phones they are one full-width stack inside the 16px
+  gutters. Every toast is as tall as the others, with or without an action (36px, 40px on touch screens). A
+  page with something fixed at the bottom of the screen lifts them with `--toast-lift` on `:root` or `body`.
 - While a modal dialog is open the page behind it is inert (and hidden from screen readers), so the toasts
   move into the topmost open dialog: above its backdrop, clickable and announced. In a phone's bottom sheet
-  they go to the top of the screen, off the sheet's buttons.
+  they go to the top of the screen, off the sheet's buttons. A toast that moves this way is the same toast:
+  it appears in place (a quick fade on phones), with no entry animation, and a failure is not announced again.
+- `CopyButton` says "Copied" in place. When the browser refuses the clipboard it toasts the cause with the
+  text in a read-only field that selects itself on focus (`copyFailed(text)`, 12 s), since most copy buttons
+  copy a link that is not on the page.
 - `const confirm = useConfirm(); if (await confirm({ title, body, confirmLabel, danger, typeToConfirm }))
   …`: the kit's ConfirmDialog (the consequence, Cancel, a danger primary; `typeToConfirm` for the worst
-  ones), answered true or false; focus goes back to the control that asked. A second question while one is
+  ones: focus starts in its field, and Enter there confirms once the name matches), answered true or false;
+  focus goes back to the control that asked. A second question while one is
   open answers the first with false. Outside a provider it falls back to `window.confirm`.
 - Not for: errors a person must act on (a form's error goes next to its field, a failed load is an
   `ErrorBox`), anything that must stay on screen, or the outcome of a dialog's own action while the dialog
@@ -286,13 +302,19 @@ passes through to the outer one, so there is never a second stack. Then:
     and menu item, the touch heights (buttons, chips, segments, facets and the saved searches' buttons), the
     overflow menu from the keyboard (Enter, ArrowDown, Esc, ArrowUp), the toasts (at most three; the clock
     stopped under the pointer; a failure as one `role="alert"` toast with its icon; inside an open dialog on
-    top of it and, on a phone, off the sheet's buttons; back on the page when it closes), `useConfirm` (Cancel
-    answers it, focus returns), the section nav's phone select (current item, counts) and its alert count,
-    PageHeader's actions on the title's row (on a row of their own from the left on phones), a table in a
-    flush panel edge to edge, and contrast with zero failures on the page, in every dialog and on the
-    toasts. It saves `kit-<config>.png`.
-  - `contrast.cjs` audits text (4.5:1, 3:1 when large; disabled controls included; text hidden with
-    `aria-hidden` is decoration), field edges (3:1 against the fill and the background around; disabled fields
+    top of it and, on a phone, off the sheet's buttons; back on the page when it closes, drawn in place; after
+    a keyboard Undo focus back on its button and the next toast gone on time; one height with or without an
+    action, full width inside the gutters on phones), `useConfirm` (Cancel answers it, focus returns), a
+    type-to-confirm dialog (focus in its field, Enter confirms only once the name is typed), the section nav's
+    phone select (current item, counts) and its alert count, PageHeader's actions on the title's row with the
+    meta line under it (under the meta line on phones, unless the header is compact), a table in a flush
+    panel edge to edge, and contrast with zero failures on the page, in every dialog and on the toasts. It
+    first runs contrast.cjs's self-test of the gate's logic. It saves `kit-<config>.png`.
+  - `contrast.cjs` audits text (4.5:1, 3:1 when large; text hidden with `aria-hidden` is decoration),
+    including the text of form controls (a select's chosen option, the value of an input or textarea, else
+    its placeholder in the `::placeholder` colour; disabled controls too), each painted as the browser does
+    (every element on the way a group faded by its opacity, so a faded control fades its fill and its text
+    together), field edges (3:1 against the fill and the background around; disabled fields
     are exempt) and the health, toast, status, chip and tag graphics (3:1). In every configuration it audits
     the pages of the contrast list (`PAGES`), the parts that show only after a click (`OPENED`: the switcher,
     Help, avatar and bell menus, the feedback, share, Reproduce, highlight and keyboard dialogs, the sample's
@@ -301,15 +323,19 @@ passes through to the outer one, so there is never a second stack. Then:
     theme picked, so a rule that reads the system's theme instead of the tokens shows), and the shared sample
     signed out (with its Notes sheet on phones). A part in a dialog is read alone, since the page behind is
     inert. To add a part, give its page's label, the steps that open it and the root to read; mark it
-    `optional` while the control is still being built.
+    `optional` while the control is still being built. A page or part that cannot be audited (it does not
+    load or open, or the tour has no page by its label) is a problem, so coverage cannot shrink unseen; only
+    an optional part whose first control is missing is skipped, with a note in the report.
   - Each failure is traced to the rules that decide it (the text's colour, an opacity on the way, the
     background behind it, a field's edge), through the cascade (layers, specificity, order) and the build's one
     `@layer` block per stylesheet, to the stylesheet and so the package that owns it: a failure is a page's
     (B or C) when one of its rules takes part, else the kit's (A). `contrast-<config>.txt` lists the failures
     by owner, each with its rules (`colour pages/run.css .seg-count = var(--fg-muted) · opacity …`),
-    `contrast-<config>.json` has the same as data, and `contrast-summary.txt` folds every configuration into
-    one list per owner. A failure whose owner is in the gate is a problem: `CONTRAST_GATE` (default `A`; A3
-    sets `A,B,C`, or `all` for an unknown owner too). Package A's own CSS has none.
+    `contrast-<config>.json` has the same as data, and `contrast-summary.txt` folds the configurations of this
+    run (named in its first line; reports of other runs in the folder are left out) into one list per owner.
+    A failure with an owner in the gate is a problem: `CONTRAST_GATE` (default `A`; A3 sets `A,B,C`, or `all`
+    for an unknown owner too); one owned by B and C together (`B+C`) is gated by either. Package A's own CSS
+    has none.
   - Without a server: `npm run build:mock`, then `node scripts/browser_checks/contrast.cjs` (`--dist DIR`,
     `--out DIR`, `--configs light-1280,…`, `--only REGEX`, `--gate A,B,C`) audits the mock app's pages of
     the same list and parts (`MOCK_PAGES`), and `node scripts/browser_checks/kit.cjs` runs the gallery

@@ -2821,21 +2821,34 @@ the kit" and "Checks"):
 
 - **Toasts and confirmations**: `ToastProvider` (mounted once per app shell; a nested one passes through),
   `useToast()` and `useConfirm()`. A toast says what an action did, stays 4 s (6 s with an action such as
-  Undo, the clock stopped while the pointer or focus is on it), at most three at a time, the same plain note
-  twice shown once; `tone` `ok` adds a check, `danger` an alert icon and `role="alert"`. While a modal dialog
-  is open the toasts are inside it, above its backdrop (at the top of the screen in a phone's bottom sheet).
+  Undo), at most three at a time, the same plain note twice shown once; `tone` `ok` adds a check, `danger` an
+  alert icon and `role="alert"`. Its clock stops while the pointer or the keyboard focus is on the toasts and
+  runs again as soon as neither is, also when the focused toast goes (focus then returns to where it was).
+  While a modal dialog is open the toasts are inside it, above its backdrop (at the top of the screen in a
+  phone's bottom sheet); a toast that moves there or back appears in place and is not announced again. On
+  phones the toasts are one full-width stack, and every toast has one height with or without an action.
   `useConfirm()` asks through the kit's ConfirmDialog and answers true or false (a second question answers an
-  open one with false). `CopyButton` uses the kit's icons and toasts a failed copy.
-- **PageHeader** puts the pin, the actions and the "⋯" menu on the title's row, centred on it; a title too long
-  to share the row moves them to a row of their own. **SectionNav** marks an item with `end` current on its
-  own path only, picks the longest prefix otherwise (the phone select alike, which shows counts as "Name
-  (n)"), and `alert` makes a count the solid accent one. A table in a flush panel runs edge to edge. The kit
-  has a sign-out icon and its own media query hooks (`usePhone`, `COLUMNS_QUERY`).
+  open one with false); with `typeToConfirm` focus starts in the field and Enter there confirms once the name
+  matches. `CopyButton` uses the kit's icons; a copy the browser refuses toasts the cause with the text in a
+  read-only field to copy by hand.
+- **PageHeader** keeps one source order on every width: title, meta line, actions. Wide, the pin, the actions
+  and the "⋯" menu sit on the title's row, centred on it, with the meta line under it; a title too long to
+  share the row moves them to a row of their own. On phones the actions come after the meta line, except in a
+  `compact` header (one short action), which keeps it on the title's row. **SectionNav** marks one current
+  item by one rule for its links and its phone select: an item with `end` on its own path only, else the
+  longest prefix or an `also` path; the current link has `aria-current="page"`. The select shows counts as
+  "Name (n)", and `alert` makes a count the solid accent one. A table in a flush panel runs edge to edge. A
+  disabled control has the tokens' look with no fade (the browser's own fade of a disabled select is undone).
+  The kit has a sign-out icon and its own media query hooks (`usePhone`, `COLUMNS_QUERY` = `(width >
+  1100px)`, the complement of the CSS's 1100 breakpoint).
 - **Checks**: `contrast.cjs` audits every configuration (both themes at 1280 and 390), the parts that show only
   after a click (menus, dialogs, sheets, a theme picked against the system's), and the shared sample signed
-  out. It traces each failure through the cascade to the stylesheet and the package that owns it, writes
-  `contrast-<config>.txt` and `.json` per owner and a `contrast-summary.txt`, and fails on a failure owned by
-  a package in `CONTRAST_GATE` (default `A`: the kit's own CSS has none; A3 widens it). It and `kit.cjs` also
+  out; its text includes form controls' text (chosen option, value or placeholder, disabled controls too),
+  painted with every opacity on the way. It traces each failure through the cascade to the stylesheet and the
+  package that owns it, writes `contrast-<config>.txt` and `.json` per owner and a `contrast-summary.txt` of
+  the run's configurations, and fails on a failure with an owner in `CONTRAST_GATE` (default `A`: the kit's
+  own CSS has none; A3 widens it; a `B+C` failure is gated by either) and on a page or part of its list that
+  could not be audited (only an `optional` part not built yet is skipped, with a note). It and `kit.cjs` also
   run alone against a mock build (`npm run build:mock`).
 
 ### Shell and pages

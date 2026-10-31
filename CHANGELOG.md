@@ -117,8 +117,13 @@ v2 turns cosmos from one team's server into something any lab can install and ru
   row actions and checkboxes look disabled, table rows keep their density, and the "⋯" menus take focus when
   opened from the keyboard.
 - UI refresh, the kit's shared parts: short notes ("toasts") after an action, with Undo where it applies,
-  which pause under the pointer, show a failure with an icon and stay visible above an open dialog; one
-  confirmation dialog for destructive actions; page actions on the title's row; a failed copy says so.
+  which pause under the pointer or the keyboard focus (and go on time again after a keyboard Undo, with focus
+  back where it was), show a failure with an icon, stay visible above an open dialog without playing again
+  when it opens or closes, and form one even, full-width stack on phones; one confirmation dialog for
+  destructive actions (where the name must be typed, the field has focus and Enter confirms); page actions on
+  the title's row, after the meta line on phones; a failed copy says the browser blocked it and holds the
+  text to copy by hand; disabled selects as readable as other disabled fields; screen readers hear the current
+  section in a section nav on every page of it.
 - UI refresh, the shell: the header shows a project's switcher, pages and search only on that project's pages
   ("All projects" elsewhere); a **Help** menu holds the keyboard shortcuts, Send feedback (the header's
   Feedback button is gone), My feedback and the docs; the avatar menu holds Settings, Site admin, the theme
