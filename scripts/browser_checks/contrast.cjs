@@ -41,6 +41,12 @@ const PAGES = [
   "setup",
 ];
 
+// Pages audited a second time with a part opened that the page does not show as it loads: the label of the
+// page, the label the second audit reports under, the control that opens the part and what it shows.
+const OPENED = [
+  ["project-agents", "project-agents-disabled-open", ".agent-card-disabled .agent-card-head button[aria-expanded=false]", ".agent-card-disabled .agent-detail"],
+];
+
 /**
  * The contrast failures on the page as it is: [{ kind, selector, ratio, need, text }]. Text is each element
  * with a text node of its own, its colour composited over the backgrounds behind it (elements over a
@@ -180,6 +186,18 @@ async function run(page, cfg, ctx) {
       audited++;
     } catch (err) {
       report.push(`${label} › not audited: ${err.message.split("\n")[0]}`);
+      continue;
+    }
+    for (const [, opened, control, shown] of OPENED.filter(([from]) => from === label)) {
+      try {
+        await page.locator(control).first().click({ timeout: 5000 });
+        await page.locator(shown).first().waitFor({ timeout: 15000 });
+        await page.waitForLoadState("networkidle");
+        report.push(...lines(opened, await audit(page)));
+        audited++;
+      } catch (err) {
+        report.push(`${opened} › not audited (from ${label}): ${err.message.split("\n")[0]}`);
+      }
     }
   }
   fs.writeFileSync(path.join(ctx.out, `contrast-${cfg.name}.txt`), report.join("\n") + "\n");

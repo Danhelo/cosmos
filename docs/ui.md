@@ -221,8 +221,9 @@ Two details of the contract:
   - `contrast.cjs` audits text (4.5:1, 3:1 when large; disabled controls included; text hidden with
     `aria-hidden` is decoration), field edges (3:1 against the fill and the background around; disabled fields
     are exempt) and the health, status, chip and tag graphics (3:1). At 1280 in both themes it audits the
-    pages of the contrast list (`PAGES` in `contrast.cjs`; Settings › Agents with a disabled agent among them)
-    and writes `contrast-<config>.txt` (page › kind › selector › ratio): warnings until A3.
+    pages of the contrast list (`PAGES` in `contrast.cjs`; Settings › Agents with a disabled agent among them,
+    audited again with that agent's Manage panel open, `OPENED`) and writes `contrast-<config>.txt` (page ›
+    kind › selector › ratio): warnings until A3.
   - On touch configurations `shell.cjs` checks 40px topbar controls and 32px run page actions, and
     `reading.cjs` 32px controls in the sample header, the transcript toolbar, a note's "Show the replayed ops",
     the timeline's rows and the branch tree's zoom buttons (an inline link in a sentence is exempt).
