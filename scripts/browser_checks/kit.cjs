@@ -97,7 +97,8 @@ async function gallery(context, origin, cfg, ctx, problem) {
     const clear = window.clearTimeout.bind(window);
     window.setTimeout = (fn, ms, ...args) => {
       const id = set(fn, ms, ...args);
-      if (ms === 4000) window.__timers.push(id);
+      // a toast's timer: 4 s, or 6 s with an action
+      if (ms === 4000 || ms === 6000) window.__timers.push(id);
       return id;
     };
     window.clearTimeout = (id) => {

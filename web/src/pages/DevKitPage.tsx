@@ -444,6 +444,7 @@ function Kit() {
             { to: "/", label: "Home", group: "Dev", end: true },
             { to: "/settings/notifications", label: "Notifications", group: "Account" },
             { to: "/settings/tokens", label: "API tokens", group: "Account", count: 2 },
+            { to: "/admin/projects", label: "Projects & requests", group: "Site admin", count: 3, alert: true },
           ]}
         />
       </Section>
@@ -668,6 +669,8 @@ function Kit() {
             useConfirm
           </Button>
           <Button onClick={() => toast({ message: "Saved as “regressions”", action: { label: "Undo", onClick: () => undefined } })}>Toast</Button>
+          <Button onClick={() => toast({ message: "Rules saved", tone: "ok" })}>Saved note</Button>
+          <Button onClick={() => toast({ message: "Copy failed: the browser blocked the clipboard", tone: "danger" })}>Failure note</Button>
         </div>
         <Dialog
           open={dialog === "dialog" || dialog === "error"}
@@ -706,6 +709,12 @@ function Kit() {
           <Field label="Note" hint="Members only.">
             {(id, describedBy) => <Input id={id} aria-describedby={describedBy} placeholder="For the Thursday sync" />}
           </Field>
+          <p className="devkit-row">
+            <Button size="sm" icon="copy" onClick={() => toast({ message: "Link copied", tone: "ok" })}>
+              Copy link
+            </Button>
+            <span className="small muted">A toast from inside a dialog shows above its backdrop.</span>
+          </p>
         </Dialog>
         <Sheet open={dialog === "sheet"} onClose={() => setDialog(null)} title="Notes and details">
           <p>A sheet holds a phone's secondary panels. It is a dialog at the bottom of the screen.</p>

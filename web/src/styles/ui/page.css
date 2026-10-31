@@ -31,8 +31,10 @@
 
 /* ------------------------------------------------------------------ PageHeader */
 
-/* crumbs, then the title row (h1 20/600, inline badges, a pin, at most two actions and an overflow menu), a
-   muted meta line, and an optional row of tabs */
+/* crumbs, then the title row (h1 20/600 and inline badges at the left; a pin, at most two actions and an
+   overflow menu at the right, centred on the title's first line), a muted meta line, and an optional row of
+   tabs. A title too long to share its row pushes the actions onto a row of their own, at the right (at the
+   left on phones), so the title is never squeezed. */
 .page-head {
   display: flex;
   align-items: flex-end;
@@ -40,6 +42,30 @@
   flex-wrap: wrap;
   gap: var(--s-8) var(--s-16);
   margin-bottom: var(--s-16);
+}
+.page-header-main {
+  flex: 1 1 100%;
+  min-width: 0;
+}
+.page-header-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-8) var(--s-16);
+}
+.page-header-title > h1 {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.page-header-title > .head-actions {
+  flex: none;
+  max-width: 100%;
+  margin-left: auto;
+}
+@media (max-width: 720px) {
+  .page-header-title > .head-actions {
+    margin-left: 0;
+  }
 }
 .page-head h1 {
   overflow-wrap: anywhere; /* names wrap at their <wbr>s first (lib/wrap) */
@@ -58,9 +84,6 @@
 }
 .head-sub {
   margin: var(--s-4) 0 0;
-}
-.page-header-main {
-  min-width: 0;
 }
 .page-header-meta {
   margin: var(--s-4) 0 0;

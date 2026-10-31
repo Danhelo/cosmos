@@ -66,11 +66,7 @@
 .panel-flush > .table {
   margin: 0;
 }
-.panel-flush > .table-wrap {
-  margin: 0;
-  border: 0;
-  border-radius: 0;
-}
+/* (a table-wrap in a flush panel: ui/table.css, next to the rule it overrides) */
 
 /* a Card is one link as a whole */
 .card {
