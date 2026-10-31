@@ -162,7 +162,7 @@ const MOCK_PAGES = [
   ["connected-apps", "/settings/connected-apps", "main h1"],
   ["consent-empty", "/oauth/consent", "main .empty-title"],
   ["setup", "/setup?mock_setup=code", ".setup-steps .setup-step"],
-  ["project-empty", "/p/orbit-dev", "main .empty-title"],
+  ["project-empty", "/p/orbit-dev", "main .first-run, main .empty-title"],
   ["compare", "/compare", "main form.compare-pick"],
   ["search-events", "/p/ma-auto-evals/search?mode=events&op=rewrite_message", "main table tbody tr"],
   ["github-setup-empty", "/github/setup", "main .empty-title, main #github-app-heading"],

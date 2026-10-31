@@ -54,6 +54,8 @@ const CONFIGS = [
 ];
 
 const SECOND = "browser-check";
+// a project with no run: the first-run panel (or, for someone who cannot upload, the same panel without steps)
+const EMPTY_PROJECT = "main .first-run, main .empty-title";
 // The OAuth client the agent check registers, and the loopback redirect it "listens" on (page.route answers).
 const AGENT = "Browser check agent";
 const REDIRECT = "http://127.0.0.1:33418/callback";
@@ -363,9 +365,9 @@ async function shareDialog(page, ids, timings, name) {
   await dialog.getByRole("button", { name: "Copy link" }).waitFor({ timeout: 10000 });
   await dialog.locator(".share-url").evaluate((el) => (el.textContent = el.textContent.replace(/_[a-z0-9]{32}$/, "_" + "•".repeat(32))));
   await page.screenshot({ path: path.join(OUT, `share-created-${name}.png`) });
-  page.once("dialog", (d) => d.accept());
   const revoke = dialog.getByRole("button", { name: `Revoke the link css_${made[1]}_…` });
   await revoke.click();
+  await confirmRevoke(page);
   await revoke.waitFor({ state: "detached", timeout: 10000 });
   await dialog.getByRole("button", { name: "Done" }).click();
   await dialog.waitFor({ state: "detached", timeout: 10000 });
@@ -386,13 +388,22 @@ async function shareDialog(page, ids, timings, name) {
   const rangeUrl = (await dialog.locator(".share-once .share-url").textContent()) ?? "";
   const ranged = rangeUrl.match(/\/s\/css_([a-z0-9]{8})_[a-z0-9]{32}$/);
   if (!ranged) throw new Error("the Share dialog shows no range link");
-  page.once("dialog", (d) => d.accept());
   const revokeRange = dialog.getByRole("button", { name: `Revoke the link css_${ranged[1]}_…` });
   await revokeRange.click({ timeout: 10000 });
+  await confirmRevoke(page);
   await revokeRange.waitFor({ state: "detached", timeout: 10000 });
   await dialog.getByRole("button", { name: "Done" }).click();
   await dialog.waitFor({ state: "detached", timeout: 10000 });
   timings[`shareDialog@${name}`] = Date.now() - t0;
+}
+
+/** A share link's revoke asks first (the kit's ConfirmDialog, over the Share dialog): confirm it, and the
+ * confirmation closes. */
+async function confirmRevoke(page) {
+  const ask = page.locator("dialog[open]", { hasText: "It stops opening at once." });
+  await ask.waitFor({ timeout: 10000 });
+  await ask.getByRole("button", { name: "Revoke", exact: true }).click();
+  await ask.waitFor({ state: "detached", timeout: 10000 });
 }
 
 /** The empty second project (the dev login is a site admin); a 409 means it exists already. */
@@ -561,7 +572,7 @@ function pages(ids) {
   const p = `/p/${ids.project}`;
   return [
     ["projects", "/", "ul.project-grid .project-card"],
-    ["project-empty", `/p/${SECOND}`, "main .empty-title"],
+    ["project-empty", `/p/${SECOND}`, EMPTY_PROJECT],
     ["runs", p, "table.table tbody tr"],
     ["runs-pr", `${p}?pr=22`, "table.table tbody tr"],
     ["runs-old-link", "/?pr=22", "table.table tbody tr"],
@@ -653,7 +664,7 @@ async function switcher(page, ids, timings, name) {
 
   await menu.locator(`a[href='/p/${SECOND}']`).click();
   await page.waitForURL(new RegExp(`/p/${SECOND}$`), { timeout: 10000 });
-  await settle(page, "main .empty-title");
+  await settle(page, EMPTY_PROJECT);
   if (await page.locator(".switcher").getAttribute("open")) throw new Error("switcher stays open after a switch");
   const label = await page.locator(".switcher > summary").getAttribute("aria-label");
   if (!label.includes("Browser check")) throw new Error(`switcher shows ${label} after switching`);
@@ -693,8 +704,8 @@ async function phoneProjects(page, ids) {
   }
   // The empty project's upload command wraps between its words, never inside `--project`.
   await page.goto(`${BASE}/p/${SECOND}`);
-  await settle(page, "main .empty-title");
-  await page.locator("main .command code").waitFor({ timeout: 10000 });
+  await settle(page, EMPTY_PROJECT);
+  await page.locator("main .command code", { hasText: "--project" }).waitFor({ timeout: 10000 });
   const broken = await brokenWords(page, "main .command code .nowrap");
   if (broken.length) throw new Error(`the upload command breaks mid-word: ${broken.join(", ")}`);
 }
@@ -841,7 +852,7 @@ async function requestFlow(page, ids, timings, name) {
     await newcomer.screenshot({ path: path.join(OUT, `request-approved-${name}.png`), fullPage: true });
     await newcomer.locator(".project-card", { hasText: projectName }).click();
     await newcomer.waitForURL(new RegExp(`/p/${slug}$`), { timeout: 10000 });
-    await settle(newcomer, "main .empty-title");
+    await settle(newcomer, EMPTY_PROJECT);
     const label = await newcomer.locator(".switcher > summary").getAttribute("aria-label");
     if (!label || !label.includes(projectName)) throw new Error(`the switcher shows ${label} in the new project`);
   } finally {
@@ -1087,7 +1098,7 @@ async function githubApp(page, ids, timings, name) {
     // Link it to the second project from the setup page.
     await page.locator("#setup-project").selectOption(SECOND);
     await page.getByRole("button", { name: /^Link \d/ }).click();
-    await page.locator(".notice-ok", { hasText: "Browser check" }).waitFor({ timeout: 10000 });
+    await page.locator(".callout-ok, .notice-ok", { hasText: "Browser check" }).waitFor({ timeout: 10000 });
     await page.locator(".setup-repo.is-linked", { hasText: repo }).getByRole("link", { name: "Browser check" }).waitFor({ timeout: 10000 });
     await page.screenshot({ path: path.join(OUT, `github-setup-linked-${name}.png`), fullPage: true });
     const unlink = await admin.delete(`${BASE}/api/projects/${SECOND}/repos`, { data: { full_name: repo }, ...sameOrigin });
@@ -1291,8 +1302,15 @@ async function highlightFlow(page, ids, timings, name) {
   await page.waitForURL(/tag=realism-break/, { timeout: 10000 });
   if (!wide) await page.getByRole("button", { name: "Show results" }).click();
   await settle(page, "main .hl-card");
+  // grouped by tag (the default), a card in the tag's own group does not repeat its chip; in another group it
+  // lists the tag under "also under"
   const tagged = await page.locator(".hl-card").count();
-  const matching = await page.locator(".hl-card", { has: page.locator(".tag-chip", { hasText: "realism-break" }) }).count();
+  const matching = await page.locator(".hl-card").evaluateAll((cards, tag) =>
+    cards.filter((card) => {
+      const chips = (root) => [...(root?.querySelectorAll(".tag-chip") ?? [])].some((c) => c.textContent.includes(tag));
+      return chips(card) || chips(card.closest(".hl-group")?.querySelector(".hl-group-head"));
+    }).length,
+  "realism-break");
   if (!tagged || tagged !== matching) throw new Error(`the tag filter shows ${tagged} cards, ${matching} with the tag`);
   await page.getByRole("group", { name: "Group by" }).getByRole("button", { name: "By run" }).click();
   await page.waitForURL(/group=run/, { timeout: 10000 });
@@ -1680,7 +1698,9 @@ async function swarm(page, ids) {
   await picker.getByRole("button", { name: "One agent" }).click();
   await page.waitForURL(/kind=agent&agent=react-2/, { timeout: 10000 });
   const chips = page.locator(".agent-chips");
-  const pills = (await chips.locator(".agent-pill").allInnerTexts()).map((t) => t.split("\n")[0].trim());
+  // a chip's agent name (its .mono label), not its hue dot's initial (react-1's dot reads "1") or its marks
+  const named = (els) => els.map((el) => (el.querySelector(".mono") ?? el).textContent.trim());
+  const pills = await chips.locator(".agent-pill").evaluateAll(named);
   if (pills.join(",") !== "react-1,react-2,react-3") throw new Error(`agent chips show ${pills.join(", ")}`);
   if (!(await chips.locator(".agent-pill", { hasText: "react-2" }).locator(".answer-mark").count())) {
     throw new Error("the answer member is not starred");
@@ -1690,7 +1710,7 @@ async function swarm(page, ids) {
     await page.waitForURL(new RegExp(`kind=agent&agent=${member}`), { timeout: 10000 });
     await page.locator(".branch-strip", { hasText: `${member}'s own conversation` }).waitFor({ timeout: 10000 });
     await settle(page, "[id^=msg-]");
-    const pressed = await chips.locator("[aria-pressed=true]").innerText();
+    const pressed = (await chips.locator("[aria-pressed=true]").evaluateAll(named)).join(",");
     if (!pressed.startsWith(member)) throw new Error(`picked ${member}, ${pressed} is pressed`);
   }
   await page.screenshot({ path: path.join(OUT, "transcript-swarm-agent-light-1280.png"), fullPage: true });
