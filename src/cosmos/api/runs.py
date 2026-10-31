@@ -400,12 +400,44 @@ def compare_run(
         # a share link reaches one run: the baseline is another, so the comparison is not shared
         raise HTTPException(404, "run not found")
     head_summary, *base_summary = run_summaries(db, [head, *([baseline] if baseline else [])], settings)
+    pairs = transcript_pairs(db, head, baseline)
     return {
         "head": head_summary,
         "base": base_summary[0] if base_summary else None,
         "auto": base == "auto",
         **result,
+        "rows": [{**row, "pair": pairs.get((row["scenario"], row["condition"]))} for row in result["rows"]],
     }
+
+
+def transcript_pairs(db: Session, head: Run, base: Run | None) -> dict[tuple[str, str], dict[str, int]]:
+    """The two samples of each (scenario, condition) that the compare page's "Compare transcripts" opens:
+    the first head sample (by epoch, then sample id) whose sample id and epoch the base's cell also has, else
+    the first sample on each side. A cell that one side lacks has no pair, and nothing has one without a base.
+    """
+    if base is None:
+        return {}
+    rows = db.execute(
+        select(Sample.run_id, Sample.id, Sample.scenario, Sample.condition, Sample.epoch, Sample.sample_id)
+        .where(Sample.run_id.in_((head.id, base.id)))
+        .order_by(Sample.scenario, Sample.condition, Sample.epoch, Sample.sample_id, Sample.id)
+    ).all()
+    heads: dict[tuple[str, str], list[tuple[tuple[int, str], int]]] = {}
+    bases: dict[tuple[str, str], dict[tuple[int, str], int]] = {}
+    for run_id, sample, scenario, condition, epoch, sample_id in rows:
+        if run_id == head.id:
+            heads.setdefault((scenario, condition), []).append(((epoch, sample_id), sample))
+        else:
+            bases.setdefault((scenario, condition), {}).setdefault((epoch, sample_id), sample)
+    pairs = {}
+    for cell, samples in heads.items():
+        theirs = bases.get(cell)
+        if not theirs:
+            continue
+        both = next(((theirs[key], sample) for key, sample in samples if key in theirs), None)
+        base_id, head_id = both or (next(iter(theirs.values())), samples[0][1])
+        pairs[cell] = {"base": base_id, "head": head_id}
+    return pairs
 
 
 def _set_pinned(slug: str, pinned: bool, caller: CallerDep, db: DbSession, settings: SettingsDep) -> dict:

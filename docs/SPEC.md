@@ -1131,7 +1131,11 @@ so a PR shows "2 regressions vs main" instead of a bare link.
 - `GET /api/runs/{slug}/compare?base=auto|<slug>` (any member of the run's project) → `{head: RunSummary,
   base: RunSummary | null, auto: bool, rows, regressions, conclusion}`. 409 when the head or the named base is
   not ready (or the base is deleted); 422 when the base is the head or a run of another project; 404 when
-  either run is in a project the caller cannot open.
+  either run is in a project the caller cannot open. Each row also has `pair: {base, head} | null`, the
+  sample ids the page's "Compare transcripts" opens for the cell: the first head sample (by epoch, then
+  sample id) whose sample id and epoch the base's cell also has, else the first sample on each side; null
+  without a baseline or when one side has no sample in the cell. It is computed per request (the cached
+  comparison and the MCP `compare_runs` rows do not carry it).
 - `GET /api/projects/{slug}/health-rules` (any member) → `{flags: {name: severity} (every known flag and
   every flag the project set), regressions (the rules in force), overrides (the project's own severities),
   custom_regressions: bool, defaults: {flags, regressions}}`.

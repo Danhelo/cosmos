@@ -95,7 +95,8 @@ function SampleChip({ s, generic, epochs, names, pick, queue }: { s: SampleSumma
       </label>
     );
   }
-  // with a health level picked, the sample opens in that level's queue (the sample page steps through it)
+  // with a health level picked (or one cell shown, for a chip that is not clean), the sample opens in its
+  // level's queue: the sample page steps through the run's samples at that level
   const to = queue && level === queue ? queueHref(s.id, queue) : `/samples/${s.id}`;
   return (
     <ScopedLink to={to} className={classes} title={title}>
@@ -110,7 +111,7 @@ interface Pick {
   toggle: (id: number) => void;
 }
 
-function SampleGrid({ samples, layout, grid, level, pick }: { samples: SampleSummary[]; layout?: RunLayout; grid?: GridSettings | null; level: HealthLevel | null; pick?: Pick }) {
+function SampleGrid({ samples, layout, grid, level, narrowed, pick }: { samples: SampleSummary[]; layout?: RunLayout; grid?: GridSettings | null; level: HealthLevel | null; narrowed: boolean; pick?: Pick }) {
   if (!samples.length) return <Empty title="This run has no samples." />;
   const { axes, rows, cols, cell } = sampleGrid(samples, layout, grid);
   const generic = layout === "inspect" || layout === "single";
@@ -147,7 +148,7 @@ function SampleGrid({ samples, layout, grid, level, pick }: { samples: SampleSum
                     <div className="sample-chips">
                       {worst === "dirty" ? <span className="sr-only">This cell has a dirty sample.</span> : null}
                       {shown.map((s) => (
-                        <SampleChip key={s.id} s={s} generic={generic} epochs={epochs} names={axes.custom ? chipNames(s, axes) : []} pick={pick} queue={level} />
+                        <SampleChip key={s.id} s={s} generic={generic} epochs={epochs} names={axes.custom ? chipNames(s, axes) : []} pick={pick} queue={level ?? (narrowed && s.health && s.health.level !== "clean" ? s.health.level : null)} />
                       ))}
                       {!shown.length ? <span className="muted">–</span> : null}
                     </div>
@@ -461,6 +462,21 @@ function RunBody({ run, reload }: { run: RunDetail; reload: () => void }) {
       { replace: true },
     );
   const setLevel = (next: HealthLevel | null) => setParam("health", next);
+  // one scenario × condition (Compare runs links here as "Head samples ›" and "Base samples ›")
+  const scenario = params.get("scenario");
+  const condition = params.get("condition");
+  const narrowed = scenario || condition;
+  const samples = narrowed ? run.samples.filter((s) => (!scenario || s.scenario === scenario) && (!condition || s.condition === condition)) : run.samples;
+  const widen = () =>
+    setParams(
+      (prev) => {
+        const out = new URLSearchParams(prev);
+        out.delete("scenario");
+        out.delete("condition");
+        return out;
+      },
+      { replace: true },
+    );
   // runs that orbit_audit never read have no interventions (runs parsed before adapters may)
   const audited = Boolean(run.adapters?.orbit_audit) || (!Object.keys(run.adapters ?? {}).length && (run.layout ?? "mae") === "mae");
   const tabs: TabItem<RunTab>[] = [
@@ -471,7 +487,7 @@ function RunBody({ run, reload }: { run: RunDetail; reload: () => void }) {
   const wantedTab = params.get("tab") as RunTab | null;
   const tab: RunTab = tabs.some((t) => t.id === wantedTab) ? wantedTab! : "samples";
   const setTab = (next: RunTab) => setParam("tab", next === "samples" ? null : next);
-  const levelCounts = Object.fromEntries(LEVELS.map((l) => [l, run.samples.filter((s) => s.health?.level === l).length])) as Record<HealthLevel, number>;
+  const levelCounts = Object.fromEntries(LEVELS.map((l) => [l, samples.filter((s) => s.health?.level === l).length])) as Record<HealthLevel, number>;
   const runCompareHref = `/runs/${encodeURIComponent(run.slug)}/compare`;
   const crumbs = runCrumbs(run, share ? share.info.project.name : projectName(me, run.project), { links: !share, here: true });
   const canPick = ready && run.samples.length > 1;
@@ -555,6 +571,11 @@ function RunBody({ run, reload }: { run: RunDetail; reload: () => void }) {
                       <PickBar selected={picked.map((id) => run.samples.find((s) => s.id === id)).filter((s): s is SampleSummary => s !== undefined)} onCancel={stopPick} />
                     ) : (
                       <>
+                        {narrowed ? (
+                          <FilterChip active onRemove={widen} removeLabel="Show every scenario and condition" className="grid-cell-chip" title="The samples of one scenario and condition">
+                            <span className="mono">{[scenario, condition].filter(Boolean).join(" / ")}</span>
+                          </FilterChip>
+                        ) : null}
                         {run.health ? <HealthChips value={level} counts={levelCounts} onChange={setLevel} /> : null}
                         <span className="grid-legend small muted">
                           {!axes.custom && (run.layout ?? "mae") === "mae" ? "Each cell: epoch · branches · ops applied/rejected" : `${axes.rows.label} × ${axes.cols.label}; each cell holds its samples`}
@@ -567,7 +588,16 @@ function RunBody({ run, reload }: { run: RunDetail; reload: () => void }) {
                   project.loading && !project.data ? (
                     <p className="muted small tab-empty">Loading the grid…</p>
                   ) : (
-                    <SampleGrid samples={run.samples} layout={run.layout} grid={grid} level={level} pick={pick} />
+                    narrowed && !samples.length ? (
+                      <p className="muted small tab-empty">
+                        No samples in <span className="mono">{[scenario, condition].filter(Boolean).join(" / ")}</span>.{" "}
+                        <button type="button" className="link-button" onClick={widen}>
+                          Show every sample
+                        </button>
+                      </p>
+                    ) : (
+                      <SampleGrid samples={samples} layout={run.layout} grid={grid} level={level} narrowed={Boolean(narrowed)} pick={pick} />
+                    )
                   )
                 ) : (
                   <p className="muted small tab-empty">

@@ -260,3 +260,8 @@ export function comparisonTitle(cmp: Pick<Comparison, "base" | "regressions">): 
 export function queueHref(sample: number, level: HealthLevel): string {
   return `/samples/${sample}?queue=health:${level}`;
 }
+
+/** A run's grid narrowed to one scenario × condition (`?scenario=&condition=` on the run page). */
+export function cellHref(run: string, scenario: string, condition: string): string {
+  return `/runs/${encodeURIComponent(run)}?${new URLSearchParams({ scenario, condition }).toString()}`;
+}

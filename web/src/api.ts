@@ -373,6 +373,10 @@ export interface CompareRow {
   scenario: string;
   condition: string;
   cells: CompareCell[];
+  /** The two samples "Compare transcripts" opens for the cell: the first head sample (by epoch, then sample id)
+   * whose sample id and epoch the base's cell also has, else the first of each side. null without a baseline
+   * or when one side has no sample in the cell. */
+  pair: { base: number; head: number } | null;
 }
 
 export interface Regression {

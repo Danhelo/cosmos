@@ -11,6 +11,7 @@ import {
   formatValue,
   globMatch,
   queueHref,
+  cellHref,
   levelCountsText,
   metricGroup,
   metricLabel,
@@ -123,8 +124,8 @@ describe("comparison", () => {
     expect(cellChanged(cell("score.x", null, 0.5))).toBe(true);
     expect(cellChanged(cell("score.x", null, null))).toBe(false);
     const rows = [
-      { scenario: "a", condition: "x", cells: [cell("samples", 6, 6), cell("score.x", 1, 0.5)] },
-      { scenario: "b", condition: "x", cells: [cell("samples", 6, 6)] },
+      { scenario: "a", condition: "x", cells: [cell("samples", 6, 6), cell("score.x", 1, 0.5)], pair: { base: 1, head: 2 } },
+      { scenario: "b", condition: "x", cells: [cell("samples", 6, 6)], pair: null },
     ];
     expect(visibleRows(rows, false)).toBe(rows);
     const changed = visibleRows(rows, true);
@@ -172,6 +173,13 @@ describe("comparison", () => {
     expect(comparisonTitle({ base: null, regressions: [] })).toBe("no baseline");
     expect(comparisonTitle({ base, regressions: [] })).toBe("no regressions vs main");
     expect(comparisonTitle({ base, regressions: [regression({}), regression({})] })).toBe("2 regressions vs main");
+  });
+});
+
+describe("cellHref", () => {
+  it("narrows a run's grid to one cell", () => {
+    expect(cellHref("run-1", "release_team", "l1")).toBe("/runs/run-1?scenario=release_team&condition=l1");
+    expect(cellHref("a b", "x&y", "p/q")).toBe("/runs/a%20b?scenario=x%26y&condition=p%2Fq");
   });
 });
 

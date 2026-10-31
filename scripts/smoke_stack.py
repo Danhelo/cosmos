@@ -3323,7 +3323,12 @@ def check_health(
         "?base=auto picks the latest earlier run of the same name on main",
         (cmp["base"] or {}).get("slug"),
     )
-    smoke.shapes(cmp["rows"], {"scenario", "condition", "cells"}, "Comparison row")
+    smoke.shapes(cmp["rows"], {"scenario", "condition", "cells", "pair"}, "Comparison row")
+    smoke.check(
+        all(set(row["pair"] or {}) == {"base", "head"} for row in cmp["rows"]),
+        "each cell names the two samples Compare transcripts opens",
+        [row["pair"] for row in cmp["rows"]],
+    )
     cells = [c for row in cmp["rows"] for c in row["cells"]]
     smoke.shapes(cells, COMPARE_CELL, "Comparison cell")
     smoke.check(

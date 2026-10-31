@@ -40,7 +40,7 @@ import { rowStatus } from "../lib/diff";
 import { defaultBranch } from "../lib/tree";
 import { normalizeRepo, slugProblem } from "../lib/projects";
 import * as fx from "./fixtures";
-import { autoBaseline, checkRules, compare, runHealth, rulesJson, sampleFlags, scoreValues, weigh, type Point } from "./health";
+import { autoBaseline, checkRules, compare, runHealth, rulesJson, sampleFlags, scoreValues, transcriptPairs, weigh, type Point } from "./health";
 import { inspectSampleById, inspectSummaries, storeValue } from "./inspect";
 import * as rx from "./researcher";
 
@@ -146,7 +146,10 @@ function compareRun(slug: string, wanted: string) {
     if (base.status !== "ready") fail(409, `run ${base.slug} is ${base.status}; only ready runs are compared`);
   }
   const summary = (run: RunDetail) => withHealth(fx.runs.find((r) => r.slug === run.slug)!);
-  return { head: summary(head), base: base ? summary(base) : null, auto: wanted === "auto", ...compare(base ? points(base) : null, points(head), rulesOf(head.project)) };
+  const result = compare(base ? points(base) : null, points(head), rulesOf(head.project));
+  const pairs = base ? transcriptPairs(base.samples, head.samples) : new Map<string, { base: number; head: number }>();
+  const rows = result.rows.map((row) => ({ ...row, pair: pairs.get(`${row.scenario}\u0000${row.condition}`) ?? null }));
+  return { head: summary(head), base: base ? summary(base) : null, auto: wanted === "auto", ...result, rows };
 }
 
 function filterRuns(query: URLSearchParams): RunSummary[] {

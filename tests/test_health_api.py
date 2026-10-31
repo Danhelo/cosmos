@@ -18,6 +18,7 @@ from test_health import add_run, edited, tripled
 from typer.testing import CliRunner
 
 from cosmos import cli, jobs, migrations, worker
+from cosmos.api.runs import transcript_pairs
 from cosmos.api.shapes import run_health_summary
 from cosmos.config import Settings
 from cosmos.health import HealthRules, check_summary, refresh_run_health
@@ -158,21 +159,63 @@ def test_compare_with_the_auto_baseline(world: World):
     assert l1["interventions.rejected"]["head"] == 1 and l1["interventions.off_seat"]["head"] == 2
     assert l1["metric.orbit_audit.branches"]["head"] == 2
     assert result["regressions"] == [] and result["conclusion"] == "pass"
+    # each cell names the two samples "Compare transcripts" opens: the same sample id and epoch on each side
+    ids = {
+        (slug, s["condition"]): s["id"]
+        for slug in (world.base, world.head)
+        for s in get(world.vera, f"/api/runs/{slug}/samples")["items"]
+    }
+    assert [r["pair"] for r in result["rows"]] == [
+        {"base": ids[world.base, condition], "head": ids[world.head, condition]}
+        for condition in ("l0", "l1", "plain")
+    ]
     # the baseline itself has none: nothing earlier on main shares a cell (the swarm run came later)
     alone = get(world.vera, f"/api/runs/{world.base}/compare", base="auto")
     assert alone["base"] is None and alone["conclusion"] == "pass"
     assert alone["rows"][0]["cells"][0]["base"] is None
+    assert all(r["pair"] is None for r in alone["rows"])
 
 
 def test_compare_with_an_explicit_base(world: World):
     result = get(world.vera, f"/api/runs/{world.head}/compare", base=world.swarm)
     assert result["auto"] is False and result["base"]["slug"] == world.swarm
-    cells = {(r["scenario"], r["condition"]) for r in result["rows"]}
+    cells = {(r["scenario"], r["condition"]): r for r in result["rows"]}
     assert ("swarm_quiz", "swarm") in cells and ("release_team", "l1") in cells
+    # a cell that only one side has: nothing to set side by side
+    assert cells["swarm_quiz", "swarm"]["pair"] is None and cells["release_team", "l1"]["pair"] is None
     assert result["regressions"] == []
     assert get(world.vera, f"/api/runs/{world.head}/compare", base=world.head, expect=422)
     get(world.vera, f"/api/runs/{world.head}/compare", base="nosuchrun", expect=404)
     get(world.vera, "/api/runs/nosuchrun/compare", expect=404)
+
+
+def test_compare_pairs_the_same_sample_and_epoch(world: World, db: Session, upload_run, settings: Settings):
+    again = upload_run(world.uli, SWARM_LOG, {"sha": "e" * 40, "branch": "feature/y"})
+    assert run_worker(settings, once=True) == 1
+    head, base = run_row(db, again), run_row(db, world.swarm)
+    ids = {
+        (run.slug, s.sample_id): s.id
+        for run in (head, base)
+        for s in db.scalars(select(Sample).where(Sample.run_id == run.id))
+    }
+    assert transcript_pairs(db, head, base) == {
+        ("swarm_quiz", "swarm"): {"base": ids[world.swarm, "answer"], "head": ids[again, "answer"]}
+    }
+    # the head's first sample the base lacks: the next one both have
+    db.execute(update(Sample).where(Sample.id == ids[world.swarm, "answer"]).values(sample_id="zz"))
+    db.commit()
+    assert transcript_pairs(db, head, base)["swarm_quiz", "swarm"] == {
+        "base": ids[world.swarm, "slow"],
+        "head": ids[again, "slow"],
+    }
+    # none in common: the first sample on each side
+    db.execute(update(Sample).where(Sample.id == ids[world.swarm, "slow"]).values(sample_id="aa"))
+    db.commit()
+    assert transcript_pairs(db, head, base)["swarm_quiz", "swarm"] == {
+        "base": ids[world.swarm, "slow"],
+        "head": ids[again, "answer"],
+    }
+    assert transcript_pairs(db, head, None) == {}
 
 
 def test_compare_needs_ready_runs(world: World, db: Session):

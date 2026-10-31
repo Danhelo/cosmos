@@ -1,6 +1,6 @@
 import { Fragment, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
-import { api, ApiError, type CompareCell, type Comparison, type Regression, type RunSummary } from "../api";
+import { api, ApiError, type CompareCell, type Comparison, type Regression, type RunSummary, type SampleCounts } from "../api";
 import { ConclusionBadge, HealthBadge, HealthBar, HealthCounts, HealthIcon } from "../components/Health";
 import { DebouncedInput } from "../components/DebouncedInput";
 import { Async, Empty } from "../components/States";
@@ -9,6 +9,7 @@ import { useAsync, useDocumentTitle, useEnterProject, useMe } from "../hooks";
 import { plural, timeAgo, truncate } from "../lib/format";
 import {
   cellChanged,
+  cellHref,
   cellKey,
   comparisonTitle,
   conclusionLevel,
@@ -24,6 +25,7 @@ import {
   visibleRows,
 } from "../lib/health";
 import { projectName } from "../lib/projects";
+import { compareHref } from "../lib/links";
 import { breakable } from "../lib/wrap";
 import { RunNotFound, runCrumbs } from "./RunPage";
 
@@ -130,7 +132,36 @@ function Delta({ cell, fired }: { cell: CompareCell; fired?: Regression[] }) {
   );
 }
 
-function RegressionList({ regressions }: { regressions: Regression[] }) {
+/**
+ * Where a cell's samples are: each run's grid narrowed to the cell ("Head samples ›", "Base samples ›"), and two
+ * of its transcripts side by side (the row's `pair`: the same sample and epoch on each side when there is one).
+ */
+function CellLinks({ cmp, scenario, condition, n }: { cmp: Comparison; scenario: string; condition: string; n: SampleCounts }) {
+  const pair = cmp.rows.find((r) => r.scenario === scenario && r.condition === condition)?.pair;
+  const where = `${scenario} / ${condition}`;
+  return (
+    <span className="cell-links">
+      {n.head ? (
+        <Link to={cellHref(cmp.head.slug, scenario, condition)} title={`The head run's samples in ${where}`}>
+          Head samples ›
+        </Link>
+      ) : null}
+      {cmp.base && n.base ? (
+        <Link to={cellHref(cmp.base.slug, scenario, condition)} title={`The base run's samples in ${where}`}>
+          Base samples ›
+        </Link>
+      ) : null}
+      {pair ? (
+        <Link to={compareHref(String(pair.base), String(pair.head))} title={`A base and a head transcript of ${where}, side by side`}>
+          Compare transcripts ›
+        </Link>
+      ) : null}
+    </span>
+  );
+}
+
+function RegressionList({ cmp }: { cmp: Comparison }) {
+  const regressions = cmp.regressions;
   return (
     <section className="panel" aria-labelledby="regressions-heading">
       <h2 id="regressions-heading" className="panel-title">
@@ -169,6 +200,7 @@ function RegressionList({ regressions }: { regressions: Regression[] }) {
                 </span>
               ) : null}
             </span>
+            <CellLinks cmp={cmp} scenario={r.scenario} condition={r.condition} n={r.n} />
           </li>
         ))}
       </ol>
@@ -226,18 +258,21 @@ function CompareTable({ cmp, changedOnly }: { cmp: Comparison; changedOnly: bool
             <tbody key={`${row.scenario}\u0000${row.condition}`} className="compare-group">
               <tr className="compare-group-row">
                 <th scope="colgroup" colSpan={columns}>
-                  <span className="compare-cell-name">
-                    <span className="mono">{breakable(row.scenario)}</span>
-                    <span className="muted"> / </span>
-                    <span className="mono">{breakable(row.condition)}</span>
-                  </span>
-                  {samples ? <SampleCount n={samples.n} based={based} /> : null}
-                  {worst ? (
-                    <span className={`badge regression-badge regression-badge-${worst}`}>
-                      <HealthIcon level={worst === "fail" ? "dirty" : "notice"} />
-                      {plural(rowFired.length, "rule")}
+                  <div className="compare-group-head">
+                    <span className="compare-cell-name">
+                      <span className="mono">{breakable(row.scenario)}</span>
+                      <span className="muted"> / </span>
+                      <span className="mono">{breakable(row.condition)}</span>
                     </span>
-                  ) : null}
+                    {samples ? <SampleCount n={samples.n} based={based} /> : null}
+                    {worst ? (
+                      <span className={`badge regression-badge regression-badge-${worst}`}>
+                        <HealthIcon level={worst === "fail" ? "dirty" : "notice"} />
+                        {plural(rowFired.length, "rule")}
+                      </span>
+                    ) : null}
+                    {samples ? <CellLinks cmp={cmp} scenario={row.scenario} condition={row.condition} n={samples.n} /> : null}
+                  </div>
                 </th>
               </tr>
               {row.cells.map((cell) => {
@@ -364,7 +399,7 @@ function CompareBody({ cmp, base, onBase, changedOnly, onChangedOnly }: { cmp: C
         <RunCard run={head} side="head" />
       </div>
       <Verdict cmp={cmp} />
-      {cmp.regressions.length ? <RegressionList regressions={cmp.regressions} /> : null}
+      {cmp.regressions.length ? <RegressionList cmp={cmp} /> : null}
       <section className="panel compare-panel" aria-labelledby="cells-heading">
         <h2 id="cells-heading" className="panel-title">
           Cells{" "}
