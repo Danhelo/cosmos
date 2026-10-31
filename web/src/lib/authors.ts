@@ -97,3 +97,13 @@ export function authorHue(author: string | null | undefined, roster: readonly (s
   const info = parseAuthor(author);
   return info.kind === "agent" || info.kind === "auditor-as" ? agentHue(info.subject, roster) : null;
 }
+
+/** The hue of each agent of a roster, where several agents talk (one agent needs no colour to tell it apart). */
+export function rosterHues(roster: readonly (string | { name: string })[]): (name: string | null | undefined) => number | null {
+  return (name) => (roster.length > 1 ? agentHue(name, roster) : null);
+}
+
+/** The hue of each message author (`agent:pm`, `auditor-as:pm`) of a roster, where several agents talk. */
+export function authorHues(roster: readonly (string | { name: string })[]): (author: string | null | undefined) => number | null {
+  return (author) => (roster.length > 1 ? authorHue(author, roster) : null);
+}

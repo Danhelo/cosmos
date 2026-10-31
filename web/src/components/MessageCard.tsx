@@ -4,6 +4,7 @@ import { parseAuthor, type AuthorTone } from "../lib/authors";
 import { pretty } from "../lib/format";
 import { markParts, type QuoteMark } from "../lib/highlights";
 import { isPrompt, longPrompt, type Provenance } from "../lib/revisions";
+import { AgentDot } from "./AgentDot";
 import { CopyButton } from "./CopyButton";
 import { ProvenanceRow } from "./EventCards";
 import { Button, DisclosureIcon, IdentityChip, type AuthorTone as ChipTone } from "./ui";
@@ -138,11 +139,7 @@ export const MessageCard = memo(function MessageCard({ message, highlighted, inR
           #{message.seq}
         </a>
         <IdentityChip kind="author" tone={CHIP_TONE[author.tone]} title={message.author}>
-          {hue ? (
-            <span className={`chip-agent-dot agent-hue-${hue}`} aria-hidden="true">
-              {(author.subject ?? author.label).trim().charAt(0).toUpperCase()}
-            </span>
-          ) : null}
+          <AgentDot name={author.subject ?? author.label} hue={hue} />
           {author.label}
         </IdentityChip>
         <Addressing message={message} />

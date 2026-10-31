@@ -1,11 +1,13 @@
-import { useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import type { MessageKind, SampleDetail } from "../../api";
 import { BranchStatusBadge } from "../../components/Badges";
 import { DiffRowView, type OpenLink } from "../../components/DiffRows";
 import { InterventionCard } from "../../components/EventCards";
 import { Async, Empty } from "../../components/States";
+import { Button, Segmented } from "../../components/ui";
 import { useAsync, useReader } from "../../hooks";
+import { authorHues } from "../../lib/authors";
 import { splitAtFork, summarize } from "../../lib/diff";
 import { plural } from "../../lib/format";
 import { messageHref } from "../../lib/links";
@@ -26,6 +28,7 @@ export function DiffTab({ sample }: { sample: SampleDetail }) {
   // the A/B heads stick under the top bar where it stays on screen
   const root = useRef<HTMLDivElement>(null);
   useStickyTop(root);
+  const hues = useMemo(() => authorHues(sample.agents), [sample.agents]);
 
   if (sample.branches.length < 2) return <Empty title="This sample has a single branch, so there is nothing to diff." />;
   const set = (patch: Record<string, string>) =>
@@ -48,9 +51,7 @@ export function DiffTab({ sample }: { sample: SampleDetail }) {
             ))}
           </select>
         </label>
-        <button type="button" className="btn btn-ghost btn-small" onClick={() => a && b && set({ a: b, b: a })} aria-label="Swap A and B" title="Swap A and B">
-          ⇄
-        </button>
+        <Button variant="ghost" size="sm" icon="swap" iconOnly aria-label="Swap A and B" title="Swap A and B" onClick={() => a && b && set({ a: b, b: a })} />
         <label className="field">
           <span className="field-label">B</span>
           <select value={b} onChange={(e) => set({ b: e.target.value })}>
@@ -59,13 +60,15 @@ export function DiffTab({ sample }: { sample: SampleDetail }) {
             ))}
           </select>
         </label>
-        <div className="segmented" role="radiogroup" aria-label="Message kind">
-          {(["channel", "chat"] as const).map((k) => (
-            <button key={k} type="button" role="radio" aria-checked={kind === k} className={kind === k ? "active" : ""} onClick={() => set({ kind: k })}>
-              {k === "channel" ? "Channel posts" : "Model chat"}
-            </button>
-          ))}
-        </div>
+        <Segmented
+          label="View"
+          value={kind}
+          onChange={(k) => set({ kind: k })}
+          options={[
+            { value: "channel", label: "Channel posts", title: "What the agents posted to each other (Orbit's channels)" },
+            { value: "chat", label: "Model chat", title: "The model-visible chat of each branch" },
+          ]}
+        />
       </div>
       {a === b ? <div className="notice">A and B are the same branch.</div> : null}
       <Async state={diff} rows={8}>
@@ -78,7 +81,7 @@ export function DiffTab({ sample }: { sample: SampleDetail }) {
           const open =
             (branch: string): OpenLink =>
             (message) => ({ href: messageHref(sample.id, branch, kind, message.seq), title: `Open #${message.seq} in the ${branch} transcript` });
-          const rowProps = { openA: open(result.a), openB: open(result.b) };
+          const rowProps = { openA: open(result.a), openB: open(result.b), hueA: hues, hueB: hues };
           return (
             <>
               <div className="diff-heads">

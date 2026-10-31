@@ -5,6 +5,7 @@ import { ScopedLink, useAppHref } from "../../components/ScopedLink";
 import { ShareButton } from "../../components/ShareButton";
 import { allMessages, api, MESSAGE_PAGE, type BranchEvents, type Highlight, type Intervention, type Message, type MessageKind, type Page, type SampleDetail } from "../../api";
 import { BranchStatus, Counts } from "../../components/Badges";
+import { AgentDot } from "../../components/AgentDot";
 import { CopyButton } from "../../components/CopyButton";
 import { AuditorTurnCard, InterventionCard, QuietTurns, type OpFork, type OpTarget } from "../../components/EventCards";
 import { HealthIcon } from "../../components/Health";
@@ -15,7 +16,7 @@ import { Empty, ErrorBox, Loading } from "../../components/States";
 import { Button, FilterChip, Icon, Kbd, Popover, Segmented, Sheet, type SegmentedOption } from "../../components/ui";
 import { useAsync, useMediaQuery, useReader, useShare } from "../../hooks";
 import { hasChannelPosts, isAudited, pickView, transcriptViews, type TranscriptView } from "../../lib/adapters";
-import { authorHue, parseAuthor } from "../../lib/authors";
+import { authorHues, parseAuthor, rosterHues } from "../../lib/authors";
 import { branchThreads, threadCount, type Thread } from "../../lib/comments";
 import { rollbackRevision, targetMessageId } from "../../lib/events";
 import { plural } from "../../lib/format";
@@ -259,7 +260,7 @@ function ViewPicker({ modes, value, narrow, onChange }: { modes: ViewMode[]; val
 
 /** Whose conversation the One agent view shows: a chip per agent (its status dot, a star on the answer), or a
  * select above seven agents. */
-function AgentChips({ views, current, onPick }: { views: TranscriptView[]; current: TranscriptView | null; onPick: (view: TranscriptView) => void }) {
+function AgentChips({ views, current, onPick, hueOf }: { views: TranscriptView[]; current: TranscriptView | null; onPick: (view: TranscriptView) => void; hueOf: (name: string | null) => number | null }) {
   const agents = views.filter((v) => v.kind === "agent");
   if (agents.length > MAX_PILLS) {
     return (
@@ -286,8 +287,9 @@ function AgentChips({ views, current, onPick }: { views: TranscriptView[]; curre
       </span>
       {agents.map((v) => (
         <FilterChip key={v.id} active={current?.id === v.id} className="agent-pill" onClick={() => onPick(v)} title={`${v.label}'s own conversation${v.status ? ` (${v.status})` : ""}`}>
-          <StatusDot status={v.status} />
+          <AgentDot name={v.label} hue={hueOf(v.agent)} />
           <span className="mono">{v.label}</span>
+          <StatusDot status={v.status} />
           <AnswerMark view={v} />
         </FilterChip>
       ))}
@@ -421,8 +423,8 @@ export function TranscriptTab({ sample }: { sample: SampleDetail }) {
   }, [messages, events, ownOps, showEvents, showReplayed]);
   const repeats = useMemo(() => repeatedPrompts(messages?.items ?? []), [messages]);
   // Agent hues where several agents talk (roster order); the auditor and the harness have none.
-  const roster = sample.agents.length > 1 ? sample.agents : null;
-  const hueFor = useCallback((author: string) => (roster ? authorHue(author, roster) : null), [roster]);
+  const hueFor = useMemo(() => authorHues(sample.agents), [sample.agents]);
+  const hueOf = useMemo(() => rosterHues(sample.agents), [sample.agents]);
 
   // `#msg-12` focuses message 12; `#msg-12-18` selects messages 12 to 18 (and scrolls to 12).
   const range = useMemo(() => parseRangeHash(location.hash), [location.hash]);
@@ -961,7 +963,7 @@ export function TranscriptTab({ sample }: { sample: SampleDetail }) {
           {!wide && !narrow ? <RailButtons notes={notesCount} onOpen={showRail} dock={false} /> : null}
         </div>
         {narrow ? <HealthBanner sample={sample} onOpen={showRail} /> : null}
-        {kind === "agent" && views.length ? <AgentChips views={views} current={currentView} onPick={pickAgentView} /> : null}
+        {kind === "agent" && views.length ? <AgentChips views={views} current={currentView} onPick={pickAgentView} hueOf={hueOf} /> : null}
         {branch && strip ? (
           <div className="branch-strip">
             {narrow && sample.branches.length > 1 ? <BranchStatus status={branch.status} /> : null}
@@ -1044,7 +1046,7 @@ export function TranscriptTab({ sample }: { sample: SampleDetail }) {
               inShared={sharedRange ? inShared : undefined}
               marksFor={marksFor}
               marginFor={marginFor}
-              hueFor={roster ? hueFor : undefined}
+              hueFor={hueFor}
               repeats={repeats}
             />
             {writes ? <SelectionHighlighter root={transcriptRef} contentOf={contentOf} onHighlight={highlightSelection} onRequest={highlightRequested} /> : null}

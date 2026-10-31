@@ -1,12 +1,13 @@
 import { useMemo } from "react";
 import { useSearchParams } from "react-router-dom";
 import { allMessages, type SampleDetail } from "../../api";
+import { AgentDot } from "../../components/AgentDot";
 import { AuthorChip } from "../../components/Badges";
 import { ScopedLink } from "../../components/ScopedLink";
 import { Async, Empty } from "../../components/States";
-import { IdentityChip } from "../../components/ui";
+import { Badge, IdentityChip } from "../../components/ui";
 import { useAsync, useReader, useShare } from "../../hooks";
-import { parseAuthor } from "../../lib/authors";
+import { parseAuthor, rosterHues } from "../../lib/authors";
 import { exposure, TOUCH_LABEL, type ExposureCell, type ExposureRow } from "../../lib/exposure";
 import { plural, truncate } from "../../lib/format";
 import { messageHref } from "../../lib/links";
@@ -58,6 +59,7 @@ export function ExposureTab({ sample }: { sample: SampleDetail }) {
   const roster = useMemo(() => sample.agents.map((a) => a.name), [sample.agents]);
   const view = useMemo(() => (state.data ? exposure(state.data.messages.items, roster, state.data.events.interventions) : null), [state.data, roster]);
   const seat = sample.seat ?? null;
+  const hueOf = useMemo(() => rosterHues(sample.agents), [sample.agents]);
 
   return (
     <div className="exposure">
@@ -111,6 +113,7 @@ export function ExposureTab({ sample }: { sample: SampleDetail }) {
                       <th scope="col">Post</th>
                       {view.agents.map((agent) => (
                         <th scope="col" key={agent} className="exp-agent">
+                          <AgentDot name={agent} hue={hueOf(agent)} />
                           <span className="mono">{agent}</span>
                           {agent === seat ? (
                             <span className="badge seat-badge" title="the auditor holds this agent's seat">
@@ -131,9 +134,9 @@ export function ExposureTab({ sample }: { sample: SampleDetail }) {
                             </ScopedLink>
                             <AuthorChip author={row.author} />
                             {row.touch.map((t) => (
-                              <span key={t} className={`badge exp-touch exp-touch-${t}`}>
+                              <Badge key={t} variant="outline" size="sm" className={`exp-touch exp-touch-${t}`}>
                                 {TOUCH_LABEL[t]}
-                              </span>
+                              </Badge>
                             ))}
                           </div>
                           <div className="exp-post-text" title={row.content}>
