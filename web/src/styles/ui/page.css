@@ -63,6 +63,11 @@
   margin-left: auto;
 }
 @media (max-width: 720px) {
+  /* beside a short title at the right; on a row of their own from the left (space-between puts a line's
+     only item at its start) */
+  .page-header-title {
+    justify-content: space-between;
+  }
   .page-header-title > .head-actions {
     margin-left: 0;
   }
