@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { api, type NotificationKind, type NotificationPrefs } from "../api";
 import { Feedback, useAction } from "../components/Forms";
 import { Async } from "../components/States";
-import { PageHeader } from "../components/ui";
+import { Button, PageHeader } from "../components/ui";
 import { useAsync, useDocumentTitle } from "../hooks";
 import { KINDS } from "../lib/notifications";
 import { ACCOUNT_CRUMB } from "../lib/shell";
@@ -25,9 +25,9 @@ function EmailForm({ prefs, onSaved }: { prefs: NotificationPrefs; onSaved: (p: 
         <span className="field-label">Email address</span>
         <input type="text" inputMode="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@example.org" maxLength={254} aria-invalid={invalid || undefined} autoComplete="email" />
       </label>
-      <button type="submit" className="btn btn-primary btn-small field-btn" disabled={save.busy || invalid || email.trim() === (prefs.email ?? "")}>
+      <Button type="submit" variant="primary" size="sm" className="field-btn" loading={save.busy} disabled={invalid || email.trim() === (prefs.email ?? "")}>
         Save
-      </button>
+      </Button>
       <Feedback error={save.error} done={save.done} />
     </form>
   );

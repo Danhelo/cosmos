@@ -5,7 +5,7 @@ import { DebouncedInput } from "../components/DebouncedInput";
 import { Pager } from "../components/Pager";
 import { Async } from "../components/States";
 import { useUrlFilters } from "../components/useUrlFilters";
-import { Callout, Checkbox, EmptyState, FacetList, FilterBar, PageHeader, PHONE_QUERY, Select, useMediaQuery, type ActiveFilter, type Facet } from "../components/ui";
+import { Button, Callout, Checkbox, EmptyState, FacetList, FilterBar, PageHeader, PHONE_QUERY, Select, useMediaQuery, type ActiveFilter, type Facet } from "../components/ui";
 import { useAsync, useDocumentTitle, useMe } from "../hooks";
 import { offSeatTitle } from "../lib/events";
 import { normalizePr, type Filters } from "../lib/filters";
@@ -228,9 +228,9 @@ export function InterventionsPage() {
                 icon="filter"
                 title="No interventions match these filters."
                 action={
-                  <button type="button" className="btn btn-small" onClick={clear}>
+                  <Button size="sm" onClick={clear}>
                     Clear filters
-                  </button>
+                  </Button>
                 }
               />
             ) : (

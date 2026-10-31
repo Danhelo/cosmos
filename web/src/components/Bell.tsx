@@ -8,7 +8,7 @@ import { useDismiss, useMe } from "../hooks";
 import { timeAgo } from "../lib/format";
 import { countLabel, describe } from "../lib/notifications";
 import { adminAttention, attentionParts, type Attention } from "../lib/shell";
-import { Badge, Icon } from "./ui";
+import { Badge, Button, Icon } from "./ui";
 
 const POLL_MS = 60_000;
 const SHOWN = 8;
@@ -150,9 +150,9 @@ export function Bell() {
         <div className="bell-head">
           <strong>Notifications</strong>
           {unread ? (
-            <button type="button" className="btn btn-ghost btn-small push" onClick={markAll}>
+            <Button variant="ghost" size="sm" className="push" onClick={markAll}>
               Mark all read
-            </button>
+            </Button>
           ) : (
             <span className="muted small push" ref={caughtUp} tabIndex={-1}>
               all caught up

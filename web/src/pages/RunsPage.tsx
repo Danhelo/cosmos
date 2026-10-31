@@ -6,7 +6,7 @@ import { Command } from "../components/Command";
 import { DebouncedInput } from "../components/DebouncedInput";
 import { Pager } from "../components/Pager";
 import { Async } from "../components/States";
-import { Badge, Callout, Checkbox, EmptyState, FacetList, FilterBar, FilterChip, Icon, PageHeader, PHONE_QUERY, Select, useMediaQuery, type ActiveFilter, type Facet } from "../components/ui";
+import { Badge, Button, Callout, Checkbox, EmptyState, FacetList, FilterBar, FilterChip, Icon, PageHeader, PHONE_QUERY, Select, useMediaQuery, type ActiveFilter, type Facet } from "../components/ui";
 import { useUrlFilters } from "../components/useUrlFilters";
 import { useAsync, useDocumentTitle, useMe } from "../hooks";
 import { INSTALL_CLI } from "../lib/agents";
@@ -367,9 +367,9 @@ export function RunsPage() {
                 icon="filter"
                 title="No runs match these filters."
                 action={
-                  <button type="button" className="btn btn-small" onClick={clearAll}>
+                  <Button size="sm" onClick={clearAll}>
                     Clear filters
-                  </button>
+                  </Button>
                 }
               />
             )
