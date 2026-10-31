@@ -411,7 +411,7 @@ Every variable is documented in [`deploy/.env.example`](../deploy/.env.example).
 
 cosmos serves an MCP server at `<COSMOS_PUBLIC_URL>/mcp`, so Claude, ChatGPT, Codex, Claude Code, Cursor,
 VS Code and Gemini CLI can read runs as the person who connects them; each user finds the steps on
-**Connect an agent** in the user menu. cosmos is its own OAuth authorization server for it, so there is
+**Connect an app** (Settings › Connected apps). cosmos is its own OAuth authorization server for it, so there is
 nothing to set up beyond these, all optional:
 
 | Variable | Default | Meaning |

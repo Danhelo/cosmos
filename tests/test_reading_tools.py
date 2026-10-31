@@ -430,7 +430,7 @@ OTHER_PAGES = {
     "/settings": "Notifications · Settings",
     "/settings/notifications": "Notifications · Settings",
     "/settings/feedback": "My feedback · Settings",
-    "/settings/agents/connect": "Connect an agent · Connected apps · Settings",
+    "/settings/agents/connect": "Connect an app · Connected apps · Settings",
     "/settings/connected-apps": "Connected apps · Settings",
     "/oauth/consent": "Allow an app",
     "/github/setup": "GitHub App",

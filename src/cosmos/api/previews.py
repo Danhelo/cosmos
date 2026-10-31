@@ -38,7 +38,7 @@ STATIC_TITLES = {
     "/settings": f"Notifications · {ACCOUNT}",
     "/settings/notifications": f"Notifications · {ACCOUNT}",
     "/settings/connected-apps": f"Connected apps · {ACCOUNT}",
-    "/settings/agents/connect": f"Connect an agent · Connected apps · {ACCOUNT}",
+    "/settings/agents/connect": f"Connect an app · Connected apps · {ACCOUNT}",
     "/settings/tokens": f"API tokens · {ACCOUNT}",
     "/settings/feedback": f"My feedback · {ACCOUNT}",
     "/oauth/consent": "Allow an app",

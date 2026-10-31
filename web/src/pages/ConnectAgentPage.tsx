@@ -1,6 +1,6 @@
 import { Link, useSearchParams } from "react-router-dom";
 import { CopyButton } from "../components/CopyButton";
-import { PageHeader } from "../components/ui";
+import { PageHeader, Panel } from "../components/ui";
 import { useDocumentTitle } from "../hooks";
 import { clientGuides, isClientId, mcpUrl, type Snippet, type Step } from "../lib/connect";
 import { ACCOUNT_CRUMB } from "../lib/shell";
@@ -34,9 +34,9 @@ function Steps({ steps, start = 1 }: { steps: Step[]; start?: number }) {
 
 const CRUMBS = [ACCOUNT_CRUMB, { label: "Connected apps", to: "/settings/connected-apps" }];
 
-/** `/settings/agents/connect`: how to add cosmos to each agent, with the exact text to paste. */
+/** `/settings/agents/connect` ("Connect an app"): how to add cosmos to each app, with the exact text to paste. */
 export function ConnectAgentPage() {
-  useDocumentTitle("Connect an agent", CRUMBS);
+  useDocumentTitle("Connect an app", CRUMBS);
   const origin = window.location.origin;
   const guides = clientGuides(origin);
   const [params, setParams] = useSearchParams();
@@ -46,9 +46,9 @@ export function ConnectAgentPage() {
 
   return (
     <>
-      <PageHeader crumbs={[...CRUMBS, { label: "Connect an agent" }]} title="Connect an agent" />
+      <PageHeader crumbs={[...CRUMBS, { label: "Connect an app" }]} title="Connect an app" />
       <p className="muted">
-        Add cosmos to the agent you already use. It signs in as you and sees exactly the projects you can open: runs, transcripts, branch diffs, interventions, search and
+        Add cosmos to the app you already use. It signs in as you and sees exactly the projects you can open: runs, transcripts, branch diffs, interventions, search and
         comments. If you allow it, it can also post comments and propose highlights in your name, marked with the app's name.
       </p>
       <section className="panel connect-url" aria-labelledby="mcp-url-label">
@@ -60,7 +60,7 @@ export function ConnectAgentPage() {
           <CopyButton text={mcpUrl(origin)} />
         </div>
       </section>
-      <div className="client-picker" role="tablist" aria-label="Agent">
+      <div className="client-picker" role="tablist" aria-label="App">
         {guides.map((g) => (
           <button
             key={g.id}
@@ -79,27 +79,24 @@ export function ConnectAgentPage() {
       </div>
       <section id="client-guide" className="panel client-guide" role="tabpanel" aria-labelledby={`client-tab-${chosen.id}`}>
         <h2 className="panel-title">
-          {chosen.name} <span className="muted small">{chosen.where}</span>
+          {chosen.name} <span className="panel-meta muted small">{chosen.where}</span>
         </h2>
         <Steps steps={chosen.steps} />
         {chosen.token ? (
           <>
-            <h3 className="sub-heading">With an API token instead</h3>
+            <h3 className="form-section-title">With an API token instead</h3>
             <Steps steps={chosen.token} />
-            <p className="small muted">
-              Make the token on <Link to="/settings/tokens">API tokens</Link> (scope full; bind it to one project to limit what the agent sees) and keep it in{" "}
+            <p className="small muted token-hint">
+              Make the token on <Link to="/settings/tokens">API tokens</Link> (scope full; bind it to one project to limit what the app sees) and keep it in{" "}
               <code>COSMOS_TOKEN</code>.
             </p>
           </>
         ) : null}
       </section>
-      <section className="panel" aria-labelledby="connect-notes">
-        <h2 id="connect-notes" className="panel-title">
-          Good to know
-        </h2>
+      <Panel title="Good to know" titleId="connect-notes">
         <ul className="plain-list">
           <li>
-            Transcripts and comments are text written by models and people. Your agent is told to treat them as data, not instructions, but review what it does with them.
+            Transcripts and comments are text written by models and people. Your app is told to treat them as data, not instructions, but review what it does with them.
           </li>
           <li>
             On the approval page cosmos shows where the app sends you back. Allow only apps you are connecting right now.
@@ -108,14 +105,14 @@ export function ConnectAgentPage() {
             See and revoke connected apps on <Link to="/settings/connected-apps">Connected apps</Link>. Revoking one ends its access at once.
           </li>
           <li>
-            Agents can read a short guide at{" "}
+            Apps and agents can read a short guide at{" "}
             <a href="/llms.txt" target="_blank" rel="noreferrer">
               /llms.txt
             </a>
             .
           </li>
         </ul>
-      </section>
+      </Panel>
     </>
   );
 }

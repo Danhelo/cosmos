@@ -900,7 +900,7 @@ async function oauthConsent(page, ids, timings, name) {
     await settle(page, ".consent .consent-actions");
     const title = await page.locator("#consent-title").innerText();
     if (!title.includes(AGENT)) throw new Error(`the consent page asks about ${title}`);
-    if (!(await page.locator(".consent .notice-warn").count())) throw new Error("no loopback warning on the consent page");
+    if (!(await page.locator(".consent .consent-loopback").count())) throw new Error("no loopback warning on the consent page");
     const scopes = await page.locator(".consent-scopes code").allInnerTexts();
     if (scopes.join(" ") !== "cosmos:read cosmos:comment") throw new Error(`the consent page lists scopes ${scopes.join(" ")}`);
     if (!(await page.locator(".consent-projects li", { hasText: "Browser check" }).count())) throw new Error("the consent page leaves out a project");
@@ -959,8 +959,8 @@ async function oauthConsent(page, ids, timings, name) {
       if ((await row.locator(`.app-${what}:visible`).count()) !== 1) throw new Error(`Connected apps does not show when the app was ${what}`);
     }
     await page.screenshot({ path: path.join(OUT, `connected-apps-agent-${name}.png`), fullPage: true });
-    page.once("dialog", (dialog) => dialog.accept());
     await row.getByRole("button", { name: `Revoke ${AGENT}` }).click();
+    await page.locator("dialog[open]").getByRole("button", { name: "Revoke", exact: true }).click();
     await row.waitFor({ state: "detached", timeout: 10000 });
     const refused = await mcp(http, token, 3, "tools/list", {});
     if (refused.status() !== 401) throw new Error(`a revoked app's token -> ${refused.status()}`);

@@ -2351,7 +2351,7 @@ other page "cosmos". A logged-in browser gets the page's own title with " · cos
 <slug>`), a sample's `<scenario> / <condition> / epoch <n>`, `<sample A> vs <sample B>` on `/compare`,
 `Compare <slug>` on a run's health comparison (`/runs/<slug>/compare`), `Runs · <project>`, `Interventions ·
 <project>`, `Highlights · <project>`, `Search: <q>`, `Settings · <project>` (every settings tab), `Projects`,
-`Inbox`, `API tokens`, `Notification settings`, `My feedback`, `Connect an agent`, `Connected apps`, `Allow
+`Inbox`, `API tokens`, `Notification settings`, `My feedback`, `Connect an app`, `Connected apps`, `Allow
 an app` (`/oauth/consent`), `GitHub App` (`/github/setup`), `Set up cosmos` (`/setup`), `Admin`, `Admin ·
 Projects`, `Feedback` and `Feedback #<id>` (`/admin/feedback`), and on `/projects/new` `New project` for a
 site admin, else `Create a project` when `COSMOS_PROJECT_CREATION=open`, else `Request a project`. A share
@@ -2917,7 +2917,7 @@ and its "Upload manifest" disclosure are 32px high.
 **Document titles** name the page, then its crumbs from the nearest to the farthest (leaving out "Runs" and a
 PR), then "cosmos": `Members · Settings · default · cosmos`, `<run> · <project> · cosmos`, `Compare runs ·
 <run> · <project> · cosmos`, `Search: <q> · <project> · cosmos`, `Runs · <project> · cosmos`, `API tokens ·
-Settings · cosmos`, `Connect an agent · Connected apps · Settings · cosmos`, `Users · Site admin · cosmos`,
+Settings · cosmos`, `Connect an app · Connected apps · Settings · cosmos`, `Users · Site admin · cosmos`,
 `Feedback #<id> · Site admin · cosmos`, and `GitHub App · Site admin · cosmos` for a site admin (`GitHub App ·
 cosmos` for others). The reading pages follow the same format: `<scenario> / <condition> / epoch <n> · <run> ·
 <project> · cosmos` on a sample (a shared page names the run only when the link shares it), and `<sample A> vs
