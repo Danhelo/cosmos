@@ -614,6 +614,8 @@ function pages(ids) {
     ["settings-feedback", "/settings/feedback", "main h1"],
     ["admin-feedback", "/admin/feedback", "main h1"],
     ["admin", "/admin", "main h1"],
+    ["admin-users", "/admin/users", "main table"],
+    ["admin-server", "/admin/server", "main h1"],
     ["setup", "/setup", ".setup-steps .setup-step"],
     ["project-notfound", "/p/no-such-project", "main .empty-title"],
     ["notfound", "/no/such/page", "main .empty-title"],

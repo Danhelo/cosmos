@@ -3,13 +3,18 @@
 //
 // browser_check.cjs calls run() once per configuration (light and dark, 1280 and 390). It audits the pages of
 // PAGES from the tour, the parts of OPENED (dialogs, sheets, menus and panels that only show after a click),
-// and the shared sample signed out. Each failure is traced to the rule that decides it (the text's colour, an
-// opacity, the background behind it, a field's edge) and that rule's stylesheet, and so to the package that
-// owns it (A: tokens and kit, B: shell and its pages, C: reading). contrast-<config>.txt lists the failures
-// by owner (page › kind › selector › ratio, then the rules); contrast-<config>.json has the same as data, and
-// contrast-summary.txt folds every configuration's into one list per owner.
-// A failure whose owner is in the gate (CONTRAST_GATE, default "A"; A3 makes it A,B,C) is a problem; the rest
-// are warnings until then. kit.cjs runs the same audit on /dev/kit, where every failure is a problem.
+// and the shared sample signed out. Text is every text node and the text of every form control (a select's
+// chosen option, a field's value or its placeholder), disabled ones included. Each failure is traced to the
+// rule that decides it (the text's colour, an opacity, the background behind it, a field's edge) and that
+// rule's stylesheet, and so to the package that owns it (A: tokens and kit, B: shell and its pages, C:
+// reading). contrast-<config>.txt lists the failures by owner (page › kind › selector › ratio, then the
+// rules); contrast-<config>.json has the same as data, and contrast-summary.txt folds the configurations of
+// this run into one list per owner.
+// A failure with an owner in the gate (CONTRAST_GATE, default "A"; A3 makes it A,B,C) is a problem (one owned
+// by B and C together is gated by either); the rest are warnings until then. A page or part of the list that
+// cannot be audited (it does not load or open, or the tour has no such page) is a problem too, so coverage
+// cannot shrink unseen; only a part marked `optional` whose first control is missing is skipped, with a note.
+// kit.cjs runs the same audit on /dev/kit, where every failure is a problem.
 //
 // Without a server, against a mock build (`npm run build:mock`):
 //   node scripts/browser_checks/contrast.cjs [--dist web/dist-mock] [--out DIR] [--configs light-1280,...]
@@ -51,6 +56,8 @@ const PAGES = [
   "project-sharing",
   "project-agents",
   "admin",
+  "admin-users",
+  "admin-server",
   "admin-projects",
   "admin-feedback",
   "tokens",
@@ -66,16 +73,18 @@ const PAGES = [
   "search-events",
   "github-setup-empty",
   "notfound",
-  // pages the tour has no label for: the command line's mock pages only
+  // pages the tour has no label for: the command line's mock pages only (MOCK_ONLY)
   "consent",
   "admin-feedback-report",
 ];
+const MOCK_ONLY = new Set(["consent", "admin-feedback-report"]);
 
 // Parts of a page that show only after a click: audited after a fresh load of that page. `from` is the page's
 // label, `label` the one the audit reports under, `steps` open it (click: the first visible match; press: a
 // key; wait: a selector), `root` limits the audit to it (a modal dialog makes the page behind it inert, so
-// only the dialog is read). `only` keeps it to one width; an `optional` part whose first control is missing
-// is skipped quietly (a control another package may still be building).
+// only the dialog is read). `only` keeps it to one width. A part that does not open is a problem, except an
+// `optional` one whose first control is missing: that is skipped with a note (a control another package may
+// still be building; A3 makes them required).
 const OPENED = [
   { from: "project-agents", label: "project-agents-disabled-open", steps: [{ click: ".agent-card-disabled .agent-card-head button[aria-expanded=false]" }, { wait: ".agent-card-disabled .agent-detail" }] },
   { from: "runs", label: "switcher-open", steps: [{ click: ".switcher > summary" }, { wait: ".switcher-menu" }], root: ".switcher-menu" },
@@ -142,6 +151,8 @@ const MOCK_PAGES = [
   ["project-sharing", "/p/ma-auto-evals/settings/sharing", "main .section-nav"],
   ["project-agents", "/p/ma-auto-evals/settings/agents", ".agent-list .agent-card"],
   ["admin", "/admin", "main h1"],
+  ["admin-users", "/admin/users", "main table"],
+  ["admin-server", "/admin/server", "main h1"],
   ["admin-projects", "/admin/projects", "main h1"],
   ["admin-feedback", "/admin/feedback", "main h1"],
   ["tokens", "/settings/tokens", "main h1"],
@@ -182,6 +193,9 @@ function gate(value = process.env.CONTRAST_GATE) {
   if (!value) return ["A"];
   return value.trim() === "all" ? ["A", "B", "C", "?"] : value.split(",").map((s) => s.trim()).filter(Boolean);
 }
+
+/** Whether a failure's owner is gated: "B+C" (rules of both take part) is gated when B or C is. */
+const gatedOwner = (owner, gated) => owner.split("+").some((o) => gated.includes(o));
 
 // ------------------------------------------------------------------ the stylesheets' sources
 
@@ -296,10 +310,13 @@ function selectorsOf(css) {
 
 /**
  * The contrast failures on the page as it is: [{ kind, selector, ratio, need, text, owner, causes }]. Text is
- * each element with a text node of its own, its colour composited over the backgrounds behind it (elements over
- * a background image are skipped); fields are the borders of input, select and textarea against their fill and
- * the background around them; graphics are the health and toast icons, health bar segments, status, chip and
- * tag dots. `root` limits it to one part of the page. Each failure's `causes` are the rules that decide it
+ * each element with a text node of its own and each form control's text (a select's chosen option, the value of
+ * an input or textarea, else its placeholder in the ::placeholder colour), disabled controls included: the
+ * colour and the backgrounds behind it composited as the browser paints them, every element on the way a group
+ * faded by its opacity (a faded control fades its fill and its text together; elements over a background image
+ * are skipped); fields are the borders of enabled input, select and textarea against their fill and the
+ * background around them; graphics are the health and toast icons, health bar segments, status, chip and tag
+ * dots. `root` limits it to one part of the page. Each failure's `causes` are the rules that decide it
  * (colour, opacity, background, edge) with their stylesheet and owner; `owner` is the package to fix it: the
  * page's (B or C) when one of its rules takes part, else A's. Animations still running are finished first.
  */
@@ -335,6 +352,15 @@ async function audit(page, root = "body") {
         b: top.b * top.a + bottom.b * (1 - top.a),
         a: 1,
       });
+      // `top` over `bottom` when both may be translucent (source-over)
+      const mix = (top, bottom) => {
+        const a = top.a + bottom.a * (1 - top.a);
+        if (a <= 0) return { r: 0, g: 0, b: 0, a: 0 };
+        const ch = (k) => (top[k] * top.a + bottom[k] * bottom.a * (1 - top.a)) / a;
+        return { r: ch("r"), g: ch("g"), b: ch("b"), a };
+      };
+      const CLEAR = { r: 0, g: 0, b: 0, a: 0 };
+      const WHITE = { r: 255, g: 255, b: 255, a: 1 };
       const lum = (c) => {
         const ch = (v) => {
           const s = v / 255;
@@ -365,6 +391,28 @@ async function audit(page, root = "body") {
         let o = 1;
         for (let node = el; node; node = node.parentElement) o *= Number(getComputedStyle(node).opacity);
         return o;
+      };
+      // What the browser paints for `ink` (a text colour) on `el`, and for its background, as { fg, bg }: from
+      // the element up, each one a group (what it holds over its own background) faded by its opacity, over the
+      // page's white. null when a background image is in the way.
+      const paint = (el, ink) => {
+        let fg = ink;
+        let bg = CLEAR;
+        let opaque = false;
+        for (let node = el; node; node = node.parentElement) {
+          const style = getComputedStyle(node);
+          if (!opaque && style.backgroundImage !== "none") return null;
+          const own = parse(style.backgroundColor) ?? CLEAR;
+          fg = mix(fg, own);
+          bg = mix(bg, own);
+          const o = Number(style.opacity);
+          if (o < 1) {
+            fg = { ...fg, a: fg.a * o };
+            bg = { ...bg, a: bg.a * o };
+          }
+          if (own.a >= 1) opaque = true;
+        }
+        return { fg: mix(fg, WHITE), bg: mix(bg, WHITE) };
       };
       const visible = (el) => {
         const r = el.getBoundingClientRect();
@@ -512,11 +560,16 @@ async function audit(page, root = "body") {
         }
         return [a, b, c];
       };
-      // the specificity of the most specific part of the list that matches `el`, or null
-      const matching = (el, selector) => {
+      // the specificity of the most specific part of the list that matches `el` (or, with `pseudo`, that styles
+      // that pseudo-element of `el`, such as its ::placeholder), or null
+      const matching = (el, selector, pseudo = null) => {
         let best = null;
-        for (const part of split(selector)) {
-          if (/::/.test(part)) continue; // styles a pseudo-element, not the element
+        for (let part of split(selector)) {
+          if (pseudo) {
+            const tail = `::${pseudo}`;
+            if (!part.toLowerCase().endsWith(tail)) continue;
+            part = part.slice(0, -tail.length) || "*";
+          } else if (/::/.test(part)) continue; // styles a pseudo-element, not the element
           let ok = false;
           try {
             ok = el.matches(part);
@@ -525,6 +578,7 @@ async function audit(page, root = "body") {
           }
           if (!ok) continue;
           const s = specificity(part);
+          if (pseudo) s[2]++;
           if (!best || s[0] > best[0] || (s[0] === best[0] && (s[1] > best[1] || (s[1] === best[1] && s[2] > best[2])))) best = s;
         }
         return best;
@@ -545,11 +599,11 @@ async function audit(page, root = "body") {
         }
         return null;
       };
-      /** The declaration of `prop` that wins on `el`: { selector, file, layer, value } or null (the browser's own). */
-      const winner = (el, prop) => {
+      /** The declaration of `prop` that wins on `el` (or its `pseudo` element): { selector, file, layer, value } or null (the browser's own). */
+      const winner = (el, prop, pseudo = null) => {
         let best = null;
         let bestKey = null;
-        const inline = el.style ? declared(el.style, prop) : null;
+        const inline = el.style && !pseudo ? declared(el.style, prop) : null;
         if (inline) {
           best = { selector: "style attribute", file: null, layer: "", value: inline.value, inline: true };
           bestKey = [inline.important ? 1 : 0, 1000, 0, 0, 0, 0];
@@ -557,7 +611,7 @@ async function audit(page, root = "body") {
         for (const rule of rules) {
           const decl = declared(rule.style, prop);
           if (!decl) continue;
-          const spec = matching(el, rule.selector);
+          const spec = matching(el, rule.selector, pseudo);
           if (!spec) continue;
           const important = decl.important;
           const rank = ranks[rule.layer.split(".")[0]] ?? 99;
@@ -618,22 +672,57 @@ async function audit(page, root = "body") {
         out.push({ kind, selector: name(el), ratio: Math.round(value * 100) / 100, need, text: text.slice(0, 40), owner: blame(list), causes: list });
       };
 
+      // large text needs 3:1: 24px and up, or 18.66px (14pt) and up at 600
+      const large = (style) => {
+        const size = parseFloat(style.fontSize);
+        return size >= 24 || (size >= 18.66 && Number(style.fontWeight) >= 600);
+      };
       const scope = document.querySelector(root) ?? document.body;
       for (const el of scope.querySelectorAll("*")) {
-        if (["SCRIPT", "STYLE", "SVG", "svg", "OPTION"].includes(el.tagName)) continue;
+        // a textarea's text node is its first value: the controls' loop below reads what it holds now
+        if (["SCRIPT", "STYLE", "SVG", "svg", "OPTION", "TEXTAREA"].includes(el.tagName)) continue;
         const own = [...el.childNodes].filter((n) => n.nodeType === 3 && n.textContent.trim()).map((n) => n.textContent.trim()).join(" ");
         // text hidden from assistive technology is decoration (a separator, a glyph)
         if (!own || !visible(el) || el.closest("[aria-hidden=true]")) continue;
-        const o = opacity(el);
-        if (o < 0.05) continue;
-        const bg = behind(el);
-        const fg = parse(getComputedStyle(el).color);
-        if (!bg || !fg) continue;
+        if (opacity(el) < 0.05) continue;
         const style = getComputedStyle(el);
-        const size = parseFloat(style.fontSize);
-        const large = size >= 24 || (size >= 18.66 && Number(style.fontWeight) >= 600);
-        const value = ratio(over({ ...fg, a: fg.a * o }, bg), bg);
-        if (value + 0.005 < (large ? 3 : 4.5)) fail("text", el, value, large ? 3 : 4.5, own, [inkOf(el, "color"), ...opacityOf(el), backdropOf(el)]);
+        const ink = parse(style.color);
+        const seen = ink && paint(el, ink);
+        if (!seen) continue;
+        const need = large(style) ? 3 : 4.5;
+        const value = ratio(seen.fg, seen.bg);
+        if (value + 0.005 < need) fail("text", el, value, need, own, [inkOf(el, "color"), ...opacityOf(el), backdropOf(el)]);
+      }
+      // a form control's text: a select's chosen option, the value, else the placeholder (its own colour and
+      // opacity); a disabled control's too (WCAG exempts its edge, not its text)
+      const controls = "select, textarea, input:not([type=checkbox], [type=radio], [type=hidden], [type=range], [type=color], [type=file], [type=image])";
+      for (const el of scope.querySelectorAll(controls)) {
+        if (!visible(el) || el.closest("[aria-hidden=true]") || opacity(el) < 0.05) continue;
+        const style = getComputedStyle(el);
+        let text = "";
+        let ink = null;
+        let rule = null;
+        if (el.tagName === "SELECT") {
+          if (el.multiple || el.size > 1) continue; // a list box: its options are drawn as elements of their own
+          text = (el.selectedOptions[0]?.textContent ?? "").trim();
+          ink = parse(style.color);
+        } else if (el.value) {
+          text = el.value;
+          ink = parse(style.color);
+        } else if (el.placeholder) {
+          const ph = getComputedStyle(el, "::placeholder");
+          text = el.placeholder;
+          ink = parse(ph.color);
+          if (ink) ink = { ...ink, a: ink.a * Number(ph.opacity || 1) };
+          const r = winner(el, "color", "placeholder");
+          rule = cause("placeholder colour", el, r, el);
+        }
+        if (!text.trim() || !ink) continue;
+        const seen = paint(el, ink);
+        if (!seen) continue;
+        const need = large(style) ? 3 : 4.5;
+        const value = ratio(seen.fg, seen.bg);
+        if (value + 0.005 < need) fail(el.disabled ? "disabled control" : "control text", el, value, need, text, [rule ?? inkOf(el, "color"), ...opacityOf(el), backdropOf(el)]);
       }
       // a disabled control's edge is exempt (WCAG 1.4.11: inactive components); its text is not
       const fields = "input:not([type=checkbox], [type=radio], [type=hidden], [type=range], [type=color], :disabled), select:not(:disabled), textarea:not(:disabled)";
@@ -676,7 +765,11 @@ const why = (f) =>
 const lines = (label, failures, detail = false) =>
   failures.map((f) => `${label} › ${f.kind} › ${f.selector} › ${f.ratio} (need ${f.need})${f.text ? ` "${f.text}"` : ""}${detail && f.causes?.length ? `\n      ${why(f)}` : ""}`);
 
-/** Collects one configuration's results and writes contrast-<config>.txt and .json. */
+/**
+ * Collects one configuration's results and writes contrast-<config>.txt and .json. Its problems are the
+ * failures with a gated owner and every page or part that could not be audited; an optional part that is not
+ * on the page yet is only noted.
+ */
 class Report {
   constructor(config, gated) {
     this.config = config;
@@ -684,13 +777,17 @@ class Report {
     this.failures = [];
     this.audited = [];
     this.missed = [];
+    this.skipped = [];
   }
   add(label, failures) {
     this.audited.push(label);
     for (const f of failures) this.failures.push({ page: label, ...f });
   }
   miss(label, why) {
-    this.missed.push(`${label} › not audited: ${why}`);
+    this.missed.push(`${label} not audited: ${why}`);
+  }
+  skip(label, why) {
+    this.skipped.push(`${label} skipped (optional): ${why}`);
   }
   byOwner() {
     const out = {};
@@ -700,7 +797,7 @@ class Report {
   summary() {
     const by = this.byOwner();
     const counts = ["A", "B", "C", ...Object.keys(by).filter((o) => !["A", "B", "C"].includes(o))].map((o) => `${o} ${(by[o] ?? []).length}`).join(", ");
-    return `${this.audited.length} page(s) and part(s) audited, ${this.failures.length} failure(s) (${counts}; gate: ${this.gated.join(",")})${this.missed.length ? `, ${this.missed.length} not audited` : ""}`;
+    return `${this.audited.length} page(s) and part(s) audited, ${this.failures.length} failure(s) (${counts}; gate: ${this.gated.join(",")})${this.missed.length ? `, ${this.missed.length} not audited` : ""}${this.skipped.length ? `, ${this.skipped.length} optional part(s) skipped` : ""}`;
   }
   write(dir) {
     const by = this.byOwner();
@@ -708,30 +805,32 @@ class Report {
     for (const owner of [...new Set(["A", "B", "C", ...Object.keys(by)])]) {
       const list = by[owner] ?? [];
       const title = owner.split("+").map((o) => `${o} (${OWNERS[o] ?? "owner unknown: a stylesheet no list names"})`).join(" and ");
-      out.push(`== ${title}: ${list.length}${this.gated.includes(owner) ? " (gated)" : ""}`);
+      out.push(`== ${title}: ${list.length}${gatedOwner(owner, this.gated) ? " (gated)" : ""}`);
       for (const f of list) out.push(...lines(f.page, [f], true));
       out.push("");
     }
-    if (this.missed.length) out.push("== not audited", ...this.missed, "");
+    if (this.missed.length) out.push("== not audited (problems)", ...this.missed, "");
+    if (this.skipped.length) out.push("== optional parts skipped", ...this.skipped, "");
     out.push(`audited: ${this.audited.join(", ")}`);
     fs.writeFileSync(path.join(dir, `contrast-${this.config}.txt`), out.join("\n") + "\n");
-    fs.writeFileSync(path.join(dir, `contrast-${this.config}.json`), JSON.stringify({ config: this.config, gate: this.gated, audited: this.audited, missed: this.missed, failures: this.failures }, null, 1) + "\n");
+    fs.writeFileSync(path.join(dir, `contrast-${this.config}.json`), JSON.stringify({ config: this.config, gate: this.gated, audited: this.audited, missed: this.missed, skipped: this.skipped, failures: this.failures }, null, 1) + "\n");
   }
   problems() {
-    return this.failures.filter((f) => this.gated.includes(f.owner)).map((f) => `${lines(f.page, [f])[0]} [${f.owner}: ${why(f)}]`);
+    return [...this.failures.filter((f) => gatedOwner(f.owner, this.gated)).map((f) => `${lines(f.page, [f])[0]} [${f.owner}: ${why(f)}]`), ...this.missed];
   }
 }
 
 /**
- * contrast-summary.txt: every configuration's report in `dir` folded into one list per owner, one line per
- * failing element and rule (with the configurations, pages and ratios), so each package sees its own work.
+ * contrast-summary.txt: the reports of this run's configurations (`configs`; the reports of other runs in
+ * `dir` are left out) folded into one list per owner, one line per failing element and rule (with the
+ * configurations, pages and ratios), so each package sees its own work.
  */
-function summarise(dir) {
+function summarise(dir, configs) {
   const rows = new Map();
-  const configs = [];
-  for (const file of fs.readdirSync(dir).filter((f) => /^contrast-.*\.json$/.test(f)).sort()) {
-    const report = JSON.parse(fs.readFileSync(path.join(dir, file), "utf8"));
-    configs.push(report.config);
+  for (const config of configs) {
+    const file = path.join(dir, `contrast-${config}.json`);
+    if (!fs.existsSync(file)) continue;
+    const report = JSON.parse(fs.readFileSync(file, "utf8"));
     for (const f of report.failures) {
       const key = `${f.owner}\t${f.kind} › ${f.selector}\t${why(f)}`;
       const row = rows.get(key) ?? { configs: new Set(), pages: new Set(), ratios: new Set(), need: f.need };
@@ -741,7 +840,7 @@ function summarise(dir) {
       rows.set(key, row);
     }
   }
-  const out = [`contrast: ${rows.size} failing element(s) and rule(s) in ${configs.join(", ")}`, ""];
+  const out = [`contrast: ${rows.size} failing element(s) and rule(s) in this run's ${configs.join(", ")}`, ""];
   for (const owner of [...new Set(["A", "B", "C", ...[...rows.keys()].map((k) => k.split("\t")[0])])]) {
     const mine = [...rows].filter(([k]) => k.split("\t")[0] === owner);
     out.push(`== ${owner} (${owner.split("+").map((o) => OWNERS[o] ?? "owner unknown").join(" and ")}): ${mine.length}`);
@@ -793,7 +892,10 @@ async function auditPages(page, cfg, pages, report) {
     for (const part of OPENED.filter((p) => p.from === label && fits(p, cfg))) {
       try {
         await load(page, url, selector);
-        if (!(await open(page, part, cfg))) continue;
+        if (!(await open(page, part, cfg))) {
+          report.skip(part.label, `its first control is not on ${label}`);
+          continue;
+        }
         report.add(part.label, await audit(page, part.root ?? "body"));
       } catch (err) {
         report.miss(part.label, `(from ${label}) ${err.message.split("\n")[0]}`);
@@ -818,7 +920,10 @@ async function auditShared(browser, cfg, url, report) {
     for (const part of SHARED_OPENED.filter((p) => fits(p, cfg))) {
       try {
         await load(page, url, "[id^=msg-]");
-        if (!(await open(page, part, cfg))) continue;
+        if (!(await open(page, part, cfg))) {
+          report.skip(part.label, "its first control is not on the shared sample");
+          continue;
+        }
         report.add(part.label, await audit(page, part.root ?? "body"));
       } catch (err) {
         report.miss(part.label, err.message.split("\n")[0]);
@@ -829,6 +934,14 @@ async function auditShared(browser, cfg, url, report) {
   }
 }
 
+/** The pages of PAGES that `labels` (a tour) has not got: each one is a problem, as a page that does not load. */
+function absent(labels, report) {
+  for (const label of PAGES) if (!MOCK_ONLY.has(label) && !labels.includes(label)) report.miss(label, "the page tour has no page by this label");
+}
+
+// the configurations this process has audited, for contrast-summary.txt (browser_check calls run() per one)
+const ran = [];
+
 /**
  * @param {import("playwright").Page} page signed in, on the configuration's viewport and colour scheme
  * @param {{ name: string, viewport: { width: number, height: number }, colorScheme: string }} cfg
@@ -837,6 +950,10 @@ async function auditShared(browser, cfg, url, report) {
 async function run(page, cfg, ctx) {
   if (!ctx.pages) return;
   const report = new Report(cfg.name, gate());
+  absent(
+    ctx.pages.map(([label]) => label),
+    report,
+  );
   await auditPages(
     page,
     cfg,
@@ -845,10 +962,47 @@ async function run(page, cfg, ctx) {
   );
   const token = ctx.ids && ctx.ids.share && ctx.ids.share.sample && ctx.ids.share.sample.token;
   if (token) await auditShared(page.context().browser(), cfg, `${ctx.base}/s/${token}`, report);
+  else report.miss("shared-sample", "the tour made no share link for the sample");
   report.write(ctx.out);
-  summarise(ctx.out);
+  if (!ran.includes(cfg.name)) ran.push(cfg.name);
+  summarise(ctx.out, ran);
   for (const p of report.problems()) ctx.problems.push(`contrast.cjs@${cfg.name}: ${p}`);
   console.log(`contrast@${cfg.name}: ${report.summary()}; see contrast-${cfg.name}.txt`);
+}
+
+/**
+ * The gate's own logic on made-up results, so a change to it cannot quietly pass every page: a joint owner is
+ * gated by either package, a page that was not audited is a problem and a skipped optional part is not, and
+ * the summary reads this run's configurations only. Returns what is wrong ([] when nothing is). kit.cjs and
+ * the command line run it.
+ */
+function selfTest() {
+  const wrong = [];
+  const expect = (ok, msg) => ok || wrong.push(`contrast.cjs self-test: ${msg}`);
+  expect(gatedOwner("B+C", ["A", "B", "C"]) && gatedOwner("B+C", ["C"]) && !gatedOwner("B+C", ["A"]) && gatedOwner("A", gate("all")), "a joint owner B+C is not gated by B or C alone");
+  const failure = (owner) => ({ kind: "text", selector: "p.x", ratio: 3.1, need: 4.5, text: "x", owner, causes: [] });
+  const report = new Report("light-1280", gate("A,B,C"));
+  report.add("runs", [failure("B+C"), failure("C"), failure("?")]);
+  report.miss("admin-users", "Timeout");
+  report.skip("highlight-dialog", "its first control is not on transcript-rollback");
+  const found = report.problems();
+  expect(found.length === 3, `gate A,B,C: ${found.length} problem(s) from a B+C and a C failure, an unowned one and a page not audited (want 3)`);
+  expect(found.some((p) => p.startsWith("admin-users not audited")), "a page that was not audited is not a problem");
+  expect(!found.some((p) => p.includes("highlight-dialog")), "a skipped optional part is a problem");
+  const dir = fs.mkdtempSync(path.join(require("node:os").tmpdir(), "contrast-self-"));
+  try {
+    for (const [config, owner] of [["light-1280", "A"], ["dark-390", "B"]]) {
+      const r = new Report(config, ["A"]);
+      r.add("runs", [failure(owner)]);
+      r.write(dir);
+    }
+    summarise(dir, ["light-1280"]);
+    const summary = fs.readFileSync(path.join(dir, "contrast-summary.txt"), "utf8");
+    expect(/^contrast: 1 failing/.test(summary) && summary.includes("light-1280") && !summary.includes("dark-390"), "the summary folds in a report of another run");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+  return wrong;
 }
 
 // ------------------------------------------------------------------ command line: a mock build, no server
@@ -872,11 +1026,14 @@ async function main(argv) {
   const only = arg("only") ? new RegExp(arg("only")) : null;
   const names = (arg("configs") || CONFIGS.map((c) => c.name).join(",")).split(",");
   const gated = gate(arg("gate"));
+  const wrong = selfTest();
+  for (const w of wrong) console.log(`  PROBLEM ${w}`);
   const { chromium } = require("playwright");
   const server = await serve(dist);
   const base = `http://127.0.0.1:${server.address().port}`;
   const browser = await chromium.launch();
-  let problems = 0;
+  let problems = wrong.length;
+  const done = [];
   try {
     for (const cfg of CONFIGS.filter((c) => names.includes(c.name))) {
       const { name, ...options } = cfg;
@@ -884,12 +1041,14 @@ async function main(argv) {
       const page = await context.newPage();
       page.on("pageerror", (err) => console.log(`  ${name}: page error: ${err.message}`));
       const report = new Report(name, gated);
+      if (!only) absent(MOCK_PAGES.map(([label]) => label), report);
       const pages = MOCK_PAGES.filter(([label]) => !only || only.test(label)).map(([label, url, selector]) => [label, `${base}${url}`, selector]);
       await auditPages(page, cfg, pages, report);
       if (!only || only.test("shared-sample")) await auditShared(browser, cfg, `${base}${MOCK_SHARED}`, report);
       await context.close();
       report.write(out);
-      summarise(out);
+      done.push(name);
+      summarise(out, done);
       const found = report.problems();
       problems += found.length;
       console.log(`contrast@${name}: ${report.summary()}`);
@@ -899,7 +1058,7 @@ async function main(argv) {
     await browser.close();
     await new Promise((resolve) => server.close(resolve));
   }
-  console.log(`reports in ${out} (contrast-summary.txt: every configuration, by owner)`);
+  console.log(`reports in ${out} (contrast-summary.txt: this run's configurations, by owner)`);
   return problems ? 1 : 0;
 }
 
@@ -913,4 +1072,4 @@ if (require.main === module) {
   );
 }
 
-module.exports = { run, audit, lines, why, ownerOf, gate, sourceIndex, PAGES, OPENED, MOCK_PAGES };
+module.exports = { run, audit, lines, why, ownerOf, gate, gatedOwner, Report, summarise, selfTest, sourceIndex, PAGES, OPENED, MOCK_PAGES };
