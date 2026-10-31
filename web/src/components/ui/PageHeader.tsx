@@ -27,10 +27,13 @@ export function Crumbs({ items, className }: { items: Crumb[]; className?: strin
 }
 
 /**
- * The top of a page: crumbs, the h1 with its inline badges and a muted meta line on the left; the pin toggle,
- * at most two actions and an overflow menu on the right; an optional tabs row below.
+ * The top of a page: crumbs; the title row, with the h1 and its inline badges on the left and the pin toggle,
+ * at most two actions and an overflow menu on the right of the same row (they wrap under the title when the
+ * row is too narrow for both); a muted meta line under it; an optional tabs row below. The source order (and
+ * so the reading and focus order) is title, meta line, actions on every width; on phones the actions come
+ * after the meta line too, unless the header is `compact`.
  */
-export function PageHeader({ crumbs, title, badges, pin, actions, overflow, meta, tabs, className }: {
+export function PageHeader({ crumbs, title, badges, pin, actions, overflow, meta, tabs, compact = false, className }: {
   crumbs?: Crumb[];
   title: ReactNode;
   /** Inline after the title. */
@@ -44,35 +47,39 @@ export function PageHeader({ crumbs, title, badges, pin, actions, overflow, meta
   /** Items of the meta line, joined with " · ". */
   meta?: ReactNode[];
   tabs?: ReactNode;
+  /** One short action (Export, New project…): on phones it stays on the title's row, above the meta line. */
+  compact?: boolean;
   className?: string;
 }) {
   const items = (meta ?? []).filter((m) => m !== null && m !== undefined && m !== false && m !== "");
   return (
-    <header className={cx("page-head", "page-header", className)}>
+    <header className={cx("page-head", "page-header", compact && "page-header-compact", className)}>
       <div className="page-header-main">
         {crumbs?.length ? <Crumbs items={crumbs} /> : null}
-        <h1>
-          {title}
-          {badges}
-        </h1>
-        {items.length ? (
-          <p className="page-header-meta small muted">
-            {items.map((m, i) => (
-              <Fragment key={i}>
-                {i ? " · " : null}
-                {m}
-              </Fragment>
-            ))}
-          </p>
-        ) : null}
-      </div>
-      {pin || actions || overflow ? (
-        <div className="head-actions">
-          {pin}
-          {actions}
-          {overflow}
+        <div className="page-header-title">
+          <h1>
+            {title}
+            {badges}
+          </h1>
+          {items.length ? (
+            <p className="page-header-meta small muted">
+              {items.map((m, i) => (
+                <Fragment key={i}>
+                  {i ? " · " : null}
+                  {m}
+                </Fragment>
+              ))}
+            </p>
+          ) : null}
+          {pin || actions || overflow ? (
+            <div className="head-actions">
+              {pin}
+              {actions}
+              {overflow}
+            </div>
+          ) : null}
         </div>
-      ) : null}
+      </div>
       {tabs ? <div className="page-header-tabs">{tabs}</div> : null}
     </header>
   );

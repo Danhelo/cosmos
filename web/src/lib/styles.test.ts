@@ -237,7 +237,8 @@ function scan() {
         if (/^border(-[a-z]+)*-radius$/.test(d.prop) && parts(value).some((p) => !/^(0|50%|var\(--r-[a-z0-9]+\)|inherit|\/)$/.test(p))) bump(counts, "border-radius not a --r-* token", name);
         if (/^(padding|margin)(-[a-z]+)*$|^(row-|column-)?gap$/.test(d.prop) && parts(value).some((p) => !isSpacingToken(p) && p !== "inherit")) bump(counts, "spacing not a --s-* token (warning)", name);
         if (d.prop === "filter" && value.includes("brightness(")) bump(counts, "filter: brightness", name);
-        if (d.prop === "opacity" && /:disabled|\[disabled\]/.test(d.prelude)) bump(counts, "opacity on :disabled", name);
+        // a fade on a disabled control; `opacity: 1` undoes the browser's own (a disabled select's) and is fine
+        if (d.prop === "opacity" && value !== "1" && /:disabled|\[disabled\]/.test(d.prelude)) bump(counts, "opacity on :disabled", name);
       }
       if (rule.prelude.includes("::backdrop")) bump(counts, "::backdrop rules (one allowed)", name);
     }

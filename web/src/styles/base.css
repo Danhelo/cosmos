@@ -154,12 +154,15 @@ textarea:focus-visible {
   outline-offset: -1px;
   border-color: var(--focus);
 }
+/* disabled: the tokens alone (--fg-muted on --surface-2, 4.96:1 light, 5.5 dark); opacity 1 undoes the
+   browser's own fade of a disabled select (Chromium's 0.7, which takes its text under 3:1) */
 input:disabled,
 select:disabled,
 textarea:disabled {
   background: var(--surface-2);
   border-color: var(--border-strong);
   color: var(--fg-muted);
+  opacity: 1;
   cursor: not-allowed;
 }
 input[type="checkbox"],

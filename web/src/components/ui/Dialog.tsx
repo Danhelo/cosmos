@@ -115,13 +115,21 @@ export type ConfirmOptions = {
   typeToConfirm?: string;
 };
 
-/** A confirmation before a destructive action: the consequence, Cancel, and a danger primary. */
+/**
+ * A confirmation before a destructive action: the consequence, Cancel, and a danger primary. With
+ * `typeToConfirm` focus starts in the field to type in, and Enter there confirms once the name matches.
+ */
 export function ConfirmDialog({ open, onCancel, onConfirm, busy = false, title, body, confirmLabel = "Confirm", danger = true, typeToConfirm }: ConfirmOptions & { open: boolean; onCancel: () => void; onConfirm: () => void; busy?: boolean }) {
   const [typed, setTyped] = useState("");
   const inputId = useId();
+  const input = useRef<HTMLInputElement>(null);
   useEffect(() => {
     if (!open) setTyped("");
   }, [open]);
+  // after showModal (a layout effect), which focuses the first control (Close)
+  useEffect(() => {
+    if (open && typeToConfirm) input.current?.focus();
+  }, [open, typeToConfirm]);
   const ready = !typeToConfirm || typed.trim() === typeToConfirm;
   return (
     <Dialog
@@ -142,12 +150,18 @@ export function ConfirmDialog({ open, onCancel, onConfirm, busy = false, title, 
     >
       {body}
       {typeToConfirm ? (
-        <div className="field">
+        <form
+          className="field"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (ready && !busy) onConfirm();
+          }}
+        >
           <label className="field-label" htmlFor={inputId}>
             Type <span className="mono">{typeToConfirm}</span> to confirm
           </label>
-          <input id={inputId} type="text" autoComplete="off" value={typed} onChange={(e) => setTyped(e.target.value)} />
-        </div>
+          <input ref={input} id={inputId} type="text" autoComplete="off" spellCheck={false} value={typed} onChange={(e) => setTyped(e.target.value)} />
+        </form>
       ) : null}
     </Dialog>
   );

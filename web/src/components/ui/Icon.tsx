@@ -46,7 +46,8 @@ export type IconName =
   | "menu"
   | "trash"
   | "clock"
-  | "info";
+  | "info"
+  | "log-out";
 
 /** A filled dot (for the dots of "more", "help" and the like): no stroke. */
 const Dot = ({ x, y, r = 1 }: { x: number; y: number; r?: number }) => <circle cx={x} cy={y} r={r} fill="currentColor" stroke="none" />;
@@ -196,6 +197,7 @@ const PATHS: Record<IconName, ReactNode> = {
       <Dot x={8} y={5} r={0.95} />
     </>
   ),
+  "log-out": <path d="M6.25 13.25h-2.5a1 1 0 0 1-1-1v-8.5a1 1 0 0 1 1-1h2.5M10.25 10.75L13 8l-2.75-2.75M13 8H6.5" />,
 };
 
 export const ICON_NAMES = Object.keys(PATHS) as IconName[];

@@ -3,7 +3,7 @@ import { useLocation } from "react-router-dom";
 import type { BranchStatus as BranchStatusValue, RunStatus, TagColor } from "../api";
 import { BranchStatus, BranchStatusBadge, CountBadge, Counts, MetaBadge, OutcomeBadge, RunStatusBadge } from "../components/Badges";
 import { Command } from "../components/Command";
-import { CopyButton } from "../components/CopyButton";
+import { CopyButton, copyFailed } from "../components/CopyButton";
 import { ConclusionBadge, HealthBadge, HealthBar, HealthCounts, HealthGlyph } from "../components/Health";
 import { Pager } from "../components/Pager";
 import { ProjectAvatar, RequestStatusBadge, RoleBadge, UsageBar } from "../components/Projects";
@@ -444,6 +444,7 @@ function Kit() {
             { to: "/", label: "Home", group: "Dev", end: true },
             { to: "/settings/notifications", label: "Notifications", group: "Account" },
             { to: "/settings/tokens", label: "API tokens", group: "Account", count: 2 },
+            { to: "/admin/projects", label: "Projects & requests", group: "Site admin", count: 3, alert: true },
           ]}
         />
       </Section>
@@ -572,28 +573,30 @@ function Kit() {
             </tbody>
           </table>
         </Panel>
-        <Panel title="Dense table" flush>
-          <table className="table table-dense">
-            <thead>
-              <tr>
-                <th>Scenario</th>
-                <th className="num">Samples</th>
-                <th className="num">Dirty</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <td className="mono">release_team</td>
-                <td className="num">12</td>
-                <td className="num">1</td>
-              </tr>
-              <tr>
-                <td className="mono">codename_vote</td>
-                <td className="num">6</td>
-                <td className="num">0</td>
-              </tr>
-            </tbody>
-          </table>
+        <Panel title="Dense table" meta="in a scroll box" flush className="devkit-flush-table">
+          <div className="table-wrap">
+            <table className="table table-dense">
+              <thead>
+                <tr>
+                  <th>Scenario</th>
+                  <th className="num">Samples</th>
+                  <th className="num">Dirty</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td className="mono">release_team</td>
+                  <td className="num">12</td>
+                  <td className="num">1</td>
+                </tr>
+                <tr>
+                  <td className="mono">codename_vote</td>
+                  <td className="num">6</td>
+                  <td className="num">0</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
         </Panel>
         <Card to="/dev/kit">
           <strong>Card</strong> <span className="muted">a whole-card link: hover it</span>
@@ -628,6 +631,14 @@ function Kit() {
           <Field label="Note">{(id) => <Textarea id={id} rows={3} defaultValue="A longer text." />}</Field>
           <Field label="Disabled" hint="Set by the server.">
             {(id, describedBy) => <Input id={id} aria-describedby={describedBy} disabled defaultValue="read only" />}
+          </Field>
+          <Field label="Disabled select" hint="Your own role: another admin changes it.">
+            {(id, describedBy) => (
+              <Select id={id} aria-describedby={describedBy} disabled defaultValue="admin">
+                <option value="admin">site admin</option>
+                <option value="member">member</option>
+              </Select>
+            )}
           </Field>
           <div className="devkit-row">
             <Input size="sm" aria-label="Small input" placeholder="sm 26" />
@@ -668,6 +679,9 @@ function Kit() {
             useConfirm
           </Button>
           <Button onClick={() => toast({ message: "Saved as “regressions”", action: { label: "Undo", onClick: () => undefined } })}>Toast</Button>
+          <Button onClick={() => toast({ message: "Rules saved", tone: "ok" })}>Saved note</Button>
+          <Button onClick={() => toast({ message: "Couldn't copy: the browser blocked the clipboard", tone: "danger" })}>Failure note</Button>
+          <Button onClick={() => toast(copyFailed("https://cosmos.test/samples/101#msg-4"))}>Copy refused</Button>
         </div>
         <Dialog
           open={dialog === "dialog" || dialog === "error"}
@@ -706,6 +720,12 @@ function Kit() {
           <Field label="Note" hint="Members only.">
             {(id, describedBy) => <Input id={id} aria-describedby={describedBy} placeholder="For the Thursday sync" />}
           </Field>
+          <p className="devkit-row">
+            <Button size="sm" icon="copy" onClick={() => toast({ message: "Link copied", tone: "ok" })}>
+              Copy link
+            </Button>
+            <span className="small muted">A toast from inside a dialog shows above its backdrop.</span>
+          </p>
         </Dialog>
         <Sheet open={dialog === "sheet"} onClose={() => setDialog(null)} title="Notes and details">
           <p>A sheet holds a phone's secondary panels. It is a dialog at the bottom of the screen.</p>
@@ -768,6 +788,9 @@ function Kit() {
 
       <Section title="Crumbs, Avatar, brand, Kbd, Pager" note="the brand mark at the top bar's size and the welcome page's (HomePage)">
         <Crumbs items={[{ label: "orbit", to: "/" }, { label: "Runs", to: "/" }, { label: "release_pressure + mfa_rumor" }, { label: "release_team / l1 / e1" }]} />
+        <div className="devkit-compact-head">
+          <PageHeader compact title="Runs" meta={["12 total", "compact: one short action stays on the title's row on phones"]} actions={<Button icon="arrow-down">Export</Button>} />
+        </div>
         <div className="devkit-row">
           <Avatar kind="user" login="ada" />
           <Avatar kind="user" login="ada" size={28} />

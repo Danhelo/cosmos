@@ -22,6 +22,11 @@
     margin: 0 calc(-1 * var(--s-12));
   }
 }
+/* a flush panel has no padding to bleed into: its table sits edge to edge, under the title row's hairline */
+.panel.panel-flush .table-wrap {
+  margin: 0;
+  border-top: 0;
+}
 .table {
   width: 100%;
   border-collapse: collapse;
@@ -104,10 +109,10 @@
   font-weight: 600;
   color: var(--fg);
 }
-/* a pinned run */
+/* a pinned run: a mark that means something, so text contrast (--accent itself is 3.6:1 in dark) */
 .pin {
   margin-right: var(--s-4);
-  color: var(--accent);
+  color: var(--accent-fg);
   font-size: var(--text-11);
   vertical-align: 1px;
 }
