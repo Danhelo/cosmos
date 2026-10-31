@@ -301,12 +301,20 @@ function selectorsOf(css) {
  * the background around them; graphics are the health and toast icons, health bar segments, status, chip and
  * tag dots. `root` limits it to one part of the page. Each failure's `causes` are the rules that decide it
  * (colour, opacity, background, edge) with their stylesheet and owner; `owner` is the package to fix it: the
- * page's (B or C) when one of its rules takes part, else A's.
+ * page's (B or C) when one of its rules takes part, else A's. Animations still running are finished first.
  */
 async function audit(page, root = "body") {
   const index = sourceIndex();
   return page.evaluate(
     ({ root, index, owned }) => {
+      // the final look: a fade or a slide still running (a toast coming in, a dialog opening) is finished first
+      for (const a of document.getAnimations()) {
+        try {
+          if (a.playState === "running" && Number.isFinite(a.effect.getComputedTiming().endTime)) a.finish();
+        } catch {
+          // an animation that cannot finish stays as it is
+        }
+      }
       // ---- colour arithmetic
       const parse = (value) => {
         let m = value.match(/^rgba?\(([^)]*)\)$/);
