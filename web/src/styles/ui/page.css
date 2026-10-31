@@ -33,8 +33,11 @@
 
 /* crumbs, then the title row (h1 20/600 and inline badges at the left; a pin, at most two actions and an
    overflow menu at the right, centred on the title's first line), a muted meta line, and an optional row of
-   tabs. A title too long to share its row pushes the actions onto a row of their own, at the right (at the
-   left on phones), so the title is never squeezed. */
+   tabs. A title too long to share its row pushes the actions onto a row of their own, at the right, so the
+   title is never squeezed. The source order is title, meta line, actions (the reading and focus order on every
+   width); the title's flex box draws the actions on the title's row and the meta line under it. On phones the
+   meta line comes right under the title and the actions after it, from the left (beside the title when there
+   is no meta line and they fit, or when the header is compact: one short action). */
 .page-head {
   display: flex;
   align-items: flex-end;
@@ -58,9 +61,16 @@
   min-width: 0;
 }
 .page-header-title > .head-actions {
+  order: 1;
   flex: none;
   max-width: 100%;
   margin-left: auto;
+}
+.page-header-title > .page-header-meta {
+  order: 2;
+  flex-basis: 100%;
+  min-width: 0;
+  margin: calc(var(--s-4) - var(--s-8)) 0 0; /* 4px under the row above, not the row gap */
 }
 @media (max-width: 720px) {
   /* beside a short title at the right; on a row of their own from the left (space-between puts a line's
@@ -69,7 +79,17 @@
     justify-content: space-between;
   }
   .page-header-title > .head-actions {
+    order: 0;
     margin-left: 0;
+  }
+  .page-header-title > .page-header-meta {
+    order: 0;
+  }
+  .page-header-compact .page-header-title > .head-actions {
+    order: 1;
+  }
+  .page-header-compact .page-header-title > .page-header-meta {
+    order: 2;
   }
 }
 .page-head h1 {
@@ -91,7 +111,6 @@
   margin: var(--s-4) 0 0;
 }
 .page-header-meta {
-  margin: var(--s-4) 0 0;
   font-size: var(--text-13);
   line-height: var(--lh-13);
 }
