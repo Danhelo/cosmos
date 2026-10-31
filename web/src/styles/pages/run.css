@@ -76,6 +76,22 @@
 .grid-legend .legend-fail {
   color: var(--danger-fg);
 }
+/* Colour by ops: a swatch of each edge */
+.legend-edge {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  vertical-align: -2px;
+  border: 2px solid var(--border);
+  border-radius: var(--r-3);
+  background: var(--surface-2);
+}
+.legend-edge-rejected {
+  border-color: var(--op-rejected);
+}
+.legend-edge-applied {
+  border-color: var(--op-applied);
+}
 .health-chips {
   display: inline-flex;
   flex-wrap: wrap;
@@ -143,9 +159,10 @@ a.sample-chip:hover {
   color: var(--danger-fg);
   font-weight: 600;
 }
+/* the stop reason is a fact: the glyph and the edge carry its level */
 .chip-limit {
-  color: var(--notice-fg);
-  font-weight: 600;
+  color: var(--fg-2);
+  font-weight: 500;
 }
 .sample-chip.chip-notice,
 .sample-limit {
@@ -155,18 +172,19 @@ a.sample-chip:hover {
 .sample-error {
   border-color: color-mix(in srgb, var(--health-dirty) 60%, var(--border));
 }
-/* coloured by score: a pass or fail glyph and edge; a graded score shows its value */
+/* coloured by score: a bare check or cross and a bar under the chip (the octagon, the ring and the edge stay
+   health's); a graded score shows its value */
 .chip-score {
   display: inline-flex;
 }
 .chip-score-pass {
-  border-color: var(--ok-solid);
+  box-shadow: inset 0 -2px 0 var(--ok-solid);
 }
 .chip-score-pass .chip-score {
   color: var(--ok-fg);
 }
 .chip-score-fail {
-  border-color: var(--danger-solid);
+  box-shadow: inset 0 -2px 0 var(--danger-solid);
 }
 .chip-score-fail .chip-score {
   color: var(--danger-fg);
@@ -175,12 +193,12 @@ a.sample-chip:hover {
   font-weight: 600;
   color: var(--fg);
 }
-/* coloured by ops: the edge of rejected ops, else of applied ones */
+/* coloured by ops: the edge of rejected ops, else of applied ones (the op outcome colours) */
 .chip-ops-rejected {
-  border-color: var(--notice-solid);
+  border-color: var(--op-rejected);
 }
 .chip-ops-applied {
-  border-color: var(--info-solid);
+  border-color: var(--op-applied);
 }
 .grid-colour {
   display: inline-flex;
@@ -203,6 +221,19 @@ a.sample-chip:hover {
   }
   .grid-table td {
     min-width: 0;
+  }
+  /* a chip fits its cell: no dots between its parts, and it wraps (between parts) before the grid scrolls */
+  .sample-chip {
+    flex-wrap: wrap;
+    column-gap: var(--s-6);
+    row-gap: 0;
+    padding: 0 var(--s-6);
+  }
+  .sample-chip > * {
+    white-space: nowrap;
+  }
+  .chip-sep {
+    display: none;
   }
   .grid-table th[scope="row"] {
     white-space: normal;
@@ -294,6 +325,8 @@ a.sample-chip:hover {
 .health-panel {
   margin-bottom: var(--s-24);
   box-shadow: inset 3px 0 0 var(--level-edge, var(--border));
+  /* `#health` (a CI check's details) lands below the sticky top bar */
+  scroll-margin-top: calc(var(--topbar-h) + var(--s-16));
 }
 .health-panel-clean {
   --level-edge: var(--health-clean);

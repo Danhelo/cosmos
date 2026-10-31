@@ -36,8 +36,9 @@ function facetValues(key: (typeof FACETS)[number]["key"], counts: Record<string,
   return entries.map(([value, count]) => ({ value, count, label: key === "op" ? <span className="mono">{value}</span> : facetLabel(key, value) }));
 }
 
-/** The interventions as a table (cards on phones): where each happened, the op, its outcome, who and why. */
-export function AuditTable({ rows }: { rows: AuditRow[] }) {
+/** The interventions as a table (cards on phones): where each happened (the run by its name, unless the table
+ * is the run's own: `hideRun`), the op, its outcome, who and why. */
+export function AuditTable({ rows, hideRun = false }: { rows: AuditRow[]; hideRun?: boolean }) {
   const navigate = useNavigate();
   return (
     <div className="table-wrap">
@@ -61,8 +62,18 @@ export function AuditTable({ rows }: { rows: AuditRow[] }) {
                     <Link to={href} className="mono small">
                       {row.scenario}/{row.condition}/e{row.epoch}
                     </Link>
-                    <span className="muted small mono audit-where">
-                      {row.run_slug} · {row.branch_key} · r{row.revision}
+                    <span className="muted small audit-where">
+                      {hideRun ? null : (
+                        <>
+                          <span className="audit-run" title={`Run ${row.run_slug}`}>
+                            {row.run_name ?? <span className="mono">{row.run_slug}</span>}
+                          </span>
+                          {" · "}
+                        </>
+                      )}
+                      <span className="mono">
+                        {row.branch_key} · r{row.revision}
+                      </span>
                     </span>
                   </span>
                 </td>
@@ -140,10 +151,10 @@ export function InterventionsPage() {
       ))}
     </Select>
   );
+  // three inline controls beside the query (the pull request is under More filters), so the row fits at 1280
   const controls = (
     <>
       <RunCombobox runs={runs} value={filters.run} onCommit={(run) => set({ run }, true)} />
-      {prSelect}
       <CellSelect label="Scenario" any="All scenarios" options={cellOptions(runs, "scenarios", filters.scenario)} value={filters.scenario} onChange={(scenario) => set({ scenario })} />
       <CellSelect label="Condition" any="All conditions" options={cellOptions(runs, "conditions", filters.condition)} value={filters.condition} onChange={(condition) => set({ condition })} />
     </>
@@ -162,6 +173,7 @@ export function InterventionsPage() {
   ));
   const more = (
     <>
+      {prSelect}
       <DebouncedInput type="text" aria-label="Commit" placeholder="Commit sha…" value={filters.sha ?? ""} onCommit={(sha) => set({ sha: sha.trim() || undefined }, true)} className="filter-small" />
       <Checkbox label="Include replayed" checked={filters.include_replayed === "true"} onChange={(e) => set({ include_replayed: e.target.checked ? "true" : undefined })} />
       {phone ? rail : null}
@@ -177,7 +189,7 @@ export function InterventionsPage() {
     ...(filters.include_replayed ? [{ key: "include_replayed", label: "with replayed", onRemove: () => set({ include_replayed: undefined }) }] : []),
   ];
   const filtering = active.length > 0 || Boolean(filters.q);
-  const moreCount = [filters.sha, filters.include_replayed, ...(phone ? FACETS.map((f) => filters[f.key]) : [])].filter(Boolean).length;
+  const moreCount = [pr, filters.sha, filters.include_replayed, ...(phone ? FACETS.map((f) => filters[f.key]) : [])].filter(Boolean).length;
 
   return (
     <div className="page page-split page-rail">

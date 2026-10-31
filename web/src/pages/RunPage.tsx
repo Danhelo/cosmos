@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api, ApiError, type Finding, type GridSettings, type HealthLevel, type RunDetail, type RunLayout, type RunSummary, type SampleSummary } from "../api";
 import { Counts, RunStatusBadge } from "../components/Badges";
+import { useCloseThen } from "../components/closing";
 import { Comments } from "../components/Comments";
 import { HealthBadge, HealthIcon } from "../components/Health";
 import { ReproduceDialog } from "../components/Reproduce";
@@ -31,7 +32,8 @@ const CHIP_LEVELS: readonly HealthLevel[] = ["dirty", "notice", "clean"];
 /** One sample in a grid cell. ma-auto-evals cells hold epochs (with branches and ops); any other run's
  * cells hold a task's samples, named by their id. On a project's own grid a chip also names the scenario
  * or condition the axes do not show. Coloured by health, a chip that is not clean carries its level's glyph
- * and edge; by score, a pass or fail glyph (or the graded value) and its edge; by ops, the edge of its
+ * and edge (an error or a limit has its edge without health too); by score, a bare check or cross and a bar
+ * under the chip (or the graded value), so a fail never looks like a dirty sample; by ops, the edge of its
  * rejected or applied ops. */
 function SampleChip({ s, generic, epochs, names, pick, queue, colour }: { s: SampleSummary; generic: boolean; epochs: boolean; names: string[]; pick?: Pick; queue: HealthLevel | null; colour: GridColour | null }) {
   const level = s.health?.level;
@@ -42,7 +44,9 @@ function SampleChip({ s, generic, epochs, names, pick, queue, colour }: { s: Sam
   const byHealth = colour === "health" && level && level !== "clean";
   const mark = colour === "score" ? scoreMark(s.score) : null;
   const ops = colour === "ops" ? opsTone(s.interventions) : null;
-  const classes = `sample-chip num${s.error ? " sample-error" : ""}${s.limit_hit ? " sample-limit" : ""}${byHealth ? ` chip-${level}` : ""}${mark ? ` chip-score-${mark.kind}` : ""}${ops ? ` chip-ops-${ops}` : ""}`;
+  // an error's or a limit's edge is health's: coloured by score or ops, the edge means that instead
+  const edges = colour === "health" || colour === null;
+  const classes = `sample-chip num${s.error && edges ? " sample-error" : ""}${s.limit_hit && edges ? " sample-limit" : ""}${byHealth ? ` chip-${level}` : ""}${mark ? ` chip-score-${mark.kind}` : ""}${ops ? ` chip-ops-${ops}` : ""}`;
   const sep = (
     <span className="chip-sep" aria-hidden="true">
       ·
@@ -63,7 +67,7 @@ function SampleChip({ s, generic, epochs, names, pick, queue, colour }: { s: Sam
           </span>
         ) : (
           <span className="chip-score">
-            <Icon name={mark.kind === "pass" ? "circle-check" : "octagon-x"} size={14} />
+            <Icon name={mark.kind === "pass" ? "check" : "x"} size={14} />
             <span className="sr-only">{mark.text}</span>
           </span>
         )
@@ -228,9 +232,9 @@ function RunInterventions({ run }: { run: RunDetail }) {
       {({ items, total }) =>
         items.length ? (
           <>
-            <AuditTable rows={items} />
+            <AuditTable rows={items} hideRun />
             <p className="small muted tab-foot">
-              {total > items.length ? `${items.length} of ${total}. ` : null}
+              {total > items.length ? `${items.length} of ${plural(total, "intervention")}. ` : `${plural(total, "intervention")}. `}
               <Link to={all}>Filter them on the Interventions page ›</Link>
             </p>
           </>
@@ -330,7 +334,7 @@ function CompareMenu({ href, canPick, onPick }: { href: string; canPick: boolean
     ...(canPick ? [{ label: "Two samples of this run…", icon: "swap" as const, onSelect: onPick }] : []),
   ];
   return (
-    <Popover label="Compare…" className="run-compare-menu" panelClassName="run-compare-panel" menu title="Compare this run with its baseline, or two of its samples">
+    <Popover label="Compare…" className="run-compare-menu" panelClassName="overflow-menu-panel run-compare-panel" menu title="Compare this run with its baseline, or two of its samples">
       {(close) => <Menu items={items} onClose={close} label="Compare" />}
     </Popover>
   );
@@ -384,10 +388,12 @@ function HealthChips({ value, counts, onChange }: { value: HealthLevel | null; c
   );
 }
 
-/** The manifest the upload carried, as JSON (from the header's "⋯"). */
+/** The manifest the upload carried, as JSON (from the header's "⋯"). It closes before it unmounts, so focus goes
+ * back to the "⋯" button. */
 function ManifestDialog({ manifest, onClose }: { manifest: Record<string, unknown>; onClose: () => void }) {
+  const { open, close } = useCloseThen(onClose);
   return (
-    <Dialog open onClose={onClose} title="Upload manifest" subtitle="What cosmos upload recorded about this run" icon="info" size={680} className="manifest-dialog">
+    <Dialog open={open} onClose={() => close()} title="Upload manifest" subtitle="What cosmos upload recorded about this run" icon="info" size={680} className="manifest-dialog">
       <pre className="code manifest-code" tabIndex={0}>
         {pretty(manifest)}
       </pre>
@@ -602,10 +608,12 @@ function RunBody({ run, reload }: { run: RunDetail; reload: () => void }) {
                         <span className="grid-legend small muted">
                           {colour === "score" ? (
                             <>
-                              Score: <Icon name="circle-check" size={14} className="legend-pass" /> pass · <Icon name="octagon-x" size={14} className="legend-fail" /> fail · otherwise its value
+                              Score: <Icon name="check" size={14} className="legend-pass" /> pass · <Icon name="x" size={14} className="legend-fail" /> fail · otherwise its value
                             </>
                           ) : colour === "ops" ? (
-                            "Ops: an edge for rejected or applied ops"
+                            <>
+                              Ops: <span className="legend-edge legend-edge-rejected" aria-hidden="true" /> a rejected op · <span className="legend-edge legend-edge-applied" aria-hidden="true" /> applied only · counts applied/rejected
+                            </>
                           ) : !axes.custom && (run.layout ?? "mae") === "mae" ? (
                             "Each cell: epoch · branches · ops applied/rejected"
                           ) : (
