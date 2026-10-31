@@ -108,6 +108,8 @@ describe("what waits for a site admin", () => {
     expect(items.map((i) => i.to)).toEqual(["/admin", "/admin/users", "/admin/projects", "/admin/feedback", "/admin/server", "/github/setup"]);
     expect(items.find((i) => i.to === "/admin/projects")?.count).toBe(2);
     expect(items.find((i) => i.to === "/admin/feedback")?.count).toBeUndefined();
+    expect(items.find((i) => i.to === "/admin/projects")?.alert).toBe(true);
+    expect(items.find((i) => i.to === "/admin/feedback")?.also).toBeUndefined();
     expect(items[0]?.end).toBe(true);
   });
 });

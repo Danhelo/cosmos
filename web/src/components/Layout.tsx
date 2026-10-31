@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type FocusEvent, type FormEvent, type KeyboardEvent, type RefObject } from "react";
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { api, type Me } from "../api";
-import { useMe, useMediaQuery } from "../hooks";
+import { useMe } from "../hooks";
 import { isSiteAdmin, projectPath } from "../lib/projects";
 import { knownProject, subscribeScope } from "../lib/scope";
 import { adminAttention, attentionText, isFocusedPage, shellScope } from "../lib/shell";
@@ -11,7 +11,7 @@ import { Bell } from "./Bell";
 import { FeedbackProvider, useOpenFeedback } from "./Feedback";
 import { ProjectAvatar, RoleBadge } from "./Projects";
 import { openShortcutHelp, ShortcutsProvider, useShortcuts } from "./Shortcuts";
-import { Badge, cx, Icon, Menu, Popover, ToastProvider, type IconName, type MenuEntry, type MenuRadios } from "./ui";
+import { Badge, cx, Icon, Menu, Popover, ToastProvider, usePhone, type IconName, type MenuEntry, type MenuRadios } from "./ui";
 
 const THEME_LABEL: Record<ThemeChoice, string> = { system: "Auto", light: "Light", dark: "Dark" };
 const THEME_ICON: Record<ThemeChoice, IconName> = { system: "monitor", light: "sun", dark: "moon" };
@@ -359,7 +359,7 @@ function UserMenu({ me, phone = false, focused = false }: { me: Me; phone?: bool
     // Not /auth/login: with GitHub OAuth an authorized app would sign the user straight back in.
     window.location.assign(MOCK ? "/" : "/auth/signed-out");
   };
-  const signOut: MenuEntry = { label: "Sign out", onSelect: () => void logout() };
+  const signOut: MenuEntry = { label: "Sign out", icon: "log-out", onSelect: () => void logout() };
   const items: MenuEntry[] = focused
     ? [signOut]
     : [
@@ -453,7 +453,7 @@ export function Layout() {
   const { project, pending } = shellScope(pathname, me, known);
   const onSearch = /^\/p\/[^/]+\/search$/.test(pathname);
   const focused = isFocusedPage(pathname, me);
-  const phone = useMediaQuery("(max-width: 720px)");
+  const phone = usePhone();
   return (
     // toasts ("Saved", "Copied", "Token created", deletes) and the shared confirmation behind useConfirm()
     <ToastProvider>

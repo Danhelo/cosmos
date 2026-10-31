@@ -386,6 +386,7 @@ function CompareBody({ cmp, base, onBase, changedOnly, onChangedOnly }: { cmp: C
   return (
     <>
       <PageHeader
+        compact
         crumbs={[...compareCrumbs(head, projectName(me, head.project)), { label: "Compare runs" }]}
         title="Compare runs"
         meta={[<>The health and the cell values of {runTitle(head)} against a baseline run</>]}

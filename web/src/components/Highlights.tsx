@@ -12,7 +12,7 @@ import { hasRole, roleIn } from "../lib/projects";
 import { useCloseThen } from "./closing";
 import { errorMessage } from "./Forms";
 import { AuthorChip } from "./MessageCard";
-import { Badge, Button, Dialog } from "./ui";
+import { Badge, Button, Dialog, useConfirm, useToast } from "./ui";
 
 /** A marker pen: the highlight icon wherever highlights are offered. */
 export function HighlighterIcon({ size = 14 }: { size?: number }) {
@@ -195,6 +195,8 @@ export function HighlightCard({ item, vocabulary, onOpen, onEdit, onChanged, com
   const role = roleIn(me, item.project);
   const mine = !!me && (item.author.kind === "user" ? item.author.login : item.author.owner) === me.login;
   const canEdit = mine || hasRole(role, "admin");
+  const confirm = useConfirm();
+  const toast = useToast();
   const act = async (action: () => Promise<unknown>) => {
     setBusy(true);
     setError(undefined);
@@ -207,8 +209,12 @@ export function HighlightCard({ item, vocabulary, onOpen, onEdit, onChanged, com
       setBusy(false);
     }
   };
-  const remove = () => {
-    if (window.confirm("Delete this highlight? It leaves the board and the exports.")) void act(() => api.deleteHighlight(item.id));
+  const remove = async () => {
+    const ok = await confirm({ title: "Delete this highlight?", body: "It leaves the board and the exports.", confirmLabel: "Delete" });
+    if (ok) await act(async () => {
+      await api.deleteHighlight(item.id);
+      toast("Highlight deleted");
+    });
   };
   const color = item.tags.length ? tagColor(item.tags[0]!, vocabulary) : "gray";
   const href = highlightHref(item);

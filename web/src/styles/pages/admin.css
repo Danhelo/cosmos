@@ -84,11 +84,6 @@
 
 /* ------------------------------------------------------------------ users */
 
-/* the users table fills its flush panel (the generic panel rule pulls a table out by the panel's padding) */
-.admin-users > .table-wrap {
-  margin: 0;
-  border: 0;
-}
 .users-table .person {
   display: inline-flex;
   align-items: center;

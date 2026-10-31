@@ -210,7 +210,7 @@ export function HighlightsPage() {
       ) : null}
       <section className="content" aria-labelledby="board-heading">
         {/* as Runs and Interventions: no crumbs (the switcher names the project), the count on the meta line */}
-        <PageHeader title={<span id="board-heading">Highlights</span>} meta={board.data ? [plural(board.data.total, "highlight")] : undefined} actions={<ExportMenu query={query} total={board.data?.total ?? 0} />} />
+        <PageHeader compact title={<span id="board-heading">Highlights</span>} meta={board.data ? [plural(board.data.total, "highlight")] : undefined} actions={<ExportMenu query={query} total={board.data?.total ?? 0} />} />
         {phone ? (
           <>
             <FilterBar label="Filter highlights" query={search} controls={facetsPanel} count={filterCount} onClear={filterCount ? clear : undefined} />

@@ -87,6 +87,8 @@ export interface Section {
   group?: string;
   end?: boolean;
   also?: string[];
+  /** The count waits on someone's action (a solid accent count). */
+  alert?: boolean;
 }
 
 /** The account shell (`/settings/*`). Connecting an app is a step of Connected apps, so it keeps that item. */
@@ -102,9 +104,10 @@ export function adminSections(attention: Attention): Section[] {
   return [
     { to: "/admin", label: "Overview", end: true },
     { to: "/admin/users", label: "Users" },
-    { to: "/admin/projects", label: "Projects & requests", count: attention.requests || undefined },
-    // a report's own page (`/admin/feedback/:id`) keeps Feedback open, the phone select included
-    { to: "/admin/feedback", label: "Feedback", count: attention.reports || undefined, also: ["/admin/feedback"] },
+    // the counts wait on a site admin: requests to decide, new reports to triage; a report's own page
+    // (`/admin/feedback/:id`) keeps Feedback open by its prefix, the phone select included
+    { to: "/admin/projects", label: "Projects & requests", count: attention.requests || undefined, alert: true },
+    { to: "/admin/feedback", label: "Feedback", count: attention.reports || undefined, alert: true },
     { to: "/admin/server", label: "Server" },
     { to: "/github/setup", label: "GitHub App" },
   ];

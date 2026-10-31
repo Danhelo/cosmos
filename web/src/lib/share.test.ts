@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { SharedInfo } from "../api";
-import { defaultExpiry, expiryChoices, expiryText, inShareScope, landingPath, rangeTargetId, shareButtonMode, sharedToken, sharedWhat, shareTargetLabel, shareTitle, targetPath } from "./share";
+import { defaultExpiry, expiryChoices, expiryText, inShareScope, landingPath, rangeTargetId, shareButtonMode, sharedToken, sharedWhat, shareLinkLabel, shareTargetLabel, shareTitle, targetPath } from "./share";
 
 const TOKEN = "css_abcd1234_0123456789abcdefghijklmnopqrstuv";
 
@@ -107,6 +107,16 @@ describe("targets", () => {
     expect(shareTargetLabel("sample", "12")).toBe("sample 12");
     expect(shareTargetLabel("branch", "12:branch-1")).toBe("branch-1 of sample 12");
     expect(shareTargetLabel("range", "12:branch-1:3-6")).toBe("messages #3–#6 on branch-1 of sample 12");
+  });
+
+  it("names a link's sample by scenario, condition and epoch in the project's list", () => {
+    const sample = { id: 12, scenario: "release_team", condition: "l1", epoch: 2, sample_id: "s1" };
+    expect(shareLinkLabel({ target_type: "sample", target_id: "12", sample })).toBe("release_team / l1 / epoch 2");
+    expect(shareLinkLabel({ target_type: "branch", target_id: "12:branch-1", sample })).toBe("branch-1 of release_team / l1 / epoch 2");
+    expect(shareLinkLabel({ target_type: "range", target_id: "12:branch-1:3-6", sample })).toBe("messages #3–#6 on branch-1 of release_team / l1 / epoch 2");
+    expect(shareLinkLabel({ target_type: "range", target_id: "12:branch-1:4-4", sample })).toBe("message #4 on branch-1 of release_team / l1 / epoch 2");
+    expect(shareLinkLabel({ target_type: "sample", target_id: "12", sample: null })).toBe("sample 12");
+    expect(shareLinkLabel({ target_type: "run", target_id: "r1", sample: null })).toBe("run r1");
   });
 
   it("titles the Share dialog by kind, without the sample's id", () => {

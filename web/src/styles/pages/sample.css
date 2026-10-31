@@ -7,9 +7,6 @@
 .sample-head {
   margin-bottom: var(--s-12);
 }
-.sample-head .page-header-main {
-  flex: 1 1 360px;
-}
 .sample-head .crumbs {
   white-space: nowrap;
   overflow: hidden;
@@ -41,10 +38,6 @@
 .sample-title-epoch {
   color: var(--fg-muted);
   font-weight: 400;
-}
-.sample-head .head-actions {
-  align-items: center;
-  align-self: flex-end;
 }
 .sample-position {
   display: inline-flex;
@@ -110,10 +103,6 @@
 .icon-flip {
   transform: scaleX(-1);
 }
-/* a shared page's one action (Copy link) stays on the title's row */
-.sample-head-shared .page-header-main {
-  flex: 1 1 0;
-}
 .error-box.sample-error-box {
   margin: 0 0 var(--s-12);
 }
@@ -131,7 +120,6 @@
   }
   /* the position and the three actions on one row down to 360px, with touch-sized buttons */
   .sample-head .head-actions {
-    align-self: auto;
     gap: var(--s-6);
   }
   .sample-position {
@@ -481,10 +469,12 @@ span.outcome-answer-text {
   justify-content: center;
 }
 /* while the bar floats, keyboard focus and in-page jumps stop above it, not under it (WCAG 2.4.11): its
-   touch-size buttons, its padding and border, and its gap to the screen's edge, with room to spare */
+   touch-size buttons, its padding and border, and its gap to the screen's edge, with room to spare; toasts
+   (ui/toast.css) sit above it too */
 @media (width <= 720px) {
   html:has(.rail-dock) {
     scroll-padding-bottom: calc(var(--h-touch) + 2 * var(--s-6) + 2px + 2 * var(--s-8) + env(safe-area-inset-bottom, 0px));
+    --toast-lift: calc(var(--h-touch) + 2 * var(--s-6) + 2px + var(--s-8));
   }
 }
 /* phones: the health in one line over the transcript, when the sample is not clean */

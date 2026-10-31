@@ -3249,3 +3249,13 @@ Step C2 (reading tools; no API change):
 - **Small things.** `/` opens the project's search page where the page has no search box; the outcome strip's
   op counts are in text colours (the solid colours stay on the glyphs); mono text is never heavier than 500;
   the sample page uses the kit's one spinner; the diff's sticky heads sit under the measured top bar.
+
+Wave 2 merge (A2, B2 and C2 together). Every removal asks first through the kit's confirmation, also the two
+that still used the browser's: revoking a share link (in the Share dialog and Settings › Sharing; the list's
+Revoke… is a danger-ghost button) and deleting a highlight; each says what it did in a toast. Settings ›
+Sharing names a link's sample as the reading pages do (`release_team / l1 / epoch 1`, `branch-1 of …`,
+`messages #3–#6 on branch-1 of …`), not by its id. Copy link and `y` on a member's sample page toast through
+the Layout's provider; on phones the toasts sit above the floating Notes bar (`--toast-lift`). The site admin
+nav's request and report counts are alert counts, and a report's own page keeps Feedback current by its path.
+Sign out has the `log-out` icon. Pages with one short header action (Projects' New project…, Compare runs'
+Back to the run, Highlights' Export) keep it on the title's row on phones (`compact`).

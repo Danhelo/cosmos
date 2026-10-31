@@ -13,8 +13,8 @@ import { HighlightDialog, useProjectTags, type HighlightDraft } from "../../comp
 import { MessageCard } from "../../components/MessageCard";
 import { useShortcutHelp, useShortcuts } from "../../components/Shortcuts";
 import { Empty, ErrorBox, Loading } from "../../components/States";
-import { Button, FilterChip, Icon, Kbd, Popover, Segmented, Sheet, useToast, type SegmentedOption } from "../../components/ui";
-import { useAsync, useMediaQuery, useReader, useShare } from "../../hooks";
+import { Button, COLUMNS_QUERY, FilterChip, Icon, Kbd, Popover, Segmented, Sheet, useMediaQuery, usePhone, useToast, type SegmentedOption } from "../../components/ui";
+import { useAsync, useReader, useShare } from "../../hooks";
 import { hasChannelPosts, isAudited, pickView, transcriptViews, type TranscriptView } from "../../lib/adapters";
 import { authorMarks, parseAuthor, rosterMarks, type AgentMark } from "../../lib/authors";
 import { branchThreads, threadCount, type Thread } from "../../lib/comments";
@@ -515,8 +515,8 @@ export function TranscriptTab({ sample }: { sample: SampleDetail }) {
 
   // Comments: the sample's own, its branches' and their messages' in one request. Wide screens show the
   // side rail (Notes | Details) beside the transcript; narrower ones open the same rail as a sheet.
-  const wide = useMediaQuery("(min-width: 1101px)");
-  const narrow = useMediaQuery("(max-width: 720px)");
+  const wide = useMediaQuery(COLUMNS_QUERY);
+  const narrow = usePhone();
   const [sheetOpen, setSheetOpen] = useState(false);
   const [railTab, setRailTab] = useState<RailTab>("notes");
   // the sheet's comment panel mounts on opening: it focuses the thread a card asked for then

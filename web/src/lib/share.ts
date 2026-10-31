@@ -1,5 +1,5 @@
 // Share links (docs/SPEC.md "v2: Share links"): read-only pages under /s/<token> for people without an account.
-import type { Role, SharedInfo, ShareTarget, SharingSettings } from "../api";
+import type { Role, SharedInfo, ShareLink, ShareTarget, SharingSettings } from "../api";
 import { hasRole } from "./projects";
 
 const SHARED_PATH = /^\/s\/([^/?#]+)/;
@@ -85,6 +85,19 @@ export function shareTargetLabel(type: ShareTarget, targetId: string): string {
   if (type === "branch") return `${branch} of sample ${sample}`;
   const [from, to] = (range ?? "").split("-");
   return `messages #${from}–#${to} on ${branch} of sample ${sample}`;
+}
+
+/** A project's list of links names each one's sample as the reading pages do (`scenario / condition / epoch
+ * n`), not by its database id; a run, or a link whose sample is gone, keeps shareTargetLabel. */
+export function shareLinkLabel(link: Pick<ShareLink, "target_type" | "target_id" | "sample">): string {
+  const s = link.sample;
+  if (link.target_type === "run" || !s) return shareTargetLabel(link.target_type, link.target_id);
+  const name = `${s.scenario} / ${s.condition} / epoch ${s.epoch}`;
+  const [, branch, range] = link.target_id.split(":");
+  if (link.target_type === "sample" || !branch) return name;
+  if (link.target_type === "branch") return `${branch} of ${name}`;
+  const [from, to] = (range ?? "").split("-");
+  return `${from === to ? `message #${from}` : `messages #${from}–#${to}`} on ${branch} of ${name}`;
 }
 
 /** What a share link shows, for its banner: named as the Share dialog names it, by kind and never by a database

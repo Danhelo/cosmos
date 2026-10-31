@@ -158,6 +158,7 @@ export function HomePage() {
   return (
     <div className="page">
       <PageHeader
+        compact
         title="Projects"
         meta={[`${plural(me.projects.length, "project")} you can open`]}
         actions={

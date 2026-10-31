@@ -18,8 +18,7 @@ import { ScopedLink, useInScope } from "../../components/ScopedLink";
 import type { BranchSummary, SampleDetail } from "../../api";
 import { BRANCH_STATUS_LABEL, BranchStatusBadge } from "../../components/Badges";
 import { Empty } from "../../components/States";
-import { Button, ButtonLink } from "../../components/ui";
-import { useMediaQuery } from "../../hooks";
+import { Button, ButtonLink, usePhone } from "../../components/ui";
 import { branchHref } from "../../lib/links";
 import { edgeLabel, layoutTree } from "../../lib/tree";
 
@@ -99,7 +98,7 @@ export function BranchesTab({ sample }: { sample: SampleDetail }) {
   const [selected, setSelected] = useState<string[]>([]);
   const toggle = (key: string) => setSelected((prev) => (prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key].slice(-2)));
 
-  const vertical = useMediaQuery("(max-width: 720px)");
+  const vertical = usePhone();
   const branches = sample.branches;
   // DOM (and so Tab) order follows branch index, not the layout's post-order.
   const positions = useMemo(() => {

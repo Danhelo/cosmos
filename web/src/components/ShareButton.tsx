@@ -4,11 +4,11 @@ import { api, type ProjectDetail, type ShareLink, type ShareLinkCreated, type Sh
 import { useAsync, useShare } from "../hooks";
 import { formatDate, plural, timeAgo } from "../lib/format";
 import { projectPath } from "../lib/projects";
-import { defaultExpiry, expiryChoices, expiryText, rangeTargetId, shareButtonMode, shareTargetLabel, shareTitle, targetPath } from "../lib/share";
+import { defaultExpiry, expiryChoices, expiryText, rangeTargetId, shareButtonMode, shareLinkLabel, shareTitle, targetPath } from "../lib/share";
 import { useCloseThen } from "./closing";
 import { CopyButton } from "./CopyButton";
 import { errorMessage, Feedback, useAction } from "./Forms";
-import { Button, cx, Dialog } from "./ui";
+import { Button, cx, Dialog, useConfirm, useToast } from "./ui";
 
 const WHAT: Record<ShareTarget, string> = {
   run: "this run, its samples and their transcripts",
@@ -276,6 +276,8 @@ function ShareForm({ project, maxDays, targetType, targetId, rangeOf, range: fix
 export function LiveLinks({ links, onChanged, showTarget = false, empty }: { links: ShareLink[] | undefined; onChanged: () => void; showTarget?: boolean; empty?: ReactNode }) {
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState<number | null>(null);
+  const confirm = useConfirm();
+  const toast = useToast();
   useEffect(() => setError(undefined), [links]);
   // Once the list reloads after a revoke, focus goes to the revoked link's row (listed with all links), else to
   // the list, which stays to say it is empty: never to the page.
@@ -294,12 +296,14 @@ export function LiveLinks({ links, onChanged, showTarget = false, empty }: { lin
   }, [emptied]);
   if (!links || (!links.length && empty === undefined && !emptied)) return null;
   const revoke = async (link: ShareLink) => {
-    if (!window.confirm(`Revoke the link css_${link.prefix}_…? It stops opening at once.`)) return;
+    const ok = await confirm({ title: `Revoke the link css_${link.prefix}_…?`, body: "It stops opening at once.", confirmLabel: "Revoke" });
+    if (!ok) return;
     setBusy(link.id);
     setError(undefined);
     try {
       await api.revokeShareLink(link.id);
       revoked.current = link.id;
+      toast(`Revoked css_${link.prefix}_…`);
       onChanged();
     } catch (e) {
       setError(errorMessage(e));
@@ -317,7 +321,7 @@ export function LiveLinks({ links, onChanged, showTarget = false, empty }: { lin
             <div className="share-link-main">
               {showTarget ? (
                 <span className="share-link-target">
-                  <Link to={targetPath(link)}>{shareTargetLabel(link.target_type, link.target_id)}</Link>
+                  <Link to={targetPath(link)}>{shareLinkLabel(link)}</Link>
                   {link.target_type !== "run" ? (
                     <span className="muted small">
                       {" "}
@@ -347,9 +351,9 @@ export function LiveLinks({ links, onChanged, showTarget = false, empty }: { lin
               {link.note ? <span className="small muted share-link-note">“{link.note}”</span> : null}
             </div>
             {link.can_revoke ? (
-              <button type="button" className="btn btn-ghost btn-small btn-danger" disabled={busy === link.id} onClick={() => revoke(link)} aria-label={`Revoke the link css_${link.prefix}_…`}>
-                Revoke
-              </button>
+              <Button variant="danger-ghost" size="sm" disabled={busy === link.id} onClick={() => revoke(link)} aria-label={`Revoke the link css_${link.prefix}_…`}>
+                Revoke…
+              </Button>
             ) : null}
           </li>
         ))}

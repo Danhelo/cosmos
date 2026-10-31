@@ -202,6 +202,10 @@ v2 turns cosmos from one team's server into something any lab can install and ru
   message never folds; on phones each branch is a card with Diff with parent on its line; Compare
   transcripts lists the runs of the project it is opened in, with run names in Recently viewed; tag
   suggestions are tag chips; `Esc` clears a range unless a popover or a menu has it.
+- UI refresh, wave 2 together: revoking a share link and deleting a highlight ask in the app's own
+  confirmation and say what they did in a toast; Settings › Sharing names each link's sample by scenario,
+  condition and epoch; toasts on phones sit above the sample page's Notes bar; the site admin nav marks
+  waiting requests and reports as alert counts.
 
 ### Deploy notes
 
