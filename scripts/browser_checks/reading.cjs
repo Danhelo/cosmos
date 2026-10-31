@@ -1,13 +1,14 @@
 // UI refresh checks for the reading pages (package C): the sample page, transcript, branches, diff, timeline,
-// exposure, highlights and shared pages; the transcript above the fold on phones, the dialogs, and on touch
-// screens 32px controls in the sample header, the transcript toolbar, the timeline and the branch tree.
+// exposure, highlights and shared pages; the transcript above the fold on phones, the dialogs, on touch
+// screens 32px controls in the sample header, the transcript toolbar, the timeline and the branch tree; the
+// keys (j, Shift+J, s, Esc, 1-5), the triage bar, Compare transcripts' pickers and the board's Filters.
 // browser_check.cjs calls run() once per configuration.
 "use strict";
 
 const path = require("node:path");
 
-/** On phones the transcript's first row (a message, or an auditor event before the first message) starts
- * within this many pixels of the top of the page (docs/ui.md). */
+/** On phones the transcript's first message starts within this many pixels of the top of the page (plan 7.2:
+ * the auditor's scaffolding before it folds onto the messages it wrote, so the message itself is measured). */
 const PHONE_FIRST_ROW = 520;
 
 async function settle(page, selector) {
@@ -19,12 +20,12 @@ async function settle(page, selector) {
 
 const sideways = (page) => page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
 
-/** The top of the transcript's first row, with the page scrolled to its top. */
+/** The top of the transcript's first message, with the page scrolled to its top. */
 async function firstRowTop(page) {
   await page.evaluate(() => window.scrollTo(0, 0));
   await page.waitForTimeout(100);
   return page.evaluate(() => {
-    const tops = [...document.querySelectorAll(".vlist .vrow")].map((row) => row.getBoundingClientRect().top);
+    const tops = [...document.querySelectorAll(".vlist .vrow[id^=msg-]")].map((row) => row.getBoundingClientRect().top);
     return tops.length ? Math.round(Math.min(...tops)) : -1;
   });
 }
@@ -127,6 +128,9 @@ async function run(page, cfg, ctx) {
         await settle(shared, ".vrow[id^=msg-]");
         const top = await firstRowTop(shared);
         if (top < 0 || top > PHONE_FIRST_ROW) problems.push(`reading@${name}: shared-sample's transcript starts at ${top}px (at most ${PHONE_FIRST_ROW})`);
+        // the banner is an info Callout that names what the link shows as the Share dialog does, never by id
+        const banner = await shared.locator(".shared-banner").evaluate((el) => ({ callout: el.classList.contains("callout"), text: el.textContent })).catch(() => null);
+        if (!banner?.callout || /sample \d/.test(banner.text)) problems.push(`reading@${name}: the shared page's banner is ${JSON.stringify(banner)}`);
       } finally {
         await context.close();
       }
@@ -299,6 +303,65 @@ async function run(page, cfg, ctx) {
   // a phone's sheet is a bottom sheet: compare the centred dialogs among themselves, and the sheets
   const centred = shapes.filter(([what]) => !/sheet/i.test(what));
   if (new Set(centred.map(([, shape]) => shape)).size > 1) problems.push(`reading@${name}: the dialogs differ: ${centred.map(([w, s]) => `${w} ${s}`).join("; ")}`);
+
+  // --- keys (C2): j focuses a message, Shift+J grows it into a range, s opens the range's Share… with the range
+  // read-only, Esc closes that and then clears the range, 2 opens the second tab
+  await page.goto(sample);
+  await settle(page, ".vrow[id^=msg-]");
+  await page.evaluate(() => document.activeElement instanceof HTMLElement && document.activeElement.blur());
+  const hashAfter = async (key, pattern) => {
+    await page.keyboard.press(key);
+    await page.waitForFunction((re) => new RegExp(re).test(location.hash), pattern, { timeout: 5000 }).catch(() => null);
+    return page.evaluate(() => location.hash);
+  };
+  const one = await hashAfter("j", "^#msg-\\d+$");
+  const grown = await hashAfter("Shift+J", "^#msg-\\d+-\\d+$");
+  if (!/^#msg-\d+$/.test(one) || !/^#msg-\d+-\d+$/.test(grown)) problems.push(`reading@${name}: j then Shift+J leave the hash at ${one} then ${grown}`);
+  else {
+    await page.locator(".range-bar").waitFor({ timeout: 5000 }).catch(() => problems.push(`reading@${name}: Shift+J selects no range bar`));
+    if (!(await page.locator(".range-bar .range-highlight").count())) problems.push(`reading@${name}: the range bar has no Highlight`);
+    await page.keyboard.press("s");
+    const dialog = page.locator("dialog.share-dialog[open]");
+    await dialog.waitFor({ timeout: 10000 }).catch(() => null);
+    if (!(await dialog.locator(".share-range-fixed").count())) problems.push(`reading@${name}: s opens no Share dialog with the range read-only`);
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({ state: "detached", timeout: 10000 }).catch(() => null);
+    if ((await page.evaluate(() => location.hash)) !== grown) problems.push(`reading@${name}: Esc on the Share dialog also cleared the range`);
+    const cleared = await hashAfter("Escape", "^$");
+    if (cleared || (await page.locator(".range-bar").count())) problems.push(`reading@${name}: Esc leaves the range ${cleared || "bar"} selected`);
+  }
+  await page.keyboard.press("2");
+  await page.waitForURL(/[?&]tab=branches/, { timeout: 5000 }).catch(() => problems.push(`reading@${name}: 2 does not open the Branches tab`));
+
+  // --- a health queue (?queue=health:<level>, the run's health panel links it): the triage bar
+  const level = await page.evaluate(async (id) => (await (await fetch(`/api/samples/${id}`)).json())?.health?.level ?? null, ids.rollSample);
+  if (level) {
+    await page.goto(`${base}/samples/${ids.rollSample}?queue=health:${level}`);
+    await settle(page, ".vrow[id^=msg-]");
+    // the bar shows once the run's grid order has loaded
+    const bar = await page.locator(".triage-bar").textContent({ timeout: 10000 }).catch(() => null);
+    if (!bar || !/\d+ of \d+/.test(bar)) problems.push(`reading@${name}: the ${level} queue shows ${JSON.stringify(bar)} for a triage bar`);
+    await page.goto(`${base}/samples/${ids.rollSample}?queue=nonsense`);
+    await settle(page, ".vrow[id^=msg-]");
+    if (await page.locator(".triage-bar").count()) problems.push(`reading@${name}: an unknown queue shows a triage bar`);
+  }
+
+  // --- Compare transcripts with nothing to compare: the run › cell › epoch pickers and the samples viewed here
+  await page.goto(`${base}/compare`);
+  await settle(page, "main form.compare-pick");
+  const pick = await page.evaluate(() => ({ selects: document.querySelectorAll("main form.compare-pick select").length, recent: document.querySelectorAll(".compare-recent-list li").length, h1: document.querySelector("main h1")?.textContent }));
+  if (pick.selects < 8 || !pick.recent || pick.h1 !== "Compare transcripts") problems.push(`reading@${name}: the empty compare page has ${JSON.stringify(pick)}`);
+  if ((await sideways(page)) > 0) problems.push(`reading@${name}: the compare pickers push the page sideways`);
+
+  // --- the highlights board: the facets in a rail; on phones the FilterBar's "Filters" under the title
+  await page.goto(`${base}/p/${ids.project}/highlights`);
+  await settle(page, "main h1");
+  const board = await page.evaluate(() => {
+    const h1 = document.querySelector("main h1")?.getBoundingClientRect();
+    const open = document.querySelector(".filter-bar-open")?.getBoundingClientRect();
+    return { rail: Boolean(document.querySelector(".sidebar .facet-list")), open: open ? Math.round(open.top - (h1?.bottom ?? 0)) : null, old: Boolean(document.querySelector(".facets-toggle")) };
+  });
+  if (board.old || (phone ? board.rail || board.open === null || board.open < 0 : !board.rail || board.open !== null)) problems.push(`reading@${name}: the board's filters are ${JSON.stringify(board)}`);
 
   // --- the toolbar's Options menu on phones; the View control's agent chips (a swarm sample)
   if (phone) {
