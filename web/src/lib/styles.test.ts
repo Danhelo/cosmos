@@ -1,14 +1,10 @@
 // The style rules of the v2 UI refresh (docs/ui.md), read from the source with node's fs.
 //
-// Package A's files (the tokens, base and kit stylesheets, the kit's components) must keep every rule: a break
-// there fails the test. Two rules fail in every file: no dangerouslySetInnerHTML (uploaded and user-written
-// text is rendered as text, AGENTS.md) and no colour in an inline style. Everywhere else the rules are
-// warnings until the end of the refresh (A3): the test prints how many places break each rule, per file, and
-// fails only when a literal colour appears outside tokens.css that is not in BASELINE below, when a tag's hue
-// is used outside that tag's rules more often than TAG_HUE_BASELINE allows, or when web/package.json's
-// dependencies differ from the refresh base's (PACKAGES). Remove entries from BASELINE as
-// the refresh removes those colours; never add one. To print the current list:
-// STYLES_BASELINE=1 npx vitest run src/lib/styles.test.ts.
+// Every rule holds in every file: a break anywhere fails the test, which names the file, the rule and how many
+// places break it. The rules: colours only from tokens.css, each domain colour only where it means its thing,
+// the type, radius and spacing scales, the three breakpoints, one disabled look, one ::backdrop, text rendered
+// as text (no dangerouslySetInnerHTML, AGENTS.md) and inline styles only for values that come from data
+// (INLINE_ALLOWED). web/package.json's dependencies stay those of the refresh base (PACKAGES).
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -38,42 +34,22 @@ const PACKAGES = {
   },
 };
 
-/** The literal colours each file had when the rules came in (A0). A file may lose entries, never gain one. */
-const BASELINE: Record<string, string[]> = {
-  "pages/search.css": ["rgb(16 24 40 / 14%)"],
-};
-
-/** Package A's stylesheets and components (docs/ui.md, "Who owns what"): every rule is an error in them. */
-const A_CSS = (name: string) => ["tokens.css", "base.css", "index.css", "pages/dev-kit.css"].includes(name) || name.startsWith("ui/");
-const A_TSX = new Set([
-  "main.tsx",
-  "lib/wrap.tsx",
-  "components/Popover.tsx",
-  "pages/DevKitPage.tsx",
-  "components/Badges.tsx",
-  "components/Health.tsx",
-  "components/States.tsx",
-  "components/Forms.tsx",
-  "components/CopyButton.tsx",
-  "components/Command.tsx",
-  "components/Pager.tsx",
-  "components/DebouncedInput.tsx",
-  "components/Projects.tsx",
-]);
-const isA = (name: string) => A_CSS(name) || A_TSX.has(name) || name.startsWith("components/ui/");
-/** The rules that fail in every file, not only in package A's. */
-const EVERYWHERE = new Set<string>(["dangerouslySetInnerHTML", "colour in an inline style"]);
-
-/** The inline styles that stay: values that come from data (a bar's share, a usage width, a project's hue). */
+/**
+ * The inline styles that stay, per file: values that come from data or from a measurement at run time, which a
+ * stylesheet cannot know. Bars' shares and widths, a project's hue, and three places where a library or the
+ * page measures a position: React Flow's edge labels, the virtualized transcript's rows and the floating
+ * Highlight button. Nothing else: a fixed value belongs in the file's stylesheet.
+ */
 const INLINE_ALLOWED: Record<string, number> = {
   "components/Health.tsx": 1, // the health bar's segments: flex-grow by count
   "components/Projects.tsx": 2, // the project avatar's --hue from its slug, the usage bar's width
+  "pages/sample/BranchesTab.tsx": 2, // an edge label at the x, y React Flow computes; the flow's height from the branch count
+  "pages/sample/TranscriptTab.tsx": 2, // the virtualizer's total height and each row's offset
+  "pages/sample/Highlights.tsx": 1, // the Highlight button at the selection's measured position
 };
 
 /** A tag's own hue (--tag-<hue>-*) belongs to that tag's rules (.tag-<hue>, .tag-dot-<hue>): elsewhere a colour
- * would gain a second meaning, as the @-mention bots' violet did beside the auditor's. The places each file had
- * when the rule came in (W1 review); a file may lose them, never gain one. */
-const TAG_HUE_BASELINE: Record<string, number> = {};
+ * would gain a second meaning, as the @-mention bots' violet did beside the auditor's. */
 /** The files besides ui/chip.css that may use the authorship colours. */
 const AUTHOR_FILES = new Set(["ui/chip.css", "pages/transcript.css", "pages/diff.css", "pages/exposure.css", "pages/highlights.css", "pages/comments.css", "pages/sample.css"]);
 const BREAKPOINTS = new Set([480, 720, 1100]);
@@ -190,7 +166,7 @@ const RULES = [
   "font-size not a --text-* token",
   "font-weight not 400, 500 or 600",
   "border-radius not a --r-* token",
-  "spacing not a --s-* token (warning)",
+  "spacing not a --s-* token",
   "breakpoint not 480, 720 or 1100",
   "filter: brightness",
   "opacity on :disabled",
@@ -233,7 +209,9 @@ function scan() {
         const weight = d.prop === "font-weight" ? value : d.prop === "font" ? (value.match(/(?:^|\s)([1-9]00)\s/)?.[1] ?? "") : "";
         if (weight && !/^(400|500|600|normal|inherit)$/.test(weight)) bump(counts, "font-weight not 400, 500 or 600", name);
         if (/^border(-[a-z]+)*-radius$/.test(d.prop) && parts(value).some((p) => !/^(0|50%|var\(--r-[a-z0-9]+\)|inherit|\/)$/.test(p))) bump(counts, "border-radius not a --r-* token", name);
-        if (/^(padding|margin)(-[a-z]+)*$|^(row-|column-)?gap$/.test(d.prop) && parts(value).some((p) => !isSpacingToken(p) && p !== "inherit")) bump(counts, "spacing not a --s-* token (warning)", name);
+        // a hanging indent (a padding the rule's negative text-indent takes back) is a measure of the text, in em
+        const hanging = d.prop === "padding-left" && decls.some((t) => t.prop === "text-indent" && t.value === `-${value}`);
+        if (/^(padding|margin)(-[a-z]+)*$|^(row-|column-)?gap$/.test(d.prop) && !hanging && parts(value).some((p) => !isSpacingToken(p) && p !== "inherit")) bump(counts, "spacing not a --s-* token", name);
         if (d.prop === "filter" && value.includes("brightness(")) bump(counts, "filter: brightness", name);
         // a fade on a disabled control; `opacity: 1` undoes the browser's own (a disabled select's) and is fine
         if (d.prop === "opacity" && value !== "1" && /:disabled|\[disabled\]/.test(d.prelude)) bump(counts, "opacity on :disabled", name);
@@ -255,7 +233,7 @@ function scan() {
   return { files, literal, counts };
 }
 
-describe("style rules (report mode)", () => {
+describe("style rules", () => {
   const { files, literal, counts } = scan();
 
   it("reads the stylesheets", () => {
@@ -265,25 +243,9 @@ describe("style rules (report mode)", () => {
     expect(names.filter((n) => n.startsWith("ui/")).length).toBeGreaterThan(5);
   });
 
-  it("adds no literal colour outside tokens.css", () => {
-    if (process.env.STYLES_BASELINE) console.log(JSON.stringify(Object.fromEntries(Object.entries(literal).sort().map(([f, list]) => [f, [...list].sort()])), null, 2));
-    const added: string[] = [];
-    for (const [file, list] of Object.entries(literal)) {
-      const allowed = [...(BASELINE[file] ?? [])];
-      for (const colour of list) {
-        const i = allowed.indexOf(colour);
-        if (i >= 0) allowed.splice(i, 1);
-        else added.push(`${file}: ${colour}`);
-      }
-    }
-    expect(added, "use a token from tokens.css instead of a literal colour").toEqual([]);
-  });
-
-  it("adds no tag hue outside that tag's rules", () => {
-    const added = [...counts.get("--tag-<hue>-* outside that tag's rules")!]
-      .filter(([file, n]) => n > (TAG_HUE_BASELINE[file] ?? 0))
-      .map(([file, n]) => `${file}: ${n - (TAG_HUE_BASELINE[file] ?? 0)} more`);
-    expect(added, "a tag's hue is for its tag: use a neutral or a token of its own").toEqual([]);
+  it("takes every colour from tokens.css", () => {
+    const found = Object.entries(literal).flatMap(([file, list]) => list.map((colour) => `${file}: ${colour}`));
+    expect(found, "use a token from tokens.css instead of a literal colour").toEqual([]);
   });
 
   it("adds no npm dependency", () => {
@@ -291,25 +253,16 @@ describe("style rules (report mode)", () => {
     expect({ dependencies: pkg.dependencies, devDependencies: pkg.devDependencies }).toEqual(PACKAGES);
   });
 
-  it("keeps every rule in package A's files", () => {
+  it("keeps every rule in every file", () => {
     const broken: string[] = [];
     for (const [rule, perFile] of counts) {
       for (const [file, n] of perFile) {
         // the one ::backdrop rule is the kit's (ui/overlay.css)
         const allowed = rule === "::backdrop rules (one allowed)" && file === "ui/overlay.css" ? 1 : 0;
-        if (isA(file) && n > allowed) broken.push(`${file}: ${rule} (${n - allowed})`);
+        if (n > allowed) broken.push(`${file}: ${rule} (${n - allowed})`);
       }
     }
-    expect(broken, "package A's files keep every rule (docs/ui.md)").toEqual([]);
-  });
-
-  it("keeps the rules that hold in every file", () => {
-    const broken: string[] = [];
-    for (const [rule, perFile] of counts) {
-      if (!EVERYWHERE.has(rule)) continue;
-      for (const [file, n] of perFile) if (n > 0) broken.push(`${file}: ${rule} (${n})`);
-    }
-    expect(broken, "render text as text, and take colours from tokens.css, in every file (docs/ui.md)").toEqual([]);
+    expect(broken, "the style rules hold in every file (docs/ui.md, \"Checks\")").toEqual([]);
   });
 
   it("finds a colour in an inline style", () => {
@@ -335,16 +288,5 @@ describe("style rules (report mode)", () => {
     const system = block(':root:not([data-theme="light"])');
     expect(system).toContain("--bg:");
     expect(block(':root[data-theme="dark"]'), "the [data-theme=dark] block differs from the prefers-color-scheme one").toBe(system);
-  });
-
-  it("prints the warnings, per file", () => {
-    const lines = [...counts].map(([rule, perFile]) => {
-      const rest = [...perFile].filter(([f]) => !isA(f) && !EVERYWHERE.has(rule));
-      const total = rest.reduce((a, [, n]) => a + n, 0);
-      const list = rest.sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([f, n]) => `${f} ${n}`);
-      return `  ${rule}: ${total}${list.length ? ` (${list.join(", ")})` : ""}`;
-    });
-    console.info(`UI refresh style rules, places outside package A that break them (warnings until A3):\n${lines.join("\n")}`);
-    expect(lines).toHaveLength(RULES.length);
   });
 });
