@@ -167,8 +167,16 @@ v2 turns cosmos from one team's server into something any lab can install and ru
   notifications a `pr`, and the search's `author` filter an `agents-and-auditor` value (the search page's
   default).
 - The run grid can colour its samples by health, by score or by ops ("Colour by", kept in `?colour=`): by
-  score a sample shows a pass, a fail or its value. `SampleSummary` has a new `score`: the first declared
-  scorer's value, and whether it passed when the value reads as a pass or a fail.
+  score a sample shows a pass (a bare check) or a fail (a bare cross) or its value, by ops the op outcome
+  colours. `SampleSummary` has a new `score`: the first declared scorer's value, and whether it passed when
+  the value reads as a pass or a fail (a number only for a scorer that gives nothing but 0 and 1 in the run).
+- UI refresh, the pages (review fixes): interventions name each op's run (`run_name` on `AuditRow`, `name` on
+  the admin stats' `per_run`); saved-search links and their notifications open the search that was saved
+  (`author=any` for one without an author); on phones the run grid fits its panel and the runs list leads
+  each row with its health glyph; the Interventions bar keeps four inline controls; Compare runs' cell links
+  are quieter and shown once per cell, and "No baseline" is an info callout; settings, account and site admin
+  sections share one heading size, and focus stays in place after Discard, removals and a new token; the
+  feedback inbox shows a report's status chips first.
 
 ### Deploy notes
 

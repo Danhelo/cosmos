@@ -567,7 +567,8 @@ Changed:
   holds it and can read it through their own run. This is accepted: full hashes are shown nowhere in the API or
   the UI (the CLI prints 12 characters), so it takes the file's hash from outside cosmos, typically from someone
   who had the file. Making a project prove it has the bytes (upload them once per project) would close it.
-- `/api/admin/*` is site-admin only. `stats` adds `per_run[].project` and `per_project:[{slug, name, bytes,
+- `/api/admin/*` is site-admin only. `stats` adds `per_run[].project` (and, from the UI refresh, `per_run[].name`:
+  the run's name, null without one) and `per_project:[{slug, name, bytes,
   runs, members, last_run_at, quota_bytes (effective; null = unlimited)}]`. Users: `role` is `user|site_admin`
   and each user has `projects:[{slug, role, source}]`; `PATCH {role: user|site_admin, disabled?}`; a site admin
   cannot demote or disable themselves (400), and a login in `ADMIN_LOGINS` cannot be demoted (400).
@@ -3002,15 +3003,49 @@ Step B3 (the score in the run grid). `SampleSummary`, wherever it appears (the r
 value, passed} | null` (`api.shapes.primary_score`): the first declared scorer (`facets.scorers`, in order),
 then the others by name, whose value is a string, a number or a boolean (a dict, a list, a NaN or infinite
 number and a missing value are skipped; a string longer than 64 characters is cut to 63 and "…"). `passed` is
-true for 1 and false for 0 as the health flags read scores (`health.score_number`: `C`, `P`, yes, true, 1 and
-1.0 pass; `I`, `N`, no, false and 0 fail), else null. Runs parsed before keep their scores, so no reindex is
-needed. The run grid colours its chips by health, by score or by ops: **Colour by** (a `Segmented`, shown when
+true for full credit and false for none, as the health flags read scores (`health.score_number`: `C`, yes, true
+and a boolean true pass; `I`, `N`, no, false and a boolean false fail), else null: `P` (a partial) and any other
+value give null. A number passes at 1 and fails at 0 only when its scorer gives nothing but 0 and 1 across the
+run: a scorer that gives any other number to a sample of the run (0.5, 7) is on a scale (`api.shapes.
+graded_scorers`), so its 1 and 0 are shown as values, never as a pass or a fail. Runs parsed before keep their
+scores, so no reindex is needed. The run grid colours its chips by health, by score or by ops: **Colour by** (a `Segmented`, shown when
 more than one applies) in the grid's toolbar, kept in `?colour=score|ops` (health, the default when the run
 has health, leaves no parameter; without health the default is score when a sample has one, else ops). By
-score a chip has a green edge and a check for a pass, a red edge and an octagon for a fail (with "passed" or
-"failed" for screen readers), and otherwise the value (numbers to two decimals, text cut at five characters);
-by ops its edge is amber with a rejected op, blue with an applied one, and it shows the op counts on any run.
-The chip's title adds the score's line. The legend follows the mode.
+score a chip has a bare green check and a green bar under it for a pass, a bare red cross and a red bar for a
+fail (with "passed" or "failed" for screen readers), and otherwise the value (numbers to two decimals, text cut
+at five characters); its edge stays neutral, so the octagon, the ring and the coloured edge keep meaning health.
+By ops its edge takes the op outcome colours, red (`--op-rejected`) with a rejected op and green
+(`--op-applied`) with applied ops only, and it shows the op counts on any run. An error's or a limit's edge is
+drawn only by health. The chip's title adds the score's line. The legend follows the mode: by score the check
+and the cross, by ops a swatch of each edge.
+
+Step B2 review fixes. `AuditRow` (`GET /api/interventions`) adds `run_name` (null for a run without one), and
+`GET /api/admin/stats`'s `per_run` adds `name`: the interventions list names each op's run with its slug
+in the title (inside a run's own Interventions tab the run is left out, and the tab's foot counts the run's
+interventions), and Site admin's Largest runs show the name with the slug muted. A saved search's `url` and
+its notification's `url` write a message search without an author as `author=any` (as the rail's link does),
+so they open the query that was saved and not the page's narrower default (`saved_searches.search_path`);
+the search page's Author facet ends with "Everyone, with system and user", active with `author=any`.
+- **Runs list**: on phones each row leads with its health glyph in a column of its own (the word is its
+  accessible name), the status after the name; the pinned mark has a "Pinned" title and accessible name.
+  More filters is as wide as its content, its selects one width.
+- **Run page**: Compare… opens a menu as narrow as ⋯'s; the manifest dialog gives focus back to ⋯ when it
+  closes; `#health` lands below the sticky top bar; on phones a chip wraps its parts rather than widen the
+  grid past its panel.
+- **Compare runs**: with no baseline the verdict is an info callout, "No baseline"; the verdict titles start
+  with a capital ("No regressions vs main"). A cell's links ("Head samples ›", …) are 12px in `--fg-2` (the
+  accent on hover and focus) and show once per cell: on the cell's first regression, or in the Cells table
+  for a cell without one.
+- **Interventions**: the PR select is in More filters, so the bar keeps four inline controls.
+- **Settings and account**: a section's heading is 16/600 on every settings, account and site admin page, a
+  kit Panel's title included. After Discard focus goes to the form's first field; after removing a member,
+  cancelling an invite or unlinking a repository, to the section's heading; after Create token, to the new
+  value's Copy; after its Done, to the token's name. A token's scope is a neutral outline badge.
+- **Site admin › Feedback**: a report's status chips come first in its detail, then the report, the admin
+  note and Create GitHub issue, then the page details and the screenshot; with no report open the list takes
+  the width, and an open list's titles wrap to two lines.
+- **Shell**: in the bell a run row puts its PR first and cuts the run's name to one line; the projects page
+  marks the project last opened in its card's meta line ("last opened"), not with a border.
 
 ### Reading
 
