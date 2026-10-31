@@ -89,12 +89,20 @@ function Panel({ load, what, titled = true }: { load: () => Promise<Reproduce>; 
   );
 }
 
-/** The sample page's Reproduce (from its "⋯" menu): the commands that run one epoch of the sample's cell again. */
-export function ReproduceDialog({ sample, onClose }: { sample: number; onClose: () => void }) {
+/** The sample page's Reproduce (from its "⋯" menu): the commands that run one epoch of the sample's cell again.
+ * With `run` instead of `sample`, the run page's: the commands that run the whole run again. */
+export function ReproduceDialog({ sample, run, onClose }: { sample?: number; run?: string; onClose: () => void }) {
   const { open, close } = useCloseThen(onClose);
+  if (run !== undefined && sample === undefined) {
+    return (
+      <Dialog open={open} onClose={() => close()} title="Reproduce this run" subtitle="The commands that run every cell again, with its recorded settings" icon="terminal" size={680} className="repro-dialog">
+        <Panel load={() => api.runReproduce(run)} what="this run" titled={false} />
+      </Dialog>
+    );
+  }
   return (
     <Dialog open={open} onClose={() => close()} title="Run this sample again" subtitle="One epoch of its cell, with the run's recorded settings" icon="terminal" size={680} className="repro-dialog">
-      <Panel load={() => api.sampleReproduce(sample)} what="this sample" titled={false} />
+      <Panel load={() => api.sampleReproduce(sample ?? 0)} what="this sample" titled={false} />
     </Dialog>
   );
 }

@@ -10,6 +10,7 @@ import {
   formatNumber,
   formatValue,
   globMatch,
+  queueHref,
   levelCountsText,
   metricGroup,
   metricLabel,
@@ -171,5 +172,12 @@ describe("comparison", () => {
     expect(comparisonTitle({ base: null, regressions: [] })).toBe("no baseline");
     expect(comparisonTitle({ base, regressions: [] })).toBe("no regressions vs main");
     expect(comparisonTitle({ base, regressions: [regression({}), regression({})] })).toBe("2 regressions vs main");
+  });
+});
+
+describe("queueHref", () => {
+  it("opens a sample in a health level's queue", () => {
+    expect(queueHref(101, "dirty")).toBe("/samples/101?queue=health:dirty");
+    expect(queueHref(7, "notice")).toBe("/samples/7?queue=health:notice");
   });
 });

@@ -508,7 +508,9 @@ def check_summary(db: Session, run: Run, *, settings: Settings | None = None) ->
     title; `title_markdown` is the same with the base branch as a code span, for the PR comment); conclusion
     `failure` when the run failed to parse or a `fail` regression rule fires against the baseline, `neutral`
     for notices (a regression notice, or samples that are not clean), else `success`. With `settings`, the
-    summary links the run and the comparison. Reads only the run's own project.
+    summary links the run and the comparison, and `details_url` is where the check's "Details" leads: the
+    comparison when a rule fired, the run's Health panel (`#health`) when it is not clean, else the run.
+    Reads only the run's own project.
     """
     link = settings.run_url(run.slug) if settings is not None else None
     if run.status == "failed":
@@ -521,6 +523,7 @@ def check_summary(db: Session, run: Run, *, settings: Settings | None = None) ->
             "title_markdown": "parse failed",
             "summary_markdown": "\n".join(lines),
             "conclusion": "failure",
+            **({"details_url": link} if link else {}),
         }
     if run.status != "ready":
         return {
@@ -528,6 +531,7 @@ def check_summary(db: Session, run: Run, *, settings: Settings | None = None) ->
             "title_markdown": f"run {run.status}",
             "summary_markdown": f"The run is still {run.status}.",
             "conclusion": "neutral",
+            **({"details_url": link} if link else {}),
         }
     ensure_health(db, run)
     health = run.health or {}
@@ -576,9 +580,18 @@ def check_summary(db: Session, run: Run, *, settings: Settings | None = None) ->
         lines += ["", *_regression_lines(run, regressions)]
         if link:
             lines.append(f"\n[Open the comparison]({link}/compare?base={base.slug})")
-    return {
+    out = {
         "title": title,
         "title_markdown": title_markdown,
         "summary_markdown": "\n".join(lines),
         "conclusion": conclusion,
     }
+    if link:
+        # the check's "Details": the comparison when a rule fired, the Health panel when not clean, else the run
+        if regressions and base is not None:
+            out["details_url"] = f"{link}/compare?base={base.slug}"
+        elif health.get("level", "clean") != "clean":
+            out["details_url"] = f"{link}#health"
+        else:
+            out["details_url"] = link
+    return out

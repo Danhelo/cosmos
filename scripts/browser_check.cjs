@@ -1133,7 +1133,7 @@ async function githubApp(page, ids, timings, name) {
   if (ids.ci) {
     await page.goto(`${BASE}/runs/${ids.ci}`);
     await settle(page, "main h1");
-    const via = page.locator("dl.meta").getByRole("link", { name: /^GitHub Actions · / });
+    const via = page.locator("main .page-header-meta").getByRole("link", { name: /^GitHub Actions · / });
     const href = await via.getAttribute("href", { timeout: 10000 });
     if (!/\/actions\/runs\/\d+/.test(href)) throw new Error(`the CI run links to ${href}`);
   }
@@ -1737,15 +1737,18 @@ async function health(page, ids) {
   const p = `/p/${ids.project}`;
   await page.goto(`${BASE}${p}`);
   await settle(page, "table.table tbody tr");
-  const badges = await page.locator("table.table tbody tr .health-cell .health-badge").allInnerTexts();
-  if (!badges.some((b) => b.includes("clean")) || !badges.some((b) => b.includes("dirty"))) {
-    throw new Error(`the runs list's health badges: ${badges.join(", ")}`);
-  }
-  await page.locator("select[aria-label=Health]").selectOption("dirty");
+  const levels = (sel) => page.locator(sel).evaluateAll((els) => els.map((el) => el.dataset.level));
+  const badges = await levels("table.table tbody tr .run-health[data-level]");
+  if (!badges.includes("clean") || !badges.includes("dirty")) throw new Error(`the runs list's health: ${badges.join(", ")}`);
+  // the health chips of the filter bar (in its sheet on phones)
+  const sheet = page.locator("main .filter-bar-open");
+  if (await sheet.isVisible()) await sheet.click();
+  await page.locator(".health-chips .filter-chip", { hasText: "dirty" }).click();
   await page.waitForURL(/health=dirty/, { timeout: 10000 });
-  await settle(page, "table.table tbody tr .health-dirty");
-  const dirty = await page.locator("table.table tbody tr .health-cell .health-badge").allInnerTexts();
-  if (!dirty.length || dirty.some((b) => !b.includes("dirty"))) throw new Error(`?health=dirty lists ${dirty.join(", ")}`);
+  if (await page.locator("dialog[open]").count()) await page.locator("dialog[open]").getByRole("button", { name: "Show results" }).click();
+  await settle(page, "table.table tbody tr .run-health[data-level=dirty]");
+  const dirty = await levels("table.table tbody tr .run-health[data-level]");
+  if (!dirty.length || dirty.some((b) => b !== "dirty")) throw new Error(`?health=dirty lists ${dirty.join(", ")}`);
 
   await page.goto(`${BASE}/runs/${ids.roll}`);
   await settle(page, ".health-panel .flag-row");
@@ -1754,7 +1757,7 @@ async function health(page, ids) {
   if (!level.includes("notice")) throw new Error(`the rollback's health panel says ${level}`);
   const flags = (await panel.locator(".flag-row .flag-label").allInnerTexts()).join(", ");
   if (!flags.includes("rejected ops") || !flags.includes("off-seat ops")) throw new Error(`health panel flags: ${flags}`);
-  await page.locator(".health-filter button", { hasText: "notice" }).click();
+  await page.locator(".grid-toolbar .health-chips .filter-chip", { hasText: "notice" }).click();
   await page.waitForURL(/health=notice/, { timeout: 10000 });
   const chips = await page.locator(".grid-table .sample-chip").count();
   if (chips !== 1) throw new Error(`the grid's notice filter shows ${chips} samples, not 1`);
@@ -2058,14 +2061,10 @@ async function readingTools(page, ids, timings, name) {
   ]) {
     await page.goto(`${BASE}${url}`);
     await settle(page, "main h1");
-    let panel = page.locator(".repro-panel");
-    if (label === "sample") {
-      await page.locator(".sample-head .overflow-menu > summary").click();
-      await page.getByRole("menuitem", { name: "Reproduce…" }).click();
-      panel = page.locator("dialog.repro-dialog[open]");
-    } else {
-      await page.locator(".repro-popover > summary").click();
-    }
+    // both open from the header's ⋯ menu
+    await page.locator(label === "sample" ? ".sample-head .overflow-menu > summary" : ".run-head .overflow-menu > summary").click();
+    await page.getByRole("menuitem", { name: "Reproduce…" }).click();
+    const panel = page.locator("dialog.repro-dialog[open]");
     await panel.locator(".repro-line").first().waitFor({ timeout: 10000 });
     const commands = await panel.locator(".repro-code").innerText();
     if (!commands.includes(wanted)) throw new Error(`the ${label}'s Reproduce popover says ${commands}`);
@@ -2099,7 +2098,8 @@ async function readingTools(page, ids, timings, name) {
   // --- Compare two… on the run grid: tick the l1 and plain samples
   await page.goto(`${BASE}/runs/${ids.roll}`);
   await settle(page, ".grid-table");
-  await page.getByRole("button", { name: "Compare two…" }).click();
+  await page.locator(".run-compare-menu > summary").click();
+  await page.getByRole("menuitem", { name: "Two samples of this run…" }).click();
   await page.getByLabel("Compare release_team / l1 / epoch 1").check();
   await page.getByLabel("Compare release_team / plain / epoch 1").check();
   await noSideways(page, "the run grid while picking");

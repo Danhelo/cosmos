@@ -362,7 +362,9 @@ def test_check_summary_of_a_clean_run_without_a_baseline(db: Session, inspect_ru
     assert "| `arithmetic` | `alpha` | 6 | 6 | 0 | 0 |" in text
     assert "No health flags." in text and "No baseline" in text
     assert f"[Open the run in cosmos]({settings.run_url(run.slug)})" in text
+    assert summary["details_url"] == settings.run_url(run.slug)  # clean: the check's Details open the run
     assert "](" not in check_summary(db, run)["summary_markdown"]  # no settings: no links
+    assert "details_url" not in check_summary(db, run)
 
 
 def test_check_summary_with_a_failing_regression(db: Session, inspect_runs, settings: Settings):
@@ -377,13 +379,17 @@ def test_check_summary_with_a_failing_regression(db: Session, inspect_runs, sett
     assert f"Compared with run `{base.slug}` (`main` @ `{base.commit.short_sha}`): **fail**." in text
     assert "| fail | `arithmetic` | `alpha` | `dirty_rate` | 0 | 0.333 | +0.333 | 6 → 6 |" in text
     assert f"({settings.run_url(head.slug)}/compare?base={base.slug})" in text
+    # a rule fired: the check's Details open the comparison
+    assert summary["details_url"] == f"{settings.run_url(head.slug)}/compare?base={base.slug}"
 
 
-def test_check_summary_notices_are_neutral(db: Session, inspect_runs):
+def test_check_summary_notices_are_neutral(db: Session, inspect_runs, settings: Settings):
     _, broken = inspect_runs
     run = add_run(db, broken, "chkdirty", name="other", branch="feature")
     summary = check_summary(db, run)
     assert summary["title"] == "24 samples · 8 dirty" and summary["conclusion"] == "neutral"
+    # not clean and no rule fired: the check's Details land on the run's Health panel
+    assert check_summary(db, run, settings=settings)["details_url"] == f"{settings.run_url(run.slug)}#health"
     db.get(Project, 1).settings = {"health": {"flags": {"error": "notice"}}}
     db.commit()
     refresh_run_health(db, run)

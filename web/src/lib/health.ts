@@ -252,3 +252,11 @@ export function comparisonTitle(cmp: Pick<Comparison, "base" | "regressions">): 
   const against = cmp.base.branch ?? cmp.base.slug;
   return cmp.regressions.length ? `${plural(cmp.regressions.length, "regression")} vs ${against}` : `no regressions vs ${against}`;
 }
+
+/**
+ * A sample's page opened in a health level's queue (docs/SPEC.md "v2: UI refresh", contract with the sample
+ * page's triage bar): `?queue=health:<level>`, the run's samples at that level in grid order.
+ */
+export function queueHref(sample: number, level: HealthLevel): string {
+  return `/samples/${sample}?queue=health:${level}`;
+}

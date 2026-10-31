@@ -11,7 +11,7 @@ import { Bell } from "./Bell";
 import { FeedbackProvider, useOpenFeedback } from "./Feedback";
 import { ProjectAvatar, RoleBadge } from "./Projects";
 import { openShortcutHelp, ShortcutsProvider, useShortcuts } from "./Shortcuts";
-import { Badge, cx, Icon, Menu, Popover, type IconName, type MenuEntry, type MenuRadios } from "./ui";
+import { Badge, cx, Icon, Menu, Popover, ToastProvider, type IconName, type MenuEntry, type MenuRadios } from "./ui";
 
 const THEME_LABEL: Record<ThemeChoice, string> = { system: "Auto", light: "Light", dark: "Dark" };
 const THEME_ICON: Record<ThemeChoice, IconName> = { system: "monitor", light: "sun", dark: "moon" };
@@ -455,47 +455,50 @@ export function Layout() {
   const focused = isFocusedPage(pathname, me);
   const phone = useMediaQuery("(max-width: 720px)");
   return (
-    <FeedbackProvider>
-      <ShortcutsProvider>
-        {focused ? (
-          <FocusedChrome me={me} />
-        ) : (
-          <div className="app">
-            <a className="skip-link" href="#main">
-              Skip to content
-            </a>
-            <header className={cx("topbar", project && "topbar-project")}>
-              <div className="topbar-start">
-                <Link to="/" className="brand" aria-label="cosmos home">
-                  <Brand />
-                </Link>
-                <span className="topbar-slash" aria-hidden="true">
-                  /
-                </span>
-                <ProjectSwitcher project={project} pending={pending} />
-              </div>
-              {project ? <ProjectNav project={project} className="nav topbar-nav" label="Project" /> : null}
-              <span className="push" />
-              {/* the search page has its own box, with the query in it */}
-              {project && !onSearch ? <HeaderSearch key={project} project={project} /> : null}
-              <div className="topbar-end">
-                {me ? <Bell /> : null}
-                {me && !phone ? <HelpMenu me={me} /> : null}
-                {me ? <UserMenu me={me} phone={phone} /> : <span className="avatar-placeholder" aria-hidden="true" />}
-              </div>
-            </header>
-            {project ? (
-              <ProjectNav project={project} className="project-strip" label="Project pages" />
-            ) : pending ? (
-              // the strip's room, kept while the page's project is not known (nothing moves when it is)
-              <div className="project-strip" aria-hidden="true" />
-            ) : null}
-            <main id="main" className="main" tabIndex={-1}>
-              <Outlet />
-            </main>
-          </div>
-        )}
-      </ShortcutsProvider>
-    </FeedbackProvider>
+    // toasts ("Saved", "Copied", "Token created", deletes) and the shared confirmation behind useConfirm()
+    <ToastProvider>
+      <FeedbackProvider>
+        <ShortcutsProvider>
+          {focused ? (
+            <FocusedChrome me={me} />
+          ) : (
+            <div className="app">
+              <a className="skip-link" href="#main">
+                Skip to content
+              </a>
+              <header className={cx("topbar", project && "topbar-project")}>
+                <div className="topbar-start">
+                  <Link to="/" className="brand" aria-label="cosmos home">
+                    <Brand />
+                  </Link>
+                  <span className="topbar-slash" aria-hidden="true">
+                    /
+                  </span>
+                  <ProjectSwitcher project={project} pending={pending} />
+                </div>
+                {project ? <ProjectNav project={project} className="nav topbar-nav" label="Project" /> : null}
+                <span className="push" />
+                {/* the search page has its own box, with the query in it */}
+                {project && !onSearch ? <HeaderSearch key={project} project={project} /> : null}
+                <div className="topbar-end">
+                  {me ? <Bell /> : null}
+                  {me && !phone ? <HelpMenu me={me} /> : null}
+                  {me ? <UserMenu me={me} phone={phone} /> : <span className="avatar-placeholder" aria-hidden="true" />}
+                </div>
+              </header>
+              {project ? (
+                <ProjectNav project={project} className="project-strip" label="Project pages" />
+              ) : pending ? (
+                // the strip's room, kept while the page's project is not known (nothing moves when it is)
+                <div className="project-strip" aria-hidden="true" />
+              ) : null}
+              <main id="main" className="main" tabIndex={-1}>
+                <Outlet />
+              </main>
+            </div>
+          )}
+        </ShortcutsProvider>
+      </FeedbackProvider>
+    </ToastProvider>
   );
 }

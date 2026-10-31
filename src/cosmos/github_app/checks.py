@@ -49,6 +49,8 @@ class CheckSummary:
     """Markdown."""
     title_markdown: str = ""
     """The title for the PR comment, with the base branch as a code span; empty: `title`."""
+    details_url: str = ""
+    """Where the check's "Details" leads (the comparison, the run's Health panel or the run); empty: the run."""
 
 
 def code(text: Any, *, cell: bool = False) -> str:
@@ -68,7 +70,11 @@ def summarize(db: Session, settings: Settings, run: Run) -> CheckSummary:
     notices, `success` otherwise. Titles read like "18 samples · clean" or "2 regressions vs main"."""
     found = check_summary(db, run, settings=settings)
     return CheckSummary(
-        found["conclusion"], found["title"], found["summary_markdown"] + "\n", found["title_markdown"]
+        found["conclusion"],
+        found["title"],
+        found["summary_markdown"] + "\n",
+        found["title_markdown"],
+        found.get("details_url", ""),
     )
 
 
@@ -280,7 +286,7 @@ def _sync_check(
     assert link.installation_id is not None
     body: dict[str, Any] = {
         "name": CHECK_NAME,
-        "details_url": settings.run_url(run.slug),
+        "details_url": (result.details_url if result is not None else "") or settings.run_url(run.slug),
         "external_id": run.slug,
     }
     if result is not None:
