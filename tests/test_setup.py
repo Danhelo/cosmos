@@ -100,7 +100,10 @@ def test_the_code_works_once_for_a_signed_in_user(new_client, code: str, db) -> 
     wrong = claim(uli, "WRONG-CODE-0000-0000")
     assert wrong.status_code == 403
     # the setup page shows the message as plain text: it says what to run without Markdown backticks
-    assert wrong.json()["detail"] == "wrong or expired setup code; run cosmos setup-code where the server runs for a new one"
+    assert (
+        wrong.json()["detail"]
+        == "wrong or expired setup code; run cosmos setup-code where the server runs for a new one"
+    )
     response = claim(uli, code)
     assert response.status_code == 200, response.text
     body = response.json()
