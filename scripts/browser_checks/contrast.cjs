@@ -10,10 +10,10 @@
 // reading). contrast-<config>.txt lists the failures by owner (page › kind › selector › ratio, then the
 // rules); contrast-<config>.json has the same as data, and contrast-summary.txt folds the configurations of
 // this run into one list per owner.
-// A failure with an owner in the gate (CONTRAST_GATE, default "A"; A3 makes it A,B,C) is a problem (one owned
-// by B and C together is gated by either); the rest are warnings until then. A page or part of the list that
-// cannot be audited (it does not load or open, or the tour has no such page) is a problem too, so coverage
-// cannot shrink unseen; only a part marked `optional` whose first control is missing is skipped, with a note.
+// Every failure is a problem, whoever owns it (CONTRAST_GATE, default "all": A, B, C and a rule no list names;
+// a comma-separated list such as "A" narrows it, one owned by B and C together is gated by either), and so is
+// a page or part of the list that cannot be audited (it does not load or open, or the tour has no such page),
+// so coverage cannot shrink unseen.
 // kit.cjs runs the same audit on /dev/kit, where every failure is a problem.
 //
 // Without a server, against a mock build (`npm run build:mock`):
@@ -82,17 +82,15 @@ const MOCK_ONLY = new Set(["consent", "admin-feedback-report"]);
 // Parts of a page that show only after a click: audited after a fresh load of that page. `from` is the page's
 // label, `label` the one the audit reports under, `steps` open it (click: the first visible match; press: a
 // key; wait: a selector), `root` limits the audit to it (a modal dialog makes the page behind it inert, so
-// only the dialog is read). `only` keeps it to one width. A part that does not open is a problem, except an
-// `optional` one whose first control is missing: that is skipped with a note (a control another package may
-// still be building; A3 makes them required).
+// only the dialog is read). `only` keeps it to one width. A part that does not open is a problem.
 const OPENED = [
   { from: "project-agents", label: "project-agents-disabled-open", steps: [{ click: ".agent-card-disabled .agent-card-head button[aria-expanded=false]" }, { wait: ".agent-card-disabled .agent-detail" }] },
   { from: "runs", label: "switcher-open", steps: [{ click: ".switcher > summary" }, { wait: ".switcher-menu" }], root: ".switcher-menu" },
   { from: "runs", label: "help-menu-open", only: "1280", steps: [{ click: ".help-menu > summary" }, { wait: ".help-menu [role=menu]" }], root: ".help-menu .popover-panel" },
   { from: "runs", label: "avatar-menu-open", steps: [{ click: ".user-menu > summary" }, { wait: ".user-menu [role=menu]" }], root: ".user-menu .popover-panel" },
   { from: "runs", label: "bell-open", steps: [{ click: ".bell > summary" }, { wait: ".bell-menu" }], root: ".bell-menu" },
-  { from: "runs", label: "runs-filters-sheet", only: "390", optional: true, steps: [{ click: "main .filter-bar-open" }, { wait: "dialog[open]" }], root: "dialog[open]" },
-  { from: "run-rollback", label: "run-share-dialog", optional: true, steps: [{ click: "main .page-head button:has-text('Share')" }, { wait: "dialog[open]" }], root: "dialog[open]" },
+  { from: "runs", label: "runs-filters-sheet", only: "390", steps: [{ click: "main .filter-bar-open" }, { wait: "dialog[open]" }], root: "dialog[open]" },
+  { from: "run-rollback", label: "run-share-dialog", steps: [{ click: "main .page-head button:has-text('Share')" }, { wait: "dialog[open]" }], root: "dialog[open]" },
   {
     from: "transcript-rollback",
     label: "feedback-dialog",
@@ -107,10 +105,10 @@ const OPENED = [
   { from: "transcript-rollback", label: "sample-share-dialog", steps: [{ click: "main .sample-head button:has-text('Share')" }, { wait: "dialog[open]" }], root: "dialog[open]" },
   { from: "transcript-rollback", label: "sample-overflow-menu", steps: [{ click: "main .sample-head .overflow-menu > summary" }, { wait: ".overflow-menu-panel [role=menuitem]" }], root: ".overflow-menu-panel" },
   { from: "transcript-rollback", label: "reproduce-dialog", steps: [{ click: "main .sample-head .overflow-menu > summary" }, { click: "[role=menuitem]:has-text('Reproduce')" }, { wait: "dialog[open]" }], root: "dialog[open]" },
-  { from: "transcript-rollback", label: "compare-with-open", only: "1280", optional: true, steps: [{ click: "main .compare-popover > summary" }, { wait: ".compare-popover .popover-panel" }], root: ".compare-popover .popover-panel" },
+  { from: "transcript-rollback", label: "compare-with-open", only: "1280", steps: [{ click: "main .compare-popover > summary" }, { wait: ".compare-popover .popover-panel" }], root: ".compare-popover .popover-panel" },
   { from: "transcript-rollback", label: "keys-overlay", only: "1280", steps: [{ blur: true }, { press: "Shift+?" }, { wait: "dialog[open]" }], root: "dialog[open]" },
-  { from: "transcript-rollback", label: "highlight-dialog", optional: true, steps: [{ click: "main button.msg-hl" }, { wait: "dialog[open]" }], root: "dialog[open]" },
-  { from: "transcript-rollback", label: "sample-rail-details", only: "1280", optional: true, steps: [{ click: ".sample-rail [role=tab]:has-text('Details')" }, { wait: ".sample-rail .rail-details .side-block" }] },
+  { from: "transcript-rollback", label: "highlight-dialog", steps: [{ click: "main button.msg-hl" }, { wait: "dialog[open]" }], root: "dialog[open]" },
+  { from: "transcript-rollback", label: "sample-rail-details", only: "1280", steps: [{ click: ".sample-rail [role=tab]:has-text('Details')" }, { wait: ".sample-rail .rail-details .side-block" }] },
   { from: "transcript-rollback", label: "sample-sheet-notes", only: "390", steps: [{ click: "main .rail-open:has-text('Notes')" }, { wait: "dialog[open]" }], root: "dialog[open]" },
   { from: "transcript-rollback", label: "sample-sheet-details", only: "390", steps: [{ click: "main .rail-open:has-text('Details')" }, { wait: "dialog[open] .side-block" }], root: "dialog[open]" },
 ];
@@ -121,7 +119,7 @@ const FLIP = "document.documentElement.dataset.theme = matchMedia('(prefers-colo
 for (const from of ["transcript-rollback", "run-rollback", "project-health", "runs"]) OPENED.push({ from, label: `${from}-other-theme`, steps: [{ eval: FLIP }] });
 
 // The shared sample (signed out), and its phone sheet.
-const SHARED_OPENED = [{ label: "shared-sample-notes", only: "390", optional: true, steps: [{ click: "main .rail-open:has-text('Notes')" }, { wait: "dialog[open]" }], root: "dialog[open]" }];
+const SHARED_OPENED = [{ label: "shared-sample-notes", only: "390", steps: [{ click: "main .rail-open:has-text('Notes')" }, { wait: "dialog[open]" }], root: "dialog[open]" }];
 
 // The mock app's pages for the same labels (web/src/mock fixtures), for the command line.
 const MOCK_PAGES = [
@@ -188,10 +186,10 @@ function ownerOf(file) {
   return "?";
 }
 
-/** The owners whose failures are problems: CONTRAST_GATE (A, B, C, comma-separated, or "all"), default A. */
+/** The owners whose failures are problems: CONTRAST_GATE (A, B, C, comma-separated, or "all"), default all. */
 function gate(value = process.env.CONTRAST_GATE) {
-  if (!value) return ["A"];
-  return value.trim() === "all" ? ["A", "B", "C", "?"] : value.split(",").map((s) => s.trim()).filter(Boolean);
+  if (!value || value.trim() === "all") return ["A", "B", "C", "?"];
+  return value.split(",").map((s) => s.trim()).filter(Boolean);
 }
 
 /** Whether a failure's owner is gated: "B+C" (rules of both take part) is gated when B or C is. */
@@ -767,8 +765,7 @@ const lines = (label, failures, detail = false) =>
 
 /**
  * Collects one configuration's results and writes contrast-<config>.txt and .json. Its problems are the
- * failures with a gated owner and every page or part that could not be audited; an optional part that is not
- * on the page yet is only noted.
+ * failures with a gated owner and every page or part that could not be audited.
  */
 class Report {
   constructor(config, gated) {
@@ -777,7 +774,6 @@ class Report {
     this.failures = [];
     this.audited = [];
     this.missed = [];
-    this.skipped = [];
   }
   add(label, failures) {
     this.audited.push(label);
@@ -785,9 +781,6 @@ class Report {
   }
   miss(label, why) {
     this.missed.push(`${label} not audited: ${why}`);
-  }
-  skip(label, why) {
-    this.skipped.push(`${label} skipped (optional): ${why}`);
   }
   byOwner() {
     const out = {};
@@ -797,7 +790,7 @@ class Report {
   summary() {
     const by = this.byOwner();
     const counts = ["A", "B", "C", ...Object.keys(by).filter((o) => !["A", "B", "C"].includes(o))].map((o) => `${o} ${(by[o] ?? []).length}`).join(", ");
-    return `${this.audited.length} page(s) and part(s) audited, ${this.failures.length} failure(s) (${counts}; gate: ${this.gated.join(",")})${this.missed.length ? `, ${this.missed.length} not audited` : ""}${this.skipped.length ? `, ${this.skipped.length} optional part(s) skipped` : ""}`;
+    return `${this.audited.length} page(s) and part(s) audited, ${this.failures.length} failure(s) (${counts}; gate: ${this.gated.join(",")})${this.missed.length ? `, ${this.missed.length} not audited` : ""}`;
   }
   write(dir) {
     const by = this.byOwner();
@@ -810,10 +803,9 @@ class Report {
       out.push("");
     }
     if (this.missed.length) out.push("== not audited (problems)", ...this.missed, "");
-    if (this.skipped.length) out.push("== optional parts skipped", ...this.skipped, "");
     out.push(`audited: ${this.audited.join(", ")}`);
     fs.writeFileSync(path.join(dir, `contrast-${this.config}.txt`), out.join("\n") + "\n");
-    fs.writeFileSync(path.join(dir, `contrast-${this.config}.json`), JSON.stringify({ config: this.config, gate: this.gated, audited: this.audited, missed: this.missed, skipped: this.skipped, failures: this.failures }, null, 1) + "\n");
+    fs.writeFileSync(path.join(dir, `contrast-${this.config}.json`), JSON.stringify({ config: this.config, gate: this.gated, audited: this.audited, missed: this.missed, failures: this.failures }, null, 1) + "\n");
   }
   problems() {
     return [...this.failures.filter((f) => gatedOwner(f.owner, this.gated)).map((f) => `${lines(f.page, [f])[0]} [${f.owner}: ${why(f)}]`), ...this.missed];
@@ -855,21 +847,16 @@ function summarise(dir, configs) {
 
 const fits = (part, cfg) => !part.only || cfg.name.includes(part.only);
 
-/** Runs a part's steps; false when an optional part's first control is not on the page. */
+/** Runs a part's steps. */
 async function open(page, part, cfg) {
   const steps = part.steps.filter((s) => !s.only || cfg.name.includes(s.only));
-  for (const [i, step] of steps.entries()) {
-    if (step.click) {
-      const target = page.locator(`${step.click} >> visible=true`).first();
-      if (i === 0 && part.optional && !(await target.count())) return false;
-      await target.click({ timeout: 5000 });
-    } else if (step.press) await page.keyboard.press(step.press);
+  for (const step of steps) {
+    if (step.click) await page.locator(`${step.click} >> visible=true`).first().click({ timeout: 5000 }); else if (step.press) await page.keyboard.press(step.press);
     else if (step.blur) await page.evaluate(() => document.activeElement instanceof HTMLElement && document.activeElement.blur());
     else if (step.eval) await page.evaluate(step.eval);
     else if (step.wait) await page.locator(step.wait).first().waitFor({ timeout: 10000 });
   }
   await page.waitForTimeout(250); // the opening animation
-  return true;
 }
 
 async function load(page, url, selector) {
@@ -892,10 +879,7 @@ async function auditPages(page, cfg, pages, report) {
     for (const part of OPENED.filter((p) => p.from === label && fits(p, cfg))) {
       try {
         await load(page, url, selector);
-        if (!(await open(page, part, cfg))) {
-          report.skip(part.label, `its first control is not on ${label}`);
-          continue;
-        }
+        await open(page, part, cfg);
         report.add(part.label, await audit(page, part.root ?? "body"));
       } catch (err) {
         report.miss(part.label, `(from ${label}) ${err.message.split("\n")[0]}`);
@@ -920,10 +904,7 @@ async function auditShared(browser, cfg, url, report) {
     for (const part of SHARED_OPENED.filter((p) => fits(p, cfg))) {
       try {
         await load(page, url, "[id^=msg-]");
-        if (!(await open(page, part, cfg))) {
-          report.skip(part.label, "its first control is not on the shared sample");
-          continue;
-        }
+        await open(page, part, cfg);
         report.add(part.label, await audit(page, part.root ?? "body"));
       } catch (err) {
         report.miss(part.label, err.message.split("\n")[0]);
@@ -972,7 +953,7 @@ async function run(page, cfg, ctx) {
 
 /**
  * The gate's own logic on made-up results, so a change to it cannot quietly pass every page: a joint owner is
- * gated by either package, a page that was not audited is a problem and a skipped optional part is not, and
+ * gated by either package, the default gate takes every owner, a page that was not audited is a problem, and
  * the summary reads this run's configurations only. Returns what is wrong ([] when nothing is). kit.cjs and
  * the command line run it.
  */
@@ -984,11 +965,12 @@ function selfTest() {
   const report = new Report("light-1280", gate("A,B,C"));
   report.add("runs", [failure("B+C"), failure("C"), failure("?")]);
   report.miss("admin-users", "Timeout");
-  report.skip("highlight-dialog", "its first control is not on transcript-rollback");
   const found = report.problems();
   expect(found.length === 3, `gate A,B,C: ${found.length} problem(s) from a B+C and a C failure, an unowned one and a page not audited (want 3)`);
   expect(found.some((p) => p.startsWith("admin-users not audited")), "a page that was not audited is not a problem");
-  expect(!found.some((p) => p.includes("highlight-dialog")), "a skipped optional part is a problem");
+  const all = new Report("light-1280", gate(""));
+  all.add("runs", [failure("A"), failure("?")]);
+  expect(all.problems().length === 2, `the default gate: ${all.problems().length} problem(s) from an A and an unowned failure (want 2)`);
   const dir = fs.mkdtempSync(path.join(require("node:os").tmpdir(), "contrast-self-"));
   try {
     for (const [config, owner] of [["light-1280", "A"], ["dark-390", "B"]]) {
