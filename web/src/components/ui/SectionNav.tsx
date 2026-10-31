@@ -1,4 +1,4 @@
-import { NavLink, useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { cx } from "./cx";
 
 export type SectionNavItem = {
@@ -21,9 +21,9 @@ export type SectionNavItem = {
 const under = (path: string, to: string) => path === to || path.startsWith(to.endsWith("/") ? to : `${to}/`);
 
 /**
- * The item a path selects, as the links mark it: an exact match first, then an item's `also` paths, then the
- * item whose `to` is the longest prefix of the path, leaving out the `end` items (those match exactly only).
- * "" when none does.
+ * The item a path selects, in the links (class `active`, `aria-current="page"`) and the phone select alike: an
+ * exact match first, then an item's `also` paths, then the item whose `to` is the longest prefix of the path,
+ * leaving out the `end` items (those match exactly only). "" when none does.
  */
 export function sectionNavSelected(items: SectionNavItem[], current: string | undefined): string {
   if (!current) return "";
@@ -34,19 +34,20 @@ export function sectionNavSelected(items: SectionNavItem[], current: string | un
 }
 
 /**
- * A vertical section nav for settings-like pages: optional group labels, the active item marked. Under 720px
- * the same items are a native select (both are rendered; CSS shows one), each option with its count.
+ * A vertical section nav for settings-like pages: optional group labels, the one current item marked (for
+ * assistive technology too). Under 720px the same items are a native select (both are rendered; CSS shows
+ * one), each option with its count.
  */
-export function SectionNav({ items, label, current, className }: { items: SectionNavItem[]; /** The nav's accessible name. */ label: string; /** The current path, for `also` and the phone select. */ current?: string; className?: string }) {
+export function SectionNav({ items, label, current, className }: { items: SectionNavItem[]; /** The nav's accessible name. */ label: string; /** The current path, which picks the current item (sectionNavSelected); default the location's. */ current?: string; className?: string }) {
   const navigate = useNavigate();
+  const { pathname } = useLocation();
   const groups: { name?: string; items: SectionNavItem[] }[] = [];
   for (const item of items) {
     const last = groups[groups.length - 1];
     if (last && last.name === item.group) last.items.push(item);
     else groups.push({ name: item.group, items: [item] });
   }
-  const isAlso = (item: SectionNavItem) => !!current && !!item.also?.some((p) => under(current, p));
-  const selected = sectionNavSelected(items, current);
+  const selected = sectionNavSelected(items, current ?? pathname);
   const option = (item: SectionNavItem) => (item.count !== undefined ? `${item.label} (${item.count})` : item.label);
   return (
     <nav className={cx("section-nav", className)} aria-label={label}>
@@ -56,10 +57,10 @@ export function SectionNav({ items, label, current, className }: { items: Sectio
           <ul className="section-nav-list">
             {g.items.map((item) => (
               <li key={item.to}>
-                <NavLink to={item.to} end={item.end} className={({ isActive }) => (isActive || isAlso(item) ? "active" : "")}>
+                <Link to={item.to} className={item.to === selected ? "active" : undefined} aria-current={item.to === selected ? "page" : undefined}>
                   <span>{item.label}</span>
                   {item.count !== undefined ? <span className={cx("facet-count", "num", item.alert && "facet-count-action")}>{item.count}</span> : null}
-                </NavLink>
+                </Link>
               </li>
             ))}
           </ul>
