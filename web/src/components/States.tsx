@@ -2,7 +2,8 @@ import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { ApiError } from "../api";
 import { useShare, type AsyncState } from "../hooks";
-import { Icon } from "./ui/Icon";
+import { Callout } from "./ui/Callout";
+import { cx } from "./ui/cx";
 import { Skeleton } from "./ui/Skeleton";
 
 /** Rows of skeleton lines while something loads (the kit's Skeleton). */
@@ -26,25 +27,32 @@ export function isRetryable(error: Error): boolean {
   return error.status >= 500 || error.status === 408 || error.status === 429;
 }
 
-export function ErrorBox({ error, onRetry, title = "Couldn't load this." }: { error: Error; onRetry?: () => void; title?: string }) {
+/** Something failed: the kit's danger Callout, its title on a line of its own and the error's text under it
+ * (`mono` for a machine's message, such as a parse error naming a file), with Retry when trying again could
+ * help. */
+export function ErrorBox({ error, onRetry, title = "Couldn't load this.", mono = false, className }: { error: Error; onRetry?: () => void; title?: string; mono?: boolean; className?: string }) {
   const notFound = error instanceof ApiError && error.status === 404;
   // On a shared page "/" is what the link shows.
   const shared = useShare() !== null;
+  const retry = onRetry && isRetryable(error);
   return (
-    <div className="error-box" role="alert">
-      <Icon name="octagon-x" className="error-box-icon" />
-      <strong>{notFound ? "Not found." : title}</strong> <span>{error.message}</span>
-      {onRetry && isRetryable(error) ? (
-        <button type="button" className="btn btn-small" onClick={onRetry}>
-          Retry
-        </button>
+    <Callout tone="danger" role="alert" title={notFound ? "Not found." : title} className={cx("error-box", className)}>
+      {error.message ? <p className={cx("error-box-text", mono && "mono small")}>{error.message}</p> : null}
+      {retry || notFound ? (
+        <p className="error-box-actions">
+          {retry ? (
+            <button type="button" className="btn btn-small" onClick={onRetry}>
+              Retry
+            </button>
+          ) : null}
+          {notFound ? (
+            <Link to="/" className="btn btn-small">
+              {shared ? "Back to what was shared" : "Back to your projects"}
+            </Link>
+          ) : null}
+        </p>
       ) : null}
-      {notFound ? (
-        <Link to="/" className="btn btn-small">
-          {shared ? "Back to what was shared" : "Back to your projects"}
-        </Link>
-      ) : null}
-    </div>
+    </Callout>
   );
 }
 

@@ -16,6 +16,9 @@
 // never overlap, every project page in view; wherever the search is a button (phones, 768, 1024), `/` opening
 // the field with the caret in it and Escape going back to the button.
 //
+// Final review: the first Tab on a fresh load reaches the skip link (shown, its shadow only then), and a
+// switch of data-theme to the other theme draws no text in its background's colour and loads nothing.
+//
 // B2 (the pages) and B3 (the score): the run page's header (at most three actions and one overflow; Compare…
 // and ⋯ open on screen, ⋯ › Reproduce… and Upload manifest open their dialogs, Escape gives focus back),
 // `#health` landing on the Health panel with its heading below the top bar and its samples opening in their
@@ -54,6 +57,8 @@ async function run(page, cfg, ctx) {
     colourBy,
     eventSearch,
     tokenOnce,
+    skipLink,
+    themeSwitch,
     ...(phone ? [phoneTopbar, settingsSelect, touchTargets, runsFold, runFold, gridFits] : [titleEdge, tabletTopbar, compareCells, filterRow]),
   ];
   for (const check of checks) {
@@ -261,6 +266,70 @@ async function focusedShell(page, cfg, ctx) {
   if (items.map((t) => t.trim()).join() !== "Sign out") throw new Error(`the focused shell's person menu offers ${items.join(", ")}`);
   if (await page.locator(".user-menu .theme-chooser").count()) throw new Error("the focused shell offers the theme twice");
   await page.keyboard.press("Escape");
+}
+
+// Plan 7.2's keyboard check: on a fresh load the first Tab reaches "Skip to content", which then shows on screen
+// (and only then has its shadow: off screen the shadow bled into the top bar).
+async function skipLink(page, cfg, ctx) {
+  for (const url of [`/p/${ctx.ids.project}`, "/settings/tokens", "/inbox"]) {
+    await open(page, ctx, url, "main h1, main .empty-title, table.table tbody tr");
+    const hidden = await page.locator(".skip-link").first().evaluate((el) => getComputedStyle(el).boxShadow);
+    if (hidden !== "none") throw new Error(`${url}: the hidden skip link casts a shadow (${hidden})`);
+    // a fresh load: focus is on nothing yet
+    await page.evaluate(() => document.activeElement instanceof HTMLElement && document.activeElement.blur());
+    await page.keyboard.press("Tab");
+    const got = await page.evaluate(() => {
+      const el = document.activeElement;
+      const r = el?.getBoundingClientRect();
+      return { skip: Boolean(el?.classList.contains("skip-link")), text: el?.textContent?.trim().slice(0, 40), top: r ? Math.round(r.top) : null };
+    });
+    if (!got.skip) throw new Error(`${url}: the first Tab reaches "${got.text}", not the skip link`);
+    if (got.top === null || got.top < 0) throw new Error(`${url}: the focused skip link is off screen (top ${got.top})`);
+  }
+}
+
+// Plan 7.2's theme check: after switching data-theme to the other theme, no text is drawn in the colour of the
+// background under it, and the switch loads nothing (the themes are tokens, never separate assets).
+async function themeSwitch(page, cfg, ctx) {
+  const other = cfg.colorScheme === "dark" ? "light" : "dark";
+  for (const url of [`/p/${ctx.ids.project}`, `/p/${ctx.ids.project}/settings`]) {
+    await open(page, ctx, url, "main h1");
+    const loaded = [];
+    // the API polls on its own (the bell, a run that is parsing): only assets count
+    const onRequest = (req) => {
+      if (!new URL(req.url()).pathname.startsWith("/api/")) loaded.push(req.url());
+    };
+    const before = await page.evaluate(() => document.documentElement.getAttribute("data-theme"));
+    page.on("request", onRequest);
+    try {
+      await page.evaluate((theme) => document.documentElement.setAttribute("data-theme", theme), other);
+      await page.waitForTimeout(300);
+      const same = await page.evaluate(() => {
+        const opaque = (el) => {
+          for (let at = el; at; at = at.parentElement) {
+            const bg = getComputedStyle(at).backgroundColor;
+            if (bg && bg !== "transparent" && !/rgba\(.*,\s*0\)$/.test(bg)) return bg;
+          }
+          return getComputedStyle(document.body).backgroundColor;
+        };
+        const bad = [];
+        for (const el of document.querySelectorAll("body *")) {
+          if (![...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim())) continue;
+          if (!el.getClientRects().length || getComputedStyle(el).visibility === "hidden") continue;
+          if (el.closest(".sr-only, .skip-link, [aria-hidden=true]")) continue;
+          if (getComputedStyle(el).color === opaque(el)) bad.push(`${el.tagName.toLowerCase()}.${[...el.classList].join(".")} "${el.textContent.trim().slice(0, 30)}"`);
+        }
+        return bad.slice(0, 5);
+      });
+      if (same.length) throw new Error(`${url} in ${other}: text in its background's colour: ${same.join("; ")}`);
+      if (loaded.length) throw new Error(`${url}: switching to ${other} loaded ${loaded.slice(0, 3).join(", ")}`);
+    } finally {
+      page.off("request", onRequest);
+      await page
+        .evaluate((theme) => (theme === null ? document.documentElement.removeAttribute("data-theme") : document.documentElement.setAttribute("data-theme", theme)), before)
+        .catch(() => undefined);
+    }
+  }
 }
 
 // /settings/general and an unknown section open General, and the nav marks it.

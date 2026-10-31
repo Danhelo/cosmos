@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useMemo, useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { api, type BranchSummary, type RunSummary, type SampleSummary } from "../api";
+import { branchStatusLabel } from "../components/Badges";
 import { Button, DisclosureIcon, Field, Input, Select } from "../components/ui";
 import { useAsync } from "../hooks";
 import { parseRef, refString, type CompareRef } from "../lib/compare";
@@ -112,7 +113,7 @@ function SidePicker({ label, pick, onChange, runs }: { label: "A" | "B"; pick: S
               <option value="">{detail.data ? openingBranch(detail.data.branches) : picked ? "branch-0 (its only one)" : "—"}</option>
               {(detail.data?.branches ?? []).map((b) => (
                 <option key={b.key} value={b.key}>
-                  {b.key} · {b.status ?? "running"}
+                  {b.key} · {branchStatusLabel(b.status)}
                 </option>
               ))}
             </Select>

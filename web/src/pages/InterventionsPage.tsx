@@ -12,7 +12,7 @@ import { normalizePr, type Filters } from "../lib/filters";
 import { plural, truncate } from "../lib/format";
 import { momentHref } from "../lib/links";
 import { queryFromParams, runnable } from "../lib/searchQuery";
-import { cellOptions, CellSelect, RunCombobox, runLabel, SaveSearch, useProjectRuns, useSavedFacets, useSavedSearches } from "./SearchShared";
+import { cellOptions, CellSelect, RunCombobox, runLabel, SAVED_AS_ID, SaveSearch, useProjectRuns, useSavedFacets, useSavedSearches } from "./SearchShared";
 
 const KEYS = ["q", "run", "pr", "sha", "scenario", "condition", "op", "outcome", "actor", "off_seat", "include_replayed", "offset"] as const;
 type Key = (typeof KEYS)[number];
@@ -200,11 +200,12 @@ export function InterventionsPage() {
       )}
       <section className="content" aria-labelledby="audit-heading">
         <PageHeader
+          live
           title={<span id="audit-heading">Interventions</span>}
           meta={[
             audit.data ? (filtering ? `${plural(audit.data.total, "intervention")} match` : plural(audit.data.total, "intervention")) : null,
             saved.current ? (
-              <span key="saved" className="saved-as">
+              <span key="saved" className="saved-as" id={SAVED_AS_ID}>
                 Saved as <strong>{saved.current.name}</strong>
                 {saved.current.notify ? " · watching new runs" : ""}
               </span>

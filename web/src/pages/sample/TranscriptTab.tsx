@@ -4,7 +4,7 @@ import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { ScopedLink, useAppHref } from "../../components/ScopedLink";
 import { ShareButton } from "../../components/ShareButton";
 import { allMessages, api, MESSAGE_PAGE, type BranchEvents, type Highlight, type Intervention, type Message, type MessageKind, type Page, type SampleDetail } from "../../api";
-import { BranchStatus, Counts } from "../../components/Badges";
+import { BranchStatus, Counts, branchStatusLabel } from "../../components/Badges";
 import { AgentDot } from "../../components/AgentDot";
 import { CopyButton, copyText } from "../../components/CopyButton";
 import { AuditorTurnCard, InterventionCard, QuietTurns, type OpFork, type OpTarget } from "../../components/EventCards";
@@ -312,6 +312,8 @@ function HealthBanner({ sample, onOpen }: { sample: SampleDetail; onOpen: (tab: 
   const health = sample.health;
   if (!health || health.level === "clean") return null;
   const flags = orderFlags(health.flags, health.severity);
+  // the sample's error callout above already says the one thing this line would
+  if (sample.error && flags.length === 1 && flags[0]![0] === "error") return null;
   return (
     <div className="rail-bar rail-banner">
       <button type="button" className={`health-banner health-banner-${health.level}`} aria-haspopup="dialog" onClick={() => onOpen("details", "sample-health")} title="Show the sample's health">
@@ -971,7 +973,7 @@ export function TranscriptTab({ sample }: { sample: SampleDetail }) {
               <select value={branchKey} onChange={(e) => setParam({ branch: e.target.value })} aria-label="Branch">
                 {sample.branches.map((b) => (
                   <option key={b.key} value={b.key}>
-                    {narrow ? b.key : `${b.key} · ${b.status ?? "running"}`}
+                    {narrow ? b.key : `${b.key} · ${branchStatusLabel(b.status)}`}
                   </option>
                 ))}
               </select>

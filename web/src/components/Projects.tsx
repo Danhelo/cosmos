@@ -5,13 +5,13 @@ import { formatBytes } from "../lib/format";
 import { projectPath, quotaPct, quotaTone } from "../lib/projects";
 import { cx } from "./ui/cx";
 
-// Eight hues that are neither amber (30 to 60 degrees) nor in the violet family (235 to 295): those two mean
-// authorship. The hash picks one by position, so a project keeps its slot (262, 32 and 288 were moved out of
-// those ranges; 262 went to 120, the widest gap left between the others).
-const HUES = [222, 120, 158, 84, 340, 196, 12, 312];
+// Seven hues away from every hue that means something: amber (30 to 60 degrees) and violet (235 to 295) mean
+// authorship, green (100 to 170) and red (350 to 20) mean ok and danger. The hash picks one by position; its
+// start value (2) gives the mock's five projects five different hues.
+const HUES = [205, 225, 318, 330, 305, 188, 75];
 
 function hue(slug: string): number {
-  let h = 0;
+  let h = 2;
   for (const ch of slug) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
   return HUES[h % HUES.length]!;
 }

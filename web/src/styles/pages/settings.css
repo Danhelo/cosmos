@@ -19,8 +19,7 @@
 }
 /* fields side by side in a grid line up: the kit's 16 between stacked fields is for a column of them */
 .settings-body .form-grid > .ui-field + .ui-field,
-.rule-fields > .ui-field + .ui-field,
-.storage-quota > .ui-field + .ui-field {
+.rule-fields > .ui-field + .ui-field {
   margin-top: 0;
 }
 
@@ -190,8 +189,11 @@
 /* ------------------------------------------------------------------ storage and sharing */
 
 .storage-quota {
-  align-items: flex-end;
   margin-top: var(--s-12);
+}
+/* a number of GB: the field as wide as a rail, not the panel */
+.storage-quota > .ui-field {
+  max-width: var(--w-rail);
 }
 .share-links-head {
   display: flex;

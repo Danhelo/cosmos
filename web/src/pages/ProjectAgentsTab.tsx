@@ -535,6 +535,7 @@ function AgentCard({ slug, agent, open, onToggle, onChanged, origin }: { slug: s
         <StatusDot agent={agent} />
         <button type="button" className="btn btn-ghost btn-small" aria-expanded={open} aria-controls={id} onClick={onToggle}>
           {open ? "Close" : agent.can_edit ? "Manage" : "Details"}
+          <span className="sr-only"> {agent.display_name}</span>
         </button>
       </div>
       {agent.description ? <p className="agent-card-description">{agent.description}</p> : null}

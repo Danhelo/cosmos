@@ -26,11 +26,11 @@
     border-color var(--dur) var(--ease),
     color var(--dur) var(--ease);
 }
-.btn:hover:not(:disabled) {
+.btn:hover:not(:disabled, [aria-disabled="true"]) {
   background: var(--surface-2);
   text-decoration: none;
 }
-.btn:active:not(:disabled) {
+.btn:active:not(:disabled, [aria-disabled="true"]) {
   background: var(--surface-3);
 }
 .btn .icon {
@@ -68,8 +68,8 @@
   border-color: var(--accent);
   color: var(--on-accent);
 }
-.btn-primary:hover:not(:disabled),
-.btn-primary:active:not(:disabled) {
+.btn-primary:hover:not(:disabled, [aria-disabled="true"]),
+.btn-primary:active:not(:disabled, [aria-disabled="true"]) {
   background: var(--accent-hover);
   border-color: var(--accent-hover);
 }
@@ -80,11 +80,11 @@
   border-color: transparent;
   color: var(--fg-2);
 }
-.btn-ghost:hover:not(:disabled) {
+.btn-ghost:hover:not(:disabled, [aria-disabled="true"]) {
   background: var(--surface-3);
   color: var(--fg);
 }
-.btn-ghost:active:not(:disabled) {
+.btn-ghost:active:not(:disabled, [aria-disabled="true"]) {
   background: var(--border);
 }
 
@@ -94,8 +94,8 @@
   border-color: var(--danger-solid);
   color: var(--danger-on-solid);
 }
-.btn-danger-solid:hover:not(:disabled),
-.btn-danger-solid:active:not(:disabled) {
+.btn-danger-solid:hover:not(:disabled, [aria-disabled="true"]),
+.btn-danger-solid:active:not(:disabled, [aria-disabled="true"]) {
   background: var(--danger-hover);
   border-color: var(--danger-hover);
 }
@@ -104,7 +104,7 @@
 .btn-danger-ghost {
   color: var(--fg-muted);
 }
-.btn-danger-ghost:hover:not(:disabled),
+.btn-danger-ghost:hover:not(:disabled, [aria-disabled="true"]),
 .btn-danger-ghost:focus-visible {
   background: var(--danger-bg);
   color: var(--danger-fg);
@@ -112,7 +112,7 @@
 
 /* selected (the old "Pinned" button and IconToggle when pressed): a soft accent fill and edge, not a ring */
 .btn-active,
-.btn-active:hover:not(:disabled) {
+.btn-active:hover:not(:disabled, [aria-disabled="true"]) {
   background: var(--accent-soft);
   border-color: var(--accent);
   color: var(--accent-fg);
@@ -128,7 +128,8 @@
   cursor: not-allowed;
 }
 .btn-loading,
-.btn-loading:disabled {
+.btn-loading:disabled,
+.btn-loading[aria-disabled="true"] {
   cursor: progress;
 }
 

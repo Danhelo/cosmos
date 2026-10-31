@@ -24,6 +24,9 @@ type Named = { iconOnly: true; "aria-label": string } | { iconOnly?: false };
 export type ButtonProps = Common & Named & Omit<ButtonHTMLAttributes<HTMLButtonElement>, "children"> & {
   /** Busy: disabled, with a spinner, announced as busy. */
   loading?: boolean;
+  /** While disabled or busy, stay in the tab order (aria-disabled, clicks do nothing) instead of `disabled`, so a
+   * button that turns itself off (Clear, Save, Mark all read) keeps the keyboard focus. */
+  keepFocus?: boolean;
 };
 export type ButtonLinkProps = Common & Named & Omit<LinkProps, "children">;
 
@@ -50,11 +53,26 @@ function content(icon: IconName | undefined, iconOnly: boolean | undefined, size
 }
 
 export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button(
-  { variant, size = "md", icon, iconOnly, loading = false, className, children, disabled, type = "button", ...rest },
+  { variant, size = "md", icon, iconOnly, loading = false, keepFocus = false, className, children, disabled, type = "button", onClick, ...rest },
   ref,
 ) {
+  const off = Boolean(disabled || loading);
+  const soft = keepFocus && off;
   return (
-    <button ref={ref} type={type} className={cx(buttonClass({ variant, size, iconOnly }), loading && "btn-loading", className)} disabled={disabled || loading} aria-busy={loading || undefined} {...rest}>
+    <button
+      ref={ref}
+      type={type}
+      className={cx(buttonClass({ variant, size, iconOnly }), loading && "btn-loading", className)}
+      disabled={off && !keepFocus}
+      aria-disabled={soft || undefined}
+      aria-busy={loading || undefined}
+      onClick={(e) => {
+        // a soft-disabled submit button must not submit its form either (Enter in a field clicks it)
+        if (soft) return e.preventDefault();
+        onClick?.(e);
+      }}
+      {...rest}
+    >
       {loading ? <span className="spinner" aria-hidden="true" /> : null}
       {content(icon, iconOnly, size, children)}
     </button>

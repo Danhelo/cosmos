@@ -4,7 +4,7 @@ import { NotificationRow, useOpenNotification } from "../components/Bell";
 import { useAction } from "../components/Forms";
 import { Pager } from "../components/Pager";
 import { Async } from "../components/States";
-import { Badge, Button, ButtonLink, EmptyState, PageHeader, Segmented, Select } from "../components/ui";
+import { Badge, Button, ButtonLink, EmptyState, PageHeader, Segmented, Select, useToast } from "../components/ui";
 import { useUrlFilters } from "../components/useUrlFilters";
 import { useAsync, useDocumentTitle, useMe } from "../hooks";
 import { plural } from "../lib/format";
@@ -72,11 +72,13 @@ export function InboxPage() {
   const unreadOnly = filters.unread === "1";
   const list = useAsync(() => api.notifications({ unread: unreadOnly || undefined, kind, limit: LIMIT, offset }), [unreadOnly, kind, offset]);
   const markAll = useAction();
+  const toast = useToast();
   const open = useOpenNotification(bellChanged);
   const readAll = async () => {
     if (await markAll.run(() => api.markRead({ all: true }))) {
       list.reload();
       bellChanged();
+      toast("All notifications marked read");
     }
   };
   const unread = list.data?.unread ?? 0;
@@ -95,7 +97,7 @@ export function InboxPage() {
         meta={[list.data ? plural(list.data.total, "notification") : null]}
         actions={
           <>
-            <Button size="sm" icon="check" onClick={readAll} disabled={!unread || markAll.busy}>
+            <Button size="sm" icon="check" onClick={readAll} disabled={!unread || markAll.busy} keepFocus>
               Mark all read
             </Button>
             <ButtonLink to="/settings/notifications" variant="ghost" size="sm" icon="gear">

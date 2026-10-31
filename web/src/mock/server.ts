@@ -101,16 +101,26 @@ function sampleHealth(s: HealthFacts, projectSlug: string | undefined) {
   return weigh(sampleFlags(s, inspectSampleById(s.id)?.detail, offSeat(s)), rulesOf(projectSlug));
 }
 
+/** The scorers that gave some sample of the run a value other than 0 or 1 (the server's run_graded_scorers). */
+function runGraded(detail: RunDetail): Set<string> {
+  return gradedScorers(detail.samples.map((s) => fx.mockSample(s.id)?.detail.scores));
+}
+
+/** A sample's headline score, as every SampleSummary carries it (graded over its run's samples). */
+function sampleScore(id: number, graded?: ReadonlySet<string>) {
+  const sample = fx.mockSample(id)?.detail;
+  if (!sample) return null;
+  const run = graded ? undefined : sample.run_slug ? fx.runDetail(sample.run_slug) : undefined;
+  return primaryScore(sample.scores, (sample.facets?.scorers as string[] | undefined) ?? [], graded ?? (run ? runGraded(run) : new Set()));
+}
+
 /** A run with its health and its samples' (run-level warnings are the run's unattributed ones). */
 function healthDetail(slug: string): RunDetail | undefined {
   const detail = fx.runDetail(decodeURIComponent(slug));
   if (!detail || detail.status !== "ready") return detail;
   const healths = detail.samples.map((s) => sampleHealth(s, detail.project));
-  const graded = gradedScorers(detail.samples.map((s) => fx.mockSample(s.id)?.detail.scores));
-  const score = (id: number) => {
-    const sample = fx.mockSample(id)?.detail;
-    return primaryScore(sample?.scores, (sample?.facets?.scorers as string[] | undefined) ?? [], graded);
-  };
+  const graded = runGraded(detail);
+  const score = (id: number) => sampleScore(id, graded);
   return {
     ...detail,
     samples: detail.samples.map((s, i) => ({ ...s, health: { level: healths[i]!.level, flags: healths[i]!.flags }, score: score(s.id) })),
@@ -238,7 +248,7 @@ function compareSamples(query: URLSearchParams) {
     for (let k: string | null = branchKey; k && !lineage.includes(k); k = sample.detail.branches.find((b) => b.key === k)?.parent ?? null) lineage.push(k);
     const ops = sample.interventions.filter((i) => lineage.includes(i.branch_key) && i.outcome === "applied" && !i.replayed);
     const { branches: _list, agents: _a, models: _m, scores: _s, results: _r, panels: _p, metrics: _x, store_keys: _k, timelines: _t, ...summary } = sample.detail;
-    const side: CompareSide = { ...summary, branches: sample.detail.branches.length, branch: branchKey };
+    const side: CompareSide = { ...summary, branches: sample.detail.branches.length, branch: branchKey, score: sampleScore(sample.detail.id) };
     return { messages, ops, side };
   });
   const [a, b] = sides as [(typeof sides)[0], (typeof sides)[0]];
@@ -1125,7 +1135,7 @@ const routes: [string, RegExp, Handler][] = [
     /^\/api\/samples\/(\d+)$/,
     (m) => {
       const detail = fx.mockSample(Number(m[1]))?.detail ?? notFound("sample");
-      return { ...detail, health: sampleHealth(detail, detail.project) };
+      return { ...detail, health: sampleHealth(detail, detail.project), score: sampleScore(detail.id) };
     },
   ],
   [

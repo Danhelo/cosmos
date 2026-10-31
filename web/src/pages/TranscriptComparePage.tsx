@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { api, type CompareResult, type CompareSide, type Intervention, type MessageKind, type SampleDetail } from "../api";
-import { BranchStatusBadge } from "../components/Badges";
+import { BranchStatusBadge, branchStatusLabel } from "../components/Badges";
 import { DiffRowView, type MarkOf, type OpenLink } from "../components/DiffRows";
 import { InterventionCard } from "../components/EventCards";
 import { Async, Empty, ErrorBox, Loading } from "../components/States";
@@ -59,15 +59,18 @@ function SideCard({ label, side, detail, onBranch }: { label: "A" | "B"; side: C
             <Select size="sm" value={side.branch} onChange={(e) => onBranch(e.target.value)}>
               {detail.branches.map((b) => (
                 <option key={b.key} value={b.key}>
-                  {b.key} · {b.status ?? "running"}
+                  {b.key} · {branchStatusLabel(b.status)}
                 </option>
               ))}
             </Select>
           </label>
         ) : (
-          <span className="mono small">{side.branch}</span>
+          <>
+            <span className="mono small">{side.branch}</span>
+            {/* with a branch select, its option already says the status */}
+            {branch ? <BranchStatusBadge status={branch.status} /> : null}
+          </>
         )}
-        {branch ? <BranchStatusBadge status={branch.status} /> : null}
       </div>
       {detail ? <SampleTags sample={detail} /> : null}
     </section>

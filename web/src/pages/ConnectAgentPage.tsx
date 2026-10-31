@@ -1,3 +1,4 @@
+import type { KeyboardEvent } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { CopyButton } from "../components/CopyButton";
 import { PageHeader, Panel } from "../components/ui";
@@ -43,6 +44,16 @@ export function ConnectAgentPage() {
   const wanted = params.get("client");
   const chosen = guides.find((g) => g.id === (isClientId(wanted) ? wanted : "claude"))!;
   const pick = (id: string) => setParams(id === "claude" ? {} : { client: id }, { replace: true });
+  // the tab pattern: only the chosen app is in the Tab order; the arrows, Home and End choose another
+  const onPickerKey = (event: KeyboardEvent<HTMLDivElement>) => {
+    const at = guides.findIndex((g) => g.id === chosen.id);
+    const to = { ArrowRight: at + 1, ArrowDown: at + 1, ArrowLeft: at - 1, ArrowUp: at - 1, Home: 0, End: guides.length - 1 }[event.key];
+    if (to === undefined) return;
+    event.preventDefault();
+    const next = guides[(to + guides.length) % guides.length]!;
+    pick(next.id);
+    document.getElementById(`client-tab-${next.id}`)?.focus();
+  };
 
   return (
     <>
@@ -60,7 +71,7 @@ export function ConnectAgentPage() {
           <CopyButton text={mcpUrl(origin)} />
         </div>
       </section>
-      <div className="client-picker" role="tablist" aria-label="App">
+      <div className="client-picker" role="tablist" aria-label="App" onKeyDown={onPickerKey}>
         {guides.map((g) => (
           <button
             key={g.id}
@@ -68,6 +79,7 @@ export function ConnectAgentPage() {
             role="tab"
             id={`client-tab-${g.id}`}
             aria-selected={g.id === chosen.id}
+            tabIndex={g.id === chosen.id ? 0 : -1}
             aria-controls="client-guide"
             className={g.id === chosen.id ? "active" : ""}
             onClick={() => pick(g.id)}

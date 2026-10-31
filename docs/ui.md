@@ -97,8 +97,9 @@ buttons and `--h-touch-sm` 32 for small buttons, chips, segments and list items;
 bar, the welcome page's larger mark (`.hero-mark`), the favicon (`web/index.html`, which follows the system
 theme) and the server's own pages.
 
-**Project avatars** take one of eight hues from the slug, none amber (30 to 60 degrees) or in the violet
-family (235 to 295), which mean authorship (`components/Projects.tsx`).
+**Project avatars** take one of seven hues from the slug, none amber (30 to 60 degrees) or in the violet
+family (235 to 295), which mean authorship, and none green (100 to 170) or red (350 to 20), which mean ok
+and danger (`components/Projects.tsx`).
 
 ## The kit
 
@@ -176,8 +177,8 @@ What the kit adds for pages:
   back to the button. A `Menu` entry can be a radio group (`MenuRadios`: `menuitemradio` buttons in a
   `role="group"` inside the menu, reached by the arrow keys like any item, the menu staying open); the avatar
   menu's theme choice is one.
-- **Focus after a control goes away**: a control that replaces itself (a "Compare two…" that becomes a pick
-  bar, "Approve…" that becomes a form, "Mark all read" once nothing is unread, a revoked link's Revoke) hands
+- **Focus after a control goes away**: a control that replaces itself (the run page's "Two samples of this run…"
+  that becomes a pick bar, "Approve…" that becomes a form, "Mark all read" once nothing is unread, a revoked link's Revoke) hands
   focus to what replaces it (the first field, the new link's Copy button, the list or row with
   `tabIndex={-1}`), and back to the control on Cancel.
 - **FacetList**: `alert` marks a count that needs someone's action (items waiting for review) as a solid

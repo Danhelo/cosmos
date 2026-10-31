@@ -5,7 +5,7 @@ import { useNavigate } from "react-router-dom";
 import { api, type RunSummary, type SavedSearch, type SearchQuery } from "../api";
 import { DebouncedInput } from "../components/DebouncedInput";
 import { Feedback, useAction } from "../components/Forms";
-import { Button, Checkbox, Field, Input, Popover, Select, useConfirm, useToast, type SavedFacet } from "../components/ui";
+import { Button, Checkbox, Field, focusAfterRemoval, Input, Popover, Select, useConfirm, useToast, type SavedFacet } from "../components/ui";
 import { useAsync } from "../hooks";
 import { truncate } from "../lib/format";
 import { projectPath } from "../lib/projects";
@@ -72,6 +72,9 @@ export function runLabel(runs: RunSummary[], slug: string): string {
   return runs.find((r) => r.slug === slug)?.name ?? slug;
 }
 
+/** The id of the page header's "Saved as …" (it takes the focus after a save). */
+export const SAVED_AS_ID = "saved-as";
+
 /** "Save search": a name, and whether new runs with hits should notify. `note` says what is not saved. */
 export function SaveSearch({ project, query, onSaved, note }: { project: string; query: SearchQuery; onSaved: () => void; note?: string }) {
   const toast = useToast();
@@ -90,6 +93,8 @@ export function SaveSearch({ project, query, onSaved, note }: { project: string;
             close();
             toast(`Saved as “${named}”`);
             onSaved();
+            // the page now says "Saved as …" instead of offering Save search: the keyboard goes there
+            focusAfterRemoval(SAVED_AS_ID);
           }
         };
         return (
@@ -139,11 +144,14 @@ export function useSavedFacets(project: string, items: SavedSearch[], reload: ()
           reload();
         }, failed("change it")),
       onRemove: async () => {
+        // the entry and its remove button go: the rail's first heading keeps the keyboard
+        const heading = (document.activeElement as HTMLElement | null)?.closest(".facet-section")?.querySelector<HTMLElement>("h2");
         const ok = await confirm({ title: `Delete the saved search “${s.name}”?`, body: "It stops notifying you about new runs. The runs and their messages stay.", confirmLabel: "Delete" });
         if (!ok) return;
         await api.deleteSavedSearch(s.id).then(() => {
           toast(`Deleted “${s.name}”`);
           reload();
+          focusAfterRemoval(heading);
         }, failed("delete it"));
       },
     }),

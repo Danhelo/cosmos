@@ -2,6 +2,7 @@ import { useMemo } from "react";
 import { useSearchParams } from "react-router-dom";
 import { allMessages, type SampleDetail } from "../../api";
 import { AgentDot } from "../../components/AgentDot";
+import { branchStatusLabel } from "../../components/Badges";
 import { AuthorChip } from "../../components/MessageCard";
 import { ScopedLink } from "../../components/ScopedLink";
 import { Async, Empty } from "../../components/States";
@@ -79,7 +80,7 @@ export function ExposureTab({ sample }: { sample: SampleDetail }) {
           >
             {sample.branches.map((b) => (
               <option key={b.key} value={b.key}>
-                {b.key} · {b.status ?? "running"}
+                {b.key} · {branchStatusLabel(b.status)}
               </option>
             ))}
           </select>

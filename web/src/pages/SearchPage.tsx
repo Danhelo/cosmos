@@ -10,7 +10,7 @@ import { headlineParts, highlightParts, snippet, type Part } from "../lib/highli
 import { messageHref } from "../lib/links";
 import { projectPath } from "../lib/projects";
 import { AUTHOR_LABELS, DEFAULT_AUTHOR, eventParams, pageParams, pageQuery, queryFromParams, runnable } from "../lib/searchQuery";
-import { cellOptions, CellSelect, RunCombobox, runLabel, SaveSearch, useProjectRuns, useSavedFacets, useSavedSearches } from "./SearchShared";
+import { cellOptions, CellSelect, RunCombobox, runLabel, SAVED_AS_ID, SaveSearch, useProjectRuns, useSavedFacets, useSavedSearches } from "./SearchShared";
 
 const LIMIT = 100;
 
@@ -213,11 +213,12 @@ function MessageSearch({ project }: { project: string }) {
       )}
       <section className="content" aria-label="Search">
         <PageHeader
+          live
           title="Search"
           meta={[
             result && q ? (total > hits.length ? `the best ${hits.length} of ${total.toLocaleString()} matching messages` : plural(total, "matching message")) : `Every message in every run of ${projectName}`,
             saved.current ? (
-              <span key="saved" className="saved-as">
+              <span key="saved" className="saved-as" id={SAVED_AS_ID}>
                 Saved as <strong>{saved.current.name}</strong>
                 {saved.current.notify ? " · watching new runs" : ""}
               </span>

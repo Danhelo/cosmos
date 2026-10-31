@@ -157,7 +157,7 @@ export const MessageCard = memo(function MessageCard({ message, highlighted, inR
         {message.revision !== null ? <IdentityChip kind="rev" revision={message.revision} className="mono msg-rev" /> : null}
         {permalink || actions ? (
           <span className="msg-actions">
-            {permalink ? <CopyButton text={permalink} label={inRange ? "Copy range link" : "Copy link"} className="msg-copy" icon /> : null}
+            {permalink ? <CopyButton text={permalink} label={inRange ? "Copy range link" : "Copy link"} context={inRange ? undefined : `to message #${message.seq}`} className="msg-copy" icon /> : null}
             {actions}
           </span>
         ) : null}

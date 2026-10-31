@@ -5,6 +5,7 @@ import { formatDate, timeAgo } from "../lib/format";
 import { applyMention, filterMentionables, mentionQuery, segments, stateLine, waitingOnAgents, type MentionQuery } from "../lib/mentions";
 import { canDeleteComment } from "../lib/projects";
 import { Async } from "./States";
+import { scrollIntoScroller } from "./ui/focus";
 
 /** How often a thread that waits for an agent looks for its progress and answer. */
 const POLL_MS = 4000;
@@ -30,7 +31,6 @@ function AuthorLine({ author }: { author: CommentAuthor }) {
       <>
         <Avatar name={author.display_name || author.handle} url={author.avatar_url} agent />
         <strong title={`@${author.handle}`}>{author.display_name || author.handle}</strong>
-        {author.display_name && author.display_name !== author.handle ? <span className="muted small">@{author.handle}</span> : null}
         <span className="badge badge-outline badge-agent">agent</span>
       </>
     );
@@ -183,6 +183,8 @@ export function CommentList({ items, onChanged, empty = "No comments yet.", onEm
                 {meta ? (
                   <p className="comment-meta muted small">
                     {[
+                      // the handle people type to mention the agent: on this line it never shrinks to "@…"
+                      c.author.kind === "agent" && c.author.display_name && c.author.display_name !== c.author.handle ? `@${c.author.handle}` : "",
                       c.author.kind === "agent" ? c.author.model_label : "",
                       c.author.kind === "agent" ? `run by ${c.author.owner ?? "a former member"}` : "",
                       parent ? `in reply to ${authorName(parent.author)}` : "",
@@ -289,6 +291,13 @@ export function CommentForm({ targetType, targetId, onPosted, project, label = "
   const [query, setQuery] = useState<MentionQuery | null>(null);
   const [active, setActive] = useState(0);
   const area = useRef<HTMLTextAreaElement>(null);
+  // autoFocus without the browser's scroll: in the sticky sample rail that scrolled the page too
+  useEffect(() => {
+    const el = area.current;
+    if (!autoFocus || !el) return;
+    el.focus({ preventScroll: true });
+    scrollIntoScroller(el);
+  }, [autoFocus]);
   const people = useMentionables(project, query !== null);
   const options = query && people ? filterMentionables(people, query.query) : [];
   const open = options.length > 0;
@@ -383,7 +392,6 @@ export function CommentForm({ targetType, targetId, onPosted, project, label = "
           }}
           onClick={onCaret}
           onBlur={() => setQuery(null)}
-          autoFocus={autoFocus}
           role={project ? "combobox" : undefined}
           aria-autocomplete={project ? "list" : undefined}
           aria-expanded={project ? open : undefined}

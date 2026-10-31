@@ -189,19 +189,15 @@
   --tone-bg: var(--danger-bg);
   --tone-fg: var(--danger-fg);
 }
-/* the old boxes keep their tone's text colour */
-.notice-warn,
-.error-box {
+/* the old warning box keeps its tone's text colour */
+.notice-warn {
   color: var(--tone-fg);
 }
-.error-box {
+/* ErrorBox (a danger Callout): the error's text under the title, Retry or the way back under that */
+.error-box-actions {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
-  gap: var(--s-6) var(--s-12);
-}
-.error-box-icon {
-  color: var(--danger-solid);
+  gap: var(--s-8);
 }
 .callout {
   display: flex;

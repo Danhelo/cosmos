@@ -9,6 +9,7 @@ export { EmptyState } from "./EmptyState";
 export { FacetList, type Facet, type SavedFacet } from "./FacetList";
 export { Checkbox, Field, Input, Select, Textarea, type ControlSize } from "./Field";
 export { FilterBar, type ActiveFilter } from "./FilterBar";
+export { focusAfterRemoval, scrollIntoScroller } from "./focus";
 export { FilterChip, type FilterChipProps } from "./FilterChip";
 export { DisclosureIcon, Icon, ICON_NAMES, type IconName, type IconProps } from "./Icon";
 export { IdentityChip, type AuthorTone, type IdentityChipProps } from "./IdentityChip";

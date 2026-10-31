@@ -830,12 +830,12 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
-/* in the bell (a glance): the PR first, then the run's name cut short on the rest of one line */
+/* in the bell (a glance): one line, the run's name cut short so its PR chip after it (as in the inbox and
+   beside a run's title everywhere) stays whole */
 .bell-menu .note-run {
   flex-wrap: nowrap;
 }
 .bell-menu .note-pr {
-  order: -1;
   flex: none;
 }
 .bell-menu .note-run-name {

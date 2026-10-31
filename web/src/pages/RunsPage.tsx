@@ -315,7 +315,7 @@ export function RunsPage() {
         </aside>
       ) : null}
       <section className="content" aria-label="Runs">
-        <PageHeader title="Runs" meta={runs.data && !empty ? [filtering ? `${plural(runs.data.total, "run")} match` : plural(runs.data.total, "run")] : undefined} />
+        <PageHeader title="Runs" live meta={runs.data && !empty ? [filtering ? `${plural(runs.data.total, "run")} match` : plural(runs.data.total, "run")] : undefined} />
         {pr === null ? (
           <Callout tone="notice" role="status" className="runs-bad-pr">
             “{filters.pr}” is not a PR number, so it is ignored.{" "}

@@ -48,6 +48,16 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.project-card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2) var(--s-6);
+  min-width: 0;
+}
+.project-card-meta .badge {
+  margin: 0;
+}
 /* two lines, kept even when shorter so the cards' stats line up */
 .project-card-desc {
   margin: 0;

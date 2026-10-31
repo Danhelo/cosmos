@@ -108,8 +108,8 @@ status graphic under AA in either theme, at 1280 and 390 px, and runs alone agai
 
 CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) has four jobs. One runs `uv sync --locked`,
 `ruff check src tests scripts` and `pytest -q` against a Postgres 17 service. One builds the package and
-installs the wheel alone (no server extra) to check the CLI. One runs `npm ci`, `npm run build` and
-`npm run test` in `web/`. One builds `deploy/Dockerfile` and validates the compose files. After changing
+installs the wheel alone (no server extra) to check the CLI. One runs `npm ci`, `npm run build`,
+`npm run build:mock` and `npm run test` in `web/`. One builds `deploy/Dockerfile` and validates the compose files. After changing
 `deploy/`, run the same compose check:
 
 ```bash

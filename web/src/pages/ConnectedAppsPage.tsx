@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import { api, type OAuthGrant } from "../api";
 import { ProjectAvatar } from "../components/Projects";
 import { Async } from "../components/States";
-import { Badge, Button, ButtonLink, EmptyState, PageHeader, Panel, useConfirm, useToast } from "../components/ui";
+import { Badge, Button, ButtonLink, EmptyState, focusAfterRemoval, PageHeader, Panel, useConfirm, useToast } from "../components/ui";
 import { useAsync, useDocumentTitle } from "../hooks";
 import { hostOf, scopeLabel } from "../lib/connect";
 import { formatDate, timeAgo } from "../lib/format";
@@ -25,6 +25,8 @@ export function ConnectedAppsPage() {
       await api.revokeGrant(grant.id);
       grants.reload();
       toast(`Revoked ${grant.client.name}`);
+      // its row and the Revoke… that had focus go: the list's heading keeps the keyboard here
+      focusAfterRemoval("apps-heading");
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }

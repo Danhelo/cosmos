@@ -691,9 +691,10 @@ function StorageTab({ project, onSaved }: { project: ProjectDetail; onSaved: () 
   const save = useAction();
   useEffect(() => setGb(bytesToGb(project.quota_bytes)), [project.quota_bytes]);
   const parsed = gbToBytes(gb);
+  const dirty = gb.trim() !== bytesToGb(project.quota_bytes).trim();
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    if (parsed === undefined) return;
+    if (parsed === undefined || !dirty) return;
     if (await save.run(() => api.patchProject(project.slug, { quota_bytes: parsed }))) {
       toast("Quota saved");
       onSaved();
@@ -718,16 +719,14 @@ function StorageTab({ project, onSaved }: { project: ProjectDetail; onSaved: () 
       <UsageBar bytes={project.bytes} quota={quota} />
       <p className="small muted">Each file counts once per project, however many runs share it. Uploads are refused while the project is over its quota; deleting runs frees space after 30 days.</p>
       {isSiteAdmin(me) ? (
-        <form className="inline-form storage-quota" onSubmit={submit}>
+        // the same save bar as every settings form: Save once the quota changed, and Discard
+        <form className="storage-quota" onSubmit={submit}>
           <Field label="Quota (GB)" hint="Empty: the server default. 0: unlimited." error={parsed === undefined ? "Enter a number of GB." : undefined}>
             {(id, describedBy) => <Input id={id} value={gb} onChange={(e) => setGb(e.target.value)} inputMode="decimal" placeholder="server default" className="filter-small" aria-invalid={parsed === undefined ? true : undefined} aria-describedby={describedBy} />}
           </Field>
-          <Button type="submit" size="sm" variant="primary" loading={save.busy} disabled={parsed === undefined}>
-            Save quota
-          </Button>
+          <SaveBar dirty={dirty} busy={save.busy} blocked={parsed === undefined} label="Save quota" onDiscard={() => setGb(bytesToGb(project.quota_bytes))} error={save.error} />
         </form>
       ) : null}
-      <Feedback error={save.error} />
     </section>
   );
 }

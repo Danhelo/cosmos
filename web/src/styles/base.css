@@ -226,10 +226,11 @@ input[type="radio"]:disabled:checked::before {
   padding: var(--s-6) var(--s-12);
   border-radius: var(--r-6);
   background: var(--surface-raised);
-  box-shadow: var(--shadow-pop);
 }
+/* the shadow only while it shows: off screen its blur would reach into the top bar */
 .skip-link:focus {
   top: var(--s-8);
+  box-shadow: var(--shadow-pop);
 }
 
 .muted {

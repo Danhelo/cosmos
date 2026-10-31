@@ -10,7 +10,7 @@ import { ScopedLink } from "../components/ScopedLink";
 import { ShareButton } from "../components/ShareButton";
 import { runShortcuts, useShortcuts } from "../components/Shortcuts";
 import { Async, Empty, ErrorBox } from "../components/States";
-import { Badge, Button, Callout, Dialog, FilterChip, Icon, IconToggle, Menu, OverflowMenu, PageHeader, Popover, Segmented, Tabs, tabId, useToast, type Crumb, type MenuEntry, type TabItem } from "../components/ui";
+import { Badge, Button, Callout, Dialog, DisclosureIcon, FilterChip, Icon, IconToggle, Menu, OverflowMenu, PageHeader, Popover, Segmented, Tabs, tabId, useToast, type Crumb, type MenuEntry, type TabItem } from "../components/ui";
 import { useAsync, useDocumentTitle, useEnterProject, useMe, useReader, useShare } from "../hooks";
 import { adapterBadges, chipNames, gridAxes, limitLabel } from "../lib/adapters";
 import { sampleTitle } from "../lib/compare";
@@ -25,6 +25,11 @@ import { breakable } from "../lib/wrap";
 import { AuditTable } from "./InterventionsPage";
 import { ItemNotFound } from "./NotFound";
 import { HealthPanel } from "./run/HealthPanel";
+
+/** The parser's message without its "parse failed:" lead-in, which the callout's title already says. */
+function parseError(error: string | null | undefined): string {
+  return (error ?? "").replace(/^\s*parse failed:\s*/i, "") || "No details recorded.";
+}
 
 /** The grid chips, worst first. */
 const CHIP_LEVELS: readonly HealthLevel[] = ["dirty", "notice", "clean"];
@@ -258,6 +263,7 @@ function Warnings({ warnings }: { warnings: string[] }) {
   return (
     <details ref={ref} className="notice notice-warn run-warnings" role="status" id="run-warnings">
       <summary>
+        <DisclosureIcon />
         <strong>{plural(warnings.length, "parse warning")}</strong>: some events were skipped or could not be attributed, so branch and authorship display may be incomplete.
       </summary>
       <ul className="small">
@@ -570,7 +576,7 @@ function RunBody({ run, reload }: { run: RunDetail; reload: () => void }) {
       />
       {reproducing ? <ReproduceDialog run={run.slug} onClose={() => setReproducing(false)} /> : null}
       {manifest && run.manifest ? <ManifestDialog manifest={run.manifest} onClose={() => setManifest(false)} /> : null}
-      {run.status === "failed" ? <ErrorBox title="Parsing failed." error={new Error(run.error ?? "No details recorded.")} /> : null}
+      {run.status === "failed" ? <ErrorBox title="This run could not be parsed" mono error={new Error(parseError(run.error))} /> : null}
       {run.reindex_error ? (
         <Callout tone="notice" role="status" title="Re-parsing this run failed" className="run-callout">
           It still shows the data from its previous parse. <span className="mono small">{run.reindex_error}</span>

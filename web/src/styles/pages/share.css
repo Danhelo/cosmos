@@ -69,12 +69,6 @@
   flex-basis: 100%;
   margin: 0;
 }
-.share-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: var(--s-8);
-  margin-top: var(--s-4);
-}
 .share-once {
   margin-top: var(--s-12);
 }

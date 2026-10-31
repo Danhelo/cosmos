@@ -24,6 +24,11 @@ export const BRANCH_STATUS_LABEL: Record<BranchStatusValue, string> = {
   error: "error",
 };
 
+/** A branch's status in words, as its badge says it (no status yet: running); for a branch <option>. */
+export function branchStatusLabel(status: BranchStatusValue | null | undefined): string {
+  return status ? (BRANCH_STATUS_LABEL[status] ?? status.replace(/_/g, " ")) : "running";
+}
+
 export function BranchStatusBadge({ status }: { status: BranchStatusValue | null }) {
   if (!status) return <span className="badge branch-unknown">running</span>;
   return <span className={`badge branch-${status}`}>{BRANCH_STATUS_LABEL[status] ?? status}</span>;

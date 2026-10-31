@@ -3,7 +3,7 @@ import { Link, Navigate, useSearchParams } from "react-router-dom";
 import { api, type ProjectRequest, type ProjectSummary } from "../api";
 import { ProjectAvatar, RequestStatusBadge, RoleBadge } from "../components/Projects";
 import { Async, Loading } from "../components/States";
-import { ButtonLink, EmptyState, PageHeader } from "../components/ui";
+import { Badge, ButtonLink, EmptyState, PageHeader } from "../components/ui";
 import { useAsync, useCurrentProject, useDocumentTitle, useMe } from "../hooks";
 import { formatBytes, formatDate, plural, timeAgo } from "../lib/format";
 import { isSiteAdmin, loadSeenRequests, projectPath, recentRequests, saveSeenRequests, unseenDecisions } from "../lib/projects";
@@ -16,14 +16,14 @@ function ProjectCard({ project, current }: { project: ProjectSummary; current: b
           <ProjectAvatar slug={project.slug} name={project.name} size="lg" />
           <div className="project-card-title">
             <strong>{project.name}</strong>
-            <span className="small muted">
+            <span className="small muted project-card-meta">
               <span className="mono">{project.slug}</span>
-              {/* the project the switcher opens: said in words, not with an edge that reads as focus */}
+              {/* the project the switcher opens: said in words (a quiet badge that wraps as one piece), not with
+                  an edge that reads as focus */}
               {current ? (
-                <>
-                  {" "}
-                  <span className="nowrap">· last opened</span>
-                </>
+                <Badge variant="outline" size="sm">
+                  last opened
+                </Badge>
               ) : null}
             </span>
           </div>

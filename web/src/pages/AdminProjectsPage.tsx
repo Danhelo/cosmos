@@ -5,7 +5,7 @@ import { Feedback, useAction } from "../components/Forms";
 import { ProjectAvatar, RequestStatusBadge, UsageBar } from "../components/Projects";
 import { CountBadge } from "../components/Badges";
 import { Async } from "../components/States";
-import { Avatar, Badge, Button, ButtonLink, EmptyState, PageHeader, useToast } from "../components/ui";
+import { Avatar, Badge, Button, ButtonLink, DisclosureIcon, EmptyState, PageHeader, useToast } from "../components/ui";
 import { useAsync, useDocumentTitle, useMe, useReloadMe } from "../hooks";
 import { formatDate, timeAgo } from "../lib/format";
 import { gbToBytes, isSiteAdmin, projectPath, slugProblem } from "../lib/projects";
@@ -195,6 +195,7 @@ function DecidedList({ items }: { items: ProjectRequest[] }) {
   return (
     <details className="decided">
       <summary>
+        <DisclosureIcon />
         Decided requests <span className="muted small">{items.length}</span>
       </summary>
       <ul className="request-list">
@@ -243,7 +244,7 @@ function ProjectRow({ project }: { project: ProjectUsage }) {
       <td className="small hide-sm">{project.last_run_at ? timeAgo(project.last_run_at) : <span className="muted">never</span>}</td>
       <td className="num">
         <ButtonLink to={projectPath(project.slug, "/settings")} variant="ghost" size="sm" icon="gear">
-          Settings
+          Settings<span className="sr-only"> of {project.name}</span>
         </ButtonLink>
       </td>
     </tr>

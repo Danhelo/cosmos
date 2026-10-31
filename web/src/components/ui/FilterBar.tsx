@@ -35,7 +35,22 @@ export function FilterBar({ query, controls, more, moreCount = 0, active = [], o
   const [open, setOpen] = useState(false);
   const set = count ?? (active.length || moreCount);
   const clear = onClear ? (
-    <Button variant="ghost" size="sm" className="filter-bar-clear" disabled={!active.length && !moreCount && !set} onClick={onClear}>
+    <Button
+      variant="ghost"
+      size="sm"
+      className="filter-bar-clear"
+      disabled={!active.length && !moreCount && !set}
+      onClick={(e) => {
+        // Clear turns itself off: the keyboard goes on to the first filter field of the bar (or of the sheet)
+        const scope = e.currentTarget.closest("[role=dialog], [role=search]");
+        onClear();
+        window.setTimeout(() => {
+          const now = document.activeElement;
+          if (now && now !== document.body && !(now as HTMLButtonElement).disabled) return;
+          scope?.querySelector<HTMLElement>("input:not([type=hidden]):not(:disabled), select:not(:disabled), textarea:not(:disabled)")?.focus();
+        });
+      }}
+    >
       Clear
     </Button>
   ) : null;

@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useRef, type MouseEvent, type ReactNode, type RefObject } from "react";
+import { useCallback, useEffect, useRef, type KeyboardEvent, type MouseEvent, type ReactNode, type RefObject } from "react";
 import { ScopedLink, useAppHref } from "../../components/ScopedLink";
 import type { Comment, Message, MessageKind } from "../../api";
 import { AuthorChip } from "../../components/Badges";
 import { CommentForm, CommentList } from "../../components/Comments";
 import { ErrorBox, Loading } from "../../components/States";
+import { scrollIntoScroller } from "../../components/ui";
 import type { AsyncState } from "../../hooks";
 import { draftRanges, draftSeqs, elsewhereLabel, sameThread, threadCount, threadTarget, type BranchThreads, type Thread } from "../../lib/comments";
 import { plural } from "../../lib/format";
@@ -179,7 +180,9 @@ export function CommentPanel({ id, sampleId, branchKey, state, threads, open, on
     const el = openRef.current;
     if (focusToken === focused.current || !el) return;
     focused.current = focusToken;
-    el.scrollIntoView({ block: "nearest" });
+    // only the rail (or the sheet) scrolls to the thread: scrollIntoView would scroll the window too and take
+    // the message being commented on away under the sticky bars
+    scrollIntoScroller(el);
     // an empty thread is opened to write in; one with comments to read first
     const target = el.querySelector<HTMLElement>(el.querySelector(".comment") ? ".thread-title" : "textarea");
     target?.focus({ preventScroll: true });
@@ -216,8 +219,21 @@ export function CommentPanel({ id, sampleId, branchKey, state, threads, open, on
   const other: MessageKind = kind === "chat" ? "channel" : "chat";
   const total = threadCount(threads);
   const common = { onOpen, onChanged, focusRef: openRef, drafts, onDraft, readOnly, project };
+  // Escape in an empty comment box of the rail goes back to the message (or the range's first message) it is
+  // about, as closing the phone sheet does; a box with text in it keeps the focus
+  const backToMessage = (event: KeyboardEvent<HTMLElement>) => {
+    if (inSheet || event.key !== "Escape" || event.defaultPrevented) return;
+    const box = event.target;
+    if (!(box instanceof HTMLTextAreaElement) || box.value.trim()) return;
+    const seq = open?.type === "message" ? open.seq : open?.type === "range" ? open.from : null;
+    const link = seq === null ? null : document.querySelector<HTMLElement>(`#msg-${seq} .msg-seq`);
+    if (!link) return;
+    event.preventDefault();
+    link.focus({ preventScroll: true });
+    link.scrollIntoView({ block: "nearest" });
+  };
   return (
-    <section id={id} className="comment-panel" aria-labelledby={`${id}-title`} ref={panelRef}>
+    <section id={id} className="comment-panel" aria-labelledby={`${id}-title`} ref={panelRef} onKeyDown={backToMessage}>
       <div className="comment-panel-head">
         <h2 id={`${id}-title`} className="panel-title">
           Comments{total ? <span className="tab-count">{total}</span> : null}

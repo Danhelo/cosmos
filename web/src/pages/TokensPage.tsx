@@ -4,11 +4,14 @@ import { api, type ApiToken } from "../api";
 import { Command } from "../components/Command";
 import { CopyButton } from "../components/CopyButton";
 import { Async } from "../components/States";
-import { Badge, Button, Callout, EmptyState, Field, Input, PageHeader, Panel, Select, useConfirm, useToast } from "../components/ui";
+import { Badge, Button, Callout, EmptyState, Field, focusAfterRemoval, Input, PageHeader, Panel, Select, useConfirm, useToast } from "../components/ui";
 import { useAsync, useCurrentProject, useDocumentTitle, useMe } from "../hooks";
 import { formatDate, timeAgo } from "../lib/format";
 import { hasRole } from "../lib/projects";
 import { ACCOUNT_CRUMB } from "../lib/shell";
+
+/** The upload action, the reusable workflow and their inputs (docs/ci-upload.md). */
+const CI_UPLOAD_DOCS = "https://github.com/Danhelo/cosmos/blob/main/docs/ci-upload.md";
 
 interface Created {
   name: string;
@@ -38,7 +41,11 @@ function ShownOnce({ created, onDone }: { created: Created; onDone: () => void }
         <div>
           <dt>In CI</dt>
           <dd>
-            Store it as the secret <code>COSMOS_TOKEN</code> and set <code>COSMOS_URL</code> to <code>{origin}</code>; <code>cosmos upload</code> reads both.
+            Store it as the repository secret <code>COSMOS_TOKEN</code> and set <code>COSMOS_URL</code> to <code>{origin}</code>; <code>cosmos upload</code> reads both. On GitHub, upload with the action <code>Danhelo/cosmos/action@v2</code> or the reusable upload workflow (
+            <a href={CI_UPLOAD_DOCS} target="_blank" rel="noreferrer">
+              how to upload from CI
+            </a>
+            ).
           </dd>
         </div>
         <div>
@@ -105,6 +112,8 @@ export function TokensPage() {
       await api.revokeToken(token.id);
       tokens.reload();
       toast(`Revoked “${token.name}”`);
+      // its row and the Revoke… that had focus go: the list's heading keeps the keyboard here
+      focusAfterRemoval("tokens-heading");
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }

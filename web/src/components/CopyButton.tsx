@@ -43,7 +43,14 @@ export async function copyText(text: string): Promise<boolean> {
  * copy buttons copy a link that is not on the page). With `icon`, narrow screens show only a link icon (the
  * label stays for screen readers).
  */
-export function CopyButton({ text, label = "Copy", className = "", icon = false }: { text: string | (() => string); label?: string; className?: string; icon?: boolean }) {
+export function CopyButton({ text, label = "Copy", context, className = "", icon = false }: {
+  text: string | (() => string);
+  label?: string;
+  /** What is copied, for screen readers, where the same button repeats ("to message #3"): read after the label. */
+  context?: string;
+  className?: string;
+  icon?: boolean;
+}) {
   const [copied, setCopied] = useState(false);
   const toast = useToast();
   const timer = useRef(0);
@@ -63,6 +70,7 @@ export function CopyButton({ text, label = "Copy", className = "", icon = false 
     <button type="button" className={`btn btn-ghost btn-small ${className}${icon ? " copy-with-icon" : ""}`} onClick={click} aria-live="polite" title={icon ? label : undefined}>
       {icon ? <Icon name={copied ? "check" : "link"} size={14} className="copy-icon" /> : null}
       <span className="copy-label">{copied ? "Copied" : label}</span>
+      {context && !copied ? <span className="sr-only"> {context}</span> : null}
     </button>
   );
 }

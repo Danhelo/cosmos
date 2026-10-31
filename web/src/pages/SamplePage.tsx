@@ -9,7 +9,7 @@ import { ScopedLink, useAppHref, useInScope } from "../components/ScopedLink";
 import { ShareButton } from "../components/ShareButton";
 import { runShortcuts, useShortcuts } from "../components/Shortcuts";
 import { Async, Loading } from "../components/States";
-import { Badge, buttonClass, Icon, OverflowMenu, PageHeader, Tabs, tabId, useToast, type Crumb, type MenuEntry } from "../components/ui";
+import { Badge, buttonClass, Callout, Icon, OverflowMenu, PageHeader, Tabs, tabId, useToast, type Crumb, type MenuEntry } from "../components/ui";
 import { useAsync, useDocumentTitle, useEnterProject, useMe, usePageFacts, useReader, useShare } from "../hooks";
 import { adapterBadges, hasChannelPosts, limitLabel } from "../lib/adapters";
 import { sampleTitle } from "../lib/compare";
@@ -448,9 +448,11 @@ export function SamplePage() {
             <RailContext.Provider value={rail}>
               <SampleHeader sample={data} run={run} order={order} />
               {data.error ? (
-                <div className="error-box sample-error-box" role="alert" id="sample-error">
-                  <strong>Sample error:</strong> <span className="mono small">{data.error}</span>
-                </div>
+                <Callout tone="danger" role="alert" title="This sample raised an error" className="error-box sample-error-box">
+                  <p id="sample-error" className="mono small">
+                    {data.error}
+                  </p>
+                </Callout>
               ) : null}
               <SampleTabs tab={tab} sample={data} oneBranch={oneBranch} />
               <div {...(tabs.length > 1 ? { role: "tabpanel", "aria-labelledby": tabId(PANELS, tab) } : {})} id={`${PANELS}-${tab}`} className={`tab-panel${tabs.length > 1 ? "" : " tab-panel-only"}`}>

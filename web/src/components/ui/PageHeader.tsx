@@ -33,7 +33,7 @@ export function Crumbs({ items, className }: { items: Crumb[]; className?: strin
  * so the reading and focus order) is title, meta line, actions on every width; on phones the actions come
  * after the meta line too, unless the header is `compact`.
  */
-export function PageHeader({ crumbs, title, badges, pin, actions, overflow, meta, tabs, compact = false, className }: {
+export function PageHeader({ crumbs, title, badges, pin, actions, overflow, meta, live = false, tabs, compact = false, className }: {
   crumbs?: Crumb[];
   title: ReactNode;
   /** Inline after the title. */
@@ -46,6 +46,9 @@ export function PageHeader({ crumbs, title, badges, pin, actions, overflow, meta
   overflow?: ReactNode;
   /** Items of the meta line, joined with " · ". */
   meta?: ReactNode[];
+  /** The meta line is a polite status region (a list's result count): a screen reader hears it change as the
+   * filters change. It is in the page from the start, so the first count is announced too. */
+  live?: boolean;
   tabs?: ReactNode;
   /** One short action (Export, New project…): on phones it stays on the title's row, above the meta line. */
   compact?: boolean;
@@ -61,8 +64,8 @@ export function PageHeader({ crumbs, title, badges, pin, actions, overflow, meta
             {title}
             {badges}
           </h1>
-          {items.length ? (
-            <p className="page-header-meta small muted">
+          {items.length || live ? (
+            <p className="page-header-meta small muted" role={live ? "status" : undefined}>
               {items.map((m, i) => (
                 <Fragment key={i}>
                   {i ? " · " : null}

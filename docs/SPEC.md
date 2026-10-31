@@ -649,7 +649,7 @@ Changed:
     Help and the avatar button say they open a menu, and ArrowDown on them opens it. A dot on the avatar
     tells a site admin that project requests or new feedback reports wait.
   - **Bell**: the unread count and the latest notifications (see "v2: Researcher experience"); a run's row
-    puts its PR first and cuts the run's name to one line. For a site admin with something waiting, a "Needs
+    cuts the run's name to one line, its PR chip after it (as in the inbox). For a site admin with something waiting, a "Needs
     attention" row above the notifications links to the requests and the new reports ("2 project requests ·
     1 new feedback report", the same words as the Overview's callout); the footer links to the notification
     settings.
@@ -685,7 +685,7 @@ Changed:
     (Repositories & CI, Storage), Review (Health rules, Highlight tags, Sharing) and Automation (Agents). The
     nav's head names the project (cut only when it does not fit) with the caller's role in it under the name;
     the sections' titles carry no role. A changed form gets a sticky save bar (Save, Discard; after Discard
-    focus goes to the form's first field); tag previews are filter chips, health rules panel cards, the
+    focus goes to the form's first field; Save stays focusable while it is off), Storage's quota form too; tag previews are filter chips, health rules panel cards, the
     Agents section's CLI picker filter chips. Removing a member, cancelling an invite, unlinking a repository,
     revoking an agent token and deleting the project ask first; after a removal focus goes to the section's
     heading. On Agents a disabled agent's card is a grey card whose text and controls keep full contrast; its
@@ -709,7 +709,7 @@ Changed:
   left with 24px before the page; the runs and interventions facet rails are as wide as the section nav, so at
   1280 page titles start at only two x positions.
 - **Focus.** A control that replaces itself hands focus to what replaces it, and back on Cancel: "Mark all
-  read" in the bell to "all caught up", the run page's "Compare two…" to the grid's first tick box, a project
+  read" in the bell to "all caught up", the run page's "Two samples of this run…" (in Compare…) to the grid's first tick box, a project
   request's "Approve…" and "Decline…" to the form's first field. On touch screens the run page's header
   actions and its "Upload manifest" disclosure are 32px high.
 - **Confirmations and toasts.** Every confirmation is the kit's `ConfirmDialog` (`useConfirm`), and what a page
@@ -733,7 +733,10 @@ Changed:
   removable chips; the pull requests a `FacetList` rail at the left (a select on phones), and on phones the
   filters open from **Filters (n)** after the page header. On phones each row leads with its health glyph in
   a column of its own (the word is its accessible name), the status after the name; the pinned mark has a
-  "Pinned" title and accessible name. A project with no runs shows the three ways to upload the first one.
+  "Pinned" title and accessible name. Under each run's name a muted line gives its branch and its grid
+  (`3 scenarios × 2 conditions`, or tasks × models for Inspect logs) and then its slug; it names no models for
+  ma-auto-evals runs and no PR title, which `RunSummary` does not carry (the PR and commit have a column of their own). A
+  project with no runs shows the three ways to upload the first one.
 - **Run page** (`/runs/:slug`): the header has at most two actions and **⋯**: **Compare…** (a menu as narrow as
   ⋯'s: with the baseline, or two samples of the grid), Share, and ⋯ with Reproduce… (the kit dialog the sample
   page opens), Open report, Upload manifest (a dialog that gives focus back to ⋯ when it closes), Download
@@ -1123,7 +1126,8 @@ b?)`, each a short instruction naming the tool calls to start with.
 ### Frontend routes
 
 - `/settings/agents/connect` (`?client=claude|chatgpt|claude-code|codex|cursor|vscode|gemini|rest`): the MCP
-  URL with a copy button, a picker per client and its exact steps with copyable blocks: the URL for the Claude
+  URL with a copy button, a picker per client (a tab list: only the chosen app is in the Tab order, the arrow keys,
+  Home and End choose another) and its exact steps with copyable blocks: the URL for the Claude
   and ChatGPT connectors, `claude mcp add --transport http cosmos <url>`, the Codex `config.toml` block with
   `codex mcp login cosmos` and the `bearer_token_env_var` variant, Cursor's `mcp.json` (OAuth and a bearer
   header), VS Code's `.vscode/mcp.json` (with a token prompt variant), Gemini CLI's `settings.json` with `/mcp
@@ -1135,7 +1139,9 @@ b?)`, each a short instruction naming the tool calls to start with.
   buttons): the app's name (and the host that vouches for it, for a CIMD
   client), the redirect host in bold, a warning when the answer goes to a loopback address, the scopes, the
   user's projects with their roles, Allow and Deny. Client logos are not loaded (the app's CSP keeps images
-  same-origin); an initial stands in.
+  same-origin); an initial stands in. A request the API refuses as expired or tampered (400) is a page of its
+  own ("This request expired." or "This request is not valid.", as the h1 and the tab title) that says to go
+  back to the app and connect again, with a link to the connect guide.
 - Comments posted by an app show a "via <app>" badge ("via Claude"; an app is never called an agent, see
   "v2: UI refresh", Glossary).
 
@@ -2495,7 +2501,7 @@ link previews that leak nothing, any two transcripts side by side, the command t
 keyboard shortcuts and the exposure view. (Highlights, notifications and saved searches, parts 8.3, 8.7 and
 8.8, are "v2: Researcher experience" above.) Every endpoint below goes through the projects access layer: a
 run or sample the caller cannot open is a 404, for each side of a comparison too. None of them is open to a
-share link (spec 09): a shared page shows no "Compare with…", "Compare two…" or Reproduce.
+share link (spec 09): a shared page shows no "Compare with…", no "Two samples of this run…" and no Reproduce.
 
 ### Database (`0014_comment_ranges`)
 
@@ -2704,7 +2710,7 @@ The reading tools:
   lists, in this order, the same scenario's other conditions, the same cell's other epochs, the same cell in
   the baseline run (the run's auto baseline from `GET /api/runs/{slug}/compare?base=auto`, its sample with the
   same scenario, condition and sample id at the same epoch, else the cell's first), the samples viewed lately,
-  and any sample (an id or a link); "Compare two…" in the run page's Compare… menu (tick two samples of the
+  and any sample (an id or a link); "Two samples of this run…" in the run page's Compare… menu (tick two samples of the
   grid); "Compare transcripts ›" on Compare runs' rows.
 - Reproduce: **Reproduce…** in the run page's ⋯ (ready runs) and the sample page's ⋯ opens a dialog that loads
   the commands, shows them one per line (wrapping between words; a long path also after a slash or before an
@@ -3209,7 +3215,9 @@ documents the tokens, the kit, how to use them and the checks.
     measurement (its `INLINE_ALLOWED`), never a colour in one; and `web/package.json`'s dependencies those of
     the refresh's base.
   - `scripts/browser_checks/kit.cjs` checks `/dev/kit` in a mock build in every configuration;
-    `shell.cjs` the shell, menus, page headers, widths, focus and touch sizes; `reading.cjs` the sample page,
+    `shell.cjs` the shell, menus, page headers, widths, focus and touch sizes, the skip link on a fresh load's
+    first Tab, and a switch of `data-theme` (no text in its background's colour, no asset loaded);
+    `reading.cjs` the sample page,
     its rail and sheets, the keys and the phone fold. `contrast.cjs` audits every configuration (both themes at
     1280 and 390), the pages of its list, the parts that show only after a click (menus, dialogs, sheets, a
     theme picked against the system's), and the shared sample signed out; its text includes form controls'
@@ -3218,4 +3226,5 @@ documents the tokens, the kit, how to use them and the checks.
     the cascade to the stylesheet and the package that owns it, writes `contrast-<config>.txt` and `.json` per
     owner and a `contrast-summary.txt` of the run's configurations, and fails on any failure (`CONTRAST_GATE`,
     default `all`, can narrow it to owners) and on a page or part of its list that could not be audited. It
-    and `kit.cjs` also run alone against a mock build (`npm run build:mock`).
+    and `kit.cjs` also run alone against a mock build (`npm run build:mock`). Every page the browser check
+    opens fails on a request of the app to another host than the server's, except GitHub's avatars.

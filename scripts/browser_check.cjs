@@ -710,7 +710,26 @@ async function phoneProjects(page, ids) {
   if (broken.length) throw new Error(`the upload command breaks mid-word: ${broken.join(", ")}`);
 }
 
+// Hosts an app page may load from besides its own (plan 7.2): GitHub's avatars. Anything else is a problem.
+const OTHER_HOSTS = new Set(["avatars.githubusercontent.com"]);
+
 function watch(page, label) {
+  const own = new URL(BASE).host;
+  page.on("request", (req) => {
+    // what an app page asks for itself: navigations (sign-in, a GitHub App manifest post) and pages that are
+    // not the app (the fake GitHub's) are not the app's own requests
+    if (req.isNavigationRequest()) return;
+    const from = req.frame()?.url() ?? "";
+    if (!from.startsWith(`${BASE}/`)) return;
+    let host;
+    try {
+      host = new URL(req.url()).host;
+    } catch {
+      return;
+    }
+    if (!host || host === own || OTHER_HOSTS.has(host)) return;
+    problems.push(`${label}: request to another host: ${host} (${req.resourceType()})`);
+  });
   page.on("console", (msg) => {
     if (msg.type() === "error") problems.push(`${label}: console error: ${msg.text()}`);
   });

@@ -5,7 +5,7 @@ import { Command } from "../components/Command";
 import { Feedback, errorMessage, useAction } from "../components/Forms";
 import { Brand, ThemeToggle } from "../components/Layout";
 import { ErrorBox, Loading } from "../components/States";
-import { Badge, Button, ButtonLink, buttonClass, Callout, Checkbox, Field, Icon, Input, PageHeader, ToastProvider, useConfirm, useToast } from "../components/ui";
+import { Badge, Button, ButtonLink, buttonClass, Callout, Checkbox, DisclosureIcon, Field, Icon, Input, PageHeader, ToastProvider, useConfirm, useToast } from "../components/ui";
 import { useAsync, useDocumentTitle } from "../hooks";
 import { formatBytes, formatDate, timeAgo } from "../lib/format";
 import { slugify, slugProblem } from "../lib/projects";
@@ -273,7 +273,10 @@ function GithubAppStep({ state, onState }: { state: SetupState; onState: (s: Set
             </div>
           </form>
           <details className="setup-manifest">
-            <summary>The manifest cosmos sends</summary>
+            <summary>
+              <DisclosureIcon />
+              The manifest cosmos sends
+            </summary>
             <pre className="code small">{JSON.stringify(state.manifest, null, 2)}</pre>
           </details>
           {post ? (

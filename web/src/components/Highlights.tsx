@@ -12,7 +12,7 @@ import { hasRole, roleIn } from "../lib/projects";
 import { useCloseThen } from "./closing";
 import { errorMessage } from "./Forms";
 import { AuthorChip } from "./MessageCard";
-import { Badge, Button, Dialog, useConfirm, useToast } from "./ui";
+import { Badge, Button, Dialog, focusAfterRemoval, useConfirm, useToast } from "./ui";
 
 /** A marker pen: the highlight icon wherever highlights are offered. */
 export function HighlighterIcon({ size = 14 }: { size?: number }) {
@@ -209,19 +209,26 @@ export function HighlightCard({ item, vocabulary, onOpen, onEdit, onChanged, com
       setBusy(false);
     }
   };
+  const card = useRef<HTMLElement>(null);
   const remove = async () => {
     const ok = await confirm({ title: "Delete this highlight?", body: "It leaves the board and the exports.", confirmLabel: "Delete" });
-    if (ok) await act(async () => {
+    if (!ok) return;
+    // the card and its Delete go: the keyboard moves to the next card (or the one before, or the page's heading)
+    const here = card.current;
+    const next = (here?.nextElementSibling ?? here?.previousElementSibling) as HTMLElement | null;
+    await act(async () => {
       await api.deleteHighlight(item.id);
       toast("Highlight deleted");
     });
+    focusAfterRemoval(next?.matches(".hl-card") ? next : (here?.closest("main")?.querySelector<HTMLElement>("h1") ?? null));
   };
+  const place = placeLabel(item);
   const color = item.tags.length ? tagColor(item.tags[0]!, vocabulary) : "gray";
   const href = highlightHref(item);
   // in a tag's group the group names that tag: the card names the others it is also filed under
   const others = groupTag !== undefined ? item.tags.filter((t) => t !== groupTag) : item.tags;
   return (
-    <article className={`hl-card tag-${color}${item.confirmed ? "" : " hl-proposal"}${compact ? " hl-card-compact" : ""}`} aria-label={`Highlight on ${placeLabel(item)}`}>
+    <article ref={card} className={`hl-card tag-${color}${item.confirmed ? "" : " hl-proposal"}${compact ? " hl-card-compact" : ""}`} aria-label={`Highlight on ${place}`}>
       {/* the quote on --surface-2 with a rail in its first tag's colour, under who wrote the message */}
       <div className="hl-quote-box">
         {quoteBy ? (
@@ -282,22 +289,22 @@ export function HighlightCard({ item, vocabulary, onOpen, onEdit, onChanged, com
         <div className="hl-actions">
           {/* the board's way to the message: its range selected in the transcript */}
           {!onOpen ? (
-            <Link to={href} className="hl-place hl-open" title={`Open ${placeLabel(item)} in its transcript`}>
+            <Link to={href} className="hl-place hl-open" title={`Open ${place} in its transcript`} aria-label={`Open in transcript: ${place}`}>
               Open in transcript
             </Link>
           ) : null}
           {!item.confirmed && me ? (
-            <Button size="sm" disabled={busy} onClick={() => act(() => api.confirmHighlight(item.id))} title="It counts on the board once confirmed">
+            <Button size="sm" disabled={busy} onClick={() => act(() => api.confirmHighlight(item.id))} title="It counts on the board once confirmed" aria-label={`Confirm the highlight on ${place}`}>
               Confirm
             </Button>
           ) : null}
           {canEdit && onEdit ? (
-            <Button size="sm" variant="ghost" disabled={busy} onClick={() => onEdit(item)}>
+            <Button size="sm" variant="ghost" disabled={busy} onClick={() => onEdit(item)} aria-label={`Edit the highlight on ${place}`}>
               Edit
             </Button>
           ) : null}
           {canEdit ? (
-            <Button size="sm" variant="danger-ghost" disabled={busy} onClick={remove}>
+            <Button size="sm" variant="danger-ghost" disabled={busy} onClick={remove} aria-label={`Delete the highlight on ${place}`}>
               Delete
             </Button>
           ) : null}

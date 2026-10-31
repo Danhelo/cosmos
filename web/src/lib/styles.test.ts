@@ -243,6 +243,16 @@ describe("style rules", () => {
     expect(names.filter((n) => n.startsWith("ui/")).length).toBeGreaterThan(5);
   });
 
+  // Rows of separate links or chips that only a flex gap keeps apart: without their rule the links run
+  // together as one string ("halt · branch-2 r19edit_generation …", the final review's Health block)
+  it("spaces the link rows apart", () => {
+    const css = files.map((f) => f.css.replace(/\/\*[\s\S]*?\*\//g, "")).join("\n");
+    for (const cls of ["flag-links", "flag-samples", "project-card-meta", "error-box-actions"]) {
+      const rule = new RegExp(`(^|[},\\s])\\.${cls}\\s*\\{[^}]*\\bdisplay:\\s*flex[^}]*\\bgap:`, "m");
+      expect(rule.test(css), `.${cls} has no flex rule with a gap`).toBe(true);
+    }
+  });
+
   it("takes every colour from tokens.css", () => {
     const found = Object.entries(literal).flatMap(([file, list]) => list.map((colour) => `${file}: ${colour}`));
     expect(found, "use a token from tokens.css instead of a literal colour").toEqual([]);

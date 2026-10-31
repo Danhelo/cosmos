@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { api, type ConsentDetails } from "../api";
+import { api, ApiError, type ConsentDetails } from "../api";
 import { ProjectAvatar, RoleBadge } from "../components/Projects";
 import { Async } from "../components/States";
 import { Avatar, Button, ButtonLink, Callout, EmptyState } from "../components/ui";
@@ -109,13 +109,30 @@ function Consent({ details, requestToken }: { details: ConsentDetails; requestTo
 
 /** `/oauth/consent?request=`: where `/oauth/authorize` sends a signed-in user to allow or deny an app. */
 export function ConsentPage() {
-  useDocumentTitle("Allow an app");
   const [params] = useSearchParams();
   const requestToken = params.get("request") ?? "";
   const details = useAsync(() => (requestToken ? api.consent(requestToken) : Promise.resolve(undefined)), [requestToken]);
+  // the server refuses a request that expired or was tampered with (400): a page that says so and what to do
+  const refused = details.error instanceof ApiError && details.error.status === 400 ? (/expired/i.test(details.error.message) ? "expired" : "invalid") : null;
+  useDocumentTitle(refused === "expired" ? "Request expired" : refused ? "Request not valid" : "Allow an app");
   return (
     <div className="page page-form consent-page">
-      {requestToken ? (
+      {refused ? (
+        <EmptyState
+          variant="page"
+          heading="h1"
+          icon="link"
+          title={refused === "expired" ? "This request expired." : "This request is not valid."}
+          action={
+            <ButtonLink to="/settings/agents/connect" size="sm">
+              How to connect an app
+            </ButtonLink>
+          }
+        >
+          {refused === "expired" ? "An app's request to connect stays open for ten minutes. " : ""}Go back to the app and connect again: it brings you back to this page with a new
+          request.
+        </EmptyState>
+      ) : requestToken ? (
         <Async state={details} rows={6}>
           {(data) => (data ? <Consent details={data} requestToken={requestToken} /> : null)}
         </Async>

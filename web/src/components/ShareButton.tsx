@@ -86,10 +86,13 @@ interface DialogProps {
   onClose: () => void;
 }
 
+/** The share dialog's frame: its body, and the kit footer (a hint at the left, the actions at the right). */
+type Frame = (body: ReactNode, footer?: ReactNode, hint?: ReactNode) => ReactNode;
+
 function ShareDialog({ project, enabled, maxDays, targetType, targetId, rangeOf, range, place, onClose }: DialogProps) {
   // closed first, so focus goes back to the Share button; unmounted on the next render
   const { open, close } = useCloseThen(onClose);
-  return (
+  const frame: Frame = (body, footer, hint) => (
     <Dialog
       open={open}
       onClose={() => close()}
@@ -97,23 +100,29 @@ function ShareDialog({ project, enabled, maxDays, targetType, targetId, rangeOf,
       subtitle={place ?? (enabled ? "A read-only link for people without an account" : undefined)}
       icon="share"
       className="share-dialog"
+      footer={footer}
+      hint={hint}
     >
-      {enabled ? (
-        <ShareForm project={project} maxDays={maxDays} targetType={targetType} targetId={targetId} rangeOf={rangeOf} range={range} onClose={() => close()} />
-      ) : (
+      {body}
+    </Dialog>
+  );
+  if (enabled) return <ShareForm project={project} maxDays={maxDays} targetType={targetType} targetId={targetId} rangeOf={rangeOf} range={range} onClose={() => close()} frame={frame} />;
+  return (
+    <>
+      {frame(
         <div className="notice" role="note">
           Sharing is off in <strong>{project.name}</strong>. Turn it on in{" "}
           <Link to={projectPath(project.slug, "/settings/sharing")} onClick={() => close()}>
             the project&apos;s Sharing settings
           </Link>{" "}
           to let uploaders create read-only links.
-        </div>
+        </div>,
       )}
-    </Dialog>
+    </>
   );
 }
 
-function ShareForm({ project, maxDays, targetType, targetId, rangeOf, range: fixed, onClose }: Omit<DialogProps, "enabled" | "place">) {
+function ShareForm({ project, maxDays, targetType, targetId, rangeOf, range: fixed, onClose, frame }: Omit<DialogProps, "enabled" | "place"> & { frame: Frame }) {
   const choices = expiryChoices(maxDays);
   const [days, setDays] = useState<string>(String(defaultExpiry(maxDays)));
   const [comments, setComments] = useState(false);
@@ -125,6 +134,7 @@ function ShareForm({ project, maxDays, targetType, targetId, rangeOf, range: fix
   const [created, setCreated] = useState<ShareLinkCreated | null>(null);
   const create = useAction();
   const hintId = useId();
+  const formId = useId();
   const range = ranged && rangeOf ? rangeTargetId(rangeOf.sampleId, rangeOf.branch, from, to) : null;
   const type: ShareTarget = ranged && rangeOf ? "range" : targetType;
   const id = ranged && rangeOf ? range : targetId;
@@ -166,7 +176,7 @@ function ShareForm({ project, maxDays, targetType, targetId, rangeOf, range: fix
   };
 
   if (created) {
-    return (
+    return frame(
       <>
         <div className="token-once share-once" role="status">
           <p>
@@ -179,22 +189,33 @@ function ShareForm({ project, maxDays, targetType, targetId, rangeOf, range: fix
         </div>
         <p className="small muted">Anyone holding it reads {WHAT[created.target_type]} without signing in. Revoke it below or in the project&apos;s Sharing settings.</p>
         <LiveLinks links={links.data?.items} onChanged={links.reload} />
-        <div className="share-actions">
-          <Button onClick={() => setCreated(null)}>Create another</Button>
-          <Button variant="primary" onClick={onClose}>
-            Done
-          </Button>
-        </div>
-      </>
+      </>,
+      <>
+        <Button onClick={() => setCreated(null)}>Create another</Button>
+        <Button variant="primary" onClick={onClose}>
+          Done
+        </Button>
+      </>,
     );
   }
 
-  return (
+  return frame(
     <>
       <p className="small muted share-lede">
         Anyone with the link can read {WHAT[type]} without signing in, until the link expires or is revoked. Nothing else of {project.name} is reachable through it, and it never allows changes.
       </p>
-      <form className="share-form" ref={formRef} onSubmit={submit}>
+      <form
+        id={formId}
+        className="share-form"
+        ref={formRef}
+        onSubmit={submit}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+            e.preventDefault();
+            formRef.current?.requestSubmit();
+          }
+        }}
+      >
         {fixed ? (
           <p className="share-range share-range-fixed">
             <span className="field-label">Messages</span>
@@ -256,17 +277,18 @@ function ShareForm({ project, maxDays, targetType, targetId, rangeOf, range: fix
           <input value={note} onChange={(e) => setNote(e.target.value)} maxLength={500} placeholder="Who it is for" />
         </label>
         <Feedback error={create.error ?? (backwards ? "Enter a range: the first message's number, then the last's." : undefined)} />
-        <div className="share-actions">
-          <Button variant="ghost" onClick={onClose}>
-            Cancel
-          </Button>
-          <Button type="submit" variant="primary" loading={create.busy} disabled={!id}>
-            Create link
-          </Button>
-        </div>
       </form>
       <LiveLinks links={links.data?.items} onChanged={links.reload} />
-    </>
+    </>,
+    <>
+      <Button variant="ghost" onClick={onClose}>
+        Cancel
+      </Button>
+      <Button type="submit" form={formId} variant="primary" loading={create.busy} disabled={!id}>
+        Create link
+      </Button>
+    </>,
+    "Ctrl+Enter to create",
   );
 }
 

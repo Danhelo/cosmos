@@ -162,16 +162,26 @@ v2 turns cosmos from one team's server into something any lab can install and ru
   - **Shared pages** say what they share in an info callout, and a link that stops opening is a calm page with
     a way on. The pages the server writes itself (an expired share link, sign-in and access pages, OAuth errors)
     look like the app in both themes and end with one button.
+  - **Keyboard and screen readers.** "Skip to content" is the first Tab on every page; the result counts of
+    the runs, interventions, search and highlights lists are announced when the filters change; repeated
+    buttons and links name their row ("Manage Vera", "Copy link to message #2"); focus stays near a control
+    that turns itself off or goes away (Clear, Save, Mark all read, a revoked token or app, a deleted
+    highlight or saved search) and lands on the form's first field after Discard; opening a comment keeps the
+    transcript where it was, and Escape in an empty comment box goes back to its message; the Connect an app
+    picker works with the arrow keys.
   - **API additions**, all optional fields: `SampleSummary.score` (the first declared scorer's value, and
     whether it passed when it reads as a pass or a fail), `pair` on Compare runs' rows, `run_name` on search
-    hits and interventions, `name` on the admin stats' `per_run`, `run_name` and `pr` in the run and highlight
-    notifications, the search's `author=agents-and-auditor` (the search page's default; saved searches without
+    hits and interventions, `name` on the admin stats' `per_run`, `run_name` and `pr` in every notification
+    about a run (mention, reply, run ready or failed, regression, highlight and saved search; `run_slug` too on a
+    confirmed highlight), the search's `author=agents-and-auditor` (the search page's default; saved searches without
     an author keep `author=any`), and the `cosmos` check's Details link, which opens the comparison when a
     regression rule fired, or the run's Health panel when the run is not clean.
   - **Checks.** `web/src/lib/styles.test.ts` fails on any break of the style rules in any file (colours only
     from the tokens, the type, radius and spacing scales, three breakpoints, no inline styles but measured
     values); `scripts/browser_checks/` adds the kit, shell, reading and contrast checks to the browser check,
-    and contrast fails on any element under AA in either theme at 1280 and 390.
+    and contrast fails on any element under AA in either theme at 1280 and 390. The browser check also fails
+    on a request to another host than the server's (GitHub's avatars aside), on a first Tab that misses the
+    skip link, and on text drawn in its background's colour after a theme switch; CI builds the mock mode too.
 
 ### Deploy notes
 

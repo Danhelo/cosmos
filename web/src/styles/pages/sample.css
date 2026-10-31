@@ -403,6 +403,17 @@ span.outcome-answer-text {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+/* the sticky rail can go no lower than its grid's end: with the page's bottom padding under the grid, the
+   last 40px of scroll pushed it up under the top bar. The transcript column carries that space instead, so
+   the grid (and the rail's room) reaches the end of the page */
+@media (width > 1100px) {
+  .sample-page:has(> .tab-panel > .transcript-layout) {
+    padding-bottom: 0;
+  }
+  .transcript-main {
+    padding-bottom: var(--s-48);
+  }
+}
 
 /* below 1100px the rail is a sheet: a drawer at the right, a bottom sheet on phones */
 .sample-sheet .dialog-body {
@@ -793,6 +804,14 @@ span.outcome-answer-text {
   grid-template-columns: minmax(0, 1fr);
   gap: var(--s-2);
   padding: var(--s-6) 0;
+}
+/* the ops a flag names, each its own link (HealthBlock OpLinks) */
+.flag-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-4) var(--s-12);
+  min-width: 0;
 }
 /* under the flag's text, past its severity icon and the gap */
 .flag-detail {

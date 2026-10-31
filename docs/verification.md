@@ -14,7 +14,7 @@ gaps](#known-gaps-not-fixed) and [How to repeat](#how-to-repeat), which are kept
 
 The web app's refresh (SPEC.md, "v2: UI refresh"; [`ui.md`](ui.md) for the tokens, the kit and the checks),
 checked on 2026-10-31 after its last cleanup (dead CSS and the deprecated token names gone, the style rules
-errors in every file, the contrast gate on every owner). Same setup as the other v2 sections, all of it on the
+errors in every file, the contrast gate on every owner) and again after the final review's fixes. Same setup as the other v2 sections, all of it on the
 host: a throwaway Postgres 16 cluster, `cosmos serve` and `cosmos worker` with `COSMOS_DEV_LOGIN=true`, the
 fake GitHub (`tests/github_fake.py`) as the server's GitHub App, an SMTP sink and a fake model provider for
 hosted agents, the four fixtures and the health runs uploaded with the CLI.
@@ -23,12 +23,12 @@ hosted agents, the four fixtures and the health runs uploaded with the CLI.
 | --- | --- |
 | `ruff check .` / `ruff format --check .` | clean |
 | `uv run pytest -q` | **1430 passed** |
-| `web`: `lint`, `test`, `build`, `build:mock` | all pass; **383 vitest tests** (33 files), `styles.test.ts` among them with every rule an error in every file; `index` 708.2 kB (217.7 kB gzip), CSS 185.3 kB (31.6 kB gzip; 187.9 kB before the cleanup) |
+| `web`: `lint`, `test`, `build`, `build:mock` | all pass; **384 vitest tests** (33 files), `styles.test.ts` among them with every rule an error in every file; `index` 712.9 kB (219.9 kB gzip), CSS 185.9 kB (31.9 kB gzip; 187.9 kB before the cleanup) |
 | `scripts/smoke_stack.py` | **2048 checks, 0 failed** |
-| `scripts/browser_check.cjs` with `browser_checks/` (kit, shell, reading, contrast) | **433 page loads, 0 problems** in both themes at 1280 and 390 |
+| `scripts/browser_check.cjs` with `browser_checks/` (kit, shell, reading, contrast) | **441 page loads, 0 problems** in both themes at 1280 and 390, with no request to another host, the skip link on every fresh load's first Tab and a clean theme switch |
 | `contrast.cjs`, gate on every owner | **61 pages and parts** audited per configuration, **0 failures** in all four, none skipped or missed |
 | Every other end-to-end script (OAuth and MCP, health, agents, share links, researcher tools, feedback, the upload action, setup, isolation, migrations, rescan, no secrets in the logs) | all pass |
-| Screenshots | 782 full-page shots of 192 states (both themes at 1280 and 390) of a mock build; identical to the pixel with the shots taken before the cleanup, so it changed no page |
+| Screenshots | 782 full-page shots of 192 states (both themes at 1280 and 390) of a mock build; identical to the pixel with the shots taken before the cleanup, so it changed no page. After the final review's fixes every page differs (the skip link no longer shades the top bar), and the montages against the start of the refresh were looked at again |
 
 The screenshots come from a Playwright tool outside the repository that opens every page and state of the
 mock build (menus, dialogs, sheets, toasts, phone layouts, the dev kit) in Chromium at 1280×800 and at 390×844
@@ -895,11 +895,12 @@ now starts with its literal and is searched separately (0.16 s for the mockrun's
 - UI refresh (v2): the glossary's "agents" (spec 05's @-mention bots) next to "apps" (MCP clients) is the
   working name; the owner has not confirmed it yet.
 - UI refresh (v2): small looks left as they are: a disabled primary button is the same neutral grey as every
-  other disabled button; three of the avatar palette's hues are greens; the shade at a scrolling tab strip's
+  other disabled button; the shade at a scrolling tab strip's
   cut-off edge assumes the strip sits on the page or a panel background; the interventions table's stacked
   rows on phones have no 40 px floor.
-- UI refresh (v2): the older `.notice`, `.notice-warn` and `.error-box` classes are still used by a few
-  components instead of the kit's `Callout`; they take their colours from the tokens like everything else.
+- UI refresh (v2): the older `.notice` and `.notice-warn` classes are still used by a few notes (a form's
+  note, the run's parse warnings, the agent policy) instead of the kit's `Callout`; they take their colours
+  from the tokens like everything else. Error boxes (`ErrorBox`, a sample's error) are danger Callouts.
 - UI refresh (v2): inline styles remain where a value is measured or comes from data (`INLINE_ALLOWED` in
   `web/src/lib/styles.test.ts`: React Flow's edge labels and height, the virtualised transcript's offsets, the
   floating Highlight button, the health bar's segments, the project avatar's hue and the quota bar's width).
