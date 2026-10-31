@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import re
 from collections.abc import Iterable
 from typing import Any
@@ -12,12 +13,15 @@ from sqlalchemy.orm import Session, joinedload
 
 from cosmos.agents.service import SYSTEM_VIA, author_json
 from cosmos.config import Settings
+from cosmos.health.compare import score_number
 from cosmos.models import AuditorTurn, Branch, Comment, Intervention, Message, Run, Sample
 from cosmos.projects import Caller
 
 MAX_LIMIT = 500
 SUMMARY_FACETS = ("task", "model")
 """The facets every SampleSummary carries; SampleDetail has them all."""
+SCORE_TEXT = 64
+"""A text score value longer than this is cut in `SampleSummary.score` (SampleDetail.scores has it whole)."""
 
 
 def run_health_summary(run: Run) -> dict[str, Any] | None:
@@ -190,6 +194,28 @@ def branch_counts(db: Session, sample_ids: Iterable[int]) -> dict[int, int]:
     return dict(rows.all())
 
 
+def primary_score(sample: Sample) -> dict[str, Any] | None:
+    """The sample's headline score for the run grid: `{name, value, passed}` of the first scorer the task
+    declares that scored it, else of the first scorer by name; None when no scorer gave a plain value (a
+    string, number or boolean). `passed` is true for full credit and false for none (Inspect's C, or I and N;
+    1 or 0; yes or no; a boolean), else null (a partial or graded score)."""
+    scores = sample.scores or {}
+    declared = [name for name in (sample.facets or {}).get("scorers") or [] if isinstance(name, str)]
+    for name in dict.fromkeys([*declared, *sorted(scores)]):
+        score = scores.get(name)
+        value = score.get("value") if isinstance(score, dict) else score
+        if value is None or isinstance(value, dict | list):
+            continue
+        if isinstance(value, float) and not math.isfinite(value):
+            continue
+        if isinstance(value, str) and len(value) > SCORE_TEXT:
+            value = value[: SCORE_TEXT - 1] + "…"
+        number = score_number(value)
+        passed = number == 1.0 if number in (0.0, 1.0) else None
+        return {"name": name, "value": value, "passed": passed}
+    return None
+
+
 def sample_summary(
     sample: Sample, run: Run, branches: int, interventions: dict[str, int] | None
 ) -> dict[str, Any]:
@@ -209,6 +235,7 @@ def sample_summary(
         "facets": {key: (sample.facets or {}).get(key) for key in SUMMARY_FACETS},
         "limit_hit": sample.limit_hit,
         "health": sample_health_summary(sample),
+        "score": primary_score(sample),
     }
 
 

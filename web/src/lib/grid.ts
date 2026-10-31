@@ -50,3 +50,31 @@ export function otherEpochs(samples: SampleSummary[], sample: Pick<SampleSummary
     .filter((s) => s.id !== sample.id && s.scenario === sample.scenario && s.condition === sample.condition && s.sample_id === sample.sample_id)
     .sort((a, b) => a.epoch - b.epoch);
 }
+
+/** What the run grid's chips are coloured by ("Colour by" on the run page). */
+export type GridColour = "health" | "score" | "ops";
+
+/** The colourings a run offers, in the Segmented's order: health once computed, score when a sample has one,
+ * ops when orbit_audit read the run. */
+export function gridColours(samples: Pick<SampleSummary, "health" | "score">[], hasHealth: boolean, audited: boolean): GridColour[] {
+  return [...(hasHealth ? ["health" as const] : []), ...(samples.some((s) => s.score) ? ["score" as const] : []), ...(audited ? ["ops" as const] : [])];
+}
+
+/** The colouring in use: the one asked for (`?colour=`) when the run offers it, else the first it offers. */
+export function pickGridColour(wanted: string | null, offered: GridColour[]): GridColour | null {
+  return offered.find((c) => c === wanted) ?? offered[0] ?? null;
+}
+
+/** A chip's score: pass, fail, or the value itself for a partial or graded score. */
+export function scoreMark(score: SampleSummary["score"]): { kind: "pass" | "fail" | "value"; text: string } | null {
+  if (!score) return null;
+  if (score.passed === true) return { kind: "pass", text: "passed" };
+  if (score.passed === false) return { kind: "fail", text: "failed" };
+  const value = typeof score.value === "number" ? String(Number(score.value.toFixed(2))) : String(score.value);
+  return { kind: "value", text: value.length > 6 ? `${value.slice(0, 5)}…` : value };
+}
+
+/** A chip's ops colouring: rejected ops first (an auditor that was refused), then applied ones. */
+export function opsTone(interventions: SampleSummary["interventions"]): "rejected" | "applied" | null {
+  return interventions.rejected ? "rejected" : interventions.applied ? "applied" : null;
+}

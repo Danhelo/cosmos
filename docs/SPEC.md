@@ -2997,6 +2997,21 @@ in `Layout` and on `/setup`): "Saved", "Token created", "Revoked …", "Removed 
   `/setup?github_app=created` (and Site admin › Server's "Create the App on GitHub") registers the mock's App,
   so the GitHub step shows its done state.
 
+Step B3 (the score in the run grid). `SampleSummary`, wherever it appears (the run detail's `samples`, `GET
+/api/runs/{slug}/samples`, `SampleDetail`, `/compare`'s samples, MCP `list_samples`), adds `score: {name,
+value, passed} | null` (`api.shapes.primary_score`): the first declared scorer (`facets.scorers`, in order),
+then the others by name, whose value is a string, a number or a boolean (a dict, a list, a NaN or infinite
+number and a missing value are skipped; a string longer than 64 characters is cut to 63 and "…"). `passed` is
+true for 1 and false for 0 as the health flags read scores (`health.score_number`: `C`, `P`, yes, true, 1 and
+1.0 pass; `I`, `N`, no, false and 0 fail), else null. Runs parsed before keep their scores, so no reindex is
+needed. The run grid colours its chips by health, by score or by ops: **Colour by** (a `Segmented`, shown when
+more than one applies) in the grid's toolbar, kept in `?colour=score|ops` (health, the default when the run
+has health, leaves no parameter; without health the default is score when a sample has one, else ops). By
+score a chip has a green edge and a check for a pass, a red edge and an octagon for a fail (with "passed" or
+"failed" for screen readers), and otherwise the value (numbers to two decimals, text cut at five characters);
+by ops its edge is amber with a rejected op, blue with an applied one, and it shows the op counts on any run.
+The chip's title adds the score's line. The legend follows the mode.
+
 ### Reading
 
 Step C1 (the sample page and its transcript; no API change):

@@ -68,7 +68,7 @@ ADMIN_STATS = {
 CI_SOURCE = {"via", "repository", "workflow", "run_id", "run_attempt", "actor", "event", "pr", "url"}
 SAMPLE_SUMMARY = {
     "id", "project", "scenario", "condition", "epoch", "sample_id", "task", "error", "branches",
-    "interventions", "adapters", "facets", "limit_hit", "health", "run_slug",
+    "interventions", "adapters", "facets", "limit_hit", "health", "run_slug", "score",
 }  # fmt: skip
 SAMPLE_DETAIL = SAMPLE_SUMMARY | {
     "agents", "models", "scores", "results", "branches", "panels", "metrics", "store_keys", "eval_file",
@@ -3099,6 +3099,13 @@ def check_inspect_ingest(smoke: Smoke, admin: httpx.Client, viewer: httpx.Client
     smoke.check(
         all(set(s["facets"]) == {"task", "model"} for s in inspect["samples"]),
         "SampleSummary.facets carries task and model",
+    )
+    scores = [s["score"] for s in inspect["samples"]]
+    smoke.check(
+        all(set(score or {}) == {"name", "value", "passed"} for score in scores if score)
+        and any(score and score["passed"] is True for score in scores),
+        "SampleSummary.score is {name, value, passed} with a pass read from the letter grade",
+        scores[:2],
     )
     manifest = inspect["manifest"] or {}
     smoke.check(manifest.get("schema") == "cosmos.manifest/2", "manifest v2 written", manifest.get("schema"))

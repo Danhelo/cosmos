@@ -9,13 +9,13 @@ import { ScopedLink } from "../components/ScopedLink";
 import { ShareButton } from "../components/ShareButton";
 import { runShortcuts, useShortcuts } from "../components/Shortcuts";
 import { Async, Empty, ErrorBox } from "../components/States";
-import { Badge, Button, Callout, Dialog, FilterChip, IconToggle, Menu, OverflowMenu, PageHeader, Popover, Tabs, tabId, useToast, type Crumb, type MenuEntry, type TabItem } from "../components/ui";
+import { Badge, Button, Callout, Dialog, FilterChip, Icon, IconToggle, Menu, OverflowMenu, PageHeader, Popover, Segmented, Tabs, tabId, useToast, type Crumb, type MenuEntry, type TabItem } from "../components/ui";
 import { useAsync, useDocumentTitle, useEnterProject, useMe, useReader, useShare } from "../hooks";
 import { adapterBadges, chipNames, gridAxes, limitLabel } from "../lib/adapters";
 import { sampleTitle } from "../lib/compare";
 import { formatBytes, formatDate, plural, pretty, timeAgo, truncate } from "../lib/format";
 import { ciLabel } from "../lib/github";
-import { sampleGrid } from "../lib/grid";
+import { gridColours, opsTone, pickGridColour, sampleGrid, scoreMark, type GridColour } from "../lib/grid";
 import { flagInfo, LEVELS, queueHref, worstLevel } from "../lib/health";
 import { compareHref } from "../lib/links";
 import { canPin, projectName, projectPath } from "../lib/projects";
@@ -30,13 +30,19 @@ const CHIP_LEVELS: readonly HealthLevel[] = ["dirty", "notice", "clean"];
 
 /** One sample in a grid cell. ma-auto-evals cells hold epochs (with branches and ops); any other run's
  * cells hold a task's samples, named by their id. On a project's own grid a chip also names the scenario
- * or condition the axes do not show. A chip that is not clean carries its level's glyph and edge. */
-function SampleChip({ s, generic, epochs, names, pick, queue }: { s: SampleSummary; generic: boolean; epochs: boolean; names: string[]; pick?: Pick; queue: HealthLevel | null }) {
+ * or condition the axes do not show. Coloured by health, a chip that is not clean carries its level's glyph
+ * and edge; by score, a pass or fail glyph (or the graded value) and its edge; by ops, the edge of its
+ * rejected or applied ops. */
+function SampleChip({ s, generic, epochs, names, pick, queue, colour }: { s: SampleSummary; generic: boolean; epochs: boolean; names: string[]; pick?: Pick; queue: HealthLevel | null; colour: GridColour | null }) {
   const level = s.health?.level;
   const flags = Object.keys(s.health?.flags ?? {}).map((name) => flagInfo(name).label);
   const health = level ? `\nhealth: ${level}${flags.length ? ` (${flags.join(", ")})` : ""}` : "";
-  const title = `${s.scenario} / ${s.condition}: ${s.sample_id} epoch ${s.epoch}${s.error ? `: ${s.error}` : ""}${s.limit_hit ? ` (stopped: ${limitLabel(s.limit_hit)})` : ""}${health}`;
-  const classes = `sample-chip num${s.error ? " sample-error" : ""}${s.limit_hit ? " sample-limit" : ""}${level && level !== "clean" ? ` chip-${level}` : ""}`;
+  const scored = s.score ? `\nscore: ${s.score.name} = ${String(s.score.value)}${s.score.passed === null ? "" : s.score.passed ? " (pass)" : " (fail)"}` : "";
+  const title = `${s.scenario} / ${s.condition}: ${s.sample_id} epoch ${s.epoch}${s.error ? `: ${s.error}` : ""}${s.limit_hit ? ` (stopped: ${limitLabel(s.limit_hit)})` : ""}${health}${scored}`;
+  const byHealth = colour === "health" && level && level !== "clean";
+  const mark = colour === "score" ? scoreMark(s.score) : null;
+  const ops = colour === "ops" ? opsTone(s.interventions) : null;
+  const classes = `sample-chip num${s.error ? " sample-error" : ""}${s.limit_hit ? " sample-limit" : ""}${byHealth ? ` chip-${level}` : ""}${mark ? ` chip-score-${mark.kind}` : ""}${ops ? ` chip-ops-${ops}` : ""}`;
   const sep = (
     <span className="chip-sep" aria-hidden="true">
       ·
@@ -44,11 +50,23 @@ function SampleChip({ s, generic, epochs, names, pick, queue }: { s: SampleSumma
   );
   const body = (
     <>
-      {level && level !== "clean" ? (
+      {byHealth ? (
         <span className="chip-health">
           <HealthIcon level={level} />
           <span className="sr-only">{level}</span>
         </span>
+      ) : null}
+      {mark ? (
+        mark.kind === "value" ? (
+          <span className="chip-score-value" title={`${s.score!.name}: ${String(s.score!.value)}`}>
+            {mark.text}
+          </span>
+        ) : (
+          <span className="chip-score">
+            <Icon name={mark.kind === "pass" ? "circle-check" : "octagon-x"} size={14} />
+            <span className="sr-only">{mark.text}</span>
+          </span>
+        )
       ) : null}
       {names.length ? <span className="mono chip-names">{truncate(names.join(" · "), 28)}</span> : null}
       {generic ? (
@@ -77,7 +95,7 @@ function SampleChip({ s, generic, epochs, names, pick, queue }: { s: SampleSumma
           {sep}
           <span className="chip-limit">{s.limit_hit.type} limit</span>
         </>
-      ) : generic || (!s.interventions.applied && !s.interventions.rejected) ? null : (
+      ) : (generic && colour !== "ops") || (!s.interventions.applied && !s.interventions.rejected) ? null : (
         <>
           {sep}
           <Counts {...s.interventions} />
@@ -111,7 +129,7 @@ interface Pick {
   toggle: (id: number) => void;
 }
 
-function SampleGrid({ samples, layout, grid, level, narrowed, pick }: { samples: SampleSummary[]; layout?: RunLayout; grid?: GridSettings | null; level: HealthLevel | null; narrowed: boolean; pick?: Pick }) {
+function SampleGrid({ samples, layout, grid, level, narrowed, pick, colour }: { samples: SampleSummary[]; layout?: RunLayout; grid?: GridSettings | null; level: HealthLevel | null; narrowed: boolean; pick?: Pick; colour: GridColour | null }) {
   if (!samples.length) return <Empty title="This run has no samples." />;
   const { axes, rows, cols, cell } = sampleGrid(samples, layout, grid);
   const generic = layout === "inspect" || layout === "single";
@@ -142,13 +160,13 @@ function SampleGrid({ samples, layout, grid, level, narrowed, pick }: { samples:
                 const all = cell(row, col);
                 const shown = level ? all.filter((s) => s.health?.level === level) : all;
                 // a cell with a dirty sample gets a rail, whatever the filter shows; notice is on its chips
-                const worst = health && all.length ? worstLevel(all.map((s) => s.health?.level)) : null;
+                const worst = health && colour === "health" && all.length ? worstLevel(all.map((s) => s.health?.level)) : null;
                 return (
                   <td key={col} className={worst === "dirty" ? "cell-dirty" : undefined}>
                     <div className="sample-chips">
                       {worst === "dirty" ? <span className="sr-only">This cell has a dirty sample.</span> : null}
                       {shown.map((s) => (
-                        <SampleChip key={s.id} s={s} generic={generic} epochs={epochs} names={axes.custom ? chipNames(s, axes) : []} pick={pick} queue={level ?? (narrowed && s.health && s.health.level !== "clean" ? s.health.level : null)} />
+                        <SampleChip key={s.id} s={s} generic={generic} epochs={epochs} names={axes.custom ? chipNames(s, axes) : []} pick={pick} queue={level ?? (narrowed && s.health && s.health.level !== "clean" ? s.health.level : null)} colour={colour} />
                       ))}
                       {!shown.length ? <span className="muted">–</span> : null}
                     </div>
@@ -488,6 +506,10 @@ function RunBody({ run, reload }: { run: RunDetail; reload: () => void }) {
   const tab: RunTab = tabs.some((t) => t.id === wantedTab) ? wantedTab! : "samples";
   const setTab = (next: RunTab) => setParam("tab", next === "samples" ? null : next);
   const levelCounts = Object.fromEntries(LEVELS.map((l) => [l, samples.filter((s) => s.health?.level === l).length])) as Record<HealthLevel, number>;
+  // what the chips are coloured by (`?colour=`, health by default)
+  const colours = gridColours(run.samples, Boolean(run.health), audited);
+  const colour = pickGridColour(params.get("colour"), colours);
+  const setColour = (next: GridColour) => setParam("colour", next === colours[0] ? null : next);
   const runCompareHref = `/runs/${encodeURIComponent(run.slug)}/compare`;
   const crumbs = runCrumbs(run, share ? share.info.project.name : projectName(me, run.project), { links: !share, here: true });
   const canPick = ready && run.samples.length > 1;
@@ -578,8 +600,27 @@ function RunBody({ run, reload }: { run: RunDetail; reload: () => void }) {
                         ) : null}
                         {run.health ? <HealthChips value={level} counts={levelCounts} onChange={setLevel} /> : null}
                         <span className="grid-legend small muted">
-                          {!axes.custom && (run.layout ?? "mae") === "mae" ? "Each cell: epoch · branches · ops applied/rejected" : `${axes.rows.label} × ${axes.cols.label}; each cell holds its samples`}
+                          {colour === "score"
+                            ? "Score: ✓ pass · ✕ fail · otherwise its value"
+                            : colour === "ops"
+                              ? "Ops: an edge for rejected or applied ops"
+                              : !axes.custom && (run.layout ?? "mae") === "mae"
+                                ? "Each cell: epoch · branches · ops applied/rejected"
+                                : `${axes.rows.label} × ${axes.cols.label}; each cell holds its samples`}
                         </span>
+                        {colours.length > 1 && colour ? (
+                          <span className="grid-colour">
+                            <span className="small muted" aria-hidden="true">
+                              Colour by
+                            </span>
+                            <Segmented
+                              label="Colour by"
+                              value={colour}
+                              onChange={setColour}
+                              options={colours.map((c) => ({ value: c, label: c === "health" ? "Health" : c === "score" ? "Score" : "Ops" }))}
+                            />
+                          </span>
+                        ) : null}
                       </>
                     )}
                   </div>
@@ -596,7 +637,7 @@ function RunBody({ run, reload }: { run: RunDetail; reload: () => void }) {
                         </button>
                       </p>
                     ) : (
-                      <SampleGrid samples={samples} layout={run.layout} grid={grid} level={level} narrowed={Boolean(narrowed)} pick={pick} />
+                      <SampleGrid samples={samples} layout={run.layout} grid={grid} level={level} narrowed={Boolean(narrowed)} pick={pick} colour={colour} />
                     )
                   )
                 ) : (

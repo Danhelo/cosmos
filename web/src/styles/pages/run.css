@@ -146,6 +146,38 @@ a.sample-chip:hover {
 .sample-error {
   border-color: color-mix(in srgb, var(--health-dirty) 60%, var(--border));
 }
+/* coloured by score: a pass or fail glyph and edge; a graded score shows its value */
+.chip-score {
+  display: inline-flex;
+}
+.chip-score-pass {
+  border-color: var(--ok-solid);
+}
+.chip-score-pass .chip-score {
+  color: var(--ok-fg);
+}
+.chip-score-fail {
+  border-color: var(--danger-solid);
+}
+.chip-score-fail .chip-score {
+  color: var(--danger-fg);
+}
+.chip-score-value {
+  font-weight: 600;
+  color: var(--fg);
+}
+/* coloured by ops: the edge of rejected ops, else of applied ones */
+.chip-ops-rejected {
+  border-color: var(--notice-solid);
+}
+.chip-ops-applied {
+  border-color: var(--info-solid);
+}
+.grid-colour {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-8);
+}
 /* a cell with a dirty sample: a rail, whatever the filter shows */
 .grid-table td.cell-dirty {
   box-shadow: inset 3px 0 0 var(--health-dirty);

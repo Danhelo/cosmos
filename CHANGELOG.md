@@ -166,6 +166,9 @@ v2 turns cosmos from one team's server into something any lab can install and ru
   when the run is not clean. Search hits name their run (`run_name`), Compare runs' rows have a `pair`, run
   notifications a `pr`, and the search's `author` filter an `agents-and-auditor` value (the search page's
   default).
+- The run grid can colour its samples by health, by score or by ops ("Colour by", kept in `?colour=`): by
+  score a sample shows a pass, a fail or its value. `SampleSummary` has a new `score`: the first declared
+  scorer's value, and whether it passed when the value reads as a pass or a fail.
 
 ### Deploy notes
 

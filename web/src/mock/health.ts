@@ -15,6 +15,7 @@ import type {
   RunHealth,
   SampleDetail,
   SampleHealth,
+  SampleScore,
   SampleSummary,
 } from "../api";
 import { globMatch, namesAMetric } from "../lib/health";
@@ -144,6 +145,24 @@ export interface Point {
 }
 
 const LETTERS: Record<string, number> = { C: 1, I: 0, P: 0.5, N: 0 };
+const WORDS: Record<string, number> = { yes: 1, true: 1, no: 0, false: 0 };
+const SCORE_TEXT = 64;
+
+/** `SampleSummary.score` as the server picks it: the first declared scorer with a plain value, else the first
+ * by name; `passed` from full or no credit. */
+export function primaryScore(scores: Record<string, unknown> | undefined, scorers: readonly string[] = []): SampleScore | null {
+  const all = scores ?? {};
+  for (const name of [...new Set([...scorers, ...Object.keys(all).sort()])]) {
+    const score = all[name];
+    const raw = score && typeof score === "object" && !Array.isArray(score) ? (score as { value?: unknown }).value : score;
+    if (typeof raw !== "string" && typeof raw !== "number" && typeof raw !== "boolean") continue;
+    if (typeof raw === "number" && !Number.isFinite(raw)) continue;
+    const value = typeof raw === "string" && raw.length > SCORE_TEXT ? `${raw.slice(0, SCORE_TEXT - 1)}…` : raw;
+    const n = typeof value === "boolean" ? Number(value) : typeof value === "number" ? value : (LETTERS[value.trim()] ?? WORDS[value.trim().toLowerCase()]);
+    return { name, value, passed: n === 1 ? true : n === 0 ? false : null };
+  }
+  return null;
+}
 
 /** `score.<scorer>` (and `score.<scorer>.<field>` for dict values) of a sample's scores. */
 export function scoreValues(scores: Record<string, unknown>): Record<string, number> {

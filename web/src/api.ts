@@ -493,6 +493,14 @@ export interface RunFile {
   size: number;
 }
 
+/** A sample's headline score on the run grid: the first declared scorer that scored it (else the first by
+ * name). `passed` is true for full credit, false for none (C, I/N, 1, 0, yes/no, booleans), null otherwise. */
+export interface SampleScore {
+  name: string;
+  value: string | number | boolean;
+  passed: boolean | null;
+}
+
 export interface SampleSummary {
   id: number;
   scenario: string;
@@ -510,6 +518,8 @@ export interface SampleSummary {
   limit_hit?: LimitHit | null;
   /** Null while the run's health has not been computed. */
   health?: SampleHealthSummary | null;
+  /** Null when no scorer gave the sample a plain value. */
+  score?: SampleScore | null;
 }
 
 /** RunSummary with `samples` (a count there) replaced by the sample list. */

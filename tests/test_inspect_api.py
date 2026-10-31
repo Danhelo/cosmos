@@ -61,6 +61,11 @@ def test_generic_inspect_run(uploader_client: TestClient, runs: Runs):
     first = run["samples"][0]
     assert first["facets"] == {"task": first["scenario"], "model": f"mockllm/{first['condition']}"}
     assert first["adapters"] == [] and first["limit_hit"] is None
+    # the run grid's headline score: the declared scorer's letter grade, with pass or fail read from it
+    assert first["score"] == {"name": "match", "value": "C", "passed": True}
+    assert sorted((s["score"]["value"], s["score"]["passed"]) for s in run["samples"]) == [
+        ("C", True)
+    ] * 7 + [("I", False)]
     detail = get(uploader_client, f"/api/samples/{first['id']}")
     assert detail["facets"]["tags"] == ["fixture"] and detail["facets"]["eval_set_id"]
     assert detail["panels"] == [] and detail["metrics"] == {} and detail["agents"] == []
