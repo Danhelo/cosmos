@@ -2872,19 +2872,21 @@ sideways, faded at the end that hides one, so no part of the row ever covers ano
   (the welcome). `/setup` keeps its own focused page (it works before anyone can sign in).
 - **Account settings** `/settings/*` (a section nav; a select on phones): Notifications
   (`/settings/notifications`; `/settings` opens it), Connected apps (`/settings/connected-apps`, with Connect
-  an agent at `/settings/agents/connect` under it), API tokens (`/settings/tokens`) and My feedback
-  (`/settings/feedback`).
+  an app at `/settings/agents/connect` under it; the route keeps its name), API tokens (`/settings/tokens`)
+  and My feedback (`/settings/feedback`).
 - **Site admin** `/admin/*`, site admins only (others see "Site admins only."): Overview (`/admin`: what
   waits, storage), **Users** (`/admin/users`, new: everyone who signed in, with site roles), Projects &
   requests (`/admin/projects`), Feedback (`/admin/feedback`), **Server** (`/admin/server`, new: the first-run
   setup's steps as they stand) and GitHub App (`/github/setup`, which is in this shell for site admins and a
   plain page for everyone else). Without an `installation_id` the GitHub App section is the App's status
-  (from `GET /api/setup`): its name, owner, id and when it was registered, with "Install or change
-  repositories" (its install URL) and "App on GitHub"; an App set by environment variables says so, and takes
-  its install URL from a project's detail (`github_app.install_url`, when `COSMOS_GITHUB_APP_SLUG` is set);
-  without an App, "No GitHub App yet." and "Set up under Server"; an App stored under another
-  `COSMOS_SECRET_KEY` says so. With an installation it is still the page
-  GitHub sends people to after an install. Once the server is claimed, `/setup` sends a signed-in site admin
+  (from `GET /api/setup`): "App on GitHub" in the page header, then a panel with its name, owner, id and
+  when it was registered (no facts list when none is known) and, in the panel's empty state, "Install or
+  change repositories" (its install URL); an App set by environment variables says so, and takes its install
+  URL from a project's detail (`github_app.install_url`, when `COSMOS_GITHUB_APP_SLUG` is set); without an
+  App, "No GitHub App yet." and "Set up under Server"; an App stored under another `COSMOS_SECRET_KEY` says
+  so. For anyone else, `/github/setup` without an installation is "No installation given." with "Install the
+  App on GitHub" (when a project's detail has the install URL) and "Back to your projects". With an
+  installation it is still the page GitHub sends people to after an install. Once the server is claimed, `/setup` sends a signed-in site admin
   to `/admin/server` (with its query).
 - **Project settings** `/p/:project/settings/:tab` (URLs unchanged; `/settings/general` and an unknown tab
   open General, which the nav marks): the sections in groups: Project (General, Members), Data (Repositories
@@ -2935,6 +2937,65 @@ opens that overlay through `openShortcutHelp()` (`components/Shortcuts.tsx`).
 **Mock mode** (`web/src/mock/`): `/setup?mock_setup=open` shows the first-run page before anyone claimed the
 server and `/setup?mock_setup=code` after the setup code was entered (any code but `WRONG` is accepted);
 without the flag the mock server is claimed and `/setup` sends its site admin to `/admin/server`.
+
+Step B2 (package B: the pages of the shell). The API changes are small and additive: `pair` on Compare runs'
+rows ("v2: Health and regressions"), `run_name` on search hits and `author=agents-and-auditor` ("v2:
+Researcher UX"), `pr` in the run notifications' payloads and `run_slug`, `run_name` and `pr` in
+`highlight_confirmed`'s ("v2: Researcher UX"), and the CI check's details link (below). Every confirmation is
+the kit's `ConfirmDialog` (`useConfirm`), and what a page did is said in a toast (`useToast`; the provider is
+in `Layout` and on `/setup`): "Saved", "Token created", "Revoked …", "Removed …", "Linked …", "Unlinked …",
+"Deleted …", pinning and unpinning a run, a saved search.
+
+- **Runs list** (`/p/:project`): a `FilterBar` with the name, slug or branch query, health `FilterChip`s with
+  their counts (All, dirty, notice, clean), the scenario and condition selects, More filters (framework,
+  status, has rejected ops, pinned) and the active filters as removable chips; the pull requests a `FacetList`
+  rail at the left (a select on phones), and on phones the filters open from **Filters (n)** after the page
+  header. A project with no runs shows the three ways to upload the first one.
+- **Run page**: the header has at most two actions and **⋯**: **Compare…** (a menu: with the baseline, or two
+  samples of the grid), Share, and ⋯ with Reproduce… (the kit dialog the sample page opens), Open report,
+  Upload manifest (a dialog), Download files, Search this run and Interventions of this run; the pin is a
+  toggle beside the title. Under it the health bar runs the page's width, then tabs **Samples · Interventions
+  · Files** (`?tab=interventions|files`; Interventions only on an audited, ready run). `?scenario=&condition=`
+  narrows the grid to one cell (Compare runs links there), with a way back to the whole run. The Health
+  panel's sample links carry `?queue=health:<level>` (the sample page's triage bar), and `/runs/<slug>#health`
+  scrolls to the panel once the run has loaded.
+- **Compare runs**: each changed cell and each regression links to "Head samples ›" and "Base samples ›" (each
+  run's grid narrowed to the cell) and, when the row has a `pair`, "Compare transcripts ›"
+  (`/compare?a=<base>&b=<head>`, the pair's sample ids).
+- **Interventions** have the runs list's frame: a facet rail (op, outcome, actor, off-seat) with the project's
+  saved searches, run and cell filters, and **Search interventions** (`q`). **Search** folds the hits with the
+  same author and text into one ("Same text in n samples", a disclosure listing where), names each hit's run
+  (`run_name`), searches the agents and the auditor by default (`author=agents-and-auditor`; "Everyone, with
+  system and user" drops the filter), and its filters are selects; `/p/:project/search?mode=events&…` opens
+  the interventions page with the same query (`replace`). The **inbox** shows its notifications in sections by
+  kind (Mentions & replies, Runs & regressions, Feedback, and Admin for site admins), and a row about a run
+  names it on a line of its own with its PR as a chip (`payload.run_name`, else the slug; `payload.pr`, which
+  notifications recorded before lack).
+- **Project settings**: section titles, a sticky save bar once a form changes (Save, Discard), tag previews as
+  filter chips, health rules as panel cards, the Agents section's CLI picker as filter chips; removing a
+  member, cancelling an invite, unlinking a repository, revoking an agent token and deleting the project ask
+  first.
+- **Site admin**: Users with row actions (Disable…, which asks first, and Enable); project requests as cards
+  with a pending badge; the feedback inbox with facet rails (status, kind, project) and one card per report;
+  storage bars drawn without inline styles.
+- **Account**: a new API token shows once, in a callout with the value, Copy, and how to use it on your
+  machine (`cosmos login --url … --token …`) and in CI (`COSMOS_TOKEN`, `COSMOS_URL`); revoking a token or a
+  connected app asks first. "Connect an agent" is "Connect an app" everywhere (the routes stay), and "via X
+  agent" is "via X". The consent card uses the kit's buttons.
+- **Setup and GitHub App**: the steps' text is 14px; the GitHub step, once the App is registered, is a done
+  summary (the App, Change repositories on GitHub, Forget this App…, which asks first); a wrong setup code
+  says "wrong or expired setup code; run cosmos setup-code where the server runs for a new one" (403, no
+  backticks).
+- **Home**: the welcome page (someone in no project yet) shows the brand mark in the brand colours
+  (`--brand-ring`, `--brand-dot`). A project that is not there, like a run or a page, offers "Back to your
+  projects".
+- **CI check** (spec 02): the `cosmos` check's "Details" (`details_url`) opens the comparison
+  (`/runs/<slug>/compare?base=<base>`) when a regression rule fired, the run's Health panel
+  (`/runs/<slug>#health`) when the run is not clean, else the run (`health.store.check_summary`,
+  `github_app.checks.summarize`).
+- **Mock mode**: `?mock_me=newcomer` signs the mock in as someone in no project (the welcome page), and
+  `/setup?github_app=created` (and Site admin › Server's "Create the App on GitHub") registers the mock's App,
+  so the GitHub step shows its done state.
 
 ### Reading
 

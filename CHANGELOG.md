@@ -151,6 +151,21 @@ v2 turns cosmos from one team's server into something any lab can install and ru
   disclosure chevron on the sample page, a JSON viewer in text shades, aligned message actions, a project
   name that is no longer cut in the settings nav, readable disabled agents, and 32px touch targets on the run
   page, the timeline and the branch tree (whose edges are no longer Tab stops).
+- UI refresh, the pages (SPEC.md, "v2: UI refresh › Shell and pages"). The runs list has one filter bar
+  (health chips with counts, More filters, the active filters as chips) and a pull request rail; the run page
+  has Compare…, Share and ⋯ (Reproduce…, the upload manifest, files, search) in its header, the pin beside the
+  title, and Samples, Interventions and Files tabs. Compare runs links each changed cell and regression to the
+  samples on both sides and to Compare transcripts. Interventions and search get facet rails with saved
+  searches; search folds identical hits, names each hit's run and looks at the agents and the auditor by
+  default; the inbox is in sections by kind, with each run's name and PR. Settings, site admin and account
+  pages ask before anything that removes, revokes or deletes, say what they did in a toast, and keep a save bar
+  in view while a form has changes; a new API token shows once with how to use it on a laptop and in CI.
+  "Connect an agent" is now "Connect an app". Setup reads at 14px and shows the GitHub step as done once the
+  App is registered; the GitHub App section has its install link, and the welcome page the brand mark. The
+  `cosmos` check's Details link opens the comparison when a regression rule fired, or the run's Health panel
+  when the run is not clean. Search hits name their run (`run_name`), Compare runs' rows have a `pair`, run
+  notifications a `pr`, and the search's `author` filter an `agents-and-auditor` value (the search page's
+  default).
 
 ### Deploy notes
 
