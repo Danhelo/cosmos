@@ -170,10 +170,19 @@ export function AdminPage() {
                       return (
                         <li key={r.slug}>
                           <span className="bytes-name">
-                            <Link to={`/runs/${r.slug}`} className="mono small">
-                              {r.slug}
+                            {/* the run by its name, its slug muted (a run without a name: the slug alone) */}
+                            <Link to={`/runs/${r.slug}`} className={r.name ? "small" : "mono small"}>
+                              {r.name ?? r.slug}
                             </Link>
-                            {r.project ? <span className="small muted"> · {r.project}</span> : null}
+                            <span className="small muted">
+                              {r.name ? (
+                                <>
+                                  {" · "}
+                                  <span className="mono">{r.slug}</span>
+                                </>
+                              ) : null}
+                              {r.project ? ` · ${r.project}` : null}
+                            </span>
                           </span>
                           <svg className="bytes-bar" aria-hidden="true">
                             <rect x="0" y="0" height="100%" width={`${(r.bytes / max) * 100}%`} />

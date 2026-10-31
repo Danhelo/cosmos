@@ -336,8 +336,17 @@
 .fb-row-title {
   font-weight: 500;
 }
-.fb-pick {
-  min-height: 240px;
+/* beside an open report the list is narrow: a title takes two lines before it is cut */
+.fb-inbox-open .fb-row-title {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+/* with no report open the list takes the free width (a report opens beside it) */
+.fb-inbox:not(.fb-inbox-open) {
+  grid-template-columns: 168px minmax(0, 1fr);
 }
 .fb-detail {
   padding: var(--s-16);
@@ -431,6 +440,16 @@
 .fb-triage-hint {
   margin: calc(-1 * var(--s-4)) 0 0;
 }
+/* the status, under the report's header and above its text */
+.fb-triage-status {
+  margin-top: var(--s-12);
+  padding: var(--s-12) 0;
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+}
+.fb-detail-body + .fb-triage {
+  margin-top: var(--s-16);
+}
 .fb-note-form {
   display: flex;
   flex-direction: column;
@@ -460,8 +479,7 @@
     grid-template-columns: minmax(0, 1fr);
   }
   .fb-inbox-open .fb-inbox-list,
-  .fb-inbox-open .fb-facets,
-  .fb-inbox:not(.fb-inbox-open) .fb-inbox-detail {
+  .fb-inbox-open .fb-facets {
     display: none;
   }
   .fb-back {
@@ -469,7 +487,8 @@
   }
 }
 @media (max-width: 720px) {
-  .fb-inbox {
+  .fb-inbox,
+  .fb-inbox:not(.fb-inbox-open) {
     grid-template-columns: minmax(0, 1fr);
   }
   .fb-context th {

@@ -246,11 +246,11 @@ export function runRef(run: Pick<RunSummary, "branch" | "short_sha" | "slug">): 
   return run.branch ?? run.short_sha ?? run.slug;
 }
 
-/** The comparison in one line, as a PR check would title it: “2 regressions vs main”, “no regressions vs main”. */
+/** The comparison in one line, as a PR check would title it: “2 regressions vs main”, “No regressions vs main”, “No baseline”. */
 export function comparisonTitle(cmp: Pick<Comparison, "base" | "regressions">): string {
-  if (!cmp.base) return "no baseline";
+  if (!cmp.base) return "No baseline";
   const against = cmp.base.branch ?? cmp.base.slug;
-  return cmp.regressions.length ? `${plural(cmp.regressions.length, "regression")} vs ${against}` : `no regressions vs ${against}`;
+  return cmp.regressions.length ? `${plural(cmp.regressions.length, "regression")} vs ${against}` : `No regressions vs ${against}`;
 }
 
 /**

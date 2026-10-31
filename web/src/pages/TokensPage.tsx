@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import { api, type ApiToken } from "../api";
 import { Command } from "../components/Command";
@@ -19,9 +19,12 @@ interface Created {
 /** The token just made, once: the value to copy and how to use it on a laptop and in CI. */
 function ShownOnce({ created, onDone }: { created: Created; onDone: () => void }) {
   const origin = window.location.origin;
+  // Create token turns off once its name is cleared: focus moves to the value's Copy button
+  const value = useRef<HTMLDivElement>(null);
+  useEffect(() => value.current?.querySelector("button")?.focus(), [created.token]);
   return (
     <Callout tone="ok" title={`Copy “${created.name}” now. It is not shown again.`} className="token-callout" role="status">
-      <div className="token-value">
+      <div className="token-value" ref={value}>
         <code>{created.token}</code>
         <CopyButton text={created.token} />
       </div>
@@ -75,6 +78,7 @@ export function TokensPage() {
   const [created, setCreated] = useState<Created>();
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
+  const nameField = useRef<HTMLInputElement>(null);
 
   const create = async (event: FormEvent) => {
     event.preventDefault();
@@ -117,7 +121,7 @@ export function TokensPage() {
       <Panel as="div" className="token-form" title="New token" titleId="new-token">
         <form className="token-fields" onSubmit={create} aria-labelledby="new-token">
           <Field label="Name" className="token-name">
-            {(id) => <Input id={id} value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. laptop, ma-auto-evals CI" maxLength={100} required />}
+            {(id) => <Input id={id} ref={nameField} value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. laptop, ma-auto-evals CI" maxLength={100} required />}
           </Field>
           <Field label="Scope">
             {(id) => (
@@ -150,7 +154,16 @@ export function TokensPage() {
             {error}
           </p>
         ) : null}
-        {created ? <ShownOnce created={created} onDone={() => setCreated(undefined)} /> : null}
+        {created ? (
+          <ShownOnce
+            created={created}
+            onDone={() => {
+              // the callout goes: back to the form, for the next token
+              setCreated(undefined);
+              nameField.current?.focus();
+            }}
+          />
+        ) : null}
       </Panel>
       <Panel title="Active tokens" titleId="tokens-heading" meta={tokens.data ? tokens.data.items.length : null}>
         <Async state={tokens} rows={3}>
@@ -181,7 +194,7 @@ export function TokensPage() {
                           cos_{t.prefix}_…
                         </td>
                         <td data-label="Scope">
-                          <Badge tone={t.scope === "upload" ? "info" : "neutral"} size="sm">
+                          <Badge variant="outline" size="sm">
                             {t.scope}
                           </Badge>
                         </td>

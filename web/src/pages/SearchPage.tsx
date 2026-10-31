@@ -22,6 +22,8 @@ const AUTHORS: [Author, string][] = [
   ["auditor-as", "Auditor as an agent"],
   ["auditor", "Auditor"],
 ];
+/** `author=any`: every author, the system prompts, user turns and tool results too. */
+const EVERYONE = "Everyone, with system and user";
 const KINDS: [string, string][] = [
   ["", "All messages"],
   ["channel", "Channel posts"],
@@ -142,7 +144,8 @@ function MessageSearch({ project }: { project: string }) {
   };
 
   const hits = results.data?.items ?? [];
-  const authorFacets: Facet[] = AUTHORS.map(([value, label]) => ({ value, label }));
+  // `any` (no author on the server) is the last item, so the rail and the "Include system/user" chip agree
+  const authorFacets: Facet[] = [...AUTHORS.map(([value, label]) => ({ value, label })), { value: "any", label: EVERYONE }];
   const kindFacets: Facet[] = KINDS.map(([value, label]) => ({ value, label }));
   const agents = [...new Set([...hits.flatMap((h) => [h.message.agent, h.message.sender]), query.agent].filter((a): a is string => Boolean(a)))].sort();
   const everyone = !query.author;
@@ -158,7 +161,7 @@ function MessageSearch({ project }: { project: string }) {
           {label}
         </option>
       ))}
-      <option value="any">Everyone, with system and user</option>
+      <option value="any">{EVERYONE}</option>
     </Select>
   );
   const controls = (
@@ -204,7 +207,7 @@ function MessageSearch({ project }: { project: string }) {
     <div className="page page-split page-rail">
       {phone ? null : (
         <aside className="sidebar search-rail" aria-label="Author, messages and saved searches">
-          <FacetList label="Author" facets={authorFacets} value={query.author ?? ""} onPick={setAuthor} />
+          <FacetList label="Author" facets={authorFacets} value={query.author ?? "any"} onPick={setAuthor} />
           {kindsAndSaved}
         </aside>
       )}

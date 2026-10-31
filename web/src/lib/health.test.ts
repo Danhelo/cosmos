@@ -170,8 +170,8 @@ describe("comparison", () => {
   });
   it("titles a comparison the way a PR check does", () => {
     const base = { slug: "abc", branch: "main" } as never;
-    expect(comparisonTitle({ base: null, regressions: [] })).toBe("no baseline");
-    expect(comparisonTitle({ base, regressions: [] })).toBe("no regressions vs main");
+    expect(comparisonTitle({ base: null, regressions: [] })).toBe("No baseline");
+    expect(comparisonTitle({ base, regressions: [] })).toBe("No regressions vs main");
     expect(comparisonTitle({ base, regressions: [regression({}), regression({})] })).toBe("2 regressions vs main");
   });
 });

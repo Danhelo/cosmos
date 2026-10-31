@@ -63,7 +63,9 @@ export function NotificationRow({ item, onOpen, project = false }: { item: AppNo
         <span className="note-title">{d.title}</span>
         {d.run ? (
           <span className="note-run">
-            <span className="note-run-name">{d.run.name}</span>
+            <span className="note-run-name" title={d.run.name}>
+              {d.run.name}
+            </span>
             {d.run.pr ? (
               <Badge variant="outline" size="sm" className="note-pr">
                 PR #{d.run.pr}

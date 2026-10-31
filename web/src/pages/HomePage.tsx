@@ -11,12 +11,21 @@ import { isSiteAdmin, loadSeenRequests, projectPath, recentRequests, saveSeenReq
 function ProjectCard({ project, current }: { project: ProjectSummary; current: boolean }) {
   return (
     <li>
-      <Link to={projectPath(project.slug)} className={`project-card${current ? " project-card-current" : ""}`}>
+      <Link to={projectPath(project.slug)} className="project-card">
         <div className="project-card-head">
           <ProjectAvatar slug={project.slug} name={project.name} size="lg" />
           <div className="project-card-title">
             <strong>{project.name}</strong>
-            <span className="mono small muted">{project.slug}</span>
+            <span className="small muted">
+              <span className="mono">{project.slug}</span>
+              {/* the project the switcher opens: said in words, not with an edge that reads as focus */}
+              {current ? (
+                <>
+                  {" "}
+                  <span className="nowrap">· last opened</span>
+                </>
+              ) : null}
+            </span>
           </div>
           <RoleBadge role={project.role} />
         </div>

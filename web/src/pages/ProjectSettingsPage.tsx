@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
 import { api, type GridKey, type GridSettings, type ProjectDetail, type ProjectMember, type ProjectRepo, type ProjectTag, type RepoCI, type Role, type TagColor } from "../api";
 import { forgetProjectTags } from "../components/Highlights";
@@ -160,9 +160,10 @@ function GeneralTab({ project, admin, onSaved, onDiscard }: { project: ProjectDe
           <Checkbox
             className="form-row-wide"
             label={
-              <>
+              // one element, so the kit's flex label keeps the sentence on one line of text
+              <span>
                 Name this project (<span className="mono">{project.slug}</span>) in those GitHub issues
-              </>
+              </span>
             }
             checked={shareSlug}
             onChange={(e) => setShareSlug(e.target.checked)}
@@ -232,6 +233,7 @@ function ReposTab({ project, admin, onChanged }: { project: ProjectDetail; admin
   const [repo, setRepo] = useState("");
   const add = useAction();
   const remove = useAction();
+  const heading = useRef<HTMLHeadingElement>(null);
   const normalized = normalizeRepo(repo);
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -250,12 +252,14 @@ function ReposTab({ project, admin, onChanged }: { project: ProjectDetail; admin
     if (!ok) return;
     if (await remove.run(() => api.removeRepo(project.slug, fullName))) {
       toast(`Unlinked ${fullName}`);
+      // its row (and the Unlink… that had focus) goes: the section's heading keeps the keyboard here
+      heading.current?.focus();
       onChanged();
     }
   };
   return (
     <section className="panel" aria-labelledby="repos-heading">
-      <h2 id="repos-heading" className="form-section-title">
+      <h2 id="repos-heading" className="form-section-title" ref={heading} tabIndex={-1}>
         Linked repositories <span className="muted small">{plural(project.repos.length, "repository", "repositories")}</span>
       </h2>
       <p className="small muted form-intro">
@@ -351,7 +355,7 @@ function ReposTab({ project, admin, onChanged }: { project: ProjectDetail; admin
 
 // --- members --------------------------------------------------------------------------------
 
-function MemberRow({ slug, member, admin, self, onChanged }: { slug: string; member: ProjectMember; admin: boolean; self: boolean; onChanged: () => void }) {
+function MemberRow({ slug, member, admin, self, onChanged, onRemoved }: { slug: string; member: ProjectMember; admin: boolean; self: boolean; onChanged: () => void; onRemoved: () => void }) {
   const action = useAction();
   const toast = useToast();
   const confirm = useConfirm();
@@ -367,7 +371,7 @@ function MemberRow({ slug, member, admin, self, onChanged }: { slug: string; mem
     if (!ok) return;
     if (await action.run(() => api.removeMember(slug, member.user.id))) {
       toast(`Removed ${login}`);
-      onChanged();
+      onRemoved();
     }
   };
   return (
@@ -428,6 +432,12 @@ function MembersTab({ project, admin }: { project: ProjectDetail; admin: boolean
   const [role, setRole] = useState<Role>("viewer");
   const invite = useAction();
   const cancel = useAction();
+  // a removed member's row or a cancelled invite goes with the button that had focus: the heading keeps it here
+  const heading = useRef<HTMLHeadingElement>(null);
+  const removed = () => {
+    heading.current?.focus();
+    members.reload();
+  };
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     const name = login.trim().replace(/^@/, "");
@@ -442,7 +452,7 @@ function MembersTab({ project, admin }: { project: ProjectDetail; admin: boolean
     const ok = await confirm({ title: `Cancel the invite to ${who}?`, body: "They will not join when they next sign in. You can invite them again.", confirmLabel: "Cancel invite" });
     if (ok && (await cancel.run(() => api.cancelInvite(project.slug, id)))) {
       toast(`Cancelled the invite to ${who}`);
-      members.reload();
+      removed();
     }
   };
   return (
@@ -479,7 +489,7 @@ function MembersTab({ project, admin }: { project: ProjectDetail; admin: boolean
         <Async state={members} rows={4}>
           {({ items, invites }) => (
             <>
-              <h2 id="members-heading" className="form-section-title">
+              <h2 id="members-heading" className="form-section-title" ref={heading} tabIndex={-1}>
                 Members <span className="muted small">{items.length}</span>
               </h2>
               {items.length ? (
@@ -498,7 +508,7 @@ function MembersTab({ project, admin }: { project: ProjectDetail; admin: boolean
                     </thead>
                     <tbody>
                       {items.map((m) => (
-                        <MemberRow key={m.user.id} slug={project.slug} member={m} admin={admin} self={m.user.login === me?.login} onChanged={members.reload} />
+                        <MemberRow key={m.user.id} slug={project.slug} member={m} admin={admin} self={m.user.login === me?.login} onChanged={members.reload} onRemoved={removed} />
                       ))}
                     </tbody>
                   </table>

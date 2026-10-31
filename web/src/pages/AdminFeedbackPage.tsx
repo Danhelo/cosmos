@@ -57,49 +57,51 @@ function ContextTable({ report }: { report: AdminFeedbackReport }) {
   );
 }
 
-function Triage({ report, forwarding, onSaved }: { report: AdminFeedbackReport; forwarding: FeedbackInbox["forwarding"] | undefined; onSaved: (report: AdminFeedbackReport) => void }) {
-  const [note, setNote] = useState(report.admin_note ?? "");
+/** Triage a report: its status (in the detail's header), the admin note and the GitHub issue (after the text). */
+function useTriage(report: AdminFeedbackReport, onSaved: (report: AdminFeedbackReport) => void) {
   const [busy, setBusy] = useState<string>();
-  const [error, setError] = useState<string>();
+  const [error, setError] = useState<{ on: "status" | "note"; text: string }>();
   const toast = useToast();
-  useEffect(() => {
-    setNote(report.admin_note ?? "");
-    setError(undefined);
-  }, [report.id, report.admin_note]);
-
-  const patch = async (body: { status?: FeedbackStatus; admin_note?: string | null }, what: string) => {
+  useEffect(() => setError(undefined), [report.id]);
+  const run = async (what: string, on: "status" | "note", work: () => Promise<void>) => {
     setBusy(what);
     setError(undefined);
     try {
-      onSaved(await api.triageFeedback(report.id, body));
-      toast(what === "note" ? "Note saved" : `Report #${report.id} is now ${STATUS_LABEL[body.status!].toLowerCase()}`);
+      await work();
     } catch (e) {
-      setError(errorText(e));
+      setError({ on, text: errorText(e) });
     } finally {
       setBusy(undefined);
     }
   };
-  const saveNote = (event: FormEvent) => {
-    event.preventDefault();
-    void patch({ admin_note: note.trim() || null }, "note");
-  };
-  const createIssue = async () => {
-    setBusy("issue");
-    setError(undefined);
-    try {
+  const patch = (body: { status?: FeedbackStatus; admin_note?: string | null }, what: "status" | "note") =>
+    run(what, what, async () => {
+      onSaved(await api.triageFeedback(report.id, body));
+      toast(what === "note" ? "Note saved" : `Report #${report.id} is now ${STATUS_LABEL[body.status!].toLowerCase()}`);
+    });
+  const createIssue = () =>
+    run("issue", "note", async () => {
       const { url } = await api.feedbackIssue(report.id);
       onSaved({ ...report, github_issue_url: url });
       toast("GitHub issue created");
-    } catch (e) {
-      setError(errorText(e));
-    } finally {
-      setBusy(undefined);
-    }
-  };
-  const noteChanged = note.trim() !== (report.admin_note ?? "");
+    });
+  return { busy, error, patch, createIssue };
+}
 
+type Triage = ReturnType<typeof useTriage>;
+
+function TriageError({ triage, on }: { triage: Triage; on: "status" | "note" }) {
+  return triage.error?.on === on ? (
+    <p className="error-text" role="alert">
+      {triage.error.text}
+    </p>
+  ) : null;
+}
+
+/** The report's status as chips, at the top of the report: the admin's main action. */
+function StatusPicker({ report, triage }: { report: AdminFeedbackReport; triage: Triage }) {
   return (
-    <div className="fb-triage">
+    <div className="fb-triage fb-triage-status">
       <div className="fb-triage-row">
         <span className="field-label" id={`fb-status-${report.id}`}>
           Status
@@ -113,9 +115,9 @@ function Triage({ report, forwarding, onSaved }: { report: AdminFeedbackReport; 
               aria-pressed={undefined}
               active={report.status === status}
               className={`fb-status-pick fb-status-${status}`}
-              disabled={busy !== undefined}
+              disabled={triage.busy !== undefined}
               title={STATUS_HINT[status]}
-              onClick={() => report.status !== status && void patch({ status }, "status")}
+              onClick={() => report.status !== status && void triage.patch({ status }, "status")}
             >
               {STATUS_LABEL[status]}
             </FilterChip>
@@ -123,6 +125,23 @@ function Triage({ report, forwarding, onSaved }: { report: AdminFeedbackReport; 
         </div>
       </div>
       <p className="small muted fb-triage-hint">The reporter sees the status (and is told when it changes), not the note.</p>
+      <TriageError triage={triage} on="status" />
+    </div>
+  );
+}
+
+/** The admin note and the GitHub issue, after the report's text. */
+function TriageNotes({ report, forwarding, triage }: { report: AdminFeedbackReport; forwarding: FeedbackInbox["forwarding"] | undefined; triage: Triage }) {
+  const [note, setNote] = useState(report.admin_note ?? "");
+  useEffect(() => setNote(report.admin_note ?? ""), [report.id, report.admin_note]);
+  const saveNote = (event: FormEvent) => {
+    event.preventDefault();
+    void triage.patch({ admin_note: note.trim() || null }, "note");
+  };
+  const noteChanged = note.trim() !== (report.admin_note ?? "");
+  const { busy } = triage;
+  return (
+    <div className="fb-triage">
       <form className="fb-note-form" onSubmit={saveNote}>
         <label className="field-label" htmlFor={`fb-note-${report.id}`}>
           Admin note
@@ -142,7 +161,7 @@ function Triage({ report, forwarding, onSaved }: { report: AdminFeedbackReport; 
           </a>
         ) : forwarding?.available ? (
           <>
-            <Button size="sm" loading={busy === "issue"} disabled={busy !== undefined} onClick={() => void createIssue()}>
+            <Button size="sm" loading={busy === "issue"} disabled={busy !== undefined} onClick={() => void triage.createIssue()}>
               {busy === "issue" ? "Creating…" : "Create GitHub issue"}
             </Button>
             <span className="small muted">
@@ -153,11 +172,7 @@ function Triage({ report, forwarding, onSaved }: { report: AdminFeedbackReport; 
           <span className="small muted">GitHub issues are off: they need COSMOS_FEEDBACK_REPO and the GitHub App on that repository.</span>
         )}
       </div>
-      {error ? (
-        <p className="error-text" role="alert">
-          {error}
-        </p>
-      ) : null}
+      <TriageError triage={triage} on="note" />
     </div>
   );
 }
@@ -169,11 +184,18 @@ function FeedbackDetail({ id, forwarding, back, onChanged }: { id: number; forwa
   const report = fresh?.id === id ? fresh : item.data;
   if (item.error) return <ErrorBox error={item.error} onRetry={item.reload} />;
   if (!report) return <Loading rows={6} />;
-  const { title, rest } = splitHeadline(report.body);
   const saved = (next: AdminFeedbackReport) => {
     setFresh(next);
     onChanged();
   };
+  return <ReportDetail report={report} forwarding={forwarding} back={back} onSaved={saved} />;
+}
+
+/** A report: its kind, status and title, the status to change, its text, the note and the issue, then the page
+ * details and the screenshot. */
+function ReportDetail({ report, forwarding, back, onSaved }: { report: AdminFeedbackReport; forwarding: FeedbackInbox["forwarding"] | undefined; back: string; onSaved: (report: AdminFeedbackReport) => void }) {
+  const triage = useTriage(report, onSaved);
+  const { title, rest } = splitHeadline(report.body);
   return (
     <article className="panel fb-detail" aria-labelledby="fb-detail-title">
       <ButtonLink to={back} variant="ghost" size="sm" className="fb-back">
@@ -200,7 +222,9 @@ function FeedbackDetail({ id, forwarding, back, onChanged }: { id: number; forwa
           ) : null}
         </p>
       </header>
+      <StatusPicker report={report} triage={triage} />
       {rest ? <p className="fb-report-text fb-detail-body">{rest}</p> : null}
+      <TriageNotes report={report} forwarding={forwarding} triage={triage} />
       <h3 className="sub-heading">Page details</h3>
       <ContextTable report={report} />
       {report.screenshot_url ? (
@@ -211,8 +235,6 @@ function FeedbackDetail({ id, forwarding, back, onChanged }: { id: number; forwa
           </a>
         </>
       ) : null}
-      <h3 className="sub-heading">Triage</h3>
-      <Triage report={report} forwarding={forwarding} onSaved={saved} />
     </article>
   );
 }
@@ -334,15 +356,12 @@ export function AdminFeedbackPage() {
             {(data) => <InboxList inbox={data} selected={selected} search={search} filters={filters} set={set} />}
           </Async>
         </section>
-        <section className="fb-inbox-detail" aria-label="Report">
-          {selected ? (
+        {/* with no report open the list takes the width: a report opens beside it */}
+        {selected ? (
+          <section className="fb-inbox-detail" aria-label="Report">
             <FeedbackDetail id={selected} forwarding={inbox.data?.forwarding} back={`/admin/feedback${search}`} onChanged={changed} />
-          ) : (
-            <EmptyState icon="comment" title="No report open." className="fb-pick">
-              Pick a report to read it, see its page details and screenshot, and triage it.
-            </EmptyState>
-          )}
-        </section>
+          </section>
+        ) : null}
       </div>
     </>
   );

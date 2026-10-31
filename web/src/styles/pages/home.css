@@ -30,9 +30,6 @@
   box-shadow: var(--shadow-pop);
   transform: translateY(-1px);
 }
-.project-card-current {
-  border-color: var(--accent);
-}
 .project-card-head {
   display: flex;
   align-items: center;

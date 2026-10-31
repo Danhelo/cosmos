@@ -131,8 +131,10 @@
   background: var(--danger-bg);
   border-color: color-mix(in srgb, var(--health-dirty) 40%, transparent);
 }
-.verdict-none {
-  background: var(--surface-2);
+/* no baseline: the kit's info callout (its tint, border and icon), laid out as the other verdicts */
+.verdict.verdict-none {
+  align-items: flex-start;
+  border-color: color-mix(in srgb, var(--tone-solid) 30%, transparent);
 }
 .verdict-title {
   margin: 0;
@@ -241,19 +243,28 @@
   white-space: nowrap;
 }
 
-/* a cell's samples: each run's grid narrowed to the cell, and two of its transcripts side by side */
+/* a cell's samples: each run's grid narrowed to the cell, and two of its transcripts side by side. Quiet
+   (12px, --fg-2) so the values lead; the accent and an underline come on hover and focus. */
 .cell-links {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--s-2) var(--s-16);
+  gap: var(--s-2) var(--s-12);
+  font-size: var(--text-12);
+  line-height: var(--lh-12);
   font-weight: 400;
 }
 .cell-links a {
   display: inline-flex;
   align-items: center;
   min-height: 24px;
+  color: var(--fg-2);
   white-space: nowrap;
+}
+.cell-links a:hover,
+.cell-links a:focus-visible {
+  color: var(--accent-fg);
+  text-decoration: underline;
 }
 @media (hover: none) {
   .cell-links a {
@@ -291,8 +302,6 @@
 }
 .compare-group-head .cell-links {
   margin-left: auto;
-  font-size: var(--text-12);
-  line-height: var(--lh-12);
 }
 .compare-n {
   font-size: var(--text-12);

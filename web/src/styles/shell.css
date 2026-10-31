@@ -626,6 +626,12 @@
 .shell-body.shell-body-wide {
   max-width: none;
 }
+/* a section of a settings, account or site admin page is titled as a form's sections are (16/600), whether its
+   heading is a kit Panel's title or a form section's, so the scale holds from one nav item to the next */
+.shell-body h2.panel-title {
+  font-size: var(--text-16);
+  line-height: var(--lh-16);
+}
 @media (max-width: 720px) {
   .page.page-shell {
     grid-template-columns: minmax(0, 1fr);
@@ -843,6 +849,19 @@
 .note-run-name {
   min-width: 0;
   overflow-wrap: anywhere;
+}
+/* in the bell (a glance): the PR first, then the run's name cut short on the rest of one line */
+.bell-menu .note-run {
+  flex-wrap: nowrap;
+}
+.bell-menu .note-pr {
+  order: -1;
+  flex: none;
+}
+.bell-menu .note-run-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .note-where {
   font-size: var(--text-11);

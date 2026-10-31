@@ -1,7 +1,7 @@
 import { Link, useParams } from "react-router-dom";
 import { api, type HealthLevel, type PrSummary, type RunSummary } from "../api";
 import { Counts, RunStatusBadge } from "../components/Badges";
-import { HealthBadge, HealthBar, HealthCounts, HealthIcon } from "../components/Health";
+import { HealthBar, HealthCounts, HealthIcon } from "../components/Health";
 import { Command } from "../components/Command";
 import { DebouncedInput } from "../components/DebouncedInput";
 import { Pager } from "../components/Pager";
@@ -86,32 +86,42 @@ function runSubtitle(run: RunSummary) {
 
 function RunRow({ run }: { run: RunSummary }) {
   const sub = runSubtitle(run);
+  const health = run.status === "ready" ? run.health : null;
   return (
     <tr>
       <td className="hide-sm cell-health">
         <HealthCell run={run} />
       </td>
       <td className="cell-main">
-        <div className="run-name">
-          <Link to={`/runs/${run.slug}`} className="row-link">
-            {run.pinned ? <Icon name="pin" size={14} className="run-pin" aria-label="Pinned" /> : null}
-            {run.name ? breakable(run.name) : <span className="mono">{run.slug}</span>}
-          </Link>
-          {run.status !== "ready" || run.stalled ? <RunStatusBadge status={run.status} stalled={run.stalled} /> : null}
-          {run.status === "ready" && run.health ? (
-            <span className="show-sm">
-              <HealthBadge level={run.health.level} title={levelCountsText(run.health.samples)} />
-            </span>
-          ) : null}
-          {run.warning_count ? (
-            <Badge tone="notice" size="sm" title="The parser skipped or could not attribute some events; open the run for details">
-              {plural(run.warning_count, "warning")}
-            </Badge>
-          ) : null}
-        </div>
-        <div className="run-sub small muted">
-          {sub ? <span>{sub} · </span> : null}
-          <span className="mono">{run.slug}</span>
+        <div className="run-row-main">
+          {/* phones: the health glyph in a slot of its own at the start of every row, so the eye runs down one
+              column (the Health column is hidden there); the word is its accessible name */}
+          <span className="run-row-lead" data-level={health?.level} title={health ? levelCountsText(health.samples) : undefined}>
+            {health ? (
+              <>
+                <HealthIcon level={health.level} size={14} />
+                <span className="sr-only">{health.level}: </span>
+              </>
+            ) : null}
+          </span>
+          <div className="run-row-text">
+            <div className="run-name">
+              <Link to={`/runs/${run.slug}`} className="row-link">
+                {run.pinned ? <Icon name="pin" size={14} className="run-pin" title="Pinned" /> : null}
+                {run.name ? breakable(run.name) : <span className="mono">{run.slug}</span>}
+              </Link>
+              {run.status !== "ready" || run.stalled ? <RunStatusBadge status={run.status} stalled={run.stalled} /> : null}
+              {run.warning_count ? (
+                <Badge tone="notice" size="sm" title="The parser skipped or could not attribute some events; open the run for details">
+                  {plural(run.warning_count, "warning")}
+                </Badge>
+              ) : null}
+            </div>
+            <div className="run-sub small muted">
+              {sub ? <span>{sub} · </span> : null}
+              <span className="mono">{run.slug}</span>
+            </div>
+          </div>
         </div>
       </td>
       <td className="hide-sm nowrap">

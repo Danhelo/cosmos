@@ -4,7 +4,7 @@ import { api, ApiError, type CompareCell, type Comparison, type Regression, type
 import { ConclusionBadge, HealthBadge, HealthBar, HealthCounts, HealthIcon } from "../components/Health";
 import { DebouncedInput } from "../components/DebouncedInput";
 import { Async, Empty } from "../components/States";
-import { ButtonLink, PageHeader } from "../components/ui";
+import { ButtonLink, Callout, PageHeader } from "../components/ui";
 import { useAsync, useDocumentTitle, useEnterProject, useMe } from "../hooks";
 import { plural, timeAgo, truncate } from "../lib/format";
 import {
@@ -90,25 +90,30 @@ function RunCard({ run, side, auto }: { run: RunSummary | null; side: "base" | "
 }
 
 function Verdict({ cmp }: { cmp: Comparison }) {
-  const level = cmp.base ? conclusionLevel(cmp.conclusion) : "notice";
+  // no baseline is information, not a health level: the kit's info callout
+  if (!cmp.base)
+    return (
+      <Callout tone="info" lg role="status" title={comparisonTitle(cmp)} className="verdict verdict-none">
+        <p className="verdict-sub small">Without a baseline the table shows the head run&apos;s values only.</p>
+      </Callout>
+    );
+  const level = conclusionLevel(cmp.conclusion);
   const fails = cmp.regressions.filter((r) => r.level === "fail").length;
   const notices = cmp.regressions.length - fails;
   const cells = cmp.rows.length;
   const changed = cmp.rows.reduce((n, row) => n + row.cells.filter(cellChanged).length, 0);
   return (
-    <div className={`verdict verdict-${cmp.base ? level : "none"}`} role="status">
+    <div className={`verdict verdict-${level}`} role="status">
       <HealthIcon level={level} size={22} />
       <div>
         <p className="verdict-title">{comparisonTitle(cmp)}</p>
         <p className="verdict-sub small">
-          {!cmp.base
-            ? "Without a baseline the table shows the head run's values only."
-            : cmp.regressions.length
-              ? [fails ? `${fails} fail` : "", notices ? `${notices} notice` : ""].filter(Boolean).join(" · ") + ` · ${plural(changed, "value")} changed in ${plural(cells, "cell")}`
-              : `No rule fired · ${plural(changed, "value")} changed in ${plural(cells, "cell")}`}
+          {cmp.regressions.length
+            ? [fails ? `${fails} fail` : "", notices ? `${notices} notice` : ""].filter(Boolean).join(" · ") + ` · ${plural(changed, "value")} changed in ${plural(cells, "cell")}`
+            : `No rule fired · ${plural(changed, "value")} changed in ${plural(cells, "cell")}`}
         </p>
       </div>
-      {cmp.base ? <ConclusionBadge conclusion={cmp.conclusion} large /> : null}
+      <ConclusionBadge conclusion={cmp.conclusion} large />
     </div>
   );
 }
@@ -162,6 +167,14 @@ function CellLinks({ cmp, scenario, condition, n }: { cmp: Comparison; scenario:
 
 function RegressionList({ cmp }: { cmp: Comparison }) {
   const regressions = cmp.regressions;
+  // a cell's links once: on its first (worst) card; the Cells table leaves them out for a cell with a card
+  const seen = new Set<string>();
+  const linked = regressions.map((r) => {
+    const key = `${r.scenario}\u0000${r.condition}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
   return (
     <section className="panel" aria-labelledby="regressions-heading">
       <h2 id="regressions-heading" className="panel-title">
@@ -200,7 +213,7 @@ function RegressionList({ cmp }: { cmp: Comparison }) {
                 </span>
               ) : null}
             </span>
-            <CellLinks cmp={cmp} scenario={r.scenario} condition={r.condition} n={r.n} />
+            {linked[i] ? <CellLinks cmp={cmp} scenario={r.scenario} condition={r.condition} n={r.n} /> : null}
           </li>
         ))}
       </ol>
@@ -271,7 +284,7 @@ function CompareTable({ cmp, changedOnly }: { cmp: Comparison; changedOnly: bool
                         {plural(rowFired.length, "rule")}
                       </span>
                     ) : null}
-                    {samples ? <CellLinks cmp={cmp} scenario={row.scenario} condition={row.condition} n={samples.n} /> : null}
+                    {samples && !rowFired.length ? <CellLinks cmp={cmp} scenario={row.scenario} condition={row.condition} n={samples.n} /> : null}
                   </div>
                 </th>
               </tr>
