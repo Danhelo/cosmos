@@ -30,6 +30,7 @@ import { CommentPanel, MessageCommentButton } from "./CommentPanel";
 import { HighlightMargin, HighlightsBlock, MessageHighlightButton, readSelection, SelectionHighlighter, toDialogDraft } from "./Highlights";
 import { useRail, type RailTab } from "./rail";
 import { DetailsPanel, SideRail, StatusDot, type BranchFacts } from "./SideRail";
+import { useStickyTop } from "./stickyTop";
 
 /** Above this many entries the Agent picker is a select instead of a row of pills. */
 const MAX_PILLS = 7;
@@ -859,26 +860,7 @@ export function TranscriptTab({ sample }: { sample: SampleDetail }) {
   const plain = sample.branches.length < 2 && !modes.length && !(kind !== "agent" && audited);
   // What sticks under the page's top: the top bar where it stays on screen (--reading-top: its height, or 0
   // where it scrolls away), then the toolbar (--toolbar-h: 0 where it scrolls away).
-  useLayoutEffect(() => {
-    const layout = layoutRef.current;
-    const toolbar = toolbarRef.current;
-    if (!layout || !toolbar) return;
-    const topbar = document.querySelector<HTMLElement>("header.topbar");
-    const stays = (el: Element) => ["sticky", "fixed"].includes(getComputedStyle(el).position);
-    const measure = () => {
-      if (topbar) layout.style.setProperty("--reading-top", stays(topbar) ? `${Math.ceil(topbar.getBoundingClientRect().height)}px` : "0px");
-      layout.style.setProperty("--toolbar-h", stays(toolbar) ? `${Math.ceil(toolbar.getBoundingClientRect().height)}px` : "0px");
-    };
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(toolbar);
-    if (topbar) observer.observe(topbar);
-    window.addEventListener("resize", measure);
-    return () => {
-      observer.disconnect();
-      window.removeEventListener("resize", measure);
-    };
-  }, [plain, narrow]);
+  useStickyTop(layoutRef, toolbarRef, [plain, narrow]);
 
   const pickMode = (mode: ViewMode) => {
     // the view showing already: nothing to do (One agent keeps its agent)

@@ -94,8 +94,10 @@ export function ShortcutsProvider({ children, shared = false }: { children: Reac
     ? { help: () => setHelpOpen((open) => !open) }
     : {
         help: () => setHelpOpen((open) => !open),
+        // the page's or the header's search box; where there is none (an account or admin page, a narrow
+        // header's collapsed search), the project's search page, as `g s`
         search: () => {
-          focusSearch();
+          if (!focusSearch() && slug) navigate(projectPath(slug, "/search"));
         },
         "go.run": () => navigate(slug ? projectPath(slug) : "/"),
         "go.search": () => navigate(slug ? projectPath(slug, "/search") : "/"),

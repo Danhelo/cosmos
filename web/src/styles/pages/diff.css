@@ -9,7 +9,8 @@
 }
 .diff-heads {
   position: sticky;
-  top: var(--topbar-h);
+  /* under the top bar where it stays on screen (measured by useReadingTop), else the top */
+  top: var(--reading-top, var(--topbar-h));
   z-index: 5;
   background: var(--bg);
   padding: var(--s-6) 0;
@@ -118,7 +119,7 @@
   gap: var(--s-4) 10px;
 }
 .fork-label {
-  font-weight: 600;
+  font-weight: 500;
   font-family: var(--mono);
   color: var(--author-auditor-fg);
   font-size: var(--text-12);

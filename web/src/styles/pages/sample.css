@@ -258,11 +258,12 @@ span.outcome-answer-text {
   align-items: center;
   gap: var(--s-2);
 }
+/* the numbers are text: the status text colours (the solid op colours are for glyphs and bars) */
 .outcome-count-applied {
-  color: var(--op-applied);
+  color: var(--ok-fg);
 }
 .outcome-count-rejected {
-  color: var(--op-rejected);
+  color: var(--danger-fg);
   font-weight: 600;
 }
 .outcome-scope {

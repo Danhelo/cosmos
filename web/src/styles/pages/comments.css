@@ -242,26 +242,9 @@
 .mention-state-muted {
   color: var(--fg-muted);
 }
-.spinner {
-  display: inline-block;
-  flex: none;
-  width: 11px;
-  height: 11px;
-  border: 1.5px solid var(--border-strong);
-  border-top-color: var(--accent);
-  border-radius: 50%;
-  animation: spin 0.8s linear infinite;
+/* the kit's spinner (ui/icon.css), centred on the line like the state marks */
+.mention-state .spinner {
   align-self: center;
-}
-@keyframes spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .spinner {
-    animation-duration: 2.4s;
-  }
 }
 .state-mark {
   display: inline-block;

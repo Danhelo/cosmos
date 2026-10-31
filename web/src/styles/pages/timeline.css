@@ -64,7 +64,6 @@
 }
 .timeline-busy > .timeline-toggle {
   color: var(--fg);
-  font-weight: 600;
 }
 .timeline-name {
   font-family: var(--mono);

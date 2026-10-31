@@ -35,7 +35,7 @@ export const SHORTCUTS: Shortcut[] = [
   { keys: ["c"], action: "comment", label: "Comment on the focused message (or the selected range)", group: "Transcript" },
   { keys: ["h"], action: "highlight", label: "Highlight the selected text (else the focused message or the selected range)", group: "Transcript" },
   { keys: ["e"], action: "sample.next", label: "Next sample in the run grid with the same health level", group: "Samples" },
-  { keys: ["/"], action: "search", label: "Focus search", group: "Go to" },
+  { keys: ["/"], action: "search", label: "Search: the page's search box, else the project's search page", group: "Go to" },
   { keys: ["g r"], action: "go.run", label: "Go to the run", group: "Go to" },
   { keys: ["g s"], action: "go.search", label: "Go to search", group: "Go to" },
   { keys: ["g i"], action: "go.interventions", label: "Go to interventions", group: "Go to" },

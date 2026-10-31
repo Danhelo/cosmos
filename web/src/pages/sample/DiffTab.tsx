@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import type { MessageKind, SampleDetail } from "../../api";
 import { BranchStatusBadge } from "../../components/Badges";
@@ -10,6 +10,7 @@ import { splitAtFork, summarize } from "../../lib/diff";
 import { plural } from "../../lib/format";
 import { messageHref } from "../../lib/links";
 import { defaultDiffPair } from "../../lib/tree";
+import { useStickyTop } from "./stickyTop";
 
 const PREFIX_TAIL = 2;
 
@@ -22,6 +23,9 @@ export function DiffTab({ sample }: { sample: SampleDetail }) {
   const [showPrefix, setShowPrefix] = useState(false);
   const reader = useReader();
   const diff = useAsync(() => (a && b ? reader.diff(sample.id, { a, b, kind }) : Promise.resolve(null)), [sample.id, a, b, kind, reader]);
+  // the A/B heads stick under the top bar where it stays on screen
+  const root = useRef<HTMLDivElement>(null);
+  useStickyTop(root);
 
   if (sample.branches.length < 2) return <Empty title="This sample has a single branch, so there is nothing to diff." />;
   const set = (patch: Record<string, string>) =>
@@ -34,7 +38,7 @@ export function DiffTab({ sample }: { sample: SampleDetail }) {
   const branchB = sample.branches.find((x) => x.key === b);
 
   return (
-    <div className="diff">
+    <div className="diff" ref={root}>
       <div className="toolbar" role="group" aria-label="Diff options">
         <label className="field">
           <span className="field-label">A</span>
