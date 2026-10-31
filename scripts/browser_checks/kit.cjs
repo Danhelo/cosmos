@@ -8,24 +8,27 @@
 //   popover and menu open, every dialog's radius (10px), shadow (--shadow-overlay) and ::backdrop (--scrim),
 //   Esc closing it with focus back on its trigger, a bottom sheet under 720px, a dialog's footer hint (a
 //   keyboard hint hidden on touch screens, an error there shown and announced on every screen, inside the
-//   window, with the buttons still on one row), the filter bar's phone sheet, a
+//   window, with the buttons still on one row), a type-to-confirm dialog opening with focus in its field and
+//   Enter there confirming only once the name is typed, the filter bar's phone sheet, a
 //   2px focus outline on a button, link, tab, FilterChip and menu item, the touch heights under
 //   (hover: none) (buttons, chips, segments, facets and the saved searches' icon buttons), the overflow menu
 //   from the keyboard (Enter opens it on its first item, ArrowDown moves on, Esc returns to the button,
 //   ArrowUp opens it on its last item), the toasts (three at most, the dropped one's timer cleared, the clock
 //   stopped under the pointer, a failure as one role=alert toast with its icon, inside an open dialog on top
-//   of it and, on a phone, off the sheet's buttons, back on the page when it closes), the section nav's phone
-//   select (current item, counts) and alert count, PageHeader's actions on the title's row (a row of their
-//   own on phones), a table in a flush panel edge to edge, and contrast.cjs's audit with zero failures on the
-//   page, in every dialog and on the toasts. It saves kit-<config>.png. Without a mock build these are
-//   skipped, with a note.
+//   of it and, on a phone, off the sheet's buttons, back on the page when it closes and drawn in place there,
+//   not entered again; after a keyboard Undo focus back on the button that showed it and the next toast gone
+//   on time; one height with or without an action, and full width inside the gutters on phones), the section
+//   nav's phone select (current item, counts) and alert count, PageHeader's actions on the title's row with
+//   the meta line under it (under the meta line on phones, unless the header is compact), a table in a flush
+//   panel edge to edge, and contrast.cjs's audit with zero failures on the page, in every dialog and on the
+//   toasts. It saves kit-<config>.png. Without a mock build these are skipped, with a note.
 //
 // Without a server: `node scripts/browser_checks/kit.cjs [--dist web/dist-mock] [--out DIR] [--configs ...]`
 // runs the gallery checks alone and exits 1 on a problem.
 "use strict";
 
 const path = require("node:path");
-const { audit, lines } = require("./contrast.cjs");
+const { audit, lines, selfTest } = require("./contrast.cjs");
 const { mockDist, serve } = require("./mock.cjs");
 
 const READY = "main .devkit-icons li";
@@ -37,6 +40,8 @@ const READY = "main .devkit-icons li";
  */
 async function run(page, cfg, ctx) {
   const problem = (msg) => ctx.problems.push(`kit.cjs@${cfg.name}: ${msg}`);
+  // the contrast gate's own logic (it needs no page)
+  if (cfg.name === "light-1280") for (const wrong of selfTest()) problem(wrong);
 
   // the server's build has no gallery
   await page.goto(`${ctx.base}/dev/kit`);
@@ -140,17 +145,24 @@ async function gallery(context, origin, cfg, ctx, problem) {
     };
   });
   check(select.value === "/dev/kit" && /\(3\)$/.test(select.counted) && select.alert, `the section nav's select and counts: ${JSON.stringify(select)}`);
-  // PageHeader: the actions on the title's row (wide), or on a row of their own from the left edge (phones)
-  const head = await page.evaluate(() => {
-    const box = (sel) => document.querySelector(sel)?.getBoundingClientRect();
-    const h1 = box("main .page-head h1");
-    const actions = box("main .page-head .head-actions");
-    return h1 && actions ? { h1: { top: h1.top, bottom: h1.bottom, left: h1.left }, actions: { top: actions.top, bottom: actions.bottom, left: actions.left, right: actions.right } } : null;
+  // PageHeader: the actions on the title's row at the right and the meta line under it (wide); on phones the
+  // meta line under the title and the actions on a row of their own after it, from the left edge, unless the
+  // header is compact (one short action: on the title's row on every width)
+  const heads = await page.evaluate(() => {
+    const box = (sel) => {
+      const r = document.querySelector(sel)?.getBoundingClientRect();
+      return r ? { top: Math.round(r.top), bottom: Math.round(r.bottom), left: Math.round(r.left), right: Math.round(r.right) } : null;
+    };
+    const parts = (head) => ({ h1: box(`${head} h1`), meta: box(`${head} .page-header-meta`), actions: box(`${head} .head-actions`) });
+    return { main: parts("main .page-head"), compact: parts("main .devkit-compact-head .page-head") };
   });
-  // on the title's row: the actions' middle within the title's line
-  const sameRow = head && (head.actions.top + head.actions.bottom) / 2 >= head.h1.top && (head.actions.top + head.actions.bottom) / 2 <= head.h1.bottom;
-  if (phone) check(head && head.actions.top >= head.h1.bottom - 1 && Math.abs(head.actions.left - head.h1.left) < 1, `PageHeader on a phone: the actions start a row of their own under the title (${JSON.stringify(head)})`);
-  else check(sameRow && head.actions.right > cfg.viewport.width - 40, `PageHeader: the actions sit on the title's row, at the right (${JSON.stringify(head)})`);
+  // on the title's row: the actions' middle within the title's line, and at the right
+  const onTitleRow = (h) => !!h.h1 && !!h.actions && (h.actions.top + h.actions.bottom) / 2 >= h.h1.top && (h.actions.top + h.actions.bottom) / 2 <= h.h1.bottom && h.actions.right > cfg.viewport.width - 40;
+  const metaUnder = (h) => !!h.meta && h.meta.top >= Math.max(h.h1.bottom, h.actions.bottom) - 1;
+  const { main, compact } = heads;
+  if (phone) check(main.h1 && main.meta && main.actions && main.meta.top >= main.h1.bottom - 1 && main.actions.top >= main.meta.bottom - 1 && Math.abs(main.actions.left - main.h1.left) < 1, `PageHeader on a phone: the meta line under the title, then the actions on a row of their own from the left (${JSON.stringify(main)})`);
+  else check(onTitleRow(main) && metaUnder(main), `PageHeader: the actions on the title's row at the right, the meta line under it (${JSON.stringify(main)})`);
+  check(compact.h1 && onTitleRow(compact) && metaUnder(compact), `a compact PageHeader: its action on the title's row at the right, the meta line under it (${JSON.stringify(compact)})`);
   // a table in a flush panel runs edge to edge (no negative margin into padding the panel has not got)
   const flush = await page.evaluate(() => {
     const panel = document.querySelector("main .devkit-flush-table");
@@ -227,6 +239,24 @@ async function gallery(context, origin, cfg, ctx, problem) {
   await dialog("Dialog", "main button:has-text('Open dialog')", "dialog.dialog[open]");
   await dialog("Sheet", "main button:has-text('Open sheet')", "dialog.dialog[open]");
   await dialog("ConfirmDialog", "main button:has-text('Delete…')", "dialog.dialog[open]");
+
+  // type to confirm: focus starts in the field (not on Close), and Enter there confirms once the name matches
+  await page.locator("main button:has-text('Delete…')").first().click();
+  await page.locator("dialog.dialog[open] input").first().waitFor({ timeout: 5000 });
+  await page.waitForTimeout(100);
+  const typing = await page.evaluate(() => ({ tag: document.activeElement?.tagName.toLowerCase(), inForm: !!document.activeElement?.closest("dialog[open] form") }));
+  check(typing.tag === "input" && typing.inForm, `ConfirmDialog with typeToConfirm: focus starts in its field (${JSON.stringify(typing)})`);
+  await page.keyboard.press("Enter");
+  await page.waitForTimeout(100);
+  check((await page.locator("dialog[open]").count()) === 1, "ConfirmDialog: Enter confirms before the name is typed");
+  await page.keyboard.type("orbit-dev");
+  await page.keyboard.press("Enter");
+  await page.waitForFunction(() => !document.querySelector("dialog[open]"), null, { timeout: 3000 }).catch(() => undefined);
+  check((await page.locator("dialog[open]").count()) === 0, "ConfirmDialog: Enter in its field with the name typed does not confirm");
+  if (await page.locator("dialog[open]").count()) {
+    await page.keyboard.press("Escape");
+    await page.waitForFunction(() => !document.querySelector("dialog[open]"), null, { timeout: 3000 }).catch(() => undefined);
+  }
 
   // the footer's hint: a keyboard hint goes on touch screens; an error there stays, seen and announced (a phone
   // that hid it would send nothing and say nothing), inside the window, and the buttons do not stack beside it
@@ -363,6 +393,59 @@ async function gallery(context, origin, cfg, ctx, problem) {
   await page.locator(".toast", { hasText: "Kept" }).first().waitFor({ timeout: 3000 });
   const answered = await page.evaluate(() => ({ open: !!document.querySelector("dialog[open]"), focus: document.activeElement?.textContent?.trim() }));
   check(!answered.open && answered.focus === "useConfirm", `useConfirm: Cancel answers it and focus returns to the button (${JSON.stringify(answered)})`);
+
+  // a keyboard Undo: the toast goes, focus goes back to the button that showed it, and the clock runs again
+  // (removing the focused action fires no blur), so the next toast goes on time
+  await page.reload();
+  await page.locator(READY).first().waitFor({ timeout: 20000 });
+  await page.locator("main button:has-text('Toast')").first().click();
+  await page.locator(".toast-action").first().waitFor({ timeout: 3000 });
+  await page.locator(".toast-action").first().focus();
+  await page.keyboard.press("Enter");
+  await page.waitForFunction(() => !document.querySelector(".toast"), null, { timeout: 3000 }).catch(() => undefined);
+  const undone = await page.evaluate(() => {
+    const el = document.activeElement;
+    return { toasts: document.querySelectorAll(".toast").length, focus: !el || el === document.body ? "body" : el.textContent?.trim().slice(0, 40) || el.tagName };
+  });
+  check(undone.toasts === 0 && undone.focus === "Toast", `keyboard Undo: the toast goes and focus returns to the button that showed it (${JSON.stringify(undone)})`);
+  if (!phone) await page.mouse.move(5, 5);
+  const shownAt = Date.now();
+  await page.locator("main button:has-text('Saved note')").first().click();
+  if (!phone) await page.mouse.move(5, 5);
+  const gone = await page.waitForFunction(() => !document.querySelector(".toast"), null, { timeout: 7000, polling: 100 }).then(
+    () => true,
+    () => false,
+  );
+  const after = Date.now() - shownAt;
+  check(gone && after < 5500, `after a keyboard Undo the next toast ${gone ? `goes only after ${after} ms` : "is still there after 7 s"} (want about 4 s)`);
+
+  // a toast that moves with the stack (out of a closing dialog) is the same toast, drawn in place: no entry
+  // again (a failure would be announced again)
+  await page.locator("main button:has-text('Open dialog')").first().click();
+  await page.locator("dialog[open] button:has-text('Copy link')").first().click();
+  await page.locator("dialog[open] .toast").first().waitFor({ timeout: 3000 });
+  await page.waitForTimeout(400);
+  await page.keyboard.press("Escape");
+  await page.waitForFunction(() => !document.querySelector("dialog[open]") && document.querySelector("body > .toasts .toast"), null, { timeout: 3000 }).catch(() => undefined);
+  const relaid = await page.evaluate(() => {
+    const t = document.querySelector("body > .toasts .toast");
+    return t ? { cls: t.className, entering: t.getAnimations().some((a) => a.animationName === "toast-in") } : null;
+  });
+  check(relaid && /\btoast-moved\b/.test(relaid.cls) && !relaid.entering, `a toast that moves out of a closing dialog enters again (${JSON.stringify(relaid)})`);
+
+  // one height with or without an action; on phones one full-width stack inside the 16px gutters
+  await page.locator("main button:has-text('Toast')").first().click();
+  await page.locator("main button:has-text('Saved note')").first().click();
+  await page.waitForTimeout(300);
+  const stack = await page.evaluate(() =>
+    [...document.querySelectorAll("body > .toasts .toast")].map((t) => {
+      const r = t.getBoundingClientRect();
+      return { left: Math.round(r.left), w: Math.round(r.width), h: Math.round(r.height), action: !!t.querySelector(".toast-action") };
+    }),
+  );
+  check(stack.length >= 2 && new Set(stack.map((t) => t.h)).size === 1, `toasts with and without an action differ in height: ${JSON.stringify(stack)}`);
+  if (touch) check(stack.every((t) => t.h >= 40), `on a touch screen a toast is under 40px tall: ${JSON.stringify(stack)}`);
+  if (phone) check(stack.every((t) => t.left === 16 && t.w === cfg.viewport.width - 32), `on a phone the toasts are not one full-width stack inside the gutters: ${JSON.stringify(stack)}`);
 }
 
 const CONFIGS = [
@@ -386,7 +469,7 @@ async function main(argv) {
   const server = await serve(dist);
   const origin = `http://127.0.0.1:${server.address().port}`;
   const browser = await chromium.launch();
-  const problems = [];
+  const problems = [...selfTest()];
   try {
     for (const cfg of CONFIGS.filter((c) => names.includes(c.name))) {
       const { name, ...options } = cfg;
