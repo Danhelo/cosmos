@@ -13,9 +13,9 @@ import { Badge, buttonClass, Icon, OverflowMenu, PageHeader, Tabs, tabId, useToa
 import { useAsync, useDocumentTitle, useEnterProject, useMe, usePageFacts, useReader, useShare } from "../hooks";
 import { adapterBadges, hasChannelPosts, limitLabel } from "../lib/adapters";
 import { sampleTitle } from "../lib/compare";
-import { gridOrder, healthLevel, levelled, sampleGrid } from "../lib/grid";
+import { gridOrder, levelled, sampleGrid } from "../lib/grid";
 import { flagInfo } from "../lib/health";
-import { healthQueue, nextSameLevel } from "../lib/keys";
+import { healthQueue, nextSameLevel, queueSteps } from "../lib/keys";
 import { projectPath } from "../lib/projects";
 import { noteRecent } from "../lib/recent";
 import { plural } from "../lib/format";
@@ -111,13 +111,16 @@ function sampleLink(id: number, queue: string | null): string {
 
 /**
  * The sample page's shortcuts: `e` (`E`) opens the next (previous) sample of the run grid with the same health
- * level (the next sample when the run has none), `s` shares the selected range else the sample, `g r` its
- * run, `g s` and `g i` the run's search and interventions.
+ * level (the next sample when the run has none); in a health queue the queue's next (previous) sample, as the
+ * triage bar's steps do, stopping at its ends. `s` shares the selected range else the sample, `g r` its run,
+ * `g s` and `g i` the run's search and interventions.
  */
 function useSampleShortcuts(sample: SampleDetail, order: SampleSummary[], enabled: boolean) {
   const navigate = useNavigate();
   const [params] = useSearchParams();
-  const queue = healthQueue(params.get("queue")) ? params.get("queue") : null;
+  const toast = useToast();
+  const level = healthQueue(params.get("queue"));
+  const queue = level ? params.get("queue") : null;
   const run = sample.run_slug;
   const sameLevel = async (delta: 1 | -1) => {
     if (!run) return;
@@ -127,6 +130,13 @@ function useSampleShortcuts(sample: SampleDetail, order: SampleSummary[], enable
       const project = await api.project(detail.project).catch(() => null);
       samples = gridOrder(sampleGrid(detail.samples, detail.layout, project?.settings.grid));
     }
+    if (level) {
+      const steps = queueSteps(levelled(samples), sample.id, level);
+      const next = delta > 0 ? steps.after : steps.before;
+      if (next !== null) navigate(sampleLink(next, queue));
+      else toast(`No ${delta > 0 ? "later" : "earlier"} ${level} sample in this run`);
+      return;
+    }
     const next = nextSameLevel(levelled(samples), sample.id, delta);
     if (next !== null) navigate(sampleLink(next, queue));
   };
@@ -134,8 +144,9 @@ function useSampleShortcuts(sample: SampleDetail, order: SampleSummary[], enable
     {
       "sample.next": () => void sameLevel(1),
       "sample.prev": () => void sameLevel(-1),
-      // the range bar's Share… when a range is selected, else the sample's Share
-      share: () => document.querySelector<HTMLButtonElement>(".range-bar .share-button, .sample-head .share-button")?.click(),
+      // the range bar's Share… when a range is selected, else the sample's Share (a selector list would
+      // return the header's button, which comes first in the page)
+      share: () => (document.querySelector<HTMLButtonElement>(".range-bar .share-button") ?? document.querySelector<HTMLButtonElement>(".sample-head .share-button"))?.click(),
       "go.run": () => navigate(run ? `/runs/${run}` : sample.project ? projectPath(sample.project) : "/"),
       ...runShortcuts(navigate, sample.project, run),
     },
@@ -178,7 +189,9 @@ function Position({ sample, order }: { sample: SampleDetail; order: SampleSummar
 /**
  * The triage bar of a sample opened from a health queue (`?queue=health:<level>`: the run's health panel links
  * its samples so): where the sample sits among the run's samples at that level, in grid order, the ones before
- * and after it (`E` and `e` too), and the way back to the run. An unknown queue shows nothing.
+ * and after it (`E` and `e` too, with the same ends: `queueSteps`), and the way back to the run. An unknown
+ * queue shows nothing. In a queue it is the page's one prev/next: the header's position steps through the whole
+ * run, so it is left out. On phones it stays one row: the level, "k/M", the steps and an icon back to the run.
  */
 function TriageBar({ sample, order }: { sample: SampleDetail; order: SampleSummary[] }) {
   const [params] = useSearchParams();
@@ -186,13 +199,12 @@ function TriageBar({ sample, order }: { sample: SampleDetail; order: SampleSumma
   const raw = params.get("queue");
   const level = healthQueue(raw);
   if (!level || !raw || !order.length) return null;
-  const queue = order.filter((s) => healthLevel(s) === level);
-  const at = queue.findIndex((s) => s.id === sample.id);
-  const before = at > 0 ? queue[at - 1] : undefined;
-  const after = at >= 0 ? queue[at + 1] : queue[0];
+  const byId = new Map(order.map((s) => [s.id, s]));
+  const { ids, at, before, after } = queueSteps(levelled(order), sample.id, level);
   const runPath = sample.run_slug ? `/runs/${sample.run_slug}` : null;
-  const step = (other: SampleSummary | undefined, label: string, back: boolean, key: string) => {
+  const step = (id: number | null, label: string, back: boolean, key: string) => {
     const icon = <Icon name="chevron-right" className={back ? "icon-flip" : undefined} />;
+    const other = id === null ? undefined : byId.get(id);
     return other ? (
       <ScopedLink to={sampleLink(other.id, raw)} className={buttonClass({ variant: "ghost", size: "sm", iconOnly: true })} aria-label={`${label} ${level} sample: ${sampleTitle(other)}`} title={`${label} (${key}): ${sampleTitle(other)}`}>
         {icon}
@@ -209,10 +221,20 @@ function TriageBar({ sample, order }: { sample: SampleDetail; order: SampleSumma
       <span className="triage-position">
         {at >= 0 ? (
           <>
-            <span className="num">{at + 1}</span> of <span className="num">{queue.length}</span> in this run
+            <span className="num">{at + 1}</span>
+            <span className="triage-long"> of </span>
+            <span className="triage-short">/</span>
+            <span className="num">{ids.length}</span>
+            <span className="triage-long"> in this run</span>
           </>
-        ) : queue.length ? (
-          <>This sample is not {level}; the queue has {plural(queue.length, "sample")}</>
+        ) : ids.length ? (
+          <span title={`This sample is not ${level}; the queue has ${plural(ids.length, "sample")}`}>
+            <span className="triage-long">This sample is not {level}; the queue has {plural(ids.length, "sample")}</span>
+            {/* phones: "–/11", the "k/M" of a sample outside the queue */}
+            <span className="triage-short">
+              <span className="sr-only">This sample is not {level}: </span>–/<span className="num">{ids.length}</span>
+            </span>
+          </span>
         ) : (
           <>No {level} samples left in this run</>
         )}
@@ -222,8 +244,9 @@ function TriageBar({ sample, order }: { sample: SampleDetail; order: SampleSumma
         {step(after, at >= 0 ? "Next" : "First", false, "e")}
       </span>
       {runPath && inScope(runPath) ? (
-        <ScopedLink to={runPath} className={`${buttonClass({ variant: "ghost", size: "sm" })} triage-back`}>
-          Back to run
+        <ScopedLink to={runPath} className={`${buttonClass({ variant: "ghost", size: "sm" })} triage-back`} aria-label="Back to run" title="Back to run">
+          <Icon name="arrow-up" className="triage-short" />
+          <span className="triage-long">Back to run</span>
         </ScopedLink>
       ) : null}
     </nav>
@@ -241,10 +264,12 @@ function SampleHeader({ sample, run, order }: { sample: SampleDetail; run: RunDe
   const [reproducing, setReproducing] = useState(false);
   const toast = useToast();
   useSampleShortcuts(sample, order, !share);
-  // this viewer's recently viewed samples (this browser keeps them), for Compare with… and /compare
+  // this viewer's recently viewed samples (this browser keeps them), for Compare with… and /compare; noted
+  // again with the run's name once the run has loaded
+  const runLabel = run?.name ?? null;
   useEffect(() => {
-    if (!share) noteRecent(sample);
-  }, [sample, share]);
+    if (!share) noteRecent(sample, undefined, undefined, runLabel);
+  }, [sample, share, runLabel]);
   const projectName = share ? share.info.project.name : (me?.projects.find((p) => p.slug === sample.project)?.name ?? sample.project);
   // a shared page reaches the run only through a run link: elsewhere its bare slug would mean nothing there
   const runName = run?.name || (share ? null : sample.run_slug);
@@ -330,7 +355,8 @@ function SampleHeader({ sample, run, order }: { sample: SampleDetail; run: RunDe
         ]}
         actions={
           <>
-            <Position sample={sample} order={order} />
+            {/* in a health queue the triage bar is the one prev/next (its steps keep the queue) */}
+            {!healthQueue(params.get("queue")) ? <Position sample={sample} order={order} /> : null}
             {/* a shared page reaches nothing to compare with, and has only its link to copy */}
             {!share ? <CompareWith sample={sample} /> : null}
             {!share && sample.project ? <ShareButton project={sample.project} targetType="sample" targetId={String(sample.id)} place={where} rangeOf={only ? { sampleId: sample.id, branch: only } : undefined} /> : null}

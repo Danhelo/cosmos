@@ -8,6 +8,10 @@ import { Dialog } from "./ui";
 /** The window event `openShortcutHelp` sends; the ShortcutsProvider opens the `?` overlay on it. */
 const HELP_EVENT = "cosmos:shortcut-help";
 
+/** What takes Esc before the selected range does: the kit's popovers and menus (Compare with…, ⋯, the toolbar's
+ * Options, the header's menus) and the bell's panel. */
+const ESC_OWNERS = "details.popover, details.bell, [role='menu'], [role='listbox']";
+
 /** Opens the `?` overlay from anywhere (the header's Help menu), outside the shortcuts' React tree. */
 export function openShortcutHelp(): void {
   window.dispatchEvent(new Event(HELP_EVENT));
@@ -116,8 +120,10 @@ export function ShortcutsProvider({ children, shared = false }: { children: Reac
       if (event.defaultPrevented || isTyping(event.target as FocusTarget | null)) return;
       const action = read(event, event.timeStamp || Date.now());
       if (!action || (sharedRef.current && !SHARED_ACTIONS.has(action))) return;
-      // Esc belongs to what has focus first: a menu or popover closes on it, and the selected range stays
-      if (action === "range.clear" && (event.target as Element | null)?.closest?.("details, [role='menu'], [role='listbox']")) return;
+      // Esc belongs to what has focus first: a menu or a popover (its button or its panel) closes on it, and the
+      // selected range stays. Only popovers: a disclosure (a rail block, the JSON tree) has no Esc of its own.
+      // The popover may already be closed here (its own Esc listener runs first), so `[open]` is not asked.
+      if (action === "range.clear" && (event.target as Element | null)?.closest?.(ESC_OWNERS)) return;
       // An open dialog (the comment sheet, this overlay) owns the keyboard; `?` still closes the overlay.
       if (document.querySelector("dialog[open]")) {
         if (action === "help" && helpRef.current) {

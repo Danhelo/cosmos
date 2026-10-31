@@ -100,6 +100,13 @@
 .triage-back {
   margin-left: auto;
 }
+/* the bar's phone wording ("5/6", the back icon), shown instead of the long one at 720px and below */
+.triage-short {
+  display: none;
+}
+.triage-bar .health-badge {
+  flex: none;
+}
 .icon-flip {
   transform: scaleX(-1);
 }
@@ -138,6 +145,33 @@
   }
   .sample-tabs {
     margin-bottom: var(--s-8);
+  }
+  /* the triage bar keeps to one row: the level, "k/M", the steps and the back icon; a long label truncates */
+  .triage-bar {
+    flex-wrap: nowrap;
+    gap: var(--s-8);
+    margin-bottom: var(--s-8);
+    padding: var(--s-2) var(--s-2) var(--s-2) var(--s-8);
+  }
+  .triage-position {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .triage-steps,
+  .triage-back {
+    flex: none;
+  }
+  .triage-back {
+    margin-left: 0;
+  }
+  .triage-long {
+    display: none;
+  }
+  .triage-short {
+    display: inline;
   }
 }
 
@@ -585,11 +619,9 @@ span.outcome-answer-text {
 .answer-note {
   color: var(--fg-2);
 }
+/* "seat" is a label: the kit's neutral outline badge (accent is for links and selection) */
 .seat-note {
-  padding: 0 var(--s-4);
-  border-radius: var(--r-3);
-  background: var(--accent-soft);
-  color: var(--accent-fg);
+  margin-left: var(--s-4);
 }
 .agents-foot {
   margin: var(--s-8) 0 0;
