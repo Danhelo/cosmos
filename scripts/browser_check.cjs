@@ -1098,7 +1098,7 @@ async function githubApp(page, ids, timings, name) {
     // Link it to the second project from the setup page.
     await page.locator("#setup-project").selectOption(SECOND);
     await page.getByRole("button", { name: /^Link \d/ }).click();
-    await page.locator(".callout-ok, .notice-ok", { hasText: "Browser check" }).waitFor({ timeout: 10000 });
+    await page.locator(".callout-ok", { hasText: "Browser check" }).waitFor({ timeout: 10000 });
     await page.locator(".setup-repo.is-linked", { hasText: repo }).getByRole("link", { name: "Browser check" }).waitFor({ timeout: 10000 });
     await page.screenshot({ path: path.join(OUT, `github-setup-linked-${name}.png`), fullPage: true });
     const unlink = await admin.delete(`${BASE}/api/projects/${SECOND}/repos`, { data: { full_name: repo }, ...sameOrigin });

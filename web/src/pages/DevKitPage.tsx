@@ -800,16 +800,16 @@ function Kit() {
           ))}
           <Avatar kind="project" slug="orbit" name="Orbit" size={40} />
           <span className="brand devkit-brand">
-            <svg viewBox="0 0 16 16" width="18" height="18" aria-hidden="true">
-              <circle cx="8" cy="8" r="5.5" fill="none" stroke="currentColor" strokeWidth="1.6" />
-              <circle cx="8" cy="8" r="1.8" fill="currentColor" />
+            <svg viewBox="0 0 16 16" width="18" height="18" aria-hidden="true" className="brand-mark">
+              <circle className="brand-ring" cx="8" cy="8" r="5.5" fill="none" strokeWidth="1.6" />
+              <circle className="brand-dot" cx="8" cy="8" r="1.8" />
             </svg>
             <span className="brand-name">cosmos</span>
           </span>
           <svg viewBox="0 0 48 48" width="44" height="44" aria-hidden="true" className="hero-mark">
-            <circle cx="24" cy="24" r="17" fill="none" stroke="currentColor" strokeWidth="2.5" />
-            <circle cx="24" cy="24" r="5" fill="currentColor" />
-            <circle cx="38" cy="10" r="3" fill="currentColor" opacity="0.5" />
+            <circle className="brand-ring" cx="24" cy="24" r="17" fill="none" strokeWidth="2.5" />
+            <circle className="brand-dot" cx="24" cy="24" r="5" />
+            <circle className="hero-satellite" cx="38" cy="10" r="3" />
           </svg>
           <Kbd>Shift</Kbd>
           <Kbd>?</Kbd>

@@ -179,9 +179,6 @@
     border-top: 1px solid var(--border-strong);
     border-radius: var(--r-10) var(--r-10) 0 0;
   }
-  .share-dialog-body {
-    padding-bottom: calc(var(--s-16) + env(safe-area-inset-bottom));
-  }
   .shared-banner-wrap {
     padding: var(--s-12) var(--s-16) 0;
   }

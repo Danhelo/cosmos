@@ -1,11 +1,9 @@
 /* Design tokens: custom properties per theme. The only file with literal colours (docs/ui.md, "Tokens").
 
-   Three tiers:
+   Two tiers:
    1. semantic roles (surfaces, text, borders, accent, the status quads, overlays), with a value per theme;
    2. domain aliases (authorship, health, op outcomes, branch statuses, diff, tag dots, agent hues, timeline
-      kinds, the brand mark), which name a meaning and point at a role or have their own value;
-   3. deprecated names (--text, --muted, --link, --info-bg, --warn, --agent-*, --amber-*, --violet-*, ...),
-      kept as aliases of the new names until the end of the refresh (A3).
+      kinds, the brand mark), which name a meaning and point at a role or have their own value.
 
    The dark values are written twice, once for the system setting (prefers-color-scheme) and once for the
    theme someone picked ([data-theme="dark"]); lib/styles.test.ts checks that the two blocks are the same. */
@@ -80,8 +78,6 @@
   --w-nav: 200px;
   --topbar-h: 48px;
 
-  /* deprecated: use --r-6 */
-  --radius: 6px;
 }
 @media (prefers-reduced-motion: reduce) {
   :root {
@@ -505,40 +501,5 @@
   --avatar-ink: hsl(var(--hue) 65% var(--avatar-fg));
   --avatar-fill: hsl(var(--hue) 70% var(--avatar-bg));
   --avatar-line: hsl(var(--hue) 45% var(--avatar-edge));
-}
-
-/* The brand mark until the shell and Home use --brand-ring themselves: they colour the mark (the top bar's and
-   the welcome page's .hero-mark) with --violet-edge, so on the mark that name means the ring's colour
-   (ui/icon.css colours the dot). */
-.brand svg,
-.hero-mark {
-  --violet-edge: var(--brand-ring);
-}
-
-/* ------------------------------------------------------------------ deprecated names (removed in A3) */
-
-:root {
-  --text: var(--fg);
-  --text-2: var(--fg-2);
-  --muted: var(--fg-muted);
-  --link: var(--accent-fg);
-  --accent-text: var(--on-accent);
-  --ok: var(--ok-fg);
-  --warn: var(--notice-fg);
-  --warn-bg: var(--notice-bg);
-  --danger: var(--danger-fg);
-  --shadow: var(--shadow-1);
-  --agent-fg: var(--author-agent-fg);
-  --agent-bg: var(--author-agent-bg);
-  --agent-edge: var(--author-agent-edge);
-  --amber-fg: var(--author-as-fg);
-  --amber-bg: var(--author-as-bg);
-  --amber-edge: var(--author-as-edge);
-  --violet-fg: var(--author-auditor-fg);
-  --violet-bg: var(--author-auditor-bg);
-  --violet-edge: var(--author-auditor-edge);
-  --muted-fg: var(--author-harness-fg);
-  --muted-bg: var(--author-harness-bg);
-  --muted-edge: var(--author-harness-edge);
 }
 }

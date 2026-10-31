@@ -3,7 +3,7 @@ import { Link, Navigate, useParams, useSearchParams } from "react-router-dom";
 import { api, type SearchHit, type SearchQuery, type SearchResult } from "../api";
 import { AuthorChip } from "../components/Badges";
 import { Async } from "../components/States";
-import { Button, ButtonLink, DisclosureIcon, EmptyState, FacetList, FilterBar, FilterChip, PageHeader, PHONE_QUERY, Select, useMediaQuery, type ActiveFilter, type Facet } from "../components/ui";
+import { Button, ButtonLink, DisclosureIcon, EmptyState, FacetList, FilterBar, FilterChip, PageHeader, Select, usePhone, type ActiveFilter, type Facet } from "../components/ui";
 import { useAsync, useDocumentTitle, useMe } from "../hooks";
 import { plural } from "../lib/format";
 import { headlineParts, highlightParts, snippet, type Part } from "../lib/highlight";
@@ -114,7 +114,7 @@ export function SearchPage() {
 function MessageSearch({ project }: { project: string }) {
   const me = useMe();
   const projectName = me?.projects.find((p) => p.slug === project)?.name ?? project;
-  const phone = useMediaQuery(PHONE_QUERY);
+  const phone = usePhone();
   const [params, setParams] = useSearchParams();
   const query = pageQuery(params);
   const q = query.q ?? "";
@@ -204,7 +204,7 @@ function MessageSearch({ project }: { project: string }) {
   const total = result?.total ?? hits.length;
 
   return (
-    <div className="page page-split page-rail">
+    <div className="page page-split">
       {phone ? null : (
         <aside className="sidebar search-rail" aria-label="Author, messages and saved searches">
           <FacetList label="Author" facets={authorFacets} value={query.author ?? "any"} onPick={setAuthor} />

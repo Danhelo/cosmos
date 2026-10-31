@@ -192,7 +192,7 @@ export function InterventionsPage() {
   const moreCount = [pr, filters.sha, filters.include_replayed, ...(phone ? FACETS.map((f) => filters[f.key]) : [])].filter(Boolean).length;
 
   return (
-    <div className="page page-split page-rail">
+    <div className="page page-split">
       {phone ? null : (
         <aside className="sidebar interventions-rail" aria-label="Facets and saved searches">
           {rail}

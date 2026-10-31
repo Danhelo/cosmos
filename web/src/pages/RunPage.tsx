@@ -688,11 +688,11 @@ export function runCrumbs(
   const runs = (query = "") => (links ? projectPath(run.project, query) : undefined);
   const pr = run.pr ? (
     links && here ? (
-      <Link className="run-crumb-pr num" to={projectPath(run.project, `?pr=${run.pr}`)} title={`The runs of PR #${run.pr}`}>
+      <Link className="crumb-pr num" to={projectPath(run.project, `?pr=${run.pr}`)} title={`The runs of PR #${run.pr}`}>
         #{run.pr}
       </Link>
     ) : (
-      <span className="run-crumb-pr num">#{run.pr}</span>
+      <span className="crumb-pr num">#{run.pr}</span>
     )
   ) : null;
   return [

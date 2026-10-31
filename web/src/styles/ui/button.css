@@ -110,14 +110,6 @@
   color: var(--danger-fg);
 }
 
-/* .btn-danger alone: the old red-text button the pages use until they move to the kit's variants */
-.btn-danger:not(.btn-danger-solid, .btn-danger-ghost) {
-  color: var(--danger-fg);
-}
-.btn-danger:not(.btn-danger-solid, .btn-danger-ghost):hover:not(:disabled) {
-  background: var(--danger-bg);
-}
-
 /* selected (the old "Pinned" button and IconToggle when pressed): a soft accent fill and edge, not a ring */
 .btn-active,
 .btn-active:hover:not(:disabled) {
@@ -189,9 +181,4 @@
 .link-button:focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
-}
-.btn-icon {
-  flex: none;
-  color: var(--fg-muted);
-}
-}
+}}

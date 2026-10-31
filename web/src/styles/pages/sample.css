@@ -12,15 +12,6 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.crumb-pr {
-  margin-left: var(--s-6);
-  padding: 0 var(--s-4);
-  border-radius: var(--r-3);
-  background: var(--surface-3);
-  color: var(--fg-2);
-  font-family: var(--mono);
-  font-size: var(--text-11);
-}
 .sample-head h1 {
   margin: var(--s-2) 0 0;
   font-size: var(--text-20);
@@ -744,8 +735,9 @@ span.outcome-answer-text {
   padding-left: var(--s-12);
   border-left: 1px solid var(--border);
 }
+/* a leaf leaves the room of a branch's disclosure icon, so its key lines up with the branches' keys */
 .json-leaf {
-  padding-left: 14px;
+  padding-left: calc(var(--s-12) + var(--s-2));
 }
 /* neutral syntax: the store is the agents' own data, so no authorship violet and no status green or amber */
 .json-key {
@@ -765,7 +757,7 @@ span.outcome-answer-text {
   font-style: italic;
 }
 .json-children > .link-button {
-  margin: var(--s-2) 0 var(--s-2) 14px;
+  margin: var(--s-2) 0 var(--s-2) calc(var(--s-12) + var(--s-2));
 }
 
 /* the sample page's health block, at the top of the side column */
@@ -802,8 +794,9 @@ span.outcome-answer-text {
   gap: var(--s-2);
   padding: var(--s-6) 0;
 }
+/* under the flag's text, past its severity icon and the gap */
 .flag-detail {
-  padding-left: 19px;
+  padding-left: calc(var(--s-16) + var(--s-2) + 1px);
   color: var(--fg-2);
   overflow-wrap: anywhere;
 }

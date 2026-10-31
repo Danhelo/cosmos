@@ -154,7 +154,7 @@
 /* ------------------------------------------------------------------ Callout */
 
 /* A message in the flow of the page: a 16px icon, an optional 13/600 title and a 13 body on the tone's soft
-   fill, with an edge of its solid colour. The old .notice (info), .notice-ok, .notice-warn and .error-box
+   fill, with an edge of its solid colour. The old .notice (info), .notice-warn and .error-box
    look the same. */
 .callout,
 .notice,
@@ -172,8 +172,7 @@
   line-height: var(--lh-13);
   overflow-wrap: anywhere;
 }
-.callout-ok,
-.notice-ok {
+.callout-ok {
   --tone-solid: var(--ok-solid);
   --tone-bg: var(--ok-bg);
   --tone-fg: var(--ok-fg);
@@ -191,7 +190,6 @@
   --tone-fg: var(--danger-fg);
 }
 /* the old boxes keep their tone's text colour */
-.notice-ok,
 .notice-warn,
 .error-box {
   color: var(--tone-fg);

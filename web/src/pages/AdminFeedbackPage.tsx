@@ -4,7 +4,7 @@ import { api, type AdminFeedbackReport, type FeedbackInbox, type FeedbackStatus 
 import { FEEDBACK_SENT, KindIcon } from "../components/Feedback";
 import { Pager } from "../components/Pager";
 import { Async, ErrorBox, Loading } from "../components/States";
-import { Avatar, Button, ButtonLink, buttonClass, EmptyState, FacetList, FilterBar, FilterChip, Icon, PageHeader, PHONE_QUERY, Textarea, useMediaQuery, useToast, type ActiveFilter, type Facet } from "../components/ui";
+import { Avatar, Button, buttonClass, ButtonLink, EmptyState, FacetList, FilterBar, FilterChip, Icon, PageHeader, Textarea, usePhone, useToast, type ActiveFilter, type Facet } from "../components/ui";
 import { useUrlFilters } from "../components/useUrlFilters";
 import { useAsync, useDocumentTitle, useMe, useReloadMe } from "../hooks";
 import { KINDS, STATUS_HINT, STATUS_LABEL, contextParts, headline, pageLink, splitHeadline } from "../lib/feedback";
@@ -327,7 +327,7 @@ export function AdminFeedbackPage() {
     reload();
     void reloadMe();
   };
-  const phone = useMediaQuery(PHONE_QUERY);
+  const phone = usePhone();
   const active: ActiveFilter[] = [
     ...(filters.status ? [{ key: "status", label: STATUS_LABEL[filters.status as FeedbackStatus] ?? filters.status, onRemove: () => set({ status: undefined, offset: undefined }) }] : []),
     ...(filters.kind ? [{ key: "kind", label: KINDS.find((k) => k.kind === filters.kind)?.label ?? filters.kind, onRemove: () => set({ kind: undefined, offset: undefined }) }] : []),

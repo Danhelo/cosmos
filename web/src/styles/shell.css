@@ -1,6 +1,7 @@
-/* The app shell (docs/ui.md, SPEC "v2: UI refresh", "Shell and pages"): the topbar with the project switcher,
+/* The app shell (docs/ui.md, SPEC "v2: Projects › Frontend routes"): the topbar with the project switcher,
    project nav, search, bell, Help and person menus; the phone strip; the focused, account, site admin and
-   project settings shells and the page widths; the bell's panel and the feedback dialog's content. */
+   project settings shells (their grid and the page widths are the kit's, ui/page.css); the bell's panel and
+   the feedback dialog's content. */
 @layer shell {
 /* ------------------------------------------------------------------ topbar */
 
@@ -548,30 +549,13 @@
   }
 }
 
-/* ------------------------------------------------------------------ page widths and shells */
+/* ------------------------------------------------------------------ shells */
 
-/* reading and form pages: left-aligned in the wide frame, no wider than the reading width */
-.page.page-reading > * {
-  max-width: var(--w-reading);
-}
-/* the focused shell's pages: one centred column */
-.page.page-form {
-  max-width: calc(var(--w-form) + 2 * var(--s-20));
-}
-.page.page-form-wide {
-  max-width: calc(var(--w-reading) * 3 / 4 + 2 * var(--s-20));
-}
 .topbar-focused {
   gap: var(--s-8);
 }
 
-/* the account, site admin and project settings shells: a section nav at the left of the page */
-.page.page-shell {
-  display: grid;
-  grid-template-columns: var(--w-nav) minmax(0, 1fr);
-  gap: var(--s-24);
-  align-items: start;
-}
+/* the account, site admin and project settings shells: a section nav (the grid is .page-shell, ui/page.css) */
 .shell-nav {
   position: sticky;
   top: calc(var(--topbar-h) + var(--s-16));
@@ -633,10 +617,6 @@
   line-height: var(--lh-16);
 }
 @media (max-width: 720px) {
-  .page.page-shell {
-    grid-template-columns: minmax(0, 1fr);
-    gap: var(--s-12);
-  }
   .shell-nav {
     position: static;
   }

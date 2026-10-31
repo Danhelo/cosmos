@@ -2,7 +2,7 @@ import { useState } from "react";
 import type { RunDetail, SampleSummary } from "../../api";
 import { HealthBadge, HealthBar, HealthIcon, revealOnPage } from "../../components/Health";
 import { ScopedLink } from "../../components/ScopedLink";
-import { ButtonLink, PHONE_QUERY, useMediaQuery } from "../../components/ui";
+import { ButtonLink, usePhone } from "../../components/ui";
 import { useShare } from "../../hooks";
 import { plural } from "../../lib/format";
 import { flagInfo, LEVELS, orderFlags, queueHref, severityLevel } from "../../lib/health";
@@ -19,7 +19,7 @@ export function sampleLabel(s: SampleSummary, generic: boolean): string {
 /** The samples that raised a flag, each opening in its level's queue (the sample page steps through it). */
 function FlagSamples({ samples, generic }: { samples: SampleSummary[]; generic: boolean }) {
   const [all, setAll] = useState(false);
-  const limit = useMediaQuery(PHONE_QUERY) ? SHOWN_PHONE : SHOWN;
+  const limit = usePhone() ? SHOWN_PHONE : SHOWN;
   const shown = all ? samples : samples.slice(0, limit);
   return (
     <span className="flag-samples">

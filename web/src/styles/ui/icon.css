@@ -57,11 +57,4 @@ summary:has(> .disclosure-icon)::-webkit-details-marker {
     animation-duration: 2.4s;
   }
 }
-
-/* the brand mark (D7): a ring in the text colour (tokens.css) and the accent's dot; the welcome page's larger
-   mark (.hero-mark: ring, dot, then a faint satellite in the ring's colour) too */
-.brand svg circle:last-child,
-.hero-mark circle:nth-child(2) {
-  fill: var(--brand-dot);
-}
 }

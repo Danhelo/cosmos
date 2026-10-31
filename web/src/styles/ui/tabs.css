@@ -1,4 +1,4 @@
-/* Tabs (underline, as links or buttons), the old compact tabs, and the segmented control.
+/* Tabs (underline, as links or buttons) and the segmented control.
 
    Tabs: 36 high, 13/500 --fg-2; the active one --fg with a 2px --accent-fg underline; counts are a neutral
    small badge. On overflow the strip scrolls sideways behind an edge fade (Tabs sets data-overflow); a strip
@@ -21,7 +21,7 @@
    colour the strip sits on (--tabs-bg) scroll with the tabs (local) and hide two shades fixed at the strip's
    edges (scroll), so a shade shows only on a side where tabs are cut off. The shade is --border-strong, which
    reads in both themes. */
-.tabs:not(.ui-tabs, .tabs-compact) {
+.tabs:not(.ui-tabs) {
   background:
     linear-gradient(to right, var(--tabs-bg) 40%, transparent) left / var(--s-32) 100% no-repeat local,
     linear-gradient(to left, var(--tabs-bg) 40%, transparent) right / var(--s-32) 100% no-repeat local,
@@ -114,24 +114,6 @@
   .tabs a {
     min-height: var(--h-touch);
   }
-}
-
-/* the old compact tabs (a row of pills) */
-.tabs-compact {
-  margin: var(--s-8) 0 0;
-  border-bottom: 0;
-  gap: var(--s-4);
-}
-.tabs-compact a {
-  min-height: var(--h-md);
-  margin: 0;
-  padding: 0 var(--s-12);
-  border-bottom: 0;
-  border-radius: var(--r-6);
-}
-.tabs-compact a.active {
-  background: var(--surface-selected);
-  color: var(--fg);
 }
 
 /* ------------------------------------------------------------------ Segmented */

@@ -6,7 +6,7 @@ import { Command } from "../components/Command";
 import { DebouncedInput } from "../components/DebouncedInput";
 import { Pager } from "../components/Pager";
 import { Async } from "../components/States";
-import { Badge, Button, Callout, Checkbox, EmptyState, FacetList, FilterBar, FilterChip, Icon, PageHeader, PHONE_QUERY, Select, useMediaQuery, type ActiveFilter, type Facet } from "../components/ui";
+import { Badge, Button, Callout, Checkbox, EmptyState, FacetList, FilterBar, FilterChip, Icon, PageHeader, Select, usePhone, type ActiveFilter, type Facet } from "../components/ui";
 import { useUrlFilters } from "../components/useUrlFilters";
 import { useAsync, useDocumentTitle, useMe } from "../hooks";
 import { INSTALL_CLI } from "../lib/agents";
@@ -204,7 +204,7 @@ export function RunsPage() {
   const role = me?.projects.find((p) => p.slug === project);
   const projectName = role?.name ?? project;
   useDocumentTitle("Runs", [projectName]);
-  const phone = useMediaQuery(PHONE_QUERY);
+  const phone = usePhone();
   const [filters, set] = useUrlFilters(KEYS);
   const offset = Number(filters.offset ?? 0);
   const pr = normalizePr(filters.pr);
@@ -300,7 +300,7 @@ export function RunsPage() {
   const moreCount = [filters.adapter, filters.status, filters.has_rejected, filters.pinned].filter(Boolean).length;
 
   return (
-    <div className={empty ? "page page-reading" : "page page-split page-rail"}>
+    <div className={empty ? "page page-reading" : "page page-split"}>
       {!empty && !phone ? (
         <aside className="sidebar" aria-label="Pull requests">
           {prs.data ? (

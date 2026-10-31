@@ -56,7 +56,6 @@
 .run-ready,
 .outcome-applied,
 .request-approved,
-.answer-badge,
 .fb-status-done {
   --tone-fg: var(--ok-fg);
   --tone-bg: var(--ok-bg);
@@ -65,7 +64,6 @@
   --tone-edge: color-mix(in srgb, var(--ok-solid) 55%, transparent);
 }
 .badge-notice,
-.badge-warn,
 .run-stalled,
 .request-pending,
 .limit-badge,
