@@ -246,9 +246,22 @@ export function runRef(run: Pick<RunSummary, "branch" | "short_sha" | "slug">): 
   return run.branch ?? run.short_sha ?? run.slug;
 }
 
-/** The comparison in one line, as a PR check would title it: “2 regressions vs main”, “no regressions vs main”. */
+/** The comparison in one line, as a PR check would title it: “2 regressions vs main”, “No regressions vs main”, “No baseline”. */
 export function comparisonTitle(cmp: Pick<Comparison, "base" | "regressions">): string {
-  if (!cmp.base) return "no baseline";
+  if (!cmp.base) return "No baseline";
   const against = cmp.base.branch ?? cmp.base.slug;
-  return cmp.regressions.length ? `${plural(cmp.regressions.length, "regression")} vs ${against}` : `no regressions vs ${against}`;
+  return cmp.regressions.length ? `${plural(cmp.regressions.length, "regression")} vs ${against}` : `No regressions vs ${against}`;
+}
+
+/**
+ * A sample's page opened in a health level's queue (docs/SPEC.md "v2: UI refresh", contract with the sample
+ * page's triage bar): `?queue=health:<level>`, the run's samples at that level in grid order.
+ */
+export function queueHref(sample: number, level: HealthLevel): string {
+  return `/samples/${sample}?queue=health:${level}`;
+}
+
+/** A run's grid narrowed to one scenario × condition (`?scenario=&condition=` on the run page). */
+export function cellHref(run: string, scenario: string, condition: string): string {
+  return `/runs/${encodeURIComponent(run)}?${new URLSearchParams({ scenario, condition }).toString()}`;
 }

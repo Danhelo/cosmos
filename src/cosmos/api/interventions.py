@@ -126,6 +126,7 @@ def list_interventions(
             Intervention,
             Run.project_id,
             Run.slug,
+            Run.name,
             Sample.id,
             Sample.scenario,
             Sample.condition,
@@ -154,13 +155,14 @@ def list_interventions(
             **intervention_json(record),
             "project": caller.slug(project_id),
             "run_slug": slug,
+            "run_name": run_name,
             "sample_id": sample_id,
             "scenario": sample_scenario,
             "condition": sample_condition,
             "epoch": epoch,
             "seat": seat,
         }
-        for record, project_id, slug, sample_id, sample_scenario, sample_condition, epoch, seat in rows
+        for record, project_id, slug, run_name, sample_id, sample_scenario, sample_condition, epoch, seat in rows
     ]
 
     facets: dict[str, dict[str, int]] = {}

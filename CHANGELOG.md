@@ -159,6 +159,32 @@ v2 turns cosmos from one team's server into something any lab can install and ru
   disclosure chevron on the sample page, a JSON viewer in text shades, aligned message actions, a project
   name that is no longer cut in the settings nav, readable disabled agents, and 32px touch targets on the run
   page, the timeline and the branch tree (whose edges are no longer Tab stops).
+- UI refresh, the pages (SPEC.md, "v2: UI refresh › Shell and pages"). The runs list has one filter bar
+  (health chips with counts, More filters, the active filters as chips) and a pull request rail; the run page
+  has Compare…, Share and ⋯ (Reproduce…, the upload manifest, files, search) in its header, the pin beside the
+  title, and Samples, Interventions and Files tabs. Compare runs links each changed cell and regression to the
+  samples on both sides and to Compare transcripts. Interventions and search get facet rails with saved
+  searches; search folds identical hits, names each hit's run and looks at the agents and the auditor by
+  default; the inbox is in sections by kind, with each run's name and PR. Settings, site admin and account
+  pages ask before anything that removes, revokes or deletes, say what they did in a toast, and keep a save bar
+  in view while a form has changes; a new API token shows once with how to use it on a laptop and in CI.
+  "Connect an agent" is now "Connect an app". Setup reads at 14px and shows the GitHub step as done once the
+  App is registered; the GitHub App section has its install link, and the welcome page the brand mark. The
+  `cosmos` check's Details link opens the comparison when a regression rule fired, or the run's Health panel
+  when the run is not clean. Search hits name their run (`run_name`), Compare runs' rows have a `pair`, run
+  notifications a `pr`, and the search's `author` filter an `agents-and-auditor` value (the search page's
+  default).
+- The run grid can colour its samples by health, by score or by ops ("Colour by", kept in `?colour=`): by
+  score a sample shows a pass (a bare check) or a fail (a bare cross) or its value, by ops the op outcome
+  colours. `SampleSummary` has a new `score`: the first declared scorer's value, and whether it passed when
+  the value reads as a pass or a fail (a number only for a scorer that gives nothing but 0 and 1 in the run).
+- UI refresh, the pages (review fixes): interventions name each op's run (`run_name` on `AuditRow`, `name` on
+  the admin stats' `per_run`); saved-search links and their notifications open the search that was saved
+  (`author=any` for one without an author); on phones the run grid fits its panel and the runs list leads
+  each row with its health glyph; the Interventions bar keeps four inline controls; Compare runs' cell links
+  are quieter and shown once per cell, and "No baseline" is an info callout; settings, account and site admin
+  sections share one heading size, and focus stays in place after Discard, removals and a new token; the
+  feedback inbox shows a report's status chips first.
 
 ### Deploy notes
 

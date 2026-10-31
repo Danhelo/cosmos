@@ -3,52 +3,80 @@ import { Link } from "react-router-dom";
 import { api, type AdminUser, type SiteRole } from "../api";
 import { Async } from "../components/States";
 import { AttentionLinks } from "../components/Bell";
-import { Callout, EmptyState, PageHeader, Panel } from "../components/ui";
+import { Avatar, Badge, Button, Callout, cx, EmptyState, PageHeader, Panel, Select, useConfirm, useToast } from "../components/ui";
 import { useAsync, useDocumentTitle, useMe } from "../hooks";
 import { formatBytes, formatMonths, plural, timeAgo } from "../lib/format";
 import { isSiteAdmin, projectPath } from "../lib/projects";
 import { ADMIN_CRUMB, adminAttention } from "../lib/shell";
 
-function DiskBar({ pct, warn, refuse }: { pct: number; warn: number; refuse: number }) {
-  const tone = pct >= refuse ? "danger" : pct >= warn ? "warn" : "ok";
+/** The disk in use, with marks where uploads warn and where they are refused. Drawn in SVG, whose widths and
+ * positions are attributes (no inline styles). */
+/** The disk's use as a bar, with marks where uploads warn and where they are refused (also on Server). */
+export function DiskBar({ pct, warn, refuse, className }: { pct: number; warn: number; refuse: number; className?: string }) {
+  const tone = pct >= refuse ? "danger" : pct >= warn ? "notice" : "ok";
   return (
-    <div className="disk">
-      <div className="disk-track" role="meter" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(pct)} aria-label="Disk used">
-        <div className={`disk-fill disk-${tone}`} style={{ width: `${Math.min(100, pct)}%` }} />
-        <div className="disk-mark" style={{ left: `${warn}%` }} title={`warn at ${warn}%`} />
-        <div className="disk-mark disk-mark-refuse" style={{ left: `${refuse}%` }} title={`uploads refused at ${refuse}%`} />
-      </div>
+    <div className={cx("disk", className)}>
+      <svg className="disk-track" role="meter" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(pct)} aria-label="Disk used">
+        <rect className={`disk-fill disk-${tone}`} x="0" y="0" height="100%" width={`${Math.min(100, Math.max(0, pct))}%`} />
+        <line className="disk-mark" x1={`${warn}%`} x2={`${warn}%`} y1="0" y2="100%">
+          <title>{`warn at ${warn}%`}</title>
+        </line>
+        <line className="disk-mark disk-mark-refuse" x1={`${refuse}%`} x2={`${refuse}%`} y1="0" y2="100%">
+          <title>{`uploads refused at ${refuse}%`}</title>
+        </line>
+      </svg>
     </div>
   );
 }
 
 function UserRow({ user, onSaved }: { user: AdminUser; onSaved: () => void }) {
   const me = useMe();
+  const toast = useToast();
+  const confirm = useConfirm();
   const [error, setError] = useState<string>();
   const self = me?.login === user.login;
-  const patch = async (body: { role?: SiteRole; disabled?: boolean }) => {
+  const patch = async (body: { role?: SiteRole; disabled?: boolean }, done: string) => {
     setError(undefined);
     try {
       await api.patchUser(user.id, body);
+      toast(done);
       onSaved();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }
   };
+  const disable = async () => {
+    const ok = await confirm({
+      title: `Disable ${user.login}?`,
+      body: "They are signed out at once and cannot sign in again until you enable them. Their runs and comments stay.",
+      confirmLabel: "Disable",
+    });
+    if (ok) await patch({ disabled: true }, `Disabled ${user.login}`);
+  };
   return (
     <tr className={user.disabled ? "row-disabled" : ""}>
-      <td>
-        <strong>{user.login}</strong>
-        {user.name ? <div className="muted small">{user.name}</div> : null}
+      <td data-label="User">
+        <span className="person">
+          <Avatar kind="user" login={user.login} src={user.avatar_url} />
+          <span>
+            <strong>{user.login}</strong>
+            {user.disabled ? (
+              <Badge variant="outline" size="sm" className="user-disabled">
+                disabled
+              </Badge>
+            ) : null}
+            {user.name ? <span className="muted small block">{user.name}</span> : null}
+          </span>
+        </span>
         {error ? <div className="error-text small">{error}</div> : null}
       </td>
-      <td>
-        <select aria-label={`Site role for ${user.login}`} value={user.role} disabled={self} onChange={(e) => patch({ role: e.target.value as SiteRole })}>
+      <td data-label="Site role">
+        <Select size="sm" aria-label={`Site role for ${user.login}`} value={user.role} disabled={self} onChange={(e) => void patch({ role: e.target.value as SiteRole }, `${user.login} is now ${e.target.value === "site_admin" ? "a site admin" : "a user"}`)}>
           <option value="user">user</option>
           <option value="site_admin">site admin</option>
-        </select>
+        </Select>
       </td>
-      <td className="hide-sm">
+      <td data-label="Projects">
         {user.projects?.length ? (
           <ul className="chip-list">
             {user.projects.map((p) => (
@@ -63,12 +91,22 @@ function UserRow({ user, onSaved }: { user: AdminUser; onSaved: () => void }) {
           <span className="muted small">{user.role === "site_admin" ? "all (site admin)" : "none"}</span>
         )}
       </td>
-      <td className="small hide-sm">{user.access_checked_at ? timeAgo(user.access_checked_at) : <span className="muted">never</span>}</td>
-      <td className="small hide-sm">{timeAgo(user.created_at)}</td>
-      <td className="num">
-        <button type="button" className={`btn btn-small${user.disabled ? "" : " btn-danger"}`} disabled={self} onClick={() => patch({ disabled: !user.disabled })}>
-          {user.disabled ? "Enable" : "Disable"}
-        </button>
+      <td className="small" data-label="Access checked">
+        {user.access_checked_at ? timeAgo(user.access_checked_at) : <span className="muted">never</span>}
+      </td>
+      <td className="small" data-label="Joined">
+        {timeAgo(user.created_at)}
+      </td>
+      <td className="row-actions">
+        {self ? null : user.disabled ? (
+          <Button size="sm" variant="ghost" onClick={() => void patch({ disabled: false }, `Enabled ${user.login}`)}>
+            Enable
+          </Button>
+        ) : (
+          <Button size="sm" variant="danger-ghost" onClick={() => void disable()} aria-label={`Disable ${user.login}…`}>
+            Disable…
+          </Button>
+        )}
       </td>
     </tr>
   );
@@ -132,14 +170,23 @@ export function AdminPage() {
                       return (
                         <li key={r.slug}>
                           <span className="bytes-name">
-                            <Link to={`/runs/${r.slug}`} className="mono small">
-                              {r.slug}
+                            {/* the run by its name, its slug muted (a run without a name: the slug alone) */}
+                            <Link to={`/runs/${r.slug}`} className={r.name ? "small" : "mono small"}>
+                              {r.name ?? r.slug}
                             </Link>
-                            {r.project ? <span className="small muted"> · {r.project}</span> : null}
+                            <span className="small muted">
+                              {r.name ? (
+                                <>
+                                  {" · "}
+                                  <span className="mono">{r.slug}</span>
+                                </>
+                              ) : null}
+                              {r.project ? ` · ${r.project}` : null}
+                            </span>
                           </span>
-                          <span className="bytes-bar" aria-hidden="true">
-                            <span style={{ width: `${(r.bytes / max) * 100}%` }} />
-                          </span>
+                          <svg className="bytes-bar" aria-hidden="true">
+                            <rect x="0" y="0" height="100%" width={`${(r.bytes / max) * 100}%`} />
+                          </svg>
                           <span className="small muted num">{formatBytes(r.bytes)}</span>
                         </li>
                       );
@@ -175,20 +222,14 @@ export function AdminUsersPage() {
           {({ items }) =>
             items.length ? (
               <div className="table-wrap">
-                <table className="table">
+                <table className="table table-stack users-table">
                   <thead>
                     <tr>
                       <th scope="col">User</th>
                       <th scope="col">Site role</th>
-                      <th scope="col" className="hide-sm">
-                        Projects
-                      </th>
-                      <th scope="col" className="hide-sm">
-                        Access checked
-                      </th>
-                      <th scope="col" className="hide-sm">
-                        Joined
-                      </th>
+                      <th scope="col">Projects</th>
+                      <th scope="col">Access checked</th>
+                      <th scope="col">Joined</th>
                       <th scope="col">
                         <span className="sr-only">Actions</span>
                       </th>

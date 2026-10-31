@@ -18,7 +18,8 @@ def test_stats(admin_client: TestClient, uploader_client: TestClient, upload_run
     assert stats["runs"] == 1
     assert stats["blobs_bytes"] == total
     assert stats["disk"] == {"total": 10**12, "used": 10**11, "free": 9 * 10**11, "pct": 10.0}
-    assert stats["per_run"] == [{"slug": slug, "project": "default", "bytes": total}]
+    name = admin_client.get(f"/api/runs/{slug}").json()["name"]
+    assert stats["per_run"] == [{"slug": slug, "name": name, "project": "default", "bytes": total}]
     assert stats["per_project"] == [
         {
             "slug": "default",

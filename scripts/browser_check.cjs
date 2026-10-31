@@ -84,7 +84,9 @@ async function discover(context) {
   const mockSample = mockDetail.samples.find((s) => s.interventions.applied > 0) ?? mockDetail.samples[0];
   const rollSample = rollDetail.samples.find((s) => s.condition === "l1");
   const chat = await getJson(context, `/api/samples/${rollSample.id}/branches/branch-1/messages?kind=chat`);
+  // a word an agent or the auditor wrote: the search page finds their messages unless asked for everyone's
   const word = chat.items
+    .filter((m) => /^(agent:|auditor-as:|auditor$|assistant$)/.test(m.author))
     .flatMap((m) => m.content.split(/\s+/))
     .find((w) => /^[A-Za-z]{6,}$/.test(w));
   if (mock.project !== roll.project) throw new Error("upload both fixtures to the same project");
@@ -547,8 +549,8 @@ async function agentsPage(page, ids, timings, name) {
     await page.screenshot({ path: path.join(OUT, `agents-created-${name}.png`), mask: [once.locator(".token-value code"), once.locator(".snippet-body")] });
     const made = page.locator(".agent-card", { hasText: `@${handle}` });
     await made.getByRole("button", { name: "Manage" }).click();
-    page.once("dialog", (dialog) => dialog.accept());
     await made.getByRole("button", { name: "Disable now" }).click();
+    await page.locator("dialog[open]").getByRole("button", { name: "Disable", exact: true }).click();
     await made.locator(".agent-status", { hasText: "disabled" }).waitFor({ timeout: 10000 });
   }
   timings[`agentsPage@${name}`] = Date.now() - t0;
@@ -592,7 +594,7 @@ function pages(ids) {
     ["project-members", `${p}/settings/members`, "section[aria-labelledby=members-heading] table tbody tr"],
     ["project-storage", `${p}/settings/storage`, "section[aria-labelledby=storage-heading]"],
     ["project-health", `${p}/settings/health`, "section[aria-labelledby=flags-heading] table tbody tr"],
-    ["runs-dirty", `${p}?health=dirty`, "table.table tbody tr .health-badge.health-dirty:visible"],
+    ["runs-dirty", `${p}?health=dirty`, "table.table tbody tr [data-level=dirty]:visible"],
     ["compare-rollback", `/runs/${ids.roll}/compare`, ".verdict"],
     ["project-sharing", `${p}/settings/sharing`, "section[aria-labelledby=share-links-heading] .share-link-list li"],
     ["highlights", `${p}/highlights`, "main .hl-card, main .hl-welcome"],
@@ -800,7 +802,7 @@ async function requestFlow(page, ids, timings, name) {
     // Not a member: the first project's run, sample and project page are not found (on an unwatched page,
     // since those 404s are expected).
     const outside = await context.newPage();
-    for (const [url, text] of [[`/runs/${ids.roll}`, "Back to your projects"], [`/samples/${ids.rollSample}`, "Back to your projects"], [`/p/${ids.project}`, "See your projects"]]) {
+    for (const [url, text] of [[`/runs/${ids.roll}`, "Back to your projects"], [`/samples/${ids.rollSample}`, "Back to your projects"], [`/p/${ids.project}`, "Back to your projects"]]) {
       await outside.goto(`${BASE}${url}`);
       await outside.getByRole("link", { name: text }).waitFor({ timeout: 10000 });
       if (await outside.locator("[id^=msg-], .grid-table").count()) throw new Error(`${login} sees ${url}`);
@@ -900,7 +902,7 @@ async function oauthConsent(page, ids, timings, name) {
     await settle(page, ".consent .consent-actions");
     const title = await page.locator("#consent-title").innerText();
     if (!title.includes(AGENT)) throw new Error(`the consent page asks about ${title}`);
-    if (!(await page.locator(".consent .notice-warn").count())) throw new Error("no loopback warning on the consent page");
+    if (!(await page.locator(".consent .consent-loopback").count())) throw new Error("no loopback warning on the consent page");
     const scopes = await page.locator(".consent-scopes code").allInnerTexts();
     if (scopes.join(" ") !== "cosmos:read cosmos:comment") throw new Error(`the consent page lists scopes ${scopes.join(" ")}`);
     if (!(await page.locator(".consent-projects li", { hasText: "Browser check" }).count())) throw new Error("the consent page leaves out a project");
@@ -959,8 +961,8 @@ async function oauthConsent(page, ids, timings, name) {
       if ((await row.locator(`.app-${what}:visible`).count()) !== 1) throw new Error(`Connected apps does not show when the app was ${what}`);
     }
     await page.screenshot({ path: path.join(OUT, `connected-apps-agent-${name}.png`), fullPage: true });
-    page.once("dialog", (dialog) => dialog.accept());
     await row.getByRole("button", { name: `Revoke ${AGENT}` }).click();
+    await page.locator("dialog[open]").getByRole("button", { name: "Revoke", exact: true }).click();
     await row.waitFor({ state: "detached", timeout: 10000 });
     const refused = await mcp(http, token, 3, "tools/list", {});
     if (refused.status() !== 401) throw new Error(`a revoked app's token -> ${refused.status()}`);
@@ -1135,7 +1137,7 @@ async function githubApp(page, ids, timings, name) {
   if (ids.ci) {
     await page.goto(`${BASE}/runs/${ids.ci}`);
     await settle(page, "main h1");
-    const via = page.locator("dl.meta").getByRole("link", { name: /^GitHub Actions · / });
+    const via = page.locator("main .page-header-meta").getByRole("link", { name: /^GitHub Actions · / });
     const href = await via.getAttribute("href", { timeout: 10000 });
     if (!/\/actions\/runs\/\d+/.test(href)) throw new Error(`the CI run links to ${href}`);
   }
@@ -1367,7 +1369,7 @@ async function notificationFlow(page, ids, timings, name) {
     await markAll.click();
     await count.waitFor({ state: "detached", timeout: 10000 });
   }
-  await page.getByRole("radio", { name: "Unread" }).click();
+  await page.getByRole("button", { name: "Unread", exact: true }).click();
   await page.waitForURL(/unread=1/, { timeout: 10000 });
   await page.locator("main .empty-title").waitFor({ timeout: 10000 });
 
@@ -1401,52 +1403,80 @@ async function notificationFlow(page, ids, timings, name) {
   timings[`notifications@${name}`] = Date.now() - t0;
 }
 
-// Search with filters, save it (watching new runs), see it marked as saved, switch to interventions, and
-// delete the saved search again.
+// Search with a facet from the rail, save it (watching new runs), see it marked as saved, follow "Search
+// interventions" and pick an op there, then open the saved search from the rail and delete it after the
+// confirmation. On a phone the rails are in the filter bar's sheet ("Filters"), which this opens and closes.
 async function savedSearchFlow(page, ids, timings, name) {
   const t0 = Date.now();
   const label = `browser ${name} ${Date.now() % 1000000}`;
+  const phone = page.viewportSize().width <= 720;
+  const sheetOpen = () => page.locator("dialog[open]").count();
+  // the page's facets and saved searches: its left rail, or the Filters sheet on a phone (opened once)
+  const rail = async (selector) => {
+    if (!phone) return page.locator(selector);
+    if (!(await sheetOpen())) await page.locator("main .filter-bar-open").click();
+    const sheet = page.locator("dialog[open]");
+    await sheet.waitFor({ timeout: 5000 });
+    return sheet;
+  };
+  const closeRail = async () => {
+    if (!phone || !(await sheetOpen())) return;
+    await page.locator("dialog[open]").getByRole("button", { name: "Show results" }).click();
+    await page.waitForFunction(() => !document.querySelector("dialog[open]"), null, { timeout: 5000 });
+  };
   // a search saved by an earlier, failed attempt would show "Saved as" instead of the Save button
   const request = page.context().request;
   for (const old of (await getJson(page.context(), `/api/saved-searches?project=${ids.project}`)).items) {
     if (old.name.startsWith("browser ")) await request.delete(`${BASE}/api/saved-searches/${old.id}`, { headers: { Origin: BASE } });
   }
-  await page.goto(`${BASE}/p/${ids.project}/search?q=${encodeURIComponent(ids.word)}`);
+  const searchUrl = `${BASE}/p/${ids.project}/search?q=${encodeURIComponent(ids.word)}`;
+  await page.goto(searchUrl);
   await settle(page, "main mark");
-  await page.getByRole("combobox", { name: "Messages" }).selectOption("chat");
+  await (await rail(".search-rail")).getByRole("button", { name: "Model chat" }).click();
   await page.waitForURL(/kind=chat/, { timeout: 10000 });
+  await closeRail();
   await settle(page, "main mark");
   await page.locator(".save-search > summary").click();
   const form = page.locator(".save-search-form");
   await form.waitFor({ timeout: 5000 });
   await onScreen(page, form, "the save search form");
-  await form.locator("input:not([type=checkbox])").fill(label);
+  await form.getByRole("textbox", { name: "Name" }).fill(label);
   await form.getByRole("button", { name: "Save" }).click();
   await page.locator(".saved-as", { hasText: label }).waitFor({ timeout: 10000 });
-  const chip = page.locator(".saved-searches li", { hasText: label });
+  const chip = (await rail(".search-rail")).locator(".saved-searches li", { hasText: label });
   await chip.waitFor({ timeout: 10000 });
   const bell = chip.locator(".saved-bell");
   if ((await bell.getAttribute("aria-pressed")) !== "true") throw new Error("a new saved search does not watch new runs");
   await bell.click();
   await page.waitForFunction((l) => [...document.querySelectorAll(".saved-searches li")].some((li) => li.textContent.includes(l) && li.querySelector(".saved-bell")?.getAttribute("aria-pressed") === "false"), label, { timeout: 10000 });
+  await closeRail();
   await noSideways(page, "the search page");
   await page.screenshot({ path: path.join(OUT, `search-saved-${name}.png`), fullPage: true });
 
-  await page.getByRole("radio", { name: "Interventions" }).click();
-  await page.waitForURL(/mode=events/, { timeout: 10000 });
-  // the words carry over to the other mode; clear them to list the op's interventions
-  await page.locator("#search-q").fill("");
-  await page.locator("#search-q").press("Enter");
-  await page.waitForURL((url) => !url.searchParams.has("q"), { timeout: 10000 });
-  await page.getByRole("textbox", { name: "Op" }).fill("rewrite_message");
+  // "Search interventions" carries the words over; clear them to list the op's interventions
+  await page.getByRole("link", { name: "Search interventions" }).click();
+  await page.waitForURL(/\/interventions\?.*q=/, { timeout: 10000 });
+  const words = page.getByRole("searchbox", { name: "Words in an op's reason, payload or text" });
+  await words.fill("");
+  await words.press("Enter");
+  await page.waitForURL((url) => url.pathname.endsWith("/interventions") && !url.searchParams.has("q"), { timeout: 10000 });
+  await (await rail(".interventions-rail")).getByRole("button", { name: /^rewrite_message/ }).click();
   await page.waitForURL(/op=rewrite_message/, { timeout: 10000 });
+  await closeRail();
   await settle(page, "main table tbody tr");
+  await noSideways(page, "the interventions page");
 
-  await page.locator(".saved-searches a", { hasText: label }).click();
+  await page.goto(searchUrl);
+  await settle(page, "main mark");
+  const again = (await rail(".search-rail")).locator(".saved-searches li", { hasText: label });
+  await again.getByRole("button", { name: label }).click();
   await page.waitForURL(/kind=chat/, { timeout: 10000 });
-  page.once("dialog", (d) => d.accept());
-  await page.getByRole("button", { name: `Delete saved search ${label}` }).click();
-  await chip.waitFor({ state: "detached", timeout: 10000 });
+  await page.locator(".saved-as", { hasText: label }).waitFor({ timeout: 10000 });
+  await again.locator(".saved-remove").click();
+  // the confirmation (over the sheet on a phone)
+  await page.locator("dialog[open]").getByRole("button", { name: "Delete" }).click();
+  await again.waitFor({ state: "detached", timeout: 10000 });
+  await closeRail();
   timings[`saved-search@${name}`] = Date.now() - t0;
 }
 
@@ -1462,7 +1492,7 @@ async function tagsFlow(page, ids, timings, name) {
   await fresh.getByRole("radio", { name: "teal" }).click();
   await fresh.locator("input.grow").fill("added by the browser check");
   await form.getByRole("button", { name: "Save tags" }).click();
-  await form.getByText("Saved.").waitFor({ timeout: 10000 });
+  await page.locator(".toast", { hasText: "Saved" }).waitFor({ timeout: 10000 });
   await page.reload();
   await settle(page, "form[aria-labelledby=tags-heading] .tag-editor");
   const row = form.locator(".tag-editor li", { has: page.locator("input[value='browser-check']") });
@@ -1472,7 +1502,7 @@ async function tagsFlow(page, ids, timings, name) {
   await page.screenshot({ path: path.join(OUT, `project-tags-edit-${name}.png`), fullPage: true });
   await row.getByRole("button", { name: "Remove browser-check" }).click();
   await form.getByRole("button", { name: "Save tags" }).click();
-  await form.getByText("Saved.").waitFor({ timeout: 10000 });
+  await page.locator(".toast", { hasText: "Saved" }).waitFor({ timeout: 10000 });
   timings[`tags@${name}`] = Date.now() - t0;
 }
 
@@ -1739,15 +1769,18 @@ async function health(page, ids) {
   const p = `/p/${ids.project}`;
   await page.goto(`${BASE}${p}`);
   await settle(page, "table.table tbody tr");
-  const badges = await page.locator("table.table tbody tr .health-cell .health-badge").allInnerTexts();
-  if (!badges.some((b) => b.includes("clean")) || !badges.some((b) => b.includes("dirty"))) {
-    throw new Error(`the runs list's health badges: ${badges.join(", ")}`);
-  }
-  await page.locator("select[aria-label=Health]").selectOption("dirty");
+  const levels = (sel) => page.locator(sel).evaluateAll((els) => els.map((el) => el.dataset.level));
+  const badges = await levels("table.table tbody tr .run-health[data-level]");
+  if (!badges.includes("clean") || !badges.includes("dirty")) throw new Error(`the runs list's health: ${badges.join(", ")}`);
+  // the health chips of the filter bar (in its sheet on phones)
+  const sheet = page.locator("main .filter-bar-open");
+  if (await sheet.isVisible()) await sheet.click();
+  await page.locator(".health-chips .filter-chip", { hasText: "dirty" }).click();
   await page.waitForURL(/health=dirty/, { timeout: 10000 });
-  await settle(page, "table.table tbody tr .health-dirty");
-  const dirty = await page.locator("table.table tbody tr .health-cell .health-badge").allInnerTexts();
-  if (!dirty.length || dirty.some((b) => !b.includes("dirty"))) throw new Error(`?health=dirty lists ${dirty.join(", ")}`);
+  if (await page.locator("dialog[open]").count()) await page.locator("dialog[open]").getByRole("button", { name: "Show results" }).click();
+  await settle(page, "table.table tbody tr .run-health[data-level=dirty]");
+  const dirty = await levels("table.table tbody tr .run-health[data-level]");
+  if (!dirty.length || dirty.some((b) => b !== "dirty")) throw new Error(`?health=dirty lists ${dirty.join(", ")}`);
 
   await page.goto(`${BASE}/runs/${ids.roll}`);
   await settle(page, ".health-panel .flag-row");
@@ -1756,7 +1789,7 @@ async function health(page, ids) {
   if (!level.includes("notice")) throw new Error(`the rollback's health panel says ${level}`);
   const flags = (await panel.locator(".flag-row .flag-label").allInnerTexts()).join(", ");
   if (!flags.includes("rejected ops") || !flags.includes("off-seat ops")) throw new Error(`health panel flags: ${flags}`);
-  await page.locator(".health-filter button", { hasText: "notice" }).click();
+  await page.locator(".grid-toolbar .health-chips .filter-chip", { hasText: "notice" }).click();
   await page.waitForURL(/health=notice/, { timeout: 10000 });
   const chips = await page.locator(".grid-table .sample-chip").count();
   if (chips !== 1) throw new Error(`the grid's notice filter shows ${chips} samples, not 1`);
@@ -1822,12 +1855,13 @@ async function health(page, ids) {
   await page.screenshot({ path: path.join(OUT, "health-rules-edited-light-1280.png"), fullPage: true });
 }
 
-// Phones: the runs list's health badge stands in for the status badge.
+// Phones: with the Health column hidden, each ready run's health glyph leads its row, in one column.
 async function healthPhone(page, ids) {
   await page.goto(`${BASE}/p/${ids.project}`);
   await settle(page, "table.table tbody tr");
-  const shown = await page.locator("table.table tbody tr .health-badge:visible").count();
-  if (!shown) throw new Error("no health badge shows in the runs list on a phone");
+  const lefts = await page.locator("table.table tbody tr .run-row-lead").evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().left)));
+  if (!(await page.locator("table.table tbody tr .run-row-lead .health-icon:visible").count())) throw new Error("no health glyph leads a row of the runs list on a phone");
+  if (new Set(lefts).size > 1) throw new Error(`the runs list's health glyphs are not in one column: ${[...new Set(lefts)].join(", ")}px`);
 }
 
 // Phones: the samples grid wraps scenario names between segments, never mid-word, and the page does not
@@ -2060,14 +2094,10 @@ async function readingTools(page, ids, timings, name) {
   ]) {
     await page.goto(`${BASE}${url}`);
     await settle(page, "main h1");
-    let panel = page.locator(".repro-panel");
-    if (label === "sample") {
-      await page.locator(".sample-head .overflow-menu > summary").click();
-      await page.getByRole("menuitem", { name: "Reproduce…" }).click();
-      panel = page.locator("dialog.repro-dialog[open]");
-    } else {
-      await page.locator(".repro-popover > summary").click();
-    }
+    // both open from the header's ⋯ menu
+    await page.locator(label === "sample" ? ".sample-head .overflow-menu > summary" : ".run-head .overflow-menu > summary").click();
+    await page.getByRole("menuitem", { name: "Reproduce…" }).click();
+    const panel = page.locator("dialog.repro-dialog[open]");
     await panel.locator(".repro-line").first().waitFor({ timeout: 10000 });
     const commands = await panel.locator(".repro-code").innerText();
     if (!commands.includes(wanted)) throw new Error(`the ${label}'s Reproduce popover says ${commands}`);
@@ -2101,7 +2131,8 @@ async function readingTools(page, ids, timings, name) {
   // --- Compare two… on the run grid: tick the l1 and plain samples
   await page.goto(`${BASE}/runs/${ids.roll}`);
   await settle(page, ".grid-table");
-  await page.getByRole("button", { name: "Compare two…" }).click();
+  await page.locator(".run-compare-menu > summary").click();
+  await page.getByRole("menuitem", { name: "Two samples of this run…" }).click();
   await page.getByLabel("Compare release_team / l1 / epoch 1").check();
   await page.getByLabel("Compare release_team / plain / epoch 1").check();
   await noSideways(page, "the run grid while picking");

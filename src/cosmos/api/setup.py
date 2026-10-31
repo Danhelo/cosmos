@@ -192,7 +192,9 @@ def claim(body: Claim, request: Request, response: Response, db: DbSession, sett
         raise HTTPException(403, "a token bound to a project cannot set up the server")
     if not setup.claim(db, settings, body.code):
         db.rollback()
-        raise HTTPException(403, "wrong or expired setup code (`cosmos setup-code` prints a new one)")
+        raise HTTPException(
+            403, "wrong or expired setup code; run cosmos setup-code where the server runs for a new one"
+        )
     if caller is not None:
         setup.promote(db, caller.user)
         db.commit()

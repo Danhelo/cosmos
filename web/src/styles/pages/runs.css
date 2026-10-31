@@ -1,17 +1,189 @@
-/* Runs list. */
+/* Runs list: the PR rail, the filter bar's health chips, the rows (health, run, PR, samples, ops, uploaded) and
+   the first-run checklist of a project without runs. */
 @layer pages {
-.pr-select {
-  width: 100%;
-}
-.health-cell {
-  display: inline-flex;
+/* the PR rail: the number, then its commits and last run on a second line */
+.pr-facet {
+  display: flex;
   flex-direction: column;
-  align-items: flex-start;
-  gap: 5px;
+  gap: var(--s-2);
+  min-width: 0;
 }
-.health-cell-sub {
+.pr-facet > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.pr-facets .facet-list button {
+  padding-top: var(--s-6);
+  padding-bottom: var(--s-6);
+}
+
+/* the filter bar: the query leaves room for the scenario, condition and health chips on one row */
+.runs-filters .filter-bar-query {
+  flex: 1 1 160px;
+  max-width: 280px;
+}
+.health-chips {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-4);
+}
+.health-chip .health-icon {
+  flex: none;
+}
+.health-chip .filter-chip-label {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--s-4);
+}
+.filter-bar-sheet-body .health-chips {
+  display: flex;
+}
+.runs-bad-pr {
+  margin-bottom: var(--s-12);
+}
+/* More filters: a panel as wide as its controls, which stack at one width, not the popover's 480px */
+.runs-filters .filter-bar-more > .popover-panel {
+  width: auto;
+  min-width: 240px;
+}
+.runs-filters .filter-bar-more-body {
+  align-items: stretch;
+}
+.runs-filters .filter-bar-more-body select {
+  width: 100%;
+}
+
+/* rows */
+.runs-table .cell-health {
+  width: 1%;
+  white-space: nowrap;
+}
+.run-health {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-8);
+  min-height: var(--lh-13);
+}
+.run-health .health-counts {
+  font-size: var(--text-12);
+  font-variant-numeric: tabular-nums;
+}
+/* the health glyph's own slot shows on phones only, where the Health column is hidden */
+.run-row-lead {
+  display: none;
+}
+.run-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-4) var(--s-8);
+}
+.run-pin {
+  margin-right: var(--s-4);
+  color: var(--fg-2);
+  vertical-align: -2px;
+}
+.run-sub {
+  margin-top: var(--s-2);
+  overflow-wrap: anywhere;
+}
+.runs-table .cell-uploaded {
+  max-width: 200px;
+}
+.run-uploaded {
+  display: flex;
+  gap: var(--s-4);
+  min-width: 0;
+  white-space: nowrap;
+}
+.run-uploader {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@media (max-width: 720px) {
+  .run-row-main {
+    display: grid;
+    grid-template-columns: 16px minmax(0, 1fr);
+    column-gap: var(--s-8);
+    align-items: start;
+  }
+  .run-row-lead {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: var(--lh-14);
+  }
+  .runs-table .cell-uploaded {
+    max-width: none;
+    text-align: right;
+  }
+  .run-uploaded {
+    justify-content: flex-end;
+  }
+}
+
+/* a project without runs: how to upload the first one */
+.first-run {
+  padding: var(--s-24);
+}
+.first-run-title {
+  margin: 0;
+  font-size: var(--text-16);
+  line-height: var(--lh-16);
+  font-weight: 600;
+}
+.first-run-lead {
+  margin: var(--s-4) 0 var(--s-16);
+}
+.first-run-steps {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: step;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-16);
+}
+.first-run-steps > li {
+  counter-increment: step;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--s-6);
+  padding-left: var(--s-32);
+  min-width: 0;
+}
+.first-run-steps > li::before {
+  content: counter(step);
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: var(--s-20);
+  height: var(--s-20);
+  border-radius: 50%;
+  background: var(--surface-3);
+  color: var(--fg-2);
+  font-size: var(--text-12);
+  line-height: var(--s-20);
+  font-weight: 600;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.first-run-steps .step-title {
+  font-weight: 600;
+}
+.first-run-steps .command {
+  max-width: 100%;
+}
+.first-run-apps {
+  display: flex;
+  align-items: center;
+  gap: var(--s-6);
+  margin: var(--s-24) 0 0;
+  padding-top: var(--s-16);
+  border-top: 1px solid var(--border);
 }
 }

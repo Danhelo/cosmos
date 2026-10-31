@@ -169,7 +169,7 @@ upload endpoints. Errors: `{"detail": str}` with proper status.
 | GET `/api/samples/{id}/timelines` | | `{items:[Timeline]}` (v1.2, see "Timelines" below) |
 | GET `/api/samples/{id}/diff` | `?a=branch-0&b=branch-1&kind=channel` | `{a, b, fork_revision, common_prefix:int, rows:[{left:Message|null, right:Message|null, status:'same'|'changed'|'left_only'|'right_only'}], interventions:[Intervention] (applied in b at/after fork)}` |
 | GET `/api/interventions` | `?run=&pr=&sha=&scenario=&condition=&op=&outcome=&actor=&off_seat=&include_replayed=&limit=&offset=` | `{items:[Intervention + {run_slug, sample_id, scenario, condition, epoch}], total, facets:{op:{..:n}, outcome:{..}}}` |
-| GET `/api/search` | `?q=&run=&limit=` | `{items:[{message:Message, run_slug, sample_id, scenario, condition, epoch, branch_key}]}` (Postgres websearch_to_tsquery) |
+| GET `/api/search` | `?q=&run=&limit=` | `{items:[{message:Message, run_slug, run_name, sample_id, scenario, condition, epoch, branch_key}]}` (Postgres websearch_to_tsquery) |
 | GET/POST `/api/comments` | GET `?target_type=&target_id=`, `?run=` or `?sample=<id>` (the sample's own, its branches' and their messages' comments); POST `{target_type,target_id,body}` | Comment / `{items:[Comment]}` |
 | PATCH/DELETE `/api/comments/{id}` | own or admin | Comment / 204 |
 | GET/POST `/api/tokens`; DELETE `/api/tokens/{id}` | POST `{name, scope}` | POST returns `{token}` once |
@@ -567,7 +567,8 @@ Changed:
   holds it and can read it through their own run. This is accepted: full hashes are shown nowhere in the API or
   the UI (the CLI prints 12 characters), so it takes the file's hash from outside cosmos, typically from someone
   who had the file. Making a project prove it has the bytes (upload them once per project) would close it.
-- `/api/admin/*` is site-admin only. `stats` adds `per_run[].project` and `per_project:[{slug, name, bytes,
+- `/api/admin/*` is site-admin only. `stats` adds `per_run[].project` (and, from the UI refresh, `per_run[].name`:
+  the run's name, null without one) and `per_project:[{slug, name, bytes,
   runs, members, last_run_at, quota_bytes (effective; null = unlimited)}]`. Users: `role` is `user|site_admin`
   and each user has `projects:[{slug, role, source}]`; `PATCH {role: user|site_admin, disabled?}`; a site admin
   cannot demote or disable themselves (400), and a login in `ADMIN_LOGINS` cannot be demoted (400).
@@ -1131,7 +1132,11 @@ so a PR shows "2 regressions vs main" instead of a bare link.
 - `GET /api/runs/{slug}/compare?base=auto|<slug>` (any member of the run's project) → `{head: RunSummary,
   base: RunSummary | null, auto: bool, rows, regressions, conclusion}`. 409 when the head or the named base is
   not ready (or the base is deleted); 422 when the base is the head or a run of another project; 404 when
-  either run is in a project the caller cannot open.
+  either run is in a project the caller cannot open. Each row also has `pair: {base, head} | null`, the
+  sample ids the page's "Compare transcripts" opens for the cell: the first head sample (by epoch, then
+  sample id) whose sample id and epoch the base's cell also has, else the first sample on each side; null
+  without a baseline or when one side has no sample in the cell. It is computed per request (the cached
+  comparison and the MCP `compare_runs` rows do not carry it).
 - `GET /api/projects/{slug}/health-rules` (any member) → `{flags: {name: severity} (every known flag and
   every flag the project set), regressions (the rules in force), overrides (the project's own severities),
   custom_regressions: bool, defaults: {flags, regressions}}`.
@@ -2100,25 +2105,26 @@ only that project's.
 - **Sources wired here**: `mention` (`@login` in a new comment, found by spec 05's parser
   `cosmos.agents.mentions`, the only one: not inside an email address or a path; by a person or an agent,
   through `cosmos.agents.notify` and `notifications.agent_notifier`; payload `{comment_id, author,
-  author_kind, target_type, target_id, run_slug, run_name, where, body}`, `author` a login or an agent's
+  author_kind, target_type, target_id, run_slug, run_name, pr, where, body}`, `author` a login or an agent's
   handle, `author_kind` `user` or `agent`, body cut at 2000 characters with its lines kept); `reply` (a new
   comment on a target where you commented before, by a person or an agent; `excerpt` of 280 characters
   instead of `body`; an agent's answer to a mention you wrote is a `reply` with `mention_id`, "Agents in
   threads" below); a person hears of one comment once: mentioned, answered or replied to; `run_ready` (a run you uploaded became ready, or failed, for the first
   time: not on a reindex or a retry that succeeds later, and also when the worker's stale-job check fails it
-  after its job killed MAX_ATTEMPTS workers; `{run_slug, run_name, status, samples, error}`);
-  `highlight_confirmed` (`{highlight_id, confirmed_by, sample_id, where, tags}`); `saved_search`
-  (`{search_id, name, run_slug, run_name, hits, mode}`); `regression` (spec 06 and 8.7: a run you uploaded, or
+  after its job killed MAX_ATTEMPTS workers; `{run_slug, run_name, pr, status, samples, error}`);
+  `highlight_confirmed` (`{highlight_id, confirmed_by, sample_id, where, tags, run_slug, run_name, pr}`); `saved_search`
+  (`{search_id, name, run_slug, run_name, pr, hits, mode}`); `regression` (spec 06 and 8.7: a run you uploaded, or
   a run on a pull request you uploaded to (another live run of the project whose commit has that `pr` is yours),
   or a CI run your push started (`source.actor`, matched to your login), when it is first ready, has `fail` or
   `notice` regressions against its auto baseline, `cosmos.health.comparison`,
   `notifications.regression_recipients`;
-  `{run_slug, run_name, summary, conclusion, regressions, base_slug}`, `summary` like `2 regressions vs main
+  `{run_slug, run_name, pr, summary, conclusion, regressions, base_slug}`, `summary` like `2 regressions vs main
   (1 failing): dirty_rate 0 → 0.333 in arithmetic / alpha`, linking `/runs/<slug>/compare`; a comparison that
   fails is logged and the run is still announced); `feedback_status` (spec 07: a site admin changed the status
   of your feedback report; about no project, `{feedback_id, status, old_status, kind, title}` with the first line
   of your report as `title`, linking `/settings/feedback`; installed by `create_app` through
-  `cosmos.feedback.set_status_notifier`). Never the author of the comment or the confirmation, and only people
+  `cosmos.feedback.set_status_notifier`). `pr` is the run's PR as its summary has it (`notifications.run_pr`;
+  null without one; notifications recorded before the UI refresh have no `pr`). Never the author of the comment or the confirmation, and only people
   who can open the project. Agents get none (they hear of mentions through their inbox). CI bot users
   (`<owner>/<repo>[ci]`, spec 02) get no notifications and no email:
   `notify` records nothing for them, so a CI upload's `run_ready` goes to the chat webhook only (its
@@ -2179,15 +2185,17 @@ agent without a handle `agent-<id>`); `ProjectTag {tag, color, description, coun
 defined}`; `Notification {id, kind, project (slug or null), payload, url, created_at, read_at}`;
 `NotificationPrefs {email, email_available (false without COSMOS_SMTP_URL and COSMOS_MAIL_FROM),
 items:[{kind, web, email}]}`; `SearchQuery {mode: messages|events, q, run?, scenario?, condition?, author?:
-agent|auditor-as|auditor, agent?, kind?: chat|channel, op?, outcome?, actor?, off_seat?}` (a message search
+agent|auditor-as|auditor|agents-and-auditor, agent?, kind?: chat|channel, op?, outcome?, actor?, off_seat?}` (a message search
 needs `q`; an event search `q`, `op`, `outcome` or `actor`); `SavedSearch {id, project, name, query (the
 fields set), notify, last_run_at, created_at, url}` (`url` = the search page with the query).
 
 Changed:
 
-- `GET /api/search` adds `scenario`, `condition`, `author=agent|auditor-as|auditor` (the agents' own words:
-  `agent:<id>`, and `assistant` for a model's reply in a log without agents; the auditor writing as an agent;
-  the auditor), `agent` (who wrote or posted it) and `kind=chat|channel`.
+- `GET /api/search` adds `scenario`, `condition`, `author=agent|auditor-as|auditor|agents-and-auditor` (the
+  agents' own words: `agent:<id>`, and `assistant` for a model's reply in a log without agents; the auditor
+  writing as an agent; the auditor; any of those three, i.e. no system, user or tool message: the search
+  page's default), `agent` (who wrote or posted it) and `kind=chat|channel`. Each hit also has `run_name`
+  (null for a run without one).
 - `GET /api/interventions` adds `q`: words in an op's reason, payload, original or replacement.
 - `POST /api/comments` notifies the people a comment mentions and those who wrote in its thread. Deleting
   the comment removes those `mention` and `reply` notifications (read or not, so an email still to go is not
@@ -2344,7 +2352,7 @@ other page "cosmos". A logged-in browser gets the page's own title with " · cos
 <slug>`), a sample's `<scenario> / <condition> / epoch <n>`, `<sample A> vs <sample B>` on `/compare`,
 `Compare <slug>` on a run's health comparison (`/runs/<slug>/compare`), `Runs · <project>`, `Interventions ·
 <project>`, `Highlights · <project>`, `Search: <q>`, `Settings · <project>` (every settings tab), `Projects`,
-`Inbox`, `API tokens`, `Notification settings`, `My feedback`, `Connect an agent`, `Connected apps`, `Allow
+`Inbox`, `API tokens`, `Notification settings`, `My feedback`, `Connect an app`, `Connected apps`, `Allow
 an app` (`/oauth/consent`), `GitHub App` (`/github/setup`), `Set up cosmos` (`/setup`), `Admin`, `Admin ·
 Projects`, `Feedback` and `Feedback #<id>` (`/admin/feedback`), and on `/projects/new` `New project` for a
 site admin, else `Create a project` when `COSMOS_PROJECT_CREATION=open`, else `Request a project`. A share
@@ -2900,19 +2908,21 @@ sideways, faded at the end that hides one, so no part of the row ever covers ano
   (the welcome). `/setup` keeps its own focused page (it works before anyone can sign in).
 - **Account settings** `/settings/*` (a section nav; a select on phones): Notifications
   (`/settings/notifications`; `/settings` opens it), Connected apps (`/settings/connected-apps`, with Connect
-  an agent at `/settings/agents/connect` under it), API tokens (`/settings/tokens`) and My feedback
-  (`/settings/feedback`).
+  an app at `/settings/agents/connect` under it; the route keeps its name), API tokens (`/settings/tokens`)
+  and My feedback (`/settings/feedback`).
 - **Site admin** `/admin/*`, site admins only (others see "Site admins only."): Overview (`/admin`: what
   waits, storage), **Users** (`/admin/users`, new: everyone who signed in, with site roles), Projects &
   requests (`/admin/projects`), Feedback (`/admin/feedback`), **Server** (`/admin/server`, new: the first-run
   setup's steps as they stand) and GitHub App (`/github/setup`, which is in this shell for site admins and a
   plain page for everyone else). Without an `installation_id` the GitHub App section is the App's status
-  (from `GET /api/setup`): its name, owner, id and when it was registered, with "Install or change
-  repositories" (its install URL) and "App on GitHub"; an App set by environment variables says so, and takes
-  its install URL from a project's detail (`github_app.install_url`, when `COSMOS_GITHUB_APP_SLUG` is set);
-  without an App, "No GitHub App yet." and "Set up under Server"; an App stored under another
-  `COSMOS_SECRET_KEY` says so. With an installation it is still the page
-  GitHub sends people to after an install. Once the server is claimed, `/setup` sends a signed-in site admin
+  (from `GET /api/setup`): "App on GitHub" in the page header, then a panel with its name, owner, id and
+  when it was registered (no facts list when none is known) and, in the panel's empty state, "Install or
+  change repositories" (its install URL); an App set by environment variables says so, and takes its install
+  URL from a project's detail (`github_app.install_url`, when `COSMOS_GITHUB_APP_SLUG` is set); without an
+  App, "No GitHub App yet." and "Set up under Server"; an App stored under another `COSMOS_SECRET_KEY` says
+  so. For anyone else, `/github/setup` without an installation is "No installation given." with "Install the
+  App on GitHub" (when a project's detail has the install URL) and "Back to your projects". With an
+  installation it is still the page GitHub sends people to after an install. Once the server is claimed, `/setup` sends a signed-in site admin
   to `/admin/server` (with its query).
 - **Project settings** `/p/:project/settings/:tab` (URLs unchanged; `/settings/general` and an unknown tab
   open General, which the nav marks): the sections in groups: Project (General, Members), Data (Repositories
@@ -2945,7 +2955,7 @@ and its "Upload manifest" disclosure are 32px high.
 **Document titles** name the page, then its crumbs from the nearest to the farthest (leaving out "Runs" and a
 PR), then "cosmos": `Members · Settings · default · cosmos`, `<run> · <project> · cosmos`, `Compare runs ·
 <run> · <project> · cosmos`, `Search: <q> · <project> · cosmos`, `Runs · <project> · cosmos`, `API tokens ·
-Settings · cosmos`, `Connect an agent · Connected apps · Settings · cosmos`, `Users · Site admin · cosmos`,
+Settings · cosmos`, `Connect an app · Connected apps · Settings · cosmos`, `Users · Site admin · cosmos`,
 `Feedback #<id> · Site admin · cosmos`, and `GitHub App · Site admin · cosmos` for a site admin (`GitHub App ·
 cosmos` for others). The reading pages follow the same format: `<scenario> / <condition> / epoch <n> · <run> ·
 <project> · cosmos` on a sample (a shared page names the run only when the link shares it), and `<sample A> vs
@@ -2963,6 +2973,114 @@ opens that overlay through `openShortcutHelp()` (`components/Shortcuts.tsx`).
 **Mock mode** (`web/src/mock/`): `/setup?mock_setup=open` shows the first-run page before anyone claimed the
 server and `/setup?mock_setup=code` after the setup code was entered (any code but `WRONG` is accepted);
 without the flag the mock server is claimed and `/setup` sends its site admin to `/admin/server`.
+
+Step B2 (package B: the pages of the shell). The API changes are small and additive: `pair` on Compare runs'
+rows ("v2: Health and regressions"), `run_name` on search hits and `author=agents-and-auditor` ("v2:
+Researcher UX"), `pr` in the run notifications' payloads and `run_slug`, `run_name` and `pr` in
+`highlight_confirmed`'s ("v2: Researcher UX"), and the CI check's details link (below). Every confirmation is
+the kit's `ConfirmDialog` (`useConfirm`), and what a page did is said in a toast (`useToast`; the provider is
+in `Layout` and on `/setup`): "Saved", "Token created", "Revoked …", "Removed …", "Linked …", "Unlinked …",
+"Deleted …", pinning and unpinning a run, a saved search.
+
+- **Runs list** (`/p/:project`): a `FilterBar` with the name, slug or branch query, health `FilterChip`s with
+  their counts (All, dirty, notice, clean), the scenario and condition selects, More filters (framework,
+  status, has rejected ops, pinned) and the active filters as removable chips; the pull requests a `FacetList`
+  rail at the left (a select on phones), and on phones the filters open from **Filters (n)** after the page
+  header. A project with no runs shows the three ways to upload the first one.
+- **Run page**: the header has at most two actions and **⋯**: **Compare…** (a menu: with the baseline, or two
+  samples of the grid), Share, and ⋯ with Reproduce… (the kit dialog the sample page opens), Open report,
+  Upload manifest (a dialog), Download files, Search this run and Interventions of this run; the pin is a
+  toggle beside the title. Under it the health bar runs the page's width, then tabs **Samples · Interventions
+  · Files** (`?tab=interventions|files`; Interventions only on an audited, ready run). `?scenario=&condition=`
+  narrows the grid to one cell (Compare runs links there), with a way back to the whole run. The Health
+  panel's sample links carry `?queue=health:<level>` (the sample page's triage bar), and `/runs/<slug>#health`
+  scrolls to the panel once the run has loaded.
+- **Compare runs**: each changed cell and each regression links to "Head samples ›" and "Base samples ›" (each
+  run's grid narrowed to the cell) and, when the row has a `pair`, "Compare transcripts ›"
+  (`/compare?a=<base>&b=<head>`, the pair's sample ids).
+- **Interventions** have the runs list's frame: a facet rail (op, outcome, actor, off-seat) with the project's
+  saved searches, run and cell filters, and **Search interventions** (`q`). **Search** folds the hits with the
+  same author and text into one ("Same text in n samples", a disclosure listing where), names each hit's run
+  (`run_name`), searches the agents and the auditor by default (`author=agents-and-auditor`; "Everyone, with
+  system and user" drops the filter), and its filters are selects; `/p/:project/search?mode=events&…` opens
+  the interventions page with the same query (`replace`). The **inbox** shows its notifications in sections by
+  kind (Mentions & replies, Runs & regressions, Feedback, and Admin for site admins), and a row about a run
+  names it on a line of its own with its PR as a chip (`payload.run_name`, else the slug; `payload.pr`, which
+  notifications recorded before lack).
+- **Project settings**: section titles, a sticky save bar once a form changes (Save, Discard), tag previews as
+  filter chips, health rules as panel cards, the Agents section's CLI picker as filter chips; removing a
+  member, cancelling an invite, unlinking a repository, revoking an agent token and deleting the project ask
+  first.
+- **Site admin**: Users with row actions (Disable…, which asks first, and Enable); project requests as cards
+  with a pending badge; the feedback inbox with facet rails (status, kind, project) and one card per report;
+  storage bars drawn without inline styles.
+- **Account**: a new API token shows once, in a callout with the value, Copy, and how to use it on your
+  machine (`cosmos login --url … --token …`) and in CI (`COSMOS_TOKEN`, `COSMOS_URL`); revoking a token or a
+  connected app asks first. "Connect an agent" is "Connect an app" everywhere (the routes stay), and "via X
+  agent" is "via X". The consent card uses the kit's buttons.
+- **Setup and GitHub App**: the steps' text is 14px; the GitHub step, once the App is registered, is a done
+  summary (the App, Change repositories on GitHub, Forget this App…, which asks first); a wrong setup code
+  says "wrong or expired setup code; run cosmos setup-code where the server runs for a new one" (403, no
+  backticks).
+- **Home**: the welcome page (someone in no project yet) shows the brand mark in the brand colours
+  (`--brand-ring`, `--brand-dot`). A project that is not there, like a run or a page, offers "Back to your
+  projects".
+- **CI check** (spec 02): the `cosmos` check's "Details" (`details_url`) opens the comparison
+  (`/runs/<slug>/compare?base=<base>`) when a regression rule fired, the run's Health panel
+  (`/runs/<slug>#health`) when the run is not clean, else the run (`health.store.check_summary`,
+  `github_app.checks.summarize`).
+- **Mock mode**: `?mock_me=newcomer` signs the mock in as someone in no project (the welcome page), and
+  `/setup?github_app=created` (and Site admin › Server's "Create the App on GitHub") registers the mock's App,
+  so the GitHub step shows its done state.
+
+Step B3 (the score in the run grid). `SampleSummary`, wherever it appears (the run detail's `samples`, `GET
+/api/runs/{slug}/samples`, `SampleDetail`, `/compare`'s samples, MCP `list_samples`), adds `score: {name,
+value, passed} | null` (`api.shapes.primary_score`): the first declared scorer (`facets.scorers`, in order),
+then the others by name, whose value is a string, a number or a boolean (a dict, a list, a NaN or infinite
+number and a missing value are skipped; a string longer than 64 characters is cut to 63 and "…"). `passed` is
+true for full credit and false for none, as the health flags read scores (`health.score_number`: `C`, yes, true
+and a boolean true pass; `I`, `N`, no, false and a boolean false fail), else null: `P` (a partial) and any other
+value give null. A number passes at 1 and fails at 0 only when its scorer gives nothing but 0 and 1 across the
+run: a scorer that gives any other number to a sample of the run (0.5, 7) is on a scale (`api.shapes.
+graded_scorers`), so its 1 and 0 are shown as values, never as a pass or a fail. Runs parsed before keep their
+scores, so no reindex is needed. The run grid colours its chips by health, by score or by ops: **Colour by** (a `Segmented`, shown when
+more than one applies) in the grid's toolbar, kept in `?colour=score|ops` (health, the default when the run
+has health, leaves no parameter; without health the default is score when a sample has one, else ops). By
+score a chip has a bare green check and a green bar under it for a pass, a bare red cross and a red bar for a
+fail (with "passed" or "failed" for screen readers), and otherwise the value (numbers to two decimals, text cut
+at five characters); its edge stays neutral, so the octagon, the ring and the coloured edge keep meaning health.
+By ops its edge takes the op outcome colours, red (`--op-rejected`) with a rejected op and green
+(`--op-applied`) with applied ops only, and it shows the op counts on any run. An error's or a limit's edge is
+drawn only by health. The chip's title adds the score's line. The legend follows the mode: by score the check
+and the cross, by ops a swatch of each edge.
+
+Step B2 review fixes. `AuditRow` (`GET /api/interventions`) adds `run_name` (null for a run without one), and
+`GET /api/admin/stats`'s `per_run` adds `name`: the interventions list names each op's run with its slug
+in the title (inside a run's own Interventions tab the run is left out, and the tab's foot counts the run's
+interventions), and Site admin's Largest runs show the name with the slug muted. A saved search's `url` and
+its notification's `url` write a message search without an author as `author=any` (as the rail's link does),
+so they open the query that was saved and not the page's narrower default (`saved_searches.search_path`);
+the search page's Author facet ends with "Everyone, with system and user", active with `author=any`.
+- **Runs list**: on phones each row leads with its health glyph in a column of its own (the word is its
+  accessible name), the status after the name; the pinned mark has a "Pinned" title and accessible name.
+  More filters is as wide as its content, its selects one width.
+- **Run page**: Compare… opens a menu as narrow as ⋯'s; the manifest dialog gives focus back to ⋯ when it
+  closes; `#health` lands below the sticky top bar; on phones a chip wraps its parts rather than widen the
+  grid past its panel.
+- **Compare runs**: with no baseline the verdict is an info callout, "No baseline"; the verdict titles start
+  with a capital ("No regressions vs main"). A cell's links ("Head samples ›", …) are 12px in `--fg-2` (the
+  accent on hover and focus) and show once per cell: on the cell's first regression, or in the Cells table
+  for a cell without one.
+- **Interventions**: the PR select is in More filters, so the bar keeps four inline controls.
+- **Settings and account**: a section's heading is 16/600 on every settings, account and site admin page, a
+  kit Panel's title included. After Discard focus goes to the form's first field; after removing a member,
+  cancelling an invite or unlinking a repository, to the section's heading; after Create token, to the new
+  value's Copy; after its Done, to the token's name. A token's scope is a neutral outline badge.
+- **Site admin › Feedback**: a report's status chips come first in its detail, then the report, the admin
+  note and Create GitHub issue, then the page details and the screenshot; with no report open the list takes
+  the width, and an open list's titles wrap to two lines.
+- **Shell**: in the bell a run row puts its PR first and cuts the run's name to one line; the projects page
+  marks the project last opened in its card's meta line ("last opened"), not with a border.
 
 ### Reading
 

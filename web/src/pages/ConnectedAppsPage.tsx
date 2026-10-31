@@ -2,8 +2,8 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import { api, type OAuthGrant } from "../api";
 import { ProjectAvatar } from "../components/Projects";
-import { Async, Empty } from "../components/States";
-import { ButtonLink, PageHeader } from "../components/ui";
+import { Async } from "../components/States";
+import { Badge, Button, ButtonLink, EmptyState, PageHeader, Panel, useConfirm, useToast } from "../components/ui";
 import { useAsync, useDocumentTitle } from "../hooks";
 import { hostOf, scopeLabel } from "../lib/connect";
 import { formatDate, timeAgo } from "../lib/format";
@@ -14,13 +14,17 @@ export function ConnectedAppsPage() {
   useDocumentTitle("Connected apps", [ACCOUNT_CRUMB]);
   const grants = useAsync(() => api.grants(), []);
   const [error, setError] = useState<string>();
+  const toast = useToast();
+  const confirm = useConfirm();
 
   const revoke = async (grant: OAuthGrant) => {
-    if (!window.confirm(`Revoke ${grant.client.name}? It stops working at once; connect it again to use it.`)) return;
+    const ok = await confirm({ title: `Revoke ${grant.client.name}?`, body: "It stops working at once; connect it again to use it.", confirmLabel: "Revoke" });
+    if (!ok) return;
     setError(undefined);
     try {
       await api.revokeGrant(grant.id);
       grants.reload();
+      toast(`Revoked ${grant.client.name}`);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }
@@ -33,7 +37,7 @@ export function ConnectedAppsPage() {
         title="Connected apps"
         actions={
           <ButtonLink to="/settings/agents/connect" variant="primary" size="sm" icon="plus">
-            Connect an agent
+            Connect an app
           </ButtonLink>
         }
       />
@@ -45,10 +49,7 @@ export function ConnectedAppsPage() {
           {error}
         </p>
       ) : null}
-      <section className="panel" aria-labelledby="apps-heading">
-        <h2 id="apps-heading" className="panel-title">
-          Apps
-        </h2>
+      <Panel title="Apps" titleId="apps-heading" meta={grants.data ? grants.data.items.length : null}>
         <Async state={grants} rows={3}>
           {({ items }) =>
             items.length ? (
@@ -101,9 +102,9 @@ export function ConnectedAppsPage() {
                         <td>
                           <span className="chip-list">
                             {g.scopes.map((s) => (
-                              <span key={s} className="badge" title={s}>
+                              <Badge key={s} size="sm" title={s}>
                                 {scopeLabel(s)}
-                              </span>
+                              </Badge>
                             ))}
                           </span>
                         </td>
@@ -111,10 +112,10 @@ export function ConnectedAppsPage() {
                           {timeAgo(g.created_at)}
                         </td>
                         <td className="small hide-sm app-used">{g.last_used_at ? timeAgo(g.last_used_at) : <span className="muted">never</span>}</td>
-                        <td className="num">
-                          <button type="button" className="btn btn-danger btn-small" onClick={() => revoke(g)} aria-label={`Revoke ${g.client.name}`}>
-                            Revoke
-                          </button>
+                        <td className="row-actions">
+                          <Button variant="danger-ghost" size="sm" onClick={() => revoke(g)} aria-label={`Revoke ${g.client.name}`}>
+                            Revoke…
+                          </Button>
                         </td>
                       </tr>
                     ))}
@@ -122,15 +123,21 @@ export function ConnectedAppsPage() {
                 </table>
               </div>
             ) : (
-              <Empty title="No connected apps.">
-                <p>
-                  <Link to="/settings/agents/connect">Connect an agent</Link> such as Claude, ChatGPT, Codex or Cursor.
-                </p>
-              </Empty>
+              <EmptyState
+                icon="link"
+                title="No connected apps."
+                action={
+                  <ButtonLink to="/settings/agents/connect" size="sm" icon="plus">
+                    Connect an app
+                  </ButtonLink>
+                }
+              >
+                Claude, ChatGPT, Codex, Cursor and other apps can read your runs over MCP once you allow them.
+              </EmptyState>
             )
           }
         </Async>
-      </section>
+      </Panel>
     </>
   );
 }

@@ -55,7 +55,7 @@ function ProjectNotFound() {
     <div className="page page-reading">
       <EmptyState variant="page" icon="search" heading="h1" title="Project not found." action={
           <ButtonLink to="/" size="sm">
-            See your projects
+            Back to your projects
           </ButtonLink>
         }>
         It does not exist, or you are not a member. A project admin can invite you.

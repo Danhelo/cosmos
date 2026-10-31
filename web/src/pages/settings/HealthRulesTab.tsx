@@ -1,18 +1,20 @@
 import { useState, type FormEvent } from "react";
 import { api, type FlagSeverity, type HealthRules, type HealthRulesInput, type ProjectDetail, type RegressionRule } from "../../api";
-import { Feedback, ReadOnly, useAction } from "../../components/Forms";
+import { ReadOnly, useAction } from "../../components/Forms";
 import { HealthIcon } from "../../components/Health";
 import { Async } from "../../components/States";
+import { Badge, Button, Callout, Checkbox, Field, Input, Select, useToast } from "../../components/ui";
 import { useAsync } from "../../hooks";
 import { plural } from "../../lib/format";
 import { flagInfo, namesAMetric, ruleText } from "../../lib/health";
+import { SaveBar } from "./SaveBar";
 
 const SEVERITIES: FlagSeverity[] = ["dirty", "notice", "ignore"];
 const METRICS = ["dirty_rate", "samples", "score.*", "metric.*", "interventions.applied", "interventions.rejected", "interventions.off_seat"];
 const NEW_RULE: RegressionRule = { metric: "score.*", direction: "down", threshold: 0.1, relative: true, level: "notice" };
 
 function SeverityTag({ severity }: { severity: FlagSeverity }) {
-  if (severity === "ignore") return <span className="badge severity-ignore">ignore</span>;
+  if (severity === "ignore") return <Badge variant="outline">ignore</Badge>;
   return (
     <span className={`badge health-badge health-${severity}`}>
       <HealthIcon level={severity} />
@@ -52,76 +54,70 @@ function RuleEditor({ rule, index, admin, onChange, onRemove }: { rule: Regressi
   const shown = rule.relative ? +(rule.threshold * 100).toFixed(6) : rule.threshold;
   const id = `rule-${index}`;
   return (
-    <li className={`rule-edit rule-${rule.level}`}>
-      <p className="rule-sentence">
-        <HealthIcon level={rule.level === "fail" ? "dirty" : "notice"} />
-        <span>
-          <strong>{rule.level}</strong> when {ruleText(rule)}
-        </span>
-      </p>
-      <div className="rule-fields">
-        <label className="rule-field rule-field-metric">
-          <span className="form-label">Metric</span>
-          <input value={rule.metric} onChange={(e) => set({ metric: e.target.value })} list="health-metrics" maxLength={200} spellCheck={false} aria-invalid={Boolean(metricProblem(rule.metric)) || undefined} />
-        </label>
-        <label className="rule-field">
-          <span className="form-label">Moves</span>
-          <select value={rule.direction} onChange={(e) => set({ direction: e.target.value as RegressionRule["direction"] })}>
-            <option value="up">up</option>
-            <option value="down">down</option>
-          </select>
-        </label>
-        <label className="rule-field rule-field-threshold">
-          <span className="form-label">By more than</span>
-          <span className="input-suffix">
-            <input
-              type="number"
-              min={0}
-              step="any"
-              inputMode="decimal"
-              value={Number.isFinite(shown) ? shown : ""}
-              onChange={(e) => {
-                const value = e.target.value === "" ? NaN : Number(e.target.value);
-                set({ threshold: rule.relative ? value / 100 : value });
-              }}
-              aria-describedby={`${id}-unit`}
-            />
-            <span id={`${id}-unit`} className="muted small">
-              {rule.relative ? "%" : ""}
-            </span>
+    <li className={`panel rule-edit rule-${rule.level}`}>
+      <div className="rule-head">
+        <p className="rule-sentence">
+          <HealthIcon level={rule.level === "fail" ? "dirty" : "notice"} />
+          <span>
+            <strong>{rule.level}</strong> when {ruleText(rule)}
           </span>
-        </label>
-        <label className="rule-field">
-          <span className="form-label">Level</span>
-          <select value={rule.level} onChange={(e) => set({ level: e.target.value as RegressionRule["level"] })}>
-            <option value="notice">notice</option>
-            <option value="fail">fail</option>
-          </select>
-        </label>
-        <label className="rule-field">
-          <span className="form-label">Scenario</span>
-          <input value={rule.scenario ?? ""} onChange={(e) => set({ scenario: e.target.value || null })} placeholder="any" maxLength={200} spellCheck={false} />
-        </label>
-        <label className="rule-field">
-          <span className="form-label">Condition</span>
-          <input value={rule.condition ?? ""} onChange={(e) => set({ condition: e.target.value || null })} placeholder="any" maxLength={200} spellCheck={false} />
-        </label>
-        <label className="check rule-field-check">
-          <input type="checkbox" checked={Boolean(rule.relative)} onChange={(e) => set({ relative: e.target.checked })} />
-          threshold relative to the base
-        </label>
-        {admin ? (
-          <button type="button" className="btn btn-ghost btn-small btn-danger rule-remove" onClick={onRemove} aria-label={`Remove the rule: ${ruleText(rule)}`}>
-            Remove
-          </button>
-        ) : null}
+        </p>
+        {admin ? <Button variant="danger-ghost" size="sm" icon="trash" iconOnly title="Remove this rule" className="rule-remove" onClick={onRemove} aria-label={`Remove the rule: ${ruleText(rule)}`} /> : null}
       </div>
-      {problem ? <p className="error-text small">{problem}</p> : null}
+      <div className="rule-fields">
+        <Field label="Metric" className="rule-field-metric" error={metricProblem(rule.metric) ?? undefined}>
+          {(fieldId, describedBy) => (
+            <Input id={fieldId} value={rule.metric} onChange={(e) => set({ metric: e.target.value })} list="health-metrics" maxLength={200} spellCheck={false} aria-invalid={Boolean(metricProblem(rule.metric)) || undefined} aria-describedby={describedBy} />
+          )}
+        </Field>
+        <Field label="Moves">
+          {(fieldId) => (
+            <Select id={fieldId} value={rule.direction} onChange={(e) => set({ direction: e.target.value as RegressionRule["direction"] })}>
+              <option value="up">up</option>
+              <option value="down">down</option>
+            </Select>
+          )}
+        </Field>
+        <Field label="By more than">
+          {(fieldId) => (
+            <span className="input-suffix">
+              <Input
+                id={fieldId}
+                type="number"
+                min={0}
+                step="any"
+                inputMode="decimal"
+                value={Number.isFinite(shown) ? shown : ""}
+                onChange={(e) => {
+                  const value = e.target.value === "" ? NaN : Number(e.target.value);
+                  set({ threshold: rule.relative ? value / 100 : value });
+                }}
+                aria-describedby={`${id}-unit`}
+              />
+              <span id={`${id}-unit`} className="muted small">
+                {rule.relative ? "%" : ""}
+              </span>
+            </span>
+          )}
+        </Field>
+        <Field label="Level">
+          {(fieldId) => (
+            <Select id={fieldId} value={rule.level} onChange={(e) => set({ level: e.target.value as RegressionRule["level"] })}>
+              <option value="notice">notice</option>
+              <option value="fail">fail</option>
+            </Select>
+          )}
+        </Field>
+        <Field label="Scenario">{(fieldId) => <Input id={fieldId} value={rule.scenario ?? ""} onChange={(e) => set({ scenario: e.target.value || null })} placeholder="any" maxLength={200} spellCheck={false} />}</Field>
+        <Field label="Condition">{(fieldId) => <Input id={fieldId} value={rule.condition ?? ""} onChange={(e) => set({ condition: e.target.value || null })} placeholder="any" maxLength={200} spellCheck={false} />}</Field>
+        <Checkbox className="rule-field-check" label="threshold relative to the base" checked={Boolean(rule.relative)} onChange={(e) => set({ relative: e.target.checked })} />
+      </div>
+      {problem && !metricProblem(rule.metric) ? <p className="error-text small">{problem}</p> : null}
     </li>
   );
 }
 
-function RulesForm({ project, rules, admin, onSaved }: { project: ProjectDetail; rules: HealthRules; admin: boolean; onSaved: (rules: HealthRules) => void }) {
+function RulesForm({ project, rules, admin, onSaved, onDiscard }: { project: ProjectDetail; rules: HealthRules; admin: boolean; onSaved: (rules: HealthRules) => void; onDiscard: () => void }) {
   const [flags, setFlags] = useState(rules.flags);
   const [regressions, setRegressions] = useState(rules.regressions);
   const [custom, setCustom] = useState(rules.custom_regressions);
@@ -145,10 +141,10 @@ function RulesForm({ project, rules, admin, onSaved }: { project: ProjectDetail;
   return (
     <form onSubmit={submit} className="health-rules">
       <section className="panel form-panel" aria-labelledby="flags-heading">
-        <h2 id="flags-heading" className="panel-title">
+        <h2 id="flags-heading" className="form-section-title">
           Health flags
         </h2>
-        <p className="muted small">
+        <p className="muted small form-intro">
           How much each flag counts. A <strong>dirty</strong> flag makes its sample, and so its run, dirty; a <strong>notice</strong> is worth a look but the
           results stand; an <strong>ignored</strong> flag does not count. Saving new severities recomputes the health of the project's runs.
         </p>
@@ -180,17 +176,21 @@ function RulesForm({ project, rules, admin, onSaved }: { project: ProjectDetail;
                     </td>
                     <td className="nowrap">
                       {admin ? (
-                        <select aria-label={`Severity of ${info.label}`} value={severity} onChange={(e) => setFlags({ ...flags, [name]: e.target.value as FlagSeverity })} className={`severity-select severity-${severity}`}>
+                        <Select size="sm" aria-label={`Severity of ${info.label}`} value={severity} onChange={(e) => setFlags({ ...flags, [name]: e.target.value as FlagSeverity })} className={`severity-select severity-${severity}`}>
                           {SEVERITIES.map((s) => (
                             <option key={s} value={s}>
                               {s}
                             </option>
                           ))}
-                        </select>
+                        </Select>
                       ) : (
                         <SeverityTag severity={severity} />
                       )}
-                      {severity !== fallback ? <span className="badge badge-changed">changed</span> : null}
+                      {severity !== fallback ? (
+                        <Badge tone="info" size="sm" className="badge-changed">
+                          changed
+                        </Badge>
+                      ) : null}
                     </td>
                   </tr>
                 );
@@ -200,10 +200,10 @@ function RulesForm({ project, rules, admin, onSaved }: { project: ProjectDetail;
         </div>
       </section>
       <section className="panel form-panel" aria-labelledby="regressions-rules-heading">
-        <h2 id="regressions-rules-heading" className="panel-title">
+        <h2 id="regressions-rules-heading" className="form-section-title">
           Regression rules <span className="muted small">{custom ? "the project's own" : "the defaults"}</span>
         </h2>
-        <p className="muted small">
+        <p className="muted small form-intro">
           Comparing a run with its baseline checks every metric of every scenario × condition cell against these rules. A rule fires when the metric moves in its
           direction by more than its threshold; with fewer than 3 samples on either side a <strong>fail</strong> only raises a notice. Metrics: <code>dirty_rate</code>,{" "}
           <code>samples</code>, <code>score.&lt;scorer&gt;</code>, <code>metric.&lt;name&gt;</code>, <code>interventions.applied</code>, <code>.rejected</code>,{" "}
@@ -222,59 +222,58 @@ function RulesForm({ project, rules, admin, onSaved }: { project: ProjectDetail;
               ))}
             </ol>
           ) : (
-            <p className="notice small">No regression rules: a comparison always passes.</p>
+            <Callout tone="notice">No regression rules: a comparison always passes.</Callout>
           )}
           {admin ? (
             <div className="rule-actions">
-              <button type="button" className="btn btn-small" onClick={() => editRules([...regressions, { ...NEW_RULE }])} disabled={regressions.length >= 50}>
+              <Button size="sm" icon="plus" onClick={() => editRules([...regressions, { ...NEW_RULE }])} disabled={regressions.length >= 50}>
                 Add a rule
-              </button>
+              </Button>
               {custom ? (
-                <button
-                  type="button"
-                  className="btn btn-ghost btn-small"
+                <Button
+                  variant="ghost"
+                  size="sm"
                   onClick={() => {
                     setRegressions(rules.defaults.regressions);
                     setCustom(false);
                   }}
                 >
                   Use the defaults
-                </button>
+                </Button>
               ) : null}
             </div>
           ) : null}
         </fieldset>
       </section>
-      {admin ? (
-        <div className="form-actions rules-save">
-          <button type="submit" className="btn btn-primary btn-small" disabled={!changed || invalid || save.busy}>
-            {save.busy ? "Saving…" : "Save rules"}
-          </button>
-          {changed && !save.busy ? <span className="muted small">Unsaved changes</span> : null}
-          <Feedback error={save.error} done={save.done} />
-        </div>
-      ) : null}
+      {admin ? <SaveBar dirty={changed} busy={save.busy} blocked={invalid} label="Save rules" onDiscard={onDiscard} error={save.error} /> : null}
     </form>
   );
 }
 
 /** Settings › Health rules: flag severities and regression rules (project admins change them). */
 export function HealthRulesTab({ project, admin }: { project: ProjectDetail; admin: boolean }) {
+  const toast = useToast();
   const rules = useAsync(() => api.healthRules(project.slug), [project.slug]);
-  const [saved, setSaved] = useState<{ rules: HealthRules; at: number }>();
-  const current = saved?.rules ?? rules.data;
+  const [saved, setSaved] = useState<HealthRules>();
+  // a new key mounts the form again: after a save (with the saved rules) or to discard the changes
+  const [version, setVersion] = useState(0);
+  const current = saved ?? rules.data;
   return (
     <Async state={rules} rows={6}>
       {() =>
         current ? (
-          <>
-            {saved ? (
-              <p className="ok-text small" role="status">
-                Saved. {saved.rules.recomputing ? `Recomputing the health of ${plural(saved.rules.recomputing, "run")}; the runs list shows the new levels in a moment.` : "No runs to recompute."}
-              </p>
-            ) : null}
-            <RulesForm key={saved?.at ?? 0} project={project} rules={current} admin={admin} onSaved={(next) => setSaved({ rules: next, at: Date.now() })} />
-          </>
+          <RulesForm
+            key={version}
+            project={project}
+            rules={current}
+            admin={admin}
+            onDiscard={() => setVersion((v) => v + 1)}
+            onSaved={(next) => {
+              setSaved(next);
+              setVersion((v) => v + 1);
+              toast(next.recomputing ? `Saved. Recomputing the health of ${plural(next.recomputing, "run")}; the runs list shows the new levels in a moment.` : "Saved. No runs to recompute.");
+            }}
+          />
         ) : null
       }
     </Async>

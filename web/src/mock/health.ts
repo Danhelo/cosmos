@@ -15,6 +15,7 @@ import type {
   RunHealth,
   SampleDetail,
   SampleHealth,
+  SampleScore,
   SampleSummary,
 } from "../api";
 import { globMatch, namesAMetric } from "../lib/health";
@@ -144,6 +145,42 @@ export interface Point {
 }
 
 const LETTERS: Record<string, number> = { C: 1, I: 0, P: 0.5, N: 0 };
+const WORDS: Record<string, number> = { yes: 1, true: 1, no: 0, false: 0 };
+const SCORE_TEXT = 64;
+
+/** A scorer's value in a sample's scores: the `value` of an Inspect score, else the entry itself. */
+function scoreValue(score: unknown): unknown {
+  return score && typeof score === "object" && !Array.isArray(score) ? (score as { value?: unknown }).value : score;
+}
+
+/** The scorers that gave some sample of a run a number other than 0 and 1 (as the server's `graded_scorers`):
+ * their 1 and 0 are grades on a scale, not a pass and a fail. */
+export function gradedScorers(runScores: (Record<string, unknown> | undefined)[]): Set<string> {
+  const graded = new Set<string>();
+  for (const scores of runScores) {
+    for (const [name, score] of Object.entries(scores ?? {})) {
+      const value = scoreValue(score);
+      if (typeof value === "number" && value !== 0 && value !== 1) graded.add(name);
+    }
+  }
+  return graded;
+}
+
+/** `SampleSummary.score` as the server picks it: the first declared scorer with a plain value, else the first
+ * by name; `passed` from full or no credit, never for a number from a scorer in `graded`. */
+export function primaryScore(scores: Record<string, unknown> | undefined, scorers: readonly string[] = [], graded: ReadonlySet<string> = new Set()): SampleScore | null {
+  const all = scores ?? {};
+  for (const name of [...new Set([...scorers, ...Object.keys(all).sort()])]) {
+    const raw = scoreValue(all[name]);
+    if (typeof raw !== "string" && typeof raw !== "number" && typeof raw !== "boolean") continue;
+    if (typeof raw === "number" && !Number.isFinite(raw)) continue;
+    const value = typeof raw === "string" && raw.length > SCORE_TEXT ? `${raw.slice(0, SCORE_TEXT - 1)}…` : raw;
+    if (typeof value === "number" && graded.has(name)) return { name, value, passed: null };
+    const n = typeof value === "boolean" ? Number(value) : typeof value === "number" ? value : (LETTERS[value.trim()] ?? WORDS[value.trim().toLowerCase()]);
+    return { name, value, passed: n === 1 ? true : n === 0 ? false : null };
+  }
+  return null;
+}
 
 /** `score.<scorer>` (and `score.<scorer>.<field>` for dict values) of a sample's scores. */
 export function scoreValues(scores: Record<string, unknown>): Record<string, number> {
@@ -203,7 +240,7 @@ export function compare(base: Point[] | null, head: Point[], rules: HealthRulesI
       const [hv, hn] = stat(h, metric);
       return { metric, base: bv, head: hv, delta: bv !== null && hv !== null ? hv - bv : null, n: { base: bn, head: hn } };
     });
-    return { scenario, condition, cells };
+    return { scenario, condition, cells, pair: null };
   });
   const regressions: Regression[] = [];
   if (base) {
@@ -222,6 +259,29 @@ export function compare(base: Point[] | null, head: Point[], rules: HealthRulesI
   regressions.sort((a, b) => Number(a.level !== "fail") - Number(b.level !== "fail") || a.scenario.localeCompare(b.scenario) || a.condition.localeCompare(b.condition) || a.metric.localeCompare(b.metric));
   const conclusion = regressions.some((r) => r.level === "fail") ? "fail" : regressions.length ? "notice" : "pass";
   return { rows, regressions, conclusion };
+}
+
+/** Per cell, the two samples "Compare transcripts" opens (as the server's `transcript_pairs`): the first head
+ * sample (by epoch, then sample id) whose sample id and epoch the base's cell also has, else the first of each. */
+export function transcriptPairs(base: SampleSummary[], head: SampleSummary[]): Map<string, { base: number; head: number }> {
+  const order = (a: SampleSummary, b: SampleSummary) => a.epoch - b.epoch || a.sample_id.localeCompare(b.sample_id) || a.id - b.id;
+  const cells = (samples: SampleSummary[]) => {
+    const out = new Map<string, SampleSummary[]>();
+    for (const s of [...samples].sort(order)) {
+      const key = `${s.scenario}\u0000${s.condition}`;
+      out.set(key, [...(out.get(key) ?? []), s]);
+    }
+    return out;
+  };
+  const bases = cells(base);
+  const pairs = new Map<string, { base: number; head: number }>();
+  for (const [cell, mine] of cells(head)) {
+    const theirs = bases.get(cell);
+    if (!theirs?.length) continue;
+    const both = mine.map((h) => [theirs.find((b) => b.epoch === h.epoch && b.sample_id === h.sample_id), h] as const).find(([b]) => b);
+    pairs.set(cell, both?.[0] ? { base: both[0].id, head: both[1].id } : { base: theirs[0]!.id, head: mine[0]!.id });
+  }
+  return pairs;
 }
 
 /** The latest earlier ready run on a default branch, same name when it has one, sharing a cell. */

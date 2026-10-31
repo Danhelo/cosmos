@@ -15,6 +15,17 @@
 // chip, not a level) and its calm not-found page; at 1280, page titles that start at only two x positions, and at 768 and 1024 a topbar whose parts
 // never overlap, every project page in view; wherever the search is a button (phones, 768, 1024), `/` opening
 // the field with the caret in it and Escape going back to the button.
+//
+// B2 (the pages) and B3 (the score): the run page's header (at most three actions and one overflow; Compare…
+// and ⋯ open on screen, ⋯ › Reproduce… and Upload manifest open their dialogs, Escape gives focus back),
+// `#health` landing on the Health panel with its heading below the top bar and its samples opening in their
+// level's queue, Colour by (score chips with a pass or a fail and no health glyph, the parameter kept and
+// dropped), Compare runs' cell links (desktop; once per cell), the event search moving to the interventions
+// page, a new API token shown once (focus on its Copy, then on the name after Done) and revoked through the
+// confirmation (Escape keeps it); at 1280, Clear never alone on a row of the runs and interventions filter
+// bars; on phones, the first run's row above 420px with "Filters (n)" after the title opening a sheet without
+// sideways scroll, on the run page the Health panel above 300px and the first grid row above 1000px, and the
+// grid never wider than its panel in any Colour by mode.
 "use strict";
 
 const path = require("node:path");
@@ -26,7 +37,25 @@ const path = require("node:path");
  */
 async function run(page, cfg, ctx) {
   const phone = cfg.viewport.width < 720;
-  const checks = [scope, missing, menus, helpMenu, overlayFeedback, attention, focusedShell, settingsGeneral, setupRedirect, githubApp, runCrumbs, ...(phone ? [phoneTopbar, settingsSelect, touchTargets] : [titleEdge, tabletTopbar])];
+  const checks = [
+    scope,
+    missing,
+    menus,
+    helpMenu,
+    overlayFeedback,
+    attention,
+    focusedShell,
+    settingsGeneral,
+    setupRedirect,
+    githubApp,
+    runCrumbs,
+    runHeader,
+    healthAnchor,
+    colourBy,
+    eventSearch,
+    tokenOnce,
+    ...(phone ? [phoneTopbar, settingsSelect, touchTargets, runsFold, runFold, gridFits] : [titleEdge, tabletTopbar, compareCells, filterRow]),
+  ];
   for (const check of checks) {
     const t0 = Date.now();
     try {
@@ -458,6 +487,226 @@ async function tabletTopbar(page, cfg, ctx) {
     }
   } finally {
     await page.setViewportSize(saved);
+  }
+}
+
+/** The document y of an element's top (the page is at the top after open()). */
+async function topOf(locator) {
+  return locator.first().evaluate((el) => Math.round(el.getBoundingClientRect().top + window.scrollY));
+}
+
+/** Waits until focus is on an element matching `selector`, then says whether it is. */
+async function focusedOn(page, selector) {
+  await page.waitForFunction((sel) => document.activeElement?.matches(sel), selector, { timeout: 5000 }).catch(() => undefined);
+  return page.evaluate((sel) => !!document.activeElement?.matches(sel), selector);
+}
+
+// The run page's header: at most three actions (the pin, Compare…, Share) and one ⋯; Compare… and ⋯ open on
+// screen without sideways scroll, ⋯ › Reproduce… opens the kit dialog, and Escape gives focus back each time.
+async function runHeader(page, cfg, ctx) {
+  await open(page, ctx, `/runs/${ctx.ids.roll}`, ".grid-table .sample-chip");
+  const found = await page.$$eval(".run-head .head-actions :is(a[href], button, summary)", (els) => {
+    const shown = els.filter((el) => !el.closest(".popover-panel, dialog") && el.checkVisibility({ visibilityProperty: true }) && el.getBoundingClientRect().width > 0);
+    return { overflow: shown.filter((el) => el.closest(".overflow-menu")).length, actions: shown.filter((el) => !el.closest(".overflow-menu")).map((el) => el.getAttribute("aria-label") || el.textContent.trim().slice(0, 24)) };
+  });
+  if (found.actions.length > 3 || found.overflow !== 1) throw new Error(`the run's header shows ${JSON.stringify(found)}, not at most three actions and one ⋯`);
+  for (const [summary, panel] of [
+    [".run-compare-menu > summary", ".run-compare-panel [role=menuitem]"],
+    [".run-head .overflow-menu > summary", ".overflow-menu-panel [role=menuitem]"],
+  ]) {
+    await page.locator(summary).click();
+    const item = page.locator(panel).first();
+    await item.waitFor({ timeout: 5000 });
+    await onScreen(page, item, `${summary}'s menu`);
+    const wide = await sideways(page);
+    if (wide > 0) throw new Error(`the run page scrolls sideways by ${wide}px with ${summary} open`);
+    await page.keyboard.press("Escape");
+    if (!(await focusedOn(page, summary))) throw new Error(`Escape does not give focus back to ${summary}`);
+  }
+  await page.locator(".run-head .overflow-menu > summary").click();
+  await page.locator(".overflow-menu-panel [role=menuitem]", { hasText: "Reproduce" }).click();
+  await page.locator("dialog.repro-dialog[open] .repro-line").first().waitFor({ timeout: 10000 });
+  const wide = await sideways(page);
+  if (wide > 0) throw new Error(`the run page scrolls sideways by ${wide}px with Reproduce… open`);
+  await page.keyboard.press("Escape");
+  await page.locator("dialog.repro-dialog[open]").waitFor({ state: "detached", timeout: 5000 }).catch(() => undefined);
+  if (await page.locator("dialog.repro-dialog[open]").count()) throw new Error("Escape does not close Reproduce…");
+  if (!(await focusedOn(page, ".run-head .overflow-menu > summary"))) throw new Error("closing Reproduce… does not give focus back to ⋯");
+  // ⋯ › Upload manifest (a run uploaded with one) closes the same way
+  await page.locator(".run-head .overflow-menu > summary").click();
+  const manifest = page.locator(".overflow-menu-panel [role=menuitem]", { hasText: "Upload manifest" });
+  if (await manifest.count()) {
+    await manifest.click();
+    await page.locator("dialog.manifest-dialog[open]").waitFor({ timeout: 5000 });
+    await page.keyboard.press("Escape");
+    await page.locator("dialog.manifest-dialog[open]").waitFor({ state: "detached", timeout: 5000 }).catch(() => undefined);
+    if (!(await focusedOn(page, ".run-head .overflow-menu > summary"))) throw new Error("closing Upload manifest does not give focus back to ⋯");
+  } else {
+    await page.keyboard.press("Escape");
+  }
+}
+
+// A CI check's Details link (/runs/<slug>#health) lands on the Health panel, and its flagged samples open in
+// their level's queue (the sample page's triage bar steps through it).
+async function healthAnchor(page, cfg, ctx) {
+  await open(page, ctx, `/runs/${ctx.ids.roll}#health`, ".health-panel .flag-row");
+  await page.waitForTimeout(300);
+  const top = await page.locator("#health").evaluate((el) => Math.round(el.getBoundingClientRect().top));
+  const heading = await page.locator("#health .health-title").evaluate((el) => Math.round(el.getBoundingClientRect().top));
+  const bar = (await page.locator("header.topbar").boundingBox())?.height ?? 0;
+  if (top < -1 || top > Math.max(bar + 80, cfg.viewport.height / 3)) throw new Error(`#health leaves the Health panel's top at ${top}px`);
+  // the sticky top bar never covers the panel's heading
+  if (heading < bar - 0.5) throw new Error(`#health puts the Health heading at ${heading}px, under the ${bar}px top bar`);
+  const links = await page.locator(".health-panel a.flag-sample").evaluateAll((els) => els.map((a) => a.getAttribute("href") ?? ""));
+  if (!links.length) throw new Error("the Health panel lists no flagged sample");
+  const bare = links.filter((href) => !/[?&]queue=health:(notice|dirty|clean)\b/.test(href));
+  if (bare.length) throw new Error(`flagged samples without their queue: ${bare.join(", ")}`);
+}
+
+// Colour by: the inspect run (one scorer, C or I) colours its chips by score with a pass or a fail glyph (and the
+// words for screen readers), keeps ?colour=score, and going back to the default drops the parameter.
+async function colourBy(page, cfg, ctx) {
+  await open(page, ctx, `/runs/${ctx.ids.inspect}`, ".grid-table .sample-chip");
+  const group = page.locator(".grid-colour [role=group]");
+  if (!(await group.count())) throw new Error("the inspect run's grid offers no Colour by");
+  await group.getByRole("button", { name: "Score" }).click();
+  await page.waitForURL(/[?&]colour=score\b/, { timeout: 5000 });
+  const marks = await page.$$eval(".grid-table .sample-chip", (els) =>
+    els.map((el) => ({ pass: el.classList.contains("chip-score-pass"), fail: el.classList.contains("chip-score-fail"), said: el.querySelector(".sr-only")?.textContent ?? "" })),
+  );
+  if (!marks.length || marks.some((m) => !m.pass && !m.fail)) throw new Error(`score chips: ${JSON.stringify(marks.slice(0, 4))}`);
+  // a pass or a fail has marks of its own: the health glyphs (circle-check, triangle, octagon-x) mean health only
+  if (await page.locator(".grid-table .sample-chip .health-icon").count()) throw new Error("a chip coloured by score draws a health glyph");
+  if (marks.some((m) => !/passed|failed/.test(m.said))) throw new Error("a score chip does not say passed or failed to screen readers");
+  if ((await group.getByRole("button", { name: "Score" }).getAttribute("aria-pressed")) !== "true") throw new Error("Score is not marked as chosen");
+  const wide = await sideways(page);
+  if (wide > 0) throw new Error(`the run page scrolls sideways by ${wide}px when coloured by score`);
+  // the first option is the default (Health when the run has health), which leaves no parameter
+  const first = group.getByRole("button").first();
+  const label = (await first.innerText()).trim();
+  await first.click();
+  await page.waitForFunction(() => !new URLSearchParams(location.search).has("colour"), null, { timeout: 5000 }).catch(() => undefined);
+  if (new URL(page.url()).searchParams.has("colour")) throw new Error(`${label}, the default, keeps ${page.url()}`);
+}
+
+// Compare runs (desktop): a changed cell or a regression links to each run's grid narrowed to the cell, and to
+// two of its transcripts side by side when the row has a pair.
+async function compareCells(page, cfg, ctx) {
+  if (!ctx.ids.regressed) return;
+  await open(page, ctx, `/runs/${ctx.ids.regressed}/compare`, ".verdict");
+  const head = page.locator("main a", { hasText: "Head samples ›" }).first();
+  await head.waitFor({ timeout: 10000 });
+  const pair = await page.locator("main a", { hasText: "Compare transcripts ›" }).evaluateAll((els) => els.map((a) => a.getAttribute("href") ?? ""));
+  if (pair.some((href) => !/^\/compare\?a=\d+&b=\d+$/.test(href))) throw new Error(`Compare transcripts links ${pair.join(", ")}`);
+  // each cell's links once: on its first regression card, or in the Cells table for a cell without one
+  const linked = await page.evaluate(() =>
+    [...document.querySelectorAll("main .cell-links")].map((el) => {
+      const holder = el.closest(".regression, .compare-group-head");
+      return (holder?.querySelector(".regression-cell, .compare-cell-name")?.textContent ?? "").replace(/[\s\u200b]+/g, "");
+    }),
+  );
+  const twice = linked.filter((name, i) => linked.indexOf(name) !== i);
+  if (twice.length) throw new Error(`a cell's links shown more than once: ${[...new Set(twice)].join(", ")}`);
+  await head.click();
+  await page.waitForURL(/\/runs\/[^/?]+\?.*scenario=/, { timeout: 10000 });
+  await page.locator(".grid-toolbar .grid-cell-chip").waitFor({ timeout: 10000 });
+}
+
+// The event search of a saved search or an old link moves to the interventions page with its query.
+async function eventSearch(page, cfg, ctx) {
+  const p = `/p/${ctx.ids.project}`;
+  await page.goto(`${ctx.base}${p}/search?mode=events&op=rewrite_message`);
+  await page.waitForURL((url) => url.pathname === `${p}/interventions` && url.searchParams.get("op") === "rewrite_message", { timeout: 10000 });
+  await page.locator("main h1").first().waitFor({ timeout: 10000 });
+}
+
+// A new API token: shown once in a callout with how to use it, then revoked through the confirmation (Escape
+// keeps it and gives focus back to Revoke…), with a toast. The token's value is never logged.
+async function tokenOnce(page, cfg, ctx) {
+  const name = `shell check ${cfg.name}`;
+  await open(page, ctx, "/settings/tokens", "main h1");
+  await page.locator(".token-name input").fill(name);
+  await page.locator(".token-create").click();
+  const callout = page.locator(".token-callout");
+  await callout.waitFor({ timeout: 10000 });
+  if (!/^cos_/.test((await callout.locator(".token-value code").innerText()).trim())) throw new Error("the new token's callout shows no cos_ value");
+  if (!(await callout.locator(".token-usage").getByText("COSMOS_TOKEN").count())) throw new Error("the new token's callout does not say how to use it in CI");
+  const wide = await sideways(page);
+  if (wide > 0) throw new Error(`the tokens page scrolls sideways by ${wide}px with a new token shown`);
+  // Create token turns off with its name cleared: focus is on the value's Copy, then (after Done) on the name
+  if (!(await page.evaluate(() => Boolean(document.activeElement?.closest(".token-callout .token-value"))))) throw new Error("after Create token, focus is not on the new value's Copy");
+  await callout.getByRole("button", { name: "Done" }).click();
+  if (!(await page.evaluate(() => Boolean(document.activeElement?.closest(".token-name"))))) throw new Error("after Done, focus is not on the token's name");
+  const row = page.locator(".tokens-table tbody tr", { hasText: name });
+  await row.waitFor({ timeout: 10000 });
+  const revoke = row.getByRole("button", { name: `Revoke ${name}…` });
+  await revoke.click();
+  const dialog = page.locator("dialog[open]");
+  await dialog.waitFor({ timeout: 5000 });
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "detached", timeout: 5000 }).catch(() => undefined);
+  if (await page.locator("dialog[open]").count()) throw new Error("Escape does not close the revoke confirmation");
+  if (!(await row.count())) throw new Error("Escape on the confirmation revoked the token");
+  if (!(await page.evaluate((label) => document.activeElement?.getAttribute("aria-label") === label, `Revoke ${name}…`))) throw new Error("cancelling the confirmation does not give focus back to Revoke…");
+  await revoke.click();
+  await dialog.waitFor({ timeout: 5000 });
+  await dialog.getByRole("button", { name: "Revoke" }).click();
+  await page.locator(".toast", { hasText: "Revoked" }).waitFor({ timeout: 10000 });
+  await row.waitFor({ state: "detached", timeout: 10000 });
+}
+
+// Phones: the first run's row starts above 420px, and "Filters (n)" sits after the page title and opens its
+// sheet without sideways scroll; Escape gives focus back to it.
+async function runsFold(page, cfg, ctx) {
+  await open(page, ctx, `/p/${ctx.ids.project}`, "table.runs-table tbody tr");
+  const top = await topOf(page.locator("table.runs-table tbody tr"));
+  if (top > 420) throw new Error(`the first run's row starts at ${top}px`);
+  const button = page.locator("main .filter-bar-open");
+  const title = await page.locator("main h1").first().boundingBox();
+  const box = await button.boundingBox();
+  if (!box || !title || box.y < title.y + title.height - 0.5) throw new Error("Filters (n) is not after the page title");
+  await button.click();
+  await page.locator("dialog[open] .filter-bar-sheet-body").waitFor({ timeout: 5000 });
+  const wide = await sideways(page);
+  if (wide > 0) throw new Error(`the runs list scrolls sideways by ${wide}px with its filters open`);
+  await page.keyboard.press("Escape");
+  if (!(await focusedOn(page, "main .filter-bar-open"))) throw new Error("closing the filters sheet does not give focus back to Filters");
+}
+
+// Phones: on the run page the Health panel starts above 300px and the first grid row above 1000px.
+async function runFold(page, cfg, ctx) {
+  await open(page, ctx, `/runs/${ctx.ids.roll}`, ".health-panel .flag-row");
+  await page.locator(".grid-table tbody tr").first().waitFor({ timeout: 10000 });
+  const health = await topOf(page.locator("#health"));
+  const row = await topOf(page.locator(".grid-table tbody tr"));
+  if (health > 300 || row > 1000) throw new Error(`the Health panel starts at ${health}px and the first grid row at ${row}px`);
+}
+
+// Phones: the run grid fits its panel whatever the chips are coloured by (no chip cut at the panel's edge).
+async function gridFits(page, cfg, ctx) {
+  for (const slug of [...new Set([ctx.ids.roll, ctx.ids.mock, ctx.ids.inspect].filter(Boolean))]) {
+    await open(page, ctx, `/runs/${slug}`, ".grid-table .sample-chip");
+    const group = page.locator(".grid-colour [role=group]");
+    const modes = (await group.count()) ? await group.getByRole("button").allInnerTexts() : [""];
+    for (const mode of modes) {
+      if (mode) await group.getByRole("button", { name: mode.trim() }).click();
+      await page.waitForTimeout(150);
+      const over = await page.locator(".grid-wrap").evaluate((el) => el.scrollWidth - el.clientWidth);
+      if (over > 1) throw new Error(`${slug}'s grid${mode ? ` coloured by ${mode.trim()}` : ""} is ${over}px wider than its panel`);
+    }
+  }
+}
+
+// Desktop: a list page's filter row keeps Clear on the row of its controls (no lone control on a second row).
+async function filterRow(page, cfg, ctx) {
+  for (const url of [`/p/${ctx.ids.project}`, `/p/${ctx.ids.project}/interventions`]) {
+    await open(page, ctx, url, "main .filter-bar-row");
+    const tops = await page.locator("main .filter-bar-row").first().evaluate((row) =>
+      [...row.children].filter((el) => el.getBoundingClientRect().width > 0).map((el) => ({ what: el.className || el.tagName, top: Math.round(el.getBoundingClientRect().top), bottom: Math.round(el.getBoundingClientRect().bottom) })),
+    );
+    const clear = tops.find((t) => /filter-bar-clear/.test(t.what));
+    const first = tops[0];
+    if (clear && first && clear.top >= first.bottom) throw new Error(`${url}: Clear wraps to a row of its own (${JSON.stringify(tops)})`);
   }
 }
 

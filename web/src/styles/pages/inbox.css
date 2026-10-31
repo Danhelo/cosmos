@@ -1,40 +1,48 @@
-/* Inbox and notification settings. */
+/* Inbox and notification settings. The inbox's sections (Mentions & replies, Runs & regressions, Feedback,
+   Admin) hold the bell's rows (`.note-row`, shell.css) on a panel. */
 @layer pages {
-/* the inbox and notification settings */
 .inbox-filters {
-  align-items: flex-end;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-8) var(--s-12);
+  margin-bottom: var(--s-16);
 }
-.inbox-day {
-  margin-bottom: 16px;
+.inbox-filters select {
+  width: auto;
+  max-width: 240px;
 }
-.inbox-day .side-heading {
-  margin-left: 10px;
+.inbox-group {
+  margin-bottom: var(--s-20);
+}
+.inbox-group-title {
+  display: flex;
+  align-items: center;
+  gap: var(--s-8);
+  margin: 0 0 var(--s-8);
+  font-size: var(--text-14);
+  line-height: var(--lh-14);
+  font-weight: 600;
+}
+.inbox-group-count {
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
 }
 .note-list-page {
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: var(--radius);
-  padding: 4px;
+  border-radius: var(--r-6);
+  padding: var(--s-4);
 }
 .note-list-page .note-row {
-  padding: 10px 12px;
+  padding: var(--s-8) var(--s-12);
 }
 .note-list-page .note-excerpt {
   -webkit-line-clamp: 4;
   line-clamp: 4;
 }
-.inbox-empty-icon {
-  display: inline-grid;
-  place-items: center;
-  width: 40px;
-  height: 40px;
-  margin-bottom: 4px;
-  border-radius: 50%;
-  background: var(--surface-3);
-  color: var(--muted);
-}
 .prefs-table th[scope="row"] {
-  font-weight: normal;
+  font-weight: 400;
   white-space: normal;
 }
 .prefs-label {

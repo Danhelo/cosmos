@@ -301,6 +301,7 @@ def confirm_highlight(db: Session, settings: Settings, caller: Caller, highlight
     ):
         sample = db.get(Sample, row.sample_id)
         where = f"{sample.scenario} / {sample.condition} / epoch {sample.epoch}" if sample else ""
+        run = db.get(Run, sample.run_id) if sample else None
         notifications.notify(
             db,
             author.id,
@@ -312,6 +313,9 @@ def confirm_highlight(db: Session, settings: Settings, caller: Caller, highlight
                 "sample_id": row.sample_id,
                 "where": f"{where} · {row.branch_key} #{row.seq_from}",
                 "tags": list(row.tags),
+                "run_slug": run.slug if run else None,
+                "run_name": (run.name or None) if run else None,
+                "pr": notifications.run_pr(run) if run else None,
             },
             message_path(row.sample_id, row.branch_key, row.message_kind, row.seq_from, row.agent),
         )

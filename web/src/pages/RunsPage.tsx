@@ -1,68 +1,37 @@
 import { Link, useParams } from "react-router-dom";
-import { api, type RunSummary } from "../api";
+import { api, type HealthLevel, type PrSummary, type RunSummary } from "../api";
 import { Counts, RunStatusBadge } from "../components/Badges";
-import { HealthBadge, HealthBar, HealthCounts } from "../components/Health";
+import { HealthBar, HealthCounts, HealthIcon } from "../components/Health";
 import { Command } from "../components/Command";
 import { DebouncedInput } from "../components/DebouncedInput";
 import { Pager } from "../components/Pager";
-import { Async, Empty } from "../components/States";
-import { PageHeader } from "../components/ui";
+import { Async } from "../components/States";
+import { Badge, Button, Callout, Checkbox, EmptyState, FacetList, FilterBar, FilterChip, Icon, PageHeader, PHONE_QUERY, Select, useMediaQuery, type ActiveFilter, type Facet } from "../components/ui";
 import { useUrlFilters } from "../components/useUrlFilters";
-import { useAsync, useDocumentTitle, useMediaQuery, useMe } from "../hooks";
-import { adapterBadges, adapterLabel, ADAPTER_ORDER, gridLabels } from "../lib/adapters";
+import { useAsync, useDocumentTitle, useMe } from "../hooks";
+import { INSTALL_CLI } from "../lib/agents";
+import { adapterLabel, ADAPTER_ORDER, gridLabels } from "../lib/adapters";
 import { activeCount, normalizePr, toggleValue } from "../lib/filters";
 import { plural, timeAgo, truncate } from "../lib/format";
 import { LEVELS, levelCountsText } from "../lib/health";
+import { hasRole, projectPath } from "../lib/projects";
 import { breakable } from "../lib/wrap";
 
 const KEYS = ["pr", "sha", "scenario", "condition", "adapter", "status", "health", "has_rejected", "pinned", "q", "offset"] as const;
 const LIMIT = 50;
 const STATUSES = ["ready", "parsing", "queued", "uploading", "failed"];
+/** The health chips, worst first (the order people triage in). */
+const CHIP_LEVELS: readonly HealthLevel[] = ["dirty", "notice", "clean"];
 
-function PrList({ project, pr, onSelect }: { project: string; pr?: string; onSelect: (pr?: string) => void }) {
-  const prs = useAsync(() => api.prs(project), [project]);
-  // On narrow screens the list would push the runs below the fold: a select instead.
-  const narrow = useMediaQuery("(max-width: 720px)");
+/** A pull request in the rail: its number, then how many commits and when it last ran. */
+function prLabel(p: PrSummary) {
   return (
-    <section className="side-section" aria-labelledby="prs-heading">
-      <h2 id="prs-heading" className={`side-heading${narrow ? " sr-only" : ""}`}>
-        Pull requests
-      </h2>
-      <Async state={prs} rows={narrow ? 1 : 3}>
-        {({ items }) =>
-          narrow ? (
-            <select className="pr-select" aria-label="Pull request" value={pr ?? ""} onChange={(e) => onSelect(e.target.value || undefined)}>
-              <option value="">All pull requests</option>
-              {pr && !items.some((p) => String(p.pr) === pr) ? <option value={pr}>#{pr}</option> : null}
-              {items.map((p) => (
-                <option key={p.pr} value={String(p.pr)}>
-                  #{p.pr} · {plural(p.commits, "commit")} · {timeAgo(p.last_run_at)}
-                </option>
-              ))}
-            </select>
-          ) : (
-          <ul className="pick-list">
-            <li>
-              <button type="button" className={!pr ? "active" : ""} aria-pressed={!pr} onClick={() => onSelect(undefined)}>
-                <span>All runs</span>
-              </button>
-            </li>
-            {items.map((p) => (
-              <li key={p.pr}>
-                <button type="button" className={pr === String(p.pr) ? "active" : ""} aria-pressed={pr === String(p.pr)} onClick={() => onSelect(String(p.pr))}>
-                  <span className="mono">#{p.pr}</span>
-                  <span className="muted small">
-                    {plural(p.commits, "commit")} · {timeAgo(p.last_run_at)}
-                  </span>
-                </button>
-              </li>
-            ))}
-            {!items.length ? <li className="muted small pad">No PRs yet.</li> : null}
-          </ul>
-          )
-        }
-      </Async>
-    </section>
+    <span className="pr-facet">
+      <span className="mono">#{p.pr}</span>
+      <span className="small muted">
+        {plural(p.commits, "commit")} · {timeAgo(p.last_run_at)}
+      </span>
+    </span>
   );
 }
 
@@ -94,186 +63,288 @@ function CommitList({ project, pr, sha, onSelect }: { project: string; pr: strin
   );
 }
 
-/** A ready run's health: its level, and a bar of how many samples are at each level. */
+/** A ready run's health: its glyph, a 64px bar of its samples' levels and the samples that are not clean. */
 function HealthCell({ run }: { run: RunSummary }) {
   if (!run.health || run.status !== "ready") return <span className="muted">–</span>;
+  const { level, samples } = run.health;
   return (
-    <span className="health-cell" title={levelCountsText(run.health.samples)}>
-      <HealthBadge level={run.health.level} />
-      <span className="health-cell-sub">
-        <HealthBar counts={run.health.samples} />
-        <HealthCounts counts={run.health.samples} />
-      </span>
+    <span className="run-health" data-level={level} title={levelCountsText(samples)}>
+      <HealthIcon level={level} size={14} />
+      <span className="sr-only">{level}: </span>
+      <HealthBar counts={samples} compact />
+      {samples.dirty || samples.notice ? <HealthCounts counts={samples} /> : null}
     </span>
   );
 }
 
+/** The line under a run's name: its branch, its grid and its slug. */
+function runSubtitle(run: RunSummary) {
+  const labels = gridLabels(run.layout);
+  const grid = run.scenarios.length ? `${plural(run.scenarios.length, labels.rows.toLowerCase())} × ${plural(run.conditions.length, labels.cols.toLowerCase())}` : null;
+  return [run.branch, grid].filter(Boolean).join(" · ");
+}
+
 function RunRow({ run }: { run: RunSummary }) {
+  const sub = runSubtitle(run);
+  const health = run.status === "ready" ? run.health : null;
   return (
     <tr>
-      <td className="hide-sm">
-        <RunStatusBadge status={run.status} stalled={run.stalled} />
-      </td>
-      <td className="hide-sm">
+      <td className="hide-sm cell-health">
         <HealthCell run={run} />
       </td>
       <td className="cell-main">
-        <Link to={`/runs/${run.slug}`} className="row-link">
-          {run.pinned ? (
-            <span className="pin" title="Pinned" aria-label="Pinned">
-              ●
-            </span>
-          ) : null}
-          {run.name ? breakable(run.name) : <span className="mono">{run.slug}</span>}
-        </Link>
-        <span className="show-sm">
-          {" "}
-          {run.status === "ready" && run.health ? (
-            <HealthBadge level={run.health.level} title={levelCountsText(run.health.samples)} />
-          ) : (
-            <RunStatusBadge status={run.status} stalled={run.stalled} />
-          )}
-        </span>
-        {run.warning_count ? (
-          <span className="badge badge-warn" title="The parser skipped or could not attribute some events; open the run for details">
-            {plural(run.warning_count, "warning")}
+        <div className="run-row-main">
+          {/* phones: the health glyph in a slot of its own at the start of every row, so the eye runs down one
+              column (the Health column is hidden there); the word is its accessible name */}
+          <span className="run-row-lead" data-level={health?.level} title={health ? levelCountsText(health.samples) : undefined}>
+            {health ? (
+              <>
+                <HealthIcon level={health.level} size={14} />
+                <span className="sr-only">{health.level}: </span>
+              </>
+            ) : null}
           </span>
-        ) : null}
-        {adapterBadges(run.adapters)
-          .filter((b) => b.name !== "agents")
-          .map((b) => (
-            <span key={b.name} className={`badge adapter-badge adapter-${b.name}`} title={b.hint}>
-              {b.label}
-            </span>
-          ))}
-        <div className="muted small">
-          <span className="mono">{run.slug}</span>
-          {run.scenarios.length ? ` · ${plural(run.scenarios.length, gridLabels(run.layout).rows.toLowerCase())} × ${plural(run.conditions.length, gridLabels(run.layout).cols.toLowerCase())}` : ""}
+          <div className="run-row-text">
+            <div className="run-name">
+              <Link to={`/runs/${run.slug}`} className="row-link">
+                {run.pinned ? <Icon name="pin" size={14} className="run-pin" title="Pinned" /> : null}
+                {run.name ? breakable(run.name) : <span className="mono">{run.slug}</span>}
+              </Link>
+              {run.status !== "ready" || run.stalled ? <RunStatusBadge status={run.status} stalled={run.stalled} /> : null}
+              {run.warning_count ? (
+                <Badge tone="notice" size="sm" title="The parser skipped or could not attribute some events; open the run for details">
+                  {plural(run.warning_count, "warning")}
+                </Badge>
+              ) : null}
+            </div>
+            <div className="run-sub small muted">
+              {sub ? <span>{sub} · </span> : null}
+              <span className="mono">{run.slug}</span>
+            </div>
+          </div>
         </div>
       </td>
-      <td className="hide-sm">
+      <td className="hide-sm nowrap">
         {run.pr ? <span className="mono">#{run.pr}</span> : <span className="muted">–</span>}
         <div className="muted small mono">{run.short_sha ?? ""}</div>
-      </td>
-      <td className="hide-sm clip-cell">
-        <span className="small" title={run.branch ?? ""}>
-          {run.branch ?? "–"}
-        </span>
       </td>
       <td className="num hide-sm">{run.samples || <span className="muted">–</span>}</td>
       <td className="num">
         <Counts applied={run.interventions.applied} rejected={run.interventions.rejected} />
       </td>
-      <td className="hide-sm small">{run.uploader ?? "–"}</td>
-      <td className="small nowrap" title={run.created_at}>
-        {timeAgo(run.created_at)}
+      <td className="small cell-uploaded" title={`${run.uploader ?? "unknown"} · ${run.created_at}`}>
+        <span className="run-uploaded">
+          {run.uploader ? (
+            <>
+              <span className="run-uploader hide-sm">{run.uploader}</span>
+              <span className="hide-sm muted" aria-hidden="true">
+                ·
+              </span>
+            </>
+          ) : null}
+          <span className="nowrap">{timeAgo(run.created_at)}</span>
+        </span>
       </td>
     </tr>
+  );
+}
+
+/** How many runs each health chip would list, with every other filter as it is (one count per level). */
+function useHealthCounts(query: Record<string, string | undefined>) {
+  const rest = { ...query, health: undefined, offset: undefined };
+  const key = JSON.stringify(rest);
+  return useAsync(async () => {
+    const levels = [undefined, ...CHIP_LEVELS];
+    const totals = await Promise.all(levels.map((health) => api.runs({ ...rest, health, limit: 1 }).then((p) => p.total)));
+    return { all: totals[0]!, ...Object.fromEntries(CHIP_LEVELS.map((level, i) => [level, totals[i + 1]!])) } as Record<HealthLevel | "all", number>;
+  }, [key]);
+}
+
+/** A project with no run yet: how to get the first one in. */
+function FirstRun({ project, canUpload }: { project: string; canUpload: boolean }) {
+  const origin = window.location.origin;
+  return (
+    <section className="panel first-run" aria-labelledby="first-run-heading">
+      <h2 id="first-run-heading" className="first-run-title">
+        No runs yet
+      </h2>
+      <p className="muted first-run-lead">{canUpload ? "Three ways to get the first run into this project:" : "An uploader of this project adds runs. Once there is one, it shows here."}</p>
+      {canUpload ? (
+        <ol className="first-run-steps">
+          <li>
+            <span className="step-title">Install the CLI and sign in</span>
+            <Command text={INSTALL_CLI} />
+            <Command text={`cosmos login --url ${origin}`} />
+          </li>
+          <li>
+            <span className="step-title">Upload a run folder or an Inspect log</span>
+            <Command text={`cosmos upload path/to/run --project ${project}`} />
+          </li>
+          <li>
+            <span className="step-title">Or upload from GitHub Actions</span>
+            <span className="small muted">
+              Link the repository in <Link to={projectPath(project, "/settings/repos")}>Repositories &amp; CI</Link>, and every workflow run uploads its results here.
+            </span>
+          </li>
+        </ol>
+      ) : null}
+      <p className="small muted first-run-apps">
+        <Icon name="link" size={14} />
+        <span>
+          To read runs from Claude, ChatGPT or Codex, <Link to="/settings/agents/connect">connect an app</Link>.
+        </span>
+      </p>
+    </section>
   );
 }
 
 export function RunsPage() {
   const { project = "" } = useParams();
   const me = useMe();
-  const projectName = me?.projects.find((p) => p.slug === project)?.name ?? project;
+  const role = me?.projects.find((p) => p.slug === project);
+  const projectName = role?.name ?? project;
   useDocumentTitle("Runs", [projectName]);
+  const phone = useMediaQuery(PHONE_QUERY);
   const [filters, set] = useUrlFilters(KEYS);
   const offset = Number(filters.offset ?? 0);
   const pr = normalizePr(filters.pr);
   const query = { ...filters, pr: pr ?? undefined, project };
   const runs = useAsync(() => api.runs({ ...query, limit: LIMIT, offset }), [JSON.stringify(query)]);
+  const counts = useHealthCounts(query);
+  const prs = useAsync(() => api.prs(project), [project]);
   const options = (pick: (r: RunSummary) => string[]) => [...new Set((runs.data?.items ?? []).flatMap(pick))].sort();
   const scenarios = options((r) => r.scenarios);
   const conditions = options((r) => r.conditions);
   if (filters.scenario && !scenarios.includes(filters.scenario)) scenarios.push(filters.scenario);
   if (filters.condition && !conditions.includes(filters.condition)) conditions.push(filters.condition);
+  const clearAll = () => set(Object.fromEntries(KEYS.map((k) => [k, undefined])));
+  const filtering = activeCount(filters, ["offset", "q"]) > 0 || Boolean(filters.q);
+  // a project without a run shows how to upload one; its filters and PR rail wait for the first run
+  const empty = runs.data !== undefined && runs.data.total === 0 && !filtering;
+  const level = LEVELS.includes(filters.health as HealthLevel) ? (filters.health as HealthLevel) : undefined;
+
+  const prFacets: Facet[] = [{ value: "", label: "All runs" }, ...(prs.data?.items ?? []).map((p) => ({ value: String(p.pr), label: prLabel(p) }))];
+  const healthChips = (
+    <div className="health-chips chip-list" role="group" aria-label="Health">
+      <FilterChip active={!level} onClick={() => set({ health: undefined })} count={counts.data?.all}>
+        All
+      </FilterChip>
+      {CHIP_LEVELS.map((l) => (
+        <FilterChip key={l} active={level === l} onClick={() => set({ health: level === l ? undefined : l })} count={counts.data?.[l]} className={`health-chip health-chip-${l}`}>
+          <HealthIcon level={l} />
+          {l}
+        </FilterChip>
+      ))}
+    </div>
+  );
+  const prSelect = (
+    <Select aria-label="Pull request" value={pr ?? ""} onChange={(e) => set({ pr: e.target.value || undefined, sha: undefined })}>
+      <option value="">All pull requests</option>
+      {pr && !(prs.data?.items ?? []).some((p) => String(p.pr) === pr) ? <option value={pr}>#{pr}</option> : null}
+      {(prs.data?.items ?? []).map((p) => (
+        <option key={p.pr} value={String(p.pr)}>
+          #{p.pr} · {plural(p.commits, "commit")} · {timeAgo(p.last_run_at)}
+        </option>
+      ))}
+    </Select>
+  );
+  const controls = (
+    <>
+      {phone ? prSelect : null}
+      <Select aria-label="Scenario" value={filters.scenario ?? ""} onChange={(e) => set({ scenario: e.target.value })}>
+        <option value="">All scenarios</option>
+        {scenarios.map((s) => (
+          <option key={s}>{s}</option>
+        ))}
+      </Select>
+      <Select aria-label="Condition" value={filters.condition ?? ""} onChange={(e) => set({ condition: e.target.value })}>
+        <option value="">All conditions</option>
+        {conditions.map((s) => (
+          <option key={s}>{s}</option>
+        ))}
+      </Select>
+      {healthChips}
+    </>
+  );
+  const more = (
+    <>
+      <Select aria-label="Framework" value={filters.adapter ?? ""} onChange={(e) => set({ adapter: e.target.value })}>
+        <option value="">Any framework</option>
+        {ADAPTER_ORDER.map((name) => (
+          <option key={name} value={name}>
+            {adapterLabel(name)}
+          </option>
+        ))}
+      </Select>
+      <Select aria-label="Status" value={filters.status ?? ""} onChange={(e) => set({ status: e.target.value })}>
+        <option value="">Any status</option>
+        {STATUSES.map((s) => (
+          <option key={s}>{s}</option>
+        ))}
+      </Select>
+      <Checkbox label="Has rejected ops" checked={filters.has_rejected === "true"} onChange={(e) => set({ has_rejected: e.target.checked ? "true" : undefined })} />
+      <Checkbox label="Pinned" checked={filters.pinned === "true"} onChange={(e) => set({ pinned: e.target.checked ? "true" : undefined })} />
+    </>
+  );
+  const active: ActiveFilter[] = [
+    ...(pr ? [{ key: "pr", label: `PR #${pr}`, onRemove: () => set({ pr: undefined, sha: undefined }) }] : []),
+    ...(filters.sha ? [{ key: "sha", label: <span className="mono">{filters.sha.slice(0, 7)}</span>, onRemove: () => set({ sha: undefined }) }] : []),
+    ...(filters.scenario ? [{ key: "scenario", label: filters.scenario, onRemove: () => set({ scenario: undefined }) }] : []),
+    ...(filters.condition ? [{ key: "condition", label: filters.condition, onRemove: () => set({ condition: undefined }) }] : []),
+    ...(level ? [{ key: "health", label: level, onRemove: () => set({ health: undefined }) }] : []),
+    ...(filters.adapter ? [{ key: "adapter", label: adapterLabel(filters.adapter), onRemove: () => set({ adapter: undefined }) }] : []),
+    ...(filters.status ? [{ key: "status", label: filters.status, onRemove: () => set({ status: undefined }) }] : []),
+    ...(filters.has_rejected ? [{ key: "has_rejected", label: "has rejected ops", onRemove: () => set({ has_rejected: undefined }) }] : []),
+    ...(filters.pinned ? [{ key: "pinned", label: "pinned", onRemove: () => set({ pinned: undefined }) }] : []),
+  ];
+  const moreCount = [filters.adapter, filters.status, filters.has_rejected, filters.pinned].filter(Boolean).length;
 
   return (
-    <div className="page page-split page-rail">
-      <aside className="sidebar">
-        <PrList key={project} project={project} pr={pr ?? undefined} onSelect={(next) => set({ pr: next, sha: undefined })} />
-        {pr ? <CommitList project={project} pr={pr} sha={filters.sha} onSelect={(sha) => set({ sha })} /> : null}
-      </aside>
+    <div className={empty ? "page page-reading" : "page page-split page-rail"}>
+      {!empty && !phone ? (
+        <aside className="sidebar" aria-label="Pull requests">
+          {prs.data ? (
+            <FacetList label="Pull requests" facets={prFacets} value={pr ?? ""} onPick={(next) => set({ pr: next || undefined, sha: undefined })} className="pr-facets" />
+          ) : (
+            <Async state={prs} rows={3}>
+              {() => null}
+            </Async>
+          )}
+          {prs.data && !prs.data.items.length ? <p className="muted small pad">No pull requests yet.</p> : null}
+          {pr ? <CommitList project={project} pr={pr} sha={filters.sha} onSelect={(sha) => set({ sha })} /> : null}
+        </aside>
+      ) : null}
       <section className="content" aria-label="Runs">
-        <PageHeader
-          title={
-            <>
-              Runs
-              {pr ? <span className="muted"> · PR #{pr}</span> : null}
-              {filters.sha ? <span className="muted mono"> · {filters.sha.slice(0, 7)}</span> : null}
-            </>
-          }
-          meta={runs.data ? [`${runs.data.total} total`] : undefined}
-        />
+        <PageHeader title="Runs" meta={runs.data && !empty ? [filtering ? `${plural(runs.data.total, "run")} match` : plural(runs.data.total, "run")] : undefined} />
         {pr === null ? (
-          <div className="notice notice-warn" role="status">
+          <Callout tone="notice" role="status" className="runs-bad-pr">
             “{filters.pr}” is not a PR number, so it is ignored.{" "}
-            <button type="button" className="btn btn-ghost btn-small" onClick={() => set({ pr: undefined })}>
+            <button type="button" className="link-button" onClick={() => set({ pr: undefined })}>
               Clear it
             </button>
-          </div>
+          </Callout>
         ) : null}
-        <div className="filters" role="group" aria-label="Filter runs">
-          <DebouncedInput type="search" aria-label="Filter by name, slug or branch" placeholder="Filter by name, slug, branch…" value={filters.q ?? ""} onCommit={(q) => set({ q }, true)} className="grow" />
-          <select aria-label="Scenario" value={filters.scenario ?? ""} onChange={(e) => set({ scenario: e.target.value })}>
-            <option value="">All scenarios</option>
-            {scenarios.map((s) => (
-              <option key={s}>{s}</option>
-            ))}
-          </select>
-          <select aria-label="Condition" value={filters.condition ?? ""} onChange={(e) => set({ condition: e.target.value })}>
-            <option value="">All conditions</option>
-            {conditions.map((s) => (
-              <option key={s}>{s}</option>
-            ))}
-          </select>
-          <select aria-label="Framework" value={filters.adapter ?? ""} onChange={(e) => set({ adapter: e.target.value })}>
-            <option value="">Any framework</option>
-            {ADAPTER_ORDER.map((name) => (
-              <option key={name} value={name}>
-                {adapterLabel(name)}
-              </option>
-            ))}
-          </select>
-          <select aria-label="Status" value={filters.status ?? ""} onChange={(e) => set({ status: e.target.value })}>
-            <option value="">Any status</option>
-            {STATUSES.map((s) => (
-              <option key={s}>{s}</option>
-            ))}
-          </select>
-          <select aria-label="Health" value={filters.health ?? ""} onChange={(e) => set({ health: e.target.value })}>
-            <option value="">Any health</option>
-            {LEVELS.map((level) => (
-              <option key={level} value={level}>
-                {level}
-              </option>
-            ))}
-          </select>
-          <label className="check">
-            <input type="checkbox" checked={filters.has_rejected === "true"} onChange={(e) => set({ has_rejected: e.target.checked ? "true" : undefined })} />
-            Has rejected ops
-          </label>
-          <label className="check">
-            <input type="checkbox" checked={filters.pinned === "true"} onChange={(e) => set({ pinned: e.target.checked ? "true" : undefined })} />
-            Pinned
-          </label>
-          {activeCount(filters) ? (
-            <button type="button" className="btn btn-ghost btn-small" onClick={() => set(Object.fromEntries(KEYS.map((k) => [k, undefined])))}>
-              Clear
-            </button>
-          ) : null}
-        </div>
+        {empty ? null : (
+          <FilterBar
+            className="runs-filters"
+            label="Filter runs"
+            query={<DebouncedInput type="search" aria-label="Filter by name, slug or branch" placeholder="Name, slug or branch…" value={filters.q ?? ""} onCommit={(q) => set({ q }, true)} />}
+            controls={controls}
+            more={more}
+            moreCount={moreCount}
+            active={active}
+            count={active.length}
+            onClear={clearAll}
+          />
+        )}
         <Async state={runs} rows={8}>
           {({ items, total }) =>
             items.length ? (
               <>
                 <div className="table-wrap">
-                  <table className="table">
+                  <table className="table runs-table">
                     <thead>
                       <tr>
-                        <th scope="col" className="hide-sm">
-                          Status
-                        </th>
                         <th scope="col" className="hide-sm" title="clean, notice or dirty; the bar counts the samples at each level">
                           Health
                         </th>
@@ -281,17 +352,11 @@ export function RunsPage() {
                         <th scope="col" className="hide-sm">
                           PR / commit
                         </th>
-                        <th scope="col" className="hide-sm">
-                          Branch
-                        </th>
                         <th scope="col" className="num hide-sm">
                           Samples
                         </th>
                         <th scope="col" className="num" title="applied / rejected interventions">
                           Ops ✓/✗
-                        </th>
-                        <th scope="col" className="hide-sm">
-                          Uploader
                         </th>
                         <th scope="col">Uploaded</th>
                       </tr>
@@ -305,17 +370,18 @@ export function RunsPage() {
                 </div>
                 <Pager offset={offset} limit={LIMIT} total={total} onChange={(o) => set({ offset: String(o) })} />
               </>
+            ) : empty ? (
+              <FirstRun project={project} canUpload={hasRole(role?.role, "uploader")} />
             ) : (
-              <Empty title={activeCount(filters) ? "No runs match these filters." : "No runs uploaded yet."}>
-                {activeCount(filters) ? null : (
-                  <>
-                    <p>Upload a run folder or an Inspect log with</p>
-                    <p>
-                      <Command text={`cosmos upload path/to/run --project ${project}`} />
-                    </p>
-                  </>
-                )}
-              </Empty>
+              <EmptyState
+                icon="filter"
+                title="No runs match these filters."
+                action={
+                  <Button size="sm" onClick={clearAll}>
+                    Clear filters
+                  </Button>
+                }
+              />
             )
           }
         </Async>

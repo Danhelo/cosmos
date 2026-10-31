@@ -40,7 +40,7 @@ import { rowStatus } from "../lib/diff";
 import { defaultBranch } from "../lib/tree";
 import { normalizeRepo, slugProblem } from "../lib/projects";
 import * as fx from "./fixtures";
-import { autoBaseline, checkRules, compare, runHealth, rulesJson, sampleFlags, scoreValues, weigh, type Point } from "./health";
+import { autoBaseline, checkRules, compare, gradedScorers, primaryScore, runHealth, rulesJson, sampleFlags, scoreValues, transcriptPairs, weigh, type Point } from "./health";
 import { inspectSampleById, inspectSummaries, storeValue } from "./inspect";
 import * as rx from "./researcher";
 
@@ -69,8 +69,10 @@ function matches(value: string | number | null | undefined, wanted: string | nul
   return wanted === null || wanted === "" || String(value ?? "") === wanted;
 }
 
-/** The search's `author` filter, as the server reads it: `agent` includes a plain Inspect log's `assistant`. */
+/** The search's `author` filter, as the server reads it: `agent` includes a plain Inspect log's `assistant`;
+ * `agents-and-auditor` is any of the three (no system, user or tool message). */
 function authorMatches(author: string, wanted: string): boolean {
+  if (wanted === "agents-and-auditor") return ["agent", "auditor-as", "auditor"].some((one) => authorMatches(author, one));
   if (wanted === "auditor") return author === "auditor";
   return author.startsWith(`${wanted}:`) || (wanted === "agent" && author === "assistant");
 }
@@ -104,9 +106,14 @@ function healthDetail(slug: string): RunDetail | undefined {
   const detail = fx.runDetail(decodeURIComponent(slug));
   if (!detail || detail.status !== "ready") return detail;
   const healths = detail.samples.map((s) => sampleHealth(s, detail.project));
+  const graded = gradedScorers(detail.samples.map((s) => fx.mockSample(s.id)?.detail.scores));
+  const score = (id: number) => {
+    const sample = fx.mockSample(id)?.detail;
+    return primaryScore(sample?.scores, (sample?.facets?.scorers as string[] | undefined) ?? [], graded);
+  };
   return {
     ...detail,
-    samples: detail.samples.map((s, i) => ({ ...s, health: { level: healths[i]!.level, flags: healths[i]!.flags } })),
+    samples: detail.samples.map((s, i) => ({ ...s, health: { level: healths[i]!.level, flags: healths[i]!.flags }, score: score(s.id) })),
     health: runHealth(healths, detail.warnings?.length ?? 0, rulesOf(detail.project)),
   };
 }
@@ -146,7 +153,10 @@ function compareRun(slug: string, wanted: string) {
     if (base.status !== "ready") fail(409, `run ${base.slug} is ${base.status}; only ready runs are compared`);
   }
   const summary = (run: RunDetail) => withHealth(fx.runs.find((r) => r.slug === run.slug)!);
-  return { head: summary(head), base: base ? summary(base) : null, auto: wanted === "auto", ...compare(base ? points(base) : null, points(head), rulesOf(head.project)) };
+  const result = compare(base ? points(base) : null, points(head), rulesOf(head.project));
+  const pairs = base ? transcriptPairs(base.samples, head.samples) : new Map<string, { base: number; head: number }>();
+  const rows = result.rows.map((row) => ({ ...row, pair: pairs.get(`${row.scenario}\u0000${row.condition}`) ?? null }));
+  return { head: summary(head), base: base ? summary(base) : null, auto: wanted === "auto", ...result, rows };
 }
 
 function filterRuns(query: URLSearchParams): RunSummary[] {
@@ -322,7 +332,7 @@ function search(query: URLSearchParams) {
         if (kind && message.kind !== kind) continue;
         if (words.every((w) => text.includes(w))) {
           const headline = message.content.replace(new RegExp(`(${words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})`, "gi"), "\u0001$1\u0002");
-          hits.push({ message, project: run?.project ?? "ma-auto-evals", run_slug: s.run_slug ?? "k7q2m4xa", sample_id: s.id, scenario: s.scenario, condition: s.condition, epoch: s.epoch, branch_key: branch.summary.key, headline });
+          hits.push({ message, project: run?.project ?? "ma-auto-evals", run_slug: s.run_slug ?? "k7q2m4xa", run_name: run?.name ?? null, sample_id: s.id, scenario: s.scenario, condition: s.condition, epoch: s.epoch, branch_key: branch.summary.key, headline });
         }
       }
     }
@@ -1330,7 +1340,7 @@ const routes: [string, RegExp, Handler][] = [
     (_, _q, body) => {
       if (fx.currentSetupMode() === "claimed") fail(409, "this server has a site admin already; sign in instead");
       // any code but WRONG works here (the server checks the one it printed)
-      if (((body as { code?: string } | undefined)?.code ?? "").trim().toUpperCase() === "WRONG") fail(403, "wrong or expired setup code (`cosmos setup-code` prints a new one)");
+      if (((body as { code?: string } | undefined)?.code ?? "").trim().toUpperCase() === "WRONG") fail(403, "wrong or expired setup code; run cosmos setup-code where the server runs for a new one");
       fx.setupMode.value = "code";
       return fx.setupState();
     },
@@ -1340,17 +1350,7 @@ const routes: [string, RegExp, Handler][] = [
     /^\/api\/setup\/github-app$/,
     (_, _q, body) => {
       // No GitHub here: register the App at once, as GitHub's redirect back would.
-      const owner = (body as { owner?: string } | undefined)?.owner ?? fx.ME.login;
-      Object.assign(fx.setup.app, {
-        source: "setup",
-        app_id: "424242",
-        slug: "cosmos-localhost",
-        name: "cosmos (localhost)",
-        owner,
-        html_url: "https://github.com/apps/cosmos-localhost",
-        install_url: "https://github.com/apps/cosmos-localhost/installations/new",
-        created_at: now(),
-      });
+      fx.registerSetupApp((body as { owner?: string } | undefined)?.owner || fx.ME.login);
       return { action: "https://github.com/settings/apps/new?state=mock", manifest: JSON.stringify(fx.SETUP_MANIFEST) };
     },
   ],

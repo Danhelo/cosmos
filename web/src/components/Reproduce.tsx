@@ -3,16 +3,8 @@ import { api, type Reproduce } from "../api";
 import { useAsync } from "../hooks";
 import { useCloseThen } from "./closing";
 import { CopyButton } from "./CopyButton";
-import { Popover } from "./Popover";
 import { Async } from "./States";
 import { Dialog } from "./ui";
-
-const TERMINAL = (
-  <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" className="btn-icon">
-    <rect x="1.75" y="2.75" width="12.5" height="10.5" rx="1.5" fill="none" stroke="currentColor" strokeWidth="1.4" />
-    <path d="M4.5 6l2 2-2 2M8 10.5h3.5" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
-  </svg>
-);
 
 /** One word of a command, on one line: a flag like --epochs never breaks at its dashes. A long path may
  * break after a slash or before an @ (`scripts/` `make_log.py` `@task`), so it fits a phone. */
@@ -89,33 +81,22 @@ function Panel({ load, what, titled = true }: { load: () => Promise<Reproduce>; 
   );
 }
 
-/** The sample page's Reproduce (from its "⋯" menu): the commands that run one epoch of the sample's cell again. */
-export function ReproduceDialog({ sample, onClose }: { sample: number; onClose: () => void }) {
-  const { open, close } = useCloseThen(onClose);
+/** Reproduce from a "⋯" menu: on the sample page (`sample`), the commands that run one epoch of the sample's
+ * cell again; on the run page (`run`), the commands that run the whole run again. */
+export function ReproduceDialog(props: ({ sample: number } | { run: string }) & { onClose: () => void }) {
+  const { open, close } = useCloseThen(props.onClose);
+  if ("run" in props) {
+    const { run } = props;
+    return (
+      <Dialog open={open} onClose={() => close()} title="Reproduce this run" subtitle="The commands that run every cell again, with its recorded settings" icon="terminal" size={680} className="repro-dialog">
+        <Panel load={() => api.runReproduce(run)} what="this run" titled={false} />
+      </Dialog>
+    );
+  }
+  const { sample } = props;
   return (
     <Dialog open={open} onClose={() => close()} title="Run this sample again" subtitle="One epoch of its cell, with the run's recorded settings" icon="terminal" size={680} className="repro-dialog">
       <Panel load={() => api.sampleReproduce(sample)} what="this sample" titled={false} />
     </Dialog>
-  );
-}
-
-/** The "Reproduce" button of a run page (the whole run) or a sample page (one epoch of its cell). */
-export function ReproduceButton({ run, sample }: { run?: string; sample?: number }) {
-  const what = sample !== undefined ? "this sample" : "this run";
-  const load = () => (sample !== undefined ? api.sampleReproduce(sample) : api.runReproduce(run ?? ""));
-  return (
-    <Popover
-      className="repro-popover"
-      panelClassName="repro-panel"
-      title={`The commands that run ${what} again`}
-      label={
-        <>
-          {TERMINAL}
-          Reproduce
-        </>
-      }
-    >
-      {() => <Panel load={load} what={what} />}
-    </Popover>
   );
 }

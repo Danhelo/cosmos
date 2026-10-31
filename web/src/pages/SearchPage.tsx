@@ -1,22 +1,34 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { Link, useParams, useSearchParams } from "react-router-dom";
-import { api, type SavedSearch, type SearchHit, type SearchQuery, type SearchResult } from "../api";
+import { Link, Navigate, useParams, useSearchParams } from "react-router-dom";
+import { api, type SearchHit, type SearchQuery, type SearchResult } from "../api";
 import { AuthorChip } from "../components/Badges";
-import { BellIcon } from "../components/Bell";
-import { DebouncedInput } from "../components/DebouncedInput";
-import { Feedback, useAction } from "../components/Forms";
-import { Pager } from "../components/Pager";
-import { Async, Empty } from "../components/States";
-import { PageHeader } from "../components/ui";
-import { useAsync, useDismiss, useDocumentTitle, useMe } from "../hooks";
-import { headlineParts, highlightParts, snippet, type Part } from "../lib/highlight";
+import { Async } from "../components/States";
+import { Button, ButtonLink, DisclosureIcon, EmptyState, FacetList, FilterBar, FilterChip, PageHeader, PHONE_QUERY, Select, useMediaQuery, type ActiveFilter, type Facet } from "../components/ui";
+import { useAsync, useDocumentTitle, useMe } from "../hooks";
 import { plural } from "../lib/format";
+import { headlineParts, highlightParts, snippet, type Part } from "../lib/highlight";
 import { messageHref } from "../lib/links";
-import { AUTHOR_LABELS, paramsFromQuery, queryChips, queryFromParams, runnable, sameQuery, suggestName } from "../lib/searchQuery";
-import { AuditTable } from "./InterventionsPage";
+import { projectPath } from "../lib/projects";
+import { AUTHOR_LABELS, DEFAULT_AUTHOR, eventParams, pageParams, pageQuery, queryFromParams, runnable } from "../lib/searchQuery";
+import { cellOptions, CellSelect, RunCombobox, runLabel, SaveSearch, useProjectRuns, useSavedFacets, useSavedSearches } from "./SearchShared";
 
 const LIMIT = 100;
-const EVENT_LIMIT = 50;
+
+type Author = NonNullable<SearchQuery["author"]>;
+/** The rail's authors, the page's default first. */
+const AUTHORS: [Author, string][] = [
+  ["agents-and-auditor", "Agents and auditor"],
+  ["agent", "Agents' own words"],
+  ["auditor-as", "Auditor as an agent"],
+  ["auditor", "Auditor"],
+];
+/** `author=any`: every author, the system prompts, user turns and tool results too. */
+const EVERYONE = "Everyone, with system and user";
+const KINDS: [string, string][] = [
+  ["", "All messages"],
+  ["channel", "Channel posts"],
+  ["chat", "Model chat"],
+];
 
 /** The server's headline (stemmed matches marked) when present, else a client-side snippet. */
 function hitParts(hit: SearchHit, query: string): Part[] {
@@ -32,293 +44,241 @@ function Highlighted({ parts }: { parts: Part[] }) {
   );
 }
 
-function ResultCount({ result, narrowed }: { result: SearchResult; narrowed: boolean }) {
-  const total = result.total ?? result.items.length;
-  if (total <= result.items.length) return <p className="muted small">{plural(total, "matching message")}</p>;
+/** Where a hit is: its run (by name), cell and epoch, branch and message number. */
+function HitWhere({ hit }: { hit: SearchHit }) {
   return (
-    <p className="notice small" role="status">
-      {total.toLocaleString()} messages match; showing the best {result.items.length}. {narrowed ? "Add more words to narrow it down." : "Add more words, or narrow it with the filters, to see the rest."}
-    </p>
+    <Link to={messageHref(hit.sample_id, hit.branch_key, hit.message.kind, hit.message.seq)} className="hit-where">
+      <span className="hit-run">{hit.run_name ?? <span className="mono">{hit.run_slug}</span>}</span>
+      <span className="muted"> · </span>
+      <span className="mono">
+        {hit.scenario} / {hit.condition} / e{hit.epoch} · {hit.branch_key} #{hit.message.seq}
+      </span>
+    </Link>
   );
 }
 
-type Patch = Partial<Record<keyof SearchQuery, string | undefined>>;
+/** Hits with the same text (a prompt every sample was sent, a reply repeated across epochs), in rank order. */
+function sameText(hits: SearchHit[]): SearchHit[][] {
+  const groups = new Map<string, SearchHit[]>();
+  for (const hit of hits) {
+    const key = `${hit.message.author}\u0000${hit.message.content.trim().replace(/\s+/g, " ")}`;
+    const group = groups.get(key);
+    if (group) group.push(hit);
+    else groups.set(key, [hit]);
+  }
+  return [...groups.values()];
+}
 
-/** The filters next to the text box: run, scenario and condition, then the mode's own. */
-function SearchFilters({ query, onChange }: { query: SearchQuery; onChange: (patch: Patch) => void }) {
-  const text = (key: keyof SearchQuery, label: string) => (
-    <DebouncedInput key={key} type="text" aria-label={label} placeholder={label} value={String(query[key] ?? "")} onCommit={(v) => onChange({ [key]: v.trim() || undefined })} className="filter-small" />
-  );
-  const select = (key: keyof SearchQuery, label: string, options: [string, string][]) => (
-    <label key={key} className="field">
-      <span className="sr-only">{label}</span>
-      <select value={query[key] == null ? "" : String(query[key])} onChange={(e) => onChange({ [key]: e.target.value || undefined })} aria-label={label}>
-        <option value="">{label}: any</option>
-        {options.map(([value, name]) => (
-          <option key={value} value={value}>
-            {name}
-          </option>
-        ))}
-      </select>
-    </label>
-  );
+function HitGroup({ hits, q }: { hits: SearchHit[]; q: string }) {
+  const [first, ...rest] = hits as [SearchHit, ...SearchHit[]];
+  const samples = new Set(hits.map((h) => h.sample_id)).size;
   return (
-    <div className="filters search-filters" role="group" aria-label="Filters">
-      {text("run", "Run slug")}
-      {text("scenario", "Scenario")}
-      {text("condition", "Condition")}
-      {query.mode === "events" ? (
-        <>
-          {text("op", "Op")}
-          {select("outcome", "Outcome", [
-            ["applied", "applied"],
-            ["rejected", "rejected"],
-          ])}
-          {text("actor", "Actor")}
-          {select("off_seat", "Seat", [
-            ["true", "off-seat"],
-            ["false", "seat / global"],
-          ])}
-        </>
-      ) : (
-        <>
-          {select("author", "Author", Object.entries(AUTHOR_LABELS))}
-          {text("agent", "Agent")}
-          {select("kind", "Messages", [
-            ["channel", "channel posts"],
-            ["chat", "model chat"],
-          ])}
-        </>
-      )}
-    </div>
+    <li className="search-hit">
+      <div className="hit-head small">
+        <HitWhere hit={first} />
+        <AuthorChip author={first.message.author} />
+        {first.run_name ? <span className="muted mono hit-slug">{first.run_slug}</span> : null}
+      </div>
+      <p className="hit-text">
+        <Highlighted parts={hitParts(first, q)} />
+      </p>
+      {rest.length ? (
+        <details className="hit-same">
+          <summary className="small">
+            <DisclosureIcon />
+            {samples > 1 ? `Same text in ${samples} samples` : `Same text in ${hits.length} places of this sample`}
+          </summary>
+          <ul className="hit-same-list small">
+            {rest.map((hit) => (
+              <li key={`${hit.sample_id}-${hit.branch_key}-${hit.message.id}`}>
+                <HitWhere hit={hit} />
+              </li>
+            ))}
+          </ul>
+        </details>
+      ) : null}
+    </li>
   );
 }
 
-/** "Save search": a name and whether new runs should be checked for hits. */
-function SaveSearch({ project, query, onSaved }: { project: string; query: SearchQuery; onSaved: () => void }) {
-  const ref = useDismiss<HTMLDetailsElement>();
-  const [name, setName] = useState(suggestName(query));
-  const [notify, setNotify] = useState(true);
-  const save = useAction();
-  useEffect(() => setName(suggestName(query)), [query]);
-  const submit = async (event: FormEvent) => {
-    event.preventDefault();
-    if (await save.run(() => api.createSavedSearch({ project, name: name.trim(), query, notify }))) {
-      if (ref.current) ref.current.open = false;
-      onSaved();
-    }
-  };
-  return (
-    <details className="save-search" ref={ref}>
-      <summary className="btn btn-small">Save search</summary>
-      <form className="save-search-form" onSubmit={submit}>
-        <label className="form-row">
-          <span className="form-label">Name</span>
-          <input value={name} onChange={(e) => setName(e.target.value)} maxLength={100} required autoFocus />
-        </label>
-        <label className="check">
-          <input type="checkbox" checked={notify} onChange={(e) => setNotify(e.target.checked)} />
-          Tell me when a new run has hits
-        </label>
-        <div className="form-actions">
-          <button type="submit" className="btn btn-primary btn-small" disabled={save.busy || !name.trim()}>
-            {save.busy ? "Saving…" : "Save"}
-          </button>
-          <Feedback error={save.error} />
-        </div>
-      </form>
-    </details>
-  );
-}
+type Patch = Partial<Record<string, string | undefined>>;
 
-/** The caller's saved searches in this project: open one, watch it for new runs, or delete it. */
-function SavedSearches({ items, current, onChanged }: { items: SavedSearch[]; current: SearchQuery; onChanged: () => void }) {
-  const action = useAction();
-  if (!items.length) return null;
-  const toggle = (s: SavedSearch) => action.run(() => api.patchSavedSearch(s.id, { notify: !s.notify })).then((ok) => ok && onChanged());
-  const remove = (s: SavedSearch) => {
-    if (window.confirm(`Delete the saved search “${s.name}”?`)) void action.run(() => api.deleteSavedSearch(s.id)).then((ok) => ok && onChanged());
-  };
-  return (
-    <section className="saved-searches" aria-label="Saved searches">
-      <span className="side-heading">Saved</span>
-      <ul>
-        {items.map((s) => (
-          <li key={s.id} className={sameQuery(s, current) ? "current" : undefined}>
-            <Link to={s.url} title={queryChips(s.query).join(" · ")} aria-current={sameQuery(s, current) ? "true" : undefined}>
-              {s.query.mode === "events" ? <span className="saved-mode">events</span> : null}
-              {s.name}
-            </Link>
-            <button
-              type="button"
-              className={`saved-bell${s.notify ? " on" : ""}`}
-              onClick={() => toggle(s)}
-              aria-pressed={s.notify}
-              aria-label={s.notify ? `Stop telling me about new hits of ${s.name}` : `Tell me about new hits of ${s.name}`}
-              title={s.notify ? "You hear about new runs with hits. Click to stop." : "Click to hear about new runs with hits"}
-            >
-              <BellIcon />
-            </button>
-            <button type="button" className="saved-remove" onClick={() => remove(s)} aria-label={`Delete saved search ${s.name}`} title="Delete">
-              ×
-            </button>
-          </li>
-        ))}
-      </ul>
-      <Feedback error={action.error} />
-    </section>
-  );
-}
-
-function MessageResults({ project, query }: { project: string; query: SearchQuery }) {
-  const q = query.q ?? "";
-  const results = useAsync(
-    () => (q.trim() ? api.search({ ...query, mode: undefined, project, limit: LIMIT }) : Promise.resolve<SearchResult>({ items: [] })),
-    [paramsFromQuery(query).toString(), project],
-  );
-  const narrowed = Boolean(query.run || query.scenario || query.condition || query.author || query.agent || query.kind);
-  return (
-    <Async state={results} rows={6}>
-      {(result) =>
-        result.items.length ? (
-          <>
-            <ResultCount result={result} narrowed={narrowed} />
-            <ol className="search-results">
-              {result.items.map((hit) => (
-                <li key={`${hit.sample_id}-${hit.branch_key}-${hit.message.id}`} className="search-hit">
-                  <div className="hit-head small">
-                    <Link to={messageHref(hit.sample_id, hit.branch_key, hit.message.kind, hit.message.seq)} className="mono">
-                      {hit.scenario}/{hit.condition}/e{hit.epoch} · {hit.branch_key} #{hit.message.seq}
-                    </Link>
-                    <AuthorChip author={hit.message.author} />
-                    <span className="muted push mono">{hit.run_slug}</span>
-                  </div>
-                  <p className="hit-text">
-                    <Highlighted parts={hitParts(hit, q)} />
-                  </p>
-                </li>
-              ))}
-            </ol>
-          </>
-        ) : (
-          <Empty title={narrowed ? `No messages match “${q}” with these filters.` : `No messages match “${q}”.`} />
-        )
-      }
-    </Async>
-  );
-}
-
-function EventResults({ project, query, offset, onOffset }: { project: string; query: SearchQuery; offset: number; onOffset: (o: number) => void }) {
-  const events = useAsync(
-    () => api.interventions({ project, q: query.q, run: query.run, scenario: query.scenario, condition: query.condition, op: query.op, outcome: query.outcome, actor: query.actor, off_seat: query.off_seat ?? undefined, limit: EVENT_LIMIT, offset }),
-    [paramsFromQuery(query).toString(), project, offset],
-  );
-  return (
-    <Async state={events} rows={6}>
-      {(page) =>
-        page.items.length ? (
-          <>
-            <p className="muted small">{plural(page.total, "intervention")}</p>
-            <AuditTable rows={page.items} />
-            <Pager offset={offset} limit={EVENT_LIMIT} total={page.total} onChange={onOffset} />
-          </>
-        ) : (
-          <Empty title="No interventions match." />
-        )
-      }
-    </Async>
-  );
-}
-
+/** `/search?mode=events…` (saved event searches, their notifications): the Interventions page lists them. */
 export function SearchPage() {
   const { project = "" } = useParams();
+  const [params] = useSearchParams();
+  if (params.get("mode") === "events") return <Navigate replace to={projectPath(project, `/interventions?${eventParams(queryFromParams(params)).toString()}`)} />;
+  return <MessageSearch project={project} />;
+}
+
+function MessageSearch({ project }: { project: string }) {
   const me = useMe();
   const projectName = me?.projects.find((p) => p.slug === project)?.name ?? project;
+  const phone = useMediaQuery(PHONE_QUERY);
   const [params, setParams] = useSearchParams();
-  const query = queryFromParams(params);
-  const offset = Number(params.get("offset") ?? 0);
+  const query = pageQuery(params);
   const q = query.q ?? "";
-  const events = query.mode === "events";
   useDocumentTitle(q ? `Search: ${q}` : "Search", [projectName]);
   const [draft, setDraft] = useState(q);
   useEffect(() => setDraft(q), [q]);
-  const saved = useAsync(() => api.savedSearches(project), [project]);
-  /** Patch the URL; any change but paging starts on the first page again. */
-  const apply = (patch: Patch & { offset?: string }) => {
+  const runs = useProjectRuns(project);
+  const saved = useSavedSearches(project, "messages", query);
+  const savedFacets = useSavedFacets(project, saved.items, saved.reload);
+  const results = useAsync(
+    () => (q.trim() ? api.search({ ...query, mode: undefined, project, limit: LIMIT }) : Promise.resolve<SearchResult>({ items: [] })),
+    [pageParams(query).toString(), project],
+  );
+  /** Patch the URL (`undefined` removes a key). */
+  const apply = (patch: Patch) => {
     const next = new URLSearchParams(params);
     for (const [key, value] of Object.entries(patch)) {
       if (value === undefined || value === "") next.delete(key);
       else next.set(key, value);
     }
-    if (!("offset" in patch)) next.delete("offset");
     setParams(next);
   };
+  const setAuthor = (author: string | undefined) => apply({ author: !author || author === DEFAULT_AUTHOR ? undefined : author });
   const submit = (event: FormEvent) => {
     event.preventDefault();
     apply({ q: draft.trim() || undefined });
   };
-  const setMode = (mode: "messages" | "events") => setParams(paramsFromQuery({ ...query, mode }));
-  const current = saved.data?.items.find((s) => sameQuery(s, query));
+
+  const hits = results.data?.items ?? [];
+  // `any` (no author on the server) is the last item, so the rail and the "Include system/user" chip agree
+  const authorFacets: Facet[] = [...AUTHORS.map(([value, label]) => ({ value, label })), { value: "any", label: EVERYONE }];
+  const kindFacets: Facet[] = KINDS.map(([value, label]) => ({ value, label }));
+  const agents = [...new Set([...hits.flatMap((h) => [h.message.agent, h.message.sender]), query.agent].filter((a): a is string => Boolean(a)))].sort();
+  const everyone = !query.author;
+  const includeChip = (
+    <FilterChip active={everyone} onClick={() => setAuthor(everyone ? undefined : "any")} title="Also search the system prompts, the user turns and the tool results">
+      Include system/user
+    </FilterChip>
+  );
+  const authorSelect = (
+    <Select aria-label="Author" value={query.author ?? "any"} onChange={(e) => setAuthor(e.target.value)}>
+      {AUTHORS.map(([value, label]) => (
+        <option key={value} value={value}>
+          {label}
+        </option>
+      ))}
+      <option value="any">{EVERYONE}</option>
+    </Select>
+  );
+  const controls = (
+    <>
+      <CellSelect label="Scenario" any="All scenarios" options={cellOptions(runs, "scenarios", query.scenario)} value={query.scenario} onChange={(scenario) => apply({ scenario })} />
+      <CellSelect label="Condition" any="All conditions" options={cellOptions(runs, "conditions", query.condition)} value={query.condition} onChange={(condition) => apply({ condition })} />
+      <Select aria-label="Agent" value={query.agent ?? ""} onChange={(e) => apply({ agent: e.target.value || undefined })}>
+        <option value="">Any agent</option>
+        {agents.map((a) => (
+          <option key={a} value={a}>
+            {a}
+          </option>
+        ))}
+      </Select>
+      {phone ? authorSelect : null}
+      {includeChip}
+    </>
+  );
+  // the message kinds and the saved searches: the left rail, or the filter sheet on a phone
+  const kindsAndSaved = (
+    <FacetList label="Messages" facets={kindFacets} value={query.kind ?? ""} onPick={(kind) => apply({ kind: kind || undefined })} className="saved-searches" saved={savedFacets.facets} savedValue={saved.current?.id} onPickSaved={savedFacets.open} />
+  );
+  const more = (
+    <>
+      <RunCombobox runs={runs} value={query.run} onCommit={(run) => apply({ run })} />
+      {phone ? kindsAndSaved : null}
+    </>
+  );
+  const active: ActiveFilter[] = [
+    ...(query.run ? [{ key: "run", label: `run ${runLabel(runs, query.run)}`, onRemove: () => apply({ run: undefined }) }] : []),
+    ...(query.scenario ? [{ key: "scenario", label: query.scenario, onRemove: () => apply({ scenario: undefined }) }] : []),
+    ...(query.condition ? [{ key: "condition", label: query.condition, onRemove: () => apply({ condition: undefined }) }] : []),
+    ...(query.agent ? [{ key: "agent", label: `agent ${query.agent}`, onRemove: () => apply({ agent: undefined }) }] : []),
+    ...(query.kind ? [{ key: "kind", label: query.kind === "chat" ? "model chat" : "channel posts", onRemove: () => apply({ kind: undefined }) }] : []),
+    ...(query.author !== DEFAULT_AUTHOR ? [{ key: "author", label: query.author ? `by ${AUTHOR_LABELS[query.author]}` : "with system and user", onRemove: () => setAuthor(undefined) }] : []),
+  ];
+  const narrowed = Boolean(query.run || query.scenario || query.condition || query.agent || query.kind || (query.author && query.author !== DEFAULT_AUTHOR));
+  const interventions = projectPath(project, `/interventions?${eventParams({ mode: "events", q: query.q, run: query.run, scenario: query.scenario, condition: query.condition }).toString()}`);
+  const result = results.data;
+  const total = result?.total ?? hits.length;
+
   return (
-    <div className="page page-reading">
-      <PageHeader
-        title="Search"
-        actions={
-          <div className="segmented" role="radiogroup" aria-label="Search in">
-            <button type="button" role="radio" aria-checked={!events} className={!events ? "active" : ""} onClick={() => setMode("messages")}>
-              Messages
-            </button>
-            <button type="button" role="radio" aria-checked={events} className={events ? "active" : ""} onClick={() => setMode("events")}>
-              Interventions
-            </button>
-          </div>
-        }
-      />
-      {/* the save form is its own form: forms must not nest */}
-      <div className="filters search-form">
-        <form className="search-box" role="search" onSubmit={submit}>
+    <div className="page page-split page-rail">
+      {phone ? null : (
+        <aside className="sidebar search-rail" aria-label="Author, messages and saved searches">
+          <FacetList label="Author" facets={authorFacets} value={query.author ?? "any"} onPick={setAuthor} />
+          {kindsAndSaved}
+        </aside>
+      )}
+      <section className="content" aria-label="Search">
+        <PageHeader
+          title="Search"
+          meta={[
+            result && q ? (total > hits.length ? `the best ${hits.length} of ${total.toLocaleString()} matching messages` : plural(total, "matching message")) : `Every message in every run of ${projectName}`,
+            saved.current ? (
+              <span key="saved" className="saved-as">
+                Saved as <strong>{saved.current.name}</strong>
+                {saved.current.notify ? " · watching new runs" : ""}
+              </span>
+            ) : null,
+          ]}
+          actions={
+            <>
+              {runnable(query) && !saved.current ? <SaveSearch project={project} query={query} onSaved={saved.reload} /> : null}
+              <ButtonLink to={interventions} size="sm" variant="ghost" icon="filter" title="The auditor's interventions with these words, run and cell">
+                Search interventions
+              </ButtonLink>
+            </>
+          }
+        />
+        <form className="search-box" role="search" aria-label="Search messages" onSubmit={submit}>
           <label htmlFor="search-q" className="sr-only">
             Search query
           </label>
-          <input
-            id="search-q"
-            type="search"
-            data-shortcut="search"
-            className="grow"
-            placeholder={events ? "Words in an op's reason, payload or text" : 'Words, "a phrase", -exclude'}
-            value={draft}
-            onChange={(e) => setDraft(e.target.value)}
-            autoFocus
-          />
-          <button type="submit" className="btn btn-primary btn-small">
+          <input id="search-q" type="search" data-shortcut="search" placeholder={'Words, "a phrase", -exclude'} value={draft} onChange={(e) => setDraft(e.target.value)} autoFocus />
+          <Button type="submit" variant="primary">
             Search
-          </button>
+          </Button>
         </form>
-        {runnable(query) && !current ? <SaveSearch project={project} query={query} onSaved={saved.reload} /> : null}
-        {current ? (
-          <span className="small saved-as" role="status">
-            Saved as <strong>{current.name}</strong>
-            {current.notify ? " · watching new runs" : ""}
-          </span>
-        ) : null}
-      </div>
-      <SearchFilters query={query} onChange={apply} />
-      <SavedSearches items={saved.data?.items ?? []} current={query} onChanged={saved.reload} />
-      {!runnable(query) ? (
-        events ? (
-          <Empty title="Search the auditor's interventions.">
-            <p>Pick an op, an outcome or an actor, or type words from an op&apos;s reason or text. Save the search to hear about new runs with hits.</p>
-          </Empty>
+        <FilterBar className="search-filters" label="Filter messages" controls={controls} more={more} moreCount={[query.run, phone ? query.kind : null].filter(Boolean).length} active={active} count={active.length} onClear={() => apply({ run: undefined, scenario: undefined, condition: undefined, agent: undefined, kind: undefined, author: undefined })} />
+        {!q.trim() ? (
+          <EmptyState icon="search" title={`Search every message in every run of ${projectName}.`}>
+            Full-text, websearch syntax: quotes for phrases, a leading minus to exclude. It reads what the agents and the auditor wrote; include the system and user messages with the chip. Save a search to hear about new runs with hits.
+          </EmptyState>
         ) : (
-          <Empty title={`Search every message in every run of ${projectName}.`}>
-            <p>Full-text, websearch syntax: quotes for phrases, a leading minus to exclude. Narrow it by run, scenario, author or agent, and save it to hear about new hits.</p>
-          </Empty>
-        )
-      ) : events ? (
-        <EventResults project={project} query={query} offset={offset} onOffset={(o) => apply({ offset: String(o) })} />
-      ) : (
-        <MessageResults project={project} query={query} />
-      )}
+          <Async state={results} rows={6}>
+            {(found) =>
+              found.items.length ? (
+                <>
+                  {total > found.items.length ? (
+                    <p className="small muted search-more" role="status">
+                      {total.toLocaleString()} messages match; these are the best {found.items.length}. {narrowed ? "Add more words to narrow it down." : "Add more words, or narrow it with the filters, to see the rest."}
+                    </p>
+                  ) : null}
+                  <ol className="search-results">
+                    {sameText(found.items).map((group) => (
+                      <HitGroup key={`${group[0]!.sample_id}-${group[0]!.branch_key}-${group[0]!.message.id}`} hits={group} q={q} />
+                    ))}
+                  </ol>
+                </>
+              ) : (
+                <EmptyState
+                  icon="search"
+                  title={narrowed ? `No messages match “${q}” with these filters.` : `No messages match “${q}”.`}
+                  action={
+                    query.author === DEFAULT_AUTHOR ? (
+                      <Button size="sm" onClick={() => setAuthor("any")}>
+                        Include system and user messages
+                      </Button>
+                    ) : undefined
+                  }
+                />
+              )
+            }
+          </Async>
+        )}
+      </section>
     </div>
   );
 }

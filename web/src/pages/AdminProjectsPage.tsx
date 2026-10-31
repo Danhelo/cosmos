@@ -4,8 +4,8 @@ import { api, type ProjectRequest, type ProjectUsage } from "../api";
 import { Feedback, useAction } from "../components/Forms";
 import { ProjectAvatar, RequestStatusBadge, UsageBar } from "../components/Projects";
 import { CountBadge } from "../components/Badges";
-import { Async, Empty } from "../components/States";
-import { ButtonLink, PageHeader } from "../components/ui";
+import { Async } from "../components/States";
+import { Avatar, Badge, Button, ButtonLink, EmptyState, PageHeader, useToast } from "../components/ui";
 import { useAsync, useDocumentTitle, useMe, useReloadMe } from "../hooks";
 import { formatDate, timeAgo } from "../lib/format";
 import { gbToBytes, isSiteAdmin, projectPath, slugProblem } from "../lib/projects";
@@ -17,7 +17,7 @@ function Requester({ request }: { request: ProjectRequest }) {
   const who = request.requested_by;
   return (
     <span className="person">
-      {who.avatar_url ? <img src={who.avatar_url} alt="" width={20} height={20} /> : <span className="avatar-fallback" aria-hidden="true">{who.login.slice(0, 1).toUpperCase()}</span>}
+      <Avatar kind="user" login={who.login} src={who.avatar_url} />
       <span>
         <strong>{who.login}</strong>
         {who.name ? <span className="muted small"> · {who.name}</span> : null}
@@ -33,6 +33,7 @@ function PendingRequest({ request, onDecided }: { request: ProjectRequest; onDec
   const [quota, setQuota] = useState("");
   const [note, setNote] = useState("");
   const action = useAction();
+  const toast = useToast();
   const problem = slugProblem(slug.trim());
   const quotaBytes = gbToBytes(quota);
   // The buttons and the forms replace each other: focus goes to the form's first field, and back to the
@@ -58,11 +59,17 @@ function PendingRequest({ request, onDecided }: { request: ProjectRequest; onDec
     if (slug.trim() !== request.slug) body.slug = slug.trim();
     if (name.trim() !== request.name) body.name = name.trim();
     if (quotaBytes !== null) body.quota_bytes = quotaBytes;
-    if (await action.run(() => api.approveRequest(request.id, body))) onDecided();
+    if (await action.run(() => api.approveRequest(request.id, body))) {
+      toast(`Created ${name.trim()}`);
+      onDecided();
+    }
   };
   const decline = async (event: FormEvent) => {
     event.preventDefault();
-    if (await action.run(() => api.declineRequest(request.id, note.trim() || undefined))) onDecided();
+    if (await action.run(() => api.declineRequest(request.id, note.trim() || undefined))) {
+      toast(`Declined the request for ${request.name}`);
+      onDecided();
+    }
   };
 
   return (
@@ -73,8 +80,13 @@ function PendingRequest({ request, onDecided }: { request: ProjectRequest; onDec
           <strong>{request.name}</strong>
           <span className="mono small muted">/p/{request.slug}</span>
         </div>
-        <span className="small muted push" title={formatDate(request.created_at)}>
-          {timeAgo(request.created_at)}
+        <span className="request-card-when push">
+          <Badge tone="notice" glyph="clock" size="sm">
+            pending
+          </Badge>
+          <span className="small muted" title={formatDate(request.created_at)}>
+            {timeAgo(request.created_at)}
+          </span>
         </span>
       </div>
       <dl className="request-facts">
@@ -118,12 +130,12 @@ function PendingRequest({ request, onDecided }: { request: ProjectRequest; onDec
 
       {mode === "idle" ? (
         <div className="form-actions">
-          <button type="button" className="btn btn-primary btn-small" ref={approveRef} onClick={() => setMode("approve")}>
+          <Button variant="primary" size="sm" ref={approveRef} onClick={() => setMode("approve")}>
             Approve…
-          </button>
-          <button type="button" className="btn btn-small" ref={declineRef} onClick={() => setMode("decline")}>
+          </Button>
+          <Button size="sm" ref={declineRef} onClick={() => setMode("decline")}>
             Decline…
-          </button>
+          </Button>
         </div>
       ) : null}
 
@@ -147,12 +159,12 @@ function PendingRequest({ request, onDecided }: { request: ProjectRequest; onDec
           </fieldset>
           <p className="small muted">{request.requested_by.login} becomes the project's admin.</p>
           <div className="form-actions">
-            <button type="submit" className="btn btn-primary btn-small" disabled={action.busy || !!problem || quotaBytes === undefined || !name.trim()}>
+            <Button type="submit" variant="primary" size="sm" loading={action.busy} disabled={!!problem || quotaBytes === undefined || !name.trim()}>
               {action.busy ? "Creating…" : "Create the project"}
-            </button>
-            <button type="button" className="btn btn-ghost btn-small" onClick={() => setMode("idle")} disabled={action.busy}>
+            </Button>
+            <Button variant="ghost" size="sm" onClick={() => setMode("idle")} disabled={action.busy}>
               Cancel
-            </button>
+            </Button>
           </div>
         </form>
       ) : null}
@@ -164,12 +176,12 @@ function PendingRequest({ request, onDecided }: { request: ProjectRequest; onDec
             <textarea ref={noteRef} value={note} onChange={(e) => setNote(e.target.value)} rows={2} maxLength={2000} placeholder="Why, or what to do instead" />
           </label>
           <div className="form-actions">
-            <button type="submit" className="btn btn-danger btn-small" disabled={action.busy}>
+            <Button type="submit" variant="danger" size="sm" loading={action.busy}>
               {action.busy ? "Declining…" : "Decline request"}
-            </button>
-            <button type="button" className="btn btn-ghost btn-small" onClick={() => setMode("idle")} disabled={action.busy}>
+            </Button>
+            <Button variant="ghost" size="sm" onClick={() => setMode("idle")} disabled={action.busy}>
               Cancel
-            </button>
+            </Button>
           </div>
         </form>
       ) : null}
@@ -230,9 +242,9 @@ function ProjectRow({ project }: { project: ProjectUsage }) {
       </td>
       <td className="small hide-sm">{project.last_run_at ? timeAgo(project.last_run_at) : <span className="muted">never</span>}</td>
       <td className="num">
-        <Link to={projectPath(project.slug, "/settings")} className="btn btn-ghost btn-small">
+        <ButtonLink to={projectPath(project.slug, "/settings")} variant="ghost" size="sm" icon="gear">
           Settings
-        </Link>
+        </ButtonLink>
       </td>
     </tr>
   );
@@ -273,7 +285,7 @@ export function AdminProjectsPage() {
         }
       />
       <section className="panel" aria-labelledby="requests-heading">
-        <h2 id="requests-heading" className="panel-title">
+        <h2 id="requests-heading" className="form-section-title">
           Project requests {pending.length ? <CountBadge count={pending.length} needsAction /> : null}
         </h2>
         <Async state={requests} rows={3}>
@@ -286,15 +298,13 @@ export function AdminProjectsPage() {
                   ))}
                 </ul>
               ) : (
-                <Empty title="No requests waiting.">
-                  <p>
-                    {me?.project_creation === "open"
-                      ? "Projects are created without review on this server (COSMOS_PROJECT_CREATION=open)."
-                      : me?.project_creation === "admin"
-                        ? "Only site admins create projects on this server (COSMOS_PROJECT_CREATION=admin)."
-                        : "New requests appear here."}
-                  </p>
-                </Empty>
+                <EmptyState icon="circle-check" title="No requests waiting.">
+                  {me?.project_creation === "open"
+                    ? "Projects are created without review on this server (COSMOS_PROJECT_CREATION=open)."
+                    : me?.project_creation === "admin"
+                      ? "Only site admins create projects on this server (COSMOS_PROJECT_CREATION=admin)."
+                      : "New requests appear here."}
+                </EmptyState>
               )}
               <DecidedList items={recent} />
             </>
@@ -302,7 +312,7 @@ export function AdminProjectsPage() {
         </Async>
       </section>
       <section className="panel" aria-labelledby="projects-heading">
-        <h2 id="projects-heading" className="panel-title">
+        <h2 id="projects-heading" className="form-section-title">
           Projects
         </h2>
         <Async state={stats} rows={4}>
@@ -337,7 +347,7 @@ export function AdminProjectsPage() {
                 </table>
               </div>
             ) : (
-              <Empty title="No projects." />
+              <EmptyState icon="info" title="No projects." />
             );
           }}
         </Async>

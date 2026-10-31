@@ -2,8 +2,8 @@ import { useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { api, type ConsentDetails } from "../api";
 import { ProjectAvatar, RoleBadge } from "../components/Projects";
-import { Async, Empty } from "../components/States";
-import { Avatar } from "../components/ui";
+import { Async } from "../components/States";
+import { Avatar, Button, ButtonLink, Callout, EmptyState } from "../components/ui";
 import { useAsync, useDocumentTitle } from "../hooks";
 
 function Consent({ details, requestToken }: { details: ConsentDetails; requestToken: string }) {
@@ -54,15 +54,15 @@ function Consent({ details, requestToken }: { details: ConsentDetails; requestTo
         After you answer, your browser goes to <strong className="mono">{details.redirect_host}</strong>.
       </p>
       {details.loopback ? (
-        <div className="notice notice-warn" role="note">
+        <Callout tone="notice" role="note" className="consent-loopback">
           {details.loopback_only
             ? "This app only answers to a program on this computer. "
             : "This answer goes to a program on this computer. "}
           Allow it only if you just started connecting an app here, for example from a terminal or your editor.
-        </div>
+        </Callout>
       ) : null}
 
-      <h2 className="sub-heading">It will be able to</h2>
+      <h2 className="consent-heading">It will be able to</h2>
       <ul className="consent-scopes">
         {details.scopes.map((s) => (
           <li key={s.name}>
@@ -71,7 +71,7 @@ function Consent({ details, requestToken }: { details: ConsentDetails; requestTo
         ))}
       </ul>
 
-      <h2 className="sub-heading">In these projects</h2>
+      <h2 className="consent-heading">In these projects</h2>
       {details.projects.length ? (
         <ul className="consent-projects">
           {details.projects.map((p) => (
@@ -93,12 +93,12 @@ function Consent({ details, requestToken }: { details: ConsentDetails; requestTo
         </p>
       ) : null}
       <div className="consent-actions">
-        <button type="button" className="btn btn-primary" onClick={() => answer(true)} disabled={busy !== undefined}>
+        <Button variant="primary" size="lg" onClick={() => answer(true)} loading={busy === "allow"} disabled={busy !== undefined}>
           {busy === "allow" ? `Sending you to ${details.redirect_host}…` : "Allow"}
-        </button>
-        <button type="button" className="btn" onClick={() => answer(false)} disabled={busy !== undefined}>
+        </Button>
+        <Button size="lg" onClick={() => answer(false)} loading={busy === "deny"} disabled={busy !== undefined}>
           {busy === "deny" ? "Sending you back…" : "Deny"}
-        </button>
+        </Button>
       </div>
       <p className="small muted">
         You can revoke it any time on <Link to="/settings/connected-apps">Connected apps</Link>.
@@ -120,12 +120,19 @@ export function ConsentPage() {
           {(data) => (data ? <Consent details={data} requestToken={requestToken} /> : null)}
         </Async>
       ) : (
-        <Empty title="Nothing to approve here." heading="h1">
-          <p>Start connecting from the app you want to use with cosmos. It brings you back to this page.</p>
-          <p>
-            <Link to="/settings/agents/connect">How to connect an agent</Link>
-          </p>
-        </Empty>
+        <EmptyState
+          variant="page"
+          heading="h1"
+          icon="link"
+          title="Nothing to approve here."
+          action={
+            <ButtonLink to="/settings/agents/connect" size="sm">
+              How to connect an app
+            </ButtonLink>
+          }
+        >
+          Start connecting from the app you want to use with cosmos. It brings you back to this page.
+        </EmptyState>
       )}
     </div>
   );

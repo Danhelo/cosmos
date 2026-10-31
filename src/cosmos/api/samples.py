@@ -28,6 +28,7 @@ from cosmos.api.shapes import (
     intervention_counts,
     intervention_json,
     message_json,
+    run_graded_scorers,
     sample_summary,
 )
 from cosmos.config import Settings
@@ -85,7 +86,13 @@ def sample_detail(
         ).all()
     )
     return {
-        **sample_summary(sample, run, len(branches), intervention_counts(db, [sample.id]).get(sample.id)),
+        **sample_summary(
+            sample,
+            run,
+            len(branches),
+            intervention_counts(db, [sample.id]).get(sample.id),
+            run_graded_scorers(db, run.id),
+        ),
         "agents": sample.agents,
         "models": sample.models,
         "scores": sample.scores,

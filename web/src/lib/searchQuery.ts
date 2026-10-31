@@ -12,7 +12,12 @@ export const AUTHOR_LABELS: Record<NonNullable<SearchQuery["author"]>, string> =
   agent: "an agent's own words",
   "auditor-as": "the auditor as an agent",
   auditor: "the auditor",
+  "agents-and-auditor": "the agents and the auditor",
 };
+
+/** The search page's author when the URL names none: what the agents and the auditor wrote (no system, user or
+ * tool message). `author=any` in the page's URL includes those too. */
+export const DEFAULT_AUTHOR = "agents-and-auditor" as const;
 
 /** The query the URL describes, with only the keys of its mode. */
 export function queryFromParams(params: URLSearchParams): SearchQuery {
@@ -58,6 +63,44 @@ export function compactQuery(query: SearchQuery): SearchQuery {
   const params = paramsFromQuery(query);
   const out = queryFromParams(params);
   return out.mode === "messages" ? { ...out, mode: "messages" } : out;
+}
+
+/**
+ * The search page's query: as `queryFromParams`, but a message search without `author` is the page's default
+ * (`DEFAULT_AUTHOR`), and `author=any` is every author (the server's query without one).
+ */
+export function pageQuery(params: URLSearchParams): SearchQuery {
+  const query = queryFromParams(params);
+  if (query.mode === "events") return query;
+  const author = params.get("author")?.trim();
+  if (author === "any") delete query.author;
+  else if (!query.author) query.author = DEFAULT_AUTHOR;
+  return query;
+}
+
+/** The search page's URL search string of a query: the default author left out, every author as `author=any`. */
+export function pageParams(query: SearchQuery): URLSearchParams {
+  const params = paramsFromQuery(query);
+  if (query.mode === "events") return params;
+  if (!query.author) params.set("author", "any");
+  else if (query.author === DEFAULT_AUTHOR) params.delete("author");
+  return params;
+}
+
+/** The Interventions page's URL search string of an event search (that page lists them). */
+export function eventParams(query: SearchQuery): URLSearchParams {
+  const params = new URLSearchParams();
+  for (const key of EVENT_KEYS) {
+    const value = query[key];
+    if (value === undefined || value === null || value === "") continue;
+    params.set(key, String(value));
+  }
+  return params;
+}
+
+/** Where a saved search opens: the search page for messages, the Interventions page for events. */
+export function savedPath(query: SearchQuery): string {
+  return query.mode === "events" ? `/interventions?${eventParams(query).toString()}` : `/search?${pageParams(compactQuery(query)).toString()}`;
 }
 
 /** Short labels of what a query narrows by, for the saved search list. */

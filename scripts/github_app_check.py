@@ -322,7 +322,10 @@ def main() -> int:
         and done["conclusion"] in (("success", "neutral") if level == "clean" else ("neutral",))
         and done["head_sha"] == HEAD
         and done["name"] == "cosmos"
-        and done["details_url"] == f"{check.url}/runs/{slug}"
+        # Details open the run, its Health panel when it is not clean, or the comparison when a rule fired
+        and done["details_url"].startswith(f"{check.url}/runs/{slug}")
+        and (done["details_url"] == f"{check.url}/runs/{slug}")
+        == (level == "clean" and done["conclusion"] == "success")
         and done["output"]["title"].startswith("3 samples · ")
         and "`release_team`" in done["output"]["summary"]
         and "### Health flags" in done["output"]["summary"],

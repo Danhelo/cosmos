@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { ApiError, type ProjectDetail, type ProjectRequest, type SetupState } from "../api";
+import { ApiError, type AuditRow, type ProjectDetail, type ProjectRequest, type RunSummary, type SavedSearch, type SetupState } from "../api";
+import { savedPath } from "../lib/searchQuery";
 import { setupMode } from "./fixtures";
 import { mockRequest } from "./server";
 
@@ -50,5 +51,22 @@ describe("mock setup modes", () => {
     expect(code).toMatchObject({ open: true, can_setup: true, user: null, projects: null });
     expect(code.github_app?.source).toBeNull();
     setupMode.value = undefined;
+  });
+});
+
+describe("mock saved searches and interventions", () => {
+  it("link a saved search to the query it saved, as the rail does (author=any when it names no author)", async () => {
+    const { items } = await mockRequest<{ items: SavedSearch[] }>("GET", "/api/saved-searches");
+    const messages = items.filter((s) => s.query.mode !== "events");
+    expect(messages.length).toBeGreaterThan(0);
+    for (const s of messages) expect(s.url).toBe(`/p/${s.project}${savedPath(s.query)}`);
+  });
+
+  it("count a run's ops as its Interventions tab lists them", async () => {
+    const run = await mockRequest<RunSummary>("GET", "/api/runs/k7q2m4xa");
+    const listed = await mockRequest<{ items: AuditRow[]; total: number }>("GET", "/api/interventions?run=k7q2m4xa&limit=500");
+    expect(listed.total).toBe(run.interventions.applied + run.interventions.rejected);
+    expect(listed.items.filter((i) => i.outcome === "rejected").length).toBe(run.interventions.rejected);
+    expect(new Set(listed.items.map((i) => i.run_name))).toEqual(new Set([run.name]));
   });
 });

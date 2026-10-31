@@ -21,7 +21,9 @@ from sqlalchemy import Engine
 
 from cosmos.api.app import create_app
 from cosmos.api.runs import REPORT_CSP
+from cosmos.api.shapes import SCORE_TEXT, graded_scorers, primary_score
 from cosmos.config import Settings
+from cosmos.models import Sample
 from cosmos.worker import run_worker
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -276,8 +278,9 @@ def test_run_detail(world: World):
     assert l1["interventions"] == {"applied": 4, "rejected": 1}
     assert set(l1) == {
         "id", "scenario", "condition", "epoch", "sample_id", "task", "error", "branches", "interventions", "run_slug",
-        "project", "adapters", "facets", "limit_hit", "health",
+        "project", "adapters", "facets", "limit_hit", "health", "score",
     }  # fmt: skip
+    assert l1["score"] is None  # the fixture's samples have no scores
     assert l1["run_slug"] == world.report and l1["sample_id"] == "ship-123" and l1["epoch"] == 1
     assert [a["name"] for a in l1["adapters"]] == ["orbit", "orbit_audit", "agents"]
     assert l1["facets"] == {"task": "release_team", "model": "mockllm/model"} and l1["limit_hit"] is None
@@ -288,6 +291,76 @@ def test_run_detail(world: World):
     mock = get(world.vera, f"/api/runs/{world.mock}")
     assert len(mock["samples"]) == 36
     get(world.vera, "/api/runs/nosuchrun", expect=404)
+
+
+@pytest.mark.parametrize(
+    ("scores", "scorers", "expected"),
+    [
+        ({}, [], None),
+        ({"match": {"value": "C"}}, [], {"name": "match", "value": "C", "passed": True}),
+        ({"match": {"value": "I"}}, [], {"name": "match", "value": "I", "passed": False}),
+        ({"match": {"value": "N"}}, [], {"name": "match", "value": "N", "passed": False}),
+        ({"match": {"value": "P"}}, [], {"name": "match", "value": "P", "passed": None}),
+        ({"acc": {"value": 1}}, [], {"name": "acc", "value": 1, "passed": True}),
+        ({"acc": {"value": 0.0}}, [], {"name": "acc", "value": 0.0, "passed": False}),
+        ({"acc": {"value": 0.73}}, [], {"name": "acc", "value": 0.73, "passed": None}),
+        ({"ok": {"value": True}}, [], {"name": "ok", "value": True, "passed": True}),
+        ({"verdict": {"value": "APPROVE"}}, [], {"name": "verdict", "value": "APPROVE", "passed": None}),
+        # the first declared scorer wins over the alphabet; one that did not score is skipped
+        (
+            {"a": {"value": "I"}, "b": {"value": "C"}},
+            ["missing", "b", "a"],
+            {"name": "b", "value": "C", "passed": True},
+        ),
+        # dict and list values, NaN and missing values are not a headline score
+        (
+            {
+                "a": {"value": {"x": 1}},
+                "b": {"value": float("nan")},
+                "c": {"answer": "4"},
+                "d": {"value": [1]},
+            },
+            [],
+            None,
+        ),
+        (
+            {"a": {"value": {"x": 1}}, "z": {"value": "yes"}},
+            [],
+            {"name": "z", "value": "yes", "passed": True},
+        ),
+    ],
+)
+def test_primary_score(scores: dict, scorers: list, expected: dict | None):
+    sample = Sample(scores=scores, facets={"scorers": scorers} if scorers else {})
+    assert primary_score(sample) == expected
+
+
+def test_graded_scorers_and_their_ones_and_zeros():
+    # a scorer that gives 0.5 or 7 anywhere in the run is on a scale: its 1 and 0 are grades, not pass and fail
+    graded = graded_scorers(
+        [
+            {"rubric": {"value": 7}, "acc": {"value": 1}, "match": {"value": "P"}},
+            {"rubric": {"value": 1}, "acc": {"value": 0}, "f1": 0.5, "ok": {"value": True}},
+            None,
+        ]
+    )
+    assert graded == {"rubric", "f1"}
+    assert primary_score(Sample(scores={"rubric": {"value": 1}}, facets={}), graded) == {
+        "name": "rubric",
+        "value": 1,
+        "passed": None,
+    }
+    assert primary_score(Sample(scores={"rubric": {"value": 0}}, facets={}), graded)["passed"] is None
+    # letters, words and booleans pass or fail whatever else the scorer gave
+    assert primary_score(Sample(scores={"rubric": {"value": "C"}}, facets={}), graded)["passed"] is True
+    assert primary_score(Sample(scores={"rubric": {"value": False}}, facets={}), graded)["passed"] is False
+    assert primary_score(Sample(scores={"acc": {"value": 1}}, facets={}), graded)["passed"] is True
+
+
+def test_primary_score_cuts_long_text():
+    score = primary_score(Sample(scores={"judge": {"value": "x" * 200}}, facets={}))
+    assert score is not None and len(score["value"]) == SCORE_TEXT and score["value"].endswith("…")
+    assert score["passed"] is None
 
 
 def test_pin_and_unpin(world: World):
@@ -585,8 +658,20 @@ def test_interventions_list(world: World):
     assert not any(i["replayed"] for i in body["items"])
     row = body["items"][0]
     assert row["run_slug"] == world.report  # newest run first
-    for key in ("run_slug", "sample_id", "scenario", "condition", "epoch", "off_seat", "op", "branch_key"):
+    for key in (
+        "run_slug",
+        "run_name",
+        "sample_id",
+        "scenario",
+        "condition",
+        "epoch",
+        "off_seat",
+        "op",
+        "branch_key",
+    ):
         assert key in row
+    # each row names its run as the run page does (null for a run without a name)
+    assert {i["run_name"] for i in mock["items"]} == {get(world.vera, f"/api/runs/{world.mock}")["name"]}
     sample = get(world.vera, f"/api/samples/{row['sample_id']}")
     assert (sample["scenario"], sample["condition"], sample["epoch"]) == (
         row["scenario"],
@@ -640,7 +725,8 @@ def test_search(world: World):
     assert all("ship" in h["message"]["content"].lower() for h in hits)
     hit = hits[0]
     assert set(hit) == {
-        "message", "project", "run_slug", "sample_id", "scenario", "condition", "epoch", "branch_key", "headline",
+        "message", "project", "run_slug", "run_name", "sample_id", "scenario", "condition", "epoch", "branch_key",
+        "headline",
     }  # fmt: skip
     assert "\x01" in hit["headline"] and "\x02" in hit["headline"]
     assert {world.rollback, world.report} <= {h["run_slug"] for h in hits}

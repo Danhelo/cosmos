@@ -1,33 +1,39 @@
 import { useState } from "react";
-import { Link } from "react-router-dom";
-import type { HealthLevel, RunDetail, SampleSummary } from "../../api";
+import type { RunDetail, SampleSummary } from "../../api";
 import { HealthBadge, HealthBar, HealthIcon, revealOnPage } from "../../components/Health";
 import { ScopedLink } from "../../components/ScopedLink";
+import { ButtonLink, PHONE_QUERY, useMediaQuery } from "../../components/ui";
 import { useShare } from "../../hooks";
 import { plural } from "../../lib/format";
-import { flagInfo, LEVELS, orderFlags, severityLevel } from "../../lib/health";
+import { flagInfo, LEVELS, orderFlags, queueHref, severityLevel } from "../../lib/health";
 
-/** Sample chips shown per flag before “N more”. */
+/** Sample chips shown per flag before “N more” (fewer on phones, where each takes a line). */
 const SHOWN = 6;
+const SHOWN_PHONE = 2;
 
 /** A sample in a few words: its cell and epoch, or (Inspect runs) its id. */
 export function sampleLabel(s: SampleSummary, generic: boolean): string {
   return generic ? `${s.sample_id}${s.epoch > 1 ? ` · e${s.epoch}` : ""}` : `${s.scenario} / ${s.condition} · e${s.epoch}`;
 }
 
+/** The samples that raised a flag, each opening in its level's queue (the sample page steps through it). */
 function FlagSamples({ samples, generic }: { samples: SampleSummary[]; generic: boolean }) {
   const [all, setAll] = useState(false);
-  const shown = all ? samples : samples.slice(0, SHOWN);
+  const limit = useMediaQuery(PHONE_QUERY) ? SHOWN_PHONE : SHOWN;
+  const shown = all ? samples : samples.slice(0, limit);
   return (
     <span className="flag-samples">
-      {shown.map((s) => (
-        <ScopedLink key={s.id} to={`/samples/${s.id}`} className={`flag-sample health-${s.health?.level ?? "clean"}`} title={`${s.scenario} / ${s.condition}: ${s.sample_id} epoch ${s.epoch}`}>
-          {sampleLabel(s, generic)}
-        </ScopedLink>
-      ))}
-      {samples.length > SHOWN ? (
-        <button type="button" className="link-button small" onClick={() => setAll(!all)} aria-expanded={all}>
-          {all ? "fewer" : `${samples.length - SHOWN} more`}
+      {shown.map((s) => {
+        const level = s.health?.level ?? "clean";
+        return (
+          <ScopedLink key={s.id} to={queueHref(s.id, level)} className={`flag-sample health-${level}`} title={`${s.scenario} / ${s.condition}: ${s.sample_id} epoch ${s.epoch} (${level})`}>
+            {sampleLabel(s, generic)}
+          </ScopedLink>
+        );
+      })}
+      {samples.length > limit ? (
+        <button type="button" className="link-button small flag-more" onClick={() => setAll(!all)} aria-expanded={all}>
+          {all ? "fewer" : `${samples.length - limit} more`}
         </button>
       ) : null}
     </span>
@@ -35,9 +41,10 @@ function FlagSamples({ samples, generic }: { samples: SampleSummary[]; generic: 
 }
 
 /**
- * The run's health: its level, how many samples are at each level, and every flag that counts with the
- * samples that raised it (run-level parse warnings link to the warnings above). A shared page shows the
- * same without the comparison and the rules: the baseline is another run, which the link does not reach.
+ * The run's health: its level, how many samples are at each level (a bar across the panel), and every flag
+ * that counts with the samples that raised it (run-level parse warnings link to the warnings above). A shared
+ * page shows the same without the comparison and the rules: the baseline is another run, which the link does
+ * not reach.
  */
 export function HealthPanel({ run, compareHref, rulesHref }: { run: RunDetail; compareHref: string; rulesHref: string }) {
   const shared = useShare() !== null;
@@ -51,33 +58,31 @@ export function HealthPanel({ run, compareHref, rulesHref }: { run: RunDetail; c
   const flagged = (name: string) => run.samples.filter((s) => (s.health?.flags[name] ?? 0) > 0);
   const clean = !flags.length && !warningSeverity;
   return (
-    <section className={`panel health-panel health-panel-${health.level}`} aria-labelledby="health-heading">
+    <section id="health" className={`panel health-panel health-panel-${health.level}`} aria-labelledby="health-heading">
       <div className="health-head">
-        <div className="health-head-main">
-          <h2 id="health-heading" className="health-title">
-            Health <HealthBadge level={health.level} large />
-          </h2>
-          <p className="health-line">
-            <strong>{plural(total, "sample")}</strong>
-            {LEVELS.map((level) => (
-              <span key={level} className={`health-line-part ${health.samples[level] ? `health-count-${level}` : "muted"}`}>
-                {health.samples[level]} {level}
-              </span>
-            ))}
-          </p>
-          <HealthBar counts={health.samples} wide />
-        </div>
+        <h2 id="health-heading" className="health-title">
+          Health <HealthBadge level={health.level} large />
+        </h2>
+        <p className="health-line num">
+          <span className="health-total">{plural(total, "sample")}</span>
+          {LEVELS.map((level) => (
+            <span key={level} className={`health-line-part ${health.samples[level] ? `health-count-${level}` : "health-count-zero"}`}>
+              {health.samples[level]} {level}
+            </span>
+          ))}
+        </p>
         {shared ? null : (
           <div className="health-actions">
-            <Link className="btn btn-small" to={compareHref}>
+            <ButtonLink size="sm" to={compareHref}>
               Compare with baseline
-            </Link>
-            <Link className="btn btn-ghost btn-small" to={rulesHref}>
+            </ButtonLink>
+            <ButtonLink size="sm" variant="ghost" to={rulesHref}>
               Rules
-            </Link>
+            </ButtonLink>
           </div>
         )}
       </div>
+      <HealthBar counts={health.samples} wide />
       {clean ? (
         <p className="health-allclear small">
           <HealthIcon level="clean" /> No health flags: no errors, limits, incomplete scores or parse warnings
@@ -95,7 +100,7 @@ export function HealthPanel({ run, compareHref, rulesHref }: { run: RunDetail; c
                   <span className="flag-label">{info.label}</span>
                   <span className={`flag-severity health-count-${level}`}>{level}</span>
                 </span>
-                <span className="flag-count">{plural(count, "sample")}</span>
+                <span className="flag-count num">{plural(count, "sample")}</span>
                 <FlagSamples samples={flagged(name)} generic={generic} />
               </li>
             );
@@ -109,7 +114,7 @@ export function HealthPanel({ run, compareHref, rulesHref }: { run: RunDetail; c
               </span>
               <span className="flag-count">run level</span>
               <span className="flag-samples">
-                <a href="#run-warnings" onClick={(e) => revealOnPage(e, "run-warnings")}>
+                <a href="#run-warnings" className="flag-sample" onClick={(e) => revealOnPage(e, "run-warnings")}>
                   {plural(health.warnings, "warning")}
                 </a>
               </span>
@@ -123,23 +128,5 @@ export function HealthPanel({ run, compareHref, rulesHref }: { run: RunDetail; c
         </p>
       ) : null}
     </section>
-  );
-}
-
-/** The grid filter: every sample, or one level. */
-export function HealthFilter({ value, counts, onChange }: { value: HealthLevel | null; counts: Record<HealthLevel, number>; onChange: (level: HealthLevel | null) => void }) {
-  return (
-    <span className="segmented health-filter" role="group" aria-label="Show samples">
-      <button type="button" className={value === null ? "active" : ""} aria-pressed={value === null} onClick={() => onChange(null)}>
-        All
-      </button>
-      {LEVELS.map((level) => (
-        <button key={level} type="button" className={value === level ? "active" : ""} aria-pressed={value === level} onClick={() => onChange(value === level ? null : level)} disabled={!counts[level] && value !== level}>
-          <HealthIcon level={level} />
-          <span className="seg-word">{level}</span>
-          <span className="seg-count">{counts[level]}</span>
-        </button>
-      ))}
-    </span>
   );
 }

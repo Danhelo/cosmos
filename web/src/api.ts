@@ -373,6 +373,10 @@ export interface CompareRow {
   scenario: string;
   condition: string;
   cells: CompareCell[];
+  /** The two samples "Compare transcripts" opens for the cell: the first head sample (by epoch, then sample id)
+   * whose sample id and epoch the base's cell also has, else the first of each side. null without a baseline
+   * or when one side has no sample in the cell. */
+  pair: { base: number; head: number } | null;
 }
 
 export interface Regression {
@@ -489,6 +493,14 @@ export interface RunFile {
   size: number;
 }
 
+/** A sample's headline score on the run grid: the first declared scorer that scored it (else the first by
+ * name). `passed` is true for full credit, false for none (C, I/N, 1, 0, yes/no, booleans), null otherwise. */
+export interface SampleScore {
+  name: string;
+  value: string | number | boolean;
+  passed: boolean | null;
+}
+
 export interface SampleSummary {
   id: number;
   scenario: string;
@@ -506,6 +518,8 @@ export interface SampleSummary {
   limit_hit?: LimitHit | null;
   /** Null while the run's health has not been computed. */
   health?: SampleHealthSummary | null;
+  /** Null when no scorer gave the sample a plain value. */
+  score?: SampleScore | null;
 }
 
 /** RunSummary with `samples` (a count there) replaced by the sample list. */
@@ -742,6 +756,8 @@ export interface Reproduce {
 export interface AuditRow extends Intervention {
   project: string;
   run_slug: string;
+  /** null for a run without a name. */
+  run_name: string | null;
   sample_id: number;
   scenario: string;
   condition: string;
@@ -757,6 +773,8 @@ export interface SearchHit {
   message: Message;
   project: string;
   run_slug: string;
+  /** null for a run without a name. */
+  run_name: string | null;
   sample_id: number;
   scenario: string;
   condition: string;
@@ -1066,7 +1084,8 @@ export interface AdminStats {
   warn_pct?: number;
   refuse_pct?: number;
   projected_months_to_warn: number | null;
-  per_run: { slug: string; project?: string; bytes: number }[];
+  /** The largest runs; `name` is null for a run without one. */
+  per_run: { slug: string; name: string | null; project?: string; bytes: number }[];
   per_project?: ProjectUsage[];
 }
 
@@ -1282,7 +1301,8 @@ export interface SearchQuery {
   run?: string | null;
   scenario?: string | null;
   condition?: string | null;
-  author?: "agent" | "auditor-as" | "auditor" | null;
+  /** `agents-and-auditor`: any of the other three, i.e. no system, user or tool message (the search page's default). */
+  author?: "agent" | "auditor-as" | "auditor" | "agents-and-auditor" | null;
   agent?: string | null;
   kind?: "chat" | "channel" | null;
   op?: string | null;

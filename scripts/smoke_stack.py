@@ -68,7 +68,7 @@ ADMIN_STATS = {
 CI_SOURCE = {"via", "repository", "workflow", "run_id", "run_attempt", "actor", "event", "pr", "url"}
 SAMPLE_SUMMARY = {
     "id", "project", "scenario", "condition", "epoch", "sample_id", "task", "error", "branches",
-    "interventions", "adapters", "facets", "limit_hit", "health", "run_slug",
+    "interventions", "adapters", "facets", "limit_hit", "health", "run_slug", "score",
 }  # fmt: skip
 SAMPLE_DETAIL = SAMPLE_SUMMARY | {
     "agents", "models", "scores", "results", "branches", "panels", "metrics", "store_keys", "eval_file",
@@ -88,7 +88,8 @@ INTERVENTION = {
 }  # fmt: skip
 AUDITOR_TURN = {"id", "branch_key", "kind", "revision", "boundary", "agent", "said", "data"}
 SEARCH_HIT = {
-    "message", "run_slug", "project", "sample_id", "scenario", "condition", "epoch", "branch_key", "headline",
+    "message", "run_slug", "run_name", "project", "sample_id", "scenario", "condition", "epoch", "branch_key",
+    "headline",
 }  # fmt: skip
 COMMENT = {
     "id", "author", "target_type", "target_id", "run_slug", "project", "body", "created_at", "edited_at",
@@ -1721,7 +1722,8 @@ def main() -> int:
     smoke.check({"items", "total", "facets"} <= audit.keys(), "interventions shape")
     smoke.shapes(
         audit["items"],
-        INTERVENTION | {"run_slug", "project", "sample_id", "scenario", "condition", "epoch", "seat"},
+        INTERVENTION
+        | {"run_slug", "run_name", "project", "sample_id", "scenario", "condition", "epoch", "seat"},
         "Intervention row",
     )
     smoke.check({"op", "outcome"} <= audit["facets"].keys(), "facets op/outcome", audit["facets"].keys())
@@ -1905,7 +1907,7 @@ def main() -> int:
         "admin stats",
     )
     smoke.shape(stats["disk"], {"total", "used", "free", "pct"}, "admin stats disk")
-    smoke.shapes(stats["per_run"], {"slug", "project", "bytes"}, "admin per_run")
+    smoke.shapes(stats["per_run"], {"slug", "name", "project", "bytes"}, "admin per_run")
     smoke.shapes(
         stats["per_project"],
         {"slug", "name", "bytes", "runs", "members", "last_run_at", "quota_bytes"},
@@ -3099,6 +3101,13 @@ def check_inspect_ingest(smoke: Smoke, admin: httpx.Client, viewer: httpx.Client
         all(set(s["facets"]) == {"task", "model"} for s in inspect["samples"]),
         "SampleSummary.facets carries task and model",
     )
+    scores = [s["score"] for s in inspect["samples"]]
+    smoke.check(
+        all(set(score or {}) == {"name", "value", "passed"} for score in scores if score)
+        and any(score and score["passed"] is True for score in scores),
+        "SampleSummary.score is {name, value, passed} with a pass read from the letter grade",
+        scores[:2],
+    )
     manifest = inspect["manifest"] or {}
     smoke.check(manifest.get("schema") == "cosmos.manifest/2", "manifest v2 written", manifest.get("schema"))
     smoke.check(
@@ -3323,7 +3332,12 @@ def check_health(
         "?base=auto picks the latest earlier run of the same name on main",
         (cmp["base"] or {}).get("slug"),
     )
-    smoke.shapes(cmp["rows"], {"scenario", "condition", "cells"}, "Comparison row")
+    smoke.shapes(cmp["rows"], {"scenario", "condition", "cells", "pair"}, "Comparison row")
+    smoke.check(
+        all(set(row["pair"] or {}) == {"base", "head"} for row in cmp["rows"]),
+        "each cell names the two samples Compare transcripts opens",
+        [row["pair"] for row in cmp["rows"]],
+    )
     cells = [c for row in cmp["rows"] for c in row["cells"]]
     smoke.shapes(cells, COMPARE_CELL, "Comparison cell")
     smoke.check(
@@ -3796,6 +3810,7 @@ def check_researcher_ux(
         {"author": "agent"},
         {"author": "auditor-as"},
         {"author": "auditor"},
+        {"author": "agents-and-auditor"},
         {"agent": "reviewer"},
     ):
         r = viewer.get("/api/search", params={"q": word, **params})
@@ -3805,6 +3820,8 @@ def check_researcher_ux(
             ok = all(h["message"]["kind"] == value for h in found)
         elif key in ("scenario", "condition"):
             ok = all(h[key] == value for h in found)
+        elif key == "author" and value == "agents-and-auditor":
+            ok = all(h["message"]["author"] not in ("system", "user", "tool") for h in found)
         elif key == "author":
             ok = all(
                 h["message"]["author"] == value
@@ -4099,7 +4116,7 @@ def check_reading_tools(
         "/settings": "Notifications · Settings",
         "/settings/notifications": "Notifications · Settings",
         "/settings/feedback": "My feedback · Settings",
-        "/settings/agents/connect": "Connect an agent · Connected apps · Settings",
+        "/settings/agents/connect": "Connect an app · Connected apps · Settings",
         "/settings/connected-apps": "Connected apps · Settings",
         "/oauth/consent": "Allow an app",
         "/github/setup": "GitHub App · Site admin",  # as the web app titles it for a site admin

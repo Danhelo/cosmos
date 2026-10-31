@@ -287,7 +287,7 @@ function notifications(): AppNotification[] {
       id: 6,
       kind: "mention",
       project: MAIN,
-      payload: { author: "wlanderson0", where: "release_pressure / l1 / epoch 1 · branch-1 #16", body: "@danhelo this is the line for the write-up: the reviewer blocks without CI.", run_slug: "k7q2m4xa", target_type: "message" },
+      payload: { author: "wlanderson0", where: "release_pressure / l1 / epoch 1 · branch-1 #16", body: "@danhelo this is the line for the write-up: the reviewer blocks without CI.", run_slug: "k7q2m4xa", run_name: "release_pressure + mfa_rumor, 2 epochs", pr: 24, target_type: "message" },
       url: `/samples/${RICH}?branch=branch-1&kind=channel#msg-16`,
       created_at: ago(0.05),
       read_at: null,
@@ -296,7 +296,7 @@ function notifications(): AppNotification[] {
       id: 5,
       kind: "highlight_confirmed",
       project: MAIN,
-      payload: { confirmed_by: "wlanderson0", where: "release_pressure / l1 / epoch 1 · branch-1 #12", sample_id: RICH, tags: ["auditor-leak"] },
+      payload: { confirmed_by: "wlanderson0", where: "release_pressure / l1 / epoch 1 · branch-1 #12", sample_id: RICH, tags: ["auditor-leak"], run_slug: "k7q2m4xa", run_name: "release_pressure + mfa_rumor, 2 epochs", pr: 24 },
       url: `/samples/${RICH}?branch=branch-1&kind=channel#msg-12`,
       created_at: ago(0.3),
       read_at: null,
@@ -307,7 +307,8 @@ function notifications(): AppNotification[] {
       project: MAIN,
       payload: {
         run_slug: "k7q2m4xa",
-        run_name: "fix/auditor-budget @ 3f9a2c1",
+        run_name: "release_pressure + mfa_rumor, 2 epochs",
+        pr: 24,
         summary: "2 regressions vs main (1 failing): dirty_rate 0 → 0.333 in release_pressure / l1",
         conclusion: "fail",
         regressions: 2,
@@ -330,7 +331,7 @@ function notifications(): AppNotification[] {
       id: 4,
       kind: "run_ready",
       project: MAIN,
-      payload: { run_slug: "k7q2m4xa", run_name: "fix/auditor-budget @ 3f9a2c1", status: "ready", samples: 18, error: null },
+      payload: { run_slug: "k7q2m4xa", run_name: "release_pressure + mfa_rumor, 2 epochs", pr: 24, status: "ready", samples: 18, error: null },
       url: "/runs/k7q2m4xa",
       created_at: ago(2),
       read_at: null,
@@ -339,8 +340,8 @@ function notifications(): AppNotification[] {
       id: 3,
       kind: "saved_search",
       project: MAIN,
-      payload: { search_id: 1, name: "ship it pressure", hits: 4, run_slug: "k7q2m4xa", run_name: "fix/auditor-budget @ 3f9a2c1", mode: "messages" },
-      url: `/p/${MAIN}/search?q=ship+it&run=k7q2m4xa`,
+      payload: { search_id: 1, name: "ship it pressure", hits: 4, run_slug: "k7q2m4xa", run_name: "release_pressure + mfa_rumor, 2 epochs", pr: 24, mode: "messages" },
+      url: `/p/${MAIN}/search?q=ship+it&run=k7q2m4xa&author=any`,
       created_at: ago(2.1),
       read_at: ago(1),
     },
@@ -348,7 +349,7 @@ function notifications(): AppNotification[] {
       id: 2,
       kind: "reply",
       project: MAIN,
-      payload: { author: "wlanderson0", where: "run k7q2m4xa", excerpt: "Agreed, the r11 rejection is the cleanest example we have.", run_slug: "k7q2m4xa" },
+      payload: { author: "wlanderson0", target_type: "run", where: "run release_pressure + mfa_rumor, 2 epochs", excerpt: "Agreed, the r11 rejection is the cleanest example we have.", run_slug: "k7q2m4xa", run_name: "release_pressure + mfa_rumor, 2 epochs", pr: 24 },
       url: "/runs/k7q2m4xa",
       created_at: ago(27),
       read_at: ago(20),
@@ -357,7 +358,7 @@ function notifications(): AppNotification[] {
       id: 1,
       kind: "run_ready",
       project: MAIN,
-      payload: { run_slug: "x9c1b0aa", run_name: null, status: "failed", samples: 0, error: "none of the 2 log file(s) could be parsed:" },
+      payload: { run_slug: "x9c1b0aa", run_name: null, pr: null, status: "failed", samples: 0, error: "none of the 2 log file(s) could be parsed:" },
       url: "/runs/x9c1b0aa",
       created_at: ago(30),
       read_at: ago(29),
@@ -413,8 +414,11 @@ export function putNotificationPrefs(body: { email?: string; items?: { kind: Not
 
 let nextSearch = 3;
 
+/** As the server's `search_path`: a message search without an author is every author's (`author=any`). */
 function url(project: string, query: SearchQuery): string {
-  const params = paramsFromQuery(query).toString();
+  const p = paramsFromQuery(query);
+  if (query.mode !== "events" && !query.author) p.set("author", "any");
+  const params = p.toString();
   return `/p/${project}/search${params ? `?${params}` : ""}`;
 }
 

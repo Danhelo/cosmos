@@ -18,7 +18,9 @@ from cosmos.api.shapes import (
     MAX_LIMIT,
     branch_counts,
     get_run,
+    graded_scorers,
     intervention_counts,
+    run_graded_scorers,
     run_summary,
     sample_summary,
 )
@@ -327,12 +329,15 @@ def run_detail(slug: str, caller: CallerDep, db: DbSession, settings: SettingsDe
     ).all()
     ids = [s.id for s in samples]
     branches, interventions = branch_counts(db, ids), intervention_counts(db, ids)
+    graded = graded_scorers(s.scores for s in samples)
     summary = run.summary or {}
     return {
         **run_summaries(db, [run], settings)[0],
         "manifest": run.manifest,
         "files": [{"path": path, "kind": kind, "size": size} for path, kind, size in files],
-        "samples": [sample_summary(s, run, branches.get(s.id, 0), interventions.get(s.id)) for s in samples],
+        "samples": [
+            sample_summary(s, run, branches.get(s.id, 0), interventions.get(s.id), graded) for s in samples
+        ],
         "error": run.error,
         "warnings": summary.get("warnings", []),
         "reindex_error": summary.get("reindex_error"),
@@ -373,8 +378,11 @@ def run_samples(
     ).all()
     ids = [s.id for s in samples]
     branches, interventions = branch_counts(db, ids), intervention_counts(db, ids)
+    graded = run_graded_scorers(db, run.id)
     return {
-        "items": [sample_summary(s, run, branches.get(s.id, 0), interventions.get(s.id)) for s in samples],
+        "items": [
+            sample_summary(s, run, branches.get(s.id, 0), interventions.get(s.id), graded) for s in samples
+        ],
         "total": total,
     }
 
@@ -400,12 +408,44 @@ def compare_run(
         # a share link reaches one run: the baseline is another, so the comparison is not shared
         raise HTTPException(404, "run not found")
     head_summary, *base_summary = run_summaries(db, [head, *([baseline] if baseline else [])], settings)
+    pairs = transcript_pairs(db, head, baseline)
     return {
         "head": head_summary,
         "base": base_summary[0] if base_summary else None,
         "auto": base == "auto",
         **result,
+        "rows": [{**row, "pair": pairs.get((row["scenario"], row["condition"]))} for row in result["rows"]],
     }
+
+
+def transcript_pairs(db: Session, head: Run, base: Run | None) -> dict[tuple[str, str], dict[str, int]]:
+    """The two samples of each (scenario, condition) that the compare page's "Compare transcripts" opens:
+    the first head sample (by epoch, then sample id) whose sample id and epoch the base's cell also has, else
+    the first sample on each side. A cell that one side lacks has no pair, and nothing has one without a base.
+    """
+    if base is None:
+        return {}
+    rows = db.execute(
+        select(Sample.run_id, Sample.id, Sample.scenario, Sample.condition, Sample.epoch, Sample.sample_id)
+        .where(Sample.run_id.in_((head.id, base.id)))
+        .order_by(Sample.scenario, Sample.condition, Sample.epoch, Sample.sample_id, Sample.id)
+    ).all()
+    heads: dict[tuple[str, str], list[tuple[tuple[int, str], int]]] = {}
+    bases: dict[tuple[str, str], dict[tuple[int, str], int]] = {}
+    for run_id, sample, scenario, condition, epoch, sample_id in rows:
+        if run_id == head.id:
+            heads.setdefault((scenario, condition), []).append(((epoch, sample_id), sample))
+        else:
+            bases.setdefault((scenario, condition), {}).setdefault((epoch, sample_id), sample)
+    pairs = {}
+    for cell, samples in heads.items():
+        theirs = bases.get(cell)
+        if not theirs:
+            continue
+        both = next(((theirs[key], sample) for key, sample in samples if key in theirs), None)
+        base_id, head_id = both or (next(iter(theirs.values())), samples[0][1])
+        pairs[cell] = {"base": base_id, "head": head_id}
+    return pairs
 
 
 def _set_pinned(slug: str, pinned: bool, caller: CallerDep, db: DbSession, settings: SettingsDep) -> dict:

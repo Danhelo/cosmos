@@ -1,10 +1,10 @@
 import { useState, type FormEvent } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { api, type ProjectRequest } from "../api";
 import { Feedback, useAction } from "../components/Forms";
 import { ProjectAvatar, RequestStatusBadge } from "../components/Projects";
 import { Async, Loading } from "../components/States";
-import { ButtonLink, PageHeader } from "../components/ui";
+import { Button, ButtonLink, PageHeader } from "../components/ui";
 import { useAsync, useDocumentTitle, useMe, useReloadMe, type AsyncState } from "../hooks";
 import { formatDate, plural, timeAgo } from "../lib/format";
 import { MAX_LINK_REPOS, readPrefill } from "../lib/github";
@@ -41,9 +41,9 @@ function RequestItem({ request }: { request: ProjectRequest }) {
         <p className="small muted">A site admin reviews it. Its status shows here.</p>
       )}
       {request.project ? (
-        <Link to={projectPath(request.project)} className="btn btn-small">
+        <ButtonLink to={projectPath(request.project)} size="sm">
           Open {request.name}
-        </Link>
+        </ButtonLink>
       ) : null}
     </li>
   );
@@ -247,9 +247,9 @@ export function RequestProjectPage() {
             ) : null}
           </fieldset>
           <div className="form-actions">
-            <button type="submit" className="btn btn-primary" disabled={submit.busy}>
+            <Button type="submit" variant="primary" loading={submit.busy}>
               {submit.busy ? "Sending…" : direct || mode === "open" ? "Create project" : "Send request"}
-            </button>
+            </Button>
             <Feedback error={submit.error} done={submit.done} />
           </div>
         </form>
