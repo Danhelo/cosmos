@@ -12,46 +12,23 @@
 //   2px focus outline on a button, link, tab, FilterChip and menu item, the touch heights under
 //   (hover: none) (buttons, chips, segments, facets and the saved searches' icon buttons), the overflow menu
 //   from the keyboard (Enter opens it on its first item, ArrowDown moves on, Esc returns to the button,
-//   ArrowUp opens it on its last item), the toasts (three at most, the dropped one's timer cleared), and
-//   contrast.cjs's audit with zero failures. It saves kit-<config>.png. Without a mock build these are
+//   ArrowUp opens it on its last item), the toasts (three at most, the dropped one's timer cleared, the clock
+//   stopped under the pointer, a failure as one role=alert toast with its icon, inside an open dialog on top
+//   of it and, on a phone, off the sheet's buttons, back on the page when it closes), the section nav's phone
+//   select (current item, counts) and alert count, PageHeader's actions on the title's row (a row of their
+//   own on phones), a table in a flush panel edge to edge, and contrast.cjs's audit with zero failures on the
+//   page, in every dialog and on the toasts. It saves kit-<config>.png. Without a mock build these are
 //   skipped, with a note.
+//
+// Without a server: `node scripts/browser_checks/kit.cjs [--dist web/dist-mock] [--out DIR] [--configs ...]`
+// runs the gallery checks alone and exits 1 on a problem.
 "use strict";
 
-const fs = require("node:fs");
-const http = require("node:http");
 const path = require("node:path");
 const { audit, lines } = require("./contrast.cjs");
+const { mockDist, serve } = require("./mock.cjs");
 
-const REPO = path.resolve(__dirname, "..", "..");
-const TYPES = {
-  ".html": "text/html",
-  ".js": "text/javascript",
-  ".css": "text/css",
-  ".svg": "image/svg+xml",
-  ".png": "image/png",
-  ".json": "application/json",
-  ".woff2": "font/woff2",
-  ".txt": "text/plain",
-};
 const READY = "main .devkit-icons li";
-
-function mockDist() {
-  const dir = path.resolve(process.env.KIT_DIST || path.join(REPO, "web", "dist-mock"));
-  return fs.existsSync(path.join(dir, "index.html")) ? dir : null;
-}
-
-/** Serves `dist` on a free loopback port, every unknown path answered with index.html (the SPA). */
-function serve(dist) {
-  const server = http.createServer((req, res) => {
-    let file = path.join(dist, decodeURIComponent(req.url.split("?")[0]));
-    if (!file.startsWith(dist + path.sep) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) {
-      file = path.join(dist, "index.html");
-    }
-    res.writeHead(200, { "content-type": TYPES[path.extname(file)] || "application/octet-stream" });
-    fs.createReadStream(file).pipe(res);
-  });
-  return new Promise((resolve) => server.listen(0, "127.0.0.1", () => resolve(server)));
-}
 
 /**
  * @param {import("playwright").Page} page signed in, on the configuration's viewport and colour scheme
@@ -153,6 +130,37 @@ async function gallery(context, origin, cfg, ctx, problem) {
     select: getComputedStyle(document.querySelector(".section-nav-select")).display,
   }));
   check(phone ? nav.list === "none" && nav.select !== "none" : nav.list !== "none" && nav.select === "none", `the section nav shows one form: ${JSON.stringify(nav)}`);
+  // the phone select names the current item and shows the counts; an alert count is the solid one
+  const select = await page.evaluate(() => {
+    const el = document.querySelector("main .section-nav-select");
+    return {
+      value: el?.value,
+      counted: [...(el?.options ?? [])].find((o) => o.value === "/admin/projects")?.textContent ?? "",
+      alert: !!document.querySelector("main .section-nav a[href='/admin/projects'] .facet-count-action"),
+    };
+  });
+  check(select.value === "/dev/kit" && /\(3\)$/.test(select.counted) && select.alert, `the section nav's select and counts: ${JSON.stringify(select)}`);
+  // PageHeader: the actions on the title's row (wide), or on a row of their own from the left edge (phones)
+  const head = await page.evaluate(() => {
+    const box = (sel) => document.querySelector(sel)?.getBoundingClientRect();
+    const h1 = box("main .page-head h1");
+    const actions = box("main .page-head .head-actions");
+    return h1 && actions ? { h1: { top: h1.top, bottom: h1.bottom, left: h1.left }, actions: { top: actions.top, bottom: actions.bottom, left: actions.left, right: actions.right } } : null;
+  });
+  // on the title's row: the actions' middle within the title's line
+  const sameRow = head && (head.actions.top + head.actions.bottom) / 2 >= head.h1.top && (head.actions.top + head.actions.bottom) / 2 <= head.h1.bottom;
+  if (phone) check(head && head.actions.top >= head.h1.bottom - 1 && Math.abs(head.actions.left - head.h1.left) < 1, `PageHeader on a phone: the actions start a row of their own under the title (${JSON.stringify(head)})`);
+  else check(sameRow && head.actions.right > cfg.viewport.width - 40, `PageHeader: the actions sit on the title's row, at the right (${JSON.stringify(head)})`);
+  // a table in a flush panel runs edge to edge (no negative margin into padding the panel has not got)
+  const flush = await page.evaluate(() => {
+    const panel = document.querySelector("main .devkit-flush-table");
+    const wrap = panel?.querySelector(".table-wrap");
+    if (!panel || !wrap) return null;
+    const p = panel.getBoundingClientRect();
+    const w = wrap.getBoundingClientRect();
+    return { left: w.left - p.left, right: p.right - w.right };
+  });
+  check(flush && flush.left === 1 && flush.right === 1, `the table in a flush panel: ${JSON.stringify(flush)} from the panel's edges (want its 1px border)`);
   await sideways("/dev/kit");
 
   // touch heights: buttons 40; small buttons, chips, segments, facets and the saved searches' buttons 32
@@ -205,6 +213,8 @@ async function gallery(context, origin, cfg, ctx, problem) {
     check(got.scrim === expected.scrim, `${label}: backdrop ${got.scrim}, not --scrim ${expected.scrim}`);
     if (phone) check(Math.abs(got.w - cfg.viewport.width) < 1 && Math.abs(got.bottom - cfg.viewport.height) < 1, `${label}: not a bottom sheet (${JSON.stringify(got)})`);
     await sideways(`${label} open`);
+    const inside = await audit(page, "dialog[open]");
+    check(inside.length === 0, `${label}: contrast: ${lines(label, inside).slice(0, 4).join("; ")}`);
     await page.keyboard.press("Escape");
     await page.waitForFunction(() => !document.querySelector("dialog[open]"), null, { timeout: 3000 }).catch(() => undefined);
     const back = await page.evaluate(() => {
@@ -303,6 +313,110 @@ async function gallery(context, origin, cfg, ctx, problem) {
   check(toasts.shown === 3, `${toasts.shown} toasts shown, not 3`);
   check(toasts.cleared.includes(toasts.first), "the dropped toast's timer is not cleared");
   await sideways("toasts shown");
+
+  // the pointer on the toasts stops their clocks (wide screens: a phone has no pointer to rest there)
+  if (!phone) {
+    const before = await page.evaluate(() => window.__cleared.length);
+    await page.locator(".toast").first().hover();
+    const stopped = await page.evaluate(() => window.__cleared.length);
+    check(stopped - before >= 3, `hovering the toasts stops their timers (${stopped - before} cleared)`);
+    await page.mouse.move(0, 0);
+  }
+
+  // a failure is announced at once and drawn with its icon; the same note twice is one toast
+  await page.locator("main button:has-text('Failure note')").first().click();
+  await page.locator("main button:has-text('Failure note')").first().click();
+  await page.locator(".toast-danger").first().waitFor({ timeout: 3000 });
+  const danger = await page.evaluate(() => ({ count: document.querySelectorAll(".toast-danger").length, alert: document.querySelector(".toast-danger")?.getAttribute("role"), icon: !!document.querySelector(".toast-danger .toast-icon") }));
+  check(danger.count === 1 && danger.alert === "alert" && danger.icon, `a failure toast: ${JSON.stringify(danger)} (want one, role=alert, with its icon)`);
+  const toastContrast = await audit(page, ".toasts");
+  check(toastContrast.length === 0, `toasts: contrast: ${lines("toasts", toastContrast).slice(0, 4).join("; ")}`);
+
+  // inside a modal dialog the toasts move into it: above the backdrop, on top, clickable; on a phone at the
+  // top of the screen, off the sheet's buttons
+  await page.locator("main button:has-text('Open dialog')").first().click();
+  await page.locator("dialog[open] button:has-text('Copy link')").first().click();
+  await page.locator("dialog[open] .toast").first().waitFor({ timeout: 3000 });
+  const over = await page.evaluate(() => {
+    const dialog = document.querySelector("dialog[open]");
+    const toast = [...dialog.querySelectorAll(".toast")].pop();
+    const t = toast.getBoundingClientRect();
+    const hit = document.elementFromPoint(t.left + t.width / 2, t.top + t.height / 2);
+    const foot = dialog.querySelector(".dialog-foot")?.getBoundingClientRect();
+    return { onTop: !!hit && toast.contains(hit), top: t.top, bottom: t.bottom, dialogTop: dialog.getBoundingClientRect().top, footTop: foot ? foot.top : null };
+  });
+  check(over.onTop, `a toast from inside a dialog is not on top of it (${JSON.stringify(over)})`);
+  if (phone) check(over.bottom <= over.dialogTop || (over.footTop !== null && over.bottom <= over.footTop), `in a bottom sheet the toast covers the sheet's buttons (${JSON.stringify(over)})`);
+  const dialogContrast = await audit(page, "dialog[open] .toasts");
+  check(dialogContrast.length === 0, `toasts in a dialog: contrast: ${lines("toasts", dialogContrast).slice(0, 4).join("; ")}`);
+  await page.keyboard.press("Escape");
+  await page.waitForFunction(() => !document.querySelector("dialog[open]"), null, { timeout: 3000 }).catch(() => undefined);
+  const back = await page.evaluate(() => ({ inBody: !!document.querySelector("body > .toasts"), inDialog: !!document.querySelector("dialog .toasts") }));
+  check(back.inBody && !back.inDialog, `the toasts go back to the page when the dialog closes (${JSON.stringify(back)})`);
+
+  // useConfirm: the kit's ConfirmDialog answers the question, and focus goes back to the button that asked
+  const asker = page.locator("main button:has-text('useConfirm')").first();
+  await asker.click();
+  const ask = page.locator("dialog[open]");
+  await ask.getByRole("button", { name: "Revoke", exact: true }).waitFor({ timeout: 3000 });
+  await ask.getByRole("button", { name: "Cancel", exact: true }).click();
+  await page.locator(".toast", { hasText: "Kept" }).first().waitFor({ timeout: 3000 });
+  const answered = await page.evaluate(() => ({ open: !!document.querySelector("dialog[open]"), focus: document.activeElement?.textContent?.trim() }));
+  check(!answered.open && answered.focus === "useConfirm", `useConfirm: Cancel answers it and focus returns to the button (${JSON.stringify(answered)})`);
+}
+
+const CONFIGS = [
+  { name: "light-1280", viewport: { width: 1280, height: 800 }, colorScheme: "light" },
+  { name: "dark-1280", viewport: { width: 1280, height: 800 }, colorScheme: "dark" },
+  { name: "light-390", viewport: { width: 390, height: 844 }, colorScheme: "light", isMobile: true, hasTouch: true },
+  { name: "dark-390", viewport: { width: 390, height: 844 }, colorScheme: "dark", isMobile: true, hasTouch: true },
+];
+
+async function main(argv) {
+  const arg = (key, fallback) => {
+    const i = argv.indexOf(`--${key}`);
+    return i >= 0 ? argv[i + 1] : fallback;
+  };
+  const dist = mockDist(arg("dist"));
+  if (!dist) throw new Error("no mock build: run `npm run build:mock` in web/, or pass --dist DIR");
+  const out = path.resolve(arg("out", "kit-mock"));
+  require("node:fs").mkdirSync(out, { recursive: true });
+  const names = (arg("configs") || CONFIGS.map((c) => c.name).join(",")).split(",");
+  const { chromium } = require("playwright");
+  const server = await serve(dist);
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  const browser = await chromium.launch();
+  const problems = [];
+  try {
+    for (const cfg of CONFIGS.filter((c) => names.includes(c.name))) {
+      const { name, ...options } = cfg;
+      const context = await browser.newContext(options);
+      try {
+        await gallery(context, origin, cfg, { out, problems }, (msg) => problems.push(`kit.cjs@${name}: ${msg}`));
+      } catch (err) {
+        problems.push(`kit.cjs@${name}: ${err.message.split("\n")[0]}`);
+      } finally {
+        await context.close();
+      }
+      console.log(`kit@${name}: done`);
+    }
+  } finally {
+    await browser.close();
+    await new Promise((resolve) => server.close(resolve));
+  }
+  for (const p of problems) console.log(`  PROBLEM ${p}`);
+  console.log(`${problems.length} problem(s); screenshots in ${out}`);
+  return problems.length ? 1 : 0;
+}
+
+if (require.main === module) {
+  main(process.argv.slice(2)).then(
+    (code) => process.exit(code),
+    (err) => {
+      console.error(err);
+      process.exit(2);
+    },
+  );
 }
 
 module.exports = { run };

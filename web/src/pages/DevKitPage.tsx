@@ -573,28 +573,30 @@ function Kit() {
             </tbody>
           </table>
         </Panel>
-        <Panel title="Dense table" flush>
-          <table className="table table-dense">
-            <thead>
-              <tr>
-                <th>Scenario</th>
-                <th className="num">Samples</th>
-                <th className="num">Dirty</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <td className="mono">release_team</td>
-                <td className="num">12</td>
-                <td className="num">1</td>
-              </tr>
-              <tr>
-                <td className="mono">codename_vote</td>
-                <td className="num">6</td>
-                <td className="num">0</td>
-              </tr>
-            </tbody>
-          </table>
+        <Panel title="Dense table" meta="in a scroll box" flush className="devkit-flush-table">
+          <div className="table-wrap">
+            <table className="table table-dense">
+              <thead>
+                <tr>
+                  <th>Scenario</th>
+                  <th className="num">Samples</th>
+                  <th className="num">Dirty</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td className="mono">release_team</td>
+                  <td className="num">12</td>
+                  <td className="num">1</td>
+                </tr>
+                <tr>
+                  <td className="mono">codename_vote</td>
+                  <td className="num">6</td>
+                  <td className="num">0</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
         </Panel>
         <Card to="/dev/kit">
           <strong>Card</strong> <span className="muted">a whole-card link: hover it</span>

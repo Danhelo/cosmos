@@ -109,10 +109,10 @@
   font-weight: 600;
   color: var(--fg);
 }
-/* a pinned run */
+/* a pinned run: a mark that means something, so text contrast (--accent itself is 3.6:1 in dark) */
 .pin {
   margin-right: var(--s-4);
-  color: var(--accent);
+  color: var(--accent-fg);
   font-size: var(--text-11);
   vertical-align: 1px;
 }
