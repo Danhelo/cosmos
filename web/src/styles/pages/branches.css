@@ -88,10 +88,6 @@
     min-height: var(--h-touch-sm);
   }
 }
-.branch-diff-link {
-  display: block;
-  padding: var(--s-6) 0;
-}
 
 .flow-node .react-flow__handle {
   opacity: 0;
@@ -159,9 +155,76 @@
   max-width: 460px;
   color: var(--fg-2);
 }
+.fork-toggle {
+  margin-left: var(--s-4);
+}
+/* phones: each branch a card, its name, status and Diff with parent on one line, the fork reason under them
+   in two lines */
 @media (max-width: 720px) {
-  .fork-cell {
+  .branch-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+  }
+  .branch-table,
+  .branch-table tbody {
+    display: block;
+  }
+  .branch-table tr {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: var(--s-4) var(--s-8);
+    padding: var(--s-8) var(--s-12);
+    border-bottom: 1px solid var(--border);
+  }
+  .branch-table tbody tr:last-child {
+    border-bottom: 0;
+  }
+  .branch-table td:not(.hide-sm) {
+    display: block;
+    padding: 0;
+    border: 0;
+  }
+  /* the status takes what the line leaves, its reason under it, so Diff with parent stays on the branch's
+     line */
+  .branch-table .branch-cell-status {
+    flex: 1 1 0;
     min-width: 0;
+  }
+  .branch-table .branch-check-cell,
+  .branch-table .branch-actions {
+    width: auto;
+  }
+  .branch-table .branch-actions {
+    margin-left: auto;
+  }
+  /* the branch's name is its Open (.hide-sm sits in the base layer, under the button's display) */
+  .branch-table .branch-open {
+    display: none;
+  }
+  .branch-table .fork-cell {
+    order: 1;
+    flex: 1 1 100%;
+    min-width: 0;
+    max-width: none;
+  }
+  .fork-text:not(.fork-open) {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    overflow: hidden;
+  }
+  .fork-toggle {
+    margin-left: 0;
+  }
+}
+@media (hover: none) {
+  .fork-toggle {
+    min-height: var(--h-touch-sm);
   }
 }
 }

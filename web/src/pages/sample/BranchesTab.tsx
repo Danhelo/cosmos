@@ -73,6 +73,25 @@ function ForkEdge({ id, sourceX, sourceY, targetX, targetY, sourcePosition, targ
 const nodeTypes = { branch: BranchNode };
 const edgeTypes = { fork: ForkEdge };
 
+/** A branch's whole fork reason (the edge's tooltip has it too). On phones it folds to two lines, with a
+ * button to open it when it is long enough to need one. */
+function ForkReason({ text }: { text: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <span className={`fork-text${open ? " fork-open" : ""}`}>{text}</span>
+      {text.length > FORK_FOLD ? (
+        <button type="button" className="link-button show-sm fork-toggle" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+          {open ? "Show less" : "Show all"}
+        </button>
+      ) : null}
+    </>
+  );
+}
+
+/** About two lines of a phone's fork cell. */
+const FORK_FOLD = 80;
+
 export function BranchesTab({ sample }: { sample: SampleDetail }) {
   const navigate = useNavigate();
   // on a shared page, only what the link shows has an Open or a Diff
@@ -174,7 +193,9 @@ export function BranchesTab({ sample }: { sample: SampleDetail }) {
         ))}
       </div>
       <div className="table-wrap">
-        <table className="table">
+        {/* on phones each row is a card: the branch, its status and Diff with parent on one line, the fork
+            reason under them in two lines (Show all opens it) */}
+        <table className="table branch-table">
           <caption className="sr-only">Branches</caption>
           <thead>
             <tr>
@@ -187,13 +208,13 @@ export function BranchesTab({ sample }: { sample: SampleDetail }) {
                 Parent
               </th>
               <th scope="col">Fork</th>
-              <th scope="col" className="num">
+              <th scope="col" className="num hide-sm">
                 Rev
               </th>
               <th scope="col" className="num hide-sm">
                 Msgs
               </th>
-              <th scope="col" className="hide-sm">
+              <th scope="col">
                 <span className="sr-only">Actions</span>
               </th>
             </tr>
@@ -208,31 +229,24 @@ export function BranchesTab({ sample }: { sample: SampleDetail }) {
                       <input type="checkbox" checked={selected.includes(b.key)} onChange={() => toggle(b.key)} aria-label={`Select ${b.key} for diff`} />
                     </label>
                   </td>
-                  <td>
+                  <td className="branch-cell-name">
                     <ScopedLink to={`/samples/${sample.id}?branch=${encodeURIComponent(b.key)}`} className="mono nowrap branch-name-link">
                       {b.key}
                     </ScopedLink>
-                    {/* phones: the row's actions column is off screen; its diff sits under the branch */}
-                    {parentDiff(b) ? (
-                      <div className="show-sm">
-                        <ScopedLink to={parentDiff(b)!} className="small branch-diff-link">
-                          Diff with parent
-                        </ScopedLink>
-                      </div>
-                    ) : null}
                   </td>
-                  <td>
+                  <td className="branch-cell-status">
                     <BranchStatusBadge status={b.status} />
                     {b.reason ? <div className="muted small">{b.reason}</div> : null}
                   </td>
                   <td className="mono small hide-sm">{b.parent ?? "–"}</td>
                   {/* the whole fork reason, as the edge's tooltip has it */}
-                  <td className="small fork-cell">{b.parent ? edgeLabel(b).full : <span className="muted">root</span>}</td>
-                  <td className="num">{b.revisions}</td>
+                  <td className="small fork-cell">{b.parent ? <ForkReason text={edgeLabel(b).full} /> : <span className="muted">root</span>}</td>
+                  <td className="num hide-sm">{b.revisions}</td>
                   <td className="num hide-sm">{b.messages}</td>
-                  <td className="row-actions hide-sm">
+                  <td className="row-actions branch-actions">
+                    {/* phones: the branch's name is its Open */}
                     {inScope(branchHref(sample.id, b.key)) ? (
-                      <ButtonLink variant="ghost" size="sm" to={branchHref(sample.id, b.key)} aria-label={`Open ${b.key}`}>
+                      <ButtonLink variant="ghost" size="sm" to={branchHref(sample.id, b.key)} aria-label={`Open ${b.key}`} className="branch-open">
                         Open
                       </ButtonLink>
                     ) : null}
