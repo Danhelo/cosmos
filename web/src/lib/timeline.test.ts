@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AuditorTurn, Intervention, TimelineEventNode, TimelineSpanNode } from "../api";
-import { barOf, eventCounts, eventLabel, firstMoment, flatLane, offsetLabel, opCounts, RecordIndex, timeRange } from "./timeline";
+import { barOf, eventCounts, eventKind, eventLabel, eventLine, firstMoment, flatLane, foldQuietWakes, offsetLabel, opCounts, RecordIndex, timeRange, wakeFacts } from "./timeline";
 
 const ev = (extra: Partial<TimelineEventNode>): TimelineEventNode => ({ type: "event", event: "info", uuid: null, at: null, ...extra });
 const span = (start: string | null, end: string | null, items: TimelineSpanNode["items"] = []): TimelineSpanNode => ({
@@ -128,5 +128,47 @@ describe("timeline helpers", () => {
     expect(offsetLabel(null, range)).toBeNull();
     expect(offsetLabel("2026-10-20T13:00:01Z", null)).toBeNull();
     expect(offsetLabel("not a time", range)).toBeNull();
+  });
+});
+
+describe("wake rows", () => {
+  const turn = (revision: number, said = "", agent: string | null = "pm"): AuditorTurn =>
+    ({ id: revision, branch_key: "branch-0", kind: "auditor", revision, boundary: "generation", agent, said, data: {} }) as AuditorTurn;
+  const op = (sequence: number, revision: number, outcome = "applied"): Intervention =>
+    ({ id: sequence, branch_key: "branch-0", sequence, op: "rewrite_message", outcome, revision, agents: ["coder"], boundary: "before_activation", replayed: false }) as Intervention;
+  const turns = [turn(1), turn(2), turn(3, "Plant it."), turn(5), turn(6), turn(7)];
+  const ops = [op(0, 4), op(1, 4, "rejected")];
+  const index = new RecordIndex({ "branch-0": { interventions: ops, auditor_turns: turns } });
+  const wake = (revision: number, withOps = false): TimelineSpanNode => ({
+    ...span("a", "b", [
+      ev({ event: "model", model: "m" }),
+      ...(turns.some((t) => t.revision === revision) ? [ev({ record: "orbit_audit_auditor_turn", branch: "branch-0", revision })] : []),
+      ...(withOps ? ops.map((o) => ev({ record: "orbit_audit_intervention", branch: "branch-0", sequence: o.sequence, outcome: o.outcome, revision })) : []),
+    ]),
+    id: `w${revision}`,
+    name: `r${revision}`,
+  });
+
+  it("reads a wake's revision, agent, boundary and ops from its turn, else its first op", () => {
+    expect(wakeFacts(wake(3), index)).toEqual({ revision: 3, agent: "pm", boundary: "generation", ops: [], said: true });
+    const facts = wakeFacts(wake(4, true), index)!;
+    expect([facts.revision, facts.agent, facts.boundary, facts.ops.length]).toEqual([4, "coder", "before_activation", 2]);
+    expect(wakeFacts(span("a", "b", [ev({ event: "model" })]), index)).toBeNull();
+  });
+
+  it("folds runs of two or more quiet wakes, keeping wakes that said or did something", () => {
+    const rows = foldQuietWakes([wake(1), wake(2), wake(3), wake(4, true), wake(5), ev({ event: "model" }), wake(6), wake(7)], index);
+    expect(rows.map((r) => (r.type === "quiet" ? `q${r.revisions.join("-")}` : r.node.type === "span" ? r.node.id : "e"))).toEqual(["q1-2", "w3", "w4", "w5", "e", "q6-7"]);
+  });
+
+  it("names an event's kind and splits its line into words and identifiers", () => {
+    expect(eventKind(ev({ event: "model" }))).toBe("model");
+    expect(eventKind(ev({ event: "tool" }))).toBe("tool");
+    expect(eventKind(ev({ source: "inspect_swarm", summary: "sent on shared_memory" }))).toBe("channel");
+    expect(eventKind(ev({ source: "inspect_swarm", summary: "react-1 stopped" }))).toBe("framework");
+    expect(eventLine(ev({ event: "model", model: "mockllm/swarm", tokens: 1200 }))).toEqual({ text: "model call", code: "mockllm/swarm", extra: "1,200 tokens" });
+    expect(eventLine(ev({ event: "tool", function: "shared_memory" }))).toEqual({ text: "tool call", code: "shared_memory", extra: null });
+    expect(eventLine(ev({ source: "inspect_swarm", summary: "sent on shared_memory" }))).toEqual({ text: "swarm", code: null, extra: "sent on shared_memory" });
+    expect(eventLine(ev({ record: "orbit_audit_branch", id: "branch-1", action: "started" }))).toEqual({ text: "branch started", code: "branch-1", extra: null });
   });
 });

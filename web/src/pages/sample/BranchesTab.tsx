@@ -14,11 +14,13 @@ import {
 import "../../styles/vendor/xyflow.css";
 import { useMemo, useState, type KeyboardEvent } from "react";
 import { useNavigate } from "react-router-dom";
-import { ScopedLink } from "../../components/ScopedLink";
+import { ScopedLink, useInScope } from "../../components/ScopedLink";
 import type { BranchSummary, SampleDetail } from "../../api";
 import { BRANCH_STATUS_LABEL, BranchStatusBadge } from "../../components/Badges";
 import { Empty } from "../../components/States";
+import { Button, ButtonLink } from "../../components/ui";
 import { useMediaQuery } from "../../hooks";
+import { branchHref } from "../../lib/links";
 import { edgeLabel, layoutTree } from "../../lib/tree";
 
 const NODE_W = 210;
@@ -73,6 +75,8 @@ const edgeTypes = { fork: ForkEdge };
 
 export function BranchesTab({ sample }: { sample: SampleDetail }) {
   const navigate = useNavigate();
+  // on a shared page, only what the link shows has an Open or a Diff
+  const inScope = useInScope();
   const [selected, setSelected] = useState<string[]>([]);
   const toggle = (key: string) => setSelected((prev) => (prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key].slice(-2)));
 
@@ -117,8 +121,12 @@ export function BranchesTab({ sample }: { sample: SampleDetail }) {
   if (!branches.length) return <Empty title="No branches recorded for this sample." />;
   const leaves = Math.max(1, ...positions.map((p) => p.slot + 1));
   const depth = Math.max(1, ...positions.map((p) => p.depth + 1));
-  const height = vertical ? Math.min(640, Math.max(240, depth * (NODE_H + GAP_V))) : Math.min(560, Math.max(240, leaves * (NODE_H + GAP_Y) + 80));
+  // the canvas fits the tree: from 160px (one row of branches) to 420px, beyond which fitView scales it down
+  const height = Math.min(420, Math.max(160, vertical ? depth * (NODE_H + GAP_V) : leaves * (NODE_H + GAP_Y) + 48));
   const pair = [...selected].sort((a, b) => (branches.find((x) => x.key === a)?.index ?? 0) - (branches.find((x) => x.key === b)?.index ?? 0));
+  const diffWith = (a: string, b: string) => `/samples/${sample.id}?tab=diff&a=${encodeURIComponent(a)}&b=${encodeURIComponent(b)}`;
+  // a branch against the one it forked from, where that is here and inside what the page may link
+  const parentDiff = (b: BranchSummary) => (b.parent && branches.some((p) => p.key === b.parent) && inScope(diffWith(b.parent, b.key)) ? diffWith(b.parent, b.key) : null);
   const diffHref = pair.length === 2 ? `/samples/${sample.id}?tab=diff&a=${encodeURIComponent(pair[0]!)}&b=${encodeURIComponent(pair[1]!)}` : null;
 
   return (
@@ -128,13 +136,13 @@ export function BranchesTab({ sample }: { sample: SampleDetail }) {
         <span className="push" />
         <span className="small">{selected.length ? `Selected: ${selected.join(", ")}` : null}</span>
         {selected.length ? (
-          <button type="button" className="btn btn-ghost btn-small" onClick={() => setSelected([])}>
+          <Button variant="ghost" size="sm" onClick={() => setSelected([])}>
             Clear
-          </button>
+          </Button>
         ) : null}
-        <button type="button" className="btn btn-primary btn-small" disabled={!diffHref} onClick={() => diffHref && navigate(diffHref)}>
+        <Button variant="primary" size="sm" disabled={!diffHref} onClick={() => diffHref && navigate(diffHref)}>
           Diff{pair.length === 2 ? ` ${pair[0]} ↔ ${pair[1]}` : ""}
-        </button>
+        </Button>
       </div>
       <div className="flow-wrap" style={{ height }} onKeyDown={onKeyDown}>
         <ReactFlow
@@ -185,6 +193,9 @@ export function BranchesTab({ sample }: { sample: SampleDetail }) {
               <th scope="col" className="num hide-sm">
                 Msgs
               </th>
+              <th scope="col" className="hide-sm">
+                <span className="sr-only">Actions</span>
+              </th>
             </tr>
           </thead>
           <tbody>
@@ -192,22 +203,45 @@ export function BranchesTab({ sample }: { sample: SampleDetail }) {
               .sort((a, b) => a.index - b.index)
               .map((b) => (
                 <tr key={b.key} className={selected.includes(b.key) ? "row-selected" : ""}>
-                  <td>
-                    <input type="checkbox" checked={selected.includes(b.key)} onChange={() => toggle(b.key)} aria-label={`Select ${b.key} for diff`} />
+                  <td className="branch-check-cell">
+                    <label className="branch-check">
+                      <input type="checkbox" checked={selected.includes(b.key)} onChange={() => toggle(b.key)} aria-label={`Select ${b.key} for diff`} />
+                    </label>
                   </td>
                   <td>
                     <ScopedLink to={`/samples/${sample.id}?branch=${encodeURIComponent(b.key)}`} className="mono nowrap">
                       {b.key}
                     </ScopedLink>
+                    {/* phones: the row's actions column is off screen; its diff sits under the branch */}
+                    {parentDiff(b) ? (
+                      <div className="show-sm">
+                        <ScopedLink to={parentDiff(b)!} className="small branch-diff-link">
+                          Diff with parent
+                        </ScopedLink>
+                      </div>
+                    ) : null}
                   </td>
                   <td>
                     <BranchStatusBadge status={b.status} />
                     {b.reason ? <div className="muted small">{b.reason}</div> : null}
                   </td>
                   <td className="mono small hide-sm">{b.parent ?? "–"}</td>
-                  <td className="small fork-cell">{b.parent ? edgeLabel(b, 400).full : <span className="muted">root</span>}</td>
+                  {/* the whole fork reason, as the edge's tooltip has it */}
+                  <td className="small fork-cell">{b.parent ? edgeLabel(b).full : <span className="muted">root</span>}</td>
                   <td className="num">{b.revisions}</td>
                   <td className="num hide-sm">{b.messages}</td>
+                  <td className="row-actions hide-sm">
+                    {inScope(branchHref(sample.id, b.key)) ? (
+                      <ButtonLink variant="ghost" size="sm" to={branchHref(sample.id, b.key)} aria-label={`Open ${b.key}`}>
+                        Open
+                      </ButtonLink>
+                    ) : null}
+                    {parentDiff(b) ? (
+                      <ButtonLink variant="ghost" size="sm" to={parentDiff(b)!} title={`Diff ${b.key} with ${b.parent}`}>
+                        Diff with parent
+                      </ButtonLink>
+                    ) : null}
+                  </td>
                 </tr>
               ))}
           </tbody>

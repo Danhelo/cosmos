@@ -1,19 +1,25 @@
 import { useMemo, useState } from "react";
 import { ScopedLink } from "../../components/ScopedLink";
 import type { BranchEvents, Reader, SampleDetail, Timeline, TimelineEventNode, TimelineNode, TimelineSpanNode } from "../../api";
+import { AgentDot } from "../../components/AgentDot";
 import { Counts } from "../../components/Badges";
 import { AuditorTurnCard, InterventionCard } from "../../components/EventCards";
 import { Async, Empty } from "../../components/States";
+import { Badge, DisclosureIcon, Select } from "../../components/ui";
 import { useAsync, useReader } from "../../hooks";
+import { rosterHues } from "../../lib/authors";
+import { revisionSpan } from "../../lib/events";
 import { branchHref, momentHref } from "../../lib/links";
 import { plural } from "../../lib/format";
-import { barOf, BRANCH_RECORD, eventCounts, eventLabel, firstMoment, flatLane, offsetLabel, opCounts, RecordIndex, timeRange } from "../../lib/timeline";
+import { barOf, BRANCH_RECORD, eventCounts, eventKind, eventLine, firstMoment, flatLane, foldQuietWakes, offsetLabel, opCounts, RecordIndex, timeRange, wakeFacts, type LaneRow } from "../../lib/timeline";
 
 interface Ctx {
   sample: SampleDetail;
   index: RecordIndex;
   range: [number, number] | null;
   branches: Set<string>;
+  /** An agent's hue, where several agents talk. */
+  hueOf: (name: string | null | undefined) => number | null;
 }
 
 async function load(sample: SampleDetail, reader: Reader): Promise<{ timelines: Timeline[]; events: Record<string, BranchEvents> }> {
@@ -55,7 +61,7 @@ function TimelineView({ sample, timelines, events }: { sample: SampleDetail; tim
   const [name, setName] = useState(timelines[0]!.name);
   const timeline = timelines.find((t) => t.name === name) ?? timelines[0]!;
   const ctx = useMemo<Ctx>(
-    () => ({ sample, index: new RecordIndex(events), range: timeRange(timeline.root), branches: new Set(sample.branches.map((b) => b.key)) }),
+    () => ({ sample, index: new RecordIndex(events), range: timeRange(timeline.root), branches: new Set(sample.branches.map((b) => b.key)), hueOf: rosterHues(sample.agents) }),
     [sample, events, timeline],
   );
   const lanes = timeline.root.items;
@@ -66,16 +72,16 @@ function TimelineView({ sample, timelines, events }: { sample: SampleDetail; tim
     <div className="timeline">
       <div className="timeline-head">
         {timelines.length > 1 ? (
-          <label className="small">
-            Timeline{" "}
-            <select value={timeline.name} onChange={(e) => setName(e.target.value)}>
+          <label className="timeline-pick">
+            <span className="field-label">Timeline</span>
+            <Select size="sm" value={timeline.name} onChange={(e) => setName(e.target.value)}>
               {timelines.map((t) => (
                 <option key={t.name} value={t.name}>
                   {t.name}
                   {answer.has(t.name) ? " ★ answer" : ""}
                 </option>
               ))}
-            </select>
+            </Select>
           </label>
         ) : (
           <strong className="mono">{timeline.name}</strong>
@@ -98,7 +104,8 @@ function FlatLane({ name, span, events, ctx }: { name: string; span: TimelineSpa
   return (
     <section className="timeline-lane" aria-label={name}>
       <header className="timeline-lane-head">
-        <span>
+        <span className="timeline-who">
+          <AgentDot name={name} hue={ctx.hueOf(name)} />
           <span className="mono">{name}</span>
           {agent?.status ? <span className="muted small"> · {agent.status}</span> : null}
         </span>
@@ -115,7 +122,7 @@ function FlatLane({ name, span, events, ctx }: { name: string; span: TimelineSpa
       </header>
       <ol className="timeline-rows timeline-flat">
         {events.map((node, i) => (
-          <li key={node.uuid ?? i} className={`timeline-flat-row timeline-kind-${node.event ?? "event"}`}>
+          <li key={node.uuid ?? i} className={`timeline-flat-row timeline-kind-${eventKind(node)}`}>
             <span className="timeline-at mono small muted">{offsetLabel(node.at, ctx.range) ?? ""}</span>
             <EventRow event={node} ctx={ctx} />
           </li>
@@ -150,10 +157,8 @@ function Lane({ span, ctx, unit }: { span: TimelineSpanNode; ctx: Ctx; unit: str
         </span>
       </header>
       <ol className="timeline-rows">
-        {span.items.map((node, i) => (
-          <li key={node.type === "span" ? node.id : (node.uuid ?? i)}>
-            <Node node={node} ctx={ctx} />
-          </li>
+        {foldQuietWakes(span.items, ctx.index).map((row, i) => (
+          <li key={rowKey(row, i)}>{row.type === "quiet" ? <QuietWakes spans={row.spans} revisions={row.revisions} ctx={ctx} /> : <Node node={row.node} ctx={ctx} />}</li>
         ))}
         {span.branches?.map((b) => (
           <li key={b.id}>
@@ -162,6 +167,55 @@ function Lane({ span, ctx, unit }: { span: TimelineSpanNode; ctx: Ctx; unit: str
         ))}
       </ol>
     </section>
+  );
+}
+
+function rowKey(row: LaneRow, i: number): string {
+  if (row.type === "quiet") return `q-${row.spans[0]!.id}`;
+  return row.node.type === "span" ? row.node.id : (row.node.uuid ?? `e${i}`);
+}
+
+/** Two or more wakes in a row that queued nothing and said nothing: one row, opened on demand. */
+function QuietWakes({ spans, revisions, ctx }: { spans: TimelineSpanNode[]; revisions: number[]; ctx: Ctx }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="timeline-span timeline-quiet">
+      <button type="button" className="timeline-toggle" aria-expanded={open} onClick={() => setOpen((o) => !o)} title="Wakes where the auditor queued no op and said nothing">
+        <DisclosureIcon />
+        <span className="timeline-label">
+          {plural(spans.length, "quiet wake")} <span className="mono">{revisionSpan(revisions.map((revision) => ({ revision })))}</span>
+        </span>
+        <span className="timeline-track" aria-hidden="true" />
+      </button>
+      {open ? (
+        <div className="timeline-body">
+          {spans.map((s) => (
+            <SpanRow key={s.id} span={s} ctx={ctx} />
+          ))}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+/** A wake's row: its revision, the agent (with its hue) and boundary it woke at, and the ops it queued; a span
+ * that is not a wake keeps its own name. */
+function SpanLabel({ span, ctx }: { span: TimelineSpanNode; ctx: Ctx }) {
+  const facts = wakeFacts(span, ctx.index);
+  if (!facts) return <span className="timeline-label">{span.name}</span>;
+  const names = [...new Set(facts.ops.map((op) => op.op))];
+  return (
+    <span className="timeline-label" title={span.name}>
+      {facts.revision !== null ? <span className="mono timeline-rev">r{facts.revision}</span> : null}
+      {facts.agent ? (
+        <span className="timeline-who">
+          <AgentDot name={facts.agent} hue={ctx.hueOf(facts.agent)} />
+          <span className="mono">{facts.agent}</span>
+        </span>
+      ) : null}
+      {facts.boundary ? <span className="timeline-boundary">{facts.boundary.replace(/_/g, " ")}</span> : null}
+      {names.length ? <span className="mono timeline-ops">{names.join(", ")}</span> : <span className="timeline-boundary">no ops</span>}
+    </span>
   );
 }
 
@@ -175,13 +229,22 @@ function SpanRow({ span, ctx }: { span: TimelineSpanNode; ctx: Ctx }) {
   const bar = barOf(span, ctx.range);
   const moment = firstMoment(span);
   const busy = counts.applied + counts.rejected > 0;
+  // the marker in the outcome's colour: rejected (with ×) wins over applied; no op is the wake's own grey
+  const outcome = counts.rejected ? "rejected" : counts.applied ? "applied" : "none";
   return (
     <div className={`timeline-span${busy ? " timeline-busy" : ""}`}>
       <button type="button" className="timeline-toggle" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
-        <span aria-hidden="true">{open ? "▾" : "▸"}</span>
-        <span className="timeline-name">{span.name}</span>
+        <DisclosureIcon />
+        <SpanLabel span={span} ctx={ctx} />
+        {busy ? (
+          <Badge size="sm" tone={counts.rejected ? "danger" : "ok"} className="timeline-count" title={`${counts.applied} applied, ${counts.rejected} rejected`}>
+            {[counts.applied ? `${counts.applied} applied` : null, counts.rejected ? `${counts.rejected} rejected` : null].filter(Boolean).join(" · ")}
+          </Badge>
+        ) : (
+          <span />
+        )}
         <span className="timeline-track" aria-hidden="true">
-          {bar ? <span className="timeline-bar" style={bar} /> : null}
+          {bar ? <span className={`timeline-bar timeline-bar-${outcome}`} style={bar} /> : null}
         </span>
       </button>
       {open ? (
@@ -207,9 +270,12 @@ function EventRow({ event, ctx }: { event: TimelineEventNode; ctx: Ctx }) {
   const turn = ctx.index.turn(event);
   if (turn) return <AuditorTurnCard turn={turn} />;
   const branch = event.record === BRANCH_RECORD ? event.id : null;
+  const line = eventLine(event);
   return (
-    <div className="timeline-event small muted">
-      <span className="mono">{eventLabel(event)}</span>
+    <div className={`timeline-event small timeline-kind-${eventKind(event)}`}>
+      <span className="timeline-event-text">{line.text}</span>
+      {line.code ? <span className="mono timeline-event-code">{line.code}</span> : null}
+      {line.extra ? <span className="muted">· {line.extra}</span> : null}
       {branch && ctx.branches.has(branch) ? (
         <>
           {" "}

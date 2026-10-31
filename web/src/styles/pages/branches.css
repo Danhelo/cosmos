@@ -18,7 +18,7 @@
   border: 1px solid var(--border-strong);
   border-left: 5px solid var(--st-unknown);
   border-radius: var(--r-6);
-  padding: 7px 10px;
+  padding: var(--s-6) var(--s-8);
   box-shadow: var(--shadow-1);
   cursor: pointer;
   color: var(--fg);
@@ -57,9 +57,34 @@
 }
 .flow-select {
   display: inline-flex;
-  padding: 3px;
+  padding: var(--s-2);
   cursor: pointer;
 }
+/* a branch's checkbox, in the tree and the table: a finger's target on touch screens */
+.branch-check {
+  display: inline-grid;
+  place-items: center;
+  cursor: pointer;
+}
+@media (hover: none) {
+  .flow-select,
+  .branch-check {
+    min-width: var(--h-touch-sm);
+    min-height: var(--h-touch-sm);
+    place-items: center;
+    justify-content: center;
+    align-items: center;
+    margin: calc(-1 * var(--s-6));
+  }
+}
+.branch-check-cell {
+  width: 1px;
+}
+.branch-diff-link {
+  display: block;
+  padding: var(--s-6) 0;
+}
+
 .flow-node .react-flow__handle {
   opacity: 0;
   width: 1px;
@@ -118,7 +143,7 @@
   display: flex;
   flex-wrap: wrap;
   gap: var(--s-4) var(--s-16);
-  margin: 0 var(--s-2) 14px;
+  margin: 0 var(--s-2) var(--s-12);
   color: var(--fg-2);
 }
 .fork-cell {
