@@ -549,8 +549,8 @@ async function agentsPage(page, ids, timings, name) {
     await page.screenshot({ path: path.join(OUT, `agents-created-${name}.png`), mask: [once.locator(".token-value code"), once.locator(".snippet-body")] });
     const made = page.locator(".agent-card", { hasText: `@${handle}` });
     await made.getByRole("button", { name: "Manage" }).click();
-    page.once("dialog", (dialog) => dialog.accept());
     await made.getByRole("button", { name: "Disable now" }).click();
+    await page.locator("dialog[open]").getByRole("button", { name: "Disable", exact: true }).click();
     await made.locator(".agent-status", { hasText: "disabled" }).waitFor({ timeout: 10000 });
   }
   timings[`agentsPage@${name}`] = Date.now() - t0;
@@ -1470,7 +1470,7 @@ async function tagsFlow(page, ids, timings, name) {
   await fresh.getByRole("radio", { name: "teal" }).click();
   await fresh.locator("input.grow").fill("added by the browser check");
   await form.getByRole("button", { name: "Save tags" }).click();
-  await form.getByText("Saved.").waitFor({ timeout: 10000 });
+  await page.locator(".toast", { hasText: "Saved" }).waitFor({ timeout: 10000 });
   await page.reload();
   await settle(page, "form[aria-labelledby=tags-heading] .tag-editor");
   const row = form.locator(".tag-editor li", { has: page.locator("input[value='browser-check']") });
@@ -1480,7 +1480,7 @@ async function tagsFlow(page, ids, timings, name) {
   await page.screenshot({ path: path.join(OUT, `project-tags-edit-${name}.png`), fullPage: true });
   await row.getByRole("button", { name: "Remove browser-check" }).click();
   await form.getByRole("button", { name: "Save tags" }).click();
-  await form.getByText("Saved.").waitFor({ timeout: 10000 });
+  await page.locator(".toast", { hasText: "Saved" }).waitFor({ timeout: 10000 });
   timings[`tags@${name}`] = Date.now() - t0;
 }
 

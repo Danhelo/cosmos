@@ -14,6 +14,7 @@ import { Avatar } from "../components/Comments";
 import { CopyButton } from "../components/CopyButton";
 import { Feedback, ReadOnly, useAction } from "../components/Forms";
 import { Async, Empty } from "../components/States";
+import { Button, FilterChip, useConfirm, useToast } from "../components/ui";
 import { useAsync } from "../hooks";
 import {
   compactCount,
@@ -85,9 +86,9 @@ function RunIt({ agent, token, origin }: { agent: ProjectAgent; token?: string; 
     <div className="run-it">
       <div className="preset-picker" role="radiogroup" aria-label="Agent CLI">
         {PRESETS.map((p) => (
-          <button key={p.id} type="button" role="radio" aria-checked={p.id === preset} className={`agent-pill${p.id === preset ? " active" : ""}`} onClick={() => setPreset(p.id)}>
+          <FilterChip key={p.id} role="radio" aria-checked={p.id === preset} aria-pressed={undefined} active={p.id === preset} onClick={() => setPreset(p.id)}>
             {p.label}
-          </button>
+          </FilterChip>
         ))}
       </div>
       <Snippet label="in a terminal on your machine" text={`${tokenLine(token)}\n${runCommand(origin, agent.handle, preset, agent.settings.template)}`} />
@@ -111,9 +112,9 @@ function ShownOnce({ title, secret, children, onDone }: { title: string; secret:
         <CopyButton text={secret} />
       </div>
       {children}
-      <button type="button" className="btn btn-small" onClick={onDone}>
+      <Button size="sm" className="shown-once-done" onClick={onDone}>
         Done
-      </button>
+      </Button>
     </div>
   );
 }
@@ -125,6 +126,8 @@ function KeyForm({ slug, agent, onSaved }: { slug: string; agent: ProjectAgent; 
   const [model, setModel] = useState(agent.key?.model ?? "");
   const [key, setKey] = useState("");
   const [baseUrl, setBaseUrl] = useState(agent.key?.base_url ?? "");
+  const confirm = useConfirm();
+  const toast = useToast();
   const save = useAction();
   const remove = useAction();
   const hint = PROVIDERS.find((p) => p.id === provider)!;
@@ -180,16 +183,20 @@ function KeyForm({ slug, agent, onSaved }: { slug: string; agent: ProjectAgent; 
           {save.busy ? "Saving…" : agent.key ? "Replace key" : "Save key"}
         </button>
         {agent.key ? (
-          <button
-            type="button"
-            className="btn btn-ghost btn-small btn-danger"
+          <Button
+            variant="danger-ghost"
+            size="sm"
             disabled={remove.busy}
             onClick={async () => {
-              if (window.confirm(`Remove the API key of @${agent.handle}? It stops answering until it has a new one.`) && (await remove.run(() => api.deleteAgentKey(slug, agent.handle)))) onSaved();
+              const ok = await confirm({ title: `Remove the API key of @${agent.handle}?`, body: "It stops answering until it has a new one.", confirmLabel: "Remove key" });
+              if (ok && (await remove.run(() => api.deleteAgentKey(slug, agent.handle)))) {
+                toast(`Removed the key of @${agent.handle}`);
+                onSaved();
+              }
             }}
           >
-            Remove key
-          </button>
+            Remove key…
+          </Button>
         ) : null}
         <Feedback error={save.error ?? remove.error} done={save.done} />
       </div>
@@ -308,6 +315,8 @@ function SettingsForm({ slug, agent, onSaved, onSecret }: { slug: string; agent:
 }
 
 function Tokens({ slug, agent, onChanged, onToken }: { slug: string; agent: ProjectAgent; onChanged: () => void; onToken: (token: string) => void }) {
+  const confirm = useConfirm();
+  const toast = useToast();
   const make = useAction();
   const revoke = useAction();
   const tokens = (agent.tokens ?? []).filter((t) => !t.revoked_at);
@@ -322,16 +331,21 @@ function Tokens({ slug, agent, onChanged, onToken }: { slug: string; agent: Proj
               <span className="small muted">
                 made {timeAgo(t.created_at)} · {t.last_used_at ? `used ${timeAgo(t.last_used_at)}` : "never used"}
               </span>
-              <button
-                type="button"
-                className="btn btn-ghost btn-small btn-danger push"
+              <Button
+                variant="danger-ghost"
+                size="sm"
+                className="push"
                 disabled={revoke.busy}
                 onClick={async () => {
-                  if (window.confirm(`Revoke cosa_${t.prefix}_…? Whatever runs with it stops at once.`) && (await revoke.run(() => api.revokeAgentToken(slug, agent.handle, t.id)))) onChanged();
+                  const ok = await confirm({ title: `Revoke cosa_${t.prefix}_…?`, body: "Whatever runs with it stops at once.", confirmLabel: "Revoke" });
+                  if (ok && (await revoke.run(() => api.revokeAgentToken(slug, agent.handle, t.id)))) {
+                    toast(`Revoked cosa_${t.prefix}_…`);
+                    onChanged();
+                  }
                 }}
               >
-                Revoke
-              </button>
+                Revoke…
+              </Button>
             </li>
           ))}
         </ul>
@@ -426,6 +440,8 @@ function MentionList({ items }: { items: MentionRow[] }) {
 }
 
 function AgentDetail({ slug, handle, onChanged, origin }: { slug: string; handle: string; onChanged: () => void; origin: string }) {
+  const confirm = useConfirm();
+  const toast = useToast();
   const detail = useAsync(() => api.agent(slug, handle), [slug, handle]);
   const recent = useAsync(() => api.mentions(slug, { agent: handle, limit: 8 }), [slug, handle]);
   const [secret, setSecret] = useState<{ kind: "token" | "webhook"; value: string }>();
@@ -469,17 +485,20 @@ function AgentDetail({ slug, handle, onChanged, origin }: { slug: string; handle
           {agent.can_edit ? (
             <div className="agent-section agent-danger">
               {!agent.disabled_at || agent.can_enable ? (
-                <button
-                  type="button"
-                  className={`btn btn-small${agent.disabled_at ? "" : " btn-danger"}`}
+                <Button
+                  variant={agent.disabled_at ? "secondary" : "danger-ghost"}
+                  size="sm"
                   disabled={toggle.busy}
                   onClick={async () => {
-                    if (!agent.disabled_at && !window.confirm(`Disable @${agent.handle}? Its tokens stop working at once and its open mentions expire.`)) return;
-                    if (await toggle.run(() => (agent.disabled_at ? api.patchAgent(slug, agent.handle, { disabled: false }) : api.disableAgent(slug, agent.handle)))) changed();
+                    if (!agent.disabled_at && !(await confirm({ title: `Disable @${agent.handle}?`, body: "Its tokens stop working at once and its open mentions expire. Its comments stay.", confirmLabel: "Disable" }))) return;
+                    if (await toggle.run(() => (agent.disabled_at ? api.patchAgent(slug, agent.handle, { disabled: false }) : api.disableAgent(slug, agent.handle)))) {
+                      toast(agent.disabled_at ? `@${agent.handle} is enabled again` : `Disabled @${agent.handle}`);
+                      changed();
+                    }
                   }}
                 >
                   {agent.disabled_at ? "Enable again" : "Disable now"}
-                </button>
+                </Button>
               ) : null}
               <span className="small muted">{agent.disabled_at ? disabledNote(agent) : "Stops it at once; its comments stay."}</span>
               <Feedback error={toggle.error} />
