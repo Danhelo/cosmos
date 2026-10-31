@@ -77,3 +77,23 @@ export function legendFor(messages: (Pick<Message, "author"> & Partial<Pick<Mess
     count: counts.get(tone) ?? 0,
   }));
 }
+
+/** How many agent hues there are (`--agent-1` to `--agent-6`, docs/ui.md); the seventh agent reuses the first. */
+export const AGENT_HUES = 6;
+
+/**
+ * An agent's identity hue, 1 to 6 (`.agent-hue-<n>`): its place in the sample's roster, so the first agent is
+ * always the first hue; from the seventh on the hues repeat, and the initial in the dot tells them apart.
+ * Null for a name the roster does not hold (the harness, the auditor, a sample without a roster).
+ */
+export function agentHue(name: string | null | undefined, roster: readonly (string | { name: string })[]): number | null {
+  if (!name) return null;
+  const at = roster.findIndex((entry) => (typeof entry === "string" ? entry : entry.name) === name);
+  return at < 0 ? null : (at % AGENT_HUES) + 1;
+}
+
+/** The hue of a message's agent: the one it was written by, or (written by the auditor) in whose name. */
+export function authorHue(author: string | null | undefined, roster: readonly (string | { name: string })[]): number | null {
+  const info = parseAuthor(author);
+  return info.kind === "agent" || info.kind === "auditor-as" ? agentHue(info.subject, roster) : null;
+}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { legendFor, parseAuthor } from "./authors";
+import { agentHue, authorHue, legendFor, parseAuthor } from "./authors";
 
 describe("parseAuthor", () => {
   it("maps agent labels to neutral", () => {
@@ -43,5 +43,28 @@ describe("legendFor", () => {
   });
   it("lists every tone when there are no messages", () => {
     expect(legendFor([]).map((r) => r.tone)).toEqual(["neutral", "amber", "violet", "muted"]);
+  });
+});
+
+describe("agentHue", () => {
+  const roster = ["pm", "coder", "reviewer"];
+  it("gives each agent its place in the roster, from 1", () => {
+    expect(roster.map((name) => agentHue(name, roster))).toEqual([1, 2, 3]);
+    expect(agentHue("coder", [{ name: "pm" }, { name: "coder" }])).toBe(2);
+  });
+  it("repeats the six hues from the seventh agent on", () => {
+    const many = ["a", "b", "c", "d", "e", "f", "g", "h"];
+    expect(many.map((name) => agentHue(name, many))).toEqual([1, 2, 3, 4, 5, 6, 1, 2]);
+  });
+  it("has no hue for a name outside the roster", () => {
+    expect(agentHue("auditor", roster)).toBeNull();
+    expect(agentHue(null, roster)).toBeNull();
+    expect(agentHue("pm", [])).toBeNull();
+  });
+  it("colours a message by its agent, also when the auditor wrote in its name", () => {
+    expect(authorHue("agent:reviewer", roster)).toBe(3);
+    expect(authorHue("auditor-as:coder", roster)).toBe(2);
+    expect(authorHue("auditor", roster)).toBeNull();
+    expect(authorHue("system", roster)).toBeNull();
   });
 });

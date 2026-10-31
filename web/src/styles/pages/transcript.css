@@ -390,6 +390,79 @@
     padding-block: var(--s-8);
   }
 }
+/* a prompt of the model chat folds to two lines; one that repeats an earlier prompt to a line naming it */
+.msg-clamp {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+}
+.msg-more {
+  margin-top: var(--s-2);
+  margin-left: calc(-1 * var(--s-6));
+}
+.msg-repeat,
+.msg-prov-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-4);
+  max-width: 100%;
+  min-height: 24px;
+  margin-top: var(--s-4);
+  padding: 0 var(--s-6) 0 var(--s-2);
+  border: 0;
+  border-radius: var(--r-4);
+  background: none;
+  color: var(--fg-2);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.msg-repeat:hover,
+.msg-prov-toggle:hover {
+  color: var(--fg);
+  background: var(--surface-hover);
+}
+.msg-repeat:focus-visible,
+.msg-prov-toggle:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+/* the auditor's ops and seat turns behind a message, folded onto it: one line under the meta row */
+.msg-prov {
+  margin-top: var(--s-2);
+}
+.msg-prov-toggle {
+  margin-top: 0;
+  min-width: 0;
+}
+.msg-prov-text,
+.msg-prov-ops {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.msg-prov-ops {
+  color: var(--fg-muted);
+}
+.msg-prov-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-6);
+  margin: var(--s-4) 0 var(--s-6);
+}
+.msg-prov-body .event {
+  margin-left: 0;
+  background: var(--surface);
+}
+@media (hover: none) {
+  .msg-repeat,
+  .msg-prov-toggle {
+    min-height: 32px;
+  }
+}
 .tool-calls {
   list-style: none;
   margin: var(--s-6) 0 0;
@@ -615,7 +688,8 @@
   outline: none;
 }
 .vrow-cursor > .event,
-.vrow-cursor > .event-quiet {
+.vrow-cursor > .event-quiet,
+.vrow-cursor > .msg {
   box-shadow: 0 0 0 2px var(--focus);
   border-radius: var(--r-6);
 }

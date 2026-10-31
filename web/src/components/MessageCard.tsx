@@ -3,10 +3,18 @@ import type { Message, Rewrite } from "../api";
 import { parseAuthor, type AuthorTone } from "../lib/authors";
 import { pretty } from "../lib/format";
 import { markParts, type QuoteMark } from "../lib/highlights";
+import { isPrompt, longPrompt, type Provenance } from "../lib/revisions";
 import { CopyButton } from "./CopyButton";
-import { IdentityChip, type AuthorTone as ChipTone } from "./ui";
+import { ProvenanceRow } from "./EventCards";
+import { Button, DisclosureIcon, IdentityChip, type AuthorTone as ChipTone } from "./ui";
 
 const CLAMP = 1600;
+
+/** What a prompt is called in "Show prompt" and "Same system prompt as #2". */
+function promptName(role: string): { noun: string; show: string } {
+  if (role === "tool") return { noun: "tool result", show: "Show result" };
+  return { noun: `${role} prompt`, show: "Show prompt" };
+}
 
 const CHIP_TONE: Record<AuthorTone, ChipTone> = { neutral: "agent", amber: "as", violet: "auditor", muted: "harness" };
 
@@ -74,6 +82,14 @@ export interface MessageCardProps {
   marks?: QuoteMark[];
   /** Drawn along the card's edge: the highlight margin mark. */
   margin?: ReactNode;
+  /** The author's agent hue (1..6, in roster order; lib/authors.ts `authorHue`): a dot in the author chip. */
+  hue?: number | null;
+  /** The auditor's ops and seat turns folded onto this message (lib/revisions.ts `foldScaffolding`). */
+  provenance?: Provenance;
+  /** The seat agent, for the folded ops' off-seat note. */
+  seat?: string | null;
+  /** This prompt repeats message `repeatOf` word for word: it shows folded ("Same system prompt as #2"). */
+  repeatOf?: number | null;
 }
 
 /** The text with its highlighted quotes marked, as text. */
@@ -93,11 +109,16 @@ function Marked({ text, marks }: { text: string; marks: QuoteMark[] }) {
   );
 }
 
-export const MessageCard = memo(function MessageCard({ message, highlighted, inRange, sharedRange, compact, permalink, onAnchor, actions, note, marks, margin }: MessageCardProps) {
+export const MessageCard = memo(function MessageCard({ message, highlighted, inRange, sharedRange, compact, permalink, onAnchor, actions, note, marks, margin, hue, provenance, seat, repeatOf }: MessageCardProps) {
   const [expanded, setExpanded] = useState(false);
   const author = parseAuthor(message.author);
   const rewrites = message.rewrites ?? [];
-  const long = message.content.length > CLAMP;
+  // A system, user or tool message of the model chat folds to two lines ("Show prompt"); one that repeats an
+  // earlier prompt folds to a line naming it. Highlighted quotes keep a repeat open.
+  const prompt = isPrompt(message) && longPrompt(message.content) ? promptName(message.role) : null;
+  const repeat = prompt && repeatOf !== null && repeatOf !== undefined && !marks?.length ? repeatOf : null;
+  const clamped = prompt !== null && !expanded;
+  const long = !prompt && message.content.length > CLAMP;
   const content = long && !expanded ? `${message.content.slice(0, CLAMP)}…` : message.content;
   const label = `Message ${message.seq} by ${author.label}${rewrites.length ? ", rewritten by the auditor for some recipients" : ""}`;
   return (
@@ -117,6 +138,11 @@ export const MessageCard = memo(function MessageCard({ message, highlighted, inR
           #{message.seq}
         </a>
         <IdentityChip kind="author" tone={CHIP_TONE[author.tone]} title={message.author}>
+          {hue ? (
+            <span className={`chip-agent-dot agent-hue-${hue}`} aria-hidden="true">
+              {(author.subject ?? author.label).trim().charAt(0).toUpperCase()}
+            </span>
+          ) : null}
           {author.label}
         </IdentityChip>
         <Addressing message={message} />
@@ -129,12 +155,28 @@ export const MessageCard = memo(function MessageCard({ message, highlighted, inR
         ) : null}
       </header>
       {margin}
+      {provenance ? <ProvenanceRow provenance={provenance} seat={seat} /> : null}
       {note ? <p className="msg-note small">{note}</p> : null}
-      {content ? <div className="msg-content">{marks?.length ? <Marked text={content} marks={marks} /> : content}</div> : null}
-      {long ? (
-        <button type="button" className="btn btn-ghost btn-small" onClick={() => setExpanded((x) => !x)} aria-expanded={expanded}>
-          {expanded ? "Show less" : `Show all (${message.content.length.toLocaleString()} chars)`}
+      {repeat !== null && clamped ? (
+        <button type="button" className="msg-repeat small" onClick={() => setExpanded(true)} aria-expanded={false}>
+          <DisclosureIcon />
+          Same {prompt!.noun} as <span className="mono">#{repeat}</span>
         </button>
+      ) : content ? (
+        <div className={`msg-content${clamped ? " msg-clamp" : ""}`}>{marks?.length ? <Marked text={content} marks={marks} /> : content}</div>
+      ) : null}
+      {prompt && repeat === null ? (
+        <Button variant="ghost" size="sm" className="msg-more" onClick={() => setExpanded((x) => !x)} aria-expanded={expanded}>
+          {expanded ? "Show less" : prompt.show}
+        </Button>
+      ) : prompt && expanded ? (
+        <Button variant="ghost" size="sm" className="msg-more" onClick={() => setExpanded(false)} aria-expanded>
+          Show less
+        </Button>
+      ) : long ? (
+        <Button variant="ghost" size="sm" className="msg-more" onClick={() => setExpanded((x) => !x)} aria-expanded={expanded}>
+          {expanded ? "Show less" : `Show all (${message.content.length.toLocaleString()} chars)`}
+        </Button>
       ) : null}
       {message.tool_calls.length ? (
         <ul className="tool-calls">

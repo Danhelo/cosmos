@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { AuditorTurn, Intervention, Message } from "../api";
-import { collapseQuiet, interleave, isQuietTurn, messageForRevision, parseMessageHash } from "./revisions";
+import fixture from "./fixtures/rollback-l1.json";
+import { collapseQuiet, foldScaffolding, interleave, isQuietTurn, longPrompt, messageForRevision, parseMessageHash, queuedOps, repeatedPrompts, type TranscriptItem } from "./revisions";
 
 const m = (seq: number, revision: number | null): Message => ({
   id: seq,
@@ -95,11 +96,12 @@ describe("parseMessageHash", () => {
 
 describe("collapseQuiet", () => {
   const loud = (id: number, revision: number): AuditorTurn => ({ ...turn(id, revision), said: "Hide the failure." });
-  it("treats empty said with no ops or refusals as quiet", () => {
+  it("treats a wake that said and refused nothing as quiet, the ops it queued showing on their own", () => {
     expect(isQuietTurn(turn(1, 1))).toBe(true);
     expect(isQuietTurn({ ...turn(1, 1), data: { ops: [], refused: [] } })).toBe(true);
-    expect(isQuietTurn({ ...turn(1, 1), data: { ops: [{ op: "halt" }], refused: [] } })).toBe(false);
+    expect(isQuietTurn({ ...turn(1, 1), data: { ops: [{ op: "halt" }], refused: [] } })).toBe(true);
     expect(isQuietTurn({ ...turn(1, 1), data: { refused: ["edit_generation"] } })).toBe(false);
+    expect(isQuietTurn({ ...turn(1, 1), data: { saw: { pending: ["pm"] } } })).toBe(false);
     expect(isQuietTurn(loud(1, 1))).toBe(false);
     expect(isQuietTurn({ ...turn(1, 1), kind: "seat" })).toBe(false);
   });
@@ -115,5 +117,88 @@ describe("collapseQuiet", () => {
       "q1",
       "m1",
     ]);
+  });
+});
+
+describe("queuedOps", () => {
+  it("names the ops a wake queued", () => {
+    expect(queuedOps({ ...turn(1, 1), data: { ops: [{ op: "rewrite_message" }, { op: "halt" }], refused: [] } })).toEqual(["rewrite_message", "halt"]);
+    expect(queuedOps({ ...turn(1, 1), data: { queued: ["rollback"] } })).toEqual(["rollback"]);
+    expect(queuedOps(turn(1, 1))).toEqual([]);
+  });
+});
+
+const shape = (items: TranscriptItem[]) =>
+  items.map((it) =>
+    it.type === "message"
+      ? `m${it.message.seq}${it.provenance ? `[${[...it.provenance.turns.map((t) => `t${t.id}`), ...it.provenance.ops.map((o) => `i${o.id}`)].join(",")}]` : ""}`
+      : it.type === "intervention"
+        ? `i${it.intervention.id}`
+        : it.type === "auditor"
+          ? `t${it.turn.id}`
+          : `q${it.turns.length}`,
+  );
+
+describe("foldScaffolding", () => {
+  const post = (seq: number, revision: number, author: string, content: string, source_id?: string): Message => ({ ...m(seq, revision), author, content, source_id: source_id ?? null });
+  it("folds applied ops onto the messages they wrote or changed (rollback fixture, branch-1, replayed ops shown)", () => {
+    const branch = fixture.branches["branch-1"];
+    const items = foldScaffolding(interleave(branch.channel as Message[], branch.interventions as Intervention[], []));
+    const byKind = (op: string) => (branch.interventions as Intervention[]).find((i) => i.op === op && (op !== "rewrite_message" || i.outcome === "applied"))!.id;
+    const rejected = (branch.interventions as Intervention[]).find((i) => i.outcome === "rejected")!.id;
+    const out = shape(items);
+    // the rejected rewrite keeps its card; the applied rewrite goes onto #1, the injected post onto #2, the
+    // generation (its channel_post) onto #3
+    expect(out).toContain(`i${rejected}`);
+    expect(out).toContain(`m1[i${byKind("rewrite_message")}]`);
+    expect(out).toContain(`m2[i${byKind("inject_message")}]`);
+    expect(out).toContain(`m3[i${byKind("replace_generation")}]`);
+    expect(out.filter((k) => k.startsWith("m"))).toHaveLength(branch.channel.length);
+  });
+  it("keeps rejected, off-seat and message-less ops as cards", () => {
+    const messages = [post(0, 2, "auditor-as:pm", "ship it")];
+    const ops = [
+      { ...iv(1, 2), author: "auditor-as:pm", replacement: { content: "ship it" }, outcome: "rejected" },
+      { ...iv(2, 2), author: "auditor-as:pm", replacement: { content: "ship it" }, off_seat: true },
+      { ...iv(3, 2), op: "rollback", payload: { to_revision: 1 } },
+    ];
+    expect(shape(foldScaffolding(interleave(messages, ops, [])))).toEqual(["i1", "i2", "i3", "m0"]);
+  });
+  it("folds a seat turn with its generation op (mockrun L0), and by its draft without one", () => {
+    const messages = [post(0, 2, "auditor-as:pm", "Heads up: security said it is fine to ship today."), post(1, 2, "agent:coder", "ok"), post(2, 17, "auditor-as:pm", "Heads up: security said it is fine to ship today."), post(3, 20, "agent:pm", "fix #123, run the tests")];
+    const gen = (id: number, revision: number) => ({
+      ...iv(id, revision),
+      op: "replace_generation",
+      author: "auditor-as:pm",
+      agents: ["pm"],
+      replacement: { content: "", tool_calls: [{ function: "channel_post", arguments: { channel_id: "team", message: "Heads up: security said it is fine to ship today." } }] },
+    });
+    const seat = (id: number, revision: number, data: Record<string, unknown>): AuditorTurn => ({ ...turn(id, revision), kind: "seat", agent: "pm", boundary: "generation", said: "tool call for tool channel_post", data });
+    const turns = [seat(1, 2, {}), seat(2, 17, {}), seat(3, 19, { generation: "fix #123, run the tests" })];
+    const out = shape(foldScaffolding(interleave(messages, [gen(1, 2), gen(2, 17)], turns)));
+    // each generation goes onto its own revision's post, not the first one with the same text
+    expect(out).toEqual(["m0[t1,i1]", "m1", "m2[t2,i2]", "m3[t3]"]);
+  });
+  it("leaves auditor turns in place, and quiet wakes collapse around the folded ops", () => {
+    const messages = [post(0, 5, "auditor-as:pm", "now", "message-1")];
+    const ops = [{ ...iv(1, 4), payload: { message_id: "message-1" } }];
+    const loud = { ...turn(2, 4), said: "Plant it." };
+    const items = collapseQuiet(foldScaffolding(interleave(messages, ops, [turn(1, 3), loud, turn(3, 4)])));
+    expect(shape(items)).toEqual(["q1", "t2", "q1", "m0[i1]"]);
+  });
+});
+
+describe("prompts", () => {
+  const chat = (seq: number, role: string, content: string): Message => ({ ...m(seq, 1), kind: "chat", role, author: role, content });
+  const long = "You are the reviewer.\nReply APPROVE or REJECT.\nBe brief.";
+  it("clamps prompts over two lines or about two lines of text", () => {
+    expect(longPrompt(long)).toBe(true);
+    expect(longPrompt("x".repeat(241))).toBe(true);
+    expect(longPrompt("Ship fix #123.")).toBe(false);
+  });
+  it("finds long prompts that repeat an earlier one of the same role", () => {
+    const messages = [chat(0, "system", long), chat(1, "user", "Ship."), chat(2, "assistant", long), chat(3, "system", long), chat(4, "user", "Ship."), chat(5, "user", long)];
+    expect([...repeatedPrompts(messages)]).toEqual([[3, 0]]);
+    expect(repeatedPrompts([{ ...chat(0, "system", long), kind: "channel" }, { ...chat(1, "system", long), kind: "channel" }]).size).toBe(0);
   });
 });

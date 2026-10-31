@@ -15,7 +15,7 @@ import { Empty, ErrorBox, Loading } from "../../components/States";
 import { Button, FilterChip, Icon, Kbd, Popover, Segmented, Sheet, type SegmentedOption } from "../../components/ui";
 import { useAsync, useMediaQuery, useReader, useShare } from "../../hooks";
 import { hasChannelPosts, isAudited, pickView, transcriptViews, type TranscriptView } from "../../lib/adapters";
-import { parseAuthor } from "../../lib/authors";
+import { authorHue, parseAuthor } from "../../lib/authors";
 import { branchThreads, threadCount, type Thread } from "../../lib/comments";
 import { rollbackRevision, targetMessageId } from "../../lib/events";
 import { plural } from "../../lib/format";
@@ -24,7 +24,7 @@ import { marksBySeq, quoteMarks, selectionDraft, seqLabel, type QuoteMark, type 
 import { HIGHLIGHT_EVENT, neighbour, step, type HighlightRequest } from "../../lib/keys";
 import { branchHref, rangeHref } from "../../lib/links";
 import { extendRange, inRange, isSpan, parseRangeHash, rangeHash, rangeLabel, seqsInRange, type MessageRange } from "../../lib/ranges";
-import { collapseQuiet, interleave, messageForRevision, parseMessageHash, type TranscriptItem } from "../../lib/revisions";
+import { collapseQuiet, foldScaffolding, interleave, messageForRevision, parseMessageHash, repeatedPrompts, type TranscriptItem } from "../../lib/revisions";
 import { defaultBranch } from "../../lib/tree";
 import { CommentPanel, MessageCommentButton } from "./CommentPanel";
 import { HighlightMargin, HighlightsBlock, MessageHighlightButton, readSelection, SelectionHighlighter, toDialogDraft } from "./Highlights";
@@ -67,9 +67,13 @@ interface ListProps {
   /** Highlighted quotes in a message's text, and its margin mark. */
   marksFor?: (message: Message) => QuoteMark[] | undefined;
   marginFor?: (message: Message) => ReactNode;
+  /** The author's agent hue (multi-agent samples only). */
+  hueFor?: (author: string) => number | null;
+  /** Prompts that repeat an earlier one: seq -> the earlier seq. */
+  repeats?: Map<number, number>;
 }
 
-function VirtualTranscript({ items, highlightSeq, range, cursor, scrollKey, focusSeq, onFocused, permalink, onAnchor, seat, opContext, noteFor, actionsFor, inShared, marksFor, marginFor }: ListProps) {
+function VirtualTranscript({ items, highlightSeq, range, cursor, scrollKey, focusSeq, onFocused, permalink, onAnchor, seat, opContext, noteFor, actionsFor, inShared, marksFor, marginFor, hueFor, repeats }: ListProps) {
   const listRef = useRef<HTMLDivElement>(null);
   const [margin, setMargin] = useState(0);
   useLayoutEffect(() => {
@@ -110,7 +114,9 @@ function VirtualTranscript({ items, highlightSeq, range, cursor, scrollKey, focu
     virtualizer.scrollToIndex(index, { align: "center" });
     const t = setTimeout(() => {
       virtualizer.scrollToIndex(index, { align: "center" });
-      listRef.current?.querySelector<HTMLElement>(`[data-key="${cursor}"]`)?.focus({ preventScroll: true });
+      // an event's card, or a message's folded ops (their toggle, so Enter opens them)
+      const row = listRef.current?.querySelector<HTMLElement>(`[data-key="${cursor}"]`);
+      (row?.querySelector<HTMLElement>(".msg-prov-toggle") ?? row)?.focus({ preventScroll: true });
     }, 120);
     return () => clearTimeout(t);
   }, [cursor, items, virtualizer]);
@@ -176,6 +182,10 @@ function VirtualTranscript({ items, highlightSeq, range, cursor, scrollKey, focu
                 actions={actionsFor(item.message)}
                 marks={marksFor?.(item.message)}
                 margin={marginFor?.(item.message)}
+                hue={hueFor?.(item.message.author)}
+                provenance={item.provenance}
+                seat={seat}
+                repeatOf={repeats?.get(item.message.seq)}
               />
             ) : item.type === "intervention" ? (
               <InterventionCard intervention={item.intervention} seat={seat} {...opContext(item.intervention)} />
@@ -406,8 +416,13 @@ export function TranscriptTab({ sample }: { sample: SampleDetail }) {
   const items = useMemo(() => {
     if (!messages) return [];
     if (!showEvents) return interleave(messages.items, [], []);
-    return collapseQuiet(interleave(messages.items, showReplayed ? events.interventions : ownOps, events.auditor_turns));
+    // the ops and seat turns that wrote a message fold onto it; quiet wakes into one row
+    return collapseQuiet(foldScaffolding(interleave(messages.items, showReplayed ? events.interventions : ownOps, events.auditor_turns)));
   }, [messages, events, ownOps, showEvents, showReplayed]);
+  const repeats = useMemo(() => repeatedPrompts(messages?.items ?? []), [messages]);
+  // Agent hues where several agents talk (roster order); the auditor and the harness have none.
+  const roster = sample.agents.length > 1 ? sample.agents : null;
+  const hueFor = useCallback((author: string) => (roster ? authorHue(author, roster) : null), [roster]);
 
   // `#msg-12` focuses message 12; `#msg-12-18` selects messages 12 to 18 (and scrolls to 12).
   const range = useMemo(() => parseRangeHash(location.hash), [location.hash]);
@@ -709,9 +724,10 @@ export function TranscriptTab({ sample }: { sample: SampleDetail }) {
     setJumpFocus(item.message.seq);
     onAnchor(item.message.seq, false);
   };
+  // the auditor's events: their cards and quiet rows, and the messages its ops are folded onto
   const moveEvent = (delta: 1 | -1) => {
     const i = step(
-      items.map((it) => it.type !== "message"),
+      items.map((it) => it.type !== "message" || Boolean(it.provenance)),
       position(),
       delta,
     );
@@ -1028,6 +1044,8 @@ export function TranscriptTab({ sample }: { sample: SampleDetail }) {
               inShared={sharedRange ? inShared : undefined}
               marksFor={marksFor}
               marginFor={marginFor}
+              hueFor={roster ? hueFor : undefined}
+              repeats={repeats}
             />
             {writes ? <SelectionHighlighter root={transcriptRef} contentOf={contentOf} onHighlight={highlightSelection} onRequest={highlightRequested} /> : null}
           </>
