@@ -863,14 +863,21 @@ export function installationRepos(): Set<string> {
   return new Set(Object.values(installations).flatMap((i) => i.repos.map((r) => r.full_name.toLowerCase())));
 }
 
+/**
+ * `?mock_me=newcomer`: the mock's user is in no project yet and no site admin, so `/` shows the welcome page in
+ * the focused shell. Read once per page load, like `?mock_setup=`.
+ */
+const NEWCOMER = typeof window !== "undefined" && new URLSearchParams(window.location.search).get("mock_me") === "newcomer";
+
 export function me(): Me {
+  const projects = NEWCOMER ? [] : liveProjects();
   return {
     login: ME.login,
     name: ME.name,
     avatar_url: ME.avatar_url,
-    role: liveProjects().length ? ROLE : null,
-    site_role: "site_admin",
-    projects: liveProjects().map((p) => ({ slug: p.slug, name: p.name, role: ROLE })),
+    role: projects.length ? ROLE : null,
+    site_role: NEWCOMER ? "user" : "site_admin",
+    projects: projects.map((p) => ({ slug: p.slug, name: p.name, role: ROLE })),
     project_creation: "approval",
     pending_requests: requests.filter((r) => r.status === "pending").length,
     version: "2.0.0.dev0",

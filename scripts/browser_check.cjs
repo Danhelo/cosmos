@@ -800,7 +800,7 @@ async function requestFlow(page, ids, timings, name) {
     // Not a member: the first project's run, sample and project page are not found (on an unwatched page,
     // since those 404s are expected).
     const outside = await context.newPage();
-    for (const [url, text] of [[`/runs/${ids.roll}`, "Back to your projects"], [`/samples/${ids.rollSample}`, "Back to your projects"], [`/p/${ids.project}`, "See your projects"]]) {
+    for (const [url, text] of [[`/runs/${ids.roll}`, "Back to your projects"], [`/samples/${ids.rollSample}`, "Back to your projects"], [`/p/${ids.project}`, "Back to your projects"]]) {
       await outside.goto(`${BASE}${url}`);
       await outside.getByRole("link", { name: text }).waitFor({ timeout: 10000 });
       if (await outside.locator("[id^=msg-], .grid-table").count()) throw new Error(`${login} sees ${url}`);
