@@ -600,13 +600,17 @@ function RunBody({ run, reload }: { run: RunDetail; reload: () => void }) {
                         ) : null}
                         {run.health ? <HealthChips value={level} counts={levelCounts} onChange={setLevel} /> : null}
                         <span className="grid-legend small muted">
-                          {colour === "score"
-                            ? "Score: ✓ pass · ✕ fail · otherwise its value"
-                            : colour === "ops"
-                              ? "Ops: an edge for rejected or applied ops"
-                              : !axes.custom && (run.layout ?? "mae") === "mae"
-                                ? "Each cell: epoch · branches · ops applied/rejected"
-                                : `${axes.rows.label} × ${axes.cols.label}; each cell holds its samples`}
+                          {colour === "score" ? (
+                            <>
+                              Score: <Icon name="circle-check" size={14} className="legend-pass" /> pass · <Icon name="octagon-x" size={14} className="legend-fail" /> fail · otherwise its value
+                            </>
+                          ) : colour === "ops" ? (
+                            "Ops: an edge for rejected or applied ops"
+                          ) : !axes.custom && (run.layout ?? "mae") === "mae" ? (
+                            "Each cell: epoch · branches · ops applied/rejected"
+                          ) : (
+                            `${axes.rows.label} × ${axes.cols.label}; each cell holds its samples`
+                          )}
                         </span>
                         {colours.length > 1 && colour ? (
                           <span className="grid-colour">

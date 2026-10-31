@@ -67,6 +67,15 @@
 .grid-legend {
   margin-left: auto;
 }
+.grid-legend .icon {
+  vertical-align: -2px;
+}
+.grid-legend .legend-pass {
+  color: var(--ok-fg);
+}
+.grid-legend .legend-fail {
+  color: var(--danger-fg);
+}
 .health-chips {
   display: inline-flex;
   flex-wrap: wrap;
