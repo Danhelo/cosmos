@@ -2941,7 +2941,7 @@ Step C1 (the sample page and its transcript; no API change):
   button), **Compare with…** ("Compare" on phones, where the position and the actions share one row from
   360px with touch-size buttons), **Share**, and **⋯** with
   **Reproduce…** (a dialog with the commands that run one epoch of the sample's cell again) and **Copy link**
-  ("Link copied" shows beside the menu for a moment). A shared page shows the position and a **Copy link**
+  ("Link copied" shows as a toast; step C2). A shared page shows the position and a **Copy link**
   button only, on the title's row, and leaves the run out of its crumbs unless the link shares the run (a
   bare slug says nothing there). The Share dialog is titled by what it shares ("Share this sample", "Share
   this branch", "Share messages #2–#5"), never by an id, with where it is (`scenario / condition / epoch N`,
@@ -3015,5 +3015,68 @@ Step C1 (the sample page and its transcript; no API change):
   "(edited)" are cut with an ellipsis first, then a long name, down to a few letters; the time and Delete
   keep their size. An agent's comment and a reply carry the "via" badge on their second line (model, owner,
   what it answers) instead.
-- On a 390×844 phone the transcript (its first row: a message, or an auditor event before the first message)
-  starts within 520px of the top of the sample page and of the shared page.
+- On a 390×844 phone the transcript's first message starts within 520px of the top of the sample page and of
+  the shared page (step C2: the first message itself, now that the auditor's scaffolding folds onto it).
+
+Step C2 (reading tools; no API change):
+
+- **Auditor scaffolding.** An applied op that is not off the seat, and a Level 0 seat turn, fold into one
+  provenance row on the message they wrote or changed ("written by the auditor at r2 · seat turn,
+  replace_generation"; it opens to the ops and seat turns behind it), found by the log id the op names or the
+  text it posted. Rejected and off-seat ops, ops with no message (a rollback) and auditor turns that said
+  something keep their cards; wakes that said nothing are one quiet row with the ops they queued. `n` and `p`
+  stop at the folded messages too. In Model chat, system, user and tool messages fold to two lines (**Show
+  prompt**, **Show result** for a tool); a long prompt that repeats an earlier one is one line, "Same system
+  prompt as #2", which opens it.
+- **Agent hues.** In a sample with several agents each agent has a hue (`--agent-1` to `--agent-6`, in the
+  roster's order; `agentHue` in `lib/authors.ts`), a dot with its initial in the author chip, the One agent
+  chips, Details' Agents, Exposure's columns, the timeline's rows, the branch diff and Compare transcripts.
+  The hue never replaces the authorship colours. Details' Agents names the output agent "★ output agent (its
+  answer is scored)".
+- **Timeline.** A wake's row reads its revision, the agent (with its hue), the boundary it woke at and the ops
+  it queued, with a count badge for its applied and rejected ops; two or more wakes in a row that queued
+  nothing and said nothing fold into one row ("3 quiet wakes r19–r23"). Markers on the track are green when
+  applied, red with × when rejected, grey without ops. Swarm rows carry a dot in their kind's hue.
+- **Branches.** The tree's canvas fits the tree (160 to 420px high). The table shows the whole fork reason and
+  each branch's Open and **Diff with parent** (under the branch on phones); on touch screens its checkboxes,
+  its branch links and a message card's `#n` link are at least 32px high.
+- **Exposure.** "injected", "generated" and "rewritten" are neutral outline badges; only the cells where an
+  agent read the auditor's text keep the authorship tint.
+- **Range bar.** A selected range offers **Comment**, **Highlight** (the New highlight dialog for the range),
+  **Share…** (the Share dialog with the range filled in and read-only: "Messages #a–#b on branch-1 · the range
+  selected in the transcript") and **Clear** (Esc). A shared range's link lands on its first message, and the
+  range is banded in the gutter while nothing else is selected.
+- **Keys** (added to the overlay; a shared page has the range keys, `y` and the tab keys too): **Shift+J** /
+  **Shift+K** grow the selected range (from the focused message) down or up a message; **Esc** clears it
+  (not while a menu or a popover has focus); **y** copies the link to the focused message or the range
+  ("Link copied" as a toast); **s** opens Share for the range, else for the sample; **1**–**5** switch to the
+  sample's tabs in order; **e** / **Shift+E** go to the next or previous sample of the run with the same
+  health level, keeping a `queue` parameter.
+- **Triage bar.** A sample opened with `?queue=health:<level>` (`clean`, `notice` or `dirty`; anything else
+  shows nothing) has a bar above its header: the level's badge ("Notice queue"), "n of N in this run" (or that
+  the sample is not in the queue), previous and next in the queue (the links keep the parameter, as `e` and
+  `Shift+E` do) and **Back to run**.
+- **Compare with…** lists, in this order: the same scenario's other conditions, the same cell's other epochs,
+  the same cell in the baseline run, the samples viewed lately, and any sample (an id or a link).
+- **Compare transcripts** has the page header (Project › Runs › Compare transcripts). Without two sides it
+  shows a picker: for A and for B, a run (the project's 30 latest ready runs) › a cell (`scenario /
+  condition`, the baseline condition first) › an epoch › a branch (with several); a link's `a` and `b` fill
+  them in. Under it, **Recently viewed samples**: the last 12 samples opened in this browser in this project
+  (`localStorage` key `cosmos.recent-samples`, never sent to the server; a shared page adds nothing), each
+  with **As A** and **As B**; and "Paste two links or ids instead" (open when a link's side is not a sample).
+  With a comparison, swapping the sides is an icon button and the message kinds a segmented control (with
+  more than one kind). The page title is unchanged.
+- **Highlights** look like themselves, not like a tag: the cards are neutral; a tag chip is grey with a dot in
+  its hue; the quote sits on `--surface-2` with a 3px rail in its first tag's hue and, in the transcript's
+  list, the quoted message's author chip; a card grouped by tag lists the other tags it is "also under"; a
+  proposed highlight carries an outline "waiting for confirmation" badge; **Open in transcript** links to the
+  highlighted range (`#msg-a-b`), or the message. The text marker in a message is `--mark`, and a message's
+  highlight action is in the accent when it has highlights. The board's filters (Status, Tags, Runs,
+  Scenarios, Authors) are the kit's facet lists in a rail above 720px; on phones a **Filters (n)** button opens
+  them in a sheet. Group by is a segmented control.
+- **Shared pages** have an info callout above the page ("Shared by … · expires … · read-only") that names what
+  is shared as the Share dialog does ("This sample, all its branches", "Messages #3–#6 on branch-1"), never by
+  a database id, and toasts for copying.
+- **Small things.** `/` opens the project's search page where the page has no search box; the outcome strip's
+  op counts are in text colours (the solid colours stay on the glyphs); mono text is never heavier than 500;
+  the sample page uses the kit's one spinner; the diff's sticky heads sit under the measured top bar.

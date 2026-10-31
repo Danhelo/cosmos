@@ -142,6 +142,16 @@ v2 turns cosmos from one team's server into something any lab can install and ru
   where Notes and Details float at the bottom; the message cards have one meta line with their actions always
   shown, a selected range reads as a selection, and Share, highlight, Reproduce and the keyboard overlay are
   one kind of dialog.
+- The reading tools (SPEC.md, "v2: UI refresh › Reading", step C2): the auditor's ops and seat turns fold
+  into one provenance row on the message they wrote, and long prompts fold to two lines (a repeated one to
+  "Same system prompt as #2"); each agent of a multi-agent sample has a hue of its own; the timeline says
+  where each wake was and folds quiet wakes; the branch table has Diff with parent; a selected range has
+  Highlight and Share… (with the range filled in); new keys Shift+J/K, Esc, y, s, 1–5 and Shift+E; a triage
+  bar for `?queue=health:<level>`; Compare with… puts the scenario's other conditions first; Compare
+  transcripts picks each side by run, cell and epoch, or from the samples viewed lately in this browser;
+  highlights are neutral cards with the quote on its own surface and Open in transcript on the range, with
+  the board's filters in a sheet on phones; a shared page says what it shares in an info callout instead of
+  a database id; copying a link shows a toast.
 - UI refresh (review fixes): the @-mention bots are drawn in neutral greys, so violet means the auditor only;
   a missing sample and a share link that stops opening are calm full pages like the others, with a heading
   and a way on; Highlights has the same header as its sibling pages; on phones the sample header fits one row
