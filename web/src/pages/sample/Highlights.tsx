@@ -168,10 +168,12 @@ export interface HighlightsBlockProps {
   onJump: (h: Highlight) => void;
   onEdit: (h: Highlight) => void;
   onChanged: () => void;
+  /** Who wrote a highlight's first message, for the chip on its quote. */
+  quoteBy?: (h: Highlight) => { author: string; hue?: number | null } | undefined;
 }
 
 /** The Notes tab's list: the highlights on this view of the transcript, and how many are elsewhere. */
-export function HighlightsBlock({ project, items, error, branchKey, kind, agent, vocabulary, onJump, onEdit, onChanged }: HighlightsBlockProps) {
+export function HighlightsBlock({ project, items, error, branchKey, kind, agent, vocabulary, onJump, onEdit, onChanged, quoteBy }: HighlightsBlockProps) {
   const here = (items ?? []).filter((h) => inView(h, branchKey, kind, agent)).sort((a, b) => a.seq_from - b.seq_from || a.id - b.id);
   const elsewhere = (items ?? []).length - here.length;
   const ref = useRef<HTMLDetailsElement>(null);
@@ -198,7 +200,7 @@ export function HighlightsBlock({ project, items, error, branchKey, kind, agent,
         <ol className="hl-side-list">
           {here.map((h) => (
             <li key={h.id}>
-              <HighlightCard item={h} vocabulary={vocabulary} compact onOpen={onJump} onEdit={onEdit} onChanged={onChanged} />
+              <HighlightCard item={h} vocabulary={vocabulary} compact onOpen={onJump} onEdit={onEdit} onChanged={onChanged} quoteBy={quoteBy?.(h)} />
             </li>
           ))}
         </ol>

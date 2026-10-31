@@ -855,9 +855,13 @@ export function TranscriptTab({ sample }: { sample: SampleDetail }) {
             kind={kind}
             agent={agent}
             vocabulary={tags.data}
-            onJump={(h) => void jumpTo(h.seq_from)}
+            onJump={(h) => void jumpTo(h.seq_from, h.seq_to)}
             onEdit={(h) => setDialog({ editing: h })}
             onChanged={highlights.reload}
+            quoteBy={(h) => {
+              const m = bySeq.get(h.seq_from);
+              return m ? { author: m.author, hue: hueFor(m.author) } : undefined;
+            }}
           />
         ) : null}
       </div>

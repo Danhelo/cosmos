@@ -9,16 +9,18 @@
 .tag-teal { --tag-fg: var(--tag-teal-fg); --tag-bg: var(--tag-teal-bg); --tag-edge: var(--tag-teal-edge); }
 .tag-pink { --tag-fg: var(--tag-pink-fg); --tag-bg: var(--tag-pink-bg); --tag-edge: var(--tag-pink-edge); }
 
+/* a tag: a neutral chip, its colour only in the dot */
 .tag-chip {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: var(--s-4);
   max-width: 100%;
   height: 20px;
-  padding: 0 var(--s-8);
+  padding: 0 var(--s-8) 0 var(--s-6);
+  border: 1px solid var(--border);
   border-radius: var(--r-full);
-  background: var(--tag-bg);
-  color: var(--tag-fg);
+  background: var(--surface-2);
+  color: var(--fg);
   font-size: var(--text-11);
   font-weight: 500;
   white-space: nowrap;
@@ -30,13 +32,13 @@
 }
 .tag-dot {
   flex: none;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
+  width: 8px;
+  height: 8px;
+  border-radius: var(--r-full);
   background: var(--tag-edge);
 }
 .tag-count {
-  opacity: 0.75;
+  color: var(--fg-2);
   font-variant-numeric: tabular-nums;
 }
 .tag-remove {
@@ -61,9 +63,9 @@
   align-items: center;
   gap: var(--s-4);
   min-height: 34px;
-  padding: 3px var(--s-6);
+  padding: var(--s-2) var(--s-6);
   background: var(--surface);
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--border-field);
   border-radius: var(--r-6);
   cursor: text;
 }
@@ -95,7 +97,7 @@
   align-items: center;
   gap: var(--s-4);
   padding: 1px var(--s-6) 1px 1px;
-  border: 1px dashed var(--border-strong);
+  border: 1px dashed transparent;
   border-radius: var(--r-full);
   background: none;
   cursor: pointer;
@@ -106,8 +108,10 @@
   border-style: solid;
   border-color: var(--accent);
 }
+/* highlighted text: the marker colour (--mark), underlined in its first tag's colour */
 mark.hl-mark {
-  background: color-mix(in srgb, var(--tag-edge) 26%, transparent);
+  background: var(--mark);
+  color: inherit;
   box-shadow: inset 0 -2px 0 var(--tag-edge);
   border-radius: var(--r-3) var(--r-3) 0 0;
   padding: 0;
@@ -132,8 +136,9 @@ mark.hl-mark {
 .msg-hl {
   gap: var(--s-4);
 }
+/* one colour one meaning: a message with highlights says so in the accent, as a comment count does */
 .msg-hl.has-highlights {
-  color: var(--tag-amber-fg);
+  color: var(--accent-fg);
   font-weight: 600;
 }
 .highlighter-icon {
@@ -146,16 +151,16 @@ mark.hl-mark {
   z-index: 40;
   gap: var(--s-6);
   min-height: 30px;
-  padding: 3px 10px;
-  border-color: var(--tag-amber-edge);
-  background: var(--surface);
-  color: var(--tag-amber-fg);
+  padding: var(--s-2) var(--s-12);
+  border-color: var(--border-strong);
+  background: var(--surface-raised);
+  color: var(--fg);
   font-weight: 600;
   box-shadow: var(--shadow-pop);
   animation: hl-pop 0.12s ease-out;
 }
 .hl-float:hover:not(:disabled) {
-  background: var(--tag-amber-bg);
+  background: var(--surface-hover);
 }
 .hl-float kbd {
   margin-left: var(--s-2);
@@ -173,28 +178,37 @@ mark.hl-mark {
 }
 
 /* cards: the board and the transcript's side column */
+/* a neutral card; its colour is the quote's rail (the first tag's dot colour) */
 .hl-card {
   display: flex;
   flex-direction: column;
   gap: var(--s-8);
   height: 100%;
-  padding: 10px var(--s-12);
+  padding: var(--s-12);
   background: var(--surface);
   border: 1px solid var(--border);
-  border-left: 3px solid var(--tag-edge);
   border-radius: var(--r-6);
   min-width: 0;
 }
 .hl-proposal {
   border-style: dashed;
-  border-left-style: solid;
-  background: color-mix(in srgb, var(--surface-2) 50%, var(--surface));
+}
+.hl-quote-box {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-4);
+  padding: var(--s-6) var(--s-12);
+  border-left: 3px solid var(--tag-edge);
+  border-radius: var(--r-4);
+  background: var(--surface-2);
+  min-width: 0;
+}
+.hl-quote-by {
+  display: flex;
+  min-width: 0;
 }
 .hl-quote {
   margin: 0;
-  padding: 7px 10px;
-  border-radius: var(--r-4);
-  background: color-mix(in srgb, var(--tag-bg) 70%, var(--surface));
   font-size: var(--text-13);
   line-height: 1.5;
   white-space: pre-wrap;
@@ -213,7 +227,9 @@ mark.hl-mark {
   -webkit-line-clamp: 4;
   line-clamp: 4;
   font-size: var(--text-12);
-  padding: 5px var(--s-8);
+}
+.hl-card-compact .hl-quote-box {
+  padding: var(--s-4) var(--s-8);
 }
 .hl-tags {
   display: flex;
@@ -224,9 +240,8 @@ mark.hl-mark {
 .hl-tags .badge {
   margin: 0;
 }
-.hl-proposed {
-  background: var(--tag-amber-bg);
-  color: var(--tag-amber-fg);
+.hl-also {
+  margin-right: var(--s-2);
 }
 .agent-badge {
   margin: 0;
@@ -265,15 +280,26 @@ mark.hl-mark {
   border-radius: 50%;
   font-size: var(--text-11);
 }
-.hl-place {
+.hl-place,
+.hl-where {
   font-size: var(--text-11);
   overflow-wrap: anywhere;
+}
+/* the board card's way to the message, first in its actions row */
+.hl-open {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--h-sm);
+  margin-right: auto;
+  padding: 0 var(--s-4);
+  font-size: var(--text-12);
+  font-weight: 500;
 }
 .hl-actions {
   display: flex;
   flex-wrap: wrap;
   gap: var(--s-4);
-  margin: -2px -4px -4px;
+  margin: 0 calc(var(--s-4) * -1) calc(var(--s-4) * -1);
 }
 .hl-block .hl-empty {
   margin: 0 0 var(--s-6);
@@ -309,15 +335,19 @@ mark.hl-mark {
   width: 30px;
   height: 30px;
   border-radius: var(--r-10);
-  background: var(--tag-amber-bg);
-  color: var(--tag-amber-fg);
+  background: var(--surface-2);
+  color: var(--fg-2);
 }
+/* the dialog's quote: the marker's look, as the text it will mark */
 .hl-dialog-quote {
-  --tag-bg: var(--tag-amber-bg);
   max-height: 180px;
   overflow: auto;
   display: block;
   margin: 0 0 var(--s-4);
+  padding: var(--s-6) var(--s-12);
+  border-left: 3px solid var(--border-strong);
+  border-radius: var(--r-4);
+  background: var(--surface-2);
 }
 .hl-dialog .form-label {
   margin-top: var(--s-4);
@@ -338,7 +368,7 @@ mark.hl-mark {
 }
 .hl-group-head .tag-chip {
   height: 24px;
-  padding: 0 10px;
+  padding: 0 var(--s-12) 0 var(--s-8);
   font-size: var(--text-13);
   font-weight: 600;
 }
@@ -366,18 +396,12 @@ mark.hl-mark {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.facet-count-alert {
-  background: var(--tag-amber-bg);
-  color: var(--tag-amber-fg);
-}
 .hl-welcome {
   max-width: 620px;
   margin: var(--s-12) auto;
   padding: var(--s-32) var(--s-24) 26px;
   text-align: center;
-  background:
-    radial-gradient(ellipse 80% 70% at 50% 0%, color-mix(in srgb, var(--tag-amber-bg) 70%, transparent), transparent),
-    var(--surface);
+  background: var(--surface);
   border: 1px dashed var(--border-strong);
   border-radius: var(--r-10);
 }

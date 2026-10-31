@@ -131,7 +131,9 @@ describe("margin marks", () => {
 describe("labels and links", () => {
   it("names the place and links the message", () => {
     expect(placeLabel(h({ seq_from: 3, seq_to: 5 }))).toBe("release_team / l1 / epoch 1 · branch-0 #3–5");
-    expect(highlightHref(h({ kind: "agent", agent: "coder", seq_from: 9 }))).toBe("/samples/7?branch=branch-0&kind=agent&agent=coder#msg-9");
+    expect(highlightHref(h({ kind: "agent", agent: "coder", seq_from: 9, seq_to: 9 }))).toBe("/samples/7?branch=branch-0&kind=agent&agent=coder#msg-9");
+    // several messages: the link selects them (the range with its band)
+    expect(highlightHref(h({ seq_from: 3, seq_to: 5 }))).toBe("/samples/7?branch=branch-0&kind=channel#msg-3-5");
   });
 });
 

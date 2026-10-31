@@ -10,7 +10,8 @@ import { highlightHref, MAX_NOTE, MAX_TAGS, normalizeTag, placeLabel, tagColor, 
 import { hasRole, roleIn } from "../lib/projects";
 import { useCloseThen } from "./closing";
 import { errorMessage } from "./Forms";
-import { Button, Dialog } from "./ui";
+import { AuthorChip } from "./MessageCard";
+import { Badge, Button, Dialog } from "./ui";
 
 /** A marker pen: the highlight icon wherever highlights are offered. */
 export function HighlighterIcon({ size = 14 }: { size?: number }) {
@@ -179,10 +180,14 @@ export interface HighlightCardProps {
   compact?: boolean;
   /** Extra line under the quote (e.g. where the board card comes from). */
   context?: ReactNode;
+  /** Who wrote the quoted message (the transcript knows it; the board's API rows do not say). */
+  quoteBy?: { author: string; hue?: number | null };
+  /** The board's tag group the card is shown in: its other tags read "also under …". */
+  groupTag?: string;
 }
 
 /** One highlight: the quote, its tags and note, who saved it, and a link to the exact message. */
-export function HighlightCard({ item, vocabulary, onOpen, onEdit, onChanged, compact, context }: HighlightCardProps) {
+export function HighlightCard({ item, vocabulary, onOpen, onEdit, onChanged, compact, context, quoteBy, groupTag }: HighlightCardProps) {
   const me = useMe();
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
@@ -206,18 +211,29 @@ export function HighlightCard({ item, vocabulary, onOpen, onEdit, onChanged, com
   };
   const color = item.tags.length ? tagColor(item.tags[0]!, vocabulary) : "gray";
   const href = highlightHref(item);
+  // in a tag's group the group names that tag: the card names the others it is also filed under
+  const others = groupTag !== undefined ? item.tags.filter((t) => t !== groupTag) : item.tags;
   return (
     <article className={`hl-card tag-${color}${item.confirmed ? "" : " hl-proposal"}${compact ? " hl-card-compact" : ""}`} aria-label={`Highlight on ${placeLabel(item)}`}>
-      <blockquote className="hl-quote">{item.quote || <span className="muted">(no quote)</span>}</blockquote>
+      {/* the quote on --surface-2 with a rail in its first tag's colour, under who wrote the message */}
+      <div className="hl-quote-box">
+        {quoteBy ? (
+          <div className="hl-quote-by">
+            <AuthorChip author={quoteBy.author} hue={quoteBy.hue} />
+          </div>
+        ) : null}
+        <blockquote className="hl-quote">{item.quote || <span className="muted">(no quote)</span>}</blockquote>
+      </div>
       {context}
-      {item.tags.length || !item.confirmed ? (
+      {others.length || !item.confirmed ? (
         <div className="hl-tags">
           {!item.confirmed ? (
-            <span className="badge hl-proposed" title="Proposed by an agent or an MCP client: it counts on the board once a person confirms it">
+            <Badge variant="outline" size="sm" glyph="clock" className="hl-proposed" title="Proposed by an agent or an MCP client: it counts on the board once a person confirms it">
               waiting for confirmation
-            </span>
+            </Badge>
           ) : null}
-          <TagList tags={item.tags} vocabulary={vocabulary} />
+          {groupTag !== undefined && others.length ? <span className="small muted hl-also">also under</span> : null}
+          <TagList tags={others} vocabulary={vocabulary} />
         </div>
       ) : null}
       {item.note ? <p className="hl-note">{item.note}</p> : null}
@@ -245,27 +261,31 @@ export function HighlightCard({ item, vocabulary, onOpen, onEdit, onChanged, com
             {item.branch_key} {item.seq_to !== item.seq_from ? `#${item.seq_from}–${item.seq_to}` : `#${item.seq_from}`}
           </a>
         ) : (
-          <Link to={href} className="mono hl-place" title="Open the message">
-            {placeLabel(item)}
-          </Link>
+          <span className="mono small muted hl-where">{placeLabel(item)}</span>
         )}
       </footer>
-      {canEdit || !item.confirmed ? (
+      {canEdit || !item.confirmed || !onOpen ? (
         <div className="hl-actions">
+          {/* the board's way to the message: its range selected in the transcript */}
+          {!onOpen ? (
+            <Link to={href} className="hl-place hl-open" title={`Open ${placeLabel(item)} in its transcript`}>
+              Open in transcript
+            </Link>
+          ) : null}
           {!item.confirmed && me ? (
-            <button type="button" className="btn btn-small" disabled={busy} onClick={() => act(() => api.confirmHighlight(item.id))} title="It counts on the board once confirmed">
+            <Button size="sm" disabled={busy} onClick={() => act(() => api.confirmHighlight(item.id))} title="It counts on the board once confirmed">
               Confirm
-            </button>
+            </Button>
           ) : null}
           {canEdit && onEdit ? (
-            <button type="button" className="btn btn-ghost btn-small" disabled={busy} onClick={() => onEdit(item)}>
+            <Button size="sm" variant="ghost" disabled={busy} onClick={() => onEdit(item)}>
               Edit
-            </button>
+            </Button>
           ) : null}
           {canEdit ? (
-            <button type="button" className="btn btn-ghost btn-small btn-danger" disabled={busy} onClick={remove}>
+            <Button size="sm" variant="danger-ghost" disabled={busy} onClick={remove}>
               Delete
-            </button>
+            </Button>
           ) : null}
         </div>
       ) : null}

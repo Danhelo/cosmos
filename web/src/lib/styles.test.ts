@@ -73,9 +73,7 @@ const INLINE_ALLOWED: Record<string, number> = {
 /** A tag's own hue (--tag-<hue>-*) belongs to that tag's rules (.tag-<hue>, .tag-dot-<hue>): elsewhere a colour
  * would gain a second meaning, as the @-mention bots' violet did beside the auditor's. The places each file had
  * when the rule came in (W1 review); a file may lose them, never gain one. */
-const TAG_HUE_BASELINE: Record<string, number> = {
-  "pages/highlights.css": 12, // the highlight button, float, board hero and badges in amber: C2 moves them to a token of their own
-};
+const TAG_HUE_BASELINE: Record<string, number> = {};
 /** The files besides ui/chip.css that may use the authorship colours. */
 const AUTHOR_FILES = new Set(["ui/chip.css", "pages/transcript.css", "pages/diff.css", "pages/exposure.css", "pages/highlights.css", "pages/comments.css", "pages/sample.css"]);
 const BREAKPOINTS = new Set([480, 720, 1100]);

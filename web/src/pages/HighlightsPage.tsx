@@ -5,10 +5,10 @@ import { DebouncedInput } from "../components/DebouncedInput";
 import { HighlightCard, HighlightDialog, HighlighterIcon, TagChip, useProjectTags } from "../components/Highlights";
 import { Pager } from "../components/Pager";
 import { Async, Empty } from "../components/States";
-import { PageHeader } from "../components/ui";
+import { Button, ButtonLink, FacetList, FilterBar, PageHeader, PHONE_QUERY, Segmented, type Facet } from "../components/ui";
 import { useUrlFilters } from "../components/useUrlFilters";
 import { useAsync, useDismiss, useDocumentTitle, useMe, useMediaQuery } from "../hooks";
-import { activeCount, toggleValue, type Filters } from "../lib/filters";
+import { activeCount, type Filters } from "../lib/filters";
 import { plural } from "../lib/format";
 import { groupHighlights, tagColor, type GroupBy } from "../lib/highlights";
 import { hasRole, projectPath, roleIn } from "../lib/projects";
@@ -22,31 +22,6 @@ const FORMATS = [
   { format: "csv", label: "CSV", hint: "one row per highlight, for a spreadsheet" },
   { format: "jsonl", label: "JSON lines", hint: "one highlight per line, as the API lists it" },
 ] as const;
-
-function FacetList({ name, label, entries, active, onToggle, render }: { name: string; label: string; entries: [string, number][]; active?: string; onToggle: (value?: string) => void; render?: (value: string) => ReactNode }) {
-  if (active && !entries.some(([v]) => v === active)) entries = [[active, 0], ...entries];
-  return (
-    <section className="facet" aria-labelledby={`facet-${name}`}>
-      <h2 id={`facet-${name}`} className="side-heading">
-        {label}
-      </h2>
-      {entries.length ? (
-        <ul className="pick-list facet-list">
-          {entries.map(([value, count]) => (
-            <li key={value}>
-              <button type="button" className={active === value ? "active" : ""} aria-pressed={active === value} onClick={() => onToggle(toggleValue(active, value))}>
-                <span className="facet-value">{render ? render(value) : value}</span>
-                <span className="facet-count">{count}</span>
-              </button>
-            </li>
-          ))}
-        </ul>
-      ) : (
-        <p className="muted small pad">none yet</p>
-      )}
-    </section>
-  );
-}
 
 /** Export links for the same filters; in mock mode the file is made in the browser. */
 function ExportMenu({ query, total }: { query: Record<string, string | undefined>; total: number }) {
@@ -82,32 +57,67 @@ function ExportMenu({ query, total }: { query: Record<string, string | undefined
   );
 }
 
-function StatusFacet({ facets, active, onPick }: { facets?: HighlightFacets; active?: string; onPick: (value?: string) => void }) {
+/** Tags, runs, scenarios and authors: a kit FacetList each (the active value kept even when the page has none). */
+function facetsOf(entries: [string, number][], active: string | undefined, render?: (value: string) => ReactNode): Facet[] {
+  const list = active && !entries.some(([v]) => v === active) ? [[active, 0] as [string, number], ...entries] : entries;
+  return list.map(([value, count]) => ({ value, count, label: render ? render(value) : value }));
+}
+
+/** The board's filters: status, tags, runs, scenarios, authors (the rail on wide screens, the Filters sheet on
+ * phones). */
+function Facets({ facets, filters, set, vocabulary, project, canTag }: { facets?: HighlightFacets; filters: Filters<Key>; set: (patch: Filters<Key>) => void; vocabulary: ProjectTag[]; project: string; canTag: boolean }) {
   const waiting = facets?.unconfirmed ?? 0;
+  const none = <p className="muted small pad">none yet</p>;
+  const section = (label: string, list: Facet[], value: string | undefined, onPick: (v: string | undefined) => void) =>
+    list.length ? (
+      <FacetList label={label} facets={list} value={value} onPick={onPick} />
+    ) : (
+      <section className="facet-section" aria-label={label}>
+        <h2 className="side-heading">{label}</h2>
+        {none}
+      </section>
+    );
+  const runs = facets?.runs ?? [];
   return (
-    <section className="facet" aria-labelledby="facet-status">
-      <h2 id="facet-status" className="side-heading">
-        Status
-      </h2>
-      <ul className="pick-list facet-list">
-        <li>
-          <button type="button" className={!active ? "active" : ""} aria-pressed={!active} onClick={() => onPick(undefined)}>
-            <span>On the board</span>
-          </button>
-        </li>
-        <li>
-          <button type="button" className={active === "false" ? "active" : ""} aria-pressed={active === "false"} onClick={() => onPick(active === "false" ? undefined : "false")} title="Proposed by agents or MCP clients: they count once a person confirms them">
-            <span>Waiting for confirmation</span>
-            <span className={`facet-count${waiting ? " facet-count-alert" : ""}`}>{waiting}</span>
-          </button>
-        </li>
-        <li>
-          <button type="button" className={active === "any" ? "active" : ""} aria-pressed={active === "any"} onClick={() => onPick(active === "any" ? undefined : "any")}>
-            <span>Both</span>
-          </button>
-        </li>
-      </ul>
-    </section>
+    <div className="facets">
+      <FacetList
+        label="Status"
+        facets={[
+          { value: "board", label: "On the board" },
+          // proposals by agents or MCP clients: they count once a person confirms them
+          { value: "false", label: "Waiting for confirmation", count: waiting, alert: waiting > 0 },
+          { value: "any", label: "Both" },
+        ]}
+        value={filters.confirmed ?? "board"}
+        onPick={(v) => set({ confirmed: v === "board" || v === undefined ? undefined : v })}
+      />
+      {section(
+        "Tags",
+        facetsOf(Object.entries(facets?.tags ?? {}), filters.tag, (tag) => <TagChip tag={tag} color={tagColor(tag, vocabulary)} />),
+        filters.tag,
+        (v) => set({ tag: v }),
+      )}
+      {section(
+        "Runs",
+        facetsOf(
+          runs.map((r) => [r.slug, r.count]),
+          filters.run,
+          (slug) => {
+            const run = runs.find((r) => r.slug === slug);
+            return run?.name ? <span title={slug}>{run.name}</span> : <span className="mono">{slug}</span>;
+          },
+        ),
+        filters.run,
+        (v) => set({ run: v }),
+      )}
+      {section("Scenarios", facetsOf(Object.entries(facets?.scenarios ?? {}), filters.scenario, (sc) => <span className="mono">{sc}</span>), filters.scenario, (v) => set({ scenario: v }))}
+      {section("Authors", facetsOf(Object.entries(facets?.authors ?? {}), filters.author, (login) => <span>@{login}</span>), filters.author, (v) => set({ author: v }))}
+      {canTag ? (
+        <p className="small pad">
+          <Link to={projectPath(project, "/settings/tags")}>Edit the project&apos;s tags</Link>
+        </p>
+      ) : null}
+    </div>
   );
 }
 
@@ -128,6 +138,7 @@ function Groups({ items, by, vocabulary, onEdit, onChanged }: { items: Highlight
                 <HighlightCard
                   item={h}
                   vocabulary={vocabulary}
+                  groupTag={by === "tag" ? group.key : undefined}
                   onEdit={onEdit}
                   onChanged={onChanged}
                   context={
@@ -163,7 +174,7 @@ export function HighlightsPage() {
   const [fresh, setFresh] = useState(0);
   const tags = useProjectTags(project, fresh);
   const [editing, setEditing] = useState<Highlight>();
-  const wide = useMediaQuery("(width > 720px)");
+  const phone = useMediaQuery(PHONE_QUERY);
   const facets = board.data?.facets;
   const vocabulary = tags.data ?? [];
   const canTag = hasRole(roleIn(me, project), "uploader");
@@ -173,60 +184,48 @@ export function HighlightsPage() {
   };
   const filterCount = activeCount(filters, ["offset", "group"]);
   const clear = () => set(Object.fromEntries(KEYS.filter((k) => k !== "group").map((k) => [k, undefined])) as Filters<Key>);
+  const search = <DebouncedInput type="search" className="grow hl-search" aria-label="Search quotes and notes" placeholder="Search quotes and notes…" value={filters.q ?? ""} onCommit={(v) => set({ q: v.trim() || undefined }, true)} />;
+  const facetsPanel = <Facets facets={facets} filters={filters} set={set} vocabulary={vocabulary} project={project} canTag={canTag} />;
+  const groupBy = (
+    <Segmented
+      label="Group by"
+      className="hl-group-by"
+      value={group}
+      options={[
+        { value: "tag", label: "By tag" },
+        { value: "run", label: "By run" },
+        { value: "none", label: "Newest" },
+      ]}
+      onChange={(g) => set({ group: g === "tag" ? undefined : g, offset: filters.offset })}
+    />
+  );
   return (
-    <div className="page page-split">
-      <aside className="sidebar" aria-label="Filters">
-        <details className="facets-toggle" open={wide} key={String(wide)}>
-          <summary className="btn btn-small">Filters{filterCount ? ` (${filterCount} active)` : ""}</summary>
-          <div className="facets">
-            <StatusFacet facets={facets} active={filters.confirmed} onPick={(v) => set({ confirmed: v })} />
-            <FacetList
-              name="tag"
-              label="Tags"
-              entries={Object.entries(facets?.tags ?? {})}
-              active={filters.tag}
-              onToggle={(v) => set({ tag: v })}
-              render={(tag) => <TagChip tag={tag} color={tagColor(tag, vocabulary)} />}
-            />
-            <FacetList
-              name="run"
-              label="Runs"
-              entries={(facets?.runs ?? []).map((r) => [r.slug, r.count])}
-              active={filters.run}
-              onToggle={(v) => set({ run: v })}
-              render={(slug) => {
-                const run = facets?.runs.find((r) => r.slug === slug);
-                return run?.name ? <span title={slug}>{run.name}</span> : <span className="mono">{slug}</span>;
-              }}
-            />
-            <FacetList name="scenario" label="Scenarios" entries={Object.entries(facets?.scenarios ?? {})} active={filters.scenario} onToggle={(v) => set({ scenario: v })} render={(s) => <span className="mono">{s}</span>} />
-            <FacetList name="author" label="Authors" entries={Object.entries(facets?.authors ?? {})} active={filters.author} onToggle={(v) => set({ author: v })} render={(login) => <span>@{login}</span>} />
-            {canTag ? (
-              <p className="small pad">
-                <Link to={projectPath(project, "/settings/tags")}>Edit the project&apos;s tags</Link>
-              </p>
-            ) : null}
-          </div>
-        </details>
-      </aside>
+    <div className={phone ? "page" : "page page-split"}>
+      {/* the filters: a rail on wide screens; on phones the kit's "Filters (n)" sheet under the title */}
+      {!phone ? (
+        <aside className="sidebar" aria-label="Filters">
+          {facetsPanel}
+        </aside>
+      ) : null}
       <section className="content" aria-labelledby="board-heading">
         {/* as Runs and Interventions: no crumbs (the switcher names the project), the count on the meta line */}
         <PageHeader title={<span id="board-heading">Highlights</span>} meta={board.data ? [plural(board.data.total, "highlight")] : undefined} actions={<ExportMenu query={query} total={board.data?.total ?? 0} />} />
-        <div className="filters" role="group" aria-label="Search and group highlights">
-          <DebouncedInput type="search" className="grow hl-search" aria-label="Search quotes and notes" placeholder="Search quotes and notes…" value={filters.q ?? ""} onCommit={(v) => set({ q: v.trim() || undefined }, true)} />
-          <div className="segmented" role="radiogroup" aria-label="Group by">
-            {(["tag", "run", "none"] as const).map((g) => (
-              <button key={g} type="button" role="radio" aria-checked={group === g} className={group === g ? "active" : ""} onClick={() => set({ group: g === "tag" ? undefined : g, offset: filters.offset })}>
-                {g === "tag" ? "By tag" : g === "run" ? "By run" : "Newest"}
-              </button>
-            ))}
+        {phone ? (
+          <>
+            <FilterBar label="Filter highlights" query={search} controls={facetsPanel} count={filterCount} onClear={filterCount ? clear : undefined} />
+            <div className="filters hl-board-view">{groupBy}</div>
+          </>
+        ) : (
+          <div className="filters" role="group" aria-label="Search and group highlights">
+            {search}
+            {groupBy}
+            {filterCount ? (
+              <Button variant="ghost" size="sm" onClick={clear}>
+                Clear filters
+              </Button>
+            ) : null}
           </div>
-          {filterCount ? (
-            <button type="button" className="btn btn-ghost btn-small" onClick={clear}>
-              Clear filters
-            </button>
-          ) : null}
-        </div>
+        )}
         {filters.confirmed === "false" && board.data?.items.length ? (
           <p className="notice small" role="note">
             Agents and MCP clients propose highlights; they join the board and the exports once someone in the project confirms them.
@@ -241,9 +240,9 @@ export function HighlightsPage() {
               </>
             ) : filterCount ? (
               <Empty title="No highlights match these filters.">
-                <button type="button" className="btn btn-small" onClick={clear}>
+                <Button size="sm" onClick={clear}>
                   Clear filters
-                </button>
+                </Button>
               </Empty>
             ) : (
               <div className="hl-welcome">
@@ -256,9 +255,9 @@ export function HighlightsPage() {
                   <code>realism-break</code> and a note: it lands here, grouped by tag, ready to export into a write-up.
                 </p>
                 <p>
-                  <Link to={projectPath(project)} className="btn btn-small btn-primary">
+                  <ButtonLink to={projectPath(project)} size="sm" variant="primary">
                     Open a run
-                  </Link>
+                  </ButtonLink>
                 </p>
               </div>
             )

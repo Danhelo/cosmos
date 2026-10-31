@@ -110,6 +110,17 @@ function Marked({ text, marks }: { text: string; marks: QuoteMark[] }) {
   );
 }
 
+/** Who wrote a message, as its card names them: the author chip with the agent's hue dot. */
+export function AuthorChip({ author: raw, hue }: { author: string; hue?: number | null }) {
+  const author = parseAuthor(raw);
+  return (
+    <IdentityChip kind="author" tone={CHIP_TONE[author.tone]} title={raw}>
+      <AgentDot name={author.subject ?? author.label} hue={hue} />
+      {author.label}
+    </IdentityChip>
+  );
+}
+
 export const MessageCard = memo(function MessageCard({ message, highlighted, inRange, sharedRange, compact, permalink, onAnchor, actions, note, marks, margin, hue, provenance, seat, repeatOf }: MessageCardProps) {
   const [expanded, setExpanded] = useState(false);
   const author = parseAuthor(message.author);
@@ -138,10 +149,7 @@ export const MessageCard = memo(function MessageCard({ message, highlighted, inR
         >
           #{message.seq}
         </a>
-        <IdentityChip kind="author" tone={CHIP_TONE[author.tone]} title={message.author}>
-          <AgentDot name={author.subject ?? author.label} hue={hue} />
-          {author.label}
-        </IdentityChip>
+        <AuthorChip author={message.author} hue={hue} />
         <Addressing message={message} />
         {message.revision !== null ? <IdentityChip kind="rev" revision={message.revision} className="mono msg-rev" /> : null}
         {permalink || actions ? (

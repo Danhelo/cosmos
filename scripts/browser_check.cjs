@@ -1281,15 +1281,16 @@ async function highlightFlow(page, ids, timings, name) {
   const card = page.locator(".hl-card", { hasText: note });
   await card.waitFor({ timeout: 10000 });
   await noSideways(page, "the highlights board");
-  if (!wide) await page.locator(".facets-toggle > summary").click();
+  // phones: the facets are in the FilterBar's "Filters" sheet (C2)
+  if (!wide) await page.locator(".filter-bar-open").click();
   await page.locator(".facet-list button", { hasText: "realism-break" }).first().click();
   await page.waitForURL(/tag=realism-break/, { timeout: 10000 });
+  if (!wide) await page.getByRole("button", { name: "Show results" }).click();
   await settle(page, "main .hl-card");
   const tagged = await page.locator(".hl-card").count();
   const matching = await page.locator(".hl-card", { has: page.locator(".tag-chip", { hasText: "realism-break" }) }).count();
   if (!tagged || tagged !== matching) throw new Error(`the tag filter shows ${tagged} cards, ${matching} with the tag`);
-  if (!wide) await page.locator(".facets-toggle > summary").click();
-  await page.getByRole("radio", { name: "By run" }).click();
+  await page.getByRole("group", { name: "Group by" }).getByRole("button", { name: "By run" }).click();
   await page.waitForURL(/group=run/, { timeout: 10000 });
   await page.locator(".hl-group .hl-group-title a").first().waitFor({ timeout: 10000 });
   await page.screenshot({ path: path.join(OUT, `highlights-board-${name}.png`), fullPage: true });
