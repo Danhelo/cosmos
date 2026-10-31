@@ -23,6 +23,7 @@ src/cosmos/
   ingest/adapters/   one module per framework: orbit, orbit_audit, inspect_swarm, agents
   ingest/load.py     writes the parser's output into Postgres for one run
   reproduce.py       pure: the commands that run a run or a sample again, from its manifest or eval specs
+  page_style.py      the colours, brand and layout of the pages the server writes itself (404, sign-in, OAuth)
   agents/            agents in threads: mentions (the one @-mention parser), inbox, hosted runner, the
                      `cosmos agent run` bridge (bridge.py, acp.py: CLI-only, no server imports), templates/
   api/               app.py (create_app) plus one router per area: runs, samples, uploads, comments, ...
@@ -33,20 +34,27 @@ web/                 React 18 + Vite + TypeScript app (see web/README.md)
   src/api.ts         typed client for the HTTP API
   src/lib/           helpers (pure except theme.ts) and their *.test.ts files; misc.test.ts covers several;
                      lib/fixtures/ holds API responses for tests (scripts/make_web_fixtures.py writes them)
+  src/components/ui/ the component kit (Button, Dialog, Menu, PageHeader, SectionNav, FilterBar, Toast, ...;
+                     index.ts exports it), shown at /dev/kit (pages/DevKitPage.tsx) in dev and mock builds only
+  src/components/    the app's shared components (Layout: the header and shells; comments, share, ...)
   src/pages/         one file per route; pages/sample/ holds the transcript, comment panel, branch tree, diff
+  src/styles/        index.css imports tokens.css (the only literal colours), base.css, ui/ (the kit),
+                     shell.css and pages/ (one per page), each in its cascade layer; docs/ui.md explains them
   src/mock/          fixtures and an in-browser API for mock mode
 action/              the upload action (`uses: Danhelo/cosmos/action@v2`): action.yml, install.sh, upload.sh
 deploy/              Dockerfile, entrypoint.sh, docker-compose*.yml, Caddyfile, .env.example, backup.sh,
                      github-app-manifest.json
 scripts/             make_fixtures.py, make_inspect_fixtures.py, make_swarm_log.py, make_web_fixtures.py,
                      compat_check.py, smoke_stack.py (API smoke test), mcp_oauth_check.py (an MCP client's
-                     OAuth flow), browser_check.cjs (Playwright check), github_app_check.py (the GitHub App
+                     OAuth flow), browser_check.cjs (Playwright check; browser_checks/ holds its kit, shell,
+                     reading and contrast modules), github_app_check.py (the GitHub App
                      end to end, against tests/github_fake.py), setup_check.py (first-run setup),
                      agent_bridge_check.py (`cosmos agent run` against a running stack)
 tests/               pytest; conftest.py documents the shared fixtures; support/ holds fake agents for the
                      bridge tests (an --exec script, an ACP agent)
 tests/fixtures/      mockrun and rollback run folders, inspect (an Inspect eval set) and swarm (one log)
-docs/                design, SPEC, self-hosting, deploy-helos, ci-upload, verification; specs/ holds the v2 feature specs
+docs/                design, SPEC, ui (tokens, kit, style checks), self-hosting, deploy-helos, ci-upload,
+                     verification; specs/ holds the v2 feature specs
 .github/workflows/   ci.yml, release.yml (image to GHCR, package to PyPI, major tag), upload.yml (reusable
                      upload workflow), action-test.yml (the action against a throwaway server)
 ```
@@ -88,10 +96,15 @@ uv run pytest -q
 Web, from `web/`:
 
 ```bash
-npm ci && npm run lint && npm run test && npm run build
+npm ci && npm run lint && npm run test && npm run build && npm run build:mock
 ```
 
-`npm run lint` is `tsc --noEmit`. `npm run test` runs vitest on `src/**/*.test.ts`.
+`npm run lint` is `tsc --noEmit`. `npm run test` runs vitest on `src/**/*.test.ts`, which includes
+`src/lib/styles.test.ts`: the style rules of [`docs/ui.md`](docs/ui.md) hold in every file (colours only from
+`tokens.css`, the type, radius and spacing scales, three breakpoints, no `dangerouslySetInnerHTML`, inline
+styles only for the measured values it lists). Build pages from the kit (`web/src/components/ui/`) and put a
+rule in the stylesheet of what it styles; `scripts/browser_checks/contrast.cjs` fails on any text, field edge or
+status graphic under AA in either theme, at 1280 and 390 px, and runs alone against `dist-mock/`.
 
 CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) has four jobs. One runs `uv sync --locked`,
 `ruff check src tests scripts` and `pytest -q` against a Postgres 17 service. One builds the package and

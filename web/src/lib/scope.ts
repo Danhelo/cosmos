@@ -1,5 +1,5 @@
-// Which project a run's or a sample's page belongs to, as far as the app has seen (docs/SPEC.md "v2: UI
-// refresh", "Shell and pages"). The header shows a project's switcher, pages and search on `/runs/...` and
+// Which project a run's or a sample's page belongs to, as far as the app has seen (docs/SPEC.md "v2:
+// Projects › Frontend routes", "Scope"). The header shows a project's switcher, pages and search on `/runs/...` and
 // `/samples/...` only once it knows the run's or sample's project, never the project opened last: the API
 // client notes the project of every run and sample it reads (`api.ts`), and a run or sample it could not read
 // as belonging to none. A small store with listeners, for `useSyncExternalStore` in the header.

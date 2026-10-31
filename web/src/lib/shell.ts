@@ -1,4 +1,4 @@
-// The app shell (docs/SPEC.md "v2: UI refresh", "Shell and pages"): which pages belong to one project, which
+// The app shell (docs/SPEC.md "v2: Projects › Frontend routes"): which pages belong to one project, which
 // get the focused shell, the sections of the account, site admin and project settings shells, what waits for
 // a site admin, and document titles built from a page's crumbs. Pure.
 import type { Me } from "../api";

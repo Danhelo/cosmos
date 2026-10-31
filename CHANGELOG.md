@@ -107,105 +107,71 @@ v2 turns cosmos from one team's server into something any lab can install and ru
   scanned too. A refusal names a zip member whose name is the secret as "a member's name".
 - `deploy/entrypoint.sh` runs `cosmos github-sync` (and `rescan`) like the other server commands; before,
   `docker compose run web github-sync` tried to run a program of that name.
-- UI refresh, tokens and kit: one meaning per colour (a blue accent for actions and selection; neutral
-  outlines for metadata; violet and amber only for authorship), a darker primary blue in dark mode, raised
-  surfaces and one scrim for every dialog, buttons that stay readable when disabled, 40px touch targets on
-  phones, a fixed type scale with tabular numbers, and IBM Plex Mono served by cosmos itself. The brand mark is
-  a ring and an accent dot, also in the favicon. The pages the server writes itself (an expired share link,
-  sign-in and access pages, OAuth errors) look like the app in both themes and end with one button: an
-  expired share link offers "Sign in to cosmos", the signed-out and no-access pages "Sign in again". Disabled
-  row actions and checkboxes look disabled, table rows keep their density, and the "⋯" menus take focus when
-  opened from the keyboard.
-- UI refresh, the kit's shared parts: short notes ("toasts") after an action, with Undo where it applies,
-  which pause under the pointer or the keyboard focus (and go on time again after a keyboard Undo, with focus
-  back where it was), show a failure with an icon, stay visible above an open dialog without playing again
-  when it opens or closes, and form one even, full-width stack on phones; one confirmation dialog for
-  destructive actions (where the name must be typed, the field has focus and Enter confirms); page actions on
-  the title's row, after the meta line on phones; a failed copy says the browser blocked it and holds the
-  text to copy by hand; disabled selects as readable as other disabled fields; screen readers hear the current
-  section in a section nav on every page of it.
-- UI refresh, the shell: the header shows a project's switcher, pages and search only on that project's pages
-  ("All projects" elsewhere); a **Help** menu holds the keyboard shortcuts, Send feedback (the header's
-  Feedback button is gone), My feedback and the docs; the avatar menu holds Settings, Site admin, the theme
-  and Sign out, and a site admin's bell and avatar show what waits. Account settings, site admin (with new
-  **Users** and **Server** sections at `/admin/users` and `/admin/server`; `/setup` sends a signed-in site
-  admin there once the server is claimed) and project settings (sections in groups) get a section nav, the
-  consent page, project requests and the welcome page a focused layout, phones a one-row header with a
-  strip of the project's pages, and every page a header with crumbs. Page titles and signed-in link previews
-  name the page, then where it sits (`Members · Settings · default · cosmos`), a sample's and a transcript
-  comparison's too (`release_team / l1 / epoch 1 · <run> · default · cosmos`).
-- UI refresh, the shell (review fixes): the header never shows the project opened last on a project you are
-  not in, a run that is not there or while another project's run loads; from 720 to 1100px the search is a
-  button and the header's parts no longer overlap; Site admin › GitHub App shows the App and its install link;
-  a run's crumbs show its PR as a chip; a missing run is a calm "Run not found." page; the avatar menu is one
-  menu with aligned labels, and on phones it holds Send feedback and Docs instead of a Help button; the
-  focused layout has one theme control and no site admin items. Where the search is a button, `/` opens it
-  with the caret in the field, and the open search closes once focus leaves it.
-- The sample page is easier to read (SPEC.md, "v2: UI refresh › Reading"). Its header shows the run and the
-  sample's place in the grid (‹ n of N ›), with Compare with…, Share and ⋯ (Reproduce…, Copy link). Under it,
-  an outcome strip gives the health and flags, the scores, the answer (linked to its message), the ops and
-  the limit. Notes and Details sit in a rail beside the transcript, or in one sheet on smaller screens, and
-  the first message is on a phone's first screen. The toolbar is compact with a View control (Channel posts |
-  Model chat | One agent; "All (chat)" is now Model chat) and agent chips and stays at hand on phones too,
-  where Notes and Details float at the bottom; the message cards have one meta line with their actions always
-  shown, a selected range reads as a selection, and Share, highlight, Reproduce and the keyboard overlay are
-  one kind of dialog.
-- The reading tools (SPEC.md, "v2: UI refresh › Reading", step C2): the auditor's ops and seat turns fold
-  into one provenance row on the message they wrote, and long prompts fold to two lines (a repeated one to
-  "Same system prompt as #2"); each agent of a multi-agent sample has a hue of its own; the timeline says
-  where each wake was and folds quiet wakes; the branch table has Diff with parent; a selected range has
-  Highlight and Share… (with the range filled in); new keys Shift+J/K, Esc, y, s, 1–5 and Shift+E; a triage
-  bar for `?queue=health:<level>`; Compare with… puts the scenario's other conditions first; Compare
-  transcripts picks each side by run, cell and epoch, or from the samples viewed lately in this browser;
-  highlights are neutral cards with the quote on its own surface and Open in transcript on the range, with
-  the board's filters in a sheet on phones; a shared page says what it shares in an info callout instead of
-  a database id; copying a link shows a toast.
-- UI refresh (review fixes): the @-mention bots are drawn in neutral greys, so violet means the auditor only;
-  a missing sample and a share link that stops opening are calm full pages like the others, with a heading
-  and a way on; Highlights has the same header as its sibling pages; on phones the sample header fits one row
-  and focus never hides under the floating Notes bar; the theme choice is inside the avatar menu, and Help and
-  the avatar button announce their menus; choosing a menu item, marking all read, starting a comparison,
-  approving a request or creating and revoking a share link keep keyboard focus where the work goes on; one
-  disclosure chevron on the sample page, a JSON viewer in text shades, aligned message actions, a project
-  name that is no longer cut in the settings nav, readable disabled agents, and 32px touch targets on the run
-  page, the timeline and the branch tree (whose edges are no longer Tab stops).
-- UI refresh, the pages (SPEC.md, "v2: UI refresh › Shell and pages"). The runs list has one filter bar
-  (health chips with counts, More filters, the active filters as chips) and a pull request rail; the run page
-  has Compare…, Share and ⋯ (Reproduce…, the upload manifest, files, search) in its header, the pin beside the
-  title, and Samples, Interventions and Files tabs. Compare runs links each changed cell and regression to the
-  samples on both sides and to Compare transcripts. Interventions and search get facet rails with saved
-  searches; search folds identical hits, names each hit's run and looks at the agents and the auditor by
-  default; the inbox is in sections by kind, with each run's name and PR. Settings, site admin and account
-  pages ask before anything that removes, revokes or deletes, say what they did in a toast, and keep a save bar
-  in view while a form has changes; a new API token shows once with how to use it on a laptop and in CI.
-  "Connect an agent" is now "Connect an app". Setup reads at 14px and shows the GitHub step as done once the
-  App is registered; the GitHub App section has its install link, and the welcome page the brand mark. The
-  `cosmos` check's Details link opens the comparison when a regression rule fired, or the run's Health panel
-  when the run is not clean. Search hits name their run (`run_name`), Compare runs' rows have a `pair`, run
-  notifications a `pr`, and the search's `author` filter an `agents-and-auditor` value (the search page's
-  default).
-- The run grid can colour its samples by health, by score or by ops ("Colour by", kept in `?colour=`): by
-  score a sample shows a pass (a bare check) or a fail (a bare cross) or its value, by ops the op outcome
-  colours. `SampleSummary` has a new `score`: the first declared scorer's value, and whether it passed when
-  the value reads as a pass or a fail (a number only for a scorer that gives nothing but 0 and 1 in the run).
-- UI refresh, the pages (review fixes): interventions name each op's run (`run_name` on `AuditRow`, `name` on
-  the admin stats' `per_run`); saved-search links and their notifications open the search that was saved
-  (`author=any` for one without an author); on phones the run grid fits its panel and the runs list leads
-  each row with its health glyph; the Interventions bar keeps four inline controls; Compare runs' cell links
-  are quieter and shown once per cell, and "No baseline" is an info callout; settings, account and site admin
-  sections share one heading size, and focus stays in place after Discard, removals and a new token; the
-  feedback inbox shows a report's status chips first.
-- UI refresh, reading (review fixes): in a health queue the triage bar holds the sample's position (the
-  header no longer repeats it), fits one row on phones, and `e` / `Shift+E` follow the queue and stop at its
-  ends; the timeline shows the ops a wake queued for later and never folds such a wake; agents get far-apart
-  hues and initials that tell `react-1` from `react-2`; a prompt's preview skips blank lines and a highlighted
-  message never folds; on phones each branch is a card with Diff with parent on its line; Compare
-  transcripts lists the runs of the project it is opened in, with run names in Recently viewed; tag
-  suggestions are tag chips; `Esc` clears a range unless a popover or a menu has it.
-- UI refresh, wave 2 together: revoking a share link and deleting a highlight ask in the app's own
-  confirmation and say what they did in a toast; Settings › Sharing names each link's sample by scenario,
-  condition and epoch; toasts on phones sit above the sample page's Notes bar; the site admin nav marks
-  waiting requests and reports as alert counts.
+- **UI refresh** of the web app (SPEC.md, "v2: UI refresh", and the frontend part of each feature's section;
+  [`docs/ui.md`](docs/ui.md) for the tokens and the kit):
+  - **Look.** One meaning per colour: a blue accent for actions, links and the selection; green, amber and red
+    for status only; neutral outlines for metadata; violet and amber edges only for authorship (the @-mention
+    bots are neutral, so violet means the auditor); a tag's hue only on that tag. A darker primary blue in dark
+    mode, raised surfaces and one scrim behind every dialog, AA contrast for text, field edges and status
+    graphics in both themes, a fixed type scale with tabular numbers, and IBM Plex Mono served by cosmos
+    itself (no font or stylesheet from another host). The brand mark is a ring with an accent dot, also in the
+    favicon and on the welcome page.
+  - **Kit** (`web/src/components/ui/`, shown at `/dev/kit` in dev and mock builds): one disabled look for every
+    button, field and checkbox, danger and danger-ghost buttons, 40px touch targets on phones (32px for small
+    controls), stacked fields, tables with a row floor and stacked rows on phones, page headers with at most
+    two actions and a ⋯ menu, section navs that are a select on phones, filter bars that become "Filters (n)"
+    and a sheet, dialogs that are bottom sheets on phones, menus that take focus and work with the arrow keys,
+    short notes after an action ("toasts", with Undo where it applies; they pause under the pointer or the
+    focus and sit above an open dialog), and one confirmation dialog for whatever removes, revokes or deletes
+    (the name typed where it matters). A failed copy holds the text to copy by hand.
+  - **Shell.** The header shows a project's switcher, pages and search only on that project's pages ("All
+    projects" elsewhere, never the project opened last); a **Help** menu holds the keyboard shortcuts, Send
+    feedback (the header's Feedback button is gone), My feedback and the docs; the avatar menu holds Settings,
+    Site admin, the theme and Sign out, and a site admin's bell and avatar show what waits. Account settings,
+    site admin (with new **Users** and **Server** sections; `/setup` sends a signed-in site admin to Server once
+    the server is claimed) and project settings (sections in groups) have a section nav; the consent page,
+    project requests and the welcome page a focused layout; phones a one-row header with a strip of the
+    project's pages. Every page has a header with crumbs, and page titles and signed-in link previews name the
+    page, then where it sits (`Members · Settings · default · cosmos`). A missing project, run, sample or page
+    is a calm page with a way back.
+  - **Lists and runs.** The runs list has one filter bar (health chips with counts, More filters, the active
+    filters as chips) and a pull request rail; the run page has Compare…, Share and ⋯ (Reproduce…, the upload
+    manifest, files, search), the pin beside the title, and Samples, Interventions and Files tabs; the run
+    grid can colour its samples by health, by score (a bare check or cross for a pass or a fail, else the
+    value) or by ops ("Colour by", kept in `?colour=`). Compare runs links each changed cell and regression to
+    the samples on both sides and to Compare transcripts. Interventions and search get facet rails with saved
+    searches; search folds identical hits, names each hit's run and looks at the agents and the auditor by
+    default; the inbox is in sections by kind, with each run's name and PR.
+  - **Reading.** The sample page's header shows the run and the sample's place in the grid (‹ n of N ›), with
+    Compare with…, Share and ⋯ (Reproduce…, Copy link); an outcome strip gives the health and flags, the
+    scores, the answer (linked to its message), the ops and the limit; Notes and Details sit in a rail beside
+    the transcript, or in one sheet on smaller screens, and the first message is on a phone's first screen. The
+    toolbar has a View control (Channel posts | Model chat | One agent; "All (chat)" is now Model chat) and
+    agent chips; each agent of a multi-agent sample has a hue and an initial; the auditor's ops and seat turns
+    fold into a provenance row on the message they wrote, and long prompts fold to two lines. A selected range
+    has Comment, Highlight and Share…; new keys Shift+J/K, Esc, y, s, 1–5 and Shift+E; a triage bar for
+    `?queue=health:<level>` (the run's Health panel links there). The timeline says where each wake was and
+    folds quiet ones; the branch table has Diff with parent; Compare with… puts the scenario's other conditions
+    first; Compare transcripts picks each side by run, cell and epoch, or from the samples viewed lately in this
+    browser; highlights are neutral cards with Open in transcript on the range.
+  - **Settings, site admin and account** ask before anything that removes, revokes or deletes and say what they
+    did in a toast, keep a save bar in view while a form has changes, and name a share link's sample by
+    scenario, condition and epoch; a new API token shows once with how to use it on a laptop and in CI.
+    "Connect an agent" is now "Connect an app": an app is an MCP client, an agent one of spec 05's @-mention
+    bots. Setup reads at 14px and shows the GitHub step as done once the App is registered.
+  - **Shared pages** say what they share in an info callout, and a link that stops opening is a calm page with
+    a way on. The pages the server writes itself (an expired share link, sign-in and access pages, OAuth errors)
+    look like the app in both themes and end with one button.
+  - **API additions**, all optional fields: `SampleSummary.score` (the first declared scorer's value, and
+    whether it passed when it reads as a pass or a fail), `pair` on Compare runs' rows, `run_name` on search
+    hits and interventions, `name` on the admin stats' `per_run`, `run_name` and `pr` in the run and highlight
+    notifications, the search's `author=agents-and-auditor` (the search page's default; saved searches without
+    an author keep `author=any`), and the `cosmos` check's Details link, which opens the comparison when a
+    regression rule fired, or the run's Health panel when the run is not clean.
+  - **Checks.** `web/src/lib/styles.test.ts` fails on any break of the style rules in any file (colours only
+    from the tokens, the type, radius and spacing scales, three breakpoints, no inline styles but measured
+    values); `scripts/browser_checks/` adds the kit, shell, reading and contrast checks to the browser check,
+    and contrast fails on any element under AA in either theme at 1280 and 390.
 
 ### Deploy notes
 

@@ -1,4 +1,4 @@
-// The sample page's outcome strip (docs/SPEC.md "v2: UI refresh › Reading"): what a sample ended with, read
+// The sample page's outcome strip (docs/SPEC.md "v2: Reading tools › Frontend"): what a sample ended with, read
 // from its detail: its scores and where its answer is.
 import type { Message, MessageKind, SampleDetail } from "../api";
 import { hasChannelPosts } from "./adapters";

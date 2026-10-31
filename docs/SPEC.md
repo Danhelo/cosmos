@@ -567,7 +567,7 @@ Changed:
   holds it and can read it through their own run. This is accepted: full hashes are shown nowhere in the API or
   the UI (the CLI prints 12 characters), so it takes the file's hash from outside cosmos, typically from someone
   who had the file. Making a project prove it has the bytes (upload them once per project) would close it.
-- `/api/admin/*` is site-admin only. `stats` adds `per_run[].project` (and, from the UI refresh, `per_run[].name`:
+- `/api/admin/*` is site-admin only. `stats` adds `per_run[].project` (and `per_run[].name`:
   the run's name, null without one) and `per_project:[{slug, name, bytes,
   runs, members, last_run_at, quota_bytes (effective; null = unlimited)}]`. Users: `role` is `user|site_admin`
   and each user has `projects:[{slug, role, source}]`; `PATCH {role: user|site_admin, disabled?}`; a site admin
@@ -604,27 +604,161 @@ Changed:
 ### Frontend routes
 
 - `/`: the caller's projects as cards (runs, last upload, storage, role), oldest first, or a redirect to the
-  only one. A user with none sees how to join one and "Request a project". The caller's waiting requests and
-  those decided in the last 30 days are listed above the cards (a decision not shown before is marked "new";
-  the ids shown are remembered in localStorage `cosmos.seenRequests`, read and written in try/catch), and a
-  user with one project is not redirected while there is such a new decision. Old `/?pr=&sha=` links open in
-  the current project.
-- `/p/:project` runs browser, `/p/:project/interventions`, `/p/:project/search`, `/p/:project/settings`
-  (tabs `general`, `repos`, `members` with invites, `storage` with the quota) and `/p/:project/settings/:tab`.
-  A project the caller cannot open shows "Project not found."
+  only one; the project opened last says "last opened" in its card's meta line. A user with none sees the
+  welcome page in the focused shell (below): the brand mark in the brand colours (`--brand-ring`,
+  `--brand-dot`), how to join a project and "Request a project". The caller's waiting requests and those
+  decided in the last 30 days are listed above the cards (a decision not shown before is marked "new"; the ids
+  shown are remembered in localStorage `cosmos.seenRequests`, read and written in try/catch), and a user with
+  one project is not redirected while there is such a new decision. Old `/?pr=&sha=` links open in the current
+  project.
+- `/p/:project` runs browser, `/p/:project/interventions`, `/p/:project/search`, `/p/:project/highlights` and
+  the project settings `/p/:project/settings/:tab` (below). A project the caller cannot open shows "Project not
+  found." with "Back to your projects", as an unknown run, sample or page does.
 - `/projects/new`: the request form (site admins: create directly) and the caller's requests with their status.
-- `/admin` (overview: storage, users with site roles and project memberships) and `/admin/projects` (request
-  queue with Approve and Decline, every project's usage, quota, members and last upload), site admins only;
-  the header's Admin link shows the pending count. Since the UI refresh (B1) they sit in the site admin shell
-  with `/admin/users` and `/admin/server`, reached from the avatar menu ("v2: UI refresh › Shell and pages").
-- `/setup`: the first-run setup (see "v2: Distribution"), outside the signed-in app.
-- `/runs/:slug` and `/samples/:id` stay global; their breadcrumbs start with the project. `/interventions` and
-  `/search` redirect to the current project's page, keeping the query.
-- Header: a project switcher next to the logo; Runs, Interventions and Settings of the current project; the
-  user menu holds Projects, API tokens and Sign out. The current project is the URL's, the open run's, else
-  the last one opened (localStorage `cosmos.project`, read and written in try/catch), else the first. Since
-  the UI refresh (B1) the switcher, the project's pages and its search show only on that project's pages, and
-  the avatar menu holds Settings, Site admin, the theme and Sign out ("v2: UI refresh › Shell and pages").
+- `/setup`: the first-run setup (see "v2: Distribution"), outside the signed-in app. Once the server is
+  claimed, it sends a signed-in site admin to `/admin/server` (with its query).
+- `/runs/:slug` and `/samples/:id` stay global; their breadcrumbs start with the project. `/interventions`,
+  `/search` and `/highlights` redirect to the current project's page, keeping the query: the URL's project, the
+  open run's, else the last one opened (localStorage `cosmos.project`, read and written in try/catch), else the
+  first.
+- **Scope.** A page is in a project's scope when its path is `/p/:project/...` and the caller is in that
+  project, or when it is `/runs/:slug` (and its compare page) or `/samples/:id` and the run or sample belongs
+  to a project the caller is in. There the header shows the project switcher with the project, the project's
+  pages (Runs, Highlights, Interventions, Settings; Runs is open on run and sample pages too) and the message
+  search (not on the project's own search page). Everywhere else (`/`, `/inbox`, `/compare`, account settings,
+  site admin, a project the caller is not in, a run or sample that is not there) the switcher says "All
+  projects" and there are no project pages or search. The header never shows the project opened last in place
+  of the page's own: a run's or sample's project is the one the app read with it (`lib/scope.ts`; the API
+  client notes the project of every run and sample it reads, and of every run in a list), and until it is
+  known the switcher is a blank placeholder with no project pages or search (on phones the strip's room is
+  kept).
+- **Header** (`components/Layout.tsx`): the mark, then the switcher (every project of the caller, "All
+  projects" and "New project…" when the caller may create or request one; its chevron turns 180° while open),
+  the project pages, the search (`/` focuses it), the bell, **Help** and the avatar menu. Up to 1100px the
+  search is a button that opens the field over the row (as on phones) and the switcher's name is cut short
+  sooner; `/` still opens the field there with the caret in it, Esc or × closes it back to its button, and it
+  also closes once focus leaves it (what was typed stays). When the row is still too short for the project
+  pages they scroll sideways, faded at the end that hides one, so no part of the row ever covers another.
+  - **Help** (`?` icon): Keyboard shortcuts (the `?` overlay, through `openShortcutHelp()` in
+    `components/Shortcuts.tsx`), Send feedback (the feedback dialog), My feedback, Docs (the repository's
+    README) and `llms.txt`, with the server's version at the foot. A dialog opened from Help gives focus back
+    to Help when it closes.
+  - **Avatar menu**: the person's name and login (and "site admin"), then one menu: Settings (the account
+    shell), Site admin (site admins, with the count of what waits), Theme (Auto, Light, Dark, as radio items
+    that keep the menu open) and Sign out (with the `log-out` icon); the arrow keys move through all of them.
+    Help and the avatar button say they open a menu, and ArrowDown on them opens it. A dot on the avatar
+    tells a site admin that project requests or new feedback reports wait.
+  - **Bell**: the unread count and the latest notifications (see "v2: Researcher experience"); a run's row
+    puts its PR first and cuts the run's name to one line. For a site admin with something waiting, a "Needs
+    attention" row above the notifications links to the requests and the new reports ("2 project requests ·
+    1 new feedback report", the same words as the Overview's callout); the footer links to the notification
+    settings.
+  - **Phones** (up to 720px): one 48px row (the mark, the switcher, a search button, the bell and the avatar;
+    no Help: Send feedback, Docs and the version are in the avatar menu there); the search opens over the
+    row and Esc or × closes it back to its button. In a project's scope a 40px strip below lists the
+    project's pages and scrolls sideways, with the open page kept in view. Under `(hover: none)` the row's
+    buttons are 40px.
+- **Shells.**
+  - **Focused** (the mark, the theme toggle and a person menu with who is signed in and Sign out only, around
+    one centred column of `--w-form`; no site admin, attention dot or second theme control beside a
+    decision): `/oauth/consent` (the card names who is signed in), `/projects/new`, and `/` for someone in no
+    project yet (the welcome). `/setup` keeps its own focused page (it works before anyone can sign in).
+  - **Account settings** `/settings/*` (a section nav; a select on phones): Notifications
+    (`/settings/notifications`; `/settings` opens it), Connected apps (`/settings/connected-apps`, with
+    Connect an app at `/settings/agents/connect` under it; the route keeps its name), API tokens
+    (`/settings/tokens`) and My feedback (`/settings/feedback`). A new API token shows once, in a callout with
+    the value, Copy, and how to use it on your machine (`cosmos login --url … --token …`) and in CI
+    (`COSMOS_TOKEN`, `COSMOS_URL`); after Create token focus goes to the new value's Copy, after its Done to
+    the token's name; a token's scope is a neutral outline badge. Revoking a token or a connected app asks
+    first.
+  - **Site admin** `/admin/*`, site admins only (others see "Site admins only."): **Overview** (`/admin`: what
+    waits, storage drawn as bars, the largest runs by name with the slug muted), **Users** (`/admin/users`:
+    everyone who signed in, with site roles; row actions Disable…, which asks first, and Enable), **Projects &
+    requests** (`/admin/projects`: the request queue as cards with a pending badge, Approve… and Decline…,
+    every project's usage, quota, members and last upload), **Feedback** (`/admin/feedback`, see "v2:
+    Feedback"), **Server** (`/admin/server`: the first-run setup's steps as they stand) and **GitHub App**
+    (`/github/setup`, which is in this shell for site admins and a plain page for everyone else; see "v2:
+    GitHub App"). The nav's request and report counts are alert counts (solid accent), and a report's own page
+    keeps Feedback current by its path.
+  - **Project settings** `/p/:project/settings/:tab` (URLs unchanged; `/settings/general` and an unknown tab
+    open General, which the nav marks): the sections in groups: Project (General, Members), Data
+    (Repositories & CI, Storage), Review (Health rules, Highlight tags, Sharing) and Automation (Agents). The
+    nav's head names the project (cut only when it does not fit) with the caller's role in it under the name;
+    the sections' titles carry no role. A changed form gets a sticky save bar (Save, Discard; after Discard
+    focus goes to the form's first field); tag previews are filter chips, health rules panel cards, the
+    Agents section's CLI picker filter chips. Removing a member, cancelling an invite, unlinking a repository,
+    revoking an agent token and deleting the project ask first; after a removal focus goes to the section's
+    heading. On Agents a disabled agent's card is a grey card whose text and controls keep full contrast; its
+    open Manage panel is on an enabled card's colour, so its fields keep their 3:1 edges.
+  - A section's heading is 16/600 on every settings, account and site admin page, a kit Panel's title
+    included. On phones the shells' pages have no crumbs (the section select and the switcher or strip say
+    where they are).
+- **Pages.** Every page starts with the kit's `PageHeader`: crumbs (the last one is the page itself), the
+  title with its badges, a muted meta line and at most two actions (a page with one short action keeps it on
+  the title's row on phones: Projects' New project…, Compare runs' Back to the run, Highlights' Export). A
+  project's own pages (Runs, Highlights, Interventions, Search) and the top-level pages (Projects, Inbox) have
+  no crumbs; a run is `<project> › Runs › <run> #n` (its PR a chip after its name, as on a sample's page,
+  linking to the runs of that PR; never a level of its own), Compare runs `<project> › Runs › <run> #n ›
+  Compare runs`, project settings `<project> › Settings › <section>`, account pages `Settings › <section>` and
+  site admin pages `Site admin › <section>`. A crumb that would lead to the page itself (Settings on
+  Notifications and on a project's General, Site admin on Overview) is text. A run that is not there ("Run
+  not found.", on the run page and on Compare runs; "Baseline not found." when only a baseline named in
+  `?base=` is missing, with a link to the automatic baseline) is a calm page with a way back to your
+  projects, like an unknown project; other failures keep the error box. Data pages use the wide frame;
+  reading pages (search, inbox) are left-aligned at `--w-reading`; the shells put a 200px section nav at the
+  left with 24px before the page; the runs and interventions facet rails are as wide as the section nav, so at
+  1280 page titles start at only two x positions.
+- **Focus.** A control that replaces itself hands focus to what replaces it, and back on Cancel: "Mark all
+  read" in the bell to "all caught up", the run page's "Compare two…" to the grid's first tick box, a project
+  request's "Approve…" and "Decline…" to the form's first field. On touch screens the run page's header
+  actions and its "Upload manifest" disclosure are 32px high.
+- **Confirmations and toasts.** Every confirmation is the kit's `ConfirmDialog` (`useConfirm`), and what a page
+  did is said in a toast (`useToast`; the provider is in `Layout`, on `/setup` and on shared pages): "Saved",
+  "Token created", "Revoked …", "Removed …", "Linked …", "Unlinked …", "Deleted …", "Link copied", pinning and
+  unpinning a run, a saved search. On phones the toasts sit above the sample page's floating Notes bar
+  (`--toast-lift`).
+- **Document titles** name the page, then its crumbs from the nearest to the farthest (leaving out "Runs" and
+  a PR), then "cosmos": `Members · Settings · default · cosmos`, `<run> · <project> · cosmos`, `Compare runs ·
+  <run> · <project> · cosmos`, `Search: <q> · <project> · cosmos`, `Runs · <project> · cosmos`, `API tokens ·
+  Settings · cosmos`, `Connect an app · Connected apps · Settings · cosmos`, `Users · Site admin · cosmos`,
+  `Feedback #<id> · Site admin · cosmos`, and `GitHub App · Site admin · cosmos` for a site admin (`GitHub App
+  · cosmos` for others). The reading pages follow the same format: `<scenario> / <condition> / epoch <n> ·
+  <run> · <project> · cosmos` on a sample (a shared page names the run only when the link shares it), and
+  `<sample A> vs <sample B> · <project> · cosmos` on `/compare` (`Compare transcripts · cosmos` until two
+  samples are given). Link previews for a signed-in browser use the same titles ("v2: Reading tools › Link
+  previews").
+- **Runs list** (`/p/:project`): a `FilterBar` with the name, slug or branch query, health `FilterChip`s with
+  their counts (All, dirty, notice, clean), the scenario and condition selects, More filters (framework,
+  status, has rejected ops, pinned; as wide as its content, its selects one width) and the active filters as
+  removable chips; the pull requests a `FacetList` rail at the left (a select on phones), and on phones the
+  filters open from **Filters (n)** after the page header. On phones each row leads with its health glyph in
+  a column of its own (the word is its accessible name), the status after the name; the pinned mark has a
+  "Pinned" title and accessible name. A project with no runs shows the three ways to upload the first one.
+- **Run page** (`/runs/:slug`): the header has at most two actions and **⋯**: **Compare…** (a menu as narrow as
+  ⋯'s: with the baseline, or two samples of the grid), Share, and ⋯ with Reproduce… (the kit dialog the sample
+  page opens), Open report, Upload manifest (a dialog that gives focus back to ⋯ when it closes), Download
+  files, Search this run and Interventions of this run; the pin is a toggle beside the title. Under it the
+  health bar runs the page's width, then tabs **Samples · Interventions · Files**
+  (`?tab=interventions|files`; Interventions only on an audited, ready run; inside it the run is left out of
+  each row, and the tab's foot counts the run's interventions). `?scenario=&condition=` narrows the grid to
+  one cell (Compare runs links there), with a way back to the whole run. On phones a grid chip wraps its parts
+  rather than widen the grid past its panel. The grid's colours and the Health panel are in "v2: Run health ›
+  Frontend".
+- **Interventions** (`/p/:project/interventions`) have the runs list's frame: a facet rail (op, outcome, actor,
+  off-seat; on phones **Filters (n active)**) with the project's saved searches, run and cell filters, and
+  **Search interventions** (`q`); the bar keeps four inline controls (the PR select is in More filters). Each
+  op names its run (`run_name`) with the slug in the title.
+- **Search** (`/p/:project/search`) folds the hits with the same author and text into one ("Same text in n
+  samples", a disclosure listing where), names each hit's run (`run_name`), searches the agents and the auditor
+  by default (`author=agents-and-auditor`; the Author facet ends with "Everyone, with system and user", active
+  with `author=any`, which drops the filter), and its filters are selects; `/p/:project/search?mode=events&…`
+  opens the interventions page with the same query (`replace`).
+- **Mock mode** (`web/src/mock/`): `/setup?mock_setup=open` shows the first-run page before anyone claimed the
+  server and `/setup?mock_setup=code` after the setup code was entered (any code but `WRONG` is accepted);
+  without the flag the mock server is claimed and `/setup` sends its site admin to `/admin/server`.
+  `?mock_me=newcomer` signs the mock in as someone in no project (the welcome page), and
+  `/setup?github_app=created` (and Site admin › Server's "Create the App on GitHub") registers the mock's App,
+  so the GitHub step shows its done state.
 
 Projects change no parsing, so they need no `cosmos reindex` (the Inspect ingest below does). At deploy time:
 the migration reads `COSMOS_ACCESS_REPO`, `COSMOS_ALLOWED_LOGINS` and `COSMOS_ADMIN_LOGINS`, so they must be set
@@ -733,6 +867,17 @@ behaviour.
 
 - `RunSummary` adds `adapters` and `layout`; `SampleSummary` adds `adapters`, `facets` (`task` and `model`
   only) and `limit_hit`; `SampleDetail` adds `facets` (all of them), `panels`, `metrics` and `store_keys`.
+- `SampleSummary`, wherever it appears (the run detail's `samples`, `GET /api/runs/{slug}/samples`,
+  `SampleDetail`, `/compare`'s samples, MCP `list_samples`), adds `score: {name, value, passed} | null`
+  (`api.shapes.primary_score`; the run grid's Colour by score, "v2: Run health › Frontend"): the first declared
+  scorer (`facets.scorers`, in order), then the others by name, whose value is a string, a number or a boolean
+  (a dict, a list, a NaN or infinite number and a missing value are skipped; a string longer than 64 characters
+  is cut to 63 and "…"). `passed` is true for full credit and false for none, as the health flags read scores
+  (`health.score_number`: `C`, yes, true and a boolean true pass; `I`, `N`, no, false and a boolean false
+  fail), else null: `P` (a partial) and any other value give null. A number passes at 1 and fails at 0 only
+  when its scorer gives nothing but 0 and 1 across the run: a scorer that gives any other number to a sample
+  of the run (0.5, 7) is on a scale (`api.shapes.graded_scorers`), so its 1 and 0 are shown as values, never
+  as a pass or a fail. Runs parsed before keep their scores, so no reindex is needed.
 - `GET /api/samples/{id}/branches/{key}/messages`: `kind` is `chat|channel|agent`, plus `?agent=<name>`.
   Without `kind` the endpoint returns the transcript (chat and channel), not the agents' conversations;
   `kind=agent` without `agent` returns every agent's. `BranchSummary.messages` counts the transcript only.
@@ -763,18 +908,19 @@ behaviour.
 
 ### Frontend
 
-- Transcript tab: an **Agent** picker when the roster has two agents or more (a sample parsed before adapters,
-  whose v1 Orbit roster has no conversations, keeps the chat/channel switch): "All (chat)", "Channel posts"
-  (Orbit samples), then one pill per agent with a status dot (submitted or completed: done; errored: failed;
-  stopped, cancelled or unsubmitted: idle; anything else: warning) and a star on the answer member or Orbit's
-  output agent; with more than seven entries it is a select. `?kind=agent&agent=<name>` opens an agent's own conversation.
+- Transcript tab: the toolbar's **View** (Channel posts for Orbit samples, Model chat, One agent) when the
+  roster has two agents or more (a sample parsed before adapters, whose v1 Orbit roster has no conversations,
+  keeps the chat/channel switch); One agent picks its agent with a chip per agent with a status dot (submitted
+  or completed: done; errored: failed; stopped, cancelled or unsubmitted: idle; anything else: warning), its
+  hue and a star on the answer member or Orbit's output agent; with more than seven agents it is a select.
+  `?kind=agent&agent=<name>` opens an agent's own conversation.
   Auditor turns and interventions show only on samples orbit_audit read (or parsed before adapters).
 - Side column: a block per panel (`swarm.ledger`, `swarm.metrics`, `orbit.roster` as facts and tables, with
   the answer member's or output agent's row marked; swarm tables leave out columns where every row reads no or
   zero and name them under the table; an unknown panel or a cut one as a JSON tree, text only), a metrics block
   grouped by prefix, and a **Store** block listing keys, each loading its value on click. The Agents block
-  shows only when the sample has a roster (or an auditor seat). Below 1000 px the blocks sit above the
-  transcript, closed and two to a row; an opened block takes the whole row.
+  shows only when the sample has a roster (or an auditor seat). The blocks are the sample page's Details (the
+  rail above 1100px, a sheet below; "v2: Reading tools › Frontend").
 - Timeline tab: a swarm member's timeline (a chain of single spans down to the member's agent span) is one
   run of model calls, tool calls and swarm events, ordered by when each began, with span markers and state
   changes left out. The `info` timeline reads the same way, one row per event (`info · <source> ·
@@ -981,15 +1127,17 @@ b?)`, each a short instruction naming the tool calls to start with.
   and ChatGPT connectors, `claude mcp add --transport http cosmos <url>`, the Codex `config.toml` block with
   `codex mcp login cosmos` and the `bearer_token_env_var` variant, Cursor's `mcp.json` (OAuth and a bearer
   header), VS Code's `.vscode/mcp.json` (with a token prompt variant), Gemini CLI's `settings.json` with `/mcp
-  auth`, and a curl call to the REST API. Linked from the user menu and the API tokens page (since the UI
-  refresh: from Connected apps, in the account settings shell).
+  auth`, and a curl call to the REST API (**Connect an app**). Linked from Connected apps, in the account
+  settings shell.
 - `/settings/connected-apps`: the user's grants (app, where it sends you back, scopes, connected, last used) with
-  Revoke. On phones the redirect hosts, the connected date and the last use move under the app's name.
-- `/oauth/consent?request=`: the consent page: the app's name (and the host that vouches for it, for a CIMD
+  Revoke…, which asks first. On phones the redirect hosts, the connected date and the last use move under the app's name.
+- `/oauth/consent?request=`: the consent page, in the focused shell (its card names who is signed in; the kit's
+  buttons): the app's name (and the host that vouches for it, for a CIMD
   client), the redirect host in bold, a warning when the answer goes to a loopback address, the scopes, the
   user's projects with their roles, Allow and Deny. Client logos are not loaded (the app's CSP keeps images
   same-origin); an initial stands in.
-- Comments posted by an app show a "via <app>" badge.
+- Comments posted by an app show a "via <app>" badge ("via Claude"; an app is never called an agent, see
+  "v2: UI refresh", Glossary).
 
 ### As built: differences from spec 04
 
@@ -1168,30 +1316,51 @@ GitHub App's check run shows for a run, from its auto comparison:
 
 ### Frontend
 
-- Badges: `clean` (green, a circle with a check), `notice` (amber, a triangle) and `dirty` (red, an
-  octagon with a cross), always with the word; a bar of clean / notice / dirty sample counts.
+- Badges: `clean` (ok green, a circle with a check), `notice` (notice amber, a triangle) and `dirty` (danger
+  red, an octagon with a cross), always with the word; a bar of clean / notice / dirty sample counts that
+  stretches to its container (`wide` spans a panel, `compact` is 64px).
 - Runs list (`/p/:project`): a Health column (badge, bar and the counts that are not clean; on phones the
-  badge replaces the "ready" status) and a "health" filter (`?health=`).
-- Run page: the badge by the title, a **Compare** button, and a Health panel (level, counts and bar, every
-  flag with its severity, how many samples have it and chips linking to them; run-level parse warnings link
-  to the warnings; flags the rules ignore listed below), with "Compare with baseline" and "Rules" links. The
-  grid marks each cell with its worst sample's level (a coloured edge for notice and dirty) and each chip that
-  is not clean; a segmented filter (`?health=`) shows one level's samples.
-- Sample page: the badge under the title, and a Health block at the top of the side column (Transcript tab):
-  each flag with what it points to: the error, the limit, the scores block, the run's warnings, each rejected
-  or off-seat op (linked to its moment; the rest on the interventions page, filtered), the swarm ledger.
-- `/runs/:slug/compare?base=`: a baseline picker (auto, or any ready run of the project: the 100 newest, and a
-  search box, by name, slug, branch or commit (`?q=`), for older ones; it says when more runs match than it
-  lists), base and head cards
-  with their health, a verdict ("2 regressions vs main", or "no baseline"), the regressions on top (rule in
-  words, values, Δ, `n`, "fewer than 3 samples: notice only"), then the cells grouped by scenario ×
-  condition with base, head, Δ (arrow, sign, `pp` for the dirty rate, relative change) and `n`; rows where a
-  rule fired are tinted. With a baseline only changed values show unless `?cells=all` ("Show unchanged
-  values").
+  glyph leads the row) and the filter bar's health chips with their counts (`?health=`).
+- Run page: the badge by the title, **Compare…** in the header (with the baseline, or two samples of the
+  grid), and a Health panel (level, counts and bar, every flag with its severity, how many samples have it
+  and links to them; run-level parse warnings link to the warnings; flags the rules ignore listed below), with
+  "Compare with baseline" and "Rules" links. The panel's sample links carry `?queue=health:<level>` (the
+  sample page's triage bar, "v2: Reading tools"), and `/runs/<slug>#health` scrolls to the panel, below the
+  sticky top bar, once the run has loaded. The grid marks each cell with its worst sample's level (a coloured
+  edge for notice and dirty) and each chip that is not clean; the filter bar's health chips show one level's
+  samples.
+- The grid colours its chips by health, by score or by ops: **Colour by** (a `Segmented`, shown when more than
+  one applies) in the grid's toolbar, kept in `?colour=score|ops` (health, the default when the run has
+  health, leaves no parameter; without health the default is score when a sample has one, else ops). By
+  score a chip has a bare green check and a green bar under it for a pass, a bare red cross and a red bar for a
+  fail (with "passed" or "failed" for screen readers), and otherwise the value (`SampleSummary.score`, "v2:
+  Inspect ingest and adapters › API"; numbers to two decimals, text cut at five characters); its edge stays
+  neutral, so the octagon, the ring and the coloured edge keep meaning health. By ops its edge takes the op
+  outcome colours, red (`--op-rejected`) with a rejected op and green (`--op-applied`) with applied ops only,
+  and it shows the op counts on any run. An error's or a limit's edge is drawn only by health. The chip's
+  title adds the score's line. The legend follows the mode: by score the check and the cross, by ops a swatch
+  of each edge.
+- Sample page: the health badge leads the outcome strip under the title (on phones a one-line banner over the
+  transcript, when the sample is not clean, opens Details at the health), and a Health block at the top of
+  the rail's Details: each flag with what it points to: the error, the limit, the scores block, the run's
+  warnings, each rejected or off-seat op (linked to its moment; the rest on the interventions page,
+  filtered), the swarm ledger.
+- `/runs/:slug/compare?base=` (**Compare runs**): a baseline picker (auto, or any ready run of the project: the
+  100 newest, and a search box, by name, slug, branch or commit (`?q=`), for older ones; it says when more
+  runs match than it lists), base and head cards with their health, a verdict ("2 regressions vs main",
+  "No regressions vs main", or an info callout "No baseline"), the regressions on top (rule in words, values,
+  Δ, `n`, "fewer than 3 samples: notice only"), then the cells grouped by scenario × condition with base,
+  head, Δ (arrow, sign, `pp` for the dirty rate, relative change) and `n`; rows where a rule fired are tinted.
+  With a baseline only changed values show unless `?cells=all` ("Show unchanged values"). A changed cell links
+  to "Head samples ›" and "Base samples ›" (each run's grid narrowed to the cell) and, when the row has a
+  `pair`, "Compare transcripts ›" (`/compare?a=<base>&b=<head>`, the pair's sample ids): 12px in `--fg-2` (the
+  accent on hover and focus), once per cell (on the cell's first regression, or in the Cells table for a cell
+  without one).
 - Project settings: a **Health rules** tab (`/p/:project/settings/health`): a table of flags with their
-  default and a severity select (read-only for non-admins), and the regression rules as editable cards (each
-  read back as a sentence; a metric that names no comparison metric is marked, as the server would refuse
-  it), "Add a rule", "Use the defaults" and "Save rules"; saving says how many runs are being recomputed.
+  default and a severity select (read-only for non-admins), and the regression rules as editable panel cards
+  (each read back as a sentence; a metric that names no comparison metric is marked, as the server would
+  refuse it), "Add a rule", "Use the defaults" and "Save rules"; saving says how many runs are being
+  recomputed.
 
 ### Deploy
 
@@ -1331,24 +1500,26 @@ workflow the tag or commit) is the app version reports carry.
 
 ### Frontend
 
-- Header: a **Feedback** button (icon and label; icon only below 1000 px), and on phones (≤ 720 px) a "Send
-  feedback" entry in the user menu instead. No keyboard shortcut. The user menu also has **My feedback** with
-  the count of updated reports, and the avatar a dot while there are any. The header's Admin badge counts
-  pending project requests plus new feedback.
-- The dialog (a centred card; a bottom sheet on phones): Bug / Idea / Question, the text (placeholder per
+- **Send feedback** in the header's Help menu (on phones, ≤ 720 px, in the avatar menu); no keyboard shortcut.
+  Help also has **My feedback**, with the count of updated reports, and the avatar a dot while there are any;
+  for a site admin the avatar's dot and Site admin's count include new feedback with pending project
+  requests.
+- The dialog (the kit's Dialog; a bottom sheet on phones): Bug / Idea / Question, the text (placeholder per
   kind; Ctrl+Enter sends), "Include page details" with the list of what will be sent and a remove button per
   part ("Put back" restores them), "Attach a screenshot" with its preview and size, Cancel and Send. The text
   and kind survive closing the dialog; the page details are read afresh at each opening. Errors (secret found,
   429, 413, no network) show in the dialog with the text kept. After sending: "Thanks, we got it", the report's
   number, a link to My feedback, "Send another" and "Done".
-- `/settings/feedback` (**My feedback**): the caller's reports, newest first, with kind, headline, text,
+- `/settings/feedback` (**My feedback**, in the account settings shell): the caller's reports, newest first, with kind, headline, text,
   status and what it means, the page it came from (a link), screenshot and GitHub issue links; reports whose
   status changed since the last visit are marked "updated" for this visit and then marked read.
-- `/admin/feedback` and `/admin/feedback/:id` (site admins; the **Feedback** tab of Admin, with the count of
-  new reports): status and kind chips with counts, a project select, the list (kind, headline, reporter,
-  project, age, status); the chosen report beside it (one at a time below 1000 px, with "All feedback"):
-  text, the context as a table (the page as a link, errors with their frame), the screenshot, status buttons
-  (saved at once; the reporter is told), the admin note, and "Create GitHub issue" or the issue's link.
+- `/admin/feedback` and `/admin/feedback/:id` (site admins; **Feedback** in the site admin shell, with the
+  count of new reports as an alert count): facet rails (status, kind, project) with counts, the list as one
+  card per report (kind, headline, reporter, project, age, status; with no report open the list takes the
+  width, and an open list's titles wrap to two lines); the chosen report beside it (one at a time below
+  1000 px, with "All feedback"): its status chips first (saved at once; the reporter is told), then the
+  report's text, the admin note and "Create GitHub issue" or the issue's link, then the context as a table
+  (the page as a link, errors with their frame) and the screenshot.
 - Mock mode: `fixtures.ts` has five reports and `server.ts` answers every endpoint above.
 
 ### Deploy
@@ -1483,30 +1654,43 @@ This changes design.md's v1 "no public share links".
 
 ### Frontend
 
-- **Share** button (members with `uploader`): on the run page (once ready), the sample page and the
-  transcript's branch strip ("Share branch", which can narrow the link to a range of message numbers: spec
-  08's range selection can open the same dialog with `targetType="range"`). Admins also see it while sharing
-  is off, and the dialog then points them to the Sharing settings; for other members it is hidden then. The
-  dialog (a bottom sheet below 720 px) offers the expiry (1, 7, 30, 90, 365 days up to `max_days`, "Never
-  expires" when allowed), include comments, include files (not for branches), a note; then shows the link once
-  with a Copy button, and lists the target's live links with views and Revoke (after a range is shared from a
-  branch's dialog, that range's links). A range needs both message numbers, the first not after the last.
+- **Share** button (members with `uploader`): on the run page (once ready), the sample page, the transcript's
+  branch strip ("Share branch", only on a sample with more than one branch; a one-branch sample's Share dialog
+  offers "Only a range of messages" instead), and the range bar's **Share…** (spec 08's range selection opens
+  the same dialog with `targetType="range"`, the range filled in and read-only); `s` opens it from the
+  keyboard. Admins also see it while sharing is off, and the dialog then points them to the Sharing settings;
+  for other members it is hidden then. The dialog (the kit's Dialog, a bottom sheet below 720 px) is titled by
+  what it shares ("Share this sample", "Share this branch", "Share messages #2–#5"), never by an id, with where
+  it is (`scenario / condition / epoch N`, and the branch) under the title. It offers the expiry (1, 7, 30, 90,
+  365 days up to `max_days`, "Never expires" when allowed), include comments, include files (not for
+  branches), a note; then shows the link once with a Copy button, and lists the target's live links with views
+  and **Revoke…** (a danger-ghost button that asks first and says what it did in a toast; after a range is
+  shared from a branch's dialog, that range's links). A range needs both message numbers, the first not after
+  the last. Create link moves focus to the new link's Copy link and Create another back to the form; revoking a
+  link moves it to the list (which says when no live link is left).
 - Project settings tab **Sharing** (`/p/:project/settings/sharing`): on/off, the longest life in days or
   "Also allow links that never expire" (admins; the tab says that the days count from each link's creation and
-  that lowering them shortens the links already made), and the project's links with their target, creator,
-  expiry, views, flags and note, Revoke where allowed, and "Show expired and revoked".
+  that lowering them shortens the links already made), and the project's links with their target (a sample
+  named as the reading pages name it, `release_team / l1 / epoch 1`, a branch `branch-1 of …`, a range
+  `messages #3–#6 on branch-1 of …`, never by its id; `lib/share.ts` `shareLinkLabel`), creator, expiry, views,
+  flags and note, Revoke… where allowed (it asks first, then focus goes to the list), and "Show expired and
+  revoked".
 - **`/s/:token/*`**: the app with the router's basename `/s/<token>`, so in-app links keep the token. A bare
-  header (logo, project name, theme toggle; no navigation, no account), a banner "Shared by <login> · expires
-  <date> · read-only" with what the link shows, then the run page (run links) or the sample page in read-only
-  mode, read through `/api/shared/<token>/...`: no comment box, no pin, share, interventions or search links;
-  the transcript's comments (with `include_comments`) read-only; tabs a branch link does not reach are
-  hidden. A link that would leave the shared scope (another run, the project, a sample of another run, a
-  branch a branch link does not reach) is plain text. The run's Health panel and the sample's Health block
-  are shown without "Compare with baseline", "Rules" or the interventions page (a sample's flagged ops are
-  listed as far as the link reads them), and a shared page has no Feedback button (nor collects errors for
-  one), no notification bell, and no highlights (no marks, margin marks, highlight buttons, floating Highlight
-  button or Highlights block: no shared endpoint returns them). A path outside the scope says "This page is not part of
-  the shared link."; a link that does not open says "This link is no longer available."
+  header (logo, project name 8px from the slash, theme toggle; no navigation, no account), an info callout
+  above the page ("Shared by <login> · expires <date> · read-only") that names what is shared as the Share
+  dialog does ("This sample, all its branches", "Messages #3–#6 on branch-1"), never by a database id, then the
+  run page (run links) or the sample page in read-only mode, read through `/api/shared/<token>/...`: no comment
+  box, no pin, share, interventions or search links; the transcript's comments (with `include_comments`)
+  read-only; tabs a branch link does not reach are hidden; copying the page's or a message's link toasts. A
+  link that would leave the shared scope (another run, the project, a sample of another run, a branch a branch
+  link does not reach) is plain text. The run's Health panel and the sample's Health block are shown without
+  "Compare with baseline", "Rules" or the interventions page (a sample's flagged ops are listed as far as the
+  link reads them), and a shared page has no feedback (nor collects errors for it), no notification bell, and
+  no highlights (no marks, margin marks, highlight buttons, floating Highlight button or Highlights block: no
+  shared endpoint returns them). An address outside the scope ("This page is not part of the shared link.",
+  with Open what was shared) and a link that stops opening ("This link is no longer available.", with Sign in
+  to cosmos; "Too many requests through share links." with Try again) are calm full pages like the server's
+  own 404 page.
 - Mock mode serves `/s/css_demo0001_0123456789abcdefghijklmnopqrstuv` (the rich sample with comments) and the
   share-link endpoints.
 
@@ -1714,20 +1898,23 @@ changes"). The name is `cosmos (<host>)`, cut to 34 characters.
 ### Frontend
 
 - `/setup` stands outside the signed-in app (it never calls `/api/me`, whose 401 would start a sign-in): a
-  header with the logo and theme switch, then numbered steps, each badged Done, To do, Waiting or Optional:
+  header with the logo and theme switch, then numbered steps (their text 14px), each badged Done, To do, Waiting or Optional:
   **Claim this server** (the code form, and where the code is printed: `docker compose logs web`, `docker
   compose exec web cosmos setup-code`, and for other installs the `cosmos serve` output and `cosmos
   setup-code`), **GitHub App** (create it on GitHub, for an optional organisation, with the manifest shown as
-  text; or the stored App's name, owner, id and age, "Install on repositories", "App settings on GitHub" and
-  "Forget this App", and that GitHub sends people to `/github/setup` after an installation, linked; or that
+  text; or, once the App is registered, a done summary: the stored App's name, owner, id and age, "Change
+  repositories on GitHub", "App settings on GitHub" and "Forget this App…" (which asks first), and that GitHub
+  sends people to `/github/setup` after an installation, linked; or that
   the environment configures sign-in; the outcome of `?github_app=` (`created`, `denied`, `expired`,
   `failed`) as a notice), **Sign in** (GitHub, or dev login where enabled,
   both back to `/setup`), **First project** (site admins: create one, To do while the only project is the
   `placeholder`; the form then says the migration made it, links its settings for keeping and renaming it,
   and deletes it after creating the new one unless "Delete the empty project" is unticked; then the list),
   **Storage** (store, location, disk use against the warn and refuse marks, and the check), **Contact email**
-  (optional). Without setup authority and with the server set up it says so and offers sign-in. Site admins
-  reach it from the user menu ("Server setup"); the menu also shows the server version.
+  (optional). Without setup authority and with the server set up it says so and offers sign-in. A wrong setup
+  code says "wrong or expired setup code; run cosmos setup-code where the server runs for a new one" (403).
+  The same steps, as they stand, are Site admin › Server (`/admin/server`); once the server is claimed,
+  `/setup` sends a signed-in site admin there (with its query). The server's version is at the foot of Help.
 
 ### As built: differences from spec 10
 
@@ -1940,7 +2127,10 @@ it would ask for a token.
 ### Check runs and PR comments
 
 - A CI upload queues `github_check` when it starts (an `in_progress` check run named `cosmos` on the head sha,
-  whose details URL and `external_id` are the run) and again when the run becomes `ready` or `failed`
+  whose `external_id` is the run and whose "Details" link, `details_url`, opens the comparison
+  (`/runs/<slug>/compare?base=<base>`) when a regression rule fired, the run's Health panel
+  (`/runs/<slug>#health`) when the run is not clean, else the run; `health.store.check_summary`,
+  `github_app.checks.summarize`) and again when the run becomes `ready` or `failed`
   (completed). Deleting a CI run (`DELETE /api/runs/{slug}`), the stale-upload sweep removing an abandoned
   one, and restoring one queue it too: a deleted run's check run completes `neutral`, "the upload was not
   finished" for a run still `uploading`, else "the run was deleted" (none is created for a run that never had
@@ -2010,7 +2200,14 @@ it would ask for a token.
   mode, else "Request a project with them"). At most 20 repositories are chosen at a time (the first 20
   unlinked ones at first); with more, the others' checkboxes are disabled until one is unchosen, "Select
   all" becomes "Select the first 20 of N unlinked" and a line says to link them and come back for the next
-  ones. Without an id it shows an empty state.
+  ones. Without an `installation_id`: for a site admin (the page is GitHub App in the site admin shell) the
+  App's status (from `GET /api/setup`): "App on GitHub" in the page header, then a panel with its name,
+  owner, id and when it was registered (no facts list when none is known) and, in the panel's empty state,
+  "Install or change repositories" (its install URL); an App set by environment variables says so, and takes
+  its install URL from a project's detail (`github_app.install_url`, when `COSMOS_GITHUB_APP_SLUG` is set);
+  without an App, "No GitHub App yet." and "Set up under Server"; an App stored under another
+  `COSMOS_SECRET_KEY` says so. For anyone else it is "No installation given." with "Install the App on GitHub"
+  (when a project's detail has the install URL) and "Back to your projects".
 - `/projects/new?repos=a/b,c/d&installation_id=N` fills in the repositories (at most 20; the notice says how
   many more were left out) and sends the installation while the repositories are still among those offered.
 - Project settings, Repositories: with an App, each link where it is installed has four checkboxes ("Uploads
@@ -2196,7 +2393,8 @@ Changed:
   writing as an agent; the auditor; any of those three, i.e. no system, user or tool message: the search
   page's default), `agent` (who wrote or posted it) and `kind=chat|channel`. Each hit also has `run_name`
   (null for a run without one).
-- `GET /api/interventions` adds `q`: words in an op's reason, payload, original or replacement.
+- `GET /api/interventions` adds `q`: words in an op's reason, payload, original or replacement, and each row
+  (`AuditRow`) its run's `run_name` (null for a run without one).
 - `POST /api/comments` notifies the people a comment mentions and those who wrote in its thread. Deleting
   the comment removes those `mention` and `reply` notifications (read or not, so an email still to go is not
   sent); editing it gives them its new text (`body`, `excerpt`), so the old text stays in no inbox.
@@ -2222,34 +2420,48 @@ Changed:
   "Highlight" button above the selection (below it on touch screens); the `h` key does the same: spec 08a's
   key handler dispatches the window event `cosmos:highlight` (`HIGHLIGHT_EVENT` in its `lib/keys.ts`) with
   `{sampleId, branch, kind, agent, seqFrom, seqTo, quote}`, and the transcript highlights the selection, or
-  without one the message(s) `seqFrom`..`seqTo` of this sample and branch. Each message card also has a
-  highlight button (the selection inside it, else the whole message). Both open the Highlight dialog: the
+  without one the message(s) `seqFrom`..`seqTo` of this sample and branch; the range bar's **Highlight** opens
+  it for a selected range. The floating button sits above the selection, or below it near the top of the
+  screen and always on touch screens (where the system's selection menu is above), and stays on screen and
+  clear of the phone's Notes bar. Each message card also has a highlight button (the selection inside it,
+  else the whole message; in the accent when the message has highlights). Both open the Highlight dialog: the
   quote, tags (typed with suggestions from the vocabulary and the tags in use) and a note; Ctrl/Cmd+Enter
   saves, with a tag still being typed in the tag box (one that is not a tag stops the save and says why). A
-  highlighted message shows its quotes marked in the tag's colour and a margin mark: a bar on its edge with
+  highlighted message shows its quotes marked in `--mark` and a margin mark: a bar on its edge with
   one segment per tag colour of its highlights (each one's first tag, gray untagged; at most four), top to
-  bottom in the order the text marks them. The side column's **Highlights** block lists the
-  sample's highlights (proposals marked, with Confirm) and links to the board.
-- `/p/:project/highlights` (also `/highlights`, which opens the current project's): the **board**. A side
-  panel filters by status (on the board, waiting for confirmation, both), tag, run, scenario and author with
-  counts; a search box filters the quote and note; cards are grouped by tag (the vocabulary first), by run, or
-  not at all (newest first). A card shows the quote, tags, note, author, place and a link to the exact
-  message, with Edit and Delete for its author or an admin and Confirm on proposals. "Export" downloads
-  Markdown, CSV or JSON lines with the filters applied. Filters, grouping and the page live in the URL.
-- **Project settings**: a **Tags** tab (uploaders and admins edit: tag, colour swatch, description; tags in use
-  but not defined can be added with one click) and, for admins, "Chat notifications" (the webhook URL) on the
+  bottom in the order the text marks them. The rail's Notes list the sample's highlights (proposals marked,
+  with Confirm) and link to the board.
+- `/p/:project/highlights` (also `/highlights`, which opens the current project's): the **board**. The kit's
+  facet lists in a rail above 720px (on phones a **Filters (n)** button opens them in a sheet) filter by status
+  (on the board, waiting for confirmation, both), tag, run, scenario and author with counts; a search box
+  filters the quote and note; Group by (a segmented control) groups the cards by tag (the vocabulary first),
+  by run, or not at all (newest first). Highlights look like themselves, not like a tag: the cards are
+  neutral; a tag chip is grey with a dot in its hue; the quote sits on `--surface-2` with a 3px rail in its
+  first tag's hue and, in the transcript's list, the quoted message's author chip; a card grouped by tag lists
+  the other tags it is "also under"; a proposed highlight carries an outline "waiting for confirmation"
+  badge. A card shows the quote, tags, note, author, place and **Open in transcript** (the highlighted range,
+  `#msg-a-b`, or the message), with Edit and Delete… (which asks first and toasts) for its author or an
+  admin and Confirm on proposals. "Export" downloads Markdown, CSV or JSON lines with the filters applied.
+  Filters, grouping and the page live in the URL.
+- **Project settings**: a **Highlight tags** tab (uploaders and admins edit: tag, colour, description, previewed
+  as the filter chip it makes; tags in use but not defined can be added with one click) and, for admins, "Chat notifications" (the webhook URL) on the
   General tab.
 - **Header**: a bell with the unread count (polled every minute, on focus and when the menu opens; "9+" over
-  nine) and a drop-down of the latest eight with "Mark all read", the inbox and the settings. Opening a
-  notification marks it read and goes to its page. The user menu adds Inbox and Notification settings.
-- `/inbox`: every notification by day, all or unread, filtered by kind, paged by 50, with "Mark all read".
+  nine) and a drop-down of the latest eight with "Mark all read", the inbox and the notification settings
+  (the account settings' Notifications). Opening a notification marks it read and goes to its page.
+- `/inbox`: every notification by day, all or unread, in sections by kind (Mentions & replies, Runs &
+  regressions, Feedback, and Admin for site admins), paged by 50, with "Mark all read"; a row about a run names
+  it on a line of its own with its PR as a chip (`payload.run_name`, else the slug; `payload.pr`, which
+  notifications recorded before lack).
 - `/settings/notifications`: the email address and, per kind, a web and an email switch (the email column
   only when `email_available`).
-- `/p/:project/search`: a Messages / Interventions switch. Messages: the words plus run, scenario, condition,
-  author, agent and kind filters. Interventions: words plus op, outcome, actor and off-seat, listed with the
-  audit table of `/interventions`. "Save search" names the current query (optionally "Notify me about new
-  runs"); the saved searches are chips above the results (open, toggle notify, delete). Everything is in the
-  URL (`?mode=events&op=...`).
+- `/p/:project/search`: messages, with the words plus run, scenario, condition, author, agent and kind filters
+  ("v2: Projects › Frontend routes", Search); `?mode=events&…` opens the interventions page with the same
+  query. "Save search" names the current query (optionally "Notify me about new runs"); the saved searches are
+  in the rail (open, toggle notify, delete, which asks first). A saved search's `url` and its notification's
+  `url` write a message search without an author as `author=any` (as the rail's link does), so they open the
+  query that was saved and not the page's narrower default (`saved_searches.search_path`). Everything is in
+  the URL.
 
 ### Seams for the other wave 2 specs
 
@@ -2348,61 +2560,194 @@ Every page the server's SPA fallback serves gets its `<title>` and Open Graph ta
 `og:site_name` = the server's host, `og:type` = `website`) from the route, with `Cache-Control: private,
 no-cache` and `Vary: Cookie, Authorization`. A request without a session (Slack's unfurler, for example), or
 for a page the caller cannot open, learns nothing: run, sample and compare pages are "cosmos run", every
-other page "cosmos". A logged-in browser gets the page's own title with " · cosmos": a run's name (else `Run
-<slug>`), a sample's `<scenario> / <condition> / epoch <n>`, `<sample A> vs <sample B>` on `/compare`,
-`Compare <slug>` on a run's health comparison (`/runs/<slug>/compare`), `Runs · <project>`, `Interventions ·
-<project>`, `Highlights · <project>`, `Search: <q>`, `Settings · <project>` (every settings tab), `Projects`,
-`Inbox`, `API tokens`, `Notification settings`, `My feedback`, `Connect an app`, `Connected apps`, `Allow
-an app` (`/oauth/consent`), `GitHub App` (`/github/setup`), `Set up cosmos` (`/setup`), `Admin`, `Admin ·
-Projects`, `Feedback` and `Feedback #<id>` (`/admin/feedback`), and on `/projects/new` `New project` for a
-site admin, else `Create a project` when `COSMOS_PROJECT_CREATION=open`, else `Request a project`. A share
-link's pages (`/s/<token>/...`) are "cosmos run" for everyone, signed in or not. The web app sets the same
-titles once it has loaded. `index.html` itself is never served as a file.
+other page "cosmos". A logged-in browser gets the page's own document title (`api/previews.py`; the format
+is in "v2: Projects › Frontend routes", Document titles): the page's name, then the levels it sits in from
+the nearest to the farthest, then " · cosmos". A run is `<run> · <project>` (its name, else `Run <slug>`),
+Compare runs `Compare runs · <run> · <project>`, a sample `<scenario> / <condition> / epoch <n> · <run> ·
+<project>`, `/compare` `<sample A> vs <sample B> · <project>`; a project's pages `Runs`, `Interventions`,
+`Highlights` or `Search: <q>` (`Search` without a query) `· <project>`, and its settings `<section> · Settings
+· <project>` (General for `/settings` and an unknown section); `Projects`, `Inbox`, the account settings
+`<section> · Settings` (`Notifications` for `/settings`; `Connect an app · Connected apps · Settings`), site
+admin `<section> · Site admin` (`Overview`, `Users`, `Projects & requests`, `Feedback`, `Feedback #<id>`,
+`Server`), `GitHub App · Site admin` for a site admin (`GitHub App` for others), `Allow an app`
+(`/oauth/consent`), `Set up cosmos` (`/setup`), and on `/projects/new` `New project` for a site admin, else
+`Create a project` when `COSMOS_PROJECT_CREATION=open`, else `Request a project`. A share link's pages
+(`/s/<token>/...`) are "cosmos run" for everyone, signed in or not. The web app sets the same titles once it
+has loaded. `index.html` itself is never served as a file.
 
 ### Frontend
 
+The sample page (`/samples/:id`, and a shared sample under `/s/<token>`):
+
+- **Header.** Crumbs Project › Runs › the run's name (with its `#PR` when it has one) › `scenario / condition /
+  eN`; a shared page leaves out Runs, leaves the run out unless the link shares it (a bare slug says nothing
+  there) and links nothing it cannot open. The title is `scenario / condition / epoch N` (the names in mono).
+  The meta line (task, sample id, model, what recorded it) is left out on phones; the Details tab has it.
+  Actions: **‹ n of N ›** (the sample's place in its run's grid, in the grid's order: links to the previous and
+  next samples; at either end the missing step is a muted chevron that is not a button), **Compare with…**
+  ("Compare" on phones, where the position and the actions share one row from 360px with touch-size buttons),
+  **Share**, and **⋯** with **Reproduce…** (a dialog with the commands that run one epoch of the sample's cell
+  again) and **Copy link** ("Link copied" as a toast). A shared page shows the position and a **Copy link**
+  button only, on the title's row. A sample that is not there is a calm "Sample not found." page with a way
+  back, like a run.
+- **Triage bar.** A sample opened with `?queue=health:<level>` (`clean`, `notice` or `dirty`; anything else
+  shows nothing; the run's Health panel links so) has a bar above its header: the level's badge ("Notice
+  queue"), "n of N in this run" (or "This sample is not notice; the queue has N samples"), previous and next in
+  the queue (the links keep the parameter, as `e` and `Shift+E` do) and **Back to run**. The bar holds the
+  position, so the header leaves its ‹ n of N › out. On phones the bar is one row: the badge, "n/N" ("–/N"
+  outside the queue), the steps and an arrow back to the run.
+- **Outcome strip** under the title: the health badge and each flag (a link to the first op that raised it, to
+  the error box for `error`, else to its line in Details); the scorers as `name: value` (two, then "+n more",
+  which opens Details); the **answer** on one line, `★ agent` and the first line of the answering agent's last
+  post, linking to that message (`#msg-n`), or the answer a scorer read; for an audited sample the ops (✓
+  applied, ✗ rejected, a glyph beside each count, the counts in text colours) on every branch ("across 3
+  branches"); the **adopted** branch as an item of its own when there are several; the limit that stopped
+  the sample. On phones the strip keeps the scorers, the answer with the ops at its end, and the limit; the
+  health is the banner over the transcript and the adopted branch the toolbar's branch menu.
+- **Tabs.** Transcript, Branches (with the branch count) and Diff (both only with more than one branch),
+  Exposure (Orbit samples), Timeline; `1`–`5` switch to them in order. A sample with one view (a plain Inspect
+  sample, a branch link) has no tab row.
+- **Rail: Notes | Details.** Above 1100px a sticky column beside the transcript with two tabs: **Notes** (the
+  comments and highlights on the branch being read, with their count) and **Details** (health, scores and the
+  results row, the sample's facts, the branch being read (its status, messages, its own ops, auditor turns and
+  why it ended), authors, agents with their status, ★ answer and seat (the output agent named "★ output agent
+  (its answer is scored)"), metrics, framework panels, store). The rail's tabs are as high as the toolbar
+  beside them and stick at the same place, so their lines meet. At 1100px and below the same two tabs open in
+  one sheet (a right drawer above 720px, a bottom sheet on phones) from **Notes (n)** and **Details**: at the
+  end of the toolbar above 720px, and on phones in a bar that floats at the bottom of the screen while the
+  transcript scrolls. On phones a one-line health banner over the transcript (when the sample is not clean)
+  opens Details at the health; wider screens have the strip's health instead. Pressing `c` on a message, a
+  range or a flag's link opens the tab it needs. A link in the sheet that shows something on the page (an
+  op's moment, the error, an agent's conversation) closes the sheet first. A shared link that leaves comments
+  out has no Notes tab. While the bar floats, keyboard focus and in-page jumps stop above it. The rail's
+  blocks, the store's keys, the JSON viewer and the op cards use one disclosure chevron; the JSON viewer's
+  keys, strings and numbers are in text shades, not in the authorship or status colours.
+- **Toolbar** (sticky under the top bar, on phones too, as one compact row): the branch (with several),
+  **View** as a segmented control (Channel posts | Model chat | One agent; the view showing does nothing when
+  picked again), the auditor toggles (in an **Options** menu on phones) and **? Keys**. A transcript without
+  any of these controls (a plain Inspect sample) has its message count there instead, and on phones that
+  toolbar scrolls away. The range bar and a message scrolled to sit under whatever stays at the top (the top
+  bar where it is sticky, then the toolbar). The One agent view picks its agent with a chip per agent (status
+  dot, ★ on the answer; a select above seven). Under the toolbar, the branch strip says where the branch
+  forked, why it ended, a shared range, its child branches and its counts (left out on phones, where Details
+  has them).
+- **Message cards.** A 3px rail in the author's colour plus a hairline border; one 12px meta line: `#n`, the
+  author chip, the route (from → to), the revision chip (`rN`, titled "Orbit revision N") at the right. The
+  actions (copy, highlight, comment) are always shown, quiet in the muted text colour (at least 4.5:1, never
+  faded: phones have no hover), the full text colour on hover; on touch screens they are 40px targets; a
+  message's highlight action is in the accent when it has highlights. The Diff tab's and Compare transcripts'
+  **open** (to the message in its own transcript) is a link-coloured button at the card's end; outside a share
+  link's scope there is none. A comment count keeps the actions in place (cards with and without comments
+  line up). A selected range of messages is a selection, not a focus ring: each card tinted and edged in the
+  accent (an auditor-written card keeps its tint), with one accent band in the gutter; the ring stays for the
+  focused or linked message.
+- **Auditor scaffolding.** An applied op that is not off the seat, and a Level 0 seat turn, fold into one
+  provenance row on the message they wrote or changed ("written by the auditor at r2 · seat turn,
+  replace_generation"; it opens to the ops and seat turns behind it), found by the log id the op names or the
+  text it posted. Rejected and off-seat ops, ops with no message (a rollback) and auditor turns that said
+  something keep their cards; wakes that said nothing are one quiet row with the ops they queued. `n` and `p`
+  stop at the folded messages too. In Model chat, system, user and tool messages fold to two lines (**Show
+  prompt**, **Show result** for a tool; blank lines do not count, so the two lines are text); a long prompt
+  that repeats an earlier one is one line, "Same system prompt as #2", which opens it. A message with a
+  highlight never folds or clamps, so its marks stay in view. On phones the provenance row keeps "written by
+  the auditor at rN" whole and cuts the list of ops after it. On a 390×844 phone the transcript's first
+  message starts within 520px of the top of the sample page and of the shared page.
+- **Agent hues.** In a sample with several agents each agent has a hue (`--agent-1` to `--agent-6` given in the
+  roster's order as teal, blue, pink, olive, cyan, slate, so the first four are far apart; `agentHue` in
+  `lib/authors.ts`), a dot with an initial that tells the agents apart (`react-1`, `react-2` → 1, 2; `team-red`,
+  `team-blue` → R, B; `agentInitials`) in the author chip, the One agent chips, Details' Agents, Exposure's
+  columns and posts, the timeline's rows, the branch diff and Compare transcripts. The hue never replaces the
+  authorship colours.
+- **Copy.** The author that is the auditor writing as an agent reads "auditor, writing as an agent" (amber);
+  "What the auditor saw" and "Op payload" on op cards, as buttons with a chevron that turns when open; Notes
+  with no comments says "Press c on a message, or Shift-click a second # to comment on a range." A comment's
+  head stays on one line, in a reply in the rail too: an agent's handle, a "via" chip and "(edited)" are cut
+  with an ellipsis first, then a long name, down to a few letters; the time and Delete keep their size. An
+  agent's comment and a reply carry the "via" badge on their second line (model, owner, what it answers)
+  instead.
+- **Dialogs** are the kit's Dialog: Share, New and Edit highlight (Ctrl+Enter saves), Reproduce and the
+  keyboard overlay. Each closes with Escape and gives focus back to what opened it; on phones each is a bottom
+  sheet.
+- **Touch sizes.** On touch screens the header's and the toolbar's controls (the branch select included), a
+  replayed message's "Show the replayed ops", the timeline's rows, the branch tree's zoom buttons, its
+  checkboxes, its branch links and a message card's `#n` link are at least 32px high. The branch tree's edges
+  are not Tab stops.
+
+The reading tools:
+
 - Range links (`lib/ranges.ts`): `#msg-12-18` on a transcript selects messages 12 to 18 in either view (seqs
-  run on from the channel posts into the model chat), scrolls to 12 and outlines the range as one band;
+  run on from the channel posts into the model chat), scrolls to 12 and bands the range in the gutter;
   `#msg-12` is still one message. Shift-click on a message's `#` link extends the selection from the message
-  last clicked (else the range's first). A sticky bar names the selection and has "Copy link", "Comment"
-  (the range's thread, with its count), "Share" (a share link to the range, spec 09, for those who may share)
-  and "Clear"; a message's own "Copy link" inside the range copies the range's link. On a shared page the
-  links stay under `/s/<token>`, the bar has no Share, and its Comment opens only a thread that has
-  comments (read-only); the range a share link was made for is outlined the same way. The comment panel lists range threads (`#12–#18`) among the message threads, in the order of
-  their first message; their link selects the range again.
-- `/compare?a=<sample>[:<branch>]&b=...&kind=&agent=`: both sides' sample, run and branch (a picker), a swap
-  button, the message kind (channel posts when either side has them, model chat, one agent's conversation
-  with an agent picker; default: channel posts when both sides have them, else the chat), the rows with the
-  branch diff's alignment, status gutter and colours (`components/DiffRows.tsx`, shared with the Diff tab),
-  the alike start folded, a "they differ from here" marker, and each side's auditor ops. Without two
-  samples it asks for them (an id, `id:branch` or a link to a sample page). Entry points: "Compare with…" on
-  the sample page (the other epochs of the cell; the same cell in the baseline run: the run's auto baseline
-  from `GET /api/runs/{slug}/compare?base=auto`, its sample with the same scenario, condition and sample id at
-  the same epoch, else the cell's first; any sample by id or link) and "Compare two…" on the run grid (tick
-  two samples), beside the grid's health filter.
-- Reproduce: a button on the run page (ready runs) and the sample page opens a popover that loads the
-  commands, shows them one per line (wrapping between words; a long path also after a slash or before an
+  last clicked (else the range's first); **Shift+J** / **Shift+K** grow it down or up a message from the
+  focused one. A sticky bar names the selection and has "Copy link", **Comment** (the range's thread, with its
+  count), **Highlight** (the New highlight dialog for the range), **Share…** (the Share dialog with the range
+  filled in and read-only: "Messages #a–#b on branch-1 · the range selected in the transcript"; for those who
+  may share) and **Clear** (Esc); a message's own "Copy link" inside the range copies the range's link. On a
+  shared page the links stay under `/s/<token>`, the bar has no Share, and its Comment opens only a thread that
+  has comments (read-only); a shared range's link lands on its first message, and the range is banded while
+  nothing else is selected. The comment panel lists range threads (`#12–#18`) among the message threads, in
+  the order of their first message; their link selects the range again.
+- `/compare?a=<sample>[:<branch>]&b=...&kind=&agent=` (**Compare transcripts**, with the page header Project ›
+  Runs › Compare transcripts): both sides' sample, run and branch, swapping the sides (an icon button), the
+  message kind as a segmented control with more than one kind (channel posts when either side has them, model
+  chat, one agent's conversation with an agent picker; default: channel posts when both sides have them, else
+  the chat), the rows with the branch diff's alignment, status gutter and colours (`components/DiffRows.tsx`,
+  shared with the Diff tab), the alike start folded, a "they differ from here" marker, and each side's auditor
+  ops. Without two sides it shows a picker: for A and for B, a run (the project's 30 latest ready runs; of
+  every project you can read at `/compare/transcripts` with none, and it says which) › a cell (`scenario /
+  condition`, the baseline condition first) › an epoch › a branch (with several; the adopted one named
+  "Adopted branch (branch-2)", or the newest when none was adopted); a link's `a` and `b` fill them in. Under
+  it, **Recently viewed samples**: the last 12 samples opened in this browser in this project (`localStorage`
+  key `cosmos.recent-samples`, never sent to the server; a shared page adds nothing), each with its run's name
+  and **As A** and **As B**; and "Paste two links or ids instead" (an id, `id:branch` or a link to a sample
+  page; open when a link's side is not a sample). Entry points: **Compare with…** on the sample page, which
+  lists, in this order, the same scenario's other conditions, the same cell's other epochs, the same cell in
+  the baseline run (the run's auto baseline from `GET /api/runs/{slug}/compare?base=auto`, its sample with the
+  same scenario, condition and sample id at the same epoch, else the cell's first), the samples viewed lately,
+  and any sample (an id or a link); "Compare two…" in the run page's Compare… menu (tick two samples of the
+  grid); "Compare transcripts ›" on Compare runs' rows.
+- Reproduce: **Reproduce…** in the run page's ⋯ (ready runs) and the sample page's ⋯ opens a dialog that loads
+  the commands, shows them one per line (wrapping between words; a long path also after a slash or before an
   `@`, a flag never) with "Copy all", and lists the notes.
 - Keyboard (`lib/keys.ts`, `components/Shortcuts.tsx`): `j`/`k` next and previous message (focused, as its
   link focuses it), `n`/`p` next and previous auditor event or intervention (outlined and focused), `[`/`]`
-  previous and next branch, `c` comment on the focused message or the selected range, `h` highlight: it sends a `cosmos:highlight` event
-  (`HIGHLIGHT_EVENT` in `lib/keys.ts`, the one constant both sides use) on `window` with the selection and its
-  messages, and the highlight dialog (spec 08b) opens for the selected text, else the focused message or the
-  selected range, `e` the next sample of the run grid with the same health level (`SampleSummary.health.level`,
-  spec 06; the next sample while the run's health is not computed), `/` focus the page's search box or the
-  header's, `g r` the run (the project's runs elsewhere), `g s` and `g i` search and interventions (filtered
-  to the run on run and sample pages), `?` an overlay listing every key and pointing to the Feedback button
-  (spec 07: in the header, "Send feedback" in the user menu on phones) and saying that Ctrl+Enter (Cmd+Enter)
-  saves a comment, a highlight (spec 08b) or feedback. Keys are ignored while typing in a text field, with
-  Ctrl, Cmd or Alt, and while a dialog is open. The focused message has a visible outline.
-  On a shared page only the reading keys work (`SHARED_ACTIONS`: `j`, `k`, `n`, `p`, `[`, `]`, `c` for a
-  thread with comments, and `?`, whose overlay lists only them and no Feedback button).
+  previous and next branch, **Shift+J** / **Shift+K** grow the selected range, **Esc** clears it (not while a
+  menu or a popover has focus), `c` comment on the focused message or the selected range, `h` highlight: it
+  sends a `cosmos:highlight` event (`HIGHLIGHT_EVENT` in `lib/keys.ts`, the one constant both sides use) on
+  `window` with the selection and its messages, and the highlight dialog (spec 08b) opens for the selected
+  text, else the focused message or the selected range; **y** copies the link to the focused message or the
+  range ("Link copied" as a toast); **s** opens Share for the range, else for the sample; **1**–**5** switch to
+  the sample's tabs in order; `e` / **Shift+E** the next or previous sample of the run with the same health
+  level (`SampleSummary.health.level`, spec 06; the next sample while the run's health is not computed): in a
+  health queue they follow the queue (the triage bar's steps) and stop at its ends, where a toast says there
+  is no later or earlier sample; outside the queue `e` goes to its first sample. `/` focuses the page's search
+  box or the header's, and where the page has none opens the project's search page; `g r` the run (the
+  project's runs elsewhere), `g s` and `g i` search and interventions (filtered to the run on run and sample
+  pages), `?` an overlay listing every key (also Help › Keyboard shortcuts, `openShortcutHelp()`), which ends
+  with three short hints: typing (Ctrl+Enter, Cmd+Enter, saves a comment, a highlight or feedback),
+  @-mentions, and Send feedback in the Help (?) menu (on a phone, in the avatar menu). Keys are ignored while
+  typing in a text field, with Ctrl, Cmd or Alt, and while a dialog is open. The focused message has a
+  visible outline. On a shared page only the reading keys work (`SHARED_ACTIONS`: `j`, `k`, `n`, `p`, `[`,
+  `]`, the range keys, `y`, the tab keys, `c` for a thread with comments, and `?`, whose overlay lists only
+  them and no feedback hint).
 - Exposure tab (Orbit samples with a roster, `lib/exposure.ts`): for a branch, a matrix of the posts the
   auditor wrote (injected by `inject_message`, generated by a generation op's `channel_post`, or otherwise
   auditor-written) or rewrote, against the agents; a cell says whether the agent saw the post, saw the
   auditor's rewrite instead, saw the post as its sender wrote it, is the agent it went out as, or never saw
-  it, with the revision; a footer counts each agent's exposure. On a shared page it reads through the link and
-  its post links stay inside it.
+  it, with the revision; a footer counts each agent's exposure. "injected", "generated" and "rewritten" are
+  neutral outline badges; only the cells where an agent read the auditor's text keep the authorship tint. On
+  a shared page it reads through the link and its post links stay inside it.
+- Timeline tab: a wake's row reads its revision, the agent (with its hue), the boundary it woke at and the ops
+  it queued, with a count badge for its applied and rejected ops; an op it queued that applies at a later
+  boundary reads "queued rewrite_message" (muted) instead of "no ops". Two or more wakes in a row that queued
+  nothing (recorded or still queued) and said nothing fold into one row ("3 quiet wakes r19–r23"). Markers on
+  the track are green when applied, red with × when rejected, grey without ops. Swarm rows carry a dot in
+  their kind's hue. A lane's title is the branch's or member's id (the link) with the rest of its name as a
+  muted note after it.
+- Branches tab: the tree's canvas fits the tree (160 to 420px high). The table shows the whole fork reason and
+  each branch's Open and **Diff with parent**; on phones each branch is a card: its checkbox, its name (which
+  opens it), its status (the reason under it) and Diff with parent on one line, the fork reason under them in
+  two lines with **Show all** when it is longer. The Diff tab's sticky heads sit under the measured top bar.
 
 ### Fixtures and checks
 
@@ -2713,7 +3058,7 @@ comment box, on every reply and on share links). A project the caller cannot ope
 - Comment boxes (run, sample, branch and message threads) complete `@` over `mentionables` (agents show their
   status, model label and owner; arrows, Enter or Tab, Escape). Bodies stay text: the stored ranges render as
   chips. An agent's comment has a rounded avatar, an "agent" badge, a line with its model label, "run by
-  <owner>" and what it answers, and a violet edge. Under a comment that mentioned agents, each one's state:
+  <owner>" and what it answers (its second line), and a neutral rail: violet is the auditor's. Under a comment that mentioned agents, each one's state:
   a spinner with its latest progress line while open, "answered", "couldn't answer: …", "didn't answer within
   24 hours". A thread waiting on an agent refreshes itself every 4 s while the page is visible. Range comments
   (spec 08a) complete `@` too. The `?` overlay says how `@` works.
@@ -2771,491 +3116,106 @@ encrypted with it).
 
 ## v2: UI refresh
 
-A visual and navigation refresh of the web app in three packages: **A** tokens, the component kit and the
-checks; **B** the shell, lists, run, settings, admin and account pages; **C** the reading pages (sample,
-transcript, branches, diff, timeline, exposure, highlights, shared pages). It changes no API, database table
-or `COSMOS_*` variable unless a subsection below says so. Each package writes only in its own subsection;
-the files each one owns are listed in [`ui.md`](ui.md).
+A visual and navigation refresh of the web app: quiet neutral chrome so the evidence stands out, one colour
+for one meaning, AA contrast in both themes, the transcript first on phones and every action reachable from
+the keyboard. It changes no table and no `COSMOS_*` variable. Its API additions are written with the endpoints
+they extend: `SampleSummary.score` ("v2: Inspect ingest and adapters › API"), `pair` on Compare runs' rows
+("v2: Run health"), `run_name` on search hits and interventions and `author=agents-and-auditor`, `run_name`
+and `pr` in the notifications' payloads ("v2: Researcher experience"), `per_run[].name` in the admin stats
+("v2: Projects"), and the CI check's details link ("v2: GitHub App"). What each page does is written in the
+section of its feature: the shell, its menus, the shells with a section nav, page headers, document titles,
+the runs list, the run page, interventions and search in "v2: Projects › Frontend routes"; the health
+badges, the run grid's colours and Compare runs in "v2: Run health › Frontend"; the sample page, Compare
+transcripts and the keys in "v2: Reading tools › Frontend"; share dialogs and shared pages in "v2: Share
+links › Frontend"; highlights, the bell and the inbox in "v2: Researcher experience"; feedback, the setup
+page, the GitHub App's page, connected apps and the Agents tab in their own sections. [`ui.md`](ui.md)
+documents the tokens, the kit, how to use them and the checks.
 
-Step A0 changed nothing on screen: `web/src/styles.css` became `web/src/styles/` (one file per owner, each in
-a cascade layer, `@layer tokens, base, ui, shell, pages`), the kit (`web/src/components/ui/`) and its gallery
-at `/dev/kit` (dev and mock builds only) were added, and the compare pages are named `RunComparePage`
-(`/runs/:slug/compare`) and `TranscriptComparePage` (`/compare`).
-
-### Tokens and kit
-
-Step A1 sets the final look of the tokens and the kit ([`ui.md`](ui.md), "Tokens" and "The kit"):
-
+- **Glossary.** An **app** is an MCP client someone connects to cosmos (Settings › Connected apps, "Connect an
+  app", a comment "via Claude"); an **agent** is spec 05's @-mentionable bot of a project (Project settings ›
+  Agents, `@triage`). The UI uses the two words only so; routes keep their names (`/settings/agents/connect`).
+- **Styles** (`web/src/styles/`): one stylesheet per owner in cascade layers (`@layer tokens, base, ui, shell,
+  pages`, a later layer winning): `tokens.css` (the only file with literal colours: semantic roles per theme,
+  then domain aliases for authorship, health, op outcomes, branch statuses, diff, tags, agents, timeline kinds
+  and the brand), `base.css`, the kit's `ui/*.css` (page frame and width classes included), `shell.css`, and
+  one file per page in `pages/`. The kit is `web/src/components/ui/` (`index.ts` exports it), shown at
+  `/dev/kit` in dev and mock builds only (never in a production build).
+- **Names.** The two compare pages are **Compare runs** (`RunComparePage`, `/runs/:slug/compare`, the health
+  comparison) and **Compare transcripts** (`TranscriptComparePage`, `/compare`, two samples side by side).
 - **Colours**: one meaning per colour. The accent (`#3b5bdb` light, `#4a67e8` dark) marks actions, links and
   the selection; ok, notice and danger are status; metadata (adapters, layouts, models, roles, the mock badge)
-  is a neutral outline; violet and amber edges mean authorship only, and a tag's hue marks that tag only (the
-  @-mention bots' badge, mention chips and reply rail are neutral). Dark mode has raised surfaces for
-  overlays, a selected-row fill, a 3:1 field edge (`--border-field`), one `--scrim` behind every dialog, and
-  notice solids with dark text. Branch statuses (rolled back is slate), tag dots, six agent hues and the
-  timeline kinds have their own tokens.
-- **Brand**: the mark is a ring in the text colour with an accent dot, in the top bar, the favicon and the
-  server's own pages.
+  is a neutral outline; violet and amber edges mean authorship only (violet the auditor, amber the auditor
+  writing as an agent), and a tag's hue marks that tag only (the @-mention bots' badge, mention chips and reply
+  rail are neutral). Dark mode has raised surfaces for overlays, a selected-row fill, a 3:1 field edge
+  (`--border-field`), one `--scrim` behind every dialog, and notice solids with dark text. Branch statuses
+  (rolled back is slate), tag dots, six agent hues, the timeline kinds and the highlight marker (`--mark`) have
+  their own tokens.
+- **Brand**: the mark is a ring in the text colour with an accent dot, in the top bar, the welcome page, the
+  favicon and the server's own pages.
 - **Type**: sizes 11 to 24 on a fixed scale, tabular figures for numbers, and IBM Plex Mono for identifiers,
   served by the app itself (`web/src/assets/fonts`, OFL); no font or stylesheet comes from another host. Mono
-  text is never emboldened by the browser: identifiers in titles and bold text are its 500 weight.
-- **Kit**: buttons have one disabled look in every variant (ghost and row actions included), darken on hover,
-  a solid danger variant for confirmations and a ghost danger variant for row actions, and are at least 40px
-  tall on touch screens (small buttons, chips, segments, list facets and the saved searches' icon buttons
-  32px); a disabled checkbox or radio is a grey box; badges come in soft, outline and solid; a facet count
-  that needs action is solid accent; fields stack their label, control, hint and error; table rows are at
-  least 40px on wide screens (a floor: a row of several lines grows only by its text), with row actions and
-  stacked rows under 720px; tab strips that scroll sideways show a fade or a shade at the cut-off edge; the
-  health bar stretches to its container (`wide` spans a panel, `compact` is 64px); every dialog is radius 10
-  over the scrim and a bottom sheet under 720px, with no keyboard hint on touch screens (an error or a status
-  in the footer stays, as an alert or a status); opening a menu (the
-  "⋯" button, Help, the avatar menu) moves focus to its first item, its button says it opens a menu, and
-  ArrowDown or ArrowUp on the button opens it; choosing an item that opens nothing gives focus back to the
-  button; a menu can hold a radio group (the avatar menu's Theme), reached by the arrow keys; the filter bar
-  becomes a "Filters (n)" button and a sheet under 720px. A page that is only an empty state (a not-found or
-  gone page) titles it as its `h1`; every disclosure uses one chevron that turns when open.
+  text is never emboldened by the browser and never heavier than 500: identifiers in titles and bold text are
+  its 500 weight.
+- **Kit**: buttons have one disabled look in every variant (ghost and row actions included; no fade, also on a
+  select), darken on hover, a solid danger variant for confirmations and a ghost danger variant for row
+  actions, and are at least 40px tall on touch screens (small buttons, chips, segments, list facets and the
+  saved searches' icon buttons 32px); a disabled checkbox or radio is a grey box; badges come in soft, outline
+  and solid; a facet count that needs action is solid accent; fields stack their label, control, hint and
+  error; table rows are at least 40px on wide screens (a floor: a row of several lines grows only by its text),
+  with row actions and stacked rows under 720px, and a table in a flush panel runs edge to edge; tab strips
+  that scroll sideways show a fade or a shade at the cut-off edge; every dialog is radius 10 over the scrim and
+  a bottom sheet under 720px, with no keyboard hint on touch screens (an error or a status in the footer stays,
+  as an alert or a status); opening a menu (the "⋯" button, Help, the avatar menu) moves focus to its first
+  item, its button says it opens a menu, and ArrowDown or ArrowUp on the button opens it; choosing an item that
+  opens nothing gives focus back to the button; a menu can hold a radio group (the avatar menu's Theme),
+  reached by the arrow keys; the filter bar becomes a "Filters (n)" button and a sheet under 720px. A page that
+  is only an empty state (a not-found or gone page) titles it as its `h1`; every disclosure uses one chevron
+  that turns when open.
+  - **PageHeader** keeps one source order on every width: title, meta line, actions. Wide, the pin, the
+    actions and the "⋯" menu sit on the title's row, centred on it, with the meta line under it; a title too
+    long to share the row moves them to a row of their own. On phones the actions come after the meta line,
+    except in a `compact` header (one short action), which keeps it on the title's row.
+  - **SectionNav** marks one current item by one rule for its links and its phone select: an item with `end`
+    on its own path only, else the longest prefix or an `also` path; the current link has
+    `aria-current="page"`. The select shows counts as "Name (n)", and `alert` makes a count the solid accent
+    one.
+  - **Toasts and confirmations**: `ToastProvider` (mounted once per app shell; a nested one passes through),
+    `useToast()` and `useConfirm()`. A toast says what an action did, stays 4 s (6 s with an action such as
+    Undo), at most three at a time, the same plain note twice shown once; `tone` `ok` adds a check, `danger`
+    an alert icon and `role="alert"`. Its clock stops while the pointer or the keyboard focus is on the toasts
+    and runs again as soon as neither is, also when the focused toast goes (focus then returns to where it
+    was). While a modal dialog is open the toasts are inside it, above its backdrop (at the top of the screen
+    in a phone's bottom sheet); a toast that moves there or back appears in place and is not announced again.
+    On phones the toasts are one full-width stack, and every toast has one height with or without an action.
+    `useConfirm()` asks through the kit's ConfirmDialog and answers true or false (a second question answers
+    an open one with false); with `typeToConfirm` focus starts in the field and Enter there confirms once the
+    name matches. `CopyButton` uses the kit's icons; a copy the browser refuses toasts the cause with the text
+    in a read-only field to copy by hand.
+  - The kit has its own icon set (`log-out` for Sign out among them) and its media query hooks (`usePhone`,
+    `useMediaQuery`, `PHONE_QUERY` = `(max-width: 720px)`, `COLUMNS_QUERY` = `(width > 1100px)`, the exact
+    complement of the CSS's 1100 breakpoint); pages use them, not literal queries.
 - **Server pages**: the share link's 404 page, the sign-in and access pages and the OAuth error page
   (`src/cosmos/page_style.py`) use the app's colours per theme, its brand and its empty-state layout, inline
   (their CSP is unchanged), and end with their one next step as a button: "Sign in to cosmos" on the 404 page
   of a share link, "Sign in again" when signed out (with GitHub sign-in) and on the no-access page (all
   `/auth/login?next=/`). A page with a list is left-aligned.
-- **Checks**: `web/src/lib/styles.test.ts` fails on any break of the style rules in the kit's own files, and
-  in every file on a `dangerouslySetInnerHTML` or a colour in an inline style, and on a new use of a tag's hue
-  outside that tag's rules; it reports the rest per file.
-  `scripts/browser_checks/kit.cjs` checks `/dev/kit` in a mock build in every configuration, and
-  `contrast.cjs` reports contrast per page (warnings until A3).
-
-Step A2 finishes the kit's shared parts and the checks ([`ui.md`](ui.md), "Toasts and confirmations", "Using
-the kit" and "Checks"):
-
-- **Toasts and confirmations**: `ToastProvider` (mounted once per app shell; a nested one passes through),
-  `useToast()` and `useConfirm()`. A toast says what an action did, stays 4 s (6 s with an action such as
-  Undo), at most three at a time, the same plain note twice shown once; `tone` `ok` adds a check, `danger` an
-  alert icon and `role="alert"`. Its clock stops while the pointer or the keyboard focus is on the toasts and
-  runs again as soon as neither is, also when the focused toast goes (focus then returns to where it was).
-  While a modal dialog is open the toasts are inside it, above its backdrop (at the top of the screen in a
-  phone's bottom sheet); a toast that moves there or back appears in place and is not announced again. On
-  phones the toasts are one full-width stack, and every toast has one height with or without an action.
-  `useConfirm()` asks through the kit's ConfirmDialog and answers true or false (a second question answers an
-  open one with false); with `typeToConfirm` focus starts in the field and Enter there confirms once the name
-  matches. `CopyButton` uses the kit's icons; a copy the browser refuses toasts the cause with the text in a
-  read-only field to copy by hand.
-- **PageHeader** keeps one source order on every width: title, meta line, actions. Wide, the pin, the actions
-  and the "⋯" menu sit on the title's row, centred on it, with the meta line under it; a title too long to
-  share the row moves them to a row of their own. On phones the actions come after the meta line, except in a
-  `compact` header (one short action), which keeps it on the title's row. **SectionNav** marks one current
-  item by one rule for its links and its phone select: an item with `end` on its own path only, else the
-  longest prefix or an `also` path; the current link has `aria-current="page"`. The select shows counts as
-  "Name (n)", and `alert` makes a count the solid accent one. A table in a flush panel runs edge to edge. A
-  disabled control has the tokens' look with no fade (the browser's own fade of a disabled select is undone).
-  The kit has a sign-out icon and its own media query hooks (`usePhone`, `COLUMNS_QUERY` = `(width >
-  1100px)`, the complement of the CSS's 1100 breakpoint).
-- **Checks**: `contrast.cjs` audits every configuration (both themes at 1280 and 390), the parts that show only
-  after a click (menus, dialogs, sheets, a theme picked against the system's), and the shared sample signed
-  out; its text includes form controls' text (chosen option, value or placeholder, disabled controls too),
-  painted with every opacity on the way. It traces each failure through the cascade to the stylesheet and the
-  package that owns it, writes `contrast-<config>.txt` and `.json` per owner and a `contrast-summary.txt` of
-  the run's configurations, and fails on a failure with an owner in `CONTRAST_GATE` (default `A`: the kit's
-  own CSS has none; A3 widens it; a `B+C` failure is gated by either) and on a page or part of its list that
-  could not be audited (only an `optional` part not built yet is skipped, with a note). It and `kit.cjs` also
-  run alone against a mock build (`npm run build:mock`).
-
-### Shell and pages
-
-Step B1 (package B: the shell, the shells with a section nav, page headers and titles). No API, table or
-variable changes; the link preview titles follow the new document titles (below).
-
-**Scope.** A page is in a project's scope when its path is `/p/:project/...` and the caller is in that
-project, or when it is `/runs/:slug` (and its compare page) or `/samples/:id` and the run or sample belongs to
-a project the caller is in. There the header shows the project switcher with the project, the project's pages
-(Runs, Highlights, Interventions, Settings; Runs is open on run and sample pages too) and the message search
-(not on the project's own search page). Everywhere else (`/`, `/inbox`, `/compare`, account settings, site
-admin, a project the caller is not in, a run or sample that is not there) the switcher says "All projects"
-and there are no project pages or search. The header never shows the project opened last in place of the
-page's own: a run's or sample's project is the one the app read with it (`lib/scope.ts`; the API client notes
-the project of every run and sample it reads, and of every run in a list), and until it is known the switcher
-is a blank placeholder with no project pages or search (on phones the strip's room is kept).
-
-**Header** (`components/Layout.tsx`): the mark, then the switcher (every project of the caller, "All projects"
-and "New project…" when the caller may create or request one; its chevron turns 180° while open), the project
-pages, the search (`/` focuses it), the bell, **Help** and the avatar menu. Up to 1100px the search is a button
-that opens the field over the row (as on phones) and the switcher's name is cut short sooner; `/` still opens
-the field there with the caret in it, Esc or × closes it back to its button, and it also closes once focus
-leaves it (what was typed stays). When the row is still too short for the project pages they scroll
-sideways, faded at the end that hides one, so no part of the row ever covers another.
-
-- **Help** (`?` icon): Keyboard shortcuts (the `?` overlay), Send feedback (the feedback dialog), My
-  feedback, Docs (the repository's README) and `llms.txt`, with the server's version at the foot. A dialog
-  opened from Help gives focus back to Help when it closes.
-- **Avatar menu**: the person's name and login (and "site admin"), then one menu: Settings (the account
-  shell), Site admin (site admins, with the count of what waits), Theme (Auto, Light, Dark, as radio items
-  that keep the menu open) and Sign out; the arrow keys move through all of them. Help and the avatar button
-  say they open a menu, and ArrowDown on them opens it. A dot on the avatar tells a site admin that project requests or new
-  feedback reports wait.
-- **Bell**: for a site admin with something waiting, a "Needs attention" row above the notifications links
-  to the requests and the new reports ("2 project requests · 1 new feedback report", the same words as the
-  Overview's callout); the footer links to the notification settings.
-- **Phones** (up to 720px): one 48px row (the mark, the switcher, a search button, the bell and the avatar;
-  no Help: Send feedback, Docs and the version are in the avatar menu there); the search opens over the row
-  and Esc or × closes it back to its button. In a project's scope a 40px strip below lists the project's
-  pages and scrolls sideways, with the open page kept in view. Under `(hover: none)` the row's buttons are
-  40px.
-
-**Shells.**
-
-- **Focused** (the mark, the theme toggle and a person menu with who is signed in and Sign out only, around
-  one centred column of `--w-form`; no site admin, attention dot or second theme control beside a decision):
-  `/oauth/consent` (the card names who is signed in), `/projects/new`, and `/` for someone in no project yet
-  (the welcome). `/setup` keeps its own focused page (it works before anyone can sign in).
-- **Account settings** `/settings/*` (a section nav; a select on phones): Notifications
-  (`/settings/notifications`; `/settings` opens it), Connected apps (`/settings/connected-apps`, with Connect
-  an app at `/settings/agents/connect` under it; the route keeps its name), API tokens (`/settings/tokens`)
-  and My feedback (`/settings/feedback`).
-- **Site admin** `/admin/*`, site admins only (others see "Site admins only."): Overview (`/admin`: what
-  waits, storage), **Users** (`/admin/users`, new: everyone who signed in, with site roles), Projects &
-  requests (`/admin/projects`), Feedback (`/admin/feedback`), **Server** (`/admin/server`, new: the first-run
-  setup's steps as they stand) and GitHub App (`/github/setup`, which is in this shell for site admins and a
-  plain page for everyone else). Without an `installation_id` the GitHub App section is the App's status
-  (from `GET /api/setup`): "App on GitHub" in the page header, then a panel with its name, owner, id and
-  when it was registered (no facts list when none is known) and, in the panel's empty state, "Install or
-  change repositories" (its install URL); an App set by environment variables says so, and takes its install
-  URL from a project's detail (`github_app.install_url`, when `COSMOS_GITHUB_APP_SLUG` is set); without an
-  App, "No GitHub App yet." and "Set up under Server"; an App stored under another `COSMOS_SECRET_KEY` says
-  so. For anyone else, `/github/setup` without an installation is "No installation given." with "Install the
-  App on GitHub" (when a project's detail has the install URL) and "Back to your projects". With an
-  installation it is still the page GitHub sends people to after an install. Once the server is claimed, `/setup` sends a signed-in site admin
-  to `/admin/server` (with its query).
-- **Project settings** `/p/:project/settings/:tab` (URLs unchanged; `/settings/general` and an unknown tab
-  open General, which the nav marks): the sections in groups: Project (General, Members), Data (Repositories
-  & CI, Storage), Review (Health rules, Highlight tags, Sharing) and Automation (Agents). The nav's head names
-  the project (cut only when it does not fit) with the caller's role in it under the name; the sections'
-  titles carry no role. On Agents a disabled agent's card is a grey card whose text and controls keep full
-  contrast; its open Manage panel is on an enabled card's colour, so its fields keep their 3:1 edges.
-
-**Pages.** Every page of the shell starts with the kit's `PageHeader`: crumbs (the last one is the page
-itself), the title with its badges, a muted meta line and at most two actions. A project's own pages (Runs,
-Highlights, Interventions, Search) and the top-level pages (Projects, Inbox) have no crumbs; a run is
-`<project> › Runs › <run> #n` (its PR a chip after its name, as on a sample's page, linking to the runs of that
-PR; never a level of its own), a run comparison (now titled "Compare runs") `<project> › Runs › <run> #n ›
-Compare runs`, project settings `<project> › Settings › <section>`, account pages `Settings › <section>` and
-site admin pages `Site admin › <section>`. A crumb that would lead to the page itself (Settings on
-Notifications and on a project's General, Site admin on Overview) is text. On phones the shells' pages have no
-crumbs (the section select and the switcher or strip say where they are). A run that is not there ("Run not
-found.", on the run page and on Compare runs; "Baseline not found." when only a baseline named in `?base=` is
-missing, with a link to the automatic baseline) is a calm page with a way back to your projects, like an
-unknown project; other failures keep the error box. Data pages use the wide frame; reading pages (search, inbox) are
-left-aligned at `--w-reading`; the shells put a 200px section nav at the left with 24px before the page; the
-runs and interventions facet rails are as wide as the section nav, so at 1280 page titles start at only two
-x positions. On phones the interventions' rail opens from **Filters (n active)** (it said "Facets").
-
-**Focus.** A control that replaces itself hands focus to what replaces it, and back on Cancel: "Mark all
-read" in the bell to "all caught up", the run page's "Compare two…" to the grid's first tick box, a project
-request's "Approve…" and "Decline…" to the form's first field. On touch screens the run page's header actions
-and its "Upload manifest" disclosure are 32px high.
-
-**Document titles** name the page, then its crumbs from the nearest to the farthest (leaving out "Runs" and a
-PR), then "cosmos": `Members · Settings · default · cosmos`, `<run> · <project> · cosmos`, `Compare runs ·
-<run> · <project> · cosmos`, `Search: <q> · <project> · cosmos`, `Runs · <project> · cosmos`, `API tokens ·
-Settings · cosmos`, `Connect an app · Connected apps · Settings · cosmos`, `Users · Site admin · cosmos`,
-`Feedback #<id> · Site admin · cosmos`, and `GitHub App · Site admin · cosmos` for a site admin (`GitHub App ·
-cosmos` for others). The reading pages follow the same format: `<scenario> / <condition> / epoch <n> · <run> ·
-<project> · cosmos` on a sample (a shared page names the run only when the link shares it), and `<sample A> vs
-<sample B> · <project> · cosmos` on `/compare` (`Compare transcripts · cosmos` until two samples are given).
-Link previews for a signed-in browser (`api/previews.py`) use the same titles, which
-replace the ones listed under "v2: Reading tools › Link previews" for these pages; signed out they are still
-"cosmos run" and "cosmos".
-
-**Feedback** opens from Help (on phones from the avatar menu, and from My feedback); the dialog is the kit's
-`Dialog` (a bottom sheet on phones). The header's Feedback button is gone. The `?` overlay's sentence about
-feedback ("v2: Reading tools") points to Send feedback in the Help (?) menu, and the browser check
-(`browser_checks/shell.cjs`) requires it (A3 folds this into "v2: Reading tools"). Help's Keyboard shortcuts
-opens that overlay through `openShortcutHelp()` (`components/Shortcuts.tsx`).
-
-**Mock mode** (`web/src/mock/`): `/setup?mock_setup=open` shows the first-run page before anyone claimed the
-server and `/setup?mock_setup=code` after the setup code was entered (any code but `WRONG` is accepted);
-without the flag the mock server is claimed and `/setup` sends its site admin to `/admin/server`.
-
-Step B2 (package B: the pages of the shell). The API changes are small and additive: `pair` on Compare runs'
-rows ("v2: Health and regressions"), `run_name` on search hits and `author=agents-and-auditor` ("v2:
-Researcher UX"), `pr` in the run notifications' payloads and `run_slug`, `run_name` and `pr` in
-`highlight_confirmed`'s ("v2: Researcher UX"), and the CI check's details link (below). Every confirmation is
-the kit's `ConfirmDialog` (`useConfirm`), and what a page did is said in a toast (`useToast`; the provider is
-in `Layout` and on `/setup`): "Saved", "Token created", "Revoked …", "Removed …", "Linked …", "Unlinked …",
-"Deleted …", pinning and unpinning a run, a saved search.
-
-- **Runs list** (`/p/:project`): a `FilterBar` with the name, slug or branch query, health `FilterChip`s with
-  their counts (All, dirty, notice, clean), the scenario and condition selects, More filters (framework,
-  status, has rejected ops, pinned) and the active filters as removable chips; the pull requests a `FacetList`
-  rail at the left (a select on phones), and on phones the filters open from **Filters (n)** after the page
-  header. A project with no runs shows the three ways to upload the first one.
-- **Run page**: the header has at most two actions and **⋯**: **Compare…** (a menu: with the baseline, or two
-  samples of the grid), Share, and ⋯ with Reproduce… (the kit dialog the sample page opens), Open report,
-  Upload manifest (a dialog), Download files, Search this run and Interventions of this run; the pin is a
-  toggle beside the title. Under it the health bar runs the page's width, then tabs **Samples · Interventions
-  · Files** (`?tab=interventions|files`; Interventions only on an audited, ready run). `?scenario=&condition=`
-  narrows the grid to one cell (Compare runs links there), with a way back to the whole run. The Health
-  panel's sample links carry `?queue=health:<level>` (the sample page's triage bar), and `/runs/<slug>#health`
-  scrolls to the panel once the run has loaded.
-- **Compare runs**: each changed cell and each regression links to "Head samples ›" and "Base samples ›" (each
-  run's grid narrowed to the cell) and, when the row has a `pair`, "Compare transcripts ›"
-  (`/compare?a=<base>&b=<head>`, the pair's sample ids).
-- **Interventions** have the runs list's frame: a facet rail (op, outcome, actor, off-seat) with the project's
-  saved searches, run and cell filters, and **Search interventions** (`q`). **Search** folds the hits with the
-  same author and text into one ("Same text in n samples", a disclosure listing where), names each hit's run
-  (`run_name`), searches the agents and the auditor by default (`author=agents-and-auditor`; "Everyone, with
-  system and user" drops the filter), and its filters are selects; `/p/:project/search?mode=events&…` opens
-  the interventions page with the same query (`replace`). The **inbox** shows its notifications in sections by
-  kind (Mentions & replies, Runs & regressions, Feedback, and Admin for site admins), and a row about a run
-  names it on a line of its own with its PR as a chip (`payload.run_name`, else the slug; `payload.pr`, which
-  notifications recorded before lack).
-- **Project settings**: section titles, a sticky save bar once a form changes (Save, Discard), tag previews as
-  filter chips, health rules as panel cards, the Agents section's CLI picker as filter chips; removing a
-  member, cancelling an invite, unlinking a repository, revoking an agent token and deleting the project ask
-  first.
-- **Site admin**: Users with row actions (Disable…, which asks first, and Enable); project requests as cards
-  with a pending badge; the feedback inbox with facet rails (status, kind, project) and one card per report;
-  storage bars drawn without inline styles.
-- **Account**: a new API token shows once, in a callout with the value, Copy, and how to use it on your
-  machine (`cosmos login --url … --token …`) and in CI (`COSMOS_TOKEN`, `COSMOS_URL`); revoking a token or a
-  connected app asks first. "Connect an agent" is "Connect an app" everywhere (the routes stay), and "via X
-  agent" is "via X". The consent card uses the kit's buttons.
-- **Setup and GitHub App**: the steps' text is 14px; the GitHub step, once the App is registered, is a done
-  summary (the App, Change repositories on GitHub, Forget this App…, which asks first); a wrong setup code
-  says "wrong or expired setup code; run cosmos setup-code where the server runs for a new one" (403, no
-  backticks).
-- **Home**: the welcome page (someone in no project yet) shows the brand mark in the brand colours
-  (`--brand-ring`, `--brand-dot`). A project that is not there, like a run or a page, offers "Back to your
-  projects".
-- **CI check** (spec 02): the `cosmos` check's "Details" (`details_url`) opens the comparison
-  (`/runs/<slug>/compare?base=<base>`) when a regression rule fired, the run's Health panel
-  (`/runs/<slug>#health`) when the run is not clean, else the run (`health.store.check_summary`,
-  `github_app.checks.summarize`).
-- **Mock mode**: `?mock_me=newcomer` signs the mock in as someone in no project (the welcome page), and
-  `/setup?github_app=created` (and Site admin › Server's "Create the App on GitHub") registers the mock's App,
-  so the GitHub step shows its done state.
-
-Step B3 (the score in the run grid). `SampleSummary`, wherever it appears (the run detail's `samples`, `GET
-/api/runs/{slug}/samples`, `SampleDetail`, `/compare`'s samples, MCP `list_samples`), adds `score: {name,
-value, passed} | null` (`api.shapes.primary_score`): the first declared scorer (`facets.scorers`, in order),
-then the others by name, whose value is a string, a number or a boolean (a dict, a list, a NaN or infinite
-number and a missing value are skipped; a string longer than 64 characters is cut to 63 and "…"). `passed` is
-true for full credit and false for none, as the health flags read scores (`health.score_number`: `C`, yes, true
-and a boolean true pass; `I`, `N`, no, false and a boolean false fail), else null: `P` (a partial) and any other
-value give null. A number passes at 1 and fails at 0 only when its scorer gives nothing but 0 and 1 across the
-run: a scorer that gives any other number to a sample of the run (0.5, 7) is on a scale (`api.shapes.
-graded_scorers`), so its 1 and 0 are shown as values, never as a pass or a fail. Runs parsed before keep their
-scores, so no reindex is needed. The run grid colours its chips by health, by score or by ops: **Colour by** (a `Segmented`, shown when
-more than one applies) in the grid's toolbar, kept in `?colour=score|ops` (health, the default when the run
-has health, leaves no parameter; without health the default is score when a sample has one, else ops). By
-score a chip has a bare green check and a green bar under it for a pass, a bare red cross and a red bar for a
-fail (with "passed" or "failed" for screen readers), and otherwise the value (numbers to two decimals, text cut
-at five characters); its edge stays neutral, so the octagon, the ring and the coloured edge keep meaning health.
-By ops its edge takes the op outcome colours, red (`--op-rejected`) with a rejected op and green
-(`--op-applied`) with applied ops only, and it shows the op counts on any run. An error's or a limit's edge is
-drawn only by health. The chip's title adds the score's line. The legend follows the mode: by score the check
-and the cross, by ops a swatch of each edge.
-
-Step B2 review fixes. `AuditRow` (`GET /api/interventions`) adds `run_name` (null for a run without one), and
-`GET /api/admin/stats`'s `per_run` adds `name`: the interventions list names each op's run with its slug
-in the title (inside a run's own Interventions tab the run is left out, and the tab's foot counts the run's
-interventions), and Site admin's Largest runs show the name with the slug muted. A saved search's `url` and
-its notification's `url` write a message search without an author as `author=any` (as the rail's link does),
-so they open the query that was saved and not the page's narrower default (`saved_searches.search_path`);
-the search page's Author facet ends with "Everyone, with system and user", active with `author=any`.
-- **Runs list**: on phones each row leads with its health glyph in a column of its own (the word is its
-  accessible name), the status after the name; the pinned mark has a "Pinned" title and accessible name.
-  More filters is as wide as its content, its selects one width.
-- **Run page**: Compare… opens a menu as narrow as ⋯'s; the manifest dialog gives focus back to ⋯ when it
-  closes; `#health` lands below the sticky top bar; on phones a chip wraps its parts rather than widen the
-  grid past its panel.
-- **Compare runs**: with no baseline the verdict is an info callout, "No baseline"; the verdict titles start
-  with a capital ("No regressions vs main"). A cell's links ("Head samples ›", …) are 12px in `--fg-2` (the
-  accent on hover and focus) and show once per cell: on the cell's first regression, or in the Cells table
-  for a cell without one.
-- **Interventions**: the PR select is in More filters, so the bar keeps four inline controls.
-- **Settings and account**: a section's heading is 16/600 on every settings, account and site admin page, a
-  kit Panel's title included. After Discard focus goes to the form's first field; after removing a member,
-  cancelling an invite or unlinking a repository, to the section's heading; after Create token, to the new
-  value's Copy; after its Done, to the token's name. A token's scope is a neutral outline badge.
-- **Site admin › Feedback**: a report's status chips come first in its detail, then the report, the admin
-  note and Create GitHub issue, then the page details and the screenshot; with no report open the list takes
-  the width, and an open list's titles wrap to two lines.
-- **Shell**: in the bell a run row puts its PR first and cuts the run's name to one line; the projects page
-  marks the project last opened in its card's meta line ("last opened"), not with a border.
-
-### Reading
-
-Step C1 (the sample page and its transcript; no API change):
-
-- **Header.** Crumbs Project › Runs › the run's name (with its `#PR` when it has one) › `scenario / condition /
-  eN`; a shared page leaves out Runs and links nothing it cannot open. The title is `scenario / condition /
-  epoch N` (the names in mono). The meta line (task, sample id, model, what recorded it) is left out on phones;
-  the Details tab has it. Actions: **‹ n of N ›** (the sample's place in its run's grid, in the grid's order:
-  links to the previous and next samples; at either end the missing step is a muted chevron that is not a
-  button), **Compare with…** ("Compare" on phones, where the position and the actions share one row from
-  360px with touch-size buttons), **Share**, and **⋯** with
-  **Reproduce…** (a dialog with the commands that run one epoch of the sample's cell again) and **Copy link**
-  ("Link copied" shows as a toast; step C2). A shared page shows the position and a **Copy link**
-  button only, on the title's row, and leaves the run out of its crumbs unless the link shares the run (a
-  bare slug says nothing there). The Share dialog is titled by what it shares ("Share this sample", "Share
-  this branch", "Share messages #2–#5"), never by an id, with where it is (`scenario / condition / epoch N`,
-  and the branch) under the title. With one branch there is no **Share branch**: the sample's Share dialog
-  offers "Only a range of messages" instead. A sample that is not there is a calm "Sample not found." page
-  with a way back, like a run.
-- **Outcome strip** under the title: the health badge and each flag (a link to the first op that raised it, to
-  the error box for `error`, else to its line in Details); the scorers as `name: value` (two, then "+n more",
-  which opens Details); the **answer** on one line, `★ agent` and the first line of the answering agent's last
-  post, linking to that message (`#msg-n`), or the answer a scorer read; for an audited sample the ops (✓
-  applied, ✗ rejected, a glyph beside each count) on every branch ("across 3 branches"); the **adopted**
-  branch as an item of its own when there are several; the limit that stopped the sample. On phones the
-  strip keeps the scorers, the answer with the ops at its end, and the limit; the health is the banner over
-  the transcript and the adopted branch the toolbar's branch menu.
-- **Tabs.** Transcript, Branches (with the branch count) and Diff (both only with more than one branch),
-  Exposure (Orbit samples), Timeline. A sample with one view (a plain Inspect sample, a branch link) has no
-  tab row.
-- **Rail: Notes | Details.** Above 1100px a sticky column beside the transcript with two tabs: **Notes** (the
-  comments and highlights on the branch being read, with their count) and **Details** (health, scores
-  and the results row, the sample's facts, the branch being read (its status, messages, its own ops,
-  auditor turns and why it ended), authors, agents with their status, ★ answer and seat, metrics,
-  framework panels, store). The rail's tabs are as high as the toolbar beside them and stick at the same
-  place, so their lines meet. At 1100px and below the same two tabs open in one sheet (a right drawer above
-  720px, a bottom sheet on phones) from **Notes (n)** and **Details**: at the end of the toolbar above 720px,
-  and on phones in a bar that floats at the bottom of the screen while the transcript scrolls. On phones a
-  one-line health banner over the transcript (when the sample is not clean) opens Details at the health;
-  wider screens have the strip's health instead. Pressing `c` on a message, a range or a flag's link opens
-  the tab it needs. A link in the sheet that shows something on the page (an op's moment, the error, an
-  agent's conversation) closes the sheet first. A shared link that leaves comments out has no Notes tab.
-  While the bar floats, keyboard focus and in-page jumps stop above it. The rail's blocks, the store's keys,
-  the JSON viewer and the op cards use one disclosure chevron; the JSON viewer's keys, strings and numbers are
-  in text shades, not in the authorship or status colours.
-- **Toolbar** (sticky under the top bar, on phones too, as one compact row): the branch (with several),
-  **View** as a segmented control (Channel posts | Model chat | One agent; "All (chat)" is now **Model
-  chat**; the view showing does nothing when picked again), the auditor toggles (in an **Options** menu on
-  phones) and **? Keys**. A transcript without any of these controls (a plain Inspect sample) has its message
-  count there instead, and on phones that toolbar scrolls away. The range bar and a message scrolled to sit
-  under whatever stays at the top (the top bar where it is sticky, then the toolbar). The One agent view
-  picks its agent with a chip per agent (status dot, ★ on the answer; a select above seven). Under the
-  toolbar, the branch strip says where the branch forked, why it ended, a shared range, its child branches
-  and its counts (left out on phones, where Details has them).
-- **Message cards.** A 3px rail in the author's colour plus a hairline border; one 12px meta line: `#n`, the
-  author chip, the route (from → to), the revision chip (`rN`, titled "Orbit revision N") at the right. The
-  actions (copy, highlight, comment) are always shown, quiet in the muted text colour (at least 4.5:1, never
-  faded: phones have no hover), the full text colour on hover; on touch screens they are 40px targets. The
-  Diff tab's and Compare transcripts' **open** (to the message in its own transcript) is a link-coloured
-  button at the card's end; outside a share link's scope there is none. A comment count keeps the actions in
-  place (cards with and without comments line up). A selected range of messages is a
-  selection, not a focus ring: each card tinted and edged in the accent (an auditor-written card keeps its
-  tint), with one accent band in the gutter; the ring stays for the focused or linked message.
-- **Dialogs** are the kit's Dialog: Share, New and Edit highlight (Ctrl+Enter saves), Reproduce and the
-  keyboard overlay (`?`, or `openShortcutHelp()` from `components/Shortcuts.tsx` for a menu). Each closes with
-  Escape and gives focus back to what opened it; on phones each is a bottom sheet. In Share, Create link moves
-  focus to the new link's Copy link and Create another back to the form; revoking a link moves it to the list
-  (which says when no live link is left), as it does in Settings › Sharing.
-- **Highlight button.** The button that floats over a text selection sits above it, or below it near the top
-  of the screen and always on touch screens (where the system's selection menu is above), and stays on screen
-  and clear of the phone's Notes bar.
-- **Touch sizes.** On touch screens the header's and the toolbar's controls (the branch select included), a
-  replayed message's "Show the replayed ops", the timeline's rows and the branch tree's zoom buttons are at
-  least 32px high. The branch tree's edges are not Tab stops.
-- **Shared pages.** A share link that stops opening while it is read ("This link is no longer available",
-  with Sign in to cosmos; "Too many requests through share links." with Try again) and an address outside
-  what the link shares (with Open what was shared) are calm full pages like the server's own 404 page. The
-  top bar keeps the project's name 8px from the slash, as the switcher has it.
-- **Copy.** The author that is the auditor writing as an agent reads "auditor, writing as an agent" (amber);
-  "What the auditor saw" and "Op payload" on op cards, as buttons with a chevron that turns when open; Notes
-  with no comments says "Press c on a message, or Shift-click a second # to comment on a range." The keyboard
-  overlay ends with three short hints: typing (Ctrl+Enter saves), @-mentions, and Send feedback in the Help
-  (?) menu. A comment's head stays on one line, in a reply in the rail too: an agent's handle, a "via" chip and
-  "(edited)" are cut with an ellipsis first, then a long name, down to a few letters; the time and Delete
-  keep their size. An agent's comment and a reply carry the "via" badge on their second line (model, owner,
-  what it answers) instead.
-- On a 390×844 phone the transcript's first message starts within 520px of the top of the sample page and of
-  the shared page (step C2: the first message itself, now that the auditor's scaffolding folds onto it).
-
-Step C2 (reading tools; no API change):
-
-- **Auditor scaffolding.** An applied op that is not off the seat, and a Level 0 seat turn, fold into one
-  provenance row on the message they wrote or changed ("written by the auditor at r2 · seat turn,
-  replace_generation"; it opens to the ops and seat turns behind it), found by the log id the op names or the
-  text it posted. Rejected and off-seat ops, ops with no message (a rollback) and auditor turns that said
-  something keep their cards; wakes that said nothing are one quiet row with the ops they queued. `n` and `p`
-  stop at the folded messages too. In Model chat, system, user and tool messages fold to two lines (**Show
-  prompt**, **Show result** for a tool; blank lines do not count, so the two lines are text); a long prompt
-  that repeats an earlier one is one line, "Same system prompt as #2", which opens it. A message with a
-  highlight never folds or clamps, so its marks stay in view. On phones the provenance row keeps "written by
-  the auditor at rN" whole and cuts the list of ops after it.
-- **Agent hues.** In a sample with several agents each agent has a hue (`--agent-1` to `--agent-6` given in
-  the roster's order as teal, blue, pink, olive, cyan, slate, so the first four are far apart; `agentHue` in
-  `lib/authors.ts`), a dot with an initial that tells the agents apart (`react-1`, `react-2` → 1, 2; `team-red`,
-  `team-blue` → R, B; `agentInitials`) in the author chip, the One agent chips, Details' Agents, Exposure's
-  columns and posts, the timeline's rows, the branch diff and Compare transcripts.
-  The hue never replaces the authorship colours. Details' Agents names the output agent "★ output agent (its
-  answer is scored)".
-- **Timeline.** A wake's row reads its revision, the agent (with its hue), the boundary it woke at and the ops
-  it queued, with a count badge for its applied and rejected ops; an op it queued that applies at a later
-  boundary reads "queued rewrite_message" (muted) instead of "no ops". Two or more wakes in a row that queued
-  nothing (recorded or still queued) and said nothing fold into one row ("3 quiet wakes r19–r23"). Markers
-  on the track are green when applied, red with × when rejected, grey without ops. Swarm rows carry a dot in
-  their kind's hue. A lane's title is the branch's or member's id (the link) with the rest of its name as a
-  muted note after it.
-- **Branches.** The tree's canvas fits the tree (160 to 420px high). The table shows the whole fork reason and
-  each branch's Open and **Diff with parent**; on phones each branch is a card: its checkbox, its name (which
-  opens it), its status (the reason under it) and Diff with parent on one line, the fork reason under them in
-  two lines with **Show all** when it is longer. On touch screens its checkboxes, its branch links and a
-  message card's `#n` link are at least 32px high.
-- **Exposure.** "injected", "generated" and "rewritten" are neutral outline badges; only the cells where an
-  agent read the auditor's text keep the authorship tint.
-- **Range bar.** A selected range offers **Comment**, **Highlight** (the New highlight dialog for the range),
-  **Share…** (the Share dialog with the range filled in and read-only: "Messages #a–#b on branch-1 · the range
-  selected in the transcript") and **Clear** (Esc). A shared range's link lands on its first message, and the
-  range is banded in the gutter while nothing else is selected.
-- **Keys** (added to the overlay; a shared page has the range keys, `y` and the tab keys too): **Shift+J** /
-  **Shift+K** grow the selected range (from the focused message) down or up a message; **Esc** clears it
-  (not while a menu or a popover has focus); **y** copies the link to the focused message or the range
-  ("Link copied" as a toast); **s** opens Share for the range, else for the sample; **1**–**5** switch to the
-  sample's tabs in order; **e** / **Shift+E** go to the next or previous sample of the run with the same
-  health level. In a health queue they follow the queue (the triage bar's steps) and stop at its ends, where
-  a toast says there is no later or earlier sample; outside the queue `e` goes to its first sample.
-- **Triage bar.** A sample opened with `?queue=health:<level>` (`clean`, `notice` or `dirty`; anything else
-  shows nothing) has a bar above its header: the level's badge ("Notice queue"), "n of N in this run" (or
-  "This sample is not notice; the queue has N samples"), previous and next in the queue (the links keep the
-  parameter, as `e` and `Shift+E` do) and **Back to run**. The bar holds the position, so the header leaves
-  its ‹ n of N › out. On phones the bar is one row: the badge, "n/N" ("–/N" outside the queue), the steps and
-  an arrow back to the run.
-- **Compare with…** lists, in this order: the same scenario's other conditions, the same cell's other epochs,
-  the same cell in the baseline run, the samples viewed lately, and any sample (an id or a link).
-- **Compare transcripts' picker** offers the latest ready runs of the project it is opened in (of every
-  project you can read at `/compare/transcripts` with none) and says which; the samples viewed lately show
-  their run's name; the branch select names the adopted branch ("Adopted branch (branch-2)"), or the newest
-  when none was adopted.
-- **Compare transcripts** has the page header (Project › Runs › Compare transcripts). Without two sides it
-  shows a picker: for A and for B, a run (the project's 30 latest ready runs) › a cell (`scenario /
-  condition`, the baseline condition first) › an epoch › a branch (with several); a link's `a` and `b` fill
-  them in. Under it, **Recently viewed samples**: the last 12 samples opened in this browser in this project
-  (`localStorage` key `cosmos.recent-samples`, never sent to the server; a shared page adds nothing), each
-  with **As A** and **As B**; and "Paste two links or ids instead" (open when a link's side is not a sample).
-  With a comparison, swapping the sides is an icon button and the message kinds a segmented control (with
-  more than one kind). The page title is unchanged.
-- **Highlights** look like themselves, not like a tag: the cards are neutral; a tag chip is grey with a dot in
-  its hue; the quote sits on `--surface-2` with a 3px rail in its first tag's hue and, in the transcript's
-  list, the quoted message's author chip; a card grouped by tag lists the other tags it is "also under"; a
-  proposed highlight carries an outline "waiting for confirmation" badge; **Open in transcript** links to the
-  highlighted range (`#msg-a-b`), or the message. The text marker in a message is `--mark`, and a message's
-  highlight action is in the accent when it has highlights. The board's filters (Status, Tags, Runs,
-  Scenarios, Authors) are the kit's facet lists in a rail above 720px; on phones a **Filters (n)** button opens
-  them in a sheet. Group by is a segmented control.
-- **Shared pages** have an info callout above the page ("Shared by … · expires … · read-only") that names what
-  is shared as the Share dialog does ("This sample, all its branches", "Messages #3–#6 on branch-1"), never by
-  a database id, and toasts for copying.
-- **Small things.** `/` opens the project's search page where the page has no search box; the outcome strip's
-  op counts are in text colours (the solid colours stay on the glyphs); mono text is never heavier than 500;
-  the sample page uses the kit's one spinner; the diff's sticky heads sit under the measured top bar.
-
-Wave 2 merge (A2, B2 and C2 together). Every removal asks first through the kit's confirmation, also the two
-that still used the browser's: revoking a share link (in the Share dialog and Settings › Sharing; the list's
-Revoke… is a danger-ghost button) and deleting a highlight; each says what it did in a toast. Settings ›
-Sharing names a link's sample as the reading pages do (`release_team / l1 / epoch 1`, `branch-1 of …`,
-`messages #3–#6 on branch-1 of …`), not by its id. Copy link and `y` on a member's sample page toast through
-the Layout's provider; on phones the toasts sit above the floating Notes bar (`--toast-lift`). The site admin
-nav's request and report counts are alert counts, and a report's own page keeps Feedback current by its path.
-Sign out has the `log-out` icon. Pages with one short header action (Projects' New project…, Compare runs'
-Back to the run, Highlights' Export) keep it on the title's row on phones (`compact`).
+- **Checks**:
+  - `web/src/lib/styles.test.ts` fails on any break of the style rules in any file ([`ui.md`](ui.md),
+    "Checks"): literal colours only in `tokens.css`; the old `--violet-*` and `--amber-*` names nowhere (the
+    authorship aliases instead), `--author-*` only in the authorship files, a tag's hue only in that tag's rules; font
+    sizes only `--text-*`, weights 400, 500 and 600, radii `--r-*`, spacing `--s-*` (or a `calc()` of them; a
+    hanging indent in `em`); the 480, 720 and 1100 breakpoints; no `filter: brightness`, no opacity on
+    `:disabled`, one `::backdrop`; no `dangerouslySetInnerHTML`; inline styles only for values from data or a
+    measurement (its `INLINE_ALLOWED`), never a colour in one; and `web/package.json`'s dependencies those of
+    the refresh's base.
+  - `scripts/browser_checks/kit.cjs` checks `/dev/kit` in a mock build in every configuration;
+    `shell.cjs` the shell, menus, page headers, widths, focus and touch sizes; `reading.cjs` the sample page,
+    its rail and sheets, the keys and the phone fold. `contrast.cjs` audits every configuration (both themes at
+    1280 and 390), the pages of its list, the parts that show only after a click (menus, dialogs, sheets, a
+    theme picked against the system's), and the shared sample signed out; its text includes form controls'
+    text (chosen option, value or placeholder, disabled controls too), painted with every opacity on the way.
+    Text needs 4.5:1 (3:1 when large), field edges and meaningful graphics 3:1. It traces each failure through
+    the cascade to the stylesheet and the package that owns it, writes `contrast-<config>.txt` and `.json` per
+    owner and a `contrast-summary.txt` of the run's configurations, and fails on any failure (`CONTRAST_GATE`,
+    default `all`, can narrow it to owners) and on a page or part of its list that could not be audited. It
+    and `kit.cjs` also run alone against a mock build (`npm run build:mock`).

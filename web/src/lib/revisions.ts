@@ -95,7 +95,7 @@ function seatTexts(turn: AuditorTurn): string[] {
 type MessageItem = Extract<TranscriptItem, { type: "message" }>;
 
 /**
- * Fold the auditor's scaffolding onto the messages it produced (docs/SPEC.md "v2: UI refresh › Reading"): an
+ * Fold the auditor's scaffolding onto the messages it produced (docs/SPEC.md "v2: Reading tools › Frontend"): an
  * applied op that is not off the seat goes onto the message it wrote or changed (by the log id it names,
  * else by the text it posted, in the messages after it), and a Level 0 seat turn onto the message it
  * drafted (with the op that wrote it). What does not fold stays where it was: rejected and off-seat ops,

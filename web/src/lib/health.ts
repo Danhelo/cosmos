@@ -254,7 +254,7 @@ export function comparisonTitle(cmp: Pick<Comparison, "base" | "regressions">): 
 }
 
 /**
- * A sample's page opened in a health level's queue (docs/SPEC.md "v2: UI refresh", contract with the sample
+ * A sample's page opened in a health level's queue (docs/SPEC.md "v2: Reading tools › Frontend", the sample
  * page's triage bar): `?queue=health:<level>`, the run's samples at that level in grid order.
  */
 export function queueHref(sample: number, level: HealthLevel): string {

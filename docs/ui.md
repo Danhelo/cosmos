@@ -1,7 +1,7 @@
 # Web UI: tokens, kit and styles
 
-How the web app's styles are organised, how to build a page with the kit, and who owns what during the v2 UI
-refresh (SPEC.md, "v2: UI refresh").
+How the web app's styles are organised, how to build a page with the kit, and how the style rules are checked
+(SPEC.md, "v2: UI refresh").
 
 ## Stylesheets and cascade layers
 
@@ -18,8 +18,8 @@ and a kit rule beats a base rule. Each file wraps all of its rules in its layer 
 |---|---|---|
 | `tokens` | `tokens.css` | custom properties per theme; the only file with literal colours |
 | `base` | `base.css` | element defaults, focus, code, small utilities (`.muted`, `.small`, `.sr-only`, `.show-sm`) |
-| `ui` | `ui/*.css` | the kit: button, badge, chip, avatar, overlay, page, forms, tabs, panel, table, states, icon, toast |
-| `shell` | `shell.css` | topbar, nav, project switcher, user menu, bell, feedback button and dialog |
+| `ui` | `ui/*.css` | the kit: button, badge, chip, avatar, overlay, page (frame, widths, header), forms, tabs, panel, table, states, icon, toast |
+| `shell` | `shell.css` | topbar, project switcher and pages, Help and avatar menus, bell, the shells (focused, account, site admin, project settings), the feedback dialog |
 | `pages` | `pages/*.css` | one file per page or area; `vendor/xyflow.css` (React Flow, loaded with the branch tree) |
 
 A rule goes in the file of the thing it styles. Do not fix a cascade problem with `!important` or a longer
@@ -29,16 +29,16 @@ selector: move the rule to the right layer.
 
 ## Tokens
 
-`tokens.css` is the only file with literal colours. It has three tiers:
+`tokens.css` is the only file with literal colours. It has two tiers:
 
 1. **Semantic roles**, with a value per theme: surfaces, text, borders, the accent, the status quads and the
    overlays. Use these.
 2. **Domain aliases**, which name a meaning: authorship (`--author-*`), health (`--health-*`), op outcomes
    (`--op-*`), branch statuses (`--st-*`), the diff, tag dots (`--tag-*-dot`), agent hues (`--agent-1..6`),
    timeline kinds (`--timeline-*`) and the brand mark (`--brand-ring`, `--brand-dot`). Most point at a role.
-3. **Deprecated names** (`--text`, `--text-2`, `--muted`, `--link`, `--accent-text`, `--ok`, `--warn`,
-   `--warn-bg`, `--danger`, `--shadow`, `--agent-*`, `--amber-*`, `--violet-*`, `--muted-*`), aliases of the new
-   names until the end of the refresh (A3). Do not use them in new CSS.
+
+The names before the refresh (`--text`, `--muted`, `--link`, `--warn`, `--radius`, `--agent-*`, `--amber-*`,
+`--violet-*` and the like) are gone: use the role or the alias that names the meaning.
 
 The dark values are written twice, under `@media (prefers-color-scheme: dark)` for `:root:not([data-theme=
 "light"])` and under `:root[data-theme="dark"]` for the theme someone picked; `styles.test.ts` fails when the
@@ -117,13 +117,13 @@ its container, in a row taking the room its neighbours leave; `wide` spans a pan
 `components/Health.tsx`; `OutcomeBadge`, `RunStatusBadge`, `BranchStatus`, `MetaBadge` and `CountBadge` in
 `components/Badges.tsx`; `RoleBadge` and `ProjectAvatar` in `components/Projects.tsx`.
 
-Their props are a contract: after A0 they only grow. `/dev/kit` (in `npm run dev` and in mock builds) shows
+Their props are a contract: they only grow. `/dev/kit` (in `npm run dev` and in mock builds) shows
 each one in its variants and states.
 
-Every primitive is styled in `ui/*.css` at its final look (A1). The old class names the pages still use
-(`.notice`, `.notice-ok`, `.notice-warn`, `.error-box`, `.empty`, `.field`, `.btn-danger`, `.menu`,
-`.popover-panel`, the badge classes) get the same look, so a page changes when its package moves it to the
-kit, not before it looks right; A3 removes them.
+Every primitive is styled in `ui/*.css`. A few older class names that pages still write by hand get the same
+look as the kit's part (`.notice` and `.notice-warn` as an info and a notice Callout, `.error-box` as a danger
+one, `.field` and `.field-label` for an inline field, `.menu-*` inside a Menu, `.popover-panel`, the status
+badge classes); prefer the component in new code.
 
 What the kit adds for pages:
 
@@ -214,7 +214,7 @@ Two details of the contract:
 - **Media queries in code**: `usePhone()` (or `useMediaQuery(PHONE_QUERY)`, `(max-width: 720px)`) and
   `COLUMNS_QUERY` (`(width > 1100px)`, the exact complement of the CSS's `(max-width: 1100px)`, so a
   fractional width under zoom matches one of the two: a side column beside the content) from the kit, never a
-  literal query, so a page switches where the CSS does. `hooks.ts` has its own `useMediaQuery`; A3 keeps one.
+  literal query, so a page switches where the CSS does. This is the app's only `useMediaQuery`.
 - **Disabled controls** are drawn by the tokens alone (`--fg-muted` on `--surface-2`, 4.96:1 light, 5.5 dark);
   `base.css` sets `opacity: 1` on them, which undoes the browser's own fade of a disabled select (Chromium's
   0.7 takes its text under 3:1). The lint allows that reset and no other opacity on `:disabled`.
@@ -284,13 +284,14 @@ passes through to the outer one, so there is never a second stack. Then:
   `--text-*`; weights 400, 500 and 600; radii `--r-*`, `0` or `50%`; spacing `--s-*`, `0`, `auto`, a 1px
   hairline, or `calc()`, `min()` and `max()` of those; the three breakpoints; no `filter: brightness`, no
   opacity on `:disabled`, one `::backdrop` rule; no `dangerouslySetInnerHTML`; inline styles only for values
-  from data (bar widths, a project's hue) and never a colour (the strings in a `style={{ }}` are scanned, and
-  the test checks that scanner on examples). In package A's files (`tokens.css`, `base.css`, `index.css`,
-  `ui/*.css`, `pages/dev-kit.css`, `components/ui/*`, `main.tsx`, `lib/wrap.tsx` and the generic components)
-  a break fails the test. A `dangerouslySetInnerHTML` or a colour in an inline style fails it in every file.
-  Elsewhere the rules are warnings until A3: the test prints the count per rule and file, and fails only on a
-  new literal colour (against `BASELINE`) or a new use of a tag's hue outside that tag's rules (against
-  `TAG_HUE_BASELINE`: the highlights' amber, which C2 moves to a token of its own). It also fails when the two dark token blocks differ or
+  from data or a measurement and never a colour (the strings in a `style={{ }}` are scanned, and the test
+  checks that scanner on examples). `INLINE_ALLOWED` lists them per file: the health bar's segments, the
+  project avatar's hue and the usage bar's width, React Flow's edge labels and the flow's height, the
+  virtualized transcript's height and rows, and the floating Highlight button. A tag's hue
+  (`--tag-<hue>-*`) is only for that tag's rules. Every rule holds in every file: a break anywhere fails the
+  test, which names the file, the rule and the count. Where a rule is wrong for a real case, narrow the rule
+  in the test with a comment (a hanging indent in `em`, a padding the rule's negative `text-indent` takes
+  back, is one) rather than work around it in the CSS. It also fails when the two dark token blocks differ or
   `package.json`'s dependencies change. A font face's descriptors (`@font-face`) are not checked.
 - `scripts/browser_checks/{kit,shell,reading,contrast}.cjs` run inside `scripts/browser_check.cjs`, once per
   configuration (light and dark, 1280 and 390), with the tour's page list in `ctx.pages`.
@@ -322,10 +323,9 @@ passes through to the outer one, so there is never a second stack. Then:
     filter sheet, Settings › Agents with a disabled agent's Manage panel open, and four pages with the other
     theme picked, so a rule that reads the system's theme instead of the tokens shows), and the shared sample
     signed out (with its Notes sheet on phones). A part in a dialog is read alone, since the page behind is
-    inert. To add a part, give its page's label, the steps that open it and the root to read; mark it
-    `optional` while the control is still being built. A page or part that cannot be audited (it does not
-    load or open, or the tour has no page by its label) is a problem, so coverage cannot shrink unseen; only
-    an optional part whose first control is missing is skipped, with a note in the report.
+    inert. To add a part, give its page's label, the steps that open it and the root to read. A page or part
+    that cannot be audited (it does not load or open, or the tour has no page by its label) is a problem, so
+    coverage cannot shrink unseen.
   - Each failure is traced to the rules that decide it (the text's colour, an opacity on the way, the
     background behind it, a field's edge), through the cascade (layers, specificity, order) and the build's one
     `@layer` block per stylesheet, to the stylesheet and so the package that owns it: a failure is a page's
@@ -333,9 +333,9 @@ passes through to the outer one, so there is never a second stack. Then:
     by owner, each with its rules (`colour pages/run.css .seg-count = var(--fg-muted) · opacity …`),
     `contrast-<config>.json` has the same as data, and `contrast-summary.txt` folds the configurations of this
     run (named in its first line; reports of other runs in the folder are left out) into one list per owner.
-    A failure with an owner in the gate is a problem: `CONTRAST_GATE` (default `A`; A3 sets `A,B,C`, or `all`
-    for an unknown owner too); one owned by B and C together (`B+C`) is gated by either. Package A's own CSS
-    has none.
+    Every failure is a problem: `CONTRAST_GATE` defaults to `all` (A, B, C and a rule in a stylesheet no list
+    names); a list such as `A` narrows it while you work on one area, and one owned by B and C together
+    (`B+C`) is gated by either. The app has none in any configuration.
   - Without a server: `npm run build:mock`, then `node scripts/browser_checks/contrast.cjs` (`--dist DIR`,
     `--out DIR`, `--configs light-1280,…`, `--only REGEX`, `--gate A,B,C`) audits the mock app's pages of
     the same list and parts (`MOCK_PAGES`), and `node scripts/browser_checks/kit.cjs` runs the gallery
@@ -349,7 +349,10 @@ passes through to the outer one, so there is never a second stack. Then:
   action=)` in `api/auth.py`); a page with a list is left-aligned. `tests/test_page_style.py` checks the
   colours against `tokens.css`, the action buttons and that nothing is fetched.
 
-## Ownership during the refresh
+## Ownership
+
+The refresh was built in three packages, and the split still says where a change belongs and which
+`browser_checks` module checks it:
 
 | Package | Owns |
 |---|---|
@@ -357,5 +360,5 @@ passes through to the outer one, so there is never a second stack. Then:
 | B: shell, lists, run, settings, admin, account | `shell.css`; `pages/{home,runs,run,run-compare,interventions,search,inbox,settings,admin,account,setup}.css`; `App.tsx`, `hooks.ts`, `api.ts`, `mock/*`, `Layout.tsx` and the pages of those areas; `scripts/browser_checks/shell.cjs` |
 | C: reading | `pages/{sample,transcript,diff,branches,timeline,exposure,highlights,share,comments}.css` and `vendor/xyflow.css`; the sample page, its tabs, the transcript compare, highlights and shared pages and their components; `scripts/browser_checks/reading.cjs` |
 
-Shared files have one owner; the others ask for an additive change: `api.ts`, `hooks.ts`, `mock/*` and
-`App.tsx` (B), `lib/links.ts` (C), `lib/format.ts`, `lib/wrap.tsx` and `components/ui/*` (A).
+The kit's props are a contract: they only grow. `contrast.cjs` names the owner of each failure by these lists
+(`OWNED`).

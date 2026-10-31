@@ -111,6 +111,7 @@ threads".
 | --- | --- |
 | [`docs/design.md`](docs/design.md) | The agreed design: goals, decisions, architecture, privacy |
 | [`docs/SPEC.md`](docs/SPEC.md) | The build contract: configuration, tables, HTTP API, CLI, routes |
+| [`docs/ui.md`](docs/ui.md) | The web app's styles: tokens, the component kit (shown at `/dev/kit` in dev and mock builds) and the style and contrast checks |
 | [`docs/self-hosting.md`](docs/self-hosting.md) | Run your own server (one VM with compose and Caddy, Coolify, or existing Postgres and S3), the first-run setup and the GitHub App |
 | [`docs/deploy-helos.md`](docs/deploy-helos.md) | Deploy the first server on helos-cloud with Coolify |
 | [`docs/ci-upload.md`](docs/ci-upload.md) | Upload runs from GitHub Actions: the upload action without a stored secret, check runs and PR comments, the reusable workflow, the CLI |
@@ -126,7 +127,7 @@ Coding agents: read [`AGENTS.md`](AGENTS.md).
 uv sync                                               # Python 3.11+: the CLI and the server (dev group)
 uv run ruff check . && uv run ruff format --check .
 uv run pytest -q                                      # DB tests start a throwaway Postgres by themselves
-cd web && npm ci && npm run lint && npm run test && npm run build
+cd web && npm ci && npm run lint && npm run test && npm run build && npm run build:mock
 ```
 
 The DB tests use `COSMOS_TEST_DATABASE_URL` when it is set. Otherwise they start a temporary cluster from
@@ -135,7 +136,11 @@ there is no Postgres at all.
 
 In `web/`, `npm run dev` serves the app on `http://localhost:5173` and proxies `/api` and `/auth` to
 `http://localhost:8000` (the stack above, for example). `npm run dev:mock` runs it against in-browser fixtures
-with no backend. See [`web/README.md`](web/README.md).
+with no backend; both serve the component kit at `/dev/kit`. Styles live in `web/src/styles/` (one file per
+owner, in cascade layers) and follow [`docs/ui.md`](docs/ui.md): `npm run test` fails on a literal colour, a
+size off the scales or an inline style outside the few measured ones, and `scripts/browser_check.cjs` (with
+its `scripts/browser_checks/` modules) checks the kit, the shell, the reading pages and AA contrast in both
+themes at 1280 and 390 px. See [`web/README.md`](web/README.md).
 
 The package is published as `cosmos-evals`: the plain install is the CLI, and the server's dependencies
 come with the `server` extra (`pip install 'cosmos-evals[server]'`; `uv sync` installs them through the dev

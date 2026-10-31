@@ -1,4 +1,4 @@
-// The shells with a section nav (docs/SPEC.md "v2: UI refresh", "Shell and pages"): the person's account
+// The shells with a section nav (docs/SPEC.md "v2: Projects › Frontend routes", "Shells"): the person's account
 // settings (`/settings/*`), site admin (`/admin/*`, and the GitHub App's page for site admins) and a project's
 // settings. The nav sits at the left of the page frame and turns into a select on phones (the kit's SectionNav).
 import type { ReactNode } from "react";

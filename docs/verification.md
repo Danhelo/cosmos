@@ -4,11 +4,36 @@ What was run on 2026-10-21 to check that the parts of cosmos v1 work together, w
 repeat it. The v1 numbers are from its final run, after the review fixes (security, ingest and UX
 findings; see [Review fixes](#review-fixes)). Everything ran in a Linux sandbox (4 vCPU, 15.7 GiB RAM, Docker 29.9.1, amd64) whose outbound
 network goes through a TLS-intercepting egress proxy; the consequences are listed under
-[Sandbox limits](#sandbox-limits). [v2: Secret rescan](#v2-secret-rescan), [v2: First run with Docker
+[Sandbox limits](#sandbox-limits). [v2: UI refresh](#v2-ui-refresh), [v2: Secret rescan](#v2-secret-rescan), [v2: First run with Docker
 Compose](#v2-first-run-with-docker-compose), [v2: Agents in threads](#v2-agents-in-threads), [v2: MCP server](#v2-mcp-server), [v2: GitHub App](#v2-github-app), [v2:
 Reading tools](#v2-reading-tools), [v2 wave 1](#v2-wave-1-projects-and-inspect-ingest), [v2:
 Projects](#v2-projects) and [v1.1](#v11) come first; the sections after them are the v1 run, except [Known
 gaps](#known-gaps-not-fixed) and [How to repeat](#how-to-repeat), which are kept current.
+
+## v2: UI refresh
+
+The web app's refresh (SPEC.md, "v2: UI refresh"; [`ui.md`](ui.md) for the tokens, the kit and the checks),
+checked on 2026-10-31 after its last cleanup (dead CSS and the deprecated token names gone, the style rules
+errors in every file, the contrast gate on every owner). Same setup as the other v2 sections, all of it on the
+host: a throwaway Postgres 16 cluster, `cosmos serve` and `cosmos worker` with `COSMOS_DEV_LOGIN=true`, the
+fake GitHub (`tests/github_fake.py`) as the server's GitHub App, an SMTP sink and a fake model provider for
+hosted agents, the four fixtures and the health runs uploaded with the CLI.
+
+| Step | Result |
+| --- | --- |
+| `ruff check .` / `ruff format --check .` | clean |
+| `uv run pytest -q` | **1430 passed** |
+| `web`: `lint`, `test`, `build`, `build:mock` | all pass; **383 vitest tests** (33 files), `styles.test.ts` among them with every rule an error in every file; `index` 708.2 kB (217.7 kB gzip), CSS 185.3 kB (31.6 kB gzip; 187.9 kB before the cleanup) |
+| `scripts/smoke_stack.py` | **2048 checks, 0 failed** |
+| `scripts/browser_check.cjs` with `browser_checks/` (kit, shell, reading, contrast) | **433 page loads, 0 problems** in both themes at 1280 and 390 |
+| `contrast.cjs`, gate on every owner | **61 pages and parts** audited per configuration, **0 failures** in all four, none skipped or missed |
+| Every other end-to-end script (OAuth and MCP, health, agents, share links, researcher tools, feedback, the upload action, setup, isolation, migrations, rescan, no secrets in the logs) | all pass |
+| Screenshots | 782 full-page shots of 192 states (both themes at 1280 and 390) of a mock build; identical to the pixel with the shots taken before the cleanup, so it changed no page |
+
+The screenshots come from a Playwright tool outside the repository that opens every page and state of the
+mock build (menus, dialogs, sheets, toasts, phone layouts, the dev kit) in Chromium at 1280×800 and at 390×844
+with touch, waits until it stops moving, and compares sets by pixel; before-and-after montages against the
+build the refresh started from were looked at page by page in each wave.
 
 ## v2: Secret rescan
 
@@ -861,6 +886,26 @@ now starts with its literal and is searched separately (0.16 s for the mockrun's
 
 ## Known gaps (not fixed)
 
+- UI refresh (v2): checked in Chromium only, through Playwright's emulation of a 390 px touch screen; not on
+  real phones, in Safari or Firefox, or with a screen reader. The keyboard paths and focus moves are checked by
+  the browser check's scripts, not by hand with assistive technology.
+- UI refresh (v2): the contrast gate audits the pages and the opened parts of its list
+  (`scripts/browser_checks/contrast.cjs`, `PAGES` and `OPENED`), not every state of every page; text over
+  images and the colours of a chart's marks are not measured.
+- UI refresh (v2): the glossary's "agents" (spec 05's @-mention bots) next to "apps" (MCP clients) is the
+  working name; the owner has not confirmed it yet.
+- UI refresh (v2): small looks left as they are: a disabled primary button is the same neutral grey as every
+  other disabled button; three of the avatar palette's hues are greens; the shade at a scrolling tab strip's
+  cut-off edge assumes the strip sits on the page or a panel background; the interventions table's stacked
+  rows on phones have no 40 px floor.
+- UI refresh (v2): the older `.notice`, `.notice-warn` and `.error-box` classes are still used by a few
+  components instead of the kit's `Callout`; they take their colours from the tokens like everything else.
+- UI refresh (v2): inline styles remain where a value is measured or comes from data (`INLINE_ALLOWED` in
+  `web/src/lib/styles.test.ts`: React Flow's edge labels and height, the virtualised transcript's offsets, the
+  floating Highlight button, the health bar's segments, the project avatar's hue and the quota bar's width).
+- UI refresh (v2): the screenshot tool outside the repository has two known capture flakes, the share dialog
+  of a range in dark mode at 1280 (sub-pixel layout) and the comment mention state under CPU load; a retake
+  alone matches, so they are flakes of the capture, not of the pages.
 - The GitHub workflows have only been checked with actionlint, not run on GitHub.
 - The reusable upload workflow still installs the CLI from `main` unless the caller sets `cosmos-ref` (it now
   warns): GitHub exposes the called workflow's own ref only as an OIDC claim (`job_workflow_sha`), which would

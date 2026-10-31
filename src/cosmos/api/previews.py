@@ -5,8 +5,8 @@ sample and compare pages and share links (`/s/<token>`) are "cosmos run", every 
 `og:site_name` is the server's host. A share link's pages are titled that way for everyone, signed in or not.
 A logged-in browser gets the page's own title, the same one the web app sets once it has loaded: the page's
 name, then the levels it sits in from the nearest to the farthest ("mfa_rumor / l1 / epoch 2 · <run> ·
-default · cosmos", "Members · Settings · default · cosmos", "Users · Site admin · cosmos"; docs/SPEC.md "v2: UI
-refresh"). A page the caller cannot open is titled as for someone logged out.
+default · cosmos", "Members · Settings · default · cosmos", "Users · Site admin · cosmos"; docs/SPEC.md "v2:
+Reading tools › Link previews"). A page the caller cannot open is titled as for someone logged out.
 """
 
 from __future__ import annotations
