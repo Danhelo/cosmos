@@ -8,7 +8,7 @@ import { useDismiss, useMe } from "../hooks";
 import { timeAgo } from "../lib/format";
 import { countLabel, describe } from "../lib/notifications";
 import { adminAttention, attentionParts, type Attention } from "../lib/shell";
-import { Icon } from "./ui";
+import { Badge, Icon } from "./ui";
 
 const POLL_MS = 60_000;
 const SHOWN = 8;
@@ -45,7 +45,7 @@ function NeedsAttention() {
   );
 }
 
-/** One notification as a row: what happened, where, the excerpt someone wrote, when. */
+/** One notification as a row: what happened, the run (and its PR), where, the excerpt someone wrote, when. */
 export function NotificationRow({ item, onOpen, project = false }: { item: AppNotification; onOpen: (n: AppNotification) => void; project?: boolean }) {
   const d = describe(item);
   return (
@@ -61,9 +61,19 @@ export function NotificationRow({ item, onOpen, project = false }: { item: AppNo
       <span className="note-icon" aria-hidden="true" />
       <span className="note-text">
         <span className="note-title">{d.title}</span>
+        {d.run ? (
+          <span className="note-run">
+            <span className="note-run-name">{d.run.name}</span>
+            {d.run.pr ? (
+              <Badge variant="outline" size="sm" className="note-pr">
+                PR #{d.run.pr}
+              </Badge>
+            ) : null}
+          </span>
+        ) : null}
         {d.where ? (
-          <span className="note-where mono">
-            {/* lines break between the parts of a place, never inside one (`branch-1 #2`) */}
+          <span className={item.kind === "feedback_status" ? "note-where" : "note-where mono"}>
+            {/* lines break between the parts of a place, never inside one (`branch-1 #2`); a report's title is prose */}
             {d.where.split(/( · | \/ )/).map((part, i) => (i % 2 ? part : <span key={i}>{part}</span>))}
           </span>
         ) : null}

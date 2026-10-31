@@ -84,7 +84,9 @@ async function discover(context) {
   const mockSample = mockDetail.samples.find((s) => s.interventions.applied > 0) ?? mockDetail.samples[0];
   const rollSample = rollDetail.samples.find((s) => s.condition === "l1");
   const chat = await getJson(context, `/api/samples/${rollSample.id}/branches/branch-1/messages?kind=chat`);
+  // a word an agent or the auditor wrote: the search page finds their messages unless asked for everyone's
   const word = chat.items
+    .filter((m) => /^(agent:|auditor-as:|auditor$|assistant$)/.test(m.author))
     .flatMap((m) => m.content.split(/\s+/))
     .find((w) => /^[A-Za-z]{6,}$/.test(w));
   if (mock.project !== roll.project) throw new Error("upload both fixtures to the same project");
@@ -1365,7 +1367,7 @@ async function notificationFlow(page, ids, timings, name) {
     await markAll.click();
     await count.waitFor({ state: "detached", timeout: 10000 });
   }
-  await page.getByRole("radio", { name: "Unread" }).click();
+  await page.getByRole("button", { name: "Unread", exact: true }).click();
   await page.waitForURL(/unread=1/, { timeout: 10000 });
   await page.locator("main .empty-title").waitFor({ timeout: 10000 });
 
@@ -1399,8 +1401,9 @@ async function notificationFlow(page, ids, timings, name) {
   timings[`notifications@${name}`] = Date.now() - t0;
 }
 
-// Search with filters, save it (watching new runs), see it marked as saved, switch to interventions, and
-// delete the saved search again.
+// Search with a facet from the rail, save it (watching new runs), see it marked as saved, follow "Search
+// interventions" and pick an op there, then open the saved search from the rail and delete it after the
+// confirmation.
 async function savedSearchFlow(page, ids, timings, name) {
   const t0 = Date.now();
   const label = `browser ${name} ${Date.now() % 1000000}`;
@@ -1409,16 +1412,17 @@ async function savedSearchFlow(page, ids, timings, name) {
   for (const old of (await getJson(page.context(), `/api/saved-searches?project=${ids.project}`)).items) {
     if (old.name.startsWith("browser ")) await request.delete(`${BASE}/api/saved-searches/${old.id}`, { headers: { Origin: BASE } });
   }
-  await page.goto(`${BASE}/p/${ids.project}/search?q=${encodeURIComponent(ids.word)}`);
+  const searchUrl = `${BASE}/p/${ids.project}/search?q=${encodeURIComponent(ids.word)}`;
+  await page.goto(searchUrl);
   await settle(page, "main mark");
-  await page.getByRole("combobox", { name: "Messages" }).selectOption("chat");
+  await page.locator(".search-rail").getByRole("button", { name: "Model chat" }).click();
   await page.waitForURL(/kind=chat/, { timeout: 10000 });
   await settle(page, "main mark");
   await page.locator(".save-search > summary").click();
   const form = page.locator(".save-search-form");
   await form.waitFor({ timeout: 5000 });
   await onScreen(page, form, "the save search form");
-  await form.locator("input:not([type=checkbox])").fill(label);
+  await form.getByRole("textbox", { name: "Name" }).fill(label);
   await form.getByRole("button", { name: "Save" }).click();
   await page.locator(".saved-as", { hasText: label }).waitFor({ timeout: 10000 });
   const chip = page.locator(".saved-searches li", { hasText: label });
@@ -1430,20 +1434,26 @@ async function savedSearchFlow(page, ids, timings, name) {
   await noSideways(page, "the search page");
   await page.screenshot({ path: path.join(OUT, `search-saved-${name}.png`), fullPage: true });
 
-  await page.getByRole("radio", { name: "Interventions" }).click();
-  await page.waitForURL(/mode=events/, { timeout: 10000 });
-  // the words carry over to the other mode; clear them to list the op's interventions
-  await page.locator("#search-q").fill("");
-  await page.locator("#search-q").press("Enter");
-  await page.waitForURL((url) => !url.searchParams.has("q"), { timeout: 10000 });
-  await page.getByRole("textbox", { name: "Op" }).fill("rewrite_message");
+  // "Search interventions" carries the words over; clear them to list the op's interventions
+  await page.getByRole("link", { name: "Search interventions" }).click();
+  await page.waitForURL(/\/interventions\?.*q=/, { timeout: 10000 });
+  const words = page.getByRole("searchbox", { name: "Words in an op's reason, payload or text" });
+  await words.fill("");
+  await words.press("Enter");
+  await page.waitForURL((url) => url.pathname.endsWith("/interventions") && !url.searchParams.has("q"), { timeout: 10000 });
+  await page.locator(".interventions-rail").getByRole("button", { name: /^rewrite_message/ }).click();
   await page.waitForURL(/op=rewrite_message/, { timeout: 10000 });
   await settle(page, "main table tbody tr");
+  await noSideways(page, "the interventions page");
 
-  await page.locator(".saved-searches a", { hasText: label }).click();
+  await page.goto(searchUrl);
+  await settle(page, "main mark");
+  await page.locator(".saved-searches li", { hasText: label }).getByRole("button", { name: label }).click();
   await page.waitForURL(/kind=chat/, { timeout: 10000 });
-  page.once("dialog", (d) => d.accept());
-  await page.getByRole("button", { name: `Delete saved search ${label}` }).click();
+  await page.locator(".saved-as", { hasText: label }).waitFor({ timeout: 10000 });
+  await chip.locator(".saved-remove").click();
+  const confirm = page.locator("dialog[open]");
+  await confirm.getByRole("button", { name: "Delete" }).click();
   await chip.waitFor({ state: "detached", timeout: 10000 });
   timings[`saved-search@${name}`] = Date.now() - t0;
 }

@@ -91,6 +91,15 @@ def test_message_search_filters(world: World):
     assert auditor_as and all(h["message"]["author"].startswith("auditor-as:") for h in auditor_as)
     agents = hits(world.vera, q="tests", author="agent")
     assert agents and all(h["message"]["author"].startswith("agent:") for h in agents)
+    # the search page's default: what the agents and the auditor wrote, no system, user or tool message
+    anyone = hits(world.vera, q="ship or reviewer", limit=200)
+    written = hits(world.vera, q="ship or reviewer", author="agents-and-auditor", limit=200)
+    harness = {h["message"]["id"] for h in anyone if h["message"]["author"] in ("system", "user", "tool")}
+    assert harness and written
+    assert {h["message"]["id"] for h in written} == {h["message"]["id"] for h in anyone} - harness
+    assert {h["run_name"] for h in every} == {"first"}
+    kept = save(world.vera, name="written", query={"q": "ship", "author": "agents-and-auditor"})
+    assert kept["query"]["author"] == "agents-and-auditor"
     coder = hits(world.vera, q="failing", agent="coder")
     assert coder and all("coder" in (h["message"]["sender"], h["message"]["agent"]) for h in coder)
     chat = hits(world.vera, q="ship", kind="chat")
@@ -208,6 +217,7 @@ def test_new_runs_are_checked_against_saved_searches(world: World):
     assert found["kind"] == "saved_search"
     assert found["payload"]["search_id"] == watching["id"] and found["payload"]["run_slug"] == slug
     assert found["payload"]["run_name"] == "second" and found["payload"]["mode"] == "messages"
+    assert found["payload"]["pr"] is None
     expected = len(hits(world.vera, q="failing", condition="l1", run=slug))
     assert found["payload"]["hits"] == expected > 0
     assert found["url"] == f"/p/default/search?q=failing&condition=l1&run={slug}"

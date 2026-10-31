@@ -69,8 +69,10 @@ function matches(value: string | number | null | undefined, wanted: string | nul
   return wanted === null || wanted === "" || String(value ?? "") === wanted;
 }
 
-/** The search's `author` filter, as the server reads it: `agent` includes a plain Inspect log's `assistant`. */
+/** The search's `author` filter, as the server reads it: `agent` includes a plain Inspect log's `assistant`;
+ * `agents-and-auditor` is any of the three (no system, user or tool message). */
 function authorMatches(author: string, wanted: string): boolean {
+  if (wanted === "agents-and-auditor") return ["agent", "auditor-as", "auditor"].some((one) => authorMatches(author, one));
   if (wanted === "auditor") return author === "auditor";
   return author.startsWith(`${wanted}:`) || (wanted === "agent" && author === "assistant");
 }
@@ -325,7 +327,7 @@ function search(query: URLSearchParams) {
         if (kind && message.kind !== kind) continue;
         if (words.every((w) => text.includes(w))) {
           const headline = message.content.replace(new RegExp(`(${words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})`, "gi"), "\u0001$1\u0002");
-          hits.push({ message, project: run?.project ?? "ma-auto-evals", run_slug: s.run_slug ?? "k7q2m4xa", sample_id: s.id, scenario: s.scenario, condition: s.condition, epoch: s.epoch, branch_key: branch.summary.key, headline });
+          hits.push({ message, project: run?.project ?? "ma-auto-evals", run_slug: s.run_slug ?? "k7q2m4xa", run_name: run?.name ?? null, sample_id: s.id, scenario: s.scenario, condition: s.condition, epoch: s.epoch, branch_key: branch.summary.key, headline });
         }
       }
     }

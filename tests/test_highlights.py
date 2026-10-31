@@ -363,6 +363,9 @@ def test_proposals_wait_for_a_person_who_confirms_them(world: World):
     assert [(n["kind"], n["payload"]["confirmed_by"]) for n in inbox] == [("highlight_confirmed", "vera")]
     assert inbox[0]["url"] == f"/samples/{world.sample}?branch=branch-0&kind=channel#msg-2"
     assert inbox[0]["payload"]["where"] == "release_team / l1 / epoch 1 · branch-0 #2"
+    # the inbox names the run (and its PR) beside the moment
+    assert inbox[0]["payload"]["run_slug"] == world.run and inbox[0]["payload"]["run_name"] == "rollback run"
+    assert "pr" in inbox[0]["payload"]
     assert "quote" not in inbox[0]["payload"]
 
 

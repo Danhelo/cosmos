@@ -30,7 +30,7 @@ HEADLINE_OPTIONS = (
 )
 
 
-AuthorFilter = Literal["agent", "auditor-as", "auditor"]
+AuthorFilter = Literal["agent", "auditor-as", "auditor", "agents-and-auditor"]
 KindFilter = Literal["chat", "channel"]
 
 
@@ -43,13 +43,16 @@ class MessageFilters:
     condition: str | None = None
     author: AuthorFilter | None = None
     """`agent`: the agents' own words (`agent:<id>`, or `assistant` in a log without agents); `auditor-as`: the
-    auditor writing as an agent; `auditor`: the auditor."""
+    auditor writing as an agent; `auditor`: the auditor; `agents-and-auditor`: any of the three (no system,
+    user or tool message)."""
     agent: str | None = None
     """The agent who wrote the message (its chat) or posted it (its channel)."""
     kind: KindFilter | None = None
 
 
 def author_clause(author: AuthorFilter) -> ColumnElement[bool]:
+    if author == "agents-and-auditor":
+        return or_(author_clause("agent"), author_clause("auditor-as"), author_clause("auditor"))
     if author == "auditor":
         return Message.author == "auditor"
     clause = Message.author.startswith(f"{author}:", autoescape=True)
@@ -126,6 +129,7 @@ def search(
             Message,
             Run.project_id,
             Run.slug,
+            Run.name,
             Sample.id,
             Sample.scenario,
             Sample.condition,
@@ -143,6 +147,7 @@ def search(
                 "message": message_json(message),
                 "project": caller.slug(project_id),
                 "run_slug": slug,
+                "run_name": run_name,
                 "sample_id": sample_id,
                 "scenario": scenario,
                 "condition": condition,
@@ -150,7 +155,7 @@ def search(
                 "branch_key": message.branch_key,
                 "headline": snippet,
             }
-            for message, project_id, slug, sample_id, scenario, condition, epoch, snippet in rows
+            for message, project_id, slug, run_name, sample_id, scenario, condition, epoch, snippet in rows
         ],
         "total": total,
         "limit": limit,

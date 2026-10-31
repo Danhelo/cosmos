@@ -761,6 +761,8 @@ export interface SearchHit {
   message: Message;
   project: string;
   run_slug: string;
+  /** null for a run without a name. */
+  run_name: string | null;
   sample_id: number;
   scenario: string;
   condition: string;
@@ -1286,7 +1288,8 @@ export interface SearchQuery {
   run?: string | null;
   scenario?: string | null;
   condition?: string | null;
-  author?: "agent" | "auditor-as" | "auditor" | null;
+  /** `agents-and-auditor`: any of the other three, i.e. no system, user or tool message (the search page's default). */
+  author?: "agent" | "auditor-as" | "auditor" | "agents-and-auditor" | null;
   agent?: string | null;
   kind?: "chat" | "channel" | null;
   op?: string | null;

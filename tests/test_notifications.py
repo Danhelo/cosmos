@@ -29,7 +29,17 @@ from cosmos.api.app import create_app
 from cosmos.auth import encrypt_token, utcnow
 from cosmos.config import Settings
 from cosmos.github import RepoAccess
-from cosmos.models import Comment, Intervention, Notification, Project, ProjectMember, Run, Sample, User
+from cosmos.models import (
+    Comment,
+    Commit,
+    Intervention,
+    Notification,
+    Project,
+    ProjectMember,
+    Run,
+    Sample,
+    User,
+)
 from cosmos.worker import reindex, run_worker
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -166,6 +176,7 @@ def test_mentions_and_replies(world: World):
         "target_id": target,
         "run_slug": world.run,
         "run_name": "release check",
+        "pr": None,
         "where": "release_team / l1 / epoch 1 · branch-0 #1",
         "body": posted["body"],
     }
@@ -438,6 +449,7 @@ def test_run_ready_tells_its_uploader_and_the_chat(world: World, webhook: str):
     assert item["payload"] == {
         "run_slug": slug,
         "run_name": "<b>@here</b> run",
+        "pr": None,
         "status": "ready",
         "samples": 3,
         "error": None,
@@ -478,6 +490,17 @@ def test_the_worker_logs_no_webhook_url(world: World, webhook: str, caplog: pyte
             logging.getLogger(name).setLevel(level)
 
 
+def test_run_notifications_name_the_pr_as_the_run_summary_does():
+    """`payload.pr` beside the run's name in the inbox: a CI upload's own PR, else its commit's, else the
+    manifest's."""
+    assert notifications.run_pr(Run(manifest={"pr": "12"})) == 12
+    assert notifications.run_pr(Run(manifest={"pr": "next"})) is None
+    assert notifications.run_pr(Run(manifest={})) is None
+    assert notifications.run_pr(Run(commit=Commit(pr=4), manifest={"pr": 12})) == 4
+    assert notifications.run_pr(Run(source={"via": "ci", "pr": 9}, commit=Commit(pr=4))) == 9
+    assert notifications.run_pr(Run(source={"via": "ci"}, commit=Commit(pr=4))) is None
+
+
 def test_a_regression_tells_the_uploader_and_the_chat(world: World, webhook: str):
     """A run whose comparison with its auto baseline has regressions (docs/specs/06-health.md): its uploader
     gets a `regression` notification linking the comparison, besides `run_ready`, and the chat message names
@@ -503,6 +526,7 @@ def test_a_regression_tells_the_uploader_and_the_chat(world: World, webhook: str
     assert regression["payload"] == {
         "run_slug": head,
         "run_name": "nightly",
+        "pr": None,
         "summary": summary,
         "conclusion": "notice",
         "regressions": 1,

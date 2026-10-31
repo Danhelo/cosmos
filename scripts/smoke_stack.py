@@ -88,7 +88,8 @@ INTERVENTION = {
 }  # fmt: skip
 AUDITOR_TURN = {"id", "branch_key", "kind", "revision", "boundary", "agent", "said", "data"}
 SEARCH_HIT = {
-    "message", "run_slug", "project", "sample_id", "scenario", "condition", "epoch", "branch_key", "headline",
+    "message", "run_slug", "run_name", "project", "sample_id", "scenario", "condition", "epoch", "branch_key",
+    "headline",
 }  # fmt: skip
 COMMENT = {
     "id", "author", "target_type", "target_id", "run_slug", "project", "body", "created_at", "edited_at",
@@ -3801,6 +3802,7 @@ def check_researcher_ux(
         {"author": "agent"},
         {"author": "auditor-as"},
         {"author": "auditor"},
+        {"author": "agents-and-auditor"},
         {"agent": "reviewer"},
     ):
         r = viewer.get("/api/search", params={"q": word, **params})
@@ -3810,6 +3812,8 @@ def check_researcher_ux(
             ok = all(h["message"]["kind"] == value for h in found)
         elif key in ("scenario", "condition"):
             ok = all(h[key] == value for h in found)
+        elif key == "author" and value == "agents-and-auditor":
+            ok = all(h["message"]["author"] not in ("system", "user", "tool") for h in found)
         elif key == "author":
             ok = all(
                 h["message"]["author"] == value

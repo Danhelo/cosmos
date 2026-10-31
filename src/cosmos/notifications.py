@@ -203,6 +203,22 @@ def _excerpt(text: str, limit: int) -> str:
     return _cut(" ".join(text.split()), limit)
 
 
+def run_pr(run: Run) -> int | None:
+    """The run's PR as its summary says it (`cosmos.api.shapes.run_summary`): a GitHub Actions upload's own
+    PR, else its commit's, else the manifest's. Run notifications carry it (`payload.pr`), so the inbox can
+    show it beside the run's name."""
+    source = run.source or {}
+    if source.get("via") == "ci":
+        return source.get("pr") if isinstance(source.get("pr"), int) else None
+    if run.commit is not None and run.commit.pr is not None:
+        return run.commit.pr
+    value = (run.manifest or {}).get("pr")
+    try:
+        return int(value) if value not in (None, "") else None
+    except (TypeError, ValueError):
+        return None
+
+
 def run_label(name: str | None, slug: str) -> str:
     """`run <name>` (`run release check`), without saying "run" twice for a default name (`run k7q2m4xa`)."""
     name = name or slug
@@ -253,6 +269,7 @@ def comment_payload(db: Session, comment: Comment, run: Run) -> tuple[dict[str, 
         "target_id": comment.target_id,
         "run_slug": run.slug,
         "run_name": run.name or None,
+        "pr": run_pr(run),
         "where": where,
     }
     return payload, path
@@ -364,6 +381,7 @@ def run_finished(db: Session, settings: Settings, run: Run) -> Notification | No
     payload = {
         "run_slug": run.slug,
         "run_name": run.name or None,
+        "pr": run_pr(run),
         "status": run.status,
         "samples": (run.summary or {}).get("samples", 0),
         "error": lines[0][:300] if lines else None,
@@ -383,6 +401,7 @@ def run_finished(db: Session, settings: Settings, run: Run) -> Notification | No
                 {
                     "run_slug": run.slug,
                     "run_name": run.name or None,
+                    "pr": run_pr(run),
                     "summary": regression_summary(base, result),
                     "conclusion": result.get("conclusion"),
                     "regressions": len(result.get("regressions") or []),

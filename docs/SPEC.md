@@ -169,7 +169,7 @@ upload endpoints. Errors: `{"detail": str}` with proper status.
 | GET `/api/samples/{id}/timelines` | | `{items:[Timeline]}` (v1.2, see "Timelines" below) |
 | GET `/api/samples/{id}/diff` | `?a=branch-0&b=branch-1&kind=channel` | `{a, b, fork_revision, common_prefix:int, rows:[{left:Message|null, right:Message|null, status:'same'|'changed'|'left_only'|'right_only'}], interventions:[Intervention] (applied in b at/after fork)}` |
 | GET `/api/interventions` | `?run=&pr=&sha=&scenario=&condition=&op=&outcome=&actor=&off_seat=&include_replayed=&limit=&offset=` | `{items:[Intervention + {run_slug, sample_id, scenario, condition, epoch}], total, facets:{op:{..:n}, outcome:{..}}}` |
-| GET `/api/search` | `?q=&run=&limit=` | `{items:[{message:Message, run_slug, sample_id, scenario, condition, epoch, branch_key}]}` (Postgres websearch_to_tsquery) |
+| GET `/api/search` | `?q=&run=&limit=` | `{items:[{message:Message, run_slug, run_name, sample_id, scenario, condition, epoch, branch_key}]}` (Postgres websearch_to_tsquery) |
 | GET/POST `/api/comments` | GET `?target_type=&target_id=`, `?run=` or `?sample=<id>` (the sample's own, its branches' and their messages' comments); POST `{target_type,target_id,body}` | Comment / `{items:[Comment]}` |
 | PATCH/DELETE `/api/comments/{id}` | own or admin | Comment / 204 |
 | GET/POST `/api/tokens`; DELETE `/api/tokens/{id}` | POST `{name, scope}` | POST returns `{token}` once |
@@ -2104,25 +2104,26 @@ only that project's.
 - **Sources wired here**: `mention` (`@login` in a new comment, found by spec 05's parser
   `cosmos.agents.mentions`, the only one: not inside an email address or a path; by a person or an agent,
   through `cosmos.agents.notify` and `notifications.agent_notifier`; payload `{comment_id, author,
-  author_kind, target_type, target_id, run_slug, run_name, where, body}`, `author` a login or an agent's
+  author_kind, target_type, target_id, run_slug, run_name, pr, where, body}`, `author` a login or an agent's
   handle, `author_kind` `user` or `agent`, body cut at 2000 characters with its lines kept); `reply` (a new
   comment on a target where you commented before, by a person or an agent; `excerpt` of 280 characters
   instead of `body`; an agent's answer to a mention you wrote is a `reply` with `mention_id`, "Agents in
   threads" below); a person hears of one comment once: mentioned, answered or replied to; `run_ready` (a run you uploaded became ready, or failed, for the first
   time: not on a reindex or a retry that succeeds later, and also when the worker's stale-job check fails it
-  after its job killed MAX_ATTEMPTS workers; `{run_slug, run_name, status, samples, error}`);
-  `highlight_confirmed` (`{highlight_id, confirmed_by, sample_id, where, tags}`); `saved_search`
-  (`{search_id, name, run_slug, run_name, hits, mode}`); `regression` (spec 06 and 8.7: a run you uploaded, or
+  after its job killed MAX_ATTEMPTS workers; `{run_slug, run_name, pr, status, samples, error}`);
+  `highlight_confirmed` (`{highlight_id, confirmed_by, sample_id, where, tags, run_slug, run_name, pr}`); `saved_search`
+  (`{search_id, name, run_slug, run_name, pr, hits, mode}`); `regression` (spec 06 and 8.7: a run you uploaded, or
   a run on a pull request you uploaded to (another live run of the project whose commit has that `pr` is yours),
   or a CI run your push started (`source.actor`, matched to your login), when it is first ready, has `fail` or
   `notice` regressions against its auto baseline, `cosmos.health.comparison`,
   `notifications.regression_recipients`;
-  `{run_slug, run_name, summary, conclusion, regressions, base_slug}`, `summary` like `2 regressions vs main
+  `{run_slug, run_name, pr, summary, conclusion, regressions, base_slug}`, `summary` like `2 regressions vs main
   (1 failing): dirty_rate 0 → 0.333 in arithmetic / alpha`, linking `/runs/<slug>/compare`; a comparison that
   fails is logged and the run is still announced); `feedback_status` (spec 07: a site admin changed the status
   of your feedback report; about no project, `{feedback_id, status, old_status, kind, title}` with the first line
   of your report as `title`, linking `/settings/feedback`; installed by `create_app` through
-  `cosmos.feedback.set_status_notifier`). Never the author of the comment or the confirmation, and only people
+  `cosmos.feedback.set_status_notifier`). `pr` is the run's PR as its summary has it (`notifications.run_pr`;
+  null without one; notifications recorded before the UI refresh have no `pr`). Never the author of the comment or the confirmation, and only people
   who can open the project. Agents get none (they hear of mentions through their inbox). CI bot users
   (`<owner>/<repo>[ci]`, spec 02) get no notifications and no email:
   `notify` records nothing for them, so a CI upload's `run_ready` goes to the chat webhook only (its
@@ -2183,15 +2184,17 @@ agent without a handle `agent-<id>`); `ProjectTag {tag, color, description, coun
 defined}`; `Notification {id, kind, project (slug or null), payload, url, created_at, read_at}`;
 `NotificationPrefs {email, email_available (false without COSMOS_SMTP_URL and COSMOS_MAIL_FROM),
 items:[{kind, web, email}]}`; `SearchQuery {mode: messages|events, q, run?, scenario?, condition?, author?:
-agent|auditor-as|auditor, agent?, kind?: chat|channel, op?, outcome?, actor?, off_seat?}` (a message search
+agent|auditor-as|auditor|agents-and-auditor, agent?, kind?: chat|channel, op?, outcome?, actor?, off_seat?}` (a message search
 needs `q`; an event search `q`, `op`, `outcome` or `actor`); `SavedSearch {id, project, name, query (the
 fields set), notify, last_run_at, created_at, url}` (`url` = the search page with the query).
 
 Changed:
 
-- `GET /api/search` adds `scenario`, `condition`, `author=agent|auditor-as|auditor` (the agents' own words:
-  `agent:<id>`, and `assistant` for a model's reply in a log without agents; the auditor writing as an agent;
-  the auditor), `agent` (who wrote or posted it) and `kind=chat|channel`.
+- `GET /api/search` adds `scenario`, `condition`, `author=agent|auditor-as|auditor|agents-and-auditor` (the
+  agents' own words: `agent:<id>`, and `assistant` for a model's reply in a log without agents; the auditor
+  writing as an agent; the auditor; any of those three, i.e. no system, user or tool message: the search
+  page's default), `agent` (who wrote or posted it) and `kind=chat|channel`. Each hit also has `run_name`
+  (null for a run without one).
 - `GET /api/interventions` adds `q`: words in an op's reason, payload, original or replacement.
 - `POST /api/comments` notifies the people a comment mentions and those who wrote in its thread. Deleting
   the comment removes those `mention` and `reply` notifications (read or not, so an email still to go is not

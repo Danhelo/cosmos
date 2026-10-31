@@ -3,20 +3,23 @@ import { api, type AuditRow } from "../api";
 import { AuthorChip, OutcomeBadge } from "../components/Badges";
 import { DebouncedInput } from "../components/DebouncedInput";
 import { Pager } from "../components/Pager";
-import { Async, Empty } from "../components/States";
-import { PageHeader } from "../components/ui";
+import { Async } from "../components/States";
 import { useUrlFilters } from "../components/useUrlFilters";
-import { useAsync, useDocumentTitle, useMe, useMediaQuery } from "../hooks";
-import { activeCount, normalizePr, toggleValue, type Filters } from "../lib/filters";
-import { plural, truncate } from "../lib/format";
+import { Callout, Checkbox, EmptyState, FacetList, FilterBar, PageHeader, PHONE_QUERY, Select, useMediaQuery, type ActiveFilter, type Facet } from "../components/ui";
+import { useAsync, useDocumentTitle, useMe } from "../hooks";
 import { offSeatTitle } from "../lib/events";
+import { normalizePr, type Filters } from "../lib/filters";
+import { plural, truncate } from "../lib/format";
 import { momentHref } from "../lib/links";
+import { queryFromParams, runnable } from "../lib/searchQuery";
+import { cellOptions, CellSelect, RunCombobox, runLabel, SaveSearch, useProjectRuns, useSavedFacets, useSavedSearches } from "./SearchShared";
 
-const KEYS = ["run", "pr", "sha", "scenario", "condition", "op", "outcome", "actor", "off_seat", "include_replayed", "offset"] as const;
+const KEYS = ["q", "run", "pr", "sha", "scenario", "condition", "op", "outcome", "actor", "off_seat", "include_replayed", "offset"] as const;
 type Key = (typeof KEYS)[number];
 const LIMIT = 100;
-const FACETS: { key: Key; label: string; fallback?: string[] }[] = [
-  { key: "op", label: "Operation" },
+/** The left rail's facets, with the values the page shows before the counts arrive. */
+const FACETS: { key: "op" | "outcome" | "actor" | "off_seat"; label: string; fallback: string[] }[] = [
+  { key: "op", label: "Operation", fallback: [] },
   { key: "outcome", label: "Outcome", fallback: ["applied", "rejected"] },
   { key: "actor", label: "Actor", fallback: ["auditor"] },
   { key: "off_seat", label: "Off-seat", fallback: ["true", "false"] },
@@ -27,45 +30,24 @@ function facetLabel(key: Key, value: string): string {
   return value;
 }
 
-function Facet({ name, label, counts, fallback, active, onToggle }: { name: Key; label: string; counts?: Record<string, number>; fallback?: string[]; active?: string; onToggle: (v?: string) => void }) {
-  const entries: [string, number | null][] = counts ? Object.entries(counts).sort((x, y) => y[1] - x[1]) : (fallback ?? []).map((v) => [v, null]);
+function facetValues(key: (typeof FACETS)[number]["key"], counts: Record<string, number> | undefined, fallback: string[], active?: string): Facet[] {
+  const entries: [string, number | undefined][] = counts ? Object.entries(counts).sort((x, y) => y[1] - x[1]) : fallback.map((v) => [v, undefined]);
   if (active && !entries.some(([v]) => v === active)) entries.unshift([active, 0]);
-  return (
-    <section className="facet" aria-labelledby={`facet-${name}`}>
-      <h2 id={`facet-${name}`} className="side-heading">
-        {label}
-      </h2>
-      {entries.length ? (
-        <ul className="pick-list facet-list">
-          {entries.map(([value, count]) => (
-            <li key={value}>
-              <button type="button" className={active === value ? "active" : ""} aria-pressed={active === value} onClick={() => onToggle(toggleValue(active, value))}>
-                <span className={name === "op" ? "mono" : ""}>{facetLabel(name, value)}</span>
-                {count !== null ? <span className="facet-count">{count}</span> : null}
-              </button>
-            </li>
-          ))}
-        </ul>
-      ) : (
-        <p className="muted small pad">none</p>
-      )}
-    </section>
-  );
+  return entries.map(([value, count]) => ({ value, count, label: key === "op" ? <span className="mono">{value}</span> : facetLabel(key, value) }));
 }
 
+/** The interventions as a table (cards on phones): where each happened, the op, its outcome, who and why. */
 export function AuditTable({ rows }: { rows: AuditRow[] }) {
   const navigate = useNavigate();
   return (
     <div className="table-wrap">
-      <table className="table audit-table">
+      <table className="table audit-table table-stack">
         <thead>
           <tr>
             <th scope="col">Moment</th>
             <th scope="col">Op</th>
             <th scope="col">Outcome</th>
-            <th scope="col" className="hide-sm">
-              Author → agents
-            </th>
+            <th scope="col">Author → agents</th>
             <th scope="col">Reason</th>
           </tr>
         </thead>
@@ -74,18 +56,20 @@ export function AuditTable({ rows }: { rows: AuditRow[] }) {
             const href = momentHref(row.sample_id, row.branch_key, row.revision, row.replayed);
             return (
               <tr key={`${row.run_slug}-${row.id}`} className="click-row" onClick={(e) => !(e.target as HTMLElement).closest("a") && navigate(href)}>
-                <td className="nowrap cell-moment">
-                  <Link to={href} className="mono small">
-                    {row.scenario}/{row.condition}/e{row.epoch}
-                  </Link>
-                  <div className="muted small mono">
-                    {row.run_slug} · {row.branch_key} · r{row.revision}
-                  </div>
+                <td className="cell-moment">
+                  <span className="audit-moment">
+                    <Link to={href} className="mono small">
+                      {row.scenario}/{row.condition}/e{row.epoch}
+                    </Link>
+                    <span className="muted small mono audit-where">
+                      {row.run_slug} · {row.branch_key} · r{row.revision}
+                    </span>
+                  </span>
                 </td>
-                <td className="cell-op">
-                  <span className="mono">{row.op}</span>
-                  <div className="small muted">
-                    {row.boundary.replace(/_/g, " ")}
+                <td className="cell-op" data-label="Op">
+                  <span className="audit-op">
+                    <span className="mono">{row.op}</span>
+                    <span className="small muted">{row.boundary.replace(/_/g, " ")}</span>
                     {row.off_seat ? (
                       <span className="badge off-seat" title={offSeatTitle(row.agents, row.seat)}>
                         off-seat
@@ -96,16 +80,18 @@ export function AuditTable({ rows }: { rows: AuditRow[] }) {
                         replayed
                       </span>
                     ) : null}
-                  </div>
+                  </span>
                 </td>
-                <td className="cell-outcome">
+                <td className="cell-outcome" data-label="Outcome">
                   <OutcomeBadge outcome={row.outcome} />
                 </td>
-                <td className="hide-sm">
-                  {row.author ? <AuthorChip author={row.author} /> : <span className="small">{row.actor}</span>}
-                  {row.agents.length ? <span className="small muted"> → {row.agents.join(", ")}</span> : null}
+                <td className="cell-author" data-label="By">
+                  <span>
+                    {row.author ? <AuthorChip author={row.author} /> : <span className="small">{row.actor}</span>}
+                    {row.agents.length ? <span className="small muted"> → {row.agents.join(", ")}</span> : null}
+                  </span>
                 </td>
-                <td className="small reason-cell cell-reason" title={row.reason}>
+                <td className="small reason-cell cell-reason" data-label="Reason" title={row.reason}>
                   {row.reason ? truncate(row.reason, 160) : <span className="muted">–</span>}
                 </td>
               </tr>
@@ -117,73 +103,119 @@ export function AuditTable({ rows }: { rows: AuditRow[] }) {
   );
 }
 
-const TEXT_FILTERS: { key: Key; label: string; width?: string }[] = [
-  { key: "run", label: "Run slug" },
-  { key: "pr", label: "PR" },
-  { key: "sha", label: "Commit" },
-  { key: "scenario", label: "Scenario" },
-  { key: "condition", label: "Condition" },
-];
-
+/**
+ * The project's interventions: the facets (operation, outcome, actor, off-seat) and the saved event searches in
+ * the left rail, the words, the run, PR, scenario and condition in the filter bar, and "Save search". The
+ * search page's "Search interventions" lands here with its words, run and cell.
+ */
 export function InterventionsPage() {
   const { project = "" } = useParams();
   const me = useMe();
   const projectName = me?.projects.find((p) => p.slug === project)?.name ?? project;
   useDocumentTitle("Interventions", [projectName]);
+  const phone = useMediaQuery(PHONE_QUERY);
   const [filters, set] = useUrlFilters(KEYS);
   const offset = Number(filters.offset ?? 0);
   const pr = normalizePr(filters.pr);
   const query = { ...filters, pr: pr ?? undefined, project };
   const audit = useAsync(() => api.interventions({ ...query, limit: LIMIT, offset }), [JSON.stringify(query)]);
   const facets = audit.data?.facets;
-  const wide = useMediaQuery("(width > 720px)");
+  const runs = useProjectRuns(project);
+  const prs = useAsync(() => api.prs(project), [project]);
+  // what "Save search" stores: the event search's fields (a PR, a commit and replayed ops are not among them)
+  const search = queryFromParams(new URLSearchParams({ ...Object.fromEntries(Object.entries(filters).filter(([, v]) => v !== undefined)), mode: "events" } as Record<string, string>));
+  const saved = useSavedSearches(project, "events", search);
+  const savedFacets = useSavedFacets(project, saved.items, saved.reload);
+  const unsaved = [pr ? "the PR" : "", filters.sha ? "the commit" : "", filters.include_replayed ? "replayed ops" : ""].filter(Boolean);
   const clear = () => set(Object.fromEntries(KEYS.map((k) => [k, undefined])) as Filters<Key>);
+
+  const prSelect = (
+    <Select aria-label="Pull request" value={pr ?? ""} onChange={(e) => set({ pr: e.target.value || undefined, sha: undefined })}>
+      <option value="">All pull requests</option>
+      {pr && !(prs.data?.items ?? []).some((p) => String(p.pr) === pr) ? <option value={pr}>#{pr}</option> : null}
+      {(prs.data?.items ?? []).map((p) => (
+        <option key={p.pr} value={String(p.pr)}>
+          #{p.pr}
+        </option>
+      ))}
+    </Select>
+  );
+  const controls = (
+    <>
+      <RunCombobox runs={runs} value={filters.run} onCommit={(run) => set({ run }, true)} />
+      {prSelect}
+      <CellSelect label="Scenario" any="All scenarios" options={cellOptions(runs, "scenarios", filters.scenario)} value={filters.scenario} onChange={(scenario) => set({ scenario })} />
+      <CellSelect label="Condition" any="All conditions" options={cellOptions(runs, "conditions", filters.condition)} value={filters.condition} onChange={(condition) => set({ condition })} />
+    </>
+  );
+  // the facets and the saved searches: the left rail, or the filter sheet on a phone
+  const rail = FACETS.map((f, i) => (
+    <FacetList
+      key={f.key}
+      label={f.label}
+      facets={facetValues(f.key, facets?.[f.key], f.fallback, filters[f.key])}
+      value={filters[f.key]}
+      onPick={(v) => set({ [f.key]: v })}
+      className={i === FACETS.length - 1 ? "saved-searches" : undefined}
+      {...(i === FACETS.length - 1 ? { saved: savedFacets.facets, savedValue: saved.current?.id, onPickSaved: savedFacets.open } : {})}
+    />
+  ));
+  const more = (
+    <>
+      <DebouncedInput type="text" aria-label="Commit" placeholder="Commit sha…" value={filters.sha ?? ""} onCommit={(sha) => set({ sha: sha.trim() || undefined }, true)} className="filter-small" />
+      <Checkbox label="Include replayed" checked={filters.include_replayed === "true"} onChange={(e) => set({ include_replayed: e.target.checked ? "true" : undefined })} />
+      {phone ? rail : null}
+    </>
+  );
+  const active: ActiveFilter[] = [
+    ...(filters.run ? [{ key: "run", label: `run ${runLabel(runs, filters.run)}`, onRemove: () => set({ run: undefined }) }] : []),
+    ...(pr ? [{ key: "pr", label: `PR #${pr}`, onRemove: () => set({ pr: undefined, sha: undefined }) }] : []),
+    ...(filters.sha ? [{ key: "sha", label: <span className="mono">{filters.sha.slice(0, 7)}</span>, onRemove: () => set({ sha: undefined }) }] : []),
+    ...(filters.scenario ? [{ key: "scenario", label: filters.scenario, onRemove: () => set({ scenario: undefined }) }] : []),
+    ...(filters.condition ? [{ key: "condition", label: filters.condition, onRemove: () => set({ condition: undefined }) }] : []),
+    ...FACETS.filter((f) => filters[f.key]).map((f) => ({ key: f.key, label: f.key === "op" ? <span className="mono">{filters[f.key]}</span> : facetLabel(f.key, filters[f.key]!), onRemove: () => set({ [f.key]: undefined }) })),
+    ...(filters.include_replayed ? [{ key: "include_replayed", label: "with replayed", onRemove: () => set({ include_replayed: undefined }) }] : []),
+  ];
+  const filtering = active.length > 0 || Boolean(filters.q);
+  const moreCount = [filters.sha, filters.include_replayed, ...(phone ? FACETS.map((f) => filters[f.key]) : [])].filter(Boolean).length;
 
   return (
     <div className="page page-split page-rail">
-      <aside className="sidebar" aria-label="Filters">
-        <details className="facets-toggle" open={wide} key={String(wide)}>
-          <summary className="btn btn-small">
-            Filters{FACETS.some((f) => filters[f.key]) ? ` (${FACETS.filter((f) => filters[f.key]).length} active)` : ""}
-          </summary>
-          <div className="facets">
-            {FACETS.map((f) => (
-              <Facet key={f.key} name={f.key} label={f.label} counts={facets?.[f.key]} fallback={f.fallback} active={filters[f.key]} onToggle={(v) => set({ [f.key]: v })} />
-            ))}
-          </div>
-        </details>
-      </aside>
+      {phone ? null : (
+        <aside className="sidebar interventions-rail" aria-label="Facets and saved searches">
+          {rail}
+        </aside>
+      )}
       <section className="content" aria-labelledby="audit-heading">
-        <PageHeader title={<span id="audit-heading">Interventions</span>} meta={audit.data ? [plural(audit.data.total, "record")] : undefined} />
-        <div className="filters" role="group" aria-label="Filter interventions">
-          {TEXT_FILTERS.map((f) => (
-            <DebouncedInput
-              key={f.key}
-              type="text"
-              inputMode={f.key === "pr" ? "numeric" : undefined}
-              aria-label={f.label}
-              aria-invalid={f.key === "pr" && pr === null ? true : undefined}
-              placeholder={f.label}
-              value={filters[f.key] ?? ""}
-              onCommit={(v) => set({ [f.key]: f.key === "pr" ? (normalizePr(v) ?? v.trim()) : v.trim() }, true)}
-              className="filter-small"
-            />
-          ))}
-          <label className="check">
-            <input type="checkbox" checked={filters.include_replayed === "true"} onChange={(e) => set({ include_replayed: e.target.checked ? "true" : undefined })} />
-            Include replayed
-          </label>
-          {activeCount(filters) ? (
-            <button type="button" className="btn btn-ghost btn-small" onClick={clear}>
-              Clear all
-            </button>
-          ) : null}
-        </div>
+        <PageHeader
+          title={<span id="audit-heading">Interventions</span>}
+          meta={[
+            audit.data ? (filtering ? `${plural(audit.data.total, "intervention")} match` : plural(audit.data.total, "intervention")) : null,
+            saved.current ? (
+              <span key="saved" className="saved-as">
+                Saved as <strong>{saved.current.name}</strong>
+                {saved.current.notify ? " · watching new runs" : ""}
+              </span>
+            ) : null,
+          ]}
+          actions={runnable(search) && !saved.current ? <SaveSearch project={project} query={search} onSaved={saved.reload} note={unsaved.length ? `The search keeps its words, run, cell and facets, not ${unsaved.join(" or ")}.` : undefined} /> : undefined}
+        />
         {pr === null ? (
-          <div className="notice notice-warn" role="status">
-            “{filters.pr}” is not a PR number, so the PR filter is ignored.
-          </div>
+          <Callout tone="notice" role="status" className="runs-bad-pr">
+            “{filters.pr}” is not a PR number, so it is ignored.
+          </Callout>
         ) : null}
+        <FilterBar
+          className="audit-filters"
+          label="Filter interventions"
+          query={<DebouncedInput type="search" aria-label="Words in an op's reason, payload or text" placeholder="Words in a reason or text…" value={filters.q ?? ""} onCommit={(q) => set({ q: q.trim() || undefined }, true)} />}
+          controls={controls}
+          more={more}
+          moreCount={moreCount}
+          active={active}
+          count={active.length}
+          onClear={clear}
+        />
         <Async state={audit} rows={10}>
           {({ items, total }) =>
             items.length ? (
@@ -191,16 +223,20 @@ export function InterventionsPage() {
                 <AuditTable rows={items} />
                 <Pager offset={offset} limit={LIMIT} total={total} onChange={(o) => set({ offset: String(o) })} />
               </>
-            ) : (
-              <Empty title={activeCount(filters) ? "No interventions match these filters." : "No interventions recorded yet."}>
-                {activeCount(filters) ? (
+            ) : filtering ? (
+              <EmptyState
+                icon="filter"
+                title="No interventions match these filters."
+                action={
                   <button type="button" className="btn btn-small" onClick={clear}>
                     Clear filters
                   </button>
-                ) : (
-                  <p>Interventions appear once a run with orbit_audit events is parsed.</p>
-                )}
-              </Empty>
+                }
+              />
+            ) : (
+              <EmptyState icon="info" title="No interventions recorded yet.">
+                Interventions appear once a run with orbit_audit events is parsed.
+              </EmptyState>
             )
           }
         </Async>

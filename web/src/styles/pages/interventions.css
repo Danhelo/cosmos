@@ -1,40 +1,46 @@
-/* Interventions. */
+/* Interventions: the filter bar's query and run combobox, and the audit table (cards on phones through the
+   kit's .table-stack, with the outcome in the card's corner). The run page's Interventions tab shares the table. */
 @layer pages {
+.audit-filters .filter-bar-query {
+  flex: 1 1 180px;
+  max-width: 300px;
+}
+.audit-moment {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  min-width: 0;
+}
+.audit-where {
+  overflow-wrap: anywhere;
+}
+.audit-op {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--s-2) var(--s-6);
+}
+.audit-op .badge {
+  margin-left: 0;
+}
+.audit-table .cell-moment {
+  white-space: nowrap;
+}
 @media (max-width: 720px) {
-  .audit-table thead {
-    display: none;
-  }
-  .audit-table tr {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    grid-template-areas: "moment outcome" "op op" "reason reason";
-    padding: 8px 10px;
-    border-bottom: 1px solid var(--border);
-    gap: 3px 8px;
-  }
-  .audit-table td {
-    display: block;
-    padding: 0;
-    border: 0;
-    min-width: 0;
-    max-width: none;
-  }
   .audit-table .cell-moment {
-    grid-area: moment;
     white-space: normal;
+    padding-right: calc(var(--s-48) + var(--s-32));
+  }
+  /* the badge says what it is: no "Outcome" label in the card's corner */
+  .audit-table .cell-outcome::before {
+    content: none;
   }
   .audit-table .cell-outcome {
-    grid-area: outcome;
-  }
-  .audit-table .cell-op {
-    grid-area: op;
-  }
-  .audit-table .cell-op > div {
-    display: inline;
-    margin-left: 6px;
-  }
-  .audit-table .cell-reason {
-    grid-area: reason;
+    position: absolute;
+    top: var(--s-8);
+    right: var(--s-12);
+    width: auto;
+    padding: 0;
   }
 }
 }

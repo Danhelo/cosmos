@@ -162,6 +162,7 @@ def check_run(db: Session, settings: Settings, run: Run) -> int:
             "name": row.name,
             "run_slug": run.slug,
             "run_name": run.name or None,
+            "pr": notifications.run_pr(run),
             "hits": hits,
             "mode": query.mode,
         }
