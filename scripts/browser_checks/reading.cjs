@@ -1,7 +1,7 @@
 // UI refresh checks for the reading pages (package C): the sample page, transcript, branches, diff, timeline,
 // exposure, highlights and shared pages; the transcript above the fold on phones, the dialogs, on touch
 // screens 32px controls in the sample header, the transcript toolbar, the timeline and the branch tree; the
-// keys (j, Shift+J, s, Esc, 1-5), the triage bar, Compare transcripts' pickers and the board's Filters.
+// keys (j, Shift+J, s, y, Esc, 1-5, e), the triage bar, Compare transcripts' pickers and the board's Filters.
 // browser_check.cjs calls run() once per configuration.
 "use strict";
 
@@ -29,6 +29,9 @@ async function firstRowTop(page) {
     return tops.length ? Math.round(Math.min(...tops)) : -1;
   });
 }
+
+/** A sample's health level from the API (null when the server sends none), read from a page of the app. */
+const levelOf = (page, id) => page.evaluate(async (id) => (await (await fetch(`/api/samples/${id}`)).json())?.health?.level ?? null, id);
 
 /** What has keyboard focus, for a message. */
 const focused = (page) => page.evaluate(() => document.activeElement?.outerHTML.slice(0, 90) ?? "nothing");
@@ -106,7 +109,8 @@ async function run(page, cfg, ctx) {
   const desk = cfg.viewport.width > 1100;
   const sample = `${base}/samples/${ids.rollSample}?branch=branch-1`;
 
-  // --- on phones the transcript starts on the first screen
+  // --- on phones the transcript starts on the first screen, also under a health queue's triage bar (the run's
+  // health panel links its flagged samples so: the usual way in from a run or CI)
   if (phone) {
     const pages = [
       ["transcript-rollback", sample],
@@ -118,6 +122,21 @@ async function run(page, cfg, ctx) {
       await settle(page, ".vrow[id^=msg-]");
       const top = await firstRowTop(page);
       if (top < 0 || top > PHONE_FIRST_ROW) problems.push(`reading@${name}: ${label}'s transcript starts at ${top}px (at most ${PHONE_FIRST_ROW})`);
+    }
+    const queued = await levelOf(page, ids.rollSample);
+    if (queued) {
+      await page.goto(`${base}/samples/${ids.rollSample}?queue=health:${queued}`);
+      await settle(page, ".vrow[id^=msg-]");
+      await page.locator(".triage-bar").waitFor({ timeout: 10000 }).catch(() => null);
+      const top = await firstRowTop(page);
+      if (top < 0 || top > PHONE_FIRST_ROW) problems.push(`reading@${name}: in the ${queued} queue the transcript starts at ${top}px (at most ${PHONE_FIRST_ROW})`);
+      // the bar keeps to one row: every item's vertical extent overlaps every other's
+      const bar = await page.evaluate(() => {
+        const el = document.querySelector(".triage-bar");
+        const boxes = el ? [...el.children].map((c) => c.getBoundingClientRect()).filter((b) => b.width > 1 && b.height > 1) : [];
+        return { found: Boolean(el), oneRow: boxes.length > 0 && Math.max(...boxes.map((b) => b.top)) < Math.min(...boxes.map((b) => b.bottom)), height: el ? Math.round(el.getBoundingClientRect().height) : 0 };
+      });
+      if (!bar.found || !bar.oneRow) problems.push(`reading@${name}: the triage bar wraps on a phone (${JSON.stringify(bar)})`);
     }
     // the shared page, as someone without an account sees it
     if (ids.share?.sample?.token) {
@@ -316,6 +335,16 @@ async function run(page, cfg, ctx) {
     return page.evaluate(() => location.hash);
   };
   const one = await hashAfter("j", "^#msg-\\d+$");
+  // y copies the focused message's link and says so in a toast (the member pages' ToastProvider is in Layout)
+  if (/^#msg-\d+$/.test(one)) {
+    await page.keyboard.press("y");
+    const said = await page
+      .locator(".toasts .toast")
+      .first()
+      .textContent({ timeout: 5000 })
+      .catch(() => null);
+    if (!said || !/copied/i.test(said)) problems.push(`reading@${name}: y on a focused message shows ${JSON.stringify(said)} for its "Link copied" toast`);
+  }
   const grown = await hashAfter("Shift+J", "^#msg-\\d+-\\d+$");
   if (!/^#msg-\d+$/.test(one) || !/^#msg-\d+-\d+$/.test(grown)) problems.push(`reading@${name}: j then Shift+J leave the hash at ${one} then ${grown}`);
   else {
@@ -334,14 +363,31 @@ async function run(page, cfg, ctx) {
   await page.keyboard.press("2");
   await page.waitForURL(/[?&]tab=branches/, { timeout: 5000 }).catch(() => problems.push(`reading@${name}: 2 does not open the Branches tab`));
 
-  // --- a health queue (?queue=health:<level>, the run's health panel links it): the triage bar
-  const level = await page.evaluate(async (id) => (await (await fetch(`/api/samples/${id}`)).json())?.health?.level ?? null, ids.rollSample);
+  // --- a health queue (?queue=health:<level>, the run's health panel links it): the triage bar is the page's
+  // one prev/next (the header's run-wide position is left out), its steps keep the queue, and e opens the
+  // sample its Next (or First) step names
+  const level = await levelOf(page, ids.rollSample);
   if (level) {
     await page.goto(`${base}/samples/${ids.rollSample}?queue=health:${level}`);
     await settle(page, ".vrow[id^=msg-]");
     // the bar shows once the run's grid order has loaded
     const bar = await page.locator(".triage-bar").textContent({ timeout: 10000 }).catch(() => null);
-    if (!bar || !/\d+ of \d+/.test(bar)) problems.push(`reading@${name}: the ${level} queue shows ${JSON.stringify(bar)} for a triage bar`);
+    if (!bar || !(phone ? /\d+\/\d+/ : /\d+ of \d+/).test(bar)) problems.push(`reading@${name}: the ${level} queue shows ${JSON.stringify(bar)} for a triage bar`);
+    if (await page.locator(".sample-head .sample-position").count()) problems.push(`reading@${name}: in a queue the header still shows the run-wide position beside the triage bar`);
+    const steps = await page.locator(".triage-bar .triage-steps a").evaluateAll((els) => els.map((a) => ({ href: a.getAttribute("href"), title: a.getAttribute("title") })));
+    const lost = steps.filter((st) => !/[?&]queue=health(%3A|:)/.test(st.href ?? ""));
+    if (lost.length) problems.push(`reading@${name}: the triage bar's steps leave the queue: ${lost.map((st) => st.href).join(", ")}`);
+    const next = steps.find((st) => /^(Next|First) \(e\)/.test(st.title ?? ""));
+    const before = page.url();
+    await page.evaluate(() => document.activeElement instanceof HTMLElement && document.activeElement.blur());
+    await page.keyboard.press("e");
+    if (next) {
+      const want = new URL(next.href, before);
+      await page.waitForURL((u) => u.pathname === want.pathname && u.search === want.search, { timeout: 10000 }).catch(() => problems.push(`reading@${name}: e goes to ${page.url()}, not the triage bar's ${next.href}`));
+    } else {
+      await page.waitForTimeout(500);
+      if (page.url() !== before) problems.push(`reading@${name}: e at the end of the queue goes to ${page.url()}`);
+    }
     await page.goto(`${base}/samples/${ids.rollSample}?queue=nonsense`);
     await settle(page, ".vrow[id^=msg-]");
     if (await page.locator(".triage-bar").count()) problems.push(`reading@${name}: an unknown queue shows a triage bar`);
