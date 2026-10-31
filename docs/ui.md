@@ -197,9 +197,10 @@ Two details of the contract:
 
 - **PageHeader**: the title's row holds the h1 with its badges at the left and the pin, at most two actions
   and the "⋯" menu at the right, centred on the title's line; a title too long to share the row pushes the
-  actions onto a row of their own, at the right, so the title is never squeezed. The meta line and the tabs
-  come under it. On phones the meta line comes right under the title and the actions after it, from the left
-  (beside the title when there is no meta line and they fit).
+  actions onto a row of their own (at the right; at the left on phones), so the title is never squeezed. The
+  meta line and the tabs come under the title's row, on every width (a phone keeps a short title's one action,
+  Export or New project, beside it). Keep to two actions and the "⋯" menu, or the phone shows rows of buttons
+  between the title and its meta line.
 - **SectionNav**: an item with `end` is current on its own path only (Overview at `/admin`); otherwise the
   item whose path is the longest prefix of the page's, by whole segments, is current, in the links and in the
   phone select alike (`sectionNavSelected`). The select shows each count as "Feedback (3)"; `alert` makes an

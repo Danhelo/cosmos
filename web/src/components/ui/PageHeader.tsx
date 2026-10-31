@@ -29,8 +29,7 @@ export function Crumbs({ items, className }: { items: Crumb[]; className?: strin
 /**
  * The top of a page: crumbs; the title row, with the h1 and its inline badges on the left and the pin toggle,
  * at most two actions and an overflow menu on the right of the same row (they wrap under the title when the
- * row is too narrow for both); a muted meta line under it; an optional tabs row below. On phones the meta line
- * comes right under the title and the actions after it.
+ * row is too narrow for both); a muted meta line; an optional tabs row below.
  */
 export function PageHeader({ crumbs, title, badges, pin, actions, overflow, meta, tabs, className }: {
   crumbs?: Crumb[];
@@ -65,17 +64,17 @@ export function PageHeader({ crumbs, title, badges, pin, actions, overflow, meta
               {overflow}
             </div>
           ) : null}
-          {items.length ? (
-            <p className="page-header-meta small muted">
-              {items.map((m, i) => (
-                <Fragment key={i}>
-                  {i ? " · " : null}
-                  {m}
-                </Fragment>
-              ))}
-            </p>
-          ) : null}
         </div>
+        {items.length ? (
+          <p className="page-header-meta small muted">
+            {items.map((m, i) => (
+              <Fragment key={i}>
+                {i ? " · " : null}
+                {m}
+              </Fragment>
+            ))}
+          </p>
+        ) : null}
       </div>
       {tabs ? <div className="page-header-tabs">{tabs}</div> : null}
     </header>
