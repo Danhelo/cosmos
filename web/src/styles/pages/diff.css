@@ -150,8 +150,9 @@
     font-weight: 600;
     color: var(--fg-muted);
   }
+  /* text, so a text colour: the edge's blue is a graphic colour (4.45:1 on the page) */
   .diff-changed .diff-row-status {
-    color: var(--diff-changed-edge);
+    color: var(--fg-2);
   }
   .diff-left_only .diff-row-status {
     color: var(--danger-fg);

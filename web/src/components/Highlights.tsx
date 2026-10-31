@@ -6,7 +6,7 @@ import { Link } from "react-router-dom";
 import { api, type Highlight, type HighlightCreate, type ProjectTag, type TagColor } from "../api";
 import { useAsync, useMe } from "../hooks";
 import { formatDate, timeAgo } from "../lib/format";
-import { highlightHref, MAX_NOTE, MAX_TAGS, normalizeTag, placeLabel, tagColor, tagSuggestions } from "../lib/highlights";
+import { highlightHref, MAX_NOTE, MAX_TAGS, normalizeTag, placeLabel, seqLabel, tagColor, tagSuggestions } from "../lib/highlights";
 import { hasRole, roleIn } from "../lib/projects";
 import { useCloseThen } from "./closing";
 import { errorMessage } from "./Forms";
@@ -261,7 +261,9 @@ export function HighlightCard({ item, vocabulary, onOpen, onEdit, onChanged, com
             {item.branch_key} {item.seq_to !== item.seq_from ? `#${item.seq_from}–${item.seq_to}` : `#${item.seq_from}`}
           </a>
         ) : (
-          <span className="mono small muted hl-where">{placeLabel(item)}</span>
+          <span className="mono small muted hl-where">
+            {item.scenario} / {item.condition} / epoch {item.epoch} · {item.branch_key} <span className="nowrap">{seqLabel(item)}</span>
+          </span>
         )}
       </footer>
       {canEdit || !item.confirmed || !onOpen ? (

@@ -283,7 +283,7 @@ mark.hl-mark {
 .hl-place,
 .hl-where {
   font-size: var(--text-11);
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
 /* the board card's way to the message, first in its actions row */
 .hl-open {
