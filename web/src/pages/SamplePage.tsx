@@ -144,9 +144,12 @@ function useSampleShortcuts(sample: SampleDetail, order: SampleSummary[], enable
     {
       "sample.next": () => void sameLevel(1),
       "sample.prev": () => void sameLevel(-1),
-      // the range bar's Share… when a range is selected, else the sample's Share (a selector list would
-      // return the header's button, which comes first in the page)
-      share: () => (document.querySelector<HTMLButtonElement>(".range-bar .share-button") ?? document.querySelector<HTMLButtonElement>(".sample-head .share-button"))?.click(),
+      // the range bar's Share… when a range is selected (nothing while it loads: never the whole sample's
+      // instead), else the sample's Share
+      share: () => {
+        const bar = document.querySelector(".range-bar");
+        (bar ?? document.querySelector(".sample-head"))?.querySelector<HTMLButtonElement>(".share-button")?.click();
+      },
       "go.run": () => navigate(run ? `/runs/${run}` : sample.project ? projectPath(sample.project) : "/"),
       ...runShortcuts(navigate, sample.project, run),
     },
