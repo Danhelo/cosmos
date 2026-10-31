@@ -594,7 +594,7 @@ function pages(ids) {
     ["project-members", `${p}/settings/members`, "section[aria-labelledby=members-heading] table tbody tr"],
     ["project-storage", `${p}/settings/storage`, "section[aria-labelledby=storage-heading]"],
     ["project-health", `${p}/settings/health`, "section[aria-labelledby=flags-heading] table tbody tr"],
-    ["runs-dirty", `${p}?health=dirty`, "table.table tbody tr .health-badge.health-dirty:visible"],
+    ["runs-dirty", `${p}?health=dirty`, "table.table tbody tr [data-level=dirty]:visible"],
     ["compare-rollback", `/runs/${ids.roll}/compare`, ".verdict"],
     ["project-sharing", `${p}/settings/sharing`, "section[aria-labelledby=share-links-heading] .share-link-list li"],
     ["highlights", `${p}/highlights`, "main .hl-card, main .hl-welcome"],
@@ -1403,10 +1403,25 @@ async function notificationFlow(page, ids, timings, name) {
 
 // Search with a facet from the rail, save it (watching new runs), see it marked as saved, follow "Search
 // interventions" and pick an op there, then open the saved search from the rail and delete it after the
-// confirmation.
+// confirmation. On a phone the rails are in the filter bar's sheet ("Filters"), which this opens and closes.
 async function savedSearchFlow(page, ids, timings, name) {
   const t0 = Date.now();
   const label = `browser ${name} ${Date.now() % 1000000}`;
+  const phone = page.viewportSize().width <= 720;
+  const sheetOpen = () => page.locator("dialog[open]").count();
+  // the page's facets and saved searches: its left rail, or the Filters sheet on a phone (opened once)
+  const rail = async (selector) => {
+    if (!phone) return page.locator(selector);
+    if (!(await sheetOpen())) await page.locator("main .filter-bar-open").click();
+    const sheet = page.locator("dialog[open]");
+    await sheet.waitFor({ timeout: 5000 });
+    return sheet;
+  };
+  const closeRail = async () => {
+    if (!phone || !(await sheetOpen())) return;
+    await page.locator("dialog[open]").getByRole("button", { name: "Show results" }).click();
+    await page.waitForFunction(() => !document.querySelector("dialog[open]"), null, { timeout: 5000 });
+  };
   // a search saved by an earlier, failed attempt would show "Saved as" instead of the Save button
   const request = page.context().request;
   for (const old of (await getJson(page.context(), `/api/saved-searches?project=${ids.project}`)).items) {
@@ -1415,8 +1430,9 @@ async function savedSearchFlow(page, ids, timings, name) {
   const searchUrl = `${BASE}/p/${ids.project}/search?q=${encodeURIComponent(ids.word)}`;
   await page.goto(searchUrl);
   await settle(page, "main mark");
-  await page.locator(".search-rail").getByRole("button", { name: "Model chat" }).click();
+  await (await rail(".search-rail")).getByRole("button", { name: "Model chat" }).click();
   await page.waitForURL(/kind=chat/, { timeout: 10000 });
+  await closeRail();
   await settle(page, "main mark");
   await page.locator(".save-search > summary").click();
   const form = page.locator(".save-search-form");
@@ -1425,12 +1441,13 @@ async function savedSearchFlow(page, ids, timings, name) {
   await form.getByRole("textbox", { name: "Name" }).fill(label);
   await form.getByRole("button", { name: "Save" }).click();
   await page.locator(".saved-as", { hasText: label }).waitFor({ timeout: 10000 });
-  const chip = page.locator(".saved-searches li", { hasText: label });
+  const chip = (await rail(".search-rail")).locator(".saved-searches li", { hasText: label });
   await chip.waitFor({ timeout: 10000 });
   const bell = chip.locator(".saved-bell");
   if ((await bell.getAttribute("aria-pressed")) !== "true") throw new Error("a new saved search does not watch new runs");
   await bell.click();
   await page.waitForFunction((l) => [...document.querySelectorAll(".saved-searches li")].some((li) => li.textContent.includes(l) && li.querySelector(".saved-bell")?.getAttribute("aria-pressed") === "false"), label, { timeout: 10000 });
+  await closeRail();
   await noSideways(page, "the search page");
   await page.screenshot({ path: path.join(OUT, `search-saved-${name}.png`), fullPage: true });
 
@@ -1441,20 +1458,23 @@ async function savedSearchFlow(page, ids, timings, name) {
   await words.fill("");
   await words.press("Enter");
   await page.waitForURL((url) => url.pathname.endsWith("/interventions") && !url.searchParams.has("q"), { timeout: 10000 });
-  await page.locator(".interventions-rail").getByRole("button", { name: /^rewrite_message/ }).click();
+  await (await rail(".interventions-rail")).getByRole("button", { name: /^rewrite_message/ }).click();
   await page.waitForURL(/op=rewrite_message/, { timeout: 10000 });
+  await closeRail();
   await settle(page, "main table tbody tr");
   await noSideways(page, "the interventions page");
 
   await page.goto(searchUrl);
   await settle(page, "main mark");
-  await page.locator(".saved-searches li", { hasText: label }).getByRole("button", { name: label }).click();
+  const again = (await rail(".search-rail")).locator(".saved-searches li", { hasText: label });
+  await again.getByRole("button", { name: label }).click();
   await page.waitForURL(/kind=chat/, { timeout: 10000 });
   await page.locator(".saved-as", { hasText: label }).waitFor({ timeout: 10000 });
-  await chip.locator(".saved-remove").click();
-  const confirm = page.locator("dialog[open]");
-  await confirm.getByRole("button", { name: "Delete" }).click();
-  await chip.waitFor({ state: "detached", timeout: 10000 });
+  await again.locator(".saved-remove").click();
+  // the confirmation (over the sheet on a phone)
+  await page.locator("dialog[open]").getByRole("button", { name: "Delete" }).click();
+  await again.waitFor({ state: "detached", timeout: 10000 });
+  await closeRail();
   timings[`saved-search@${name}`] = Date.now() - t0;
 }
 
@@ -1833,12 +1853,13 @@ async function health(page, ids) {
   await page.screenshot({ path: path.join(OUT, "health-rules-edited-light-1280.png"), fullPage: true });
 }
 
-// Phones: the runs list's health badge stands in for the status badge.
+// Phones: with the Health column hidden, each ready run's health glyph leads its row, in one column.
 async function healthPhone(page, ids) {
   await page.goto(`${BASE}/p/${ids.project}`);
   await settle(page, "table.table tbody tr");
-  const shown = await page.locator("table.table tbody tr .health-badge:visible").count();
-  if (!shown) throw new Error("no health badge shows in the runs list on a phone");
+  const lefts = await page.locator("table.table tbody tr .run-row-lead").evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().left)));
+  if (!(await page.locator("table.table tbody tr .run-row-lead .health-icon:visible").count())) throw new Error("no health glyph leads a row of the runs list on a phone");
+  if (new Set(lefts).size > 1) throw new Error(`the runs list's health glyphs are not in one column: ${[...new Set(lefts)].join(", ")}px`);
 }
 
 // Phones: the samples grid wraps scenario names between segments, never mid-word, and the page does not
