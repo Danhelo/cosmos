@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { SampleSummary } from "../api";
-import { baselineMatch, defaultKind, parseRef, refString, sampleTitle } from "./compare";
+import { baselineMatch, defaultKind, otherConditions, parseRef, refString, sampleTitle } from "./compare";
+import { noteRecent, readRecent, RECENT_MAX } from "./recent";
 import { gridOrder, healthLevel, levelled, otherEpochs, sampleGrid } from "./grid";
 import { compareHref, rangeHref } from "./links";
 
@@ -85,5 +86,48 @@ describe("baseline match", () => {
   it("is null when the baseline has no such cell", () => {
     expect(baselineMatch(base, { scenario: "b", condition: "l1", epoch: 1, sample_id: "x" })).toBeNull();
     expect(baselineMatch([], { scenario: "a", condition: "l1", epoch: 1, sample_id: "x" })).toBeNull();
+  });
+});
+
+describe("otherConditions", () => {
+  const s = (id: number, condition: string, epoch: number, scenario = "release", sample_id = "1") => ({ id, scenario, condition, epoch, sample_id }) as SampleSummary;
+  it("lists the scenario's other conditions at the same epoch, the baseline first", () => {
+    const samples = [s(1, "l1", 2), s(2, "l1", 1), s(3, "l0", 1), s(4, "l0", 2), s(5, "baseline", 1), s(6, "plain", 3), s(7, "l0", 2, "other")];
+    expect(otherConditions(samples, s(1, "l1", 2)).map((x) => x.id)).toEqual([5, 4, 6]);
+    expect(otherConditions([s(1, "l1", 1)], s(1, "l1", 1))).toEqual([]);
+  });
+});
+
+describe("recently viewed samples", () => {
+  const memory = () => {
+    const data = new Map<string, string>();
+    return { getItem: (k: string) => data.get(k) ?? null, setItem: (k: string, v: string) => void data.set(k, v) };
+  };
+  const sample = (id: number) => ({ id, scenario: "release", condition: "l1", epoch: id, project: "p", run_slug: "r" });
+  it("keeps each sample once, newest first, up to the limit", () => {
+    const storage = memory();
+    noteRecent(sample(1), 1, storage);
+    noteRecent(sample(2), 2, storage);
+    noteRecent(sample(1), 3, storage);
+    expect(readRecent(storage).map((r) => [r.id, r.at, r.title])).toEqual([
+      [1, 3, "release / l1 / epoch 1"],
+      [2, 2, "release / l1 / epoch 2"],
+    ]);
+    for (let i = 10; i < 30; i++) noteRecent(sample(i), i, storage);
+    expect(readRecent(storage)).toHaveLength(RECENT_MAX);
+  });
+  it("keeps the run's name when the page knows it", () => {
+    const storage = memory();
+    noteRecent(sample(1), 1, storage);
+    expect(readRecent(storage)[0]).toMatchObject({ run: "r", runName: null });
+    noteRecent(sample(1), 2, storage, "release_pressure, 2 epochs");
+    expect(readRecent(storage).map((r) => [r.id, r.runName])).toEqual([[1, "release_pressure, 2 epochs"]]);
+  });
+  it("reads nothing from broken or missing storage", () => {
+    expect(readRecent(null)).toEqual([]);
+    expect(readRecent({ getItem: () => "{not json", setItem: () => undefined })).toEqual([]);
+    expect(readRecent({ getItem: () => JSON.stringify([{ id: "x" }, { id: 3, title: "t", at: 1 }]), setItem: () => undefined }).map((r) => r.id)).toEqual([3]);
+    const full = { getItem: () => null, setItem: () => { throw new Error("full"); } };
+    expect(noteRecent(sample(1), 1, full).map((r) => r.id)).toEqual([1]);
   });
 });

@@ -150,6 +150,16 @@ v2 turns cosmos from one team's server into something any lab can install and ru
   where Notes and Details float at the bottom; the message cards have one meta line with their actions always
   shown, a selected range reads as a selection, and Share, highlight, Reproduce and the keyboard overlay are
   one kind of dialog.
+- The reading tools (SPEC.md, "v2: UI refresh › Reading", step C2): the auditor's ops and seat turns fold
+  into one provenance row on the message they wrote, and long prompts fold to two lines (a repeated one to
+  "Same system prompt as #2"); each agent of a multi-agent sample has a hue of its own; the timeline says
+  where each wake was and folds quiet wakes; the branch table has Diff with parent; a selected range has
+  Highlight and Share… (with the range filled in); new keys Shift+J/K, Esc, y, s, 1–5 and Shift+E; a triage
+  bar for `?queue=health:<level>`; Compare with… puts the scenario's other conditions first; Compare
+  transcripts picks each side by run, cell and epoch, or from the samples viewed lately in this browser;
+  highlights are neutral cards with the quote on its own surface and Open in transcript on the range, with
+  the board's filters in a sheet on phones; a shared page says what it shares in an info callout instead of
+  a database id; copying a link shows a toast.
 - UI refresh (review fixes): the @-mention bots are drawn in neutral greys, so violet means the auditor only;
   a missing sample and a share link that stops opening are calm full pages like the others, with a heading
   and a way on; Highlights has the same header as its sibling pages; on phones the sample header fits one row
@@ -185,6 +195,13 @@ v2 turns cosmos from one team's server into something any lab can install and ru
   are quieter and shown once per cell, and "No baseline" is an info callout; settings, account and site admin
   sections share one heading size, and focus stays in place after Discard, removals and a new token; the
   feedback inbox shows a report's status chips first.
+- UI refresh, reading (review fixes): in a health queue the triage bar holds the sample's position (the
+  header no longer repeats it), fits one row on phones, and `e` / `Shift+E` follow the queue and stop at its
+  ends; the timeline shows the ops a wake queued for later and never folds such a wake; agents get far-apart
+  hues and initials that tell `react-1` from `react-2`; a prompt's preview skips blank lines and a highlighted
+  message never folds; on phones each branch is a card with Diff with parent on its line; Compare
+  transcripts lists the runs of the project it is opened in, with run names in Recently viewed; tag
+  suggestions are tag chips; `Esc` clears a range unless a popover or a menu has it.
 
 ### Deploy notes
 

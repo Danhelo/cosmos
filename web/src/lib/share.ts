@@ -87,6 +87,17 @@ export function shareTargetLabel(type: ShareTarget, targetId: string): string {
   return `messages #${from}–#${to} on ${branch} of sample ${sample}`;
 }
 
+/** What a share link shows, for its banner: named as the Share dialog names it, by kind and never by a database
+ * id ("This sample, all its branches", "Messages #3–#6 on branch-1"). */
+export function sharedWhat(info: { target_type: ShareTarget; branch: string | null; range: { from: number; to: number } | null }): string {
+  if (info.target_type === "run") return "This run, its samples and their transcripts";
+  if (info.target_type === "sample") return "This sample, all its branches";
+  if (info.target_type === "branch") return info.branch ? `Branch ${info.branch} of this sample` : "One branch of this sample";
+  const r = info.range;
+  const which = !r ? "Messages" : r.from === r.to ? `Message #${r.from}` : `Messages #${r.from}–#${r.to}`;
+  return info.branch ? `${which} on ${info.branch}` : which;
+}
+
 /** The Share dialog's title: what it shares, by kind ("Share this sample", "Share messages #3–#6"), never by a
  * database id (the dialog's subtitle says where it is). */
 export function shareTitle(type: ShareTarget, targetId: string): string {

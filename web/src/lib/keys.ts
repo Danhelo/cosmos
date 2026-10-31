@@ -4,14 +4,25 @@
 export type Action =
   | "message.next"
   | "message.prev"
+  | "range.next"
+  | "range.prev"
+  | "range.clear"
   | "event.next"
   | "event.prev"
   | "branch.prev"
   | "branch.next"
+  | "tab.1"
+  | "tab.2"
+  | "tab.3"
+  | "tab.4"
+  | "tab.5"
   | "sample.next"
+  | "sample.prev"
   | "search"
   | "comment"
   | "highlight"
+  | "share"
+  | "copy.link"
   | "go.run"
   | "go.search"
   | "go.interventions"
@@ -20,22 +31,31 @@ export type Action =
 export type ShortcutGroup = "Transcript" | "Samples" | "Go to" | "Help";
 
 export interface Shortcut {
-  /** What to press: each entry is one key, or a key sequence written with a space (`g r`). */
+  /** What to press: each entry is one key, a key sequence written with a space (`g r`), or a chord written
+   * with a plus (`Shift+J`). */
   keys: string[];
   action: Action;
   label: string;
   group: ShortcutGroup;
+  /** How the overlay joins the keys: "/" (one or the other, the default) or "–" (a run of keys, 1–5). */
+  join?: "/" | "–";
 }
 
 /** Every shortcut, in the order the `?` overlay lists them. */
 export const SHORTCUTS: Shortcut[] = [
   { keys: ["j", "k"], action: "message.next", label: "Next / previous message", group: "Transcript" },
+  { keys: ["Shift+J", "Shift+K"], action: "range.next", label: "Extend the selected range down / up a message", group: "Transcript" },
+  { keys: ["Esc"], action: "range.clear", label: "Clear the selected range", group: "Transcript" },
   { keys: ["n", "p"], action: "event.next", label: "Next / previous auditor event or intervention", group: "Transcript" },
   { keys: ["[", "]"], action: "branch.prev", label: "Previous / next branch", group: "Transcript" },
   { keys: ["c"], action: "comment", label: "Comment on the focused message (or the selected range)", group: "Transcript" },
   { keys: ["h"], action: "highlight", label: "Highlight the selected text (else the focused message or the selected range)", group: "Transcript" },
-  { keys: ["e"], action: "sample.next", label: "Next sample in the run grid with the same health level", group: "Samples" },
-  { keys: ["/"], action: "search", label: "Focus search", group: "Go to" },
+  { keys: ["y"], action: "copy.link", label: "Copy the link to the focused message (or the selected range)", group: "Transcript" },
+  { keys: ["s"], action: "share", label: "Share the selected range, else the sample", group: "Transcript" },
+  { keys: ["1", "5"], join: "–", action: "tab.1", label: "Switch to the sample's 1st to 5th tab (Transcript, Branches, …)", group: "Samples" },
+  { keys: ["e"], action: "sample.next", label: "Next sample in the run grid with the same health level (in a health queue, the queue's next)", group: "Samples" },
+  { keys: ["Shift+E"], action: "sample.prev", label: "Previous sample in the run grid with the same health level (in a health queue, the queue's previous)", group: "Samples" },
+  { keys: ["/"], action: "search", label: "Search: the page's search box, else the project's search page", group: "Go to" },
   { keys: ["g r"], action: "go.run", label: "Go to the run", group: "Go to" },
   { keys: ["g s"], action: "go.search", label: "Go to search", group: "Go to" },
   { keys: ["g i"], action: "go.interventions", label: "Go to interventions", group: "Go to" },
@@ -44,19 +64,49 @@ export const SHORTCUTS: Shortcut[] = [
 
 /** What works on a share link's read-only pages: moving through the transcript, opening a thread that has
  * comments, and this help. Nothing that leads outside the link or writes. */
-export const SHARED_ACTIONS: ReadonlySet<Action> = new Set<Action>(["message.next", "message.prev", "event.next", "event.prev", "branch.next", "branch.prev", "comment", "help"]);
+export const SHARED_ACTIONS: ReadonlySet<Action> = new Set<Action>([
+  "message.next",
+  "message.prev",
+  "range.next",
+  "range.prev",
+  "range.clear",
+  "event.next",
+  "event.prev",
+  "branch.next",
+  "branch.prev",
+  "tab.1",
+  "tab.2",
+  "tab.3",
+  "tab.4",
+  "tab.5",
+  "comment",
+  "copy.link",
+  "help",
+]);
 
 const SINGLE: Record<string, Action> = {
   j: "message.next",
   k: "message.prev",
+  // Shift+J and Shift+K (the key a shifted letter types)
+  J: "range.next",
+  K: "range.prev",
+  Escape: "range.clear",
   n: "event.next",
   p: "event.prev",
   "[": "branch.prev",
   "]": "branch.next",
+  "1": "tab.1",
+  "2": "tab.2",
+  "3": "tab.3",
+  "4": "tab.4",
+  "5": "tab.5",
   e: "sample.next",
+  E: "sample.prev",
   "/": "search",
   c: "comment",
   h: "highlight",
+  s: "share",
+  y: "copy.link",
   "?": "help",
 };
 
@@ -145,18 +195,49 @@ export interface LevelledSample {
 }
 
 /**
- * The sample `e` opens from `currentId`: the next one in grid order with the same health level, wrapping
- * around; when the run has no health levels, simply the next sample. Null when there is none.
+ * The sample `e` opens from `currentId` (`E`: `delta` -1): the next (previous) one in grid order with the same
+ * health level, wrapping around; when the run has no health levels, simply the next (previous) sample. Null
+ * when there is none.
  */
-export function nextSameLevel(order: LevelledSample[], currentId: number): number | null {
+export function nextSameLevel(order: LevelledSample[], currentId: number, delta: 1 | -1 = 1): number | null {
   const at = order.findIndex((s) => s.id === currentId);
   if (at < 0 || order.length < 2) return null;
   const level = order[at]!.level;
   for (let i = 1; i < order.length; i += 1) {
-    const s = order[(at + i) % order.length]!;
+    const s = order[(((at + delta * i) % order.length) + order.length) % order.length]!;
     if (level === null || s.level === level) return s.id;
   }
   return null;
+}
+
+/** Where a sample sits in a triage queue (`?queue=health:<level>`): the run's samples at that level, in grid
+ * order (`ids`), the sample's place among them (`at`, -1 when it is not one of them), and the samples the
+ * triage bar's steps and `E` / `e` open (`before`, `after`). A queue has ends: no step wraps around. From a
+ * sample outside the queue, `e` opens the queue's first sample and `E` nothing. */
+export function queueSteps(order: LevelledSample[], currentId: number, level: string): { ids: number[]; at: number; before: number | null; after: number | null } {
+  const ids = order.filter((s) => s.level === level).map((s) => s.id);
+  const at = ids.indexOf(currentId);
+  return { ids, at, before: at > 0 ? ids[at - 1]! : null, after: at >= 0 ? (ids[at + 1] ?? null) : (ids[0] ?? null) };
+}
+
+/** A triage queue from a sample link's `?queue=health:<level>` (the run's health panel links them): the level,
+ * or null for no queue or one this page does not know (ignored). */
+export function healthQueue(param: string | null): "clean" | "notice" | "dirty" | null {
+  const m = /^health:(clean|notice|dirty)$/.exec(param ?? "");
+  return m ? (m[1] as "clean" | "notice" | "dirty") : null;
+}
+
+/** The range Shift+J (`delta` 1) or Shift+K (-1) makes: from the anchor to one message past the range's far
+ * end (the end away from the anchor), over the given message seqs in order. A single focused message is a
+ * range of one, anchored on itself. Null when there is no message to grow to. */
+export function growRange(seqs: number[], range: { from: number; to: number } | null, anchor: number | null, delta: 1 | -1): { from: number; to: number } | null {
+  if (!range) return null;
+  const start = anchor !== null && anchor >= range.from && anchor <= range.to ? anchor : delta > 0 ? range.from : range.to;
+  const end = start === range.from ? range.to : range.from;
+  const at = seqs.indexOf(end);
+  const next = at < 0 ? null : seqs[at + delta];
+  if (next === undefined || next === null) return null;
+  return { from: Math.min(start, next), to: Math.max(start, next) };
 }
 
 /** The event the transcript sends on `h`; the highlight dialog's `SelectionHighlighter` (pages/sample/Highlights.tsx)

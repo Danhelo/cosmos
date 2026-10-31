@@ -4,19 +4,24 @@
 .timeline {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: var(--s-12);
 }
 .timeline-head {
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
+  align-items: center;
   gap: var(--s-4) var(--s-12);
+}
+.timeline-pick {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-6);
 }
 .timeline-lane {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--r-10);
-  padding: 10px var(--s-12);
+  padding: var(--s-8) var(--s-12);
   min-width: 0;
 }
 .timeline-lane-head {
@@ -28,6 +33,20 @@
   margin-bottom: var(--s-6);
   overflow-wrap: anywhere;
 }
+/* the lane's title: the branch id (the link, mono) and its note (sans, muted), which wraps as one unit onto a
+   line of its own, clear of the rows' rN column */
+.timeline-lane-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--s-8);
+  min-width: 0;
+}
+.timeline-lane-note {
+  color: var(--fg-muted);
+  font-size: var(--text-12);
+  line-height: var(--lh-12);
+}
 .timeline-rows {
   list-style: none;
   margin: 0;
@@ -36,20 +55,28 @@
   flex-direction: column;
   gap: var(--s-2);
 }
+/* a wake's row: the chevron, its label (sans 13, identifiers in mono), the ops' count badge, the track */
 .timeline-toggle {
   display: grid;
-  grid-template-columns: 14px minmax(0, 1fr) minmax(60px, 32%);
+  grid-template-columns: 14px minmax(0, 1fr) auto minmax(60px, 30%);
   align-items: center;
   gap: var(--s-8);
   width: 100%;
+  min-height: 28px;
   background: none;
   border: 0;
-  padding: 3px var(--s-4);
+  padding: var(--s-2) var(--s-4);
   font: inherit;
+  font-size: var(--text-13);
+  line-height: var(--lh-13);
   color: var(--fg-2);
   text-align: left;
   cursor: pointer;
   border-radius: var(--r-4);
+}
+.timeline-quiet > .timeline-toggle {
+  grid-template-columns: 14px minmax(0, 1fr) minmax(60px, 30%);
+  color: var(--fg-muted);
 }
 .timeline-toggle:hover {
   background: var(--surface-2);
@@ -64,29 +91,73 @@
 }
 .timeline-busy > .timeline-toggle {
   color: var(--fg);
-  font-weight: 600;
 }
-.timeline-name {
-  font-family: var(--mono);
-  font-size: var(--text-11);
+.timeline-label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--s-8);
+  min-width: 0;
   overflow-wrap: anywhere;
 }
+.timeline-rev {
+  min-width: 28px;
+  color: var(--fg-muted);
+  font-size: var(--text-12);
+  font-variant-numeric: tabular-nums;
+}
+.timeline-who {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-4);
+}
+.timeline-who .mono,
+.timeline-ops {
+  font-size: var(--text-12);
+}
+.timeline-boundary {
+  color: var(--fg-muted);
+}
+/* the ops a wake queued that apply later: quieter than the ops recorded in it */
+.timeline-queued {
+  color: var(--fg-muted);
+}
+.timeline-queued .mono {
+  font-size: var(--text-12);
+}
+.timeline-count {
+  justify-self: end;
+}
+/* the track and each wake's marker in the outcome's colour: applied, rejected (with ×), or a quiet wake */
 .timeline-track {
   position: relative;
-  height: 8px;
+  height: 12px;
   background: var(--surface-2);
-  border-radius: var(--r-4);
+  border-radius: var(--r-full);
 }
 .timeline-bar {
   position: absolute;
   top: 0;
   bottom: 0;
-  min-width: 3px;
-  background: var(--timeline-model);
-  border-radius: var(--r-4);
+  display: grid;
+  place-items: center;
+  min-width: 12px;
+  transform: translateX(-6px);
+  background: var(--timeline-wake);
+  border-radius: var(--r-full);
 }
-.timeline-busy .timeline-bar {
-  background: var(--notice-solid);
+.timeline-bar-applied {
+  background: var(--op-applied);
+}
+.timeline-bar-rejected {
+  background: var(--op-rejected);
+}
+.timeline-bar-rejected::after {
+  content: "×";
+  color: var(--surface);
+  font-size: var(--text-11);
+  font-weight: 600;
+  line-height: 1;
 }
 .timeline-body {
   display: flex;
@@ -95,12 +166,32 @@
   margin: var(--s-4) 0 var(--s-8) 22px;
 }
 .timeline-event {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--s-6);
   padding: var(--s-2) var(--s-4);
+  color: var(--fg-2);
   overflow-wrap: anywhere;
 }
+.timeline-event-code {
+  color: var(--fg);
+  font-size: var(--text-12);
+}
+/* the kind of an event, as a dot before its line: model, tool, channel, framework */
+.timeline-event-text::before {
+  content: "";
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: var(--s-6);
+  border-radius: 50%;
+  background: var(--kind, var(--timeline-framework));
+}
 @media (max-width: 720px) {
-  .timeline-toggle {
-    grid-template-columns: 14px minmax(0, 1fr);
+  .timeline-toggle,
+  .timeline-quiet > .timeline-toggle {
+    grid-template-columns: 14px minmax(0, 1fr) auto;
   }
   .timeline-track {
     display: none;
@@ -117,7 +208,9 @@
   align-items: baseline;
   gap: var(--s-8);
   padding: 1px 0;
-  border-left: 2px solid transparent;
+}
+.timeline-flat-row > .timeline-event {
+  padding-left: 0;
 }
 .timeline-at {
   text-align: right;
@@ -125,13 +218,16 @@
   white-space: nowrap;
 }
 .timeline-kind-model {
-  border-left-color: var(--timeline-model);
+  --kind: var(--timeline-model);
 }
 .timeline-kind-tool {
-  border-left-color: var(--timeline-tool);
+  --kind: var(--timeline-tool);
 }
-.timeline-kind-info {
-  border-left-color: var(--timeline-framework);
+.timeline-kind-channel {
+  --kind: var(--timeline-channel);
+}
+.timeline-kind-framework {
+  --kind: var(--timeline-framework);
 }
 @media (max-width: 720px) {
   .timeline-flat-row {

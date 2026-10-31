@@ -70,3 +70,24 @@ export async function baselineSample(sample: Pick<SampleSummary, "id" | "scenari
   const match = run ? baselineMatch(run.samples, sample) : null;
   return match && match.id !== sample.id ? { sample: match.id, branch: null } : null;
 }
+
+/**
+ * The same scenario under the run's other conditions, for "Compare with…": one sample per condition, at the
+ * same epoch (else the condition's first), the baseline condition first, then by name.
+ */
+export function otherConditions(samples: SampleSummary[], sample: Pick<SampleSummary, "id" | "scenario" | "condition" | "epoch" | "sample_id">): SampleSummary[] {
+  const byCondition = new Map<string, SampleSummary[]>();
+  for (const s of samples) {
+    if (s.id === sample.id || s.scenario !== sample.scenario || s.condition === sample.condition) continue;
+    byCondition.set(s.condition, [...(byCondition.get(s.condition) ?? []), s]);
+  }
+  const pick = (cell: SampleSummary[]) => {
+    const same = cell.filter((s) => s.sample_id === sample.sample_id);
+    const pool = same.length ? same : cell;
+    return pool.find((s) => s.epoch === sample.epoch) ?? [...pool].sort((a, b) => a.epoch - b.epoch)[0]!;
+  };
+  const baselineFirst = (name: string) => (/baseline/i.test(name) ? 0 : 1);
+  return [...byCondition.entries()]
+    .sort(([a], [b]) => baselineFirst(a) - baselineFirst(b) || a.localeCompare(b))
+    .map(([, cell]) => pick(cell));
+}

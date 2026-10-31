@@ -1,23 +1,41 @@
-import { useState, type FormEvent } from "react";
+import { useMemo, useState, type FormEvent } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { api, type SampleDetail } from "../../api";
+import { api, type SampleDetail, type SampleSummary } from "../../api";
 import { Counts } from "../../components/Badges";
 import { Popover } from "../../components/Popover";
 import { Loading } from "../../components/States";
+import { Button, Icon, Input } from "../../components/ui";
 import { useAsync } from "../../hooks";
 import { isAudited } from "../../lib/adapters";
-import { baselineSample, parseRef, refString, sampleTitle, type CompareRef } from "../../lib/compare";
+import { baselineSample, otherConditions, parseRef, refString, sampleTitle, type CompareRef } from "../../lib/compare";
 import { plural } from "../../lib/format";
 import { otherEpochs } from "../../lib/grid";
 import { compareHref } from "../../lib/links";
+import { readRecent } from "../../lib/recent";
 import { defaultBranch } from "../../lib/tree";
 
-const COMPARE_ICON = (
-  <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" className="btn-icon">
-    <rect x="1.75" y="2.75" width="5" height="10.5" rx="1" fill="none" stroke="currentColor" strokeWidth="1.4" />
-    <rect x="9.25" y="2.75" width="5" height="10.5" rx="1" fill="none" stroke="currentColor" strokeWidth="1.4" />
-  </svg>
-);
+/** One sample to compare with: its name, then what tells it apart (an error, its branches, its ops). */
+function Choice({ to, label, sample, audited }: { to: string; label: string; sample?: SampleSummary; audited: boolean }) {
+  return (
+    <li>
+      <Link to={to}>
+        <span className="clip">{label}</span>
+        {sample ? (
+          <span className="muted small nowrap">
+            {sample.error ? <span className="chip-err">error</span> : null}
+            {sample.branches > 1 ? ` ${plural(sample.branches, "branch", "branches")}` : ""}
+            {audited ? (
+              <>
+                {" "}
+                ops <Counts {...sample.interventions} />
+              </>
+            ) : null}
+          </span>
+        ) : null}
+      </Link>
+    </li>
+  );
+}
 
 function Menu({ sample, self, close }: { sample: SampleDetail; self: CompareRef; close: () => void }) {
   const navigate = useNavigate();
@@ -26,6 +44,9 @@ function Menu({ sample, self, close }: { sample: SampleDetail; self: CompareRef;
   const [text, setText] = useState("");
   const [error, setError] = useState<string>();
   const epochs = run.data ? otherEpochs(run.data.samples, sample) : [];
+  const conditions = run.data ? otherConditions(run.data.samples, sample) : [];
+  // samples this viewer opened lately in the same project (this browser keeps them), not this one
+  const recent = useMemo(() => readRecent().filter((r) => r.id !== sample.id && (!sample.project || r.project === sample.project)).slice(0, 5), [sample.id, sample.project]);
   const audited = isAudited(sample);
   const to = (other: CompareRef) => compareHref(refString(self), refString(other));
   const submit = (event: FormEvent) => {
@@ -38,37 +59,39 @@ function Menu({ sample, self, close }: { sample: SampleDetail; self: CompareRef;
     close();
     navigate(to(other));
   };
+  const loading = !run.data && sample.run_slug && !run.error;
   return (
     <div className="compare-menu">
       <p className="compare-menu-title">
         Compare <span className="mono">{self.branch ?? "this transcript"}</span> with
       </p>
+      {run.error ? <p className="error-text small">{run.error.message}</p> : null}
+      <section aria-labelledby="compare-conditions">
+        <h3 id="compare-conditions" className="compare-menu-heading">
+          Same scenario, other conditions
+        </h3>
+        {loading ? (
+          <Loading rows={2} label="Loading the run's samples" />
+        ) : conditions.length ? (
+          <ul className="compare-choices">
+            {conditions.map((c) => (
+              <Choice key={c.id} to={to({ sample: c.id, branch: null })} label={`${c.condition} · epoch ${c.epoch}`} sample={c} audited={audited} />
+            ))}
+          </ul>
+        ) : (
+          <p className="muted small">This scenario has no other condition in the run.</p>
+        )}
+      </section>
       <section aria-labelledby="compare-epochs">
         <h3 id="compare-epochs" className="compare-menu-heading">
-          Other epochs of this cell
+          Same cell, other epochs
         </h3>
-        {run.error ? (
-          <p className="error-text small">{run.error.message}</p>
-        ) : !run.data && sample.run_slug ? (
+        {loading ? (
           <Loading rows={2} label="Loading the run's samples" />
         ) : epochs.length ? (
           <ul className="compare-choices">
             {epochs.map((e) => (
-              <li key={e.id}>
-                <Link to={to({ sample: e.id, branch: null })}>
-                  <span>epoch {e.epoch}</span>
-                  <span className="muted small">
-                    {e.error ? <span className="chip-err">error</span> : null}
-                    {e.branches > 1 ? ` ${plural(e.branches, "branch", "branches")}` : ""}
-                    {audited ? (
-                      <>
-                        {" "}
-                        ops <Counts {...e.interventions} />
-                      </>
-                    ) : null}
-                  </span>
-                </Link>
-              </li>
+              <Choice key={e.id} to={to({ sample: e.id, branch: null })} label={`epoch ${e.epoch}`} sample={e} audited={audited} />
             ))}
           </ul>
         ) : (
@@ -81,9 +104,19 @@ function Menu({ sample, self, close }: { sample: SampleDetail; self: CompareRef;
             Same cell in the baseline run
           </h3>
           <ul className="compare-choices">
-            <li>
-              <Link to={to(baseline.data)}>{sampleTitle(sample)} in the baseline</Link>
-            </li>
+            <Choice to={to(baseline.data)} label={`${sampleTitle(sample)} in the baseline`} audited={false} />
+          </ul>
+        </section>
+      ) : null}
+      {recent.length ? (
+        <section aria-labelledby="compare-recent">
+          <h3 id="compare-recent" className="compare-menu-heading">
+            Recently viewed
+          </h3>
+          <ul className="compare-choices">
+            {recent.map((r) => (
+              <Choice key={r.id} to={to({ sample: r.id, branch: null })} label={r.title} audited={false} />
+            ))}
           </ul>
         </section>
       ) : null}
@@ -92,10 +125,10 @@ function Menu({ sample, self, close }: { sample: SampleDetail; self: CompareRef;
           Any sample
         </label>
         <div className="compare-any-row">
-          <input id="compare-any" value={text} onChange={(e) => setText(e.target.value)} placeholder="Sample id or link" autoComplete="off" />
-          <button type="submit" className="btn btn-small btn-primary">
+          <Input id="compare-any" size="sm" value={text} onChange={(e) => setText(e.target.value)} placeholder="Sample id or link" autoComplete="off" />
+          <Button type="submit" size="sm" variant="primary">
             Compare
-          </button>
+          </Button>
         </div>
         {error ? (
           <p className="error-text small" role="alert">
@@ -107,7 +140,8 @@ function Menu({ sample, self, close }: { sample: SampleDetail; self: CompareRef;
   );
 }
 
-/** "Compare with…" on the sample page: other epochs of the cell, the baseline's cell, or any sample. */
+/** "Compare with…" on the sample page: the scenario under the run's other conditions (the baseline condition
+ * first), other epochs of the cell, the cell in the baseline run, samples viewed lately, or any sample. */
 export function CompareWith({ sample }: { sample: SampleDetail }) {
   const [params] = useSearchParams();
   const branch = params.get("branch") ?? defaultBranch(sample.branches) ?? null;
@@ -119,7 +153,7 @@ export function CompareWith({ sample }: { sample: SampleDetail }) {
       title="Compare this transcript with another"
       label={
         <>
-          {COMPARE_ICON}
+          <Icon name="columns" size={14} />
           {/* "Compare" on phones, where the header's actions share one row with the sample's position */}
           <span className="compare-label-long">Compare with…</span>
           <span className="compare-label-short">Compare</span>

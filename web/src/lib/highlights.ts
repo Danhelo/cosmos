@@ -2,7 +2,7 @@
 // a selected quote sits in its message, the margin marks of a transcript view, and the board's groups.
 // Pure: the transcript reads the DOM selection and passes plain values here.
 import type { Highlight, MessageKind, ProjectTag, TagColor } from "../api";
-import { messageHref } from "./links";
+import { messageHref, rangeHref } from "./links";
 
 export const MAX_QUOTE = 2000;
 export const MAX_NOTE = 4000;
@@ -147,8 +147,9 @@ export function placeLabel(h: Highlight): string {
   return `${h.scenario} / ${h.condition} / epoch ${h.epoch} · ${h.branch_key} ${seqLabel(h)}`;
 }
 
-/** The web app's link to the highlighted message. */
+/** The web app's link to the highlighted message, or to its range of messages (selected, with its band). */
 export function highlightHref(h: Highlight): string {
+  if (h.seq_to > h.seq_from) return rangeHref(h.sample_id, h.branch_key, h.kind, { from: h.seq_from, to: h.seq_to }, h.agent);
   return messageHref(h.sample_id, h.branch_key, h.kind, h.seq_from, h.agent);
 }
 

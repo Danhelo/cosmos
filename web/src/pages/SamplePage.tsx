@@ -9,14 +9,16 @@ import { ScopedLink, useAppHref, useInScope } from "../components/ScopedLink";
 import { ShareButton } from "../components/ShareButton";
 import { runShortcuts, useShortcuts } from "../components/Shortcuts";
 import { Async, Loading } from "../components/States";
-import { Badge, Icon, OverflowMenu, PageHeader, Tabs, tabId, type Crumb, type MenuEntry } from "../components/ui";
+import { Badge, buttonClass, Icon, OverflowMenu, PageHeader, Tabs, tabId, useToast, type Crumb, type MenuEntry } from "../components/ui";
 import { useAsync, useDocumentTitle, useEnterProject, useMe, usePageFacts, useReader, useShare } from "../hooks";
 import { adapterBadges, hasChannelPosts, limitLabel } from "../lib/adapters";
 import { sampleTitle } from "../lib/compare";
 import { gridOrder, levelled, sampleGrid } from "../lib/grid";
 import { flagInfo } from "../lib/health";
-import { nextSameLevel } from "../lib/keys";
+import { healthQueue, nextSameLevel, queueSteps } from "../lib/keys";
 import { projectPath } from "../lib/projects";
+import { noteRecent } from "../lib/recent";
+import { plural } from "../lib/format";
 import { breakable } from "../lib/wrap";
 import { ItemNotFound } from "./NotFound";
 import { CompareWith } from "./sample/CompareWith";
@@ -102,25 +104,51 @@ function useRunOrder(slug: string | undefined): { run: RunDetail | null; order: 
   return { run: state.data?.run ?? null, order: state.data?.order ?? [] };
 }
 
+/** A sample's link that keeps the triage queue it was opened in (`?queue=health:<level>`). */
+function sampleLink(id: number, queue: string | null): string {
+  return queue ? `/samples/${id}?${new URLSearchParams({ queue }).toString()}` : `/samples/${id}`;
+}
+
 /**
- * The sample page's shortcuts: `e` opens the next sample of the run grid with the same health level (the next
- * sample when the run has none), `g r` its run, `g s` and `g i` the run's search and interventions.
+ * The sample page's shortcuts: `e` (`E`) opens the next (previous) sample of the run grid with the same health
+ * level (the next sample when the run has none); in a health queue the queue's next (previous) sample, as the
+ * triage bar's steps do, stopping at its ends. `s` shares the selected range else the sample, `g r` its run,
+ * `g s` and `g i` the run's search and interventions.
  */
 function useSampleShortcuts(sample: SampleDetail, order: SampleSummary[], enabled: boolean) {
   const navigate = useNavigate();
+  const [params] = useSearchParams();
+  const toast = useToast();
+  const level = healthQueue(params.get("queue"));
+  const queue = level ? params.get("queue") : null;
   const run = sample.run_slug;
+  const sameLevel = async (delta: 1 | -1) => {
+    if (!run) return;
+    let samples = order;
+    if (!samples.length) {
+      const detail = await api.run(run);
+      const project = await api.project(detail.project).catch(() => null);
+      samples = gridOrder(sampleGrid(detail.samples, detail.layout, project?.settings.grid));
+    }
+    if (level) {
+      const steps = queueSteps(levelled(samples), sample.id, level);
+      const next = delta > 0 ? steps.after : steps.before;
+      if (next !== null) navigate(sampleLink(next, queue));
+      else toast(`No ${delta > 0 ? "later" : "earlier"} ${level} sample in this run`);
+      return;
+    }
+    const next = nextSameLevel(levelled(samples), sample.id, delta);
+    if (next !== null) navigate(sampleLink(next, queue));
+  };
   useShortcuts(
     {
-      "sample.next": async () => {
-        if (!run) return;
-        let samples = order;
-        if (!samples.length) {
-          const detail = await api.run(run);
-          const project = await api.project(detail.project).catch(() => null);
-          samples = gridOrder(sampleGrid(detail.samples, detail.layout, project?.settings.grid));
-        }
-        const next = nextSameLevel(levelled(samples), sample.id);
-        if (next !== null) navigate(`/samples/${next}`);
+      "sample.next": () => void sameLevel(1),
+      "sample.prev": () => void sameLevel(-1),
+      // the range bar's Share… when a range is selected (nothing while it loads: never the whole sample's
+      // instead), else the sample's Share
+      share: () => {
+        const bar = document.querySelector(".range-bar");
+        (bar ?? document.querySelector(".sample-head"))?.querySelector<HTMLButtonElement>(".share-button")?.click();
       },
       "go.run": () => navigate(run ? `/runs/${run}` : sample.project ? projectPath(sample.project) : "/"),
       ...runShortcuts(navigate, sample.project, run),
@@ -161,6 +189,73 @@ function Position({ sample, order }: { sample: SampleDetail; order: SampleSummar
   );
 }
 
+/**
+ * The triage bar of a sample opened from a health queue (`?queue=health:<level>`: the run's health panel links
+ * its samples so): where the sample sits among the run's samples at that level, in grid order, the ones before
+ * and after it (`E` and `e` too, with the same ends: `queueSteps`), and the way back to the run. An unknown
+ * queue shows nothing. In a queue it is the page's one prev/next: the header's position steps through the whole
+ * run, so it is left out. On phones it stays one row: the level, "k/M", the steps and an icon back to the run.
+ */
+function TriageBar({ sample, order }: { sample: SampleDetail; order: SampleSummary[] }) {
+  const [params] = useSearchParams();
+  const inScope = useInScope();
+  const raw = params.get("queue");
+  const level = healthQueue(raw);
+  if (!level || !raw || !order.length) return null;
+  const byId = new Map(order.map((s) => [s.id, s]));
+  const { ids, at, before, after } = queueSteps(levelled(order), sample.id, level);
+  const runPath = sample.run_slug ? `/runs/${sample.run_slug}` : null;
+  const step = (id: number | null, label: string, back: boolean, key: string) => {
+    const icon = <Icon name="chevron-right" className={back ? "icon-flip" : undefined} />;
+    const other = id === null ? undefined : byId.get(id);
+    return other ? (
+      <ScopedLink to={sampleLink(other.id, raw)} className={buttonClass({ variant: "ghost", size: "sm", iconOnly: true })} aria-label={`${label} ${level} sample: ${sampleTitle(other)}`} title={`${label} (${key}): ${sampleTitle(other)}`}>
+        {icon}
+      </ScopedLink>
+    ) : (
+      <span className="sample-step sample-step-none" aria-hidden="true">
+        {icon}
+      </span>
+    );
+  };
+  return (
+    <nav className="triage-bar" aria-label={`The run's ${level} samples`}>
+      <HealthBadge level={level} label={`${level[0]!.toUpperCase()}${level.slice(1)} queue`} />
+      <span className="triage-position">
+        {at >= 0 ? (
+          <>
+            <span className="num">{at + 1}</span>
+            <span className="triage-long"> of </span>
+            <span className="triage-short">/</span>
+            <span className="num">{ids.length}</span>
+            <span className="triage-long"> in this run</span>
+          </>
+        ) : ids.length ? (
+          <span title={`This sample is not ${level}; the queue has ${plural(ids.length, "sample")}`}>
+            <span className="triage-long">This sample is not {level}; the queue has {plural(ids.length, "sample")}</span>
+            {/* phones: "–/11", the "k/M" of a sample outside the queue */}
+            <span className="triage-short">
+              <span className="sr-only">This sample is not {level}: </span>–/<span className="num">{ids.length}</span>
+            </span>
+          </span>
+        ) : (
+          <>No {level} samples left in this run</>
+        )}
+      </span>
+      <span className="triage-steps">
+        {step(before, "Previous", true, "E")}
+        {step(after, at >= 0 ? "Next" : "First", false, "e")}
+      </span>
+      {runPath && inScope(runPath) ? (
+        <ScopedLink to={runPath} className={`${buttonClass({ variant: "ghost", size: "sm" })} triage-back`} aria-label="Back to run" title="Back to run">
+          <Icon name="arrow-up" className="triage-short" />
+          <span className="triage-long">Back to run</span>
+        </ScopedLink>
+      ) : null}
+    </nav>
+  );
+}
+
 function SampleHeader({ sample, run, order }: { sample: SampleDetail; run: RunDetail | null; order: SampleSummary[] }) {
   useEnterProject(sample.project);
   usePageFacts(sample.run_slug, sample.project);
@@ -170,14 +265,14 @@ function SampleHeader({ sample, run, order }: { sample: SampleDetail; run: RunDe
   const appHref = useAppHref();
   const [params] = useSearchParams();
   const [reproducing, setReproducing] = useState(false);
-  // what ⋯ › Copy link did, said beside the menu for a moment
-  const [copied, setCopied] = useState<"ok" | "failed" | null>(null);
-  useEffect(() => {
-    if (!copied) return;
-    const t = window.setTimeout(() => setCopied(null), 2000);
-    return () => window.clearTimeout(t);
-  }, [copied]);
+  const toast = useToast();
   useSampleShortcuts(sample, order, !share);
+  // this viewer's recently viewed samples (this browser keeps them), for Compare with… and /compare; noted
+  // again with the run's name once the run has loaded
+  const runLabel = run?.name ?? null;
+  useEffect(() => {
+    if (!share) noteRecent(sample, undefined, undefined, runLabel);
+  }, [sample, share, runLabel]);
   const projectName = share ? share.info.project.name : (me?.projects.find((p) => p.slug === sample.project)?.name ?? sample.project);
   // a shared page reaches the run only through a run link: elsewhere its bare slug would mean nothing there
   const runName = run?.name || (share ? null : sample.run_slug);
@@ -221,7 +316,7 @@ function SampleHeader({ sample, run, order }: { sample: SampleDetail; run: RunDe
       label: "Copy link",
       icon: "link",
       onSelect: () => {
-        void copyText(link()).then((ok) => setCopied(ok ? "ok" : "failed"));
+        void copyText(link()).then((ok) => toast(ok ? "Link copied" : "Couldn't copy the link"));
       },
     },
   ];
@@ -230,6 +325,7 @@ function SampleHeader({ sample, run, order }: { sample: SampleDetail; run: RunDe
   const only = sample.branches.length === 1 ? sample.branches[0]!.key : null;
   return (
     <>
+      <TriageBar sample={sample} order={order} />
       <PageHeader
         className={share ? "sample-head sample-head-shared" : "sample-head"}
         crumbs={crumbs}
@@ -262,16 +358,12 @@ function SampleHeader({ sample, run, order }: { sample: SampleDetail; run: RunDe
         ]}
         actions={
           <>
-            <Position sample={sample} order={order} />
+            {/* in a health queue the triage bar is the one prev/next (its steps keep the queue) */}
+            {!healthQueue(params.get("queue")) ? <Position sample={sample} order={order} /> : null}
             {/* a shared page reaches nothing to compare with, and has only its link to copy */}
             {!share ? <CompareWith sample={sample} /> : null}
             {!share && sample.project ? <ShareButton project={sample.project} targetType="sample" targetId={String(sample.id)} place={where} rangeOf={only ? { sampleId: sample.id, branch: only } : undefined} /> : null}
             {share ? <CopyButton text={link} label="Copy link" className="sample-copy-link" /> : null}
-            {!share ? (
-              <span className="sample-copied small" role="status">
-                {copied === "ok" ? "Link copied" : copied === "failed" ? "Couldn't copy the link" : ""}
-              </span>
-            ) : null}
           </>
         }
         overflow={!share ? <OverflowMenu items={overflow} label="More sample actions" /> : undefined}
@@ -292,6 +384,12 @@ function SampleTabs({ tab, sample, oneBranch }: { tab: Tab; sample: SampleDetail
       return next;
     });
   const items = tabsOf(sample, oneBranch).map((t) => ({ id: t.id, label: t.label, count: t.id === "branches" ? sample.branches.length : undefined }));
+  // 1–5: the sample's tabs in their order (the ones this sample has)
+  const nth = (n: number) => () => {
+    const item = items[n - 1];
+    if (item && items.length > 1) select(item.id);
+  };
+  useShortcuts({ "tab.1": nth(1), "tab.2": nth(2), "tab.3": nth(3), "tab.4": nth(4), "tab.5": nth(5) });
   // one view (a plain Inspect sample, a branch link): no row of one tab that switches nothing
   if (items.length < 2) return null;
   return <Tabs items={items} value={tab} onChange={select} label="Sample views" panelId={PANELS} className="sample-tabs" />;

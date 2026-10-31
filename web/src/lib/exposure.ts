@@ -45,7 +45,7 @@ function record(value: unknown): Record<string, unknown> {
 }
 
 /** The texts of the `channel_post` calls of a generation op (in its replacement, else its payload). */
-function postedTexts(op: Intervention): string[] {
+export function postedTexts(op: Pick<Intervention, "replacement" | "payload">): string[] {
   const texts: string[] = [];
   for (const source of [op.replacement, op.payload]) {
     if (typeof source === "string") texts.push(source);

@@ -43,6 +43,17 @@
   align-items: flex-end;
   gap: var(--s-8) var(--s-16);
 }
+/* the range bar's Share…: the range it shares, read-only, label over value as the dialog's fields */
+.share-range-fixed {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--s-4);
+  padding: var(--s-8) var(--s-12);
+  background: var(--surface-2);
+  /* a hairline edge: in dark mode --surface-2 is the dialog's own colour, and the box would vanish */
+  border: 1px solid var(--border);
+  border-radius: var(--r-6);
+}
 .share-range-bounds {
   display: inline-flex;
   flex-wrap: wrap;
@@ -125,27 +136,32 @@
   font-weight: 600;
   color: var(--fg-2);
 }
+/* a shared page's info Callout: at the top of the page, in the page's width; who shared it and until when on
+   the left, what it shows on the right (under it on phones) */
+.shared-banner-wrap {
+  max-width: var(--w-wide);
+  margin: 0 auto;
+  padding: var(--s-16) var(--s-20) 0;
+}
+.shared-banner-wrap + .page {
+  padding-top: var(--s-12);
+}
 .shared-banner {
+  margin: 0;
+}
+.shared-banner .callout-body {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
-  gap: var(--s-4) 10px;
-  padding: 7px var(--s-16);
-  font-size: var(--text-13);
-  background: var(--accent-soft);
-  border-bottom: 1px solid var(--border);
+  align-items: baseline;
+  gap: var(--s-4) var(--s-12);
 }
-.shared-icon {
-  flex: none;
-  color: var(--accent-fg);
-}
-/* next to the icon, wrapping inside itself on phones (instead of leaving the icon alone on a line) */
 .shared-text {
-  flex: 1 1 0;
+  flex: 1 1 auto;
   min-width: 0;
 }
 .shared-scope {
   margin-left: auto;
+  color: var(--fg-2);
   font-size: var(--text-12);
 }
 .shared-gone {
@@ -164,7 +180,10 @@
     border-radius: var(--r-10) var(--r-10) 0 0;
   }
   .share-dialog-body {
-    padding-bottom: calc(16px + env(safe-area-inset-bottom));
+    padding-bottom: calc(var(--s-16) + env(safe-area-inset-bottom));
+  }
+  .shared-banner-wrap {
+    padding: var(--s-12) var(--s-16) 0;
   }
   .shared-scope {
     margin-left: 0;

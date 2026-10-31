@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { SharedInfo } from "../api";
-import { defaultExpiry, expiryChoices, expiryText, inShareScope, landingPath, rangeTargetId, shareButtonMode, sharedToken, shareTargetLabel, shareTitle, targetPath } from "./share";
+import { defaultExpiry, expiryChoices, expiryText, inShareScope, landingPath, rangeTargetId, shareButtonMode, sharedToken, sharedWhat, shareTargetLabel, shareTitle, targetPath } from "./share";
 
 const TOKEN = "css_abcd1234_0123456789abcdefghijklmnopqrstuv";
 
@@ -161,5 +161,16 @@ describe("shareButtonMode", () => {
     expect(shareButtonMode(undefined, on, false)).toBeNull();
     expect(shareButtonMode("admin", on, true)).toBeNull();
     expect(shareButtonMode("admin", off, true)).toBeNull();
+  });
+});
+
+describe("sharedWhat", () => {
+  it("names what the link shows by kind, never by a database id", () => {
+    expect(sharedWhat({ target_type: "run", branch: null, range: null })).toBe("This run, its samples and their transcripts");
+    expect(sharedWhat({ target_type: "sample", branch: null, range: null })).toBe("This sample, all its branches");
+    expect(sharedWhat({ target_type: "branch", branch: "branch-1", range: null })).toBe("Branch branch-1 of this sample");
+    expect(sharedWhat({ target_type: "range", branch: "branch-1", range: { from: 3, to: 6 } })).toBe("Messages #3–#6 on branch-1");
+    expect(sharedWhat({ target_type: "range", branch: "branch-0", range: { from: 4, to: 4 } })).toBe("Message #4 on branch-0");
+    for (const t of ["run", "sample", "branch", "range"] as const) expect(sharedWhat({ target_type: t, branch: "b", range: { from: 1, to: 2 } })).not.toMatch(/\d{3}/);
   });
 });

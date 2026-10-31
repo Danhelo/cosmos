@@ -2,11 +2,11 @@
 @layer pages {
 .comments {
   list-style: none;
-  margin: 0 0 10px;
+  margin: 0 0 var(--s-12);
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: var(--s-12);
 }
 /* one line in a 320px rail too, and in a reply indented inside it: an agent's handle, an app's "via" chip
    and "edited" give way first (cut with an ellipsis), then the name, down to a few letters; the time and
@@ -50,7 +50,7 @@
   margin-left: auto;
 }
 .comment-body {
-  margin: 3px 0 0;
+  margin: var(--s-4) 0 0;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -67,7 +67,7 @@
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--r-6);
-  padding: var(--s-8) 10px 10px;
+  padding: var(--s-8) var(--s-12) var(--s-12);
   display: flex;
   flex-direction: column;
   gap: var(--s-8);
@@ -185,7 +185,7 @@
    auditor's violet, which means only "the auditor wrote this" */
 .comment-agent {
   border-left: 2px solid var(--border-strong);
-  padding-left: 10px;
+  padding-left: var(--s-12);
 }
 /* an agent's model and owner, and what a reply answers (and the "via" badge, there instead of the head) */
 .comment-meta {
@@ -197,7 +197,7 @@
 .mention-chip {
   background: var(--accent-soft);
   color: var(--accent-fg);
-  padding: 0 3px;
+  padding: 0 var(--s-4);
   border-radius: var(--r-4);
   font-weight: 500;
   white-space: nowrap;
@@ -211,16 +211,16 @@
 /* what became of the agents a comment mentioned */
 .mention-states {
   list-style: none;
-  margin: 5px 0 0;
+  margin: var(--s-4) 0 0;
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: var(--s-4);
 }
 .mention-state {
   display: flex;
   align-items: baseline;
-  gap: 7px;
+  gap: var(--s-6);
   font-size: var(--text-12);
   color: var(--fg-2);
   min-width: 0;
@@ -242,26 +242,9 @@
 .mention-state-muted {
   color: var(--fg-muted);
 }
-.spinner {
-  display: inline-block;
-  flex: none;
-  width: 11px;
-  height: 11px;
-  border: 1.5px solid var(--border-strong);
-  border-top-color: var(--accent);
-  border-radius: 50%;
-  animation: spin 0.8s linear infinite;
+/* the kit's spinner (ui/icon.css), centred on the line like the state marks */
+.mention-state .spinner {
   align-self: center;
-}
-@keyframes spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .spinner {
-    animation-duration: 2.4s;
-  }
 }
 .state-mark {
   display: inline-block;
@@ -303,7 +286,7 @@
   display: flex;
   align-items: center;
   gap: var(--s-8);
-  padding: 5px var(--s-8);
+  padding: var(--s-6) var(--s-8);
   border-radius: var(--r-4);
   cursor: pointer;
   min-width: 0;

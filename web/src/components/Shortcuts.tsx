@@ -8,6 +8,10 @@ import { Dialog } from "./ui";
 /** The window event `openShortcutHelp` sends; the ShortcutsProvider opens the `?` overlay on it. */
 const HELP_EVENT = "cosmos:shortcut-help";
 
+/** What takes Esc before the selected range does: the kit's popovers and menus (Compare with…, ⋯, the toolbar's
+ * Options, the header's menus) and the bell's panel. */
+const ESC_OWNERS = "details.popover, details.bell, [role='menu'], [role='listbox']";
+
 /** Opens the `?` overlay from anywhere (the header's Help menu), outside the shortcuts' React tree. */
 export function openShortcutHelp(): void {
   window.dispatchEvent(new Event(HELP_EVENT));
@@ -94,8 +98,10 @@ export function ShortcutsProvider({ children, shared = false }: { children: Reac
     ? { help: () => setHelpOpen((open) => !open) }
     : {
         help: () => setHelpOpen((open) => !open),
+        // the page's or the header's search box; where there is none (an account or admin page, a narrow
+        // header's collapsed search), the project's search page, as `g s`
         search: () => {
-          focusSearch();
+          if (!focusSearch() && slug) navigate(projectPath(slug, "/search"));
         },
         "go.run": () => navigate(slug ? projectPath(slug) : "/"),
         "go.search": () => navigate(slug ? projectPath(slug, "/search") : "/"),
@@ -114,6 +120,10 @@ export function ShortcutsProvider({ children, shared = false }: { children: Reac
       if (event.defaultPrevented || isTyping(event.target as FocusTarget | null)) return;
       const action = read(event, event.timeStamp || Date.now());
       if (!action || (sharedRef.current && !SHARED_ACTIONS.has(action))) return;
+      // Esc belongs to what has focus first: a menu or a popover (its button or its panel) closes on it, and the
+      // selected range stays. Only popovers: a disclosure (a rail block, the JSON tree) has no Esc of its own.
+      // The popover may already be closed here (its own Esc listener runs first), so `[open]` is not asked.
+      if (action === "range.clear" && (event.target as Element | null)?.closest?.(ESC_OWNERS)) return;
       // An open dialog (the comment sheet, this overlay) owns the keyboard; `?` still closes the overlay.
       if (document.querySelector("dialog[open]")) {
         if (action === "help" && helpRef.current) {
@@ -142,16 +152,31 @@ export function ShortcutsProvider({ children, shared = false }: { children: Reac
 
 const GROUPS: ShortcutGroup[] = ["Transcript", "Samples", "Go to", "Help"];
 
-function Keys({ keys }: { keys: string[] }) {
+/** One key, or a chord (`Shift+J`: two keys with a plus between them). */
+function Key({ name }: { name: string }) {
+  const parts = name.length > 1 && name.includes("+") ? name.split("+") : [name];
+  return (
+    <>
+      {parts.map((part, i) => (
+        <Fragment key={part}>
+          {i ? <span className="keys-plus">+</span> : null}
+          <kbd>{part}</kbd>
+        </Fragment>
+      ))}
+    </>
+  );
+}
+
+function Keys({ keys, join = "/" }: { keys: string[]; join?: "/" | "–" }) {
   return (
     <span className="keys">
       {keys.map((k, i) => (
         <Fragment key={k}>
-          {i ? <span className="keys-sep">/</span> : null}
+          {i ? <span className="keys-sep">{join}</span> : null}
           {k.split(" ").map((part, j) => (
             <Fragment key={part}>
               {j ? <span className="keys-then">then</span> : null}
-              <kbd>{part}</kbd>
+              <Key name={part} />
             </Fragment>
           ))}
         </Fragment>
@@ -174,7 +199,7 @@ function ShortcutHelp({ open, shared, onClose }: { open: boolean; shared: boolea
                 {shown.filter((s) => s.group === group).map((s) => (
                   <div key={s.action} className="keys-row">
                     <dt>
-                      <Keys keys={s.keys} />
+                      <Keys keys={s.keys} join={s.join} />
                     </dt>
                     <dd>{s.label}</dd>
                   </div>
