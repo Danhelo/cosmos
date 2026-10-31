@@ -407,9 +407,10 @@
   line-clamp: 2;
   overflow: hidden;
 }
+/* a ghost sm button whose label lines up with the text above it: back by its padding and its border */
 .msg-more {
   margin-top: var(--s-2);
-  margin-left: calc(-1 * var(--s-6));
+  margin-left: calc(-1 * (var(--s-8) + 1px));
 }
 .msg-repeat,
 .msg-prov-toggle {
@@ -452,6 +453,10 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+/* who wrote the message and when never truncates: only the list of ops gives way on a narrow card */
+.msg-prov-text {
+  flex: none;
 }
 .msg-prov-ops {
   color: var(--fg-muted);
@@ -641,10 +646,9 @@
   flex-direction: column;
   gap: var(--s-2);
 }
+/* "seat" is a label: the kit's neutral outline badge (accent is for links and selection) */
 .seat-badge {
   margin-left: var(--s-6);
-  background: var(--accent-soft);
-  color: var(--accent-fg);
 }
 @media (max-width: 720px) {
   .event,

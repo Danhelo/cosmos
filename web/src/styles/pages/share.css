@@ -50,6 +50,8 @@
   gap: var(--s-4);
   padding: var(--s-8) var(--s-12);
   background: var(--surface-2);
+  /* a hairline edge: in dark mode --surface-2 is the dialog's own colour, and the box would vanish */
+  border: 1px solid var(--border);
   border-radius: var(--r-6);
 }
 .share-range-bounds {

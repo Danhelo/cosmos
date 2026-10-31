@@ -1,11 +1,12 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { Fragment, useEffect, useMemo, useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { api, type RunSummary, type SampleSummary } from "../api";
+import { api, type BranchSummary, type RunSummary, type SampleSummary } from "../api";
 import { Button, DisclosureIcon, Field, Input, Select } from "../components/ui";
 import { useAsync } from "../hooks";
 import { parseRef, refString, type CompareRef } from "../lib/compare";
 import { compareHref } from "../lib/links";
 import { readRecent, type RecentSample } from "../lib/recent";
+import { defaultBranch } from "../lib/tree";
 
 /** One side being picked: a run, one of its samples (a cell and an epoch) and, with several, a branch. */
 interface SidePick {
@@ -29,6 +30,13 @@ function cells(samples: SampleSummary[]): string[] {
   return [...seen.values()]
     .sort((a, b) => a.scenario.localeCompare(b.scenario) || baselineFirst(a) - baselineFirst(b) || a.condition.localeCompare(b.condition))
     .map(cellOf);
+}
+
+/** The branch option a side starts on: the one the sample opens on, named as researchers know it. */
+function openingBranch(branches: Pick<BranchSummary, "key" | "index" | "status">[]): string {
+  const key = defaultBranch(branches);
+  const adopted = branches.some((b) => b.key === key && b.status === "completed");
+  return `${adopted ? "Adopted" : "Newest"} branch (${key ?? "default"})`;
 }
 
 const byEpoch = (a: SampleSummary, b: SampleSummary) => a.epoch - b.epoch || a.sample_id.localeCompare(b.sample_id);
@@ -101,7 +109,7 @@ function SidePicker({ label, pick, onChange, runs }: { label: "A" | "B"; pick: S
         <Field label="Branch">
           {(id) => (
             <Select id={id} value={pick.branch ?? ""} disabled={!detail.data} onChange={(e) => onChange({ ...pick, branch: e.target.value || null })}>
-              <option value="">{detail.data ? "The one it opens on" : picked ? "branch-0 (its only one)" : "—"}</option>
+              <option value="">{detail.data ? openingBranch(detail.data.branches) : picked ? "branch-0 (its only one)" : "—"}</option>
               {(detail.data?.branches ?? []).map((b) => (
                 <option key={b.key} value={b.key}>
                   {b.key} · {b.status ?? "running"}
@@ -172,9 +180,24 @@ function Recent({ items, onUse }: { items: RecentSample[]; onUse: (side: "a" | "
           {items.map((r) => (
             <li key={r.id}>
               <Link to={`/samples/${r.id}`} className="compare-recent-name mono">
-                {r.title}
+                {/* wraps only between the parts: "epoch 1" stays whole */}
+                {r.title.split(" / ").map((part, i) => (
+                  <Fragment key={i}>
+                    {i ? " / " : null}
+                    <span className="nowrap">{part}</span>
+                  </Fragment>
+                ))}
               </Link>
-              {r.run ? <span className="small muted mono clip">{r.run}</span> : <span />}
+              {/* the run by its name (its slug in the tooltip); an entry kept before names were kept has its slug */}
+              {r.runName ? (
+                <span className="small muted clip compare-recent-run" title={r.run ? `Run ${r.run}` : undefined}>
+                  {r.runName}
+                </span>
+              ) : r.run ? (
+                <span className="small muted mono clip compare-recent-run">{r.run}</span>
+              ) : (
+                <span />
+              )}
               <span className="compare-recent-use">
                 <Button size="sm" variant="ghost" onClick={() => onUse("a", r)} aria-label={`Use ${r.title} as A`}>
                   As A
@@ -194,12 +217,13 @@ function Recent({ items, onUse }: { items: RecentSample[]; onUse: (side: "a" | "
 }
 
 /**
- * The empty Compare transcripts page: pick each side from the project's latest runs (run › cell › epoch and
- * branch), or from the samples viewed lately; paste two links or ids as the other way in.
+ * The empty Compare transcripts page: pick each side from the latest runs (of the project, when the page has
+ * one; else of every project the viewer opens) as run › cell › epoch and branch, or from the samples viewed
+ * lately; paste two links or ids as the other way in.
  */
-export function ComparePick({ project, a, b, problem }: { project: string | undefined; a: string; b: string; problem?: string }) {
+export function ComparePick({ project, projectName, a, b, problem }: { project: string | undefined; projectName?: string | null; a: string; b: string; problem?: string }) {
   const navigate = useNavigate();
-  const runs = useAsync(() => (project ? api.runs({ project, status: "ready", limit: RUNS }) : Promise.resolve(null)), [project]);
+  const runs = useAsync(() => api.runs({ ...(project ? { project } : {}), status: "ready", limit: RUNS }), [project]);
   const [sides, setSides] = useState<{ a: SidePick; b: SidePick }>({ a: EMPTY, b: EMPTY });
   const recent = useMemo(() => readRecent().filter((r) => !project || r.project === project), [project]);
   // a side given in the link (one that parses) starts picked
@@ -228,7 +252,10 @@ export function ComparePick({ project, a, b, problem }: { project: string | unde
   return (
     <div className="compare-start">
       <form className="panel compare-pick" onSubmit={submit} aria-label="Pick two transcripts">
-        <p className="small muted compare-pick-intro">Pick two transcripts from this project&apos;s latest runs: epochs of a cell, conditions of a scenario, or one run against another.</p>
+        <p className="small muted compare-pick-intro">
+          {/* the scope by name: the header's switcher reads "All projects" on this page */}
+          Pick two transcripts from the latest runs {project ? <>of {projectName || project}</> : <>of your projects</>}: epochs of a cell, conditions of a scenario, or one run against another.
+        </p>
         {runs.error ? (
           <p className="error-text small" role="alert">
             {runs.error.message}

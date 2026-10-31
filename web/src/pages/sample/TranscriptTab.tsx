@@ -16,7 +16,7 @@ import { Empty, ErrorBox, Loading } from "../../components/States";
 import { Button, FilterChip, Icon, Kbd, Popover, Segmented, Sheet, useToast, type SegmentedOption } from "../../components/ui";
 import { useAsync, useMediaQuery, useReader, useShare } from "../../hooks";
 import { hasChannelPosts, isAudited, pickView, transcriptViews, type TranscriptView } from "../../lib/adapters";
-import { authorHues, parseAuthor, rosterHues } from "../../lib/authors";
+import { authorMarks, parseAuthor, rosterMarks, type AgentMark } from "../../lib/authors";
 import { branchThreads, threadCount, type Thread } from "../../lib/comments";
 import { rollbackRevision, targetMessageId } from "../../lib/events";
 import { plural } from "../../lib/format";
@@ -70,13 +70,13 @@ interface ListProps {
   /** Highlighted quotes in a message's text, and its margin mark. */
   marksFor?: (message: Message) => QuoteMark[] | undefined;
   marginFor?: (message: Message) => ReactNode;
-  /** The author's agent hue (multi-agent samples only). */
-  hueFor?: (author: string) => number | null;
+  /** The author's agent mark (multi-agent samples only). */
+  markFor?: (author: string) => AgentMark | null;
   /** Prompts that repeat an earlier one: seq -> the earlier seq. */
   repeats?: Map<number, number>;
 }
 
-function VirtualTranscript({ items, highlightSeq, range, cursor, scrollKey, focusSeq, onFocused, permalink, onAnchor, seat, opContext, noteFor, actionsFor, inShared, shared, marksFor, marginFor, hueFor, repeats }: ListProps) {
+function VirtualTranscript({ items, highlightSeq, range, cursor, scrollKey, focusSeq, onFocused, permalink, onAnchor, seat, opContext, noteFor, actionsFor, inShared, shared, marksFor, marginFor, markFor, repeats }: ListProps) {
   const listRef = useRef<HTMLDivElement>(null);
   const [margin, setMargin] = useState(0);
   useLayoutEffect(() => {
@@ -187,7 +187,7 @@ function VirtualTranscript({ items, highlightSeq, range, cursor, scrollKey, focu
                 actions={actionsFor(item.message)}
                 marks={marksFor?.(item.message)}
                 margin={marginFor?.(item.message)}
-                hue={hueFor?.(item.message.author)}
+                mark={markFor?.(item.message.author)}
                 provenance={item.provenance}
                 seat={seat}
                 repeatOf={repeats?.get(item.message.seq)}
@@ -269,7 +269,7 @@ function ViewPicker({ modes, value, narrow, onChange }: { modes: ViewMode[]; val
 
 /** Whose conversation the One agent view shows: a chip per agent (its status dot, a star on the answer), or a
  * select above seven agents. */
-function AgentChips({ views, current, onPick, hueOf }: { views: TranscriptView[]; current: TranscriptView | null; onPick: (view: TranscriptView) => void; hueOf: (name: string | null) => number | null }) {
+function AgentChips({ views, current, onPick, markOf }: { views: TranscriptView[]; current: TranscriptView | null; onPick: (view: TranscriptView) => void; markOf: (name: string | null) => AgentMark | null }) {
   const agents = views.filter((v) => v.kind === "agent");
   if (agents.length > MAX_PILLS) {
     return (
@@ -296,7 +296,7 @@ function AgentChips({ views, current, onPick, hueOf }: { views: TranscriptView[]
       </span>
       {agents.map((v) => (
         <FilterChip key={v.id} active={current?.id === v.id} className="agent-pill" onClick={() => onPick(v)} title={`${v.label}'s own conversation${v.status ? ` (${v.status})` : ""}`}>
-          <AgentDot name={v.label} hue={hueOf(v.agent)} />
+          <AgentDot mark={markOf(v.agent)} />
           <span className="mono">{v.label}</span>
           <StatusDot status={v.status} />
           <AnswerMark view={v} />
@@ -432,8 +432,8 @@ export function TranscriptTab({ sample }: { sample: SampleDetail }) {
   }, [messages, events, ownOps, showEvents, showReplayed]);
   const repeats = useMemo(() => repeatedPrompts(messages?.items ?? []), [messages]);
   // Agent hues where several agents talk (roster order); the auditor and the harness have none.
-  const hueFor = useMemo(() => authorHues(sample.agents), [sample.agents]);
-  const hueOf = useMemo(() => rosterHues(sample.agents), [sample.agents]);
+  const markFor = useMemo(() => authorMarks(sample.agents), [sample.agents]);
+  const markOf = useMemo(() => rosterMarks(sample.agents), [sample.agents]);
 
   // `#msg-12` focuses message 12; `#msg-12-18` selects messages 12 to 18 (and scrolls to 12).
   const range = useMemo(() => parseRangeHash(location.hash), [location.hash]);
@@ -860,7 +860,7 @@ export function TranscriptTab({ sample }: { sample: SampleDetail }) {
             onChanged={highlights.reload}
             quoteBy={(h) => {
               const m = bySeq.get(h.seq_from);
-              return m ? { author: m.author, hue: hueFor(m.author) } : undefined;
+              return m ? { author: m.author, mark: markFor(m.author) } : undefined;
             }}
           />
         ) : null}
@@ -997,7 +997,7 @@ export function TranscriptTab({ sample }: { sample: SampleDetail }) {
           {!wide && !narrow ? <RailButtons notes={notesCount} onOpen={showRail} dock={false} /> : null}
         </div>
         {narrow ? <HealthBanner sample={sample} onOpen={showRail} /> : null}
-        {kind === "agent" && views.length ? <AgentChips views={views} current={currentView} onPick={pickAgentView} hueOf={hueOf} /> : null}
+        {kind === "agent" && views.length ? <AgentChips views={views} current={currentView} onPick={pickAgentView} markOf={markOf} /> : null}
         {branch && strip ? (
           <div className="branch-strip">
             {narrow && sample.branches.length > 1 ? <BranchStatus status={branch.status} /> : null}
@@ -1090,7 +1090,7 @@ export function TranscriptTab({ sample }: { sample: SampleDetail }) {
               shared={sharedRange}
               marksFor={marksFor}
               marginFor={marginFor}
-              hueFor={hueFor}
+              markFor={markFor}
               repeats={repeats}
             />
             {writes ? <SelectionHighlighter root={transcriptRef} contentOf={contentOf} onHighlight={highlightSelection} onRequest={highlightRequested} /> : null}

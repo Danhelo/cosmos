@@ -33,6 +33,20 @@
   margin-bottom: var(--s-6);
   overflow-wrap: anywhere;
 }
+/* the lane's title: the branch id (the link, mono) and its note (sans, muted), which wraps as one unit onto a
+   line of its own, clear of the rows' rN column */
+.timeline-lane-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--s-8);
+  min-width: 0;
+}
+.timeline-lane-note {
+  color: var(--fg-muted);
+  font-size: var(--text-12);
+  line-height: var(--lh-12);
+}
 .timeline-rows {
   list-style: none;
   margin: 0;
@@ -103,6 +117,13 @@
 }
 .timeline-boundary {
   color: var(--fg-muted);
+}
+/* the ops a wake queued that apply later: quieter than the ops recorded in it */
+.timeline-queued {
+  color: var(--fg-muted);
+}
+.timeline-queued .mono {
+  font-size: var(--text-12);
 }
 .timeline-count {
   justify-self: end;

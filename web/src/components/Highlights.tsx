@@ -5,6 +5,7 @@ import { Fragment, useEffect, useId, useRef, useState, type FormEvent, type Keyb
 import { Link } from "react-router-dom";
 import { api, type Highlight, type HighlightCreate, type ProjectTag, type TagColor } from "../api";
 import { useAsync, useMe } from "../hooks";
+import type { AgentMark } from "../lib/authors";
 import { formatDate, timeAgo } from "../lib/format";
 import { highlightHref, MAX_NOTE, MAX_TAGS, normalizeTag, placeLabel, seqLabel, tagColor, tagSuggestions } from "../lib/highlights";
 import { hasRole, roleIn } from "../lib/projects";
@@ -156,8 +157,8 @@ export function TagInput({ value, onChange, vocabulary, id }: { value: string[];
         {suggestions.map((t, i) => (
           <li key={t.tag} id={`${listId}-${i}`} role="option" aria-selected={i === active}>
             <button type="button" tabIndex={-1} className={i === active ? "active" : ""} onMouseDown={(e) => e.preventDefault()} onClick={() => add(t.tag)} title={t.description || undefined}>
-              <TagChip tag={t.tag} color={t.color} />
-              {t.count ? <span className="muted small">{t.count}</span> : null}
+              {/* the count inside its chip, so each number reads with its own tag */}
+              <TagChip tag={t.tag} color={t.color} count={t.count || undefined} title={t.count ? `${t.tag}: used ${t.count} ${t.count === 1 ? "time" : "times"}` : undefined} />
             </button>
           </li>
         ))}
@@ -181,7 +182,7 @@ export interface HighlightCardProps {
   /** Extra line under the quote (e.g. where the board card comes from). */
   context?: ReactNode;
   /** Who wrote the quoted message (the transcript knows it; the board's API rows do not say). */
-  quoteBy?: { author: string; hue?: number | null };
+  quoteBy?: { author: string; mark?: AgentMark | null };
   /** The board's tag group the card is shown in: its other tags read "also under …". */
   groupTag?: string;
 }
@@ -219,7 +220,7 @@ export function HighlightCard({ item, vocabulary, onOpen, onEdit, onChanged, com
       <div className="hl-quote-box">
         {quoteBy ? (
           <div className="hl-quote-by">
-            <AuthorChip author={quoteBy.author} hue={quoteBy.hue} />
+            <AuthorChip author={quoteBy.author} mark={quoteBy.mark} />
           </div>
         ) : null}
         <blockquote className="hl-quote">{item.quote || <span className="muted">(no quote)</span>}</blockquote>
@@ -261,8 +262,13 @@ export function HighlightCard({ item, vocabulary, onOpen, onEdit, onChanged, com
             {item.branch_key} {item.seq_to !== item.seq_from ? `#${item.seq_from}–${item.seq_to}` : `#${item.seq_from}`}
           </a>
         ) : (
+          // the cell, then the branch and its messages as one unit: a narrow card wraps between the two, never
+          // leaving "#2–3" alone on a line away from its branch
           <span className="mono small muted hl-where">
-            {item.scenario} / {item.condition} / epoch {item.epoch} · {item.branch_key} <span className="nowrap">{seqLabel(item)}</span>
+            {item.scenario} / {item.condition} / epoch {item.epoch} ·{" "}
+            <span className="nowrap">
+              {item.branch_key} {seqLabel(item)}
+            </span>
           </span>
         )}
       </footer>

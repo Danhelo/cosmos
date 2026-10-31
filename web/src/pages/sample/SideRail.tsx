@@ -6,9 +6,9 @@ import type { Message, SampleDetail } from "../../api";
 import { AgentDot } from "../../components/AgentDot";
 import { AuthorLegend } from "../../components/AuthorLegend";
 import { Counts } from "../../components/Badges";
-import { DisclosureIcon, Tabs, tabId } from "../../components/ui";
+import { Badge, DisclosureIcon, Tabs, tabId } from "../../components/ui";
 import { adapterBadges, statusTone } from "../../lib/adapters";
-import { rosterHues } from "../../lib/authors";
+import { rosterMarks } from "../../lib/authors";
 import { pretty } from "../../lib/format";
 import { scoreEntries } from "../../lib/outcome";
 import { HealthBlock } from "./HealthBlock";
@@ -83,7 +83,7 @@ function ScoresBlock({ sample }: { sample: SampleDetail }) {
 function AgentsBlock({ sample, seat, onAgent }: { sample: SampleDetail; seat: string | null; onAgent?: (name: string) => void }) {
   // a plain Inspect sample has no roster: no block rather than an empty one
   if (!sample.agents.length && !seat) return null;
-  const hueOf = rosterHues(sample.agents);
+  const markOf = rosterMarks(sample.agents);
   const output = sample.agents.find((a) => a.is_answer);
   return (
     <details open className="side-block">
@@ -95,7 +95,7 @@ function AgentsBlock({ sample, seat, onAgent }: { sample: SampleDetail; seat: st
         {sample.agents.map((a) => (
           <li key={a.name}>
             <span className="agent-line">
-              <AgentDot name={a.name} hue={hueOf(a.name)} />
+              <AgentDot mark={markOf(a.name)} />
               <StatusDot status={a.status ?? null} />
               {onAgent ? (
                 <button type="button" className="link-button" onClick={() => onAgent(a.name)} title={`Open ${a.name}'s own conversation`}>
@@ -110,9 +110,9 @@ function AgentsBlock({ sample, seat, onAgent }: { sample: SampleDetail; seat: st
                 </span>
               ) : null}
               {a.name === seat ? (
-                <span className="seat-note" title="the auditor holds this agent's seat; ops on other agents are off-seat">
+                <Badge variant="outline" size="sm" className="seat-note" title="the auditor holds this agent's seat; ops on other agents are off-seat">
                   seat
-                </span>
+                </Badge>
               ) : null}
               {a.role && a.role !== "seat" && a.role !== "member" ? <span className="muted small"> · {a.role}</span> : null}
             </span>

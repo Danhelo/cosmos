@@ -144,7 +144,8 @@ function Groups({ items, by, vocabulary, onEdit, onChanged }: { items: Highlight
                   context={
                     by === "run" ? undefined : (
                       <p className="hl-context small muted">
-                        <Link to={`/runs/${h.run_slug}`} className="mono">
+                        {/* metadata, quieter than the note and tags the board is for: muted until hovered */}
+                        <Link to={`/runs/${h.run_slug}`} className="hl-run" title={`Run ${h.run_slug}`}>
                           {h.run_name || h.run_slug}
                         </Link>
                       </p>

@@ -85,7 +85,7 @@
   list-style: none;
   display: flex;
   flex-wrap: wrap;
-  gap: var(--s-4);
+  gap: var(--s-4) var(--s-6);
   margin: var(--s-6) 0 0;
   padding: 0;
 }
@@ -96,7 +96,7 @@
   display: inline-flex;
   align-items: center;
   gap: var(--s-4);
-  padding: 1px var(--s-6) 1px 1px;
+  padding: 1px;
   border: 1px dashed transparent;
   border-radius: var(--r-full);
   background: none;
@@ -259,6 +259,16 @@ mark.hl-mark {
 }
 .hl-context {
   margin: calc(var(--s-2) * -1) 0 0;
+}
+/* the card's run: metadata in the muted text colour, the link colour only on hover or focus */
+.hl-context .hl-run {
+  color: var(--fg-muted);
+  text-decoration: none;
+}
+.hl-context .hl-run:hover,
+.hl-context .hl-run:focus-visible {
+  color: var(--accent-fg);
+  text-decoration: underline;
 }
 .hl-foot {
   display: flex;

@@ -2,13 +2,13 @@ import { useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { api, type CompareResult, type CompareSide, type Intervention, type MessageKind, type SampleDetail } from "../api";
 import { BranchStatusBadge } from "../components/Badges";
-import { DiffRowView, type HueOf, type OpenLink } from "../components/DiffRows";
+import { DiffRowView, type MarkOf, type OpenLink } from "../components/DiffRows";
 import { InterventionCard } from "../components/EventCards";
 import { Async, Empty, ErrorBox, Loading } from "../components/States";
 import { Button, DisclosureIcon, PageHeader, Segmented, Select, type Crumb } from "../components/ui";
 import { useAsync, useCurrentProject, useDocumentTitle, useEnterProject, useMe } from "../hooks";
 import { hasChannelPosts } from "../lib/adapters";
-import { authorHues } from "../lib/authors";
+import { authorMarks } from "../lib/authors";
 import { defaultKind, parseRef, refString, sampleTitle } from "../lib/compare";
 import { splitAtFork, summarize } from "../lib/diff";
 import { plural } from "../lib/format";
@@ -98,8 +98,8 @@ function Result({ result, kind, agent, details }: { result: CompareResult; kind:
   const open =
     (side: CompareSide): OpenLink =>
     (message) => ({ href: messageHref(side.id, side.branch, kind, message.seq, agent), title: `Open #${message.seq} in its transcript` });
-  const hues = (detail: SampleDetail | undefined): HueOf | undefined => (detail ? authorHues(detail.agents) : undefined);
-  const rowProps = { openA: open(result.samples.a), openB: open(result.samples.b), hueA: hues(details[0]), hueB: hues(details[1]) };
+  const marks = (detail: SampleDetail | undefined): MarkOf | undefined => (detail ? authorMarks(detail.agents) : undefined);
+  const rowProps = { openA: open(result.samples.a), openB: open(result.samples.b), markA: marks(details[0]), markB: marks(details[1]) };
   const opsCount = result.interventions.a.length + result.interventions.b.length;
   return (
     <>
@@ -210,7 +210,7 @@ export function TranscriptComparePage() {
     <div className="page compare-page" ref={page}>
       <PageHeader crumbs={crumbs} title="Compare transcripts" />
       {!ready ? (
-        <ComparePick project={project} a={rawA} b={rawB} problem={rawA || rawB ? "Give two samples to compare: an id, an id and branch (812:branch-1), or a link to each." : undefined} />
+        <ComparePick project={project} projectName={projectName} a={rawA} b={rawB} problem={rawA || rawB ? "Give two samples to compare: an id, an id and branch (812:branch-1), or a link to each." : undefined} />
       ) : details.error ? (
         <ErrorBox error={details.error} onRetry={details.reload} />
       ) : !details.data || !data ? (

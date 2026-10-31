@@ -7,7 +7,7 @@ import { InterventionCard } from "../../components/EventCards";
 import { Async, Empty } from "../../components/States";
 import { Button, Segmented } from "../../components/ui";
 import { useAsync, useReader } from "../../hooks";
-import { authorHues } from "../../lib/authors";
+import { authorMarks } from "../../lib/authors";
 import { splitAtFork, summarize } from "../../lib/diff";
 import { plural } from "../../lib/format";
 import { messageHref } from "../../lib/links";
@@ -28,7 +28,7 @@ export function DiffTab({ sample }: { sample: SampleDetail }) {
   // the A/B heads stick under the top bar where it stays on screen
   const root = useRef<HTMLDivElement>(null);
   useStickyTop(root);
-  const hues = useMemo(() => authorHues(sample.agents), [sample.agents]);
+  const marks = useMemo(() => authorMarks(sample.agents), [sample.agents]);
 
   if (sample.branches.length < 2) return <Empty title="This sample has a single branch, so there is nothing to diff." />;
   const set = (patch: Record<string, string>) =>
@@ -81,7 +81,7 @@ export function DiffTab({ sample }: { sample: SampleDetail }) {
           const open =
             (branch: string): OpenLink =>
             (message) => ({ href: messageHref(sample.id, branch, kind, message.seq), title: `Open #${message.seq} in the ${branch} transcript` });
-          const rowProps = { openA: open(result.a), openB: open(result.b), hueA: hues, hueB: hues };
+          const rowProps = { openA: open(result.a), openB: open(result.b), markA: marks, markB: marks };
           return (
             <>
               <div className="diff-heads">

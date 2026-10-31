@@ -1,9 +1,9 @@
 import { memo, useState, type ReactNode } from "react";
 import type { Message, Rewrite } from "../api";
-import { parseAuthor, type AuthorTone } from "../lib/authors";
+import { parseAuthor, type AgentMark, type AuthorTone } from "../lib/authors";
 import { pretty } from "../lib/format";
 import { markParts, type QuoteMark } from "../lib/highlights";
-import { isPrompt, longPrompt, type Provenance } from "../lib/revisions";
+import { isPrompt, longPrompt, promptPreview, type Provenance } from "../lib/revisions";
 import { AgentDot } from "./AgentDot";
 import { CopyButton } from "./CopyButton";
 import { ProvenanceRow } from "./EventCards";
@@ -83,8 +83,9 @@ export interface MessageCardProps {
   marks?: QuoteMark[];
   /** Drawn along the card's edge: the highlight margin mark. */
   margin?: ReactNode;
-  /** The author's agent hue (1..6, in roster order; lib/authors.ts `authorHue`): a dot in the author chip. */
-  hue?: number | null;
+  /** The author's agent mark (its hue in roster order and its initial; lib/authors.ts `authorMarks`): a dot in
+   * the author chip. */
+  mark?: AgentMark | null;
   /** The auditor's ops and seat turns folded onto this message (lib/revisions.ts `foldScaffolding`). */
   provenance?: Provenance;
   /** The seat agent, for the folded ops' off-seat note. */
@@ -111,27 +112,29 @@ function Marked({ text, marks }: { text: string; marks: QuoteMark[] }) {
 }
 
 /** Who wrote a message, as its card names them: the author chip with the agent's hue dot. */
-export function AuthorChip({ author: raw, hue }: { author: string; hue?: number | null }) {
+export function AuthorChip({ author: raw, mark }: { author: string; mark?: AgentMark | null }) {
   const author = parseAuthor(raw);
   return (
     <IdentityChip kind="author" tone={CHIP_TONE[author.tone]} title={raw}>
-      <AgentDot name={author.subject ?? author.label} hue={hue} />
+      <AgentDot mark={mark} />
       {author.label}
     </IdentityChip>
   );
 }
 
-export const MessageCard = memo(function MessageCard({ message, highlighted, inRange, sharedRange, compact, permalink, onAnchor, actions, note, marks, margin, hue, provenance, seat, repeatOf }: MessageCardProps) {
+export const MessageCard = memo(function MessageCard({ message, highlighted, inRange, sharedRange, compact, permalink, onAnchor, actions, note, marks, margin, mark, provenance, seat, repeatOf }: MessageCardProps) {
   const [expanded, setExpanded] = useState(false);
   const author = parseAuthor(message.author);
   const rewrites = message.rewrites ?? [];
-  // A system, user or tool message of the model chat folds to two lines ("Show prompt"); one that repeats an
-  // earlier prompt folds to a line naming it. Highlighted quotes keep a repeat open.
-  const prompt = isPrompt(message) && longPrompt(message.content) ? promptName(message.role) : null;
-  const repeat = prompt && repeatOf !== null && repeatOf !== undefined && !marks?.length ? repeatOf : null;
+  // A system, user or tool message of the model chat folds to two lines of text ("Show prompt"; blank lines
+  // aside); one that repeats an earlier prompt folds to a line naming it. A message with highlighted quotes
+  // never folds: a jump from Notes or the board must land on its quote, not on a fold that hides it.
+  const marked = Boolean(marks?.length);
+  const prompt = isPrompt(message) && longPrompt(message.content) && !marked ? promptName(message.role) : null;
+  const repeat = prompt && repeatOf !== null && repeatOf !== undefined ? repeatOf : null;
   const clamped = prompt !== null && !expanded;
-  const long = !prompt && message.content.length > CLAMP;
-  const content = long && !expanded ? `${message.content.slice(0, CLAMP)}…` : message.content;
+  const long = !prompt && !marked && message.content.length > CLAMP;
+  const content = clamped ? promptPreview(message.content) : long && !expanded ? `${message.content.slice(0, CLAMP)}…` : message.content;
   const label = `Message ${message.seq} by ${author.label}${rewrites.length ? ", rewritten by the auditor for some recipients" : ""}`;
   return (
     <article className={`msg msg-${author.tone}${rewrites.length ? " msg-rewritten" : ""}${highlighted ? " msg-highlight" : ""}${inRange || sharedRange ? " msg-in-range" : ""}${compact ? " msg-compact" : ""}`} aria-label={sharedRange ? `${label} (in the shared range)` : label}>
@@ -149,7 +152,7 @@ export const MessageCard = memo(function MessageCard({ message, highlighted, inR
         >
           #{message.seq}
         </a>
-        <AuthorChip author={message.author} hue={hue} />
+        <AuthorChip author={message.author} mark={mark} />
         <Addressing message={message} />
         {message.revision !== null ? <IdentityChip kind="rev" revision={message.revision} className="mono msg-rev" /> : null}
         {permalink || actions ? (

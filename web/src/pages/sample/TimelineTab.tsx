@@ -7,19 +7,19 @@ import { AuditorTurnCard, InterventionCard } from "../../components/EventCards";
 import { Async, Empty } from "../../components/States";
 import { Badge, DisclosureIcon, Select } from "../../components/ui";
 import { useAsync, useReader } from "../../hooks";
-import { rosterHues } from "../../lib/authors";
+import { rosterMarks, type AgentMark } from "../../lib/authors";
 import { revisionSpan } from "../../lib/events";
 import { branchHref, momentHref } from "../../lib/links";
 import { plural } from "../../lib/format";
-import { barOf, BRANCH_RECORD, eventCounts, eventKind, eventLine, firstMoment, flatLane, foldQuietWakes, offsetLabel, opCounts, RecordIndex, timeRange, wakeFacts, type LaneRow } from "../../lib/timeline";
+import { barOf, BRANCH_RECORD, eventCounts, eventKind, eventLine, firstMoment, flatLane, foldQuietWakes, laneTitle, offsetLabel, opCounts, RecordIndex, timeRange, wakeFacts, type LaneRow } from "../../lib/timeline";
 
 interface Ctx {
   sample: SampleDetail;
   index: RecordIndex;
   range: [number, number] | null;
   branches: Set<string>;
-  /** An agent's hue, where several agents talk. */
-  hueOf: (name: string | null | undefined) => number | null;
+  /** An agent's mark (hue and initial), where several agents talk. */
+  markOf: (name: string | null | undefined) => AgentMark | null;
 }
 
 async function load(sample: SampleDetail, reader: Reader): Promise<{ timelines: Timeline[]; events: Record<string, BranchEvents> }> {
@@ -61,7 +61,7 @@ function TimelineView({ sample, timelines, events }: { sample: SampleDetail; tim
   const [name, setName] = useState(timelines[0]!.name);
   const timeline = timelines.find((t) => t.name === name) ?? timelines[0]!;
   const ctx = useMemo<Ctx>(
-    () => ({ sample, index: new RecordIndex(events), range: timeRange(timeline.root), branches: new Set(sample.branches.map((b) => b.key)), hueOf: rosterHues(sample.agents) }),
+    () => ({ sample, index: new RecordIndex(events), range: timeRange(timeline.root), branches: new Set(sample.branches.map((b) => b.key)), markOf: rosterMarks(sample.agents) }),
     [sample, events, timeline],
   );
   const lanes = timeline.root.items;
@@ -105,7 +105,7 @@ function FlatLane({ name, span, events, ctx }: { name: string; span: TimelineSpa
     <section className="timeline-lane" aria-label={name}>
       <header className="timeline-lane-head">
         <span className="timeline-who">
-          <AgentDot name={name} hue={ctx.hueOf(name)} />
+          <AgentDot mark={ctx.markOf(name)} />
           <span className="mono">{name}</span>
           {agent?.status ? <span className="muted small"> · {agent.status}</span> : null}
         </span>
@@ -136,16 +136,22 @@ function Lane({ span, ctx, unit }: { span: TimelineSpanNode; ctx: Ctx; unit: str
   const counts = opCounts(span);
   const wakes = span.items.filter((n) => n.type === "span").length;
   const audited = counts.applied + counts.rejected > 0 || unit === "wake";
+  // only the branch id is the link; "forked from branch-0 @ r17" is its context, quiet and on a line of its own
+  // when the head wraps
+  const title = laneTitle(span);
   return (
     <section className="timeline-lane" aria-label={span.name}>
       <header className="timeline-lane-head">
-        {ctx.branches.has(span.id) ? (
-          <ScopedLink to={branchHref(ctx.sample.id, span.id)} className="mono">
-            {span.name}
-          </ScopedLink>
-        ) : (
-          <span className="mono">{span.name}</span>
-        )}
+        <span className="timeline-lane-title">
+          {ctx.branches.has(span.id) ? (
+            <ScopedLink to={branchHref(ctx.sample.id, span.id)} className="mono timeline-lane-id">
+              {title.id}
+            </ScopedLink>
+          ) : (
+            <span className="mono timeline-lane-id">{title.id}</span>
+          )}
+          {title.note ? <span className="timeline-lane-note">{title.note}</span> : null}
+        </span>
         <span className="muted small">
           {plural(wakes, unit)}
           {audited ? (
@@ -198,23 +204,31 @@ function QuietWakes({ spans, revisions, ctx }: { spans: TimelineSpanNode[]; revi
   );
 }
 
-/** A wake's row: its revision, the agent (with its hue) and boundary it woke at, and the ops it queued; a span
- * that is not a wake keeps its own name. */
+/** A wake's row: its revision, the agent (with its hue) and boundary it woke at, the ops recorded in it, and
+ * the ops its turn queued that apply later ("queued rollback", quieter than an op recorded here); "no ops" only
+ * when it did neither. A span that is not a wake keeps its own name. */
 function SpanLabel({ span, ctx }: { span: TimelineSpanNode; ctx: Ctx }) {
   const facts = wakeFacts(span, ctx.index);
   if (!facts) return <span className="timeline-label">{span.name}</span>;
   const names = [...new Set(facts.ops.map((op) => op.op))];
+  const queued = facts.queued.length ? (
+    <span className="timeline-queued" title="The auditor queued this op here; it applies at a later boundary">
+      queued <span className="mono">{facts.queued.join(", ")}</span>
+    </span>
+  ) : null;
   return (
     <span className="timeline-label" title={span.name}>
       {facts.revision !== null ? <span className="mono timeline-rev">r{facts.revision}</span> : null}
       {facts.agent ? (
         <span className="timeline-who">
-          <AgentDot name={facts.agent} hue={ctx.hueOf(facts.agent)} />
+          <AgentDot mark={ctx.markOf(facts.agent)} />
           <span className="mono">{facts.agent}</span>
         </span>
       ) : null}
       {facts.boundary ? <span className="timeline-boundary">{facts.boundary.replace(/_/g, " ")}</span> : null}
-      {names.length ? <span className="mono timeline-ops">{names.join(", ")}</span> : <span className="timeline-boundary">no ops</span>}
+      {names.length ? <span className="mono timeline-ops">{names.join(", ")}</span> : null}
+      {queued}
+      {!names.length && !queued ? <span className="timeline-boundary">no ops</span> : null}
     </span>
   );
 }
