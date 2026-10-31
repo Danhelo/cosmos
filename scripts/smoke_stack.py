@@ -1722,7 +1722,8 @@ def main() -> int:
     smoke.check({"items", "total", "facets"} <= audit.keys(), "interventions shape")
     smoke.shapes(
         audit["items"],
-        INTERVENTION | {"run_slug", "project", "sample_id", "scenario", "condition", "epoch", "seat"},
+        INTERVENTION
+        | {"run_slug", "run_name", "project", "sample_id", "scenario", "condition", "epoch", "seat"},
         "Intervention row",
     )
     smoke.check({"op", "outcome"} <= audit["facets"].keys(), "facets op/outcome", audit["facets"].keys())
@@ -1906,7 +1907,7 @@ def main() -> int:
         "admin stats",
     )
     smoke.shape(stats["disk"], {"total", "used", "free", "pct"}, "admin stats disk")
-    smoke.shapes(stats["per_run"], {"slug", "project", "bytes"}, "admin per_run")
+    smoke.shapes(stats["per_run"], {"slug", "name", "project", "bytes"}, "admin per_run")
     smoke.shapes(
         stats["per_project"],
         {"slug", "name", "bytes", "runs", "members", "last_run_at", "quota_bytes"},

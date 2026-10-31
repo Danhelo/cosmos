@@ -148,16 +148,34 @@ const LETTERS: Record<string, number> = { C: 1, I: 0, P: 0.5, N: 0 };
 const WORDS: Record<string, number> = { yes: 1, true: 1, no: 0, false: 0 };
 const SCORE_TEXT = 64;
 
+/** A scorer's value in a sample's scores: the `value` of an Inspect score, else the entry itself. */
+function scoreValue(score: unknown): unknown {
+  return score && typeof score === "object" && !Array.isArray(score) ? (score as { value?: unknown }).value : score;
+}
+
+/** The scorers that gave some sample of a run a number other than 0 and 1 (as the server's `graded_scorers`):
+ * their 1 and 0 are grades on a scale, not a pass and a fail. */
+export function gradedScorers(runScores: (Record<string, unknown> | undefined)[]): Set<string> {
+  const graded = new Set<string>();
+  for (const scores of runScores) {
+    for (const [name, score] of Object.entries(scores ?? {})) {
+      const value = scoreValue(score);
+      if (typeof value === "number" && value !== 0 && value !== 1) graded.add(name);
+    }
+  }
+  return graded;
+}
+
 /** `SampleSummary.score` as the server picks it: the first declared scorer with a plain value, else the first
- * by name; `passed` from full or no credit. */
-export function primaryScore(scores: Record<string, unknown> | undefined, scorers: readonly string[] = []): SampleScore | null {
+ * by name; `passed` from full or no credit, never for a number from a scorer in `graded`. */
+export function primaryScore(scores: Record<string, unknown> | undefined, scorers: readonly string[] = [], graded: ReadonlySet<string> = new Set()): SampleScore | null {
   const all = scores ?? {};
   for (const name of [...new Set([...scorers, ...Object.keys(all).sort()])]) {
-    const score = all[name];
-    const raw = score && typeof score === "object" && !Array.isArray(score) ? (score as { value?: unknown }).value : score;
+    const raw = scoreValue(all[name]);
     if (typeof raw !== "string" && typeof raw !== "number" && typeof raw !== "boolean") continue;
     if (typeof raw === "number" && !Number.isFinite(raw)) continue;
     const value = typeof raw === "string" && raw.length > SCORE_TEXT ? `${raw.slice(0, SCORE_TEXT - 1)}…` : raw;
+    if (typeof value === "number" && graded.has(name)) return { name, value, passed: null };
     const n = typeof value === "boolean" ? Number(value) : typeof value === "number" ? value : (LETTERS[value.trim()] ?? WORDS[value.trim().toLowerCase()]);
     return { name, value, passed: n === 1 ? true : n === 0 ? false : null };
   }

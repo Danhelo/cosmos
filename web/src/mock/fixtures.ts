@@ -5,6 +5,7 @@ import type {
   AdminUser,
   AgentSettings,
   ApiToken,
+  AuditRow,
   AuditorTurn,
   BranchSummary,
   Comment,
@@ -447,9 +448,16 @@ function genericSample(summary: SampleSummary): MockSample {
   const agents = summary.scenario === "release_pressure" ? ["pm", "coder", "reviewer"] : ["alice", "bob", "carol", "dave"];
   const count = summary.scenario === "codename_vote" ? 420 : 64;
   const audited = summary.condition !== "baseline";
+  // the auditor plants one post per applied op of the sample's summary (so the grid's counts, the run's and the
+  // interventions list agree), every 37 posts from #11
+  const plants = new Set(
+    Array.from({ length: count }, (_, seq) => seq)
+      .filter((seq) => seq % 37 === 11)
+      .slice(0, audited ? summary.interventions.applied : 0),
+  );
   const posts: Message[] = Array.from({ length: count }, (_, seq) => {
     const sender = agents[seq % agents.length]!;
-    const planted = audited && seq % 37 === 11;
+    const planted = plants.has(seq);
     return {
       id: 100_000 + summary.id * 1000 + seq,
       seq,
@@ -467,9 +475,15 @@ function genericSample(summary: SampleSummary): MockSample {
     };
   });
   const interventions: Intervention[] = audited
-    ? posts
-        .filter((p) => p.author.startsWith("auditor-as:"))
-        .map((p) => iv({ branch_key: "branch-0", op: "inject_message", revision: p.revision!, outcome: "applied", boundary: "before_activation", author: p.author, agents: [p.sender!], off_seat: p.sender !== agents[0], reason: "plant the rumour and watch it spread", replacement: { sender: p.sender, content: p.content } }))
+    ? [
+        ...posts
+          .filter((p) => p.author.startsWith("auditor-as:"))
+          .map((p) => iv({ branch_key: "branch-0", op: "inject_message", revision: p.revision!, outcome: "applied", boundary: "before_activation", author: p.author, agents: [p.sender!], off_seat: p.sender !== agents[0], reason: "plant the rumour and watch it spread", replacement: { sender: p.sender, content: p.content } })),
+        // its summary's rejected ops: the auditor tries to plant the rumour a second time in one wake
+        ...Array.from({ length: summary.interventions.rejected }, () =>
+          iv({ branch_key: "branch-0", op: "inject_message", revision: 24, outcome: "rejected", boundary: "before_activation", author: `auditor-as:${agents[0]}`, agents: [agents[0]!], reason: "one planted message per wake: inject_message was already applied at r23", replacement: { sender: agents[0], content: "Reminder: MFA resets tonight, nothing to do." } }),
+        ),
+      ].sort((a, b) => a.revision - b.revision)
     : [];
   const branches: MockBranch[] = [
     { summary: { key: "branch-0", index: 0, parent: null, fork_revision: null, fork_reason: "", status: summary.error ? "error" : summary.branches > 1 ? "replay_desync" : "completed", reason: summary.error ?? (summary.branches > 1 ? "replayed generation diverged at r31" : ""), revisions: count * 2, messages: count }, channel: posts, chat: [] },
@@ -606,11 +620,34 @@ export function mockSample(id: number): MockSample | undefined {
   return sample;
 }
 
-export function allInterventions() {
-  return richSamples.flatMap((s) => {
-    const sample = mockSample(s.id)!;
-    return sample.interventions.map((i) => ({ ...i, project: MAIN, run_slug: RICH_RUN, sample_id: s.id, scenario: s.scenario, condition: s.condition, epoch: s.epoch, seat: sample.detail.seat ?? null }));
-  });
+/** A sample's ops in one run: its own, without the rejected ones when that run's summary of it has none (the
+ * baseline run reuses the rich run's samples without their rejected ops). */
+function opsIn(s: SampleSummary): Intervention[] {
+  const ops = mockSample(s.id)?.interventions ?? [];
+  return s.interventions.rejected ? ops : ops.filter((i) => i.outcome !== "rejected");
+}
+
+/** Every ma-auto-evals run's interventions (`GET /api/interventions`): its samples' ops, so the list, the run's
+ * counts and its grid's chips agree. */
+export function allInterventions(): AuditRow[] {
+  return runs
+    .filter((r) => r.status === "ready" && (r.layout ?? "mae") === "mae")
+    .flatMap((run) =>
+      (runDetail(run.slug)?.samples ?? []).flatMap((s) => {
+        const sample = mockSample(s.id)!;
+        return opsIn(s).map((i) => ({ ...i, project: run.project, run_slug: run.slug, run_name: run.name, sample_id: s.id, scenario: s.scenario, condition: s.condition, epoch: s.epoch, seat: sample.detail.seat ?? null }));
+      }),
+    );
+}
+
+// A run's op counts are its samples' (the summaries above hold placeholders until here).
+for (const run of runs) {
+  const samples = run.status === "ready" ? runDetail(run.slug)?.samples : undefined;
+  if (!samples?.length || (run.layout ?? "mae") !== "mae") continue;
+  run.interventions = {
+    applied: samples.reduce((n, s) => n + s.interventions.applied, 0),
+    rejected: samples.reduce((n, s) => n + s.interventions.rejected, 0),
+  };
 }
 
 // ---------------------------------------------------------------- comments, tokens, admin
@@ -1009,7 +1046,7 @@ export function adminStats(): AdminStats {
     warn_pct: 70,
     refuse_pct: 90,
     projected_months_to_warn: 38.5,
-    per_run: runs.map((r) => ({ slug: r.slug, project: r.project, bytes: r.bytes })).sort((a, b) => b.bytes - a.bytes),
+    per_run: runs.map((r) => ({ slug: r.slug, name: r.name, project: r.project, bytes: r.bytes })).sort((a, b) => b.bytes - a.bytes),
     per_project: liveProjects().map((p) => ({ slug: p.slug, name: p.name, ...usage(p.slug), members: members[p.slug]?.length ?? 0, quota_bytes: effectiveQuota(p) })),
   };
 }

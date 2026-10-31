@@ -21,7 +21,7 @@ from sqlalchemy import Engine
 
 from cosmos.api.app import create_app
 from cosmos.api.runs import REPORT_CSP
-from cosmos.api.shapes import SCORE_TEXT, primary_score
+from cosmos.api.shapes import SCORE_TEXT, graded_scorers, primary_score
 from cosmos.config import Settings
 from cosmos.models import Sample
 from cosmos.worker import run_worker
@@ -335,6 +335,28 @@ def test_primary_score(scores: dict, scorers: list, expected: dict | None):
     assert primary_score(sample) == expected
 
 
+def test_graded_scorers_and_their_ones_and_zeros():
+    # a scorer that gives 0.5 or 7 anywhere in the run is on a scale: its 1 and 0 are grades, not pass and fail
+    graded = graded_scorers(
+        [
+            {"rubric": {"value": 7}, "acc": {"value": 1}, "match": {"value": "P"}},
+            {"rubric": {"value": 1}, "acc": {"value": 0}, "f1": 0.5, "ok": {"value": True}},
+            None,
+        ]
+    )
+    assert graded == {"rubric", "f1"}
+    assert primary_score(Sample(scores={"rubric": {"value": 1}}, facets={}), graded) == {
+        "name": "rubric",
+        "value": 1,
+        "passed": None,
+    }
+    assert primary_score(Sample(scores={"rubric": {"value": 0}}, facets={}), graded)["passed"] is None
+    # letters, words and booleans pass or fail whatever else the scorer gave
+    assert primary_score(Sample(scores={"rubric": {"value": "C"}}, facets={}), graded)["passed"] is True
+    assert primary_score(Sample(scores={"rubric": {"value": False}}, facets={}), graded)["passed"] is False
+    assert primary_score(Sample(scores={"acc": {"value": 1}}, facets={}), graded)["passed"] is True
+
+
 def test_primary_score_cuts_long_text():
     score = primary_score(Sample(scores={"judge": {"value": "x" * 200}}, facets={}))
     assert score is not None and len(score["value"]) == SCORE_TEXT and score["value"].endswith("…")
@@ -636,8 +658,20 @@ def test_interventions_list(world: World):
     assert not any(i["replayed"] for i in body["items"])
     row = body["items"][0]
     assert row["run_slug"] == world.report  # newest run first
-    for key in ("run_slug", "sample_id", "scenario", "condition", "epoch", "off_seat", "op", "branch_key"):
+    for key in (
+        "run_slug",
+        "run_name",
+        "sample_id",
+        "scenario",
+        "condition",
+        "epoch",
+        "off_seat",
+        "op",
+        "branch_key",
+    ):
         assert key in row
+    # each row names its run as the run page does (null for a run without a name)
+    assert {i["run_name"] for i in mock["items"]} == {get(world.vera, f"/api/runs/{world.mock}")["name"]}
     sample = get(world.vera, f"/api/samples/{row['sample_id']}")
     assert (sample["scenario"], sample["condition"], sample["epoch"]) == (
         row["scenario"],

@@ -817,6 +817,8 @@ def test_rules_changes_and_reindexes_bring_check_runs_up_to_date(ci_client, ci, 
     run_worker(app_settings, once=True)
     (check,) = checks_of(ci)
     assert check["conclusion"] == "neutral" and "notice" in check["output"]["title"]
+    # a flagged run's "Details" opens its Health panel; a clean one's, the run
+    assert check["details_url"] == f"http://testserver/runs/{slug}#health"
     flags = {"flags": {"rejected_ops": "ignore", "off_seat": "ignore"}}
     with TestClient(ci_client.app) as ada:
         dev_login(ada, "ada", "admin")
@@ -825,6 +827,7 @@ def test_rules_changes_and_reindexes_bring_check_runs_up_to_date(ci_client, ci, 
         assert the_run(db, slug).health["level"] == "clean"
         (check,) = checks_of(ci)
         assert (check["conclusion"], check["output"]["title"]) == ("success", "3 samples · clean")
+        assert check["details_url"] == f"http://testserver/runs/{slug}"
         assert ada.put("/api/projects/default/health-rules", json={}).status_code == 200
     db.execute(delete(Job))  # `cosmos health --all` does it instead of the health jobs
     db.commit()
@@ -843,7 +846,7 @@ def test_a_regression_rule_change_updates_the_check_runs_a_pull_request_shows(
     ci_client, ci, db, tmp_path, app_settings
 ):
     base, head = cells(tmp_path, "base", ["baseline", "l0"]), cells(tmp_path, "head", ["baseline"])
-    ci_upload(ci_client, base, ci.oidc_token("org/evals"), {"sha": SHA})
+    main = ci_upload(ci_client, base, ci.oidc_token("org/evals"), {"sha": SHA})
     run_worker(app_settings, once=True)
     ci.add_pull("org/evals", 5, HEAD, "feature/x")
     older = ci_upload(ci_client, head, pr_token(ci, run_id="7002"), {"sha": HEAD})
@@ -851,6 +854,7 @@ def test_a_regression_rule_change_updates_the_check_runs_a_pull_request_shows(
     run_worker(app_settings, once=True)
     checks = {c["external_id"]: c for c in checks_of(ci)}
     assert checks[newer]["conclusion"] == "success"
+    assert checks[newer]["details_url"] == f"http://testserver/runs/{newer}"
     rules = {"regressions": [{"metric": "samples", "direction": "down", "threshold": 0, "level": "fail"}]}
     with TestClient(ci_client.app) as ada:
         dev_login(ada, "ada", "admin")
@@ -862,6 +866,8 @@ def test_a_regression_rule_change_updates_the_check_runs_a_pull_request_shows(
         "neutral",
         "1 regression vs main",
     )
+    # a run that regressed from its baseline: "Details" opens the comparison
+    assert checks[newer]["details_url"] == f"http://testserver/runs/{newer}/compare?base={main}"
     assert checks[older]["conclusion"] == "success"  # on a commit the PR no longer heads
 
 

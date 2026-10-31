@@ -18,7 +18,9 @@ from cosmos.api.shapes import (
     MAX_LIMIT,
     branch_counts,
     get_run,
+    graded_scorers,
     intervention_counts,
+    run_graded_scorers,
     run_summary,
     sample_summary,
 )
@@ -327,12 +329,15 @@ def run_detail(slug: str, caller: CallerDep, db: DbSession, settings: SettingsDe
     ).all()
     ids = [s.id for s in samples]
     branches, interventions = branch_counts(db, ids), intervention_counts(db, ids)
+    graded = graded_scorers(s.scores for s in samples)
     summary = run.summary or {}
     return {
         **run_summaries(db, [run], settings)[0],
         "manifest": run.manifest,
         "files": [{"path": path, "kind": kind, "size": size} for path, kind, size in files],
-        "samples": [sample_summary(s, run, branches.get(s.id, 0), interventions.get(s.id)) for s in samples],
+        "samples": [
+            sample_summary(s, run, branches.get(s.id, 0), interventions.get(s.id), graded) for s in samples
+        ],
         "error": run.error,
         "warnings": summary.get("warnings", []),
         "reindex_error": summary.get("reindex_error"),
@@ -373,8 +378,11 @@ def run_samples(
     ).all()
     ids = [s.id for s in samples]
     branches, interventions = branch_counts(db, ids), intervention_counts(db, ids)
+    graded = run_graded_scorers(db, run.id)
     return {
-        "items": [sample_summary(s, run, branches.get(s.id, 0), interventions.get(s.id)) for s in samples],
+        "items": [
+            sample_summary(s, run, branches.get(s.id, 0), interventions.get(s.id), graded) for s in samples
+        ],
         "total": total,
     }
 

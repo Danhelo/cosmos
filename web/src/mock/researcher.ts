@@ -341,7 +341,7 @@ function notifications(): AppNotification[] {
       kind: "saved_search",
       project: MAIN,
       payload: { search_id: 1, name: "ship it pressure", hits: 4, run_slug: "k7q2m4xa", run_name: "release_pressure + mfa_rumor, 2 epochs", pr: 24, mode: "messages" },
-      url: `/p/${MAIN}/search?q=ship+it&run=k7q2m4xa`,
+      url: `/p/${MAIN}/search?q=ship+it&run=k7q2m4xa&author=any`,
       created_at: ago(2.1),
       read_at: ago(1),
     },
@@ -414,8 +414,11 @@ export function putNotificationPrefs(body: { email?: string; items?: { kind: Not
 
 let nextSearch = 3;
 
+/** As the server's `search_path`: a message search without an author is every author's (`author=any`). */
 function url(project: string, query: SearchQuery): string {
-  const params = paramsFromQuery(query).toString();
+  const p = paramsFromQuery(query);
+  if (query.mode !== "events" && !query.author) p.set("author", "any");
+  const params = p.toString();
   return `/p/${project}/search${params ? `?${params}` : ""}`;
 }
 

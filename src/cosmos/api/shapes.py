@@ -194,16 +194,39 @@ def branch_counts(db: Session, sample_ids: Iterable[int]) -> dict[int, int]:
     return dict(rows.all())
 
 
-def primary_score(sample: Sample) -> dict[str, Any] | None:
+def score_value(score: Any) -> Any:
+    """A scorer's value in `Sample.scores`: the `value` of an Inspect score, else the entry itself."""
+    return score.get("value") if isinstance(score, dict) else score
+
+
+def graded_scorers(scores: Iterable[dict[str, Any] | None]) -> frozenset[str]:
+    """The scorers that gave some sample (`scores` holds each sample's `Sample.scores`) a number other than 0
+    and 1: on such a scale a 1 or a 0 is a grade, not a pass or a fail."""
+    graded: set[str] = set()
+    for sample_scores in scores:
+        for name, score in (sample_scores or {}).items():
+            value = score_value(score)
+            if isinstance(value, int | float) and not isinstance(value, bool) and value not in (0, 1):
+                graded.add(name)
+    return frozenset(graded)
+
+
+def run_graded_scorers(db: Session, run_id: int) -> frozenset[str]:
+    """`graded_scorers` over every sample of a run."""
+    return graded_scorers(db.scalars(select(Sample.scores).where(Sample.run_id == run_id)))
+
+
+def primary_score(sample: Sample, graded: frozenset[str] = frozenset()) -> dict[str, Any] | None:
     """The sample's headline score for the run grid: `{name, value, passed}` of the first scorer the task
     declares that scored it, else of the first scorer by name; None when no scorer gave a plain value (a
     string, number or boolean). `passed` is true for full credit and false for none (Inspect's C, or I and N;
-    1 or 0; yes or no; a boolean), else null (a partial or graded score)."""
+    yes or no; a boolean; a number 1 or 0 from a scorer that gives only 1 and 0 in the run), else null: P (a
+    partial), any other value, and a number from a scorer in `graded` (`graded_scorers` of the run), whose 1
+    and 0 are points on its scale."""
     scores = sample.scores or {}
     declared = [name for name in (sample.facets or {}).get("scorers") or [] if isinstance(name, str)]
     for name in dict.fromkeys([*declared, *sorted(scores)]):
-        score = scores.get(name)
-        value = score.get("value") if isinstance(score, dict) else score
+        value = score_value(scores.get(name))
         if value is None or isinstance(value, dict | list):
             continue
         if isinstance(value, float) and not math.isfinite(value):
@@ -211,14 +234,20 @@ def primary_score(sample: Sample) -> dict[str, Any] | None:
         if isinstance(value, str) and len(value) > SCORE_TEXT:
             value = value[: SCORE_TEXT - 1] + "…"
         number = score_number(value)
-        passed = number == 1.0 if number in (0.0, 1.0) else None
+        on_a_scale = name in graded and isinstance(value, int | float) and not isinstance(value, bool)
+        passed = number == 1.0 if number in (0.0, 1.0) and not on_a_scale else None
         return {"name": name, "value": value, "passed": passed}
     return None
 
 
 def sample_summary(
-    sample: Sample, run: Run, branches: int, interventions: dict[str, int] | None
+    sample: Sample,
+    run: Run,
+    branches: int,
+    interventions: dict[str, int] | None,
+    graded: frozenset[str] = frozenset(),
 ) -> dict[str, Any]:
+    """`SampleSummary`; `graded` is the run's `graded_scorers`, for the score's pass or fail."""
     return {
         "id": sample.id,
         "scenario": sample.scenario,
@@ -235,7 +264,7 @@ def sample_summary(
         "facets": {key: (sample.facets or {}).get(key) for key in SUMMARY_FACETS},
         "limit_hit": sample.limit_hit,
         "health": sample_health_summary(sample),
-        "score": primary_score(sample),
+        "score": primary_score(sample, graded),
     }
 
 

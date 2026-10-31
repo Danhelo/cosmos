@@ -30,6 +30,7 @@ from cosmos.api.shapes import (
     get_run,
     get_sample,
     intervention_counts,
+    run_graded_scorers,
     sample_summary,
 )
 from cosmos.auth import utcnow
@@ -556,9 +557,10 @@ def list_samples(
     )
     ids = [s.id for s in samples]
     branches, interventions = branch_counts(ctx.db, ids), intervention_counts(ctx.db, ids)
+    graded = run_graded_scorers(ctx.db, the_run.id)
     items = [
         {
-            **sample_summary(s, the_run, branches.get(s.id, 0), interventions.get(s.id)),
+            **sample_summary(s, the_run, branches.get(s.id, 0), interventions.get(s.id), graded),
             "health": health_rules.sample_health(s),
             "url": sample_url(ctx.settings, s.id),
         }

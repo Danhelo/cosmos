@@ -74,12 +74,17 @@ def parse_query(raw: Any) -> SearchQuery | None:
 
 
 def search_path(project_slug: str, query: dict[str, Any], run: str | None = None) -> str:
-    """The search page showing `query` (optionally narrowed to one run)."""
+    """The search page showing `query` (optionally narrowed to one run). A message search without an author
+    searches every author's messages, which the page's URL writes as `author=any` (without it the page shows
+    only what the agents and the auditor wrote), so the link opens the query that was saved."""
     params = {k: ("true" if v is True else "false" if v is False else v) for k, v in query.items()}
-    if params.get("mode") == "messages":
-        params.pop("mode")
+    messages = params.get("mode", "messages") == "messages"
+    if messages:
+        params.pop("mode", None)
     if run:
         params["run"] = run
+    if messages and not params.get("author"):
+        params["author"] = "any"
     return project_path(project_slug, "/search") + ("?" + urlencode(params) if params else "")
 
 

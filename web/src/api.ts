@@ -756,6 +756,8 @@ export interface Reproduce {
 export interface AuditRow extends Intervention {
   project: string;
   run_slug: string;
+  /** null for a run without a name. */
+  run_name: string | null;
   sample_id: number;
   scenario: string;
   condition: string;
@@ -1082,7 +1084,8 @@ export interface AdminStats {
   warn_pct?: number;
   refuse_pct?: number;
   projected_months_to_warn: number | null;
-  per_run: { slug: string; project?: string; bytes: number }[];
+  /** The largest runs; `name` is null for a run without one. */
+  per_run: { slug: string; name: string | null; project?: string; bytes: number }[];
   per_project?: ProjectUsage[];
 }
 

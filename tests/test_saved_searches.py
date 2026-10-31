@@ -143,7 +143,11 @@ def test_saved_search_lifecycle(world: World):
         created["name"] == "coder failures" and created["notify"] is True and created["last_run_at"] is None
     )
     assert created["query"] == {"q": "failing", "agent": "coder", "mode": "messages"}
-    assert created["url"] == "/p/default/search?q=failing&agent=coder"
+    # no author: every author's messages, which the search page writes as author=any (its default is narrower)
+    assert created["url"] == "/p/default/search?q=failing&agent=coder&author=any"
+    by_auditor = save(world.vera, name="auditor", query={"q": "failing", "author": "auditor"})
+    assert by_auditor["url"] == "/p/default/search?q=failing&author=auditor"
+    assert world.vera.delete(f"/api/saved-searches/{by_auditor['id']}").status_code == 204
     events = save(
         world.vera, name="Rejected ops", query={"mode": "events", "outcome": "rejected", "off_seat": True}
     )
@@ -220,7 +224,7 @@ def test_new_runs_are_checked_against_saved_searches(world: World):
     assert found["payload"]["pr"] is None
     expected = len(hits(world.vera, q="failing", condition="l1", run=slug))
     assert found["payload"]["hits"] == expected > 0
-    assert found["url"] == f"/p/default/search?q=failing&condition=l1&run={slug}"
+    assert found["url"] == f"/p/default/search?q=failing&condition=l1&run={slug}&author=any"
 
     rejected = [n for n in world.uli.get("/api/notifications").json()["items"] if n["kind"] == "saved_search"]
     assert [n["payload"]["search_id"] for n in rejected] == [events["id"]]

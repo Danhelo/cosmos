@@ -24,6 +24,7 @@ from cosmos.api.shapes import (
     intervention_json,
     message_json,
     parse_sample_id,
+    run_graded_scorers,
     sample_summary,
 )
 from cosmos.models import Branch, Intervention, Message, Run, Sample
@@ -121,7 +122,13 @@ def compare_samples(
         },
         "samples": {
             side: {
-                **sample_summary(sample, run, branch_totals.get(sample.id, 0), op_counts.get(sample.id)),
+                **sample_summary(
+                    sample,
+                    run,
+                    branch_totals.get(sample.id, 0),
+                    op_counts.get(sample.id),
+                    run_graded_scorers(db, run.id),
+                ),
                 "branch": branch.branch_key,
             }
             for side, (sample, run, _branches, branch) in zip(("a", "b"), sides, strict=True)

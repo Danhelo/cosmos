@@ -40,7 +40,7 @@ import { rowStatus } from "../lib/diff";
 import { defaultBranch } from "../lib/tree";
 import { normalizeRepo, slugProblem } from "../lib/projects";
 import * as fx from "./fixtures";
-import { autoBaseline, checkRules, compare, primaryScore, runHealth, rulesJson, sampleFlags, scoreValues, transcriptPairs, weigh, type Point } from "./health";
+import { autoBaseline, checkRules, compare, gradedScorers, primaryScore, runHealth, rulesJson, sampleFlags, scoreValues, transcriptPairs, weigh, type Point } from "./health";
 import { inspectSampleById, inspectSummaries, storeValue } from "./inspect";
 import * as rx from "./researcher";
 
@@ -106,9 +106,10 @@ function healthDetail(slug: string): RunDetail | undefined {
   const detail = fx.runDetail(decodeURIComponent(slug));
   if (!detail || detail.status !== "ready") return detail;
   const healths = detail.samples.map((s) => sampleHealth(s, detail.project));
+  const graded = gradedScorers(detail.samples.map((s) => fx.mockSample(s.id)?.detail.scores));
   const score = (id: number) => {
     const sample = fx.mockSample(id)?.detail;
-    return primaryScore(sample?.scores, (sample?.facets?.scorers as string[] | undefined) ?? []);
+    return primaryScore(sample?.scores, (sample?.facets?.scorers as string[] | undefined) ?? [], graded);
   };
   return {
     ...detail,
