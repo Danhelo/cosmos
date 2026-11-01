@@ -1,4 +1,9 @@
-"""Upload protocol: announce a run (manifest + file hashes), PUT missing blobs, finish to queue parsing."""
+"""Upload protocol: announce a run (manifest + file hashes), PUT missing blobs, finish to queue parsing.
+
+A run goes to the project the token is bound to, else the one `manifest.project` names, else the only
+project the caller can upload to. The caller needs the uploader role there, and the project's storage
+quota must hold the new blobs.
+"""
 
 from __future__ import annotations
 
@@ -25,10 +30,12 @@ from starlette.concurrency import run_in_threadpool
 
 from cosmos import jobs
 from cosmos.api.deps import BlobStoreDep
-from cosmos.auth import SettingsDep, UploadUser, utcnow
+from cosmos.auth import SettingsDep, UploadCaller, utcnow
 from cosmos.config import Settings
 from cosmos.db import DbSession
-from cosmos.models import Blob, Commit, Run, RunFile, User
+from cosmos.logfiles import read_whole
+from cosmos.models import Blob, Commit, Project, Run, RunFile
+from cosmos.projects import Caller, effective_quota, has_role, usage_bytes
 from cosmos.scan import Hit, TooLarge, scan_file, scan_text, secret_like_name
 from cosmos.storage import BlobStore, blob_key
 
@@ -115,6 +122,51 @@ def check_disk(settings: Settings) -> None:
         raise HTTPException(507, f"server disk is {usage.pct:.0f}% full; uploads are paused")
 
 
+def check_quota(db: Session, settings: Settings, project: Project, sizes: dict[str, int]) -> None:
+    """507 when the project's stored bytes plus the blobs in `sizes` it does not hold yet pass its quota."""
+    limit = effective_quota(settings, project)
+    if limit is None:
+        return
+    held = set(
+        db.scalars(
+            select(RunFile.sha256)
+            .join(Run, Run.id == RunFile.run_id)
+            .where(Run.project_id == project.id, Run.deleted_at.is_(None), RunFile.sha256.in_(sizes))
+        )
+    )
+    total = usage_bytes(db, [project.id]).get(project.id, 0)
+    total += sum(size for sha, size in sizes.items() if sha not in held)
+    if total > limit:
+        raise HTTPException(507, f"project {project.slug} is over its storage quota")
+
+
+def upload_project(caller: Caller, manifest: dict[str, Any]) -> Project:
+    """The project an upload goes to: the token's binding, else `manifest.project`, else the only project
+    the caller can upload to (422 when that is ambiguous). The caller must be an uploader there."""
+    named = _str_or_none(manifest.get("project"))
+    if caller.token_project_id is not None:
+        opened = caller.opened.get(caller.token_project_id)
+        if opened is None:
+            raise HTTPException(404, "project not found")
+        if named is not None and named != opened.project.slug:
+            raise HTTPException(
+                422, f"this token is bound to project {opened.project.slug}; it cannot upload to {named}"
+            )
+        project = opened.project
+    elif named is not None:
+        project = caller.project(named, "uploader")
+    else:
+        uploadable = [o.project for o in caller.opened.values() if has_role(o.role, "uploader")]
+        if not uploadable:
+            raise HTTPException(403, "you cannot upload to any project (requires the uploader role)")
+        if len(uploadable) > 1:
+            slugs = ", ".join(p.slug for p in uploadable)
+            raise HTTPException(422, f"say which project: --project (you can upload to {slugs})")
+        project = uploadable[0]
+    caller.require(project.id, "uploader")
+    return project
+
+
 def scan_for_secrets(path: Path, settings: Settings) -> Hit | None:
     """The first secret in the file (zip members decompressed), or None; 413 for an oversized log."""
     try:
@@ -164,7 +216,7 @@ def _str_or_none(value: Any) -> str | None:
     return str(value).strip() or None
 
 
-def upsert_commit(db: Session, manifest: dict[str, Any]) -> Commit | None:
+def upsert_commit(db: Session, manifest: dict[str, Any], project_id: int) -> Commit | None:
     pr = _int_or_none(manifest.get("pr"), "pr")
     sha = _str_or_none(manifest.get("sha"))
     if sha is None:
@@ -175,9 +227,11 @@ def upsert_commit(db: Session, manifest: dict[str, Any]) -> Commit | None:
     branch = _str_or_none(manifest.get("branch"))
     message = _str_or_none(manifest.get("message") or manifest.get("commit_message"))
     db.execute(
-        insert(Commit).values(sha=sha, short_sha=sha[:7]).on_conflict_do_nothing(index_elements=["sha"])
+        insert(Commit)
+        .values(project_id=project_id, sha=sha, short_sha=sha[:7])
+        .on_conflict_do_nothing(index_elements=["project_id", "sha"])
     )
-    commit = db.scalars(select(Commit).where(Commit.sha == sha)).one()
+    commit = db.scalars(select(Commit).where(Commit.project_id == project_id, Commit.sha == sha)).one()
     commit.branch = commit.branch or branch
     commit.pr = commit.pr if commit.pr is not None else pr
     commit.message = commit.message or message
@@ -185,7 +239,7 @@ def upsert_commit(db: Session, manifest: dict[str, Any]) -> Commit | None:
 
 
 def _run_for_upload(
-    db: Session, slug: str, user: User, *, lock: Literal["key share", "no key update"] | None = None
+    db: Session, slug: str, caller: Caller, *, lock: Literal["key share", "no key update"] | None = None
 ) -> Run:
     query = select(Run).where(Run.slug == slug, Run.deleted_at.is_(None))
     if lock is not None:
@@ -194,15 +248,18 @@ def _run_for_upload(
         # Blob PUTs share theirs; `finish` takes NO KEY UPDATE, so two finishes of one run take turns.
         query = query.with_for_update(read=lock == "key share", key_share=True)
     run = db.scalar(query)
-    if run is None or (run.uploader_id != user.id and user.role != "admin"):
+    if run is None or not caller.can(run.project_id, "uploader"):
+        raise HTTPException(404, "upload not found")
+    if run.uploader_id != caller.user.id and not caller.can(run.project_id, "admin"):
         raise HTTPException(404, "upload not found")
     return run
 
 
 def _unfinished_upload(
-    db: Session, user: User, manifest: dict[str, Any], files: dict[str, str]
+    db: Session, caller: Caller, project: Project, manifest: dict[str, Any], files: dict[str, str]
 ) -> Run | None:
-    """The user's still `uploading` run with exactly this manifest and these `{path: sha256}` files.
+    """The caller's still `uploading` run in `project` with exactly this manifest and these
+    `{path: sha256}` files.
 
     Re-running an interrupted `cosmos upload` resumes that run instead of leaving it behind. The resume
     is upload activity: it moves `created_at` to now, so the run is neither stalled nor swept meanwhile.
@@ -210,7 +267,8 @@ def _unfinished_upload(
     candidates = db.scalars(
         select(Run)
         .where(
-            Run.uploader_id == user.id,
+            Run.uploader_id == caller.user.id,
+            Run.project_id == project.id,
             Run.status == "uploading",
             Run.deleted_at.is_(None),
             Run.manifest == manifest,
@@ -270,10 +328,11 @@ def _missing(db: Session, run: Run) -> list[str]:
 def create_upload(
     body: UploadCreate,
     response: Response,
-    user: UploadUser,
+    caller: UploadCaller,
     db: DbSession,
     settings: SettingsDep,
 ) -> dict:
+    project = upload_project(caller, body.manifest)
     check_disk(settings)
     if label := scan_text(json.dumps(body.manifest, default=str)):
         raise HTTPException(422, f"manifest: contains a secret matching pattern {label}; refusing upload")
@@ -282,6 +341,12 @@ def create_upload(
         path = check_path(entry.path)
         if path in files:
             raise HTTPException(400, f"duplicate path {path}")
+        if read_whole(path) and entry.size > settings.max_log_bytes:
+            raise HTTPException(
+                413,
+                f"{path}: {entry.size} bytes; this server parses logs up to {settings.max_log_mb} MB "
+                "uncompressed, and a .json file is read whole",
+            )
         files[path] = entry
 
     sizes: dict[str, int] = {}
@@ -291,7 +356,8 @@ def create_upload(
             raise HTTPException(400, f"{path}: same sha256 announced with different sizes")
         content_types.setdefault(entry.sha256, CONTENT_TYPES.get(PurePosixPath(path).suffix.lower()))
 
-    commit = upsert_commit(db, body.manifest)
+    check_quota(db, settings, project, sizes)
+    commit = upsert_commit(db, body.manifest, project.id)
     for sha, size in sizes.items():
         db.execute(
             insert(Blob)
@@ -304,7 +370,7 @@ def create_upload(
             raise HTTPException(400, f"blob {sha[:12]}… already exists with a different size")
 
     announced = {path: entry.sha256 for path, entry in files.items()}
-    if (run := _unfinished_upload(db, user, body.manifest, announced)) is not None:
+    if (run := _unfinished_upload(db, caller, project, body.manifest, announced)) is not None:
         missing = _missing(db, run)
         db.commit()
         response.status_code = 200
@@ -319,8 +385,9 @@ def create_upload(
     )
     run = Run(
         slug=slug,
+        project_id=project.id,
         commit_id=commit.id if commit else None,
-        uploader_id=user.id,
+        uploader_id=caller.user.id,
         name=name,
         status="uploading",
         manifest=body.manifest,
@@ -341,7 +408,7 @@ async def put_blob(
     slug: str,
     sha256: str,
     request: Request,
-    user: UploadUser,
+    caller: UploadCaller,
     db: DbSession,
     settings: SettingsDep,
     store: BlobStoreDep,
@@ -349,8 +416,8 @@ async def put_blob(
     if not re.fullmatch(r"[0-9a-f]{64}", sha256):
         raise HTTPException(400, "invalid sha256")
 
-    def load() -> tuple[Blob, list[str]]:
-        run = _run_for_upload(db, slug, user, lock="key share")
+    def load() -> tuple[Blob, list[str], Run]:
+        run = _run_for_upload(db, slug, caller, lock="key share")
         paths = list(
             db.scalars(select(RunFile.path).where(RunFile.run_id == run.id, RunFile.sha256 == sha256))
         )
@@ -362,12 +429,13 @@ async def put_blob(
         # (the second resumes it), and the slower one must not fail because the faster one finished.
         if run.status != "uploading" and blob.storage_key is None:
             raise HTTPException(409, f"run is {run.status}, not uploading")
-        return blob, paths
+        return blob, paths, run
 
-    blob, paths = await run_in_threadpool(load)
+    blob, paths, run = await run_in_threadpool(load)
     if blob.storage_key is not None:
         return Response(status_code=204)  # stored already; `finish` scans it if it never was
     await run_in_threadpool(check_disk, settings)
+    await run_in_threadpool(check_quota, db, settings, run.project, {})
 
     fd, tmp_name = tempfile.mkstemp(dir=store.staging_dir(), prefix="upload-")
     tmp = Path(tmp_name)
@@ -405,12 +473,12 @@ async def put_blob(
 @router.post("/{slug}/finish")
 def finish_upload(
     slug: str,
-    user: UploadUser,
+    caller: UploadCaller,
     db: DbSession,
     settings: SettingsDep,
     store: BlobStoreDep,
 ) -> dict:
-    run = _run_for_upload(db, slug, user, lock="no key update")
+    run = _run_for_upload(db, slug, caller, lock="no key update")
     if run.status == "uploading":
         missing = _missing(db, run)
         if missing:

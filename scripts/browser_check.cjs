@@ -3,11 +3,18 @@
 //   NODE_PATH=$(npm root -g) PLAYWRIGHT_BROWSERS_PATH=/opt/pw-browsers \
 //     node scripts/browser_check.cjs --url http://localhost:8000 --out /tmp/screens
 //
-// Needs the mockrun (PR 22) and rollback (PR 21) fixtures uploaded and ready. Visits every route in
-// light and dark at 1280x800 and in light at 390x844, saves a screenshot of each, clicks through the
-// branch tree, diff and audit links, comments on the rollback transcript (sample, branch, message) and
-// jumps back to the message, checks the model chat interleaves the auditor events, checks the phone
-// samples grid and comment sheet, and exits 1 on any console error, page error or failed API call.
+// Needs the four fixtures uploaded and ready, in one project: mockrun (PR 22), rollback (PR 21), the
+// Inspect eval set and the swarm log (scripts/smoke_stack.py uploads any that is missing). Creates an empty
+// second project, `browser-check`, when it is missing, so the project switcher has a choice. Visits every
+// route in light and dark at 1280x800 and at 390x844 (the project list, both projects, the project settings
+// tabs, the request page and /admin/projects among them), saves a screenshot of each, opens the project
+// switcher and switches projects at both widths, clicks through the branch tree, diff and audit links, opens a
+// v1 /samples/<id>#msg-3 link cold, comments on the rollback transcript (sample, branch, message) and jumps
+// back to the message, checks the model chat interleaves the auditor events, opens a swarm sample and
+// switches agents, panels and store values, checks the phone samples grid, side blocks and comment sheet,
+// checks that no projects page scrolls sideways on a phone, has a newcomer without a project (who cannot
+// open the first project's runs) request one that the site admin approves on /admin/projects, and exits 1
+// on any console error, page error or failed API call.
 "use strict";
 
 const fs = require("node:fs");
@@ -25,7 +32,10 @@ const CONFIGS = [
   { name: "light-1280", viewport: { width: 1280, height: 800 }, colorScheme: "light" },
   { name: "dark-1280", viewport: { width: 1280, height: 800 }, colorScheme: "dark" },
   { name: "light-390", viewport: { width: 390, height: 844 }, colorScheme: "light", isMobile: true, hasTouch: true },
+  { name: "dark-390", viewport: { width: 390, height: 844 }, colorScheme: "dark", isMobile: true, hasTouch: true },
 ];
+
+const SECOND = "browser-check";
 
 const problems = [];
 
@@ -55,14 +65,46 @@ async function discover(context) {
   const word = chat.items
     .flatMap((m) => m.content.split(/\s+/))
     .find((w) => /^[A-Za-z]{6,}$/.test(w));
-  return { mock: mock.slug, roll: roll.slug, mockSample: mockSample.id, rollSample: rollSample.id, word };
+  if (mock.project !== roll.project) throw new Error("upload both fixtures to the same project");
+  const inProject = `project=${encodeURIComponent(mock.project)}&status=ready&limit=50`;
+  const [swarm] = (await getJson(context, `/api/runs?adapter=inspect_swarm&${inProject}`)).items.slice(-1);
+  const [inspect] = (await getJson(context, `/api/runs?task=arithmetic&${inProject}`)).items.slice(-1);
+  if (!swarm || !inspect) throw new Error("upload the inspect and swarm fixtures first (scripts/smoke_stack.py does)");
+  const swarmDetail = await getJson(context, `/api/runs/${swarm.slug}`);
+  const inspectDetail = await getJson(context, `/api/runs/${inspect.slug}`);
+  const swarmSample = swarmDetail.samples.find((s) => s.sample_id === "answer") ?? swarmDetail.samples[0];
+  return {
+    project: mock.project,
+    mock: mock.slug,
+    roll: roll.slug,
+    mockSample: mockSample.id,
+    rollSample: rollSample.id,
+    word,
+    swarm: swarm.slug,
+    swarmSample: swarmSample.id,
+    inspect: inspect.slug,
+    inspectSample: inspectDetail.samples[0].id,
+  };
+}
+
+/** The empty second project (the dev login is a site admin); a 409 means it exists already. */
+async function secondProject(context) {
+  const r = await context.request.post(`${BASE}/api/projects`, {
+    data: { slug: SECOND, name: "Browser check", description: "An empty second project for the switcher." },
+    headers: { Origin: BASE },
+  });
+  if (r.status() !== 201 && r.status() !== 409) throw new Error(`POST /api/projects -> ${r.status()}`);
 }
 
 function pages(ids) {
   const s = ids.rollSample;
+  const p = `/p/${ids.project}`;
   return [
-    ["runs", "/", "table.table tbody tr"],
-    ["runs-pr", "/?pr=22", "table.table tbody tr"],
+    ["projects", "/", "ul.project-grid .project-card"],
+    ["project-empty", `/p/${SECOND}`, "main .empty-title"],
+    ["runs", p, "table.table tbody tr"],
+    ["runs-pr", `${p}?pr=22`, "table.table tbody tr"],
+    ["runs-old-link", "/?pr=22", "table.table tbody tr"],
     ["run-mockrun", `/runs/${ids.mock}`, "main h1"],
     ["run-rollback", `/runs/${ids.roll}`, "main h1"],
     ["transcript-mockrun", `/samples/${ids.mockSample}`, "[id^=msg-]"],
@@ -72,13 +114,79 @@ function pages(ids) {
     ["branches", `/samples/${s}?tab=branches`, ".react-flow__node"],
     ["diff", `/samples/${s}?tab=diff&a=branch-0&b=branch-1`, "main table, main .diff, main [class*=diff]"],
     ["timeline", `/samples/${s}?tab=timeline`, ".timeline-lane .timeline-toggle"],
-    ["interventions", "/interventions", "main table tbody tr"],
-    ["interventions-rejected", "/interventions?outcome=rejected", "main table tbody tr"],
-    ["search", `/search?q=${encodeURIComponent(ids.word)}`, "main mark"],
+    ["run-inspect", `/runs/${ids.inspect}`, ".grid-table .sample-chip"],
+    ["run-swarm", `/runs/${ids.swarm}`, ".grid-table .sample-chip"],
+    ["transcript-inspect", `/samples/${ids.inspectSample}`, "[id^=msg-]"],
+    ["transcript-swarm", `/samples/${ids.swarmSample}`, ".agent-picker"],
+    ["transcript-swarm-agent", `/samples/${ids.swarmSample}?kind=agent&agent=react-1`, "[id^=msg-]"],
+    ["timeline-swarm", `/samples/${ids.swarmSample}?tab=timeline`, ".timeline-flat-row"],
+    ["interventions", `${p}/interventions`, "main table tbody tr"],
+    ["interventions-rejected", `${p}/interventions?outcome=rejected`, "main table tbody tr"],
+    ["search", `${p}/search?q=${encodeURIComponent(ids.word)}`, "main mark"],
+    ["project-settings", `${p}/settings`, "main .tabs a.active"],
+    ["project-repos", `${p}/settings/repos`, "section[aria-labelledby=repos-heading]"],
+    ["project-members", `${p}/settings/members`, "section[aria-labelledby=members-heading] table tbody tr"],
+    ["project-storage", `${p}/settings/storage`, "section[aria-labelledby=storage-heading]"],
+    ["project-new", "/projects/new", "main h1"],
+    ["admin-projects", "/admin/projects", "main h1"],
     ["tokens", "/settings/tokens", "main h1"],
     ["admin", "/admin", "main h1"],
+    ["project-notfound", "/p/no-such-project", "main .empty-title"],
     ["notfound", "/no/such/page", "main .empty-title"],
   ];
+}
+
+// The project switcher lists every project, marks the current one, fits the screen, and switches.
+async function switcher(page, ids, timings, name) {
+  const t0 = Date.now();
+  const open = async () => {
+    await page.locator(".switcher > summary").click();
+    await page.locator(".switcher-menu").waitFor({ timeout: 10000 });
+  };
+  await page.goto(`${BASE}/p/${ids.project}`);
+  await settle(page, "table.table tbody tr");
+  await open();
+  const menu = page.locator(".switcher-menu");
+  const slugs = await menu.locator(".switcher-list li .mono").allTextContents();
+  if (!slugs.includes(ids.project) || !slugs.includes(SECOND)) throw new Error(`switcher lists ${slugs.join(", ")}`);
+  const current = await menu.locator("a[aria-current=true] .mono").textContent();
+  if (current !== ids.project) throw new Error(`switcher marks ${current} as current, not ${ids.project}`);
+  const box = await menu.boundingBox();
+  if (!box || box.x < 0 || box.x + box.width > page.viewportSize().width + 0.5) {
+    throw new Error(`switcher menu leaves the screen: ${JSON.stringify(box)}`);
+  }
+  const wide = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  if (wide > 0) throw new Error(`the open switcher scrolls the page sideways by ${wide}px`);
+  await page.screenshot({ path: path.join(OUT, `switcher-${name}.png`) });
+
+  await menu.locator(`a[href='/p/${SECOND}']`).click();
+  await page.waitForURL(new RegExp(`/p/${SECOND}$`), { timeout: 10000 });
+  await settle(page, "main .empty-title");
+  if (await page.locator(".switcher").getAttribute("open")) throw new Error("switcher stays open after a switch");
+  const label = await page.locator(".switcher > summary").getAttribute("aria-label");
+  if (!label.includes("Browser check")) throw new Error(`switcher shows ${label} after switching`);
+  await open();
+  await menu.locator(`a[href='/p/${ids.project}']`).click();
+  await page.waitForURL(new RegExp(`/p/${ids.project}$`), { timeout: 10000 });
+  await settle(page, "table.table tbody tr");
+  timings[`switcher@${name}`] = Date.now() - t0;
+}
+
+// Phones: the projects pages do not scroll sideways.
+async function phoneProjects(page, ids) {
+  const p = `/p/${ids.project}`;
+  for (const url of ["/", p, `${p}/settings`, `${p}/settings/repos`, `${p}/settings/members`, `${p}/settings/storage`, "/projects/new", "/admin/projects"]) {
+    await page.goto(`${BASE}${url}`);
+    await settle(page, "main h1, main .empty-title, main table");
+    const wide = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    if (wide > 0) throw new Error(`${url} scrolls sideways by ${wide}px`);
+  }
+  // The empty project's upload command wraps between its words, never inside `--project`.
+  await page.goto(`${BASE}/p/${SECOND}`);
+  await settle(page, "main .empty-title");
+  await page.locator("main .command code").waitFor({ timeout: 10000 });
+  const broken = await brokenWords(page, "main .command code .nowrap");
+  if (broken.length) throw new Error(`the upload command breaks mid-word: ${broken.join(", ")}`);
 }
 
 function watch(page, label) {
@@ -93,11 +201,102 @@ function watch(page, label) {
   });
 }
 
+/** The words (text without spaces) under `selector` that the layout breaks over more than one line. */
+async function brokenWords(page, selector) {
+  return page.$$eval(selector, (els) =>
+    els.flatMap((el) => {
+      const bad = [];
+      const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        if (!node.textContent.trim() || /\s/.test(node.textContent)) continue;
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        if (new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size > 1) bad.push(node.textContent);
+      }
+      return bad;
+    }),
+  );
+}
+
 async function settle(page, selector) {
   await page.waitForLoadState("networkidle");
   await page.waitForSelector(selector, { timeout: 15000 });
   await page.waitForFunction(() => !document.querySelector(".skeleton"), null, { timeout: 15000 });
   await page.waitForTimeout(300);
+}
+
+// A newcomer without any project: the welcome page, no way into the first project's runs, then a project
+// request on /projects/new that the site admin (this page) approves on /admin/projects; the newcomer then
+// sees the decision on the home page and opens the new, empty project. The project is deleted again.
+async function requestFlow(page, ids, timings, name) {
+  const t0 = Date.now();
+  const stamp = `${name.replace(/\D/g, "")}-${Date.now() % 1000000}`;
+  const login = `newcomer-${stamp}`;
+  const projectName = `Team ${stamp}`;
+  const slug = `team-${stamp}`;
+  const admin = page.context().request;
+  const sameOrigin = { headers: { Origin: BASE } };
+  const { name: _, ...options } = CONFIGS.find((c) => c.name === name);
+  const context = await page.context().browser().newContext(options);
+  try {
+    // Joined the empty second project and removed again: signed in, in no project at all.
+    const r = await context.request.get(`${BASE}/auth/dev-login?login=${login}&role=viewer&project=${SECOND}`);
+    if (!r.ok()) throw new Error(`dev-login ${login} -> ${r.status()}`);
+    const members = await (await admin.get(`${BASE}/api/projects/${SECOND}/members`)).json();
+    const id = members.items.find((m) => m.user.login === login).user.id;
+    const removed = await admin.delete(`${BASE}/api/projects/${SECOND}/members/${id}`, sameOrigin);
+    if (removed.status() !== 204) throw new Error(`removing ${login} -> ${removed.status()}`);
+
+    // Not a member: the first project's run, sample and project page are not found (on an unwatched page,
+    // since those 404s are expected).
+    const outside = await context.newPage();
+    for (const [url, text] of [[`/runs/${ids.roll}`, "Back to your projects"], [`/samples/${ids.rollSample}`, "Back to your projects"], [`/p/${ids.project}`, "See your projects"]]) {
+      await outside.goto(`${BASE}${url}`);
+      await outside.getByRole("link", { name: text }).waitFor({ timeout: 10000 });
+      if (await outside.locator("[id^=msg-], .grid-table").count()) throw new Error(`${login} sees ${url}`);
+    }
+    await outside.close();
+
+    const newcomer = await context.newPage();
+    watch(newcomer, `${name}/newcomer`);
+    await newcomer.goto(`${BASE}/`);
+    await settle(newcomer, ".hero h1");
+    await newcomer.screenshot({ path: path.join(OUT, `welcome-${name}.png`), fullPage: true });
+    await newcomer.locator(".hero").getByRole("link", { name: "Request a project" }).click();
+    await newcomer.waitForURL(/\/projects\/new$/, { timeout: 10000 });
+    await settle(newcomer, "main form");
+    await newcomer.getByLabel("Name", { exact: true }).fill(projectName);
+    await newcomer.getByLabel(/Why does your team need it/).fill("Nightly red-team evals, shared with the team.");
+    await newcomer.getByRole("button", { name: "Send request" }).click();
+    const mine = newcomer.locator(".request-item", { hasText: projectName });
+    await mine.locator(".request-pending").waitFor({ timeout: 10000 });
+    await newcomer.screenshot({ path: path.join(OUT, `request-sent-${name}.png`), fullPage: true });
+
+    await page.goto(`${BASE}/admin/projects`);
+    await settle(page, "main h1");
+    const card = page.locator(".request-card", { hasText: projectName });
+    await card.waitFor({ timeout: 10000 });
+    await page.screenshot({ path: path.join(OUT, `request-queue-${name}.png`), fullPage: true });
+    await card.getByRole("button", { name: "Approve…" }).click();
+    await card.getByRole("button", { name: "Create the project" }).click();
+    await card.waitFor({ state: "detached", timeout: 10000 });
+    await page.locator("details.decided").getByText(projectName).first().waitFor({ state: "attached", timeout: 10000 });
+
+    // The newcomer's home page shows the decision once, with the project to open.
+    await newcomer.goto(`${BASE}/`);
+    await settle(newcomer, "main h1");
+    await newcomer.locator(".request-news", { hasText: projectName }).waitFor({ timeout: 10000 });
+    await newcomer.screenshot({ path: path.join(OUT, `request-approved-${name}.png`), fullPage: true });
+    await newcomer.locator(".project-card", { hasText: projectName }).click();
+    await newcomer.waitForURL(new RegExp(`/p/${slug}$`), { timeout: 10000 });
+    await settle(newcomer, "main .empty-title");
+    const label = await newcomer.locator(".switcher > summary").getAttribute("aria-label");
+    if (!label || !label.includes(projectName)) throw new Error(`the switcher shows ${label} in the new project`);
+  } finally {
+    await context.close();
+    await admin.delete(`${BASE}/api/projects/${slug}`, sameOrigin);
+  }
+  timings[`requestFlow@${name}`] = Date.now() - t0;
 }
 
 async function interactions(page, ids, timings) {
@@ -124,15 +323,25 @@ async function interactions(page, ids, timings) {
   await settle(page, "main");
 
   // Audit row -> the transcript moment (#msg-<seq>) highlighted.
-  await page.goto(`${BASE}/interventions?run=${ids.roll}&op=rewrite_message`);
+  await page.goto(`${BASE}/p/${ids.project}/interventions?run=${ids.roll}&op=rewrite_message`);
   await settle(page, "main table tbody tr");
   await page.locator("main table tbody tr a").first().click();
   await page.waitForURL(/#msg-\d+/, { timeout: 15000 });
   const hash = new URL(page.url()).hash;
   await page.waitForSelector(hash, { timeout: 10000 });
 
+  // A link shared before projects, opened cold: /samples/<id>#msg-3 stays put, scrolls to message 3 and
+  // highlights it.
+  await page.goto(`${BASE}/samples/${ids.mockSample}#msg-3`);
+  await page.waitForSelector("#msg-3 .msg-highlight", { timeout: 15000 });
+  if (new URL(page.url()).pathname !== `/samples/${ids.mockSample}`) throw new Error(`old link moved to ${page.url()}`);
+  const anchored = await page.locator("#msg-3").boundingBox();
+  if (!anchored || anchored.y + anchored.height < 0 || anchored.y > page.viewportSize().height) {
+    throw new Error("old #msg-3 link left the message off screen");
+  }
+
   // A replayed audit row opens the transcript with replayed ops shown, so the op is on the page.
-  await page.goto(`${BASE}/interventions?run=${ids.roll}&include_replayed=true&outcome=rejected`);
+  await page.goto(`${BASE}/p/${ids.project}/interventions?run=${ids.roll}&include_replayed=true&outcome=rejected`);
   await settle(page, "main table tbody tr");
   await page.locator("main table tbody tr", { hasText: "replayed" }).first().locator("a").first().click();
   await page.waitForURL(/replayed=1/, { timeout: 15000 });
@@ -144,6 +353,8 @@ async function interactions(page, ids, timings) {
   await settle(page, "[id^=msg-]");
   await page.waitForSelector(".msg-rewrite", { timeout: 10000 });
   await page.waitForSelector(".event-quiet", { timeout: 10000 });
+  // the transcript is a virtual list: the rollback, its last row, is drawn once the page scrolls down to it
+  await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
   await page.locator(".event-op", { hasText: "rollback" }).getByRole("link", { name: "branch-1" }).click();
   await page.waitForURL(/branch=branch-1/, { timeout: 10000 });
 
@@ -156,10 +367,11 @@ async function interactions(page, ids, timings) {
   await page.waitForURL(/\/samples\/\d+/, { timeout: 10000 });
   await settle(page, "main");
 
-  // An unknown run: a "Back to runs" link and no pointless Retry (on an unwatched page: the 404 is expected).
+  // An unknown run: a "Back to your projects" link and no pointless Retry (on an unwatched page: the 404 is
+  // expected).
   const lost = await page.context().newPage();
   await lost.goto(`${BASE}/runs/nosuchrun`);
-  await lost.getByRole("link", { name: "Back to runs" }).waitFor({ timeout: 10000 });
+  await lost.getByRole("link", { name: "Back to your projects" }).waitFor({ timeout: 10000 });
   if (await lost.getByRole("button", { name: "Retry" }).count()) throw new Error("404 page offers Retry");
   await lost.close();
 
@@ -247,24 +459,69 @@ async function chatOrder(page, ids) {
   await page.screenshot({ path: path.join(OUT, "transcript-chat-order-light-1280.png") });
 }
 
+// A swarm sample: the Agent picker switches between the whole chat and each member's own conversation
+// (the answer member starred), the panels draw tables, a store value loads on click; an Inspect run's grid
+// is Task x Model.
+async function swarm(page, ids) {
+  await page.goto(`${BASE}/samples/${ids.swarmSample}`);
+  await settle(page, "[id^=msg-]");
+  const picker = page.locator(".agent-picker");
+  const pills = (await picker.locator(".agent-pill").allInnerTexts()).map((t) => t.split("\n")[0].trim());
+  if (pills.join(",") !== "All (chat),react-1,react-2,react-3") throw new Error(`agent picker shows ${pills.join(", ")}`);
+  if (!(await picker.locator(".agent-pill", { hasText: "react-2" }).locator(".answer-mark").count())) {
+    throw new Error("the answer member is not starred");
+  }
+  for (const member of ["react-1", "react-3"]) {
+    await picker.locator(".agent-pill", { hasText: member }).click();
+    await page.waitForURL(new RegExp(`kind=agent&agent=${member}`), { timeout: 10000 });
+    await page.locator(".branch-strip", { hasText: `${member}'s own conversation` }).waitFor({ timeout: 10000 });
+    await settle(page, "[id^=msg-]");
+    const checked = await picker.locator("[aria-checked=true]").innerText();
+    if (!checked.startsWith(member)) throw new Error(`picked ${member}, ${checked} is checked`);
+  }
+  await page.screenshot({ path: path.join(OUT, "transcript-swarm-agent-light-1280.png"), fullPage: true });
+  await picker.locator(".agent-pill", { hasText: "All (chat)" }).click();
+  await page.waitForURL(/kind=chat/, { timeout: 10000 });
+  await settle(page, "[id^=msg-]");
+
+  const panels = page.locator("details.panel-block");
+  if ((await panels.count()) !== 2) throw new Error(`expected the ledger and metrics panels, got ${await panels.count()}`);
+  await panels.first().locator(".panel-table").first().waitFor({ timeout: 10000 });
+  const store = page.locator("details.store-block");
+  await store.locator("summary").click();
+  await store.getByRole("button", { name: /inspect_swarm:ledger/ }).click();
+  await store.locator(".store-value .json-node").first().waitFor({ timeout: 10000 });
+  await store.screenshot({ path: path.join(OUT, "store-value-light-1280.png") });
+
+  await page.goto(`${BASE}/runs/${ids.inspect}`);
+  await settle(page, ".grid-table");
+  const corner = (await page.locator(".grid-corner").innerText()).replace(/\s+/g, " ").trim();
+  if (corner !== "Task × Model") throw new Error(`Inspect run grid is labelled ${corner}`);
+
+  // The project's own grid (settings.grid) replaces the layout's on every run of the project.
+  const patchGrid = async (grid) => {
+    const r = await page.context().request.patch(`${BASE}/api/projects/${ids.project}`, { data: { settings: { grid } }, headers: { Origin: BASE } });
+    if (!r.ok()) throw new Error(`PATCH settings.grid -> ${r.status()}`);
+  };
+  await patchGrid({ rows: "model", cols: "task" });
+  try {
+    await page.reload();
+    await settle(page, ".grid-table");
+    const custom = (await page.locator(".grid-corner").innerText()).replace(/\s+/g, " ").trim();
+    if (custom !== "Model × Task") throw new Error(`with settings.grid the Inspect run grid is labelled ${custom}`);
+    const rows = await page.locator(".grid-table tbody th").allInnerTexts();
+    if (!rows.length || !rows.every((row) => row.includes("/"))) throw new Error(`the grid's rows are not full model names: ${rows.join(", ")}`);
+  } finally {
+    await patchGrid(null);
+  }
+}
+
 // Phones: the samples grid wraps scenario names between segments, never mid-word, and the page does not
 // scroll sideways; the transcript's comments open as a sheet, from the toolbar and from a message.
-async function phone(page, ids) {
+async function phone(page, ids, timings, name) {
   await page.goto(`${BASE}/runs/${ids.mock}`);
   await settle(page, ".grid-table");
-  const broken = await page.$$eval(".grid-table th", (cells) =>
-    cells.flatMap((th) => {
-      const bad = [];
-      const walker = document.createTreeWalker(th, NodeFilter.SHOW_TEXT);
-      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-        if (!node.textContent.trim() || /\s/.test(node.textContent)) continue;
-        const range = document.createRange();
-        range.selectNodeContents(node);
-        if (new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size > 1) bad.push(node.textContent);
-      }
-      return bad;
-    }),
-  );
+  const broken = await brokenWords(page, ".grid-table th");
   if (broken.length) throw new Error(`samples grid breaks mid-word: ${broken.join(", ")}`);
   const wide = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
   if (wide > 0) throw new Error(`run page scrolls sideways by ${wide}px`);
@@ -274,7 +531,7 @@ async function phone(page, ids) {
   const sheet = page.locator("dialog.comment-sheet");
   await page.getByRole("button", { name: /^Comments/ }).click();
   await sheet.locator(".thread").first().waitFor({ timeout: 10000 });
-  await page.screenshot({ path: path.join(OUT, "transcript-comments-sheet-light-390.png") });
+  await page.screenshot({ path: path.join(OUT, `transcript-comments-sheet-${name}.png`) });
   await page.keyboard.press("Escape");
   await sheet.waitFor({ state: "hidden", timeout: 10000 });
 
@@ -285,6 +542,32 @@ async function phone(page, ids) {
   await thread.locator("textarea").waitFor({ timeout: 10000 });
   await sheet.getByRole("button", { name: "Close" }).click();
   await sheet.waitFor({ state: "hidden", timeout: 10000 });
+
+  // The swarm transcript's picker wraps instead of pushing the page sideways.
+  await page.goto(`${BASE}/samples/${ids.swarmSample}`);
+  await settle(page, ".agent-picker");
+  const sideways = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  if (sideways > 0) throw new Error(`swarm transcript scrolls sideways by ${sideways}px`);
+
+  // The side blocks sit two to a row while closed; an opened one takes the whole row, so the swarm ledger's
+  // tables fit and the store keys do not break mid-word.
+  for (const block of [page.locator("details.panel-block").first(), page.locator("details.store-block")]) {
+    await block.locator("summary").click();
+  }
+  await page.locator("details.panel-block[open] .panel-table").first().waitFor({ timeout: 10000 });
+  const fit = await page.evaluate(() => {
+    const side = document.querySelector(".transcript-side").getBoundingClientRect().width;
+    const open = [...document.querySelectorAll(".transcript-side > details[open]")];
+    return {
+      narrow: open.filter((d) => d.getBoundingClientRect().width < side - 1).map((d) => d.querySelector("summary").textContent),
+      clipped: [...document.querySelectorAll(".transcript-side > details[open] .panel-table-wrap")].filter((w) => w.scrollWidth > w.clientWidth + 1).length,
+    };
+  });
+  if (fit.narrow.length) throw new Error(`open side blocks share their row: ${fit.narrow.join(", ")}`);
+  if (fit.clipped) throw new Error(`${fit.clipped} panel table(s) do not fit an open block`);
+  const keys = await brokenWords(page, ".store-key .mono");
+  if (keys.length) throw new Error(`store keys break mid-word: ${keys.join(", ")}`);
+  await page.screenshot({ path: path.join(OUT, `swarm-side-blocks-${name}.png`), fullPage: true });
 }
 
 (async () => {
@@ -294,6 +577,7 @@ async function phone(page, ids) {
   const setup = await browser.newContext();
   await login(setup);
   const ids = await discover(setup);
+  await secondProject(setup);
   await setup.close();
   console.log("targets", JSON.stringify(ids));
 
@@ -316,12 +600,13 @@ async function phone(page, ids) {
     }
     // interactions() signs out, so it goes last
     const checks = {
-      "light-1280": [comments, chatOrder, interactions],
-      "light-390": [phone],
+      "light-1280": [switcher, comments, chatOrder, swarm, requestFlow, interactions],
+      "light-390": [switcher, phoneProjects, phone, requestFlow],
+      "dark-390": [switcher, phone],
     };
     for (const check of checks[name] ?? []) {
       try {
-        await check(page, ids, timings);
+        await check(page, ids, timings, name);
       } catch (err) {
         problems.push(`${check.name}@${name}: ${err.message.split("\n")[0]}`);
         await page.screenshot({ path: path.join(OUT, `${check.name}-failure-${name}.png`) });

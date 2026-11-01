@@ -1,21 +1,23 @@
-import { Link } from "react-router-dom";
+import { Link, useParams } from "react-router-dom";
 import { api, type RunSummary } from "../api";
 import { Counts, RunStatusBadge } from "../components/Badges";
+import { Command } from "../components/Command";
 import { DebouncedInput } from "../components/DebouncedInput";
 import { Pager } from "../components/Pager";
 import { Async, Empty } from "../components/States";
 import { useUrlFilters } from "../components/useUrlFilters";
-import { useAsync, useDocumentTitle, useMediaQuery } from "../hooks";
+import { useAsync, useDocumentTitle, useMediaQuery, useMe } from "../hooks";
+import { adapterBadges, adapterLabel, ADAPTER_ORDER, gridLabels } from "../lib/adapters";
 import { activeCount, normalizePr, toggleValue } from "../lib/filters";
 import { plural, timeAgo, truncate } from "../lib/format";
 import { breakable } from "../lib/wrap";
 
-const KEYS = ["pr", "sha", "scenario", "condition", "status", "has_rejected", "pinned", "q", "offset"] as const;
+const KEYS = ["pr", "sha", "scenario", "condition", "adapter", "status", "has_rejected", "pinned", "q", "offset"] as const;
 const LIMIT = 50;
 const STATUSES = ["ready", "parsing", "queued", "uploading", "failed"];
 
-function PrList({ pr, onSelect }: { pr?: string; onSelect: (pr?: string) => void }) {
-  const prs = useAsync(() => api.prs(), []);
+function PrList({ project, pr, onSelect }: { project: string; pr?: string; onSelect: (pr?: string) => void }) {
+  const prs = useAsync(() => api.prs(project), [project]);
   // On narrow screens the list would push the runs below the fold: a select instead.
   const narrow = useMediaQuery("(max-width: 860px)");
   return (
@@ -61,8 +63,8 @@ function PrList({ pr, onSelect }: { pr?: string; onSelect: (pr?: string) => void
   );
 }
 
-function CommitList({ pr, sha, onSelect }: { pr: string; sha?: string; onSelect: (sha?: string) => void }) {
-  const commits = useAsync(() => api.commits({ pr, limit: 100 }), [pr]);
+function CommitList({ project, pr, sha, onSelect }: { project: string; pr: string; sha?: string; onSelect: (sha?: string) => void }) {
+  const commits = useAsync(() => api.commits({ project, pr, limit: 100 }), [project, pr]);
   return (
     <section className="side-section" aria-labelledby="commits-heading">
       <h2 id="commits-heading" className="side-heading">
@@ -113,9 +115,16 @@ function RunRow({ run }: { run: RunSummary }) {
             {plural(run.warning_count, "warning")}
           </span>
         ) : null}
+        {adapterBadges(run.adapters)
+          .filter((b) => b.name !== "agents")
+          .map((b) => (
+            <span key={b.name} className={`badge adapter-badge adapter-${b.name}`} title={b.hint}>
+              {b.label}
+            </span>
+          ))}
         <div className="muted small">
           <span className="mono">{run.slug}</span>
-          {run.scenarios.length ? ` · ${plural(run.scenarios.length, "scenario")} × ${plural(run.conditions.length, "condition")}` : ""}
+          {run.scenarios.length ? ` · ${plural(run.scenarios.length, gridLabels(run.layout).rows.toLowerCase())} × ${plural(run.conditions.length, gridLabels(run.layout).cols.toLowerCase())}` : ""}
         </div>
       </td>
       <td className="hide-sm">
@@ -140,11 +149,14 @@ function RunRow({ run }: { run: RunSummary }) {
 }
 
 export function RunsPage() {
-  useDocumentTitle("Runs");
+  const { project = "" } = useParams();
+  const me = useMe();
+  const projectName = me?.projects.find((p) => p.slug === project)?.name ?? project;
+  useDocumentTitle(`Runs · ${projectName}`);
   const [filters, set] = useUrlFilters(KEYS);
   const offset = Number(filters.offset ?? 0);
   const pr = normalizePr(filters.pr);
-  const query = { ...filters, pr: pr ?? undefined };
+  const query = { ...filters, pr: pr ?? undefined, project };
   const runs = useAsync(() => api.runs({ ...query, limit: LIMIT, offset }), [JSON.stringify(query)]);
   const options = (pick: (r: RunSummary) => string[]) => [...new Set((runs.data?.items ?? []).flatMap(pick))].sort();
   const scenarios = options((r) => r.scenarios);
@@ -155,16 +167,19 @@ export function RunsPage() {
   return (
     <div className="page page-split">
       <aside className="sidebar">
-        <PrList pr={pr ?? undefined} onSelect={(next) => set({ pr: next, sha: undefined })} />
-        {pr ? <CommitList pr={pr} sha={filters.sha} onSelect={(sha) => set({ sha })} /> : null}
+        <PrList key={project} project={project} pr={pr ?? undefined} onSelect={(next) => set({ pr: next, sha: undefined })} />
+        {pr ? <CommitList project={project} pr={pr} sha={filters.sha} onSelect={(sha) => set({ sha })} /> : null}
       </aside>
       <section className="content" aria-labelledby="runs-heading">
         <div className="page-head">
+          <div>
+          <p className="crumbs">{projectName}</p>
           <h1 id="runs-heading">
             Runs
             {pr ? <span className="muted"> · PR #{pr}</span> : null}
             {filters.sha ? <span className="muted mono"> · {filters.sha.slice(0, 7)}</span> : null}
           </h1>
+          </div>
           {runs.data ? <span className="muted small">{runs.data.total} total</span> : null}
         </div>
         {pr === null ? (
@@ -187,6 +202,14 @@ export function RunsPage() {
             <option value="">All conditions</option>
             {conditions.map((s) => (
               <option key={s}>{s}</option>
+            ))}
+          </select>
+          <select aria-label="Framework" value={filters.adapter ?? ""} onChange={(e) => set({ adapter: e.target.value })}>
+            <option value="">Any framework</option>
+            {ADAPTER_ORDER.map((name) => (
+              <option key={name} value={name}>
+                {adapterLabel(name)}
+              </option>
             ))}
           </select>
           <select aria-label="Status" value={filters.status ?? ""} onChange={(e) => set({ status: e.target.value })}>
@@ -251,9 +274,12 @@ export function RunsPage() {
             ) : (
               <Empty title={activeCount(filters) ? "No runs match these filters." : "No runs uploaded yet."}>
                 {activeCount(filters) ? null : (
-                  <p>
-                    Upload one with <code>cosmos upload path/to/run</code>.
-                  </p>
+                  <>
+                    <p>Upload a run folder or an Inspect log with</p>
+                    <p>
+                      <Command text={`cosmos upload path/to/run --project ${project}`} />
+                    </p>
+                  </>
                 )}
               </Empty>
             )

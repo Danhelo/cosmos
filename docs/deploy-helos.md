@@ -33,9 +33,13 @@ Check: `dig +short cosmos.danhelo.com` returns the server IP.
 3. **Register application**, then **Generate a new client secret**. Keep the client ID and secret for
    step 5.
 
-Access works through `COSMOS_ACCESS_REPO=wlanderson0/ma-auto-evals`: anyone who can read that repository
-may log in, re-checked hourly. Because that repository is private, the GitHub consent screen asks each
-user for the `repo` scope; cosmos only uses it to call `GET /repos/wlanderson0/ma-auto-evals`.
+Access works through projects: `COSMOS_ACCESS_REPO=wlanderson0/ma-auto-evals` makes the first project,
+`ma-auto-evals`, linked to that repository, so anyone who can read it can open the project, re-checked
+hourly. Because that repository is private, the GitHub consent screen asks each user for the `repo` scope;
+cosmos only uses it to call `GET /repos/<owner>/<name>` for the repositories linked to projects. Other teams
+request their own project at `/projects/new`, and a site admin approves it on **Admin → Projects**. With
+`COSMOS_PROJECT_CREATION=approval` (the default) that means any GitHub account can sign in and ask; set it to
+`admin` to keep sign-in to people who can open a project, as before projects.
 
 ## 3. Create the Coolify project and resource
 
@@ -86,6 +90,8 @@ these (mark the secrets as **Is Secret** where the UI offers it; leave **Build V
 
 Leave the rest at their defaults (`COSMOS_STORAGE=disk`, `COSMOS_RETENTION_DAYS=90`,
 `COSMOS_DISK_WARN_PCT=70`, `COSMOS_DISK_REFUSE_PCT=90`, `COSMOS_MAX_LOG_MB=512`, `COSMOS_STALE_UPLOAD_HOURS=24`,
+`COSMOS_ACCESS_CHECK_MINUTES=60`, `COSMOS_PROJECT_CREATION=approval`, `COSMOS_DEFAULT_PROJECT_QUOTA_GB=20`,
+`COSMOS_ADMIN_WEBHOOK_URL` empty,
 `COSMOS_ALLOWED_HOSTS` empty: the host of `COSMOS_PUBLIC_URL` is accepted, and Traefik forwards the original Host header). No
 Traefik compress middleware is needed: the app gzips its own responses. Do not set `COMPOSE_PROJECT_NAME`, `COMPOSE_FILE`
 or `COSMOS_IMAGE` here: Coolify names the project after the resource UUID and builds the image from the
@@ -115,7 +121,8 @@ delivers the webhook.
 ## 7. First admin
 
 Open `https://cosmos.danhelo.com`, **Log in with GitHub**, approve the app. Because `Danhelo` is in
-`COSMOS_ADMIN_LOGINS`, that account gets the admin role on login.
+`COSMOS_ADMIN_LOGINS`, that account is a site admin: it sees every project, the admin pages and the queue of
+project requests.
 
 Alternative, or to promote someone later without a redeploy: open the **Terminal** tab in Coolify, pick the
 `web` container and run
@@ -124,8 +131,8 @@ Alternative, or to promote someone later without a redeploy: open the **Terminal
 cosmos create-admin <github-login>
 ```
 
-Then create an upload-scope token under **Tokens** in the top bar (or **API tokens** in the user menu), at
-`/settings/tokens`, for CI (see `docs/ci-upload.md`) and a personal token for `cosmos login`.
+Then create an upload-scope token bound to the `ma-auto-evals` project under **API tokens** in the user
+menu, at `/settings/tokens`, for CI (see `docs/ci-upload.md`) and a personal token for `cosmos login`.
 
 ## 8. Backups
 

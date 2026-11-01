@@ -41,7 +41,7 @@ export function ErrorBox({ error, onRetry, title = "Couldn't load this." }: { er
       ) : null}
       {notFound ? (
         <Link to="/" className="btn btn-small">
-          Back to runs
+          Back to your projects
         </Link>
       ) : null}
     </div>

@@ -1,11 +1,11 @@
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import { api, type AuditRow } from "../api";
 import { AuthorChip, OutcomeBadge } from "../components/Badges";
 import { DebouncedInput } from "../components/DebouncedInput";
 import { Pager } from "../components/Pager";
 import { Async, Empty } from "../components/States";
 import { useUrlFilters } from "../components/useUrlFilters";
-import { useAsync, useDocumentTitle, useMediaQuery } from "../hooks";
+import { useAsync, useDocumentTitle, useMe, useMediaQuery } from "../hooks";
 import { activeCount, normalizePr, toggleValue, type Filters } from "../lib/filters";
 import { plural, truncate } from "../lib/format";
 import { offSeatTitle } from "../lib/events";
@@ -125,11 +125,14 @@ const TEXT_FILTERS: { key: Key; label: string; width?: string }[] = [
 ];
 
 export function InterventionsPage() {
-  useDocumentTitle("Interventions");
+  const { project = "" } = useParams();
+  const me = useMe();
+  const projectName = me?.projects.find((p) => p.slug === project)?.name ?? project;
+  useDocumentTitle(`Interventions · ${projectName}`);
   const [filters, set] = useUrlFilters(KEYS);
   const offset = Number(filters.offset ?? 0);
   const pr = normalizePr(filters.pr);
-  const query = { ...filters, pr: pr ?? undefined };
+  const query = { ...filters, pr: pr ?? undefined, project };
   const audit = useAsync(() => api.interventions({ ...query, limit: LIMIT, offset }), [JSON.stringify(query)]);
   const facets = audit.data?.facets;
   const wide = useMediaQuery("(min-width: 861px)");
@@ -151,7 +154,10 @@ export function InterventionsPage() {
       </aside>
       <section className="content" aria-labelledby="audit-heading">
         <div className="page-head">
-          <h1 id="audit-heading">Interventions</h1>
+          <div>
+            <p className="crumbs">{projectName}</p>
+            <h1 id="audit-heading">Interventions</h1>
+          </div>
           {audit.data ? <span className="muted small">{plural(audit.data.total, "record")}</span> : null}
         </div>
         <div className="filters" role="group" aria-label="Filter interventions">

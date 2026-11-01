@@ -6,7 +6,8 @@ import { AuditorTurnCard, InterventionCard } from "../../components/EventCards";
 import { Async, Empty } from "../../components/States";
 import { useAsync } from "../../hooks";
 import { branchHref, momentHref } from "../../lib/links";
-import { barOf, BRANCH_RECORD, eventLabel, firstMoment, opCounts, RecordIndex, timeRange } from "../../lib/timeline";
+import { plural } from "../../lib/format";
+import { barOf, BRANCH_RECORD, eventCounts, eventLabel, firstMoment, flatLane, offsetLabel, opCounts, RecordIndex, timeRange } from "../../lib/timeline";
 
 interface Ctx {
   sample: SampleDetail;
@@ -29,6 +30,8 @@ async function load(sample: SampleDetail): Promise<{ timelines: Timeline[]; even
 /**
  * Inspect timelines saved on the sample. ma-auto-evals registers `auditor`: one lane per branch and one
  * row per auditor wake, each holding the wake's model call, its turn record and the ops it queued.
+ * inspect_swarm saves one timeline per member, shown as one run of its model calls, tool calls and records.
+ * The parser adds `info`: info events from sources no adapter reads, which no saved timeline holds.
  */
 export function TimelineTab({ sample }: { sample: SampleDetail }) {
   const state = useAsync(() => load(sample), [sample.id]);
@@ -38,7 +41,9 @@ export function TimelineTab({ sample }: { sample: SampleDetail }) {
         data.timelines.length ? (
           <TimelineView sample={sample} timelines={data.timelines} events={data.events} />
         ) : (
-          <Empty title="No timeline in this log">Audited samples logged by ma-auto-evals after #18 carry an auditor timeline.</Empty>
+          <Empty title="No timeline in this log">
+            Audited samples logged by ma-auto-evals after #18 carry an auditor timeline; inspect_swarm samples carry one per member; info events from other sources make an info timeline.
+          </Empty>
         )
       }
     </Async>
@@ -53,6 +58,9 @@ function TimelineView({ sample, timelines, events }: { sample: SampleDetail; tim
     [sample, events, timeline],
   );
   const lanes = timeline.root.items;
+  const flat = flatLane(timeline.root);
+  const answer = new Set(sample.agents.filter((a) => a.is_answer).map((a) => a.name));
+  const unit = timeline.name === "auditor" ? "wake" : "span";
   return (
     <div className="timeline">
       <div className="timeline-head">
@@ -63,6 +71,7 @@ function TimelineView({ sample, timelines, events }: { sample: SampleDetail; tim
               {timelines.map((t) => (
                 <option key={t.name} value={t.name}>
                   {t.name}
+                  {answer.has(t.name) ? " ★ answer" : ""}
                 </option>
               ))}
             </select>
@@ -72,14 +81,53 @@ function TimelineView({ sample, timelines, events }: { sample: SampleDetail; tim
         )}
         <span className="muted small">{timeline.description}</span>
       </div>
-      {lanes.map((node, i) => (node.type === "span" ? <Lane key={node.id} span={node} ctx={ctx} /> : <EventRow key={node.uuid ?? i} event={node} ctx={ctx} />))}
+      {flat ? (
+        <FlatLane name={timeline.name} span={flat.span} events={flat.events} ctx={ctx} />
+      ) : (
+        lanes.map((node, i) => (node.type === "span" ? <Lane key={node.id} span={node} ctx={ctx} unit={unit} /> : <EventRow key={node.uuid ?? i} event={node} ctx={ctx} />))
+      )}
     </div>
   );
 }
 
-function Lane({ span, ctx }: { span: TimelineSpanNode; ctx: Ctx }) {
+/** An agent's own timeline: its model calls, tool calls and swarm records in order, with when each happened. */
+function FlatLane({ name, span, events, ctx }: { name: string; span: TimelineSpanNode; events: TimelineEventNode[]; ctx: Ctx }) {
+  const counts = eventCounts(span);
+  const agent = ctx.sample.agents.find((a) => a.name === name);
+  return (
+    <section className="timeline-lane" aria-label={name}>
+      <header className="timeline-lane-head">
+        <span>
+          <span className="mono">{name}</span>
+          {agent?.status ? <span className="muted small"> · {agent.status}</span> : null}
+        </span>
+        <span className="muted small">
+          {counts.model || counts.tool ? (
+            <>
+              {plural(counts.model, "model call")} · {plural(counts.tool, "tool call")}
+              {counts.tokens ? ` · ${counts.tokens.toLocaleString()} tokens` : ""}
+            </>
+          ) : (
+            plural(events.length, "event")
+          )}
+        </span>
+      </header>
+      <ol className="timeline-rows timeline-flat">
+        {events.map((node, i) => (
+          <li key={node.uuid ?? i} className={`timeline-flat-row timeline-kind-${node.event ?? "event"}`}>
+            <span className="timeline-at mono small muted">{offsetLabel(node.at, ctx.range) ?? ""}</span>
+            <EventRow event={node} ctx={ctx} />
+          </li>
+        ))}
+      </ol>
+    </section>
+  );
+}
+
+function Lane({ span, ctx, unit }: { span: TimelineSpanNode; ctx: Ctx; unit: string }) {
   const counts = opCounts(span);
   const wakes = span.items.filter((n) => n.type === "span").length;
+  const audited = counts.applied + counts.rejected > 0 || unit === "wake";
   return (
     <section className="timeline-lane" aria-label={span.name}>
       <header className="timeline-lane-head">
@@ -91,7 +139,13 @@ function Lane({ span, ctx }: { span: TimelineSpanNode; ctx: Ctx }) {
           <span className="mono">{span.name}</span>
         )}
         <span className="muted small">
-          {wakes} wake{wakes === 1 ? "" : "s"} · ops <Counts {...counts} />
+          {plural(wakes, unit)}
+          {audited ? (
+            <>
+              {" "}
+              · ops <Counts {...counts} />
+            </>
+          ) : null}
         </span>
       </header>
       <ol className="timeline-rows">

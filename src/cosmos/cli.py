@@ -17,10 +17,12 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Any, NoReturn
+from urllib.parse import urlsplit, urlunsplit
 
 import httpx
 import typer
 
+from cosmos.logfiles import eval_spec, is_log, log_head, solvers
 from cosmos.scan import scan_file, scan_text, secret_like_name
 
 app = typer.Typer(
@@ -32,6 +34,9 @@ app = typer.Typer(
 )
 
 ALLOWED_SUFFIXES = (".eval", ".json", ".html")
+LOG_SUFFIXES = (".eval", ".json")
+MANIFEST_SCHEMA = "cosmos.manifest/2"
+"""What the CLI writes when it builds a manifest; `cosmos.manifest/1` (ma-auto-evals) stays valid."""
 SKIPPED_DIRS = frozenset({".git", "__pycache__", "node_modules", ".venv"})
 CHUNK = 1024 * 1024
 TIMEOUT = httpx.Timeout(30.0, read=300.0, write=300.0)
@@ -95,6 +100,20 @@ def resolve_server(url: str | None, token: str | None) -> tuple[str, str]:
     return url.rstrip("/"), token
 
 
+def resolve_project(project: str | None, manifest: dict[str, Any]) -> str | None:
+    """The project to upload to: --project, else COSMOS_PROJECT, else manifest.json's `project`, else the
+    config's (`cosmos login --project`). None lets the server pick (the token's or the only one)."""
+    for value in (
+        project,
+        os.environ.get("COSMOS_PROJECT"),
+        manifest.get("project"),
+        load_config().get("project"),
+    ):
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return None
+
+
 # --- collecting and checking files ----------------------------------------------------------
 
 
@@ -143,11 +162,14 @@ def _walk(root: Path) -> Iterator[Path]:
 def collect_files(run_dir: Path) -> Collected:
     """Pick uploadable files, refuse secret-looking names and scan text files for provider keys.
 
+    ``run_dir`` may be a single log (``.eval`` or ``.json``): it is uploaded under its own name.
     Raises CliError naming the file and the pattern; the secret itself is never included.
     """
     result = Collected()
-    for abspath in _walk(run_dir):
-        rel = abspath.relative_to(run_dir).as_posix()
+    single = run_dir.is_file()
+    base = run_dir.parent if single else run_dir
+    for abspath in [run_dir] if single else _walk(run_dir):
+        rel = abspath.relative_to(base).as_posix()
         if abspath.is_symlink() or not abspath.is_file():
             result.skipped.append(rel)
             continue
@@ -207,7 +229,7 @@ def github_env_info() -> dict[str, Any]:
 
 def read_manifest(run_dir: Path) -> dict[str, Any] | None:
     path = run_dir / "manifest.json"
-    if not path.is_file():
+    if not run_dir.is_dir() or not path.is_file():
         return None
     try:
         data = json.loads(path.read_text())
@@ -224,6 +246,54 @@ def _same_commit(a: str, b: str) -> bool:
     return bool(a and b) and (a.startswith(b) or b.startswith(a))
 
 
+def _without_userinfo(url: str) -> str:
+    """A remote URL without any user or token in it (``https://user:token@host/...``)."""
+    parts = urlsplit(url)
+    if not parts.netloc or "@" not in parts.netloc:
+        return url
+    return urlunsplit(parts._replace(netloc=parts.netloc.rsplit("@", 1)[1]))
+
+
+def log_revision(logs: list[Path]) -> dict[str, str] | None:
+    """``{sha, origin?}`` from the logs' ``eval.revision`` when every log names the same git commit."""
+    commits: set[str] = set()
+    origins: set[str] = set()
+    for log in logs:
+        revision = (eval_spec(log) or {}).get("revision")
+        commit = revision.get("commit") if isinstance(revision, dict) else None
+        if not isinstance(commit, str) or not commit.strip():
+            return None
+        commits.add(commit.strip())
+        if isinstance(origin := revision.get("origin"), str) and origin:
+            origins.add(_without_userinfo(origin))
+    if not commits or any(not _same_commit(a, b) for a in commits for b in commits):
+        return None
+    found = {"sha": max(commits, key=len)}
+    if len(origins) == 1:
+        found["origin"] = origins.pop()
+    return found
+
+
+def log_frameworks(logs: list[Path]) -> list[dict[str, str]]:
+    """``[{name, version?}]``: the packages Inspect recorded in the logs (``eval.packages``: Inspect and the
+    task's package), and the package of any solver they ran from another one (``inspect_swarm/swarm``),
+    which has no ``version`` unless Inspect recorded that package too."""
+    versions: dict[str, set[str]] = {}
+    for log in logs:
+        head = log_head(log) or {}
+        packages = head["eval"].get("packages") if head else None
+        for package, version in (packages if isinstance(packages, dict) else {}).items():
+            versions.setdefault(str(package), set()).add(str(version))
+        for solver in solvers(head):
+            if "/" in solver:
+                versions.setdefault(solver.split("/", 1)[0], set())
+    return [
+        {"name": package, "version": version} if version is not None else {"name": package}
+        for package in sorted(versions)
+        for version in sorted(versions[package]) or [None]
+    ]
+
+
 def build_manifest(
     run_dir: Path,
     *,
@@ -233,9 +303,22 @@ def build_manifest(
     name: str | None,
     use_git: bool = True,
     source: str = "cli",
+    logs: list[Path] | None = None,
 ) -> dict[str, Any]:
-    """manifest.json if present, else (and to fill gaps) git in the cwd; explicit options always win."""
+    """manifest.json if present, else (and to fill gaps) the logs' git revision, then git in the cwd;
+    explicit options always win.
+
+    ``logs``: the Inspect logs being uploaded. When they all name one commit (``eval.revision``) and
+    nothing else gives a sha, it becomes the run's ``sha`` and ``origin``; their packages become
+    ``framework`` when the manifest names none.
+    """
     manifest = read_manifest(run_dir) or {}
+    if not manifest:
+        manifest["schema"] = MANIFEST_SCHEMA
+    if logs and not (sha or manifest.get("sha")) and (revision := log_revision(logs)):
+        manifest.update(revision)
+    if logs and not manifest.get("framework") and (frameworks := log_frameworks(logs)):
+        manifest["framework"] = frameworks
     fallback: dict[str, Any] = {}
     if use_git and not (manifest.get("sha") and manifest.get("branch")):
         fallback = git_info(Path.cwd())
@@ -385,18 +468,25 @@ def do_upload(
     comment_pr: bool,
     use_git: bool = True,
     source: str = "cli",
+    project: str | None = None,
 ) -> None:
-    if not run_dir.is_dir():
-        _fail(f"{run_dir} is not a directory")
+    if run_dir.is_file():
+        if run_dir.suffix.lower() not in LOG_SUFFIXES or eval_spec(run_dir) is None:
+            _fail(f"{run_dir} is not an Inspect log (.eval or .json)")
+    elif not run_dir.is_dir():
+        _fail(f"{run_dir} is not a directory or an Inspect log")
     run_dir = run_dir.resolve()
-    manifest = build_manifest(
-        run_dir, pr=pr, sha=sha, branch=branch, name=name, use_git=use_git, source=source
-    )
-    if label := scan_text(json.dumps(manifest, default=str)):
-        _fail(f"the manifest contains something matching secret pattern {label}; refusing to upload")
     collected = collect_files(run_dir)
     if not collected.files:
         _fail(f"no {', '.join(ALLOWED_SUFFIXES)} files found under {run_dir}")
+    logs = [f.abspath for f in collected.files if is_log(f.abspath)]
+    manifest = build_manifest(
+        run_dir, pr=pr, sha=sha, branch=branch, name=name, use_git=use_git, source=source, logs=logs
+    )
+    if (chosen := resolve_project(project, manifest)) is not None:
+        manifest["project"] = chosen
+    if label := scan_text(json.dumps(manifest, default=str)):
+        _fail(f"the manifest contains something matching secret pattern {label}; refusing to upload")
     if not manifest.get("sha"):
         _echo_err("warning: no commit sha (no manifest.json sha, no git checkout, no --sha)")
 
@@ -443,23 +533,36 @@ TokenOpt = Annotated[
     str | None,
     typer.Option("--token", help="API token (default: COSMOS_TOKEN or config).", show_default=False),
 ]
+ProjectOpt = Annotated[
+    str | None,
+    typer.Option(
+        "--project",
+        help="Project slug (default: COSMOS_PROJECT, manifest.json, config, or the token's project).",
+    ),
+]
 
 
 @app.command()
 def upload(
-    run_dir: Annotated[Path, typer.Argument(help="Run folder written by experiments.run.")],
+    run_dir: Annotated[
+        Path,
+        typer.Argument(
+            help="Run folder (experiments.run output or any folder of Inspect logs) or one .eval/.json log."
+        ),
+    ],
     pr: Annotated[int | None, typer.Option("--pr", help="Pull request number.")] = None,
     sha: Annotated[str | None, typer.Option("--sha", help="Commit sha (default: manifest or git).")] = None,
     branch: Annotated[str | None, typer.Option("--branch", help="Branch (default: manifest or git).")] = None,
     name: Annotated[str | None, typer.Option("--name", help="Display name of the run.")] = None,
     url: UrlOpt = None,
     token: TokenOpt = None,
+    project: ProjectOpt = None,
     dry_run: Annotated[bool, typer.Option("--dry-run", help="Check and list files; upload nothing.")] = False,
     comment_pr: Annotated[
         bool, typer.Option("--comment-pr", help="Comment the run URL on the PR (GITHUB_TOKEN).")
     ] = False,
 ) -> None:
-    """Upload a run folder and print its URL."""
+    """Upload a run folder or a single Inspect log and print its URL."""
     _run(
         do_upload,
         run_dir,
@@ -471,6 +574,7 @@ def upload(
         token=token,
         dry_run=dry_run,
         comment_pr=comment_pr,
+        project=project,
     )
 
 
@@ -485,6 +589,7 @@ def import_drive(
     name: Annotated[str | None, typer.Option("--name")] = None,
     url: UrlOpt = None,
     token: TokenOpt = None,
+    project: ProjectOpt = None,
     dry_run: Annotated[bool, typer.Option("--dry-run")] = False,
 ) -> None:
     """Upload a run downloaded from the old shared Drive folder."""
@@ -501,10 +606,11 @@ def import_drive(
         comment_pr=False,
         use_git=False,
         source="import-drive",
+        project=project,
     )
 
 
-def do_login(url: str, token: str | None) -> None:
+def do_login(url: str, token: str | None, project: str | None = None) -> None:
     url = url.rstrip("/")
     if not re.match(r"https?://", url):
         _fail("--url must start with http:// or https://")
@@ -523,18 +629,29 @@ def do_login(url: str, token: str | None) -> None:
         who = "an upload-only token"
     else:
         _check(response, "checking the token")
-        who = response.json().get("login", "?")
-    path = save_config({"url": url, "token": token})
-    typer.echo(f"logged in to {url} as {who}; saved {path}")
+        me = response.json()
+        who = me.get("login", "?")
+        visible = [p.get("slug") for p in me.get("projects") or [] if isinstance(p, dict)]
+        if project and isinstance(me.get("projects"), list) and project not in visible:
+            _fail(f"{who} cannot open project {project} (projects: {', '.join(visible) or 'none'})")
+    config = {"url": url, "token": token}
+    if project:
+        config["project"] = project
+    path = save_config(config)
+    where = f" (project {project})" if project else ""
+    typer.echo(f"logged in to {url} as {who}{where}; saved {path}")
 
 
 @app.command()
 def login(
     url: Annotated[str, typer.Option("--url", help="cosmos server URL.")],
     token: TokenOpt = None,
+    project: Annotated[
+        str | None, typer.Option("--project", help="Default project for `cosmos upload`.")
+    ] = None,
 ) -> None:
-    """Store the server URL and an API token in ~/.config/cosmos/config.json (mode 0600)."""
-    _run(do_login, url, token)
+    """Store the server URL, an API token and a default project in ~/.config/cosmos/config.json (0600)."""
+    _run(do_login, url, token, project)
 
 
 # --- server commands (lazy imports) ---------------------------------------------------------
@@ -610,27 +727,83 @@ def reindex(run: Annotated[str | None, typer.Option("--run", help="Only this run
 
 @app.command("create-admin")
 def create_admin(login: Annotated[str, typer.Argument(help="GitHub login.")]) -> None:
-    """Create a user (or promote an existing one) with the admin role."""
+    """Create a user (or promote an existing one) with the site admin role."""
     from cosmos.auth import upsert_user
     from cosmos.db import session_scope
 
     settings = _settings()
     with session_scope(settings.database_url) as db:
-        user = upsert_user(db, settings, login, role="admin")
+        user = upsert_user(db, settings, login, role="site_admin")
         user.disabled = False
-    typer.echo(f"{login} is an admin")
+    typer.echo(f"{login} is a site admin")
+
+
+def do_create_project(slug: str, name: str | None, repos: list[str], description: str) -> None:
+    from sqlalchemy import func, select
+
+    from cosmos.db import session_scope
+    from cosmos.github import RepoAccess
+    from cosmos.models import Project, ProjectRepo
+    from cosmos.projects import normalise_repo, slug_problem
+
+    if problem := slug_problem(slug):
+        _fail(problem)
+    try:
+        names = list(dict.fromkeys(normalise_repo(repo) for repo in repos))
+    except ValueError as exc:
+        _fail(str(exc))
+    settings = _settings()
+    with session_scope(settings.database_url) as db:
+        if db.scalar(select(Project.id).where(Project.slug == slug)) is not None:
+            _fail(f"the project slug {slug} is taken")
+        for repo in names:
+            other = db.scalar(
+                select(Project.slug)
+                .join(ProjectRepo, ProjectRepo.project_id == Project.id)
+                .where(
+                    func.lower(ProjectRepo.full_name) == repo.lower(),
+                    ProjectRepo.active.is_(True),
+                    Project.deleted_at.is_(None),
+                )
+            )
+            if other is not None:
+                _fail(f"{repo} is already linked to project {other}")
+        from cosmos.api.projects import create_project as insert_project
+
+        insert_project(
+            db,
+            slug=slug,
+            name=name or slug,
+            description=description,
+            repos={repo: RepoAccess(repo) for repo in names},
+        )
+    typer.echo(f"created project {slug}: {settings.project_url(slug)}")
+
+
+@app.command("create-project")
+def create_project(
+    slug: Annotated[str, typer.Argument(help="URL name: lower-case letters, digits and dashes.")],
+    name: Annotated[str | None, typer.Option("--name", help="Display name (default: the slug).")] = None,
+    repo: Annotated[
+        list[str] | None, typer.Option("--repo", help="Link a GitHub repo (owner/name); repeatable.")
+    ] = None,
+    description: Annotated[str, typer.Option("--description")] = "",
+) -> None:
+    """Create a project; readers of its linked repos become members. Invite others on its settings page."""
+    _run(do_create_project, slug, name, repo or [], description)
 
 
 @app.command()
 def compact() -> None:
-    """Retention: compact old unpinned non-main runs, delete abandoned uploads, purge deleted runs."""
+    """Retention: compact old unpinned non-main runs, delete abandoned uploads, purge deleted runs and
+    projects."""
     from cosmos.worker import compact as compact_runs
 
     result = compact_runs(_settings())
     typer.echo(
         f"compacted {result.runs_compacted} run(s) ({result.samples_compacted} samples); "
         f"deleted {result.uploads_removed} abandoned upload(s); "
-        f"purged {result.runs_purged} deleted run(s); "
+        f"purged {result.runs_purged} deleted run(s) and {result.projects_purged} deleted project(s); "
         f"removed {result.blobs_deleted} unused blob(s), {_human(result.bytes_freed)}"
     )
 

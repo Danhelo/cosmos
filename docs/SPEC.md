@@ -1,7 +1,8 @@
 # cosmos build spec (v1)
 
 The contract every part is built against. If you change a contract here, say so in your final report.
-Design rationale lives in `docs/design.md`.
+Design rationale lives in `docs/design.md`. The v2 sections at the end (starting with "v2: Projects") amend the
+v1 contract; where they differ, they win.
 
 ## Repo layout
 
@@ -14,8 +15,11 @@ src/cosmos/
   migrations/             # Alembic env + versions; `cosmos migrate` runs upgrade head
   storage.py              # BlobStore protocol; DiskBlobStore, S3BlobStore (boto3 optional extra)
   auth.py                 # GitHub OAuth, repo-access check, sessions, API tokens, role deps
+  logfiles.py             # recognise Inspect logs, read their eval spec (stdlib only; parser and CLI)
   ingest/
     parse.py              # PURE: .eval / results json -> dataclasses below. No DB, no network.
+    context.py, output.py # per-sample context the adapters share; the parse dataclasses
+    adapters/             # orbit, orbit_audit, inspect_swarm, agents (see "v2: Inspect ingest and adapters")
     load.py               # writes parse output into Postgres for one run (idempotent per run)
   jobs.py                 # Postgres job queue (enqueue, claim with FOR UPDATE SKIP LOCKED, finish/fail)
   worker.py               # `cosmos worker` loop: claim job -> parse+load -> mark run ready/failed
@@ -24,7 +28,7 @@ src/cosmos/
     routers: auth.py, runs.py, samples.py, interventions.py, comments.py, uploads.py, tokens.py, admin.py, search.py
   cli.py                  # Typer app `cosmos`: upload, import-drive, login, worker, migrate, serve, reindex, create-admin, backup
 web/                      # React + Vite + TypeScript SPA, `npm run build` -> web/dist
-tests/                    # pytest; tests/fixtures/mockrun = real `experiments.run --mock` output
+tests/                    # pytest; fixtures: mockrun, rollback, inspect, swarm (see "Tests")
 deploy/                   # Dockerfile, docker-compose.yml, Caddyfile, .env.example, coolify notes, backup.sh
 .github/workflows/        # ci.yml, release.yml (multi-arch GHCR), upload.yml (reusable upload workflow)
 ```
@@ -68,7 +72,7 @@ otherwise `read:user`. Never store the GitHub token in plaintext beyond the sess
 - `blobs(sha256 pk, size, content_type, storage_key, created_at)`; `run_files(run_id, path text, sha256 fk, kind enum eval|results|findings|report|manifest|other)` unique(run_id, path)
 - `samples(id, run_id, scenario, condition, epoch, sample_id text, task, models jsonb, error, scores jsonb, results jsonb (matching results row), agents jsonb (roster: name, role, model), eval_file text, compacted bool)` unique(run_id, scenario, condition, epoch, sample_id)
 - `branches(id, sample_id fk, branch_key text e.g. 'branch-0', idx, parent_key, fork_revision, fork_reason, status, reason, revisions, output, end_messages jsonb)` unique(sample_id, branch_key)
-- `messages(id, sample_fk, branch_key, seq, kind enum chat|channel, role, agent, channel, sender, recipients jsonb, author text, content text, tool_calls jsonb, tool_call_id, source_id text, revision int null, tsv tsvector generated)`; GIN index on tsv.
+- `messages(id, sample_fk, branch_key, seq, kind enum chat|channel|agent (v2), role, agent, channel, sender, recipients jsonb, author text, content text, tool_calls jsonb, tool_call_id, source_id text, revision int null, tsv tsvector generated)`; GIN index on tsv.
 - `interventions(id, sample_fk, branch_key, sequence, op, op_version, boundary, actor, author, agents jsonb, turn, revision, outcome, replayed bool, reason, payload jsonb, original jsonb, replacement jsonb, details jsonb)`
 - `auditor_turns(id, sample_fk, branch_key, kind enum auditor|seat, revision, boundary, agent, said text, data jsonb)`
 - `comments(id, author_id, target_type enum run|sample|branch|message, target_id text, run_id, body, created_at, edited_at, deleted_at)`
@@ -138,13 +142,14 @@ upload endpoints. Errors: `{"detail": str}` with proper status.
 | GET `/api/me` | | `{login,name,avatar_url,role}` |
 | GET `/api/commits` | `?pr=&branch=&q=&limit=&offset=` | `{items:[{sha,short_sha,branch,pr,message,runs:int,last_run_at}], total}` |
 | GET `/api/prs` | | `{items:[{pr, commits:int, last_run_at, latest_sha}]}` |
-| GET `/api/runs` | `?pr=&sha=&scenario=&condition=&status=&has_rejected=&pinned=&q=&limit=&offset=` | `{items:[RunSummary], total}` |
+| GET `/api/runs` | `?pr=&sha=&scenario=&condition=&status=&has_rejected=&pinned=&q=&adapter=&task=&model=&limit=&offset=` | `{items:[RunSummary], total}` |
 | GET `/api/runs/{slug}` | | `RunDetail` = RunSummary + `{manifest, files:[{path,kind,size}], samples:[SampleSummary], error}` |
 | POST `/api/runs/{slug}/pin` / DELETE same | | RunSummary |
 | DELETE `/api/runs/{slug}` (admin) | | 204 (soft delete) |
 | GET `/api/runs/{slug}/files/{path}` | | raw blob; `report` kind served with `Content-Security-Policy: sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:` |
 | GET `/api/samples/{id}` | | `SampleDetail` = SampleSummary + `{agents, models, scores, results, branches:[BranchSummary]}` |
-| GET `/api/samples/{id}/branches/{key}/messages` | `?kind=chat|channel&offset=&limit=` | `{items:[Message], total}` |
+| GET `/api/samples/{id}/branches/{key}/messages` | `?kind=chat|channel|agent&agent=&offset=&limit=` | `{items:[Message], total}` (no `kind`: the transcript; v2) |
+| GET `/api/samples/{id}/store` | `?key=` | one Inspect store value, raw JSON (v2) |
 | GET `/api/samples/{id}/branches/{key}/events` | `?include_replayed=false` | `{interventions:[Intervention], auditor_turns:[AuditorTurn]}` |
 | GET `/api/samples/{id}/timelines` | | `{items:[Timeline]}` (v1.2, see "Timelines" below) |
 | GET `/api/samples/{id}/diff` | `?a=branch-0&b=branch-1&kind=channel` | `{a, b, fork_revision, common_prefix:int, rows:[{left:Message|null, right:Message|null, status:'same'|'changed'|'left_only'|'right_only'}], interventions:[Intervention] (applied in b at/after fork)}` |
@@ -153,7 +158,7 @@ upload endpoints. Errors: `{"detail": str}` with proper status.
 | GET/POST `/api/comments` | GET `?target_type=&target_id=`, `?run=` or `?sample=<id>` (the sample's own, its branches' and their messages' comments); POST `{target_type,target_id,body}` | Comment / `{items:[Comment]}` |
 | PATCH/DELETE `/api/comments/{id}` | own or admin | Comment / 204 |
 | GET/POST `/api/tokens`; DELETE `/api/tokens/{id}` | POST `{name, scope}` | POST returns `{token}` once |
-| POST `/api/uploads` (uploader or upload-token) | `{manifest:{sha?,branch?,pr?,name?,...}, files:[{path,sha256,size}]}` | `{run_slug, missing:[sha256], url, resumed}` creates run status `uploading` (201), or resumes the caller's still `uploading` run with the same manifest and files (200, `resumed: true`) |
+| POST `/api/uploads` (uploader or upload-token) | `{manifest:{sha?,branch?,pr?,name?,...}, files:[{path,sha256,size}]}` | `{run_slug, missing:[sha256], url, resumed}` creates run status `uploading` (201), or resumes the caller's still `uploading` run with the same manifest and files (200, `resumed: true`); 413 for a `.json` file over `COSMOS_MAX_LOG_MB` |
 | PUT `/api/uploads/{slug}/blobs/{sha256}` | raw body | 204 (verifies hash, refuses key patterns in json, refuses at disk >= refuse pct); a blob stored already is a no-op 204, also once the run is finished |
 | POST `/api/uploads/{slug}/finish` | | `{run_slug, status:'queued', url}` enqueues parse job; 409 if blobs missing |
 | GET `/api/admin/stats` (admin) | | `{runs, blobs_bytes, disk:{total,used,free,pct}, projected_months_to_warn, per_run:[{slug,bytes}]}` |
@@ -176,7 +181,8 @@ Run URLs printed and linked: `{PUBLIC_URL}/runs/{slug}`.
 
 - `cosmos login --url URL` stores `{url, token}` in `~/.config/cosmos/config.json` (0600); token prompted (hidden) or `--token`/`COSMOS_TOKEN` env.
 - `cosmos upload RUN_DIR [--pr N] [--sha S] [--branch B] [--name NAME] [--url URL] [--token T] [--dry-run] [--comment-pr]`
-  reads `RUN_DIR/manifest.json` if present, else git in cwd for sha/branch; allowlist `.eval .json .html`;
+  (`RUN_DIR` may also be a single `.eval`/`.json` log, v2)
+  reads `RUN_DIR/manifest.json` if present, else the logs' `eval.revision`, then git in cwd for sha/branch; allowlist `.eval .json .html`;
   refuses files named `.env*`, `*.pem`, or with `key`/`keys`/`apikey` as a word in a non-`.json`, non-`.eval` name
   (`cosmos.scan.secret_like_name`, shared with the server); scans every file's content (`.eval` members too, see
   "Review fixes") for `sk-[A-Za-z0-9_-]{20,}`, `sk-or-v1-`, `sk-ant-`, `AKIA[0-9A-Z]{16}`, `ghp_`, `github_pat_`;
@@ -209,9 +215,10 @@ label "auditor as <x>", `auditor` = violet. Dark/light themes. No raw HTML rende
 - `pytest -q` runs offline. DB tests use a throwaway Postgres: fixture starts one with `initdb`/`pg_ctl` from
   `PG_BIN` (default: the newest `/usr/lib/postgresql/*/bin`, else `initdb` on `PATH`) in a tmp dir on a free port, or uses
   `COSMOS_TEST_DATABASE_URL` if set. Skip DB tests cleanly if neither is available.
-- Fixtures: `tests/fixtures/mockrun` (real mock output, 6 scenarios × 3 conditions, no rollbacks) and
+- Fixtures: `tests/fixtures/mockrun` (real mock output, 6 scenarios × 3 conditions, no rollbacks),
   `tests/fixtures/rollback` (generated by `scripts/make_fixtures.py` from ma-auto-evals' offline scripted
-  policies so it contains ≥2 branches, applied + rejected interventions, auditor turns).
+  policies so it contains ≥2 branches, applied + rejected interventions, auditor turns), and since v2
+  `tests/fixtures/inspect` (a plain Inspect eval set) and `tests/fixtures/swarm` (a real `inspect_swarm` log).
 - Frontend: `npm run build` and `npm run test` (vitest for pure helpers) pass.
 
 ## v1 as built: additions to this contract
@@ -298,7 +305,10 @@ Additions:
   Blobs reused through dedup or uploaded before scanning existed (`scanned_at IS NULL`) are scanned at
   `finish` and by the worker; a hit fails the run without loading it.
 - **Size cap**: `COSMOS_MAX_LOG_MB` (default 512): a larger uncompressed `.eval` is refused at upload (413)
-  and never parsed.
+  and never parsed. A `.json` file (an Inspect log in v2, or results and findings) is read whole, so its own
+  size is capped: `POST /api/uploads` answers 413 when it announces a bigger one, the worker fails a run
+  that holds one (stored before the cap was lowered), and the web server reads neither the store values nor
+  the compacted messages of a sample whose `.json` log is over it.
 - **Jobs**: `requeue_stale` fails a stale job that reached `MAX_ATTEMPTS` (its run becomes `failed`, or keeps
   `ready` with `reindex_error`) instead of requeueing it forever.
 - **Abandoned uploads** (v1.1): a run's upload activity is its announce or latest resume (`created_at`) and each blob it receives
@@ -350,3 +360,382 @@ span per branch, a span per auditor wake holding its model call, its turn record
   in full. The web app finds an op by (`branch`, `sequence`) and a turn by (`branch`, kind, `revision`) in the
   branch's `/events`.
 - Runs parsed before this have no timelines until `cosmos reindex`.
+
+## v2: Projects
+
+Built from [`specs/01-projects.md`](specs/01-projects.md); migration `0005_projects`. One server hosts several
+teams; each team's runs, comments and settings live in a **project**, and nobody sees a project they cannot
+open. Where this section and the v1 sections above differ, this section wins: `COSMOS_ACCESS_REPO`,
+`ALLOWED_LOGINS` and `ADMIN_LOGINS` keep working but now mean what "Configuration" below says, `users.role` is
+the site role, and the frontend's `/` is the project list.
+
+### Database (`0005_projects`)
+
+- `projects(id, slug unique, name, description default '', created_at, created_by → users null, settings jsonb
+  default '{}', quota_bytes bigint null, deleted_at null)`. Slug `^[a-z0-9][a-z0-9-]{1,38}$`, not one of
+  `api auth admin settings p s runs samples new` (422 otherwise; 409 when taken, deleted projects included).
+- `project_repos(id, project_id, full_name, github_repo_id null, default_branch null, installation_id null,
+  active default true, added_at)`, unique `(project_id, full_name)`. `installation_id` belongs to spec 02.
+- `project_members(project_id, user_id, role project_role viewer|uploader|admin, source member_source
+  repo|invite, checked_at null, created_at)`, primary key `(project_id, user_id)`, index on `user_id`.
+- `project_role_overrides(project_id, user_id, role project_role, set_by → users null, created_at)`, primary key
+  `(project_id, user_id)`, index on `user_id`: the role a project admin set for a member who comes from a repo
+  link (and v1 roles the migration kept). It wins over the derived role and outlives the `repo` row; it never
+  grants access by itself. Not in spec 01, which kept the role on the member row: a `repo` row is a cache of
+  the live check and is removed when access goes, and an admin's choice must survive that.
+- `project_invites(id, project_id, github_login lower-cased, role, invited_by → users null, created_at,
+  accepted_at null)`, unique `(project_id, github_login)`.
+- `project_requests(id, requested_by, slug, name, description, repos jsonb, installation_id null, reason,
+  status pending|approved|declined, decided_by null, decided_at null, note null, project_id null, created_at)`.
+- `project_id` (indexed, cascade) on `runs`, `commits`, `comments` (not null) and `api_tokens` (null: every
+  project the user can open). `commits` is unique on `(project_id, sha)` instead of `sha`.
+- `users.role` is the site role, enum `user_role` = `user|site_admin` (default `user`). The old enum is
+  renamed `project_role` and holds members' roles.
+- Upgrade: creates the first project (id 1; slug and name from the last part of `COSMOS_ACCESS_REPO`, or
+  `default`; linked to that repo), moves every run, commit and comment into it and binds existing upload tokens
+  to it. Roles move so that nobody gets in whom v1 would refuse: logins in `ADMIN_LOGINS` become `site_admin`
+  and everyone else `user` (a v1 `admin` outside `ADMIN_LOGINS` is a project admin of the first project, not a
+  site admin: v1 let them in only while they passed the repo check or were listed). With `ACCESS_REPO` set,
+  every user outside `ADMIN_LOGINS` and `ALLOWED_LOGINS` gets a `repo` member row with their old role, re-checked
+  like `access_checked_at` was. Logins in `ALLOWED_LOGINS` get no row: the allowlist keeps deciding, so taking
+  a login off it still locks it out. Without `ACCESS_REPO`, users who are not listed get nothing. An old role
+  other than v1's default `uploader` (a viewer, a v1 admin) is kept in `project_role_overrides`, so neither the
+  repo check nor the allowlist resets it. The downgrade reverses this while the server has exactly one project
+  and refuses otherwise. A fresh database gets its first project from this migration too; nothing creates one
+  later, so a server whose projects were all deleted and purged has none until a site admin makes one.
+
+### Access rules
+
+- A user can open a project when they are a site admin, have an `invite` member row, can read an active repo
+  link of it (cached as a `repo` member row for `ACCESS_CHECK_MINUTES`), or, for the first project only (the
+  one the migration created, id 1), are in `ALLOWED_LOGINS` (as `uploader`, or their role override, when they
+  have no row). Once the first project is deleted, `ALLOWED_LOGINS` and dev logins without `?project=` open
+  nothing; they never move to the next oldest project. Site admins are `admin` in every project. An `invite`
+  row wins over the repo-derived role.
+- Repo-derived role: `settings.repo_role` (default `uploader`); `admin` for repo admins when
+  `settings.repo_admins_are_admins`. It is derived again at every check, so a lost repo admin right or a changed
+  `repo_role` applies, unless a project admin set the member's role (`PATCH .../members/{id}` on a `repo`
+  member writes a role override), which wins. Changing `repo_role` or `repo_admins_are_admins` updates the
+  derived roles at once and re-checks those members at their next request. Repo membership is checked at
+  login and re-checked on the next request once `ACCESS_CHECK_MINUTES` have passed (which also finds newly
+  linked projects); one request per user runs the re-check (the user row is locked; requests that waited skip
+  it once it is fresh). Lost access (403 or 404) removes the `repo` row, never an `invite` row or a role
+  override. A 401 means GitHub refused the stored token: it is forgotten, the rows are kept, and a user with
+  `repo` rows must log in again (401), as with no usable token. A rate-limited answer (403 with
+  `x-ratelimit-remaining: 0` or `retry-after`, or 429) is a failed check, like GitHub being down: the rows stay
+  and the next request tries again. Every GitHub question goes through one function,
+  `cosmos.github.repo_access`.
+- A run, sample, branch, message, intervention, comment, file, search hit or project in a project the caller
+  cannot open is a **404**, by id and by slug, so ids do not reveal which projects exist. A role too low in a
+  project the caller can open is a 403.
+- API tokens may be bound to a project (`POST /api/tokens {name, scope, project?}`); a bound token sees only
+  that project. Upload-scope tokens must be bound (422 otherwise); with `project` omitted a full token is
+  unbound. Creating a token bound to a project needs `uploader` there for upload scope, else `viewer`.
+  `ApiToken` gains `project` (slug or null). A bound token manages only its own project's tokens: a token it
+  creates is bound to the same project (`project` omitted included; another project is a 404), and
+  `GET /api/tokens` and `DELETE /api/tokens/{id}` see only tokens bound to that project (404 for the others).
+- Login: OAuth asks for `repo` when any repo link exists, `ACCESS_REPO` is set or `PROJECT_CREATION` is not
+  `admin`, else `read:user`. The callback accepts pending invites and checks every linked repo. With
+  `PROJECT_CREATION=admin` a user who can open no project and is not a site admin is refused with 403 "You
+  don't have access to any cosmos project (<login>)" (an HTML page listing how to get access for browsers), and
+  is signed out on a later request once they lose their last project; in `approval` and `open` mode they sign
+  in and land on `/projects/new`.
+- Project admins delete and restore runs (`DELETE /api/runs/{slug}`, `POST .../restore`, `?deleted=true` lists
+  the deleted runs of the projects they administer) and edit or delete any comment in their projects. Pin and
+  unpin need `uploader`. Site admins can do all of it everywhere.
+- `GET /auth/dev-login`: `?role=viewer|uploader|admin` is granted in `?project=<slug>` (400 for an unknown
+  project), or in the first project when none is named; `role=admin` without a project, or `site_admin=true`,
+  makes a site admin; a new user who names neither gets `uploader` in the first project. Dev-login users have
+  no GitHub token, so they are not re-checked (local only, as before).
+
+### HTTP API
+
+New endpoints (all need a login; `member` = can open the project):
+
+| Method + path | Who | Body / query | Response |
+| --- | --- | --- | --- |
+| GET `/api/projects` | any user | | `{items:[ProjectSummary]}`, oldest first |
+| POST `/api/projects` | site admin | `{slug, name, description?, repos?:[full_name] (≤20), quota_bytes?}` | 201 `ProjectDetail`; the caller is the first admin (an `invite` member row, so they keep it without the site role) |
+| GET `/api/projects/{slug}` | member | | `ProjectDetail` |
+| PATCH `/api/projects/{slug}` | project admin | `{name?, description?, settings?, quota_bytes?}` | `ProjectDetail`; `settings` is merged and unknown keys are 422 (a new `repo_role` or `repo_admins_are_admins` re-derives the repo members' roles; a `grid` whose `rows` and `cols` are the same key, or not one of `scenario`, `condition`, `task`, `model`, is 422); `quota_bytes` (null = server default, 0 = unlimited) is site-admin only (403) |
+| DELETE `/api/projects/{slug}` | site admin | | 204; soft delete (the project and its runs disappear; purged by `cosmos compact` after 30 days) |
+| GET `/api/projects/{slug}/members` | member | | `{items:[Member], invites:[Invite]}` (open invites only) |
+| POST `/api/projects/{slug}/invites` | project admin | `{github_login, role=viewer}` | 201 `Invite`; someone who has signed in before gets the role at once (the invite is accepted), others when they first sign in; inviting again changes the role |
+| DELETE `/api/projects/{slug}/invites/{id}` | project admin | | 204 |
+| PATCH `/api/projects/{slug}/members/{user_id}` | project admin | `{role}` | `Member`; 400 for your own role; on a `repo` member the role is kept as an override (repo checks and settings changes do not reset it) |
+| DELETE `/api/projects/{slug}/members/{user_id}` | project admin | | 204; 409 for a `repo` member (unlink the repo or change their GitHub access); also drops their role override |
+| POST `/api/projects/{slug}/repos` | project admin | `{full_name}` (owner/name or a github.com URL) | 201 `{items:[Repo]}`; 409 when linked here already; the caller must be able to read it (422, checked first, so a repo they cannot read never shows whether it is linked), then 422 "X is already linked to project S" (or "to another project" when the caller cannot open S) |
+| DELETE `/api/projects/{slug}/repos` | project admin | `{full_name}` | `{items:[Repo]}`; 404 when not linked. With no link left the `repo` members are removed; otherwise they are re-checked at their next request and keep their row and role while they read another linked repo |
+| POST `/api/project-requests` | any user | `{slug, name, description?, repos?:[full_name], reason≤2000}` | 201 `ProjectRequest`; 403 when `PROJECT_CREATION=admin`; 409 when the slug is taken or a pending request has it; 429 when the caller already has 3 pending requests; each repo must be readable by the requester (checked first) and not linked to a project; in `open` mode it is approved at once (`note: "approved automatically"`) |
+| GET `/api/project-requests` | any user (own) / site admin (all) | `?status=pending\|approved\|declined&limit=100(≤500)&offset=0` | `{items:[ProjectRequest], total}`, newest first |
+| POST `/api/project-requests/{id}/approve` | site admin | `{slug?, name?, quota_bytes?}` | 201 `ProjectDetail`; creates the project with the requested repos, the requester its admin; 409 once decided |
+| POST `/api/project-requests/{id}/decline` | site admin | `{note?}` | `ProjectRequest`; 409 once decided; the same slug can be requested again |
+
+Shapes: `ProjectSummary {slug, name, description, role (the caller's), runs, last_run_at, bytes, url}` (`url` =
+`{PUBLIC_URL}/p/{slug}`); `ProjectDetail` = summary + `{repos:[Repo], settings:{repo_role,
+repo_admins_are_admins, default_branch, grid}, quota_bytes, effective_quota_bytes (null = unlimited),
+created_at}`, where `grid` is null or `{rows, cols}` (the run page grid, see "Inspect ingest");
+`Repo {full_name, default_branch, active, app_installed, added_at}`; `Member {user:{id, login, name,
+avatar_url}, role, source, checked_at, created_at}`; `Invite {id, github_login, role, invited_by (login),
+created_at, accepted_at}`; `ProjectRequest {id, slug, name, description, repos, reason, status,
+requested_by:{id, login, name, avatar_url}, decided_by (same or null), decided_at, note, project (slug of the
+created project while it exists, else null), installation_id, created_at}`.
+
+Changed:
+
+- `GET /api/me` → `{login, name, avatar_url, role, site_role, projects:[{slug, name, role}], project_creation,
+  pending_requests}`. `role` is the role in `?project=` (null when the caller cannot open it), else the
+  highest role in any project (null without one). `pending_requests` is the number of pending requests for
+  site admins, else null.
+- `/api/runs`, `/api/commits`, `/api/prs`, `/api/interventions` and `/api/search` take `?project=<slug>` (404
+  when the caller cannot open it). Without it they cover every project the caller can open (facets too).
+  `RunSummary`, `SampleSummary`, `Comment`, commit and PR rows, audit rows and search hits carry `project`.
+- `POST /api/uploads`: the project is the token's binding (422 when `manifest.project` names another), else
+  `manifest.project`, else the only project where the caller is `uploader`; 422 "say which project: --project
+  (you can upload to a, b)" when there are several, 403 with none. The run, its commit (per project) and the
+  quota belong to that project.
+- **Quotas**: a project's stored bytes count each blob once among its live runs. `POST /api/uploads` and blob
+  `PUT` answer 507 "project <slug> is over its storage quota" when the new total would pass the project's
+  quota (its own, else `DEFAULT_PROJECT_QUOTA_GB`; 0 = unlimited). The disk-wide percentages still apply.
+- **Shared blobs**: blobs stay stored once per sha256 for the whole server. An upload whose announced
+  `(sha256, size)` is already stored is not asked for those bytes, whichever project stored them, and its run
+  then serves them. So an uploader who knows the exact hash of another project's file learns that the server
+  holds it and can read it through their own run. This is accepted: full hashes are shown nowhere in the API or
+  the UI (the CLI prints 12 characters), so it takes the file's hash from outside cosmos, typically from someone
+  who had the file. Making a project prove it has the bytes (upload them once per project) would close it.
+- `/api/admin/*` is site-admin only. `stats` adds `per_run[].project` and `per_project:[{slug, name, bytes,
+  runs, members, last_run_at, quota_bytes (effective; null = unlimited)}]`. Users: `role` is `user|site_admin`
+  and each user has `projects:[{slug, role, source}]`; `PATCH {role: user|site_admin, disabled?}`; a site admin
+  cannot demote or disable themselves (400), and a login in `ADMIN_LOGINS` cannot be demoted (400).
+- **Admin webhook**: with `ADMIN_WEBHOOK_URL` set, each pending request POSTs `{"text", "event":
+  "project_request", "id", "slug", "requested_by"}` there in the background (best effort; failures are logged
+  without the URL). Requesters see the decision on `/projects/new` and on their home page (`/`), which shows
+  their waiting and recently decided requests and, for someone with one project, shows a new decision once
+  before going straight to that project again.
+
+### Configuration
+
+| Var | Default | Meaning |
+| --- | --- | --- |
+| `COSMOS_ACCESS_REPO` | `` | read by the migration to projects (0005), which creates the first project linked to this repo; changing it later changes nothing |
+| `COSMOS_ALLOWED_LOGINS` | `` | logins that may always open the first project (the one the migration created; as `uploader` without a member row); once it is deleted they open nothing |
+| `COSMOS_ADMIN_LOGINS` | `` | logins that are site admins |
+| `COSMOS_ACCESS_CHECK_MINUTES` | `60` | how long a repo-access check is trusted (1 to 1440) |
+| `COSMOS_PROJECT_CREATION` | `approval` | `approval`: anyone may request a project and a site admin approves it; `admin`: only site admins create projects (requests are refused, users without a project cannot sign in); `open`: requests are approved at once. In `approval` and `open` any GitHub account can sign in (seeing no project until it gets one), which v1 refused: set `admin` to keep sign-in closed |
+| `COSMOS_DEFAULT_PROJECT_QUOTA_GB` | `20` | storage quota of a project without its own (0 = unlimited) |
+| `COSMOS_ADMIN_WEBHOOK_URL` | `` | optional: gets a JSON message for every new project request |
+
+### CLI
+
+- `cosmos upload ... --project SLUG` and `cosmos import-drive ... --project SLUG`; the project is `--project`,
+  else `COSMOS_PROJECT`, else `manifest.json`'s `project`, else the `project` saved by `cosmos login`; it is
+  sent as `manifest.project`. Without one the server picks the only possible project or answers 422.
+- `cosmos login --url URL [--project SLUG]` checks the token can open the project ("X cannot open project P
+  (projects: ...)" otherwise), saves it and prints `(project P)`.
+- `cosmos create-project SLUG --name N [--repo owner/name ...] [--description D]` (no GitHub check: for the
+  server operator); `cosmos create-admin LOGIN` makes a site admin. `cosmos compact` also purges projects
+  deleted 30+ days ago (`CompactResult.projects_purged`).
+
+### Frontend routes
+
+- `/`: the caller's projects as cards (runs, last upload, storage, role), oldest first, or a redirect to the
+  only one. A user with none sees how to join one and "Request a project". The caller's waiting requests and
+  those decided in the last 30 days are listed above the cards (a decision not shown before is marked "new";
+  the ids shown are remembered in localStorage `cosmos.seenRequests`, read and written in try/catch), and a
+  user with one project is not redirected while there is such a new decision. Old `/?pr=&sha=` links open in
+  the current project.
+- `/p/:project` runs browser, `/p/:project/interventions`, `/p/:project/search`, `/p/:project/settings`
+  (tabs `general`, `repos`, `members` with invites, `storage` with the quota) and `/p/:project/settings/:tab`.
+  A project the caller cannot open shows "Project not found."
+- `/projects/new`: the request form (site admins: create directly) and the caller's requests with their status.
+- `/admin` (overview: storage, users with site roles and project memberships) and `/admin/projects` (request
+  queue with Approve and Decline, every project's usage, quota, members and last upload), site admins only;
+  the header's Admin link shows the pending count.
+- `/runs/:slug` and `/samples/:id` stay global; their breadcrumbs start with the project. `/interventions` and
+  `/search` redirect to the current project's page, keeping the query.
+- Header: a project switcher next to the logo; Runs, Interventions and Settings of the current project; the
+  user menu holds Projects, API tokens and Sign out. The current project is the URL's, the open run's, else
+  the last one opened (localStorage `cosmos.project`, read and written in try/catch), else the first.
+
+Projects change no parsing, so they need no `cosmos reindex` (the Inspect ingest below does). At deploy time:
+the migration reads `COSMOS_ACCESS_REPO`, `COSMOS_ALLOWED_LOGINS` and `COSMOS_ADMIN_LOGINS`, so they must be set
+as before when it runs; v1 admins outside `ADMIN_LOGINS` become project admins of the first project, and a
+site admin can promote them again on `/admin`. With the default `PROJECT_CREATION=approval` any GitHub account
+can now sign in and request a project (v1 refused everyone without repo access); set
+`COSMOS_PROJECT_CREATION=admin` to keep sign-in closed.
+
+## v2: Inspect ingest and adapters
+
+Built from [`specs/03-inspect-ingest.md`](specs/03-inspect-ingest.md). cosmos opens any Inspect log, not only
+ma-auto-evals run folders; frameworks that write extra records are read by **adapters**. Everything above
+still holds for ma-auto-evals runs: the orbit_audit and Orbit parsing moved into adapters without a change in
+behaviour.
+
+### Parser and adapters
+
+- **Layout** (`cosmos.ingest`): `parse.py` reads every sample the same way (scores, its chat as `branch-0`,
+  its timelines, facets, limit and store keys); `adapters/` add each framework's view; `context.py` holds the
+  per-sample context adapters share, `output.py` the dataclasses; `cosmos.logfiles` recognises Inspect logs
+  and reads their eval spec without importing Inspect (shared with the CLI). `ingest/` stays pure.
+- **Adapter protocol** (`adapters/__init__.py`): `name`, `version`, `detect(log, sample) -> bool` (cheap:
+  metadata, store keys, event sources) and `apply(ctx, out)`. They run in the order `orbit`, `orbit_audit`,
+  `inspect_swarm`, `agents`; several can apply to one sample. An exception inside an adapter is a warning
+  naming it (`adapter <name> failed: ...`) and the sample keeps what the others produced.
+- **Info events**: an unknown `source` is kept as a timeline event (`source` and a `summary`: a text's start,
+  else the start of its JSON), never a warning. Unknown records from a known source (`orbit_audit`,
+  `inspect_swarm`) are warnings. Info events from sources no adapter that read the sample reads (an Orbit
+  sample's `orbit.communication`, orbit_audit's and inspect_swarm's records are read; a missing `source` is
+  not) that no kept timeline holds go to one more timeline, `info` (`info-2`, ... when a saved timeline has
+  that name): a span of those events in the order they were logged. Without it a plain Inspect log, which
+  saves no timeline, would show them nowhere, since Inspect's `default` timeline is left out.
+- **Run layouts** (`ParsedRun.layout`): `mae` (`<scenario>/<condition>/*.eval`, or any run with results
+  rows), `inspect` (any folder of Inspect logs, `.eval` or `.json`, nested or flat, eval sets with
+  `logs.json` included) and `single` (one log, uploaded as a file). A `.json` file is a log when it starts like
+  one (`{"version": n, "status": ...`); other JSON files are results or findings as before. Outside `mae`,
+  `scenario` = the task and `condition` = the model's short name (`openai/gpt-4o` → `gpt-4o`), unless the
+  eval's `metadata.cosmos = {scenario, condition}` says otherwise. Different evals of a run keep different
+  names (`keep_evals_apart`), since the samples of one (scenario, condition, epoch, id) are one sample and a
+  later log's replace an earlier's: a model whose short name another model of the run shares keeps its full
+  name; a task run with different `task_args` is named with them (`arithmetic (level=2)`, at most 80
+  characters of arguments); an eval still named like another whose sample ids it shares, and whose
+  `eval.task_id` differs (a retry, by `inspect eval-retry` or an eval set, keeps the task id and so still
+  replaces), gets `<condition> (2)`, `(3)`, ... in log path order. Shards of one eval (disjoint sample ids)
+  share their cell, and names from `metadata.cosmos` are left as given. A run whose logs (`.eval` and `.json`
+  alike, `ParsedRun.logs` counts them) give no sample at all fails ("none of the N log file(s) could be
+  parsed"); a re-parse that fails that way keeps a ready run's rows and sets `reindex_error`.
+- **Per-sample reading**: a `.eval` is read header first, then one sample at a time
+  (`read_eval_log_sample`), so Inspect's objects for a sample (its events, model calls and attachments) are
+  held only while that sample is parsed; a `.json` log and an unfinished `.eval` without sample summaries are
+  read whole. What the parser keeps of each sample to load it (its messages' text, timelines, panels) stays
+  until the whole run is parsed and loaded, so the worker's memory grows with the run's text, not with
+  Inspect's objects for every sample (the 300 MB test log stays under 1.5 GB). A sample that cannot be read is a warning (`<log>: sample
+  <id> epoch <n>: could not read it: ...`) and the log's other samples are kept. `COSMOS_MAX_LOG_MB` still
+  caps a log: a `.eval` by its uncompressed size, a `.json` by its size (see "Size cap").
+- **`ParsedSample` gains**: `adapters [{name, version}]`; `facets {task, model, model_roles, solver, tags,
+  task_args, eval_set_id, run_id}` (`task_args` over 4 KB becomes `{truncated: true}`; `model_roles`, like
+  `models.roles`, maps each role to its model, or to the list of models of a role bound to several);
+  `agent_messages` (`ParsedMessage` with `kind = "agent"` and `agent`); `panels [{adapter, key, title,
+  data}]` (a panel whose JSON is over 256 KB keeps `{truncated: true, bytes, start}` with a warning);
+  `metrics {dotted name: float}`; `limit {type, limit, used, reason}` when an Inspect limit stopped the
+  sample (`used` from the sample's usage for token, message, turn, time, working and cost limits, else
+  null); `store_keys` (the store's keys, not values). `agents` entries are `{name, role, model, status?,
+  is_answer?, source}` from any adapter.
+- **Agent conversations** (`agents` adapter, and `inspect_swarm` for its members): each agent's own
+  conversation is rebuilt from its last model call's input and output, then the tool results of that
+  output's calls. Agents come from `span(type="agent")` (the innermost wins, so a handoff's events are the
+  sub-agent's; the auditor's own calls are nobody's). Conversations are built only when the sample has two
+  agents or more (one agent's conversation is the chat). The `agents` adapter fills in only what the
+  adapters before it left empty, and marks as `is_answer` the agent whose conversation ends with the sample's
+  last assistant message. Authors: `agent:<name>` for the agent's own output, else the role.
+- **orbit / orbit_audit**: as before; Orbit's output agent is `is_answer`, Orbit adds the `orbit.roster`
+  panel (`{output_agent, agents, channels}`), orbit_audit the metrics `orbit_audit.interventions_applied`,
+  `.interventions_rejected` and `.branches`.
+- **inspect_swarm** (format `version` 1, checked against `inspect_swarm` 0.2.1 on `inspect_ai` 0.3.286; the
+  shapes are documented at the top of `adapters/inspect_swarm.py`):
+  - members, in roster order, from the store records `inspect_swarm:result` (`members[{name, role, state,
+    status, submitted, time, ...}]`, `final{mode, member, reason, provisional}`), `inspect_swarm:ledger` and
+    `inspect_swarm:metrics`, else from the info events of the same `type`; a member's `status` is how it
+    ended (`submitted`, `unsubmitted`, `stopped`, `cancelled`, `errored`, `member_limit:<type>`, ...), and
+    `final.member` is the `is_answer` member;
+  - each member's own conversation and model from its timeline (named after the member);
+  - panels `swarm.ledger` (`{version, caps, stop_reason, ended_by, interrupted, total_complete, tokens, cost,
+    answer, members[{name, status, bridged, cancelled, calls, tokens, cost}]}`) and `swarm.metrics`
+    (`{totals{tokens, cost, wall_clock, steps_to_answer, longest_member_steps}, never_acted?,
+    tools_unwired?, members[{name, tokens, cost, running_time, waits, idle_time}], comm[{member, channel,
+    records, record_bytes, reads, listings, rejections}]}`);
+  - metrics `swarm.<total>` for each numeric total;
+  - timeline events from `inspect_swarm` carry `summary` (`sent on shared_memory`, `react-2 submitted`,
+    `answer: react-2`) and `member`;
+  - the evidence events (`type` `result` and `comm`) are read, not warned about; another store key or event
+    `type` with the `inspect_swarm` prefix or source, or a record `version` other than 1, is a warning.
+
+### Database (`0006_ingest_adapters`)
+
+- `samples` adds `adapters jsonb default '[]'`, `facets jsonb default '{}'`, `panels jsonb default '[]'`,
+  `metrics jsonb default '{}'`, `limit_hit jsonb null` and `store_keys jsonb default '[]'`.
+- `message_kind` gains `agent`. Agent conversations are stored on the sample's chat branch, after its chat and
+  channel messages (`seq` continues), with `messages.agent` naming the agent. The downgrade deletes the
+  `agent` rows and drops the value.
+- `runs.summary` adds `adapters` (`{name: samples}`) and `layout` (`mae|inspect|single`; missing = `mae`).
+- It revises `0005_projects`.
+
+### API
+
+- `RunSummary` adds `adapters` and `layout`; `SampleSummary` adds `adapters`, `facets` (`task` and `model`
+  only) and `limit_hit`; `SampleDetail` adds `facets` (all of them), `panels`, `metrics` and `store_keys`.
+- `GET /api/samples/{id}/branches/{key}/messages`: `kind` is `chat|channel|agent`, plus `?agent=<name>`.
+  Without `kind` the endpoint returns the transcript (chat and channel), not the agents' conversations;
+  `kind=agent` without `agent` returns every agent's. `BranchSummary.messages` counts the transcript only.
+  The diff endpoint's `kind` stays `chat|channel`.
+- `GET /api/samples/{id}/store?key=` (any member of the sample's project; 404 for anyone else, as for every
+  sample endpoint): one value of the sample's Inspect store, read from its stored log, as raw JSON. 404 for a
+  key not in `store_keys` or not in the log (or no stored log), 409 when the log cannot be read, 413 over 1 MB
+  (or when the log is a `.json` over `COSMOS_MAX_LOG_MB`), 403 when the value matches a secret pattern (the
+  detail names the pattern, never the match), 422 without `key`.
+- `GET /api/runs` adds `?adapter=` (runs with a sample read by it), `?task=` and `?model=` (runs with a
+  sample of that task or model; the model matches the full name or the short one, `alpha` for
+  `mockllm/alpha`). They combine with `?project=` like every other filter.
+- `GET /api/search` leaves agent conversations out (they repeat what each agent was sent).
+
+### CLI and manifest
+
+- `cosmos upload PATH`: `PATH` is a run folder (ma-auto-evals output or any folder of Inspect logs) or a single
+  `.eval`/`.json` log, uploaded under its own name. A file that is not an Inspect log is refused.
+- `cosmos.manifest/2` (what the CLI writes when there is no `manifest.json`) adds the optional `project` (the
+  upload's project, as in "v2: Projects"; the CLI fills it from `--project` and the other sources there),
+  `framework` (`[{name, version?}]`), `name`, `notes` and `origin`; `cosmos.manifest/1` stays valid. Without a
+  manifest sha, the CLI takes `sha` and `origin` (without any user or token in the URL) from the logs'
+  `eval.revision` when every log names the same commit, then git in the working directory; `framework`
+  comes from the logs when the manifest names none: the packages Inspect recorded (`eval.packages`: Inspect
+  and the task's package, with versions), then the package of every solver they ran from another package
+  (a plan step or `eval.solver` named `<package>/<solver>`: `inspect_swarm/swarm` gives `{name:
+  "inspect_swarm"}`, without a version, since Inspect does not record one). `--pr` stays a flag.
+
+### Frontend
+
+- Transcript tab: an **Agent** picker when the roster has two agents or more (a sample parsed before adapters,
+  whose v1 Orbit roster has no conversations, keeps the chat/channel switch): "All (chat)", "Channel posts"
+  (Orbit samples), then one pill per agent with a status dot (submitted or completed: done; errored: failed;
+  stopped, cancelled or unsubmitted: idle; anything else: warning) and a star on the answer member or Orbit's
+  output agent; with more than seven entries it is a select. `?kind=agent&agent=<name>` opens an agent's own conversation.
+  Auditor turns and interventions show only on samples orbit_audit read (or parsed before adapters).
+- Side column: a block per panel (`swarm.ledger`, `swarm.metrics`, `orbit.roster` as facts and tables, with
+  the answer member's or output agent's row marked; swarm tables leave out columns where every row reads no or
+  zero and name them under the table; an unknown panel or a cut one as a JSON tree, text only), a metrics block
+  grouped by prefix, and a **Store** block listing keys, each loading its value on click. The Agents block
+  shows only when the sample has a roster (or an auditor seat). Below 1000 px the blocks sit above the
+  transcript, closed and two to a row; an opened block takes the whole row.
+- Timeline tab: a swarm member's timeline (a chain of single spans down to the member's agent span) is one
+  run of model calls, tool calls and swarm events, ordered by when each began, with span markers and state
+  changes left out. The `info` timeline reads the same way, one row per event (`info · <source> ·
+  <summary>`), its header counting events.
+- Run page and runs list: adapter badges; the samples grid is "Task × Model" for `inspect` and `single` runs
+  ("Scenario × Condition" for `mae`), both grouping by the samples' `scenario` and `condition`, unless the
+  project sets `settings.grid = {rows, cols}`: two different keys of `scenario`, `condition`, `task` (the
+  sample's `facets.task`) and `model` (`facets.model`; a sample parsed before adapters has no facets, so its
+  `scenario` and `condition` stand in). That grid applies to every run of the project; a chip then also names
+  the scenario or condition the axes do not show, unless an axis already says it. Project admins choose it on
+  the General settings tab ("Run grid"); leaving either axis on the run's default keeps the layout's grid. The
+  runs list's scenario and condition counts are unchanged. The runs list (`/p/:project`) filters by framework
+  (`?adapter=`). Sample page: a badge for the limit that stopped the sample.
+
+### Fixtures and checks
+
+- `tests/fixtures/inspect`: an eval set (`logs.json`, `eval-set.json`) of two tasks on two scripted `mockllm`
+  models, no framework records (`scripts/make_inspect_fixtures.py`, in this repository's environment).
+- `tests/fixtures/swarm`: a real `inspect_swarm` 0.2.1 log, three `react()` members on a scripted `mockllm`
+  model: sample `answer` (react-2 submits after reading the board) and `slow` (stopped by a 3,000 token
+  limit). `scripts/make_swarm_log.py` writes it; it needs `inspect_swarm`, which needs `inspect_ai >=
+  0.3.283`, newer than this repository's pin, so it runs in a separate environment (see the fixture's README).
+- `scripts/smoke_stack.py` uploads all four fixtures (mockrun, rollback, inspect, swarm) into the first
+  project and checks the shapes above; `scripts/browser_check.cjs` opens a swarm sample, switches agents and reads a store value.
+- `.github/workflows/compat.yml` (weekly and manual) installs the latest `inspect_ai` and `inspect_swarm`,
+  writes a fresh swarm log and parses it with the committed fixtures (`scripts/compat_check.py`), failing when
+  a format changed.
+
+### Deploy
+
+Existing runs get adapters, facets, panels, metrics, store keys and agent conversations only after
+`cosmos reindex`; until then their samples have the defaults and the UI treats them as before. The reindex
+also reads the samples of an eval that binds a model role to several models, which v1 (and wave 1 before
+this was fixed) dropped with a warning each.

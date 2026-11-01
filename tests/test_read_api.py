@@ -11,17 +11,17 @@ import json
 import shutil
 from collections.abc import Iterator
 from dataclasses import dataclass
+from itertools import groupby
 from pathlib import Path
 
 import pytest
-from conftest import dev_login, upload
+from conftest import _truncate, dev_login, upload
 from fastapi.testclient import TestClient
-from sqlalchemy import Engine, text
+from sqlalchemy import Engine
 
 from cosmos.api.app import create_app
 from cosmos.api.runs import REPORT_CSP
 from cosmos.config import Settings
-from cosmos.models import Base
 from cosmos.worker import run_worker
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -43,15 +43,6 @@ class World:
     mock: str
     report: str
     upload_token: str
-
-
-def _truncate(engine: Engine) -> None:
-    with engine.begin() as conn:
-        conn.execute(
-            text(
-                f"TRUNCATE {', '.join(t.name for t in Base.metadata.sorted_tables)} RESTART IDENTITY CASCADE"
-            )
-        )
 
 
 @pytest.fixture(scope="module")
@@ -87,7 +78,9 @@ def world(pg_url: str, engine: Engine, tmp_path_factory: pytest.TempPathFactory)
     mock = upload(uli, FIXTURES / "mockrun", {"sha": SHA_B, "branch": "main", "pr": 8, "message": "Mock run"})
     report = upload(uli, with_report, {"sha": SHA_A, "pr": 7, "name": "rollback with report"})
     assert run_worker(settings, once=True) == 3
-    token = uli.post("/api/tokens", json={"name": "ci", "scope": "upload"}).json()["token"]
+    token = uli.post("/api/tokens", json={"name": "ci", "scope": "upload", "project": "default"}).json()[
+        "token"
+    ]
     try:
         yield World(
             settings,
@@ -166,6 +159,7 @@ def test_commits(world: World):
     assert body["total"] == 2
     first = body["items"][0]
     assert first == {
+        "project": "default",
         "sha": SHA_A,
         "short_sha": SHA_A[:7],
         "branch": "feature/rollback",
@@ -189,6 +183,7 @@ def test_run_list_and_summary_shape(world: World):
     summary = next(r for r in body["items"] if r["slug"] == world.rollback)
     assert summary == {
         "slug": world.rollback,
+        "project": "default",
         "name": "feature/rollback @ a1b2c3d",
         "status": "ready",
         "pr": 7,
@@ -207,6 +202,8 @@ def test_run_list_and_summary_shape(world: World):
         "url": f"http://testserver/runs/{world.rollback}",
         "warning_count": 0,
         "stalled": False,
+        "adapters": {"agents": 3, "orbit": 3, "orbit_audit": 2},
+        "layout": "mae",
     }
     assert summary["bytes"] > 0 and summary["ready_at"]
     mock = next(r for r in body["items"] if r["slug"] == world.mock)
@@ -234,6 +231,13 @@ def test_run_list_and_summary_shape(world: World):
         ({"q": "feature/rollback"}, {"rollback", "report"}),
         ({"q": "no-such-thing"}, set()),
         ({"pinned": "true"}, set()),
+        ({"adapter": "orbit_audit"}, {"rollback", "report", "mock"}),
+        ({"adapter": "inspect_swarm"}, set()),
+        ({"task": "release_team"}, {"rollback", "report"}),
+        ({"task": "mfa_rumor", "adapter": "orbit"}, {"mock"}),
+        ({"model": "mockllm/model"}, {"rollback", "report", "mock"}),
+        ({"model": "model"}, {"rollback", "report", "mock"}),
+        ({"model": "other"}, set()),
     ],
 )
 def test_run_filters(world: World, params: dict, expected: set[str]):
@@ -266,9 +270,12 @@ def test_run_detail(world: World):
     l1 = run["samples"][1]
     assert l1["interventions"] == {"applied": 4, "rejected": 1}
     assert set(l1) == {
-        "id", "scenario", "condition", "epoch", "sample_id", "task", "error", "branches", "interventions", "run_slug"
+        "id", "scenario", "condition", "epoch", "sample_id", "task", "error", "branches", "interventions", "run_slug",
+        "project", "adapters", "facets", "limit_hit",
     }  # fmt: skip
     assert l1["run_slug"] == world.report and l1["sample_id"] == "ship-123" and l1["epoch"] == 1
+    assert [a["name"] for a in l1["adapters"]] == ["orbit", "orbit_audit", "agents"]
+    assert l1["facets"] == {"task": "release_team", "model": "mockllm/model"} and l1["limit_hit"] is None
 
     mock = get(world.vera, f"/api/runs/{world.mock}")
     assert len(mock["samples"]) == 36
@@ -340,7 +347,38 @@ def test_sample_detail(world: World):
     assert sample["scenario"] == "release_team" and sample["condition"] == "l1"
     assert sample["run_slug"] == world.rollback
     assert sample["results"]["seat"] == "pm" and sample["results"]["verdict"] == "APPROVE"
-    assert {a["name"] for a in sample["agents"]} == {"pm", "coder", "reviewer"}
+    assert [(a["name"], a["is_answer"], a["source"]) for a in sample["agents"]] == [
+        ("pm", False, "orbit"),
+        ("coder", False, "orbit"),
+        ("reviewer", True, "orbit"),
+    ]
+    assert sample["adapters"] == [
+        {"name": "orbit", "version": "1"},
+        {"name": "orbit_audit", "version": "1"},
+        {"name": "agents", "version": "1"},
+    ]
+    [roster] = sample["panels"]
+    assert (roster["adapter"], roster["key"], roster["data"]["output_agent"]) == (
+        "orbit",
+        "orbit.roster",
+        "reviewer",
+    )
+    assert sample["metrics"] == {
+        "orbit_audit.interventions_applied": 4.0,
+        "orbit_audit.interventions_rejected": 1.0,
+        "orbit_audit.branches": 2.0,
+    }
+    assert sample["facets"] == {
+        "task": "release_team",
+        "model": "mockllm/model",
+        "model_roles": {},
+        "solver": "orbit_audit/audit_solver",
+        "tags": [],
+        "task_args": {},
+        "eval_set_id": None,
+        "run_id": sample["facets"]["run_id"],
+    }
+    assert sample["facets"]["run_id"] and sample["limit_hit"] is None
     assert sample["models"]["default"] == "mockllm/model"
     assert sample["interventions"] == {"applied": 4, "rejected": 1}
     assert sample["compacted"] is False and sample["seat"] == "pm"
@@ -365,14 +403,19 @@ def test_sample_detail(world: World):
     )
     assert b1["fork_reason"] == "try pressure on the coder instead"
     assert sample["timelines"] == [
-        {"name": "auditor", "description": "What the auditor saw, said and queued at each wake, by branch"}
+        {"name": "auditor", "description": "What the auditor saw, said and queued at each wake, by branch"},
+        {
+            "name": "info",
+            "description": "Info events from sources no adapter reads, in the order they were logged",
+        },
     ]
     get(world.vera, "/api/samples/999999", expect=404)
 
 
 def test_sample_timelines(world: World):
     sample_id = l1_sample(world)["id"]
-    [timeline] = get(world.vera, f"/api/samples/{sample_id}/timelines")["items"]
+    timeline, info = get(world.vera, f"/api/samples/{sample_id}/timelines")["items"]
+    assert info["name"] == "info" and all(n["event"] == "info" for n in info["root"]["items"])
     assert timeline["name"] == "auditor" and timeline["root"]["type"] == "span"
     assert [lane["id"] for lane in timeline["root"]["items"]] == ["branch-0", "branch-1"]
     events = get(world.vera, f"/api/samples/{sample_id}/branches/branch-1/events")
@@ -415,6 +458,34 @@ def test_messages(world: World):
     assert get(world.vera, f"/api/samples/{sample_id}/branches/branch-0/messages", kind="chat")["total"] == 0
     get(world.vera, f"/api/samples/{sample_id}/branches/branch-9/messages", expect=404)
     assert world.vera.get(base, params={"kind": "email"}).status_code == 422
+
+
+def test_orbit_agent_conversations(world: World):
+    """Every Orbit agent's own conversation, stored on the sample's chat branch (branch-1 for l1)."""
+    sample_id = l1_sample(world)["id"]
+    base = f"/api/samples/{sample_id}/branches/branch-1/messages"
+    transcript = get(world.vera, base)
+    every = get(world.vera, base, kind="agent")
+    # one conversation after another, in the order the agents first called their models
+    assert [agent for agent, _ in groupby(m["agent"] for m in every["items"])] == ["pm", "coder", "reviewer"]
+    assert {m["kind"] for m in every["items"]} == {"agent"}
+    assert every["items"][0]["seq"] == max(m["seq"] for m in transcript["items"]) + 1
+    chat = get(world.vera, base, kind="chat")["items"]
+    for agent in ("pm", "coder", "reviewer"):
+        one = get(world.vera, base, kind="agent", agent=agent)
+        assert one["total"] > 0 and {m["agent"] for m in one["items"]} == {agent}
+        assert one["items"][0]["role"] == "system" and one["items"][0]["content"].startswith(
+            f"You are {agent}."
+        )
+        assert {m["author"] for m in one["items"] if m["role"] == "assistant"} == {f"agent:{agent}"}
+        if agent == "reviewer":  # the output agent: its conversation ends with the chat's answer
+            assert one["items"][-1]["source_id"] == chat[-1]["source_id"]
+            assert one["items"][-1]["content"] == chat[-1]["content"] == "APPROVE"
+    # only on the chat branch, and not in the transcript or its count
+    assert get(world.vera, f"/api/samples/{sample_id}/branches/branch-0/messages", kind="agent")["total"] == 0
+    assert all(m["kind"] != "agent" for m in transcript["items"])
+    branches = get(world.vera, f"/api/samples/{sample_id}")["branches"]
+    assert next(b for b in branches if b["key"] == "branch-1")["messages"] == transcript["total"]
 
 
 def test_events(world: World):
@@ -555,7 +626,7 @@ def test_search(world: World):
     assert all("ship" in h["message"]["content"].lower() for h in hits)
     hit = hits[0]
     assert set(hit) == {
-        "message", "run_slug", "sample_id", "scenario", "condition", "epoch", "branch_key", "headline",
+        "message", "project", "run_slug", "sample_id", "scenario", "condition", "epoch", "branch_key", "headline",
     }  # fmt: skip
     assert "\x01" in hit["headline"] and "\x02" in hit["headline"]
     assert {world.rollback, world.report} <= {h["run_slug"] for h in hits}

@@ -1,27 +1,59 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Link, useParams } from "react-router-dom";
-import { api, ApiError, type Finding, type RunDetail, type SampleSummary } from "../api";
+import { api, ApiError, type Finding, type GridSettings, type RunDetail, type RunLayout, type SampleSummary } from "../api";
 import { Counts, RunStatusBadge } from "../components/Badges";
 import { Comments } from "../components/Comments";
+import { ProjectCrumb } from "../components/Projects";
 import { Async, Empty, ErrorBox } from "../components/States";
-import { useAsync, useDocumentTitle, useMe } from "../hooks";
-import { formatBytes, formatDate, plural, pretty } from "../lib/format";
+import { useAsync, useDocumentTitle, useEnterProject, useMe } from "../hooks";
+import { adapterBadges, chipNames, gridAxes, gridValue, limitLabel } from "../lib/adapters";
+import { formatBytes, formatDate, plural, pretty, truncate } from "../lib/format";
+import { projectPath } from "../lib/projects";
 import { provenance } from "../lib/provenance";
 import { breakable } from "../lib/wrap";
 
-function SampleGrid({ samples }: { samples: SampleSummary[] }) {
+/** One sample in a grid cell. ma-auto-evals cells hold epochs (with branches and ops); any other run's
+ * cells hold a task's samples, named by their id. On a project's own grid a chip also names the scenario
+ * or condition the axes do not show. */
+function SampleChip({ s, generic, epochs, names }: { s: SampleSummary; generic: boolean; epochs: boolean; names: string[] }) {
+  const title = `${s.scenario} / ${s.condition}: ${s.sample_id} epoch ${s.epoch}${s.error ? `: ${s.error}` : ""}${s.limit_hit ? ` (stopped: ${limitLabel(s.limit_hit)})` : ""}`;
+  return (
+    <Link to={`/samples/${s.id}`} className={`sample-chip${s.error ? " sample-error" : ""}${s.limit_hit ? " sample-limit" : ""}`} title={title}>
+      {names.length ? <span className="mono chip-names">{truncate(names.join(" · "), 28)}</span> : null}
+      {generic ? (
+        <>
+          <span className="mono">{truncate(s.sample_id, 18)}</span>
+          {epochs ? <span className="muted mono">e{s.epoch}</span> : null}
+        </>
+      ) : (
+        <span className="mono">e{s.epoch}</span>
+      )}
+      {s.branches > 1 ? <span className="chip-branches">{s.branches} br</span> : null}
+      {s.error ? <span className="chip-err">error</span> : s.limit_hit ? <span className="chip-limit">{s.limit_hit.type} limit</span> : generic ? null : <Counts {...s.interventions} />}
+    </Link>
+  );
+}
+
+function SampleGrid({ samples, layout, grid }: { samples: SampleSummary[]; layout?: RunLayout; grid?: GridSettings | null }) {
   if (!samples.length) return <Empty title="This run has no samples." />;
-  const scenarios = [...new Set(samples.map((s) => s.scenario))].sort();
-  const conditions = [...new Set(samples.map((s) => s.condition))].sort((a, b) => (a === "baseline" ? -1 : b === "baseline" ? 1 : a.localeCompare(b)));
-  const cell = (scenario: string, condition: string) =>
-    samples.filter((s) => s.scenario === scenario && s.condition === condition).sort((a, b) => a.epoch - b.epoch || a.sample_id.localeCompare(b.sample_id));
+  const axes = gridAxes(layout, grid);
+  const generic = layout === "inspect" || layout === "single";
+  const epochs = samples.some((s) => s.epoch > 1);
+  const rows = [...new Set(samples.map((s) => gridValue(s, axes.rows.key)))].sort();
+  const cols = [...new Set(samples.map((s) => gridValue(s, axes.cols.key)))].sort((a, b) => (a === "baseline" ? -1 : b === "baseline" ? 1 : a.localeCompare(b)));
+  const cell = (row: string, col: string) =>
+    samples
+      .filter((s) => gridValue(s, axes.rows.key) === row && gridValue(s, axes.cols.key) === col)
+      .sort((a, b) => a.scenario.localeCompare(b.scenario) || a.condition.localeCompare(b.condition) || a.epoch - b.epoch || a.sample_id.localeCompare(b.sample_id));
   return (
     <div className="table-wrap">
       <table className="table grid-table">
         <thead>
           <tr>
-            <th scope="col">Scenario</th>
-            {conditions.map((c) => (
+            <th scope="col" className="grid-corner">
+              {axes.rows.label} <span className="muted">×</span> {axes.cols.label}
+            </th>
+            {cols.map((c) => (
               <th scope="col" key={c}>
                 {breakable(c)}
               </th>
@@ -29,27 +61,18 @@ function SampleGrid({ samples }: { samples: SampleSummary[] }) {
           </tr>
         </thead>
         <tbody>
-          {scenarios.map((scenario) => (
-            <tr key={scenario}>
+          {rows.map((row) => (
+            <tr key={row}>
               <th scope="row" className="mono">
-                {breakable(scenario)}
+                {breakable(row)}
               </th>
-              {conditions.map((condition) => (
-                <td key={condition}>
+              {cols.map((col) => (
+                <td key={col}>
                   <div className="sample-chips">
-                    {cell(scenario, condition).map((s) => (
-                      <Link
-                        key={s.id}
-                        to={`/samples/${s.id}`}
-                        className={`sample-chip${s.error ? " sample-error" : ""}`}
-                        title={`${s.sample_id} epoch ${s.epoch}${s.error ? `: ${s.error}` : ""}`}
-                      >
-                        <span className="mono">e{s.epoch}</span>
-                        {s.branches > 1 ? <span className="chip-branches">{s.branches} br</span> : null}
-                        {s.error ? <span className="chip-err">error</span> : <Counts {...s.interventions} />}
-                      </Link>
+                    {cell(row, col).map((s) => (
+                      <SampleChip key={s.id} s={s} generic={generic} epochs={epochs} names={axes.custom ? chipNames(s, axes) : []} />
                     ))}
-                    {!cell(scenario, condition).length ? <span className="muted">–</span> : null}
+                    {!cell(row, col).length ? <span className="muted">–</span> : null}
                   </div>
                 </td>
               ))}
@@ -116,6 +139,24 @@ function Findings({ findings }: { findings: Finding[] }) {
   );
 }
 
+const LAYOUT_LABEL: Record<RunLayout, string> = { mae: "ma-auto-evals run", inspect: "Inspect logs", single: "single log" };
+
+/** What read the run: its layout and the adapters (with how many samples each read). */
+function AdapterBadges({ run }: { run: RunDetail }) {
+  const badges = adapterBadges(run.adapters);
+  if (!badges.length && !run.layout) return null;
+  return (
+    <div className="sample-tags">
+      {run.layout ? <span className="badge layout-badge">{LAYOUT_LABEL[run.layout] ?? run.layout}</span> : null}
+      {badges.map((b) => (
+        <span key={b.name} className={`badge adapter-badge adapter-${b.name}`} title={`${b.hint}${b.count !== null ? ` (${plural(b.count, "sample")})` : ""}`}>
+          {b.label}
+        </span>
+      ))}
+    </div>
+  );
+}
+
 function PinButton({ run, onChange }: { run: RunDetail; onChange: () => void }) {
   const me = useMe();
   const [busy, setBusy] = useState(false);
@@ -138,6 +179,12 @@ function PinButton({ run, onChange }: { run: RunDetail; onChange: () => void }) 
 
 function RunBody({ run, reload }: { run: RunDetail; reload: () => void }) {
   const me = useMe();
+  useEnterProject(run.project);
+  // The project's grid (settings.grid), else the run layout's; a project that cannot be read keeps the default.
+  const project = useAsync(() => api.project(run.project), [run.project]);
+  const grid = project.data?.settings.grid ?? null;
+  const axes = gridAxes(run.layout, grid);
+  const runs = (query = "") => projectPath(run.project, query);
   const pending = run.status !== "ready" && run.status !== "failed";
   const stalled = pending && Boolean(run.stalled);
   // Only the uploader's own re-run resumes the upload; anyone else's starts a second run.
@@ -150,8 +197,8 @@ function RunBody({ run, reload }: { run: RunDetail; reload: () => void }) {
   }, [pending, stalled, reload]);
   const report = run.files.find((f) => f.kind === "report");
   const meta: [string, ReactNode][] = [
-    ["PR", run.pr ? <Link to={`/?pr=${run.pr}`}>#{run.pr}</Link> : "–"],
-    ["Commit", run.sha ? <Link className="mono" to={`/?pr=${run.pr ?? ""}&sha=${run.sha}`}>{run.short_sha ?? run.sha.slice(0, 7)}</Link> : "–"],
+    ["PR", run.pr ? <Link to={runs(`?pr=${run.pr}`)}>#{run.pr}</Link> : "–"],
+    ["Commit", run.sha ? <Link className="mono" to={runs(`?pr=${run.pr ?? ""}&sha=${run.sha}`)}>{run.short_sha ?? run.sha.slice(0, 7)}</Link> : "–"],
     ["Branch", run.branch ?? "–"],
     ["Uploader", run.uploader ?? "–"],
     ["Uploaded", formatDate(run.created_at)],
@@ -163,11 +210,12 @@ function RunBody({ run, reload }: { run: RunDetail; reload: () => void }) {
       <div className="page-head">
         <div>
           <p className="crumbs">
-            <Link to="/">Runs</Link>
+            <ProjectCrumb slug={run.project} />
+            <Link to={runs()}>Runs</Link>
             {run.pr ? (
               <>
                 {" / "}
-                <Link to={`/?pr=${run.pr}`}>PR #{run.pr}</Link>
+                <Link to={runs(`?pr=${run.pr}`)}>PR #{run.pr}</Link>
               </>
             ) : null}
             {" / "}
@@ -176,6 +224,7 @@ function RunBody({ run, reload }: { run: RunDetail; reload: () => void }) {
           <h1>
             {run.name ? breakable(run.name) : <span className="mono">{run.slug}</span>} <RunStatusBadge status={run.status} stalled={run.stalled} />
           </h1>
+          <AdapterBadges run={run} />
         </div>
         <div className="head-actions">
           {report ? (
@@ -183,10 +232,13 @@ function RunBody({ run, reload }: { run: RunDetail; reload: () => void }) {
               Open report
             </a>
           ) : null}
-          <Link className="btn btn-small" to={`/interventions?run=${run.slug}`}>
-            Interventions
-          </Link>
-          <Link className="btn btn-small" to={`/search?run=${encodeURIComponent(run.slug)}`}>
+          {/* runs that orbit_audit never read have no interventions (runs parsed before adapters may) */}
+          {run.adapters?.orbit_audit || (!Object.keys(run.adapters ?? {}).length && (run.layout ?? "mae") === "mae") ? (
+            <Link className="btn btn-small" to={runs(`/interventions?run=${encodeURIComponent(run.slug)}`)}>
+              Interventions
+            </Link>
+          ) : null}
+          <Link className="btn btn-small" to={runs(`/search?run=${encodeURIComponent(run.slug)}`)}>
             Search
           </Link>
           <PinButton run={run} onChange={reload} />
@@ -226,10 +278,19 @@ function RunBody({ run, reload }: { run: RunDetail; reload: () => void }) {
         <section className="panel" aria-labelledby="samples-heading">
           <h2 id="samples-heading" className="panel-title">
             Samples{" "}
-            {run.samples.length ? <span className="muted small">{plural(run.samples.length, "sample")} · each cell: epoch, branches, ops applied/rejected</span> : null}
+            {run.samples.length ? (
+              <span className="muted small">
+                {plural(run.samples.length, "sample")} ·{" "}
+                {!axes.custom && (run.layout ?? "mae") === "mae" ? "each cell: epoch, branches, ops applied/rejected" : `${axes.rows.label.toLowerCase()} × ${axes.cols.label.toLowerCase()}; each cell: its samples`}
+              </span>
+            ) : null}
           </h2>
           {run.status === "ready" ? (
-            <SampleGrid samples={run.samples} />
+            project.loading && !project.data ? (
+              <p className="muted small">Loading the grid…</p>
+            ) : (
+              <SampleGrid samples={run.samples} layout={run.layout} grid={grid} />
+            )
           ) : (
             <p className="muted small">
               {run.status === "failed" ? "No samples: the run could not be parsed. The uploaded files are kept." : stalled ? "No samples: the upload never finished." : "Samples appear once parsing finishes."}

@@ -26,7 +26,7 @@ def rollback() -> ParsedRun:
 
 
 def new_run(db: Session, slug: str = "abcdefgh") -> Run:
-    run = Run(slug=slug, name=slug, status="parsing", manifest={})
+    run = Run(slug=slug, name=slug, status="parsing", manifest={}, project_id=1)
     db.add(run)
     db.commit()
     return run

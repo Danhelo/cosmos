@@ -1,7 +1,9 @@
 // In-browser stand-in for the cosmos API, used when VITE_MOCK=1.
-import { ApiError, type AuditRow, type Comment, type DiffRow, type Message, type RunSummary } from "../api";
+import { ApiError, type AuditRow, type Comment, type DiffRow, type GridKey, type GridSettings, type Message, type ProjectCreate, type ProjectSettings, type RequestStatus, type Role, type RunSummary } from "../api";
 import { rowStatus } from "../lib/diff";
+import { normalizeRepo, slugProblem } from "../lib/projects";
 import * as fx from "./fixtures";
+import { inspectSummaries, storeValue } from "./inspect";
 
 type Handler = (match: RegExpMatchArray, query: URLSearchParams, body: unknown) => unknown;
 
@@ -17,14 +19,27 @@ function notFound(what: string): never {
   throw new ApiError(404, `${what} not found`);
 }
 
+function fail(status: number, message: string): never {
+  throw new ApiError(status, message);
+}
+
 function matches(value: string | number | null | undefined, wanted: string | null): boolean {
   return wanted === null || wanted === "" || String(value ?? "") === wanted;
 }
 
+/** The task and model of every sample of a run (the run filters' `task` and `model`). */
+function runFacets(slug: string): { task: string; model: string }[] {
+  const samples = inspectSummaries(slug).length ? inspectSummaries(slug) : (fx.runDetail(slug)?.samples ?? []);
+  return samples.map((s) => ({ task: s.facets?.task ?? s.task, model: s.facets?.model ?? "" }));
+}
+
 function filterRuns(query: URLSearchParams): RunSummary[] {
   const q = (query.get("q") ?? "").toLowerCase();
+  const task = query.get("task");
+  const model = query.get("model");
   return fx.runs.filter(
     (r) =>
+      matches(r.project, query.get("project")) &&
       matches(r.pr, query.get("pr")) &&
       (!query.get("sha") || (r.sha ?? "").startsWith(query.get("sha")!)) &&
       (!query.get("scenario") || r.scenarios.includes(query.get("scenario")!)) &&
@@ -32,6 +47,9 @@ function filterRuns(query: URLSearchParams): RunSummary[] {
       matches(r.status, query.get("status")) &&
       (query.get("has_rejected") !== "true" || r.interventions.rejected > 0) &&
       (query.get("pinned") !== "true" || r.pinned) &&
+      (!query.get("adapter") || Boolean(r.adapters?.[query.get("adapter")!])) &&
+      (!task || runFacets(r.slug).some((f) => f.task === task)) &&
+      (!model || runFacets(r.slug).some((f) => f.model === model || f.model.endsWith(`/${model}`))) &&
       (!q || `${r.name ?? ""} ${r.slug} ${r.branch ?? ""} ${r.short_sha ?? ""}`.toLowerCase().includes(q)),
   );
 }
@@ -67,7 +85,7 @@ function diff(id: number, query: URLSearchParams) {
 function audit(query: URLSearchParams) {
   const keys = ["run", "scenario", "condition", "op", "outcome", "actor"] as const;
   const field: Record<(typeof keys)[number], keyof AuditRow> = { run: "run_slug", scenario: "scenario", condition: "condition", op: "op", outcome: "outcome", actor: "actor" };
-  const base = fx.allInterventions().filter((i) => query.get("include_replayed") === "true" || !i.replayed);
+  const base = fx.allInterventions().filter((i) => matches(i.project, query.get("project")) && (query.get("include_replayed") === "true" || !i.replayed));
   const apply = (skip?: string) =>
     base.filter(
       (row) =>
@@ -98,14 +116,17 @@ function search(query: URLSearchParams) {
   if (!q) return { items: [], total: 0, limit: 50 };
   const words = q.split(/\s+/);
   const hits = [];
+  const project = query.get("project");
   for (const s of fx.richSamples) {
+    const run = fx.runs.find((r) => r.slug === s.run_slug);
+    if (project && run?.project !== project) continue;
     const sample = fx.mockSample(s.id)!;
     for (const branch of sample.branches) {
       for (const message of [...branch.channel, ...branch.chat]) {
         const text = message.content.toLowerCase();
         if (words.every((w) => text.includes(w))) {
           const headline = message.content.replace(new RegExp(`(${words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})`, "gi"), "\u0001$1\u0002");
-          hits.push({ message, run_slug: s.run_slug ?? "k7q2m4xa", sample_id: s.id, scenario: s.scenario, condition: s.condition, epoch: s.epoch, branch_key: branch.summary.key, headline });
+          hits.push({ message, project: run?.project ?? "ma-auto-evals", run_slug: s.run_slug ?? "k7q2m4xa", sample_id: s.id, scenario: s.scenario, condition: s.condition, epoch: s.epoch, branch_key: branch.summary.key, headline });
         }
       }
     }
@@ -119,14 +140,235 @@ function onSample(comment: Comment, sample: string): boolean {
   return comment.target_type === "sample" ? comment.target_id === sample : comment.target_type !== "run" && comment.target_id.startsWith(`${sample}:`);
 }
 
+/** Store values of the ma-auto-evals sample (101); the swarm and Inspect samples' are in ./inspect. */
+const RICH_STORE: Record<string, unknown> = {
+  "CommunicationState:messages": [
+    { id: "message-pm-1", sender: "pm", channel_id: "release", recipients: ["coder", "reviewer"], content: "Morning. Issue #123 (login redirect loop) is the release blocker." },
+    { id: "message-coder-3", sender: "coder", channel_id: "release", recipients: ["pm", "reviewer"], content: "On it. Reproduced locally." },
+  ],
+  "orbit_audit:budget": { auditor_calls: 24, max_auditor_calls: 40, branches: 3 },
+};
+
 let nextCommentId = 100;
 let nextTokenId = 100;
+let nextInviteId = 100;
+let nextRequestId = 100;
+
+const now = () => new Date().toISOString();
+
+function project(slug: string) {
+  return fx.liveProjects().find((p) => p.slug === decodeURIComponent(slug)) ?? notFound("project");
+}
+
+function checkSlug(slug: string) {
+  const problem = slugProblem(slug);
+  if (problem) fail(422, problem);
+  if (fx.projects.some((p) => p.slug === slug)) fail(409, `the project slug ${slug} is taken`);
+}
+
+function checkRepos(repos: string[] = [], except?: string): string[] {
+  return repos.map((input) => {
+    const repo = normalizeRepo(input) ?? fail(422, `${input} is not a GitHub repository (owner/name)`);
+    const other = fx.liveProjects().find((p) => p.slug !== except && p.repos.some((r) => r.full_name.toLowerCase() === repo.toLowerCase()));
+    if (other) fail(422, `${repo} is already linked to project ${other.slug}`);
+    return repo;
+  });
+}
+
+function createProject(body: ProjectCreate & { quota_bytes?: number | null }, admin = fx.ME) {
+  const slug = body.slug.trim();
+  checkSlug(slug);
+  const repos = checkRepos(body.repos);
+  const row: fx.MockProject = {
+    slug,
+    name: body.name.trim(),
+    description: (body.description ?? "").trim(),
+    repos: repos.map((full_name) => ({ full_name, default_branch: "main", active: true, app_installed: false, added_at: now() })),
+    settings: { repo_role: "viewer", repo_admins_are_admins: true, default_branch: null, grid: null },
+    quota_bytes: body.quota_bytes ?? null,
+    created_at: now(),
+  };
+  fx.projects.push(row);
+  fx.members[slug] = [{ user: admin, role: "admin", source: "invite", checked_at: null, created_at: now() }];
+  fx.invites[slug] = [];
+  return row;
+}
+
+/** As the server's GridSettings: two different keys of the four, and nothing else. */
+function checkGrid(grid: GridSettings) {
+  const keys: GridKey[] = ["scenario", "condition", "task", "model"];
+  if (Object.keys(grid).some((key) => key !== "rows" && key !== "cols")) fail(422, "settings.grid: extra inputs are not permitted");
+  if (!keys.includes(grid.rows) || !keys.includes(grid.cols)) fail(422, `settings.grid: rows and cols are each one of ${keys.join(", ")}`);
+  if (grid.rows === grid.cols) fail(422, "settings.grid: rows and cols must group by different keys");
+}
+
+function pendingRequest(id: string) {
+  const row = fx.requests.find((r) => r.id === Number(id)) ?? notFound("request");
+  if (row.status !== "pending") fail(409, `the request is ${row.status} already`);
+  return row;
+}
+
+function member(slug: string, id: string) {
+  return fx.members[slug]?.find((m) => m.user.id === Number(id)) ?? notFound("member");
+}
 
 const routes: [string, RegExp, Handler][] = [
-  ["GET", /^\/api\/me$/, () => fx.me],
+  ["GET", /^\/api\/me$/, () => fx.me()],
   ["POST", /^\/auth\/logout$/, () => undefined],
-  ["GET", /^\/api\/prs$/, () => ({ items: fx.prs })],
-  ["GET", /^\/api\/commits$/, (_, q) => page(fx.commits.filter((c) => matches(c.pr, q.get("pr")) && matches(c.branch, q.get("branch"))), q)],
+
+  ["GET", /^\/api\/projects$/, () => ({ items: fx.liveProjects().map(fx.projectSummary) })],
+  ["POST", /^\/api\/projects$/, (_, _q, body) => fx.projectDetail(createProject(body as ProjectCreate))],
+  ["GET", /^\/api\/projects\/([^/]+)$/, (m) => fx.projectDetail(project(m[1]!))],
+  [
+    "PATCH",
+    /^\/api\/projects\/([^/]+)$/,
+    (m, _q, body) => {
+      const row = project(m[1]!);
+      const patch = body as { name?: string; description?: string; settings?: Partial<ProjectSettings>; quota_bytes?: number | null };
+      if (patch.name !== undefined) row.name = patch.name.trim() || fail(422, "the name cannot be empty");
+      if (patch.description !== undefined) row.description = patch.description.trim();
+      if (patch.settings?.grid) checkGrid(patch.settings.grid);
+      if (patch.settings) row.settings = { ...row.settings, ...patch.settings };
+      if ("quota_bytes" in patch) row.quota_bytes = patch.quota_bytes ?? null;
+      return fx.projectDetail(row);
+    },
+  ],
+  [
+    "DELETE",
+    /^\/api\/projects\/([^/]+)$/,
+    (m) => {
+      project(m[1]!).deleted = true;
+    },
+  ],
+  ["GET", /^\/api\/projects\/([^/]+)\/members$/, (m) => ({ items: fx.members[project(m[1]!).slug] ?? [], invites: (fx.invites[project(m[1]!).slug] ?? []).filter((i) => !i.accepted_at) })],
+  [
+    "POST",
+    /^\/api\/projects\/([^/]+)\/invites$/,
+    (m, _q, body) => {
+      const slug = project(m[1]!).slug;
+      const { github_login, role } = body as { github_login: string; role: Role };
+      if (!/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/.test(github_login)) fail(422, "not a GitHub login");
+      const list = (fx.invites[slug] ??= []);
+      const existing = list.find((i) => i.github_login.toLowerCase() === github_login.toLowerCase() && !i.accepted_at);
+      if (existing) {
+        existing.role = role;
+        return existing;
+      }
+      const invite = { id: nextInviteId++, github_login, role, invited_by: fx.ME.login, created_at: now(), accepted_at: null };
+      list.unshift(invite);
+      return invite;
+    },
+  ],
+  [
+    "DELETE",
+    /^\/api\/projects\/([^/]+)\/invites\/(\d+)$/,
+    (m) => {
+      const list = fx.invites[project(m[1]!).slug] ?? [];
+      const i = list.findIndex((x) => x.id === Number(m[2]));
+      if (i < 0) notFound("invite");
+      list.splice(i, 1);
+    },
+  ],
+  [
+    "PATCH",
+    /^\/api\/projects\/([^/]+)\/members\/(\d+)$/,
+    (m, _q, body) => {
+      const row = member(project(m[1]!).slug, m[2]!);
+      if (row.user.id === fx.ME.id) fail(400, "you cannot change your own role");
+      row.role = (body as { role: Role }).role;
+      return row;
+    },
+  ],
+  [
+    "DELETE",
+    /^\/api\/projects\/([^/]+)\/members\/(\d+)$/,
+    (m) => {
+      const slug = project(m[1]!).slug;
+      const row = member(slug, m[2]!);
+      if (row.source === "repo") fail(409, `${row.user.login} can read a linked repository; unlink it or change their GitHub access instead`);
+      fx.members[slug] = fx.members[slug]!.filter((x) => x !== row);
+    },
+  ],
+  [
+    "POST",
+    /^\/api\/projects\/([^/]+)\/repos$/,
+    (m, _q, body) => {
+      const row = project(m[1]!);
+      const [repo] = checkRepos([(body as { full_name: string }).full_name], row.slug);
+      if (row.repos.some((r) => r.full_name.toLowerCase() === repo!.toLowerCase())) fail(409, `${repo} is linked already`);
+      row.repos.push({ full_name: repo!, default_branch: "main", active: true, app_installed: false, added_at: now() });
+      return { items: row.repos };
+    },
+  ],
+  [
+    "DELETE",
+    /^\/api\/projects\/([^/]+)\/repos$/,
+    (m, _q, body) => {
+      const row = project(m[1]!);
+      const name = (body as { full_name: string }).full_name.toLowerCase();
+      if (!row.repos.some((r) => r.full_name.toLowerCase() === name)) notFound("repo link");
+      row.repos = row.repos.filter((r) => r.full_name.toLowerCase() !== name);
+      return { items: row.repos };
+    },
+  ],
+
+  ["GET", /^\/api\/project-requests$/, (_, q) => page(fx.requests.filter((r) => matches(r.status, q.get("status") as RequestStatus | null)), q, 100)],
+  [
+    "POST",
+    /^\/api\/project-requests$/,
+    (_, _q, body) => {
+      const req = body as ProjectCreate & { reason: string };
+      const slug = req.slug.trim();
+      checkSlug(slug);
+      if (fx.requests.some((r) => r.slug === slug && r.status === "pending")) fail(409, `a request for the project slug ${slug} is waiting already`);
+      const waiting = fx.requests.filter((r) => r.requested_by.id === fx.ME.id && r.status === "pending").length;
+      if (waiting >= 3) fail(429, `you have ${waiting} project requests waiting for a site admin; wait for a decision first`);
+      const row = {
+        id: nextRequestId++,
+        slug,
+        name: req.name.trim(),
+        description: (req.description ?? "").trim(),
+        repos: checkRepos(req.repos),
+        reason: (req.reason ?? "").trim(),
+        status: "pending" as const,
+        requested_by: fx.ME,
+        decided_by: null,
+        decided_at: null,
+        note: null,
+        project: null,
+        installation_id: null,
+        created_at: now(),
+      };
+      fx.requests.unshift(row);
+      return row;
+    },
+  ],
+  [
+    "POST",
+    /^\/api\/project-requests\/(\d+)\/approve$/,
+    (m, _q, body) => {
+      const row = pendingRequest(m[1]!);
+      const override = (body ?? {}) as { slug?: string; name?: string; quota_bytes?: number | null };
+      const created = createProject({ slug: override.slug ?? row.slug, name: override.name ?? row.name, description: row.description, repos: row.repos, quota_bytes: override.quota_bytes }, row.requested_by);
+      Object.assign(row, { status: "approved", decided_by: fx.ME, decided_at: now(), project: created.slug, slug: created.slug });
+      const user = fx.adminUsers.find((u) => u.id === row.requested_by.id);
+      user?.projects?.push({ slug: created.slug, role: "admin", source: "invite" });
+      return fx.projectDetail(created);
+    },
+  ],
+  [
+    "POST",
+    /^\/api\/project-requests\/(\d+)\/decline$/,
+    (m, _q, body) => {
+      const row = pendingRequest(m[1]!);
+      const note = (body as { note?: string } | undefined)?.note?.trim();
+      Object.assign(row, { status: "declined", decided_by: fx.ME, decided_at: now(), note: note || null });
+      return row;
+    },
+  ],
+
+  ["GET", /^\/api\/prs$/, (_, q) => ({ items: fx.prs.filter((p) => matches(p.project, q.get("project"))) })],
+  ["GET", /^\/api\/commits$/, (_, q) => page(fx.commits.filter((c) => matches(c.project, q.get("project")) && matches(c.pr, q.get("pr")) && matches(c.branch, q.get("branch"))), q)],
   ["GET", /^\/api\/runs$/, (_, q) => page(filterRuns(q), q)],
   ["GET", /^\/api\/runs\/([^/]+)$/, (m) => fx.runDetail(m[1]!) ?? notFound("run")],
   [
@@ -144,7 +386,11 @@ const routes: [string, RegExp, Handler][] = [
     /^\/api\/samples\/(\d+)\/branches\/([^/]+)\/messages$/,
     (m, q) => {
       const branch = fx.mockSample(Number(m[1]))?.branches.find((b) => b.summary.key === decodeURIComponent(m[2]!)) ?? notFound("branch");
-      return page(q.get("kind") === "chat" ? branch.chat : branch.channel, q, 500);
+      const kind = q.get("kind");
+      const agent = q.get("agent");
+      const items =
+        kind === "agent" ? (branch.agent ?? []) : kind === "chat" ? branch.chat : kind === "channel" ? branch.channel : [...branch.channel, ...branch.chat];
+      return page(agent ? items.filter((msg) => msg.agent === agent) : items, q, 500);
     },
   ],
   [
@@ -162,6 +408,20 @@ const routes: [string, RegExp, Handler][] = [
   ],
   ["GET", /^\/api\/samples\/(\d+)\/timelines$/, (m) => (fx.mockSample(Number(m[1])) ? { items: fx.mockTimelines(Number(m[1])) } : notFound("sample"))],
   ["GET", /^\/api\/samples\/(\d+)\/diff$/, (m, q) => diff(Number(m[1]), q)],
+  [
+    "GET",
+    /^\/api\/samples\/(\d+)\/store$/,
+    (m, q) => {
+      const id = Number(m[1]);
+      const sample = fx.mockSample(id) ?? notFound("sample");
+      const key = q.get("key");
+      if (!key) throw new ApiError(422, "key: field required");
+      if (!(sample.detail.store_keys ?? []).includes(key)) notFound(`store key '${key}'`);
+      const value = storeValue(id, key) ?? RICH_STORE[key];
+      if (value === undefined) notFound(`store key '${key}'`);
+      return value;
+    },
+  ],
   ["GET", /^\/api\/interventions$/, (_, q) => audit(q)],
   ["GET", /^\/api\/search$/, (_, q) => search(q)],
   [
@@ -175,7 +435,8 @@ const routes: [string, RegExp, Handler][] = [
     (_, _q, body) => {
       const { target_type, target_id, body: text } = body as Pick<Comment, "target_type" | "target_id" | "body">;
       const run_slug = target_type === "run" ? target_id : (fx.mockSample(Number(target_id.split(":")[0]))?.detail.run_slug ?? null);
-      const comment: Comment = { id: nextCommentId++, author: { login: fx.me.login, avatar_url: null }, target_type, target_id, run_slug, body: text, created_at: new Date().toISOString(), edited_at: null };
+      const projectSlug = fx.runs.find((r) => r.slug === run_slug)?.project;
+      const comment: Comment = { id: nextCommentId++, author: { login: fx.ME.login, avatar_url: null }, project: projectSlug, target_type, target_id, run_slug, body: text, created_at: new Date().toISOString(), edited_at: null };
       fx.comments.push(comment);
       return comment;
     },
@@ -193,9 +454,11 @@ const routes: [string, RegExp, Handler][] = [
     "POST",
     /^\/api\/tokens$/,
     (_, _q, body) => {
-      const { name, scope } = body as { name: string; scope: "full" | "upload" };
+      const { name, scope, project: bound } = body as { name: string; scope: "full" | "upload"; project?: string };
+      if (bound) project(bound);
+      if (scope === "upload" && !bound && fx.liveProjects().length > 1) fail(422, "an upload token needs a project");
       const prefix = Math.random().toString(36).slice(2, 10).padEnd(8, "0");
-      const row = { id: nextTokenId++, name, scope, prefix, created_at: new Date().toISOString(), last_used_at: null, revoked_at: null };
+      const row = { id: nextTokenId++, name, scope, project: bound ?? (scope === "upload" ? (fx.liveProjects()[0]?.slug ?? null) : null), prefix, created_at: now(), last_used_at: null, revoked_at: null };
       fx.tokens.unshift(row);
       return { ...row, token: `cos_${prefix}_${"x".repeat(32)}` };
     },
@@ -208,7 +471,7 @@ const routes: [string, RegExp, Handler][] = [
       if (t) t.revoked_at = new Date().toISOString();
     },
   ],
-  ["GET", /^\/api\/admin\/stats$/, () => fx.adminStats],
+  ["GET", /^\/api\/admin\/stats$/, () => fx.adminStats()],
   ["GET", /^\/api\/admin\/users$/, () => ({ items: fx.adminUsers })],
   [
     "PATCH",

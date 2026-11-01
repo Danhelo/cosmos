@@ -1,13 +1,14 @@
 import { useWindowVirtualizer } from "@tanstack/react-virtual";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
-import { allMessages, api, type BranchEvents, type Intervention, type Message, type MessageKind, type Page, type SampleDetail } from "../../api";
+import { allMessages, api, MESSAGE_PAGE, type BranchEvents, type Intervention, type Message, type MessageKind, type Page, type SampleDetail } from "../../api";
 import { AuthorLegend } from "../../components/AuthorLegend";
 import { BranchStatusBadge, Counts } from "../../components/Badges";
 import { AuditorTurnCard, InterventionCard, QuietTurns, type OpFork, type OpTarget } from "../../components/EventCards";
 import { MessageCard } from "../../components/MessageCard";
 import { Empty, ErrorBox, Loading } from "../../components/States";
 import { useAsync, useMediaQuery } from "../../hooks";
+import { hasChannelPosts, isAudited, pickView, statusTone, transcriptViews, type TranscriptView } from "../../lib/adapters";
 import { parseAuthor } from "../../lib/authors";
 import { branchThreads, threadCount, type Thread } from "../../lib/comments";
 import { rollbackRevision, targetMessageId } from "../../lib/events";
@@ -16,6 +17,10 @@ import { branchHref } from "../../lib/links";
 import { collapseQuiet, interleave, messageForRevision, parseMessageHash, type TranscriptItem } from "../../lib/revisions";
 import { defaultBranch } from "../../lib/tree";
 import { CommentPanel, MessageCommentButton } from "./CommentPanel";
+import { MetricsBlock, PanelBlocks, StoreBlock } from "./SideBlocks";
+
+/** Above this many entries the Agent picker is a select instead of a row of pills. */
+const MAX_PILLS = 7;
 
 const NO_EVENTS: BranchEvents = { interventions: [], auditor_turns: [] };
 
@@ -128,7 +133,79 @@ function VirtualTranscript({ items, highlightSeq, scrollKey, focusSeq, onFocused
   );
 }
 
-function SampleInfo({ sample, seat, legendSource, wide, children }: { sample: SampleDetail; seat: string | null; legendSource: Message[]; wide: boolean; children?: ReactNode }) {
+function AnswerMark({ view }: { view: Pick<TranscriptView, "answer"> }) {
+  if (!view.answer) return null;
+  return (
+    <span className="answer-mark" title="Its output is the sample's answer">
+      <span aria-hidden="true">★</span>
+      <span className="sr-only"> (answer)</span>
+    </span>
+  );
+}
+
+function StatusDot({ status }: { status: string | null }) {
+  if (!status) return null;
+  return <span className={`status-dot status-${statusTone(status)}`} role="img" title={status} aria-label={status} />;
+}
+
+/** The Agent picker: all of the chat, Orbit's channel posts, or one agent's own conversation. */
+function AgentPicker({ views, current, onPick }: { views: TranscriptView[]; current: TranscriptView | null; onPick: (view: TranscriptView) => void }) {
+  if (views.length > MAX_PILLS) {
+    return (
+      <label className="field">
+        <span className="field-label">Agent</span>
+        <select value={current?.id ?? views[0]!.id} onChange={(e) => onPick(views.find((v) => v.id === e.target.value)!)}>
+          {views.map((v) => (
+            <option key={v.id} value={v.id}>
+              {v.label}
+              {v.answer ? " ★ answer" : ""}
+              {v.status ? ` · ${v.status}` : ""}
+            </option>
+          ))}
+        </select>
+      </label>
+    );
+  }
+  return (
+    <div className="agent-picker" role="radiogroup" aria-label="Agent">
+      <span className="field-label" aria-hidden="true">
+        Agent
+      </span>
+      {views.map((v) => (
+        <button
+          key={v.id}
+          type="button"
+          role="radio"
+          aria-checked={current?.id === v.id}
+          className={`agent-pill${current?.id === v.id ? " active" : ""}${v.kind !== "agent" ? " agent-pill-all" : ""}`}
+          onClick={() => onPick(v)}
+          title={v.kind === "agent" ? `${v.label}'s own conversation${v.status ? ` (${v.status})` : ""}` : undefined}
+        >
+          <StatusDot status={v.status} />
+          <span className={v.kind === "agent" ? "mono" : undefined}>{v.label}</span>
+          <AnswerMark view={v} />
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function SampleInfo({
+  sample,
+  seat,
+  legendSource,
+  wide,
+  onAgent,
+  children,
+}: {
+  sample: SampleDetail;
+  seat: string | null;
+  legendSource: Message[];
+  wide: boolean;
+  /** Open an agent's own conversation (when the sample has an Agent picker). */
+  onAgent?: (name: string) => void;
+  children?: ReactNode;
+}) {
   const scores = Object.entries(sample.scores ?? {});
   return (
     <aside className="transcript-side" aria-label="Sample details">
@@ -137,31 +214,48 @@ function SampleInfo({ sample, seat, legendSource, wide, children }: { sample: Sa
         <summary>Authors</summary>
         <AuthorLegend messages={legendSource} />
       </details>
-      <details open={wide} key={`agents-${wide}`} className="side-block">
-        <summary>Agents ({sample.agents.length})</summary>
-        <ul className="kv-list">
-          {sample.agents.map((a) => (
-            <li key={a.name}>
-              <span>
-                {a.name}
-                {a.name === seat ? (
-                  <span className="badge seat-badge" title="the auditor holds this agent's seat; ops on other agents are off-seat">
-                    seat
+      {/* a plain Inspect sample has no roster: no block rather than an empty one */}
+      {sample.agents.length || seat ? (
+        <details open={wide} key={`agents-${wide}`} className="side-block">
+          <summary>Agents ({sample.agents.length})</summary>
+          <ul className="kv-list">
+            {sample.agents.map((a) => (
+              <li key={a.name}>
+                <span>
+                  <StatusDot status={a.status ?? null} />
+                  {onAgent ? (
+                    <button type="button" className="link-button" onClick={() => onAgent(a.name)} title={`Open ${a.name}'s own conversation`}>
+                      {a.name}
+                    </button>
+                  ) : (
+                    a.name
+                  )}
+                  {a.is_answer ? (
+                    <span className="badge answer-badge" title={a.source === "orbit" ? "Orbit's output agent: the sample's chat is its conversation" : "this member's output is the answer"}>
+                      {a.source === "orbit" ? "output" : "answer"}
+                    </span>
+                  ) : null}
+                  {a.name === seat ? (
+                    <span className="badge seat-badge" title="the auditor holds this agent's seat; ops on other agents are off-seat">
+                      seat
+                    </span>
+                  ) : null}
+                  {a.role && a.role !== "seat" && a.role !== "member" ? <span className="muted small"> · {a.role}</span> : null}
+                </span>
+                {a.model ? (
+                  <span className="muted small clip" title={a.model}>
+                    {a.model.split("/").slice(-1)[0]}
                   </span>
                 ) : null}
-                {a.role && a.role !== "seat" ? <span className="muted small"> · {a.role}</span> : null}
-              </span>
-              {a.model ? (
-                <span className="muted small clip" title={a.model}>
-                  {a.model.split("/").slice(-1)[0]}
-                </span>
-              ) : null}
-            </li>
-          ))}
-          {!sample.agents.length ? <li className="muted small">No roster recorded.</li> : null}
-        </ul>
-        {seat && !sample.agents.some((a) => a.name === seat) ? <p className="muted small">Seat: {seat}</p> : null}
-      </details>
+              </li>
+            ))}
+            {!sample.agents.length ? <li className="muted small">No roster recorded.</li> : null}
+          </ul>
+          {seat && !sample.agents.some((a) => a.name === seat) ? <p className="muted small">Seat: {seat}</p> : null}
+        </details>
+      ) : null}
+      <MetricsBlock metrics={sample.metrics} wide={wide} />
+      <PanelBlocks panels={sample.panels ?? []} wide={wide} />
       {scores.length ? (
         <details open={wide} key={`scores-${wide}`} className="side-block">
           <summary>Scores</summary>
@@ -185,6 +279,7 @@ function SampleInfo({ sample, seat, legendSource, wide, children }: { sample: Sa
           <pre className="code small">{pretty(sample.results)}</pre>
         </details>
       ) : null}
+      <StoreBlock sample={sample} />
     </aside>
   );
 }
@@ -194,20 +289,32 @@ export function TranscriptTab({ sample }: { sample: SampleDetail }) {
   const navigate = useNavigate();
   const location = useLocation();
   const branchKey = params.get("branch") ?? defaultBranch(sample.branches) ?? "branch-0";
-  const explicitKind = params.get("kind") === "chat" || params.get("kind") === "channel" ? (params.get("kind") as MessageKind) : null;
-  const kind: MessageKind = explicitKind ?? "channel";
+  // More than one agent: an Agent picker (all of the chat, Orbit's channel posts, each agent's own
+  // conversation) instead of the chat/channel switch.
+  const views = useMemo(() => transcriptViews(sample), [sample]);
+  const picked = views.length ? pickView(views, params.get("kind"), params.get("agent")) : null;
+  // Channel posts exist only where Orbit ran; anything else opens on the chat.
+  const channels = hasChannelPosts(sample);
+  const plainKind = params.get("kind") === "chat" || (channels && params.get("kind") === "channel") ? (params.get("kind") as MessageKind) : null;
+  const explicitKind = picked ? picked.kind : views.length ? null : plainKind;
+  const kind: MessageKind = explicitKind ?? (channels ? "channel" : "chat");
+  const agent = kind === "agent" ? (picked?.agent ?? null) : null;
+  const currentView = picked ?? views.find((v) => v.kind === kind) ?? null;
   const showReplayed = params.get("replayed") === "1";
-  const showEvents = params.get("events") !== "0";
+  // Auditor events sit among the transcript; an agent's own conversation is shown as it was.
+  const showEvents = params.get("events") !== "0" && kind !== "agent";
+  // The auditor toggles and op counts only mean something where orbit_audit may have acted.
+  const audited = isAudited(sample);
   const branch = sample.branches.find((b) => b.key === branchKey);
   const children = useMemo(() => sample.branches.filter((b) => b.parent === branchKey).sort((x, y) => x.index - y.index), [sample.branches, branchKey]);
   const seat = seatOf(sample);
 
   // Replayed ops are always fetched and filtered here, so the strip can say how many are hidden.
-  const viewKey = `${sample.id}|${branchKey}|${kind}`;
+  const viewKey = `${sample.id}|${branchKey}|${kind}|${agent ?? ""}`;
   const [firstPage, setFirstPage] = useState<{ key: string; page: Page<Message> } | null>(null);
   const state = useAsync(async () => {
     const [messages, events] = await Promise.all([
-      allMessages(sample.id, branchKey, kind, (page) => setFirstPage({ key: viewKey, page })),
+      allMessages(sample.id, branchKey, kind, (page) => setFirstPage({ key: viewKey, page }), agent),
       api.events(sample.id, branchKey, true),
     ]);
     return { messages, events, key: viewKey };
@@ -230,7 +337,7 @@ export function TranscriptTab({ sample }: { sample: SampleDetail }) {
     [location.search, location.hash, navigate],
   );
 
-  // No channel posts (a plain Inspect log): fall back to the chat transcript.
+  // An Orbit sample without channel posts (or one parsed before adapters): fall back to the chat.
   useEffect(() => {
     if (!explicitKind && loaded && kind === "channel" && loaded.messages.total === 0) setParam({ kind: "chat" }, { replace: true });
   }, [explicitKind, loaded, kind, setParam]);
@@ -258,10 +365,13 @@ export function TranscriptTab({ sample }: { sample: SampleDetail }) {
   const permalink = useCallback(
     (seq: number) => {
       const q = new URLSearchParams({ branch: branchKey, kind });
+      if (agent) q.set("agent", agent);
       return `${window.location.origin}/samples/${sample.id}?${q.toString()}#msg-${seq}`;
     },
-    [branchKey, kind, sample.id],
+    [branchKey, kind, agent, sample.id],
   );
+  const pickAgentView = useCallback((view: TranscriptView) => setParam({ kind: view.kind, agent: view.agent }), [setParam]);
+  const openAgent = useCallback((name: string) => setParam({ kind: "agent", agent: name }), [setParam]);
 
   const bySource = useMemo(() => new Map((messages?.items ?? []).filter((m) => m.source_id).map((m) => [m.source_id!, m])), [messages]);
   const opContext = useCallback(
@@ -385,8 +495,10 @@ export function TranscriptTab({ sample }: { sample: SampleDetail }) {
     [threads, openMessageThread],
   );
   const bySeq = useMemo(() => new Map((messages?.items ?? []).map((m) => [m.seq, m])), [messages]);
+  // With agent conversations, seqs past the branch's transcript are theirs.
+  const transcriptSize = views.some((v) => v.kind === "agent") ? branch?.messages : undefined;
   const jumpTo = useCallback(
-    (seq: number) => {
+    async (seq: number) => {
       hideSheet();
       setScrollKey((k) => k + 1);
       setJumpFocus(seq);
@@ -394,12 +506,28 @@ export function TranscriptTab({ sample }: { sample: SampleDetail }) {
         onAnchor(seq);
         return;
       }
-      // a message of the other view (seqs run on from the channel posts into the model chat)
+      // A message of another view: seqs run on from the channel posts into the model chat, then into
+      // each agent's own conversation.
       const next = new URLSearchParams(location.search);
-      next.set("kind", kind === "chat" ? "channel" : "chat");
+      next.delete("agent");
+      let owner: string | null = null;
+      if (transcriptSize !== undefined && seq >= transcriptSize) {
+        try {
+          const page = await api.messages(sample.id, branchKey, { kind: "agent", offset: 0, limit: MESSAGE_PAGE });
+          owner = page.items.find((m) => m.seq === seq)?.agent ?? null;
+        } catch {
+          owner = null; // fall back to the chat/channel switch
+        }
+      }
+      if (owner) {
+        next.set("kind", "agent");
+        next.set("agent", owner);
+      } else {
+        next.set("kind", kind === "chat" ? "channel" : "chat");
+      }
       navigate({ search: `?${next.toString()}`, hash: `#msg-${seq}` });
     },
-    [hideSheet, loaded, bySeq, onAnchor, location.search, kind, navigate],
+    [hideSheet, loaded, bySeq, onAnchor, location.search, kind, navigate, transcriptSize, sample.id, branchKey],
   );
   const commentCount = threadCount(threads);
   const commentPanel = (onClose?: () => void) => (
@@ -415,6 +543,8 @@ export function TranscriptTab({ sample }: { sample: SampleDetail }) {
       messages={bySeq}
       kind={kind}
       loaded={Boolean(loaded)}
+      transcriptSize={transcriptSize}
+      agent={agent}
       onJump={jumpTo}
       drafts={drafts}
       onDraft={setDraft}
@@ -439,21 +569,27 @@ export function TranscriptTab({ sample }: { sample: SampleDetail }) {
               ))}
             </select>
           </label>
-          <div className="segmented" role="radiogroup" aria-label="Message kind">
-            {(["channel", "chat"] as const).map((k) => (
-              <button key={k} type="button" role="radio" aria-checked={kind === k} className={kind === k ? "active" : ""} onClick={() => setParam({ kind: k })}>
-                {k === "channel" ? "Channel posts" : "Model chat"}
-              </button>
-            ))}
-          </div>
-          <label className="check">
-            <input type="checkbox" checked={showEvents} onChange={(e) => setParam({ events: e.target.checked ? null : "0" }, { keepHash: true })} />
-            Auditor events
-          </label>
-          <label className="check">
-            <input type="checkbox" checked={showReplayed} onChange={(e) => setParam({ replayed: e.target.checked ? "1" : null }, { keepHash: true })} />
-            Replayed ops
-          </label>
+          {views.length || !channels ? null : (
+            <div className="segmented" role="radiogroup" aria-label="Message kind">
+              {(["channel", "chat"] as const).map((k) => (
+                <button key={k} type="button" role="radio" aria-checked={kind === k} className={kind === k ? "active" : ""} onClick={() => setParam({ kind: k })}>
+                  {k === "channel" ? "Channel posts" : "Model chat"}
+                </button>
+              ))}
+            </div>
+          )}
+          {kind !== "agent" && audited ? (
+            <>
+              <label className="check">
+                <input type="checkbox" checked={showEvents} onChange={(e) => setParam({ events: e.target.checked ? null : "0" }, { keepHash: true })} />
+                Auditor events
+              </label>
+              <label className="check">
+                <input type="checkbox" checked={showReplayed} onChange={(e) => setParam({ replayed: e.target.checked ? "1" : null }, { keepHash: true })} />
+                Replayed ops
+              </label>
+            </>
+          ) : null}
           {!wide ? (
             <button type="button" className="btn btn-small" aria-haspopup="dialog" aria-expanded={sheetOpen} onClick={() => (sheetOpen ? hideSheet() : showSheet())}>
               Comments{commentCount ? ` (${commentCount})` : ""}
@@ -464,6 +600,7 @@ export function TranscriptTab({ sample }: { sample: SampleDetail }) {
             j / k to step
           </span>
         </div>
+        {views.length ? <AgentPicker views={views} current={currentView} onPick={pickAgentView} /> : null}
         {branch ? (
           <div className="branch-strip small">
             <BranchStatusBadge status={branch.status} />
@@ -491,7 +628,13 @@ export function TranscriptTab({ sample }: { sample: SampleDetail }) {
               </span>
             ))}
             <span className="push" />
-            {loaded ? (
+            {loaded && agent ? (
+              <span className="muted">
+                {plural(loaded.messages.total, "message")} in <span className="mono">{agent}</span>&apos;s own conversation
+              </span>
+            ) : loaded && !audited ? (
+              <span className="muted">{plural(loaded.messages.total, "message")}</span>
+            ) : loaded ? (
               <span className="muted">
                 {plural(loaded.messages.total, "message")} · ops <Counts applied={applied} rejected={rejected} /> · {plural(events.auditor_turns.length, "auditor turn")}
                 {replayedOps ? (
@@ -535,18 +678,20 @@ export function TranscriptTab({ sample }: { sample: SampleDetail }) {
         ) : !loaded ? (
           <Loading rows={10} />
         ) : (
-          <Empty title={`No ${kind === "chat" ? "chat messages" : "channel posts"} on this branch.`}>
+          <Empty title={agent ? `No conversation of ${agent} on this branch.` : `No ${kind === "chat" ? "chat messages" : "channel posts"} on this branch.`}>
             {kind === "channel" ? (
-              <button type="button" className="btn btn-small" onClick={() => setParam({ kind: "chat" })}>
+              <button type="button" className="btn btn-small" onClick={() => setParam({ kind: "chat", agent: null })}>
                 Show model chat
               </button>
+            ) : kind === "agent" ? (
+              <p>Each agent&apos;s own conversation is kept for the adopted branch, from the agent&apos;s last model call.</p>
             ) : (
               <p>The model-visible chat is only kept for the adopted branch.</p>
             )}
           </Empty>
         )}
       </div>
-      <SampleInfo sample={sample} seat={seat} legendSource={messages?.items ?? []} wide={wide}>
+      <SampleInfo sample={sample} seat={seat} legendSource={messages?.items ?? []} wide={wide} onAgent={views.length ? openAgent : undefined}>
         {wide ? commentPanel() : null}
       </SampleInfo>
       {!wide ? (

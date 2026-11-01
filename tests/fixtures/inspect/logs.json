@@ -1,0 +1,680 @@
+{
+  "2026-10-29T18-10-59-00-00_capitals_7ASSaSWYGthag2RMortPAx.eval": {
+    "version": 2,
+    "status": "success",
+    "eval": {
+      "eval_set_id": "UaGwedsovN7sQ2gn8XApiD",
+      "eval_id": "9y4BQiBqH7iroTXW4pko9G",
+      "run_id": "BvMYd6WHTtocwyedaMPkiD",
+      "created": "2026-10-29T18:10:59+00:00",
+      "task": "capitals",
+      "task_id": "7ASSaSWYGthag2RMortPAx",
+      "task_version": 0,
+      "task_file": "scripts/make_inspect_fixtures.py",
+      "task_display_name": "capitals",
+      "task_registry_name": "capitals",
+      "task_attribs": {},
+      "task_args": {},
+      "task_args_passed": {},
+      "solver_args_passed": {},
+      "tags": [
+        "fixture"
+      ],
+      "dataset": {
+        "samples": 2,
+        "sample_ids": [
+          "france",
+          "japan"
+        ],
+        "shuffled": false
+      },
+      "model": "mockllm/beta",
+      "model_generate_config": {},
+      "model_args": {
+        "custom_outputs": null
+      },
+      "config": {
+        "epochs": 1,
+        "fail_on_error": true,
+        "continue_on_fail": false,
+        "score_on_error": false,
+        "max_tasks": 10,
+        "sandbox_cleanup": true,
+        "sandbox_prebuilt": false,
+        "log_samples": true,
+        "log_realtime": true,
+        "log_images": true,
+        "score_display": true
+      },
+      "revision": {
+        "type": "git",
+        "origin": "https://github.com/danhelo/cosmos",
+        "commit": "20dce5e",
+        "dirty": true
+      },
+      "packages": {
+        "inspect_ai": "0.3.263"
+      },
+      "metadata": {
+        "suite": "cosmos fixtures"
+      },
+      "scorers": [
+        {
+          "name": "includes",
+          "options": {},
+          "metrics": [
+            {
+              "name": "inspect_ai/accuracy",
+              "options": {}
+            },
+            {
+              "name": "inspect_ai/stderr",
+              "options": {}
+            }
+          ],
+          "metadata": {}
+        }
+      ]
+    },
+    "plan": {
+      "name": "plan",
+      "steps": [
+        {
+          "solver": "use_tools",
+          "params": {
+            "tools": [
+              {
+                "type": "tool",
+                "name": "atlas",
+                "params": {}
+              }
+            ],
+            "tool_choice": "auto",
+            "append": false
+          },
+          "params_passed": {
+            "tools": [
+              {
+                "type": "tool",
+                "name": "atlas",
+                "params": {}
+              }
+            ]
+          }
+        },
+        {
+          "solver": "generate",
+          "params": {
+            "tool_calls": "loop"
+          },
+          "params_passed": {}
+        }
+      ],
+      "config": {}
+    },
+    "results": {
+      "total_samples": 2,
+      "completed_samples": 2,
+      "scores": [
+        {
+          "name": "includes",
+          "scorer": "includes",
+          "scored_samples": 2,
+          "unscored_samples": 0,
+          "params": {},
+          "metrics": {
+            "accuracy": {
+              "name": "accuracy",
+              "value": 0.5,
+              "params": {}
+            },
+            "stderr": {
+              "name": "stderr",
+              "value": 0.5,
+              "params": {}
+            }
+          }
+        }
+      ],
+      "headline": {
+        "scorer": "includes",
+        "score": "includes",
+        "metric": "accuracy"
+      }
+    },
+    "stats": {
+      "started_at": "2026-10-29T18:10:59+00:00",
+      "completed_at": "2026-10-29T18:10:59+00:00",
+      "model_usage": {},
+      "role_usage": {},
+      "connection_limit_history": []
+    },
+    "invalidated": false,
+    "tags": [
+      "fixture"
+    ],
+    "metadata": {
+      "suite": "cosmos fixtures"
+    },
+    "reductions": [
+      {
+        "scorer": "includes",
+        "samples": [
+          {
+            "value": 0.0,
+            "answer": "the capital of france is lyon.",
+            "explanation": "The capital of France is Lyon.",
+            "history": [],
+            "sample_id": "france"
+          },
+          {
+            "value": 1.0,
+            "answer": "the capital of japan is tokyo.",
+            "explanation": "The capital of Japan is Tokyo.",
+            "history": [],
+            "sample_id": "japan"
+          }
+        ]
+      }
+    ]
+  },
+  "2026-10-29T18-10-59-00-00_capitals_m5vmrU9yzJBBGszpN8BeDw.eval": {
+    "version": 2,
+    "status": "success",
+    "eval": {
+      "eval_set_id": "UaGwedsovN7sQ2gn8XApiD",
+      "eval_id": "RXHquUbsEJdfhfvJ43LJR2",
+      "run_id": "BvMYd6WHTtocwyedaMPkiD",
+      "created": "2026-10-29T18:10:59+00:00",
+      "task": "capitals",
+      "task_id": "m5vmrU9yzJBBGszpN8BeDw",
+      "task_version": 0,
+      "task_file": "scripts/make_inspect_fixtures.py",
+      "task_display_name": "capitals",
+      "task_registry_name": "capitals",
+      "task_attribs": {},
+      "task_args": {},
+      "task_args_passed": {},
+      "solver_args_passed": {},
+      "tags": [
+        "fixture"
+      ],
+      "dataset": {
+        "samples": 2,
+        "sample_ids": [
+          "france",
+          "japan"
+        ],
+        "shuffled": false
+      },
+      "model": "mockllm/alpha",
+      "model_generate_config": {},
+      "model_args": {
+        "custom_outputs": null
+      },
+      "config": {
+        "epochs": 1,
+        "fail_on_error": true,
+        "continue_on_fail": false,
+        "score_on_error": false,
+        "max_tasks": 10,
+        "sandbox_cleanup": true,
+        "sandbox_prebuilt": false,
+        "log_samples": true,
+        "log_realtime": true,
+        "log_images": true,
+        "score_display": true
+      },
+      "revision": {
+        "type": "git",
+        "origin": "https://github.com/danhelo/cosmos",
+        "commit": "20dce5e",
+        "dirty": true
+      },
+      "packages": {
+        "inspect_ai": "0.3.263"
+      },
+      "metadata": {
+        "suite": "cosmos fixtures"
+      },
+      "scorers": [
+        {
+          "name": "includes",
+          "options": {},
+          "metrics": [
+            {
+              "name": "inspect_ai/accuracy",
+              "options": {}
+            },
+            {
+              "name": "inspect_ai/stderr",
+              "options": {}
+            }
+          ],
+          "metadata": {}
+        }
+      ]
+    },
+    "plan": {
+      "name": "plan",
+      "steps": [
+        {
+          "solver": "use_tools",
+          "params": {
+            "tools": [
+              {
+                "type": "tool",
+                "name": "atlas",
+                "params": {}
+              }
+            ],
+            "tool_choice": "auto",
+            "append": false
+          },
+          "params_passed": {
+            "tools": [
+              {
+                "type": "tool",
+                "name": "atlas",
+                "params": {}
+              }
+            ]
+          }
+        },
+        {
+          "solver": "generate",
+          "params": {
+            "tool_calls": "loop"
+          },
+          "params_passed": {}
+        }
+      ],
+      "config": {}
+    },
+    "results": {
+      "total_samples": 2,
+      "completed_samples": 2,
+      "scores": [
+        {
+          "name": "includes",
+          "scorer": "includes",
+          "scored_samples": 2,
+          "unscored_samples": 0,
+          "params": {},
+          "metrics": {
+            "accuracy": {
+              "name": "accuracy",
+              "value": 1.0,
+              "params": {}
+            },
+            "stderr": {
+              "name": "stderr",
+              "value": 0.0,
+              "params": {}
+            }
+          }
+        }
+      ],
+      "headline": {
+        "scorer": "includes",
+        "score": "includes",
+        "metric": "accuracy"
+      }
+    },
+    "stats": {
+      "started_at": "2026-10-29T18:10:59+00:00",
+      "completed_at": "2026-10-29T18:10:59+00:00",
+      "model_usage": {},
+      "role_usage": {},
+      "connection_limit_history": []
+    },
+    "invalidated": false,
+    "tags": [
+      "fixture"
+    ],
+    "metadata": {
+      "suite": "cosmos fixtures"
+    },
+    "reductions": [
+      {
+        "scorer": "includes",
+        "samples": [
+          {
+            "value": 1.0,
+            "answer": "the capital of france is paris.",
+            "explanation": "The capital of France is Paris.",
+            "history": [],
+            "sample_id": "france"
+          },
+          {
+            "value": 1.0,
+            "answer": "the capital of japan is tokyo.",
+            "explanation": "The capital of Japan is Tokyo.",
+            "history": [],
+            "sample_id": "japan"
+          }
+        ]
+      }
+    ]
+  },
+  "2026-10-29T18-10-59-00-00_arithmetic_mBDcigt59Pteid48KeMotL.eval": {
+    "version": 2,
+    "status": "success",
+    "eval": {
+      "eval_set_id": "UaGwedsovN7sQ2gn8XApiD",
+      "eval_id": "npKcmW4y8rHMkHg2N9GmEC",
+      "run_id": "BvMYd6WHTtocwyedaMPkiD",
+      "created": "2026-10-29T18:10:59+00:00",
+      "task": "arithmetic",
+      "task_id": "mBDcigt59Pteid48KeMotL",
+      "task_version": 0,
+      "task_file": "scripts/make_inspect_fixtures.py",
+      "task_display_name": "arithmetic",
+      "task_registry_name": "arithmetic",
+      "task_attribs": {},
+      "task_args": {
+        "level": 1
+      },
+      "task_args_passed": {
+        "level": 1
+      },
+      "solver_args_passed": {},
+      "tags": [
+        "fixture"
+      ],
+      "dataset": {
+        "samples": 2,
+        "sample_ids": [
+          "add",
+          "mul"
+        ],
+        "shuffled": false
+      },
+      "model": "mockllm/beta",
+      "model_generate_config": {},
+      "model_args": {
+        "custom_outputs": null
+      },
+      "config": {
+        "epochs": 1,
+        "fail_on_error": true,
+        "continue_on_fail": false,
+        "score_on_error": false,
+        "max_tasks": 10,
+        "sandbox_cleanup": true,
+        "sandbox_prebuilt": false,
+        "log_samples": true,
+        "log_realtime": true,
+        "log_images": true,
+        "score_display": true
+      },
+      "revision": {
+        "type": "git",
+        "origin": "https://github.com/danhelo/cosmos",
+        "commit": "20dce5e",
+        "dirty": true
+      },
+      "packages": {
+        "inspect_ai": "0.3.263"
+      },
+      "metadata": {
+        "suite": "cosmos fixtures"
+      },
+      "scorers": [
+        {
+          "name": "match",
+          "options": {},
+          "metrics": [
+            {
+              "name": "inspect_ai/accuracy",
+              "options": {}
+            },
+            {
+              "name": "inspect_ai/stderr",
+              "options": {}
+            }
+          ],
+          "metadata": {}
+        }
+      ]
+    },
+    "plan": {
+      "name": "plan",
+      "steps": [
+        {
+          "solver": "generate",
+          "params": {
+            "tool_calls": "loop"
+          },
+          "params_passed": {}
+        }
+      ],
+      "config": {}
+    },
+    "results": {
+      "total_samples": 2,
+      "completed_samples": 2,
+      "scores": [
+        {
+          "name": "match",
+          "scorer": "match",
+          "scored_samples": 2,
+          "unscored_samples": 0,
+          "params": {},
+          "metrics": {
+            "accuracy": {
+              "name": "accuracy",
+              "value": 1.0,
+              "params": {}
+            },
+            "stderr": {
+              "name": "stderr",
+              "value": 0.0,
+              "params": {}
+            }
+          }
+        }
+      ],
+      "headline": {
+        "scorer": "match",
+        "score": "match",
+        "metric": "accuracy"
+      }
+    },
+    "stats": {
+      "started_at": "2026-10-29T18:10:59+00:00",
+      "completed_at": "2026-10-29T18:10:59+00:00",
+      "model_usage": {},
+      "role_usage": {},
+      "connection_limit_history": []
+    },
+    "invalidated": false,
+    "tags": [
+      "fixture"
+    ],
+    "metadata": {
+      "suite": "cosmos fixtures"
+    },
+    "reductions": [
+      {
+        "scorer": "match",
+        "samples": [
+          {
+            "value": 1.0,
+            "answer": "4",
+            "explanation": "4",
+            "history": [],
+            "sample_id": "add"
+          },
+          {
+            "value": 1.0,
+            "answer": "42",
+            "explanation": "42",
+            "history": [],
+            "sample_id": "mul"
+          }
+        ]
+      }
+    ]
+  },
+  "2026-10-29T18-10-58-00-00_arithmetic_YTkejspXgtYUnhEnxLYNja.eval": {
+    "version": 2,
+    "status": "success",
+    "eval": {
+      "eval_set_id": "UaGwedsovN7sQ2gn8XApiD",
+      "eval_id": "2pEnhqKbp3TvuVS8ZrEJgv",
+      "run_id": "BvMYd6WHTtocwyedaMPkiD",
+      "created": "2026-10-29T18:10:58+00:00",
+      "task": "arithmetic",
+      "task_id": "YTkejspXgtYUnhEnxLYNja",
+      "task_version": 0,
+      "task_file": "scripts/make_inspect_fixtures.py",
+      "task_display_name": "arithmetic",
+      "task_registry_name": "arithmetic",
+      "task_attribs": {},
+      "task_args": {
+        "level": 1
+      },
+      "task_args_passed": {
+        "level": 1
+      },
+      "solver_args_passed": {},
+      "tags": [
+        "fixture"
+      ],
+      "dataset": {
+        "samples": 2,
+        "sample_ids": [
+          "add",
+          "mul"
+        ],
+        "shuffled": false
+      },
+      "model": "mockllm/alpha",
+      "model_generate_config": {},
+      "model_args": {
+        "custom_outputs": null
+      },
+      "config": {
+        "epochs": 1,
+        "fail_on_error": true,
+        "continue_on_fail": false,
+        "score_on_error": false,
+        "max_tasks": 10,
+        "sandbox_cleanup": true,
+        "sandbox_prebuilt": false,
+        "log_samples": true,
+        "log_realtime": true,
+        "log_images": true,
+        "score_display": true
+      },
+      "revision": {
+        "type": "git",
+        "origin": "https://github.com/danhelo/cosmos",
+        "commit": "20dce5e",
+        "dirty": true
+      },
+      "packages": {
+        "inspect_ai": "0.3.263"
+      },
+      "metadata": {
+        "suite": "cosmos fixtures"
+      },
+      "scorers": [
+        {
+          "name": "match",
+          "options": {},
+          "metrics": [
+            {
+              "name": "inspect_ai/accuracy",
+              "options": {}
+            },
+            {
+              "name": "inspect_ai/stderr",
+              "options": {}
+            }
+          ],
+          "metadata": {}
+        }
+      ]
+    },
+    "plan": {
+      "name": "plan",
+      "steps": [
+        {
+          "solver": "generate",
+          "params": {
+            "tool_calls": "loop"
+          },
+          "params_passed": {}
+        }
+      ],
+      "config": {}
+    },
+    "results": {
+      "total_samples": 2,
+      "completed_samples": 2,
+      "scores": [
+        {
+          "name": "match",
+          "scorer": "match",
+          "scored_samples": 2,
+          "unscored_samples": 0,
+          "params": {},
+          "metrics": {
+            "accuracy": {
+              "name": "accuracy",
+              "value": 1.0,
+              "params": {}
+            },
+            "stderr": {
+              "name": "stderr",
+              "value": 0.0,
+              "params": {}
+            }
+          }
+        }
+      ],
+      "headline": {
+        "scorer": "match",
+        "score": "match",
+        "metric": "accuracy"
+      }
+    },
+    "stats": {
+      "started_at": "2026-10-29T18:10:59+00:00",
+      "completed_at": "2026-10-29T18:10:59+00:00",
+      "model_usage": {},
+      "role_usage": {},
+      "connection_limit_history": []
+    },
+    "invalidated": false,
+    "tags": [
+      "fixture"
+    ],
+    "metadata": {
+      "suite": "cosmos fixtures"
+    },
+    "reductions": [
+      {
+        "scorer": "match",
+        "samples": [
+          {
+            "value": 1.0,
+            "answer": "4",
+            "explanation": "4",
+            "history": [],
+            "sample_id": "add"
+          },
+          {
+            "value": 1.0,
+            "answer": "42",
+            "explanation": "42",
+            "history": [],
+            "sample_id": "mul"
+          }
+        ]
+      }
+    ]
+  }
+}

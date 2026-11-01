@@ -72,5 +72,56 @@ export function eventLabel(e: TimelineEventNode): string {
   if (e.record) return e.record.replace(/^orbit_audit_/, "").replace(/_/g, " ");
   if (e.event === "model") return `model call${e.model ? ` · ${e.model}` : ""}${e.tokens ? ` · ${e.tokens.toLocaleString()} tokens` : ""}`;
   if (e.event === "tool") return `tool call${e.function ? ` · ${e.function}` : ""}`;
+  if (e.event === "info" && e.source === "inspect_swarm" && e.summary) return `swarm · ${e.summary}`;
+  if (e.event === "info" && (e.source || e.summary)) {
+    const summary = e.summary ? ` · ${e.summary.length > 100 ? `${e.summary.slice(0, 99)}…` : e.summary}` : "";
+    return `info${e.source ? ` · ${e.source}` : ""}${summary}`;
+  }
   return e.event ?? "event";
+}
+
+/** Events a timeline keeps that say nothing on their own: span markers and state or store changes. */
+const QUIET = new Set(["span_begin", "span_end", "state", "store", "step"]);
+
+/**
+ * An agent's own timeline as one run of events, or null when the timeline is lanes of spans. A swarm
+ * member's timeline is a chain of single spans (the root, then the member's agent span) around its model
+ * calls, tool calls and tool spans: the chain is unwrapped, tool spans are opened in place, and span
+ * markers and state changes are left out.
+ */
+export function flatLane(root: TimelineSpanNode): { span: TimelineSpanNode; events: TimelineEventNode[] } | null {
+  let span = root;
+  for (;;) {
+    const only = span.items.length === 1 && !span.branches?.length ? span.items[0] : undefined;
+    if (only?.type !== "span") break;
+    span = only;
+  }
+  if (span !== root && span.span_type !== "agent") return null;
+  if (!span.items.length || span.branches?.length) return null;
+  if (!span.items.every((n) => n.type === "event" || n.span_type === "tool")) return null;
+  const shown = events(span).filter((e) => !QUIET.has(e.event ?? ""));
+  // A tool call is logged when it returns, after what it did; with every time known, order by when each began.
+  const times = shown.map((e) => (e.at ? Date.parse(e.at) : NaN));
+  if (!times.every(Number.isFinite)) return { span, events: shown };
+  const order = shown.map((_, i) => i).sort((a, b) => times[a]! - times[b]! || a - b);
+  return { span, events: order.map((i) => shown[i]!) };
+}
+
+/** Model calls, tool calls and model tokens recorded anywhere inside a span. */
+export function eventCounts(span: TimelineSpanNode): { model: number; tool: number; tokens: number } {
+  const all = events(span);
+  return {
+    model: all.filter((e) => e.event === "model").length,
+    tool: all.filter((e) => e.event === "tool").length,
+    tokens: all.reduce((sum, e) => sum + (e.event === "model" && typeof e.tokens === "number" ? e.tokens : 0), 0),
+  };
+}
+
+/** "+1.25 s": when an event happened, from the start of its timeline. */
+export function offsetLabel(at: string | null, range: [number, number] | null): string | null {
+  if (!at || !range) return null;
+  const ms = Date.parse(at) - range[0];
+  if (!Number.isFinite(ms)) return null;
+  const s = Math.max(0, ms) / 1000;
+  return `+${s < 10 ? s.toFixed(2) : s < 100 ? s.toFixed(1) : Math.round(s).toLocaleString()} s`;
 }

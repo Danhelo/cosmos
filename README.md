@@ -66,10 +66,15 @@ To stop, run `docker compose down` in `deploy/`. Add `-v` to delete the database
 
 ## Uploading runs
 
-`cosmos upload RUN_DIR` takes a folder written by ma-auto-evals' `experiments.run`. It takes the commit and
-branch from the folder's `manifest.json`, else from the git checkout in the current directory, unless that
-checkout is at another commit than the manifest or `--sha` names. The PR comes from the manifest or, in GitHub
-Actions, from the pull request ref. `--pr`, `--sha`, `--branch` and `--name` override them. It sends only
+`cosmos upload RUN_DIR` takes a folder written by ma-auto-evals' `experiments.run`, any folder of Inspect logs
+(eval sets included) or a single `.eval` or `.json` log. Outside ma-auto-evals runs, samples are grouped by task
+and model, and `inspect_swarm` logs show each member's conversation, budget and metrics. It takes the commit and
+branch from the folder's `manifest.json`, else the commit from the logs' git revision, else both from the git
+checkout in the current directory, unless that checkout is at another commit than the manifest or `--sha` names.
+The PR comes from the manifest or, in GitHub
+Actions, from the pull request ref. `--pr`, `--sha`, `--branch` and `--name` override them. On a server with
+several projects, `--project SLUG` (or `COSMOS_PROJECT`, or `cosmos login --project`) says where the run goes;
+a token bound to a project, or being able to upload to one project only, picks it for you. It sends only
 `.eval`, `.json` and `.html` files, refuses key-like file names, and stops before sending anything if a file
 contains something that looks like a provider API key. Files the server already has are skipped. If an upload
 is cut off, run the same command again to resume it. An upload that receives nothing for
@@ -108,9 +113,9 @@ In `web/`, `npm run dev` serves the app on `http://localhost:5173` and proxies `
 `http://localhost:8000` (the stack above, for example). `npm run dev:mock` runs it against in-browser fixtures
 with no backend. See [`web/README.md`](web/README.md).
 
-`cosmos --help` lists the server commands: `serve`, `worker`, `migrate`, `reindex`, `create-admin`, `backup`
-and `compact` (retention: compacts old unpinned non-main runs, soft-deletes abandoned uploads, purges runs
-deleted 30+ days ago).
+`cosmos --help` lists the server commands: `serve`, `worker`, `migrate`, `reindex`, `create-admin` (a site
+admin), `create-project`, `backup` and `compact` (retention: compacts old unpinned non-main runs, soft-deletes
+abandoned uploads, purges runs and projects deleted 30+ days ago).
 
 ## License
 

@@ -1,0 +1,53 @@
+{
+  "eval_set_id": "UaGwedsovN7sQ2gn8XApiD",
+  "tasks": [
+    {
+      "name": "arithmetic",
+      "task_id": "YTkejspXgtYUnhEnxLYNja",
+      "task_file": "scripts/make_inspect_fixtures.py",
+      "task_args": {
+        "level": 1
+      },
+      "model": "mockllm/alpha",
+      "model_args": {
+        "custom_outputs": null
+      },
+      "sequence": 0
+    },
+    {
+      "name": "capitals",
+      "task_id": "m5vmrU9yzJBBGszpN8BeDw",
+      "task_file": "scripts/make_inspect_fixtures.py",
+      "task_args": {},
+      "model": "mockllm/alpha",
+      "model_args": {
+        "custom_outputs": null
+      },
+      "sequence": 1
+    },
+    {
+      "name": "arithmetic",
+      "task_id": "mBDcigt59Pteid48KeMotL",
+      "task_file": "scripts/make_inspect_fixtures.py",
+      "task_args": {
+        "level": 1
+      },
+      "model": "mockllm/beta",
+      "model_args": {
+        "custom_outputs": null
+      },
+      "sequence": 0
+    },
+    {
+      "name": "capitals",
+      "task_id": "7ASSaSWYGthag2RMortPAx",
+      "task_file": "scripts/make_inspect_fixtures.py",
+      "task_args": {},
+      "model": "mockllm/beta",
+      "model_args": {
+        "custom_outputs": null
+      },
+      "sequence": 1
+    }
+  ]
+}

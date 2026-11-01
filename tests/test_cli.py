@@ -16,6 +16,7 @@ from typing import Any
 import httpx
 import pytest
 import respx
+from inspect_ai.log import read_eval_log, write_eval_log
 from typer.testing import CliRunner
 
 from cosmos import cli, scan
@@ -35,7 +36,15 @@ def runner() -> CliRunner:
 @pytest.fixture(autouse=True)
 def isolated_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("COSMOS_CONFIG", str(tmp_path / "config" / "cosmos" / "config.json"))
-    for var in ("COSMOS_URL", "COSMOS_TOKEN", "GITHUB_REF", "GITHUB_HEAD_REF", "GITHUB_TOKEN", "GH_TOKEN"):
+    for var in (
+        "COSMOS_URL",
+        "COSMOS_TOKEN",
+        "COSMOS_PROJECT",
+        "GITHUB_REF",
+        "GITHUB_HEAD_REF",
+        "GITHUB_TOKEN",
+        "GH_TOKEN",
+    ):
         monkeypatch.delenv(var, raising=False)
     nogit = tmp_path / "nogit"
     nogit.mkdir()
@@ -162,6 +171,13 @@ def _git(cwd: Path, *args: str) -> str:
     ).stdout.strip()
 
 
+@pytest.fixture
+def unversioned_logs(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The run's logs name no git commit (``eval.revision``), as when Inspect ran outside a checkout."""
+    monkeypatch.setattr(cli, "log_revision", lambda logs: None)
+
+
+@pytest.mark.usefixtures("unversioned_logs")
 def test_git_fallback_without_manifest(
     runner: CliRunner, run_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -210,10 +226,95 @@ def test_git_fallback_skips_commit_details_for_another_sha(
     assert (same["sha"], same["message"], same["dirty"]) == (head[:7], "local head", False)
 
 
+@pytest.mark.usefixtures("unversioned_logs")
 def test_no_git_no_manifest_warns(runner: CliRunner, run_dir: Path) -> None:
     result = _upload(runner, run_dir, "--dry-run")
     assert result.exit_code == 0, result.output
     assert "no commit sha" in result.stderr
+
+
+LOG_SHA, LOG_ORIGIN = "6560a1f", "https://github.com/wlanderson0/ma-auto-evals"
+"""The git revision every mockrun log records."""
+INSPECT_LOGS = Path(__file__).parent / "fixtures" / "inspect"
+
+
+def test_sha_and_origin_from_the_logs(runner: CliRunner, run_dir: Path) -> None:
+    result = _upload(runner, run_dir, "--dry-run")
+    assert result.exit_code == 0, result.output
+    manifest = json.loads(result.stdout[: result.stdout.rindex("}") + 1])["manifest"]
+    assert manifest["schema"] == "cosmos.manifest/2"
+    assert (manifest["sha"], manifest["origin"]) == (LOG_SHA, LOG_ORIGIN)
+    # Inspect's own version, and ma-auto-evals' solver (`orbit_audit/audit_solver`), whose version it does not record
+    assert manifest["framework"] == [{"name": "inspect_ai", "version": "0.3.263"}, {"name": "orbit_audit"}]
+    assert "no commit sha" not in result.stderr
+
+
+def test_frameworks_name_the_packages_of_the_solvers_a_log_ran(tmp_path: Path) -> None:
+    swarm = next((FIXTURE.parent / "swarm").glob("*.eval"))
+    as_json = tmp_path / "swarm.json"
+    write_eval_log(read_eval_log(str(swarm)), str(as_json), format="json")
+    expected = [{"name": "inspect_ai", "version": "0.3.286"}, {"name": "inspect_swarm"}]
+    assert cli.log_frameworks([swarm]) == expected
+    assert cli.log_frameworks([as_json]) == expected
+    # built-in solvers name no package; a package Inspect recorded keeps its version
+    assert cli.log_frameworks(sorted(INSPECT_LOGS.glob("*.eval"))) == [
+        {"name": "inspect_ai", "version": "0.3.263"}
+    ]
+
+
+def test_logs_revision_loses_to_options_and_manifest(runner: CliRunner, run_dir: Path) -> None:
+    explicit = _upload(runner, run_dir, "--dry-run", "--sha", "abc1234")
+    assert '"sha": "abc1234"' in explicit.stdout and LOG_ORIGIN not in explicit.stdout
+    (run_dir / "manifest.json").write_text(json.dumps({"schema": "cosmos.manifest/1", "sha": "20c9798"}))
+    declared = _upload(runner, run_dir, "--dry-run")
+    assert '"sha": "20c9798"' in declared.stdout and '"cosmos.manifest/1"' in declared.stdout
+
+
+def test_logs_that_disagree_give_no_sha(
+    runner: CliRunner, run_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    shutil.copy(next(INSPECT_LOGS.glob("*.eval")), run_dir / "other.eval")  # another repository's commit
+    assert cli.log_revision(sorted(run_dir.rglob("*.eval"))) is None
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git(repo, "init", "-q", "-b", "main")
+    (repo / "a.txt").write_text("a")
+    _git(repo, "add", "a.txt")
+    _git(repo, "commit", "-q", "-m", "local head")
+    monkeypatch.chdir(repo)
+    result = _upload(runner, run_dir, "--dry-run")
+    assert f'"sha": "{_git(repo, "rev-parse", "HEAD")}"' in result.stdout  # then git, as before
+
+
+def test_log_revision_rules(tmp_path: Path) -> None:
+    logs = sorted(FIXTURE.rglob("*.eval"))
+    assert cli.log_revision(logs) == {"sha": LOG_SHA, "origin": LOG_ORIGIN}
+    assert cli.log_revision([]) is None
+    plain = tmp_path / "results.json"
+    plain.write_text("{}")
+    assert cli.log_revision([*logs, plain]) is None  # a log without a revision: no agreement
+    assert cli._without_userinfo("https://user:tok@github.com/o/r") == "https://github.com/o/r"
+    assert cli._without_userinfo("git@github.com:o/r.git") == "git@github.com:o/r.git"
+
+
+def test_upload_a_single_log(runner: CliRunner) -> None:
+    log = next(INSPECT_LOGS.glob("*.eval"))
+    with respx.mock() as router:
+        calls = _mock_server(router)
+        result = _upload(runner, log, "--pr", "5")
+    assert result.exit_code == 0, result.output
+    body = calls["create"][0]
+    assert [f["path"] for f in body["files"]] == [log.name]
+    assert body["manifest"]["pr"] == 5 and body["manifest"]["sha"]
+    assert body["manifest"]["origin"] == "https://github.com/danhelo/cosmos"
+
+
+def test_single_file_must_be_a_log(runner: CliRunner, run_dir: Path, tmp_path: Path) -> None:
+    results = _upload(runner, run_dir / "results-mfa_rumor-l0.json", "--dry-run")
+    assert results.exit_code == 1 and "not an Inspect log" in results.stderr
+    other = tmp_path / "notes.html"
+    other.write_text("<p>hi</p>")
+    assert "not an Inspect log" in _upload(runner, other, "--dry-run").stderr
 
 
 def test_dry_run_makes_no_requests(runner: CliRunner, run_dir: Path) -> None:
@@ -453,6 +554,71 @@ def test_import_drive_ignores_git_and_requires_pr_sha(runner: CliRunner, run_dir
     assert "desktop.ini" not in {f["path"] for f in body["files"]}
 
 
+# --- projects -------------------------------------------------------------------------------
+
+
+def _sent_project(runner: CliRunner, run_dir: Path, *extra: str) -> str | None:
+    with respx.mock() as router:
+        calls = _mock_server(router)
+        result = runner.invoke(cli.app, ["upload", str(run_dir), *extra])
+    assert result.exit_code == 0, result.output
+    return calls["create"][0]["manifest"].get("project")
+
+
+def test_upload_project_precedence(runner: CliRunner, run_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    cli.save_config({"url": SERVER, "token": TOKEN})
+    assert _sent_project(runner, run_dir) is None  # the server picks: the token's or the only one
+    cli.save_config({"url": SERVER, "token": TOKEN, "project": "from-config"})
+    assert _sent_project(runner, run_dir) == "from-config"
+    (run_dir / "manifest.json").write_text(json.dumps({"sha": "abc1234", "project": "from-manifest"}))
+    assert _sent_project(runner, run_dir) == "from-manifest"
+    monkeypatch.setenv("COSMOS_PROJECT", "from-env")
+    assert _sent_project(runner, run_dir) == "from-env"
+    assert _sent_project(runner, run_dir, "--project", "from-option") == "from-option"
+
+
+def test_import_drive_takes_a_project(runner: CliRunner, run_dir: Path) -> None:
+    with respx.mock() as router:
+        calls = _mock_server(router)
+        result = runner.invoke(
+            cli.app,
+            ["import-drive", str(run_dir), "--pr", "3", "--sha", "abc1234", "--project", "lab"]
+            + ["--url", SERVER, "--token", TOKEN],
+        )
+    assert result.exit_code == 0, result.output
+    assert calls["create"][0]["manifest"]["project"] == "lab"
+
+
+def test_ambiguous_project_error_is_shown(runner: CliRunner, run_dir: Path) -> None:
+    with respx.mock() as router:
+        router.post(f"{SERVER}/api/uploads").respond(
+            422, json={"detail": "say which project: --project (you can upload to a, b)"}
+        )
+        result = _upload(runner, run_dir)
+    assert result.exit_code == 1
+    assert "say which project: --project" in result.output
+
+
+def test_login_saves_a_default_project(runner: CliRunner) -> None:
+    me = {"login": "ada", "projects": [{"slug": "lab", "name": "Lab", "role": "uploader"}]}
+    with respx.mock() as router:
+        router.get(f"{SERVER}/api/me").respond(200, json=me)
+        result = runner.invoke(cli.app, ["login", "--url", SERVER, "--token", TOKEN, "--project", "lab"])
+    assert result.exit_code == 0, result.output
+    assert "(project lab)" in result.stdout
+    assert json.loads(cli.config_path().read_text()) == {"url": SERVER, "token": TOKEN, "project": "lab"}
+
+
+def test_login_refuses_a_project_the_token_cannot_open(runner: CliRunner) -> None:
+    me = {"login": "ada", "projects": [{"slug": "lab", "name": "Lab", "role": "uploader"}]}
+    with respx.mock() as router:
+        router.get(f"{SERVER}/api/me").respond(200, json=me)
+        result = runner.invoke(cli.app, ["login", "--url", SERVER, "--token", TOKEN, "--project", "other"])
+    assert result.exit_code == 1
+    assert "cannot open project other" in result.output
+    assert not cli.config_path().exists()
+
+
 # --- login ----------------------------------------------------------------------------------
 
 
@@ -518,6 +684,7 @@ def test_help_lists_all_commands(runner: CliRunner) -> None:
         "migrate",
         "reindex",
         "create-admin",
+        "create-project",
         "compact",
         "backup",
     ):

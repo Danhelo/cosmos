@@ -13,7 +13,7 @@ from sqlalchemy import func, select
 
 from cosmos import auth
 from cosmos.config import Settings
-from cosmos.models import ApiToken, User, WebSession
+from cosmos.models import ApiToken, ProjectInvite, ProjectMember, ProjectRepo, User, WebSession
 
 GH = "https://github.com"
 API = "https://api.github.com"
@@ -34,8 +34,17 @@ def mock_github(router: respx.MockRouter, login: str = "octo", repo_status: int 
 
 
 @pytest.fixture
-def repo_settings(settings: Settings) -> Settings:
+def repo_settings(settings: Settings, db) -> Settings:
+    """The first project linked to org/repo, as the migration does for COSMOS_ACCESS_REPO."""
+    db.add(ProjectRepo(project_id=1, full_name="org/repo"))
+    db.commit()
     return settings.model_copy(update={"access_repo": "org/repo"})
+
+
+@pytest.fixture
+def admin_mode(repo_settings: Settings) -> Settings:
+    """Only site admins create projects: someone without a project cannot sign in."""
+    return repo_settings.model_copy(update={"project_creation": "admin"})
 
 
 @pytest.fixture
@@ -44,15 +53,22 @@ def repo_client(make_app, repo_settings: Settings):
         yield client
 
 
-def test_login_redirects_to_github_with_state_cookie(client: TestClient):
-    response = client.get("/auth/login", params={"next": "//evil.example"}, follow_redirects=False)
+def test_login_redirects_to_github_with_state_cookie(make_app, settings: Settings):
+    custom = settings.model_copy(update={"project_creation": "admin"})
+    with TestClient(make_app(custom)) as client:
+        response = client.get("/auth/login", params={"next": "//evil.example"}, follow_redirects=False)
     assert response.status_code == 302
     url = urlparse(response.headers["location"])
     query = parse_qs(url.query)
     assert f"{url.scheme}://{url.netloc}{url.path}" == f"{GH}/login/oauth/authorize"
-    assert query["scope"] == ["read:user"]
+    assert query["scope"] == ["read:user"]  # no repo links, and nobody may request a project
     assert query["redirect_uri"] == ["http://testserver/auth/callback"]
     assert auth.STATE_COOKIE in response.cookies
+
+
+def test_login_requests_repo_scope_when_projects_can_be_requested(client: TestClient):
+    response = client.get("/auth/login", follow_redirects=False)
+    assert parse_qs(urlparse(response.headers["location"]).query)["scope"] == ["repo"]
 
 
 def test_login_requests_repo_scope_when_access_repo_set(repo_client: TestClient):
@@ -76,22 +92,55 @@ def test_callback_with_repo_access_creates_session(repo_client: TestClient, db, 
         "name": "Octo Cat",
         "avatar_url": "https://a/x",
         "role": "uploader",
+        "site_role": "user",
+        "projects": [{"slug": "default", "name": "default", "role": "uploader"}],
+        "project_creation": "approval",
+        "pending_requests": None,
     }
     user = db.scalar(select(User).where(User.login == "octo"))
     assert user.gh_token_enc and "gho_secret_token" not in user.gh_token_enc
     assert auth.decrypt_token(repo_settings, user.gh_token_enc) == "gho_secret_token"
     assert user.access_checked_at is not None
+    member = db.get(ProjectMember, (1, user.id))
+    assert member.source == "repo" and member.role == "uploader" and member.checked_at is not None
 
 
-def test_callback_without_repo_access_is_refused(repo_client: TestClient, db):
+def test_callback_without_any_project_is_refused_when_only_admins_create_projects(make_app, admin_mode, db):
+    with TestClient(make_app(admin_mode)) as client:
+        state = start_login(client)
+        with respx.mock() as router:
+            mock_github(router, repo_status=404)
+            response = client.get(
+                "/auth/callback", params={"code": "c", "state": state}, follow_redirects=False
+            )
+        assert response.status_code == 403
+        assert response.json()["detail"] == "You don't have access to any cosmos project (octo)"
+        state = start_login(client)
+        with respx.mock() as router:
+            mock_github(router, repo_status=404)
+            page = client.get(
+                "/auth/callback",
+                params={"code": "c", "state": state},
+                headers={"accept": "text/html"},
+                follow_redirects=False,
+            )
+        assert page.status_code == 403
+        assert "You don&#x27;t have access to any cosmos project" in page.text and "invite" in page.text
+    assert db.scalar(select(func.count()).select_from(User)) == 0
+
+
+def test_callback_without_any_project_lands_on_the_request_form(repo_client: TestClient, db):
     state = start_login(repo_client)
     with respx.mock() as router:
         mock_github(router, repo_status=404)
         response = repo_client.get(
             "/auth/callback", params={"code": "c", "state": state}, follow_redirects=False
         )
-    assert response.status_code == 403
-    assert db.scalar(select(func.count()).select_from(User)) == 0
+    assert response.status_code == 302 and response.headers["location"] == "/projects/new"
+    me = repo_client.get("/api/me").json()
+    assert me["projects"] == [] and me["role"] is None and me["site_role"] == "user"
+    assert repo_client.get("/api/runs").json()["items"] == []
+    assert repo_client.get("/api/runs", params={"project": "default"}).status_code == 404
 
 
 def test_callback_rejects_bad_state(repo_client: TestClient):
@@ -102,27 +151,51 @@ def test_callback_rejects_bad_state(repo_client: TestClient):
     assert response.status_code == 400
 
 
-def test_allowed_and_admin_logins_skip_repo_check(make_app, repo_settings: Settings):
-    custom = repo_settings.model_copy(update={"allowed_logins": "friend", "admin_logins": "Boss"})
-    for login, role in (("friend", "uploader"), ("boss", "admin")):
+def test_allowed_and_admin_logins_need_no_repo_access(make_app, admin_mode: Settings):
+    custom = admin_mode.model_copy(update={"allowed_logins": "friend", "admin_logins": "Boss"})
+    for login, role, site_role in (("friend", "uploader", "user"), ("boss", "admin", "site_admin")):
         with TestClient(make_app(custom)) as client:
             state = start_login(client)
             with respx.mock(assert_all_called=False) as router:
-                repo_route = mock_github(router, login=login, repo_status=404)
+                mock_github(router, login=login, repo_status=404)
                 response = client.get(
                     "/auth/callback", params={"code": "c", "state": state}, follow_redirects=False
                 )
-            assert response.status_code == 302
-            assert not repo_route.called
-            assert client.get("/api/me").json()["role"] == role
+            assert response.status_code == 302 and response.headers["location"] == "/runs/abc"
+            me = client.get("/api/me").json()
+            assert (me["role"], me["site_role"]) == (role, site_role)
 
 
-def test_no_access_repo_and_not_listed_is_refused(client: TestClient):
-    state = start_login(client)
-    with respx.mock(assert_all_called=False) as router:
-        mock_github(router)
-        response = client.get("/auth/callback", params={"code": "c", "state": state}, follow_redirects=False)
+def test_no_repo_links_and_not_listed_is_refused_in_admin_mode(make_app, settings: Settings):
+    custom = settings.model_copy(update={"project_creation": "admin"})
+    with TestClient(make_app(custom)) as client:
+        state = start_login(client)
+        with respx.mock(assert_all_called=False) as router:
+            repo_route = mock_github(router)
+            response = client.get(
+                "/auth/callback", params={"code": "c", "state": state}, follow_redirects=False
+            )
     assert response.status_code == 403
+    assert not repo_route.called  # no project links a repo
+
+
+def test_pending_invite_lets_a_new_login_in(make_app, admin_mode: Settings, db):
+    db.add(ProjectInvite(project_id=1, github_login="octo", role="viewer"))
+    db.commit()
+    with TestClient(make_app(admin_mode)) as client:
+        state = start_login(client)
+        with respx.mock() as router:
+            mock_github(router, repo_status=404)
+            response = client.get(
+                "/auth/callback", params={"code": "c", "state": state}, follow_redirects=False
+            )
+        assert response.status_code == 302
+        assert client.get("/api/me").json()["projects"] == [
+            {"slug": "default", "name": "default", "role": "viewer"}
+        ]
+    invite = db.scalar(select(ProjectInvite))
+    db.refresh(invite)
+    assert invite.accepted_at is not None
 
 
 def test_github_failure_is_502(repo_client: TestClient):
@@ -136,21 +209,45 @@ def test_github_failure_is_502(repo_client: TestClient):
 
 
 def _logged_in_with_stale_check(client, db, settings) -> User:
-    client.get("/auth/dev-login", params={"login": "octo"}, follow_redirects=False)
-    user = db.scalar(select(User).where(User.login == "octo"))
+    """octo, a member of the first project through its repo link, last checked two hours ago."""
+    user = auth.upsert_user(db, settings, "octo", github_id=42)
+    db.flush()
+    db.add(ProjectMember(project_id=1, user_id=user.id, role="uploader", source="repo"))
     user.gh_token_enc = auth.encrypt_token(settings, "gho_x")
     user.access_checked_at = auth.utcnow() - timedelta(hours=2)
+    client.cookies.set(auth.SESSION_COOKIE, auth.create_session(db, settings, user))
     db.commit()
     return user
 
 
-def test_hourly_recheck_revokes_session_on_lost_access(repo_client, db, repo_settings):
-    user = _logged_in_with_stale_check(repo_client, db, repo_settings)
+@pytest.fixture
+def admin_mode_client(make_app, admin_mode: Settings):
+    with TestClient(make_app(admin_mode)) as client:
+        yield client
+
+
+def test_hourly_recheck_revokes_session_on_lost_access(admin_mode_client, db, admin_mode):
+    user = _logged_in_with_stale_check(admin_mode_client, db, admin_mode)
     with respx.mock() as router:
         router.get(f"{API}/repos/org/repo").respond(404)
-        assert repo_client.get("/api/me").status_code == 401
+        assert admin_mode_client.get("/api/me").status_code == 401
     assert db.scalar(select(func.count()).select_from(WebSession).where(WebSession.user_id == user.id)) == 0
-    assert repo_client.get("/api/me").status_code == 401
+    assert admin_mode_client.get("/api/me").status_code == 401
+
+
+def test_hourly_recheck_removes_the_repo_membership_but_keeps_invites(
+    repo_client, db, repo_settings, make_project
+):
+    user = _logged_in_with_stale_check(repo_client, db, repo_settings)
+    other = make_project("other")
+    db.add(ProjectMember(project_id=other.id, user_id=user.id, role="viewer", source="invite"))
+    db.commit()
+    with respx.mock() as router:
+        router.get(f"{API}/repos/org/repo").respond(404)
+        me = repo_client.get("/api/me").json()
+    assert me["projects"] == [{"slug": "other", "name": "other", "role": "viewer"}]
+    assert db.get(ProjectMember, (1, user.id)) is None
+    assert repo_client.get("/api/projects/default").status_code == 404
 
 
 def test_hourly_recheck_refreshes_timestamp(repo_client, db, repo_settings):
@@ -234,7 +331,9 @@ def test_invalid_bearer_token(client: TestClient):
 
 
 def test_roles(viewer_client: TestClient, new_client):
-    assert viewer_client.post("/api/tokens", json={"name": "ci", "scope": "upload"}).status_code == 403
+    assert viewer_client.post("/api/tokens", json={"name": "ci", "scope": "upload"}).status_code == 422
+    upload = {"name": "ci", "scope": "upload", "project": "default"}
+    assert viewer_client.post("/api/tokens", json=upload).status_code == 403
     assert viewer_client.post("/api/tokens", json={"name": "read"}).status_code == 201
     body = {"manifest": {}, "files": [{"path": "a.json", "sha256": "0" * 64, "size": 2}]}
     assert viewer_client.post("/api/uploads", json=body).status_code == 403
@@ -271,6 +370,8 @@ def test_spa_served_with_fallback(make_app, settings: Settings, tmp_path):
     with TestClient(make_app(settings.model_copy(update={"web_dist": dist}))) as client:
         page = client.get("/runs/abc12345")
         assert page.status_code == 200 and "cosmos" in page.text
+        # v1 links keep opening: /runs/<slug> and /samples/<id> (its #msg-<seq> stays in the browser)
+        assert client.get("/samples/42").text == "<html>cosmos</html>"
         assert "script-src 'self'" in page.headers["content-security-policy"]
         assert page.headers["x-frame-options"] == "DENY"
         assert client.get("/assets/app.js").text == "console.log(1)"
@@ -307,7 +408,9 @@ def _session_client(app, db, settings: Settings, user: User) -> TestClient:
 
 
 def test_allowlist_only_instance_revokes_users_removed_from_the_list(make_app, settings, db, make_token):
-    custom = settings.model_copy(update={"dev_login": False, "allowed_logins": "alice"})
+    custom = settings.model_copy(
+        update={"dev_login": False, "allowed_logins": "alice", "project_creation": "admin"}
+    )
     app = make_app(custom)
     carol = auth.upsert_user(db, custom, "carol", github_id=7)
     carol.gh_token_enc = auth.encrypt_token(custom, "gho_carol")
@@ -324,10 +427,12 @@ def test_allowlist_only_instance_revokes_users_removed_from_the_list(make_app, s
     assert _session_client(app, db, custom, alice).get("/api/me").status_code == 200
 
 
-def test_missing_or_undecryptable_github_token_requires_a_new_login(make_app, settings, db, make_token):
-    custom = settings.model_copy(update={"dev_login": False, "access_repo": "org/repo"})
+def test_missing_or_undecryptable_github_token_requires_a_new_login(make_app, repo_settings, db, make_token):
+    custom = repo_settings.model_copy(update={"dev_login": False})
     app = make_app(custom)
     octo = auth.upsert_user(db, custom, "octo", github_id=42)
+    db.flush()
+    db.add(ProjectMember(project_id=1, user_id=octo.id, role="uploader", source="repo"))
     octo.gh_token_enc = auth.encrypt_token(custom.model_copy(update={"secret_key": "old-key"}), "gho_x")
     octo.access_checked_at = auth.utcnow()
     db.commit()
@@ -345,11 +450,11 @@ def test_missing_or_undecryptable_github_token_requires_a_new_login(make_app, se
         assert client.get("/api/me", headers=headers).status_code == 200
 
 
-def test_lost_repo_access_forgets_the_github_token(repo_client, db, repo_settings):
-    user = _logged_in_with_stale_check(repo_client, db, repo_settings)
+def test_lost_repo_access_forgets_the_github_token(admin_mode_client, db, admin_mode):
+    user = _logged_in_with_stale_check(admin_mode_client, db, admin_mode)
     with respx.mock() as router:
         router.get(f"{API}/repos/org/repo").respond(404)
-        assert repo_client.get("/api/me").status_code == 401
+        assert admin_mode_client.get("/api/me").status_code == 401
     db.refresh(user)
     assert user.gh_token_enc is None and user.access_checked_at is None
 
@@ -398,13 +503,13 @@ def test_reregistered_login_does_not_inherit_the_old_account(make_app, settings,
     with TestClient(make_app(custom)) as client:
         assert _github_login(client, "dana", 1).status_code == 302
         old = db.scalar(select(User).where(User.login == "dana"))
-        old.role = "admin"
+        old.role = "site_admin"
         db.commit()
         # the original account renamed itself; someone else registered "dana"
         assert _github_login(client, "dana", 2).status_code == 302
         assert client.get("/api/me").json()["role"] == "uploader"
     db.refresh(old)
-    assert old.login == "dana~1" and old.role == "admin"
+    assert old.login == "dana~1" and old.role == "site_admin"
     new = db.scalar(select(User).where(User.login == "dana"))
     assert new.github_id == 2 and new.id != old.id
 
@@ -421,7 +526,7 @@ def test_renamed_account_keeps_its_row(make_app, settings, db):
 
 
 def test_precreated_admin_is_adopted_on_first_github_login(make_app, settings, db):
-    auth.upsert_user(db, settings, "fran", role="admin")
+    auth.upsert_user(db, settings, "fran", role="site_admin")
     db.commit()
     custom = settings.model_copy(update={"allowed_logins": "fran"})
     with TestClient(make_app(custom)) as client:

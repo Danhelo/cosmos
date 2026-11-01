@@ -29,7 +29,8 @@ from cosmos.config import Settings
 from cosmos.db import make_engine, make_sessionmaker
 from cosmos.ingest.load import compact_samples, load_run
 from cosmos.ingest.parse import ParsedRun, parse_run_dir
-from cosmos.models import Blob, Commit, Job, Run, RunFile, Sample
+from cosmos.logfiles import read_whole
+from cosmos.models import Blob, Commit, Job, Project, Run, RunFile, Sample
 from cosmos.scan import TooLarge, scan_file, zip_declared_size
 from cosmos.storage import BlobStore, fetch_blob, make_blob_store
 
@@ -43,7 +44,7 @@ UPLOAD_SWEEP_EVERY = timedelta(hours=1)
 PARSED_SUFFIXES = (".eval", ".json")
 MAIN_BRANCHES = ("main", "master")
 DELETE_GRACE = timedelta(days=30)
-"""Soft-deleted runs are purged for good after this long."""
+"""Soft-deleted runs and projects are purged for good after this long."""
 ORPHAN_BLOB_GRACE = timedelta(days=1)
 REINDEXABLE = ("queued", "parsing", "ready", "failed")
 MAX_ERROR = 10_000
@@ -75,8 +76,9 @@ def materialize_run(
     """Write the run's parseable files under `dest` at their uploaded paths; returns those paths.
 
     Every file must have passed the secret scan (blobs stored before scanning covered `.eval` logs
-    are scanned here), and no log may expand to more than `max_log_bytes`: the parser loads a whole
-    log into memory, so an oversized one would kill the worker instead of failing the run.
+    are scanned here), and no log may expand to more than `max_log_bytes`: the parser reads a `.eval`
+    one sample at a time, but a single huge sample (or a `.json` file, read whole, whose size is
+    therefore its uncompressed size) would still kill the worker instead of failing the run.
     """
     rows = db.execute(
         select(RunFile.path, Blob)
@@ -102,6 +104,8 @@ def materialize_run(
 
 def _check_file(path: str, local: Path, blob: Blob, max_log_bytes: int | None) -> None:
     try:
+        if max_log_bytes is not None and read_whole(path) and (size := local.stat().st_size) > max_log_bytes:
+            raise TooLarge(f"is {size} bytes, more than {max_log_bytes}, and a .json file is read whole")
         if blob.scanned_at is None:
             if (hit := scan_file(local, max_unzipped=max_log_bytes)) is not None:
                 raise SecretFound(f"{path}: contains a secret matching {hit.describe()}; not loaded")
@@ -115,11 +119,11 @@ def _check_file(path: str, local: Path, blob: Blob, max_log_bytes: int | None) -
         pass  # the parser reports unreadable logs as warnings
 
 
-def _check_parse(parsed: ParsedRun, paths: list[str]) -> None:
-    logs = [p for p in paths if p.lower().endswith(".eval")]
-    if logs and not parsed.samples:
+def _check_parse(parsed: ParsedRun) -> None:
+    """A run with logs (`.eval`, or `.json` Inspect logs) but not one sample from them failed to parse."""
+    if parsed.logs and not parsed.samples:
         detail = "\n".join(parsed.warnings[:20]) or "the logs contain no samples"
-        raise ParseFailure(f"none of the {len(logs)} .eval file(s) could be parsed:\n{detail}")
+        raise ParseFailure(f"none of the {parsed.logs} log file(s) could be parsed:\n{detail}")
 
 
 def process_job(db: Session, store: BlobStore, job: Job, *, max_log_bytes: int | None = None) -> bool:
@@ -139,10 +143,10 @@ def process_job(db: Session, store: BlobStore, job: Job, *, max_log_bytes: int |
     db.commit()
     try:
         with tempfile.TemporaryDirectory(dir=store.staging_dir(), prefix="parse-") as tmp:
-            paths = materialize_run(db, store, run, Path(tmp), max_log_bytes=max_log_bytes)
+            materialize_run(db, store, run, Path(tmp), max_log_bytes=max_log_bytes)
             db.commit()  # end the read transaction; parsing can take a while
             parsed = parse_run_dir(tmp)
-        _check_parse(parsed, paths)
+        _check_parse(parsed)
         result = load_run(db, run, parsed)
         run.status = "ready"
         run.error = None
@@ -285,6 +289,7 @@ class CompactResult:
     samples_compacted: int = 0
     uploads_removed: int = 0
     runs_purged: int = 0
+    projects_purged: int = 0
     blobs_deleted: int = 0
     bytes_freed: int = 0
 
@@ -295,7 +300,8 @@ def compact(settings: Settings, now: datetime | None = None) -> CompactResult:
     - ready runs older than RETENTION_DAYS that are unpinned and not on a main branch drop their message
       rows (re-parsed when a sample is opened);
     - uploads idle for STALE_UPLOAD_HOURS are soft-deleted (`remove_stale_uploads`);
-    - runs soft-deleted more than 30 days ago are removed, then blobs no run references are deleted.
+    - runs and projects soft-deleted more than 30 days ago are removed (a project with all its runs,
+      comments and tokens), then blobs no run references are deleted.
     """
     now = now or utcnow()
     result = CompactResult()
@@ -322,6 +328,10 @@ def compact(settings: Settings, now: datetime | None = None) -> CompactResult:
 
         purged = db.execute(delete(Run).where(Run.deleted_at < now - DELETE_GRACE).returning(Run.slug)).all()
         result.runs_purged = len(purged)
+        gone = db.execute(
+            delete(Project).where(Project.deleted_at < now - DELETE_GRACE).returning(Project.slug)
+        ).all()
+        result.projects_purged = len(gone)
         db.commit()
 
         orphaned = (

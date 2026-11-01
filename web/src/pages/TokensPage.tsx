@@ -1,17 +1,25 @@
 import { useState, type FormEvent } from "react";
 import { api, type ApiToken } from "../api";
+import { Command } from "../components/Command";
 import { CopyButton } from "../components/CopyButton";
 import { Async, Empty } from "../components/States";
-import { useAsync, useDocumentTitle, useMe } from "../hooks";
+import { useAsync, useCurrentProject, useDocumentTitle, useMe } from "../hooks";
 import { formatDate, timeAgo } from "../lib/format";
+import { hasRole } from "../lib/projects";
 
 export function TokensPage() {
   useDocumentTitle("API tokens");
   const me = useMe();
+  const { slug: current } = useCurrentProject();
   const tokens = useAsync(() => api.tokens(), []);
   const [name, setName] = useState("");
   const [scope, setScope] = useState<ApiToken["scope"]>("full");
-  const [created, setCreated] = useState<{ name: string; token: string }>();
+  const [project, setProject] = useState<string>("");
+  const uploadable = (me?.projects ?? []).filter((p) => hasRole(p.role, "uploader"));
+  const choices = scope === "upload" ? uploadable : (me?.projects ?? []);
+  // An upload token must be bound: default to the current project when it allows uploads.
+  const bound = scope === "upload" && !choices.some((p) => p.slug === project) ? (choices.find((p) => p.slug === current) ?? choices[0])?.slug ?? "" : project;
+  const [created, setCreated] = useState<{ name: string; token: string; project: string | null }>();
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
 
@@ -21,8 +29,8 @@ export function TokensPage() {
     setBusy(true);
     setError(undefined);
     try {
-      const res = await api.createToken(name.trim(), scope);
-      setCreated({ name: res.name, token: res.token });
+      const res = await api.createToken(name.trim(), scope, bound || null);
+      setCreated({ name: res.name, token: res.token, project: res.project });
       setName("");
       tokens.reload();
     } catch (e) {
@@ -48,7 +56,8 @@ export function TokensPage() {
         <h1>API tokens</h1>
       </div>
       <p className="muted">
-        Tokens let the <code>cosmos</code> CLI and CI upload runs. A <strong>full</strong> token can do anything you can; an <strong>upload</strong> token can only upload.
+        Tokens let the <code>cosmos</code> CLI and CI upload runs. A <strong>full</strong> token can do anything you can; an <strong>upload</strong> token can only upload. A token
+        bound to a project sees only that project; upload tokens are always bound to one.
       </p>
       <form className="panel token-form" onSubmit={create}>
         <h2 className="panel-title">New token</h2>
@@ -61,9 +70,20 @@ export function TokensPage() {
             <span className="field-label">Scope</span>
             <select value={scope} onChange={(e) => setScope(e.target.value as ApiToken["scope"])}>
               <option value="full">full</option>
-              <option value="upload" disabled={me?.role === "viewer"}>
+              <option value="upload" disabled={!uploadable.length}>
                 upload
               </option>
+            </select>
+          </label>
+          <label className="field">
+            <span className="field-label">Project</span>
+            <select value={bound} onChange={(e) => setProject(e.target.value)}>
+              {scope === "full" ? <option value="">every project I can open</option> : null}
+              {choices.map((p) => (
+                <option key={p.slug} value={p.slug}>
+                  {p.name}
+                </option>
+              ))}
             </select>
           </label>
           <button type="submit" className="btn btn-primary btn-small field-btn" disabled={busy || !name.trim()}>
@@ -85,7 +105,16 @@ export function TokensPage() {
               <CopyButton text={created.token} />
             </div>
             <p className="small muted">
-              Use it with <code>cosmos login --url {window.location.origin} --token …</code> or as <code>COSMOS_TOKEN</code> in CI.
+              Use it with <Command text={`cosmos login --url ${window.location.origin} --token …`} copy={false} /> or as <code>COSMOS_TOKEN</code> in CI.{" "}
+              {created.project ? (
+                <>
+                  Uploads with it go to <strong>{created.project}</strong>.
+                </>
+              ) : (
+                <>
+                  Pick the project with <code>--project</code> when you can upload to several.
+                </>
+              )}
             </p>
           </div>
         ) : null}
@@ -107,6 +136,9 @@ export function TokensPage() {
                       </th>
                       <th scope="col">Scope</th>
                       <th scope="col" className="hide-sm">
+                        Project
+                      </th>
+                      <th scope="col" className="hide-sm">
                         Created
                       </th>
                       <th scope="col">Last used</th>
@@ -123,6 +155,7 @@ export function TokensPage() {
                         <td>
                           <span className="badge">{t.scope}</span>
                         </td>
+                        <td className="small hide-sm">{t.project ?? <span className="muted">all</span>}</td>
                         <td className="small hide-sm" title={formatDate(t.created_at)}>
                           {timeAgo(t.created_at)}
                         </td>

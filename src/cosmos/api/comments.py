@@ -2,7 +2,8 @@
 
 Target ids: a run is its slug, a sample its numeric id, a branch `<sample id>:<branch key>` and a
 message `<sample id>:<branch key>:<seq>`. These stay valid across a reindex (sample ids and message
-sequence numbers are stable), unlike message row ids.
+sequence numbers are stable), unlike message row ids. A comment belongs to its run's project: callers who
+cannot open that project get a 404 for it, and its project's admins may edit or delete it.
 """
 
 from __future__ import annotations
@@ -14,10 +15,11 @@ from pydantic import BaseModel, Field
 from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session, joinedload
 
-from cosmos.api.deps import CurrentUser, DbSession
+from cosmos.api.deps import CallerDep, DbSession
 from cosmos.api.shapes import comment_json, get_branch, get_run, get_sample
-from cosmos.auth import has_role, utcnow
-from cosmos.models import Comment, Run, User
+from cosmos.auth import utcnow
+from cosmos.models import Comment, Project, Run
+from cosmos.projects import Caller
 
 router = APIRouter(tags=["comments"])
 
@@ -40,10 +42,10 @@ def _sample_id(value: str) -> int:
     return int(value)
 
 
-def resolve_target(db: Session, target_type: str, target_id: str) -> tuple[str, Run]:
-    """Validate a comment target; returns its normalised id and the run it belongs to."""
+def resolve_target(db: Session, target_type: str, target_id: str, caller: Caller) -> tuple[str, Run]:
+    """Validate a comment target the caller can see; returns its normalised id and the run it belongs to."""
     if target_type == "run":
-        run = get_run(db, target_id)
+        run = get_run(db, target_id, caller)
         return run.slug, run
     parts = target_id.split(":")
     expected = {"sample": 1, "branch": 2, "message": 3}[target_type]
@@ -53,7 +55,7 @@ def resolve_target(db: Session, target_type: str, target_id: str) -> tuple[str, 
             400,
             f"{target_type} target_id must look like {shapes.get(target_type, '<sample id>:<branch key>:<seq>')}",
         )
-    sample, run = get_sample(db, _sample_id(parts[0]))
+    sample, run = get_sample(db, _sample_id(parts[0]), caller)
     if target_type == "sample":
         return str(sample.id), run
     branch = get_branch(db, sample, parts[1])
@@ -64,24 +66,29 @@ def resolve_target(db: Session, target_type: str, target_id: str) -> tuple[str, 
     return f"{sample.id}:{branch.branch_key}:{int(parts[2])}", run
 
 
-def _editable(db: Session, comment_id: int, user: User) -> tuple[Comment, str | None]:
+def _editable(db: Session, comment_id: int, caller: Caller) -> tuple[Comment, str | None, str]:
     row = db.execute(
-        select(Comment, Run)
+        select(Comment, Run, Project.slug)
         .outerjoin(Run, Run.id == Comment.run_id)
+        .join(Project, Project.id == Comment.project_id)
         .where(Comment.id == comment_id, Comment.deleted_at.is_(None))
         .options(joinedload(Comment.author))
     ).first()
-    if row is None or (row[1] is not None and row[1].deleted_at is not None):
+    if (
+        row is None
+        or (row[1] is not None and row[1].deleted_at is not None)
+        or not caller.can(row[0].project_id)
+    ):
         raise HTTPException(404, "comment not found")
-    comment, run = row
-    if comment.author_id != user.id and not has_role(user, "admin"):
+    comment, run, project = row
+    if comment.author_id != caller.user.id and not caller.can(comment.project_id, "admin"):
         raise HTTPException(403, "you can only change your own comments")
-    return comment, run.slug if run else None
+    return comment, run.slug if run else None, project
 
 
 @router.get("/api/comments")
 def list_comments(
-    _: CurrentUser,
+    caller: CallerDep,
     db: DbSession,
     target_type: TargetType | None = None,
     target_id: str | None = None,
@@ -97,10 +104,10 @@ def list_comments(
         .order_by(Comment.created_at, Comment.id)
     )
     if run:
-        the_run = get_run(db, run)
+        the_run = get_run(db, run, caller)
         query = query.where(Comment.run_id == the_run.id)
     elif sample is not None:
-        the_sample, the_run = get_sample(db, sample)
+        the_sample, the_run = get_sample(db, sample, caller)
         query = query.where(
             Comment.run_id == the_run.id,
             or_(
@@ -112,43 +119,49 @@ def list_comments(
             ),
         )
     elif target_type and target_id:
-        normalised, the_run = resolve_target(db, target_type, target_id)
+        normalised, the_run = resolve_target(db, target_type, target_id, caller)
         query = query.where(Comment.target_type == target_type, Comment.target_id == normalised)
     else:
         raise HTTPException(400, "pass ?run=<slug>, ?sample=<id> or ?target_type=&target_id=")
-    return {"items": [comment_json(c, the_run.slug) for c in db.scalars(query)]}
+    project = the_run.project.slug
+    return {"items": [comment_json(c, the_run.slug, project) for c in db.scalars(query)]}
 
 
 @router.post("/api/comments", status_code=201)
-def create_comment(body: CommentCreate, user: CurrentUser, db: DbSession) -> dict:
+def create_comment(body: CommentCreate, caller: CallerDep, db: DbSession) -> dict:
     text = body.body.strip()
     if not text:
         raise HTTPException(400, "comment body is empty")
-    target_id, run = resolve_target(db, body.target_type, body.target_id.strip())
+    target_id, run = resolve_target(db, body.target_type, body.target_id.strip(), caller)
     comment = Comment(
-        author_id=user.id, target_type=body.target_type, target_id=target_id, run_id=run.id, body=text
+        project_id=run.project_id,
+        author_id=caller.user.id,
+        target_type=body.target_type,
+        target_id=target_id,
+        run_id=run.id,
+        body=text,
     )
     db.add(comment)
     db.commit()
     db.refresh(comment)
-    return comment_json(comment, run.slug)
+    return comment_json(comment, run.slug, run.project.slug)
 
 
 @router.patch("/api/comments/{comment_id}")
-def edit_comment(comment_id: int, body: CommentEdit, user: CurrentUser, db: DbSession) -> dict:
-    comment, run_slug = _editable(db, comment_id, user)
+def edit_comment(comment_id: int, body: CommentEdit, caller: CallerDep, db: DbSession) -> dict:
+    comment, run_slug, project = _editable(db, comment_id, caller)
     text = body.body.strip()
     if not text:
         raise HTTPException(400, "comment body is empty")
     comment.body = text
     comment.edited_at = utcnow()
     db.commit()
-    return comment_json(comment, run_slug)
+    return comment_json(comment, run_slug, project)
 
 
 @router.delete("/api/comments/{comment_id}", status_code=204)
-def delete_comment(comment_id: int, user: CurrentUser, db: DbSession) -> Response:
-    comment, _ = _editable(db, comment_id, user)
+def delete_comment(comment_id: int, caller: CallerDep, db: DbSession) -> Response:
+    comment, _, _ = _editable(db, comment_id, caller)
     comment.deleted_at = utcnow()
     db.commit()
     return Response(status_code=204)

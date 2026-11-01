@@ -4,8 +4,104 @@ What was run on 2026-10-21 to check that the parts of cosmos v1 work together, w
 repeat it. The v1 numbers are from its final run, after the review fixes (security, ingest and UX
 findings; see [Review fixes](#review-fixes)). Everything ran in a Linux sandbox (4 vCPU, 15.7 GiB RAM, Docker 29.9.1, amd64) whose outbound
 network goes through a TLS-intercepting egress proxy; the consequences are listed under
-[Sandbox limits](#sandbox-limits). [v1.1](#v11) comes first; the sections after it are the v1 run, except
-[Known gaps](#known-gaps-not-fixed) and [How to repeat](#how-to-repeat), which are kept current.
+[Sandbox limits](#sandbox-limits). [v2 wave 1](#v2-wave-1-projects-and-inspect-ingest), [v2:
+Projects](#v2-projects) and [v1.1](#v11) come first; the sections after them are the v1 run, except [Known
+gaps](#known-gaps-not-fixed) and [How to repeat](#how-to-repeat), which are kept current.
+
+## v2 wave 1: projects and Inspect ingest
+
+Specs [01](specs/01-projects.md) and [03](specs/03-inspect-ingest.md) together, checked on 2026-10-29 after
+merging both (contracts in SPEC.md, "v2: Projects" and "v2: Inspect ingest and adapters"). Same setup as
+below: a throwaway Postgres 16 cluster, `cosmos migrate` (0005 then 0006), `cosmos serve` and `cosmos worker`
+with `COSMOS_DEV_LOGIN=true`, mockrun and rollback uploaded with the CLI into the first project; `smoke_stack.py`
+uploads the Inspect eval set and the swarm log into the same project itself.
+
+| Step | Result |
+| --- | --- |
+| `ruff check .` / `ruff format --check .` | clean |
+| `uv run pytest -q` | **428 passed** (383 at the merge; the review fixes added 26, the completeness pass below 19) |
+| `web`: `lint`, `test`, `build` | all pass; **109 vitest tests** (12 files); `index` 348.3 kB (107.8 kB gzip), CSS 55.9 kB (11.4 kB gzip) |
+| Upload the four fixtures with `cosmos upload --project default` | all `ready`, 0 warnings: mockrun 36 samples, rollback 3, the Inspect eval set 8 (`.eval-set-id` and `README.md` skipped), the swarm log 2 |
+| `scripts/smoke_stack.py` | **904 checks, 0 failed** |
+| `scripts/browser_check.cjs` | **139 page loads** + click-throughs, **0 console errors, 0 failed API calls** |
+| Hand checks with curl (below) | **46 passed** (in the run before the completeness pass; the scripts ran again after it) |
+
+The last run (also on 2026-10-29, after the review fixes) uploaded all four fixtures with the CLI before the
+scripts ran. By hand, with curl: a user who is only in a second project gets a 404 for the first project's
+run, sample, messages (also `?kind=agent`), events, timelines, diff, store value, comments, search, project,
+members and every list with `?project=` set to it, and a 404 when commenting on its sample; their unscoped
+runs, interventions and search are empty. They request a project (a cross-origin cookie POST is a 403), the
+site admin sees it in `pending_requests` and the queue, the requester cannot approve it (403), the site admin
+approves it (201) and the requester is its admin and still cannot open the first project. With an upload token
+bound to the second project, `cosmos upload` works under the default quota; after `quota_bytes: 1`,
+`POST /api/uploads` and a blob `PUT` of an announced upload are 507 "project ... is over its storage quota",
+`cosmos upload` fails with that message, and the admin stats show the project over its quota. The blob `PUT`
+507 was not in `smoke_stack.py` before; it is now.
+
+The screenshots of that run were looked at at 390 px and in dark mode, with full-page shots of the sample
+side column. Fixed: below 1000 px the sample page's side blocks sat two to a row even when open, so a swarm
+panel got 150 px (values wrapped a character per line, table columns were cut, store keys broke mid-word); an
+open block now takes the whole row. The empty project's `cosmos upload ... --project <slug>` hint broke inside
+`--project`; it is a command block now that wraps between words, with a copy button. Sizes no longer wrap away
+from their unit, and a sample without a roster has no empty Agents block. `browser_check.cjs` gained a dark
+390 config, checks for those three, and the request flow in the browser: a newcomer in no project sees the
+welcome page, cannot open the first project's run, sample or page, requests a project on `/projects/new`, the
+site admin approves it on `/admin/projects`, and the newcomer sees the decision on the home page and opens
+the new project (at 1280 and 390).
+
+Where the specs meet: `RunSummary` and `SampleSummary` carry `project` and the adapter fields side by side;
+the store values (`GET /api/samples/{id}/store`) and agent conversations (`?kind=agent`) of another project's
+sample are 404s like every other sample endpoint, and `/api/runs?adapter=|task=|model=` stays inside the
+projects the caller can open (`tests/test_isolation.py`, and the second project in `smoke_stack.py`); the
+smoke and browser checks find the four fixtures in one project.
+
+A completeness pass then went through both specs' Contract and Acceptance lists and added tests where a clause
+had none: on the rollback fixture, the `orbit.roster` panel, Orbit's output agent as `is_answer`, every Orbit
+agent's own conversation (also through `?kind=agent&agent=`; in `l0`, where the auditor plays PM's seat, PM
+has none) and the orbit_audit metrics; the stored adapter versions; `limit.used` for every limit type; the
+`model_roles` and `run_id` facets; approving a request under another slug or with a quota, and approving it
+after its repo was linked to another project (422, the request stays pending); `COSMOS_ACCESS_CHECK_MINUTES`
+outside 1 to 1440; and the migration on a database holding the parsed mockrun and rollback fixtures with a
+comment, an upload token and three users. That database goes down to 0004 and up again: 0006's downgrade
+deletes only the agents' conversations, every row is in the first project after the upgrade, the roles move
+both ways, and a reindex brings the conversations back. `smoke_stack.py` now checks the orbit_audit metrics
+and each Orbit agent's conversation, and `browser_check.cjs` opens a v1 `/samples/<id>#msg-3` link cold. One
+bug turned up: Inspect lets a model role name several models (`model_roles: {role: [config, ...]}`), and an
+eval that did lost every sample to a warning (`'list' object has no attribute 'model'`). Such a role now lists
+its models in `facets.model_roles` and `models.roles`.
+
+## v2: Projects
+
+[`docs/specs/01-projects.md`](specs/01-projects.md), checked on 2026-10-29 (contract in SPEC.md, "v2:
+Projects"). No Docker this time: a throwaway Postgres 16 cluster, `cosmos migrate`, `cosmos serve` and
+`cosmos worker` on the host with `COSMOS_DEV_LOGIN=true`, the fixtures uploaded with the CLI into the first
+project (`default`, made by migration 0005), then both scripts.
+
+| Step | Result |
+| --- | --- |
+| `ruff check .` / `ruff format --check src tests scripts` | clean |
+| `uv run pytest -q` | **341 passed** (the isolation matrix in `tests/test_isolation.py` among them) |
+| `web`: `lint`, `test`, `build` | all pass; **78 vitest tests** (10 files); `index` 324.1 kB (99.8 kB gzip), CSS 49.2 + 11.4 kB |
+| `scripts/smoke_stack.py` | **705 checks, 0 failed** |
+| `scripts/browser_check.cjs` | **85 page loads** + click-throughs, **0 console errors, 0 failed API calls** |
+
+New checks. `smoke_stack.py` creates a second project and uploads the rollback fixture into it with an upload
+token bound to it, as a member of that project only. A viewer of the first project and a full token bound to
+the first project (a site admin's) then get a 404 for the run, its files, the sample, messages, events,
+timelines, diff, its comments (by run, sample and target), the project and its members, and every list with
+`?project=` set to it; pinning it, commenting on it or editing its comment is a 404 too; their runs, PRs,
+commits, interventions and search hits are all the first project's; the interventions totals of the projects
+add up to the site admin's. Then: a bound token cannot upload to another project (422) and an unbound upload
+with several projects asks for `--project` (422); invites (someone who has signed in joins at once and loses
+the project at once when removed; an invite for a new login waits); member roles and settings need a project
+admin; a repo links to one project only; `quota_bytes: 1` makes the next upload a 507; a project request is
+listed for its requester and the site admins, declined with a note, requested again, approved (the requester
+becomes its admin) and cannot be approved twice; deleting the project hides it and its run from everyone.
+`browser_check.cjs` adds an empty project `browser-check` (and leaves it, so the switcher has a choice), visits
+the project list, both projects, the four settings tabs, `/projects/new`, `/admin/projects` and an unknown
+project, opens the switcher at 1280 and 390 (it lists both projects, marks the current one, fits the screen,
+closes when a project is picked, and switches both ways), and checks that no projects page scrolls sideways on
+a phone. A link from before projects, `/?pr=22`, opens the runs of the current project.
 
 ## v1.1
 
@@ -319,6 +415,34 @@ now starts with its literal and is searched separately (0.16 s for the mockrun's
 - When GitHub is unreachable, the hourly repo-access re-check lets the request through (and retries later).
 - The run page of an unfinished (or stalled) upload links every announced file, and "Open report" its first
   `.html`, before they have arrived; a file not received yet opens as a 404 `file was never uploaded`.
+- Projects (v2): requesters learn of an approval or a decline only in the app (`/projects/new`, and the home
+  page, which shows a new decision once even to someone it would otherwise send straight into their only
+  project); the e-mail or bell notifications of specs 05 and 08 do not exist yet. Site admins get the header
+  count and, if set, `COSMOS_ADMIN_WEBHOOK_URL`.
+- Projects (v2): each stale access check asks GitHub about every repo linked on the server, one request per
+  distinct repo, inside the user's request (one request per user at a time does it). That is fine for a few
+  projects; the GitHub App of spec 02 replaces `repo_access` with installation lookups.
+- Projects (v2): blobs are shared across projects by sha256, so someone who knows the exact hash of another
+  project's file can confirm the server holds it and read it through a run of their own (SPEC.md "Shared
+  blobs"). Full hashes are not shown anywhere.
+- Projects (v2): a repo-based membership is re-checked on the user's next request after
+  `COSMOS_ACCESS_CHECK_MINUTES`, so someone who stops using cosmos keeps their `repo` member row (and shows
+  in the members list) until they come back; their access is still checked before anything is served.
+- Projects (v2): dev-login users have no GitHub token, so a dev-login instance trusts them for repo access
+  (linking a repo or requesting a project with repos skips the GitHub check). Dev login stays local only.
+- Projects (v2): the files an upload announces count against its project's quota from the announce on, so an
+  unfinished upload holds its share until it finishes or is removed as abandoned (`COSMOS_STALE_UPLOAD_HOURS`).
+  Two uploads announced at the same moment can both pass the announce check; their blob PUTs then see the
+  combined total and answer 507 if it is over.
+- Inspect ingest (v2): search leaves the agents' own conversations out (they repeat what each agent was sent,
+  so every post would match once per reader); an agent's conversation is found through its transcript.
+- Inspect ingest (v2): this repository pins `inspect_ai` 0.3.263, while `inspect_swarm` needs 0.3.283 or
+  newer. The pinned version reads the committed swarm log (written by 0.3.286), but regenerating it with
+  `scripts/make_swarm_log.py` needs a separate environment, and only the weekly `compat.yml` job parses logs
+  with the latest releases.
+- Inspect ingest (v2): a project's `settings.grid` groups the run page grid by `scenario`, `condition`, `task`
+  or `model` only; other facets (solver, tags, task args) are not grid keys, and the runs list still counts
+  scenarios and conditions.
 
 ## How to repeat
 
@@ -337,6 +461,8 @@ TOKEN=$(curl -b /tmp/cj -s -X POST -H 'content-type: application/json' \
   -d '{"name":"laptop","scope":"full"}' http://localhost:8000/api/tokens | python3 -c 'import json,sys;print(json.load(sys.stdin)["token"])')
 uv run cosmos upload tests/fixtures/mockrun --pr 22 --sha 20c9798 --url http://localhost:8000 --token "$TOKEN"
 uv run cosmos upload tests/fixtures/rollback --pr 21 --sha 6560a1f --url http://localhost:8000 --token "$TOKEN"
+# (on a stack with more than one project, add --project default to both uploads)
+# smoke_stack.py uploads the inspect and swarm fixtures into the same project when they are missing
 uv run python scripts/smoke_stack.py --url http://localhost:8000
 
 # 5: browser check (screenshots into ./screens)

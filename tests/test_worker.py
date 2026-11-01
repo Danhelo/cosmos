@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from inspect_ai.log import read_eval_log, write_eval_log
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 from typer.testing import CliRunner
@@ -16,10 +17,12 @@ from typer.testing import CliRunner
 from cosmos import cli
 from cosmos.auth import utcnow
 from cosmos.config import Settings
-from cosmos.models import Blob, Job, Message, Run, RunFile, Sample
+from cosmos.ingest import parse
+from cosmos.models import Blob, Job, Message, Project, Run, RunFile, Sample, User
 from cosmos.worker import compact, reindex, run_worker
 
 ROLLBACK = Path(__file__).parent / "fixtures" / "rollback"
+SWARM_LOG = next((Path(__file__).parent / "fixtures" / "swarm").glob("*.eval"))
 
 
 def run_row(db: Session, slug: str) -> Run:
@@ -82,6 +85,43 @@ def test_unparseable_logs_fail_the_run_but_keep_the_upload(
     assert all(key and (settings.blob_dir / key).is_file() for key in stored)
     body = uploader_client.get(f"/api/runs/{slug}").json()
     assert body["status"] == "failed" and "could be parsed" in body["error"]
+
+
+def test_unparseable_json_logs_fail_the_run_too(
+    uploader_client: TestClient, upload_run, settings: Settings, db, tmp_path: Path
+):
+    run_dir = tmp_path / "logs"
+    run_dir.mkdir()
+    (run_dir / "broken.json").write_text('{"version": 2, "status": "success", "eval": {"task": "x", ')
+    (run_dir / "results.json").write_text(json.dumps({"note": "not a log"}))
+    slug = upload_run(uploader_client, run_dir, {})
+    run_worker(settings, once=True)
+    run = run_row(db, slug)
+    assert run.status == "failed"
+    assert "none of the 1 log file(s) could be parsed" in run.error and "broken.json" in run.error
+
+
+def test_failed_reindex_of_a_json_log_run_keeps_its_samples(
+    uploader_client: TestClient, upload_run, settings: Settings, db, tmp_path: Path, monkeypatch
+):
+    log = tmp_path / "swarm.json"
+    write_eval_log(read_eval_log(str(SWARM_LOG)), str(log), format="json")
+    slug = upload_run(uploader_client, log, {})
+    run_worker(settings, once=True)
+    run = run_row(db, slug)
+    assert run.status == "ready" and run.summary["samples"] == 2
+    ids = set(db.scalars(select(Sample.id).where(Sample.run_id == run.id)))
+
+    def unreadable(*args, **kwargs):
+        raise ValueError("a format this cosmos cannot read")
+
+    monkeypatch.setattr(parse, "read_eval_log", unreadable)
+    assert reindex(settings, slug=slug) == 1
+    run_worker(settings, once=True)
+    run = run_row(db, slug)
+    assert run.status == "ready" and run.error is None
+    assert "none of the 1 log file(s) could be parsed" in run.summary["reindex_error"]
+    assert set(db.scalars(select(Sample.id).where(Sample.run_id == run.id))) == ids
 
 
 def test_one_bad_log_is_a_warning(
@@ -210,7 +250,14 @@ def test_compaction_and_reparse_on_open(uploader_client: TestClient, upload_run,
     )
     assert compacted == {"l0": True, "l1": False, "plain": True}
     restored = db.scalar(select(func.count()).select_from(Message).where(Message.sample_fk == sample.id))
-    assert restored == l1_messages == sum(b["messages"] for b in detail["branches"])
+    assert restored == l1_messages
+    # Branch counts are transcripts only; the agents' own conversations come back too.
+    transcript = db.scalar(
+        select(func.count())
+        .select_from(Message)
+        .where(Message.sample_fk == sample.id, Message.kind != "agent")
+    )
+    assert 0 < transcript == sum(b["messages"] for b in detail["branches"]) < restored
 
 
 def test_messages_endpoint_reparses_too(uploader_client: TestClient, upload_run, settings: Settings, db):
@@ -285,8 +332,24 @@ def test_cli_server_commands(uploader_client, upload_run, settings: Settings, db
     assert result.exit_code == 0 and "compacted 0 run" in result.output
 
     result = runner.invoke(cli.app, ["create-admin", "root"])
-    assert result.exit_code == 0, result.output
+    assert result.exit_code == 0 and "root is a site admin" in result.output, result.output
     assert db.scalar(select(func.count()).select_from(Run)) == 1
+    assert db.scalar(select(User.role).where(User.login == "root")) == "site_admin"
+
+    result = runner.invoke(
+        cli.app, ["create-project", "lab", "--name", "Lab", "--repo", "org/lab", "--repo", "org/lab"]
+    )
+    assert result.exit_code == 0 and "http://testserver/p/lab" in result.output, result.output
+    lab = db.scalar(select(Project).where(Project.slug == "lab"))
+    assert lab.name == "Lab" and [r.full_name for r in lab.repos] == ["org/lab"]
+    for args, said in (
+        (["create-project", "lab"], "taken"),
+        (["create-project", "admin"], "reserved"),
+        (["create-project", "lab2", "--repo", "org/lab"], "already linked to project lab"),
+        (["create-project", "lab3", "--repo", "nope"], "not a GitHub repository"),
+    ):
+        result = runner.invoke(cli.app, args)
+        assert result.exit_code == 1 and said in result.output, result.output
 
 
 def test_cli_backup(uploader_client, upload_run, settings: Settings, monkeypatch, tmp_path: Path):

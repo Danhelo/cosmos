@@ -2,17 +2,19 @@ from __future__ import annotations
 
 from datetime import timedelta
 
+import pytest
 from alembic.autogenerate import compare_metadata
 from alembic.migration import MigrationContext
-from sqlalchemy import Engine, select, text, update
+from sqlalchemy import Engine, create_engine, make_url, select, text, update
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
-from cosmos import jobs
+from cosmos import jobs, migrations
 from cosmos.models import Base, Job, Run
 
 
 def make_run(db: Session, slug: str) -> Run:
-    run = Run(slug=slug, name=slug, status="queued", manifest={})
+    run = Run(slug=slug, name=slug, status="queued", manifest={}, project_id=1)
     db.add(run)
     db.commit()
     return run
@@ -128,3 +130,42 @@ def test_requeue_stale_gives_up_on_a_job_that_keeps_killing_its_worker(db: Sessi
     assert queued.status == "failed" and "worker died while processing this job (3 attempts)" in queued.error
     assert ready.status == "ready" and "worker died" in ready.summary["reindex_error"]
     assert ready.summary["samples"] == 3
+
+
+def test_ingest_adapters_migration_round_trip(engine: Engine, pg_url: str):
+    """0006 adds the adapter columns and the `agent` message kind, and its downgrade takes both away."""
+    name = "cosmos_migration_0006"
+    admin = engine.execution_options(isolation_level="AUTOCOMMIT")
+    try:
+        with admin.connect() as conn:
+            conn.execute(text(f"DROP DATABASE IF EXISTS {name}"))
+            conn.execute(text(f"CREATE DATABASE {name}"))
+    except DBAPIError as exc:  # a COSMOS_TEST_DATABASE_URL role without CREATEDB
+        pytest.skip(f"cannot create a scratch database: {type(exc.orig).__name__}")
+    url = make_url(pg_url).set(database=name).render_as_string(hide_password=False)
+    scratch = create_engine(url)
+
+    def state() -> tuple[set[str], list[str]]:
+        with scratch.connect() as conn:
+            columns = set(
+                conn.execute(
+                    text("SELECT column_name FROM information_schema.columns WHERE table_name = 'samples'")
+                ).scalars()
+            )
+            kinds = list(conn.execute(text("SELECT unnest(enum_range(NULL::message_kind))::text")).scalars())
+        return columns, kinds
+
+    added = {"adapters", "facets", "panels", "metrics", "limit_hit", "store_keys"}
+    try:
+        migrations.upgrade(url)
+        columns, kinds = state()
+        assert added <= columns and kinds == ["chat", "channel", "agent"]
+        migrations.downgrade(url, "-1")
+        columns, kinds = state()
+        assert not added & columns and kinds == ["chat", "channel"]
+        migrations.upgrade(url)
+        assert state()[1] == ["chat", "channel", "agent"]
+    finally:
+        scratch.dispose()
+        with admin.connect() as conn:
+            conn.execute(text(f"DROP DATABASE IF EXISTS {name}"))
