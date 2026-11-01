@@ -1,22 +1,40 @@
-import { useCallback, useMemo, useState } from "react";
-import { Link, Navigate, Outlet, Route, Routes, useLocation, useParams } from "react-router-dom";
+import { lazy, Suspense, useCallback, useMemo, useState } from "react";
+import { Navigate, Outlet, Route, Routes, useLocation, useParams } from "react-router-dom";
 import { api, type Me } from "./api";
 import { Layout } from "./components/Layout";
-import { Empty, Loading } from "./components/States";
+import { AccountShell, AdminSectionOrPage, AdminShell } from "./components/Shells";
+import { Loading } from "./components/States";
+import { ButtonLink, EmptyState } from "./components/ui";
 import { MeContext, ProjectContext, ReloadMeContext, useAsync, useCurrentProject, useDocumentTitle, useEnterProject, useMe } from "./hooks";
 import { loadLastProject, pickProject, projectFromPath, projectPath, roleIn, saveLastProject } from "./lib/projects";
-import { AdminPage } from "./pages/AdminPage";
+import { AdminFeedbackPage } from "./pages/AdminFeedbackPage";
+import { AdminPage, AdminUsersPage } from "./pages/AdminPage";
 import { AdminProjectsPage } from "./pages/AdminProjectsPage";
+import { ConnectAgentPage } from "./pages/ConnectAgentPage";
+import { ConnectedAppsPage } from "./pages/ConnectedAppsPage";
+import { ConsentPage } from "./pages/ConsentPage";
+import { GitHubSetupPage } from "./pages/GitHubSetupPage";
+import { HighlightsPage } from "./pages/HighlightsPage";
 import { HomePage } from "./pages/HomePage";
+import { InboxPage } from "./pages/InboxPage";
 import { InterventionsPage } from "./pages/InterventionsPage";
+import { MyFeedbackPage } from "./pages/MyFeedbackPage";
 import { NotFound } from "./pages/NotFound";
+import { NotificationSettingsPage } from "./pages/NotificationSettingsPage";
 import { ProjectSettingsPage } from "./pages/ProjectSettingsPage";
 import { RequestProjectPage } from "./pages/RequestProjectPage";
+import { RunComparePage } from "./pages/RunComparePage";
 import { RunPage } from "./pages/RunPage";
 import { RunsPage } from "./pages/RunsPage";
 import { SamplePage } from "./pages/SamplePage";
 import { SearchPage } from "./pages/SearchPage";
+import { AdminServerPage, SetupPage } from "./pages/SetupPage";
 import { TokensPage } from "./pages/TokensPage";
+import { TranscriptComparePage } from "./pages/TranscriptComparePage";
+
+/** The kit's gallery (`/dev/kit`): only dev and mock builds have the route, so production bundles carry none of it. */
+const DevKitPage =
+  import.meta.env.DEV || import.meta.env.VITE_MOCK === "1" ? lazy(() => import("./pages/DevKitPage").then((m) => ({ default: m.DevKitPage }))) : null;
 
 /** `/p/:project/*`: only for projects the caller can open (the API would 404 anyway). */
 function ProjectGate() {
@@ -24,25 +42,30 @@ function ProjectGate() {
   const me = useMe();
   const role = roleIn(me, project);
   useEnterProject(role ? project : undefined);
-  useDocumentTitle(me && !role ? "Project not found" : "");
   if (!me) return <div className="page"><Loading rows={6} /></div>;
-  if (!role) {
-    return (
-      <div className="page page-narrow">
-        <Empty title="Project not found.">
-          <p>It does not exist, or you are not a member. A project admin can invite you.</p>
-          <p>
-            <Link to="/">See your projects</Link>
-          </p>
-        </Empty>
-      </div>
-    );
-  }
+  if (!role) return <ProjectNotFound />;
   return <Outlet />;
 }
 
-/** `/interventions` and `/search` without a project: the current project's page, same query. */
-function ToCurrentProject({ page }: { page: "interventions" | "search" }) {
+/** Titled here, not in the gate: the gate's effect runs after its page's (a parent's effects run after its
+ * children's), so a title set by the gate would replace the page's own after every navigation into a project. */
+function ProjectNotFound() {
+  useDocumentTitle("Project not found");
+  return (
+    <div className="page page-reading">
+      <EmptyState variant="page" icon="search" heading="h1" title="Project not found." action={
+          <ButtonLink to="/" size="sm">
+            Back to your projects
+          </ButtonLink>
+        }>
+        It does not exist, or you are not a member. A project admin can invite you.
+      </EmptyState>
+    </div>
+  );
+}
+
+/** `/interventions`, `/search` and `/highlights` without a project: the current project's page, same query. */
+function ToCurrentProject({ page }: { page: "interventions" | "search" | "highlights" }) {
   const me = useMe();
   const location = useLocation();
   const { slug } = useCurrentProject();
@@ -51,7 +74,14 @@ function ToCurrentProject({ page }: { page: "interventions" | "search" }) {
   return <Navigate to={projectPath(slug, `/${page}${location.search}`)} replace />;
 }
 
+/** `/setup` stands alone: it works before anyone can sign in, so it never asks for `/api/me` (whose 401
+ * would send the browser to the sign-in it is setting up). */
 export function App() {
+  const { pathname } = useLocation();
+  return pathname === "/setup" ? <SetupPage /> : <SignedInApp />;
+}
+
+function SignedInApp() {
   const initial = useAsync(() => api.me(), []);
   const [fresh, setFresh] = useState<Me>();
   const me = fresh ?? initial.data;
@@ -76,17 +106,56 @@ export function App() {
                 <Route index element={<RunsPage />} />
                 <Route path="interventions" element={<InterventionsPage />} />
                 <Route path="search" element={<SearchPage />} />
+                <Route path="highlights" element={<HighlightsPage />} />
                 <Route path="settings" element={<ProjectSettingsPage />} />
                 <Route path="settings/:tab" element={<ProjectSettingsPage />} />
               </Route>
               <Route path="projects/new" element={<RequestProjectPage />} />
+              <Route
+                path="github/setup"
+                element={
+                  <AdminSectionOrPage>
+                    <GitHubSetupPage />
+                  </AdminSectionOrPage>
+                }
+              />
               <Route path="runs/:slug" element={<RunPage />} />
+              <Route path="runs/:slug/compare" element={<RunComparePage />} />
               <Route path="samples/:id" element={<SamplePage />} />
+              <Route path="compare" element={<TranscriptComparePage />} />
               <Route path="interventions" element={<ToCurrentProject page="interventions" />} />
               <Route path="search" element={<ToCurrentProject page="search" />} />
-              <Route path="settings/tokens" element={<TokensPage />} />
-              <Route path="admin" element={<AdminPage />} />
-              <Route path="admin/projects" element={<AdminProjectsPage />} />
+              <Route path="highlights" element={<ToCurrentProject page="highlights" />} />
+              <Route path="inbox" element={<InboxPage />} />
+              <Route path="settings" element={<AccountShell />}>
+                <Route index element={<Navigate to="/settings/notifications" replace />} />
+                <Route path="notifications" element={<NotificationSettingsPage />} />
+                <Route path="connected-apps" element={<ConnectedAppsPage />} />
+                <Route path="agents/connect" element={<ConnectAgentPage />} />
+                <Route path="tokens" element={<TokensPage />} />
+                <Route path="feedback" element={<MyFeedbackPage />} />
+                <Route path="*" element={<NotFound inShell />} />
+              </Route>
+              <Route path="oauth/consent" element={<ConsentPage />} />
+              <Route path="admin" element={<AdminShell />}>
+                <Route index element={<AdminPage />} />
+                <Route path="users" element={<AdminUsersPage />} />
+                <Route path="projects" element={<AdminProjectsPage />} />
+                <Route path="feedback" element={<AdminFeedbackPage />} />
+                <Route path="feedback/:id" element={<AdminFeedbackPage />} />
+                <Route path="server" element={<AdminServerPage />} />
+                <Route path="*" element={<NotFound inShell />} />
+              </Route>
+              {DevKitPage ? (
+                <Route
+                  path="dev/kit"
+                  element={
+                    <Suspense fallback={<div className="page"><Loading rows={6} /></div>}>
+                      <DevKitPage />
+                    </Suspense>
+                  }
+                />
+              ) : null}
               <Route path="*" element={<NotFound />} />
             </Route>
           </Routes>

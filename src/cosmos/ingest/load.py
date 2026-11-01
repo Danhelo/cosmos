@@ -8,6 +8,9 @@ sample comments survive a reindex; their child rows are deleted and inserted aga
 Each agent's own conversation (``kind = 'agent'``, `ParsedSample.agent_messages`) is stored on the
 sample's chat branch (`ParsedSample.chat_branch`), after that branch's chat and channel messages.
 
+Loading also computes the run's health (`cosmos.health.refresh_run_health`) from the rows it wrote and the
+parse warnings, under the project's rules.
+
 `rehydrate_sample` re-parses a compacted sample's `.eval` file and restores its message rows.
 """
 
@@ -23,6 +26,7 @@ from typing import Any
 from sqlalchemy import delete, insert, select, update
 from sqlalchemy.orm import Session
 
+from cosmos.health import refresh_run_health
 from cosmos.ingest.parse import ParsedBranch, ParsedMessage, ParsedRun, ParsedSample, parse_eval_file
 from cosmos.logfiles import read_whole
 from cosmos.models import AuditorTurn, Blob, Branch, Intervention, Message, Run, RunFile, Sample
@@ -351,6 +355,7 @@ def load_run(db: Session, run: Run, parsed: ParsedRun) -> LoadResult:
 
     run.summary = summarize(samples, warnings, parsed.findings, parsed.layout)
     db.flush()
+    refresh_run_health(db, run, warnings)
     return LoadResult(len(rows), len(messages), len(interventions), len(turns), warnings)
 
 

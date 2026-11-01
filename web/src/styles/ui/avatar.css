@@ -1,0 +1,87 @@
+/* User and project avatars, and a person's name with their avatar. A user without a picture gets a neutral
+   initial; a project gets its initial on a hue derived from its slug (never amber or violet, which mean
+   authorship: components/Projects.tsx keeps the hue out of those ranges). */
+@layer ui {
+.user-menu img,
+.avatar-fallback {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+}
+.avatar-fallback {
+  display: inline-grid;
+  place-items: center;
+  background: var(--surface-3);
+  color: var(--fg-2);
+  font-size: var(--text-11);
+  line-height: 1;
+  font-weight: 600;
+}
+
+/* a project: its initial in a rounded square on its hue (the colours are set per element in tokens.css) */
+.project-avatar {
+  --hue: 222;
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--r-6);
+  background: var(--avatar-fill);
+  color: var(--avatar-ink);
+  box-shadow: inset 0 0 0 1px var(--avatar-line);
+  font-size: var(--text-13);
+  line-height: 1;
+  font-weight: 600;
+  user-select: none;
+}
+.project-avatar-sm {
+  width: 20px;
+  height: 20px;
+  border-radius: var(--r-4);
+  font-size: var(--text-11);
+}
+.project-avatar-lg {
+  width: 40px;
+  height: 40px;
+  border-radius: var(--r-10);
+  font-size: var(--text-16);
+}
+
+.person {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-8);
+  min-width: 0;
+}
+.person img,
+.person .avatar-fallback {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+}
+
+/* the kit's Avatar sizes (20, 28 and 40) */
+.avatar-20,
+.avatar-28,
+.avatar-40 {
+  flex: none;
+  border-radius: 50%;
+}
+.avatar-20 {
+  width: 20px;
+  height: 20px;
+  font-size: var(--text-11);
+}
+.avatar-28 {
+  width: 28px;
+  height: 28px;
+  font-size: var(--text-12);
+}
+.avatar-40 {
+  width: 40px;
+  height: 40px;
+  font-size: var(--text-16);
+}
+}

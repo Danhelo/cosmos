@@ -3,20 +3,24 @@ import type { ProjectRequest, Role } from "../api";
 import { useMe } from "../hooks";
 import { formatBytes } from "../lib/format";
 import { projectPath, quotaPct, quotaTone } from "../lib/projects";
+import { cx } from "./ui/cx";
 
-const HUES = [222, 262, 158, 32, 340, 196, 12, 288];
+// Seven hues away from every hue that means something: amber (30 to 60 degrees) and violet (235 to 295) mean
+// authorship, green (100 to 170) and red (350 to 20) mean ok and danger. The hash picks one by position; its
+// start value (2) gives the mock's five projects five different hues.
+const HUES = [205, 225, 318, 330, 305, 188, 75];
 
 function hue(slug: string): number {
-  let h = 0;
+  let h = 2;
   for (const ch of slug) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
   return HUES[h % HUES.length]!;
 }
 
 /** A project's initial on a colour derived from its slug, so projects are easy to tell apart. */
-export function ProjectAvatar({ slug, name, size = "md" }: { slug: string; name?: string; size?: "sm" | "md" | "lg" }) {
+export function ProjectAvatar({ slug, name, size = "md", className }: { slug: string; name?: string; size?: "sm" | "md" | "lg"; className?: string }) {
   const letter = (name || slug).trim().charAt(0).toUpperCase() || "?";
   return (
-    <span className={`project-avatar project-avatar-${size}`} style={{ ["--hue" as string]: hue(slug) }} aria-hidden="true">
+    <span className={cx("project-avatar", `project-avatar-${size}`, className)} style={{ ["--hue" as string]: hue(slug) }} aria-hidden="true">
       {letter}
     </span>
   );
@@ -55,6 +59,18 @@ export function UsageBar({ bytes, quota, compact = false }: { bytes: number; quo
       ) : null}
       <span className="usage-label small muted">{label}</span>
     </div>
+  );
+}
+
+/** GitHub's repository glyph. */
+export function RepoIcon() {
+  return (
+    <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" className="repo-icon">
+      <path
+        fill="currentColor"
+        d="M2 2.5A2.5 2.5 0 0 1 4.5 0h8.75a.75.75 0 0 1 .75.75v12.5a.75.75 0 0 1-.75.75h-2.5a.75.75 0 0 1 0-1.5h1.75v-2h-8a1 1 0 0 0-.71 1.71.75.75 0 0 1-1.07 1.05A2.5 2.5 0 0 1 2 11.5Zm10.5-1h-8a1 1 0 0 0-1 1v6.71A2.5 2.5 0 0 1 4.5 9h8ZM5 12.25a.25.25 0 0 1 .25-.25h3.5a.25.25 0 0 1 .25.25v3.25a.25.25 0 0 1-.4.2l-1.45-1.09a.25.25 0 0 0-.3 0L5.4 15.7a.25.25 0 0 1-.4-.2Z"
+      />
+    </svg>
   );
 }
 

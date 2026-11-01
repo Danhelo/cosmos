@@ -1,0 +1,247 @@
+import { createContext, Fragment, useContext, useEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode } from "react";
+import { useNavigate } from "react-router-dom";
+import { useCurrentProject } from "../hooks";
+import { createKeyReader, isTyping, SHARED_ACTIONS, SHORTCUTS, type Action, type FocusTarget, type ShortcutGroup } from "../lib/keys";
+import { projectPath } from "../lib/projects";
+import { Dialog } from "./ui";
+
+/** The window event `openShortcutHelp` sends; the ShortcutsProvider opens the `?` overlay on it. */
+const HELP_EVENT = "cosmos:shortcut-help";
+
+/** What takes Esc before the selected range does: the kit's popovers and menus (Compare with…, ⋯, the toolbar's
+ * Options, the header's menus) and the bell's panel. */
+const ESC_OWNERS = "details.popover, details.bell, [role='menu'], [role='listbox']";
+
+/** Opens the `?` overlay from anywhere (the header's Help menu), outside the shortcuts' React tree. */
+export function openShortcutHelp(): void {
+  window.dispatchEvent(new Event(HELP_EVENT));
+}
+
+/** What a page does on each shortcut it handles. */
+export type ShortcutHandlers = Partial<Record<Action, () => void>>;
+
+interface Registry {
+  register: (handlers: MutableRefObject<ShortcutHandlers>) => () => void;
+  openHelp: () => void;
+}
+
+const ShortcutContext = createContext<Registry | null>(null);
+
+/**
+ * Handle shortcuts while the calling component is mounted (and `enabled`). The newest registration that
+ * handles a key wins, so a page's handlers override the defaults (`go.run` on a sample page opens its run).
+ * The handlers may change on every render; only the latest ones run.
+ */
+export function useShortcuts(handlers: ShortcutHandlers, enabled = true): void {
+  const registry = useContext(ShortcutContext);
+  const ref = useRef(handlers);
+  ref.current = handlers;
+  useEffect(() => {
+    if (!registry || !enabled) return;
+    return registry.register(ref);
+  }, [registry, enabled]);
+}
+
+/** Opens the `?` overlay (for a visible "keyboard shortcuts" hint). */
+export function useShortcutHelp(): () => void {
+  return useContext(ShortcutContext)?.openHelp ?? (() => undefined);
+}
+
+/** `g s` and `g i` within a run: the project's search and interventions, filtered to the run. */
+export function runShortcuts(navigate: (to: string) => void, project: string | undefined, run: string | undefined): ShortcutHandlers {
+  if (!project || !run) return {};
+  const q = `?run=${encodeURIComponent(run)}`;
+  return {
+    "go.search": () => navigate(projectPath(project, `/search${q}`)),
+    "go.interventions": () => navigate(projectPath(project, `/interventions${q}`)),
+  };
+}
+
+/** The page's own search box (`data-shortcut="search"`), else the header's. */
+function focusSearch(): boolean {
+  const box = document.querySelector<HTMLInputElement>("main [data-shortcut='search']") ?? document.querySelector<HTMLInputElement>("#global-search");
+  if (!box) return false;
+  box.focus();
+  box.select();
+  return true;
+}
+
+/**
+ * Listens for shortcuts on the whole app and shows the `?` overlay. `shared`: a share link's pages, where only
+ * reading keys work (`SHARED_ACTIONS`: nothing leads outside the link, nothing writes) and there is no
+ * Help menu with Send feedback to point to.
+ */
+export function ShortcutsProvider({ children, shared = false }: { children: ReactNode; shared?: boolean }) {
+  const navigate = useNavigate();
+  const { slug } = useCurrentProject();
+  const stack = useRef<MutableRefObject<ShortcutHandlers>[]>([]);
+  const [helpOpen, setHelpOpen] = useState(false);
+  const helpRef = useRef(helpOpen);
+  helpRef.current = helpOpen;
+  const registry = useMemo<Registry>(
+    () => ({
+      register: (handlers) => {
+        stack.current.push(handlers);
+        return () => {
+          stack.current = stack.current.filter((h) => h !== handlers);
+        };
+      },
+      openHelp: () => setHelpOpen(true),
+    }),
+    [],
+  );
+
+  const sharedRef = useRef(shared);
+  sharedRef.current = shared;
+  const defaults = useRef<ShortcutHandlers>({});
+  defaults.current = shared
+    ? { help: () => setHelpOpen((open) => !open) }
+    : {
+        help: () => setHelpOpen((open) => !open),
+        // the page's or the header's search box; where there is none (an account or admin page, a narrow
+        // header's collapsed search), the project's search page, as `g s`
+        search: () => {
+          if (!focusSearch() && slug) navigate(projectPath(slug, "/search"));
+        },
+        "go.run": () => navigate(slug ? projectPath(slug) : "/"),
+        "go.search": () => navigate(slug ? projectPath(slug, "/search") : "/"),
+        "go.interventions": () => navigate(slug ? projectPath(slug, "/interventions") : "/"),
+      };
+
+  useEffect(() => {
+    const open = () => setHelpOpen(true);
+    window.addEventListener(HELP_EVENT, open);
+    return () => window.removeEventListener(HELP_EVENT, open);
+  }, []);
+
+  useEffect(() => {
+    const read = createKeyReader();
+    const onKey = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || isTyping(event.target as FocusTarget | null)) return;
+      const action = read(event, event.timeStamp || Date.now());
+      if (!action || (sharedRef.current && !SHARED_ACTIONS.has(action))) return;
+      // Esc belongs to what has focus first: a menu or a popover (its button or its panel) closes on it, and the
+      // selected range stays. Only popovers: a disclosure (a rail block, the JSON tree) has no Esc of its own.
+      // The popover may already be closed here (its own Esc listener runs first), so `[open]` is not asked.
+      if (action === "range.clear" && (event.target as Element | null)?.closest?.(ESC_OWNERS)) return;
+      // An open dialog (the comment sheet, this overlay) owns the keyboard; `?` still closes the overlay.
+      if (document.querySelector("dialog[open]")) {
+        if (action === "help" && helpRef.current) {
+          event.preventDefault();
+          setHelpOpen(false);
+        }
+        return;
+      }
+      const own = [...stack.current].reverse().find((h) => h.current[action]);
+      const handler = own?.current[action] ?? defaults.current[action];
+      if (!handler) return;
+      event.preventDefault();
+      handler();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  return (
+    <ShortcutContext.Provider value={registry}>
+      {children}
+      <ShortcutHelp open={helpOpen} shared={shared} onClose={() => setHelpOpen(false)} />
+    </ShortcutContext.Provider>
+  );
+}
+
+const GROUPS: ShortcutGroup[] = ["Transcript", "Samples", "Go to", "Help"];
+
+/** One key, or a chord (`Shift+J`: two keys with a plus between them). */
+function Key({ name }: { name: string }) {
+  const parts = name.length > 1 && name.includes("+") ? name.split("+") : [name];
+  return (
+    <>
+      {parts.map((part, i) => (
+        <Fragment key={part}>
+          {i ? <span className="keys-plus">+</span> : null}
+          <kbd>{part}</kbd>
+        </Fragment>
+      ))}
+    </>
+  );
+}
+
+function Keys({ keys, join = "/" }: { keys: string[]; join?: "/" | "–" }) {
+  return (
+    <span className="keys">
+      {keys.map((k, i) => (
+        <Fragment key={k}>
+          {i ? <span className="keys-sep">{join}</span> : null}
+          {k.split(" ").map((part, j) => (
+            <Fragment key={part}>
+              {j ? <span className="keys-then">then</span> : null}
+              <Key name={part} />
+            </Fragment>
+          ))}
+        </Fragment>
+      ))}
+    </span>
+  );
+}
+
+/** The `?` overlay: every shortcut, grouped, and where to send feedback (members' pages: the Help menu). */
+function ShortcutHelp({ open, shared, onClose }: { open: boolean; shared: boolean; onClose: () => void }) {
+  const shown = shared ? SHORTCUTS.filter((s) => SHARED_ACTIONS.has(s.action)) : SHORTCUTS;
+  return (
+    <Dialog open={open} onClose={onClose} title="Keyboard shortcuts" icon="help" size={680} className="keys-dialog">
+      <div className="keys-body">
+        <div className="keys-groups">
+          {GROUPS.filter((group) => shown.some((s) => s.group === group)).map((group) => (
+            <section key={group} className="keys-group" aria-labelledby={`keys-${group.replace(/\W/g, "")}`}>
+              <h3 id={`keys-${group.replace(/\W/g, "")}`}>{group}</h3>
+              <dl>
+                {shown.filter((s) => s.group === group).map((s) => (
+                  <div key={s.action} className="keys-row">
+                    <dt>
+                      <Keys keys={s.keys} join={s.join} />
+                    </dt>
+                    <dd>{s.label}</dd>
+                  </div>
+                ))}
+                {group === "Transcript" ? (
+                  <div className="keys-row">
+                    <dt>
+                      <span className="keys">
+                        <kbd>Shift</kbd>
+                        <span className="keys-then">+ click</span>
+                        <kbd>#</kbd>
+                      </span>
+                    </dt>
+                    <dd>Select messages from the focused one to the clicked one, for a range link or comment</dd>
+                  </div>
+                ) : null}
+              </dl>
+            </section>
+          ))}
+        </div>
+        <ul className="small muted keys-foot">
+          <li>
+            Shortcuts are off while you type in a text box
+            {!shared ? (
+              <>
+                ; there <kbd>Ctrl</kbd> + <kbd>Enter</kbd> (<kbd>⌘</kbd> + <kbd>Enter</kbd> on a Mac) saves the comment, highlight or feedback
+              </>
+            ) : null}
+            .
+          </li>
+          {!shared ? (
+            <li>
+              In a comment, <kbd>@</kbd> lists the project&apos;s people and agents: <kbd>↑</kbd> <kbd>↓</kbd> pick one, <kbd>Enter</kbd> or <kbd>Tab</kbd> puts it in; a mentioned agent answers in the thread.
+            </li>
+          ) : null}
+          {!shared ? (
+            <li>
+              Feedback: <strong>Send feedback</strong> in the Help (?) menu (on a phone, in your avatar menu) sends a report with the page you are on.
+            </li>
+          ) : null}
+        </ul>
+      </div>
+    </Dialog>
+  );
+}

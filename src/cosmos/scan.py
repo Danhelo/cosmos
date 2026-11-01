@@ -17,20 +17,47 @@ from typing import BinaryIO
 if sys.version_info < (3, 14):  # stdlib zipfile reads zstd members from 3.14 on
     import zipfile_zstd  # noqa: F401  (patches zipfile; a dependency of the pinned inspect-ai)
 
+ESCAPES = (rb"\\[nrtbf]", rb"\\u[0-9A-Fa-f]{4}", rb"%[0-9A-Fa-f]{2}")
+"""What may end in a letter or digit and still be no word of its own: a JSON (or Python) escape such as `\\n`,
+`\\t` or `\\u2014`, and a percent-encoded byte such as `%0A`. Every log is JSON, so a key at the start of a
+line follows `\\n`, whose last character is the letter `n`."""
+
+
+def starts_word(prefix: bytes) -> bytes:
+    """`prefix` (a literal) where it starts a word: not preceded by a letter or digit, unless that letter or digit
+    ends an escape (`ESCAPES`). Python's look-behinds have a fixed width, so each case is its own, and they sit
+    after the literal (as the look-behind of the literal plus what precedes it), so the pattern still starts with
+    the literal."""
+    literal = re.escape(prefix)
+    cases = [rb"(?<![A-Za-z0-9]" + literal + rb")"]
+    cases += [rb"(?<=" + escape + literal + rb")" for escape in ESCAPES]
+    return literal + rb"(?:" + rb"|".join(cases) + rb")"
+
+
 # Every pattern starts with a literal, so each compiles to a fast prefix search (40x faster than one
-# alternation); "not preceded by an alphanumeric" checks therefore sit after the literal, not before it.
+# alternation); "starts a word" checks (`starts_word`) therefore sit after the literal, not before it.
 # Listed most specific first: when two patterns match at the same position the first names the hit.
 SECRET_PATTERNS: dict[str, bytes] = {
-    "sk-or-v1-": rb"sk-or-v1-(?<![A-Za-z0-9]sk-or-v1-)",
-    "sk-ant-": rb"sk-ant-(?<![A-Za-z0-9]sk-ant-)",
-    "sk-…": rb"sk-(?<![A-Za-z0-9]sk-)[A-Za-z0-9_-]{20,}",
+    "sk-or-v1-": starts_word(b"sk-or-v1-"),
+    "sk-ant-": starts_word(b"sk-ant-"),
+    "sk-…": starts_word(b"sk-") + rb"[A-Za-z0-9_-]{20,}",
     "AKIA…": rb"AKIA[0-9A-Z]{16}",
     "ghp_": rb"ghp_",
     "github_pat_": rb"github_pat_",
     "gho_/ghs_/ghu_/ghr_": rb"gh[osur]_[A-Za-z0-9]{30,}",
-    "hf_": rb"hf_(?<![A-Za-z0-9]hf_)[A-Za-z0-9]{30,}",
+    "hf_": starts_word(b"hf_") + rb"[A-Za-z0-9]{30,}",
     "AIza…": rb"AIza[0-9A-Za-z_-]{35}",
+    "css_": starts_word(b"css_") + rb"[a-z0-9]{8}_[a-z0-9]{32}",
     "PRIVATE KEY": rb"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----",
+    # cosmos's own OAuth tokens for MCP clients (cosmos.oauth): access `coa_`, refresh `cor_`.
+    "coa_": starts_word(b"coa_") + rb"[a-z0-9]{40}",
+    "cor_": starts_word(b"cor_") + rb"[a-z0-9]{40}",
+    # cosmos's API tokens `cos_<prefix8>_<secret32>` (auth.create_api_token) and the CI upload tokens
+    # `cos_up_<payload>.<mac>`, both base64url (github_app.oidc.UPLOAD_TOKEN_PREFIX).
+    "cos_": starts_word(b"cos_") + rb"(?:[a-z0-9]{8}_[a-z0-9]{32}|up_[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,})",
+    # agent tokens `cosa_<prefix8>_<secret32>` and webhook signing secrets `cosw_` (cosmos.agents.service).
+    "cosa_": starts_word(b"cosa_") + rb"[a-z0-9]{8}_[a-z0-9]{32}",
+    "cosw_": starts_word(b"cosw_") + rb"[a-z0-9]{40}",
 }
 _COMPILED = [(label, re.compile(pattern)) for label, pattern in SECRET_PATTERNS.items()]
 
@@ -47,11 +74,15 @@ class TooLarge(Exception):
 class Hit:
     label: str
     member: str | None = None
-    """The zip member the secret is in, when the file is a zip."""
+    """The zip member the secret is in, when the file is a zip (`MEMBER_NAME` when its name is what matches)."""
 
     def describe(self) -> str:
         where = f" (in {self.member})" if self.member else ""
         return f"pattern {self.label}{where}"
+
+
+MEMBER_NAME = "a member's name"
+"""What a hit names instead of a zip member whose name matches a pattern: the name would show the secret."""
 
 
 _KEY_WORDS = frozenset({"key", "keys", "apikey", "apikeys"})
@@ -80,6 +111,32 @@ def scan_text(data: bytes | str) -> str | None:
     return _COMPILED[min(hits)[1]][0] if hits else None
 
 
+def labels_in(data: bytes | str) -> set[str]:
+    """The labels of every secret in `data` (`scan_text` names the earliest only). A secret two patterns match
+    is named once, by the more specific one, as `scan_text` names it: `sk-ant-`, not also `sk-…`."""
+    buf = data.encode() if isinstance(data, str) else data
+    at: dict[int, int] = {}
+    for i, (_, pattern) in enumerate(_COMPILED):
+        for match in pattern.finditer(buf):
+            at.setdefault(match.start(), i)
+    return {_COMPILED[i][0] for i in at.values()}
+
+
+_REFUSAL = re.compile(r"\(pattern (?:" + "|".join(re.escape(label) for label in SECRET_PATTERNS) + r")\)")
+"""A refusal's "(pattern ghp_)", as cosmos and its bridge write it: the label alone (one of the scanner's own,
+nothing more) is no secret, though some labels match their own pattern."""
+
+
+def scan_note(text: str) -> str | None:
+    """`scan_text` for a note that may quote a refusal ("... a secret (pattern ghp_)"). The text is scanned with
+    each label taken out and again with each label turned into a space: so a secret cut in two by a label is
+    found joined up, and one right after a label is found starting a word, as it reads once stored."""
+    for masked in (_REFUSAL.sub("", text), _REFUSAL.sub(" ", text)):
+        if (label := scan_text(masked)) is not None:
+            return label
+    return None
+
+
 def scan_stream(fh: BinaryIO, *, limit: int | None = None, counted: list[int] | None = None) -> str | None:
     """Scan a binary stream in chunks. `counted[0]` accumulates bytes read; past `limit` raises TooLarge."""
     tail = b""
@@ -93,6 +150,47 @@ def scan_stream(fh: BinaryIO, *, limit: int | None = None, counted: list[int] | 
             return label
         tail = window[-OVERLAP:]
     return None
+
+
+def stream_labels(fh: BinaryIO) -> set[str]:
+    """Every pattern in a binary stream: read in chunks as `scan_stream` reads it, but to the end."""
+    found: set[str] = set()
+    tail = b""
+    while chunk := fh.read(CHUNK):
+        window = tail + chunk
+        found |= labels_in(window)
+        tail = window[-OVERLAP:]
+    return found
+
+
+def scan_all(fh: BinaryIO) -> list[Hit]:
+    """Every pattern in a seekable binary file, read as `scan_file` reads a path: a zip member by member after
+    decompression (each hit names its member), anything else as raw bytes. One `Hit` per pattern and member,
+    in reading order. Memory stays at about two chunks whatever the size, so a blob store's file object (an
+    S3 blob read by ranges) is scanned without a local copy."""
+    hits: list[Hit] = []
+    fh.seek(0)
+    if zipfile.is_zipfile(fh):
+        try:
+            _scan_zip_all(fh, hits)
+            return list(dict.fromkeys(hits))
+        except (zipfile.BadZipFile, NotImplementedError, EOFError, OSError):
+            pass  # as scan_file: not a readable zip after all, so the raw bytes too (with what it found)
+    fh.seek(0)
+    hits += [Hit(label) for label in sorted(stream_labels(fh))]
+    return list(dict.fromkeys(hits))
+
+
+def _scan_zip_all(fh: BinaryIO, hits: list[Hit]) -> None:
+    with zipfile.ZipFile(fh) as archive:
+        for info in archive.infolist():
+            if info.is_dir():
+                continue
+            named = labels_in(info.filename)
+            member = MEMBER_NAME if named else info.filename
+            hits += [Hit(label, member) for label in sorted(named)]
+            with archive.open(info) as member_fh:
+                hits += [Hit(label, member) for label in sorted(stream_labels(member_fh))]
 
 
 def zip_declared_size(path: Path) -> int:
@@ -127,7 +225,7 @@ def _scan_zip(path: Path, limit: int | None) -> Hit | None:
             if info.is_dir():
                 continue
             if label := scan_text(info.filename):
-                return Hit(label, info.filename)
+                return Hit(label, MEMBER_NAME)
             with archive.open(info) as fh:
                 if label := scan_stream(fh, limit=limit, counted=counted):
                     return Hit(label, info.filename)

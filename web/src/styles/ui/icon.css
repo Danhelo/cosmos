@@ -1,0 +1,60 @@
+/* Icons, the spinner and the brand mark. */
+@layer ui {
+.chevron {
+  flex: none;
+  color: var(--fg-muted);
+  transition: transform var(--dur) var(--ease);
+}
+
+/* the kit's Icon (components/ui/Icon.tsx): a chevron-down turns half a turn while its disclosure is open */
+.icon {
+  flex: none;
+}
+.icon-chevron-down {
+  transition: transform var(--dur) var(--ease);
+}
+details[open] > summary .icon-chevron-down,
+[aria-expanded="true"] .icon-chevron-down {
+  transform: rotate(180deg);
+}
+/* a disclosure's chevron (DisclosureIcon): right while closed, down while open; the summary that holds it
+   drops the browser's own marker, so every disclosure shows the same glyph */
+.disclosure-icon {
+  margin-right: var(--s-4);
+  color: var(--fg-muted);
+  vertical-align: -3px;
+  transition: transform var(--dur) var(--ease);
+}
+details[open] > summary > .disclosure-icon,
+[aria-expanded="true"] > .disclosure-icon {
+  transform: rotate(90deg);
+}
+summary:has(> .disclosure-icon) {
+  list-style: none;
+}
+summary:has(> .disclosure-icon)::-webkit-details-marker {
+  display: none;
+}
+
+/* busy: a ring with one accent quarter (Button's loading state) */
+.spinner {
+  display: inline-block;
+  flex: none;
+  width: 12px;
+  height: 12px;
+  border: 1.5px solid var(--border-strong);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .spinner {
+    animation-duration: 2.4s;
+  }
+}
+}

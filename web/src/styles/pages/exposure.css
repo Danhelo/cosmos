@@ -1,0 +1,116 @@
+/* Exposure tab. */
+@layer pages {
+/* the exposure view */
+.exposure-intro {
+  margin: 0;
+}
+.exposure-legend {
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-4) var(--s-16);
+  margin: 0 0 var(--s-8);
+  padding: 0;
+  color: var(--fg-2);
+}
+.exposure-legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-6);
+}
+.exp-swatch {
+  width: 12px;
+  height: 12px;
+  border-radius: var(--r-3);
+  border: 1px solid var(--border-strong);
+}
+.exposure-table th,
+.exposure-table td {
+  vertical-align: middle;
+}
+.exposure-table thead th {
+  position: static;
+}
+.exp-agent .badge {
+  margin-left: var(--s-6);
+}
+.exp-agent .chip-agent-dot {
+  margin-right: var(--s-4);
+  vertical-align: -2px;
+}
+.exp-post {
+  min-width: 240px;
+  max-width: 440px;
+  font-weight: normal;
+  background: var(--surface);
+}
+.exp-post-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-4) var(--s-8);
+}
+.exp-post-head .badge {
+  margin: 0;
+}
+.exp-post-text {
+  margin-top: var(--s-2);
+  font-size: var(--text-12);
+  color: var(--fg-2);
+  overflow-wrap: anywhere;
+}
+/* how the auditor touched a post: kit outline badges, neutral (the cells carry the authorship tint) */
+.exp-cell {
+  white-space: nowrap;
+  font-size: var(--text-12);
+}
+.exp-cell .rev {
+  margin-left: var(--s-2);
+}
+.exp-saw {
+  background: color-mix(in srgb, var(--author-as-bg) 65%, var(--surface));
+}
+.exp-rewrite {
+  background: var(--author-as-bg);
+  box-shadow: inset 3px 0 0 var(--author-as-edge);
+}
+.exp-original {
+  background: var(--surface);
+}
+.exp-sender {
+  background: var(--surface-2);
+}
+.exp-saw .exp-tag,
+.exp-rewrite .exp-tag {
+  color: var(--author-as-fg);
+  font-weight: 600;
+}
+.exp-original .exp-tag {
+  color: var(--fg-2);
+}
+.exp-sender .exp-tag {
+  color: var(--fg-muted);
+  font-style: italic;
+}
+.exp-none {
+  color: var(--fg-muted);
+  text-align: center;
+}
+.exposure-table tbody tr:hover {
+  background: none;
+}
+.exposure-table tfoot th,
+.exposure-table tfoot td {
+  border-top: 1px solid var(--border-strong);
+  border-bottom: 0;
+}
+@media (max-width: 720px) {
+  .exp-post {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    min-width: 170px;
+    max-width: 210px;
+  }
+}
+}

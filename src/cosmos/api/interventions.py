@@ -1,15 +1,18 @@
 """Intervention audit across runs, with facet counts.
 
 Each facet is counted with every filter applied except its own, so the counts show what picking
-another value of that facet would give. Only projects the caller can open are counted.
+another value of that facet would give. Only projects the caller can open are counted. `q` finds words in an
+op's reason, payload, original or replacement (the search page's event mode and saved searches).
 """
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Query
-from sqlalchemy import ColumnElement, Select, func, or_, select
+from sqlalchemy import ColumnElement, Select, Text, cast, func, or_, select
+from sqlalchemy.orm import Session
 
 from cosmos.api.deps import CallerDep, DbSession
 from cosmos.api.shapes import MAX_LIMIT, intervention_json
@@ -38,6 +41,62 @@ def _facet_key(value: Any) -> str:
     return str(value).lower() if isinstance(value, bool) else str(value)
 
 
+@dataclass(frozen=True)
+class AuditFilters:
+    """The filters of `/api/interventions` (saved searches in event mode store the same)."""
+
+    run: str | None = None
+    pr: int | None = None
+    sha: str | None = None
+    scenario: str | None = None
+    condition: str | None = None
+    op: str | None = None
+    outcome: str | None = None
+    actor: str | None = None
+    off_seat: bool | None = None
+    include_replayed: bool = False
+    q: str | None = None
+
+
+def audit_clauses(
+    project_ids: list[int], filters: AuditFilters
+) -> tuple[list[ColumnElement[bool]], dict[str, ColumnElement[bool]]]:
+    """(the filters that are not facets, {facet: its filter}) over interventions joined as `_joined` does."""
+    common: list[ColumnElement[bool]] = [Run.project_id.in_(project_ids)]
+    if not filters.include_replayed:
+        common.append(Intervention.replayed.is_(False))
+    if filters.run:
+        common.append(Run.slug == filters.run)
+    if filters.pr is not None:
+        common.append(or_(Commit.pr == filters.pr, Run.manifest["pr"].astext == str(filters.pr)))
+    if filters.sha and filters.sha.strip():
+        common.append(Commit.sha.startswith(filters.sha.strip().lower()))
+    if filters.scenario:
+        common.append(Sample.scenario == filters.scenario)
+    if filters.condition:
+        common.append(Sample.condition == filters.condition)
+    if filters.q and filters.q.strip():
+        words = "%" + filters.q.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+        common.append(
+            or_(
+                Intervention.reason.ilike(words),
+                cast(Intervention.payload, Text).ilike(words),
+                cast(Intervention.original, Text).ilike(words),
+                cast(Intervention.replacement, Text).ilike(words),
+            )
+        )
+    chosen = {name: getattr(filters, name) for name in FACETS}
+    facet_filters = {name: FACETS[name] == value for name, value in chosen.items() if value not in (None, "")}
+    return common, facet_filters
+
+
+def count_interventions(db: Session, project_ids: list[int], filters: AuditFilters) -> int:
+    common, facet_filters = audit_clauses(project_ids, filters)
+    return (
+        db.scalar(_joined(select(func.count(Intervention.id))).where(*common, *facet_filters.values())) or 0
+    )
+
+
 @router.get("/api/interventions")
 def list_interventions(
     caller: CallerDep,
@@ -53,31 +112,21 @@ def list_interventions(
     actor: str | None = None,
     off_seat: bool | None = None,
     include_replayed: bool = False,
+    q: str | None = None,
     limit: Annotated[int, Query(ge=1, le=MAX_LIMIT)] = 100,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> dict:
-    common: list[ColumnElement[bool]] = [Run.project_id.in_(caller.scope(project))]
-    if not include_replayed:
-        common.append(Intervention.replayed.is_(False))
-    if run:
-        common.append(Run.slug == run)
-    if pr is not None:
-        common.append(or_(Commit.pr == pr, Run.manifest["pr"].astext == str(pr)))
-    if sha and sha.strip():
-        common.append(Commit.sha.startswith(sha.strip().lower()))
-    if scenario:
-        common.append(Sample.scenario == scenario)
-    if condition:
-        common.append(Sample.condition == condition)
-    chosen = {"op": op, "outcome": outcome, "actor": actor, "off_seat": off_seat}
-    facet_filters = {name: FACETS[name] == value for name, value in chosen.items() if value not in (None, "")}
-
+    filters = AuditFilters(
+        run, pr, sha, scenario, condition, op, outcome, actor, off_seat, include_replayed, q
+    )
+    common, facet_filters = audit_clauses(caller.scope(project), filters)
     where = [*common, *facet_filters.values()]
     rows_query = _joined(
         select(
             Intervention,
             Run.project_id,
             Run.slug,
+            Run.name,
             Sample.id,
             Sample.scenario,
             Sample.condition,
@@ -106,13 +155,14 @@ def list_interventions(
             **intervention_json(record),
             "project": caller.slug(project_id),
             "run_slug": slug,
+            "run_name": run_name,
             "sample_id": sample_id,
             "scenario": sample_scenario,
             "condition": sample_condition,
             "epoch": epoch,
             "seat": seat,
         }
-        for record, project_id, slug, sample_id, sample_scenario, sample_condition, epoch, seat in rows
+        for record, project_id, slug, run_name, sample_id, sample_scenario, sample_condition, epoch, seat in rows
     ]
 
     facets: dict[str, dict[str, int]] = {}

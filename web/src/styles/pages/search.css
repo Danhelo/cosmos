@@ -1,0 +1,128 @@
+/* Search: the query box, the hits (identical text folded into "Same text in N samples"), and what the search
+   and Interventions pages share: "Save search", the run combobox and "Saved as". */
+@layer pages {
+/* ------------------------------------------------------------------ the query */
+
+.search-box {
+  display: flex;
+  align-items: center;
+  gap: var(--s-8);
+  margin-bottom: var(--s-12);
+  min-width: 0;
+}
+.search-box input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: var(--h-lg);
+  font-size: var(--text-14);
+}
+.search-filters .filter-bar-row select {
+  max-width: 200px;
+}
+.search-more {
+  margin: 0 0 var(--s-8);
+}
+
+/* ------------------------------------------------------------------ hits */
+
+.search-results {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-8);
+}
+.search-hit {
+  padding: var(--s-8) var(--s-12);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-6);
+}
+.hit-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-4) var(--s-12);
+}
+.hit-where {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.hit-run {
+  font-weight: 600;
+}
+.hit-slug {
+  margin-left: auto;
+}
+.hit-text {
+  margin: var(--s-4) 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: var(--text-13);
+  line-height: var(--lh-13);
+}
+.hit-same {
+  margin-top: var(--s-6);
+}
+.hit-same > summary {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-4);
+  min-height: 24px;
+  color: var(--accent-fg);
+  cursor: pointer;
+  list-style: none;
+}
+.hit-same > summary::-webkit-details-marker {
+  display: none;
+}
+.hit-same[open] > summary .disclosure-icon {
+  transform: rotate(90deg);
+}
+.hit-same-list {
+  list-style: none;
+  margin: var(--s-4) 0 0;
+  padding: 0 0 0 var(--s-20);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-4);
+}
+@media (hover: none) {
+  .hit-same > summary {
+    min-height: var(--h-touch-sm);
+  }
+}
+@media (max-width: 720px) {
+  .hit-slug {
+    margin-left: 0;
+  }
+}
+
+/* ------------------------------------------------------------------ shared with Interventions */
+
+.saved-as {
+  color: var(--ok-fg);
+}
+.save-search-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-12);
+  width: min(320px, calc(100vw - var(--s-32)));
+}
+.save-search-form .form-actions {
+  margin-top: 0;
+}
+.save-search-note {
+  margin: 0;
+}
+.run-combobox {
+  width: 200px;
+  max-width: 100%;
+}
+@media (max-width: 720px) {
+  .run-combobox {
+    width: 100%;
+  }
+}
+}

@@ -1,0 +1,54 @@
+/* Inbox and notification settings. The inbox's sections (Mentions & replies, Runs & regressions, Feedback,
+   Admin) hold the bell's rows (`.note-row`, shell.css) on a panel. */
+@layer pages {
+.inbox-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-8) var(--s-12);
+  margin-bottom: var(--s-16);
+}
+.inbox-filters select {
+  width: auto;
+  max-width: 240px;
+}
+.inbox-group {
+  margin-bottom: var(--s-20);
+}
+.inbox-group-title {
+  display: flex;
+  align-items: center;
+  gap: var(--s-8);
+  margin: 0 0 var(--s-8);
+  font-size: var(--text-14);
+  line-height: var(--lh-14);
+  font-weight: 600;
+}
+.inbox-group-count {
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+.note-list-page {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-6);
+  padding: var(--s-4);
+}
+.note-list-page .note-row {
+  padding: var(--s-8) var(--s-12);
+}
+.note-list-page .note-excerpt {
+  -webkit-line-clamp: 4;
+  line-clamp: 4;
+}
+.prefs-table th[scope="row"] {
+  font-weight: 400;
+  white-space: normal;
+}
+.prefs-label {
+  font-weight: 600;
+}
+.prefs-table td.num {
+  width: 110px;
+}
+}

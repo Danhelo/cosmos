@@ -1,0 +1,708 @@
+/* Transcript: the toolbar, the agent chips, the branch strip, messages, events, ranges. */
+@layer pages {
+/* ------------------------------------------------------------------ the toolbar */
+
+/* Branch, View (Channel posts | Model chat | One agent), the auditor toggles and the keys hint, on one line that
+   stays under the top bar while the transcript scrolls (on phones too: one compact row, the toggles a menu). A
+   transcript with none of these controls has its message count there instead. */
+.transcript-toolbar {
+  position: sticky;
+  top: var(--reading-top);
+  z-index: calc(var(--z-topbar) - 1);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-8) var(--s-16);
+  margin: 0 0 var(--s-8);
+  padding: var(--s-6) 0;
+  background: var(--bg);
+  border-bottom: 1px solid var(--border);
+  font-size: var(--text-12);
+  line-height: var(--lh-12);
+}
+.toolbar-branch,
+.agent-picker {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-6);
+  min-width: 0;
+}
+.toolbar-branch select {
+  max-width: 220px;
+  height: var(--h-sm);
+  padding-top: 0;
+  padding-bottom: 0;
+  font-size: var(--text-12);
+}
+@media (hover: none) {
+  .toolbar-branch select {
+    height: var(--h-touch-sm);
+  }
+}
+.transcript-toolbar .field-label {
+  margin: 0;
+  color: var(--fg-muted);
+}
+.toolbar-toggles {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-4) var(--s-12);
+  color: var(--fg-2);
+}
+.toolbar-toggles .check,
+.toolbar-options-body .check {
+  font-size: var(--text-12);
+}
+.toolbar-options-panel {
+  width: auto;
+  min-width: 200px;
+}
+.toolbar-options-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-8);
+  padding: var(--s-4);
+}
+.keys-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-6);
+  margin-left: auto;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: var(--fg-muted);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.keys-hint:hover {
+  color: var(--fg);
+}
+.toolbar-count {
+  min-width: 0;
+  color: var(--fg-muted);
+}
+.transcript-toolbar-plain {
+  min-height: var(--h-md);
+}
+@media (max-width: 1100px) {
+  .keys-hint {
+    display: none;
+  }
+}
+@media (max-width: 720px) {
+  .transcript-toolbar {
+    gap: var(--s-6) var(--s-8);
+    padding: var(--s-6) 0;
+  }
+  /* nothing to keep at hand: it scrolls away */
+  .transcript-toolbar-plain {
+    position: static;
+    min-height: 0;
+    padding-top: 0;
+  }
+  .toolbar-branch select {
+    max-width: 120px;
+  }
+}
+
+/* the One agent view's agents: a chip each (its status dot, the answer's star), a select above seven */
+.agent-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-6);
+  margin: 0 0 var(--s-8);
+}
+.agent-chips > .field-label {
+  margin: 0 var(--s-2) 0 0;
+  font-size: var(--text-12);
+  color: var(--fg-muted);
+}
+.agent-chips .agent-pill .filter-chip-label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-6);
+}
+.agent-chips .agent-pill .status-dot {
+  margin: 0;
+}
+.answer-mark {
+  color: var(--fg-2);
+  font-size: var(--text-12);
+  line-height: 1;
+}
+/* ------------------------------------------------------------------ the branch strip */
+
+.branch-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-4) var(--s-12);
+  margin: 0 0 var(--s-8);
+  font-size: var(--text-12);
+  line-height: var(--lh-12);
+  color: var(--fg-2);
+}
+.branch-fork {
+  min-width: 0;
+}
+.branch-child {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-4);
+}
+.branch-counts {
+  color: var(--fg-muted);
+}
+.branch-strip .link-button {
+  font-size: var(--text-12);
+}
+.range-badge {
+  background: var(--accent-soft);
+  color: var(--accent-fg);
+}
+@media (max-width: 720px) {
+  /* one line: the branch's status, where it forked (cut), why it ended and Share branch; the counts are in the
+     Details tab's Branch block (the sample's ops in the outcome strip), the child branches in the branch menu */
+  .branch-fork {
+    flex: 1 1 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .branch-strip > .push,
+  .branch-counts,
+  .branch-child {
+    display: none;
+  }
+}
+
+/* ------------------------------------------------------------------ the list */
+
+.vlist {
+  position: relative;
+  width: 100%;
+}
+.vrow {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  padding-bottom: var(--s-6);
+  scroll-margin-top: calc(var(--reading-top) + var(--toolbar-h) + var(--s-16));
+}
+
+/* ------------------------------------------------------------------ messages */
+
+/* a card with a 3px rail in its author's colour and a hairline; the meta row is one 12px line: the index, who
+   wrote it, where it went, its Orbit revision at the right, then the actions (quiet in the muted text colour,
+   never hidden or faded: phones have no hover) */
+.msg {
+  position: relative;
+  min-width: 0;
+  padding: var(--s-6) var(--s-12) var(--s-8);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--author-agent-edge);
+  border-radius: var(--r-6);
+}
+.msg-amber {
+  border-left-color: var(--author-as-edge);
+  background: color-mix(in srgb, var(--author-as-bg) 45%, var(--surface));
+}
+.msg-violet {
+  border-left-color: var(--author-auditor-edge);
+  background: color-mix(in srgb, var(--author-auditor-bg) 45%, var(--surface));
+}
+.msg-muted {
+  border-left-color: var(--author-harness-edge);
+  background: var(--author-harness-bg);
+}
+.msg-highlight {
+  box-shadow: 0 0 0 2px var(--focus);
+  animation: flash 1.6s ease-out 1;
+}
+@keyframes flash {
+  from {
+    box-shadow: 0 0 0 6px color-mix(in srgb, var(--focus) 45%, transparent);
+  }
+}
+.msg-head {
+  display: flex;
+  align-items: center;
+  gap: var(--s-8);
+  min-height: 22px;
+  font-size: var(--text-12);
+  line-height: var(--lh-12);
+}
+.msg-head .author,
+.msg-head .rev,
+.msg-head .msg-seq {
+  flex: none;
+}
+.msg-head .author {
+  height: 18px;
+  padding: 0 var(--s-6);
+  font-size: var(--text-12);
+}
+.msg-seq {
+  min-width: 24px;
+  color: var(--fg-muted);
+  font-size: var(--text-11);
+  font-variant-numeric: tabular-nums;
+}
+.msg-seq:hover {
+  color: var(--accent-fg);
+}
+@media (hover: none) {
+  /* the #n link is a finger's target too: 32px high, overlapping the meta line's padding, not growing it */
+  .msg-seq {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--h-touch-sm);
+    margin-block: calc(var(--s-6) * -1);
+  }
+}
+.msg-addr {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--fg-muted);
+}
+.msg-actions {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--s-2);
+  margin: calc(-1 * var(--s-2)) calc(-1 * var(--s-6)) calc(-1 * var(--s-2)) 0;
+}
+/* the revision and the actions sit at the right end, with or without a route before them */
+.msg-head > .msg-rev,
+.msg-head > .msg-actions {
+  margin-left: auto;
+}
+.msg-head > .msg-rev + .msg-actions {
+  margin-left: 0;
+}
+.msg-actions .btn {
+  height: 24px;
+  min-height: 24px;
+  padding: 0 var(--s-6);
+}
+/* a highlight or comment button keeps the room of a count up to 99, count or not, so the revision chip and the
+   other actions sit at the same place on every card, the discussed ones too */
+.msg-actions .msg-hl,
+.msg-actions .msg-comments {
+  justify-content: flex-start;
+  min-width: 40px;
+  padding-right: var(--s-4);
+  gap: var(--s-2);
+  font-variant-numeric: tabular-nums;
+}
+/* :where keeps a thread's or a highlight's own colour (comments.css, highlights.css) on its button */
+.msg-actions :where(.btn) {
+  color: var(--fg-muted);
+}
+.msg-actions :where(.btn:not(.has-comments):not(.has-highlights)):hover {
+  color: var(--fg);
+}
+/* the diff's "open": a link to the message in its own transcript */
+.msg-actions .msg-open {
+  color: var(--accent-fg);
+}
+.msg-actions .msg-open:hover {
+  color: var(--accent-fg);
+  text-decoration: underline;
+}
+/* the copy button is its link icon here; its label stays for screen readers */
+.msg-actions .copy-icon {
+  display: inline-block;
+}
+.msg-actions .copy-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+@media (hover: none) {
+  /* a finger's target: 40px square, overlapping the meta row's line above and below */
+  .msg-actions .btn {
+    justify-content: center;
+    height: 40px;
+    min-height: 40px;
+    min-width: 40px;
+    margin: calc(-1 * (var(--s-8) + 1px)) 0;
+  }
+}
+.msg-content {
+  margin-top: var(--s-4);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: var(--text-14);
+  line-height: var(--lh-14);
+}
+.msg-compact {
+  padding: var(--s-4) var(--s-8) var(--s-6);
+}
+.msg-compact .msg-content {
+  font-size: var(--text-13);
+  line-height: var(--lh-13);
+}
+.msg-note {
+  margin: var(--s-2) 0 0;
+  color: var(--fg-2);
+}
+@media (hover: none) {
+  /* "Show the replayed ops" sits in the note's sentence: padding grows its target, not the line */
+  .msg-note .link-button {
+    padding-block: var(--s-8);
+  }
+}
+/* a prompt of the model chat folds to two lines; one that repeats an earlier prompt to a line naming it */
+.msg-clamp {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+}
+/* a ghost sm button whose label lines up with the text above it: back by its padding and its border */
+.msg-more {
+  margin-top: var(--s-2);
+  margin-left: calc(-1 * (var(--s-8) + 1px));
+}
+.msg-repeat,
+.msg-prov-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-4);
+  max-width: 100%;
+  min-height: 24px;
+  margin-top: var(--s-4);
+  padding: 0 var(--s-6) 0 var(--s-2);
+  border: 0;
+  border-radius: var(--r-4);
+  background: none;
+  color: var(--fg-2);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.msg-repeat:hover,
+.msg-prov-toggle:hover {
+  color: var(--fg);
+  background: var(--surface-hover);
+}
+.msg-repeat:focus-visible,
+.msg-prov-toggle:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+/* the auditor's ops and seat turns behind a message, folded onto it: one line under the meta row */
+.msg-prov {
+  margin-top: var(--s-2);
+}
+.msg-prov-toggle {
+  margin-top: 0;
+  min-width: 0;
+}
+.msg-prov-text,
+.msg-prov-ops {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* who wrote the message and when never truncates: only the list of ops gives way on a narrow card */
+.msg-prov-text {
+  flex: none;
+}
+.msg-prov-ops {
+  color: var(--fg-muted);
+}
+.msg-prov-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-6);
+  margin: var(--s-4) 0 var(--s-6);
+}
+.msg-prov-body .event {
+  margin-left: 0;
+  background: var(--surface);
+}
+@media (hover: none) {
+  .msg-repeat,
+  .msg-prov-toggle {
+    min-height: 32px;
+  }
+}
+.tool-calls {
+  list-style: none;
+  margin: var(--s-6) 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-4);
+}
+.tool-fn {
+  font-weight: 600;
+}
+.msg-rewrites {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-6);
+  margin-top: var(--s-8);
+}
+.msg-rewrite {
+  border-left: 3px solid var(--author-as-edge);
+  background: color-mix(in srgb, var(--author-as-bg) 55%, var(--surface));
+  border-radius: 0 var(--r-6) var(--r-6) 0;
+  padding: var(--s-4) var(--s-12) var(--s-6);
+}
+.msg-rewrite-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-4) var(--s-8);
+  color: var(--fg-2);
+}
+.msg-rewrite .msg-content {
+  margin-top: var(--s-2);
+}
+@media (max-width: 720px) {
+  .msg {
+    padding: var(--s-6) var(--s-8) var(--s-8) var(--s-12);
+  }
+  /* recipients matter (they are who saw an injected or rewritten post): wrap, never clip */
+  .msg-head {
+    flex-wrap: wrap;
+    row-gap: var(--s-2);
+  }
+  .msg-addr {
+    order: 10;
+    flex-basis: 100%;
+    white-space: normal;
+    overflow: visible;
+    overflow-wrap: anywhere;
+  }
+  .msg-content {
+    font-size: var(--text-13);
+    line-height: var(--lh-13);
+  }
+}
+
+/* ------------------------------------------------------------------ auditor events */
+
+.event {
+  margin: 0 0 0 calc(var(--s-24) + var(--s-4));
+  padding: var(--s-6) var(--s-12) var(--s-8);
+  border-radius: var(--r-6);
+  border: 1px dashed var(--border-strong);
+  background: var(--surface-2);
+  font-size: var(--text-12);
+  line-height: var(--lh-12);
+  min-width: 0;
+}
+.event-auditor {
+  border-color: var(--author-auditor-edge);
+  background: color-mix(in srgb, var(--author-auditor-bg) 60%, var(--surface));
+}
+.event-op.outcome-applied {
+  border-color: color-mix(in srgb, var(--op-applied) 55%, transparent);
+}
+.event-op.outcome-rejected {
+  border-color: color-mix(in srgb, var(--op-rejected) 55%, transparent);
+  background: color-mix(in srgb, var(--danger-bg) 50%, var(--surface));
+}
+.event-compact {
+  margin: 0;
+}
+.event-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-4) var(--s-8);
+}
+.event-head .badge {
+  margin: 0;
+}
+.event-kind {
+  font-size: var(--text-11);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  font-weight: 600;
+  color: var(--fg-muted);
+}
+.event-auditor .event-kind {
+  color: var(--author-auditor-fg);
+}
+.op-name {
+  font-weight: 600;
+}
+.event-text {
+  margin: var(--s-4) 0 var(--s-2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--fg-2);
+  font-size: var(--text-13);
+  line-height: var(--lh-13);
+}
+.event-details {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: var(--s-8);
+  margin-top: var(--s-4);
+}
+.detail-original .code {
+  background: var(--diff-left);
+}
+.detail-replacement .code {
+  background: var(--diff-right);
+}
+/* "What the auditor saw" and "Op payload": a chevron that turns when open */
+.event-toggle {
+  margin-left: calc(-1 * var(--s-8));
+}
+.event-toggle .icon {
+  transition: transform var(--dur) var(--ease);
+}
+.event-toggle[aria-expanded="true"] .icon {
+  transform: rotate(90deg);
+}
+.event-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-4) var(--s-12);
+  align-items: center;
+  margin: var(--s-4) 0 var(--s-2);
+  color: var(--fg-2);
+}
+.event-quiet {
+  margin: 0 0 0 calc(var(--s-24) + var(--s-4));
+  color: var(--fg-muted);
+}
+.quiet-toggle {
+  background: none;
+  border: 0;
+  padding: var(--s-2) var(--s-4);
+  font: inherit;
+  color: var(--fg-muted);
+  cursor: pointer;
+  border-radius: var(--r-4);
+}
+.quiet-toggle:hover {
+  color: var(--fg-2);
+  background: var(--surface-2);
+}
+.quiet-toggle:focus-visible {
+  outline: 2px solid var(--focus);
+}
+.quiet-list {
+  list-style: none;
+  margin: var(--s-2) 0 var(--s-4) calc(var(--s-16) + var(--s-2));
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+}
+/* "seat" is a label: the kit's neutral outline badge (accent is for links and selection) */
+.seat-badge {
+  margin-left: var(--s-6);
+}
+@media (max-width: 720px) {
+  .event,
+  .event-quiet {
+    margin-left: var(--s-12);
+  }
+}
+
+/* ------------------------------------------------------------------ ranges */
+
+/* a range of messages (#msg-12-18) is a selection, not focus: each message tinted and edged in the accent (an
+   auditor-written one keeps its own tint), one band in the gutter; rings are for keyboard focus alone */
+.msg-in-range {
+  border-top-color: var(--accent);
+  border-right-color: var(--accent);
+  border-bottom-color: var(--accent);
+}
+.msg-in-range:not(.msg-amber, .msg-violet) {
+  background: color-mix(in srgb, var(--accent-soft) 70%, var(--surface));
+}
+.vrow-range::before {
+  content: "";
+  position: absolute;
+  left: -9px;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  background: var(--accent);
+}
+.vrow-range-first::before {
+  border-radius: var(--r-3) var(--r-3) 0 0;
+}
+.vrow-range-last::before {
+  bottom: var(--s-6);
+  border-radius: 0 0 var(--r-3) var(--r-3);
+}
+.vrow-range-first.vrow-range-last::before {
+  border-radius: var(--r-3);
+}
+.vrow-range-first .msg-in-range {
+  animation: range-flash 1.6s ease-out 1;
+}
+@keyframes range-flash {
+  from {
+    background-color: var(--accent-soft);
+  }
+}
+/* the auditor event n / p moved to */
+.vrow:focus {
+  outline: none;
+}
+.vrow-cursor > .event,
+.vrow-cursor > .event-quiet,
+.vrow-cursor > .msg {
+  box-shadow: 0 0 0 2px var(--focus);
+  border-radius: var(--r-6);
+}
+/* the selected range's bar: under the toolbar while the transcript scrolls */
+.range-bar {
+  position: sticky;
+  top: calc(var(--reading-top) + var(--toolbar-h) + var(--s-4));
+  z-index: calc(var(--z-topbar) - 2);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-6) var(--s-8);
+  margin: 0 0 var(--s-8);
+  padding: var(--s-6) var(--s-8) var(--s-6) var(--s-12);
+  background: color-mix(in srgb, var(--accent-soft) 70%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--border));
+  border-left: 3px solid var(--accent);
+  border-radius: var(--r-6);
+  box-shadow: var(--shadow-1);
+  font-size: var(--text-13);
+  line-height: var(--lh-13);
+}
+.range-bar-label {
+  min-width: 0;
+}
+@media (max-width: 720px) {
+  .vrow-range::before {
+    left: -7px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .msg-highlight,
+  .vrow-range-first .msg-in-range {
+    animation: none;
+  }
+}
+}

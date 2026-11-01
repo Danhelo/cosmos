@@ -1,0 +1,162 @@
+/* Tabs (underline, as links or buttons) and the segmented control.
+
+   Tabs: 36 high, 13/500 --fg-2; the active one --fg with a 2px --accent-fg underline; counts are a neutral
+   small badge. On overflow the strip scrolls sideways behind an edge fade (Tabs sets data-overflow); a strip
+   without the component's script (the old .tabs markup) gets CSS-only shades at its cut-off edges. Phones
+   tighten the tabs so five fit at 390.
+   Segmented: only for view modes that exclude each other; a track with the active segment raised on it. */
+@layer ui {
+.tabs {
+  display: flex;
+  gap: var(--s-4);
+  margin-bottom: var(--s-16);
+  border-bottom: 1px solid var(--border);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.tabs::-webkit-scrollbar {
+  display: none;
+}
+/* The old .tabs markup has no script to set data-overflow: CSS-only edge shades stand in. Two covers in the
+   colour the strip sits on (--tabs-bg) scroll with the tabs (local) and hide two shades fixed at the strip's
+   edges (scroll), so a shade shows only on a side where tabs are cut off. The shade is --border-strong, which
+   reads in both themes. */
+.tabs:not(.ui-tabs) {
+  background:
+    linear-gradient(to right, var(--tabs-bg) 40%, transparent) left / var(--s-32) 100% no-repeat local,
+    linear-gradient(to left, var(--tabs-bg) 40%, transparent) right / var(--s-32) 100% no-repeat local,
+    linear-gradient(to right, var(--border-strong), transparent) left / var(--s-12) 100% no-repeat scroll,
+    linear-gradient(to left, var(--border-strong), transparent) right / var(--s-12) 100% no-repeat scroll;
+}
+.tabs {
+  --tabs-bg: var(--bg);
+}
+:is(.panel, .card, .table-wrap) .tabs {
+  --tabs-bg: var(--surface);
+}
+:is(.dialog, .popover-panel, .menu) .tabs {
+  --tabs-bg: var(--surface-raised);
+}
+
+/* the edge fades: the strip hides what is cut off behind a gradient on that side */
+.tabs[data-overflow="end"] {
+  mask-image: linear-gradient(to right, var(--fg) calc(100% - 32px), transparent);
+}
+.tabs[data-overflow="start"] {
+  mask-image: linear-gradient(to left, var(--fg) calc(100% - 32px), transparent);
+}
+.tabs[data-overflow="both"] {
+  mask-image: linear-gradient(to right, transparent, var(--fg) 32px, var(--fg) calc(100% - 32px), transparent);
+}
+.tabs button,
+.tabs a {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-6);
+  min-height: var(--h-lg);
+  margin-bottom: -1px;
+  padding: 0 var(--s-12);
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: none;
+  color: var(--fg-2);
+  font-size: var(--text-13);
+  line-height: var(--lh-13);
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.tabs button:hover,
+.tabs a:hover {
+  color: var(--fg);
+  text-decoration: none;
+}
+.tabs button.active,
+.tabs a.active {
+  color: var(--fg);
+  border-bottom-color: var(--accent-fg);
+}
+.tabs button:focus-visible,
+.tabs a:focus-visible {
+  outline-offset: -2px;
+  border-radius: var(--r-4) var(--r-4) 0 0;
+}
+/* a count: a neutral small badge */
+.tab-count {
+  display: inline-block;
+  min-width: 18px;
+  height: 18px;
+  margin-left: var(--s-6);
+  padding: 0 var(--s-6);
+  border-radius: var(--r-full);
+  background: var(--surface-3);
+  color: var(--fg-2);
+  font-size: var(--text-11);
+  line-height: 18px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+.tabs .tab-count {
+  margin-left: 0;
+}
+@media (max-width: 720px) {
+  .tabs {
+    gap: 0;
+  }
+  .tabs button,
+  .tabs a {
+    padding: 0 var(--s-6);
+  }
+}
+@media (hover: none) {
+  .tabs button,
+  .tabs a {
+    min-height: var(--h-touch);
+  }
+}
+
+/* ------------------------------------------------------------------ Segmented */
+
+.segmented {
+  display: inline-flex;
+  gap: var(--s-2);
+  padding: var(--s-2);
+  border-radius: var(--r-6);
+  background: var(--segment-track);
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+.segmented button {
+  min-height: 24px;
+  padding: 0 var(--s-8);
+  border: 0;
+  border-radius: var(--r-4);
+  background: transparent;
+  color: var(--fg-2);
+  font-size: var(--text-12);
+  line-height: var(--lh-12);
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.segmented button:hover:not(:disabled) {
+  color: var(--fg);
+}
+.segmented button.active {
+  background: var(--segment-thumb);
+  color: var(--fg);
+  box-shadow: var(--shadow-1);
+}
+.segmented button:disabled {
+  color: var(--fg-muted);
+  cursor: not-allowed;
+}
+.segmented button:focus-visible {
+  outline-offset: 0;
+}
+@media (hover: none) {
+  .segmented button {
+    min-height: var(--h-touch-sm);
+  }
+}
+}

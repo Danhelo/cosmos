@@ -22,20 +22,41 @@ src/cosmos/
   ingest/parse.py    pure parser: .eval logs and results JSON -> dataclasses (no DB, no network)
   ingest/adapters/   one module per framework: orbit, orbit_audit, inspect_swarm, agents
   ingest/load.py     writes the parser's output into Postgres for one run
+  reproduce.py       pure: the commands that run a run or a sample again, from its manifest or eval specs
+  page_style.py      the colours, brand and layout of the pages the server writes itself (404, sign-in, OAuth)
+  agents/            agents in threads: mentions (the one @-mention parser), inbox, hosted runner, the
+                     `cosmos agent run` bridge (bridge.py, acp.py: CLI-only, no server imports), templates/
   api/               app.py (create_app) plus one router per area: runs, samples, uploads, comments, ...
-  cli.py             Typer app `cosmos`: upload, login, import-drive, and the server commands
+  cli.py             Typer app `cosmos`: upload, login, import-drive, doctor, agent run, and the server commands
+  setup.py           first-run setup: the setup code and the GitHub App manifest flow
+  site_secrets.py    values the server stores encrypted with SECRET_KEY (env vars win)
 web/                 React 18 + Vite + TypeScript app (see web/README.md)
   src/api.ts         typed client for the HTTP API
-  src/lib/           helpers (pure except theme.ts) and their *.test.ts files; misc.test.ts covers several
+  src/lib/           helpers (pure except theme.ts) and their *.test.ts files; misc.test.ts covers several;
+                     lib/fixtures/ holds API responses for tests (scripts/make_web_fixtures.py writes them)
+  src/components/ui/ the component kit (Button, Dialog, Menu, PageHeader, SectionNav, FilterBar, Toast, ...;
+                     index.ts exports it), shown at /dev/kit (pages/DevKitPage.tsx) in dev and mock builds only
+  src/components/    the app's shared components (Layout: the header and shells; comments, share, ...)
   src/pages/         one file per route; pages/sample/ holds the transcript, comment panel, branch tree, diff
+  src/styles/        index.css imports tokens.css (the only literal colours), base.css, ui/ (the kit),
+                     shell.css and pages/ (one per page), each in its cascade layer; docs/ui.md explains them
   src/mock/          fixtures and an in-browser API for mock mode
-deploy/              Dockerfile, entrypoint.sh, docker-compose*.yml, Caddyfile, .env.example, backup.sh
-scripts/             make_fixtures.py, make_inspect_fixtures.py, make_swarm_log.py, compat_check.py,
-                     smoke_stack.py (API smoke test), browser_check.cjs (Playwright check)
-tests/               pytest; conftest.py documents the shared fixtures
+action/              the upload action (`uses: Danhelo/cosmos/action@v2`): action.yml, install.sh, upload.sh
+deploy/              Dockerfile, entrypoint.sh, docker-compose*.yml, Caddyfile, .env.example, backup.sh,
+                     github-app-manifest.json
+scripts/             make_fixtures.py, make_inspect_fixtures.py, make_swarm_log.py, make_web_fixtures.py,
+                     compat_check.py, smoke_stack.py (API smoke test), mcp_oauth_check.py (an MCP client's
+                     OAuth flow), browser_check.cjs (Playwright check; browser_checks/ holds its kit, shell,
+                     reading and contrast modules), github_app_check.py (the GitHub App
+                     end to end, against tests/github_fake.py), setup_check.py (first-run setup),
+                     agent_bridge_check.py (`cosmos agent run` against a running stack)
+tests/               pytest; conftest.py documents the shared fixtures; support/ holds fake agents for the
+                     bridge tests (an --exec script, an ACP agent)
 tests/fixtures/      mockrun and rollback run folders, inspect (an Inspect eval set) and swarm (one log)
-docs/                design, SPEC, self-hosting, deploy-helos, ci-upload, verification; specs/ holds the v2 feature specs
-.github/workflows/   ci.yml, release.yml (image to GHCR), upload.yml (reusable upload workflow)
+docs/                design, SPEC, ui (tokens, kit, style checks), self-hosting, deploy-helos, ci-upload,
+                     verification; specs/ holds the v2 feature specs
+.github/workflows/   ci.yml, release.yml (image to GHCR, package to PyPI, major tag), upload.yml (reusable
+                     upload workflow), action-test.yml (the action against a throwaway server)
 ```
 
 ## docs/SPEC.md is the contract
@@ -75,15 +96,21 @@ uv run pytest -q
 Web, from `web/`:
 
 ```bash
-npm ci && npm run lint && npm run test && npm run build
+npm ci && npm run lint && npm run test && npm run build && npm run build:mock
 ```
 
-`npm run lint` is `tsc --noEmit`. `npm run test` runs vitest on `src/**/*.test.ts`.
+`npm run lint` is `tsc --noEmit`. `npm run test` runs vitest on `src/**/*.test.ts`, which includes
+`src/lib/styles.test.ts`: the style rules of [`docs/ui.md`](docs/ui.md) hold in every file (colours only from
+`tokens.css`, the type, radius and spacing scales, three breakpoints, no `dangerouslySetInnerHTML`, inline
+styles only for the measured values it lists). Build pages from the kit (`web/src/components/ui/`) and put a
+rule in the stylesheet of what it styles; `scripts/browser_checks/contrast.cjs` fails on any text, field edge or
+status graphic under AA in either theme, at 1280 and 390 px, and runs alone against `dist-mock/`.
 
-CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) has three jobs. One runs `uv sync --locked`,
-`ruff check src tests scripts` and `pytest -q` against a Postgres 17 service. One runs `npm ci`,
-`npm run build` and `npm run test` in `web/`. One builds `deploy/Dockerfile` and validates the compose files.
-After changing `deploy/`, run the same compose check:
+CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) has four jobs. One runs `uv sync --locked`,
+`ruff check src tests scripts` and `pytest -q` against a Postgres 17 service. One builds the package and
+installs the wheel alone (no server extra) to check the CLI. One runs `npm ci`, `npm run build`,
+`npm run build:mock` and `npm run test` in `web/`. One builds `deploy/Dockerfile` and validates the compose files. After changing
+`deploy/`, run the same compose check:
 
 ```bash
 cd deploy
@@ -93,6 +120,29 @@ POSTGRES_PASSWORD=ci docker compose --profile caddy config -q
 
 Python style: ruff with line length 110, Python 3.11. Write code that reads like the code around it: same
 naming, idioms and comment density.
+
+## Packaging and releases
+
+The package is published to PyPI as `cosmos-evals`. Its plain install is the CLI: `httpx`, `typer` and
+`zipfile-zstd` only. Everything the server needs is in the `server` extra, which `uv sync` installs through the
+dev group and the image installs with `--extra server`. So:
+
+- `cli.py`'s client commands (`upload`, `import-drive`, `login`, `doctor`) and the modules they import
+  (`cosmos.scan`, `cosmos.logfiles`, `cosmos/__init__.py`) must not import a server dependency at module level.
+  Server commands are registered with `@server_command()` and import the server inside the function.
+  `tests/test_distribution.py` runs the CLI with the server's modules blocked, and CI's `cli` job installs the
+  wheel alone.
+- A new server dependency goes into `[project.optional-dependencies] server`, a new CLI one into
+  `dependencies` (keep that list short); run `uv lock` either way.
+- The version is `__version__` in `src/cosmos/__init__.py`; `MIN_CLI_VERSION` next to it is the oldest CLI
+  the server supports (raise it only when the API drops something an older CLI uses). `CHANGELOG.md` gets an
+  entry for every user-visible change, under the unreleased version, with **Deploy notes** for migrations,
+  reindexes and new variables.
+- A release is a `vX.Y.Z` tag that matches `__version__` and has a `## [X.Y.Z]` changelog section;
+  `release.yml` then publishes the image and the package and moves the `vX` tag. Only the owner pushes tags.
+
+The upload action (`action/`) passes every input through `env`, never `${{ }}` inside `run:`, and its
+scripts must pass `bash -n`; `action-test.yml` runs it against a throwaway server.
 
 ## Test database
 
@@ -150,7 +200,9 @@ cd ../ma-auto-evals && uv run python ../cosmos/scripts/make_fixtures.py ../cosmo
 
 The script deletes the output folder first. `tests/test_parse.py` and other tests, `scripts/smoke_stack.py` and
 `scripts/browser_check.cjs` check the fixtures' contents, so run them afterwards and update the expectations on
-purpose.
+purpose. After `rollback` changes, also run `uv run python scripts/make_web_fixtures.py` (in this repository):
+it writes `web/src/lib/fixtures/rollback-l1.json`, which the vitest tests read, and `tests/test_web_fixtures.py`
+fails until it is current.
 
 ## Web mock mode
 
@@ -165,7 +217,8 @@ The first cosmos server, `https://cosmos.danhelo.com`, runs on helos-cloud as th
 Its image is built on the box from a checkout of `main`, and its compose file follows
 `deploy/docker-compose.yml` with the services renamed `cosmos-web`, `cosmos-worker` and `cosmos-db`. The box's
 own runbook and update script are the source of truth for that server;
-[`docs/deploy-helos.md`](docs/deploy-helos.md) is the general recipe. Pushing a `v*` tag publishes a multi-arch image to GHCR (`release.yml`).
+[`docs/deploy-helos.md`](docs/deploy-helos.md) is the general recipe. Pushing a `vX.Y.Z` tag publishes a multi-arch image to GHCR and
+the `cosmos-evals` package to PyPI, and moves the `vX` tag (`release.yml`).
 
 Deploys happen only when the owner, Daniel, says go, and never from a coding task. In a coding task, do not
 deploy or redeploy, push to `main`, push tags, use Coolify, SSH into the server, run commands against it, or

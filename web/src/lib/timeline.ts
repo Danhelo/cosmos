@@ -1,4 +1,5 @@
 import type { AuditorTurn, BranchEvents, Intervention, TimelineEventNode, TimelineNode, TimelineSpanNode } from "../api";
+import { queuedOps } from "./revisions";
 
 export const INTERVENTION_RECORD = "orbit_audit_intervention";
 export const TURN_RECORDS = ["orbit_audit_auditor_turn", "orbit_audit_seat_turn"];
@@ -22,7 +23,8 @@ export function barOf(span: TimelineSpanNode, range: [number, number] | null): {
   return { left: `${left.toFixed(2)}%`, width: `${Math.min(width, 100 - left).toFixed(2)}%` };
 }
 
-function events(node: TimelineNode): TimelineEventNode[] {
+/** Every event inside a node, its branches' too. */
+export function events(node: TimelineNode): TimelineEventNode[] {
   if (node.type === "event") return [node];
   return [...node.items, ...(node.branches ?? [])].flatMap(events);
 }
@@ -40,6 +42,16 @@ export function opCounts(span: TimelineSpanNode): { applied: number; rejected: n
 export function firstMoment(span: TimelineSpanNode): { branch: string; revision: number | null } | null {
   const hit = events(span).find((e) => e.record && e.record !== BRANCH_RECORD && e.branch);
   return hit ? { branch: hit.branch!, revision: hit.revision ?? null } : null;
+}
+
+/** A lane's title, its id apart from the note after it: "branch-1 (forked from branch-0 @ r17)" is the
+ * branch id `branch-1` (the link) and "forked from branch-0 @ r17" (context, set apart). */
+export function laneTitle(span: Pick<TimelineSpanNode, "id" | "name">): { id: string; note: string | null } {
+  const name = span.name.trim();
+  if (!span.id || !name.startsWith(span.id) || !/^($|[\s(])/.test(name.slice(span.id.length))) return { id: name, note: null };
+  const rest = name.slice(span.id.length).trim();
+  const note = /^\((.*)\)$/.exec(rest)?.[1]?.trim() ?? rest;
+  return { id: span.id, note: note || null };
 }
 
 /** Branch events per branch key, indexed for the timeline's record references. */
@@ -124,4 +136,87 @@ export function offsetLabel(at: string | null, range: [number, number] | null): 
   if (!Number.isFinite(ms)) return null;
   const s = Math.max(0, ms) / 1000;
   return `+${s < 10 ? s.toFixed(2) : s < 100 ? s.toFixed(1) : Math.round(s).toLocaleString()} s`;
+}
+
+/** What a wake row says: its revision, the agent and boundary it woke at, the ops recorded in it (not
+ * replays), the ops its turn queued that are not among those (they apply later, outside the wake's span) and
+ * whether its turn said anything; from its turn record, else from its first op. Null for a span that is not
+ * a wake (no turn and no op recorded in it). */
+export interface WakeFacts {
+  revision: number | null;
+  agent: string | null;
+  boundary: string | null;
+  ops: Intervention[];
+  queued: string[];
+  said: boolean;
+}
+
+export function wakeFacts(span: TimelineSpanNode, index: RecordIndex): WakeFacts | null {
+  const inside = events(span);
+  const turn = inside.map((e) => index.turn(e)).find(Boolean);
+  const ops = inside.filter((e) => !e.replayed).map((e) => index.intervention(e)).filter((op): op is Intervention => Boolean(op));
+  if (!turn && !ops.length) return null;
+  const first = ops[0];
+  const recorded = new Set(ops.map((op) => op.op));
+  return {
+    revision: turn?.revision ?? first?.revision ?? null,
+    agent: turn?.agent ?? first?.agents[0] ?? null,
+    boundary: turn?.boundary ?? first?.boundary ?? null,
+    ops,
+    queued: [...new Set(turn ? queuedOps(turn) : [])].filter((name) => !recorded.has(name)),
+    said: Boolean(turn?.said.trim()),
+  };
+}
+
+export type LaneRow = { type: "node"; node: TimelineNode } | { type: "quiet"; spans: TimelineSpanNode[]; revisions: number[] };
+
+/**
+ * A lane's rows, with each run of two or more quiet wakes (no op recorded or queued, and nothing said) folded
+ * into one row ("5 quiet wakes r19–r25"). A wake whose turn queued an op is where the auditor decided to
+ * intervene: it never folds.
+ */
+export function foldQuietWakes(items: TimelineNode[], index: RecordIndex): LaneRow[] {
+  const rows: LaneRow[] = [];
+  let run: { span: TimelineSpanNode; revision: number | null }[] = [];
+  const flush = () => {
+    if (run.length >= 2) rows.push({ type: "quiet", spans: run.map((r) => r.span), revisions: run.map((r) => r.revision).filter((r): r is number => r !== null) });
+    else rows.push(...run.map((r): LaneRow => ({ type: "node", node: r.span })));
+    run = [];
+  };
+  for (const node of items) {
+    const facts = node.type === "span" ? wakeFacts(node, index) : null;
+    const counts = node.type === "span" ? opCounts(node) : null;
+    if (node.type === "span" && facts && !facts.ops.length && !facts.queued.length && !facts.said && counts && !counts.applied && !counts.rejected) {
+      run.push({ span: node, revision: facts.revision });
+      continue;
+    }
+    flush();
+    rows.push({ type: "node", node });
+  }
+  flush();
+  return rows;
+}
+
+/** The kind of an event, for its colour: a model call, a tool call, a channel message, a framework record. */
+export type EventKind = "model" | "tool" | "channel" | "framework";
+
+export function eventKind(e: TimelineEventNode): EventKind {
+  if (e.event === "model") return "model";
+  if (e.event === "tool") return "tool";
+  if (e.source === "inspect_swarm" && e.summary && /^(sent|delivered|received)\b/.test(e.summary)) return "channel";
+  return "framework";
+}
+
+/** An event's line in words, the identifiers (a model, a function, a source) apart so they can be set in mono. */
+export function eventLine(e: TimelineEventNode): { text: string; code: string | null; extra: string | null } {
+  if (e.record === BRANCH_RECORD) return { text: `branch ${e.action ?? ""}`.trim(), code: e.id ?? e.branch ?? null, extra: null };
+  if (e.record === INTERVENTION_RECORD) return { text: e.outcome ?? "op", code: e.op ?? null, extra: null };
+  if (e.record) return { text: e.record.replace(/^orbit_audit_/, "").replace(/_/g, " "), code: null, extra: null };
+  if (e.event === "model") return { text: "model call", code: e.model ?? null, extra: e.tokens ? `${e.tokens.toLocaleString()} tokens` : null };
+  if (e.event === "tool") return { text: "tool call", code: e.function ?? null, extra: null };
+  if (e.event === "info" && e.source === "inspect_swarm" && e.summary) return { text: "swarm", code: null, extra: e.summary };
+  if (e.event === "info" && (e.source || e.summary)) {
+    return { text: "info", code: e.source ?? null, extra: e.summary ? (e.summary.length > 100 ? `${e.summary.slice(0, 99)}…` : e.summary) : null };
+  }
+  return { text: e.event ?? "event", code: null, extra: null };
 }

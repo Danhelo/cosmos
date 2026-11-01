@@ -1,0 +1,139 @@
+/* Toasts (ToastProvider, useToast): an inverted surface (--fg fill, --bg text, 15:1) at the bottom right, or
+   on phones one full-width stack inside the gutters, every toast the same height (an action sits in the
+   padding); at most three, polite. While a modal dialog is open they live inside it (above its backdrop); in a
+   phone's bottom sheet they move to the top of the screen, off the sheet's buttons. A new toast slides in
+   (.toast-enter); one that moved with the stack appears in place (.toast-moved, a quick fade on phones). A
+   page with something fixed at the bottom of the screen (a dock) lifts them with --toast-lift on :root or
+   body. */
+@layer ui {
+.toasts {
+  position: fixed;
+  right: var(--s-16);
+  bottom: calc(max(var(--s-16), env(safe-area-inset-bottom)) + var(--toast-lift, 0px));
+  z-index: var(--z-toast);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--s-8);
+  margin: 0;
+  pointer-events: none;
+}
+.toast {
+  display: flex;
+  align-items: center;
+  gap: var(--s-8);
+  max-width: min(420px, calc(100vw - var(--s-32)));
+  min-height: var(--h-lg);
+  padding: var(--s-8) var(--s-12) var(--s-8) var(--s-16);
+  border-radius: var(--r-10);
+  background: var(--fg);
+  color: var(--bg);
+  box-shadow: var(--shadow-pop);
+  font-size: var(--text-13);
+  line-height: var(--lh-13);
+  font-weight: 500;
+  pointer-events: auto;
+}
+.toast-enter {
+  animation: toast-in var(--dur) var(--ease);
+}
+.toast-icon {
+  flex: none;
+  margin-left: calc(-1 * var(--s-4));
+}
+.toast-ok .toast-icon {
+  color: var(--toast-ok);
+}
+.toast-danger .toast-icon {
+  color: var(--toast-danger);
+}
+.toast-message {
+  min-width: 0;
+  padding-right: var(--s-4);
+  overflow-wrap: anywhere;
+}
+/* the action sits in the toast's padding, so a toast with Undo is as tall as one without */
+.toast .toast-action {
+  flex: none;
+  min-height: var(--h-sm);
+  margin-block: calc(-1 * var(--s-4));
+  margin-left: auto;
+  padding: 0 var(--s-8);
+  border-radius: var(--r-6);
+  color: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.toast .toast-action:hover {
+  background: color-mix(in srgb, var(--bg) 14%, transparent);
+  text-decoration: none;
+}
+.toast .toast-action:focus-visible {
+  outline: 2px solid var(--bg);
+  outline-offset: 0;
+}
+/* what a failed copy held (CopyButton's copyFailed), in a read-only field on the inverted surface */
+.toast-message:has(> .toast-copy-field) {
+  flex: 1 1 auto;
+}
+.toast .toast-copy-field {
+  display: block;
+  width: 100%;
+  min-height: var(--h-sm);
+  margin-top: var(--s-6);
+  border-color: color-mix(in srgb, var(--bg) 55%, var(--fg));
+  background: transparent;
+  color: inherit;
+  font-family: var(--mono);
+  font-size: var(--text-12);
+  line-height: var(--lh-12);
+}
+.toast .toast-copy-field:focus-visible {
+  outline-color: var(--bg);
+  border-color: var(--bg);
+}
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(var(--s-4));
+  }
+}
+@keyframes toast-fade {
+  from {
+    opacity: 0;
+  }
+}
+@media (hover: none) {
+  .toast {
+    min-height: var(--h-touch);
+  }
+  .toast .toast-action {
+    min-height: var(--h-touch-sm);
+  }
+}
+@media (max-width: 720px) {
+  .toasts {
+    left: var(--s-16);
+    align-items: stretch;
+  }
+  .toast {
+    width: 100%;
+    max-width: 100%;
+  }
+  .toast-moved {
+    animation: toast-fade var(--dur) var(--ease);
+  }
+  /* in a bottom sheet the toasts go to the top of the screen */
+  dialog .toasts {
+    top: max(var(--s-16), env(safe-area-inset-top));
+    bottom: auto;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .toast-enter,
+  .toast-moved {
+    animation: none;
+  }
+}
+}

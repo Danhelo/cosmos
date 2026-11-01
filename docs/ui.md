@@ -1,0 +1,365 @@
+# Web UI: tokens, kit and styles
+
+How the web app's styles are organised, how to build a page with the kit, and how the style rules are checked
+(SPEC.md, "v2: UI refresh").
+
+## Stylesheets and cascade layers
+
+`web/src/main.tsx` imports `web/src/styles/index.css`, which declares the layers once and imports every file:
+
+```css
+@layer tokens, base, ui, shell, pages;
+```
+
+A later layer wins over an earlier one whatever the selectors' specificity, so a page rule beats a kit rule
+and a kit rule beats a base rule. Each file wraps all of its rules in its layer (`@layer pages { ... }`).
+
+| Layer | Files | What goes there |
+|---|---|---|
+| `tokens` | `tokens.css` | custom properties per theme; the only file with literal colours |
+| `base` | `base.css` | element defaults, focus, code, small utilities (`.muted`, `.small`, `.sr-only`, `.show-sm`) |
+| `ui` | `ui/*.css` | the kit: button, badge, chip, avatar, overlay, page (frame, widths, header), forms, tabs, panel, table, states, icon, toast |
+| `shell` | `shell.css` | topbar, project switcher and pages, Help and avatar menus, bell, the shells (focused, account, site admin, project settings), the feedback dialog |
+| `pages` | `pages/*.css` | one file per page or area; `vendor/xyflow.css` (React Flow, loaded with the branch tree) |
+
+A rule goes in the file of the thing it styles. Do not fix a cascade problem with `!important` or a longer
+selector: move the rule to the right layer.
+
+`pages/dev-kit.css` is imported by `pages/DevKitPage.tsx` only, so it ships with that page's chunk.
+
+## Tokens
+
+`tokens.css` is the only file with literal colours. It has two tiers:
+
+1. **Semantic roles**, with a value per theme: surfaces, text, borders, the accent, the status quads and the
+   overlays. Use these.
+2. **Domain aliases**, which name a meaning: authorship (`--author-*`), health (`--health-*`), op outcomes
+   (`--op-*`), branch statuses (`--st-*`), the diff, tag dots (`--tag-*-dot`), agent hues (`--agent-1..6`),
+   timeline kinds (`--timeline-*`) and the brand mark (`--brand-ring`, `--brand-dot`). Most point at a role.
+
+The names before the refresh (`--text`, `--muted`, `--link`, `--warn`, `--radius`, `--agent-*`, `--amber-*`,
+`--violet-*` and the like) are gone: use the role or the alias that names the meaning.
+
+The dark values are written twice, under `@media (prefers-color-scheme: dark)` for `:root:not([data-theme=
+"light"])` and under `:root[data-theme="dark"]` for the theme someone picked; `styles.test.ts` fails when the
+two blocks differ. Change both.
+
+| Role | Light | Dark | For |
+|---|---|---|---|
+| `--bg` | `#f6f7f9` | `#111418` | the page |
+| `--surface` / `-2` / `-3` | `#ffffff` `#f0f2f5` `#e6e9ee` | `#171b21` `#1d222a` `#262c35` | panels; hover, table heads, disabled; tracks, skeletons |
+| `--surface-raised` | `#ffffff` | `#1e232b` | dialogs, sheets, popovers, menus (with `--border-raised`) |
+| `--surface-selected` / `--surface-hover` | `#eff2fc` `#f0f2f5` | `#1f2741` `#272d36` | the selected row or item; hover on raised layers |
+| `--border` / `--border-strong` | `#dde1e7` `#c5cbd4` | `#2a313b` `#3a434f` | hairlines; buttons, chips |
+| `--border-field` | `#858e9c` | `#677180` | the edge of inputs, selects and textareas (3:1) |
+| `--fg` / `--fg-2` / `--fg-muted` | `#1c2129` `#4a5361` `#5f6977` | `#e3e7ed` `#b9c1cc` `#9099a6` | text; secondary text; metadata (4.5:1 on every surface) |
+| `--accent` / `--accent-hover` | `#3b5bdb` `#3450c1` | `#4a67e8` `#415bcc` | primary buttons, selection edges; hover darkens |
+| `--accent-fg` / `--accent-soft` | `#2459c2` `#e8eefc` | `#8db1ff` `#1b2440` | links and selected text; selected fills |
+| `--focus` | `#3b6fe0` | `#7aa2ff` | the 2px focus outline |
+| `--ok-*`, `--notice-*`, `--danger-*` | `fg` `bg` `solid` `on-solid` | | status: text, soft fill, solid fill, text on the solid fill |
+| `--info-*`, `--neutral-*` | aliases | | info is the accent; neutral is the grey of `--fg-muted` |
+| `--shadow-1` / `-pop` / `-overlay` | | | cards on hover; popovers and menus; dialogs and sheets |
+| `--scrim` | `rgb(15 20 30 / 40%)` | `rgb(0 0 0 / 60%)` | every dialog's `::backdrop` (one rule, `ui/overlay.css`) |
+| `--toast-ok` / `--toast-danger` | `#5fcf8e` `#ff7b84` | `#1d7a46` `#b4232c` | a toast's icon, on its inverted (`--fg`) fill |
+
+Notice solid fills take dark text (`--notice-on-solid`, 5:1): white on amber is 3.6:1.
+
+**One colour, one meaning.**
+
+| Colour | Means | Never |
+|---|---|---|
+| accent (blue) | an action, a link, the current selection | a status |
+| ok (green) | clean, applied, approved, done | decoration |
+| notice (amber) | needs a look: notice health, stalled, pending, off-seat, a limit | a label for metadata |
+| danger (red) | dirty, failed, rejected, destructive actions | emphasis |
+| neutral (grey) | metadata: adapters, layouts, models, roles, mock, triaged, won't fix | a state that needs action |
+| amber and violet edges | authorship only: the auditor writing as an agent, the auditor | anything else |
+| tag dots, agent hues | the colour someone gave a tag; telling agents apart | status |
+
+Metadata badges are neutral outlines; status badges are soft fills; solid badges are counts that need action.
+Selection is a soft accent fill with an accent edge, never a ring: a ring only ever means keyboard focus.
+
+**Type.** The system sans at 400, 500 and 600, and IBM Plex Mono 400 and 500 (self-hosted from
+`web/src/assets/fonts`, Latin subset, OFL licence in `OFL.txt`) for identifiers, code and keys. Sizes are
+`--text-11` to `--text-24` with matching `--lh-*` line heights (11/16, 12/16, 13/18, 14/20, 16/22, 20/28,
+24/32); the body is 14/20, tables and controls 13, the page title 20/600. `--text-code` (0.92em) sizes inline
+mono to its text. Numbers that line up (counts, sizes, durations) use `.num` (tabular figures). Plex has no
+bold: its Medium face also answers 600 and 700 and mono text has `font-synthesis-weight: none`, so the browser
+never draws a fake bold; identifiers in titles and in `<strong>` are mono 500.
+
+**Space and size.** Spacing is `--s-2` to `--s-48`; radii `--r-3`, `--r-4`, `--r-6`, `--r-10` (overlays) and
+`--r-full`; control heights `--h-sm` 26, `--h-md` 30, `--h-lg` 36, and under `(hover: none)` `--h-touch` 40 for
+buttons and `--h-touch-sm` 32 for small buttons, chips, segments and list items; table rows `--h-row` 40 and
+`--h-row-dense` 32 (floors, over 720px); widths `--w-wide` 1440, `--w-reading` 960,
+`--w-form` 560, `--w-rail` 320, `--w-nav` 200. Breakpoints are 480, 720 (phone layout, sheets) and 1100 only.
+
+**Brand.** The mark is a ring in `--fg` with a dot in `--accent` (`--brand-ring`, `--brand-dot`), in the top
+bar, the welcome page's larger mark (`.hero-mark`), the favicon (`web/index.html`, which follows the system
+theme) and the server's own pages.
+
+**Project avatars** take one of seven hues from the slug, none amber (30 to 60 degrees) or in the violet
+family (235 to 295), which mean authorship, and none green (100 to 170) or red (350 to 20), which mean ok
+and danger (`components/Projects.tsx`).
+
+## The kit
+
+Every primitive lives in `web/src/components/ui/` and is exported from `components/ui/index.ts`:
+
+- **Actions**: `Button`, `ButtonLink`, `buttonClass`, `IconToggle`
+- **Labels**: `Badge`, `IdentityChip`, `FilterChip`, `Kbd`, `Avatar`, `Icon` (`ICON_NAMES`)
+- **Navigation**: `Tabs`, `Segmented`, `SectionNav`, `FacetList`, `PageHeader`, `Crumbs`
+- **Containers**: `Panel`, `Card`, `Callout`, `EmptyState`, `Skeleton`
+- **Forms**: `Field`, `Input`, `Select`, `Textarea`, `Checkbox`, `FilterBar`
+- **Overlays**: `Dialog`, `Sheet`, `ConfirmDialog`, `Popover`, `Menu`, `OverflowMenu`, `ToastProvider`,
+  `useToast`, `useConfirm`
+
+The domain wrappers keep their files and names: `HealthBadge`, `HealthGlyph` and `HealthBar` (it stretches to
+its container, in a row taking the room its neighbours leave; `wide` spans a panel at 8px; `compact` is 64px) in
+`components/Health.tsx`; `OutcomeBadge`, `RunStatusBadge`, `BranchStatus`, `MetaBadge` and `CountBadge` in
+`components/Badges.tsx`; `RoleBadge` and `ProjectAvatar` in `components/Projects.tsx`.
+
+Their props are a contract: they only grow. `/dev/kit` (in `npm run dev` and in mock builds) shows
+each one in its variants and states.
+
+Every primitive is styled in `ui/*.css`. A few older class names that pages still write by hand get the same
+look as the kit's part (`.notice` and `.notice-warn` as an info and a notice Callout, `.error-box` as a danger
+one, `.field` and `.field-label` for an inline field, `.menu-*` inside a Menu, `.popover-panel`, the status
+badge classes); prefer the component in new code.
+
+What the kit adds for pages:
+
+- **Badge**: tones `neutral`, `info`, `ok`, `notice`, `danger`; variants `soft` (status), `outline`
+  (metadata) and `solid` (counts that need action); sizes `sm` and `md`.
+- **Button**: `primary`, `secondary`, `ghost`, `danger` (solid, for confirmations) and `danger-ghost` (row
+  actions: muted until hover). Disabled is one look for every variant, ghost and danger-ghost included (a
+  grey fill and edge, no opacity), so a disabled row action never reads as clickable. A disabled checkbox or
+  radio is drawn as a grey box with a muted mark in both themes.
+- **Field**: label, control, hint and error stacked (`.ui-field`); two fields in a row keep 16px apart.
+  `Input` and `Select` take `size="sm" | "lg"`.
+- **FilterBar**: on a wide screen a "Filters" label, the query, up to four controls, "More filters (n)" and
+  "Clear" at the row's end, with the active filters as removable FilterChips under it. Under 720px it is the
+  query and a "Filters (n)" button that opens a Sheet with the controls (`count` sets n when the caller knows
+  better than the active chips). `useMediaQuery(PHONE_QUERY)` is the same switch for pages.
+- **Tables** (CSS): `.table` rows are at least 40px (`.table-dense` 32): a cell height, which works as a floor,
+  with 9px of padding (5 dense), so a row of several lines grows only by its text. The floor is for wide
+  screens only: under 720px pages often turn rows into cards, where a cell's height would be its height, and
+  cells have 10px sides there (12 otherwise). `.num` cells are right-aligned and
+  tabular, `.row-selected` is the selected row, `.row-actions` is a last cell of ghost buttons that shows on
+  hover or focus (always on touch screens), and `.table-stack` turns rows into cards under 720px, each cell
+  labelled by its `data-label`.
+- **Forms** (CSS): `.form-section-title` (16/600 with a hairline above) separates the sections of a long form.
+- **Tag colours**: `FilterChip`'s `dot` draws `<span class="chip-dot tag-dot-<name>">`; use the same classes
+  for a tag's dot elsewhere. A tag's hue (`--tag-<hue>-*`) belongs to that tag's own rules (`.tag-<hue>`,
+  `.tag-dot-<hue>`); a rule that shows a tag's colour reads the generic `--tag-fg`, `--tag-bg` and `--tag-edge`
+  those classes set. Anything else stays off the tag hues: the @-mention bots, for one, are neutral (an outline
+  `badge-agent`, a grey mention chip and reply rail), since their violet read as the auditor's.
+- **EmptyState**: `heading` (`"h1"`, `"h2"` or `"h3"`) makes the title a heading; a page that is only an
+  empty state (a not-found or gone page) uses `h1`. `components/States.tsx`'s `Empty` passes it through, and
+  `pages/NotFound.tsx`'s `ItemNotFound` is the not-found page for a run or sample (`EmptyState` page, search
+  icon, `h1`, a way back).
+- **Disclosures**: `DisclosureIcon` (`components/ui/Icon.tsx`) is the one disclosure glyph, a chevron that
+  turns down when its `<details>` is open or its button is `aria-expanded="true"`; a `<summary>` that holds it
+  drops the browser's own marker.
+- **Overlays**: Dialog, Sheet and ConfirmDialog are raised (radius 10, `--shadow-overlay`) over the `--scrim`;
+  under 720px every dialog is a bottom sheet with a sticky footer of 40px buttons. A Sheet is 680 wide and
+  bottom-anchored on larger screens. The footer's `hint` is a keyboard hint ("Ctrl+Enter to save") or the
+  footer action's status or error, next to the button that caused it (on a phone the sheet's sticky footer is
+  where the person looks after pressing it). On touch screens a keyboard hint is hidden and the actions take
+  the footer; a hint that holds `role="alert"`, `role="status"` or `.error-text` stays, so give an error one of
+  them. A hint too long to sit beside the actions gets its own row above them.
+- **Popovers** draw their panel's content only while open (Chromium gives a closed `<details>` content a
+  box anyway), so a check waits for something inside `.popover-panel`, or uses `checkVisibility()`, not
+  the panel itself.
+- **Menus**: when a Popover's panel holds a `role="menu"`, opening it moves focus to the first item (Escape
+  returns it to the button); with `menu` (OverflowMenu and the topbar's Help and avatar menus pass it) the
+  button says `aria-haspopup="menu"` and ArrowDown and ArrowUp on it open it at the first and the last item.
+  Choosing an item that moves focus nowhere (Copy link, a link in a new tab) closes the menu and gives focus
+  back to the button. A `Menu` entry can be a radio group (`MenuRadios`: `menuitemradio` buttons in a
+  `role="group"` inside the menu, reached by the arrow keys like any item, the menu staying open); the avatar
+  menu's theme choice is one.
+- **Focus after a control goes away**: a control that replaces itself (the run page's "Two samples of this run…"
+  that becomes a pick bar, "Approve…" that becomes a form, "Mark all read" once nothing is unread, a revoked link's Revoke) hands
+  focus to what replaces it (the first field, the new link's Copy button, the list or row with
+  `tabIndex={-1}`), and back to the control on Cancel.
+- **FacetList**: `alert` marks a count that needs someone's action (items waiting for review) as a solid
+  accent count, like `CountBadge needsAction`; amber stays for notices.
+- **Tabs**: on overflow the component (`.ui-tabs`) fades the cut-off edge; the old `.tabs` markup (no script)
+  gets a CSS-only shade there instead (covers that scroll with the tabs over shades fixed at the edges), which
+  assumes the strip sits on `--bg` (`--tabs-bg`; inside `.panel`, `.card` and `.table-wrap` it is `--surface`,
+  inside dialogs, popovers and menus `--surface-raised`; set `--tabs-bg` elsewhere). Under 720px tabs have 6px
+  sides and no gap, so five fit at 390.
+
+Two details of the contract:
+
+- `Badge` has no outer margin (today's `.badge` has `margin-left: 6px`); its parent sets the gap.
+  `PageHeader` keeps today's 8px between the title and its badges.
+- Button `Tabs` give each tab the id `tabId(panelId, id)` (`${panelId}-tab-${id}`), for the panel's
+  `aria-labelledby`; without a `panelId` the prefix is unique to the list, so two tab lists never share an id.
+
+- **PageHeader**: the source order, and so the reading and focus order, is the title, the meta line, then the
+  actions, on every width. On wide screens the title's row holds the h1 with its badges at the left and the
+  pin, at most two actions and the "⋯" menu at the right, centred on the title's line, with the meta line under
+  that row; a title too long to share the row pushes the actions onto a row of their own, at the right, so the
+  title is never squeezed. On phones the meta line comes right under the title and the actions after it, from
+  the left (beside the title, at the right, when there is no meta line and they fit). A header with one short
+  action (Export, New project…) passes `compact`: on phones that action stays on the title's row, above the
+  meta line. The tabs come last.
+- **SectionNav**: one item is current, by one rule (`sectionNavSelected`) for the links and the phone select
+  alike: an exact match, then an item's `also` paths, then the item whose path is the longest prefix of the
+  page's, by whole segments, leaving out the `end` items (Overview at `/admin` is current there only). The
+  current link has `class="active"` and `aria-current="page"`, also when it is current through `also`.
+  `current` defaults to the location's path. The select shows each count as "Feedback (3)"; `alert` makes an
+  item's count the solid accent one, as in FacetList.
+- **Flush panels**: a `.table-wrap` inside `Panel flush` runs edge to edge under the title row's hairline
+  (the non-flush panel's wrap bleeds into its padding instead).
+- **Media queries in code**: `usePhone()` (or `useMediaQuery(PHONE_QUERY)`, `(max-width: 720px)`) and
+  `COLUMNS_QUERY` (`(width > 1100px)`, the exact complement of the CSS's `(max-width: 1100px)`, so a
+  fractional width under zoom matches one of the two: a side column beside the content) from the kit, never a
+  literal query, so a page switches where the CSS does. This is the app's only `useMediaQuery`.
+- **Disabled controls** are drawn by the tokens alone (`--fg-muted` on `--surface-2`, 4.96:1 light, 5.5 dark);
+  `base.css` sets `opacity: 1` on them, which undoes the browser's own fade of a disabled select (Chromium's
+  0.7 takes its text under 3:1). The lint allows that reset and no other opacity on `:disabled`.
+- **Icons**: `log-out` is the avatar menu's Sign out.
+
+### Toasts and confirmations
+
+Mount `ToastProvider` once per app shell: `Layout` (B) and `SharedApp` (C). One mounted inside another
+passes through to the outer one, so there is never a second stack. Then:
+
+- `const toast = useToast(); toast("Saved")`, or `toast({ message, action: { label: "Undo", onClick },
+  tone, duration })`. Say what an action did, in a few words, after it worked: "Saved", "Copied", "Token
+  created", "Deleted" with Undo. `tone: "ok"` adds a check; `tone: "danger"` is a failure ("Couldn't copy")
+  with its icon, announced at once (`role="alert"`). A toast stays 4 s (6 s with an action), at most three
+  show (the oldest goes), and the same plain note twice is one toast. The clock stops while the pointer or the
+  keyboard focus is on the toasts and runs again as soon as neither is, also when the focused toast goes (its
+  Undo pressed from the keyboard, a newer toast pushing it out); focus then goes back to where it was before
+  it entered the toasts. They sit bottom right; on phones they are one full-width stack inside the 16px
+  gutters. Every toast is as tall as the others, with or without an action (36px, 40px on touch screens). A
+  page with something fixed at the bottom of the screen lifts them with `--toast-lift` on `:root` or `body`.
+- While a modal dialog is open the page behind it is inert (and hidden from screen readers), so the toasts
+  move into the topmost open dialog: above its backdrop, clickable and announced. In a phone's bottom sheet
+  they go to the top of the screen, off the sheet's buttons. A toast that moves this way is the same toast:
+  it appears in place (a quick fade on phones), with no entry animation, and a failure is not announced again.
+- `CopyButton` says "Copied" in place. When the browser refuses the clipboard it toasts the cause with the
+  text in a read-only field that selects itself on focus (`copyFailed(text)`, 12 s), since most copy buttons
+  copy a link that is not on the page.
+- `const confirm = useConfirm(); if (await confirm({ title, body, confirmLabel, danger, typeToConfirm }))
+  …`: the kit's ConfirmDialog (the consequence, Cancel, a danger primary; `typeToConfirm` for the worst
+  ones: focus starts in its field, and Enter there confirms once the name matches), answered true or false;
+  focus goes back to the control that asked. A second question while one is
+  open answers the first with false. Outside a provider it falls back to `window.confirm`.
+- Not for: errors a person must act on (a form's error goes next to its field, a failed load is an
+  `ErrorBox`), anything that must stay on screen, or the outcome of a dialog's own action while the dialog
+  stays open (use its footer `hint`). `CopyButton` keeps its in-place "Copied" and toasts only a failure.
+
+### Using the kit: what each part is for
+
+| Part | Use it for | Do | Don't |
+|---|---|---|---|
+| `Button` | an action | one `primary` per view (the main action); `secondary` for the rest; `ghost` in toolbars and dialog footers (Cancel); `danger` only as a confirmation's primary; `danger-ghost` for row actions (Remove, Revoke) that open a ConfirmDialog; `iconOnly` with an `aria-label` | colour a button by hand; put a destructive action outside a confirmation; disable a button without saying why nearby |
+| `ButtonLink` | navigation that looks like a button (a page's "New project…") | use it when the target is a route | use it for an action that changes data |
+| `Badge` | a short label | `soft` for status (tone ok, notice, danger, info), `outline` for metadata (neutral: adapter, model, role), `solid` for a count that needs action; a `glyph` with a status | use amber or violet for anything but notice (amber) and authorship (violet); give it a margin (its parent sets the gap) |
+| `IdentityChip` | who or what: an author, an agent, a revision, a code slug, a key | the `author` tones are the authorship colours; `agent` takes its hue dot from the roster | use it for a status or a filter |
+| `FilterChip` | one filter value that can be on or off, or an active filter with × | `active` for the selection (soft accent fill and edge), a `count`, a tag `dot`, `onRemove` with a `removeLabel` | draw a ring for selection (rings are focus); use it for mutually exclusive views (that is `Segmented`) |
+| `Segmented` | two to four mutually exclusive views of the same content | short labels; keep the choice in the URL when it is shareable | use it for filters or navigation between pages |
+| `Tabs` | sections of one object (Transcript, Branches, Diff) or one area | counts as numbers; link tabs (`to`) when each tab has a URL; `panelId` for button tabs | nest tabs in tabs; use them for filters |
+| `SectionNav` | the sections of a settings-like area (account, site admin, project settings) | groups with labels; `end` on an overview item; `alert` on counts waiting for someone | use it for list filters (that is `FacetList`) |
+| `FacetList` | a list page's left rail of filter values with counts, and saved searches | one section per dimension; `alert` on counts that need action | put more than one control per row |
+| `FilterBar` | the filters above a list | the query first, up to four controls, the rest under More filters; active filters as removable chips; `count` when you know better | build a row of selects by hand; let it wrap at 1280 |
+| `PageHeader`, `Crumbs` | the top of every page | crumbs from the area down (no database ids), the h1, at most two actions and an `OverflowMenu`, the meta line | put a fourth button in the header; repeat the crumbs' project in the title |
+| `Panel`, `Card` | a group of content; a whole-card link | `title`, `meta` and `actions` in the header; `flush` for a table; `Card` when the whole box goes somewhere | nest panels; give a resting panel a shadow |
+| `Callout` | a message about the page or a section (info, ok, notice, danger) | a `title` when it has more than a line; `lg` for a verdict | use it for a field's error (that goes under the field) |
+| `EmptyState` | nothing to show yet, or not found | one line of why and one way on (`action` or `command`); `variant="page"` and `heading="h1"` when it is the whole page | a dashed box (dashed borders are for drop targets) |
+| `Skeleton` | loading where the layout is known | the variant that matches what comes (`table`, `rows`, `transcript`) | spin a spinner for a whole page |
+| `Field` + `Input`, `Select`, `Textarea`, `Checkbox` | every form control | a visible label, a `hint`, an `error` with the field; `size` to match a toolbar | a placeholder as the only label; a border colour of your own |
+| `Dialog`, `Sheet`, `ConfirmDialog` | a task that needs the person's attention; a phone's secondary panels | a title, a body that scrolls, Cancel then the primary in the footer, a keyboard `hint`; `Sheet` for phone panels | open a dialog from a dialog; build a modal by hand (one backdrop rule, one look) |
+| `Popover`, `Menu`, `OverflowMenu` | a small panel or a list of commands under a button | `menu` when the panel is a `Menu`; icons and `kbd` hints on items; `danger` items that confirm | put a form of several fields in a menu (use a Dialog) |
+| `ToastProvider`, `useToast`, `useConfirm` | what an action did; asking before a destructive one | see "Toasts and confirmations" | toast an error a person must fix |
+| `Avatar`, `Kbd`, `IconToggle` | a person or project; a key; a pressed state (Pin, Star) | `IconToggle` with a `label` and `pressedLabel` | colour a person's fallback avatar (it is neutral) |
+| `Icon` | every glyph | `title` when the icon alone carries meaning, otherwise it is decorative | draw an SVG or use a Unicode glyph as an icon |
+
+## Checks
+
+- `web/src/lib/styles.test.ts` checks the style rules: literal colours only in `tokens.css`; no
+  `--violet-*` or `--amber-*` outside it; `--author-*` only in the authorship files; font sizes only
+  `--text-*`; weights 400, 500 and 600; radii `--r-*`, `0` or `50%`; spacing `--s-*`, `0`, `auto`, a 1px
+  hairline, or `calc()`, `min()` and `max()` of those; the three breakpoints; no `filter: brightness`, no
+  opacity on `:disabled`, one `::backdrop` rule; no `dangerouslySetInnerHTML`; inline styles only for values
+  from data or a measurement and never a colour (the strings in a `style={{ }}` are scanned, and the test
+  checks that scanner on examples). `INLINE_ALLOWED` lists them per file: the health bar's segments, the
+  project avatar's hue and the usage bar's width, React Flow's edge labels and the flow's height, the
+  virtualized transcript's height and rows, and the floating Highlight button. A tag's hue
+  (`--tag-<hue>-*`) is only for that tag's rules. Every rule holds in every file: a break anywhere fails the
+  test, which names the file, the rule and the count. Where a rule is wrong for a real case, narrow the rule
+  in the test with a comment (a hanging indent in `em`, a padding the rule's negative `text-indent` takes
+  back, is one) rather than work around it in the CSS. It also fails when the two dark token blocks differ or
+  `package.json`'s dependencies change. A font face's descriptors (`@font-face`) are not checked.
+- `scripts/browser_checks/{kit,shell,reading,contrast}.cjs` run inside `scripts/browser_check.cjs`, once per
+  configuration (light and dark, 1280 and 390), with the tour's page list in `ctx.pages`.
+  - `kit.cjs` checks that the server's build does not serve `/dev/kit`, then, when a mock build is there
+    (`npm run build:mock`, or `KIT_DIST`), serves it on a free loopback port and checks `/dev/kit`: no console
+    error and no request to another host, unique ids, the tabs, the section nav, no sideways scroll with each
+    dialog, sheet, popover and menu open, every dialog's radius, shadow and backdrop, Esc and focus return,
+    bottom sheets under 720px, the filter bar's sheet, a 2px focus outline on a button, link, tab, FilterChip
+    and menu item, the touch heights (buttons, chips, segments, facets and the saved searches' buttons), the
+    overflow menu from the keyboard (Enter, ArrowDown, Esc, ArrowUp), the toasts (at most three; the clock
+    stopped under the pointer; a failure as one `role="alert"` toast with its icon; inside an open dialog on
+    top of it and, on a phone, off the sheet's buttons; back on the page when it closes, drawn in place; after
+    a keyboard Undo focus back on its button and the next toast gone on time; one height with or without an
+    action, full width inside the gutters on phones), `useConfirm` (Cancel answers it, focus returns), a
+    type-to-confirm dialog (focus in its field, Enter confirms only once the name is typed), the section nav's
+    phone select (current item, counts) and its alert count, PageHeader's actions on the title's row with the
+    meta line under it (under the meta line on phones, unless the header is compact), a table in a flush
+    panel edge to edge, and contrast with zero failures on the page, in every dialog and on the toasts. It
+    first runs contrast.cjs's self-test of the gate's logic. It saves `kit-<config>.png`.
+  - `contrast.cjs` audits text (4.5:1, 3:1 when large; text hidden with `aria-hidden` is decoration),
+    including the text of form controls (a select's chosen option, the value of an input or textarea, else
+    its placeholder in the `::placeholder` colour; disabled controls too), each painted as the browser does
+    (every element on the way a group faded by its opacity, so a faded control fades its fill and its text
+    together), field edges (3:1 against the fill and the background around; disabled fields
+    are exempt) and the health, toast, status, chip and tag graphics (3:1). In every configuration it audits
+    the pages of the contrast list (`PAGES`), the parts that show only after a click (`OPENED`: the switcher,
+    Help, avatar and bell menus, the feedback, share, Reproduce, highlight and keyboard dialogs, the sample's
+    "⋯" menu, Compare with…, its Details rail and, on phones, its Notes and Details sheets and the runs
+    filter sheet, Settings › Agents with a disabled agent's Manage panel open, and four pages with the other
+    theme picked, so a rule that reads the system's theme instead of the tokens shows), and the shared sample
+    signed out (with its Notes sheet on phones). A part in a dialog is read alone, since the page behind is
+    inert. To add a part, give its page's label, the steps that open it and the root to read. A page or part
+    that cannot be audited (it does not load or open, or the tour has no page by its label) is a problem, so
+    coverage cannot shrink unseen.
+  - Each failure is traced to the rules that decide it (the text's colour, an opacity on the way, the
+    background behind it, a field's edge), through the cascade (layers, specificity, order) and the build's one
+    `@layer` block per stylesheet, to the stylesheet and so the package that owns it: a failure is a page's
+    (B or C) when one of its rules takes part, else the kit's (A). `contrast-<config>.txt` lists the failures
+    by owner, each with its rules (`colour pages/run.css .seg-count = var(--fg-muted) · opacity …`),
+    `contrast-<config>.json` has the same as data, and `contrast-summary.txt` folds the configurations of this
+    run (named in its first line; reports of other runs in the folder are left out) into one list per owner.
+    Every failure is a problem: `CONTRAST_GATE` defaults to `all` (A, B, C and a rule in a stylesheet no list
+    names); a list such as `A` narrows it while you work on one area, and one owned by B and C together
+    (`B+C`) is gated by either. The app has none in any configuration.
+  - Without a server: `npm run build:mock`, then `node scripts/browser_checks/contrast.cjs` (`--dist DIR`,
+    `--out DIR`, `--configs light-1280,…`, `--only REGEX`, `--gate A,B,C`) audits the mock app's pages of
+    the same list and parts (`MOCK_PAGES`), and `node scripts/browser_checks/kit.cjs` runs the gallery
+    checks; each exits 1 on a problem. `mock.cjs` serves the build for both.
+  - On touch configurations `shell.cjs` checks 40px topbar controls and 32px run page actions, and
+    `reading.cjs` 32px controls in the sample header, the transcript toolbar, a note's "Show the replayed ops",
+    the timeline's rows and the branch tree's zoom buttons (an inline link in a sentence is exempt).
+- The server writes a few pages itself (the share link's 404, sign-in and access pages, the OAuth error page).
+  `src/cosmos/page_style.py` gives them the app's colours per theme, the brand and the EmptyState layout,
+  all inline, and each ends with its one next step as a button (`page_style.button`; `html_page(...,
+  action=)` in `api/auth.py`); a page with a list is left-aligned. `tests/test_page_style.py` checks the
+  colours against `tokens.css`, the action buttons and that nothing is fetched.
+
+## Ownership
+
+The refresh was built in three packages, and the split still says where a change belongs and which
+`browser_checks` module checks it:
+
+| Package | Owns |
+|---|---|
+| A: tokens, kit, checks | `styles/index.css`, `tokens.css`, `base.css`, `ui/*.css`, `pages/dev-kit.css`; `components/ui/*` and the generic components (`Badges`, `Health`, `States`, `Forms`, `CopyButton`, `Command`, `Pager`, `DebouncedInput`, `Projects`, `Popover`); `pages/DevKitPage.tsx`; `lib/theme.ts`, `lib/wrap.tsx`, `lib/format.ts`, `lib/styles.test.ts`; `scripts/browser_checks/kit.cjs` and `contrast.cjs`; this file |
+| B: shell, lists, run, settings, admin, account | `shell.css`; `pages/{home,runs,run,run-compare,interventions,search,inbox,settings,admin,account,setup}.css`; `App.tsx`, `hooks.ts`, `api.ts`, `mock/*`, `Layout.tsx` and the pages of those areas; `scripts/browser_checks/shell.cjs` |
+| C: reading | `pages/{sample,transcript,diff,branches,timeline,exposure,highlights,share,comments}.css` and `vendor/xyflow.css`; the sample page, its tabs, the transcript compare, highlights and shared pages and their components; `scripts/browser_checks/reading.cjs` |
+
+The kit's props are a contract: they only grow. `contrast.cjs` names the owner of each failure by these lists
+(`OWNED`).

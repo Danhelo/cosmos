@@ -2,7 +2,16 @@
 
 `run_worker` claims `parse` jobs, materialises the run's stored files in a temp folder that mirrors
 the uploaded paths, runs the parser, loads the result and marks the run `ready` (or `failed` with the
-error). Uploaded blobs and `run_files` are never touched, so a failed run can always be reindexed.
+error). Uploaded blobs and `run_files` are never touched, so a failed run can always be reindexed. It also
+claims `health` jobs, which recompute a ready run's health from its rows after its project's rules changed;
+parse jobs go first, so a rules change on a big project does not hold up everyone's uploads.
+
+It also runs the GitHub App's jobs (`process_github_job`): `github_event` handles the webhook deliveries
+waiting, `github_check` brings a CI run's check run and PR comment up to date. They are claimed with the
+parse jobs, ahead of health jobs.
+
+A second thread runs the agents' jobs (`cosmos.agents.jobs`: hosted replies, webhook pushes, expiry); it
+claims only those kinds, and the main loop never claims them.
 """
 
 from __future__ import annotations
@@ -18,20 +27,29 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path, PurePosixPath
 
-from sqlalchemy import delete, exists, func, not_, select, update
+import httpx
+from sqlalchemy import Select, delete, exists, func, not_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
-from cosmos import jobs
+from cosmos import jobs, notifications, saved_searches, site_secrets
+from cosmos.agents import notify as agent_notify
 from cosmos.api.uploads import idle_since
 from cosmos.auth import utcnow
 from cosmos.config import Settings
 from cosmos.db import make_engine, make_sessionmaker
+from cosmos.github import GitHubError
+from cosmos.github_app import checks, webhooks
+from cosmos.github_app.client import AppNotConfigured
+from cosmos.github_app.credentials import check_credentials
+from cosmos.health import forget_health, health_is_current, refresh_run_health
 from cosmos.ingest.load import compact_samples, load_run
 from cosmos.ingest.parse import ParsedRun, parse_run_dir
 from cosmos.logfiles import read_whole
-from cosmos.models import Blob, Commit, Job, Project, Run, RunFile, Sample
+from cosmos.logs import quiet_http_clients
+from cosmos.models import Blob, Commit, Feedback, Job, Project, Run, RunFile, Sample
 from cosmos.scan import TooLarge, scan_file, zip_declared_size
+from cosmos.sharing import revoke_run_links
 from cosmos.storage import BlobStore, fetch_blob, make_blob_store
 
 log = logging.getLogger(__name__)
@@ -47,7 +65,12 @@ DELETE_GRACE = timedelta(days=30)
 """Soft-deleted runs and projects are purged for good after this long."""
 ORPHAN_BLOB_GRACE = timedelta(days=1)
 REINDEXABLE = ("queued", "parsing", "ready", "failed")
+AGENTS_JOIN_SECONDS = 20.0
+"""How long a stopping worker waits for the agents' thread to finish its job before it puts the job back in the
+queue and exits; under the compose file's `stop_grace_period` (30 s), so it happens before a SIGKILL."""
 MAX_ERROR = 10_000
+MAIL_EVERY = timedelta(minutes=1)
+"""How often the worker sends due notification emails (when COSMOS_SMTP_URL and COSMOS_MAIL_FROM are set)."""
 
 
 class ParseFailure(Exception):
@@ -126,15 +149,24 @@ def _check_parse(parsed: ParsedRun) -> None:
         raise ParseFailure(f"none of the {parsed.logs} log file(s) could be parsed:\n{detail}")
 
 
-def process_job(db: Session, store: BlobStore, job: Job, *, max_log_bytes: int | None = None) -> bool:
+def process_job(
+    db: Session,
+    store: BlobStore,
+    job: Job,
+    *,
+    max_log_bytes: int | None = None,
+    settings: Settings | None = None,
+) -> bool:
     """Parse and load the job's run. Returns True on success; failures are recorded on the run.
 
     A failed reindex of a `ready` run keeps it `ready` (its previous rows are untouched) and records
-    the error as `summary.reindex_error` instead.
+    the error as `summary.reindex_error` instead. With `settings`, a run that is ready for the first time
+    or fails for the first time is announced (`after_run`), and one ready for the first time wakes the
+    project's auto-triage agent (`agents.on_run_ready`).
     """
     run = db.get(Run, job.run_id) if job.run_id is not None else None
-    if run is None or run.deleted_at is not None:
-        jobs.finish(db, job.id)
+    if run is None or run.deleted_at is not None or run.project.deleted_at is not None:
+        jobs.finish(db, job.id)  # a deleted project's runs are gone too: not parsed, not announced
         return True
     run_id, slug = run.id, run.slug
     was_ready = run.status == "ready"
@@ -148,9 +180,14 @@ def process_job(db: Session, store: BlobStore, job: Job, *, max_log_bytes: int |
             parsed = parse_run_dir(tmp)
         _check_parse(parsed)
         result = load_run(db, run, parsed)
+        # A run is announced once, when it is first ready. Read under the lock the load holds: another
+        # parse of the run (a reindex queued while this one ran) may have made it ready meanwhile.
+        db.refresh(run, ["ready_at"])
+        first_ready = run.ready_at is None
         run.status = "ready"
         run.error = None
         run.ready_at = run.ready_at or utcnow()
+        checks.queue_check(db, run)  # a reindex may change what the check run says, too
         db.commit()
     except Exception as exc:
         db.rollback()
@@ -161,20 +198,36 @@ def process_job(db: Session, store: BlobStore, job: Job, *, max_log_bytes: int |
             message = f"{type(exc).__name__}: {exc}"
             log.exception("parsing run %s failed", slug)
         transient = isinstance(exc, OSError)  # storage hiccups are retried, parse errors are not
-        run = db.get(Run, run_id, populate_existing=True)
         requeued = jobs.fail(db, job.id, message, retry=transient)
+        # Locked, so another parse of the run that finished meanwhile is seen (and waited for).
+        run = db.scalar(
+            select(Run).where(Run.id == run_id).with_for_update().execution_options(populate_existing=True)
+        )
         if run is not None:
+            # Announced once: when it first fails (a retried job's earlier attempt left its error on the run
+            # without announcing it; a reindex of a failed run does not again). A run another parse made
+            # ready meanwhile keeps its rows, as a failed reindex does.
+            was_ready = was_ready or run.status == "ready"
+            first_error = run.error is None or job.attempts > 1
             if isinstance(exc, SecretFound):
                 db.execute(delete(Sample).where(Sample.run_id == run_id))
+                forget_health(db, run)
                 run.status, run.error = "failed", message[:MAX_ERROR]
             elif was_ready:
                 run.summary = {**(run.summary or {}), "reindex_error": message[:MAX_ERROR]}
             else:
                 run.status = "queued" if requeued else "failed"
                 run.error = message[:MAX_ERROR]
+            if run.status == "failed":
+                checks.queue_check(db, run)
             db.commit()
+            if settings is not None and run.status == "failed" and first_error:
+                after_run(db, settings, run)
         return False
     jobs.finish(db, job.id)
+    if settings is not None and first_ready:
+        after_run(db, settings, run)
+        _on_run_ready(db, settings, run)
     log.info(
         "run %s ready: %d samples, %d messages, %d interventions, %d warnings",
         slug,
@@ -184,6 +237,111 @@ def process_job(db: Session, store: BlobStore, job: Job, *, max_log_bytes: int |
         len(result.warnings),
     )
     return True
+
+
+def process_health_job(db: Session, job: Job) -> bool:
+    """Recompute the health of the job's run, if it is still ready and its health was computed under other
+    rules (a load or a reader may have brought it up to date meanwhile). Returns True on success."""
+    try:
+        # Locked, so it takes turns with a load of the same run (which computes health too).
+        run = db.scalar(
+            select(Run)
+            .where(Run.id == job.run_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        if (
+            run is not None
+            and run.deleted_at is None
+            and run.project.deleted_at is None
+            and run.status == "ready"
+            and not health_is_current(db, run)
+        ):
+            _refresh_health(db, run)
+        db.commit()
+    except Exception as exc:
+        db.rollback()
+        log.exception("recomputing the health of run %s failed", job.run_id)
+        jobs.fail(db, job.id, f"{type(exc).__name__}: {exc}")
+        return False
+    jobs.finish(db, job.id)
+    return True
+
+
+def _refresh_health(db: Session, run: Run) -> None:
+    """Recompute the run's health (the caller holds its row lock); a CI run whose health changed has its
+    check run brought up to date too, as its summary is read from the health."""
+    before = _shown(run.health)
+    refresh_run_health(db, run)
+    if _shown(run.health) != before:
+        checks.queue_check(db, run)
+
+
+def _shown(health: dict | None) -> dict:
+    return {key: value for key, value in (health or {}).items() if key != "flags_hash"}
+
+
+def process_github_job(db: Session, settings: Settings, job: Job) -> bool:
+    """Run a `github_event` job (handle the webhook deliveries waiting) or a `github_check` job (sync the
+    run's check run and PR comment). GitHub not answering is retried; returns True on success."""
+    try:
+        if job.kind == jobs.GITHUB_EVENT:
+            handled = webhooks.process_deliveries(db)
+            log.info("job %d: handled %d GitHub webhook deliveries", job.id, handled)
+        else:
+            run = db.get(Run, job.run_id) if job.run_id is not None else None
+            if run is not None:
+                checks.sync_check_run(db, settings, run)
+    except (GitHubError, httpx.HTTPError) as exc:
+        db.rollback()
+        log.warning("job %d (%s) failed: %s", job.id, job.kind, exc)
+        jobs.fail(db, job.id, str(exc), retry=not isinstance(exc, AppNotConfigured))
+        return False
+    except Exception as exc:
+        db.rollback()
+        log.exception("job %d (%s) failed", job.id, job.kind)
+        jobs.fail(db, job.id, f"{type(exc).__name__}: {exc}")
+        return False
+    jobs.finish(db, job.id)
+    return True
+
+
+def after_run(db: Session, settings: Settings, run: Run) -> None:
+    """Announce a run that is ready or failed for the first time: its uploader's notification, the project's
+    chat webhook, and the saved searches that watch the project (docs/specs/08-researcher-ux.md). Best
+    effort: a failure here is logged and never fails the run. Nothing is announced for a deleted project."""
+    if run.project.deleted_at is not None:
+        return
+    try:
+        notifications.run_finished(db, settings, run)
+        if run.status == "ready":
+            saved_searches.check_run(db, settings, run)
+        db.commit()
+    except Exception:
+        db.rollback()
+        log.exception("announcing run %s failed", run.slug)
+
+
+def send_mail(db: Session, settings: Settings) -> int:
+    """One pass of notification emails (`notifications.send_due_mail`); errors are logged."""
+    try:
+        return notifications.send_due_mail(db, settings)
+    except Exception:
+        db.rollback()
+        log.exception("sending notification emails failed")
+        return 0
+
+
+def _on_run_ready(db: Session, settings: Settings, run: Run) -> None:
+    """Wake the project's auto-triage agent; a failure here never fails the run."""
+    from cosmos.agents.mentions import on_run_ready
+
+    try:
+        if on_run_ready(db, settings, run) is not None:
+            db.commit()
+    except Exception:
+        db.rollback()
+        log.exception("run %s: waking the auto-triage agent failed", run.slug)
 
 
 # --- the loop -------------------------------------------------------------------------------
@@ -196,38 +354,98 @@ def run_worker(
     poll_interval: float = POLL_SECONDS,
     stop: threading.Event | None = None,
 ) -> int:
-    """Process parse jobs until stopped (SIGTERM/SIGINT or `stop`), or with `once` until the queue is
-    empty. Returns the number of jobs processed."""
+    """Process jobs (parse, GitHub and health) until stopped (SIGTERM/SIGINT or `stop`), or with `once` until
+    the queue is empty, and the agents' jobs on a thread of their own (with `once`, after the other jobs).
+    Returns the number of jobs processed."""
+    from cosmos.agents.jobs import InFlight, run_agents
+
+    check_credentials(settings)
+    quiet_http_clients()  # httpx logs each URL at INFO, chat webhooks' (their secret) too
     stop = stop or threading.Event()
     if not once and threading.current_thread() is threading.main_thread():
         for sig in (signal.SIGTERM, signal.SIGINT):
             signal.signal(sig, lambda *_: stop.set())
+    # an agent's answer posted here (a hosted agent) notifies people as one posted through the API does
+    agent_notify.set_notifier(notifications.agent_notifier(settings))
     store = make_blob_store(settings)
     processed = 0
     last_stale_check: datetime | None = None
     last_upload_sweep: datetime | None = None
+    last_mail: datetime | None = None
     with _sessions(settings) as sessions:
+        agents = None
+        in_flight = InFlight()
+        if not once:
+            agents = threading.Thread(
+                target=run_agents,
+                args=(settings, sessions, store, stop),
+                kwargs={"poll_interval": poll_interval, "in_flight": in_flight},
+                name="cosmos-agents",
+                daemon=True,
+            )
+            agents.start()
         while not stop.is_set():
             now = utcnow()
             if last_stale_check is None or now - last_stale_check >= STALE_CHECK_EVERY:
                 with sessions() as db:
-                    if requeued := jobs.requeue_stale(db, STALE_AFTER):
-                        log.warning("requeued %d stale job(s)", requeued)
+                    stale = jobs.requeue_stale(db, STALE_AFTER)
+                    if stale.requeued:
+                        log.warning("requeued %d stale job(s)", stale.requeued)
+                    for run in db.scalars(select(Run).where(Run.id.in_(stale.failed))):
+                        checks.queue_check(db, run)  # a CI run's check run says the parse failed
+                    db.commit()
+                    for run_id in stale.failed_runs:
+                        if (run := db.get(Run, run_id)) is not None:
+                            log.warning("run %s failed: %s", run.slug, run.error)
+                            after_run(db, site_secrets.overlay(db, settings), run)
                 last_stale_check = now
             if last_upload_sweep is None or now - last_upload_sweep >= UPLOAD_SWEEP_EVERY:
                 with sessions() as db:
                     remove_stale_uploads(db, settings.stale_upload_hours, now)
                 last_upload_sweep = now
+            if settings.mail_enabled and (last_mail is None or now - last_mail >= MAIL_EVERY):
+                with sessions() as db:
+                    # re-checking repo access before an email needs the users' tokens, which are kept
+                    # under the App the first-run setup stored when the environment names none
+                    if sent := send_mail(db, site_secrets.overlay(db, settings)):
+                        log.info("sent %d notification email(s)", sent)
+                last_mail = now
             with sessions() as db:
-                job = jobs.claim(db, [jobs.PARSE])
+                job = jobs.claim(db, [jobs.PARSE, jobs.GITHUB_EVENT, jobs.GITHUB_CHECK]) or jobs.claim(
+                    db, [jobs.HEALTH]
+                )
                 if job is None:
                     if once:
                         break
                     stop.wait(poll_interval)
                     continue
-                log.info("job %d: parsing run %s", job.id, job.run_id)
-                process_job(db, store, job, max_log_bytes=settings.max_log_bytes)
+                if job.kind == jobs.PARSE:
+                    log.info("job %d: parsing run %s", job.id, job.run_id)
+                    process_job(
+                        db,
+                        store,
+                        job,
+                        max_log_bytes=settings.max_log_bytes,
+                        settings=site_secrets.overlay(db, settings),
+                    )
+                elif job.kind == jobs.HEALTH:
+                    process_health_job(db, job)
+                else:
+                    # An App registered through /setup is stored, not in the environment (environment wins).
+                    process_github_job(db, site_secrets.overlay(db, settings), job)
                 processed += 1
+        if once:
+            processed += run_agents(settings, sessions, store, stop, once=True)
+        elif agents is not None:
+            agents.join(timeout=AGENTS_JOIN_SECONDS)
+            # a model call or webhook still in flight is abandoned: its job goes back to the queue now for the
+            # next worker (the mention stays open), not after STALE_AFTER as a vanished worker's would
+            if agents.is_alive() and (job_id := in_flight.job_id) is not None:
+                with sessions() as db:
+                    if jobs.release(db, job_id):
+                        log.warning(
+                            "agent job %d was still running as the worker stopped: queued again", job_id
+                        )
     return processed
 
 
@@ -237,7 +455,9 @@ def run_worker(
 def reindex(settings: Settings, slug: str | None = None) -> int:
     """Queue a re-parse of every stored run (or the run `slug`). Returns the number of runs queued."""
     with _sessions(settings) as sessions, sessions() as db:
-        query = select(Run).where(Run.deleted_at.is_(None)).order_by(Run.id)
+        query = (
+            select(Run).where(Run.deleted_at.is_(None), Run.project_id.in_(_live_projects())).order_by(Run.id)
+        )
         if slug is not None:
             run = db.scalar(query.where(Run.slug == slug))
             if run is None:
@@ -255,11 +475,44 @@ def reindex(settings: Settings, slug: str | None = None) -> int:
         return len(runs)
 
 
+def recompute_health(settings: Settings, *, slug: str | None = None, project: str | None = None) -> int:
+    """Recompute the health of ready runs from their rows, without re-parsing: every one, the run `slug`
+    or the runs of the project `project`. Returns the number of runs."""
+    with _sessions(settings) as sessions, sessions() as db:
+        live = (Run.deleted_at.is_(None), Run.project_id.in_(_live_projects()))
+        query = select(Run).where(*live, Run.status == "ready").order_by(Run.id)
+        if slug is not None:
+            query = query.where(Run.slug == slug)
+            if db.scalar(select(Run.id).where(Run.slug == slug, *live)) is None:
+                raise LookupError(f"run {slug} not found")
+        if project is not None:
+            project_id = db.scalar(
+                select(Project.id).where(Project.slug == project, Project.deleted_at.is_(None))
+            )
+            if project_id is None:
+                raise LookupError(f"project {project} not found")
+            query = query.where(Run.project_id == project_id)
+        ids = db.scalars(query.with_only_columns(Run.id)).all()
+        for run_id in ids:
+            run = db.scalar(select(Run).where(Run.id == run_id).with_for_update())
+            if run is not None:
+                _refresh_health(db, run)
+            db.commit()
+        return len(ids)
+
+
+def _live_projects() -> Select[tuple[int]]:
+    """The ids of the projects not deleted: a deleted project's runs disappeared with it."""
+    return select(Project.id).where(Project.deleted_at.is_(None))
+
+
 def remove_stale_uploads(db: Session, hours: int, now: datetime | None = None) -> int:
     """Soft-delete runs still `uploading` with nothing received for `hours`: abandoned uploads.
 
-    Like an admin delete, they are purged with their unused blobs after DELETE_GRACE. A run whose
-    blob is streaming in right now is skipped (the PUT holds a lock on it). Returns the number removed.
+    Like an admin delete, they are purged with their unused blobs after DELETE_GRACE, and their share links
+    are revoked. A run whose blob is streaming in right now is skipped (the PUT holds a lock on it). The
+    check run of an abandoned CI upload is completed, so it does not stay "in progress" on the pull request.
+    Returns the number removed.
     """
     now = now or utcnow()
     cutoff = now - timedelta(hours=hours)
@@ -278,7 +531,10 @@ def remove_stale_uploads(db: Session, hours: int, now: datetime | None = None) -
             .execution_options(synchronize_session=False)
         ).all()
     if stale:
+        revoke_run_links(db, list(stale), now)
         log.info("removed %d abandoned upload(s), idle for %d hours or more", len(stale), hours)
+        for run in db.scalars(select(Run).where(Run.id.in_(stale))):
+            checks.queue_check(db, run)
     db.commit()
     return len(stale)
 
@@ -301,7 +557,7 @@ def compact(settings: Settings, now: datetime | None = None) -> CompactResult:
       rows (re-parsed when a sample is opened);
     - uploads idle for STALE_UPLOAD_HOURS are soft-deleted (`remove_stale_uploads`);
     - runs and projects soft-deleted more than 30 days ago are removed (a project with all its runs,
-      comments and tokens), then blobs no run references are deleted.
+      comments and tokens), then blobs no run and no feedback screenshot references are deleted.
     """
     now = now or utcnow()
     result = CompactResult()
@@ -339,6 +595,7 @@ def compact(settings: Settings, now: datetime | None = None) -> CompactResult:
             .where(
                 Blob.created_at < now - ORPHAN_BLOB_GRACE,
                 ~exists().where(RunFile.sha256 == Blob.sha256),
+                ~exists().where(Feedback.screenshot_sha256 == Blob.sha256),
             )
             .returning(Blob.storage_key, Blob.size)
         )

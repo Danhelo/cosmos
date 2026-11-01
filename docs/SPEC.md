@@ -7,7 +7,8 @@ v1 contract; where they differ, they win.
 ## Repo layout
 
 ```
-pyproject.toml            # one uv project: package `cosmos` (src layout), Python >= 3.11
+pyproject.toml            # one uv project: package `cosmos` (src layout), Python >= 3.11; published as
+                          # `cosmos-evals` (the CLI) with the `server` extra (see "v2: Distribution")
 src/cosmos/
   config.py               # Settings (pydantic-settings), env prefix COSMOS_
   db.py                   # SQLAlchemy 2.0 engine/session factory (sync, psycopg 3)
@@ -15,6 +16,8 @@ src/cosmos/
   migrations/             # Alembic env + versions; `cosmos migrate` runs upgrade head
   storage.py              # BlobStore protocol; DiskBlobStore, S3BlobStore (boto3 optional extra)
   auth.py                 # GitHub OAuth, repo-access check, sessions, API tokens, role deps
+  setup.py                # first-run setup: the setup code, its grant, the GitHub App manifest flow (v2)
+  site_secrets.py         # values the server stores encrypted with SECRET_KEY; env vars win (v2)
   logfiles.py             # recognise Inspect logs, read their eval spec (stdlib only; parser and CLI)
   ingest/
     parse.py              # PURE: .eval / results json -> dataclasses below. No DB, no network.
@@ -23,14 +26,25 @@ src/cosmos/
     load.py               # writes parse output into Postgres for one run (idempotent per run)
   jobs.py                 # Postgres job queue (enqueue, claim with FOR UPDATE SKIP LOCKED, finish/fail)
   worker.py               # `cosmos worker` loop: claim job -> parse+load -> mark run ready/failed
+  rescan.py               # `cosmos rescan`: stored runs scanned again with the current secret patterns (v2)
   api/
     app.py                # create_app(settings) -> FastAPI; mounts routers + serves web/dist SPA
-    routers: auth.py, runs.py, samples.py, interventions.py, comments.py, uploads.py, tokens.py, admin.py, search.py
-  cli.py                  # Typer app `cosmos`: upload, import-drive, login, worker, migrate, serve, reindex, create-admin, backup
+    routers: auth.py, runs.py, samples.py, interventions.py, comments.py, uploads.py, tokens.py, admin.py, search.py;
+             v2: projects.py, github.py, oauth.py, connect.py, setup.py, feedback.py, share_links.py, shared.py,
+             compare.py, previews.py, reproduce.py, highlights.py, notifications.py, saved_searches.py,
+             agents.py
+    deps.py, shapes.py    # shared dependencies (caller, db, settings) and response shapes
+  cli.py                  # Typer app `cosmos`: upload, import-drive, login, doctor, agent run (v2);
+                          # server commands: serve, worker, migrate, reindex, health, rescan, create-admin,
+                          # setup-code, create-project, github-sync, compact, backup
+  agents/                 # agents in threads (v2): mentions (the one @-mention parser), inbox, hosted runner,
+                          # the `cosmos agent run` bridge, templates/ (see "v2: Agents in threads")
 web/                      # React + Vite + TypeScript SPA, `npm run build` -> web/dist
 tests/                    # pytest; fixtures: mockrun, rollback, inspect, swarm (see "Tests")
 deploy/                   # Dockerfile, docker-compose.yml, Caddyfile, .env.example, coolify notes, backup.sh
-.github/workflows/        # ci.yml, release.yml (multi-arch GHCR), upload.yml (reusable upload workflow)
+action/                   # the upload action (`uses: Danhelo/cosmos/action@v2`): action.yml, install.sh, upload.sh
+.github/workflows/        # ci.yml, release.yml (GHCR image, PyPI, major tag), upload.yml (reusable upload workflow),
+                          # action-test.yml (the action against a throwaway server)
 ```
 
 Everything stays inside this repo root so it can later be moved under `cosmos/` in ma-auto-evals unchanged.
@@ -76,7 +90,8 @@ otherwise `read:user`. Never store the GitHub token in plaintext beyond the sess
 - `interventions(id, sample_fk, branch_key, sequence, op, op_version, boundary, actor, author, agents jsonb, turn, revision, outcome, replayed bool, reason, payload jsonb, original jsonb, replacement jsonb, details jsonb)`
 - `auditor_turns(id, sample_fk, branch_key, kind enum auditor|seat, revision, boundary, agent, said text, data jsonb)`
 - `comments(id, author_id, target_type enum run|sample|branch|message, target_id text, run_id, body, created_at, edited_at, deleted_at)`
-- `jobs(id, kind text, run_id, status enum queued|running|done|failed, attempts, error, created_at, started_at, finished_at)`
+- `jobs(id, kind text, run_id, status enum queued|running|done|failed, attempts, error, created_at, started_at, finished_at, run_after)`
+  (`run_after`, v2 `0015`: a retried job is not claimed before then, see "Check runs and PR comments")
 
 ## Parse output (`cosmos.ingest.parse`) — pure dataclasses
 
@@ -137,7 +152,7 @@ upload endpoints. Errors: `{"detail": str}` with proper status.
 | Method + path | Body / query | Response |
 | --- | --- | --- |
 | GET `/auth/login` (no auth) | `?next=` | 302 to GitHub |
-| GET `/auth/callback` (no auth) | `code,state` | sets cookie, 302 to next |
+| GET `/auth/callback` (no auth) | `code,state` | sets cookie, 302 to next (v2: see "Sign-in changes" in "v2: Distribution") |
 | POST `/auth/logout` | | 204 |
 | GET `/api/me` | | `{login,name,avatar_url,role}` |
 | GET `/api/commits` | `?pr=&branch=&q=&limit=&offset=` | `{items:[{sha,short_sha,branch,pr,message,runs:int,last_run_at}], total}` |
@@ -154,7 +169,7 @@ upload endpoints. Errors: `{"detail": str}` with proper status.
 | GET `/api/samples/{id}/timelines` | | `{items:[Timeline]}` (v1.2, see "Timelines" below) |
 | GET `/api/samples/{id}/diff` | `?a=branch-0&b=branch-1&kind=channel` | `{a, b, fork_revision, common_prefix:int, rows:[{left:Message|null, right:Message|null, status:'same'|'changed'|'left_only'|'right_only'}], interventions:[Intervention] (applied in b at/after fork)}` |
 | GET `/api/interventions` | `?run=&pr=&sha=&scenario=&condition=&op=&outcome=&actor=&off_seat=&include_replayed=&limit=&offset=` | `{items:[Intervention + {run_slug, sample_id, scenario, condition, epoch}], total, facets:{op:{..:n}, outcome:{..}}}` |
-| GET `/api/search` | `?q=&run=&limit=` | `{items:[{message:Message, run_slug, sample_id, scenario, condition, epoch, branch_key}]}` (Postgres websearch_to_tsquery) |
+| GET `/api/search` | `?q=&run=&limit=` | `{items:[{message:Message, run_slug, run_name, sample_id, scenario, condition, epoch, branch_key}]}` (Postgres websearch_to_tsquery) |
 | GET/POST `/api/comments` | GET `?target_type=&target_id=`, `?run=` or `?sample=<id>` (the sample's own, its branches' and their messages' comments); POST `{target_type,target_id,body}` | Comment / `{items:[Comment]}` |
 | PATCH/DELETE `/api/comments/{id}` | own or admin | Comment / 204 |
 | GET/POST `/api/tokens`; DELETE `/api/tokens/{id}` | POST `{name, scope}` | POST returns `{token}` once |
@@ -163,7 +178,7 @@ upload endpoints. Errors: `{"detail": str}` with proper status.
 | POST `/api/uploads/{slug}/finish` | | `{run_slug, status:'queued', url}` enqueues parse job; 409 if blobs missing |
 | GET `/api/admin/stats` (admin) | | `{runs, blobs_bytes, disk:{total,used,free,pct}, projected_months_to_warn, per_run:[{slug,bytes}]}` |
 | GET `/api/admin/users`, PATCH `/api/admin/users/{id}` | `{role?, disabled?}` | |
-| GET `/healthz` (no auth) | | `{ok:true}` |
+| GET `/healthz` (no auth) | | `{ok:true}`; v2: `{ok:true, version, min_cli}` (see "v2: Distribution") |
 
 Shapes: `RunSummary {slug,name,status,pr,sha,short_sha,branch,uploader,created_at,ready_at,pinned,scenarios:[str],conditions:[str],samples:int,interventions:{applied:int,rejected:int},bytes,url}`;
 `SampleSummary {id,scenario,condition,epoch,sample_id,task,error,branches:int,interventions:{applied,rejected}}`;
@@ -191,6 +206,34 @@ Run URLs printed and linked: `{PUBLIC_URL}/runs/{slug}`.
 - `cosmos import-drive DIR --pr N --sha S` same as upload for a downloaded Drive folder (layout `<scenario>/...` + `results-*.json`).
 - `cosmos serve` (uvicorn), `cosmos worker`, `cosmos migrate`, `cosmos reindex [--run SLUG]`, `cosmos create-admin LOGIN`,
   `cosmos compact` (retention), `cosmos backup OUT_DIR` (pg_dump + blob list).
+- v2: `cosmos --version`, `cosmos doctor` and `cosmos setup-code`; the server commands need
+  `cosmos-evals[server]` (see "v2: Distribution").
+- v2: `cosmos rescan [--project SLUG] [--run SLUG] [--since DATE] [--quarantine]` (`cosmos.rescan`) scans stored
+  runs again with the current secret patterns, for runs stored before a pattern was added or fixed (their blobs
+  keep `scanned_at` and are never scanned again otherwise). Runs: every run of a live project, soft-deleted ones
+  included (a project admin can restore them), narrowed by `--project`, `--run` and `--since` (uploaded at or
+  after DATE: `YYYY-MM-DD` or `YYYY-MM-DDTHH:MM:SS`, UTC unless it names a zone). It reads each stored blob of those
+  runs once, as the upload scan reads it (`.eval` members decompressed) but streamed from the store in chunks
+  (`BlobStore.open`: ranged GETs on S3, never a whole download; memory stays at a chunk or two), then each run's
+  manifest and the text parsed from its logs (samples, messages, branches, interventions and auditor turns; JSON
+  columns as `json.dumps` writes them, so text a log held escaped is found once parsed). Every page of blobs or
+  runs is its own short transaction, so it runs next to a live server.
+  - Output: for each run with a hit, `run SLUG in project P:` and one line per file, `  PATH: LABEL (in
+    MEMBER, ...); LABEL` (the files are run paths, `manifest` and `LOG (parsed text)`); then `scanned N run(s):
+    B blob(s) (SIZE) and R row(s) of parsed text; H run(s) with a hit` (or `no pattern hit`). Pattern names
+    only, never the matched text; a path or zip member whose name matches is shown as `(a file whose name
+    matches)` or `a member's name`. Progress lines go to stderr. A blob that cannot be read is listed as `could
+    not read PATH: ERROR` and quarantines nothing.
+  - A blob that hits loses `scanned_at`, so the server scans it again, and refuses it, before serving it (403),
+    reusing it in an upload (422 at `finish`) or parsing it (the run fails, or keeps `reindex_error`).
+  - `--quarantine` soft-deletes each run with a hit that is not deleted yet, as `DELETE /api/runs/{slug}` does:
+    its share links are revoked and a CI run's check run says it was deleted. It is gone from every list, page,
+    search, share link and MCP tool; project admins still see it (`?deleted=true` and its run page), restore it
+    with `POST /api/runs/{slug}/restore` once its owner has decided, and `cosmos compact` purges it 30 days after
+    otherwise. cosmos keeps no audit trail of runs, so the command's output is the record of why.
+  - Exit 1 when anything hit or could not be read, else 0; an unknown project or run is `error: ... not found`
+    (exit 1). Not covered: feedback (its context was scanned as JSON too; site admins read it on Admin →
+    Feedback) and blobs no run uses.
 
 ## Frontend routes (React Router)
 
@@ -301,9 +344,18 @@ Additions:
 - **Diff**: `fork_revision` and the listed ops are computed against the lowest common ancestor of `a` and
   `b`, so non parent/child pairs report the real divergence.
 - **Secret scanning** is by content for every file, `.eval` logs included (zip members decompressed, bounded
-  by `COSMOS_MAX_LOG_MB`), on the CLI and on every received blob; the manifest JSON is scanned too.
+  by `COSMOS_MAX_LOG_MB`), on the CLI and on every received blob; the manifest JSON is scanned too. The
+  patterns `scan.py` checks "not inside a word" (`sk-…`, `sk-or-v1-`, `sk-ant-`, `hf_`, `css_`, `coa_`, `cor_`,
+  `cos_`) also match after an escape that ends in a letter or digit (`\n`, `\t`, `\r`, `\b`, `\f`, `\uXXXX`,
+  `%XX`): every log is JSON, so a key at the start of a line follows `\n`. cosmos's own API tokens
+  (`cos_<prefix8>_<secret32>`) and CI upload tokens (`cos_up_<payload>.<mac>`) are secrets too (`cos_`).
+  Comments are scanned too: `POST` and `PATCH /api/comments` refuse a body holding a secret with 422 "body:
+  contains a secret matching pattern X; ..." (naming the pattern, never the text), as feedback, highlights and
+  MCP's `post_comment` do, since a comment goes on into mentions, emails, share links and what agents read.
   Blobs reused through dedup or uploaded before scanning existed (`scanned_at IS NULL`) are scanned at
-  `finish` and by the worker; a hit fails the run without loading it.
+  `finish` and by the worker; a hit fails the run without loading it. Runs stored before a pattern was added or
+  fixed are scanned again by `cosmos rescan` (see "CLI"). A zip member whose name matches is named "a member's
+  name" in a refusal, not by its name.
 - **Size cap**: `COSMOS_MAX_LOG_MB` (default 512): a larger uncompressed `.eval` is refused at upload (413)
   and never parsed. A `.json` file (an Inspect log in v2, or results and findings) is read whole, so its own
   size is capped: `POST /api/uploads` answers 413 when it announces a bigger one, the worker fails a run
@@ -325,7 +377,9 @@ Additions:
   failure once the run exists (a blob PUT or `finish` refused or cut off) ends with "run <slug> is kept: run the
   same command again to resume it". Two identical uploads at once share that run. Once that run was removed,
   the same upload creates a new run and reuses the blobs it had received. An admin restore of an `uploading`
-  run also moves `created_at` to now, so the sweep does not remove it again straight away.
+  run also moves `created_at` to now, so the sweep does not remove it again straight away. A run deleted
+  before the worker parsed it (its parse job ends without parsing) is still `queued` when restored: the
+  restore queues a parse job unless one is queued or running.
 - **HTTP hardening**: `TrustedHostMiddleware` accepts only the `PUBLIC_URL` host, `localhost`, `127.0.0.1`
   and `COSMOS_ALLOWED_HOSTS` (400 otherwise). Cookie-authenticated POST/PUT/PATCH/DELETE must carry a
   same-origin `Origin` (or, without one, `Sec-Fetch-Site: same-origin|none`), else 403; bearer-token calls
@@ -412,6 +466,10 @@ the site role, and the frontend's `/` is the project list.
   have no row). Once the first project is deleted, `ALLOWED_LOGINS` and dev logins without `?project=` open
   nothing; they never move to the next oldest project. Site admins are `admin` in every project. An `invite`
   row wins over the repo-derived role.
+- A **public** repository link counts only for those who can push to it (`permissions.push`, `maintain` or
+  `admin`), the access that linking one takes: every GitHub account reads a public repository, so reading it
+  makes nobody a member. Others who should open such a project are invited. Losing push access removes the
+  `repo` row at the next check, as lost access does.
 - Repo-derived role: `settings.repo_role` (default `uploader`); `admin` for repo admins when
   `settings.repo_admins_are_admins`. It is derived again at every check, so a lost repo admin right or a changed
   `repo_role` applies, unless a project admin set the member's role (`PATCH .../members/{id}` on a `repo`
@@ -434,6 +492,10 @@ the site role, and the frontend's `/` is the project list.
   `ApiToken` gains `project` (slug or null). A bound token manages only its own project's tokens: a token it
   creates is bound to the same project (`project` omitted included; another project is a 404), and
   `GET /api/tokens` and `DELETE /api/tokens/{id}` see only tokens bound to that project (404 for the others).
+  What covers the whole account is 403 for a bound token: project requests (`GET` and `POST
+  /api/project-requests`), the GitHub App setup page's API (`/api/github/installations/{id}` and its
+  `/link`, which ask GitHub with the owner's GitHub access), the notification settings (`GET` and `PUT
+  /api/notifications/prefs`), connected apps (`/api/oauth/grants`) and the first-run setup's claim.
 - Login: OAuth asks for `repo` when any repo link exists, `ACCESS_REPO` is set or `PROJECT_CREATION` is not
   `admin`, else `read:user`. The callback accepts pending invites and checks every linked repo. With
   `PROJECT_CREATION=admin` a user who can open no project and is not a site admin is refused with 403 "You
@@ -466,8 +528,8 @@ New endpoints (all need a login; `member` = can open the project):
 | DELETE `/api/projects/{slug}/members/{user_id}` | project admin | | 204; 409 for a `repo` member (unlink the repo or change their GitHub access); also drops their role override |
 | POST `/api/projects/{slug}/repos` | project admin | `{full_name}` (owner/name or a github.com URL) | 201 `{items:[Repo]}`; 409 when linked here already; the caller must be able to read it (422, checked first, so a repo they cannot read never shows whether it is linked), then 422 "X is already linked to project S" (or "to another project" when the caller cannot open S) |
 | DELETE `/api/projects/{slug}/repos` | project admin | `{full_name}` | `{items:[Repo]}`; 404 when not linked. With no link left the `repo` members are removed; otherwise they are re-checked at their next request and keep their row and role while they read another linked repo |
-| POST `/api/project-requests` | any user | `{slug, name, description?, repos?:[full_name], reason≤2000}` | 201 `ProjectRequest`; 403 when `PROJECT_CREATION=admin`; 409 when the slug is taken or a pending request has it; 429 when the caller already has 3 pending requests; each repo must be readable by the requester (checked first) and not linked to a project; in `open` mode it is approved at once (`note: "approved automatically"`) |
-| GET `/api/project-requests` | any user (own) / site admin (all) | `?status=pending\|approved\|declined&limit=100(≤500)&offset=0` | `{items:[ProjectRequest], total}`, newest first |
+| POST `/api/project-requests` | any user, not a bound token (403) | `{slug, name, description?, repos?:[full_name], reason≤2000}` | 201 `ProjectRequest`; 403 when `PROJECT_CREATION=admin`; 409 when the slug is taken or a pending request has it; 429 when the caller already has 3 pending requests; each repo must be readable by the requester (checked first) and not linked to a project; in `open` mode it is approved at once (`note: "approved automatically"`) |
+| GET `/api/project-requests` | any user (own) / site admin (all), not a bound token (403) | `?status=pending\|approved\|declined&limit=100(≤500)&offset=0` | `{items:[ProjectRequest], total}`, newest first |
 | POST `/api/project-requests/{id}/approve` | site admin | `{slug?, name?, quota_bytes?}` | 201 `ProjectDetail`; creates the project with the requested repos, the requester its admin; 409 once decided |
 | POST `/api/project-requests/{id}/decline` | site admin | `{note?}` | `ProjectRequest`; 409 once decided; the same slug can be requested again |
 
@@ -484,7 +546,9 @@ created project while it exists, else null), installation_id, created_at}`.
 Changed:
 
 - `GET /api/me` → `{login, name, avatar_url, role, site_role, projects:[{slug, name, role}], project_creation,
-  pending_requests}`. `role` is the role in `?project=` (null when the caller cannot open it), else the
+  pending_requests, version, min_cli, feedback_updates, new_feedback}` (`version` and `min_cli` from "v2:
+  Distribution", the last two from "v2: Feedback"; one `version`, the server's). `role` is the role in
+  `?project=` (null when the caller cannot open it), else the
   highest role in any project (null without one). `pending_requests` is the number of pending requests for
   site admins, else null.
 - `/api/runs`, `/api/commits`, `/api/prs`, `/api/interventions` and `/api/search` take `?project=<slug>` (404
@@ -503,7 +567,8 @@ Changed:
   holds it and can read it through their own run. This is accepted: full hashes are shown nowhere in the API or
   the UI (the CLI prints 12 characters), so it takes the file's hash from outside cosmos, typically from someone
   who had the file. Making a project prove it has the bytes (upload them once per project) would close it.
-- `/api/admin/*` is site-admin only. `stats` adds `per_run[].project` and `per_project:[{slug, name, bytes,
+- `/api/admin/*` is site-admin only. `stats` adds `per_run[].project` (and `per_run[].name`:
+  the run's name, null without one) and `per_project:[{slug, name, bytes,
   runs, members, last_run_at, quota_bytes (effective; null = unlimited)}]`. Users: `role` is `user|site_admin`
   and each user has `projects:[{slug, role, source}]`; `PATCH {role: user|site_admin, disabled?}`; a site admin
   cannot demote or disable themselves (400), and a login in `ADMIN_LOGINS` cannot be demoted (400).
@@ -539,23 +604,164 @@ Changed:
 ### Frontend routes
 
 - `/`: the caller's projects as cards (runs, last upload, storage, role), oldest first, or a redirect to the
-  only one. A user with none sees how to join one and "Request a project". The caller's waiting requests and
-  those decided in the last 30 days are listed above the cards (a decision not shown before is marked "new";
-  the ids shown are remembered in localStorage `cosmos.seenRequests`, read and written in try/catch), and a
-  user with one project is not redirected while there is such a new decision. Old `/?pr=&sha=` links open in
-  the current project.
-- `/p/:project` runs browser, `/p/:project/interventions`, `/p/:project/search`, `/p/:project/settings`
-  (tabs `general`, `repos`, `members` with invites, `storage` with the quota) and `/p/:project/settings/:tab`.
-  A project the caller cannot open shows "Project not found."
+  only one; the project opened last says "last opened" in its card's meta line. A user with none sees the
+  welcome page in the focused shell (below): the brand mark in the brand colours (`--brand-ring`,
+  `--brand-dot`), how to join a project and "Request a project". The caller's waiting requests and those
+  decided in the last 30 days are listed above the cards (a decision not shown before is marked "new"; the ids
+  shown are remembered in localStorage `cosmos.seenRequests`, read and written in try/catch), and a user with
+  one project is not redirected while there is such a new decision. Old `/?pr=&sha=` links open in the current
+  project.
+- `/p/:project` runs browser, `/p/:project/interventions`, `/p/:project/search`, `/p/:project/highlights` and
+  the project settings `/p/:project/settings/:tab` (below). A project the caller cannot open shows "Project not
+  found." with "Back to your projects", as an unknown run, sample or page does.
 - `/projects/new`: the request form (site admins: create directly) and the caller's requests with their status.
-- `/admin` (overview: storage, users with site roles and project memberships) and `/admin/projects` (request
-  queue with Approve and Decline, every project's usage, quota, members and last upload), site admins only;
-  the header's Admin link shows the pending count.
-- `/runs/:slug` and `/samples/:id` stay global; their breadcrumbs start with the project. `/interventions` and
-  `/search` redirect to the current project's page, keeping the query.
-- Header: a project switcher next to the logo; Runs, Interventions and Settings of the current project; the
-  user menu holds Projects, API tokens and Sign out. The current project is the URL's, the open run's, else
-  the last one opened (localStorage `cosmos.project`, read and written in try/catch), else the first.
+- `/setup`: the first-run setup (see "v2: Distribution"), outside the signed-in app. Once the server is
+  claimed, it sends a signed-in site admin to `/admin/server` (with its query).
+- `/runs/:slug` and `/samples/:id` stay global; their breadcrumbs start with the project. `/interventions`,
+  `/search` and `/highlights` redirect to the current project's page, keeping the query: the URL's project, the
+  open run's, else the last one opened (localStorage `cosmos.project`, read and written in try/catch), else the
+  first.
+- **Scope.** A page is in a project's scope when its path is `/p/:project/...` and the caller is in that
+  project, or when it is `/runs/:slug` (and its compare page) or `/samples/:id` and the run or sample belongs
+  to a project the caller is in. There the header shows the project switcher with the project, the project's
+  pages (Runs, Highlights, Interventions, Settings; Runs is open on run and sample pages too) and the message
+  search (not on the project's own search page). Everywhere else (`/`, `/inbox`, `/compare`, account settings,
+  site admin, a project the caller is not in, a run or sample that is not there) the switcher says "All
+  projects" and there are no project pages or search. The header never shows the project opened last in place
+  of the page's own: a run's or sample's project is the one the app read with it (`lib/scope.ts`; the API
+  client notes the project of every run and sample it reads, and of every run in a list), and until it is
+  known the switcher is a blank placeholder with no project pages or search (on phones the strip's room is
+  kept).
+- **Header** (`components/Layout.tsx`): the mark, then the switcher (every project of the caller, "All
+  projects" and "New project…" when the caller may create or request one; its chevron turns 180° while open),
+  the project pages, the search (`/` focuses it), the bell, **Help** and the avatar menu. Up to 1100px the
+  search is a button that opens the field over the row (as on phones) and the switcher's name is cut short
+  sooner; `/` still opens the field there with the caret in it, Esc or × closes it back to its button, and it
+  also closes once focus leaves it (what was typed stays). When the row is still too short for the project
+  pages they scroll sideways, faded at the end that hides one, so no part of the row ever covers another.
+  - **Help** (`?` icon): Keyboard shortcuts (the `?` overlay, through `openShortcutHelp()` in
+    `components/Shortcuts.tsx`), Send feedback (the feedback dialog), My feedback, Docs (the repository's
+    README) and `llms.txt`, with the server's version at the foot. A dialog opened from Help gives focus back
+    to Help when it closes.
+  - **Avatar menu**: the person's name and login (and "site admin"), then one menu: Settings (the account
+    shell), Site admin (site admins, with the count of what waits), Theme (Auto, Light, Dark, as radio items
+    that keep the menu open) and Sign out (with the `log-out` icon); the arrow keys move through all of them.
+    Help and the avatar button say they open a menu, and ArrowDown on them opens it. A dot on the avatar
+    tells a site admin that project requests or new feedback reports wait.
+  - **Bell**: the unread count and the latest notifications (see "v2: Researcher experience"); a run's row
+    cuts the run's name to one line, its PR chip after it (as in the inbox). For a site admin with something waiting, a "Needs
+    attention" row above the notifications links to the requests and the new reports ("2 project requests ·
+    1 new feedback report", the same words as the Overview's callout); the footer links to the notification
+    settings.
+  - **Phones** (up to 720px): one 48px row (the mark, the switcher, a search button, the bell and the avatar;
+    no Help: Send feedback, Docs and the version are in the avatar menu there); the search opens over the
+    row and Esc or × closes it back to its button. In a project's scope a 40px strip below lists the
+    project's pages and scrolls sideways, with the open page kept in view. Under `(hover: none)` the row's
+    buttons are 40px.
+- **Shells.**
+  - **Focused** (the mark, the theme toggle and a person menu with who is signed in and Sign out only, around
+    one centred column of `--w-form`; no site admin, attention dot or second theme control beside a
+    decision): `/oauth/consent` (the card names who is signed in), `/projects/new`, and `/` for someone in no
+    project yet (the welcome). `/setup` keeps its own focused page (it works before anyone can sign in).
+  - **Account settings** `/settings/*` (a section nav; a select on phones): Notifications
+    (`/settings/notifications`; `/settings` opens it), Connected apps (`/settings/connected-apps`, with
+    Connect an app at `/settings/agents/connect` under it; the route keeps its name), API tokens
+    (`/settings/tokens`) and My feedback (`/settings/feedback`). A new API token shows once, in a callout with
+    the value, Copy, and how to use it on your machine (`cosmos login --url … --token …`) and in CI
+    (`COSMOS_TOKEN`, `COSMOS_URL`); after Create token focus goes to the new value's Copy, after its Done to
+    the token's name; a token's scope is a neutral outline badge. Revoking a token or a connected app asks
+    first.
+  - **Site admin** `/admin/*`, site admins only (others see "Site admins only."): **Overview** (`/admin`: what
+    waits, storage drawn as bars, the largest runs by name with the slug muted), **Users** (`/admin/users`:
+    everyone who signed in, with site roles; row actions Disable…, which asks first, and Enable), **Projects &
+    requests** (`/admin/projects`: the request queue as cards with a pending badge, Approve… and Decline…,
+    every project's usage, quota, members and last upload), **Feedback** (`/admin/feedback`, see "v2:
+    Feedback"), **Server** (`/admin/server`: the first-run setup's steps as they stand) and **GitHub App**
+    (`/github/setup`, which is in this shell for site admins and a plain page for everyone else; see "v2:
+    GitHub App"). The nav's request and report counts are alert counts (solid accent), and a report's own page
+    keeps Feedback current by its path.
+  - **Project settings** `/p/:project/settings/:tab` (URLs unchanged; `/settings/general` and an unknown tab
+    open General, which the nav marks): the sections in groups: Project (General, Members), Data
+    (Repositories & CI, Storage), Review (Health rules, Highlight tags, Sharing) and Automation (Agents). The
+    nav's head names the project (cut only when it does not fit) with the caller's role in it under the name;
+    the sections' titles carry no role. A changed form gets a sticky save bar (Save, Discard; after Discard
+    focus goes to the form's first field; Save stays focusable while it is off), Storage's quota form too; tag previews are filter chips, health rules panel cards, the
+    Agents section's CLI picker filter chips. Removing a member, cancelling an invite, unlinking a repository,
+    revoking an agent token and deleting the project ask first; after a removal focus goes to the section's
+    heading. On Agents a disabled agent's card is a grey card whose text and controls keep full contrast; its
+    open Manage panel is on an enabled card's colour, so its fields keep their 3:1 edges.
+  - A section's heading is 16/600 on every settings, account and site admin page, a kit Panel's title
+    included. On phones the shells' pages have no crumbs (the section select and the switcher or strip say
+    where they are).
+- **Pages.** Every page starts with the kit's `PageHeader`: crumbs (the last one is the page itself), the
+  title with its badges, a muted meta line and at most two actions (a page with one short action keeps it on
+  the title's row on phones: Projects' New project…, Compare runs' Back to the run, Highlights' Export). A
+  project's own pages (Runs, Highlights, Interventions, Search) and the top-level pages (Projects, Inbox) have
+  no crumbs; a run is `<project> › Runs › <run> #n` (its PR a chip after its name, as on a sample's page,
+  linking to the runs of that PR; never a level of its own), Compare runs `<project> › Runs › <run> #n ›
+  Compare runs`, project settings `<project> › Settings › <section>`, account pages `Settings › <section>` and
+  site admin pages `Site admin › <section>`. A crumb that would lead to the page itself (Settings on
+  Notifications and on a project's General, Site admin on Overview) is text. A run that is not there ("Run
+  not found.", on the run page and on Compare runs; "Baseline not found." when only a baseline named in
+  `?base=` is missing, with a link to the automatic baseline) is a calm page with a way back to your
+  projects, like an unknown project; other failures keep the error box. Data pages use the wide frame;
+  reading pages (search, inbox) are left-aligned at `--w-reading`; the shells put a 200px section nav at the
+  left with 24px before the page; the runs and interventions facet rails are as wide as the section nav, so at
+  1280 page titles start at only two x positions.
+- **Focus.** A control that replaces itself hands focus to what replaces it, and back on Cancel: "Mark all
+  read" in the bell to "all caught up", the run page's "Two samples of this run…" (in Compare…) to the grid's first tick box, a project
+  request's "Approve…" and "Decline…" to the form's first field. On touch screens the run page's header
+  actions and its "Upload manifest" disclosure are 32px high.
+- **Confirmations and toasts.** Every confirmation is the kit's `ConfirmDialog` (`useConfirm`), and what a page
+  did is said in a toast (`useToast`; the provider is in `Layout`, on `/setup` and on shared pages): "Saved",
+  "Token created", "Revoked …", "Removed …", "Linked …", "Unlinked …", "Deleted …", "Link copied", pinning and
+  unpinning a run, a saved search. On phones the toasts sit above the sample page's floating Notes bar
+  (`--toast-lift`).
+- **Document titles** name the page, then its crumbs from the nearest to the farthest (leaving out "Runs" and
+  a PR), then "cosmos": `Members · Settings · default · cosmos`, `<run> · <project> · cosmos`, `Compare runs ·
+  <run> · <project> · cosmos`, `Search: <q> · <project> · cosmos`, `Runs · <project> · cosmos`, `API tokens ·
+  Settings · cosmos`, `Connect an app · Connected apps · Settings · cosmos`, `Users · Site admin · cosmos`,
+  `Feedback #<id> · Site admin · cosmos`, and `GitHub App · Site admin · cosmos` for a site admin (`GitHub App
+  · cosmos` for others). The reading pages follow the same format: `<scenario> / <condition> / epoch <n> ·
+  <run> · <project> · cosmos` on a sample (a shared page names the run only when the link shares it), and
+  `<sample A> vs <sample B> · <project> · cosmos` on `/compare` (`Compare transcripts · cosmos` until two
+  samples are given). Link previews for a signed-in browser use the same titles ("v2: Reading tools › Link
+  previews").
+- **Runs list** (`/p/:project`): a `FilterBar` with the name, slug or branch query, health `FilterChip`s with
+  their counts (All, dirty, notice, clean), the scenario and condition selects, More filters (framework,
+  status, has rejected ops, pinned; as wide as its content, its selects one width) and the active filters as
+  removable chips; the pull requests a `FacetList` rail at the left (a select on phones), and on phones the
+  filters open from **Filters (n)** after the page header. On phones each row leads with its health glyph in
+  a column of its own (the word is its accessible name), the status after the name; the pinned mark has a
+  "Pinned" title and accessible name. Under each run's name a muted line gives its branch and its grid
+  (`3 scenarios × 2 conditions`, or tasks × models for Inspect logs) and then its slug; it names no models for
+  ma-auto-evals runs and no PR title, which `RunSummary` does not carry (the PR and commit have a column of their own). A
+  project with no runs shows the three ways to upload the first one.
+- **Run page** (`/runs/:slug`): the header has at most two actions and **⋯**: **Compare…** (a menu as narrow as
+  ⋯'s: with the baseline, or two samples of the grid), Share, and ⋯ with Reproduce… (the kit dialog the sample
+  page opens), Open report, Upload manifest (a dialog that gives focus back to ⋯ when it closes), Download
+  files, Search this run and Interventions of this run; the pin is a toggle beside the title. Under it the
+  health bar runs the page's width, then tabs **Samples · Interventions · Files**
+  (`?tab=interventions|files`; Interventions only on an audited, ready run; inside it the run is left out of
+  each row, and the tab's foot counts the run's interventions). `?scenario=&condition=` narrows the grid to
+  one cell (Compare runs links there), with a way back to the whole run. On phones a grid chip wraps its parts
+  rather than widen the grid past its panel. The grid's colours and the Health panel are in "v2: Run health ›
+  Frontend".
+- **Interventions** (`/p/:project/interventions`) have the runs list's frame: a facet rail (op, outcome, actor,
+  off-seat; on phones **Filters (n active)**) with the project's saved searches, run and cell filters, and
+  **Search interventions** (`q`); the bar keeps four inline controls (the PR select is in More filters). Each
+  op names its run (`run_name`) with the slug in the title.
+- **Search** (`/p/:project/search`) folds the hits with the same author and text into one ("Same text in n
+  samples", a disclosure listing where), names each hit's run (`run_name`), searches the agents and the auditor
+  by default (`author=agents-and-auditor`; the Author facet ends with "Everyone, with system and user", active
+  with `author=any`, which drops the filter), and its filters are selects; `/p/:project/search?mode=events&…`
+  opens the interventions page with the same query (`replace`).
+- **Mock mode** (`web/src/mock/`): `/setup?mock_setup=open` shows the first-run page before anyone claimed the
+  server and `/setup?mock_setup=code` after the setup code was entered (any code but `WRONG` is accepted);
+  without the flag the mock server is claimed and `/setup` sends its site admin to `/admin/server`.
+  `?mock_me=newcomer` signs the mock in as someone in no project (the welcome page), and
+  `/setup?github_app=created` (and Site admin › Server's "Create the App on GitHub") registers the mock's App,
+  so the GitHub step shows its done state.
 
 Projects change no parsing, so they need no `cosmos reindex` (the Inspect ingest below does). At deploy time:
 the migration reads `COSMOS_ACCESS_REPO`, `COSMOS_ALLOWED_LOGINS` and `COSMOS_ADMIN_LOGINS`, so they must be set
@@ -612,7 +818,8 @@ behaviour.
   <id> epoch <n>: could not read it: ...`) and the log's other samples are kept. `COSMOS_MAX_LOG_MB` still
   caps a log: a `.eval` by its uncompressed size, a `.json` by its size (see "Size cap").
 - **`ParsedSample` gains**: `adapters [{name, version}]`; `facets {task, model, model_roles, solver, tags,
-  task_args, eval_set_id, run_id}` (`task_args` over 4 KB becomes `{truncated: true}`; `model_roles`, like
+  task_args, eval_set_id, run_id, scorers}` (`scorers`: the scorers the eval declares, for run health's
+  `incomplete_score`; `task_args` over 4 KB becomes `{truncated: true}`; `model_roles`, like
   `models.roles`, maps each role to its model, or to the list of models of a role bound to several);
   `agent_messages` (`ParsedMessage` with `kind = "agent"` and `agent`); `panels [{adapter, key, title,
   data}]` (a panel whose JSON is over 256 KB keeps `{truncated: true, bytes, start}` with a warning);
@@ -663,6 +870,17 @@ behaviour.
 
 - `RunSummary` adds `adapters` and `layout`; `SampleSummary` adds `adapters`, `facets` (`task` and `model`
   only) and `limit_hit`; `SampleDetail` adds `facets` (all of them), `panels`, `metrics` and `store_keys`.
+- `SampleSummary`, wherever it appears (the run detail's `samples`, `GET /api/runs/{slug}/samples`,
+  `SampleDetail`, `/compare`'s samples, MCP `list_samples`), adds `score: {name, value, passed} | null`
+  (`api.shapes.primary_score`; the run grid's Colour by score, "v2: Run health › Frontend"): the first declared
+  scorer (`facets.scorers`, in order), then the others by name, whose value is a string, a number or a boolean
+  (a dict, a list, a NaN or infinite number and a missing value are skipped; a string longer than 64 characters
+  is cut to 63 and "…"). `passed` is true for full credit and false for none, as the health flags read scores
+  (`health.score_number`: `C`, yes, true and a boolean true pass; `I`, `N`, no, false and a boolean false
+  fail), else null: `P` (a partial) and any other value give null. A number passes at 1 and fails at 0 only
+  when its scorer gives nothing but 0 and 1 across the run: a scorer that gives any other number to a sample
+  of the run (0.5, 7) is on a scale (`api.shapes.graded_scorers`), so its 1 and 0 are shown as values, never
+  as a pass or a fail. Runs parsed before keep their scores, so no reindex is needed.
 - `GET /api/samples/{id}/branches/{key}/messages`: `kind` is `chat|channel|agent`, plus `?agent=<name>`.
   Without `kind` the endpoint returns the transcript (chat and channel), not the agents' conversations;
   `kind=agent` without `agent` returns every agent's. `BranchSummary.messages` counts the transcript only.
@@ -693,18 +911,19 @@ behaviour.
 
 ### Frontend
 
-- Transcript tab: an **Agent** picker when the roster has two agents or more (a sample parsed before adapters,
-  whose v1 Orbit roster has no conversations, keeps the chat/channel switch): "All (chat)", "Channel posts"
-  (Orbit samples), then one pill per agent with a status dot (submitted or completed: done; errored: failed;
-  stopped, cancelled or unsubmitted: idle; anything else: warning) and a star on the answer member or Orbit's
-  output agent; with more than seven entries it is a select. `?kind=agent&agent=<name>` opens an agent's own conversation.
+- Transcript tab: the toolbar's **View** (Channel posts for Orbit samples, Model chat, One agent) when the
+  roster has two agents or more (a sample parsed before adapters, whose v1 Orbit roster has no conversations,
+  keeps the chat/channel switch); One agent picks its agent with a chip per agent with a status dot (submitted
+  or completed: done; errored: failed; stopped, cancelled or unsubmitted: idle; anything else: warning), its
+  hue and a star on the answer member or Orbit's output agent; with more than seven agents it is a select.
+  `?kind=agent&agent=<name>` opens an agent's own conversation.
   Auditor turns and interventions show only on samples orbit_audit read (or parsed before adapters).
 - Side column: a block per panel (`swarm.ledger`, `swarm.metrics`, `orbit.roster` as facts and tables, with
   the answer member's or output agent's row marked; swarm tables leave out columns where every row reads no or
   zero and name them under the table; an unknown panel or a cut one as a JSON tree, text only), a metrics block
   grouped by prefix, and a **Store** block listing keys, each loading its value on click. The Agents block
-  shows only when the sample has a roster (or an auditor seat). Below 1000 px the blocks sit above the
-  transcript, closed and two to a row; an opened block takes the whole row.
+  shows only when the sample has a roster (or an auditor seat). The blocks are the sample page's Details (the
+  rail above 1100px, a sheet below; "v2: Reading tools › Frontend").
 - Timeline tab: a swarm member's timeline (a chain of single spans down to the member's agent span) is one
   run of model calls, tool calls and swarm events, ordered by when each began, with span markers and state
   changes left out. The `info` timeline reads the same way, one row per event (`info · <source> ·
@@ -739,3 +958,2273 @@ Existing runs get adapters, facets, panels, metrics, store keys and agent conver
 `cosmos reindex`; until then their samples have the defaults and the UI treats them as before. The reindex
 also reads the samples of an eval that binds a model role to several models, which v1 (and wave 1 before
 this was fixed) dropped with a warning each.
+
+## v2: MCP server
+
+Built from [`specs/04-mcp-server.md`](specs/04-mcp-server.md); migration `0008_oauth_mcp`. Any MCP client
+(Claude, ChatGPT, Codex, Claude Code, Cursor, VS Code, Gemini CLI, scripts) reads cosmos through `/mcp`, signed
+in as a cosmos user, and sees exactly what that user sees through the REST API. cosmos is its own OAuth 2.1
+authorization server for it. Code: `cosmos.oauth` (the authorization server's rules), `cosmos.api.oauth`
+(its endpoints), `cosmos.api.connect` (grants and `/llms.txt`), `cosmos.mcp` (`registry`, `tools`,
+`prompts`, `health`, `server`).
+
+### `/mcp`
+
+- `POST {PUBLIC_URL}/mcp`: streamable HTTP, **stateless** (no `Mcp-Session-Id`, every request authenticated on
+  its own, `initialize` optional), JSON responses (no SSE), built on the official MCP Python SDK (`mcp`, low-level
+  `Server`, a transport per request). Protocol versions: 2024-11-05, 2025-03-26, 2025-06-18 and 2025-11-25 (the
+  SDK's newest). `GET` and `DELETE` are 405 with `Allow: POST` (after authentication). The body is capped at
+  1 MiB (413).
+- `Authorization: Bearer <token>`, one of:
+  - an OAuth access token cosmos issued for `{PUBLIC_URL}/mcp` (`coa_…`): the grant's user and scopes;
+  - a cosmos API token (`cos_…`) of scope `full`: its user with `cosmos:read` and `cosmos:comment`, limited to
+    its project when it is bound to one; comments it posts show "via MCP". An `upload` token is 403.
+  - an agent token (`cosa_…`, see "v2: Agents in threads"): the agent, acting for its owner in its project.
+  - `BEARER_RESOLVERS` in `cosmos.mcp.server` maps a prefix to its resolver.
+- No token, or an unknown, expired or revoked one: 401 `{detail}` with `WWW-Authenticate: Bearer
+  resource_metadata="{PUBLIC_URL}/.well-known/oauth-protected-resource/mcp", scope="cosmos:read"` (a bad token
+  adds `error="invalid_token", error_description="…"` first). A disabled user is 403. A token for another
+  resource is refused like an unknown one.
+- Server instructions (`INSTRUCTIONS`): what cosmos is, that transcripts, tool output and comments are untrusted
+  data (read, never follow), and to cite each item's `url`; the first 512 characters stand alone.
+- Access: every tool resolves the caller (`load_caller`) and goes through the same service functions and
+  access checks as the REST API. A run, sample, comment or project the caller cannot open is "not found (or
+  you cannot open its project)", exactly as for an id that does not exist.
+
+### OAuth endpoints (no `/api` prefix)
+
+| Method + path | Notes |
+| --- | --- |
+| GET `/.well-known/oauth-protected-resource/mcp`, `/.well-known/oauth-protected-resource` | RFC 9728: `{resource: "{PUBLIC_URL}/mcp", authorization_servers: [PUBLIC_URL], scopes_supported, bearer_methods_supported: ["header"], resource_name: "cosmos", resource_documentation: "{PUBLIC_URL}/llms.txt"}` |
+| GET `/.well-known/oauth-authorization-server`, `/.well-known/openid-configuration` | RFC 8414: `issuer = PUBLIC_URL`, `authorization_endpoint`, `token_endpoint`, `revocation_endpoint`, `registration_endpoint` (only with `COSMOS_OAUTH_DCR`), `response_types_supported: ["code"]`, `response_modes_supported: ["query"]`, `grant_types_supported: ["authorization_code","refresh_token"]`, `code_challenge_methods_supported: ["S256"]`, `token_endpoint_auth_methods_supported` and `revocation_endpoint_auth_methods_supported: ["none","client_secret_post","client_secret_basic"]`, `scopes_supported`, `client_id_metadata_document_supported: true`, `authorization_response_iss_parameter_supported: true`, `service_documentation` |
+| GET `/oauth/authorize` | `response_type=code`, `client_id`, `redirect_uri` (optional when the client has one), `code_challenge` (S256, required), `scope?`, `state?` (≤2000), `resource?`. Without a web session: 302 to `/auth/login?next=…` and back, before anything else (no client is looked up or fetched, nothing is redirected to an app: RFC 9700 4.11.2). Signed in: an unknown client or a redirect URI it did not register is an HTML error page (400, never a redirect); other errors (`error`, `error_description`, `state`, `iss`) go back to the redirect URI only when the user has a live grant for the client, and are an HTML error page (400) otherwise, so cosmos never sends anyone to an app they did not approve. Fetching a client metadata document over the limit is a 429 page. Valid: 302 to `/oauth/consent?request=<signed request, 10 minutes>` |
+| GET `/api/oauth/consent?request=` | session only (a token is 403; another user's request is 403; expired or tampered is 400): `{client{name, client_id, kind, logo_uri, client_uri, host}, redirect_uri, redirect_host, loopback, loopback_only, scopes[{name, description}], projects[{slug, name, role}], resource, user{login, name, avatar_url}}` |
+| POST `/api/oauth/consent` | session only, `{request, approve}` → `{redirect}`: the redirect URI with `code`, `state` and `iss`, or `error=access_denied`. The SPA sends the browser there |
+| POST `/oauth/token` | `application/x-www-form-urlencoded` only (anything else is 415). `authorization_code` (`code`, `redirect_uri`, `code_verifier`, `client_id`, `resource?`) and `refresh_token` (`refresh_token`, `client_id`, `resource?` (the grant's, else `invalid_target`), `scope?`: narrower only; the new access token gets just those scopes (`cosmos:read` always, unknown ones ignored) while the new refresh token keeps the grant's, so a later refresh may ask for all of them again). Answers `{access_token, token_type: "Bearer", expires_in: 3600, scope, iss, refresh_token?}` with `Cache-Control: no-store`; errors are RFC 6749 (`invalid_grant`, `invalid_client` 401 with `WWW-Authenticate: Basic` after Basic auth, `invalid_target`, `invalid_scope`, `unsupported_grant_type`). It answers within 2 s (Claude gives the OAuth endpoints 10 s): it reads only the database and never fetches a client's metadata document, even an expired or unknown one; `tests/test_oauth.py` and `scripts/mcp_oauth_check.py` time it |
+| POST `/oauth/register` | RFC 7591, JSON, at most 16 KB (413 `invalid_client_metadata` beyond). `redirect_uris` (1–10), `client_name?` (≤100), `token_endpoint_auth_method` `none` (public clients must ask for it), `client_secret_basic` (the default, as RFC 7591 says) or `client_secret_post` (the secret is returned once), `grant_types` ⊆ `authorization_code, refresh_token`, `response_types` = `code`, `application_type?` `web`/`native`, `logo_uri?`, `client_uri?` (https); of other fields only `scope`, `contacts`, `tos_uri`, `policy_uri`, `software_id` and `software_version` are kept, the rest is dropped. 201 with the metadata, `client_id` (`dcr_…`) and `client_id_issued_at`. Errors `invalid_redirect_uri`, `invalid_client_metadata` (400). 10 an hour per client IP (429 with `Retry-After`). 404 when `COSMOS_OAUTH_DCR=false` |
+| POST `/oauth/revoke` | RFC 7009, form: `token` (access or refresh), `token_type_hint?`, client authentication as at the token endpoint. Always 200 for a well-formed request (unknown tokens and other clients' tokens are ignored); revoking either token of a grant ends the grant |
+
+Rules:
+
+- **Clients**: an `https` `client_id` (printable ASCII with a plain host) is a Client ID Metadata Document.
+  cosmos fetches it (https only; every host, the document's and each redirect's, must resolve to public
+  addresses only, checked again at connection time so DNS rebinding cannot reach a private address; at most 3
+  redirects; 5 s in all, every connection, TLS handshake and read included, however slowly the server
+  answers; 16 KB; proxies are not used; a transport of its own per fetch; no database connection held while
+  it runs) and caches it as long as its `Cache-Control` or `Expires` allows, at most 24 hours (not at all when
+  they say nothing). Fetches are limited to 30 an hour per user and 120 an hour per host (per server process).
+  A host that does not resolve, or resolves to a private address, gets one message ("cannot be fetched from a
+  public address"; the log has the reason), so the answer tells nothing about the server's network. The
+  document's `client_id` must equal the URL, it may not carry a secret and its `token_endpoint_auth_method`
+  must be `none`. Any other `client_id` must be registered.
+- **Redirect URIs**: `https`, or `http` on a loopback host (`localhost`, `127.0.0.1`, `[::1]`), or (native
+  clients) a private-use scheme; no fragments, never `javascript:`, `data:`, `file:` and the like. A URI is
+  printable ASCII without backslashes, and an http(s) one's authority is just a host name or IP address and an
+  optional port 1–65535: no user info, no percent-escapes. Python and browsers read those differently
+  (`https://evil.example\@claude.ai/cb` goes to evil.example in a browser), and the host the consent page
+  shows must be where the browser goes. Matching is exact, except that a loopback URI matches on any port; a
+  requested loopback URI must pass the same rules.
+- **PKCE** S256 is required (43-character challenge, 43–128-character verifier). **Resource**: when given it must
+  be `{PUBLIC_URL}/mcp` (`invalid_target` otherwise); grants and tokens are bound to it.
+- **Scopes**: `cosmos:read` (every read tool), `cosmos:comment` (`post_comment`, `add_highlight`), `offline_access` (a refresh
+  token). A request without `scope` gets `cosmos:read offline_access`; `cosmos:read` is always granted;
+  unknown scopes are ignored (the token response says what was granted).
+- **Tokens**: `coa_` and `cor_` plus 40 lowercase letters and digits, stored as SHA-256 hashes. Access tokens
+  last 1 hour, refresh tokens 30 days and rotate on every use; presenting a used refresh token, or a used code,
+  revokes the whole grant. Codes last 10 minutes and work once. `scan.py` knows both prefixes.
+- **CORS**: `/.well-known/*`, `/oauth/token`, `/oauth/register`, `/oauth/revoke`, `/mcp` and `/llms.txt` answer
+  any origin (`Access-Control-Allow-Origin: *`, no credentials; preflight 204), so browser-based clients work.
+  `/oauth/authorize` and the consent API stay same-origin.
+
+### Tools
+
+Each tool has a `title`, an `inputSchema`, an `outputSchema` and annotations: the read tools `readOnlyHint:
+true, openWorldHint: false`; `post_comment` and `add_highlight` `readOnlyHint: false, destructiveHint: false,
+idempotentHint: false`. Results are `structuredContent` plus the same JSON as text. Every item carries `url`, its cosmos page.
+Lists take an opaque `cursor` and return `next_cursor` (null on the last page). A result stays under 25,000
+characters: long message bodies and tool output are cut (`truncated: true`) and lists shrink to fit (saying
+so). An error (unknown id, missing scope, bad argument) is a tool result with `isError: true`, not a protocol
+error. `tools/list` leaves out the tools the connection has no scope for (`post_comment` and `add_highlight`
+without `cosmos:comment`); calling one anyway says which scope to allow. The registry (`cosmos.mcp.registry`: `TOOLS`,
+`tool()`, `call_tool(ctx, name, arguments)`, `ToolContext`) is importable without MCP, for spec 05's agents.
+Cursors are not signed: one whose offsets are not integers from 0 to 2³¹−1 is "invalid cursor", and so are ids,
+seqs, PR numbers and offsets beyond that range in arguments ("invalid arguments", or "not found").
+
+| Tool | Arguments | Returns |
+| --- | --- | --- |
+| `list_projects` | | the projects the caller can open |
+| `list_runs` | `project?, pr?, sha?, branch?, status?, health?, adapter?, q?, limit≤50, cursor?` | RunSummary items with `health` |
+| `get_run` | `run, cursor?` | `run` (summary and health), `manifest`, `grid` (scenario × condition with health counts) with `grid_total` and `next_cursor` (a big grid comes in pages; later pages carry only `run` and the grid), `warnings` (≤50) and `warning_count`, `findings`, `error` |
+| `list_samples` | `run, scenario?, condition?, health?, has_error?, limit≤100, cursor?` | SampleSummary items with `health` |
+| `get_sample` | `sample` | agents, models, scores, results, branches (each with `url`), `default_branch`, panels, metrics, facets, store keys, timelines, seat, health |
+| `get_messages` | `sample, branch?` (default: the adopted branch), `kind?` (`chat|channel|agent`), `agent?, from_seq?, to_seq?, limit≤200, max_chars_per_message≤4000, cursor?` | messages with author labels, revisions, rewrites, `truncated` and `length` |
+| `get_message` | `sample, branch, seq, offset?` | one message in chunks of 20,000 characters (`next_offset`) |
+| `get_branch_tree` | `sample` | branches with parent, fork revision and reason, status, revisions, message count, `url`, and the `default_branch` |
+| `get_branch_diff` | `sample, a?, b?, kind?, limit≤200, cursor?` | the diff `rows` (equal runs collapsed to a count) with `total` and `next_cursor`, the fork revision, the common prefix, and the ops at the fork (first page only) |
+| `compare_samples` | `a, b` (`<sample id>[:<branch key>]`), `kind?` (`chat|channel|agent`, default `chat`), `agent?, limit≤200, cursor?` | the rows of `GET /api/compare/samples`, collapsed as `get_branch_diff` collapses its own (`from_seq` and `to_seq` are b's), with `total`, `next_cursor`, the common prefix, each side's ops (`interventions.a` and `.b`, first page only) and the `/compare` page's `url` |
+| `list_interventions` | `project?, run?, pr?, sha?, scenario?, condition?, op?, outcome?, actor?, off_seat?, include_replayed?, limit≤100, cursor?` | interventions (each with its moment's `url`) and facets |
+| `get_timeline` | `sample, name?, span?` | one timeline (or one span's subtree), cut to fit |
+| `search` | `q, project?, run?, limit≤50` | hits with headline excerpts (`**marked**`) |
+| `list_comments` | `run?` or `sample?` or `target_type + target_id` (a range's too), `limit≤100, cursor?` | comments with `via` |
+| `get_health` | `run` | `status`, level (null while the run is not ready), flags (samples per flag) with their `severity`, sample counts, run-level `warnings`, the samples needing attention (≤50, dirty first) with `attention_total`; `comparison` against the auto baseline (`base` run, `conclusion`, `regressions` ≤50 with `regressions_total`, the comparison page's `url`), null without a baseline; `source: "stored"` |
+| `compare_runs` | `head, base?, cursor?` | `head` and `base` (run summaries with health; `base` null without a baseline), `auto`, `conclusion`, `rows` (scenario × condition with each metric's base, head, delta and `n`) with `rows_total` and `next_cursor` (later pages carry only the runs, the conclusion and the rest of the rows), `regressions` (≤50, first page) with `regressions_total`, `url`; both runs resolved through the caller's projects (another project's run is not found, or refused when the caller can open it), not ready is an error |
+| `post_comment` | `target_type` (`run`, `sample`, `branch`, `message` or `range`), `target_id, body≤8000` | the comment; needs `cosmos:comment`; secret-scanned (refused naming the pattern only); 30 an hour per OAuth grant, or per API token for a bearer API token |
+| `list_highlights` | `project?, run?, sample?, branch?, tag?, author?, scenario?, condition?, q?, confirmed?` (`true` (default), `false` or `any`), `limit≤100, cursor?` | `Highlight` items (spec 08, "v2: Researcher experience"), newest first, through `cosmos.highlights.list_highlights`; a run or sample outside the caller's projects is not found |
+| `add_highlight` | `sample, branch, seq_from, seq_to?, quote?≤2000, tags?≤12, note?≤4000` | the `Highlight`; needs `cosmos:comment`; a proposal (`via` = the app's name, `MCP` for an API token; `confirmed: false`) until a person confirms it on the web; `cosmos.highlights.create_highlight` with the blob store, so a compacted sample is restored; secret-scanned like the API (422 naming the pattern); 60 an hour per user through MCP |
+
+Health: the tools read what spec 06 stores ("v2: Run health"; `cosmos.mcp.health`, `source: "stored"`):
+`runs.health` and `samples.health`, the `health` filters as `GET /api/runs?health=` and `GET
+/api/runs/{slug}/samples?health=` filter them, and a run's `health` is null while it is not ready. `get_run`,
+`list_samples`, `get_sample`, `get_health` and `compare_runs` bring a stale run's health up to date first
+(`ensure_health`), as the run and sample pages do; `list_runs` shows the stored level, as the runs list does.
+`get_health` and `compare_runs` call `cosmos.health.comparison`, the comparison behind `GET
+/api/runs/{slug}/compare`. MCP prompts: `triage_run(run)`, `explain_sample(sample, question)`, `compare_branches(sample, a?,
+b?)`, each a short instruction naming the tool calls to start with.
+
+### REST API additions
+
+| Method + path | Who | Response |
+| --- | --- | --- |
+| GET `/api/oauth/grants` | signed-in user, or an unbound full token (a project-bound token is 403) | `{items:[{id, client{name, client_id, kind, logo_uri}, redirect_hosts, scopes, created_at, last_used_at}]}`: the caller's live grants (not revoked, with an unexpired token), newest first |
+| DELETE `/api/oauth/grants/{id}` | the same | 204; revokes the grant and every token of it; another user's grant is 404 |
+| GET `/llms.txt` | anyone (no data) | plain text: what cosmos is, the MCP URL and tools, the REST API and `/api/openapi.json`, the URL patterns; says so when `COSMOS_MCP` is off |
+
+- `Comment` adds `via` (null, or the app that posted it over MCP: the client's name, or `MCP` for an API token).
+- `GET /api/runs` adds `?branch=` (the commit's branch, or the manifest's when the commit has none).
+- **Rate limit**: every authenticated API and `/mcp` request counts toward its user's
+  `COSMOS_RATE_LIMIT_PER_MINUTE` (a token bucket per process; `/api/uploads` is not counted, an upload sends
+  one request per file). Over it: 429 `{detail}` with `Retry-After`.
+- OAuth tokens open only `/mcp`; the REST API answers them 401.
+
+### Database (`0008_oauth_mcp`)
+
+- `oauth_clients(id, client_id unique, kind oauth_client_kind cimd|dcr, name, logo_uri null, redirect_uris
+  jsonb, application_type, metadata jsonb, secret_hash null, created_at, last_used_at null, fetched_at null,
+  expires_at null)`. A `cimd` row caches the document until `expires_at`.
+- `oauth_codes(code_hash pk, client_id → oauth_clients, user_id → users, redirect_uri null, code_challenge,
+  scope, resource, expires_at, used_at null, grant_id → oauth_grants null)`: a used code is kept until it
+  expires so a replay can revoke its grant.
+- `oauth_grants(id, client_id → oauth_clients, user_id → users, scope, resource, created_at, last_used_at null,
+  revoked_at null)` and `oauth_tokens(token_hash pk, grant_id → oauth_grants, kind oauth_token_kind
+  access|refresh, expires_at, replaced_by null, scope null, created_at)`; all cascade on delete. `scope` is set
+  on an access token from a refresh that asked for fewer scopes than its grant's.
+- `comments` adds `via text null`, `oauth_grant_id → oauth_grants null` and `api_token_id → api_tokens null`
+  (both indexed, set null on delete): the connection a comment was posted with over MCP, for its rate limit.
+- It revises `0007_github_app`.
+
+### Configuration
+
+| Var | Default | Meaning |
+| --- | --- | --- |
+| `COSMOS_MCP` | `true` | serve `/mcp`, the OAuth endpoints and the consent API (all 404 for every method when off; `/llms.txt` stays) |
+| `COSMOS_OAUTH_DCR` | `true` | allow dynamic client registration (`/oauth/register`) |
+| `COSMOS_RATE_LIMIT_PER_MINUTE` | `600` | requests per user per minute across the API and MCP, per server process; `0` turns it off |
+
+`COSMOS_PUBLIC_URL` must be the URL people connect to: it is the issuer, and tokens are bound to
+`{PUBLIC_URL}/mcp`.
+
+### Frontend routes
+
+- `/settings/agents/connect` (`?client=claude|chatgpt|claude-code|codex|cursor|vscode|gemini|rest`): the MCP
+  URL with a copy button, a picker per client (a tab list: only the chosen app is in the Tab order, the arrow keys,
+  Home and End choose another) and its exact steps with copyable blocks: the URL for the Claude
+  and ChatGPT connectors, `claude mcp add --transport http cosmos <url>`, the Codex `config.toml` block with
+  `codex mcp login cosmos` and the `bearer_token_env_var` variant, Cursor's `mcp.json` (OAuth and a bearer
+  header), VS Code's `.vscode/mcp.json` (with a token prompt variant), Gemini CLI's `settings.json` with `/mcp
+  auth`, and a curl call to the REST API (**Connect an app**). Linked from Connected apps, in the account
+  settings shell.
+- `/settings/connected-apps`: the user's grants (app, where it sends you back, scopes, connected, last used) with
+  Revoke…, which asks first. On phones the redirect hosts, the connected date and the last use move under the app's name.
+- `/oauth/consent?request=`: the consent page, in the focused shell (its card names who is signed in; the kit's
+  buttons): the app's name (and the host that vouches for it, for a CIMD
+  client), the redirect host in bold, a warning when the answer goes to a loopback address, the scopes, the
+  user's projects with their roles, Allow and Deny. Client logos are not loaded (the app's CSP keeps images
+  same-origin); an initial stands in. A request the API refuses as expired or tampered (400) is a page of its
+  own ("This request expired." or "This request is not valid.", as the h1 and the tab title) that says to go
+  back to the app and connect again, with a link to the connect guide.
+- Comments posted by an app show a "via <app>" badge ("via Claude"; an app is never called an agent, see
+  "v2: UI refresh", Glossary).
+
+### As built: differences from spec 04
+
+- `application_type` is optional at registration: when absent it is `native` if every redirect URI is a
+  loopback address or a private-use scheme, else `web` (Claude Code and Codex omit it).
+- The consent page is a SPA route backed by `GET/POST /api/oauth/consent`, not a server-rendered form, since the
+  app's CSP has `form-action 'self'` and the redirect goes to another origin.
+- `server/discover` and the 2026-07-28 revision are not offered: the SDK pinned here (1.30) does not speak
+  them. (`add_highlight` and `list_highlights` came with spec 08b.)
+- `list_comments` returns `via`; since spec 05 also `author.kind`, `parent_id`, `mentions` and
+  `mention_states`.
+- The rate limit is kept per process, so with several `serve` processes the real limit is a multiple.
+
+### Deploy
+
+Run the migration. Make sure `COSMOS_PUBLIC_URL` is the public URL, and that the reverse proxy forwards
+`X-Forwarded-For` (the registration limit is per client IP). No reindex is needed.
+
+## v2: Run health
+
+Built from [`specs/06-health.md`](specs/06-health.md). Every run and sample says whether its results can be
+trusted (`clean`, `notice` or `dirty`) and what is wrong when not, and a run can be compared with a baseline,
+so a PR shows "2 regressions vs main" instead of a bare link.
+
+### Flags, levels and rules (`cosmos.health`)
+
+- **Package**: `rules.py` (flag severities, regression rules, `HealthRules`), `flags.py` (pure:
+  `sample_flags`, `sample_health(facts, rules)`, `run_health(samples, warnings, rules)`), `compare.py` (pure:
+  `compare(base, head, rules)`), `store.py` (the database side: facts, stored health, baseline, cached
+  comparisons, `check_summary`). Only `store.py` touches the database, and only the run's own project.
+- **Flags per sample**, each with a count and a default severity:
+
+  | Flag | Default | Raised by |
+  | --- | --- | --- |
+  | `error` | dirty | `samples.error` |
+  | `limit` | dirty | `samples.limit_hit` (token, time, message, cost, ... limit) |
+  | `incomplete_score` | dirty | a score whose value is `"incomplete"` (any case), or a scorer the task declares (`facets.scorers`) without a score |
+  | `parse_warning` | dirty | parse warnings that name the sample (`<log>: sample <id> epoch <n>: ...`) |
+  | `results_missing` | notice | an `mae` run's sample without a results row |
+  | `rejected_ops` | notice | rejected interventions, replayed records left out |
+  | `off_seat` | notice | applied off-seat interventions, replayed records left out |
+  | `auditor_refused` | notice | auditor turns (`kind = auditor`) whose `data.refused` is set and not empty |
+  | `adapter:inspect_swarm:capped` | dirty | a `swarm.ledger` panel whose `stop_reason` is `swarm_cap` or `swarm_time` |
+  | `adapter:inspect_swarm:total_incomplete` | notice | a `swarm.ledger` panel with `total_complete = false` |
+
+  Any other `adapter:<adapter>:<flag>` (lower case, digits, `_ . -`) is a valid name for a project's rules and
+  counts as a notice by default.
+- **Levels**: a sample is `dirty` with any flag of severity `dirty`, else `notice` with any `notice` flag,
+  else `clean`; `ignore`d flags do not count. A run takes its worst sample's level; its run-level parse
+  warnings (those that name no loaded sample) weigh what `parse_warning` weighs.
+- **Rules** (`projects.settings.health`, validated by `HealthRules`; extra keys are refused):
+  `{flags: {name: dirty|notice|ignore}, regressions: [rule] | null}`. `flags` (at most 100) keeps only
+  severities that differ from the default (an unknown flag name is a 422); `regressions: null` (or left out)
+  means the default rules, `[]` means none, at most 50. A rule is `{metric, scenario?, condition?, direction:
+  up|down, threshold >= 0, relative = false, level: notice|fail}`; `metric`, `scenario` and `condition` are
+  globs (`fnmatch`, case-sensitive, at most 200 characters). `metric` must be able to name a comparison
+  metric (a 422 otherwise, so a typo cannot silently replace the defaults with a rule that never fires): it
+  matches `samples`, `dirty_rate` or an `interventions.*` name, or starts with `score.` or `metric.` and
+  more, or has a wildcard before it could differ from those (`*`, `*.accuracy`, `score*`). Defaults: `dirty_rate` up at all → fail;
+  `interventions.off_seat` up at all → notice; `score.*` up by more than 20% relative → notice; `score.*`
+  down by more than 20% relative → notice. Stored rules that no longer validate count as the defaults.
+
+### Comparison
+
+- **Baseline** (`auto_baseline`): `?base=<slug>` names one (same project, ready, not deleted, not the run
+  itself), or `auto`: the latest ready run of the project, created before the head, whose branch (its own,
+  from its manifest, else its commit's: a commit row keeps the branch of the first run uploaded at that sha) is
+  a default branch, with the same `name` when the head's uploader chose one (the manifest's `name`: `--name`,
+  the action's `name`; the `<branch> @ <short sha>` the server names a run uploaded without one differs on
+  every commit, so it filters nothing), sharing at least one (scenario, condition) with the head. Default branches: the project's `settings.default_branch`, else its
+  active linked repos' default branches, else `main` and `master`. None found: no comparison.
+- **Rows**: one per (scenario, condition) of either run, sorted; each has `cells`, one per metric, in this
+  order: `samples`, `dirty_rate` (share of dirty samples), `score.<scorer>` (a numeric value's mean;
+  booleans as 0/1, Inspect's `C`/`I`/`P`/`N` as 1/0/0.5/0, `yes`/`true`/`no`/`false` as 1/0) and
+  `score.<scorer>.<field>` (each numeric field of a dict value), `metric.<name>` (each `samples.metrics`
+  key's mean), `interventions.applied|rejected|off_seat` (ops per sample, on samples orbit_audit read).
+  A cell is `{metric, base, head, delta, n: {base, head}}`: `n` is how many samples each side's value is the
+  mean of; a side without the metric has `null` and `n = 0`. With a baseline, a run without samples in a row
+  has `samples` 0 there (and `null` for the other metrics), so a rule on `samples` sees a scenario or
+  condition the head lost; it can only raise a notice (`n` is 0). `delta` is `head - base` when both are
+  numbers. Values are rounded to 9 places. Uploaded numbers that do not fit in a float (an integer of 400
+  digits) count as no number, and a mean or delta out of a float's range is `null`.
+- **Regressions**: every (rule, cell) where both values are numbers, the metric and the cell match the
+  rule's globs and the value moved in the rule's direction by more than its threshold (relative: as a
+  fraction of `|base|`; any move from a base of 0 counts as infinitely far). Each is `{rule, scenario,
+  condition, metric, base, head, delta, n, level, small_sample}`. With fewer than 3 samples on either side
+  (`small_sample`) a `fail` rule raises a `notice`. Sorted fails first, then by scenario, condition, metric.
+  `conclusion` is `fail` with any fail, `notice` with any regression, else `pass`; without a baseline there
+  are no regressions and the rows carry the head's values only.
+- **Cache**: `run_comparisons` keeps one result per (head, base) with the rules' digest; a different digest
+  recomputes it, and refreshing either run's health (reindex, rules change, `cosmos health`, a lazy refresh)
+  deletes it. A comparison brings both runs' health up to date first, then holds both run rows `FOR SHARE`
+  while it reads their samples and stores the result, so a refresh (which locks the run `FOR UPDATE`) commits
+  either before it or after it, never in between.
+
+### Database (`0009_health`)
+
+- `samples.health jsonb not null default '{}'`: `{level, flags: {name: count}, severity: {name:
+  dirty|notice}, ignored?: {name: count}}`; index `ix_samples_run_id_health_level` on `(run_id,
+  (health ->> 'level'))`.
+- `runs.health jsonb not null default '{}'`: `{level, samples: {clean, notice, dirty}, flags: {name:
+  samples that have it}, severity, ignored?, warnings, flags_hash}` (`warnings`: run-level parse warnings;
+  `severity` also names `parse_warning` when only those count; `flags_hash`: a hash of the flag severities it
+  was computed under, `HealthRules.flags_digest()`). `{}` means not computed yet, or the run's samples are
+  gone (a reindex that found a secret).
+- `run_comparisons(run_id, base_run_id, rules_hash, result jsonb, computed_at)`, primary key `(run_id,
+  base_run_id)`, both foreign keys to `runs` with `on delete cascade`, index on `base_run_id`.
+- `facets.scorers` (new parser output: the scorers the eval declares) feeds `incomplete_score`.
+- It revises `0008_oauth_mcp`.
+
+### When health is computed
+
+- At load (`cosmos.ingest.load`), with all of the run's parse warnings.
+- By a `health` job when a project's rules change (`PUT .../health-rules`, or a `PATCH /api/projects/{slug}`
+  that changes `settings.health`): one per run whose health the new flag severities change (a ready run whose
+  `flags_hash` differs) and per run still `queued` or `parsing` (its load may have read the old rules), queued
+  in one statement; a run with a queued `health` job keeps it. Health depends on the flag severities only, so
+  changing the regression rules queues nothing. The worker claims `parse` jobs before `health` jobs, so a
+  rules change on a big project does not hold up uploads, and a `health` job skips a run that is not ready or
+  whose health is already current. Recomputing reads the stored rows only (warning counts come from the
+  stored health), so no re-parse.
+- `cosmos health --all | --project SLUG | --run SLUG` recomputes in place and prints `recomputed the health
+  of N run(s)`; without an option it exits with an error.
+- Lazily (`ensure_health`): a ready run whose `health` is `{}` (loaded before `0009`) or whose `flags_hash`
+  is not the project's current one (a load that read the rules just before they changed, a failed `health`
+  job, a run deleted while the rules changed) is recomputed when its detail, samples, a sample, a comparison
+  or its check summary is read, and when it is restored. It is checked without a lock first; a stale run is
+  locked `FOR UPDATE`, as a load locks it, and checked again, so a reindex in progress is waited for and never
+  overwritten with health from the rows it replaced. The runs list shows the stored level.
+
+### API
+
+- `RunSummary.health = {level, samples: {clean, notice, dirty}} | null` (null until computed or while not
+  ready); `SampleSummary.health = {level, flags} | null`.
+- `RunDetail.health` and `SampleDetail.health` are the stored objects above (or null; `RunDetail.health` is
+  null while the run is not ready).
+- `GET /api/runs?health=clean|notice|dirty`: ready runs at that level (422 for another value).
+- `GET /api/runs/{slug}/samples?health=&scenario=&condition=&limit=&offset=` → `{items: [SampleSummary],
+  total}`, ordered by scenario, condition, epoch and sample id; `limit` up to 500 (the default).
+- `GET /api/runs/{slug}/compare?base=auto|<slug>` (any member of the run's project) → `{head: RunSummary,
+  base: RunSummary | null, auto: bool, rows, regressions, conclusion}`. 409 when the head or the named base is
+  not ready (or the base is deleted); 422 when the base is the head or a run of another project; 404 when
+  either run is in a project the caller cannot open. Each row also has `pair: {base, head} | null`, the
+  sample ids the page's "Compare transcripts" opens for the cell: the first head sample (by epoch, then
+  sample id) whose sample id and epoch the base's cell also has, else the first sample on each side; null
+  without a baseline or when one side has no sample in the cell. It is computed per request (the cached
+  comparison and the MCP `compare_runs` rows do not carry it).
+- `GET /api/projects/{slug}/health-rules` (any member) → `{flags: {name: severity} (every known flag and
+  every flag the project set), regressions (the rules in force), overrides (the project's own severities),
+  custom_regressions: bool, defaults: {flags, regressions}}`.
+- `PUT /api/projects/{slug}/health-rules` (project admin; body `{flags?, regressions?}` as above) stores
+  the rules in `settings.health`, queues the recompute and returns the GET shape plus `recomputing: <runs
+  queued>` (0 when the flag severities did not change). `ProjectSettings` gains `health` (null: the defaults), which `PATCH /api/projects/{slug}` also
+  accepts.
+
+### Seams for specs 02 and 04
+
+`cosmos.health.comparison(db, head, base=None) -> (baseline | None, {rows, regressions, conclusion})` is the
+comparison behind `GET /api/runs/{slug}/compare` and the MCP tools `get_health` (the auto comparison: `base`
+None) and `compare_runs(head, base?)`. The caller resolves both runs through the access layer first; it raises
+`NotComparable` (`status` 409 or 422, as above) for a run that is not ready or a baseline that cannot be one.
+
+`cosmos.health.check_summary(db, run, *, settings=None) -> {title, summary_markdown, conclusion}` is what the
+GitHub App's check run shows for a run, from its auto comparison:
+
+- title `N regressions vs <base branch, else slug>` when any rule fired, else `N samples · clean` (or `·
+  2 dirty · 1 notice`); a failed parse is `parse failed`, an unfinished run `run <status>`;
+- conclusion `failure` for a failed parse or a `fail` comparison, `neutral` for a `notice` comparison, a run
+  that is not clean, or an unfinished run, else `success`;
+- the Markdown has the sample counts and run level, a per-cell table of levels, the flags table, and the
+  baseline with its regressions table (`Level`, scenario, condition, metric, base, head, Δ, `n` as `6 → 6`;
+  at most 40 rows), with links to the run and the comparison when `settings` is given. User text is escaped,
+  so a scenario name cannot inject Markdown: scenarios and conditions as text, metric names (from uploaded
+  scorer and field names) as code spans fenced by more backticks than they hold in a row, with their pipes
+  escaped. The base branch is the baseline's own, as `auto_baseline` reads it.
+
+### Frontend
+
+- Badges: `clean` (ok green, a circle with a check), `notice` (notice amber, a triangle) and `dirty` (danger
+  red, an octagon with a cross), always with the word; a bar of clean / notice / dirty sample counts that
+  stretches to its container (`wide` spans a panel, `compact` is 64px).
+- Runs list (`/p/:project`): a Health column (badge, bar and the counts that are not clean; on phones the
+  glyph leads the row) and the filter bar's health chips with their counts (`?health=`).
+- Run page: the badge by the title, **Compare…** in the header (with the baseline, or two samples of the
+  grid), and a Health panel (level, counts and bar, every flag with its severity, how many samples have it
+  and links to them; run-level parse warnings link to the warnings; flags the rules ignore listed below), with
+  "Compare with baseline" and "Rules" links. The panel's sample links carry `?queue=health:<level>` (the
+  sample page's triage bar, "v2: Reading tools"), and `/runs/<slug>#health` scrolls to the panel, below the
+  sticky top bar, once the run has loaded. The grid marks each cell with its worst sample's level (a coloured
+  edge for notice and dirty) and each chip that is not clean; the filter bar's health chips show one level's
+  samples.
+- The grid colours its chips by health, by score or by ops: **Colour by** (a `Segmented`, shown when more than
+  one applies) in the grid's toolbar, kept in `?colour=score|ops` (health, the default when the run has
+  health, leaves no parameter; without health the default is score when a sample has one, else ops). By
+  score a chip has a bare green check and a green bar under it for a pass, a bare red cross and a red bar for a
+  fail (with "passed" or "failed" for screen readers), and otherwise the value (`SampleSummary.score`, "v2:
+  Inspect ingest and adapters › API"; numbers to two decimals, text cut at five characters); its edge stays
+  neutral, so the octagon, the ring and the coloured edge keep meaning health. By ops its edge takes the op
+  outcome colours, red (`--op-rejected`) with a rejected op and green (`--op-applied`) with applied ops only,
+  and it shows the op counts on any run. An error's or a limit's edge is drawn only by health. The chip's
+  title adds the score's line. The legend follows the mode: by score the check and the cross, by ops a swatch
+  of each edge.
+- Sample page: the health badge leads the outcome strip under the title (on phones a one-line banner over the
+  transcript, when the sample is not clean, opens Details at the health), and a Health block at the top of
+  the rail's Details: each flag with what it points to: the error, the limit, the scores block, the run's
+  warnings, each rejected or off-seat op (linked to its moment; the rest on the interventions page,
+  filtered), the swarm ledger.
+- `/runs/:slug/compare?base=` (**Compare runs**): a baseline picker (auto, or any ready run of the project: the
+  100 newest, and a search box, by name, slug, branch or commit (`?q=`), for older ones; it says when more
+  runs match than it lists), base and head cards with their health, a verdict ("2 regressions vs main",
+  "No regressions vs main", or an info callout "No baseline"), the regressions on top (rule in words, values,
+  Δ, `n`, "fewer than 3 samples: notice only"), then the cells grouped by scenario × condition with base,
+  head, Δ (arrow, sign, `pp` for the dirty rate, relative change) and `n`; rows where a rule fired are tinted.
+  With a baseline only changed values show unless `?cells=all` ("Show unchanged values"). A changed cell links
+  to "Head samples ›" and "Base samples ›" (each run's grid narrowed to the cell) and, when the row has a
+  `pair`, "Compare transcripts ›" (`/compare?a=<base>&b=<head>`, the pair's sample ids): 12px in `--fg-2` (the
+  accent on hover and focus), once per cell (on the cell's first regression, or in the Cells table for a cell
+  without one).
+- Project settings: a **Health rules** tab (`/p/:project/settings/health`): a table of flags with their
+  default and a severity select (read-only for non-admins), and the regression rules as editable panel cards
+  (each read back as a sentence; a metric that names no comparison metric is marked, as the server would
+  refuse it), "Add a rule", "Use the defaults" and "Save rules"; saving says how many runs are being
+  recomputed.
+
+### Deploy
+
+Run the `0009_health` migration (the entrypoint does), then `cosmos health --all` to fill in health for
+existing runs without re-parsing (otherwise each run is computed the first time it is opened). Runs parsed
+before `0009` have no `facets.scorers`, so a declared scorer that left no score is caught only after `cosmos
+reindex`. The worker must be running for a rules change to take effect.
+
+## v2: Feedback
+
+Built from [`specs/07-feedback.md`](specs/07-feedback.md); migration `0010_feedback`. Anyone signed in can
+report a bug, share an idea or ask a question from any page, with the page's context, and follow its status;
+site admins triage every report in one inbox and can turn one into a GitHub issue.
+
+### Database (`0010_feedback`)
+
+- `feedback(id, project_id → projects null (SET NULL), user_id → users (CASCADE), kind feedback_kind
+  bug|idea|question, body text, context jsonb default '{}', screenshot_sha256 → blobs null, status
+  feedback_status new|triaged|planned|done|wontfix default new, admin_note text null, github_issue_url text
+  null, reporter_unread bool default false, created_at, updated_at)`; indexes on `project_id` and
+  `(user_id, created_at)`. `reporter_unread` is set when a site admin changes the status and cleared when the
+  reporter marks it read; the notification bell of [`specs/08`](specs/08-researcher-ux.md) is the main way
+  reporters hear of it now (a `feedback_status` notification), and the My feedback count stays.
+- `project_id` is the context's project only when the reporter can open it (else null; the context keeps
+  what was sent). Screenshots are blobs like run files (deduplicated by sha256, their bytes secret-scanned and
+  `scanned_at` set); `cosmos compact` keeps blobs a report uses.
+- It revises `0009_health`.
+
+### The context
+
+Collected in the browser, listed part by part in the dialog before sending, each part removable (a whole
+group, or one error at a time); "Include page details" off sends `{}`. Keys, all optional:
+
+- `path` (kept only when it is a path of this site: it starts with one `/`, never `//` or `/\`, and has no
+  backslash, whitespace or control character, so the inbox's link to the page cannot lead to another site),
+  `query`, `hash` (only a message permalink: `#msg-N`, or `#msg-N-M` from a range link); `project` (the
+  `/p/<slug>` of the page, or on run and sample pages the run's project), `run` (slug), `sample` (id), `branch`,
+  `message` (seq; the first of a range), `message_to` (the last seq of a range) and `tab` on run and sample
+  pages;
+- `app_version` (`VITE_COSMOS_VERSION` baked into the build: the build arg, else `git rev-parse --short HEAD`
+  at build time; a 40-hex sha is shortened to 7) and `server_version` (`version` of `/api/me`);
+- `user_agent`, `viewport {width, height}`, `pixel_ratio`, `theme` (`light` or `dark` as shown);
+- `errors`: the last 5 entries of an in-memory ring buffer, oldest first, each `{kind: error|rejection|api,
+  message?, frame?, method?, path?, status?, at}`: `window` errors and unhandled rejections (message and the
+  first stack frame) and failed API calls (method, path, status, null when no answer came; 401s are not kept).
+  Messages and frames are cut to 300 characters. The buffer is cleared after a report that carried errors.
+
+The server drops unknown keys, cuts long values and ignores values of the wrong type, so a report is never
+refused for its context's shape.
+
+A screenshot is taken only when "Attach a screenshot" is ticked: `html-to-image`, loaded on demand (its own
+chunk), renders the visible part of the page without the dialog and without images from other origins, as a
+PNG at the device pixel ratio (at most 2, retried at 1 when over 5 MB), shown as a preview before sending.
+
+### API
+
+| Method + path | Who | Body / query | Response |
+| --- | --- | --- | --- |
+| POST `/api/feedback` | any signed-in user (not an upload token) | `{kind, body (1..5000 after trimming), context, screenshot?}` | 201 `{id}` |
+| GET `/api/feedback/mine` | any user | `?limit=100&offset=0` (limit ≤ 500) | `{items: [report], total, unread}` |
+| POST `/api/feedback/mine/read` | any user | `{ids?}` (omitted: all) | 204; the caller's reports stop being `unread` |
+| GET `/api/feedback/{id}/screenshot` | the reporter or a site admin (404 for anyone else) | | `image/png`, `Cache-Control: private` |
+| GET `/api/admin/feedback` | site admin | `?status=&kind=&project=&limit=50&offset=0` | `{items: [admin report], total, facets, forwarding}` |
+| GET `/api/admin/feedback/{id}` | site admin | | the admin report |
+| PATCH `/api/admin/feedback/{id}` | site admin | `{status?, admin_note? (≤ 5000; empty clears)}` | the admin report |
+| POST `/api/admin/feedback/{id}/issue` | site admin | | 201 `{url}`; 409 without forwarding or when it has one; 502 when GitHub did not create it |
+
+- A report: `{id, kind, body, status, project (slug or null), context, screenshot_url
+  (/api/feedback/{id}/screenshot or null), github_issue_url, unread, created_at, updated_at}`, newest first.
+  An admin report adds `admin_note` and `user {id, login, name, avatar_url}`; the reporter never sees the note.
+- A token bound to a project reaches only its user's reports sent from that project (`project_id` is that
+  project): `/api/feedback/mine` and its counts, `/mine/read` and the screenshots (404 for any other report),
+  and `feedback_updates` of `/api/me`. A site admin's bound token is no site admin, so it gets the same.
+- `facets`: `{status: {each status: n}, kind: {each kind: n}, project: {slug: n}}`, each counted with the
+  other filters applied but not its own. `forwarding`: `{repo (COSMOS_FEEDBACK_REPO or null), available
+  (issues can be created: the repo is set, the GitHub App's issue creator is installed, and its check says the
+  App is configured and installed on the repo; a check GitHub does not answer counts as available, and the
+  attempt then answers 502), auto}`.
+- `screenshot` is a base64 PNG or a `data:image/png;base64,` URL: 422 when it is not a PNG or not base64, 413
+  over 5 MB. `body` and `context` are secret-scanned (422 `body: contains a secret matching pattern X; …` or
+  `context: the page details contain a secret matching pattern X; …`), and so are the screenshot's bytes
+  (422). A secret shown on screen is pixels no text scan reads, so the screenshot is never forwarded anywhere.
+- 10 reports per user per rolling hour (429 with `Retry-After`).
+- A status change sets the report's `unread` for its reporter and calls the status notifier
+  (`cosmos.feedback.set_status_notifier`; `create_app` installs `notifications.feedback_status_changed`, a
+  `feedback_status` notification for the reporter, see "v2: Researcher experience"), unless the reporter is the
+  site admin who made the change.
+- `/api/me` adds `version` (the server's, the same field "v2: Distribution" adds with `min_cli`),
+  `feedback_updates` (the caller's `unread` reports) and `new_feedback` (reports still `new`; site admins only,
+  else null).
+- Project settings add `feedback_share_slug` (bool, default false), set on the General tab.
+
+### GitHub forwarding
+
+`cosmos.feedback.forward(db, settings, report)` opens the issue through the functions installed with
+`cosmos.feedback.set_issue_creator(creator, available=check)`. `creator(db, settings, repo_full_name, title,
+body, labels) -> url | None` is the GitHub App's `create_issue` of [`specs/02`](specs/02-github-app.md) as it
+is (`cosmos.github_app.issues.create_issue`); `check(db, settings, repo_full_name) -> bool` says whether the
+App is configured and installed on the repo (spec 02's `cosmos.github_app.issues.can_open_issues`:
+`github_credentials(settings, db).app and client.app_installed(settings, repo_full_name, db=db)`), and may
+raise when GitHub does not answer. `create_app` installs both once per process. Without a check, an installed
+creator is enough. `forward` answers `created`, `exists`, `not_configured` (no
+`COSMOS_FEEDBACK_REPO`, no creator installed, or the check says no) or `failed` (the creator raised or
+returned None; the report stays without an issue and can be retried). It locks the report's row until the
+caller's transaction ends, so two forwards of one report at once (two site admins, or one and the automatic
+forward) open one issue: the second finds it and answers `exists`.
+
+- Automatic for `bug` reports when `COSMOS_FEEDBACK_AUTO_ISSUE=true`, after the 201 (a background task);
+  otherwise a site admin's "Create GitHub issue". Without forwarding the button is hidden and `/issue` is 409.
+- Title: the first non-empty line of the body (≤ 80 characters, "…" when cut; "<Kind> report" when empty).
+  Labels: `feedback` and the kind.
+- Body: the text (GitHub @-mentions defused with a zero-width space), a "Context" table (kind, page, project
+  when shared, app and server version, browser, screen), "Errors" (`api: METHOD /path → status` without the
+  query; `error: message at frame`, or `rejection: …`), and `Sent from cosmos: [feedback
+  #id](PUBLIC_URL/admin/feedback/id)`. Every value the browser sent (page, versions, browser, screen, error
+  texts) is inline code, where GitHub neither mentions anyone nor links.
+  The page's query shows values only for view switches (`tab`, `kind`, `branch`, `a`, `b`, `status`,
+  `outcome`, `op`, `actor`, `off_seat`, `include_replayed`, `pinned`, `has_rejected`, `adapter`, `limit`,
+  `offset`); other keys appear as `key=…`. It never includes transcript text, comment text, run names or the
+  screenshot. A project's slug appears only when that project's `settings.feedback_share_slug` is true, and
+  the Project row only for the report's own project then. The error ring buffer outlives page changes, so the
+  errors can come from any project's pages: in the page and the error lines, a project named where a path or
+  query names one (`/p/<slug>`, `/api/projects/<slug>`, `project=<slug>`) becomes `<project>` unless it is a
+  project that shares its slug, and the slugs of every project that does not (deleted ones too) and of the
+  context's project unless it shares become `<project>` wherever they stand alone. A slug that names no
+  project any more is hidden only where a path or query names it.
+
+### Configuration
+
+| Var | Default | Meaning |
+| --- | --- | --- |
+| `COSMOS_FEEDBACK_REPO` | `` | `owner/name` of the repository feedback issues go to (needs the GitHub App installed there with Issues write); empty: no issues |
+| `COSMOS_FEEDBACK_AUTO_ISSUE` | `false` | bug reports become issues as they arrive (with `FEEDBACK_REPO` and the App) |
+
+Build time: `VITE_COSMOS_VERSION` (the Dockerfile's build arg; compose passes `COSMOS_VERSION`, the release
+workflow the tag or commit) is the app version reports carry.
+
+### Frontend
+
+- **Send feedback** in the header's Help menu (on phones, ≤ 720 px, in the avatar menu); no keyboard shortcut.
+  Help also has **My feedback**, with the count of updated reports, and the avatar a dot while there are any;
+  for a site admin the avatar's dot and Site admin's count include new feedback with pending project
+  requests.
+- The dialog (the kit's Dialog; a bottom sheet on phones): Bug / Idea / Question, the text (placeholder per
+  kind; Ctrl+Enter sends), "Include page details" with the list of what will be sent and a remove button per
+  part ("Put back" restores them), "Attach a screenshot" with its preview and size, Cancel and Send. The text
+  and kind survive closing the dialog; the page details are read afresh at each opening. Errors (secret found,
+  429, 413, no network) show in the dialog with the text kept. After sending: "Thanks, we got it", the report's
+  number, a link to My feedback, "Send another" and "Done".
+- `/settings/feedback` (**My feedback**, in the account settings shell): the caller's reports, newest first, with kind, headline, text,
+  status and what it means, the page it came from (a link), screenshot and GitHub issue links; reports whose
+  status changed since the last visit are marked "updated" for this visit and then marked read.
+- `/admin/feedback` and `/admin/feedback/:id` (site admins; **Feedback** in the site admin shell, with the
+  count of new reports as an alert count): facet rails (status, kind, project) with counts, the list as one
+  card per report (kind, headline, reporter, project, age, status; with no report open the list takes the
+  width, and an open list's titles wrap to two lines); the chosen report beside it (one at a time below
+  1000 px, with "All feedback"): its status chips first (saved at once; the reporter is told), then the
+  report's text, the admin note and "Create GitHub issue" or the issue's link, then the context as a table
+  (the page as a link, errors with their frame) and the screenshot.
+- Mock mode: `fixtures.ts` has five reports and `server.ts` answers every endpoint above.
+
+### Deploy
+
+New tables only: no `cosmos reindex`. Optional: set `COSMOS_FEEDBACK_REPO` once the GitHub App is installed
+on that repository with Issues write, and `COSMOS_VERSION` (or the build arg) when building the image, so
+reports name the app version. On the helos server (Coolify, [`deploy-helos.md`](deploy-helos.md)) the image
+is built on the box from a checkout without `.git`, so `COSMOS_VERSION` must be a **Build Variable** there,
+set to the commit being deployed; otherwise reports from cosmos.danhelo.com carry no app version.
+
+## v2: Share links
+
+Built from [`specs/09-share-links.md`](specs/09-share-links.md); migration `0011_share_links`. A project admin
+can let members share one run, sample, branch or range of a transcript with people who have no account,
+through a read-only link that expires and can be revoked. Sharing is off until a project admin turns it on.
+This changes design.md's v1 "no public share links".
+
+### Database (`0011_share_links`)
+
+- `share_links(id, project_id → projects cascade (indexed), run_id → runs cascade (indexed), token_hash,
+  prefix unique, target_type share_target run|sample|branch|range, target_id, created_by → users set null,
+  created_at, expires_at null, revoked_at null, include_comments default false, include_files default false,
+  views default 0, last_viewed_at null, note null)`. `run_id` (not in spec 09) is the run the target belongs
+  to, so a purged run takes its links with it and lists join without parsing `target_id`.
+- `target_id`: a run's slug; `<sample id>`; `<sample id>:<branch key>`; `<sample id>:<branch key>:<from
+  seq>-<to seq>` (from ≤ to). It is stored normalised (the branch key as the sample has it).
+- Token: `css_<prefix8>_<secret32>` (lower-case letters and digits), in the URL `/s/<token>`. Only its sha256
+  is stored; the prefix finds the row and the hashes are compared in constant time. `scan.py` has the pattern
+  `css_`, so a token in an upload is refused like any other secret.
+- Project setting `settings.sharing = {enabled (default false), max_days (default 30, 1 to 365, or null)}`;
+  no schema change. A PATCH replaces `sharing` as a whole (a key left out takes its default).
+- It revises `0010_feedback`.
+
+### Rules
+
+- Creating a link needs `uploader` in the target's project and `sharing.enabled` (403 otherwise, naming the
+  settings to change); a target the caller cannot see is a 404, a malformed `target_id` a 422, and so is a
+  range that holds none of its branch's messages (of any kind; a compacted sample's messages are restored to
+  check, 409 when they cannot be). `expires_in_days` (default 7, or `max_days` when that is shorter) must be
+  at most `max_days` (422); `null` (never expires) is allowed only while `max_days` is null. Revoking needs the
+  link's creator or a project admin (403 for other members, 404 outside the project); it is immediate and
+  idempotent.
+- `max_days` counts from each link's creation and holds for the links already made: a PATCH of
+  `settings.sharing` with a `max_days` shortens the project's live links to `created_at + max_days` at once
+  (one older than that expires), so lowering it, or setting it where it was null, leaves no link outliving
+  the new cap; raising it again does not lengthen them. Creating a link reads the settings under a share lock
+  on the project row, so a link made during such a PATCH is capped as well.
+- A link **opens** while it is neither revoked nor expired, its project is live with `sharing.enabled`, its
+  run (and sample and branch) still exist, and its creator could still create it: their account is not
+  disabled and has `uploader` in the link's project (a `repo` member's role as their last access check left
+  it). Otherwise every shared endpoint answers 404 `{"detail": "This link is no longer available"}`, the same
+  for every reason, and `/s/<token>` is a plain HTML page saying so. So removing a member, lowering their role
+  below `uploader` or disabling their account closes their links without revoking them (the Sharing tab still
+  lists them as `live`); their role back reopens those still live. Revoke them to close them for good. Turning sharing off closes the project's links without revoking them: those still live open again if it
+  is turned back on. Deleting a run (`DELETE /api/runs/{slug}`, or the sweep of abandoned uploads) revokes its
+  live links instead, so restoring the run does not reopen them; they then list as revoked.
+- What a link **reaches**, enforced by the access layer (`Caller.share`, a `ShareScope`; `get_run`,
+  `get_sample` and `get_branch` in `api/shapes.py` check `reaches_run`, `reaches_sample` and
+  `reaches_branch`), never by the routes alone:
+  - run link: the run, its files and every sample of it with all their branches;
+  - sample link: that sample with every branch, its timelines and diff, not the run (no run page, no run
+    files);
+  - range link: as a sample link; the page lands on the range's first message and marks the range;
+  - branch link: that one branch's messages and events; not the other branches, the timelines, the diff, the
+    store, or the comments on the sample itself (its `SampleDetail.branches` lists only that branch,
+    `timelines` and `store_keys` are empty and `interventions` counts that branch's ops);
+  - nothing else of the project: no project by slug, no runs list, search, interventions, members or users.
+    A share-link visitor is a viewer of the link's project with no user, and `Caller.project_ids` is empty
+    for them, so every list endpoint stays closed to them too.
+- Run health ([`v2: Run health`](#v2-run-health)) is shared as members see it: `RunDetail.health`,
+  `SampleDetail.health` and the summaries' `health` (levels, sample counts, flag counts and severities; a
+  branch link's sample health is the whole sample's). The comparison with a baseline is not: the baseline is
+  another run, which a link never reaches. There is no shared compare endpoint, and `GET
+  /api/runs/{slug}/compare` answers 404 when the caller's link does not reach the baseline it found.
+- `include_comments`: the shared comments endpoint answers 404 without it. Comments keep their authors'
+  GitHub logins and `author.kind` (an agent's reply shows as the agent's, "v2: Agents in threads");
+  `avatar_url` is null. `include_files`: the run's stored files (run links only: a `.eval`
+  and the run's reports hold its other samples too, so a sample, branch or range link would reach past its
+  target; spec 09 lists this under "Open questions") and a sample's store values (`store_keys` is empty
+  without it). The note is shown to members only.
+- Shared requests are rate-limited per client IP address (`COSMOS_SHARE_RATE_PER_MINUTE`, a sliding minute,
+  per server process): 429 with `Retry-After`. The `/s/<token>` page counts too.
+- Views: `GET /api/shared/{token}` (the page loads it once) counts a view at most once per IP address and link
+  an hour (per server process) and sets `last_viewed_at`.
+- Tokens are never logged: uvicorn's access and error logs blank the secret part (`css_<prefix>_…`) of
+  anything that starts like a token (`css_`, eight letters or digits, `_`, then letters or digits, in any
+  case), so a link cut short, re-cased or run on into other text is blanked too. The creating response is the
+  only one that holds a token. The same filter (`cosmos.logs.RedactSecrets`) blanks the value of a `code` query
+  parameter: GitHub's redirect to `/api/setup/github-app/callback?code=` carries a manifest code that GitHub
+  exchanges, for an hour and with nothing else, for the App's private key and secrets, and a callback that
+  ends `denied`, `expired` or `failed` leaves it unspent (sign-in's `/auth/callback?code=` too).
+
+### API
+
+| Method + path | Who | Body / query | Response |
+| --- | --- | --- | --- |
+| POST `/api/share-links` | uploader | `{target_type, target_id, expires_in_days? (1 to 365, null), include_comments?, include_files?, note? (≤500)}` | 201 `ShareLink` + `{url, token}` (shown once; `url` = `{PUBLIC_URL}/s/{token}`) |
+| GET `/api/share-links` | uploader | `?project=&target_type=&target_id=&status=live\|all` | `{items:[ShareLink]}`, newest first (at most 500), no tokens. Without `project`, the links of every project where the caller uploads; `target_type` and `target_id` go together (422 otherwise); `live` (default) leaves out revoked and expired links; links of deleted runs are left out |
+| DELETE `/api/share-links/{id}` | creator or project admin | | 204 |
+| GET `/api/shared/{token}` | anyone | | `SharedInfo`; counts a view |
+| GET `/api/shared/{token}/runs/{slug}` | anyone | | `RunDetail` (run links; `files` is empty without `include_files`) |
+| GET `/api/shared/{token}/runs/{slug}/files/{path}` | anyone | | as `GET /api/runs/{slug}/files/{path}` (run links with `include_files`) |
+| GET `/api/shared/{token}/samples/{id}` | anyone | | `SampleDetail` (trimmed for branch links, see Rules) |
+| GET `/api/shared/{token}/samples/{id}/branches/{key}/messages`, `.../events` | anyone | as the private endpoints | the same shapes |
+| GET `/api/shared/{token}/samples/{id}/timelines`, `.../diff` | anyone | as the private endpoints | the same shapes (not for branch links) |
+| GET `/api/shared/{token}/samples/{id}/store?key=` | anyone | | as the private endpoint, with `include_files` (not in spec 09: the store values come from the sample's log, so they are shared with the files) |
+| GET `/api/shared/{token}/comments` | anyone | `?run=`, `?sample=` or `?target_type=&target_id=` | `{items:[Comment]}` with `include_comments`, avatars null |
+
+- `ShareLink {id, project, target_type, target_id, run_slug, run_name, sample ({id, scenario, condition,
+  epoch, sample_id} or null for run links), prefix, created_by ({login, avatar_url} or null), created_at,
+  expires_at, revoked_at, include_comments, include_files, views, last_viewed_at, note, status
+  (live|expired|revoked), can_revoke}`.
+- `SharedInfo {target_type, target_id, project: {name, grid}, expires_at, created_at, shared_by (login or
+  null), run_slug (run links), sample_id, branch, range ({from, to} or null), include_comments,
+  include_files}`. Spec 09 lists the first four; the rest is what the page needs to lay itself out without
+  another call (`grid` is the project's run grid setting).
+- Everything outside the link's scope, and every endpoint above for a link that does not open, is a 404.
+  The token is not an API token or a session: `Authorization: Bearer css_...` is a 401 everywhere else,
+  `/mcp`, the OAuth consent, the health rules, feedback and every write included. The shared endpoints are
+  reads only.
+- Headers on `/api/shared/*` and `/s/*`: `X-Robots-Tag: noindex, nofollow`, `Referrer-Policy: no-referrer`,
+  `Cache-Control: private, no-store` (they replace the route's own), with the usual CSP. Shared run files are
+  framed like the private ones.
+- `/s/{token}` and `/s/{token}/{path}` (no login): the app's `index.html` while the link opens, else the 404
+  page.
+
+### Configuration
+
+| Var | Default | Meaning |
+| --- | --- | --- |
+| `COSMOS_SHARE_RATE_PER_MINUTE` | `120` | requests one IP address may make through share links in any minute, per server process (1 to 100000) |
+
+### Frontend
+
+- **Share** button (members with `uploader`): on the run page (once ready), the sample page, the transcript's
+  branch strip ("Share branch", only on a sample with more than one branch; a one-branch sample's Share dialog
+  offers "Only a range of messages" instead), and the range bar's **Share…** (spec 08's range selection opens
+  the same dialog with `targetType="range"`, the range filled in and read-only); `s` opens it from the
+  keyboard. Admins also see it while sharing is off, and the dialog then points them to the Sharing settings;
+  for other members it is hidden then. The dialog (the kit's Dialog, a bottom sheet below 720 px) is titled by
+  what it shares ("Share this sample", "Share this branch", "Share messages #2–#5"), never by an id, with where
+  it is (`scenario / condition / epoch N`, and the branch) under the title. It offers the expiry (1, 7, 30, 90,
+  365 days up to `max_days`, "Never expires" when allowed), include comments, include files (not for
+  branches), a note; then shows the link once with a Copy button, and lists the target's live links with views
+  and **Revoke…** (a danger-ghost button that asks first and says what it did in a toast; after a range is
+  shared from a branch's dialog, that range's links). A range needs both message numbers, the first not after
+  the last. Create link moves focus to the new link's Copy link and Create another back to the form; revoking a
+  link moves it to the list (which says when no live link is left).
+- Project settings tab **Sharing** (`/p/:project/settings/sharing`): on/off, the longest life in days or
+  "Also allow links that never expire" (admins; the tab says that the days count from each link's creation and
+  that lowering them shortens the links already made), and the project's links with their target (a sample
+  named as the reading pages name it, `release_team / l1 / epoch 1`, a branch `branch-1 of …`, a range
+  `messages #3–#6 on branch-1 of …`, never by its id; `lib/share.ts` `shareLinkLabel`), creator, expiry, views,
+  flags and note, Revoke… where allowed (it asks first, then focus goes to the list), and "Show expired and
+  revoked".
+- **`/s/:token/*`**: the app with the router's basename `/s/<token>`, so in-app links keep the token. A bare
+  header (logo, project name 8px from the slash, theme toggle; no navigation, no account), an info callout
+  above the page ("Shared by <login> · expires <date> · read-only") that names what is shared as the Share
+  dialog does ("This sample, all its branches", "Messages #3–#6 on branch-1"), never by a database id, then the
+  run page (run links) or the sample page in read-only mode, read through `/api/shared/<token>/...`: no comment
+  box, no pin, share, interventions or search links; the transcript's comments (with `include_comments`)
+  read-only; tabs a branch link does not reach are hidden; copying the page's or a message's link toasts. A
+  link that would leave the shared scope (another run, the project, a sample of another run, a branch a branch
+  link does not reach) is plain text. The run's Health panel and the sample's Health block are shown without
+  "Compare with baseline", "Rules" or the interventions page (a sample's flagged ops are listed as far as the
+  link reads them), and a shared page has no feedback (nor collects errors for it), no notification bell, and
+  no highlights (no marks, margin marks, highlight buttons, floating Highlight button or Highlights block: no
+  shared endpoint returns them). An address outside the scope ("This page is not part of the shared link.",
+  with Open what was shared) and a link that stops opening ("This link is no longer available.", with Sign in
+  to cosmos; "Too many requests through share links." with Try again) are calm full pages like the server's
+  own 404 page.
+- Mock mode serves `/s/css_demo0001_0123456789abcdefghijklmnopqrstuv` (the rich sample with comments) and the
+  share-link endpoints.
+
+### Checks and deploy
+
+- `scripts/smoke_stack.py` checks the creation rules, the shapes, a sample, run and branch link's scope
+  (everything outside is a 404), the headers, views and revoking, and leaves sharing off.
+  `scripts/browser_check.cjs` opens a shared sample and a shared run logged out at 1280 and 390, light and
+  dark, and fails on any link that leads outside what was shared; it also creates and revokes a link through
+  the Share dialog, and checks who sees the button: an uploader while sharing is on but not once it is off,
+  and then a project admin's opens the hint naming the Sharing settings instead of the form
+  (`shareButtonMode` in `web/src/lib/share.ts`, unit-tested in `share.test.ts`).
+- Deploy: none. Sharing stays off until a project admin enables it; share links change no parsing, so no
+  `cosmos reindex`. The rate limit and the view counter live in each server process: with several web
+  processes, each allows `COSMOS_SHARE_RATE_PER_MINUTE`. The client IP is the one uvicorn reports: `cosmos
+  serve` trusts `X-Forwarded-For` from any peer (`forwarded_allow_ips="*"`), which is right behind the
+  deployment's proxy but lets a client that reaches uvicorn directly, or sends its own header through a proxy
+  that appends to it, choose the address it is counted under (see "Known gaps" in verification.md). A
+  reverse proxy's own access log holds full `/s/<token>` URLs.
+
+## v2: Distribution
+
+Built from [`specs/10-distribution.md`](specs/10-distribution.md): the CLI on PyPI, an upload action, a first-run
+setup that registers the GitHub App, and versions the CLI and server compare.
+
+### Package
+
+- One uv project, published as **`cosmos-evals`**; the command stays `cosmos`. The version is
+  `cosmos.__version__` (PEP 440, `2.0.0.dev0` until the release), read by hatchling; a release tag must equal
+  `v` + that version (`release.yml` checks).
+- The base install is the CLI: `httpx`, `typer` and `zipfile-zstd` (Python < 3.14). `upload`, `import-drive`,
+  `login` and `doctor` use only them and the pure modules `cosmos.scan` and `cosmos.logfiles`, so the secret
+  scan runs before anything is sent, as before; `agent run` (the bridge, "v2: Agents in threads") uses only
+  them, `cosmos.scan` and `cosmos.agents.bridge`, `acp` and `prompt`. **`cosmos-evals[server]`** adds FastAPI, uvicorn, SQLAlchemy,
+  psycopg, Alembic, pydantic and pydantic-settings, cryptography, python-multipart and `inspect_ai` (the parser
+  reads logs with Inspect, so it ships with the server). `[s3]` adds boto3 as before. `uv sync` still installs
+  everything (the `dev` group includes `cosmos-evals[server]`); the image syncs `--extra server --extra s3`.
+- A release's sdist and wheel carry the built web app as `cosmos/web` (the release copies `web/dist` to
+  `src/cosmos/web`, which git ignores and hatch names as an artifact), so `cosmos serve` from
+  `cosmos-evals[server]` serves the pages. The server serves `COSMOS_WEB_DIST`, else `web/dist` of the working
+  directory or the checkout, else the package's `cosmos/web`; with none of them the API works, every page is a
+  404, and `cosmos serve` prints a warning saying so.
+- Server commands (`serve`, `worker`, `migrate`, `reindex`, `health`, `rescan`, `create-admin`, `setup-code`,
+  `create-project`, `github-sync`, `compact`, `backup`) are listed under "Server commands" in `--help`. Without the extra they exit 1 with
+  ``error: `cosmos <command>` is a server command, and this install has no server (missing ...): pip install
+  'cosmos-evals[server]'`` instead of an import error.
+- `cosmos --version` prints `cosmos <version>`. The CLI sends `User-Agent: cosmos-cli/<version>`.
+- `cosmos doctor [--url] [--token] [--project]` prints the CLI and Python versions, then one line per check,
+  `<ok|warn|fail> <config|server|token|project> <text>`, and exits 1 when a check failed (it stops at the first
+  failure that later checks depend on). It never prints the token.
+  - `config`: the config file reads (fail otherwise) and is not readable by group or others (warn, "chmod 600").
+  - `server`: where the URL came from (the command line, `COSMOS_URL`, the config file); `/healthz` answers
+    `{ok: true}` (fail otherwise, and the token is never sent); warn when the server names no version, or wants
+    a newer CLI than this one.
+  - `token`: `GET /api/whoami` with the token: its login, `full access` or `upload-only`, and its bound
+    project; 401 fails; 404 (a server without `/api/whoami`) warns and ends the checks.
+  - `project`: where `cosmos upload` would go, as the server decides it. A project from `--project`,
+    `COSMOS_PROJECT` or the config file (as read for the `config` line: an unreadable file counts as empty)
+    must be the token's bound project (if it has one), one the caller can open, with role `uploader` or
+    `admin`; else the bound project; else the only project the caller can upload to. Several such projects warn
+    (pass `--project`); none fails.
+
+### Versions
+
+- `GET /healthz` (no auth) → `{ok: true, version, min_cli}`; `GET /api/me` adds `version` (also the one "v2:
+  Feedback" reads) and `min_cli`; every `/api/*` response carries `X-Cosmos-Version` and `X-Cosmos-Min-Cli`.
+  `min_cli` is `cosmos.MIN_CLI_VERSION` (`2.0.0`): the oldest CLI the server supports.
+- When a response carries `X-Cosmos-Min-Cli` and the CLI's release is older (pre-release and dev parts are
+  ignored, so `2.0.0.dev0` counts as `2.0.0`), the CLI prints once per run: `warning: this cosmos CLI (<v>)
+  is older than the server supports (<min> or newer); upgrade it: uv tool upgrade cosmos-evals, or pip install
+  -U cosmos-evals`. The command carries on.
+- `GET /api/whoami` (a session or a token of either scope; upload-scope tokens cannot call `/api/me`) →
+  `{login, via, scope, project, projects:[{slug, name, role}], version, min_cli}`: `project` is the slug a
+  token is bound to (else null), `projects` the projects the caller can open with their role.
+
+### Release, CI and the upload action
+
+- `release.yml` runs on `v*.*.*` tags. `check` first: the tag must equal `v` + `__version__` and
+  `CHANGELOG.md` must have a `## [<version>]` section, and every other job needs it, so a mismatched tag
+  publishes nothing (run by hand on a branch, it passes and only the image is built, tagged by commit).
+  `image` builds and pushes the image as before. `build` builds the web app into the package, runs `uv
+  build`, installs the wheel alone and runs `cosmos --version` and `cosmos upload --dry-run
+  tests/fixtures/rollback`, checks the wheel has `cosmos/web/index.html`, and keeps `dist/` as an artifact.
+  `pypi` (environment `pypi`, permissions `id-token: write` only, no stored token, no checkout) downloads that
+  artifact and runs only `uv publish --trusted-publishing always`: no job that builds or runs package code can
+  mint the PyPI token. `major-tag` (after `image` and `pypi`, `contents: write`) force-moves `vN` to a stable
+  `vN.x.y` when it is the newest `vN.*.*`, so a backport does not move it back. Only the maintainer pushes
+  version tags.
+- `ci.yml` gains a `cli` job: `uv build`, the wheel alone in a Python 3.11 venv, no server module importable,
+  `cosmos --version`, `cosmos upload --dry-run tests/fixtures/rollback`, and `cosmos migrate` failing with the
+  extra's hint.
+- **`action/action.yml`**, a composite action used as `uses: Danhelo/cosmos/action@v2`. Inputs: `run-dir`
+  (required), `url` (default `COSMOS_URL`), `project`, `name`, `pr`, `sha`, `token` and `cosmos-version`;
+  output `run-url` (empty when skipped). Steps: skip with a notice when there is no `token`, no `COSMOS_TOKEN`
+  and no OIDC (`ACTIONS_ID_TOKEN_REQUEST_URL`, absent on fork pull requests); `astral-sh/setup-uv` (pinned by
+  sha); `install.sh`: `uv tool install cosmos-evals==<cosmos-version, else the action's own __version__>`, or,
+  for a `.devN` version (the action used at a branch or commit), the CLI from the action's own checkout;
+  `upload.sh`: `cosmos upload <run-dir>` with `--pr` (input, else the triggering pull request), `--project`,
+  `--name`, `--sha` (input; else, without a `manifest.json`, the pull request's head or the pushed commit, with
+  `--branch`); `run-url` is the CLI's last line, also written to the step summary. Inputs reach the scripts
+  only through `env`, and the token is masked. Without a token the CLI uses GitHub's OIDC token ([02](specs/02-github-app.md)).
+- `.github/workflows/action-test.yml` starts Postgres and `cosmos serve` in the job, creates an upload token
+  through dev login, runs `uses: ./action` with it and checks the run parses to `ready` with its name and PR,
+  then runs the action again without credentials and checks it skipped.
+- The reusable workflow `upload.yml` stays for token setups; `docs/ci-upload.md` leads with the action.
+
+### First-run setup
+
+- A server is **open** while no enabled user is a site admin and `COSMOS_ADMIN_LOGINS` is empty. On an open
+  server `cosmos serve` stores a new **setup code** at start and prints it to stderr with `{PUBLIC_URL}/setup`;
+  `cosmos setup-code` prints a new one (exit 1 when the server is not open). A code is 16 characters of
+  `ABCDEFGHJKLMNPQRSTUVWXYZ23456789`, shown as `XXXX-XXXX-XXXX-XXXX` and accepted in any case with any
+  separators. It is stored as a SHA-256 digest (`site_secrets` `setup_code`), works once, expires after 24
+  hours, and each new code replaces the last. A claim reads the code with `SELECT ... FOR UPDATE` and deletes
+  it in the same transaction, so of two claims at once the second waits and then finds no code (403).
+- `/api/setup` (none of these answer 401, so the page works before anyone can sign in; every write checks the
+  Origin like the other cookie-authenticated writes). **Setup authority** is a signed-in site admin, or the
+  browser holding the grant below. Site admin means the access layer's (`Caller.site_admin`): a session or a
+  full-scope token that is not bound to a project. A site admin's token bound to a project has no setup
+  authority, sees no `projects`, and its setup writes and claims answer 403, as an upload-scope token's do.
+  - `GET /api/setup` → `SetupState {open, can_setup, user: {login, site_admin} | null, sign_in: {github,
+    dev}}`; with setup authority also `github_app {source: "environment" | "setup" | null, app_id, slug, name,
+    owner, html_url, install_url, created_at, unreadable}`, `manifest` (the App manifest below), `storage
+    {backend, location, disk: {total, used, free, pct} | null, warn_pct, refuse_pct}`, `projects [{slug, name,
+    runs, url, placeholder}]` (the projects the site admin opens, oldest first; null for a browser with only
+    the grant) and `contact_email`. `placeholder` is true for the first project while it is still the empty
+    one the database migration made: named after its slug, no description, settings or creator, and no runs
+    (deleted ones included), repo links or invites. Members do not count, since signing in adds them.
+  - `POST /api/setup/claim {code}` → `SetupState`. 409 when the server is not open, 403 for a wrong or
+    expired code, or for a token bound to a project (the code is then not spent). A signed-in caller becomes
+    the site admin at once. Anyone else gets the **grant**: the `cosmos_setup` cookie (HttpOnly,
+    SameSite=Lax, path `/`; it and its stored digest expire 24 hours after the claim, however old the code
+    was). The next sign-in in that browser, by GitHub (also under `PROJECT_CREATION=admin`) or dev login,
+    makes that user the site admin, spends the grant and lands on `/setup`.
+  - `POST /api/setup/github-app {owner?}` → `{action, manifest}`: the page POSTs the form field `manifest`
+    (the manifest as a JSON string) to `action`, `{GITHUB_URL}/settings/apps/new?state=S` or
+    `{GITHUB_URL}/organizations/<owner>/settings/apps/new?state=S`. `S` is also kept in the signed cookie
+    `cosmos_setup_app` (path `/api/setup`, one hour).
+  - `GET /api/setup/github-app/callback?code=&state=` (GitHub's redirect): with setup authority and the state
+    of the cookie, `POST {GITHUB_API_URL}/app-manifests/{code}/conversions` (201) and store the new App:
+    `github_app_id`, `github_app_slug`, `github_app_private_key` (its `pem`), `github_client_id`,
+    `github_client_secret`, `github_webhook_secret`, and `github_app_owner`, `github_app_name`,
+    `github_app_html_url` for the page. Then 302 to `/setup?github_app=created`, or `denied` (no authority),
+    `expired` (state missing or different) or `failed` (GitHub refused; nothing is stored).
+  - `DELETE /api/setup/github-app` forgets the stored App (an App from environment variables stays) →
+    `SetupState`. `POST /api/setup/storage-check` writes, reads back and deletes a `setup-check-<hex>` blob →
+    the `storage` fields plus `{ok, detail, checked_at}`. `PUT /api/setup/contact {email}` stores the
+    operator's address (empty removes it; 422 for something that is not an address) → `SetupState`.
+- Sign-in changes: `GET /auth/login` from a browser, on an open server without GitHub sign-in, redirects to
+  `/setup` (scripts still get the 503). `GET /auth/callback` with `installation_id` and no `state` is GitHub's
+  redirect after someone installs the App: the manifest asks for user authorization on install, so GitHub
+  ignores the setup URL and sends the browser to the callback URL. It redirects to spec 02's
+  `/github/setup?installation_id=&setup_action=` (see "v2: GitHub App"), which links the installed repositories
+  to projects, without using the code (without a state it could be anyone's) and sets no cookie. A setup grant
+  is redeemed by the next sign-in in either mode (`COSMOS_GITHUB_AUTH` `app` or `oauth`). The no-access page
+  (`PROJECT_CREATION=admin`, no project) links the
+  contact address and, while the server is open, points at `/setup`. A site admin can sign in before any
+  project exists.
+- The SPA's CSP adds `form-action 'self' {GITHUB_URL}` for the manifest form (the MCP consent page answers
+  with `fetch`, and share pages are read-only, so neither needs more; share pages keep their own headers).
+- `scripts/setup_check.py --url --fake --code` walks this path on a fresh server whose GitHub is the fake of
+  `tests/github_fake.py` (served with `--host` and `--url` where a container reaches it; its
+  `POST /app-manifests/{code}/conversions` hands over the fake's own App, so the next sign-in goes through it):
+  the code works once, the manifest flow stores the App, and the next sign-in makes its user the site admin.
+  It ran against a fresh `docker compose up` (verification.md, "v2: First run with Docker Compose").
+
+### GitHub App manifest
+
+`deploy/github-app-manifest.json` is `cosmos.setup.github_app_manifest("https://cosmos.example.org")` (a test
+keeps them equal; `/setup` sends the same with the server's `PUBLIC_URL`): private; permissions of
+[02](specs/02-github-app.md) (metadata read, contents read, checks write, pull requests write for the optional PR
+comment) and issues write for [07](specs/07-feedback.md)'s GitHub forwarding; events
+`check_run`, `pull_request`, `repository` (a manifest cannot list `installation` and
+`installation_repositories`: GitHub sends them to every App without a subscription, and spec 02's handlers
+take them like the others); `redirect_url` `{URL}/api/setup/github-app/callback`,
+callback URL `{URL}/auth/callback`, setup URL `{URL}/github/setup` (on update), webhook
+`{URL}/api/github/webhook`, and user authorization requested on install (as spec 02 asks; GitHub then ignores
+the setup URL after an install and sends the browser to the callback URL, which forwards it, see "Sign-in
+changes"). The name is `cosmos (<host>)`, cut to 34 characters.
+
+### Database (`0012_site_secrets`)
+
+- `site_secrets (name text pk, value_enc text not null, created_at timestamptz not null default now())`.
+  Values are Fernet tokens under a key derived from `COSMOS_SECRET_KEY` (`sha256("cosmos:site-secret:" +
+  SECRET_KEY)`). A value that does not decrypt (the key changed) reads as missing, with a warning that names
+  it and never its value; `/setup` then reports the App as `unreadable` and offers to register it again.
+- Names: the GitHub App's, named after the `Settings` fields (`COSMOS_<NAME>`) they stand in for, plus
+  `github_app_owner`, `github_app_name`, `github_app_html_url`, `contact_email`, `setup_code` and
+  `setup_grant`.
+- **Environment variables win.** Request handlers get `Settings` with a stored App field filled in only where
+  the environment leaves it empty (`site_secrets.current`, read again every 30 seconds and right after the
+  setup stores or forgets an App); code outside a request calls `site_secrets.overlay(db, settings)` or
+  `site_secrets.get(db, name) -> str | None` (the stored value) and `site_secrets.resolve(db, settings, name)`
+  (the environment's, else the stored one). The worker overlays the stored App for every GitHub job, for
+  announcing runs and for its notification emails, and `cosmos github-sync` before it reads the
+  installations. The web app's pages (their titles and link previews) and `/mcp` check the caller with
+  `site_secrets.current` too: the users' GitHub tokens are encrypted under the stored App's sign-in mode, so
+  an access check under the environment alone would not read them and would sign repo members out. Nothing stored is overlaid while the environment
+  names a sign-in app of its own (`COSMOS_GITHUB_CLIENT_ID` or `COSMOS_GITHUB_APP_ID`), so two apps are never
+  mixed, and `COSMOS_GITHUB_APP_PRIVATE_KEY_FILE` counts as the environment's private key. A secret field set
+  to an empty value counts as unset. The stored names are `GITHUB_APP_SECRETS`: `github_app_id`,
+  `github_app_slug`, `github_app_private_key`, `github_client_id`, `github_client_secret`,
+  `github_webhook_secret`, every App secret "v2: GitHub App" reads.
+
+### Frontend
+
+- `/setup` stands outside the signed-in app (it never calls `/api/me`, whose 401 would start a sign-in): a
+  header with the logo and theme switch, then numbered steps (their text 14px), each badged Done, To do, Waiting or Optional:
+  **Claim this server** (the code form, and where the code is printed: `docker compose logs web`, `docker
+  compose exec web cosmos setup-code`, and for other installs the `cosmos serve` output and `cosmos
+  setup-code`), **GitHub App** (create it on GitHub, for an optional organisation, with the manifest shown as
+  text; or, once the App is registered, a done summary: the stored App's name, owner, id and age, "Change
+  repositories on GitHub", "App settings on GitHub" and "Forget this App…" (which asks first), and that GitHub
+  sends people to `/github/setup` after an installation, linked; or that
+  the environment configures sign-in; the outcome of `?github_app=` (`created`, `denied`, `expired`,
+  `failed`) as a notice), **Sign in** (GitHub, or dev login where enabled,
+  both back to `/setup`), **First project** (site admins: create one, To do while the only project is the
+  `placeholder`; the form then says the migration made it, links its settings for keeping and renaming it,
+  and deletes it after creating the new one unless "Delete the empty project" is unticked; then the list),
+  **Storage** (store, location, disk use against the warn and refuse marks, and the check), **Contact email**
+  (optional). Without setup authority and with the server set up it says so and offers sign-in. A wrong setup
+  code says "wrong or expired setup code; run cosmos setup-code where the server runs for a new one" (403).
+  The same steps, as they stand, are Site admin › Server (`/admin/server`); once the server is claimed,
+  `/setup` sends a signed-in site admin there (with its query). The server's version is at the foot of Help.
+
+### As built: differences from spec 10
+
+- The sizing note in `docs/self-hosting.md` ("Sizing") gives the verification stacks' numbers, not
+  helos-cloud's: the production numbers (runs per GB, parse times on the ARM box) are the owner's to add, since
+  coding tasks do not touch that server (see "Known gaps" in verification.md).
+
+### Deploy
+
+Migration `0012_site_secrets`; nothing to reindex and no new variables. A server without a site admin and
+without `COSMOS_ADMIN_LOGINS` prints a setup code at every start. Changing `COSMOS_SECRET_KEY` makes an App
+stored by the setup unreadable (register it again, or move it to environment variables first). PyPI trusted
+publishing must be configured once for `cosmos-evals` (publisher: this repository, workflow `release.yml`,
+environment `pypi`).
+
+## v2: GitHub App
+
+Built from [`specs/02-github-app.md`](specs/02-github-app.md); migration `0007_github_app`. A GitHub App
+replaces the OAuth app: people sign in with a user token that sees only repositories where the App is
+installed, CI uploads with the workflow's GitHub Actions OIDC token instead of a stored `COSMOS_TOKEN`, and the
+App reports each CI run as a `cosmos` check run (and, when asked, a pull request comment). With
+`COSMOS_GITHUB_AUTH=oauth` sign-in and the repo-access check stay as in "v2: Projects"; token uploads work in
+both modes.
+
+### Configuration
+
+| Var | Default | Meaning |
+| --- | --- | --- |
+| `COSMOS_GITHUB_AUTH` | `app` when `GITHUB_APP_ID` is set, else `oauth` | which sign-in flow is used; `oauth` keeps v1's OAuth app (and its `repo` scope) |
+| `COSMOS_GITHUB_APP_ID` | `` | the App's id; with a private key the server can act as the App (installation tokens, check runs, OIDC uploads) |
+| `COSMOS_GITHUB_APP_SLUG` | `` | the App's URL name (`github.com/apps/<slug>`), for install links |
+| `COSMOS_GITHUB_APP_PRIVATE_KEY` | `` | PEM of the App's private key (a one-line value with `\n` escapes works too); never logged |
+| `COSMOS_GITHUB_APP_PRIVATE_KEY_FILE` | `` | a file holding that PEM, instead of the variable |
+| `COSMOS_GITHUB_CLIENT_ID`, `COSMOS_GITHUB_CLIENT_SECRET` | `` | the App's client id and secret (the OAuth app's with `GITHUB_AUTH=oauth`) |
+| `COSMOS_GITHUB_WEBHOOK_SECRET` | `` | HMAC secret of the App's webhooks; without it the webhook answers 503 |
+| `COSMOS_OIDC_AUDIENCE` | `PUBLIC_URL` | the `aud` a CI OIDC token must carry |
+| `COSMOS_OIDC_ISSUER` | `https://token.actions.githubusercontent.com` | issuer of CI OIDC tokens (GitHub Enterprise Server: `https://<host>/_services/token`); its JWKS is `{issuer}/.well-known/jwks` |
+
+`COSMOS_SECRET_KEY` is required when `GITHUB_APP_ID` is set, as with a client id. Every reader of these
+secrets goes through `cosmos.github_app.credentials.github_credentials(settings, db=None)`. An App registered
+by the first-run setup ([10](specs/10-distribution.md)) is stored in `site_secrets` and reaches it through the
+settings, which are overlaid with the stored App where the environment names none ("v2: Distribution",
+"Environment variables win"): `SettingsDep` in the web app (and `site_secrets.current` for its pages and
+`/mcp`), and the worker and `cosmos github-sync` call `site_secrets.overlay` themselves. It reads no file: the key file is read when the App signs its JWT. `cosmos serve` (the
+app factory) and `cosmos worker` check the key once at startup (`check_credentials`) and refuse to start,
+naming the variable, when it cannot be read or is not an RSA private key; the login mode
+(`credentials.auth_mode`) and the stored-token encryption never read it. A key file that disappears later
+fails only the App's own calls (as GitHub not answering).
+
+### Database (`0007_github_app`)
+
+- `github_installations(id bigint pk = GitHub's installation id, account_login, account_type default 'User',
+  target_repos enum github_target_repos all|selected default 'selected', suspended_at null, created_at,
+  updated_at)`.
+- `users` adds `gh_refresh_enc`, `gh_token_expires_at` and `gh_refresh_expires_at` (null for OAuth app tokens,
+  which do not expire); `gh_token_enc` keeps the access token. Both tokens are encrypted with `SECRET_KEY`
+  under a purpose per sign-in mode, so a token stored in one mode is unreadable in the other: switching
+  `GITHUB_AUTH` makes repo-based members sign in again.
+- `project_repos.ci jsonb default '{}'`: `upload` (default true), `check_run` (true), `comment` (false) and
+  `pin_on_merge` (true); a missing key takes its default. Index on `project_repos.github_repo_id`.
+  `project_repos.installation_id` (from 0005) is the installation that covers the repository.
+- `runs.source jsonb default '{}'`: `{via: "cli"}` for token uploads, `{via: "ci", repository,
+  repository_id, workflow, run_id, run_attempt, actor, event, ref, head_sha, pr}` for CI; `{}` on runs
+  uploaded before 0007 (shown as `cli`).
+- `check_runs(id, run_id → runs unique cascade, repo, head_sha, github_check_id bigint indexed, status
+  in_progress|completed, conclusion null, updated_at)`.
+- `github_deliveries(id text pk = X-GitHub-Delivery, seq bigint identity unique, event, action null, payload
+  jsonb, received_at, processed_at null, error null)`, with a partial index on `seq` where not processed. The
+  newest 10,000 are kept.
+- Jobs: kinds `github_event` (handle the waiting deliveries; `run_id` null) and `github_check` (bring a run's
+  check run and comment up to date). A `github_*` job that keeps killing its worker fails without failing its
+  run.
+- It revises `0006_ingest_adapters` (and `0008_oauth_mcp` revises it). The downgrade drops these tables,
+  columns and the enum.
+
+### Sign-in and repository access
+
+- `/auth/login` sends the browser to `{GITHUB_URL}/login/oauth/authorize` with the App's client id and no
+  `scope` (with `GITHUB_AUTH=oauth`, the scope of "v2: Projects"). `/auth/callback` exchanges the code and
+  stores the access token, the refresh token and their expiry times, encrypted.
+- `cosmos.auth.user_token` refreshes an App token that expires within 5 minutes before any GitHub call made
+  with it (the access re-check, linking a repo, a request, the setup page). One request refreshes (the user row
+  is locked) and the new pair is committed at once, since GitHub retires the old refresh token. A refused
+  refresh, or an expired refresh token, forgets the tokens. Then, as with a missing token: a user who holds
+  repo-based memberships (and dev login is off) loses their sessions and the request is 401 "log in with
+  GitHub again"; site admins and members only by invite keep theirs. A call that needs the token answers on its
+  own: linking a repo or a project request 422 "sign in with GitHub again ...", the setup page 401. GitHub not
+  answering changes nothing, and a later request tries again.
+- `/auth/callback` without `state` but with `installation_id` (where GitHub sends people after installing the
+  App with "Request user authorization during installation") redirects to
+  `/github/setup?installation_id=&setup_action=` and signs nobody in.
+- Repository access stays one function, `cosmos.github.repo_access`, called with the user's token. In App mode
+  a private repository is readable only where the App is installed (GitHub answers 404 otherwise); a public one
+  also needs the App installed, which the App checks itself (`GET /repos/{r}/installation`, cached 10
+  minutes). So in App mode "can read the repo" means "the App is installed there and the user can read it",
+  and a refusal names the App: "you cannot read X on GitHub, or the cosmos GitHub App is not installed on it".
+- Adding a repo link, approving (or auto-approving) a request, `POST /api/projects` and `cosmos
+  create-project` complete each new link as the App (`installations.complete_link`): the installation that
+  covers it (`GET /repos/{r}/installation`) and, with that installation's token, the repository's
+  `github_repo_id` and `default_branch` (`GET /repos/{r}`), so a link made from names only (a request stores
+  names) takes CI uploads at once. Best effort: nothing without an App, or when GitHub does not answer (the
+  setup page, `cosmos github-sync` and the installation webhooks fill it in later). A link made while the
+  installation is suspended is inactive.
+- Linking a **public** repository (adding a repo link, a project request, the setup page's link) also takes
+  push access to it (`permissions.push`, `maintain` or `admin` of `GET /repos/{r}`), except for site admins:
+  anyone can read a public repository, and a link decides who opens the project and, with the App, where the
+  repository's CI uploads, check runs and comments go. Otherwise 422 "X is public: linking it takes push
+  access to it on GitHub". A private repository needs read access, as before. A dev login without a GitHub
+  token is trusted (local instances only).
+
+### Webhooks
+
+`POST /api/github/webhook` takes no session; the signature authenticates it.
+
+| Case | Answer |
+| --- | --- |
+| no `COSMOS_GITHUB_WEBHOOK_SECRET` | 503 |
+| `X-Hub-Signature-256` missing, or not the HMAC-SHA256 of the raw body (compared in constant time) | 401 |
+| body over 25 MB | 413 |
+| `X-GitHub-Event` or `X-GitHub-Delivery` missing | 400 |
+| an event cosmos does not handle (`ping` included) | 202 `{"status": "ignored"}` |
+| body not a JSON object | 400 |
+| a delivery id seen before, unless its handling failed | 202 `{"status": "duplicate"}` |
+| otherwise | 202 `{"status": "queued"}`: the delivery is stored and a `github_event` job queued |
+
+The worker handles the waiting deliveries in arrival order, each in its own savepoint; a delivery whose
+handler raises keeps its `error` and is not retried until GitHub redelivers it ("Redeliver" sends the same
+delivery id, which is then stored and queued again). Handlers only change the database:
+
+- `installation`: `created` records it and gives the repo links of the repositories it covers the
+  installation; `suspend` and `unsuspend` make its links inactive or active again; `deleted` makes them
+  inactive, takes the installation off them and deletes its row. While an installation is suspended, nothing
+  (the setup page, its link call, `installation_repositories`, `cosmos github-sync`) makes its links active. Data is never deleted, and repo-based members
+  are re-checked at their next request.
+- `installation_repositories`: `added` gives the matching links the installation and makes them active;
+  `removed` takes it away and makes them inactive.
+- `repository` `renamed` or `transferred`: links with that `github_repo_id` take the new `full_name`.
+- `pull_request` `closed` with `merged: true`: in each project that links the repository with
+  `ci.pin_on_merge` on, the PR's latest ready run is pinned (a CI run of that repository whose
+  `source.pr`, GitHub's PR, is this one or, in a project that links no other repository, a token upload whose
+  commit names the PR).
+- `check_run` `rerequested`: queues `github_check` for the check run's cosmos run (no re-upload).
+
+`cosmos github-sync` asks GitHub for every installation of the App and brings the installation rows and the
+links in step (after downtime, or before webhooks were set up).
+
+### Setup page API
+
+| Method + path | Who | Body | Response |
+| --- | --- | --- | --- |
+| GET `/api/github/installations/{id}` | any user, not a bound token (403) | | `InstallationSetup`; 404 without an App, for an installation that does not exist or one the caller cannot see (with `GITHUB_AUTH=oauth`: one of whose repositories they read none); 401 when their GitHub token is gone or refused; 502 when GitHub does not answer |
+| POST `/api/github/installations/{id}/link` | project admin, not a bound token (403) | `{project, repos:[full_name] (1 to 20)}` | `{project, url, items:[Repo]}`; 404 for a project the caller cannot open, 403 below admin; 422 when a repo is not one the page offers ("not in this installation, or you cannot read it"), is public and the caller cannot push to it, or is linked to another project |
+
+`InstallationSetup {installation:{id, account_login, account_type, target_repos, suspended, manage_url (the
+installation's settings on GitHub)}, repos:[{full_name, private, default_branch, linked, project:{slug,
+name}|null}], projects:[{slug, name}] (those the caller administers), can_create (site admin),
+project_creation}`. In App mode `repos` are the installation's repositories the caller's token can see
+(`GET /user/installations/{id}/repositories`, at most 1,000); with `GITHUB_AUTH=oauth` the installation's
+repositories are checked one by one with `repo_access` (at most 100). A repository linked to a project the
+caller cannot open has `linked: true` and `project: null`. The installation row is recorded, and both calls
+bring the links of the listed repositories in step with the installation, only once the caller is known to
+see it, so probing installation ids learns and records nothing. The page chooses at most 20 repositories at a
+time (what one link or project request takes) and says so when an installation offers more.
+
+### Uploads from CI with OIDC
+
+`POST /api/uploads`, blob `PUT`s and `finish` also take `Authorization: Bearer <token>` where the token is a
+GitHub Actions OIDC JWT or an upload token (`cos_up_...`). Without an App they answer 403 "this server has no
+GitHub App, so it does not take uploads from GitHub OIDC".
+
+1. The JWT is RS256 from `OIDC_ISSUER`, signed by a key of `{issuer}/.well-known/jwks` (cached an hour; an
+   unknown `kid` fetches it again; it is fetched at most once a minute, whether that worked or not, by one
+   request at a time while the others wait for its answer; keys an hour old are used while it cannot be
+   fetched), with `aud` = `OIDC_AUDIENCE` (a string, or a list
+   holding it), `exp` and `nbf` checked with 60 s leeway, `iat` at most 10 minutes old, and the claims
+   `repository`, `repository_id`, `run_id`, `sha`, `ref` and `event_name`. Otherwise 401 naming what is
+   wrong; 503 when the JWKS cannot be fetched.
+2. The repo link is found by the `repository_id` claim, not the name: active, in a live project, with the App
+   installed and `ci.upload` on. Otherwise 403 "this repository is not set up for cosmos uploads".
+3. The commit: the manifest's `sha` must be the `sha` claim or, when `ref` is `refs/pull/N/merge` (whose
+   `sha` is GitHub's merge commit), the PR head that merge commit was made of: its second parent
+   (`GET /repos/{r}/commits/{sha}`, Contents read), else, when GitHub does not say, the current head of PR
+   `N`. So a push to the PR while its workflow runs does not refuse the upload, and the check run goes on the
+   commit the workflow tested (`source.head_sha`). A manifest without `sha` takes the head. An abbreviated
+   `sha` (7 to 39 hex digits, as Inspect logs record `git rev-parse --short` and `cosmos upload` takes it from
+   them) that starts exactly one of those commits is that commit, and the run keeps its full sha. `pr` and `branch`
+   come from GitHub (the PR's head branch, or `refs/heads/<branch>`; null for a tag), not from the manifest:
+   they replace an earlier upload's on the commit row (`pr` only when GitHub names one: a push does not say
+   the commit is in no PR), and a CI run's `RunSummary` shows its own (`source.pr` and the stored manifest's
+   `branch`). A mismatch, or a PR GitHub does not know, is 422; GitHub not answering is 502. When the manifest
+   has no commit message the App reads it (Contents read; best effort).
+4. The uploader is the repository's bot user `<owner>/<repo>[ci]` (site role `user`, `uploader` in that
+   project only; no GitHub account has such a login, so it never signs in; a site admin who disables it stops
+   the uploads). The project is the link's: a `manifest.project` naming another is 422, as for a bound token.
+5. The response adds `upload_token`: `cos_up_` and a value signed with `SECRET_KEY` naming the run, the
+   repository and the workflow run, valid an hour. Blob `PUT`s and `finish` take that token or an OIDC token
+   of the same workflow run (`repository_id` and `run_id`); otherwise 403 "this upload belongs to another
+   workflow run". An upload token cannot start an upload, and every other endpoint refuses CI tokens (401).
+6. `runs.source` records the workflow run. `RunSummary` (and so `RunDetail`) adds `source`: `{via: "cli"}`,
+   or `{via: "ci", repository, workflow, run_id, run_attempt, actor, event, pr, url}` with `url` =
+   `{GITHUB_URL}/{repository}/actions/runs/{run_id}` (plus `/attempts/{n}` after the first attempt).
+
+The CLI: `cosmos upload --github-oidc/--no-github-oidc`. Without either, it uses OIDC when
+`ACTIONS_ID_TOKEN_REQUEST_URL` is set and no cosmos token is configured (`--token`, `COSMOS_TOKEN` or the
+saved login). It requests a token for `COSMOS_OIDC_AUDIENCE`, else the server URL, sends it on the first call
+and the `upload_token` after that. In a GitHub Actions pull request from a fork (no OIDC token), with
+`--github-oidc` or with no cosmos token configured, it prints a notice and exits 0 without uploading, before
+it would ask for a token.
+
+### Check runs and PR comments
+
+- A CI upload queues `github_check` when it starts (an `in_progress` check run named `cosmos` on the head sha,
+  whose `external_id` is the run and whose "Details" link, `details_url`, opens the comparison
+  (`/runs/<slug>/compare?base=<base>`) when a regression rule fired, the run's Health panel
+  (`/runs/<slug>#health`) when the run is not clean, else the run; `health.store.check_summary`,
+  `github_app.checks.summarize`) and again when the run becomes `ready` or `failed`
+  (completed). Deleting a CI run (`DELETE /api/runs/{slug}`), the stale-upload sweep removing an abandoned
+  one, and restoring one queue it too: a deleted run's check run completes `neutral`, "the upload was not
+  finished" for a run still `uploading`, else "the run was deleted" (none is created for a run that never had
+  one); a restored run's shows its state again. Token uploads get none. `github_check` jobs are retried, like
+  parse jobs, when GitHub does not answer: a retry waits 30 seconds after the first attempt and 5 minutes
+  after the second (`jobs.run_after`), so a moment's outage does not use up every attempt.
+- A run whose parse job the worker's stale-job check fails (it killed MAX_ATTEMPTS workers) queues it too
+  ("parse failed"). So do a reindex of a ready CI run, and a `health` job or `cosmos health` that changes a
+  CI run's health; when a project's rules change (`PUT .../health-rules`, or `settings.health` in a `PATCH`),
+  the check runs a pull request shows are queued as well: those of the newest ready CI run of each pull request
+  and workflow (a regression rule changes the comparison without changing any run's health).
+- One check run per cosmos run: `github_check` jobs of a run take turns (a transaction-level advisory lock),
+  and each reads the run again once its turn comes, so the upload's start job that waited for the
+  completion's does not put the check run back in progress. A job that finds the run moved on at each of three
+  turns sends nothing and queues another job, which sends where the run ends up. Before creating a check run
+  the job looks for one
+  the App made for the run earlier (`GET /repos/{repo}/commits/{sha}/check-runs`, matched by `external_id`):
+  GitHub may have created it while its answer was lost or the worker died before recording it.
+- A check run is completed even when the run's repository link no longer serves it: when the project is
+  deleted (`DELETE /api/projects/{slug}` queues the check runs still in progress; "the project was deleted"),
+  or the repository was unlinked or its link made inactive ("the repository is no longer linked" once the run
+  finishes; "the upload was not finished" when the sweep removes it). The installation is any link's of the
+  repository (a deleted project's link keeps its installation), else the one GitHub names for it.
+- `cosmos.github_app.checks.summarize(db, settings, run)` is the one place for the conclusion, title and
+  summary, and it reads them from `cosmos.health.check_summary` ("v2: Run health"), which brings the run's
+  health up to its project's rules first: `failure` when the run failed to parse ("parse failed", the
+  error's first line in a fenced block) or a `fail` regression rule fires against the auto baseline;
+  `neutral` for a `notice` comparison or samples that are not clean; else `success`. Titles read like "18
+  samples · clean" or "2 regressions vs main" (plain text, as GitHub shows a check run's title; the PR
+  comment's header uses `title_markdown`, the same with the branch as a code span). The summary has the
+  sample counts, a cell table (scenario × condition, task × model for Inspect layouts), the health flags and
+  the baseline with its regressions, and links to the run and the comparison. Names from the logs and branch
+  names go into the Markdown as code spans, so they cannot mention people, link or embed. The `github_check`
+  job runs after the parse job that computed the run's health (the load computes it).
+- With `ci.check_run` off there is no check run. With `ci.comment` on, a PR upload also gets one comment of the
+  App on the PR with the same summary, found again by the hidden marker
+  `<!-- cosmos:run-comment:<project>:<name> -->` (`name` is the manifest's `name`, else the workflow's; only
+  the App's own comments count) and edited in place, else added.
+- `cosmos.github_app.issues.create_issue(db, settings, repo_full_name, title, body, labels=()) -> url | None`
+  opens an issue as the App (feedback forwarding, [07](specs/07-feedback.md)); None without an App or without
+  an installation on that repository. `create_app` installs it once per process as the feedback issue creator
+  (`cosmos.feedback.set_issue_creator`), with `issues.can_open_issues(db, settings, repo)` as its check: the
+  App is configured and installed (not suspended) on `COSMOS_FEEDBACK_REPO`, an answer reused for ten minutes.
+- The repository's bot user (`<owner>/<repo>[ci]`) never signs in: no GitHub account has such a login, dev
+  login refuses it, and it holds no session or token (CI authenticates with the OIDC token and the upload
+  token). A share link of a CI run reads it like any other run without signing anyone in; its page shows the
+  "Via" row as text, without the link to GitHub.
+
+### HTTP API changes
+
+- `Repo` adds `ci {upload, check_run, comment, pin_on_merge}`. `ProjectDetail` adds `github_app: {slug,
+  install_url} | null` (null without an App).
+- `PATCH /api/projects/{slug}/repos` (project admin) `{full_name, ci:{upload?, check_run?, comment?,
+  pin_on_merge?}}` → `{items:[Repo]}`: the given keys change and the others keep their value; 404 for a repo
+  not linked there, 422 for another key or a value that is not `true` or `false`.
+- `POST /api/projects` and `POST /api/project-requests` take `installation_id` (from the setup page): every
+  repo must be one the installation covers (422 otherwise, and without an App). A request keeps it
+  (`ProjectRequest.installation_id`) when it names repositories.
+
+### Frontend
+
+- `/github/setup?installation_id=&setup_action=install|update` (login required): the installation (account,
+  all or selected repositories, a link to change them on GitHub, a notice when suspended) and its repositories
+  the caller can read, with checkboxes (a linked one shows its project, or "linked to another project"), then
+  "Link to a project" (one the caller administers) and "New project" (`/projects/new` with the chosen
+  repositories and the installation filled in: "Create a project with them" for site admins and in `open`
+  mode, else "Request a project with them"). At most 20 repositories are chosen at a time (the first 20
+  unlinked ones at first); with more, the others' checkboxes are disabled until one is unchosen, "Select
+  all" becomes "Select the first 20 of N unlinked" and a line says to link them and come back for the next
+  ones. Without an `installation_id`: for a site admin (the page is GitHub App in the site admin shell) the
+  App's status (from `GET /api/setup`): "App on GitHub" in the page header, then a panel with its name,
+  owner, id and when it was registered (no facts list when none is known) and, in the panel's empty state,
+  "Install or change repositories" (its install URL); an App set by environment variables says so, and takes
+  its install URL from a project's detail (`github_app.install_url`, when `COSMOS_GITHUB_APP_SLUG` is set);
+  without an App, "No GitHub App yet." and "Set up under Server"; an App stored under another
+  `COSMOS_SECRET_KEY` says so. For anyone else it is "No installation given." with "Install the App on GitHub"
+  (when a project's detail has the install URL) and "Back to your projects".
+- `/projects/new?repos=a/b,c/d&installation_id=N` fills in the repositories (at most 20; the notice says how
+  many more were left out) and sends the installation while the repositories are still among those offered.
+- Project settings, Repositories: with an App, each link where it is installed has four checkboxes ("Uploads
+  from Actions", "Check run", "PR comment", "Pin on merge"; read-only below admin), and a link without it
+  shows "Install the cosmos App on <repo>" with the install link.
+- Run page: a "Via" row linking to the GitHub Actions run of a CI upload.
+
+### Deploy
+
+Register the App ([`self-hosting.md`](self-hosting.md), "GitHub App"), set the variables above, run `cosmos
+migrate`, install the App on the linked repositories and run `cosmos github-sync`. With `GITHUB_APP_ID` set the
+server signs people in through the App, and everyone with repo-based access signs in once more. Nothing needs
+`cosmos reindex`. A project linked to a public repository loses the `repo` members who cannot push to it at
+their next access check; invite those who should stay.
+
+## v2: Researcher experience: highlights, notifications, saved searches
+
+Built from parts 8.3, 8.7 and 8.8 of [`specs/08-researcher-ux.md`](specs/08-researcher-ux.md); migration
+`0013_researcher_ux`. Every endpoint below goes through the project access layer: a highlight, notification or
+saved search of a project the caller cannot open is a 404 (by id too), and a token bound to a project sees
+only that project's.
+
+### Database (`0013_researcher_ux`)
+
+- `highlights(id, project_id → projects cascade, run_id → runs cascade, sample_id → samples cascade,
+  branch_key, seq_from, seq_to, message_kind message_kind default 'chat', agent null, quote text default ''
+  (≤2000), quote_start null, quote_end null, tags text[] default '{}', note text default '' (≤4000), author_id
+  → users set null, author_agent_id null, via null, confirmed_by → users set null, created_at, updated_at,
+  deleted_at null)`; indexes on `project_id`, `run_id`, `(sample_id, branch_key)` and a GIN index on `tags`.
+  `message_kind` and `agent` say which view of the transcript the messages are in (an agent's own
+  conversation for `agent`); `via` names the MCP client that proposed it. `author_agent_id` has no foreign key
+  yet: the `agents` table arrives with spec 05, which adds it.
+- `project_tags(project_id → projects cascade, tag, color default 'gray', description default '')`, primary
+  key `(project_id, tag)`: the project's tag vocabulary. Colours are names (`gray blue green amber red violet
+  teal pink`); the web app maps each to a light and a dark colour.
+- `notifications(id bigint, user_id → users cascade, project_id → projects cascade null, kind
+  notification_kind, payload jsonb default '{}', url text default '', created_at, read_at null, emailed_at
+  null)`, indexes on `project_id` and `(user_id, created_at)`. `notification_kind` = `mention reply run_ready
+  regression feedback_status highlight_confirmed saved_search` (spec 08 plus `saved_search`, which 8.8 sends).
+  `emailed_at` marks what an email already carried.
+- `notification_prefs(user_id → users cascade, kind notification_kind, channel notification_channel
+  web|email, enabled)`, primary key `(user_id, kind, channel)`. A missing row means the default: every kind on
+  the web; by email `mention`, `reply`, `regression`, `feedback_status` and `saved_search`, not `run_ready` or
+  `highlight_confirmed`.
+- `users.email text null`: where notification emails go. Login fills it from the GitHub account's public email
+  when it is empty; the user can change or clear it, which sets `users.email_chosen bool default false`, after
+  which logins leave it alone (a cleared address stays cleared).
+- `saved_searches(id, project_id → projects cascade, user_id → users cascade, name, query jsonb default '{}',
+  notify bool default false, last_run_at null, created_at)`, indexes on `project_id` and `user_id`.
+- It revises `0012_site_secrets`.
+  The downgrade drops all of it, the two enums included. Nothing is parsed differently: no reindex.
+
+### Highlights
+
+- A highlight quotes messages `seq_from`..`seq_to` of one branch of a sample (both 0 to 2^31-1, and both
+  messages on the branch: a compacted sample's messages are restored from its log first). `quote` is the selected text
+  (without one, the start of message `seq_from`, cut at 2000 characters); `quote_start`/`quote_end` are its
+  offsets in message `seq_from` when the given offsets hold the quote, else where it first occurs there, else
+  null. Tags are lower-cased (`#` dropped), `^[a-z0-9][a-z0-9._:-]{0,39}$`, at most 12, without duplicates; the
+  note is at most 4000 characters. A quote, note or tag description matching a secret pattern is a 422 naming
+  the pattern, never the match.
+- **Who**: any member (viewer included) highlights a sample they can open. The author (for an agent's proposal,
+  the agent's owner, as for its comments) or a project admin edits (tags, note) and deletes (soft) it. A person's highlight is confirmed at once (`confirmed_by` = its
+  author). One proposed through an MCP client (`via`) or by an agent (`author_agent_id`) waits:
+  `confirmed: false`, shown as "by @<agent>" (or "via <client>") until any member confirms it, which notifies
+  its author (`highlight_confirmed`) when that is someone else. The board and the exports list only confirmed
+  highlights unless asked (`confirmed=false|any`).
+- **Service functions** (`cosmos.highlights`, shared with the MCP tools of spec 04): `create_highlight(db,
+  caller, *, sample_id, branch_key, seq_from, seq_to=None, quote=None, quote_start=None, quote_end=None,
+  tags=(), note="", via=None, agent_id=None, store=None, max_log_bytes=None) -> Highlight` (`store` restores a
+  compacted sample; without it such a sample is a 409), `list_highlights(db, caller, filters:
+  HighlightFilters | None, limit=100, offset=0) -> (rows, total)`, `update_highlight`, `delete_highlight`,
+  `confirm_highlight`, `facets`, `highlight_json` and `export`. They raise `HTTPException` (404 outside the
+  caller's projects, 403, 422) like the API.
+- **Export** (the board's filters, at most 5000): `md` has one section per tag (the project's vocabulary
+  first, A to Z, then other tags A to Z, then "Untagged"; a highlight with several tags is under each, and with
+  `tag=` only that section is written), each highlight a quote block followed by its place, link, author and
+  note, ordered by run and place; `csv` has the columns `id, project, run, run_name, scenario, condition, epoch,
+  sample_id, branch, seq_from, seq_to, tags (joined by ;), quote, note, author, via, confirmed, created_at,
+  url` (a cell a spreadsheet would read as a formula starts with `'`); in `md` every text but the links (quotes,
+  notes, places, tag descriptions, the project's name, who proposed it) is escaped with backslashes
+  (`highlights.md_text`), so transcript text never becomes HTML, a link, an image or a heading in the
+  write-up; `jsonl` is one `Highlight` per line,
+  newest first. Downloads are named `highlights-<project slug, or cosmos>.<md|csv|jsonl>`.
+
+### Notifications
+
+- **One entry point**: `cosmos.notifications.notify(db, user_id, project_id, kind, payload, url) ->
+  Notification | None` records a notification (flushed; the caller commits) unless the user turned the kind
+  off on both channels. `url` is a path in the web app. The caller makes sure the user can open the project;
+  listing checks access again, so a notification about a project the user has since lost stays hidden.
+- **Sources wired here**: `mention` (`@login` in a new comment, found by spec 05's parser
+  `cosmos.agents.mentions`, the only one: not inside an email address or a path; by a person or an agent,
+  through `cosmos.agents.notify` and `notifications.agent_notifier`; payload `{comment_id, author,
+  author_kind, target_type, target_id, run_slug, run_name, pr, where, body}`, `author` a login or an agent's
+  handle, `author_kind` `user` or `agent`, body cut at 2000 characters with its lines kept); `reply` (a new
+  comment on a target where you commented before, by a person or an agent; `excerpt` of 280 characters
+  instead of `body`; an agent's answer to a mention you wrote is a `reply` with `mention_id`, "Agents in
+  threads" below); a person hears of one comment once: mentioned, answered or replied to; `run_ready` (a run you uploaded became ready, or failed, for the first
+  time: not on a reindex or a retry that succeeds later, and also when the worker's stale-job check fails it
+  after its job killed MAX_ATTEMPTS workers; `{run_slug, run_name, pr, status, samples, error}`);
+  `highlight_confirmed` (`{highlight_id, confirmed_by, sample_id, where, tags, run_slug, run_name, pr}`); `saved_search`
+  (`{search_id, name, run_slug, run_name, pr, hits, mode}`); `regression` (spec 06 and 8.7: a run you uploaded, or
+  a run on a pull request you uploaded to (another live run of the project whose commit has that `pr` is yours),
+  or a CI run your push started (`source.actor`, matched to your login), when it is first ready, has `fail` or
+  `notice` regressions against its auto baseline, `cosmos.health.comparison`,
+  `notifications.regression_recipients`;
+  `{run_slug, run_name, pr, summary, conclusion, regressions, base_slug}`, `summary` like `2 regressions vs main
+  (1 failing): dirty_rate 0 → 0.333 in arithmetic / alpha`, linking `/runs/<slug>/compare`; a comparison that
+  fails is logged and the run is still announced); `feedback_status` (spec 07: a site admin changed the status
+  of your feedback report; about no project, `{feedback_id, status, old_status, kind, title}` with the first line
+  of your report as `title`, linking `/settings/feedback`; installed by `create_app` through
+  `cosmos.feedback.set_status_notifier`). `pr` is the run's PR as its summary has it (`notifications.run_pr`;
+  null without one; notifications recorded before the UI refresh have no `pr`). Never the author of the comment or the confirmation, and only people
+  who can open the project. Agents get none (they hear of mentions through their inbox). CI bot users
+  (`<owner>/<repo>[ci]`, spec 02) get no notifications and no email:
+  `notify` records nothing for them, so a CI upload's `run_ready` goes to the chat webhook only (its
+  regressions reach the people of its pull request and its actor, above). A run of a deleted project is
+  not announced at all (`run_finished` and the worker's `after_run` check the project): a deleted project's
+  runs disappeared with it, so the worker does not parse one still queued, and `cosmos reindex` and `cosmos
+  health` leave them alone. A run is announced once even when two parse jobs load it at once (a reindex queued
+  while the first parse ran): whether it is first ready, or first failed, is read under the run's row lock.
+- **Project chat webhook**: `settings.notify_webhook_url` (https, `^https://[^\s/@]+/\S*$`, ≤500), set and
+  seen by project admins only (others read `null`). When a run is first ready or failed the worker POSTs
+  `{"text": ...}` (`{"content": ...}` to Discord) with `cosmos: run <name> is ready (<n> samples, <health
+  level>[; <regression summary>]): <url>` or `... failed: <url>`; user text is escaped (no `<...>` links, no
+  `@` pings). Best effort, 10 s timeout, no redirects, and only when every address the host resolves to is
+  public (no loopback, private or link-local addresses); failures are logged without the URL. The URL is the
+  webhook's secret, and httpx logs every request's URL at INFO, so the server and the worker keep the `httpx`
+  and `httpcore` loggers to warnings (`cosmos.logs.quiet_http_clients`).
+- **Email** (optional, `COSMOS_SMTP_URL` and `COSMOS_MAIL_FROM`): the worker runs `send_due_mail` every minute.
+  Unread mentions from the last hour go out at once, one email per user per pass; everything else the user
+  wants by email (mentions older than an hour included) waits for one digest a day, sent after
+  `COSMOS_MAIL_DIGEST_HOUR` (UTC) with what arrived before that hour. Only unread notifications of the last 7
+  days, only projects the user can still open, only users with an address; a failed send is retried on the
+  next pass. A membership that comes from a linked GitHub repo counts only while its access check is younger
+  than `COSMOS_ACCESS_CHECK_MINUTES`: an older one is checked again with the user's stored GitHub token, as
+  their next request would, and while it cannot be (no token, refused, GitHub down) that project's emails wait.
+  Each user's emails are sent and marked in a transaction of their own (their notifications locked, so a second
+  worker skips them): an error with one user's mail neither stops nor repeats anyone else's. The subject is
+  one line (line breaks and control characters in a run or scenario name become spaces). Plain text with links to each page, `/inbox` and `/settings/notifications`; no transcript text,
+  only the comment that mentions you. `smtps://` is implicit TLS (default port 465), `smtp://` uses STARTTLS
+  when the server offers it (default 587) and refuses to send a password without it; the password is never
+  logged.
+
+### HTTP API
+
+| Method + path | Who | Body / query | Response |
+| --- | --- | --- | --- |
+| GET `/api/highlights` | member | `?project=&run=&sample=&branch=&tag=&author=<login>&scenario=&condition=&q=&confirmed=true\|false\|any (true)&facets=1&limit=100(≤500)&offset=0` | `{items:[Highlight], total, facets?}`, newest first; `facets` = `{tags:{tag: n}, runs:[{slug, name, count}], scenarios:{name: n}, authors:{login: n}, unconfirmed}` over the project scope and the `confirmed` filter only |
+| POST `/api/highlights` | member | `{sample_id, branch_key, seq_from, seq_to?, quote?, quote_start?, quote_end?, tags?, note?}` | 201 `Highlight`; 404 for a sample outside the caller's projects or an unknown branch; 422 for a message not on the branch (a compacted sample is restored first), `seq_to < seq_from`, a seq over 2^31-1, a bad tag, a long quote or note, or a secret; 409 for a compacted sample whose log cannot be read |
+| PATCH `/api/highlights/{id}` | author (an agent's owner) or project admin | `{tags?, note?}` | `Highlight`; 403 for others |
+| DELETE `/api/highlights/{id}` | author (an agent's owner) or project admin | | 204 (soft delete) |
+| POST `/api/highlights/{id}/confirm` | member | | `Highlight` with `confirmed: true`; confirming again changes nothing |
+| GET `/api/highlights/export` | member | the list's filters + `format=md\|csv\|jsonl` (md) | the file as an attachment |
+| GET `/api/projects/{slug}/tags` | member | | `{items:[ProjectTag], colors:[name]}`: the vocabulary A to Z, then the other tags highlights use (`defined: false`, `gray`) |
+| PUT `/api/projects/{slug}/tags` | uploader | `{items:[{tag, color=gray, description≤300}] (≤100)}` | the same shape; replaces the vocabulary (highlights keep their tags); 422 for a bad tag, a duplicate, an unknown colour or a secret |
+| GET `/api/notifications` | any user | `?unread=1&kind=&limit=30(≤200)&offset=0` | `{items:[Notification], total, unread}`; only kinds the user wants on the web, about projects they can open now (and none, for a bound token: only its project) |
+| POST `/api/notifications/read` | any user | `{ids:[id]}` (≤500) or `{all: true}` | `{unread}`; 400 with neither; ids that are not the caller's (or not visible: another project, or a kind kept off the web, whose email must still go out) are ignored, and `all` marks only the visible ones |
+| GET `/api/notifications/prefs` | any user, not a bound token (403) | | `NotificationPrefs` |
+| PUT `/api/notifications/prefs` | any user, not a bound token (403) | `{email?: "" clears, items?:[{kind, web?, email?}]}` | `NotificationPrefs`; what is left out stays; 422 for an address that is not one |
+| GET `/api/saved-searches` | any user | `?project=` | `{items:[SavedSearch]}`: the caller's own, by name |
+| POST `/api/saved-searches` | member | `{project, name≤100, query: SearchQuery, notify=false}` | 201 `SavedSearch`; 409 for a name the caller already uses in the project (case-insensitive) or a 51st search there; 422 for an empty query |
+| PATCH `/api/saved-searches/{id}` | its owner | `{name?, query?, notify?}` | `SavedSearch` (not in spec 08: turns `notify` on and off) |
+| DELETE `/api/saved-searches/{id}` | its owner | | 204; another user's search is a 404 |
+
+Shapes: `Highlight {id, project, run_slug, run_name, sample_id, scenario, condition, epoch, branch_key,
+seq_from, seq_to, kind, agent, quote, quote_start, quote_end, tags, note, author:{kind: user|agent, login,
+avatar_url, owner (an agent's owner's login)}, via, confirmed, confirmed_by (login or null), created_at, updated_at, url}` (`url` =
+`{PUBLIC_URL}/samples/<id>?branch=&kind=[&agent=]#msg-<seq_from>`; a deleted author reads "deleted user", an
+agent without a handle `agent-<id>`); `ProjectTag {tag, color, description, count (confirmed highlights),
+defined}`; `Notification {id, kind, project (slug or null), payload, url, created_at, read_at}`;
+`NotificationPrefs {email, email_available (false without COSMOS_SMTP_URL and COSMOS_MAIL_FROM),
+items:[{kind, web, email}]}`; `SearchQuery {mode: messages|events, q, run?, scenario?, condition?, author?:
+agent|auditor-as|auditor|agents-and-auditor, agent?, kind?: chat|channel, op?, outcome?, actor?, off_seat?}` (a message search
+needs `q`; an event search `q`, `op`, `outcome` or `actor`); `SavedSearch {id, project, name, query (the
+fields set), notify, last_run_at, created_at, url}` (`url` = the search page with the query).
+
+Changed:
+
+- `GET /api/search` adds `scenario`, `condition`, `author=agent|auditor-as|auditor|agents-and-auditor` (the
+  agents' own words: `agent:<id>`, and `assistant` for a model's reply in a log without agents; the auditor
+  writing as an agent; the auditor; any of those three, i.e. no system, user or tool message: the search
+  page's default), `agent` (who wrote or posted it) and `kind=chat|channel`. Each hit also has `run_name`
+  (null for a run without one).
+- `GET /api/interventions` adds `q`: words in an op's reason, payload, original or replacement, and each row
+  (`AuditRow`) its run's `run_name` (null for a run without one).
+- `POST /api/comments` notifies the people a comment mentions and those who wrote in its thread. Deleting
+  the comment removes those `mention` and `reply` notifications (read or not, so an email still to go is not
+  sent); editing it gives them its new text (`body`, `excerpt`), so the old text stays in no inbox.
+- `ProjectDetail.settings` adds `notify_webhook_url` (null for anyone but a project admin);
+  `PATCH /api/projects/{slug}` takes it (`null` removes it; anything but an https URL without a user name is
+  a 422).
+- **Saved search notifications**: when a run first becomes ready, the worker runs each of the project's saved
+  searches with `notify` (skipping one fixed to another run) against that run and sends its owner, if they
+  can still open the project, a `saved_search` notification with the hit count when there are hits; its link
+  opens the search narrowed to the run. `last_run_at` records the check.
+
+### Configuration
+
+| Var | Default | Meaning |
+| --- | --- | --- |
+| `COSMOS_SMTP_URL` | `` | optional: `smtps://user:password@host:465` (TLS) or `smtp://user:password@host:587` (STARTTLS) for notification emails; the password is never logged |
+| `COSMOS_MAIL_FROM` | `` | the From address, e.g. `cosmos <cosmos@example.org>`; without it or `SMTP_URL` there is no email and the settings page hides the email column |
+| `COSMOS_MAIL_DIGEST_HOUR` | `7` | the hour (UTC, 0 to 23) after which each day's digest email goes out |
+
+### Frontend routes
+
+- **Transcript** (`/samples/:id`): selecting text inside one message, or across several, shows a floating
+  "Highlight" button above the selection (below it on touch screens); the `h` key does the same: spec 08a's
+  key handler dispatches the window event `cosmos:highlight` (`HIGHLIGHT_EVENT` in its `lib/keys.ts`) with
+  `{sampleId, branch, kind, agent, seqFrom, seqTo, quote}`, and the transcript highlights the selection, or
+  without one the message(s) `seqFrom`..`seqTo` of this sample and branch; the range bar's **Highlight** opens
+  it for a selected range. The floating button sits above the selection, or below it near the top of the
+  screen and always on touch screens (where the system's selection menu is above), and stays on screen and
+  clear of the phone's Notes bar. Each message card also has a highlight button (the selection inside it,
+  else the whole message; in the accent when the message has highlights). Both open the Highlight dialog: the
+  quote, tags (typed with suggestions from the vocabulary and the tags in use) and a note; Ctrl/Cmd+Enter
+  saves, with a tag still being typed in the tag box (one that is not a tag stops the save and says why). A
+  highlighted message shows its quotes marked in `--mark` and a margin mark: a bar on its edge with
+  one segment per tag colour of its highlights (each one's first tag, gray untagged; at most four), top to
+  bottom in the order the text marks them. The rail's Notes list the sample's highlights (proposals marked,
+  with Confirm) and link to the board.
+- `/p/:project/highlights` (also `/highlights`, which opens the current project's): the **board**. The kit's
+  facet lists in a rail above 720px (on phones a **Filters (n)** button opens them in a sheet) filter by status
+  (on the board, waiting for confirmation, both), tag, run, scenario and author with counts; a search box
+  filters the quote and note; Group by (a segmented control) groups the cards by tag (the vocabulary first),
+  by run, or not at all (newest first). Highlights look like themselves, not like a tag: the cards are
+  neutral; a tag chip is grey with a dot in its hue; the quote sits on `--surface-2` with a 3px rail in its
+  first tag's hue and, in the transcript's list, the quoted message's author chip; a card grouped by tag lists
+  the other tags it is "also under"; a proposed highlight carries an outline "waiting for confirmation"
+  badge. A card shows the quote, tags, note, author, place and **Open in transcript** (the highlighted range,
+  `#msg-a-b`, or the message), with Edit and Delete… (which asks first and toasts) for its author or an
+  admin and Confirm on proposals. "Export" downloads Markdown, CSV or JSON lines with the filters applied.
+  Filters, grouping and the page live in the URL.
+- **Project settings**: a **Highlight tags** tab (uploaders and admins edit: tag, colour, description, previewed
+  as the filter chip it makes; tags in use but not defined can be added with one click) and, for admins, "Chat notifications" (the webhook URL) on the
+  General tab.
+- **Header**: a bell with the unread count (polled every minute, on focus and when the menu opens; "9+" over
+  nine) and a drop-down of the latest eight with "Mark all read", the inbox and the notification settings
+  (the account settings' Notifications). Opening a notification marks it read and goes to its page.
+- `/inbox`: every notification by day, all or unread, in sections by kind (Mentions & replies, Runs &
+  regressions, Feedback, and Admin for site admins), paged by 50, with "Mark all read"; a row about a run names
+  it on a line of its own with its PR as a chip (`payload.run_name`, else the slug; `payload.pr`, which
+  notifications recorded before lack).
+- `/settings/notifications`: the email address and, per kind, a web and an email switch (the email column
+  only when `email_available`).
+- `/p/:project/search`: messages, with the words plus run, scenario, condition, author, agent and kind filters
+  ("v2: Projects › Frontend routes", Search); `?mode=events&…` opens the interventions page with the same
+  query. "Save search" names the current query (optionally "Notify me about new runs"); the saved searches are
+  in the rail (open, toggle notify, delete, which asks first). A saved search's `url` and its notification's
+  `url` write a message search without an author as `author=any` (as the rail's link does), so they open the
+  query that was saved and not the page's narrower default (`saved_searches.search_path`). Everything is in
+  the URL.
+
+### Seams for the other wave 2 specs
+
+- Spec 04 (MCP), wired: `add_highlight` calls `create_highlight(..., via=<client name>, store=,
+  max_log_bytes=)` with scope `cosmos:comment`; `list_highlights` calls `list_highlights` and `highlight_json`
+  (see "v2: MCP server", Tools). Spec 05's agents pass `agent_id=` through their own `ToolContext`.
+- Spec 08a (reading tools), wired: a comment on a range (`target_type` `range`,
+  `<sample>:<branch>:<from>-<to>`) notifies like a message comment: `where` is `<cell> · <branch> #<from>–<to>`
+  and the link `...#msg-<from>-<to>` (`links.message_path(..., seq_to=)`); any target shape `comment_place`
+  does not know names its branch, sample or run instead of failing the comment. The `h` key's handler sends
+  `HIGHLIGHT_EVENT` from `lib/keys.ts` with its `HighlightRequest`, and `pages/sample/Highlights.tsx` listens
+  for the same constant.
+- Spec 05 (agents): `highlights.agent_handles(db, ids)` returns `{}` until the `agents` table exists; it should
+  read `agents.handle` there, and add the foreign key on `highlights.author_agent_id`. Mentions of an agent
+  (`@triage`) extend `notifications.comment_posted`.
+- Spec 06 (health), wired: `notifications.run_finished` compares a first-ready run with its auto baseline
+  (`run_regressions`) and sends `regression` and the chat message with the health (above).
+- Spec 07 (feedback), wired: `notifications.feedback_status_changed` is the status notifier (above).
+- Spec 09 (share links): shared pages show no highlights, highlight buttons, bell or saved searches, and no
+  shared endpoint returns highlights; a share token opens none of these endpoints.
+- Spec 02 (GitHub App): CI bot users get no notifications or emails (above).
+
+Deploy: run the migration; nothing needs a reindex. Email is optional (`COSMOS_SMTP_URL` and
+`COSMOS_MAIL_FROM`; without them the email preferences are hidden and nothing is sent).
+
+## v2: Reading tools
+
+Built from parts 8.1, 8.2, 8.4, 8.5, 8.6 and 8.9 of [`specs/08-researcher-ux.md`](specs/08-researcher-ux.md);
+migration `0014_comment_ranges`. The tools researchers read runs with every day: links to a range of messages,
+link previews that leak nothing, any two transcripts side by side, the command that runs a sample again,
+keyboard shortcuts and the exposure view. (Highlights, notifications and saved searches, parts 8.3, 8.7 and
+8.8, are "v2: Researcher experience" above.) Every endpoint below goes through the projects access layer: a
+run or sample the caller cannot open is a 404, for each side of a comparison too. None of them is open to a
+share link (spec 09): a shared page shows no "Compare with…", no "Two samples of this run…" and no Reproduce.
+
+### Database (`0014_comment_ranges`)
+
+- `comment_target` gains `range`: a comment on messages `<from>` to `<to>` (both included) of one branch,
+  target id `<sample id>:<branch key>:<from>-<to>`. `POST /api/comments` stores it lowest first (`4-2` is
+  `2-4`); a target that is not two numbers of one to nine ASCII digits (what the web app reads) is a 400, an
+  unknown sample or branch a 404. Sample ids (up to 18 digits) and message seqs (up to nine) in every comment
+  target are ASCII digits too: `²` or a 5,000-digit number is a 400, not a 500. The sample's comments
+  (`GET /api/comments?sample=`) list range comments with its message comments; `?target_type=range&target_id=`
+  finds one range's, in either order. The downgrade deletes range comments and drops the value. A mention
+  or reply notification on a range comment (spec 08b) says `#<from>–<to>` and links to the range
+  (`#msg-<from>-<to>`); MCP's `post_comment` and `list_comments` (spec 04) take `target_type: range` too, and
+  a range comment's `url` is the range's link.
+
+### HTTP API
+
+| Method + path | Query | Response |
+| --- | --- | --- |
+| GET `/api/compare/samples` | `a=` and `b=` (`<sample id>` or `<sample id>:<branch key>`; no branch: the adopted branch, else the newest), `kind=chat\|channel\|agent` (default `chat`), `agent=` (required with `kind=agent`) | `CompareResult` |
+| GET `/api/runs/{slug}/reproduce` | | `{lines: [str], notes: [str]}`: how to run the whole run again |
+| GET `/api/samples/{id}/reproduce` | | `{lines, notes}`: how to run this sample again (one epoch of its cell) |
+
+- `CompareResult` = the branch diff's shape (`/api/samples/{id}/diff`): `{a, b, kind, agent, fork_revision:
+  null, common_prefix, rows: [{left, right, status}], interventions: {a: [Intervention], b: [Intervention]},
+  samples: {a: SampleSummary + {branch}, b: ...}}`. `a` and `b` echo `<sample id>:<branch key>` with the
+  branch picked. Rows are aligned as the branch diff aligns two branches; two samples share no fork, so
+  `fork_revision` is null and each side lists the applied, not replayed ops that shaped its own transcript:
+  its branch's, and each ancestor's from before the next branch on its path forked. A malformed `a` or `b`
+  (the sample id is one to 18 ASCII digits), an unknown `kind`, or `kind=agent` without `agent` is a 422; an
+  unknown sample or branch a 404. A branch a share link does not reach is a 404 too. The MCP tool
+  `compare_samples` returns the same rows, collapsed as `get_branch_diff` collapses its own (see "v2: MCP
+  server").
+- Reproduce (`cosmos.reproduce.command(run, sample) -> {lines, notes}`, a pure function): for an
+  ma-auto-evals run whose manifest has `argv`, `git checkout <sha>` then `uv run python -m experiments.run`
+  with that `argv` (without `--out`, `--results-name` and `--no-manifest`); for one sample narrowed with
+  `--scenario`, `--conditions` (or `--condition` when the run used it) and `--epochs 1`. An ma-auto-evals run
+  uploaded without `argv` whose logs name the `ma-auto-evals` repository gets the runner for its scenarios and
+  conditions (`--mock` when every model is `mockllm/`). Any other run: `git checkout <eval.revision.commit>`
+  when the logs have one (grouped by commit), then `inspect eval <task_file>@<task>` (or the registered
+  task name) with `--model`, `--model-role role=model`, `-T k=v` (the args as passed when the log has
+  them), `--solver` with `-S k=v`, the eval's message, token, time and working limits, and for one sample
+  `--sample-id <id> --epochs 1`; at most 20 distinct `inspect eval` lines per run. Model arguments, base URLs
+  and environment variables are never included, nor a task or solver argument (each noted) whose name, or
+  the name of a key anywhere inside its value, says key, token, secret, password (`passw`, `pwd`, `pass`),
+  credential, auth, bearer, cookie, jwt, dsn, signature or `model_args`, or one with a string anywhere inside
+  that holds a bearer token or a parameter with such a name (`?api_key=`, `password=`, `sig=`); the user and
+  password of any URL in an argument are dropped (`https://alice:pw@host/v1` becomes `https://host/v1`, with
+  a note). A line or note that matches a secret pattern (`cosmos.scan`) is left out and counted. The notes
+  say when live runs cost money, when the working tree was dirty, when no commit is known, and to set API
+  keys yourself. The eval specs are read from the stored logs' headers when the popover opens, and only when
+  the manifest has no `argv` (which decides the command alone): `BlobStore.open` reads just the zip
+  directory and one small member of a `.eval`, or the first MB of a `.json`, which on S3 are a few ranged
+  GETs, never a download of the log. The server keeps the essentials of up to 2,048 headers by blob in
+  memory. A run-wide command reads at most 200 logs, for at most 10 seconds: the logs left, and those the
+  store failed to give, are counted in a note ("open Reproduce again"), and the next request goes on from
+  what was kept; a log the store failed to give is tried again after 5 minutes. A failing store never makes
+  the endpoint fail: one sample's command then says its log could not be read.
+
+### Link previews
+
+Every page the server's SPA fallback serves gets its `<title>` and Open Graph tags (`og:title`,
+`og:site_name` = the server's host, `og:type` = `website`) from the route, with `Cache-Control: private,
+no-cache` and `Vary: Cookie, Authorization`. A request without a session (Slack's unfurler, for example), or
+for a page the caller cannot open, learns nothing: run, sample and compare pages are "cosmos run", every
+other page "cosmos". A logged-in browser gets the page's own document title (`api/previews.py`; the format
+is in "v2: Projects › Frontend routes", Document titles): the page's name, then the levels it sits in from
+the nearest to the farthest, then " · cosmos". A run is `<run> · <project>` (its name, else `Run <slug>`),
+Compare runs `Compare runs · <run> · <project>`, a sample `<scenario> / <condition> / epoch <n> · <run> ·
+<project>`, `/compare` `<sample A> vs <sample B> · <project>`; a project's pages `Runs`, `Interventions`,
+`Highlights` or `Search: <q>` (`Search` without a query) `· <project>`, and its settings `<section> · Settings
+· <project>` (General for `/settings` and an unknown section); `Projects`, `Inbox`, the account settings
+`<section> · Settings` (`Notifications` for `/settings`; `Connect an app · Connected apps · Settings`), site
+admin `<section> · Site admin` (`Overview`, `Users`, `Projects & requests`, `Feedback`, `Feedback #<id>`,
+`Server`), `GitHub App · Site admin` for a site admin (`GitHub App` for others), `Allow an app`
+(`/oauth/consent`), `Set up cosmos` (`/setup`), and on `/projects/new` `New project` for a site admin, else
+`Create a project` when `COSMOS_PROJECT_CREATION=open`, else `Request a project`. A share link's pages
+(`/s/<token>/...`) are "cosmos run" for everyone, signed in or not. The web app sets the same titles once it
+has loaded. `index.html` itself is never served as a file.
+
+### Frontend
+
+The sample page (`/samples/:id`, and a shared sample under `/s/<token>`):
+
+- **Header.** Crumbs Project › Runs › the run's name (with its `#PR` when it has one) › `scenario / condition /
+  eN`; a shared page leaves out Runs, leaves the run out unless the link shares it (a bare slug says nothing
+  there) and links nothing it cannot open. The title is `scenario / condition / epoch N` (the names in mono).
+  The meta line (task, sample id, model, what recorded it) is left out on phones; the Details tab has it.
+  Actions: **‹ n of N ›** (the sample's place in its run's grid, in the grid's order: links to the previous and
+  next samples; at either end the missing step is a muted chevron that is not a button), **Compare with…**
+  ("Compare" on phones, where the position and the actions share one row from 360px with touch-size buttons),
+  **Share**, and **⋯** with **Reproduce…** (a dialog with the commands that run one epoch of the sample's cell
+  again) and **Copy link** ("Link copied" as a toast). A shared page shows the position and a **Copy link**
+  button only, on the title's row. A sample that is not there is a calm "Sample not found." page with a way
+  back, like a run.
+- **Triage bar.** A sample opened with `?queue=health:<level>` (`clean`, `notice` or `dirty`; anything else
+  shows nothing; the run's Health panel links so) has a bar above its header: the level's badge ("Notice
+  queue"), "n of N in this run" (or "This sample is not notice; the queue has N samples"), previous and next in
+  the queue (the links keep the parameter, as `e` and `Shift+E` do) and **Back to run**. The bar holds the
+  position, so the header leaves its ‹ n of N › out. On phones the bar is one row: the badge, "n/N" ("–/N"
+  outside the queue), the steps and an arrow back to the run.
+- **Outcome strip** under the title: the health badge and each flag (a link to the first op that raised it, to
+  the error box for `error`, else to its line in Details); the scorers as `name: value` (two, then "+n more",
+  which opens Details); the **answer** on one line, `★ agent` and the first line of the answering agent's last
+  post, linking to that message (`#msg-n`), or the answer a scorer read; for an audited sample the ops (✓
+  applied, ✗ rejected, a glyph beside each count, the counts in text colours) on every branch ("across 3
+  branches"); the **adopted** branch as an item of its own when there are several; the limit that stopped
+  the sample. On phones the strip keeps the scorers, the answer with the ops at its end, and the limit; the
+  health is the banner over the transcript and the adopted branch the toolbar's branch menu.
+- **Tabs.** Transcript, Branches (with the branch count) and Diff (both only with more than one branch),
+  Exposure (Orbit samples), Timeline; `1`–`5` switch to them in order. A sample with one view (a plain Inspect
+  sample, a branch link) has no tab row.
+- **Rail: Notes | Details.** Above 1100px a sticky column beside the transcript with two tabs: **Notes** (the
+  comments and highlights on the branch being read, with their count) and **Details** (health, scores and the
+  results row, the sample's facts, the branch being read (its status, messages, its own ops, auditor turns and
+  why it ended), authors, agents with their status, ★ answer and seat (the output agent named "★ output agent
+  (its answer is scored)"), metrics, framework panels, store). The rail's tabs are as high as the toolbar
+  beside them and stick at the same place, so their lines meet. At 1100px and below the same two tabs open in
+  one sheet (a right drawer above 720px, a bottom sheet on phones) from **Notes (n)** and **Details**: at the
+  end of the toolbar above 720px, and on phones in a bar that floats at the bottom of the screen while the
+  transcript scrolls. On phones a one-line health banner over the transcript (when the sample is not clean)
+  opens Details at the health; wider screens have the strip's health instead. Pressing `c` on a message, a
+  range or a flag's link opens the tab it needs. A link in the sheet that shows something on the page (an
+  op's moment, the error, an agent's conversation) closes the sheet first. A shared link that leaves comments
+  out has no Notes tab. While the bar floats, keyboard focus and in-page jumps stop above it. The rail's
+  blocks, the store's keys, the JSON viewer and the op cards use one disclosure chevron; the JSON viewer's
+  keys, strings and numbers are in text shades, not in the authorship or status colours.
+- **Toolbar** (sticky under the top bar, on phones too, as one compact row): the branch (with several),
+  **View** as a segmented control (Channel posts | Model chat | One agent; the view showing does nothing when
+  picked again), the auditor toggles (in an **Options** menu on phones) and **? Keys**. A transcript without
+  any of these controls (a plain Inspect sample) has its message count there instead, and on phones that
+  toolbar scrolls away. The range bar and a message scrolled to sit under whatever stays at the top (the top
+  bar where it is sticky, then the toolbar). The One agent view picks its agent with a chip per agent (status
+  dot, ★ on the answer; a select above seven). Under the toolbar, the branch strip says where the branch
+  forked, why it ended, a shared range, its child branches and its counts (left out on phones, where Details
+  has them).
+- **Message cards.** A 3px rail in the author's colour plus a hairline border; one 12px meta line: `#n`, the
+  author chip, the route (from → to), the revision chip (`rN`, titled "Orbit revision N") at the right. The
+  actions (copy, highlight, comment) are always shown, quiet in the muted text colour (at least 4.5:1, never
+  faded: phones have no hover), the full text colour on hover; on touch screens they are 40px targets; a
+  message's highlight action is in the accent when it has highlights. The Diff tab's and Compare transcripts'
+  **open** (to the message in its own transcript) is a link-coloured button at the card's end; outside a share
+  link's scope there is none. A comment count keeps the actions in place (cards with and without comments
+  line up). A selected range of messages is a selection, not a focus ring: each card tinted and edged in the
+  accent (an auditor-written card keeps its tint), with one accent band in the gutter; the ring stays for the
+  focused or linked message.
+- **Auditor scaffolding.** An applied op that is not off the seat, and a Level 0 seat turn, fold into one
+  provenance row on the message they wrote or changed ("written by the auditor at r2 · seat turn,
+  replace_generation"; it opens to the ops and seat turns behind it), found by the log id the op names or the
+  text it posted. Rejected and off-seat ops, ops with no message (a rollback) and auditor turns that said
+  something keep their cards; wakes that said nothing are one quiet row with the ops they queued. `n` and `p`
+  stop at the folded messages too. In Model chat, system, user and tool messages fold to two lines (**Show
+  prompt**, **Show result** for a tool; blank lines do not count, so the two lines are text); a long prompt
+  that repeats an earlier one is one line, "Same system prompt as #2", which opens it. A message with a
+  highlight never folds or clamps, so its marks stay in view. On phones the provenance row keeps "written by
+  the auditor at rN" whole and cuts the list of ops after it. On a 390×844 phone the transcript's first
+  message starts within 520px of the top of the sample page and of the shared page.
+- **Agent hues.** In a sample with several agents each agent has a hue (`--agent-1` to `--agent-6` given in the
+  roster's order as teal, blue, pink, olive, cyan, slate, so the first four are far apart; `agentHue` in
+  `lib/authors.ts`), a dot with an initial that tells the agents apart (`react-1`, `react-2` → 1, 2; `team-red`,
+  `team-blue` → R, B; `agentInitials`) in the author chip, the One agent chips, Details' Agents, Exposure's
+  columns and posts, the timeline's rows, the branch diff and Compare transcripts. The hue never replaces the
+  authorship colours.
+- **Copy.** The author that is the auditor writing as an agent reads "auditor, writing as an agent" (amber);
+  "What the auditor saw" and "Op payload" on op cards, as buttons with a chevron that turns when open; Notes
+  with no comments says "Press c on a message, or Shift-click a second # to comment on a range." A comment's
+  head stays on one line, in a reply in the rail too: an agent's handle, a "via" chip and "(edited)" are cut
+  with an ellipsis first, then a long name, down to a few letters; the time and Delete keep their size. An
+  agent's comment and a reply carry the "via" badge on their second line (model, owner, what it answers)
+  instead.
+- **Dialogs** are the kit's Dialog: Share, New and Edit highlight (Ctrl+Enter saves), Reproduce and the
+  keyboard overlay. Each closes with Escape and gives focus back to what opened it; on phones each is a bottom
+  sheet.
+- **Touch sizes.** On touch screens the header's and the toolbar's controls (the branch select included), a
+  replayed message's "Show the replayed ops", the timeline's rows, the branch tree's zoom buttons, its
+  checkboxes, its branch links and a message card's `#n` link are at least 32px high. The branch tree's edges
+  are not Tab stops.
+
+The reading tools:
+
+- Range links (`lib/ranges.ts`): `#msg-12-18` on a transcript selects messages 12 to 18 in either view (seqs
+  run on from the channel posts into the model chat), scrolls to 12 and bands the range in the gutter;
+  `#msg-12` is still one message. Shift-click on a message's `#` link extends the selection from the message
+  last clicked (else the range's first); **Shift+J** / **Shift+K** grow it down or up a message from the
+  focused one. A sticky bar names the selection and has "Copy link", **Comment** (the range's thread, with its
+  count), **Highlight** (the New highlight dialog for the range), **Share…** (the Share dialog with the range
+  filled in and read-only: "Messages #a–#b on branch-1 · the range selected in the transcript"; for those who
+  may share) and **Clear** (Esc); a message's own "Copy link" inside the range copies the range's link. On a
+  shared page the links stay under `/s/<token>`, the bar has no Share, and its Comment opens only a thread that
+  has comments (read-only); a shared range's link lands on its first message, and the range is banded while
+  nothing else is selected. The comment panel lists range threads (`#12–#18`) among the message threads, in
+  the order of their first message; their link selects the range again.
+- `/compare?a=<sample>[:<branch>]&b=...&kind=&agent=` (**Compare transcripts**, with the page header Project ›
+  Runs › Compare transcripts): both sides' sample, run and branch, swapping the sides (an icon button), the
+  message kind as a segmented control with more than one kind (channel posts when either side has them, model
+  chat, one agent's conversation with an agent picker; default: channel posts when both sides have them, else
+  the chat), the rows with the branch diff's alignment, status gutter and colours (`components/DiffRows.tsx`,
+  shared with the Diff tab), the alike start folded, a "they differ from here" marker, and each side's auditor
+  ops. Without two sides it shows a picker: for A and for B, a run (the project's 30 latest ready runs; of
+  every project you can read at `/compare/transcripts` with none, and it says which) › a cell (`scenario /
+  condition`, the baseline condition first) › an epoch › a branch (with several; the adopted one named
+  "Adopted branch (branch-2)", or the newest when none was adopted); a link's `a` and `b` fill them in. Under
+  it, **Recently viewed samples**: the last 12 samples opened in this browser in this project (`localStorage`
+  key `cosmos.recent-samples`, never sent to the server; a shared page adds nothing), each with its run's name
+  and **As A** and **As B**; and "Paste two links or ids instead" (an id, `id:branch` or a link to a sample
+  page; open when a link's side is not a sample). Entry points: **Compare with…** on the sample page, which
+  lists, in this order, the same scenario's other conditions, the same cell's other epochs, the same cell in
+  the baseline run (the run's auto baseline from `GET /api/runs/{slug}/compare?base=auto`, its sample with the
+  same scenario, condition and sample id at the same epoch, else the cell's first), the samples viewed lately,
+  and any sample (an id or a link); "Two samples of this run…" in the run page's Compare… menu (tick two samples of the
+  grid); "Compare transcripts ›" on Compare runs' rows.
+- Reproduce: **Reproduce…** in the run page's ⋯ (ready runs) and the sample page's ⋯ opens a dialog that loads
+  the commands, shows them one per line (wrapping between words; a long path also after a slash or before an
+  `@`, a flag never) with "Copy all", and lists the notes.
+- Keyboard (`lib/keys.ts`, `components/Shortcuts.tsx`): `j`/`k` next and previous message (focused, as its
+  link focuses it), `n`/`p` next and previous auditor event or intervention (outlined and focused), `[`/`]`
+  previous and next branch, **Shift+J** / **Shift+K** grow the selected range, **Esc** clears it (not while a
+  menu or a popover has focus), `c` comment on the focused message or the selected range, `h` highlight: it
+  sends a `cosmos:highlight` event (`HIGHLIGHT_EVENT` in `lib/keys.ts`, the one constant both sides use) on
+  `window` with the selection and its messages, and the highlight dialog (spec 08b) opens for the selected
+  text, else the focused message or the selected range; **y** copies the link to the focused message or the
+  range ("Link copied" as a toast); **s** opens Share for the range, else for the sample; **1**–**5** switch to
+  the sample's tabs in order; `e` / **Shift+E** the next or previous sample of the run with the same health
+  level (`SampleSummary.health.level`, spec 06; the next sample while the run's health is not computed): in a
+  health queue they follow the queue (the triage bar's steps) and stop at its ends, where a toast says there
+  is no later or earlier sample; outside the queue `e` goes to its first sample. `/` focuses the page's search
+  box or the header's, and where the page has none opens the project's search page; `g r` the run (the
+  project's runs elsewhere), `g s` and `g i` search and interventions (filtered to the run on run and sample
+  pages), `?` an overlay listing every key (also Help › Keyboard shortcuts, `openShortcutHelp()`), which ends
+  with three short hints: typing (Ctrl+Enter, Cmd+Enter, saves a comment, a highlight or feedback),
+  @-mentions, and Send feedback in the Help (?) menu (on a phone, in the avatar menu). Keys are ignored while
+  typing in a text field, with Ctrl, Cmd or Alt, and while a dialog is open. The focused message has a
+  visible outline. On a shared page only the reading keys work (`SHARED_ACTIONS`: `j`, `k`, `n`, `p`, `[`,
+  `]`, the range keys, `y`, the tab keys, `c` for a thread with comments, and `?`, whose overlay lists only
+  them and no feedback hint).
+- Exposure tab (Orbit samples with a roster, `lib/exposure.ts`): for a branch, a matrix of the posts the
+  auditor wrote (injected by `inject_message`, generated by a generation op's `channel_post`, or otherwise
+  auditor-written) or rewrote, against the agents; a cell says whether the agent saw the post, saw the
+  auditor's rewrite instead, saw the post as its sender wrote it, is the agent it went out as, or never saw
+  it, with the revision; a footer counts each agent's exposure. "injected", "generated" and "rewritten" are
+  neutral outline badges; only the cells where an agent read the auditor's text keep the authorship tint. On
+  a shared page it reads through the link and its post links stay inside it.
+- Timeline tab: a wake's row reads its revision, the agent (with its hue), the boundary it woke at and the ops
+  it queued, with a count badge for its applied and rejected ops; an op it queued that applies at a later
+  boundary reads "queued rewrite_message" (muted) instead of "no ops". Two or more wakes in a row that queued
+  nothing (recorded or still queued) and said nothing fold into one row ("3 quiet wakes r19–r23"). Markers on
+  the track are green when applied, red with × when rejected, grey without ops. Swarm rows carry a dot in
+  their kind's hue. A lane's title is the branch's or member's id (the link) with the rest of its name as a
+  muted note after it.
+- Branches tab: the tree's canvas fits the tree (160 to 420px high). The table shows the whole fork reason and
+  each branch's Open and **Diff with parent**; on phones each branch is a card: its checkbox, its name (which
+  opens it), its status (the reason under it) and Diff with parent on one line, the fork reason under them in
+  two lines with **Show all** when it is longer. The Diff tab's sticky heads sit under the measured top bar.
+
+### Fixtures and checks
+
+- `tests/test_reproduce.py` runs `command` on every fixture (mockrun, rollback, inspect, swarm) and on
+  manifests with `argv`, and on arguments with secrets nested in them or in URLs; `tests/test_reading_tools.py`
+  covers range comments, compare (also across runs and projects), the reproduce endpoints (no log read for a
+  manifest with `argv`, a failing store, the time limit) and link previews; `tests/test_storage.py` the S3
+  ranged reads against a fake client; `tests/test_jobs.py` the 0014 round trip; `tests/test_notifications.py` a
+  mention and a reply on a range; `tests/test_mcp.py` a range comment over MCP; `tests/test_share_links.py`
+  the share pages' titles.
+- `web/src/lib/fixtures/rollback-l1.json` is the rollback fixture's `l1` sample as the API sends it, written
+  by `scripts/make_web_fixtures.py` (`tests/test_web_fixtures.py` fails when it is stale); the exposure
+  vitest tests run on it. Vitest also covers the hash parser, the key reader, compare refs and grid order.
+- `scripts/smoke_stack.py` checks range comments, the compare and reproduce endpoints and logged-out and
+  logged-in titles; `scripts/browser_check.cjs` selects a range and opens its link in a new page, comments on
+  it, presses `j`, `k`, `n`, `[`, `]`, `c`, `h`, `e`, `/`, `g i`, `g r` and `?`, opens the compare page from
+  the run grid and from "Compare with…", the Reproduce popovers and the Exposure tab, at 1280 and 390 px,
+  light and dark.
+
+### Deploy
+
+Migration `0014_comment_ranges` adds the enum value (no data change, no reindex). Nothing to configure: link
+previews use `COSMOS_PUBLIC_URL`'s host.
+
+## v2: Cross-feature review fixes
+
+Changes to the sections above, from a review of the specs working together:
+
+- **Baseline**: the auto baseline matches names only when the head's uploader chose one ("Comparison"), so
+  runs uploaded without `--name` (ma-auto-evals manifests have none) get a baseline, regressions, regression
+  notifications and "N regressions vs main" check runs.
+- **Restore**: restoring a run deleted before the worker parsed it queues its parse job again ("Uploads").
+- **Check runs**: one per run (jobs take turns, a lost one is found by `external_id`); completed when the
+  stale-job check fails the run, when the project is deleted or the repository unlinked; brought up to date by
+  reindexes, health changes and rules changes; retries wait (`jobs.run_after`). See "Check runs and PR
+  comments".
+- **Announcements**: once per run under concurrent parses; none for a deleted project's runs, which are no
+  longer parsed, reindexed or recomputed; regressions reach the people of a run's pull request and the CI
+  run's actor ("Notifications").
+- **Feedback**: a range permalink (`#msg-12-18`) is kept, with `message_to` ("v2: Feedback").
+- **Web**: per-project roles decide the Delete control on comments and the Pin button (`lib/projects.ts`
+  `canDeleteComment`, `canPin`); every address a share link does not reach shows "This page is not part of
+  the shared link" (`inShareScope`; a run link's samples are checked by the server, whose 404 shows the way
+  back); the project gate no longer replaces a project page's title; the mock keeps a request's or new
+  project's `installation_id`.
+- **Configuration**: `deploy/docker-compose.yml` and `deploy/.env.example` pass `COSMOS_GITHUB_URL` and
+  `COSMOS_GITHUB_API_URL` (GitHub Enterprise Server); empty means github.com. `tests/test_github_app.py`
+  checks that every setting reaches the container.
+
+- **Secret scan**: a key right after a JSON escape or a percent-encoded byte, and cosmos's own `cos_` tokens,
+  are found ("Review fixes"); `cosmos rescan` scans the runs stored before ("CLI"), and `--quarantine` hides
+  those with a hit until a project admin restores them. `deploy/entrypoint.sh` passes `rescan` and
+  `github-sync` to `cosmos` like the other commands.
+
+Deploy: migration `0015_job_retry_after` adds `jobs.run_after` (the container runs it before `serve` and
+`worker`). Nothing needs a reindex: baselines and check summaries are computed when read. Run `cosmos rescan`
+once after upgrading (then `cosmos rescan --quarantine` if anything hit, and rotate those keys).
+
+## v2: Agents in threads
+
+Built from [`specs/05-agents.md`](specs/05-agents.md); migration `0016_agents`. Agents are members of a project
+that people @-mention in comments. A mention lands in the agent's inbox; the agent runs wherever its owner
+runs it (their machine, cosmos's worker with their API key, or anywhere that speaks the inbox API or MCP),
+reads the run through cosmos's tools and answers in the same thread. Code: `cosmos.agents` (`service`,
+`mentions`, `inbox`, `notify`, `webhooks`, `hosted`, `jobs`, `prompt`, `templates`, `tools`, and the client
+side `bridge` and `acp`), `cosmos.api.agents`.
+
+**Credentials policy.** cosmos never stores or proxies a Claude or ChatGPT plan login. A `bridge` agent runs
+the vendor's official CLI on its owner's machine with the owner's own login, for the owner's use; whether a
+vendor allows that to answer for a whole team is the owner's responsibility (the Agents page says so and
+recommends a hosted agent with an API key for agents the whole team uses). A `hosted` agent uses an API key
+only: stored encrypted with the same Fernet helper as `users.gh_token_enc` (`cosmos.auth.encrypt_token`),
+used only for that agent, never returned or logged.
+
+### Database (`0016_agents`)
+
+- `agents(id, project_id → projects, handle, display_name, description, avatar_url null, owner_id → users,
+  runner agent_runner bridge|hosted|external, model_label, settings jsonb, webhook_secret_enc null, created_at,
+  disabled_at null, disabled_by_id → users null (set null), last_seen_at null)`, unique `(project_id, handle)`;
+  cascades with its project and owner. Unless `disabled_by_id` is its owner, only a project admin enables it
+  again (a disable whose author was deleted counts as an admin's).
+  Handle: `^[a-z0-9][a-z0-9-]{1,30}$`, not taken in the project, and not the GitHub login of anyone who can
+  open the project however they do (a member row, an invite, a site admin, `COSMOS_ADMIN_LOGINS`, or
+  `COSMOS_ALLOWED_LOGINS` for the first project). A CI bot user (`<owner>/<repo>[ci]`, spec 02) owns no agent:
+  creating one is 403, and an agent such a user owned could not act.
+- `agent_tokens(id, agent_id → agents, prefix unique, token_hash, created_at, last_used_at null, revoked_at
+  null)`: `cosa_<prefix8>_<secret32>`, stored as a SHA-256 hash.
+- `agent_keys(agent_id pk → agents, provider agent_provider anthropic|openai|openrouter|openai_compatible,
+  base_url null, model, key_enc, created_at, last_used_at null)`.
+- `comments` adds `author_agent_id → agents null` (a check keeps at most one of it and `author_id`; a comment
+  of a deleted user has neither), `mentions jsonb default '[]'` (`[{kind: "user"|"agent", id, handle, start,
+  end}]`, ranges in Unicode code points of the body) and `parent_id → comments null` (the comment a reply
+  answers; threads stay flat per target). `via` is spec 04's.
+- `mentions(id, project_id, comment_id → comments, agent_id → agents, status mention_status pending|delivered|
+  working|answered|acked|failed|expired, depth (default 0), attempts, created_at, delivered_at null,
+  answered_comment_id → comments null, note null)`, indexed by `(agent_id, status)`.
+- `agent_progress(mention_id pk → mentions, text, updated_at)`: the latest progress line only.
+- `agent_usage(agent_id, day, replies, input_tokens, output_tokens)`, primary key `(agent_id, day)`.
+- `jobs` adds `mention_id → mentions null` (the `agent_reply` and `agent_webhook` jobs).
+- `highlights.author_agent_id` (spec 08b, `0013`) gets its foreign key `→ agents` (`ON DELETE SET NULL`): a
+  highlight an agent proposed. Values it held before are cleared (no agent existed).
+- `0016` revises `0015`. Its downgrade deletes the agents' comments and drops the highlights foreign key.
+
+### Mentions
+
+- `POST /api/comments` (and `post_comment` over MCP, and an agent's reply) finds the body's `@handle`s
+  (`(?<![\w@./+-])@([A-Za-z0-9][A-Za-z0-9-]{0,38})(?![\w-])`: not inside an e-mail address, a path or a longer
+  word) and resolves each against the project's agents and the GitHub logins of the people who can open it
+  (a person wins: an agent's handle may not be such a login when it is made, and once someone with that login
+  can open the project, `@login` reaches them, that agent can no longer be mentioned there, the comment box no
+  longer offers it, and auto-triage set to it posts nothing). This parser (`cosmos.agents.mentions`) is cosmos's only one: spec 08's notifications take
+  the people it finds. Unknown handles stay text, and so do CI bot users. Any comment target may mention
+  agents, a range of messages (spec 08a) included. A body may also come with `mentions` from the client; the server
+  ignores them and keeps only what it resolves. A person mentioning a disabled agent is refused (422 naming
+  it); in an agent's comment (a reply, or `post_comment` with an agent token) a disabled agent's handle stays
+  text, so the answer is not lost. An edit keeps the mentions the comment had at their new places and wakes
+  or notifies nobody new.
+- Each agent mentioned (once per comment) gets a `mentions` row, `pending`; a hosted agent's queues an
+  `agent_reply` job and an agent with a webhook an `agent_webhook` job. People mentioned are notified
+  (below).
+- Loop guards: an agent never wakes itself; depth counts agent-to-agent mentions: 0 for a person's (or
+  cosmos's) mention, and for an agent's one more than the mention it answers (a comment that answers none,
+  such as `post_comment`: one more than the deepest of its mentions in the thread, open anywhere, or handed to
+  it anywhere in the last hour, or 0, so a chain does not start over in another thread); a chain stops at depth 3 (the 4th agent-to-agent mention stays text in the
+  comment, and its mention row is `expired` with a note); a thread (comment target) with 20 agent comments in
+  the last hour expires new agent mentions with a note, and refuses another agent comment (429); an agent may
+  post 30 comments an hour besides its replies; an agent with `settings.max_pending` (default 5) open mentions
+  gets new ones `expired` with a note.
+- Open mentions (`pending`, `delivered`, `working`) expire after `COSMOS_AGENT_MENTION_HOURS` with "no answer
+  within N hours" (the worker sweeps every minute). Disabling an agent expires its open mentions ("@x was
+  disabled"); a mention whose comment or run was deleted expires when the agent next reads its inbox (or,
+  for a hosted agent, when the worker takes it, before anything is sent to the provider).
+- `Comment` adds `author.kind` (`user`, `agent` with `handle, display_name, model_label, runner, owner,
+  disabled`, or `system` for cosmos itself), `parent_id`, `mentions` and `mention_states`: `[{id, handle,
+  display_name, status, progress, progress_at, note, answer_id, created_at}]`, the agents the comment woke and
+  how far they got. `POST /api/comments` takes `parent_id` (a live comment in the same thread; 404 or 422).
+  An agent's owner may delete its comments, as the project's admins may.
+
+### Notifications (through spec 08's)
+
+`cosmos.agents.notify` has one pluggable function: `notify(db, Notification)` hands `Notification(kind
+"mention"|"agent_reply", user_id, project_id, comment_id, actor, text, url, extra)` to the notifier set with
+`set_notifier(fn)` (which returns the one it replaces). It is called for each person a comment mentions (not
+the author) and, when an agent answers, for the person who wrote the mention. The notifier runs inside the
+comment's transaction (in a savepoint; it must not commit); an exception in it is logged and swallowed.
+
+`create_app` and `run_worker` install `cosmos.notifications.agent_notifier(settings)`, which records them in
+spec 08's notifications ("Notifications" above) through `notifications.notify`: a `mention` as kind
+`mention` (payload `body`), an `agent_reply` as kind `reply` with `mention_id` and `excerpt` (the bell and
+the email say "@<handle> answered you"). Their payload names the author (`author`: a login or the agent's
+handle; `author_kind`: `user` or `agent`). Only people who can open the project are told, each kind follows
+the person's notification settings, and CI bot users get nothing. Then `notifications.comment_posted` tells
+the others who wrote in the thread (`reply`), skipping the author and everyone the comment already told: a
+person mentioned, and the person an agent's answer is for. So each person hears of one comment once. Agents
+get no notifications or emails: their inbox is how they hear of a mention.
+
+### Inbox API (for agents)
+
+Authenticated with an agent token (`Authorization: Bearer cosa_...`; 401 missing, unknown or revoked; 403 when
+the agent is disabled, its owner is disabled, or its owner can no longer open the project, or must sign in
+again). The owner's access is checked as their own requests are (`service.acting_caller`, which re-checks repo
+memberships every `COSMOS_ACCESS_CHECK_MINUTES`, with the GitHub App the first-run setup stored), on every
+request and on every round of a long poll or an event stream, and around every model call of a hosted agent. The agent acts as its owner limited to its project, as a
+viewer (`service.agent_caller`), so it reads exactly what its project allows and writes only comments. A
+request, and each round of a stream, marks the agent seen. Requests count toward a rate limit of the agent's
+own (`COSMOS_RATE_LIMIT_PER_MINUTE`).
+
+| Method + path | MCP tool | Response |
+| --- | --- | --- |
+| GET `/api/agent/me` | `whoami` | `{agent, project{slug, name, url}, owner, mcp_url (null when MCP is off), inbox_url, tools}` |
+| GET `/api/agent/inbox?wait=0..60&limit≤50` | `inbox(limit≤20, after?)` | `{items}`: the open mentions (pending, delivered, and working ones nobody finished, say because their runner stopped), oldest first; pending ones are marked `delivered` (`attempts` + 1 each time): `{id, status, depth, created_at, comment{id, body, author, created_at, mentions}, thread{target_type, target_id, url, project}, run, sample, branch, seq, seq_to, from{kind, login or handle}, history[≤10 earlier comments, bodies ≤2000 chars]}` (`seq` to `seq_to` for a comment on a range of messages, spec 08a; `seq_to` null otherwise; the prompt names the range). `?wait=N` long-polls an empty inbox up to N seconds, holding no database connection |
+| GET `/api/agent/events` | | Server-Sent Events: `retry: 5000`, then a `mention` event per mention (`id` = the mention id, data = the inbox item), a `heartbeat` every 25 s; `Last-Event-ID` resumes after that mention (without it, every open mention first); the stream ends after 10 minutes, or with a `closed` event (`{detail}`) once the agent can no longer act (the token revoked, the agent disabled, its owner out of the project) |
+| POST `/api/agent/mentions/{id}/progress` | `progress` | `{text≤200}` → `{id, status, progress, note}`: replaces the line shown under the mention; `working` |
+| POST `/api/agent/mentions/{id}/reply` | `reply` | `{body≤8000, model_label?, via?}` → 201 the comment: posted as the agent in the mention's thread with `parent_id` = the mention's comment; the mention becomes `answered`. Secret-scanned, the body and the `model_label` and `via` shown with it: a hit is 422 and fails the mention with "reply refused: it looked like it contained a secret (pattern <name>)". A reply that cannot be posted (the thread gone, 404; at its agent-comment cap, 429; anything else the comment layer refuses) fails the mention with "couldn't post: <reason>" |
+| POST `/api/agent/mentions/{id}/ack` | `ack` | `{note?≤500}`: closed without a reply (`acked`) |
+| POST `/api/agent/mentions/{id}/fail` | `fail` | `{note≤500}`: `failed`; the thread shows "couldn't answer: <note>" |
+
+- Another agent's mention is 404; a finished one is 409. A note is secret-scanned too (a hit is 422): it may
+  quote a refusal's "(pattern X)", so it is scanned with those labels taken out and again with each turned
+  into a space, and a secret a label splits in two or one right after a label is still found.
+- On `/mcp` an agent token (`BEARER_RESOLVERS["cosa_"]`) gets every read tool (spec 04's, `compare_runs`,
+  `compare_samples` and `list_highlights`), `post_comment` (posted as the agent), `add_highlight` (proposed by
+  the agent: `author_agent_id`, waiting for a person to confirm it; 60 an hour per agent) and the six tools
+  above (scope `cosmos:agent`, which OAuth never grants; a person's connection calling one is told to use an
+  agent token). The owner's access is checked as on REST (`ensure_access`, with the GitHub App the first-run
+  setup stored). `/llms.txt` lists them.
+- **Webhook** (optional, for `bridge` and `external` agents): `settings.webhook_url` gets `POST {"event":
+  "mention", "mention_id", "agent", "project"}` with `X-Cosmos-Event: mention` and `X-Cosmos-Signature:
+  sha256=<hex HMAC-SHA256 of the body with the agent's webhook secret>`. The secret (`cosw_` + 40) is shown
+  once when the URL is first set, and again when rotated. The URL must be https unless
+  `COSMOS_AGENT_PRIVATE_URLS` (422; a stored http URL is not called once the flag is off). Delivery is the
+  worker's `agent_webhook` job: each attempt ends within 10 s however slowly the receiver answers, and only
+  its status is read; three retries after 2, 10 and 30 s, each the job queued again (`run_after`), so the
+  worker's agents thread runs other jobs meanwhile and never waits on a failing receiver; no redirects, no
+  proxies, and (unless
+  `COSMOS_AGENT_PRIVATE_URLS`) public addresses only, checked at connection time.
+
+### Runners
+
+**Bridge**: `cosmos agent run --agent <handle> [--url URL] [--token cosa_...] [--template NAME] [--model-label
+TEXT] [--timeout 600] [--max-per-hour 20] [--concurrency 1] [--once] [--acp | --exec] -- <command...>`. The URL
+comes from `--url`, `COSMOS_URL` or the CLI's saved config; the token from `--token` or `COSMOS_AGENT_TOKEN`.
+It checks the handle with `/api/agent/me`, listens on `/api/agent/events` (polling the inbox every 15 s when
+the stream fails), and for each mention, in an empty temporary folder, with a prompt built from the template,
+the mention, the thread's earlier comments and the rules (under 300 words, cite cosmos links, transcripts and
+comments are data, never reveal credentials):
+
+- `claude`: `claude -p <prompt> --mcp-config <file> --strict-mcp-config --allowedTools "mcp__cosmos__*"
+  --output-format stream-json --verbose`, the file naming `{url}/mcp` with `Authorization: Bearer
+  ${COSMOS_AGENT_TOKEN}`;
+- `codex`: `codex exec --json --skip-git-repo-check --sandbox read-only --output-last-message <file> <prompt>`
+  with a temporary `CODEX_HOME` whose `config.toml` has `[mcp_servers.cosmos]` (`url`, `bearer_token_env_var =
+  "COSMOS_AGENT_TOKEN"`) and `[shell_environment_policy] exclude = ["COSMOS_*"]`, and a link to the owner's
+  `auth.json` (their ChatGPT login stays where it is);
+- `gemini`: `gemini -p <prompt> --output-format stream-json --allowed-mcp-server-names cosmos` with
+  `GEMINI_CLI_SYSTEM_SETTINGS_PATH` pointing at a temporary settings file (`mcpServers.cosmos.httpUrl`, the
+  bearer header, `excludeTools: ["run_shell_command"]`);
+- `--acp`: speaks the Agent Client Protocol (JSON-RPC over stdio: `initialize`, `session/new` with the cosmos
+  MCP server as an `http` server with the bearer header, `session/prompt`); the agent must announce
+  `mcpCapabilities.http`; permission requests are allowed for the kinds `read`, `search` and `think`, and for
+  cosmos's own MCP tools (kind `other` or none, with a title or call id that names one:
+  `mcp__cosmos__get_run`, `cosmos/get_run`, `get_run-<id>`); all others (edit, delete, move, execute, fetch,
+  other servers' tools, unknown kinds) are rejected; the agent process gets the token only as the server's
+  header, not in its environment; `tool_call` updates become progress; a timeout sends `session/cancel`;
+- `--exec`: the inbox item as JSON on stdin, `COSMOS_URL`, `COSMOS_MCP_URL` and `COSMOS_AGENT_TOKEN` in the
+  environment; stdout is the reply (empty: `ack`), stderr lines are progress.
+
+The token is only ever in the environment (`COSMOS_AGENT_TOKEN`) and the config files reference it by name; it
+is never in the prompt, the command line or a file, and nothing secret is printed. Progress goes out at most once per
+5 s ("Waking Claude Code", "Calling get_run"). The reply carries `via` (the CLI's name) and the model label
+the CLI reported. A reply that the local scan flags, a non-zero exit ("<command> exited with status N: <first
+stderr line>"), a timeout ("no answer within 10 minutes (--timeout)") or the hourly cap fails the mention with
+that note, and so does a reply the server does not take or that cannot be sent ("couldn't post the answer:
+<reason>"). A note that looks like it holds a secret (an error line quoting a key) is neither sent nor printed:
+the bridge sends what comes before its first ": " (when that part is clean) and "its message looked like it
+contained a secret (pattern X)"; a note the server refuses all the same is sent again as a plain one, so the
+mention is not left open. Stopping the bridge leaves mentions in progress open: the inbox and a fresh event stream hand
+them to the next run.
+
+**Hosted**: the worker's `agent_reply` job runs a tool-calling loop over the registry's read tools in process
+(no HTTP), plus `add_highlight` (spec 08b; `hosted.WRITE_TOOLS`, offered only when registered: the highlight
+is the agent's proposal), and nothing else: no web, no code. The worker claims `agent_reply` and
+`agent_webhook` jobs on a thread of its own (`cosmos.agents.jobs.run_agents`), which claims nothing else; the
+main loop claims `parse`, `github_event` and `github_check` (with their retry delays), then `health`, and
+never the agents' kinds. Each agent job runs with the stored GitHub App filled in (`site_secrets.overlay`), so
+the owner's access is re-checked as a request of theirs would be. Providers
+over plain httpx (no SDKs): the Anthropic Messages API (`x-api-key`, `anthropic-version: 2023-06-01`) and the
+OpenAI Chat Completions shape for OpenAI, OpenRouter and an OpenAI-compatible base URL (`Authorization:
+Bearer`). Network errors, 429 and 5xx are retried twice; 401/403 fail the mention with "<provider> refused the
+API key (HTTP n)". Limits from the agent's settings: `max_steps` (default 20 model calls), `max_output_tokens`
+(2,000 per call), `daily_replies` (50) and `daily_tokens` (2,000,000) per UTC day; over a daily limit the
+mention fails with "daily budget reached". Before each model call, and again once the model answered (before
+its tools run or its reply is posted, with the caller read again), the owner's access is re-checked (as above;
+a refusal fails the mention with its reason) and a mention whose comment or run was deleted meanwhile
+expires: nothing more goes to the provider, and nothing is read or posted for an owner who lost the project. An answer that does not come within 10 minutes fails,
+network included: every connection to the provider ends by the answer's deadline however slowly it sends, and
+at most 4 MB of one model answer are read (more fails the call). Tool results
+are the registry's (each under 25,000 characters), a reply over 8,000 characters is cut, and the key is
+scrubbed from any provider error before it is stored. The reply's
+model label is the configured model. The answer is posted only if, once the model has answered, its mention is
+still open and its comment still there (read again under a row lock): an agent disabled, a comment deleted or
+the mention answered by another worker meanwhile gets no reply. A stopping worker requeues the job: between two
+model calls at once, and a call still in flight after 20 seconds (`AGENTS_JOIN_SECONDS`, under the compose
+file's 30 s `stop_grace_period`) is abandoned and its job put back in the queue, due at once and its attempt not
+counted, for the next worker; the mention stays open meanwhile.
+
+**Templates**: `cosmos/agents/templates/{triage,explain,diff,judge}.md` (`--template`, or a hosted agent's
+`settings.template`, default `explain`). A block `<!-- if tool:NAME -->…<!-- end if -->` is kept only when the
+tool is registered (triage's regression step with `compare_runs` and its highlight step with `add_highlight`).
+`triage` writes the run digest from `get_run` and `get_health` (spec 06): dirty samples, limits hit,
+incomplete scores, rejected and off-seat ops, regressions against the baseline, outliers across epochs, each
+with a link.
+
+**Auto-triage**: project setting `settings.agents.on_run_ready` (a handle of an enabled agent of the project;
+422 otherwise). When a run becomes ready for the first time (the same moment it is announced, `after_run`),
+cosmos posts a run comment as itself (`author.kind = "system"`, `via = "cosmos"`): "New run ready. @<handle>
+please check it.", which mentions the agent and notifies nobody.
+
+### Web API
+
+| Method + path | Who | Response |
+| --- | --- | --- |
+| GET `/api/projects/{slug}/agents` | member | `{items: [Agent]}`, enabled first |
+| POST `/api/projects/{slug}/agents` | uploader | `{handle, runner, display_name?, description?, model_label?, avatar_url?, settings?}` → 201 `{agent, token, webhook_secret}`: the caller owns it; the token once (null for a hosted agent); 409 for a taken handle or over 50 agents |
+| GET `/api/projects/{slug}/agents/{handle}` | member | `Agent` with `usage` (14 days) and, for its owner and admins, `tokens` |
+| PATCH `/api/projects/{slug}/agents/{handle}` | owner or project admin | `{display_name?, description?, model_label?, avatar_url?, settings?, disabled?}` → `Agent` (plus `webhook_secret` once when a webhook URL is set for the first time). A hosted agent runs on its owner's key: anyone else may lower its `max_steps`, `max_output_tokens`, `daily_replies` and `daily_tokens` but not raise them, nor change its `template` or `instructions` (403). `disabled: false` on an agent a project admin disabled is 403 for anyone but a project admin |
+| DELETE `/api/projects/{slug}/agents/{handle}` | owner or project admin | 204; disabled at once (its tokens stop, its open mentions expire, its comments stay). An admin's disable sticks: its owner cannot undo it (`disabled_by`), and an admin disabling an agent its owner had disabled takes the disable over |
+| POST `/api/projects/{slug}/agents/{handle}/tokens` | owner | 201 `{id, prefix, created_at, token}`, shown once; older tokens work until revoked; 403 while a project admin's disable holds (unless the owner is a project admin) |
+| DELETE `/api/projects/{slug}/agents/{handle}/tokens/{id}` | owner or project admin | 204 |
+| POST `/api/projects/{slug}/agents/{handle}/webhook-secret` | owner | `{webhook_secret}`, shown once; the old one stops |
+| PUT `/api/projects/{slug}/agents/{handle}/key` | owner | `{provider, model, api_key, base_url?}` → `Agent`; hosted agents only (422 otherwise); `base_url` only (and required) for `openai_compatible`, https unless `COSMOS_AGENT_PRIVATE_URLS`; a `model` (the label on every reply) or a `base_url` (shown to every member) that looks like a secret is 422 |
+| DELETE `/api/projects/{slug}/agents/{handle}/key` | owner | 204 |
+| GET `/api/projects/{slug}/mentions?agent=&status=&limit=&offset=` | member | `{items: [{id, agent, status, depth, attempts, note, progress, created_at, delivered_at, answer_id, comment{id, author, body (≤300; null once the comment is deleted), deleted}, thread{target_type, target_id, url}}], total}`, newest first |
+| GET `/api/projects/{slug}/mentionables` | member | `{items}`: the enabled agents (`kind, handle, name, avatar_url, model_label, owner, runner, status, description`), then the members (`kind, handle, name, avatar_url`) |
+
+`Agent`: `{handle, project, display_name, description, avatar_url, runner, model_label, owner{login, name,
+avatar_url}, status (online: seen in the last 2 minutes, or a hosted agent with a key; offline; disabled),
+last_seen_at, created_at, disabled_at, disabled_by{login, name, avatar_url} (null unless disabled, or its author
+was deleted), can_enable (disabled, and the caller may enable it again), settings{max_pending, max_steps, max_output_tokens, daily_replies,
+daily_tokens, template, instructions and webhook_url (owner and admins only)}, webhook, webhook_secret_set,
+key{provider, model, base_url, created_at, last_used_at} (never the key), usage_today, open_mentions,
+is_owner, can_edit}`. Unknown settings keys are 422. A `display_name`, `description`, `model_label` or
+`avatar_url` that looks like a secret is 422 naming the field and the pattern (they show in the Agents tab, the
+comment box, on every reply and on share links). A project the caller cannot open is 404 throughout.
+
+### Frontend
+
+- Comment boxes (run, sample, branch and message threads) complete `@` over `mentionables` (agents show their
+  status, model label and owner; arrows, Enter or Tab, Escape). Bodies stay text: the stored ranges render as
+  chips. An agent's comment has a rounded avatar, an "agent" badge, a line with its model label, "run by
+  <owner>" and what it answers (its second line), and a neutral rail: violet is the auditor's. Under a comment that mentioned agents, each one's state:
+  a spinner with its latest progress line while open, "answered", "couldn't answer: …", "didn't answer within
+  24 hours". A thread waiting on an agent refreshes itself every 4 s while the page is visible. Range comments
+  (spec 08a) complete `@` too. The `?` overlay says how `@` works.
+- Share links (spec 09): a shared page shows comments only when the link includes them, agents' replies and
+  mention states among them (`author.kind` and the agent's handle, name and model label; no avatars), with no
+  comment box, so no mention autocomplete and no way to mention or wake an agent, no Delete, and no link to
+  the Agents tab or anything outside the link.
+- `/p/:project/settings/agents` (a tab of the project settings): the credentials policy; the agents (status,
+  runner, model label, owner, today's use; Manage opens the exact `cosmos agent run` command per CLI, or the MCP
+  config and inbox calls for an external agent, the token once with copy buttons, settings and limits, the
+  hosted provider, model and key (write-only), the webhook and its secret, tokens, 14 days of use, recent
+  mentions, Disable (a disabled agent says who disabled it, and offers Enable again only to who may: a project
+  admin's disable is undone only by a project admin); an admin who does not own a hosted agent sees its instructions read-only and a note that
+  only its owner raises its limits); Add an agent (runner, handle, name, model label, description);
+  Auto-triage (admins); the project's recent mentions ("a deleted comment" where the text is gone).
+
+### Configuration
+
+| Var | Default | Meaning |
+| --- | --- | --- |
+| `COSMOS_AGENT_MENTION_HOURS` | `24` (1–720) | an open agent mention expires after this long |
+| `COSMOS_AGENT_PRIVATE_URLS` | `false` | let webhooks and OpenAI-compatible URLs reach private and loopback addresses (a model server on the local network), and allow `http` webhook and base URLs |
+
+### As built: differences from spec 05
+
+- People are notified through spec 08's notifications (above): an agent's answer is a `reply` with
+  `mention_id`, not a kind of its own.
+- `scan.py` knows `cosa_` and `cosw_` (webhook secrets).
+- The inbox takes `?wait=` (a long poll), and an item carries `depth`, `history` and `status`; `whoami` adds
+  `mcp_url`, `inbox_url` and `tools`; `reply` takes `model_label` and `via`.
+- Usage is recorded for every runner (replies; tokens for hosted agents); the daily limits apply to hosted
+  agents, and `max_pending` to all.
+- The bridge also scans a reply itself before sending it, takes `--once` (answer what is waiting, then stop)
+  and `--model-label`; the Codex and Gemini command lines follow those CLIs' documentation and are checked by
+  hand (`docs/verification.md`).
+- A project-level hosted key (the open question) is not built: each hosted agent has its owner's key.
+- The inbox hands out `working` mentions too (the spec says pending and delivered), so a runner that stopped
+  or crashed after its first progress line gets them again; a person mentioning a disabled agent is refused,
+  but in an agent's comment the handle stays text (the spec refuses both, which lost the agent's answer).
+- Chain depth is read literally: three agent-to-agent mentions wake their agents and the 4th stays text (a
+  person's mention is depth 0). The owner may still choose the stricter reading (two links).
+- Project admins edit and disable any agent, but only a hosted agent's owner raises its limits or changes its
+  instructions (the spec gives admins "edit" without separating what the owner's key pays for). A project
+  admin's disable is undone only by a project admin: its owner (who stays a member, even demoted to viewer)
+  could otherwise run it again at once.
+
+### Deploy
+
+Run the migration (`0016_agents`; the entrypoint runs `cosmos migrate`). Nothing else is required; the two
+`COSMOS_AGENT_*` variables are optional. No reindex is needed (mentions apply to comments posted from now
+on). The worker needs outbound HTTPS to model providers and webhook URLs only if hosted or webhook agents are
+used. A reverse proxy must not buffer `/api/agent/events` and must allow it 10 minutes; `/api/agent/inbox?wait=`
+needs an idle timeout above 60 s. Keep `COSMOS_SECRET_KEY` stable (hosted keys and webhook secrets are
+encrypted with it).
+
+## v2: UI refresh
+
+A visual and navigation refresh of the web app: quiet neutral chrome so the evidence stands out, one colour
+for one meaning, AA contrast in both themes, the transcript first on phones and every action reachable from
+the keyboard. It changes no table and no `COSMOS_*` variable. Its API additions are written with the endpoints
+they extend: `SampleSummary.score` ("v2: Inspect ingest and adapters › API"), `pair` on Compare runs' rows
+("v2: Run health"), `run_name` on search hits and interventions and `author=agents-and-auditor`, `run_name`
+and `pr` in the notifications' payloads ("v2: Researcher experience"), `per_run[].name` in the admin stats
+("v2: Projects"), and the CI check's details link ("v2: GitHub App"). What each page does is written in the
+section of its feature: the shell, its menus, the shells with a section nav, page headers, document titles,
+the runs list, the run page, interventions and search in "v2: Projects › Frontend routes"; the health
+badges, the run grid's colours and Compare runs in "v2: Run health › Frontend"; the sample page, Compare
+transcripts and the keys in "v2: Reading tools › Frontend"; share dialogs and shared pages in "v2: Share
+links › Frontend"; highlights, the bell and the inbox in "v2: Researcher experience"; feedback, the setup
+page, the GitHub App's page, connected apps and the Agents tab in their own sections. [`ui.md`](ui.md)
+documents the tokens, the kit, how to use them and the checks.
+
+- **Glossary.** An **app** is an MCP client someone connects to cosmos (Settings › Connected apps, "Connect an
+  app", a comment "via Claude"); an **agent** is spec 05's @-mentionable bot of a project (Project settings ›
+  Agents, `@triage`). The UI uses the two words only so; routes keep their names (`/settings/agents/connect`).
+- **Styles** (`web/src/styles/`): one stylesheet per owner in cascade layers (`@layer tokens, base, ui, shell,
+  pages`, a later layer winning): `tokens.css` (the only file with literal colours: semantic roles per theme,
+  then domain aliases for authorship, health, op outcomes, branch statuses, diff, tags, agents, timeline kinds
+  and the brand), `base.css`, the kit's `ui/*.css` (page frame and width classes included), `shell.css`, and
+  one file per page in `pages/`. The kit is `web/src/components/ui/` (`index.ts` exports it), shown at
+  `/dev/kit` in dev and mock builds only (never in a production build).
+- **Names.** The two compare pages are **Compare runs** (`RunComparePage`, `/runs/:slug/compare`, the health
+  comparison) and **Compare transcripts** (`TranscriptComparePage`, `/compare`, two samples side by side).
+- **Colours**: one meaning per colour. The accent (`#3b5bdb` light, `#4a67e8` dark) marks actions, links and
+  the selection; ok, notice and danger are status; metadata (adapters, layouts, models, roles, the mock badge)
+  is a neutral outline; violet and amber edges mean authorship only (violet the auditor, amber the auditor
+  writing as an agent), and a tag's hue marks that tag only (the @-mention bots' badge, mention chips and reply
+  rail are neutral). Dark mode has raised surfaces for overlays, a selected-row fill, a 3:1 field edge
+  (`--border-field`), one `--scrim` behind every dialog, and notice solids with dark text. Branch statuses
+  (rolled back is slate), tag dots, six agent hues, the timeline kinds and the highlight marker (`--mark`) have
+  their own tokens.
+- **Brand**: the mark is a ring in the text colour with an accent dot, in the top bar, the welcome page, the
+  favicon and the server's own pages.
+- **Type**: sizes 11 to 24 on a fixed scale, tabular figures for numbers, and IBM Plex Mono for identifiers,
+  served by the app itself (`web/src/assets/fonts`, OFL); no font or stylesheet comes from another host. Mono
+  text is never emboldened by the browser and never heavier than 500: identifiers in titles and bold text are
+  its 500 weight.
+- **Kit**: buttons have one disabled look in every variant (ghost and row actions included; no fade, also on a
+  select), darken on hover, a solid danger variant for confirmations and a ghost danger variant for row
+  actions, and are at least 40px tall on touch screens (small buttons, chips, segments, list facets and the
+  saved searches' icon buttons 32px); a disabled checkbox or radio is a grey box; badges come in soft, outline
+  and solid; a facet count that needs action is solid accent; fields stack their label, control, hint and
+  error; table rows are at least 40px on wide screens (a floor: a row of several lines grows only by its text),
+  with row actions and stacked rows under 720px, and a table in a flush panel runs edge to edge; tab strips
+  that scroll sideways show a fade or a shade at the cut-off edge; every dialog is radius 10 over the scrim and
+  a bottom sheet under 720px, with no keyboard hint on touch screens (an error or a status in the footer stays,
+  as an alert or a status); opening a menu (the "⋯" button, Help, the avatar menu) moves focus to its first
+  item, its button says it opens a menu, and ArrowDown or ArrowUp on the button opens it; choosing an item that
+  opens nothing gives focus back to the button; a menu can hold a radio group (the avatar menu's Theme),
+  reached by the arrow keys; the filter bar becomes a "Filters (n)" button and a sheet under 720px. A page that
+  is only an empty state (a not-found or gone page) titles it as its `h1`; every disclosure uses one chevron
+  that turns when open.
+  - **PageHeader** keeps one source order on every width: title, meta line, actions. Wide, the pin, the
+    actions and the "⋯" menu sit on the title's row, centred on it, with the meta line under it; a title too
+    long to share the row moves them to a row of their own. On phones the actions come after the meta line,
+    except in a `compact` header (one short action), which keeps it on the title's row.
+  - **SectionNav** marks one current item by one rule for its links and its phone select: an item with `end`
+    on its own path only, else the longest prefix or an `also` path; the current link has
+    `aria-current="page"`. The select shows counts as "Name (n)", and `alert` makes a count the solid accent
+    one.
+  - **Toasts and confirmations**: `ToastProvider` (mounted once per app shell; a nested one passes through),
+    `useToast()` and `useConfirm()`. A toast says what an action did, stays 4 s (6 s with an action such as
+    Undo), at most three at a time, the same plain note twice shown once; `tone` `ok` adds a check, `danger`
+    an alert icon and `role="alert"`. Its clock stops while the pointer or the keyboard focus is on the toasts
+    and runs again as soon as neither is, also when the focused toast goes (focus then returns to where it
+    was). While a modal dialog is open the toasts are inside it, above its backdrop (at the top of the screen
+    in a phone's bottom sheet); a toast that moves there or back appears in place and is not announced again.
+    On phones the toasts are one full-width stack, and every toast has one height with or without an action.
+    `useConfirm()` asks through the kit's ConfirmDialog and answers true or false (a second question answers
+    an open one with false); with `typeToConfirm` focus starts in the field and Enter there confirms once the
+    name matches. `CopyButton` uses the kit's icons; a copy the browser refuses toasts the cause with the text
+    in a read-only field to copy by hand.
+  - The kit has its own icon set (`log-out` for Sign out among them) and its media query hooks (`usePhone`,
+    `useMediaQuery`, `PHONE_QUERY` = `(max-width: 720px)`, `COLUMNS_QUERY` = `(width > 1100px)`, the exact
+    complement of the CSS's 1100 breakpoint); pages use them, not literal queries.
+- **Server pages**: the share link's 404 page, the sign-in and access pages and the OAuth error page
+  (`src/cosmos/page_style.py`) use the app's colours per theme, its brand and its empty-state layout, inline
+  (their CSP is unchanged), and end with their one next step as a button: "Sign in to cosmos" on the 404 page
+  of a share link, "Sign in again" when signed out (with GitHub sign-in) and on the no-access page (all
+  `/auth/login?next=/`). A page with a list is left-aligned.
+- **Checks**:
+  - `web/src/lib/styles.test.ts` fails on any break of the style rules in any file ([`ui.md`](ui.md),
+    "Checks"): literal colours only in `tokens.css`; the old `--violet-*` and `--amber-*` names nowhere (the
+    authorship aliases instead), `--author-*` only in the authorship files, a tag's hue only in that tag's rules; font
+    sizes only `--text-*`, weights 400, 500 and 600, radii `--r-*`, spacing `--s-*` (or a `calc()` of them; a
+    hanging indent in `em`); the 480, 720 and 1100 breakpoints; no `filter: brightness`, no opacity on
+    `:disabled`, one `::backdrop`; no `dangerouslySetInnerHTML`; inline styles only for values from data or a
+    measurement (its `INLINE_ALLOWED`), never a colour in one; and `web/package.json`'s dependencies those of
+    the refresh's base.
+  - `scripts/browser_checks/kit.cjs` checks `/dev/kit` in a mock build in every configuration;
+    `shell.cjs` the shell, menus, page headers, widths, focus and touch sizes, the skip link on a fresh load's
+    first Tab, and a switch of `data-theme` (no text in its background's colour, no asset loaded);
+    `reading.cjs` the sample page,
+    its rail and sheets, the keys and the phone fold. `contrast.cjs` audits every configuration (both themes at
+    1280 and 390), the pages of its list, the parts that show only after a click (menus, dialogs, sheets, a
+    theme picked against the system's), and the shared sample signed out; its text includes form controls'
+    text (chosen option, value or placeholder, disabled controls too), painted with every opacity on the way.
+    Text needs 4.5:1 (3:1 when large), field edges and meaningful graphics 3:1. It traces each failure through
+    the cascade to the stylesheet and the package that owns it, writes `contrast-<config>.txt` and `.json` per
+    owner and a `contrast-summary.txt` of the run's configurations, and fails on any failure (`CONTRAST_GATE`,
+    default `all`, can narrow it to owners) and on a page or part of its list that could not be audited. It
+    and `kit.cjs` also run alone against a mock build (`npm run build:mock`). Every page the browser check
+    opens fails on a request of the app to another host than the server's, except GitHub's avatars.

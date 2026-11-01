@@ -1,0 +1,283 @@
+/* Tables: a 32px head (12/500 --fg-2 on --surface-2), rows at least 40 high (32 in .table-dense: a height,
+   which a cell treats as a floor, so a row of several lines keeps the log viewer's density; wide screens
+   only) with 12px sides (10 on phones), numbers right-aligned in tabular figures, hover --surface-2,
+   selected --surface-selected. Row actions (.row-actions) show on hover or focus, and always on touch
+   screens; .table-stack turns rows into cards under 720px (each cell labelled by its data-label). Also the
+   side panels' compact tables and the pager. */
+@layer ui {
+.table-wrap {
+  overflow-x: auto;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-6);
+}
+.panel .table-wrap {
+  margin: 0 calc(-1 * var(--s-16));
+  border: 0;
+  border-top: 1px solid var(--border);
+  border-radius: 0;
+}
+@media (max-width: 720px) {
+  .panel .table-wrap {
+    margin: 0 calc(-1 * var(--s-12));
+  }
+}
+/* a flush panel has no padding to bleed into: its table sits edge to edge, under the title row's hairline */
+.panel.panel-flush .table-wrap {
+  margin: 0;
+  border-top: 0;
+}
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-13);
+  line-height: var(--lh-13);
+}
+.table th,
+.table td {
+  padding: calc(var(--s-8) + 1px) var(--s-12);
+  text-align: left;
+  vertical-align: top;
+  border-bottom: 1px solid var(--border);
+}
+/* the 40px floor: a table cell takes its height as a minimum. Wide screens only: under 720px pages often turn
+   rows into cards (cells as blocks or grid items, where a height is a height), and a table that stays one
+   keeps the 9px padding */
+@media (width > 720px) {
+  .table tbody td {
+    height: var(--h-row);
+  }
+  .table-dense tbody td {
+    height: var(--h-row-dense);
+  }
+}
+@media (max-width: 720px) {
+  .table th,
+  .table td {
+    padding-left: calc(var(--s-8) + var(--s-2));
+    padding-right: calc(var(--s-8) + var(--s-2));
+  }
+}
+.table tbody tr:last-child > * {
+  border-bottom: 0;
+}
+.table thead th {
+  position: sticky;
+  top: 0;
+  padding-top: var(--s-8);
+  padding-bottom: var(--s-8);
+  background: var(--surface-2);
+  color: var(--fg-2);
+  font-size: var(--text-12);
+  line-height: var(--lh-12);
+  font-weight: 500;
+  white-space: nowrap;
+}
+.table tbody tr:hover {
+  background: var(--surface-2);
+}
+.table td.num,
+.table th.num {
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.table-dense th,
+.table-dense td {
+  padding-top: calc(var(--s-4) + 1px);
+  padding-bottom: calc(var(--s-4) + 1px);
+}
+.table-dense thead th {
+  padding-top: var(--s-6);
+  padding-bottom: var(--s-6);
+}
+.cell-main {
+  min-width: 180px;
+}
+@media (max-width: 720px) {
+  .cell-main {
+    min-width: 0;
+  }
+}
+.row-link {
+  font-weight: 600;
+  color: var(--fg);
+}
+/* a pinned run: a mark that means something, so text contrast (--accent itself is 3.6:1 in dark) */
+.pin {
+  margin-right: var(--s-4);
+  color: var(--accent-fg);
+  font-size: var(--text-11);
+  vertical-align: 1px;
+}
+.click-row {
+  cursor: pointer;
+}
+.row-selected,
+.table tbody tr.row-selected:hover {
+  background: var(--surface-selected);
+}
+.row-disabled td {
+  color: var(--fg-muted);
+}
+.reason-cell {
+  min-width: 220px;
+  max-width: 520px;
+  color: var(--fg-2);
+}
+
+/* row actions: ghost buttons at the row's end, shown on hover or keyboard focus (always on touch screens) */
+.table .row-actions {
+  width: 1%;
+  text-align: right;
+  white-space: nowrap;
+}
+.row-actions .btn + .btn {
+  margin-left: var(--s-4);
+}
+@media (hover: hover) {
+  .table tr .row-actions > * {
+    opacity: 0;
+    transition: opacity var(--dur) var(--ease);
+  }
+  .table tr:hover .row-actions > *,
+  .table tr:focus-within .row-actions > * {
+    opacity: 1;
+  }
+}
+
+/* rows as cards on phones: each cell on its own line, labelled by data-label */
+@media (max-width: 720px) {
+  .table-stack thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+  }
+  .table-stack,
+  .table-stack tbody,
+  .table-stack tr,
+  .table-stack td {
+    display: block;
+    width: 100%;
+  }
+  .table-stack tr {
+    position: relative;
+    padding: var(--s-8) var(--s-12);
+    border-bottom: 1px solid var(--border);
+  }
+  .table-stack tbody tr:last-child {
+    border-bottom: 0;
+  }
+  .table-stack td {
+    display: flex;
+    align-items: baseline;
+    gap: var(--s-12);
+    padding: var(--s-2) 0;
+    border-bottom: 0;
+  }
+  .table-stack td[data-label]::before {
+    content: attr(data-label);
+    flex: none;
+    width: 96px;
+    color: var(--fg-muted);
+    font-size: var(--text-12);
+  }
+  .table-stack td.num {
+    text-align: left;
+  }
+  /* the row's actions sit in the card's top right corner */
+  .table-stack .row-actions {
+    position: absolute;
+    top: var(--s-4);
+    right: var(--s-8);
+    width: auto;
+    padding: 0;
+  }
+  .table-stack tr:has(> .row-actions) > td:first-child {
+    padding-right: calc(var(--s-32) + var(--s-8));
+  }
+}
+
+/* ------------------------------------------------------------------ the pager */
+
+.pager {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s-12);
+  margin-top: var(--s-12);
+  font-size: var(--text-12);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ------------------------------------------------------------------ the side panels' compact tables */
+
+.panel-table-wrap {
+  overflow-x: auto;
+  margin: 0 calc(-1 * var(--s-12)) var(--s-8);
+  padding: 0 var(--s-12);
+}
+.panel-table-wrap:last-child {
+  margin-bottom: 0;
+}
+.panel-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-12);
+  line-height: var(--lh-12);
+}
+.panel-table caption {
+  padding: var(--s-4) 0;
+  text-align: left;
+  font-size: var(--text-11);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--fg-muted);
+}
+.panel-table th,
+.panel-table td {
+  padding: var(--s-4) var(--s-6);
+  text-align: left;
+  vertical-align: top;
+  border-bottom: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+.panel-table th:first-child,
+.panel-table td:first-child {
+  padding-left: 0;
+}
+.panel-table th:last-child,
+.panel-table td:last-child {
+  padding-right: 0;
+}
+.panel-table th {
+  font-weight: 600;
+  color: var(--fg-2);
+  white-space: nowrap;
+}
+.panel-table tbody tr:last-child > * {
+  border-bottom: 0;
+}
+.panel-table .num {
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.panel-table .nowrap {
+  white-space: nowrap;
+}
+.panel-quiet {
+  margin: var(--s-4) 0 0;
+}
+.panel-row-mark td {
+  background: color-mix(in srgb, var(--ok-bg) 70%, transparent);
+}
+.panel-row-mark td:first-child {
+  padding-left: var(--s-6);
+  box-shadow: inset 3px 0 0 var(--ok-solid);
+}
+}

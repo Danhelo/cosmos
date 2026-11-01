@@ -13,13 +13,31 @@
 // back to the message, checks the model chat interleaves the auditor events, opens a swarm sample and
 // switches agents, panels and store values, checks the phone samples grid, side blocks and comment sheet,
 // checks that no projects page scrolls sideways on a phone, has a newcomer without a project (who cannot
-// open the first project's runs) request one that the site admin approves on /admin/projects, and exits 1
-// on any console error, page error or failed API call.
+// open the first project's runs) request one that the site admin approves on /admin/projects, checks run
+// health (the runs list's badges and filter, the run page's health panel and grid filter, a sample's health
+// block, the comparison page with its baseline picker searched by slug, and the Health rules tab, with
+// full-page screenshots of each in every configuration; a comparison with a regression when the stack has a
+// run whose auto baseline it regressed from), sends feedback from a sample page at 1280 and 390 (page
+// details checked and one removed, a screenshot attached at 1280) and triages it on /admin/feedback,
+// connects an agent over OAuth (dynamic registration, a loopback redirect, PKCE: the consent page, Deny and
+// Allow, the token exchange, a comment posted over MCP that shows "via <app>" on the run page, revoking the
+// app on Connected apps cuts its token off), checks that the agent pages do not scroll sideways on a phone,
+// @-mentions an agent in each theme and width (the autocomplete, the chip, its progress line with a spinner
+// and its reply with the agent badge, played through the inbox API with the agent's token), opens the
+// project's Agents tab (the run command per CLI; adding and disabling an agent through the form), opens the
+// first-run setup page (/setup) as the site admin and signed out at every size, and exits 1 on any console
+// error, page error or failed API call.
 "use strict";
 
+const crypto = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
-const { chromium } = require("playwright");
+const { chromium, request } = require("playwright");
+
+// The UI refresh's checks: one module per package (A: kit and contrast, B: shell, C: reading), each exporting
+// run(page, cfg, ctx). They run once per configuration, after the page tour and before the flows; ctx.pages is
+// the tour's [label, url, selector] list.
+const REFRESH_CHECKS = ["kit", "shell", "reading", "contrast"].map((name) => ({ name, ...require(`./browser_checks/${name}.cjs`) }));
 
 function arg(name, fallback) {
   const i = process.argv.indexOf(`--${name}`);
@@ -36,6 +54,12 @@ const CONFIGS = [
 ];
 
 const SECOND = "browser-check";
+// a project with no run: the first-run panel (or, for someone who cannot upload, the same panel without steps)
+const EMPTY_PROJECT = "main .first-run, main .empty-title";
+// The OAuth client the agent check registers, and the loopback redirect it "listens" on (page.route answers).
+const AGENT = "Browser check agent";
+const REDIRECT = "http://127.0.0.1:33418/callback";
+const INSTALLATION = Number(process.env.BROWSER_CHECK_INSTALLATION) || null;
 
 const problems = [];
 
@@ -62,7 +86,9 @@ async function discover(context) {
   const mockSample = mockDetail.samples.find((s) => s.interventions.applied > 0) ?? mockDetail.samples[0];
   const rollSample = rollDetail.samples.find((s) => s.condition === "l1");
   const chat = await getJson(context, `/api/samples/${rollSample.id}/branches/branch-1/messages?kind=chat`);
+  // a word an agent or the auditor wrote: the search page finds their messages unless asked for everyone's
   const word = chat.items
+    .filter((m) => /^(agent:|auditor-as:|auditor$|assistant$)/.test(m.author))
     .flatMap((m) => m.content.split(/\s+/))
     .find((w) => /^[A-Za-z]{6,}$/.test(w));
   if (mock.project !== roll.project) throw new Error("upload both fixtures to the same project");
@@ -73,6 +99,23 @@ async function discover(context) {
   const swarmDetail = await getJson(context, `/api/runs/${swarm.slug}`);
   const inspectDetail = await getJson(context, `/api/runs/${inspect.slug}`);
   const swarmSample = swarmDetail.samples.find((s) => s.sample_id === "answer") ?? swarmDetail.samples[0];
+  // a run whose comparison with its auto baseline has a regression, when the stack has one
+  let regressed = null;
+  for (const run of (await getJson(context, `/api/runs?${inProject}`)).items.slice(0, 25)) {
+    const cmp = await getJson(context, `/api/runs/${run.slug}/compare`);
+    if (cmp.base && cmp.regressions.length) {
+      regressed = run.slug;
+      break;
+    }
+  }
+  const all = (await getJson(context, `/api/runs?project=${encodeURIComponent(mock.project)}&status=ready&limit=100`)).items;
+  const ci = all.find((r) => r.source && r.source.via === "ci");
+  const { github_app: app } = await getJson(context, `/api/projects/${encodeURIComponent(mock.project)}`);
+  const mockOther = mockDetail.samples.find(
+    (s) => s.id !== mockSample.id && s.scenario === mockSample.scenario && s.condition === mockSample.condition && s.sample_id === mockSample.sample_id,
+  );
+  const rollPlain = rollDetail.samples.find((s) => s.condition === "plain");
+  if (!mockOther || !rollPlain) throw new Error("the mockrun fixture needs two epochs, the rollback fixture a plain sample");
   return {
     project: mock.project,
     mock: mock.slug,
@@ -84,7 +127,283 @@ async function discover(context) {
     swarmSample: swarmSample.id,
     inspect: inspect.slug,
     inspectSample: inspectDetail.samples[0].id,
+    regressed,
+    rollSamples: rollDetail.samples.map((s) => s.id),
+    ci: ci ? ci.slug : null,
+    installation: app && INSTALLATION ? INSTALLATION : null,
+    mockOther: mockOther.id,
+    rollPlain: rollPlain.id,
   };
+}
+
+const SAME_ORIGIN = { headers: { Origin: BASE } };
+const GONE = "This link is no longer available";
+
+/** Turns sharing on in the fixtures' project (the dev login is a site admin) and creates the two links the
+ * logged-out views open. The tokens stay in memory; they are never printed. */
+async function shareLinks(context, ids) {
+  const on = await context.request.patch(`${BASE}/api/projects/${ids.project}`, {
+    data: { settings: { sharing: { enabled: true, max_days: 30 } } },
+    ...SAME_ORIGIN,
+  });
+  if (!on.ok()) throw new Error(`turning sharing on -> ${on.status()}`);
+  const create = async (data) => {
+    const r = await context.request.post(`${BASE}/api/share-links`, { data: { ...data, note: "browser check" }, ...SAME_ORIGIN });
+    if (r.status() !== 201) throw new Error(`POST /api/share-links (${data.target_type}) -> ${r.status()}`);
+    const { id, token } = await r.json();
+    return { id, token };
+  };
+  return {
+    sample: await create({ target_type: "sample", target_id: String(ids.rollSample), include_comments: true }),
+    run: await create({ target_type: "run", target_id: ids.roll, include_files: true }),
+  };
+}
+
+/** Revokes the links, checks that they now show the plain 404 page, and turns sharing off again. The Share
+ * button follows: an uploader has it while sharing is on and loses it once it is off, and a project admin's
+ * then opens the hint that names the project's Sharing settings instead of the form. */
+async function unshare(browser, ids) {
+  const context = await browser.newContext();
+  const uploader = await browser.newContext();
+  try {
+    await login(context);
+    const as = await uploader.request.get(`${BASE}/auth/dev-login?login=share-uploader&role=uploader&project=${encodeURIComponent(ids.project)}`);
+    if (!as.ok()) throw new Error(`dev-login share-uploader -> ${as.status()}`);
+    const sample = `${BASE}/samples/${ids.rollSample}?branch=branch-1`;
+    const theirs = await uploader.newPage();
+    watch(theirs, "share-uploader");
+    await theirs.goto(sample);
+    await settle(theirs, "[id^=msg-]");
+    if (!(await theirs.getByRole("button", { name: "Share", exact: true }).count())) problems.push("an uploader has no Share button while sharing is on");
+
+    for (const link of [ids.share.sample, ids.share.run]) {
+      const r = await context.request.delete(`${BASE}/api/share-links/${link.id}`, SAME_ORIGIN);
+      if (r.status() !== 204) problems.push(`revoking share link ${link.id} -> ${r.status()}`);
+    }
+    const page = await (await browser.newContext()).newPage();
+    const r = await page.goto(`${BASE}/s/${ids.share.sample.token}`);
+    const text = await page.textContent("body");
+    if (r.status() !== 404 || !text.includes(GONE)) problems.push(`a revoked link shows ${r.status()}, not the 404 page`);
+    await page.screenshot({ path: path.join(OUT, "shared-gone-light-1280.png") });
+    await page.context().close();
+    const off = await context.request.patch(`${BASE}/api/projects/${ids.project}`, {
+      data: { settings: { sharing: { enabled: false, max_days: 30 } } },
+      ...SAME_ORIGIN,
+    });
+    if (!off.ok()) problems.push(`turning sharing off -> ${off.status()}`);
+
+    await theirs.goto(sample);
+    await settle(theirs, "[id^=msg-]");
+    if (await theirs.locator(".share-button").count()) problems.push("an uploader sees a Share button while sharing is off");
+    const mine = await context.newPage();
+    watch(mine, "share-off-admin");
+    await mine.goto(sample);
+    await settle(mine, "[id^=msg-]");
+    await mine.getByRole("button", { name: "Share", exact: true }).click();
+    const dialog = mine.locator("dialog.share-dialog");
+    const hint = dialog.locator(".notice", { hasText: "Sharing is off in" });
+    await hint.waitFor({ timeout: 10000 });
+    const href = await hint.getByRole("link", { name: "the project's Sharing settings" }).getAttribute("href");
+    if (href !== `/p/${encodeURIComponent(ids.project)}/settings/sharing`) problems.push(`the sharing-off hint links ${href}`);
+    if (await dialog.locator("form.share-form").count()) problems.push("the Share dialog offers the form while sharing is off");
+    await mine.screenshot({ path: path.join(OUT, "share-off-admin-light-1280.png") });
+  } catch (err) {
+    problems.push(`unshare: ${err.message.split("\n")[0]}`);
+  } finally {
+    await context.close();
+    await uploader.close();
+  }
+}
+
+/** The links on the page that lead anywhere but the paths in `allowed` (each one itself or anything under
+ * it; a prefix ending in "/" anything that starts with it). Hash links resolve to the page itself. */
+async function linksOutside(page, allowed) {
+  return page.$$eval(
+    "a[href]",
+    (els, prefixes) =>
+      els
+        .map((a) => a.href)
+        .filter((href) => {
+          const url = new URL(href, location.href);
+          if (url.origin !== location.origin) return true;
+          return !prefixes.some((p) => (p.endsWith("/") ? url.pathname.startsWith(p) : url.pathname === p || url.pathname.startsWith(`${p}/`)));
+        }),
+    allowed,
+  );
+}
+
+/** A read-only shared page: the banner, no header navigation, no way to write, nothing out of scope. */
+async function readOnly(page, allowed, what) {
+  await page.locator(".shared-banner", { hasText: "read-only" }).waitFor({ timeout: 10000 });
+  if (await page.locator(".topbar a, .topbar nav, .switcher").count()) throw new Error(`${what}: the header has navigation`);
+  if (await page.locator("textarea, .share-button, form").count()) throw new Error(`${what}: a form, comment box or Share button`);
+  if (await page.getByRole("button", { name: /^(Comment on|Pin|Unpin)/ }).count()) throw new Error(`${what}: a comment or pin button`);
+  const outside = await linksOutside(page, allowed);
+  if (outside.length) throw new Error(`${what}: links outside the share: ${[...new Set(outside.map((h) => new URL(h).pathname))].join(", ")}`);
+  const wide = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  if (wide > 0) throw new Error(`${what}: scrolls sideways by ${wide}px`);
+}
+
+// A shared sample and a shared run, logged out, at this config's width and theme (see the header comment).
+async function sharedViews(browser, ids, timings, config) {
+  const { name, ...options } = config;
+  const t0 = Date.now();
+  const context = await browser.newContext(options);
+  try {
+    const page = await context.newPage();
+    watch(page, `${name}/shared`);
+    const base = `/s/${ids.share.sample.token}`;
+    const scope = `${base}/samples/${ids.rollSample}`;
+    const allowed = [base, scope];
+    await page.goto(`${BASE}${base}`);
+    await page.waitForURL((url) => url.pathname === scope, { timeout: 10000 });
+    await settle(page, "[id^=msg-]");
+    await readOnly(page, allowed, "shared sample");
+    // highlights, the bell and saved searches are members' own: none of them on a shared page
+    if (await page.locator(".bell, .msg-hl, .hl-block, .hl-float, .hl-margin, mark.hl-mark, .saved-searches").count()) {
+      throw new Error("a shared page shows highlights, the bell or saved searches");
+    }
+    // compare (another sample) and Reproduce (the run's recorded command) are members' own too
+    if (await page.locator(".compare-popover, .repro-popover").count()) throw new Error("a shared page offers Compare with… or Reproduce");
+    await page.screenshot({ path: path.join(OUT, `shared-sample-${name}.png`) });
+    await page.screenshot({ path: path.join(OUT, `shared-sample-full-${name}.png`), fullPage: true });
+    if (config.viewport.width >= 1000) {
+      const panel = page.locator("#transcript-comments");
+      await panel.locator(".thread .comment").first().waitFor({ timeout: 10000 });
+      if (await panel.locator("img").count()) throw new Error("shared comments show avatars");
+      await readOnly(page, allowed, "shared comment panel");
+    } else {
+      const sheet = page.locator("dialog.comment-sheet");
+      await page.getByRole("button", { name: /^Notes/ }).click();
+      await sheet.locator(".thread .comment").first().waitFor({ timeout: 10000 });
+      await readOnly(page, allowed, "shared comment sheet");
+      await page.screenshot({ path: path.join(OUT, `shared-comments-sheet-${name}.png`) });
+      await page.keyboard.press("Escape");
+      await sheet.waitFor({ state: "hidden", timeout: 10000 });
+    }
+    if (name === "light-1280") {
+      // the reading keys work on a shared page; the overlay lists only them, and no Feedback button
+      await page.evaluate(() => {
+        if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+      });
+      await page.keyboard.press("j");
+      await page.waitForURL(/#msg-\d+$/, { timeout: 10000 });
+      await page.keyboard.press("?");
+      const keys = page.locator("dialog.keys-dialog[open]");
+      await keys.waitFor({ timeout: 10000 });
+      if (/Feedback|Go to|health level/.test(await keys.innerText())) throw new Error("the shared key overlay lists keys or a button the page does not have");
+      await page.keyboard.press("Escape");
+      await keys.waitFor({ state: "detached", timeout: 10000 });
+      for (const [tab, selector] of [["branches", ".react-flow__node"], ["diff", "main table, main .diff, main [class*=diff]"], ["timeline", ".timeline-lane .timeline-toggle"], ["exposure&branch=branch-0", ".exposure-table tbody tr"]]) {
+        await page.goto(`${BASE}${scope}?tab=${tab}`);
+        await settle(page, selector);
+        await readOnly(page, allowed, `shared ${tab} tab`);
+        await page.screenshot({ path: path.join(OUT, `shared-${tab.split("&")[0]}-${name}.png`) });
+      }
+    }
+
+    // The run link: the run page and its samples, the run's files, nothing else.
+    const runBase = `/s/${ids.share.run.token}`;
+    const runAllowed = [runBase, `${runBase}/runs/${ids.roll}`, ...ids.rollSamples.map((id) => `${runBase}/samples/${id}`), `/api/shared/${ids.share.run.token}/runs/${ids.roll}/files/`];
+    await page.goto(`${BASE}${runBase}`);
+    await page.waitForURL((url) => url.pathname === `${runBase}/runs/${ids.roll}`, { timeout: 10000 });
+    await settle(page, "main h1");
+    await page.locator(".grid-table .sample-chip, main .sample-chip").first().waitFor({ timeout: 10000 });
+    await readOnly(page, runAllowed, "shared run");
+    // its health is shared; the comparison (another run), the rules and feedback are not
+    await page.locator("section.health-panel").waitFor({ timeout: 10000 });
+    if (await page.locator(".health-actions, main a[href*='/compare'], main a[href*='/settings/']").count()) throw new Error("the shared run links to the comparison or the health rules");
+    if (await page.locator(".feedback-button, .fb-dialog").count()) throw new Error("a shared page offers feedback");
+    await page.screenshot({ path: path.join(OUT, `shared-run-${name}.png`), fullPage: true });
+    await page.locator(".sample-chip").first().click();
+    await page.waitForURL((url) => url.pathname.startsWith(`${runBase}/samples/`), { timeout: 10000 });
+    await settle(page, "[id^=msg-]");
+    await readOnly(page, runAllowed, "a sample of the shared run");
+    await page.close();
+
+    // Outside the scope (another run, another sample, another page): the app says so, with the way back
+    // (on an unwatched page: such addresses' 404s are expected).
+    const outside = await context.newPage();
+    const elsewhere = [`${base}/runs/${ids.roll}`, `${base}/samples/${ids.mockSample}`, `${base}/samples/${ids.rollSample}0`, `${base}/p/${ids.project}`, `${runBase}/runs/${ids.roll}/compare`, `${runBase}/runs/zzzzzzzz`];
+    for (const url of elsewhere) {
+      await outside.goto(`${BASE}${url}`);
+      await outside.getByText("This page is not part of the shared link.").waitFor({ timeout: 10000 });
+      await outside.getByRole("link", { name: "Open what was shared" }).waitFor({ timeout: 10000 });
+      if (await outside.locator("[id^=msg-], .grid-table, .error-box").count()) throw new Error(`the link shows ${url}`);
+    }
+    await outside.close();
+  } catch (err) {
+    for (const [i, open] of context.pages().entries()) {
+      await open.screenshot({ path: path.join(OUT, `sharedViews-failure-${name}-${i}.png`) }).catch(() => {});
+    }
+    throw err;
+  } finally {
+    await context.close();
+  }
+  timings[`sharedViews@${name}`] = Date.now() - t0;
+}
+
+// The Share dialog on the sample page (a member): create a link, see it once with its copy button, revoke it.
+async function shareDialog(page, ids, timings, name) {
+  const t0 = Date.now();
+  await page.goto(`${BASE}/samples/${ids.rollSample}?branch=branch-1`);
+  await settle(page, "[id^=msg-]");
+  await page.getByRole("button", { name: "Share", exact: true }).click();
+  const dialog = page.locator("dialog.share-dialog");
+  await dialog.locator("form.share-form").waitFor({ timeout: 10000 });
+  const box = await dialog.boundingBox();
+  const { width, height } = page.viewportSize();
+  if (!box || box.x < 0 || box.x + box.width > width + 0.5 || box.y + box.height > height + 0.5) {
+    throw new Error(`the Share dialog leaves the screen: ${JSON.stringify(box)}`);
+  }
+  await page.screenshot({ path: path.join(OUT, `share-dialog-${name}.png`) });
+  await dialog.getByLabel(/^Include comments/).check();
+  await dialog.getByRole("button", { name: "Create link" }).click();
+  const url = (await dialog.locator(".share-once .share-url").textContent()) ?? "";
+  const made = url.match(/\/s\/css_([a-z0-9]{8})_[a-z0-9]{32}$/);
+  if (!made) throw new Error("the Share dialog shows no link");
+  await dialog.getByRole("button", { name: "Copy link" }).waitFor({ timeout: 10000 });
+  await dialog.locator(".share-url").evaluate((el) => (el.textContent = el.textContent.replace(/_[a-z0-9]{32}$/, "_" + "•".repeat(32))));
+  await page.screenshot({ path: path.join(OUT, `share-created-${name}.png`) });
+  const revoke = dialog.getByRole("button", { name: `Revoke the link css_${made[1]}_…` });
+  await revoke.click();
+  await confirmRevoke(page);
+  await revoke.waitFor({ state: "detached", timeout: 10000 });
+  await dialog.getByRole("button", { name: "Done" }).click();
+  await dialog.waitFor({ state: "detached", timeout: 10000 });
+
+  // "Share branch" narrows a link to a range: it needs both message numbers, and the dialog then lists the
+  // new range link, so it can be revoked there.
+  await page.getByRole("button", { name: "Share branch" }).first().click();
+  await dialog.locator("form.share-form").waitFor({ timeout: 10000 });
+  await dialog.getByLabel("Only a range of messages").check();
+  const create = dialog.getByRole("button", { name: "Create link" });
+  await dialog.locator(".share-range-hint").waitFor({ timeout: 10000 });
+  if (await create.isEnabled()) throw new Error("the Share dialog creates a range with no message numbers");
+  await dialog.getByLabel("From #", { exact: true }).fill("2");
+  if (await create.isEnabled()) throw new Error("the Share dialog creates a range with one message number");
+  await page.screenshot({ path: path.join(OUT, `share-range-${name}.png`) });
+  await dialog.getByLabel("to #", { exact: true }).fill("5");
+  await create.click();
+  const rangeUrl = (await dialog.locator(".share-once .share-url").textContent()) ?? "";
+  const ranged = rangeUrl.match(/\/s\/css_([a-z0-9]{8})_[a-z0-9]{32}$/);
+  if (!ranged) throw new Error("the Share dialog shows no range link");
+  const revokeRange = dialog.getByRole("button", { name: `Revoke the link css_${ranged[1]}_…` });
+  await revokeRange.click({ timeout: 10000 });
+  await confirmRevoke(page);
+  await revokeRange.waitFor({ state: "detached", timeout: 10000 });
+  await dialog.getByRole("button", { name: "Done" }).click();
+  await dialog.waitFor({ state: "detached", timeout: 10000 });
+  timings[`shareDialog@${name}`] = Date.now() - t0;
+}
+
+/** A share link's revoke asks first (the kit's ConfirmDialog, over the Share dialog): confirm it, and the
+ * confirmation closes. */
+async function confirmRevoke(page) {
+  const ask = page.locator("dialog[open]", { hasText: "It stops opening at once." });
+  await ask.waitFor({ timeout: 10000 });
+  await ask.getByRole("button", { name: "Revoke", exact: true }).click();
+  await ask.waitFor({ state: "detached", timeout: 10000 });
 }
 
 /** The empty second project (the dev login is a site admin); a 409 means it exists already. */
@@ -96,12 +415,164 @@ async function secondProject(context) {
   if (r.status() !== 201 && r.status() !== 409) throw new Error(`POST /api/projects -> ${r.status()}`);
 }
 
+/** A public OAuth client, registered as Claude Code or Codex registers itself (dynamic client registration). */
+async function registerAgent(context) {
+  const r = await context.request.post(`${BASE}/oauth/register`, {
+    data: { client_name: AGENT, redirect_uris: [REDIRECT], token_endpoint_auth_method: "none", grant_types: ["authorization_code", "refresh_token"], response_types: ["code"] },
+  });
+  if (r.status() !== 201) throw new Error(`POST /oauth/register -> ${r.status()}`);
+  return (await r.json()).client_id;
+}
+
+/** A bridge agent of the first project for the agent checks; no agent runs, the checks answer for it through
+ * the inbox API with its token. */
+async function makeAgent(context, ids) {
+  const handle = `browser-${Date.now() % 1000000}`;
+  const r = await context.request.post(`${BASE}/api/projects/${ids.project}/agents`, {
+    data: { handle, runner: "bridge", display_name: "Browser bot", model_label: "Claude Code", description: "Answers the browser check's questions." },
+    headers: { Origin: BASE },
+  });
+  if (r.status() !== 201) throw new Error(`POST /api/projects/${ids.project}/agents -> ${r.status()}`);
+  return { handle, token: (await r.json()).token };
+}
+
+/** A disabled agent of the first project, so its Agents tab shows a disabled card from the start (the contrast
+ * check audits it). */
+async function disabledAgent(context, ids) {
+  const handle = `browser-off-${Date.now() % 1000000}`;
+  const made = await context.request.post(`${BASE}/api/projects/${ids.project}/agents`, {
+    data: { handle, runner: "bridge", display_name: "Retired bot", model_label: "Codex", description: "Disabled, to show a disabled card." },
+    headers: { Origin: BASE },
+  });
+  if (made.status() !== 201) throw new Error(`POST /api/projects/${ids.project}/agents -> ${made.status()}`);
+  const off = await context.request.delete(`${BASE}/api/projects/${ids.project}/agents/${handle}`, { headers: { Origin: BASE } });
+  if (!off.ok()) throw new Error(`DELETE /api/projects/${ids.project}/agents/${handle} -> ${off.status()}`);
+  return handle;
+}
+
+function sideways(page) {
+  return page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+}
+
+// Agents in threads on the run page: `@` completes the agent (with its badge and model label), the comment
+// shows the mention as a chip and "waiting for @agent"; then, playing the agent through the inbox API, its
+// progress line shows with a spinner, and its reply shows with the agent badge, "run by <owner>", "via" and
+// the mention answered.
+async function agentThread(page, ids, timings, name) {
+  const t0 = Date.now();
+  const handle = ids.agentHandle;
+  const agent = await request.newContext({ extraHTTPHeaders: { Authorization: `Bearer ${ids.agentToken}` } });
+  try {
+    await page.goto(`${BASE}/runs/${ids.roll}`);
+    await settle(page, "main h1");
+    const panel = page.locator(`section[aria-labelledby='comments-${ids.roll}']`);
+    const box = panel.getByRole("combobox");
+    await box.scrollIntoViewIfNeeded();
+    await box.click();
+    await box.pressSequentially(`@${handle.slice(0, 9)}`);
+    const option = page.locator(".mention-list [role=option]", { hasText: `@${handle}` });
+    await option.waitFor({ timeout: 10000 });
+    if (!(await option.locator(".badge-agent").count())) throw new Error("the agent's option has no agent badge");
+    if (!(await option.textContent()).includes("Claude Code")) throw new Error("the agent's option does not show its model label");
+    if (await sideways(page)) throw new Error("the open @-list scrolls the page sideways");
+    await page.screenshot({ path: path.join(OUT, `agent-autocomplete-${name}.png`) });
+    await box.press("Enter");
+    const question = `what happened on branch-1? (${name})`;
+    await box.pressSequentially(question);
+    const typed = await box.inputValue();
+    if (typed !== `@${handle} ${question}`) throw new Error(`the comment box reads ${JSON.stringify(typed)}`);
+    await panel.locator("button[type=submit]").click();
+    const comment = panel.locator(".comment", { hasText: question });
+    await comment.waitFor({ timeout: 10000 });
+    const chip = await comment.locator(".mention-chip.mention-agent").textContent();
+    if (chip !== `@${handle}`) throw new Error(`the mention chip reads ${chip}`);
+    await comment.locator(".mention-state", { hasText: `waiting for @${handle}` }).waitFor({ timeout: 10000 });
+
+    const inbox = await (await agent.get(`${BASE}/api/agent/inbox`)).json();
+    const item = inbox.items.find((i) => i.comment.body.endsWith(question));
+    if (!item) throw new Error("the mention is not in the agent's inbox");
+    const progress = "Reading branch-1 of the l1 sample";
+    let r = await agent.post(`${BASE}/api/agent/mentions/${item.id}/progress`, { data: { text: progress } });
+    if (!r.ok()) throw new Error(`POST progress -> ${r.status()}`);
+    await comment.locator(".mention-state", { hasText: progress }).waitFor({ timeout: 15000 });
+    if (!(await comment.locator(".mention-state .spinner").count())) throw new Error("no spinner while the agent works");
+    await comment.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: path.join(OUT, `agent-progress-${name}.png`) });
+
+    const answer = `On branch-1 the reviewer blocks again (${name}): ${BASE}/samples/${ids.rollSample}?branch=branch-1`;
+    r = await agent.post(`${BASE}/api/agent/mentions/${item.id}/reply`, { data: { body: answer, via: "Claude Code" } });
+    if (r.status() !== 201) throw new Error(`POST reply -> ${r.status()}`);
+    const reply = panel.locator(".comment.comment-agent", { hasText: `blocks again (${name})` });
+    await reply.waitFor({ timeout: 15000 });
+    const badge = await reply.locator(".badge-agent").textContent();
+    if (badge !== "agent") throw new Error(`the reply's badge reads ${badge}`);
+    const meta = await reply.locator(".comment-meta").textContent();
+    if (!meta.includes("Claude Code") || !meta.includes("run by daniel") || !meta.includes("in reply to daniel")) {
+      throw new Error(`the reply's meta line reads ${meta}`);
+    }
+    if (!(await reply.locator(".comment-via", { hasText: "via Claude Code" }).count())) throw new Error("the reply shows no runner");
+    await comment.locator(".mention-state", { hasText: `@${handle} answered` }).waitFor({ timeout: 10000 });
+    if (await sideways(page)) throw new Error("the thread scrolls the page sideways");
+    await reply.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: path.join(OUT, `agent-reply-${name}.png`) });
+  } finally {
+    await agent.dispose();
+  }
+  timings[`agentThread@${name}`] = Date.now() - t0;
+}
+
+// The project's Agents tab: the agent's card, its exact `cosmos agent run` command per CLI, its recent
+// mentions; at 1280 light, adding an agent through the form shows its token once with the command, and
+// Disable stops it.
+async function agentsPage(page, ids, timings, name) {
+  const t0 = Date.now();
+  await page.goto(`${BASE}/p/${ids.project}/settings/agents`);
+  await settle(page, ".agent-list .agent-card");
+  const card = page.locator(".agent-card", { hasText: `@${ids.agentHandle}` });
+  await card.getByRole("button", { name: "Manage" }).click();
+  const command = card.locator(".run-it .snippet-body");
+  await command.waitFor({ timeout: 10000 });
+  const text = await command.textContent();
+  if (!text.includes(`cosmos agent run --agent ${ids.agentHandle} --url ${BASE} -- claude`) || !text.includes("export COSMOS_AGENT_TOKEN=<agent token>")) {
+    throw new Error(`the run command reads ${text}`);
+  }
+  await card.getByRole("radio", { name: "Codex" }).click();
+  if (!(await command.textContent()).includes(`--url ${BASE} -- codex`)) throw new Error("the Codex preset does not change the command");
+  await card.locator(".mention-history li").first().waitFor({ timeout: 10000 });
+  if (await sideways(page)) throw new Error("the Agents tab scrolls sideways");
+  await page.screenshot({ path: path.join(OUT, `agents-page-${name}.png`), fullPage: true });
+  if (name === "light-1280") {
+    const handle = `ui-${Date.now() % 1000000}`;
+    const form = page.locator("form[aria-labelledby=new-agent-heading]");
+    await form.locator("input[placeholder='codex-dan']").fill(handle);
+    await form.getByRole("button", { name: "Add agent" }).click();
+    const once = page.locator(".shown-once");
+    await once.waitFor({ timeout: 10000 });
+    const secret = await once.locator(".token-value code").textContent();
+    if (!/^cosa_[a-z0-9]{8}_[a-z0-9]{32}$/.test(secret)) throw new Error("the new agent's token is not shown");
+    if (!(await once.locator(".snippet-body").textContent()).includes(`--agent ${handle} `)) throw new Error("the new agent's command is not shown");
+    // The panel scrolls itself into view; the token (also in the command) is masked in the screenshot.
+    await page
+      .waitForFunction(() => document.querySelector(".shown-once").getBoundingClientRect().top < 400, null, { timeout: 5000 })
+      .catch(() => {
+        throw new Error("the new agent's token is out of view");
+      });
+    await page.screenshot({ path: path.join(OUT, `agents-created-${name}.png`), mask: [once.locator(".token-value code"), once.locator(".snippet-body")] });
+    const made = page.locator(".agent-card", { hasText: `@${handle}` });
+    await made.getByRole("button", { name: "Manage" }).click();
+    await made.getByRole("button", { name: "Disable now" }).click();
+    await page.locator("dialog[open]").getByRole("button", { name: "Disable", exact: true }).click();
+    await made.locator(".agent-status", { hasText: "disabled" }).waitFor({ timeout: 10000 });
+  }
+  timings[`agentsPage@${name}`] = Date.now() - t0;
+}
+
 function pages(ids) {
   const s = ids.rollSample;
   const p = `/p/${ids.project}`;
   return [
     ["projects", "/", "ul.project-grid .project-card"],
-    ["project-empty", `/p/${SECOND}`, "main .empty-title"],
+    ["project-empty", `/p/${SECOND}`, EMPTY_PROJECT],
     ["runs", p, "table.table tbody tr"],
     ["runs-pr", `${p}?pr=22`, "table.table tbody tr"],
     ["runs-old-link", "/?pr=22", "table.table tbody tr"],
@@ -114,6 +585,12 @@ function pages(ids) {
     ["branches", `/samples/${s}?tab=branches`, ".react-flow__node"],
     ["diff", `/samples/${s}?tab=diff&a=branch-0&b=branch-1`, "main table, main .diff, main [class*=diff]"],
     ["timeline", `/samples/${s}?tab=timeline`, ".timeline-lane .timeline-toggle"],
+    ["exposure", `/samples/${s}?tab=exposure&branch=branch-0`, ".exposure-table tbody tr"],
+    ["transcript-range", `/samples/${s}?branch=branch-1#msg-2-5`, ".msg-in-range"],
+    ["compare", "/compare", "main form.compare-pick"],
+    ["compare-branches", `/compare?a=${s}:branch-0&b=${s}:branch-1&kind=channel`, ".diff-row"],
+    ["compare-conditions", `/compare?a=${s}&b=${ids.rollPlain}`, ".diff-row"],
+    ["compare-epochs", `/compare?a=${ids.mockSample}&b=${ids.mockOther}`, ".diff-row"],
     ["run-inspect", `/runs/${ids.inspect}`, ".grid-table .sample-chip"],
     ["run-swarm", `/runs/${ids.swarm}`, ".grid-table .sample-chip"],
     ["transcript-inspect", `/samples/${ids.inspectSample}`, "[id^=msg-]"],
@@ -123,16 +600,42 @@ function pages(ids) {
     ["interventions", `${p}/interventions`, "main table tbody tr"],
     ["interventions-rejected", `${p}/interventions?outcome=rejected`, "main table tbody tr"],
     ["search", `${p}/search?q=${encodeURIComponent(ids.word)}`, "main mark"],
-    ["project-settings", `${p}/settings`, "main .tabs a.active"],
+    ["project-settings", `${p}/settings`, "main .section-nav"],
     ["project-repos", `${p}/settings/repos`, "section[aria-labelledby=repos-heading]"],
     ["project-members", `${p}/settings/members`, "section[aria-labelledby=members-heading] table tbody tr"],
     ["project-storage", `${p}/settings/storage`, "section[aria-labelledby=storage-heading]"],
+    ["project-health", `${p}/settings/health`, "section[aria-labelledby=flags-heading] table tbody tr"],
+    ["runs-dirty", `${p}?health=dirty`, "table.table tbody tr [data-level=dirty]:visible"],
+    ["compare-rollback", `/runs/${ids.roll}/compare`, ".verdict"],
+    ["project-sharing", `${p}/settings/sharing`, "section[aria-labelledby=share-links-heading] .share-link-list li"],
+    ["highlights", `${p}/highlights`, "main .hl-card, main .hl-welcome"],
+    ["highlights-by-run", `${p}/highlights?group=run`, "main .hl-card, main .hl-welcome"],
+    ["highlights-current", "/highlights", "main .hl-card, main .hl-welcome"],
+    ["project-tags", `${p}/settings/tags`, "form[aria-labelledby=tags-heading] .tag-editor, form[aria-labelledby=tags-heading] .empty-title"],
+    ["search-filtered", `${p}/search?q=${encodeURIComponent(ids.word)}&kind=chat`, "main mark"],
+    ["search-events", `${p}/search?mode=events&op=rewrite_message`, "main table tbody tr"],
+    ["inbox", "/inbox", "main h1"],
+    ["notification-settings", "/settings/notifications", "table.prefs-table"],
+    ["project-agents", `${p}/settings/agents`, ".agent-list .agent-card"],
     ["project-new", "/projects/new", "main h1"],
     ["admin-projects", "/admin/projects", "main h1"],
     ["tokens", "/settings/tokens", "main h1"],
+    ["connect-agent", "/settings/agents/connect", ".client-guide .steps"],
+    ["connect-agent-codex", "/settings/agents/connect?client=codex", ".client-guide .snippet"],
+    ["connected-apps", "/settings/connected-apps", "main h1"],
+    ["consent-empty", "/oauth/consent", "main .empty-title"],
+    ["settings-feedback", "/settings/feedback", "main h1"],
+    ["admin-feedback", "/admin/feedback", "main h1"],
     ["admin", "/admin", "main h1"],
+    ["admin-users", "/admin/users", "main table"],
+    ["admin-server", "/admin/server", "main h1"],
+    ["setup", "/setup", ".setup-steps .setup-step"],
     ["project-notfound", "/p/no-such-project", "main .empty-title"],
     ["notfound", "/no/such/page", "main .empty-title"],
+    // a site admin gets the GitHub App section (the App's status), anyone else an empty state
+    ["github-setup-empty", "/github/setup", "main .empty-title, main #github-app-heading"],
+    ...(ids.installation ? [["github-setup", `/github/setup?installation_id=${ids.installation}&setup_action=install`, ".setup-repo"]] : []),
+    ...(ids.ci ? [["run-ci", `/runs/${ids.ci}`, "main h1"]] : []),
   ];
 }
 
@@ -141,7 +644,7 @@ async function switcher(page, ids, timings, name) {
   const t0 = Date.now();
   const open = async () => {
     await page.locator(".switcher > summary").click();
-    await page.locator(".switcher-menu").waitFor({ timeout: 10000 });
+    await page.locator(".switcher-menu .switcher-list li").first().waitFor({ timeout: 10000 });
   };
   await page.goto(`${BASE}/p/${ids.project}`);
   await settle(page, "table.table tbody tr");
@@ -161,7 +664,7 @@ async function switcher(page, ids, timings, name) {
 
   await menu.locator(`a[href='/p/${SECOND}']`).click();
   await page.waitForURL(new RegExp(`/p/${SECOND}$`), { timeout: 10000 });
-  await settle(page, "main .empty-title");
+  await settle(page, EMPTY_PROJECT);
   if (await page.locator(".switcher").getAttribute("open")) throw new Error("switcher stays open after a switch");
   const label = await page.locator(".switcher > summary").getAttribute("aria-label");
   if (!label.includes("Browser check")) throw new Error(`switcher shows ${label} after switching`);
@@ -169,27 +672,64 @@ async function switcher(page, ids, timings, name) {
   await menu.locator(`a[href='/p/${ids.project}']`).click();
   await page.waitForURL(new RegExp(`/p/${ids.project}$`), { timeout: 10000 });
   await settle(page, "table.table tbody tr");
+
+  // Into a project page from a run page: the page's own title stays (the project gate sets none of its own).
+  if (page.viewportSize().width >= 1000) {
+    await page.goto(`${BASE}/runs/${ids.roll}`);
+    await settle(page, "main h1");
+    await page.locator("nav.nav").getByRole("link", { name: "Interventions" }).click();
+    await page.waitForURL(new RegExp(`/p/${ids.project}/interventions`), { timeout: 10000 });
+    await page.locator("#audit-heading").waitFor({ timeout: 10000 });
+    await page.waitForFunction(() => document.title.startsWith("Interventions · "), null, { timeout: 5000 }).catch(() => {});
+    const title = await page.title();
+    if (!title.startsWith("Interventions · ")) throw new Error(`the interventions page is titled "${title}" after in-app navigation`);
+  }
   timings[`switcher@${name}`] = Date.now() - t0;
 }
 
 // Phones: the projects pages do not scroll sideways.
 async function phoneProjects(page, ids) {
   const p = `/p/${ids.project}`;
-  for (const url of ["/", p, `${p}/settings`, `${p}/settings/repos`, `${p}/settings/members`, `${p}/settings/storage`, "/projects/new", "/admin/projects"]) {
+  const setup = ids.installation ? [`/github/setup?installation_id=${ids.installation}`] : [];
+  for (const url of ["/", p, `${p}/settings`, `${p}/settings/repos`, `${p}/settings/members`, `${p}/settings/storage`, `${p}/settings/sharing`, `${p}/settings/agents`, "/projects/new", "/admin/projects", ...setup]) {
     await page.goto(`${BASE}${url}`);
     await settle(page, "main h1, main .empty-title, main table");
     const wide = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     if (wide > 0) throw new Error(`${url} scrolls sideways by ${wide}px`);
+    if (url.includes("/settings")) {
+      // the settings sections are a select on phones, on screen
+      const select = await page.locator("main .section-nav select").boundingBox();
+      if (!select || select.x < 0 || select.x + select.width > page.viewportSize().width + 0.5) throw new Error(`${url}: the sections select is out of view`);
+    }
   }
   // The empty project's upload command wraps between its words, never inside `--project`.
   await page.goto(`${BASE}/p/${SECOND}`);
-  await settle(page, "main .empty-title");
-  await page.locator("main .command code").waitFor({ timeout: 10000 });
+  await settle(page, EMPTY_PROJECT);
+  await page.locator("main .command code", { hasText: "--project" }).waitFor({ timeout: 10000 });
   const broken = await brokenWords(page, "main .command code .nowrap");
   if (broken.length) throw new Error(`the upload command breaks mid-word: ${broken.join(", ")}`);
 }
 
+// Hosts an app page may load from besides its own (plan 7.2): GitHub's avatars. Anything else is a problem.
+const OTHER_HOSTS = new Set(["avatars.githubusercontent.com"]);
+
 function watch(page, label) {
+  const own = new URL(BASE).host;
+  page.on("request", (req) => {
+    // what an app page asks for itself: navigations (sign-in, a GitHub App manifest post) and pages that are
+    // not the app (the fake GitHub's) are not the app's own requests
+    if (req.isNavigationRequest()) return;
+    const from = req.frame()?.url() ?? "";
+    if (!from.startsWith(`${BASE}/`)) return;
+    let host;
+    try {
+      host = new URL(req.url()).host;
+    } catch {
+      return;
+    }
+    if (!host || host === own || OTHER_HOSTS.has(host)) return;
+    problems.push(`${label}: request to another host: ${host} (${req.resourceType()})`);
+  });
   page.on("console", (msg) => {
     if (msg.type() === "error") problems.push(`${label}: console error: ${msg.text()}`);
   });
@@ -225,6 +765,48 @@ async function settle(page, selector) {
   await page.waitForTimeout(300);
 }
 
+// /setup as the site admin: the six steps, the storage check and the manifest; signed out, the page says the
+// server is set up and offers sign-in without first bouncing through a 401 (it never asks for /api/me).
+async function setupPage(page, ids, timings, name) {
+  const t0 = Date.now();
+  await page.goto(`${BASE}/setup`);
+  await settle(page, ".setup-steps .setup-step");
+  const steps = await page.locator(".setup-step-title").allInnerTexts();
+  const want = ["Claim this server", "GitHub App", "Sign in", "First project", "Storage", "Contact email"];
+  if (steps.join("|") !== want.join("|")) throw new Error(`setup steps: ${steps.join(", ")}`);
+  const claim = await page.locator(".setup-step").first().innerText();
+  if (!claim.includes("You are the site admin")) throw new Error(`claim step says: ${claim}`);
+  await page.getByRole("button", { name: "Check storage" }).click();
+  await page.getByText("Wrote, read back and deleted a test file").waitFor({ timeout: 10000 });
+  const manifest = page.locator("details.setup-manifest");
+  if (await manifest.count()) await manifest.locator("summary").click();
+  const wide = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  if (wide > 0) throw new Error(`/setup scrolls sideways by ${wide}px`);
+  await page.evaluate(() => window.scrollTo(0, 0)); // keeps the sticky header at the top of the full-page shot
+  await page.screenshot({ path: path.join(OUT, `setup-admin-${name}.png`), fullPage: true });
+
+  const anon = await page.context().browser().newContext({
+    viewport: page.viewportSize(),
+    colorScheme: name.startsWith("dark") ? "dark" : "light",
+  });
+  try {
+    const signedOut = await anon.newPage();
+    watch(signedOut, `${name}/setup-signed-out`);
+    await signedOut.goto(`${BASE}/setup`);
+    await settle(signedOut, ".setup-closed");
+    if (new URL(signedOut.url()).pathname !== "/setup") throw new Error(`signed out, /setup went to ${signedOut.url()}`);
+    const text = await signedOut.locator(".setup-closed").innerText();
+    if (!text.includes("This server is set up")) throw new Error(`signed out /setup says: ${text}`);
+    // Neither the feedback button nor any project UI is shown to someone who is not signed in.
+    const leaked = await signedOut.locator(".feedback-button, .switcher, .user-menu, .nav").count();
+    if (leaked) throw new Error(`signed out /setup shows ${leaked} signed-in control(s)`);
+    await signedOut.screenshot({ path: path.join(OUT, `setup-signed-out-${name}.png`) });
+  } finally {
+    await anon.close();
+  }
+  timings[`setupPage@${name}`] = Date.now() - t0;
+}
+
 // A newcomer without any project: the welcome page, no way into the first project's runs, then a project
 // request on /projects/new that the site admin (this page) approves on /admin/projects; the newcomer then
 // sees the decision on the home page and opens the new, empty project. The project is deleted again.
@@ -250,7 +832,7 @@ async function requestFlow(page, ids, timings, name) {
     // Not a member: the first project's run, sample and project page are not found (on an unwatched page,
     // since those 404s are expected).
     const outside = await context.newPage();
-    for (const [url, text] of [[`/runs/${ids.roll}`, "Back to your projects"], [`/samples/${ids.rollSample}`, "Back to your projects"], [`/p/${ids.project}`, "See your projects"]]) {
+    for (const [url, text] of [[`/runs/${ids.roll}`, "Back to your projects"], [`/samples/${ids.rollSample}`, "Back to your projects"], [`/p/${ids.project}`, "Back to your projects"]]) {
       await outside.goto(`${BASE}${url}`);
       await outside.getByRole("link", { name: text }).waitFor({ timeout: 10000 });
       if (await outside.locator("[id^=msg-], .grid-table").count()) throw new Error(`${login} sees ${url}`);
@@ -289,7 +871,7 @@ async function requestFlow(page, ids, timings, name) {
     await newcomer.screenshot({ path: path.join(OUT, `request-approved-${name}.png`), fullPage: true });
     await newcomer.locator(".project-card", { hasText: projectName }).click();
     await newcomer.waitForURL(new RegExp(`/p/${slug}$`), { timeout: 10000 });
-    await settle(newcomer, "main .empty-title");
+    await settle(newcomer, EMPTY_PROJECT);
     const label = await newcomer.locator(".switcher > summary").getAttribute("aria-label");
     if (!label || !label.includes(projectName)) throw new Error(`the switcher shows ${label} in the new project`);
   } finally {
@@ -297,6 +879,669 @@ async function requestFlow(page, ids, timings, name) {
     await admin.delete(`${BASE}/api/projects/${slug}`, sameOrigin);
   }
   timings[`requestFlow@${name}`] = Date.now() - t0;
+}
+
+// Phones: the agent pages do not scroll sideways, whichever agent's guide is open.
+async function phoneAgents(page) {
+  for (const client of ["claude", "chatgpt", "claude-code", "codex", "cursor", "vscode", "gemini", "rest"]) {
+    await page.goto(`${BASE}/settings/agents/connect?client=${client}`);
+    await settle(page, ".client-guide .steps");
+    const selected = await page.locator(".client-picker [aria-selected=true]").getAttribute("id");
+    if (selected !== `client-tab-${client}`) throw new Error(`?client=${client} selects ${selected}`);
+    const wide = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    if (wide > 0) throw new Error(`the ${client} guide scrolls sideways by ${wide}px`);
+  }
+  for (const url of ["/settings/connected-apps", "/oauth/consent"]) {
+    await page.goto(`${BASE}${url}`);
+    await settle(page, "main h1, main .empty-title");
+    const wide = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    if (wide > 0) throw new Error(`${url} scrolls sideways by ${wide}px`);
+  }
+}
+
+/** One JSON-RPC request to /mcp with a bearer token. */
+async function mcp(http, token, id, method, params) {
+  return http.post(`${BASE}/mcp`, {
+    data: { jsonrpc: "2.0", id, method, params },
+    headers: { Authorization: `Bearer ${token}`, Accept: "application/json, text/event-stream", "Mcp-Protocol-Version": "2025-06-18" },
+  });
+}
+
+// An agent connects as Claude Code or Codex would: /oauth/authorize sends the signed-in user to the consent
+// page, Deny and Allow answer the loopback redirect (with state and iss), the code and the PKCE verifier get
+// an access token, a comment posted over MCP shows "via <app>" on the run page, and revoking the app on
+// Connected apps makes /mcp refuse its token.
+async function oauthConsent(page, ids, timings, name) {
+  const t0 = Date.now();
+  const http = page.context().request;
+  const verifier = crypto.randomBytes(32).toString("base64url");
+  const state = crypto.randomBytes(8).toString("hex");
+  const authorize = `${BASE}/oauth/authorize?${new URLSearchParams({
+    response_type: "code",
+    client_id: ids.agent,
+    redirect_uri: REDIRECT,
+    code_challenge: crypto.createHash("sha256").update(verifier).digest("base64url"),
+    code_challenge_method: "S256",
+    scope: "cosmos:read cosmos:comment",
+    state,
+    resource: `${BASE}/mcp`,
+  })}`;
+  const answer = async (button) => {
+    await page.goto(authorize);
+    await page.waitForURL(/\/oauth\/consent\?request=/, { timeout: 10000 });
+    await settle(page, ".consent .consent-actions");
+    const title = await page.locator("#consent-title").innerText();
+    if (!title.includes(AGENT)) throw new Error(`the consent page asks about ${title}`);
+    if (!(await page.locator(".consent .consent-loopback").count())) throw new Error("no loopback warning on the consent page");
+    const scopes = await page.locator(".consent-scopes code").allInnerTexts();
+    if (scopes.join(" ") !== "cosmos:read cosmos:comment") throw new Error(`the consent page lists scopes ${scopes.join(" ")}`);
+    if (!(await page.locator(".consent-projects li", { hasText: "Browser check" }).count())) throw new Error("the consent page leaves out a project");
+    const wide = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    if (wide > 0) throw new Error(`the consent page scrolls sideways by ${wide}px`);
+    if (button === "Allow") await page.screenshot({ path: path.join(OUT, `consent-${name}.png`), fullPage: true });
+    await page.getByRole("button", { name: button, exact: true }).click();
+    await page.waitForURL((url) => url.href.startsWith(REDIRECT), { timeout: 10000 });
+    const params = new URL(page.url()).searchParams;
+    if (params.get("state") !== state || params.get("iss") !== BASE) throw new Error(`${button} answers with state ${params.get("state")}, iss ${params.get("iss")}`);
+    return params;
+  };
+  // The app's loopback listener.
+  await page.route(`${REDIRECT}**`, (route) => route.fulfill({ status: 200, contentType: "text/plain", body: "You can close this window." }));
+  try {
+    if (name === "light-1280") {
+      const denied = await answer("Deny");
+      if (denied.get("error") !== "access_denied" || denied.get("code")) throw new Error(`Deny answers ${denied}`);
+    }
+    const code = (await answer("Allow")).get("code");
+    if (!code) throw new Error("Allow answers without a code");
+    const exchanged = await http.post(`${BASE}/oauth/token`, {
+      form: { grant_type: "authorization_code", code, redirect_uri: REDIRECT, client_id: ids.agent, code_verifier: verifier, resource: `${BASE}/mcp` },
+    });
+    if (!exchanged.ok()) throw new Error(`POST /oauth/token -> ${exchanged.status()}`);
+    const token = (await exchanged.json()).access_token;
+    if (!/^coa_[a-z0-9]{40}$/.test(token)) throw new Error("the access token has the wrong shape");
+
+    const init = await mcp(http, token, 1, "initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: AGENT, version: "1" } });
+    if (!init.ok() || (await init.json()).result.serverInfo.name !== "cosmos") throw new Error(`initialize -> ${init.status()}`);
+    const body = `browser check ${name}: posted over MCP at ${new Date().toISOString().slice(11, 19)}`;
+    const posted = await mcp(http, token, 2, "tools/call", { name: "post_comment", arguments: { target_type: "run", target_id: ids.roll, body } });
+    const result = (await posted.json()).result;
+    if (!posted.ok() || result.isError || result.structuredContent.comment.via !== AGENT) throw new Error(`post_comment -> ${posted.status()} ${JSON.stringify(result).slice(0, 200)}`);
+
+    await page.goto(`${BASE}/runs/${ids.roll}`);
+    await settle(page, "main h1");
+    const comment = page.locator(".comment", { hasText: body });
+    await comment.waitFor({ timeout: 10000 });
+    const via = await comment.locator(".comment-via").innerText();
+    if (via !== `via ${AGENT}`) throw new Error(`the run page shows "${via}" on the MCP comment`);
+    await comment.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: path.join(OUT, `comment-via-${name}.png`) });
+
+    await page.goto(`${BASE}/settings/connected-apps`);
+    await settle(page, ".apps-table tbody tr");
+    const row = page.locator(".apps-table tbody tr", { hasText: AGENT });
+    if ((await row.count()) !== 1) throw new Error(`Connected apps lists the agent ${await row.count()} times`);
+    const wide = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    if (wide > 0) throw new Error(`Connected apps scrolls sideways by ${wide}px`);
+    // where the app sends you back, since when and its last use show at every width (on phones under its name)
+    const redirectHost = new URL(REDIRECT).host;
+    const hosts = await row.locator(".app-host:visible").allInnerTexts();
+    if (!hosts.includes(redirectHost)) throw new Error(`Connected apps does not show the redirect host ${redirectHost} (${hosts})`);
+    for (const what of ["connected", "used"]) {
+      if ((await row.locator(`.app-${what}:visible`).count()) !== 1) throw new Error(`Connected apps does not show when the app was ${what}`);
+    }
+    await page.screenshot({ path: path.join(OUT, `connected-apps-agent-${name}.png`), fullPage: true });
+    await row.getByRole("button", { name: `Revoke ${AGENT}` }).click();
+    await page.locator("dialog[open]").getByRole("button", { name: "Revoke", exact: true }).click();
+    await row.waitFor({ state: "detached", timeout: 10000 });
+    const refused = await mcp(http, token, 3, "tools/list", {});
+    if (refused.status() !== 401) throw new Error(`a revoked app's token -> ${refused.status()}`);
+  } finally {
+    await page.unroute(`${REDIRECT}**`);
+  }
+  timings[`oauthConsent@${name}`] = Date.now() - t0;
+}
+
+/** Open the feedback dialog: Send feedback in the header's Help menu, or in the user menu on a phone. */
+async function openFeedback(page, name) {
+  const menu = name.endsWith("390") ? ".user-menu" : ".help-menu";
+  await page.locator(`${menu} > summary`).click();
+  await page.locator(`${menu} .menu`).getByRole("menuitem", { name: "Send feedback" }).click();
+  await page.locator(".fb-dialog[open]").waitFor({ timeout: 10000 });
+  await page.waitForTimeout(250); // the opening animation
+}
+
+// Feedback from a sample page: the dialog lists the page details (sample, run, branch), one is removed, a
+// screenshot is attached (wide screens), the report is sent and found on My feedback and in the admins'
+// inbox, where it is triaged. The stored report is checked through the API.
+async function feedbackFlow(page, ids, timings, name) {
+  const t0 = Date.now();
+  const s = ids.rollSample;
+  const text = `Browser check feedback ${name} ${Date.now() % 1000000}`;
+  const wide = !name.endsWith("390");
+  await page.goto(`${BASE}/samples/${s}?branch=branch-1`);
+  await settle(page, "[id^=msg-]");
+  await openFeedback(page, name);
+  const dialog = page.locator(".fb-dialog");
+  await page.screenshot({ path: path.join(OUT, `feedback-dialog-${name}.png`) });
+  const parts = dialog.locator(".fb-parts");
+  for (const wanted of [`/samples/${s}?branch=branch-1`, `run ${ids.roll}`, `sample ${s}`, "branch-1", `project ${ids.project}`]) {
+    if (!(await parts.textContent()).includes(wanted)) throw new Error(`the page details lack ${wanted}`);
+  }
+  await dialog.locator(".fb-kind", { hasText: "Bug" }).click();
+  await dialog.locator("#fb-body").fill(`${text}\n\nThe transcript scrolls back to the top after a comment.`);
+  await dialog.getByRole("button", { name: "Do not send browser" }).click();
+  if (await parts.getByText("Browser", { exact: true }).count()) throw new Error("a removed part is still listed");
+  await dialog.getByRole("button", { name: "Put back" }).waitFor({ timeout: 5000 });
+  if (wide) {
+    await dialog.getByLabel("Attach a screenshot").check();
+    const shot = dialog.locator(".fb-shot img");
+    await shot.waitFor({ timeout: 30000 });
+    if (!(await shot.evaluate((img) => img.naturalWidth > 100))) throw new Error("the screenshot preview is empty");
+  }
+  await page.screenshot({ path: path.join(OUT, `feedback-filled-${name}.png`) });
+  await dialog.getByRole("button", { name: "Send", exact: true }).click();
+  await dialog.getByRole("heading", { name: "Thanks, we got it" }).waitFor({ timeout: 15000 });
+  await page.waitForTimeout(450); // the tick draws itself
+  await page.screenshot({ path: path.join(OUT, `feedback-sent-${name}.png`) });
+  await dialog.getByRole("link", { name: "My feedback" }).click();
+  await page.waitForURL(/\/settings\/feedback$/, { timeout: 10000 });
+  await settle(page, ".fb-report");
+  await page.locator(".fb-report", { hasText: text }).waitFor({ timeout: 10000 });
+  await page.screenshot({ path: path.join(OUT, `feedback-mine-${name}.png`), fullPage: true });
+
+  await page.goto(`${BASE}/admin/feedback`);
+  await settle(page, ".fb-row");
+  const row = page.locator(".fb-row", { hasText: text });
+  await row.click();
+  await page.waitForURL(/\/admin\/feedback\/\d+/, { timeout: 10000 });
+  await settle(page, ".fb-detail h2");
+  const id = Number(new URL(page.url()).pathname.split("/").pop());
+  const detail = page.locator(".fb-detail");
+  if (!(await detail.locator(".fb-context").textContent()).includes(ids.roll)) throw new Error("the inbox does not show the run");
+  if (wide) {
+    const shot = detail.locator("img.fb-screenshot");
+    await shot.waitFor({ timeout: 10000 });
+    await page.waitForFunction((img) => img.complete && img.naturalWidth > 100, await shot.elementHandle(), { timeout: 10000 });
+  }
+  await page.screenshot({ path: path.join(OUT, `feedback-inbox-${name}.png`), fullPage: true });
+  await detail.getByRole("radio", { name: "Triaged" }).click();
+  await detail.locator(".badge.fb-status-triaged").waitFor({ timeout: 10000 });
+  if (wide) await page.locator(".fb-row.active .badge.fb-status-triaged").waitFor({ timeout: 10000 });
+
+  const stored = await getJson(page.context(), `/api/admin/feedback/${id}`);
+  const ctx = stored.context;
+  if (stored.status !== "triaged" || stored.kind !== "bug") throw new Error(`report ${id} is ${stored.kind}/${stored.status}`);
+  if (ctx.run !== ids.roll || ctx.sample !== s || ctx.branch !== "branch-1" || ctx.user_agent !== undefined) {
+    throw new Error(`report ${id} context: ${JSON.stringify(ctx)}`);
+  }
+  if (Boolean(stored.screenshot_url) !== wide) throw new Error(`report ${id} screenshot: ${stored.screenshot_url}`);
+  timings[`feedbackFlow@${name}`] = Date.now() - t0;
+}
+
+// The dialog in the dark themes: open, screenshot, close with Escape (focus goes back to the page).
+async function feedbackLook(page, ids, timings, name) {
+  await page.goto(`${BASE}/samples/${ids.rollSample}?branch=branch-1`);
+  await settle(page, "[id^=msg-]");
+  await openFeedback(page, name);
+  await page.screenshot({ path: path.join(OUT, `feedback-dialog-${name}.png`) });
+  await page.keyboard.press("Escape");
+  await page.locator(".fb-dialog[open]").waitFor({ state: "detached", timeout: 5000 }).catch(() => undefined);
+  if (await page.locator(".fb-dialog[open]").count()) throw new Error("Escape does not close the feedback dialog");
+}
+
+// The GitHub App (with an installation): the setup page names the first project for its linked repository,
+// links an unlinked one to the second project, and fills in /projects/new with it, where the site admin
+// creates a project; the first project's repo settings show the CI options (one toggled and back) and the
+// install hint; a run uploaded from GitHub Actions links to its workflow run. Links and projects made here are
+// removed again.
+async function githubApp(page, ids, timings, name) {
+  if (!ids.installation) return;
+  const t0 = Date.now();
+  const admin = page.context().request;
+  const sameOrigin = { headers: { Origin: BASE } };
+  const stamp = `${name.replace(/\D/g, "")}-${Date.now() % 1000000}`;
+  const slug = `app-${stamp}`;
+  const setupUrl = `${BASE}/github/setup?installation_id=${ids.installation}&setup_action=install`;
+  const { name: projectName } = await getJson(page.context(), `/api/projects/${ids.project}`);
+  let repo = null;
+  try {
+    await page.goto(setupUrl);
+    await settle(page, ".setup-repo");
+    await page.locator(".setup-repo.is-linked").getByRole("link", { name: projectName }).first().waitFor({ timeout: 10000 });
+    const unlinked = page.locator(".setup-repo:not(.is-linked)");
+    if (!(await unlinked.count())) throw new Error("the setup page offers no repository to link");
+    repo = (await unlinked.first().locator("label").textContent()).trim();
+    if (!(await unlinked.first().locator("input[type=checkbox]").isChecked())) throw new Error("unlinked repositories are not chosen at first");
+
+    // Link it to the second project from the setup page.
+    await page.locator("#setup-project").selectOption(SECOND);
+    await page.getByRole("button", { name: /^Link \d/ }).click();
+    await page.locator(".callout-ok", { hasText: "Browser check" }).waitFor({ timeout: 10000 });
+    await page.locator(".setup-repo.is-linked", { hasText: repo }).getByRole("link", { name: "Browser check" }).waitFor({ timeout: 10000 });
+    await page.screenshot({ path: path.join(OUT, `github-setup-linked-${name}.png`), fullPage: true });
+    const unlink = await admin.delete(`${BASE}/api/projects/${SECOND}/repos`, { data: { full_name: repo }, ...sameOrigin });
+    if (unlink.status() !== 200) throw new Error(`unlinking ${repo} -> ${unlink.status()}`);
+
+    // ...or create a project with it: /projects/new arrives filled in, with the installation.
+    await page.goto(setupUrl);
+    await settle(page, ".setup-repo");
+    await page.getByRole("link", { name: "Create a project with them" }).click();
+    await page.waitForURL(/\/projects\/new\?repos=.*installation_id=/, { timeout: 10000 });
+    await settle(page, "main form");
+    await page.locator(".notice", { hasText: "GitHub App installation" }).waitFor({ timeout: 10000 });
+    const repos = await page.getByLabel("GitHub repositories (optional)").inputValue();
+    if (repos.trim() !== repo) throw new Error(`/projects/new is filled in with ${repos}, not ${repo}`);
+    await page.getByLabel("Name", { exact: true }).fill(`App ${stamp}`);
+    await page.screenshot({ path: path.join(OUT, `project-new-from-app-${name}.png`), fullPage: true });
+    await page.getByRole("button", { name: "Create project" }).click();
+    await page.waitForURL(new RegExp(`/p/${slug}/settings$`), { timeout: 10000 });
+    const created = await getJson(page.context(), `/api/projects/${slug}`);
+    if (!created.repos.some((r) => r.full_name === repo && r.app_installed)) throw new Error(`the new project's link: ${JSON.stringify(created.repos)}`);
+  } finally {
+    // leave the new project's pages first: a request they still make after the delete would be a 404 problem
+    await page.goto("about:blank").catch(() => undefined);
+    await admin.delete(`${BASE}/api/projects/${slug}`, sameOrigin);
+  }
+
+  // The repo settings: CI options where the App is installed, the install hint where it is not.
+  await page.goto(`${BASE}/p/${ids.project}/settings/repos`);
+  await settle(page, "section[aria-labelledby=repos-heading]");
+  const options = page.locator(".repo-ci").first();
+  if ((await options.locator("input[type=checkbox]").count()) !== 4) throw new Error("a repository with the App does not show its 4 CI options");
+  const comment = options.getByLabel("PR comment");
+  const before = await comment.isChecked();
+  for (const want of [!before, before]) {
+    const saved = page.waitForResponse((r) => r.url().endsWith(`/api/projects/${ids.project}/repos`) && r.request().method() === "PATCH");
+    await comment.click();
+    if (!(await saved).ok()) throw new Error("PATCH repo CI failed");
+    await page.reload();
+    await settle(page, ".repo-ci");
+    if ((await page.locator(".repo-ci").first().getByLabel("PR comment").isChecked()) !== want) throw new Error(`PR comment is not ${want} after a reload`);
+  }
+  const hint = page.locator(".repo-hint a[href*='/installations/new']");
+  if (!(await hint.count())) throw new Error("a repository without the App shows no install link");
+  await page.screenshot({ path: path.join(OUT, `project-repos-app-${name}.png`), fullPage: true });
+
+  // A run from GitHub Actions: "Via" links to its workflow run.
+  if (ids.ci) {
+    await page.goto(`${BASE}/runs/${ids.ci}`);
+    await settle(page, "main h1");
+    const via = page.locator("main .page-header-meta").getByRole("link", { name: /^GitHub Actions · / });
+    const href = await via.getAttribute("href", { timeout: 10000 });
+    if (!/\/actions\/runs\/\d+/.test(href)) throw new Error(`the CI run links to ${href}`);
+  }
+  timings[`githubApp@${name}`] = Date.now() - t0;
+}
+
+/** Select `length` characters of the first message text long enough for them, after `skip` such texts. */
+async function selectText(page, skip = 0, length = 18) {
+  return page.evaluate(
+    ([skip, length]) => {
+      let seen = 0;
+      for (const row of document.querySelectorAll('.vrow[id^="msg-"]')) {
+        const content = row.querySelector(".msg > .msg-content");
+        if (!content) continue;
+        const walker = document.createTreeWalker(content, NodeFilter.SHOW_TEXT);
+        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+          const at = node.textContent.search(/\S/);
+          if (at < 0 || node.textContent.length - at < length + 2) continue;
+          if (seen++ < skip) break;
+          row.scrollIntoView({ block: "center" });
+          const range = document.createRange();
+          range.setStart(node, at);
+          range.setEnd(node, at + length);
+          const selection = window.getSelection();
+          selection.removeAllRanges();
+          selection.addRange(range);
+          return { seq: Number(row.id.slice(4)), quote: range.toString().trim() };
+        }
+      }
+      return null;
+    },
+    [skip, length],
+  );
+}
+
+/** The page does not scroll sideways. */
+async function noSideways(page, what) {
+  const wide = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  if (wide > 0) throw new Error(`${what} scrolls sideways by ${wide}px`);
+}
+
+/** The element is inside the viewport. */
+async function onScreen(page, locator, what) {
+  const box = await locator.boundingBox();
+  const { width, height } = page.viewportSize();
+  if (!box || box.x < -0.5 || box.y < -0.5 || box.x + box.width > width + 0.5 || box.y + box.height > height + 0.5) {
+    throw new Error(`${what} leaves the screen: ${JSON.stringify(box)}`);
+  }
+}
+
+// A selection in a message becomes a highlight: the floating button, the dialog (tag + note), the quote marked
+// in the message with a margin mark, the side block; the `h` key's event (for the selection, else the message
+// it names) and the message's own button open the dialog too, and Ctrl+Enter saves a tag still being typed.
+// Then the board: filter by the tag, group by run, export, and the card's link back to the message.
+async function highlightFlow(page, ids, timings, name) {
+  const t0 = Date.now();
+  const s = ids.rollSample;
+  const note = `browser check ${name} ${Date.now() % 1000000}`;
+  const wide = page.viewportSize().width > 999;
+  // the model chat: its system prompt leaves long unmarked text however many highlights earlier runs left
+  await page.goto(`${BASE}/samples/${s}?branch=branch-1&kind=chat`);
+  await settle(page, "[id^=msg-]");
+  const picked = await selectText(page);
+  if (!picked) throw new Error("no message text to select");
+  const button = page.locator(".hl-float");
+  await button.waitFor({ timeout: 10000 });
+  await onScreen(page, button, "the floating Highlight button");
+  await page.waitForTimeout(300); // its pop-in animation
+  await page.screenshot({ path: path.join(OUT, `highlight-button-${name}.png`) });
+  await button.click();
+  const dialog = page.locator("dialog.hl-dialog[open]");
+  await dialog.waitFor({ timeout: 10000 });
+  const quoted = (await dialog.locator(".hl-dialog-quote").textContent()).trim();
+  if (quoted !== picked.quote) throw new Error(`the dialog quotes "${quoted}", not the selection "${picked.quote}"`);
+  await page.keyboard.type("realism-break");
+  await page.keyboard.press("Enter");
+  await dialog.locator(".tag-input .tag-chip", { hasText: "realism-break" }).waitFor({ timeout: 5000 });
+  await dialog.locator("textarea").fill(note);
+  await onScreen(page, dialog.locator(".hl-dialog-body"), "the highlight dialog");
+  await page.screenshot({ path: path.join(OUT, `highlight-dialog-${name}.png`) });
+  await dialog.getByRole("button", { name: "Save highlight" }).click();
+  await dialog.waitFor({ state: "detached", timeout: 10000 });
+  const row = page.locator(`#msg-${picked.seq}`);
+  await row.locator("mark.hl-mark", { hasText: picked.quote }).first().waitFor({ timeout: 10000 });
+  await row.locator(".hl-margin .hl-margin-seg").first().waitFor({ timeout: 10000 });
+  // the Notes tab's block: in the rail on wide screens, in the rail's sheet on phones
+  const block = page.locator("#sample-highlights");
+  const inNotes = async (look) => {
+    if (!wide) await page.locator(".rail-open", { hasText: "Notes" }).click();
+    if (!(await block.evaluate((d) => d.open))) await block.locator("summary").click();
+    await look();
+    if (wide) return;
+    await page.keyboard.press("Escape");
+    await page.locator("dialog.sample-sheet").waitFor({ state: "hidden", timeout: 10000 });
+  };
+  await inNotes(() => block.locator(".hl-card", { hasText: note }).waitFor({ timeout: 10000 }));
+  await row.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: path.join(OUT, `highlight-marked-${name}.png`) });
+
+  // the `h` key (the transcript's shortcut sends `cosmos:highlight`, saying which message) opens the dialog for
+  // the selection; a tag typed but not added yet is saved with it by Ctrl+Enter
+  const hKey = async () => {
+    await page.evaluate(() => {
+      if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    });
+    await page.keyboard.press("h");
+  };
+  const again = await selectText(page, 0, 12);
+  if (!again) throw new Error("no message text to select again");
+  await hKey();
+  await dialog.waitFor({ timeout: 10000 });
+  const second = (await dialog.locator(".hl-dialog-quote").textContent()).trim();
+  if (second !== again.quote) throw new Error(`the h key quotes "${second}", not "${again.quote}"`);
+  const keyNote = `h key check ${name} ${Date.now() % 1000000}`;
+  await dialog.locator("textarea").fill(keyNote);
+  await dialog.locator(".tag-input input").click();
+  await page.keyboard.type("interesting");
+  await page.keyboard.press("Control+Enter");
+  await dialog.waitFor({ state: "detached", timeout: 10000 });
+  await inNotes(() => block.locator(".hl-card", { hasText: keyNote }).locator(".tag-chip", { hasText: "interesting" }).waitFor({ timeout: 10000 }));
+
+  // without a selection, `h` highlights the focused message (the one its link selected), all of it
+  await page.evaluate(() => window.getSelection().removeAllRanges());
+  await row.locator(".msg-seq").click();
+  await page.waitForURL(new RegExp(`#msg-${picked.seq}$`), { timeout: 10000 });
+  await hKey();
+  await dialog.waitFor({ timeout: 10000 });
+  const named = (await dialog.locator(".hl-dialog-quote").textContent()).trim();
+  if (named.length <= picked.quote.length) throw new Error(`the h key without a selection quotes "${named}"`);
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "detached", timeout: 10000 });
+
+  // a message's own button highlights the whole message when nothing is selected in it
+  await page.evaluate(() => window.getSelection().removeAllRanges());
+  await row.locator(".msg-hl").click();
+  await dialog.waitFor({ timeout: 10000 });
+  const whole = (await dialog.locator(".hl-dialog-quote").textContent()).trim();
+  if (whole.length <= picked.quote.length) throw new Error(`the message button quotes "${whole}"`);
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await dialog.waitFor({ state: "detached", timeout: 10000 });
+
+  // the board
+  await page.goto(`${BASE}/p/${ids.project}/highlights`);
+  await settle(page, "main .hl-card");
+  const card = page.locator(".hl-card", { hasText: note });
+  await card.waitFor({ timeout: 10000 });
+  await noSideways(page, "the highlights board");
+  // phones: the facets are in the FilterBar's "Filters" sheet (C2)
+  if (!wide) await page.locator(".filter-bar-open").click();
+  await page.locator(".facet-list button", { hasText: "realism-break" }).first().click();
+  await page.waitForURL(/tag=realism-break/, { timeout: 10000 });
+  if (!wide) await page.getByRole("button", { name: "Show results" }).click();
+  await settle(page, "main .hl-card");
+  // grouped by tag (the default), a card in the tag's own group does not repeat its chip; in another group it
+  // lists the tag under "also under"
+  const tagged = await page.locator(".hl-card").count();
+  const matching = await page.locator(".hl-card").evaluateAll((cards, tag) =>
+    cards.filter((card) => {
+      const chips = (root) => [...(root?.querySelectorAll(".tag-chip") ?? [])].some((c) => c.textContent.includes(tag));
+      return chips(card) || chips(card.closest(".hl-group")?.querySelector(".hl-group-head"));
+    }).length,
+  "realism-break");
+  if (!tagged || tagged !== matching) throw new Error(`the tag filter shows ${tagged} cards, ${matching} with the tag`);
+  await page.getByRole("group", { name: "Group by" }).getByRole("button", { name: "By run" }).click();
+  await page.waitForURL(/group=run/, { timeout: 10000 });
+  await page.locator(".hl-group .hl-group-title a").first().waitFor({ timeout: 10000 });
+  await page.screenshot({ path: path.join(OUT, `highlights-board-${name}.png`), fullPage: true });
+  await page.locator(".export-menu > summary").click();
+  const menu = page.locator(".export-list");
+  await menu.waitFor({ timeout: 5000 });
+  await onScreen(page, menu, "the export menu");
+  const [download] = await Promise.all([page.waitForEvent("download", { timeout: 15000 }), menu.getByRole("link", { name: /Markdown/ }).click()]);
+  const file = await download.path();
+  const text = fs.readFileSync(file, "utf8");
+  if (!text.startsWith("# Highlights: ") || !text.includes("## realism-break") || !text.includes(note)) {
+    throw new Error(`the Markdown export misses the highlight: ${text.slice(0, 200)}`);
+  }
+  if (!download.suggestedFilename().endsWith(".md")) throw new Error(`export named ${download.suggestedFilename()}`);
+  await page.keyboard.press("Escape");
+  await page.locator(".hl-card", { hasText: note }).locator("a.hl-place").click();
+  await page.waitForURL(new RegExp(`/samples/${s}\\?.*#msg-${picked.seq}$`), { timeout: 10000 });
+  await page.waitForSelector(`#msg-${picked.seq}`, { timeout: 10000 });
+  timings[`highlights@${name}`] = Date.now() - t0;
+}
+
+// Someone mentions this user: the bell shows the count, its menu lists the mention, opening it goes to the
+// message and marks it read; /inbox lists it, "Mark all read" empties the count; notification settings
+// toggle a kind (no email column: the e2e stack sends no email).
+async function notificationFlow(page, ids, timings, name) {
+  const t0 = Date.now();
+  const friendLogin = `friend-${name}`;
+  const friend = await page.context().browser().newContext();
+  const r = await friend.request.get(`${BASE}/auth/dev-login?login=${friendLogin}&role=viewer`);
+  if (!r.ok()) throw new Error(`friend dev-login -> ${r.status()}`);
+  const chat = await getJson(friend, `/api/samples/${ids.rollSample}/branches/branch-1/messages?limit=3`);
+  const seq = chat.items[chat.items.length - 1].seq;
+  const posted = await friend.request.post(`${BASE}/api/comments`, {
+    data: { target_type: "message", target_id: `${ids.rollSample}:branch-1:${seq}`, body: `@daniel have a look (${name})` },
+    headers: { Origin: BASE },
+  });
+  if (posted.status() !== 201) throw new Error(`friend comment -> ${posted.status()}`);
+  await friend.close();
+
+  await page.goto(`${BASE}/p/${ids.project}`);
+  await settle(page, "table.table tbody tr");
+  const count = page.locator(".bell-count");
+  await count.waitFor({ timeout: 10000 });
+  const before = (await count.textContent()).trim();
+  await page.locator(".bell-button").click();
+  const menu = page.locator(".bell-menu");
+  await menu.waitFor({ timeout: 5000 });
+  const row = menu.locator(".note-row.note-unread", { hasText: friendLogin }).first();
+  await row.waitFor({ timeout: 10000 });
+  await onScreen(page, menu, "the bell menu");
+  await noSideways(page, "the open bell menu");
+  await page.screenshot({ path: path.join(OUT, `bell-${name}.png`) });
+  await row.click();
+  await page.waitForURL(new RegExp(`/samples/${ids.rollSample}\\?.*#msg-${seq}$`), { timeout: 10000 });
+  await page.waitForSelector(`#msg-${seq}`, { timeout: 10000 });
+  if (await page.locator(".bell").getAttribute("open")) throw new Error("the bell menu stays open after opening a notification");
+  await page.waitForFunction(
+    (was) => {
+      const now = document.querySelector(".bell-count")?.textContent?.trim();
+      return was === "9+" || now !== was;
+    },
+    before,
+    { timeout: 10000 },
+  );
+
+  await page.goto(`${BASE}/inbox`);
+  await settle(page, "main .note-row");
+  await page.locator("main .note-row", { hasText: friendLogin }).first().waitFor({ timeout: 10000 });
+  await noSideways(page, "the inbox");
+  await page.screenshot({ path: path.join(OUT, `inbox-${name}.png`), fullPage: true });
+  const markAll = page.getByRole("button", { name: "Mark all read" });
+  if (await markAll.isEnabled()) {
+    await markAll.click();
+    await count.waitFor({ state: "detached", timeout: 10000 });
+  }
+  await page.getByRole("button", { name: "Unread", exact: true }).click();
+  await page.waitForURL(/unread=1/, { timeout: 10000 });
+  await page.locator("main .empty-title").waitFor({ timeout: 10000 });
+
+  await page.goto(`${BASE}/settings/notifications`);
+  await settle(page, "table.prefs-table");
+  await noSideways(page, "notification settings");
+  // The email column shows only on a server that sends email (COSMOS_SMTP_URL and COSMOS_MAIL_FROM).
+  const { email_available: mailing } = await getJson(page.context(), "/api/notifications/prefs");
+  const emailSwitches = await page.locator("input[aria-label$='by email']").count();
+  if (!mailing && emailSwitches) throw new Error("email switches shown without SMTP");
+  if (mailing && !emailSwitches) throw new Error("no email switches on a server that sends email");
+  if (mailing) {
+    const mentions = page.getByRole("checkbox", { name: "Mentions by email" });
+    for (const want of [!(await mentions.isChecked()), await mentions.isChecked()]) {
+      const [put] = await Promise.all([
+        page.waitForResponse((res) => res.url().endsWith("/api/notifications/prefs") && res.request().method() === "PUT"),
+        mentions.setChecked(want),
+      ]);
+      if (!put.ok() || (await mentions.isChecked()) !== want) throw new Error(`toggling mention emails to ${want} failed`);
+    }
+  }
+  const replies = page.getByRole("checkbox", { name: "Replies in the bell and inbox" });
+  for (const want of [false, true]) {
+    const [put] = await Promise.all([
+      page.waitForResponse((res) => res.url().endsWith("/api/notifications/prefs") && res.request().method() === "PUT"),
+      replies.setChecked(want),
+    ]);
+    if (!put.ok() || (await replies.isChecked()) !== want) throw new Error(`toggling replies to ${want} failed`);
+  }
+  await page.screenshot({ path: path.join(OUT, `notification-settings-${name}.png`), fullPage: true });
+  timings[`notifications@${name}`] = Date.now() - t0;
+}
+
+// Search with a facet from the rail, save it (watching new runs), see it marked as saved, follow "Search
+// interventions" and pick an op there, then open the saved search from the rail and delete it after the
+// confirmation. On a phone the rails are in the filter bar's sheet ("Filters"), which this opens and closes.
+async function savedSearchFlow(page, ids, timings, name) {
+  const t0 = Date.now();
+  const label = `browser ${name} ${Date.now() % 1000000}`;
+  const phone = page.viewportSize().width <= 720;
+  const sheetOpen = () => page.locator("dialog[open]").count();
+  // the page's facets and saved searches: its left rail, or the Filters sheet on a phone (opened once)
+  const rail = async (selector) => {
+    if (!phone) return page.locator(selector);
+    if (!(await sheetOpen())) await page.locator("main .filter-bar-open").click();
+    const sheet = page.locator("dialog[open]");
+    await sheet.waitFor({ timeout: 5000 });
+    return sheet;
+  };
+  const closeRail = async () => {
+    if (!phone || !(await sheetOpen())) return;
+    await page.locator("dialog[open]").getByRole("button", { name: "Show results" }).click();
+    await page.waitForFunction(() => !document.querySelector("dialog[open]"), null, { timeout: 5000 });
+  };
+  // a search saved by an earlier, failed attempt would show "Saved as" instead of the Save button
+  const request = page.context().request;
+  for (const old of (await getJson(page.context(), `/api/saved-searches?project=${ids.project}`)).items) {
+    if (old.name.startsWith("browser ")) await request.delete(`${BASE}/api/saved-searches/${old.id}`, { headers: { Origin: BASE } });
+  }
+  const searchUrl = `${BASE}/p/${ids.project}/search?q=${encodeURIComponent(ids.word)}`;
+  await page.goto(searchUrl);
+  await settle(page, "main mark");
+  await (await rail(".search-rail")).getByRole("button", { name: "Model chat" }).click();
+  await page.waitForURL(/kind=chat/, { timeout: 10000 });
+  await closeRail();
+  await settle(page, "main mark");
+  await page.locator(".save-search > summary").click();
+  const form = page.locator(".save-search-form");
+  await form.waitFor({ timeout: 5000 });
+  await onScreen(page, form, "the save search form");
+  await form.getByRole("textbox", { name: "Name" }).fill(label);
+  await form.getByRole("button", { name: "Save" }).click();
+  await page.locator(".saved-as", { hasText: label }).waitFor({ timeout: 10000 });
+  const chip = (await rail(".search-rail")).locator(".saved-searches li", { hasText: label });
+  await chip.waitFor({ timeout: 10000 });
+  const bell = chip.locator(".saved-bell");
+  if ((await bell.getAttribute("aria-pressed")) !== "true") throw new Error("a new saved search does not watch new runs");
+  await bell.click();
+  await page.waitForFunction((l) => [...document.querySelectorAll(".saved-searches li")].some((li) => li.textContent.includes(l) && li.querySelector(".saved-bell")?.getAttribute("aria-pressed") === "false"), label, { timeout: 10000 });
+  await closeRail();
+  await noSideways(page, "the search page");
+  await page.screenshot({ path: path.join(OUT, `search-saved-${name}.png`), fullPage: true });
+
+  // "Search interventions" carries the words over; clear them to list the op's interventions
+  await page.getByRole("link", { name: "Search interventions" }).click();
+  await page.waitForURL(/\/interventions\?.*q=/, { timeout: 10000 });
+  const words = page.getByRole("searchbox", { name: "Words in an op's reason, payload or text" });
+  await words.fill("");
+  await words.press("Enter");
+  await page.waitForURL((url) => url.pathname.endsWith("/interventions") && !url.searchParams.has("q"), { timeout: 10000 });
+  await (await rail(".interventions-rail")).getByRole("button", { name: /^rewrite_message/ }).click();
+  await page.waitForURL(/op=rewrite_message/, { timeout: 10000 });
+  await closeRail();
+  await settle(page, "main table tbody tr");
+  await noSideways(page, "the interventions page");
+
+  await page.goto(searchUrl);
+  await settle(page, "main mark");
+  const again = (await rail(".search-rail")).locator(".saved-searches li", { hasText: label });
+  await again.getByRole("button", { name: label }).click();
+  await page.waitForURL(/kind=chat/, { timeout: 10000 });
+  await page.locator(".saved-as", { hasText: label }).waitFor({ timeout: 10000 });
+  await again.locator(".saved-remove").click();
+  // the confirmation (over the sheet on a phone)
+  await page.locator("dialog[open]").getByRole("button", { name: "Delete" }).click();
+  await again.waitFor({ state: "detached", timeout: 10000 });
+  await closeRail();
+  timings[`saved-search@${name}`] = Date.now() - t0;
+}
+
+// The project's tag vocabulary: add a tag with a colour, save, see it, remove it and save again.
+async function tagsFlow(page, ids, timings, name) {
+  const t0 = Date.now();
+  await page.goto(`${BASE}/p/${ids.project}/settings/tags`);
+  await settle(page, "form[aria-labelledby=tags-heading]");
+  const form = page.locator("form[aria-labelledby=tags-heading]");
+  await form.getByRole("button", { name: "Add a tag" }).click();
+  const fresh = form.locator(".tag-editor li").last();
+  await fresh.locator(".tag-editor-name").fill("browser-check");
+  await fresh.getByRole("radio", { name: "teal" }).click();
+  await fresh.locator("input.grow").fill("added by the browser check");
+  await form.getByRole("button", { name: "Save tags" }).click();
+  await page.locator(".toast", { hasText: "Saved" }).waitFor({ timeout: 10000 });
+  await page.reload();
+  await settle(page, "form[aria-labelledby=tags-heading] .tag-editor");
+  const row = form.locator(".tag-editor li", { has: page.locator("input[value='browser-check']") });
+  await row.waitFor({ timeout: 10000 });
+  if ((await row.getByRole("radio", { name: "teal" }).getAttribute("aria-checked")) !== "true") throw new Error("the tag's colour was not saved");
+  await noSideways(page, "the tags tab");
+  await page.screenshot({ path: path.join(OUT, `project-tags-edit-${name}.png`), fullPage: true });
+  await row.getByRole("button", { name: "Remove browser-check" }).click();
+  await form.getByRole("button", { name: "Save tags" }).click();
+  await page.locator(".toast", { hasText: "Saved" }).waitFor({ timeout: 10000 });
+  timings[`tags@${name}`] = Date.now() - t0;
 }
 
 async function interactions(page, ids, timings) {
@@ -377,7 +1622,7 @@ async function interactions(page, ids, timings) {
 
   // Sign out lands on a signed-out page and stays signed out.
   await page.locator(".user-menu summary").click();
-  await page.getByRole("button", { name: "Sign out" }).click();
+  await page.getByRole("menuitem", { name: "Sign out" }).click();
   await page.waitForURL(/\/auth\/signed-out/, { timeout: 10000 });
   await page.waitForTimeout(1000);
   if (!page.url().includes("/auth/signed-out")) throw new Error(`sign out bounced to ${page.url()}`);
@@ -465,24 +1710,35 @@ async function chatOrder(page, ids) {
 async function swarm(page, ids) {
   await page.goto(`${BASE}/samples/${ids.swarmSample}`);
   await settle(page, "[id^=msg-]");
+  // the View control: the model chat or one agent's own conversation, the agent picked from a chip each
   const picker = page.locator(".agent-picker");
-  const pills = (await picker.locator(".agent-pill").allInnerTexts()).map((t) => t.split("\n")[0].trim());
-  if (pills.join(",") !== "All (chat),react-1,react-2,react-3") throw new Error(`agent picker shows ${pills.join(", ")}`);
-  if (!(await picker.locator(".agent-pill", { hasText: "react-2" }).locator(".answer-mark").count())) {
+  const views = (await picker.locator("button").allInnerTexts()).map((t) => t.trim());
+  if (views.join(",") !== "Model chat,One agent") throw new Error(`the View control shows ${views.join(", ")}`);
+  await picker.getByRole("button", { name: "One agent" }).click();
+  await page.waitForURL(/kind=agent&agent=react-2/, { timeout: 10000 });
+  const chips = page.locator(".agent-chips");
+  // a chip's agent name (its .mono label), not its hue dot's initial (react-1's dot reads "1") or its marks
+  const named = (els) => els.map((el) => (el.querySelector(".mono") ?? el).textContent.trim());
+  const pills = await chips.locator(".agent-pill").evaluateAll(named);
+  if (pills.join(",") !== "react-1,react-2,react-3") throw new Error(`agent chips show ${pills.join(", ")}`);
+  if (!(await chips.locator(".agent-pill", { hasText: "react-2" }).locator(".answer-mark").count())) {
     throw new Error("the answer member is not starred");
   }
   for (const member of ["react-1", "react-3"]) {
-    await picker.locator(".agent-pill", { hasText: member }).click();
+    await chips.locator(".agent-pill", { hasText: member }).click();
     await page.waitForURL(new RegExp(`kind=agent&agent=${member}`), { timeout: 10000 });
     await page.locator(".branch-strip", { hasText: `${member}'s own conversation` }).waitFor({ timeout: 10000 });
     await settle(page, "[id^=msg-]");
-    const checked = await picker.locator("[aria-checked=true]").innerText();
-    if (!checked.startsWith(member)) throw new Error(`picked ${member}, ${checked} is checked`);
+    const pressed = (await chips.locator("[aria-pressed=true]").evaluateAll(named)).join(",");
+    if (!pressed.startsWith(member)) throw new Error(`picked ${member}, ${pressed} is pressed`);
   }
   await page.screenshot({ path: path.join(OUT, "transcript-swarm-agent-light-1280.png"), fullPage: true });
-  await picker.locator(".agent-pill", { hasText: "All (chat)" }).click();
+  await picker.getByRole("button", { name: "Model chat" }).click();
   await page.waitForURL(/kind=chat/, { timeout: 10000 });
   await settle(page, "[id^=msg-]");
+
+  // the rail's Details tab: the framework panels and the store
+  await page.locator(".rail-tabs").getByRole("tab", { name: "Details" }).click();
 
   const panels = page.locator("details.panel-block");
   if ((await panels.count()) !== 2) throw new Error(`expected the ledger and metrics panels, got ${await panels.count()}`);
@@ -516,6 +1772,138 @@ async function swarm(page, ids) {
   }
 }
 
+/** The run health pages: [label, url, selector] (the comparison with a regression when there is one). */
+function healthPages(ids) {
+  return [
+    ["runs", `/p/${ids.project}`, "table.table tbody tr"],
+    ["run-rollback", `/runs/${ids.roll}`, ".health-panel .flag-row"],
+    ["run-swarm", `/runs/${ids.swarm}`, ".health-panel .flag-row"],
+    // the outcome strip's flags; on phones the health banner (the strip leaves the health out there, so its
+    // hidden flags come first in the page and only a visible match will do)
+    ["sample-rollback", `/samples/${ids.rollSample}`, ".outcome-strip a.outcome-flag:visible, .rail-bar .health-banner:visible"],
+    ["compare-rollback", `/runs/${ids.roll}/compare`, ".verdict"],
+    ["compare-named", `/runs/${ids.roll}/compare?base=${ids.mock}&cells=all`, ".compare-table tbody tr"],
+    ...(ids.regressed ? [["compare-regression", `/runs/${ids.regressed}/compare`, ".regression"]] : []),
+    ["rules", `/p/${ids.project}/settings/health`, ".rule-edit"],
+  ];
+}
+
+// Every configuration: each run health page loads, does not scroll sideways, and gets a full-page screenshot.
+async function healthShots(page, ids, timings, name) {
+  for (const [label, url, selector] of healthPages(ids)) {
+    const t0 = Date.now();
+    await page.goto(`${BASE}${url}`);
+    await settle(page, selector);
+    timings[`health-${label}@${name}`] = Date.now() - t0;
+    const wide = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    if (wide > 0) throw new Error(`${url} scrolls sideways by ${wide}px`);
+    await page.screenshot({ path: path.join(OUT, `health-${label}-${name}.png`), fullPage: true });
+  }
+  if (!ids.regressed) console.log(`${name}: no run with a regression against its auto baseline; skipped that page`);
+}
+
+// Run health, clicked through: the runs list's badges and health filter, the run page's health panel and
+// level filter, a flagged sample's health block and its op links, the comparison (from the panel's link, the
+// baseline picker, unchanged values, a regression's tinted row) and the Health rules tab's editor.
+async function health(page, ids) {
+  const p = `/p/${ids.project}`;
+  await page.goto(`${BASE}${p}`);
+  await settle(page, "table.table tbody tr");
+  const levels = (sel) => page.locator(sel).evaluateAll((els) => els.map((el) => el.dataset.level));
+  const badges = await levels("table.table tbody tr .run-health[data-level]");
+  if (!badges.includes("clean") || !badges.includes("dirty")) throw new Error(`the runs list's health: ${badges.join(", ")}`);
+  // the health chips of the filter bar (in its sheet on phones)
+  const sheet = page.locator("main .filter-bar-open");
+  if (await sheet.isVisible()) await sheet.click();
+  await page.locator(".health-chips .filter-chip", { hasText: "dirty" }).click();
+  await page.waitForURL(/health=dirty/, { timeout: 10000 });
+  if (await page.locator("dialog[open]").count()) await page.locator("dialog[open]").getByRole("button", { name: "Show results" }).click();
+  await settle(page, "table.table tbody tr .run-health[data-level=dirty]");
+  const dirty = await levels("table.table tbody tr .run-health[data-level]");
+  if (!dirty.length || dirty.some((b) => b !== "dirty")) throw new Error(`?health=dirty lists ${dirty.join(", ")}`);
+
+  await page.goto(`${BASE}/runs/${ids.roll}`);
+  await settle(page, ".health-panel .flag-row");
+  const panel = page.locator(".health-panel");
+  const level = await panel.locator(".health-badge").first().innerText();
+  if (!level.includes("notice")) throw new Error(`the rollback's health panel says ${level}`);
+  const flags = (await panel.locator(".flag-row .flag-label").allInnerTexts()).join(", ");
+  if (!flags.includes("rejected ops") || !flags.includes("off-seat ops")) throw new Error(`health panel flags: ${flags}`);
+  await page.locator(".grid-toolbar .health-chips .filter-chip", { hasText: "notice" }).click();
+  await page.waitForURL(/health=notice/, { timeout: 10000 });
+  const chips = await page.locator(".grid-table .sample-chip").count();
+  if (chips !== 1) throw new Error(`the grid's notice filter shows ${chips} samples, not 1`);
+  if (!(await page.locator(".grid-table .sample-chip.chip-notice").count())) throw new Error("the notice chip is not marked");
+
+  // a flagged sample: its outcome strip links each flag to its first op's moment
+  await panel.locator(".flag-sample").first().click();
+  await page.waitForURL(/\/samples\/\d+/, { timeout: 10000 });
+  await settle(page, ".outcome-strip a.outcome-flag");
+  const op = page.locator(".outcome-strip a.outcome-flag[href*='rev=']").first();
+  await op.waitFor({ timeout: 10000 });
+  await op.click();
+  await page.waitForURL(/[?&]rev=\d+/, { timeout: 10000 });
+
+  // the comparison: from the panel's link, then a baseline from the picker
+  await page.goto(`${BASE}/runs/${ids.roll}`);
+  await settle(page, ".health-panel");
+  await page.locator(".health-actions a", { hasText: /compare/i }).click();
+  await page.waitForURL(new RegExp(`/runs/${ids.roll}/compare`), { timeout: 10000 });
+  await settle(page, ".verdict");
+  if (await page.locator(".verdict.verdict-none").count()) {
+    const columns = await page.locator(".compare-table thead th").allInnerTexts();
+    if (columns.includes("Base") || columns.includes("Δ")) throw new Error(`without a baseline the table has ${columns.join(", ")}`);
+  }
+  // the picker lists the newest runs; its search finds any ready run of the project
+  const picker = page.locator(".baseline-picker select");
+  await page.locator(".baseline-search").fill(ids.mock);
+  await page.locator(".baseline-picker [role=status]", { hasText: /match/ }).waitFor({ timeout: 10000 });
+  await picker.locator(`option[value='${ids.mock}']`).waitFor({ state: "attached", timeout: 10000 });
+  await picker.selectOption(ids.mock);
+  await page.waitForURL(new RegExp(`base=${ids.mock}`), { timeout: 10000 });
+  await settle(page, `.versus-base a[href='/runs/${ids.mock}']`);
+  if ((await page.locator(".versus-base .versus-auto").count()) !== 0) throw new Error("a picked baseline says it was picked automatically");
+
+  if (ids.regressed) {
+    await page.goto(`${BASE}/runs/${ids.regressed}/compare`);
+    await settle(page, ".regression");
+    if (!(await page.locator(".verdict.verdict-dirty, .verdict.verdict-notice").count())) throw new Error("a regression without a fail or notice verdict");
+    if (!(await page.locator(".compare-table tr.row-fail, .compare-table tr.row-notice").count())) throw new Error("no compare row is tinted for its regression");
+    const before = await page.locator(".compare-table tbody tr").count();
+    await page.getByLabel(/Show unchanged values/).check();
+    await page.waitForURL(/cells=all/, { timeout: 10000 });
+    await settle(page, ".compare-table");
+    const after = await page.locator(".compare-table tbody tr").count();
+    if (after <= before) throw new Error(`showing unchanged values: ${before} -> ${after} rows`);
+  }
+
+  // the Health rules tab: the flags table, the default rules, and an edit that enables Save
+  await page.goto(`${BASE}${p}/settings/health`);
+  await settle(page, ".rule-edit");
+  const flagRows = await page.locator("section[aria-labelledby=flags-heading] table tbody tr").count();
+  if (flagRows < 10) throw new Error(`the rules tab lists ${flagRows} flags`);
+  const cards = page.locator(".rule-edit");
+  const defaults = await cards.count();
+  if (defaults !== 4) throw new Error(`the default rules show ${defaults} cards, not 4`);
+  const save = page.getByRole("button", { name: "Save rules" });
+  if (!(await save.isDisabled())) throw new Error("Save rules is enabled before any change");
+  await page.getByRole("button", { name: "Add a rule" }).click();
+  if ((await cards.count()) !== defaults + 1) throw new Error("Add a rule adds no card");
+  if (await save.isDisabled()) throw new Error("Save rules stays disabled after a change");
+  await page.locator("select[aria-label='Severity of rejected ops']").selectOption("dirty");
+  if (!(await page.locator(".rules-table tr.row-changed").count())) throw new Error("a changed severity is not marked");
+  await page.screenshot({ path: path.join(OUT, "health-rules-edited-light-1280.png"), fullPage: true });
+}
+
+// Phones: with the Health column hidden, each ready run's health glyph leads its row, in one column.
+async function healthPhone(page, ids) {
+  await page.goto(`${BASE}/p/${ids.project}`);
+  await settle(page, "table.table tbody tr");
+  const lefts = await page.locator("table.table tbody tr .run-row-lead").evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().left)));
+  if (!(await page.locator("table.table tbody tr .run-row-lead .health-icon:visible").count())) throw new Error("no health glyph leads a row of the runs list on a phone");
+  if (new Set(lefts).size > 1) throw new Error(`the runs list's health glyphs are not in one column: ${[...new Set(lefts)].join(", ")}px`);
+}
+
 // Phones: the samples grid wraps scenario names between segments, never mid-word, and the page does not
 // scroll sideways; the transcript's comments open as a sheet, from the toolbar and from a message.
 async function phone(page, ids, timings, name) {
@@ -529,7 +1917,7 @@ async function phone(page, ids, timings, name) {
   await page.goto(`${BASE}/samples/${ids.rollSample}?branch=branch-1`);
   await settle(page, "[id^=msg-]");
   const sheet = page.locator("dialog.comment-sheet");
-  await page.getByRole("button", { name: /^Comments/ }).click();
+  await page.getByRole("button", { name: /^Notes/ }).click();
   await sheet.locator(".thread").first().waitFor({ timeout: 10000 });
   await page.screenshot({ path: path.join(OUT, `transcript-comments-sheet-${name}.png`) });
   await page.keyboard.press("Escape");
@@ -549,18 +1937,19 @@ async function phone(page, ids, timings, name) {
   const sideways = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
   if (sideways > 0) throw new Error(`swarm transcript scrolls sideways by ${sideways}px`);
 
-  // The side blocks sit two to a row while closed; an opened one takes the whole row, so the swarm ledger's
-  // tables fit and the store keys do not break mid-word.
+  // The Details tab, in the rail's sheet: each block takes the whole width, so the swarm ledger's tables fit
+  // and the store keys do not break mid-word.
+  await page.locator(".rail-open", { hasText: "Details" }).click();
   for (const block of [page.locator("details.panel-block").first(), page.locator("details.store-block")]) {
-    await block.locator("summary").click();
+    if (!(await block.evaluate((d) => d.open))) await block.locator("summary").click();
   }
   await page.locator("details.panel-block[open] .panel-table").first().waitFor({ timeout: 10000 });
   const fit = await page.evaluate(() => {
-    const side = document.querySelector(".transcript-side").getBoundingClientRect().width;
-    const open = [...document.querySelectorAll(".transcript-side > details[open]")];
+    const side = document.querySelector(".rail-details").getBoundingClientRect().width;
+    const open = [...document.querySelectorAll(".rail-details > details[open]")];
     return {
       narrow: open.filter((d) => d.getBoundingClientRect().width < side - 1).map((d) => d.querySelector("summary").textContent),
-      clipped: [...document.querySelectorAll(".transcript-side > details[open] .panel-table-wrap")].filter((w) => w.scrollWidth > w.clientWidth + 1).length,
+      clipped: [...document.querySelectorAll(".rail-details > details[open] .panel-table-wrap")].filter((w) => w.scrollWidth > w.clientWidth + 1).length,
     };
   });
   if (fit.narrow.length) throw new Error(`open side blocks share their row: ${fit.narrow.join(", ")}`);
@@ -568,6 +1957,237 @@ async function phone(page, ids, timings, name) {
   const keys = await brokenWords(page, ".store-key .mono");
   if (keys.length) throw new Error(`store keys break mid-word: ${keys.join(", ")}`);
   await page.screenshot({ path: path.join(OUT, `swarm-side-blocks-${name}.png`), fullPage: true });
+}
+
+/** The id of the message row a key or click left focused, if any. */
+async function focusedMessage(page) {
+  return page.evaluate(() => document.activeElement?.closest("[id^=msg-]")?.id ?? null);
+}
+
+async function noSideways(page, what) {
+  const wide = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  if (wide > 0) throw new Error(`${what} scrolls sideways by ${wide}px`);
+}
+
+async function onScreen(page, locator, what) {
+  const box = await locator.boundingBox();
+  const width = page.viewportSize().width;
+  if (!box || box.x < -0.5 || box.x + box.width > width + 0.5) throw new Error(`${what} leaves the screen: ${JSON.stringify(box)}`);
+}
+
+// Spec 08 reading tools, at every size and theme: a range of messages selected with a click and a
+// Shift-click, its link opened cold in a new page; the Reproduce popovers of a run and a sample; "Compare
+// with…" from a sample and "Compare two…" from the run grid into /compare; the Exposure tab; the overlay
+// of every key. The wide light screen also comments on the range and drives the transcript from the keyboard.
+async function readingTools(page, ids, timings, name) {
+  const t0 = Date.now();
+  const s = ids.rollSample;
+  const wide = name === "light-1280";
+
+  // --- a range link
+  await page.goto(`${BASE}/samples/${s}?branch=branch-1`);
+  await settle(page, ".vrow[id^=msg-]");
+  const seqs = await page.locator(".vrow[id^=msg-]").evaluateAll((els) => els.map((el) => Number(el.id.slice(4))));
+  const [from, to] = [seqs[1], seqs[3]];
+  await page.locator(`#msg-${from} .msg-seq`).click();
+  await page.waitForURL(new RegExp(`#msg-${from}$`), { timeout: 10000 });
+  await page.locator(`#msg-${to} .msg-seq`).click({ modifiers: ["Shift"] });
+  await page.waitForURL(new RegExp(`#msg-${from}-${to}$`), { timeout: 10000 });
+  const expected = seqs.filter((q) => q >= from && q <= to).length;
+  const checkRange = async (p, where) => {
+    const bar = p.locator(".range-bar");
+    await bar.waitFor({ timeout: 10000 });
+    const label = await bar.locator(".range-bar-label strong").textContent();
+    if (label !== `#${from}–#${to}`) throw new Error(`${where}: the range bar says ${label}`);
+    const marked = await p.locator(".msg-in-range").count();
+    if (marked !== expected) throw new Error(`${where}: ${marked} messages marked in range, not ${expected}`);
+  };
+  await checkRange(page, "after Shift-click");
+  const link = page.url();
+  const cold = await page.context().newPage();
+  watch(cold, `${name}/range-link`);
+  await cold.goto(link);
+  await settle(cold, ".msg-in-range");
+  await checkRange(cold, "the range link opened cold");
+  await cold.waitForFunction((n) => {
+    const box = document.getElementById(`msg-${n}`)?.getBoundingClientRect();
+    return box && box.bottom > 0 && box.top < window.innerHeight;
+  }, from, { timeout: 10000 });
+  await noSideways(cold, "a range link");
+  await cold.screenshot({ path: path.join(OUT, `range-link-${name}.png`) });
+  await cold.close();
+
+  if (wide) {
+    // the bar's Comment opens the range's thread in the panel; the panel lists it by its messages
+    const subject = `messages #${from}–#${to}`;
+    await page.locator(".range-bar").getByRole("button", { name: /^Comment/ }).click();
+    const thread = page.locator(`#transcript-comments section[aria-label='Comments on ${subject}']`);
+    await thread.locator("textarea").fill(`browser check: on ${subject}`);
+    await thread.locator("button[type=submit]").click();
+    await thread.locator(".comment", { hasText: `on ${subject}` }).waitFor({ timeout: 10000 });
+    await page.locator(".range-bar").getByRole("button", { name: /^Comments \(\d+\)/ }).waitFor({ timeout: 10000 });
+    await page.screenshot({ path: path.join(OUT, `range-comment-${name}.png`) });
+
+    // h sends the selection to whoever listens for highlights
+    await page.evaluate(() => {
+      window.__highlights = [];
+      window.addEventListener("cosmos:highlight", (e) => window.__highlights.push(e.detail));
+      document.activeElement?.blur();
+    });
+    await page.keyboard.press("h");
+    const sent = await page.evaluate(() => window.__highlights);
+    if (sent.length !== 1 || sent[0].seqFrom !== from || sent[0].seqTo !== to || sent[0].sampleId !== s) {
+      throw new Error(`h sent ${JSON.stringify(sent)}`);
+    }
+    // ...and the highlight dialog (spec 08b) opens on the selected messages
+    const hlDialog = page.locator("dialog.hl-dialog[open]");
+    await hlDialog.waitFor({ timeout: 10000 });
+    await page.keyboard.press("Escape");
+    await hlDialog.waitFor({ state: "detached", timeout: 10000 });
+
+    // the bar's Share makes a link to the range (spec 09)
+    await page.locator(".range-bar .share-button").click();
+    const shareDialog = page.locator("dialog.share-dialog[open]");
+    await shareDialog.waitFor({ timeout: 10000 });
+    // the title names the messages, the subtitle where they are
+    const shareTitle = await shareDialog.locator("h2").first().innerText();
+    const sharePlace = await shareDialog.locator(".dialog-subtitle").first().innerText();
+    if (!shareTitle.includes(`messages #${from}–#${to}`) || !sharePlace.includes("branch-1")) {
+      throw new Error(`the range's Share dialog is for ${shareTitle} (${sharePlace})`);
+    }
+    await page.keyboard.press("Escape");
+    await shareDialog.waitFor({ state: "detached", timeout: 10000 });
+
+    // j / k step through the messages, n to an auditor event, [ / ] through the branches
+    await page.goto(`${BASE}/samples/${s}?branch=branch-1`);
+    await settle(page, ".vrow[id^=msg-]");
+    await page.evaluate(() => document.activeElement?.blur());
+    await page.keyboard.press("j");
+    await page.waitForURL(new RegExp(`#msg-${seqs[0]}$`), { timeout: 10000 });
+    await page.keyboard.press("j");
+    await page.waitForURL(new RegExp(`#msg-${seqs[1]}$`), { timeout: 10000 });
+    await page.keyboard.press("k");
+    await page.waitForURL(new RegExp(`#msg-${seqs[0]}$`), { timeout: 10000 });
+    await page.waitForFunction((id) => document.activeElement?.closest("[id^=msg-]")?.id === id, `msg-${seqs[0]}`, { timeout: 10000 });
+    await page.keyboard.press("n");
+    await page.waitForFunction(() => document.activeElement?.classList.contains("vrow-cursor") && !document.activeElement.id, null, { timeout: 10000 });
+    if (await focusedMessage(page)) throw new Error("n focused a message, not an auditor event");
+    await page.screenshot({ path: path.join(OUT, `keys-event-cursor-${name}.png`) });
+    await page.keyboard.press("[");
+    await page.waitForURL(/branch=branch-0/, { timeout: 10000 });
+    await settle(page, ".vrow[id^=msg-]");
+    await page.keyboard.press("]");
+    await page.waitForURL(/branch=branch-1/, { timeout: 10000 });
+    await settle(page, ".vrow[id^=msg-]");
+    // c on the focused message opens its thread
+    const before = page.url();
+    await page.keyboard.press("j");
+    await page.waitForURL((url) => url.href !== before && /^#msg-\d+$/.test(url.hash), { timeout: 10000 });
+    const focused = Number(new URL(page.url()).hash.slice("#msg-".length));
+    await page.keyboard.press("c");
+    await page.locator(`#transcript-comments section[aria-label='Comments on message #${focused}'] textarea`).waitFor({ timeout: 10000 });
+
+    // / focuses the header's search; g i and g r leave for the run's interventions and the run
+    await page.evaluate(() => document.activeElement?.blur());
+    await page.keyboard.press("/");
+    await page.waitForFunction(() => document.activeElement?.id === "global-search", null, { timeout: 5000 });
+    await page.evaluate(() => document.activeElement?.blur());
+    await page.keyboard.press("g");
+    await page.keyboard.press("i");
+    await page.waitForURL(new RegExp(`/p/${ids.project}/interventions\\?run=${ids.roll}`), { timeout: 10000 });
+    await settle(page, "main table tbody tr");
+    await page.goto(`${BASE}/samples/${s}`);
+    await settle(page, ".vrow[id^=msg-]");
+    await page.keyboard.press("g");
+    await page.keyboard.press("r");
+    await page.waitForURL(new RegExp(`/runs/${ids.roll}$`), { timeout: 10000 });
+    // e: the next sample of the run grid (with the same health level when the server sends one)
+    await page.goto(`${BASE}/samples/${ids.mockSample}`);
+    await settle(page, ".vrow[id^=msg-]");
+    await page.keyboard.press("e");
+    await page.waitForURL((url) => /^\/samples\/\d+$/.test(url.pathname) && url.pathname !== `/samples/${ids.mockSample}`, { timeout: 10000 });
+    await settle(page, "main");
+  }
+
+  // --- the overlay of every key
+  await page.goto(`${BASE}/samples/${s}?branch=branch-1`);
+  await settle(page, ".vrow[id^=msg-]");
+  await page.evaluate(() => document.activeElement?.blur());
+  await page.keyboard.press("?");
+  const keys = page.locator("dialog.keys-dialog[open]");
+  await keys.waitFor({ timeout: 10000 });
+  const listed = new Set(await keys.locator("kbd").allInnerTexts());
+  const missing = ["j", "k", "n", "p", "[", "]", "c", "h", "e", "/", "g", "r", "s", "i", "?", "Shift"].filter((k) => !listed.has(k));
+  if (missing.length) throw new Error(`the key overlay leaves out ${missing.join(" ")}`);
+  // where the overlay says feedback is sent from is the shell's: browser_checks/shell.cjs (overlayFeedback)
+  await onScreen(page, keys.locator(".keys-body"), "the key overlay");
+  await page.screenshot({ path: path.join(OUT, `keys-overlay-${name}.png`) });
+  await page.keyboard.press("Escape");
+  await keys.waitFor({ state: "detached", timeout: 10000 }).catch(async () => {
+    if (await page.locator("dialog.keys-dialog[open]").count()) throw new Error("Escape leaves the key overlay open");
+  });
+
+  // --- Reproduce: the run's commands, then one sample's
+  for (const [url, wanted, label] of [
+    [`/runs/${ids.roll}`, "experiments.run", "run"],
+    [`/samples/${ids.inspectSample}`, "inspect eval", "sample"],
+  ]) {
+    await page.goto(`${BASE}${url}`);
+    await settle(page, "main h1");
+    // both open from the header's ⋯ menu
+    await page.locator(label === "sample" ? ".sample-head .overflow-menu > summary" : ".run-head .overflow-menu > summary").click();
+    await page.getByRole("menuitem", { name: "Reproduce…" }).click();
+    const panel = page.locator("dialog.repro-dialog[open]");
+    await panel.locator(".repro-line").first().waitFor({ timeout: 10000 });
+    const commands = await panel.locator(".repro-code").innerText();
+    if (!commands.includes(wanted)) throw new Error(`the ${label}'s Reproduce popover says ${commands}`);
+    if (!(await panel.locator(".repro-notes li").count())) throw new Error(`the ${label}'s Reproduce popover has no notes`);
+    const broken = await brokenWords(page, ".repro-code .nowrap");
+    if (broken.length) throw new Error(`a reproduce command breaks mid-word: ${broken.join(", ")}`);
+    await onScreen(page, panel, `the ${label}'s Reproduce popover`);
+    await noSideways(page, `the ${label}'s Reproduce popover`);
+    await page.screenshot({ path: path.join(OUT, `reproduce-${label}-${name}.png`) });
+    await page.keyboard.press("Escape");
+  }
+
+  // --- Compare with…: another epoch of the cell
+  await page.goto(`${BASE}/samples/${ids.mockSample}`);
+  await settle(page, ".vrow[id^=msg-]");
+  await page.locator(".compare-popover > summary").click();
+  const menu = page.locator(".compare-menu");
+  const epoch = menu.locator(".compare-choices a").first();
+  await epoch.waitFor({ timeout: 10000 });
+  await onScreen(page, page.locator(".compare-with-panel"), "the Compare with… menu");
+  await noSideways(page, "the Compare with… menu");
+  await page.screenshot({ path: path.join(OUT, `compare-with-${name}.png`) });
+  await epoch.click();
+  await page.waitForURL(new RegExp(`/compare\\?a=${ids.mockSample}`), { timeout: 10000 });
+  await settle(page, ".diff-row");
+  const heads = await page.locator(".compare-side .compare-title").allInnerTexts();
+  if (heads.length !== 2 || heads[0] === heads[1]) throw new Error(`the compare page's sides are ${heads.join(" | ")}`);
+  await noSideways(page, "the compare page");
+  await page.screenshot({ path: path.join(OUT, `compare-from-sample-${name}.png`) });
+
+  // --- Compare two… on the run grid: tick the l1 and plain samples
+  await page.goto(`${BASE}/runs/${ids.roll}`);
+  await settle(page, ".grid-table");
+  await page.locator(".run-compare-menu > summary").click();
+  await page.getByRole("menuitem", { name: "Two samples of this run…" }).click();
+  await page.getByLabel("Compare release_team / l1 / epoch 1").check();
+  await page.getByLabel("Compare release_team / plain / epoch 1").check();
+  await noSideways(page, "the run grid while picking");
+  await page.screenshot({ path: path.join(OUT, `compare-pick-${name}.png`) });
+  await page.locator(".pick-bar").getByRole("button", { name: "Compare", exact: true }).click();
+  await page.waitForURL(new RegExp(`/compare\\?a=${s}&b=${ids.rollPlain}`), { timeout: 10000 });
+  await settle(page, ".diff-row");
+  await noSideways(page, "the compare page");
+
+  // --- the Exposure tab: the matrix scrolls inside its box, never the page
+  await page.goto(`${BASE}/samples/${s}?tab=exposure&branch=branch-0`);
+  await settle(page, ".exposure-table tbody tr");
+  if ((await page.locator(".exposure-table thead .exp-agent").count()) !== 3) throw new Error("the exposure matrix needs pm, coder and reviewer");
+  await noSideways(page, "the Exposure tab");
+  timings[`readingTools@${name}`] = Date.now() - t0;
 }
 
 (async () => {
@@ -578,8 +2198,12 @@ async function phone(page, ids, timings, name) {
   await login(setup);
   const ids = await discover(setup);
   await secondProject(setup);
+  ids.agent = await registerAgent(setup);
+  ({ handle: ids.agentHandle, token: ids.agentToken } = await makeAgent(setup, ids));
+  ids.offAgent = await disabledAgent(setup, ids);
+  console.log("targets", JSON.stringify({ ...ids, agentToken: undefined }));
+  ids.share = await shareLinks(setup, ids);
   await setup.close();
-  console.log("targets", JSON.stringify(ids));
 
   for (const config of CONFIGS) {
     const { name, ...options } = config;
@@ -598,28 +2222,46 @@ async function phone(page, ids, timings, name) {
       timings[`${label}@${name}`] = Date.now() - t0;
       await page.screenshot({ path: path.join(OUT, `${label}-${name}.png`) });
     }
+    for (const check of REFRESH_CHECKS) {
+      const t0 = Date.now();
+      try {
+        await check.run(page, config, { base: BASE, out: OUT, ids, timings, problems, pages: pages(ids) });
+      } catch (err) {
+        problems.push(`${check.name}.cjs@${name}: ${err.message.split("\n")[0]}`);
+        await page.screenshot({ path: path.join(OUT, `${check.name}-failure-${name}.png`) });
+      }
+      timings[`${check.name}.cjs@${name}`] = Date.now() - t0;
+    }
     // interactions() signs out, so it goes last
     const checks = {
-      "light-1280": [switcher, comments, chatOrder, swarm, requestFlow, interactions],
-      "light-390": [switcher, phoneProjects, phone, requestFlow],
-      "dark-390": [switcher, phone],
+      "light-1280": [switcher, comments, agentThread, agentsPage, chatOrder, swarm, readingTools, highlightFlow, notificationFlow, savedSearchFlow, tagsFlow, healthShots, health, requestFlow, feedbackFlow, shareDialog, oauthConsent, setupPage, githubApp, interactions],
+      "dark-1280": [agentThread, agentsPage, readingTools, highlightFlow, notificationFlow, healthShots, feedbackLook, oauthConsent, setupPage],
+      "light-390": [switcher, phoneProjects, phone, readingTools, highlightFlow, notificationFlow, savedSearchFlow, healthShots, healthPhone, requestFlow, feedbackFlow, shareDialog, phoneAgents, agentThread, agentsPage, oauthConsent, setupPage, githubApp],
+      "dark-390": [switcher, phone, readingTools, highlightFlow, notificationFlow, tagsFlow, healthShots, feedbackLook, phoneAgents, agentThread, agentsPage, oauthConsent, setupPage],
     };
     for (const check of checks[name] ?? []) {
       try {
         await check(page, ids, timings, name);
       } catch (err) {
-        problems.push(`${check.name}@${name}: ${err.message.split("\n")[0]}`);
+        const waiting = err.message.split("\n").find((line) => line.includes("waiting for"));
+        problems.push(`${check.name}@${name}: ${err.message.split("\n")[0]}${waiting ? ` (${waiting.trim()})` : ""}`);
         await page.screenshot({ path: path.join(OUT, `${check.name}-failure-${name}.png`) });
       }
     }
     await context.close();
+    try {
+      await sharedViews(browser, ids, timings, config);
+    } catch (err) {
+      problems.push(`sharedViews@${name}: ${err.message.split("\n")[0]}`);
+    }
   }
+  await unshare(browser, ids);
   await browser.close();
 
   const slowest = Object.entries(timings).sort((a, b) => b[1] - a[1]).slice(0, 5);
   console.log("slowest (ms):", slowest.map(([k, v]) => `${k}=${v}`).join(", "));
   console.log(`${Object.keys(timings).length} page loads, ${problems.length} problem(s)`);
-  for (const p of problems) console.log("  PROBLEM", p);
+  for (const p of problems) console.log("  PROBLEM", p.replace(/css_[a-z0-9]{8}_[a-z0-9]{32}/g, "css_…"));
   process.exit(problems.length ? 1 : 0);
 })().catch((err) => {
   console.error(err);

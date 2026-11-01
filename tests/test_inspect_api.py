@@ -61,6 +61,11 @@ def test_generic_inspect_run(uploader_client: TestClient, runs: Runs):
     first = run["samples"][0]
     assert first["facets"] == {"task": first["scenario"], "model": f"mockllm/{first['condition']}"}
     assert first["adapters"] == [] and first["limit_hit"] is None
+    # the run grid's headline score: the declared scorer's letter grade, with pass or fail read from it
+    assert first["score"] == {"name": "match", "value": "C", "passed": True}
+    assert sorted((s["score"]["value"], s["score"]["passed"]) for s in run["samples"]) == [
+        ("C", True)
+    ] * 7 + [("I", False)]
     detail = get(uploader_client, f"/api/samples/{first['id']}")
     assert detail["facets"]["tags"] == ["fixture"] and detail["facets"]["eval_set_id"]
     assert detail["panels"] == [] and detail["metrics"] == {} and detail["agents"] == []
@@ -108,6 +113,17 @@ def test_agent_conversations(uploader_client: TestClient, runs: Runs):
     # search covers transcripts, not the agents' own conversations
     hits = get(uploader_client, "/api/search", q='"You are react-1"', run=runs.swarm)["items"]
     assert hits == []
+
+
+def test_search_counts_a_plain_logs_assistant_as_an_agent(uploader_client: TestClient, runs: Runs):
+    """A model's reply in a log without agents is authored `assistant`: the search's `author=agent` (an
+    agent's own words) finds it, and leaves out the questions and the tool output around it."""
+    every = get(uploader_client, "/api/search", q="capital", run=runs.inspect)["items"]
+    assert {h["message"]["author"] for h in every} == {"user", "tool", "assistant"}
+    agents = get(uploader_client, "/api/search", q="capital", run=runs.inspect, author="agent")["items"]
+    assert agents and {h["message"]["author"] for h in agents} == {"assistant"}
+    assert any("capital of France is" in h["message"]["content"] for h in agents)
+    assert get(uploader_client, "/api/search", q="capital", run=runs.inspect, author="auditor")["items"] == []
 
 
 def test_store_values(uploader_client: TestClient, client: TestClient, runs: Runs):

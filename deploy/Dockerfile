@@ -13,6 +13,9 @@ WORKDIR /web
 COPY web/package.json web/package-lock.json ./
 RUN --mount=type=cache,target=/root/.npm npm ci --no-audit --no-fund
 COPY web/ ./
+# The app version feedback reports carry (the build has no .git to read it from): a commit or a tag.
+ARG VITE_COSMOS_VERSION=""
+ENV VITE_COSMOS_VERSION=${VITE_COSMOS_VERSION}
 RUN npm run build
 
 # --- build: resolve the locked Python environment into /opt/venv ----------------------------
@@ -27,10 +30,10 @@ ENV UV_COMPILE_BYTECODE=1 \
 WORKDIR /src
 COPY pyproject.toml uv.lock README.md LICENSE ./
 RUN --mount=type=cache,target=/root/.cache/uv \
-    uv sync --locked --no-dev --extra s3 --no-install-project
+    uv sync --locked --no-dev --extra server --extra s3 --no-install-project
 COPY src ./src
 RUN --mount=type=cache,target=/root/.cache/uv \
-    uv sync --locked --no-dev --extra s3 --no-editable
+    uv sync --locked --no-dev --extra server --extra s3 --no-editable
 
 # --- runtime ---------------------------------------------------------------------------------
 FROM ${PYTHON_IMAGE} AS runtime

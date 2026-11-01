@@ -1,0 +1,462 @@
+/* Highlights: tags, marks, cards, the dialog, the board. */
+@layer pages {
+.tag-gray { --tag-fg: var(--tag-gray-fg); --tag-bg: var(--tag-gray-bg); --tag-edge: var(--tag-gray-edge); }
+.tag-blue { --tag-fg: var(--tag-blue-fg); --tag-bg: var(--tag-blue-bg); --tag-edge: var(--tag-blue-edge); }
+.tag-green { --tag-fg: var(--tag-green-fg); --tag-bg: var(--tag-green-bg); --tag-edge: var(--tag-green-edge); }
+.tag-amber { --tag-fg: var(--tag-amber-fg); --tag-bg: var(--tag-amber-bg); --tag-edge: var(--tag-amber-edge); }
+.tag-red { --tag-fg: var(--tag-red-fg); --tag-bg: var(--tag-red-bg); --tag-edge: var(--tag-red-edge); }
+.tag-violet { --tag-fg: var(--tag-violet-fg); --tag-bg: var(--tag-violet-bg); --tag-edge: var(--tag-violet-edge); }
+.tag-teal { --tag-fg: var(--tag-teal-fg); --tag-bg: var(--tag-teal-bg); --tag-edge: var(--tag-teal-edge); }
+.tag-pink { --tag-fg: var(--tag-pink-fg); --tag-bg: var(--tag-pink-bg); --tag-edge: var(--tag-pink-edge); }
+
+/* a tag: a neutral chip, its colour only in the dot */
+.tag-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-4);
+  max-width: 100%;
+  height: 20px;
+  padding: 0 var(--s-8) 0 var(--s-6);
+  border: 1px solid var(--border);
+  border-radius: var(--r-full);
+  background: var(--surface-2);
+  color: var(--fg);
+  font-size: var(--text-11);
+  font-weight: 500;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+.tag-chip .tag-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tag-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: var(--r-full);
+  background: var(--tag-edge);
+}
+.tag-count {
+  color: var(--fg-2);
+  font-variant-numeric: tabular-nums;
+}
+.tag-remove {
+  border: 0;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+  padding: 0 0 0 var(--s-2);
+  font-size: var(--text-14);
+  line-height: 1;
+}
+.tag-list {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--s-4);
+}
+
+/* the tag box: chips and a borderless input in one field */
+.tag-input {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-4);
+  min-height: 34px;
+  padding: var(--s-2) var(--s-6);
+  background: var(--surface);
+  border: 1px solid var(--border-field);
+  border-radius: var(--r-6);
+  cursor: text;
+}
+.tag-input:focus-within {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+.tag-input input {
+  flex: 1 1 140px;
+  min-height: 24px;
+  border: 0;
+  padding: var(--s-2);
+  background: transparent;
+  outline: none;
+}
+.tag-suggestions {
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-4) var(--s-6);
+  margin: var(--s-6) 0 0;
+  padding: 0;
+}
+.tag-suggestions:empty {
+  display: none;
+}
+.tag-suggestions button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-4);
+  padding: 1px;
+  border: 1px dashed transparent;
+  border-radius: var(--r-full);
+  background: none;
+  cursor: pointer;
+  color: var(--fg-2);
+}
+.tag-suggestions button:hover,
+.tag-suggestions button.active {
+  border-style: solid;
+  border-color: var(--accent);
+}
+/* highlighted text: the marker colour (--mark), underlined in its first tag's colour */
+mark.hl-mark {
+  background: var(--mark);
+  color: inherit;
+  box-shadow: inset 0 -2px 0 var(--tag-edge);
+  border-radius: var(--r-3) var(--r-3) 0 0;
+  padding: 0;
+}
+.hl-margin {
+  position: absolute;
+  top: 6px;
+  bottom: 6px;
+  right: -1px;
+  width: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+}
+.hl-margin-seg {
+  flex: 1 1 0;
+  min-height: 3px;
+  border-radius: var(--r-4) 0 0 var(--r-4);
+  background: var(--tag-edge);
+}
+/* a message card's highlight button (dim with the card's other actions until it has highlights) */
+.msg-hl {
+  gap: var(--s-4);
+}
+/* one colour one meaning: a message with highlights says so in the accent, as a comment count does */
+.msg-hl.has-highlights {
+  color: var(--accent-fg);
+  font-weight: 600;
+}
+.highlighter-icon {
+  flex: none;
+}
+
+/* the floating button over a selection */
+.hl-float {
+  position: fixed;
+  z-index: 40;
+  gap: var(--s-6);
+  min-height: 30px;
+  padding: var(--s-2) var(--s-12);
+  border-color: var(--border-strong);
+  background: var(--surface-raised);
+  color: var(--fg);
+  font-weight: 600;
+  box-shadow: var(--shadow-pop);
+  animation: hl-pop 0.12s ease-out;
+}
+.hl-float:hover:not(:disabled) {
+  background: var(--surface-hover);
+}
+.hl-float kbd {
+  margin-left: var(--s-2);
+}
+@keyframes hl-pop {
+  from {
+    transform: translateY(4px);
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .hl-float {
+    animation: none;
+  }
+}
+
+/* cards: the board and the transcript's side column */
+/* a neutral card; its colour is the quote's rail (the first tag's dot colour) */
+.hl-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-8);
+  height: 100%;
+  padding: var(--s-12);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-6);
+  min-width: 0;
+}
+.hl-proposal {
+  border-style: dashed;
+}
+.hl-quote-box {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-4);
+  padding: var(--s-6) var(--s-12);
+  border-left: 3px solid var(--tag-edge);
+  border-radius: var(--r-4);
+  background: var(--surface-2);
+  min-width: 0;
+}
+.hl-quote-by {
+  display: flex;
+  min-width: 0;
+}
+.hl-quote {
+  margin: 0;
+  font-size: var(--text-13);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 9;
+  line-clamp: 9;
+  overflow: hidden;
+}
+.hl-card-compact {
+  padding: var(--s-8) var(--s-12);
+  gap: var(--s-6);
+}
+.hl-card-compact .hl-quote {
+  -webkit-line-clamp: 4;
+  line-clamp: 4;
+  font-size: var(--text-12);
+}
+.hl-card-compact .hl-quote-box {
+  padding: var(--s-4) var(--s-8);
+}
+.hl-tags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-4);
+}
+.hl-tags .badge {
+  margin: 0;
+}
+.hl-also {
+  margin-right: var(--s-2);
+}
+.agent-badge {
+  margin: 0;
+}
+.hl-note {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--fg);
+  font-size: var(--text-13);
+}
+.hl-card-compact .hl-note {
+  font-size: var(--text-12);
+  color: var(--fg-2);
+}
+.hl-context {
+  margin: calc(var(--s-2) * -1) 0 0;
+}
+/* the card's run: metadata in the muted text colour, the link colour only on hover or focus */
+.hl-context .hl-run {
+  color: var(--fg-muted);
+  text-decoration: none;
+}
+.hl-context .hl-run:hover,
+.hl-context .hl-run:focus-visible {
+  color: var(--accent-fg);
+  text-decoration: underline;
+}
+.hl-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-4) var(--s-12);
+  margin-top: auto;
+}
+.hl-by {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-6);
+  min-width: 0;
+}
+.hl-avatar {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  font-size: var(--text-11);
+}
+.hl-place,
+.hl-where {
+  font-size: var(--text-11);
+  overflow-wrap: break-word;
+}
+/* the board card's way to the message, first in its actions row */
+.hl-open {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--h-sm);
+  margin-right: auto;
+  padding: 0 var(--s-4);
+  font-size: var(--text-12);
+  font-weight: 500;
+}
+.hl-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-4);
+  margin: 0 calc(var(--s-4) * -1) calc(var(--s-4) * -1);
+}
+.hl-block .hl-empty {
+  margin: 0 0 var(--s-6);
+}
+.hl-side-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-8);
+}
+.hl-block-foot {
+  margin: var(--s-8) 0 0;
+}
+
+/* the dialog that saves a highlight: its form (the kit's Dialog draws the dialog) */
+/* the dialog's subtitle: where the highlight is, wrapping between its parts only */
+.hl-place-part {
+  display: inline-block;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.hl-dialog-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-8);
+}
+.hl-welcome-icon {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 30px;
+  height: 30px;
+  border-radius: var(--r-10);
+  background: var(--surface-2);
+  color: var(--fg-2);
+}
+/* the dialog's quote: the marker's look, as the text it will mark */
+.hl-dialog-quote {
+  max-height: 180px;
+  overflow: auto;
+  display: block;
+  margin: 0 0 var(--s-4);
+  padding: var(--s-6) var(--s-12);
+  border-left: 3px solid var(--border-strong);
+  border-radius: var(--r-4);
+  background: var(--surface-2);
+}
+.hl-dialog .form-label {
+  margin-top: var(--s-4);
+}
+
+/* the board */
+.hl-group {
+  margin-bottom: var(--s-24);
+}
+.hl-group-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-4) var(--s-12);
+  margin: 0 0 var(--s-8);
+  padding-bottom: var(--s-6);
+  border-bottom: 1px solid var(--border);
+}
+.hl-group-head .tag-chip {
+  height: 24px;
+  padding: 0 var(--s-12) 0 var(--s-8);
+  font-size: var(--text-13);
+  font-weight: 600;
+}
+.hl-group-title {
+  font-size: var(--text-14);
+}
+.hl-untagged {
+  font-weight: 600;
+  color: var(--fg-2);
+}
+.hl-group-desc {
+  flex-basis: 100%;
+}
+.hl-grid {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr));
+  gap: var(--s-12);
+}
+.facet-value {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hl-welcome {
+  max-width: 620px;
+  margin: var(--s-12) auto;
+  padding: var(--s-32) var(--s-24) var(--s-24);
+  text-align: center;
+  background: var(--surface);
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--r-10);
+}
+.hl-welcome-icon {
+  width: 44px;
+  height: 44px;
+  border-radius: var(--r-10);
+}
+.hl-welcome h2 {
+  margin: var(--s-12) 0 var(--s-6);
+  font-size: var(--text-16);
+}
+.hl-welcome p {
+  margin: 0 auto var(--s-12);
+  color: var(--fg-2);
+}
+.export-menu {
+  position: relative;
+}
+.export-menu > summary {
+  list-style: none;
+}
+.export-menu > summary::-webkit-details-marker {
+  display: none;
+}
+.export-menu[open] .chevron {
+  transform: rotate(180deg);
+}
+.export-list {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  z-index: 30;
+  width: min(300px, calc(100vw - 24px));
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-10);
+  box-shadow: var(--shadow-pop);
+  padding: var(--s-4);
+  display: flex;
+  flex-direction: column;
+}
+.export-list a {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+}

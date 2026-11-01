@@ -14,7 +14,7 @@ folder works; the branch, diff and intervention views appear when the logs conta
 
 This takes about five minutes, most of it the first image build. You need Docker Engine 24+ with the Compose
 plugin (v2.24+) and [uv](https://docs.astral.sh/uv/). cosmos runs on `http://localhost:8000` with a
-development login, so you do not need a GitHub OAuth app.
+development login, so you do not need a GitHub App.
 
 1. Get the code and create `deploy/.env`:
 
@@ -36,7 +36,7 @@ development login, so you do not need a GitHub OAuth app.
    `COMPOSE_FILE` adds `docker-compose.local.yml`, which publishes the app on `127.0.0.1:8000`; without it the
    stack has no host ports. Leave `COSMOS_PUBLIC_URL=http://localhost:8000` as it is: dev login is refused
    whenever `COSMOS_PUBLIC_URL` is https. `COSMOS_SECRET_KEY` may stay empty, but only on a local dev-login
-   instance without GitHub OAuth. Never turn on dev login on a server other people can reach.
+   instance without GitHub sign-in. Never turn on dev login on a server other people can reach.
 
 3. Start the stack (`web`, `worker` and Postgres). `web` and `worker` run the database migrations when they
    start.
@@ -81,7 +81,29 @@ is cut off, run the same command again to resume it. An upload that receives not
 `COSMOS_STALE_UPLOAD_HOURS` (default 24) is treated as abandoned: the worker soft-deletes it, and
 `cosmos compact` purges it (with its unused blobs) once it has been deleted for 30 days.
 
-Without a checkout, install the CLI with `uv tool install "cosmos-evals @ git+https://github.com/Danhelo/cosmos"`.
+Without a checkout, install the CLI from PyPI: `uv tool install cosmos-evals` (or `pipx install cosmos-evals`).
+It needs only Python 3.11+, `httpx` and `typer`; `cosmos doctor` checks its configuration, the server and the
+token, and `cosmos --version` prints its version. From GitHub Actions, one step uploads a run:
+
+```yaml
+      - uses: Danhelo/cosmos/action@v2
+        with:
+          run-dir: runs/ci
+          url: https://cosmos.example.org
+          token: ${{ secrets.COSMOS_TOKEN }}   # or none, with `id-token: write` and the cosmos GitHub App
+```
+
+See [`docs/ci-upload.md`](docs/ci-upload.md).
+
+## Agents in threads
+
+Add an agent on a project's **Settings > Agents** page and @-mention it in any comment ("@codex-dan why was
+this rollback refused?"): it reads the run through cosmos's tools and answers in the thread, with links. Each
+person brings their own agent and credentials. `cosmos agent run --agent codex-dan -- codex` wakes Codex, Claude
+Code (`-- claude`), Gemini CLI (`-- gemini`), any ACP agent (`--acp -- <command>`) or any script (`--exec --
+<command>`) on your machine with its own login; a hosted agent runs in cosmos's worker with your API key; anything
+else can read its inbox over the REST API or MCP. The contract is in [`docs/SPEC.md`](docs/SPEC.md), "v2: Agents in
+threads".
 
 ## Documentation
 
@@ -89,20 +111,23 @@ Without a checkout, install the CLI with `uv tool install "cosmos-evals @ git+ht
 | --- | --- |
 | [`docs/design.md`](docs/design.md) | The agreed design: goals, decisions, architecture, privacy |
 | [`docs/SPEC.md`](docs/SPEC.md) | The build contract: configuration, tables, HTTP API, CLI, routes |
-| [`docs/self-hosting.md`](docs/self-hosting.md) | Run your own copy: GitHub login, TLS, storage, backups, upgrades |
+| [`docs/ui.md`](docs/ui.md) | The web app's styles: tokens, the component kit (shown at `/dev/kit` in dev and mock builds) and the style and contrast checks |
+| [`docs/self-hosting.md`](docs/self-hosting.md) | Run your own server (one VM with compose and Caddy, Coolify, or existing Postgres and S3), the first-run setup and the GitHub App |
 | [`docs/deploy-helos.md`](docs/deploy-helos.md) | Deploy the first server on helos-cloud with Coolify |
-| [`docs/ci-upload.md`](docs/ci-upload.md) | Upload runs from GitHub Actions and comment the run URL on the PR |
+| [`docs/ci-upload.md`](docs/ci-upload.md) | Upload runs from GitHub Actions: the upload action without a stored secret, check runs and PR comments, the reusable workflow, the CLI |
 | [`docs/verification.md`](docs/verification.md) | What was verified end to end, how to repeat it, known gaps |
+| [`CHANGELOG.md`](CHANGELOG.md) | Releases, with the deploy notes for each |
+| [`CONTRIBUTING.md`](CONTRIBUTING.md) / [`SECURITY.md`](SECURITY.md) | How to contribute; how to report a vulnerability |
 
 Coding agents: read [`AGENTS.md`](AGENTS.md).
 
 ## Development
 
 ```bash
-uv sync                                               # Python 3.11+, installs the `cosmos` CLI
+uv sync                                               # Python 3.11+: the CLI and the server (dev group)
 uv run ruff check . && uv run ruff format --check .
 uv run pytest -q                                      # DB tests start a throwaway Postgres by themselves
-cd web && npm ci && npm run lint && npm run test && npm run build
+cd web && npm ci && npm run lint && npm run test && npm run build && npm run build:mock
 ```
 
 The DB tests use `COSMOS_TEST_DATABASE_URL` when it is set. Otherwise they start a temporary cluster from
@@ -111,11 +136,22 @@ there is no Postgres at all.
 
 In `web/`, `npm run dev` serves the app on `http://localhost:5173` and proxies `/api` and `/auth` to
 `http://localhost:8000` (the stack above, for example). `npm run dev:mock` runs it against in-browser fixtures
-with no backend. See [`web/README.md`](web/README.md).
+with no backend; both serve the component kit at `/dev/kit`. Styles live in `web/src/styles/` (one file per
+owner, in cascade layers) and follow [`docs/ui.md`](docs/ui.md): `npm run test` fails on a literal colour, a
+size off the scales or an inline style outside the few measured ones, and `scripts/browser_check.cjs` (with
+its `scripts/browser_checks/` modules) checks the kit, the shell, the reading pages and AA contrast in both
+themes at 1280 and 390 px. See [`web/README.md`](web/README.md).
 
-`cosmos --help` lists the server commands: `serve`, `worker`, `migrate`, `reindex`, `create-admin` (a site
-admin), `create-project`, `backup` and `compact` (retention: compacts old unpinned non-main runs, soft-deletes
-abandoned uploads, purges runs and projects deleted 30+ days ago).
+The package is published as `cosmos-evals`: the plain install is the CLI, and the server's dependencies
+come with the `server` extra (`pip install 'cosmos-evals[server]'`; `uv sync` installs them through the dev
+group, and the image installs them too). Release packages include the built web app; a server run from a
+checkout serves `web/dist` once it is built (`cosmos serve` warns when there is no web app). `cosmos --help`
+lists the server commands under their own heading: `serve`, `worker`, `migrate`, `reindex`, `health`
+(recomputes run health without re-parsing), `rescan` (scans stored runs again with the current secret
+patterns; `--quarantine` hides the runs with a hit until an admin restores them), `create-admin` (a site
+admin), `create-project`, `setup-code`, `github-sync` (brings the GitHub App's installations and links up to
+date), `backup` and `compact` (retention: compacts old unpinned non-main runs, soft-deletes abandoned uploads,
+purges runs and projects deleted 30+ days ago). Releases follow [`CHANGELOG.md`](CHANGELOG.md).
 
 ## License
 

@@ -1,0 +1,187 @@
+/* Share dialog and shared pages. */
+@layer pages {
+/* ------------------------------------------------------------------ share links */
+
+/* the Share dialog's content (the kit's Dialog draws the dialog) */
+.share-lede,
+.share-dialog .notice {
+  margin: 0 0 var(--s-8);
+}
+.share-form {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--s-12);
+  margin-top: var(--s-12);
+}
+.share-form .check {
+  align-items: flex-start;
+  gap: var(--s-8);
+  white-space: normal;
+  line-height: var(--lh-13);
+}
+.share-form .check input {
+  margin-top: var(--s-2);
+}
+/* the kit's dialog stacks each field's label over its control */
+.share-dialog .share-form .field {
+  margin: 0;
+}
+.share-form .field select {
+  align-self: flex-start;
+}
+.share-note input {
+  width: 100%;
+  min-width: 0;
+}
+.share-range {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--s-8) var(--s-16);
+}
+/* the range bar's Share…: the range it shares, read-only, label over value as the dialog's fields */
+.share-range-fixed {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--s-4);
+  padding: var(--s-8) var(--s-12);
+  background: var(--surface-2);
+  /* a hairline edge: in dark mode --surface-2 is the dialog's own colour, and the box would vanish */
+  border: 1px solid var(--border);
+  border-radius: var(--r-6);
+}
+.share-range-bounds {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--s-8);
+}
+.share-dialog .share-range-bounds .field {
+  margin: 0;
+}
+.share-range-bounds .filter-small {
+  width: 72px;
+}
+.share-range-hint {
+  flex-basis: 100%;
+  margin: 0;
+}
+.share-once {
+  margin-top: var(--s-12);
+}
+.share-url {
+  font-size: var(--text-12);
+  overflow-wrap: anywhere;
+  word-break: break-all;
+}
+.share-links {
+  margin-top: var(--s-6);
+}
+.share-link-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.share-link-list li {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s-8);
+  padding: var(--s-8) 0;
+  border-top: 1px solid var(--border);
+}
+.share-link-list li:first-child {
+  border-top: 0;
+}
+.share-link-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--s-2) var(--s-12);
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.share-link-target {
+  flex: 1 1 100%;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.share-link-note {
+  overflow-wrap: anywhere;
+}
+.share-flags {
+  display: inline-flex;
+  gap: var(--s-4);
+}
+.share-link-list .btn {
+  flex: none;
+}
+.error-inline {
+  color: var(--danger-fg);
+}
+
+/* a shared page: the banner under the bare header */
+.shared-project {
+  max-width: 40vw;
+  /* the slash's gap, as the switcher's button has it in the app's header */
+  padding: 0 var(--s-8);
+  font-weight: 600;
+  color: var(--fg-2);
+}
+/* a shared page's info Callout: at the top of the page, in the page's width; who shared it and until when on
+   the left, what it shows on the right (under it on phones) */
+.shared-banner-wrap {
+  max-width: var(--w-wide);
+  margin: 0 auto;
+  padding: var(--s-16) var(--s-20) 0;
+}
+.shared-banner-wrap + .page {
+  padding-top: var(--s-12);
+}
+.shared-banner {
+  margin: 0;
+}
+.shared-banner .callout-body {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--s-4) var(--s-12);
+}
+.shared-text {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.shared-scope {
+  margin-left: auto;
+  color: var(--fg-2);
+  font-size: var(--text-12);
+}
+.shared-gone {
+  margin-top: var(--s-48);
+}
+@media (max-width: 720px) {
+  .share-dialog {
+    position: fixed;
+    inset: auto 0 0;
+    margin: 0;
+    width: 100%;
+    max-width: none;
+    max-height: 85vh;
+    border: 0;
+    border-top: 1px solid var(--border-strong);
+    border-radius: var(--r-10) var(--r-10) 0 0;
+  }
+  .shared-banner-wrap {
+    padding: var(--s-12) var(--s-16) 0;
+  }
+  .shared-scope {
+    margin-left: 0;
+    flex: 1 1 100%;
+  }
+  .shared-project {
+    max-width: 46vw;
+  }
+}
+}

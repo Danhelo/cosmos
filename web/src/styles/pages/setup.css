@@ -1,0 +1,250 @@
+/* First-run setup (/setup, and Site admin › Server) and the GitHub App page (/github/setup). The steps read
+   at 14px: they are instructions, not table chrome. */
+@layer pages {
+.setup-page {
+  max-width: 760px;
+}
+.setup-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-12);
+}
+.setup-step {
+  padding: var(--s-16);
+}
+.setup-step-head {
+  display: flex;
+  align-items: center;
+  gap: var(--s-12);
+  min-width: 0;
+}
+.setup-step-n {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: var(--s-24);
+  height: var(--s-24);
+  border-radius: 50%;
+  border: 1px solid var(--border-strong);
+  color: var(--fg-2);
+  font-size: var(--text-12);
+  line-height: var(--lh-12);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.setup-step-done .setup-step-n {
+  border-color: var(--ok-solid);
+  background: var(--ok-solid);
+  color: var(--surface);
+}
+.setup-step-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  font-size: var(--text-16);
+  line-height: var(--lh-16);
+}
+.setup-badge {
+  flex: none;
+}
+.setup-step-body {
+  margin: var(--s-12) 0 0 calc(var(--s-24) + var(--s-12));
+  min-width: 0;
+  font-size: var(--text-14);
+  line-height: var(--lh-14);
+}
+.setup-step-body p {
+  margin: 0 0 var(--s-8);
+}
+.setup-step-body > p:last-child {
+  margin-bottom: 0;
+}
+/* the explanation before a step's form: body size, one step quieter than what it introduces */
+.setup-intro {
+  color: var(--fg-2);
+}
+.setup-step-body .setup-intro {
+  margin-bottom: var(--s-12);
+}
+.setup-outcome {
+  margin-bottom: var(--s-12);
+}
+.setup-step-waiting .setup-step-body,
+.setup-step-waiting .setup-step-title {
+  color: var(--fg-muted);
+}
+.setup-done-line {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s-8);
+}
+.setup-done-icon {
+  flex: none;
+  margin-top: var(--s-2);
+  color: var(--ok-fg);
+}
+.setup-commands {
+  list-style: none;
+  margin: 0 0 var(--s-12);
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-6);
+}
+.setup-commands li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2) var(--s-12);
+}
+.setup-commands li > .muted {
+  min-width: 10em;
+}
+.setup-commands .command {
+  justify-content: flex-start;
+}
+.setup-code-form {
+  margin-top: 0;
+}
+.setup-code-form input {
+  flex: 1 1 220px;
+  max-width: 280px;
+  letter-spacing: 0.04em;
+}
+.setup-facts {
+  margin-bottom: var(--s-12);
+}
+.setup-disk {
+  margin-top: var(--s-6);
+  max-width: 320px;
+}
+.setup-app-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) max-content;
+  align-items: start;
+  gap: var(--s-12);
+}
+/* the button lines up with the input, below the field's label */
+.setup-create {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-8);
+  padding-top: calc(var(--lh-12) + var(--s-4));
+}
+.setup-manifest {
+  margin-top: var(--s-12);
+  font-size: var(--text-13);
+  line-height: var(--lh-13);
+}
+.setup-manifest > summary {
+  cursor: pointer;
+  color: var(--fg-2);
+}
+.setup-manifest .code {
+  margin-top: var(--s-6);
+}
+.setup-sign-in {
+  margin-top: 0;
+}
+.setup-sign-in .inline-form {
+  margin-top: 0;
+}
+.setup-project-fields > .ui-field + .ui-field {
+  margin-top: 0;
+}
+.setup-replace {
+  white-space: normal;
+}
+.setup-projects {
+  list-style: none;
+  margin: 0 0 var(--s-8);
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-4);
+}
+.setup-step-body .inline-form {
+  margin-top: 0;
+}
+.setup-closed p {
+  margin: 0;
+}
+@media (max-width: 720px) {
+  .setup-step {
+    padding: var(--s-12);
+  }
+  .setup-step-body {
+    margin-left: 0;
+  }
+  .setup-app-form {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .setup-create {
+    padding-top: 0;
+  }
+  .setup-code-form input {
+    max-width: none;
+  }
+}
+
+/* ------------------------------------------------------------------ the GitHub App page */
+
+.setup-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-16);
+}
+.setup-body > .callout {
+  margin: 0;
+}
+.setup-all {
+  margin: 0 0 var(--s-8);
+}
+.setup-repo input[type="checkbox"] {
+  flex: none;
+  width: var(--s-16);
+  height: var(--s-16);
+  margin: 0;
+}
+.setup-repo .repo-name label {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.setup-repo.is-linked .repo-name label,
+.setup-repo input:disabled ~ .repo-name label {
+  cursor: default;
+}
+.setup-repo input:disabled ~ .repo-name label {
+  color: var(--fg-2);
+}
+.setup-cap {
+  margin: 0 0 var(--s-8);
+}
+.setup-repos-note {
+  margin: var(--s-12) 0 0;
+}
+.setup-choices {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--s-16);
+}
+.setup-choices .panel p {
+  margin: 0 0 var(--s-12);
+}
+.github-install {
+  margin-top: var(--s-12);
+}
+.github-app-source {
+  margin: var(--s-12) 0 0;
+}
+@media (max-width: 720px) {
+  .setup-choices {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+}

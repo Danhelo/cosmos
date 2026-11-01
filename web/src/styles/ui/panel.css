@@ -1,0 +1,84 @@
+/* Panels and cards: a flat --surface with a 1px --border and radius 6 (no shadow at rest). A Panel's header row
+   holds its title (13/600), muted meta and actions at the right; its body is padded 12/16 (12 on phones);
+   `flush` drops the padding for a table. A Card is a panel that is one link. */
+@layer ui {
+.panel {
+  min-width: 0;
+  padding: var(--s-12) var(--s-16);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-6);
+}
+@media (max-width: 720px) {
+  .panel {
+    padding: var(--s-12);
+  }
+}
+.panel-title {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--s-8);
+  margin-bottom: var(--s-12);
+  font-size: var(--text-13);
+  line-height: var(--lh-13);
+  font-weight: 600;
+}
+.sub-heading {
+  margin: var(--s-16) 0 var(--s-6);
+  font-size: var(--text-12);
+  line-height: var(--lh-12);
+  color: var(--fg-2);
+}
+.panel-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-6) var(--s-12);
+  min-height: 20px;
+  margin-bottom: var(--s-12);
+}
+.panel-title-row .panel-title {
+  margin-bottom: 0;
+}
+.panel-meta {
+  font-weight: 400;
+}
+.panel-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-6);
+}
+
+/* flush: no body padding, for tables; the title row keeps its own, over a hairline */
+.panel-flush {
+  padding: 0;
+  overflow: hidden;
+}
+.panel-flush > .panel-title-row {
+  min-height: 44px;
+  margin-bottom: 0;
+  padding: var(--s-8) var(--s-16);
+  border-bottom: 1px solid var(--border);
+}
+.panel-flush > .table {
+  margin: 0;
+}
+/* (a table-wrap in a flush panel: ui/table.css, next to the rule it overrides) */
+
+/* a Card is one link as a whole */
+.card {
+  display: block;
+  color: inherit;
+  transition:
+    background-color var(--dur) var(--ease),
+    border-color var(--dur) var(--ease);
+}
+.card:hover {
+  background: var(--surface-2);
+  border-color: var(--border-strong);
+  text-decoration: none;
+}
+}

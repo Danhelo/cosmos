@@ -1,0 +1,1057 @@
+// UI refresh contrast check (package A): text at 4.5:1 (3:1 when large), field boundaries and meaningful
+// graphics at 3:1 (docs/ui.md, "Checks").
+//
+// browser_check.cjs calls run() once per configuration (light and dark, 1280 and 390). It audits the pages of
+// PAGES from the tour, the parts of OPENED (dialogs, sheets, menus and panels that only show after a click),
+// and the shared sample signed out. Text is every text node and the text of every form control (a select's
+// chosen option, a field's value or its placeholder), disabled ones included. Each failure is traced to the
+// rule that decides it (the text's colour, an opacity, the background behind it, a field's edge) and that
+// rule's stylesheet, and so to the package that owns it (A: tokens and kit, B: shell and its pages, C:
+// reading). contrast-<config>.txt lists the failures by owner (page › kind › selector › ratio, then the
+// rules); contrast-<config>.json has the same as data, and contrast-summary.txt folds the configurations of
+// this run into one list per owner.
+// Every failure is a problem, whoever owns it (CONTRAST_GATE, default "all": A, B, C and a rule no list names;
+// a comma-separated list such as "A" narrows it, one owned by B and C together is gated by either), and so is
+// a page or part of the list that cannot be audited (it does not load or open, or the tour has no such page),
+// so coverage cannot shrink unseen.
+// kit.cjs runs the same audit on /dev/kit, where every failure is a problem.
+//
+// Without a server, against a mock build (`npm run build:mock`):
+//   node scripts/browser_checks/contrast.cjs [--dist web/dist-mock] [--out DIR] [--configs light-1280,...]
+//                                            [--only REGEX] [--gate A,B,C]
+// audits the mock app's pages of the same list (MOCK_PAGES) and exits 1 on a failure in the gate.
+"use strict";
+
+const fs = require("node:fs");
+const path = require("node:path");
+const { REPO, mockDist, serve } = require("./mock.cjs");
+
+const STYLES = path.join(REPO, "web", "src", "styles");
+
+// The pages of the contrast list (labels of browser_check.cjs's page tour; MOCK_PAGES has the same labels).
+const PAGES = [
+  "projects",
+  "runs",
+  "run-rollback",
+  "run-swarm",
+  "compare-rollback",
+  "transcript-rollback",
+  "transcript-mockrun",
+  "transcript-inspect",
+  "diff",
+  "timeline",
+  "exposure",
+  "branches",
+  "compare-branches",
+  "highlights",
+  "inbox",
+  "search",
+  "interventions",
+  "project-settings",
+  "project-members",
+  "project-repos",
+  "project-storage",
+  "project-health",
+  "project-tags",
+  "project-sharing",
+  "project-agents",
+  "admin",
+  "admin-users",
+  "admin-server",
+  "admin-projects",
+  "admin-feedback",
+  "tokens",
+  "notification-settings",
+  "settings-feedback",
+  "connect-agent",
+  "connected-apps",
+  "consent-empty",
+  "setup",
+  // empty and edge states
+  "project-empty",
+  "compare",
+  "search-events",
+  "github-setup-empty",
+  "notfound",
+  // pages the tour has no label for: the command line's mock pages only (MOCK_ONLY)
+  "consent",
+  "admin-feedback-report",
+];
+const MOCK_ONLY = new Set(["consent", "admin-feedback-report"]);
+
+// Parts of a page that show only after a click: audited after a fresh load of that page. `from` is the page's
+// label, `label` the one the audit reports under, `steps` open it (click: the first visible match; press: a
+// key; wait: a selector), `root` limits the audit to it (a modal dialog makes the page behind it inert, so
+// only the dialog is read). `only` keeps it to one width. A part that does not open is a problem.
+const OPENED = [
+  { from: "project-agents", label: "project-agents-disabled-open", steps: [{ click: ".agent-card-disabled .agent-card-head button[aria-expanded=false]" }, { wait: ".agent-card-disabled .agent-detail" }] },
+  { from: "runs", label: "switcher-open", steps: [{ click: ".switcher > summary" }, { wait: ".switcher-menu" }], root: ".switcher-menu" },
+  { from: "runs", label: "help-menu-open", only: "1280", steps: [{ click: ".help-menu > summary" }, { wait: ".help-menu [role=menu]" }], root: ".help-menu .popover-panel" },
+  { from: "runs", label: "avatar-menu-open", steps: [{ click: ".user-menu > summary" }, { wait: ".user-menu [role=menu]" }], root: ".user-menu .popover-panel" },
+  { from: "runs", label: "bell-open", steps: [{ click: ".bell > summary" }, { wait: ".bell-menu" }], root: ".bell-menu" },
+  { from: "runs", label: "runs-filters-sheet", only: "390", steps: [{ click: "main .filter-bar-open" }, { wait: "dialog[open]" }], root: "dialog[open]" },
+  { from: "run-rollback", label: "run-share-dialog", steps: [{ click: "main .page-head button:has-text('Share')" }, { wait: "dialog[open]" }], root: "dialog[open]" },
+  {
+    from: "transcript-rollback",
+    label: "feedback-dialog",
+    steps: [
+      { click: ".help-menu > summary", only: "1280" },
+      { click: ".user-menu > summary", only: "390" },
+      { click: "[role=menuitem]:has-text('Send feedback')" },
+      { wait: "dialog[open]" },
+    ],
+    root: "dialog[open]",
+  },
+  { from: "transcript-rollback", label: "sample-share-dialog", steps: [{ click: "main .sample-head button:has-text('Share')" }, { wait: "dialog[open]" }], root: "dialog[open]" },
+  { from: "transcript-rollback", label: "sample-overflow-menu", steps: [{ click: "main .sample-head .overflow-menu > summary" }, { wait: ".overflow-menu-panel [role=menuitem]" }], root: ".overflow-menu-panel" },
+  { from: "transcript-rollback", label: "reproduce-dialog", steps: [{ click: "main .sample-head .overflow-menu > summary" }, { click: "[role=menuitem]:has-text('Reproduce')" }, { wait: "dialog[open]" }], root: "dialog[open]" },
+  { from: "transcript-rollback", label: "compare-with-open", only: "1280", steps: [{ click: "main .compare-popover > summary" }, { wait: ".compare-popover .popover-panel" }], root: ".compare-popover .popover-panel" },
+  { from: "transcript-rollback", label: "keys-overlay", only: "1280", steps: [{ blur: true }, { press: "Shift+?" }, { wait: "dialog[open]" }], root: "dialog[open]" },
+  { from: "transcript-rollback", label: "highlight-dialog", steps: [{ click: "main button.msg-hl" }, { wait: "dialog[open]" }], root: "dialog[open]" },
+  { from: "transcript-rollback", label: "sample-rail-details", only: "1280", steps: [{ click: ".sample-rail [role=tab]:has-text('Details')" }, { wait: ".sample-rail .rail-details .side-block" }] },
+  { from: "transcript-rollback", label: "sample-sheet-notes", only: "390", steps: [{ click: "main .rail-open:has-text('Notes')" }, { wait: "dialog[open]" }], root: "dialog[open]" },
+  { from: "transcript-rollback", label: "sample-sheet-details", only: "390", steps: [{ click: "main .rail-open:has-text('Details')" }, { wait: "dialog[open] .side-block" }], root: "dialog[open]" },
+];
+
+// The theme someone picks with the toggle (data-theme), against the system's: a rule that asks the system
+// (prefers-color-scheme) instead of reading the tokens shows here.
+const FLIP = "document.documentElement.dataset.theme = matchMedia('(prefers-color-scheme: dark)').matches ? 'light' : 'dark'";
+for (const from of ["transcript-rollback", "run-rollback", "project-health", "runs"]) OPENED.push({ from, label: `${from}-other-theme`, steps: [{ eval: FLIP }] });
+
+// The shared sample (signed out), and its phone sheet.
+const SHARED_OPENED = [{ label: "shared-sample-notes", only: "390", steps: [{ click: "main .rail-open:has-text('Notes')" }, { wait: "dialog[open]" }], root: "dialog[open]" }];
+
+// The mock app's pages for the same labels (web/src/mock fixtures), for the command line.
+const MOCK_PAGES = [
+  ["projects", "/", "ul.project-grid .project-card"],
+  ["runs", "/p/ma-auto-evals", "table.table tbody tr"],
+  ["run-rollback", "/runs/k7q2m4xa", ".grid-table"],
+  ["run-swarm", "/runs/s8w4rm2x", ".grid-table .sample-chip"],
+  ["compare-rollback", "/runs/k7q2m4xa/compare", ".verdict"],
+  ["transcript-rollback", "/samples/101", "[id^=msg-]"],
+  ["transcript-mockrun", "/samples/216", "[id^=msg-]"],
+  ["transcript-inspect", "/samples/501", "[id^=msg-]"],
+  ["diff", "/samples/101?tab=diff", "main .diff-row, main table"],
+  ["timeline", "/samples/101?tab=timeline", ".timeline-lane"],
+  ["exposure", "/samples/101?tab=exposure", ".exposure-table tbody tr"],
+  ["branches", "/samples/101?tab=branches", ".react-flow__node"],
+  ["compare-branches", "/compare?a=101:branch-0&b=101:branch-1&kind=channel", ".diff-row"],
+  ["highlights", "/p/ma-auto-evals/highlights", "main .hl-card, main .hl-welcome"],
+  ["inbox", "/inbox", "main h1"],
+  ["search", "/p/ma-auto-evals/search?q=reviewer", "main mark"],
+  ["interventions", "/p/ma-auto-evals/interventions", "main table tbody tr"],
+  ["project-settings", "/p/ma-auto-evals/settings", "main .section-nav"],
+  ["project-members", "/p/ma-auto-evals/settings/members", "main .section-nav"],
+  ["project-repos", "/p/ma-auto-evals/settings/repos", "main .section-nav"],
+  ["project-storage", "/p/ma-auto-evals/settings/storage", "main .section-nav"],
+  ["project-health", "/p/ma-auto-evals/settings/health", "main .section-nav"],
+  ["project-tags", "/p/ma-auto-evals/settings/tags", "main .section-nav"],
+  ["project-sharing", "/p/ma-auto-evals/settings/sharing", "main .section-nav"],
+  ["project-agents", "/p/ma-auto-evals/settings/agents", ".agent-list .agent-card"],
+  ["admin", "/admin", "main h1"],
+  ["admin-users", "/admin/users", "main table"],
+  ["admin-server", "/admin/server", "main h1"],
+  ["admin-projects", "/admin/projects", "main h1"],
+  ["admin-feedback", "/admin/feedback", "main h1"],
+  ["tokens", "/settings/tokens", "main h1"],
+  ["notification-settings", "/settings/notifications", "table.prefs-table"],
+  ["settings-feedback", "/settings/feedback", "main h1"],
+  ["connect-agent", "/settings/agents/connect", ".client-guide .steps"],
+  ["connected-apps", "/settings/connected-apps", "main h1"],
+  ["consent-empty", "/oauth/consent", "main .empty-title"],
+  ["setup", "/setup?mock_setup=code", ".setup-steps .setup-step"],
+  ["project-empty", "/p/orbit-dev", "main .first-run, main .empty-title"],
+  ["compare", "/compare", "main form.compare-pick"],
+  ["search-events", "/p/ma-auto-evals/search?mode=events&op=rewrite_message", "main table tbody tr"],
+  ["github-setup-empty", "/github/setup", "main .empty-title, main #github-app-heading"],
+  ["notfound", "/no/such/page", "main .empty-title"],
+  ["consent", "/oauth/consent?request=demo", ".consent-title"],
+  ["admin-feedback-report", "/admin/feedback/7", "main h1"],
+];
+const MOCK_SHARED = "/s/css_demo0001_0123456789abcdefghijklmnopqrstuv";
+
+// ------------------------------------------------------------------ who owns a stylesheet (docs/ui.md)
+
+const OWNERS = { A: "tokens and kit", B: "shell, lists, run, settings, admin, account", C: "reading" };
+const OWNED = {
+  A: ["tokens.css", "base.css", "index.css", "ui/", "pages/dev-kit.css"],
+  B: ["shell.css", ...["home", "runs", "run", "run-compare", "interventions", "search", "inbox", "settings", "admin", "account", "setup"].map((p) => `pages/${p}.css`)],
+  C: [...["sample", "transcript", "diff", "branches", "timeline", "exposure", "highlights", "share", "comments"].map((p) => `pages/${p}.css`), "vendor/"],
+};
+
+/** The package that owns a stylesheet (a path under web/src/styles), or "?" for one no list names yet. */
+function ownerOf(file) {
+  if (!file) return "?";
+  for (const [owner, files] of Object.entries(OWNED)) if (files.some((f) => (f.endsWith("/") ? file.startsWith(f) : file === f))) return owner;
+  return "?";
+}
+
+/** The owners whose failures are problems: CONTRAST_GATE (A, B, C, comma-separated, or "all"), default all. */
+function gate(value = process.env.CONTRAST_GATE) {
+  if (!value || value.trim() === "all") return ["A", "B", "C", "?"];
+  return value.split(",").map((s) => s.trim()).filter(Boolean);
+}
+
+/** Whether a failure's owner is gated: "B+C" (rules of both take part) is gated when B or C is. */
+const gatedOwner = (owner, gated) => owner.split("+").some((o) => gated.includes(o));
+
+// ------------------------------------------------------------------ the stylesheets' sources
+
+/** A selector as both sides write it: no space around combinators and commas, no quotes, lower case. */
+const norm = (sel) =>
+  sel
+    .replace(/["']/g, "")
+    .replace(/\s*([>+~,()])\s*/g, "$1")
+    .replace(/\s+/g, " ")
+    .replace(/(^|[^:]):(before|after|first-line|first-letter)\b/g, "$1::$2")
+    .trim()
+    .toLowerCase();
+
+/** The selector list's parts, split at commas outside parentheses. */
+function parts(list) {
+  const out = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < list.length; i++) {
+    const ch = list[i];
+    if (ch === "(") depth++;
+    else if (ch === ")") depth--;
+    else if (ch === "," && depth === 0) {
+      out.push(list.slice(start, i));
+      start = i + 1;
+    }
+  }
+  out.push(list.slice(start));
+  return out.map((p) => p.trim()).filter(Boolean);
+}
+
+let cachedIndex = null;
+/**
+ * What the page's stylesheets came from, for the audit: the files of each layer in index.css's import order
+ * (the build keeps one `@layer` block per file, in that order), the stylesheet that a lazily loaded component
+ * brings (its chunk is named after the component), and every file's selectors (normalised), to check a rule
+ * against the file its position names.
+ */
+function sourceIndex() {
+  if (cachedIndex) return cachedIndex;
+  const files = {};
+  const layerOf = {};
+  const walk = (dir) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else if (entry.name.endsWith(".css")) {
+        const rel = path.relative(STYLES, full).split(path.sep).join("/");
+        const css = fs.readFileSync(full, "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+        files[rel] = selectorsOf(css);
+        const layer = css.match(/@layer\s+([a-z-]+)\s*\{/) ?? css.match(/layer\(([a-z-]+)\)/);
+        if (layer) layerOf[rel] = layer[1];
+      }
+    }
+  };
+  if (fs.existsSync(STYLES)) walk(STYLES);
+  const layers = {};
+  const indexCss = path.join(STYLES, "index.css");
+  if (fs.existsSync(indexCss)) {
+    for (const [, imported] of fs.readFileSync(indexCss, "utf8").matchAll(/@import\s+["']\.\/([^"']+)["']/g)) {
+      const layer = layerOf[imported];
+      if (layer) (layers[layer] ??= []).push(imported);
+    }
+  }
+  // stylesheets a component imports itself, by the component's name (its chunk's name)
+  const chunks = {};
+  const src = path.join(REPO, "web", "src");
+  const scan = (dir) => {
+    if (!fs.existsSync(dir)) return;
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        if (entry.name !== "styles" && entry.name !== "node_modules") scan(full);
+      } else if (/\.tsx?$/.test(entry.name) && entry.name !== "main.tsx") {
+        for (const [, css] of fs.readFileSync(full, "utf8").matchAll(/^import\s+["']([^"']+\.css)["']/gm)) {
+          const rel = path.relative(STYLES, path.resolve(path.dirname(full), css)).split(path.sep).join("/");
+          chunks[entry.name.replace(/\.tsx?$/, "")] = rel;
+        }
+      }
+    }
+  };
+  scan(src);
+  cachedIndex = { files, layers, chunks };
+  return cachedIndex;
+}
+
+/** The normalised selector parts of a stylesheet's style rules. */
+function selectorsOf(css) {
+  const out = new Set();
+  let buf = "";
+  let quote = null;
+  for (const ch of css) {
+    if (quote) {
+      if (ch === quote) quote = null;
+      buf += ch;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      buf += ch;
+    } else if (ch === "{") {
+      const prelude = buf.trim();
+      if (prelude && !prelude.startsWith("@") && !/^(from|to|\d+%)/.test(prelude)) for (const p of parts(prelude)) out.add(norm(p));
+      buf = "";
+    } else if (ch === "}" || ch === ";") buf = "";
+    else buf += ch;
+  }
+  return [...out];
+}
+
+// ------------------------------------------------------------------ the audit
+
+/**
+ * The contrast failures on the page as it is: [{ kind, selector, ratio, need, text, owner, causes }]. Text is
+ * each element with a text node of its own and each form control's text (a select's chosen option, the value of
+ * an input or textarea, else its placeholder in the ::placeholder colour), disabled controls included: the
+ * colour and the backgrounds behind it composited as the browser paints them, every element on the way a group
+ * faded by its opacity (a faded control fades its fill and its text together; elements over a background image
+ * are skipped); fields are the borders of enabled input, select and textarea against their fill and the
+ * background around them; graphics are the health and toast icons, health bar segments, status, chip and tag
+ * dots. `root` limits it to one part of the page. Each failure's `causes` are the rules that decide it
+ * (colour, opacity, background, edge) with their stylesheet and owner; `owner` is the package to fix it: the
+ * page's (B or C) when one of its rules takes part, else A's. Animations still running are finished first.
+ */
+async function audit(page, root = "body") {
+  const index = sourceIndex();
+  return page.evaluate(
+    ({ root, index, owned }) => {
+      // the final look: a fade or a slide still running (a toast coming in, a dialog opening) is finished first
+      for (const a of document.getAnimations()) {
+        try {
+          if (a.playState === "running" && Number.isFinite(a.effect.getComputedTiming().endTime)) a.finish();
+        } catch {
+          // an animation that cannot finish stays as it is
+        }
+      }
+      // ---- colour arithmetic
+      const parse = (value) => {
+        let m = value.match(/^rgba?\(([^)]*)\)$/);
+        if (m) {
+          const p = m[1].split(/[\s,/]+/).filter(Boolean).map(Number);
+          return { r: p[0], g: p[1], b: p[2], a: p.length > 3 ? p[3] : 1 };
+        }
+        m = value.match(/^color\(srgb ([^)]*)\)$/);
+        if (m) {
+          const p = m[1].split(/[\s/]+/).filter(Boolean).map(Number);
+          return { r: p[0] * 255, g: p[1] * 255, b: p[2] * 255, a: p.length > 3 ? p[3] : 1 };
+        }
+        return null;
+      };
+      const over = (top, bottom) => ({
+        r: top.r * top.a + bottom.r * (1 - top.a),
+        g: top.g * top.a + bottom.g * (1 - top.a),
+        b: top.b * top.a + bottom.b * (1 - top.a),
+        a: 1,
+      });
+      // `top` over `bottom` when both may be translucent (source-over)
+      const mix = (top, bottom) => {
+        const a = top.a + bottom.a * (1 - top.a);
+        if (a <= 0) return { r: 0, g: 0, b: 0, a: 0 };
+        const ch = (k) => (top[k] * top.a + bottom[k] * bottom.a * (1 - top.a)) / a;
+        return { r: ch("r"), g: ch("g"), b: ch("b"), a };
+      };
+      const CLEAR = { r: 0, g: 0, b: 0, a: 0 };
+      const WHITE = { r: 255, g: 255, b: 255, a: 1 };
+      const lum = (c) => {
+        const ch = (v) => {
+          const s = v / 255;
+          return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+        };
+        return 0.2126 * ch(c.r) + 0.7152 * ch(c.g) + 0.0722 * ch(c.b);
+      };
+      const ratio = (a, b) => {
+        const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p);
+        return (x + 0.05) / (y + 0.05);
+      };
+      // the colour behind `el`: its own background and its ancestors', composited up to the first opaque one;
+      // null when a background image is in the way
+      const behind = (el, own = true) => {
+        const layers = [];
+        for (let node = own ? el : el.parentElement; node; node = node.parentElement) {
+          const style = getComputedStyle(node);
+          if (style.backgroundImage !== "none") return null;
+          const bg = parse(style.backgroundColor);
+          if (bg && bg.a > 0) layers.push(bg);
+          if (bg && bg.a >= 1) break;
+        }
+        let colour = { r: 255, g: 255, b: 255, a: 1 };
+        for (const layer of layers.reverse()) colour = over(layer, colour);
+        return colour;
+      };
+      const opacity = (el) => {
+        let o = 1;
+        for (let node = el; node; node = node.parentElement) o *= Number(getComputedStyle(node).opacity);
+        return o;
+      };
+      // What the browser paints for `ink` (a text colour) on `el`, and for its background, as { fg, bg }: from
+      // the element up, each one a group (what it holds over its own background) faded by its opacity, over the
+      // page's white. null when a background image is in the way.
+      const paint = (el, ink) => {
+        let fg = ink;
+        let bg = CLEAR;
+        let opaque = false;
+        for (let node = el; node; node = node.parentElement) {
+          const style = getComputedStyle(node);
+          if (!opaque && style.backgroundImage !== "none") return null;
+          const own = parse(style.backgroundColor) ?? CLEAR;
+          fg = mix(fg, own);
+          bg = mix(bg, own);
+          const o = Number(style.opacity);
+          if (o < 1) {
+            fg = { ...fg, a: fg.a * o };
+            bg = { ...bg, a: bg.a * o };
+          }
+          if (own.a >= 1) opaque = true;
+        }
+        return { fg: mix(fg, WHITE), bg: mix(bg, WHITE) };
+      };
+      const visible = (el) => {
+        const r = el.getBoundingClientRect();
+        if (r.width < 2 || r.height < 2) return false;
+        const style = getComputedStyle(el);
+        return style.visibility !== "hidden" && !el.closest("[hidden], [inert], details:not([open]) > :not(summary)");
+      };
+      const name = (el) => {
+        const part = (node) => node.tagName.toLowerCase() + [...node.classList].slice(0, 2).map((c) => `.${c}`).join("");
+        const parent = el.parentElement && el.parentElement !== document.body ? `${part(el.parentElement)} > ` : "";
+        return parent + part(el);
+      };
+
+      // ---- the rules of the page, with their layer and stylesheet
+      const norm = (sel) =>
+        sel
+          .replace(/["']/g, "")
+          .replace(/\s*([>+~,()])\s*/g, "$1")
+          .replace(/\s+/g, " ")
+          .replace(/(^|[^:]):(before|after|first-line|first-letter)\b/g, "$1::$2")
+          .trim()
+          .toLowerCase();
+      const split = (list) => {
+        const out = [];
+        let depth = 0;
+        let start = 0;
+        for (let i = 0; i < list.length; i++) {
+          if (list[i] === "(") depth++;
+          else if (list[i] === ")") depth--;
+          else if (list[i] === "," && depth === 0) {
+            out.push(list.slice(start, i));
+            start = i + 1;
+          }
+        }
+        out.push(list.slice(start));
+        return out.map((p) => p.trim()).filter(Boolean);
+      };
+      const known = Object.fromEntries(Object.entries(index.files).map(([f, sels]) => [f, new Set(sels)]));
+      const ownerOf = (file) => {
+        if (!file) return "?";
+        for (const [owner, files] of Object.entries(owned)) if (files.some((f) => (f.endsWith("/") ? file.startsWith(f) : file === f))) return owner;
+        return "?";
+      };
+      // which file a rule is in: the file its position names when that file has the selector, else the one
+      // file of its layer that has it
+      const fileOf = (selector, layer, guess) => {
+        const want = split(selector).map(norm);
+        const has = (f) => known[f] && want.every((p) => known[f].has(p));
+        if (guess && has(guess)) return guess;
+        const top = (layer || "").split(".")[0];
+        const candidates = Object.keys(known).filter((f) => has(f) && (!top || (index.layers[top] ?? []).includes(f) || !Object.values(index.layers).flat().includes(f)));
+        return candidates.length === 1 ? candidates[0] : guess ?? candidates[0] ?? null;
+      };
+      let ranks = { "": 99 };
+      const rules = [];
+      let order = 0;
+      const walk = (list, layer, file, top) => {
+        const seen = {};
+        for (const rule of list) {
+          if (rule.constructor.name === "CSSLayerStatementRule" && !layer) {
+            ranks = Object.fromEntries(rule.nameList.map((n, i) => [n, i]));
+            ranks[""] = 99;
+          } else if (rule.constructor.name === "CSSLayerBlockRule") {
+            let f = file;
+            if (top && !file) {
+              seen[rule.name] = (seen[rule.name] ?? -1) + 1;
+              f = (index.layers[rule.name] ?? [])[seen[rule.name]] ?? null;
+            }
+            walk(rule.cssRules, layer ? `${layer}.${rule.name}` : rule.name, f, false);
+          } else if (rule.constructor.name === "CSSMediaRule") {
+            if (matchMedia(rule.media.mediaText).matches) walk(rule.cssRules, layer, file, false);
+          } else if (rule.constructor.name === "CSSSupportsRule") {
+            if (CSS.supports(rule.conditionText)) walk(rule.cssRules, layer, file, false);
+          } else if (rule.constructor.name === "CSSImportRule") {
+            if (rule.styleSheet) walk(rule.styleSheet.cssRules, rule.layerName ?? layer, file, false);
+          } else if (rule.constructor.name === "CSSStyleRule") {
+            rules.push({ selector: rule.selectorText, style: rule.style, layer: layer ?? "", guess: file, order: order++ });
+          } else if (rule.cssRules) walk(rule.cssRules, layer, file, false);
+        }
+      };
+      for (const sheet of document.styleSheets) {
+        let list;
+        try {
+          list = sheet.cssRules;
+        } catch {
+          continue;
+        }
+        const node = sheet.ownerNode;
+        const dev = node && node.dataset && node.dataset.viteDevId ? node.dataset.viteDevId.split("/styles/").pop() : null;
+        const chunk = sheet.href ? (sheet.href.match(/\/([A-Za-z]+)-[\w-]+\.css$/) ?? [])[1] : null;
+        walk(list, null, dev ?? (chunk && chunk !== "index" ? index.chunks[chunk] ?? null : null), true);
+      }
+
+      // ---- the cascade, enough to name the rule that wins
+      const skip = (s, i) => {
+        while (i < s.length && /[\w-]/.test(s[i])) i++;
+        return i;
+      };
+      const specificity = (sel) => {
+        let a = 0;
+        let b = 0;
+        let c = 0;
+        for (let i = 0; i < sel.length; ) {
+          const ch = sel[i];
+          if (ch === "#") {
+            a++;
+            i = skip(sel, i + 1);
+          } else if (ch === ".") {
+            b++;
+            i = skip(sel, i + 1);
+          } else if (ch === "[") {
+            b++;
+            i = sel.indexOf("]", i) + 1 || sel.length;
+          } else if (ch === ":") {
+            const element = sel[i + 1] === ":";
+            let j = i + (element ? 2 : 1);
+            const start = j;
+            j = skip(sel, j);
+            const pseudo = sel.slice(start, j).toLowerCase();
+            let args = null;
+            if (sel[j] === "(") {
+              let depth = 0;
+              let k = j;
+              for (; k < sel.length; k++) {
+                if (sel[k] === "(") depth++;
+                else if (sel[k] === ")" && --depth === 0) break;
+              }
+              args = sel.slice(j + 1, k);
+              j = k + 1;
+            }
+            if (element || ["before", "after", "first-line", "first-letter"].includes(pseudo)) c++;
+            else if (pseudo === "where") {
+              /* nothing */
+            } else if (["not", "is", "has", "matches"].includes(pseudo) && args) {
+              const best = split(args).map(specificity).sort((x, y) => y[0] - x[0] || y[1] - x[1] || y[2] - x[2])[0] ?? [0, 0, 0];
+              a += best[0];
+              b += best[1];
+              c += best[2];
+            } else b++;
+            i = j;
+          } else if (/[a-zA-Z]/.test(ch)) {
+            c++;
+            i = skip(sel, i + 1);
+          } else i++;
+        }
+        return [a, b, c];
+      };
+      // the specificity of the most specific part of the list that matches `el` (or, with `pseudo`, that styles
+      // that pseudo-element of `el`, such as its ::placeholder), or null
+      const matching = (el, selector, pseudo = null) => {
+        let best = null;
+        for (let part of split(selector)) {
+          if (pseudo) {
+            const tail = `::${pseudo}`;
+            if (!part.toLowerCase().endsWith(tail)) continue;
+            part = part.slice(0, -tail.length) || "*";
+          } else if (/::/.test(part)) continue; // styles a pseudo-element, not the element
+          let ok = false;
+          try {
+            ok = el.matches(part);
+          } catch {
+            ok = false;
+          }
+          if (!ok) continue;
+          const s = specificity(part);
+          if (pseudo) s[2]++;
+          if (!best || s[0] > best[0] || (s[0] === best[0] && (s[1] > best[1] || (s[1] === best[1] && s[2] > best[2])))) best = s;
+        }
+        return best;
+      };
+      const before = (x, y) => {
+        for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) return x[i] < y[i];
+        return false;
+      };
+      // a longhand set through a shorthand that holds a var() reads as "" in the CSSOM: look at the shorthands too
+      const SHORTHANDS = {
+        "background-color": ["background"],
+        "border-top-color": ["border-top", "border-color", "border"],
+      };
+      const declared = (style, prop) => {
+        for (const p of [prop, ...(SHORTHANDS[prop] ?? [])]) {
+          const value = style.getPropertyValue(p);
+          if (value) return { value, important: style.getPropertyPriority(p) === "important" };
+        }
+        return null;
+      };
+      /** The declaration of `prop` that wins on `el` (or its `pseudo` element): { selector, file, layer, value } or null (the browser's own). */
+      const winner = (el, prop, pseudo = null) => {
+        let best = null;
+        let bestKey = null;
+        const inline = el.style && !pseudo ? declared(el.style, prop) : null;
+        if (inline) {
+          best = { selector: "style attribute", file: null, layer: "", value: inline.value, inline: true };
+          bestKey = [inline.important ? 1 : 0, 1000, 0, 0, 0, 0];
+        }
+        for (const rule of rules) {
+          const decl = declared(rule.style, prop);
+          if (!decl) continue;
+          const spec = matching(el, rule.selector, pseudo);
+          if (!spec) continue;
+          const important = decl.important;
+          const rank = ranks[rule.layer.split(".")[0]] ?? 99;
+          const key = [important ? 1 : 0, important ? 100 - rank : rank, ...spec, rule.order];
+          if (!bestKey || before(bestKey, key)) {
+            bestKey = key;
+            best = rule;
+          }
+        }
+        if (!best) return null;
+        if (best.inline) return best;
+        return { selector: best.selector, layer: best.layer, value: declared(best.style, prop).value, file: fileOf(best.selector, best.layer, best.guess) };
+      };
+      const cause = (what, node, rule, el) => {
+        const file = rule ? rule.file : null;
+        return {
+          what,
+          node: node === el ? null : name(node),
+          selector: rule ? rule.selector : "the browser's default",
+          value: rule ? rule.value.trim() : "",
+          file,
+          owner: rule && !rule.inline ? ownerOf(file) : "?",
+        };
+      };
+      // the rule that gives `el` its colour: its own, or the nearest ancestor's when it inherits
+      const inkOf = (el, prop) => {
+        for (let node = el; node; node = node.parentElement) {
+          const rule = winner(node, prop);
+          if (rule && !/^(inherit|unset|currentcolor)$/i.test(rule.value.trim())) return cause(prop === "color" ? "colour" : prop, node, rule, el);
+          if (prop !== "color") return cause(prop, node, rule, el);
+        }
+        return null;
+      };
+      // the rule that paints the background nearest behind `el`
+      const backdropOf = (el, own = true) => {
+        for (let node = own ? el : el.parentElement; node; node = node.parentElement) {
+          const bg = parse(getComputedStyle(node).backgroundColor);
+          if (bg && bg.a > 0) return cause("background", node, winner(node, "background-color"), el);
+        }
+        return null;
+      };
+      const opacityOf = (el) => {
+        const out = [];
+        for (let node = el; node; node = node.parentElement) if (Number(getComputedStyle(node).opacity) < 1) out.push(cause("opacity", node, winner(node, "opacity"), el));
+        return out;
+      };
+      const blame = (causes) => {
+        const owners = [...new Set(causes.filter(Boolean).map((c) => c.owner))];
+        const pages = owners.filter((o) => o !== "A" && o !== "?");
+        if (pages.length) return pages.sort().join("+");
+        return owners.includes("A") ? "A" : "?";
+      };
+
+      const out = [];
+      const fail = (kind, el, value, need, text, causes) => {
+        if (value + 0.005 >= need) return;
+        const list = causes.filter(Boolean);
+        out.push({ kind, selector: name(el), ratio: Math.round(value * 100) / 100, need, text: text.slice(0, 40), owner: blame(list), causes: list });
+      };
+
+      // large text needs 3:1: 24px and up, or 18.66px (14pt) and up at 600
+      const large = (style) => {
+        const size = parseFloat(style.fontSize);
+        return size >= 24 || (size >= 18.66 && Number(style.fontWeight) >= 600);
+      };
+      const scope = document.querySelector(root) ?? document.body;
+      for (const el of scope.querySelectorAll("*")) {
+        // a textarea's text node is its first value: the controls' loop below reads what it holds now
+        if (["SCRIPT", "STYLE", "SVG", "svg", "OPTION", "TEXTAREA"].includes(el.tagName)) continue;
+        const own = [...el.childNodes].filter((n) => n.nodeType === 3 && n.textContent.trim()).map((n) => n.textContent.trim()).join(" ");
+        // text hidden from assistive technology is decoration (a separator, a glyph)
+        if (!own || !visible(el) || el.closest("[aria-hidden=true]")) continue;
+        if (opacity(el) < 0.05) continue;
+        const style = getComputedStyle(el);
+        const ink = parse(style.color);
+        const seen = ink && paint(el, ink);
+        if (!seen) continue;
+        const need = large(style) ? 3 : 4.5;
+        const value = ratio(seen.fg, seen.bg);
+        if (value + 0.005 < need) fail("text", el, value, need, own, [inkOf(el, "color"), ...opacityOf(el), backdropOf(el)]);
+      }
+      // a form control's text: a select's chosen option, the value, else the placeholder (its own colour and
+      // opacity); a disabled control's too (WCAG exempts its edge, not its text)
+      const controls = "select, textarea, input:not([type=checkbox], [type=radio], [type=hidden], [type=range], [type=color], [type=file], [type=image])";
+      for (const el of scope.querySelectorAll(controls)) {
+        if (!visible(el) || el.closest("[aria-hidden=true]") || opacity(el) < 0.05) continue;
+        const style = getComputedStyle(el);
+        let text = "";
+        let ink = null;
+        let rule = null;
+        if (el.tagName === "SELECT") {
+          if (el.multiple || el.size > 1) continue; // a list box: its options are drawn as elements of their own
+          text = (el.selectedOptions[0]?.textContent ?? "").trim();
+          ink = parse(style.color);
+        } else if (el.value) {
+          text = el.value;
+          ink = parse(style.color);
+        } else if (el.placeholder) {
+          const ph = getComputedStyle(el, "::placeholder");
+          text = el.placeholder;
+          ink = parse(ph.color);
+          if (ink) ink = { ...ink, a: ink.a * Number(ph.opacity || 1) };
+          const r = winner(el, "color", "placeholder");
+          rule = cause("placeholder colour", el, r, el);
+        }
+        if (!text.trim() || !ink) continue;
+        const seen = paint(el, ink);
+        if (!seen) continue;
+        const need = large(style) ? 3 : 4.5;
+        const value = ratio(seen.fg, seen.bg);
+        if (value + 0.005 < need) fail(el.disabled ? "disabled control" : "control text", el, value, need, text, [rule ?? inkOf(el, "color"), ...opacityOf(el), backdropOf(el)]);
+      }
+      // a disabled control's edge is exempt (WCAG 1.4.11: inactive components); its text is not
+      const fields = "input:not([type=checkbox], [type=radio], [type=hidden], [type=range], [type=color], :disabled), select:not(:disabled), textarea:not(:disabled)";
+      for (const el of scope.querySelectorAll(fields)) {
+        if (!visible(el)) continue;
+        const style = getComputedStyle(el);
+        const edge = parse(style.borderTopColor);
+        const fill = behind(el);
+        const around = behind(el, false);
+        if (!edge || !fill || !around || parseFloat(style.borderTopWidth) === 0) continue;
+        const value = Math.min(ratio(over(edge, fill), fill), ratio(over(edge, around), around));
+        if (value + 0.005 < 3) fail("field", el, value, 3, "", [inkOf(el, "border-top-color"), backdropOf(el), backdropOf(el, false)]);
+      }
+      const graphics = ".health-icon, .toast-icon, .health-seg, .status-dot, .chip-dot, .chip-agent-dot, .dot";
+      for (const el of scope.querySelectorAll(graphics)) {
+        if (!visible(el) || opacity(el) < 0.05) continue;
+        const style = getComputedStyle(el);
+        const icon = el.matches(".health-icon, .toast-icon");
+        const ink = parse(icon ? style.color : style.backgroundColor);
+        // a bar's segments fill its track, so they are seen against what is around the bar
+        const seg = el.matches(".health-seg");
+        const around = seg ? behind(el.parentElement, false) : behind(el, icon);
+        if (!ink || !around || ink.a === 0) continue;
+        const value = ratio(over(ink, around), around);
+        if (value + 0.005 < 3) fail("graphic", el, value, 3, "", [inkOf(el, icon ? "color" : "background-color"), ...opacityOf(el), seg ? backdropOf(el.parentElement, false) : backdropOf(el, icon)]);
+      }
+      return out;
+    },
+    { root, index, owned: OWNED },
+  );
+}
+
+/** What decides a failure, in one line: "colour pages/run.css .seg-count (var(--fg-muted)) · …". */
+const why = (f) =>
+  (f.causes ?? [])
+    .map((c) => `${c.what} ${c.file ?? (c.selector === "style attribute" ? "inline" : "?")} ${c.selector}${c.node ? ` (on ${c.node})` : ""}${c.value ? ` = ${c.value}` : ""}`)
+    .join(" · ");
+
+/** One line per failure: page › kind › selector › ratio (need) "text", and with `detail` the rules behind it. */
+const lines = (label, failures, detail = false) =>
+  failures.map((f) => `${label} › ${f.kind} › ${f.selector} › ${f.ratio} (need ${f.need})${f.text ? ` "${f.text}"` : ""}${detail && f.causes?.length ? `\n      ${why(f)}` : ""}`);
+
+/**
+ * Collects one configuration's results and writes contrast-<config>.txt and .json. Its problems are the
+ * failures with a gated owner and every page or part that could not be audited.
+ */
+class Report {
+  constructor(config, gated) {
+    this.config = config;
+    this.gated = gated;
+    this.failures = [];
+    this.audited = [];
+    this.missed = [];
+  }
+  add(label, failures) {
+    this.audited.push(label);
+    for (const f of failures) this.failures.push({ page: label, ...f });
+  }
+  miss(label, why) {
+    this.missed.push(`${label} not audited: ${why}`);
+  }
+  byOwner() {
+    const out = {};
+    for (const f of this.failures) (out[f.owner] ??= []).push(f);
+    return out;
+  }
+  summary() {
+    const by = this.byOwner();
+    const counts = ["A", "B", "C", ...Object.keys(by).filter((o) => !["A", "B", "C"].includes(o))].map((o) => `${o} ${(by[o] ?? []).length}`).join(", ");
+    return `${this.audited.length} page(s) and part(s) audited, ${this.failures.length} failure(s) (${counts}; gate: ${this.gated.join(",")})${this.missed.length ? `, ${this.missed.length} not audited` : ""}`;
+  }
+  write(dir) {
+    const by = this.byOwner();
+    const out = [`contrast@${this.config}: ${this.summary()}`, ""];
+    for (const owner of [...new Set(["A", "B", "C", ...Object.keys(by)])]) {
+      const list = by[owner] ?? [];
+      const title = owner.split("+").map((o) => `${o} (${OWNERS[o] ?? "owner unknown: a stylesheet no list names"})`).join(" and ");
+      out.push(`== ${title}: ${list.length}${gatedOwner(owner, this.gated) ? " (gated)" : ""}`);
+      for (const f of list) out.push(...lines(f.page, [f], true));
+      out.push("");
+    }
+    if (this.missed.length) out.push("== not audited (problems)", ...this.missed, "");
+    out.push(`audited: ${this.audited.join(", ")}`);
+    fs.writeFileSync(path.join(dir, `contrast-${this.config}.txt`), out.join("\n") + "\n");
+    fs.writeFileSync(path.join(dir, `contrast-${this.config}.json`), JSON.stringify({ config: this.config, gate: this.gated, audited: this.audited, missed: this.missed, failures: this.failures }, null, 1) + "\n");
+  }
+  problems() {
+    return [...this.failures.filter((f) => gatedOwner(f.owner, this.gated)).map((f) => `${lines(f.page, [f])[0]} [${f.owner}: ${why(f)}]`), ...this.missed];
+  }
+}
+
+/**
+ * contrast-summary.txt: the reports of this run's configurations (`configs`; the reports of other runs in
+ * `dir` are left out) folded into one list per owner, one line per failing element and rule (with the
+ * configurations, pages and ratios), so each package sees its own work.
+ */
+function summarise(dir, configs) {
+  const rows = new Map();
+  for (const config of configs) {
+    const file = path.join(dir, `contrast-${config}.json`);
+    if (!fs.existsSync(file)) continue;
+    const report = JSON.parse(fs.readFileSync(file, "utf8"));
+    for (const f of report.failures) {
+      const key = `${f.owner}\t${f.kind} › ${f.selector}\t${why(f)}`;
+      const row = rows.get(key) ?? { configs: new Set(), pages: new Set(), ratios: new Set(), need: f.need };
+      row.configs.add(report.config);
+      row.pages.add(f.page);
+      row.ratios.add(f.ratio);
+      rows.set(key, row);
+    }
+  }
+  const out = [`contrast: ${rows.size} failing element(s) and rule(s) in this run's ${configs.join(", ")}`, ""];
+  for (const owner of [...new Set(["A", "B", "C", ...[...rows.keys()].map((k) => k.split("\t")[0])])]) {
+    const mine = [...rows].filter(([k]) => k.split("\t")[0] === owner);
+    out.push(`== ${owner} (${owner.split("+").map((o) => OWNERS[o] ?? "owner unknown").join(" and ")}): ${mine.length}`);
+    for (const [key, row] of mine) {
+      const [, what, rules] = key.split("\t");
+      out.push(`${what} › ${[...row.ratios].sort((a, b) => a - b).join(", ")} (need ${row.need})`, `      ${rules}`, `      on ${[...row.pages].join(", ")} in ${[...row.configs].sort().join(", ")}`);
+    }
+    out.push("");
+  }
+  fs.writeFileSync(path.join(dir, "contrast-summary.txt"), out.join("\n"));
+}
+
+const fits = (part, cfg) => !part.only || cfg.name.includes(part.only);
+
+/** Runs a part's steps. */
+async function open(page, part, cfg) {
+  const steps = part.steps.filter((s) => !s.only || cfg.name.includes(s.only));
+  for (const step of steps) {
+    if (step.click) await page.locator(`${step.click} >> visible=true`).first().click({ timeout: 5000 }); else if (step.press) await page.keyboard.press(step.press);
+    else if (step.blur) await page.evaluate(() => document.activeElement instanceof HTMLElement && document.activeElement.blur());
+    else if (step.eval) await page.evaluate(step.eval);
+    else if (step.wait) await page.locator(step.wait).first().waitFor({ timeout: 10000 });
+  }
+  await page.waitForTimeout(250); // the opening animation
+}
+
+async function load(page, url, selector) {
+  await page.goto(url);
+  await page.waitForLoadState("networkidle");
+  await page.locator(selector).first().waitFor({ timeout: 15000 });
+  await page.waitForFunction(() => !document.querySelector(".skeleton"), null, { timeout: 15000 }).catch(() => undefined);
+}
+
+/** Audits `pages` ([label, url, selector]) and their OPENED parts on `page` into `report`. */
+async function auditPages(page, cfg, pages, report) {
+  for (const [label, url, selector] of pages.filter(([l]) => PAGES.includes(l))) {
+    try {
+      await load(page, url, selector);
+      report.add(label, await audit(page));
+    } catch (err) {
+      report.miss(label, err.message.split("\n")[0]);
+      continue;
+    }
+    for (const part of OPENED.filter((p) => p.from === label && fits(p, cfg))) {
+      try {
+        await load(page, url, selector);
+        await open(page, part, cfg);
+        report.add(part.label, await audit(page, part.root ?? "body"));
+      } catch (err) {
+        report.miss(part.label, `(from ${label}) ${err.message.split("\n")[0]}`);
+      }
+    }
+  }
+}
+
+/** The shared sample, signed out, in a context of the configuration's own. */
+async function auditShared(browser, cfg, url, report) {
+  const { name, ...options } = cfg;
+  const context = await browser.newContext(options);
+  try {
+    const page = await context.newPage();
+    try {
+      await load(page, url, "[id^=msg-]");
+      report.add("shared-sample", await audit(page));
+    } catch (err) {
+      report.miss("shared-sample", err.message.split("\n")[0]);
+      return;
+    }
+    for (const part of SHARED_OPENED.filter((p) => fits(p, cfg))) {
+      try {
+        await load(page, url, "[id^=msg-]");
+        await open(page, part, cfg);
+        report.add(part.label, await audit(page, part.root ?? "body"));
+      } catch (err) {
+        report.miss(part.label, err.message.split("\n")[0]);
+      }
+    }
+  } finally {
+    await context.close();
+  }
+}
+
+/** The pages of PAGES that `labels` (a tour) has not got: each one is a problem, as a page that does not load. */
+function absent(labels, report) {
+  for (const label of PAGES) if (!MOCK_ONLY.has(label) && !labels.includes(label)) report.miss(label, "the page tour has no page by this label");
+}
+
+// the configurations this process has audited, for contrast-summary.txt (browser_check calls run() per one)
+const ran = [];
+
+/**
+ * @param {import("playwright").Page} page signed in, on the configuration's viewport and colour scheme
+ * @param {{ name: string, viewport: { width: number, height: number }, colorScheme: string }} cfg
+ * @param {{ base: string, out: string, ids: object, timings: object, problems: string[], pages?: [string, string, string][] }} ctx
+ */
+async function run(page, cfg, ctx) {
+  if (!ctx.pages) return;
+  const report = new Report(cfg.name, gate());
+  absent(
+    ctx.pages.map(([label]) => label),
+    report,
+  );
+  await auditPages(
+    page,
+    cfg,
+    ctx.pages.map(([label, url, selector]) => [label, `${ctx.base}${url}`, selector]),
+    report,
+  );
+  const token = ctx.ids && ctx.ids.share && ctx.ids.share.sample && ctx.ids.share.sample.token;
+  if (token) await auditShared(page.context().browser(), cfg, `${ctx.base}/s/${token}`, report);
+  else report.miss("shared-sample", "the tour made no share link for the sample");
+  report.write(ctx.out);
+  if (!ran.includes(cfg.name)) ran.push(cfg.name);
+  summarise(ctx.out, ran);
+  for (const p of report.problems()) ctx.problems.push(`contrast.cjs@${cfg.name}: ${p}`);
+  console.log(`contrast@${cfg.name}: ${report.summary()}; see contrast-${cfg.name}.txt`);
+}
+
+/**
+ * The gate's own logic on made-up results, so a change to it cannot quietly pass every page: a joint owner is
+ * gated by either package, the default gate takes every owner, a page that was not audited is a problem, and
+ * the summary reads this run's configurations only. Returns what is wrong ([] when nothing is). kit.cjs and
+ * the command line run it.
+ */
+function selfTest() {
+  const wrong = [];
+  const expect = (ok, msg) => ok || wrong.push(`contrast.cjs self-test: ${msg}`);
+  expect(gatedOwner("B+C", ["A", "B", "C"]) && gatedOwner("B+C", ["C"]) && !gatedOwner("B+C", ["A"]) && gatedOwner("A", gate("all")), "a joint owner B+C is not gated by B or C alone");
+  const failure = (owner) => ({ kind: "text", selector: "p.x", ratio: 3.1, need: 4.5, text: "x", owner, causes: [] });
+  const report = new Report("light-1280", gate("A,B,C"));
+  report.add("runs", [failure("B+C"), failure("C"), failure("?")]);
+  report.miss("admin-users", "Timeout");
+  const found = report.problems();
+  expect(found.length === 3, `gate A,B,C: ${found.length} problem(s) from a B+C and a C failure, an unowned one and a page not audited (want 3)`);
+  expect(found.some((p) => p.startsWith("admin-users not audited")), "a page that was not audited is not a problem");
+  const all = new Report("light-1280", gate(""));
+  all.add("runs", [failure("A"), failure("?")]);
+  expect(all.problems().length === 2, `the default gate: ${all.problems().length} problem(s) from an A and an unowned failure (want 2)`);
+  const dir = fs.mkdtempSync(path.join(require("node:os").tmpdir(), "contrast-self-"));
+  try {
+    for (const [config, owner] of [["light-1280", "A"], ["dark-390", "B"]]) {
+      const r = new Report(config, ["A"]);
+      r.add("runs", [failure(owner)]);
+      r.write(dir);
+    }
+    summarise(dir, ["light-1280"]);
+    const summary = fs.readFileSync(path.join(dir, "contrast-summary.txt"), "utf8");
+    expect(/^contrast: 1 failing/.test(summary) && summary.includes("light-1280") && !summary.includes("dark-390"), "the summary folds in a report of another run");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+  return wrong;
+}
+
+// ------------------------------------------------------------------ command line: a mock build, no server
+
+const CONFIGS = [
+  { name: "light-1280", viewport: { width: 1280, height: 800 }, colorScheme: "light" },
+  { name: "dark-1280", viewport: { width: 1280, height: 800 }, colorScheme: "dark" },
+  { name: "light-390", viewport: { width: 390, height: 844 }, colorScheme: "light", isMobile: true, hasTouch: true },
+  { name: "dark-390", viewport: { width: 390, height: 844 }, colorScheme: "dark", isMobile: true, hasTouch: true },
+];
+
+async function main(argv) {
+  const arg = (key, fallback) => {
+    const i = argv.indexOf(`--${key}`);
+    return i >= 0 ? argv[i + 1] : fallback;
+  };
+  const dist = mockDist(arg("dist"));
+  if (!dist) throw new Error("no mock build: run `npm run build:mock` in web/, or pass --dist DIR");
+  const out = path.resolve(arg("out", "contrast-mock"));
+  fs.mkdirSync(out, { recursive: true });
+  const only = arg("only") ? new RegExp(arg("only")) : null;
+  const names = (arg("configs") || CONFIGS.map((c) => c.name).join(",")).split(",");
+  const gated = gate(arg("gate"));
+  const wrong = selfTest();
+  for (const w of wrong) console.log(`  PROBLEM ${w}`);
+  const { chromium } = require("playwright");
+  const server = await serve(dist);
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const browser = await chromium.launch();
+  let problems = wrong.length;
+  const done = [];
+  try {
+    for (const cfg of CONFIGS.filter((c) => names.includes(c.name))) {
+      const { name, ...options } = cfg;
+      const context = await browser.newContext(options);
+      const page = await context.newPage();
+      page.on("pageerror", (err) => console.log(`  ${name}: page error: ${err.message}`));
+      const report = new Report(name, gated);
+      if (!only) absent(MOCK_PAGES.map(([label]) => label), report);
+      const pages = MOCK_PAGES.filter(([label]) => !only || only.test(label)).map(([label, url, selector]) => [label, `${base}${url}`, selector]);
+      await auditPages(page, cfg, pages, report);
+      if (!only || only.test("shared-sample")) await auditShared(browser, cfg, `${base}${MOCK_SHARED}`, report);
+      await context.close();
+      report.write(out);
+      done.push(name);
+      summarise(out, done);
+      const found = report.problems();
+      problems += found.length;
+      console.log(`contrast@${name}: ${report.summary()}`);
+      for (const p of found) console.log(`  PROBLEM ${p}`);
+    }
+  } finally {
+    await browser.close();
+    await new Promise((resolve) => server.close(resolve));
+  }
+  console.log(`reports in ${out} (contrast-summary.txt: this run's configurations, by owner)`);
+  return problems ? 1 : 0;
+}
+
+if (require.main === module) {
+  main(process.argv.slice(2)).then(
+    (code) => process.exit(code),
+    (err) => {
+      console.error(err);
+      process.exit(2);
+    },
+  );
+}
+
+module.exports = { run, audit, lines, why, ownerOf, gate, gatedOwner, Report, summarise, selfTest, sourceIndex, PAGES, OPENED, MOCK_PAGES };

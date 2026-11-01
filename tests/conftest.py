@@ -32,6 +32,17 @@ Helpers
                     POST /api/uploads, PUT of every missing blob, and finish (run ends up `queued`). `run_dir`
                     may be a single log, uploaded under its own name.
     mockrun_dir     Path of tests/fixtures/mockrun (real `experiments.run --mock` output).
+
+GitHub App
+    github          a FakeGitHub (tests/github_fake.py) answering every call to github.com, api.github.com
+                    and the Actions OIDC issuer (respx; nothing reaches the network), with the App's caches
+                    cleared before and after.
+    app_settings    `settings` with the fake's GitHub App configured (so COSMOS_GITHUB_AUTH is `app`).
+    github_sign_in  github_sign_in(client, github, login="octo"): sign in through /auth/login and the
+                    callback, as the fake's user `login` (a plain function).
+    trickling_server
+                    context manager: with trickling_server() as url: an HTTP server on loopback that answers
+                    every request one header byte every 0.2 s, for deadline tests.
 """
 
 from __future__ import annotations
@@ -42,15 +53,22 @@ import json
 import os
 import shutil
 import socket
+import socketserver
 import subprocess
 import tempfile
+import threading
+import time
 from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
+from urllib.parse import parse_qs, urlparse
 
 import pytest
+import respx
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from github_fake import FakeGitHub
 from sqlalchemy import Engine, create_engine, select, text
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import NullPool
@@ -426,3 +444,67 @@ def upload_run() -> Callable[..., str]:
 @pytest.fixture(scope="session")
 def mockrun_dir() -> Path:
     return FIXTURES / "mockrun"
+
+
+# --- GitHub App -----------------------------------------------------------------------------
+
+
+def _clear_github_caches() -> None:
+    from cosmos.github_app import client, oidc
+
+    client.clear_caches()
+    oidc.clear_caches()
+
+
+@pytest.fixture
+def github() -> Iterator[FakeGitHub]:
+    """A fake GitHub on a respx router; requests to any other host fail the test."""
+    _clear_github_caches()
+    fake = FakeGitHub()
+    with respx.mock(assert_all_called=False) as router:
+        fake.mount(router)
+        yield fake
+    _clear_github_caches()
+
+
+def github_sign_in(client: TestClient, github: FakeGitHub, login: str = "octo") -> None:
+    response = client.get("/auth/login", params={"next": "/"}, follow_redirects=False)
+    assert response.status_code == 302, response.text
+    state = parse_qs(urlparse(response.headers["location"]).query)["state"][0]
+    response = client.get(
+        "/auth/callback", params={"code": github.authorize(login), "state": state}, follow_redirects=False
+    )
+    assert response.status_code == 302, response.text
+
+
+@pytest.fixture
+def app_settings(settings: Settings, github: FakeGitHub) -> Settings:
+    """`settings` with the fake GitHub's App: its id, key, client and webhook secret, and its URLs."""
+    return settings.model_copy(update=github.settings())
+
+
+@contextmanager
+def trickling_server() -> Iterator[str]:
+    """An HTTP server on loopback that answers every request one header byte every 0.2 seconds, forever."""
+
+    class Slow(socketserver.BaseRequestHandler):
+        def handle(self) -> None:
+            self.request.recv(65536)
+            self.request.sendall(b"HTTP/1.1 200 OK\r\nX-Slow: ")
+            for _ in range(200):
+                time.sleep(0.2)
+                try:
+                    self.request.sendall(b"z")
+                except OSError:
+                    return
+
+    class Server(socketserver.ThreadingTCPServer):
+        daemon_threads = True
+        allow_reuse_address = True
+
+    with Server(("127.0.0.1", 0), Slow) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            yield f"http://127.0.0.1:{server.server_address[1]}/hook"
+        finally:
+            server.shutdown()

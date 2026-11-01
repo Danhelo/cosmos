@@ -72,7 +72,7 @@ def stats(_: SiteAdmin, db: DbSession, settings: SettingsDep) -> dict:
     live = Run.deleted_at.is_(None), Run.project.has(Project.deleted_at.is_(None))
     runs = db.scalar(select(func.count()).select_from(Run).where(*live))
     per_run = db.execute(
-        select(Run.slug, Project.slug, Run.bytes)
+        select(Run.slug, Run.name, Project.slug, Run.bytes)
         .join(Project, Project.id == Run.project_id)
         .where(*live)
         .order_by(Run.bytes.desc(), Run.id.desc())
@@ -99,7 +99,10 @@ def stats(_: SiteAdmin, db: DbSession, settings: SettingsDep) -> dict:
         "projected_months_to_warn": projected_months_to_warn(
             disk.used, disk.total, settings.disk_warn_pct, int(growth or 0) * 30 // GROWTH_WINDOW_DAYS
         ),
-        "per_run": [{"slug": slug, "project": project, "bytes": size} for slug, project, size in per_run],
+        "per_run": [
+            {"slug": slug, "name": name, "project": project, "bytes": size}
+            for slug, name, project, size in per_run
+        ],
         "per_project": [
             {
                 "slug": p.slug,

@@ -8,18 +8,20 @@ from datetime import timedelta
 from pathlib import Path
 
 import pytest
+import respx
 from fastapi.testclient import TestClient
 from inspect_ai.log import read_eval_log, write_eval_log
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 from typer.testing import CliRunner
 
-from cosmos import cli
+from cosmos import cli, jobs, notifications
 from cosmos.auth import utcnow
 from cosmos.config import Settings
 from cosmos.ingest import parse
 from cosmos.models import Blob, Job, Message, Project, Run, RunFile, Sample, User
-from cosmos.worker import compact, reindex, run_worker
+from cosmos.storage import make_blob_store
+from cosmos.worker import compact, process_job, recompute_health, reindex, run_worker
 
 ROLLBACK = Path(__file__).parent / "fixtures" / "rollback"
 SWARM_LOG = next((Path(__file__).parent / "fixtures" / "swarm").glob("*.eval"))
@@ -148,12 +150,20 @@ def test_missing_blob_fails_cleanly(uploader_client: TestClient, upload_run, set
     (settings.blob_dir / key).unlink()
     run_worker(settings, once=True)
     run = run_row(db, slug)
-    # A storage error is retried; once attempts run out, the run is failed with the error.
+    # A storage error is retried (later: each retry waits); once attempts run out, the run is failed with the
+    # error.
     while run.status == "queued":
+        assert run_worker(settings, once=True) == 0  # the retry is not due yet
+        db.execute(update(Job).where(Job.run_id == run.id).values(run_after=func.now()))
+        db.commit()
         run_worker(settings, once=True)
         run = run_row(db, slug)
     assert run.status == "failed" and "FileNotFoundError" in run.error
     assert db.scalar(select(Job.attempts).where(Job.run_id == run.id)) == 3
+    # its uploader hears of it once, when it failed for good (not at the retried attempts)
+    failed = uploader_client.get("/api/notifications").json()["items"]
+    assert [(n["kind"], n["payload"]["status"]) for n in failed] == [("run_ready", "failed")]
+    assert "FileNotFoundError" in failed[0]["payload"]["error"]
 
 
 def test_reindex(uploader_client: TestClient, upload_run, settings: Settings, db):
@@ -202,6 +212,86 @@ def test_deleted_run_jobs_are_skipped(uploader_client, admin_client, upload_run,
     run = run_row(db, slug)
     assert run.status == "queued"
     assert db.scalar(select(Job.status).where(Job.run_id == run.id)) == "done"
+
+    # restored, it is parsed after all (its parse job ended without parsing)
+    restored = admin_client.post(f"/api/runs/{slug}/restore")
+    assert restored.status_code == 200 and restored.json()["status"] == "queued"
+    assert admin_client.post(f"/api/runs/{slug}/restore").status_code == 200  # no second job
+    assert run_worker(settings, once=True) == 1
+    run = run_row(db, slug)
+    assert run.status == "ready" and run.summary["samples"] == 3
+    statuses = db.scalars(select(Job.status).where(Job.run_id == run.id).order_by(Job.id)).all()
+    assert statuses == ["done", "done"]
+
+
+def test_restoring_a_run_whose_parse_is_still_to_come_queues_nothing(
+    uploader_client, admin_client, upload_run, settings: Settings, db
+):
+    slug = upload_run(uploader_client, ROLLBACK, {})
+    assert admin_client.delete(f"/api/runs/{slug}").status_code == 204
+    assert admin_client.post(f"/api/runs/{slug}/restore").status_code == 200
+    run = run_row(db, slug)
+    assert db.scalars(select(Job.status).where(Job.run_id == run.id)).all() == ["queued"]
+    assert run_worker(settings, once=True) == 1
+    assert run_row(db, slug).status == "ready"
+
+
+def test_two_parses_of_one_run_announce_it_once(
+    uploader_client: TestClient, upload_run, settings: Settings, db, engine
+):
+    """`cosmos reindex` queued a second parse while the first ran, and another worker took it: both load the
+    run, but it is announced once ("A run is announced once")."""
+    slug = upload_run(uploader_client, ROLLBACK, {})
+    with Session(engine) as session:
+        first = jobs.claim(session, [jobs.PARSE]).id
+        run_id = session.scalar(select(Run.id).where(Run.slug == slug))
+        jobs.enqueue(session, jobs.PARSE, run_id)
+        session.commit()
+        second = jobs.claim(session, [jobs.PARSE]).id
+    store = make_blob_store(settings)
+    start = threading.Barrier(2)
+
+    def work(job_id: int) -> None:
+        with Session(engine, expire_on_commit=False) as session:
+            job = session.get(Job, job_id)
+            start.wait()
+            assert process_job(session, store, job, settings=settings)
+
+    threads = [threading.Thread(target=work, args=(job_id,)) for job_id in (first, second)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(60)
+    assert run_row(db, slug).status == "ready"
+    announced = uploader_client.get("/api/notifications").json()["items"]
+    assert [(n["kind"], n["payload"]["status"]) for n in announced] == [("run_ready", "ready")]
+
+
+def test_runs_of_a_deleted_project_are_neither_parsed_nor_announced(
+    admin_client, new_client, upload_run, settings: Settings, db, monkeypatch: pytest.MonkeyPatch
+):
+    """Deleting a project makes its runs disappear at once: a run still queued is not parsed, its chat hears
+    nothing, and `cosmos reindex` and `cosmos health` leave it alone."""
+    assert admin_client.post("/api/projects", json={"slug": "beta", "name": "Beta"}).status_code == 201
+    webhook = "https://hooks.slack.com/services/T0/B0/x"
+    saved = admin_client.patch("/api/projects/beta", json={"settings": {"notify_webhook_url": webhook}})
+    assert saved.status_code == 200, saved.text
+    monkeypatch.setattr(notifications, "_addresses", lambda host: ["93.184.216.34"])
+    bert = new_client("bert", "uploader", "beta")
+    ready = upload_run(bert, ROLLBACK, {"project": "beta", "sha": "b" * 40})
+    run_worker(settings, once=True)
+    queued = upload_run(bert, ROLLBACK, {"project": "beta", "sha": "a" * 40})
+    assert admin_client.delete("/api/projects/beta").status_code == 204
+    with respx.mock(assert_all_called=False) as router:
+        chat = router.post(webhook).respond(200)
+        assert run_worker(settings, once=True) == 1
+        assert reindex(settings) == 0
+        assert recompute_health(settings) == 0
+        with pytest.raises(LookupError):
+            reindex(settings, slug=ready)
+    assert not chat.called
+    assert run_row(db, queued).status == "queued"
+    assert db.scalars(select(Job.status).where(Job.run_id == run_row(db, queued).id)).all() == ["done"]
 
 
 def test_worker_stops_when_asked(settings: Settings, clean_db):
@@ -383,6 +473,8 @@ def test_failed_reindex_keeps_a_ready_run_ready(
         (settings.blob_dir / key).unlink()
     assert reindex(settings, slug=slug) == 1
     while db.scalar(select(func.count()).select_from(Job).where(Job.status == "queued")):
+        db.execute(update(Job).where(Job.status == "queued").values(run_after=None))  # retries wait
+        db.commit()
         run_worker(settings, once=True)
     run = run_row(db, slug)
     assert run.status == "ready" and run.error is None
@@ -426,6 +518,9 @@ def test_unscanned_legacy_blob_with_a_secret_fails_the_run(
     )
     assert "c" * 40 not in run.error
     assert db.scalar(select(func.count()).select_from(Sample).where(Sample.run_id == run.id)) == 0
+    # nothing of it stays loaded, its health included
+    assert run.health == {} and uploader_client.get(f"/api/runs/{slug}").json()["health"] is None
+    assert uploader_client.get("/api/runs", params={"health": "notice"}).json()["items"] == []
     refused = uploader_client.get(f"/api/runs/{slug}/files/results.json")
     assert refused.status_code == 403 and "c" * 40 not in refused.text
 

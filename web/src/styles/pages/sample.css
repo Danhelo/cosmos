@@ -1,0 +1,972 @@
+/* Sample page: header, outcome strip, transcript layout and rail, side blocks, health block, popovers' content, keyboard help. */
+@layer pages {
+/* ------------------------------------------------------------------ the header */
+
+/* crumbs on one line, the sample's name (identifiers in mono, the separators and the epoch in the sans), its
+   facts; at the right the position in the run, Compare with…, Share and the overflow menu */
+.sample-head {
+  margin-bottom: var(--s-12);
+}
+.sample-head .crumbs {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sample-head h1 {
+  margin: var(--s-2) 0 0;
+  font-size: var(--text-20);
+  line-height: var(--lh-20);
+  font-weight: 500;
+}
+.sample-title .mono {
+  font-weight: 500;
+  letter-spacing: -0.01em;
+}
+.sample-title-sep {
+  color: var(--fg-muted);
+  font-weight: 400;
+}
+.sample-title-epoch {
+  color: var(--fg-muted);
+  font-weight: 400;
+}
+.sample-position {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-2);
+  margin-right: var(--s-4);
+}
+.sample-position-text {
+  min-width: 52px;
+  text-align: center;
+  font-size: var(--text-12);
+  color: var(--fg-2);
+  white-space: nowrap;
+}
+/* the step that is not there (the first or last sample): a faint chevron the size of the button, no box */
+.sample-step-none {
+  display: inline-grid;
+  place-items: center;
+  width: var(--h-sm);
+  height: var(--h-sm);
+  color: var(--border-strong);
+}
+@media (hover: none) {
+  .sample-step-none {
+    width: var(--h-touch-sm);
+    height: var(--h-touch-sm);
+  }
+}
+.compare-label-short {
+  display: none;
+}
+/* a sample opened from a health queue (?queue=health:<level>): its place in the queue, steps, back to the run */
+.triage-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-4) var(--s-12);
+  margin: 0 0 var(--s-12);
+  padding: var(--s-4) var(--s-8) var(--s-4) var(--s-12);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-6);
+  font-size: var(--text-13);
+  line-height: var(--lh-13);
+}
+.triage-position {
+  color: var(--fg-2);
+}
+.triage-steps {
+  display: inline-flex;
+  align-items: center;
+}
+.triage-back {
+  margin-left: auto;
+}
+/* the bar's phone wording ("5/6", the back icon), shown instead of the long one at 720px and below */
+.triage-short {
+  display: none;
+}
+.triage-bar .health-badge {
+  flex: none;
+}
+.icon-flip {
+  transform: scaleX(-1);
+}
+.error-box.sample-error-box {
+  margin: 0 0 var(--s-12);
+}
+.sample-tabs {
+  margin-bottom: var(--s-12);
+}
+@media (max-width: 720px) {
+  /* the facts line is in the Details tab on phones */
+  .sample-head .page-header-meta {
+    display: none;
+  }
+  .sample-head h1 {
+    font-size: var(--text-16);
+    line-height: var(--lh-16);
+  }
+  /* the position and the three actions on one row down to 360px, with touch-sized buttons */
+  .sample-head .head-actions {
+    gap: var(--s-6);
+  }
+  .sample-position {
+    margin-right: 0;
+  }
+  .compare-label-long {
+    display: none;
+  }
+  .compare-label-short {
+    display: inline;
+  }
+  .sample-tabs {
+    margin-bottom: var(--s-8);
+  }
+  /* the triage bar keeps to one row: the level, "k/M", the steps and the back icon; a long label truncates */
+  .triage-bar {
+    flex-wrap: nowrap;
+    gap: var(--s-8);
+    margin-bottom: var(--s-8);
+    padding: var(--s-2) var(--s-2) var(--s-2) var(--s-8);
+  }
+  .triage-position {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .triage-steps,
+  .triage-back {
+    flex: none;
+  }
+  .triage-back {
+    margin-left: 0;
+  }
+  .triage-long {
+    display: none;
+  }
+  .triage-short {
+    display: inline;
+  }
+}
+
+/* ------------------------------------------------------------------ the outcome strip */
+
+/* one hairline card of items; each item has a hairline at its left and top, which the card's edge clips for
+   the first of each row and the first row, so wrapped rows stay divided */
+.outcome-strip {
+  display: flex;
+  flex-wrap: wrap;
+  margin: 0 0 var(--s-12);
+  overflow: hidden;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-6);
+  font-size: var(--text-13);
+  line-height: var(--lh-13);
+}
+.outcome-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-4) var(--s-8);
+  min-width: 0;
+  margin: -1px 0 0 -1px;
+  padding: var(--s-8) var(--s-12);
+  border-left: 1px solid var(--border);
+  border-top: 1px solid var(--border);
+}
+.outcome-label {
+  font-size: var(--text-11);
+  line-height: var(--lh-11);
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--fg-muted);
+}
+.outcome-health .health-badge {
+  margin: 0;
+}
+.outcome-flags {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2) var(--s-12);
+}
+.outcome-flag {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-4);
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: var(--fg-2);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.outcome-flag:hover {
+  color: var(--fg);
+  text-decoration: underline;
+}
+.outcome-times {
+  color: var(--fg-muted);
+  font-size: var(--text-12);
+}
+.outcome-score {
+  white-space: nowrap;
+}
+.outcome-score-name {
+  color: var(--fg-2);
+}
+.outcome-score strong {
+  font-weight: 600;
+}
+.outcome-more {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: var(--text-12);
+  color: var(--accent-fg);
+  cursor: pointer;
+}
+.outcome-more:hover {
+  text-decoration: underline;
+}
+/* the answer takes the room left, on one line */
+.outcome-answer {
+  flex: 1 1 180px;
+  flex-wrap: nowrap;
+}
+.outcome-answer-text {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s-6);
+  min-width: 0;
+  color: var(--fg);
+}
+a.outcome-answer-text:hover {
+  text-decoration: none;
+}
+a.outcome-answer-text:hover .outcome-answer-quote {
+  text-decoration: underline;
+}
+.outcome-answer-who {
+  flex: none;
+  font-family: var(--mono);
+  font-size: var(--text-12);
+  color: var(--fg-2);
+}
+.outcome-answer-quote,
+span.outcome-answer-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.outcome-counts {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-8);
+  font-family: var(--mono);
+  font-size: var(--text-12);
+  color: var(--fg-muted);
+}
+.outcome-count {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-2);
+}
+/* the numbers are text: the status text colours (the solid op colours are for glyphs and bars) */
+.outcome-count-applied {
+  color: var(--ok-fg);
+}
+.outcome-count-rejected {
+  color: var(--danger-fg);
+  font-weight: 600;
+}
+.outcome-scope {
+  color: var(--fg-muted);
+  font-size: var(--text-12);
+  white-space: nowrap;
+}
+.outcome-adopted-branch {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-4);
+  color: var(--fg-2);
+  font-size: var(--text-12);
+  white-space: nowrap;
+}
+.outcome-limit .badge {
+  margin: 0;
+}
+/* nothing to say (no health yet, no scorer, no answer found): no empty frame */
+.outcome-strip:empty {
+  display: none;
+}
+/* a finger's target for the strip's links */
+@media (hover: none) {
+  .outcome-flag,
+  .outcome-more {
+    min-height: var(--h-touch-sm, 32px);
+  }
+}
+@media (max-width: 720px) {
+  /* on phones the health is the banner over the transcript and the adopted branch the toolbar's branch menu */
+  .outcome-strip:not(:has(> .outcome-item:not(.outcome-health, .outcome-adopted))) {
+    display: none;
+  }
+  .outcome-strip {
+    margin-bottom: var(--s-8);
+    font-size: var(--text-12);
+    line-height: var(--lh-12);
+  }
+  .outcome-item {
+    padding: var(--s-6) var(--s-8);
+  }
+  .outcome-health,
+  .outcome-adopted,
+  .outcome-scope {
+    display: none;
+  }
+  /* the answer, then the ops at its end of the same row */
+  .outcome-answer {
+    flex-basis: 160px;
+    order: 1;
+  }
+  .outcome-ops {
+    order: 2;
+  }
+}
+
+/* ------------------------------------------------------------------ the transcript and its rail */
+
+.transcript-layout {
+  /* what sticks under the page's top, for what sits under it (the range bar, a message scrolled to): the top
+     bar where it stays on screen and the toolbar; TranscriptTab measures both */
+  --reading-top: var(--topbar-h);
+  --toolbar-h: 44px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--w-rail);
+  gap: var(--s-20);
+  align-items: start;
+}
+.transcript-main {
+  min-width: 0;
+}
+/* the rail: Notes | Details beside the transcript, scrolling on its own under the top bar; its tabs as high as
+   the toolbar beside them, so the toolbar's hairline and the tabs' line are one */
+.sample-rail {
+  position: sticky;
+  top: var(--reading-top);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  max-height: calc(100vh - var(--reading-top) - var(--s-8));
+  max-height: calc(100dvh - var(--reading-top) - var(--s-8));
+}
+.sample-rail .rail-tabs {
+  min-height: var(--toolbar-h);
+}
+.side-rail {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+.side-rail .rail-tabs {
+  flex: none;
+  margin-bottom: var(--s-8);
+}
+.rail-panel {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding-bottom: var(--s-8);
+}
+.rail-notes,
+.rail-details {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-8);
+  min-width: 0;
+}
+@media (max-width: 1100px) {
+  .transcript-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+/* the sticky rail can go no lower than its grid's end: with the page's bottom padding under the grid, the
+   last 40px of scroll pushed it up under the top bar. The transcript column carries that space instead, so
+   the grid (and the rail's room) reaches the end of the page */
+@media (width > 1100px) {
+  .sample-page:has(> .tab-panel > .transcript-layout) {
+    padding-bottom: 0;
+  }
+  .transcript-main {
+    padding-bottom: var(--s-48);
+  }
+}
+
+/* below 1100px the rail is a sheet: a drawer at the right, a bottom sheet on phones */
+.sample-sheet .dialog-body {
+  padding-top: 0;
+}
+.sample-sheet .rail-tabs {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  margin-bottom: var(--s-8);
+  background: var(--surface-raised);
+}
+.sample-sheet .comment-panel {
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+  background: none;
+}
+@media (width > 720px) {
+  .dialog.sheet.sample-sheet {
+    width: min(calc(var(--w-rail) + var(--s-48)), 100vw);
+    height: 100vh;
+    height: 100dvh;
+    max-height: none;
+    margin: 0 0 0 auto;
+    border: 0;
+    border-left: 1px solid var(--border-strong);
+    border-radius: 0;
+  }
+}
+
+/* below 1100px the rail's two buttons: at the toolbar's end on narrow windows; on phones in a bar that floats at
+   the bottom of the screen while the transcript scrolls (at the transcript's end otherwise) */
+.rail-bar {
+  display: flex;
+  flex: 1 1 auto;
+  justify-content: flex-end;
+  align-items: center;
+  gap: var(--s-6);
+  min-width: 0;
+}
+.rail-dock {
+  position: sticky;
+  bottom: var(--s-8);
+  z-index: calc(var(--z-topbar) - 1);
+  margin: var(--s-12) 0 0;
+  padding: var(--s-6);
+  background: var(--surface-raised);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-10);
+  box-shadow: var(--shadow-pop);
+}
+.rail-dock .rail-open {
+  flex: 1 1 0;
+  justify-content: center;
+}
+/* while the bar floats, keyboard focus and in-page jumps stop above it, not under it (WCAG 2.4.11): its
+   touch-size buttons, its padding and border, and its gap to the screen's edge, with room to spare; toasts
+   (ui/toast.css) sit above it too */
+@media (width <= 720px) {
+  html:has(.rail-dock) {
+    scroll-padding-bottom: calc(var(--h-touch) + 2 * var(--s-6) + 2px + 2 * var(--s-8) + env(safe-area-inset-bottom, 0px));
+    --toast-lift: calc(var(--h-touch) + 2 * var(--s-6) + 2px + var(--s-8));
+  }
+}
+/* phones: the health in one line over the transcript, when the sample is not clean */
+.rail-banner {
+  margin: 0 0 var(--s-8);
+}
+.health-banner {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: var(--s-6);
+  min-width: 0;
+  height: var(--h-sm);
+  padding: 0 var(--s-8);
+  border: 1px solid var(--border);
+  border-radius: var(--r-4);
+  background: var(--surface);
+  font: inherit;
+  font-size: var(--text-12);
+  line-height: var(--lh-12);
+  color: var(--fg-2);
+  text-align: left;
+  cursor: pointer;
+}
+.health-banner-notice {
+  border-color: color-mix(in srgb, var(--notice-solid) 55%, var(--border));
+  background: var(--notice-bg);
+  color: var(--notice-fg);
+}
+.health-banner-dirty {
+  border-color: color-mix(in srgb, var(--danger-solid) 45%, var(--border));
+  background: var(--danger-bg);
+  color: var(--danger-fg);
+}
+.health-banner:hover {
+  border-color: currentColor;
+}
+.health-banner-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.health-banner-text strong {
+  font-weight: 600;
+}
+@media (hover: none) {
+  .health-banner {
+    height: auto;
+    min-height: var(--h-touch-sm, 32px);
+  }
+}
+.rail-open {
+  flex: none;
+}
+
+/* ------------------------------------------------------------------ the rail's blocks */
+
+.side-block {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-6);
+  padding: var(--s-8) var(--s-12);
+  min-width: 0;
+}
+.side-block summary {
+  cursor: pointer;
+  font-size: var(--text-12);
+  line-height: var(--lh-12);
+  font-weight: 600;
+  color: var(--fg-2);
+}
+.side-block[open] > summary {
+  margin-bottom: var(--s-8);
+}
+.side-block pre {
+  max-height: 320px;
+}
+.legend,
+.kv-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-6);
+  font-size: var(--text-12);
+  line-height: var(--lh-12);
+}
+.legend li,
+.kv-list li {
+  display: flex;
+  align-items: center;
+  gap: var(--s-8);
+  min-width: 0;
+}
+.kv-list li {
+  justify-content: space-between;
+}
+.results-row {
+  margin-top: var(--s-8);
+}
+.results-row > summary {
+  cursor: pointer;
+  font-size: var(--text-12);
+  color: var(--fg-muted);
+}
+.results-row[open] > summary {
+  margin-bottom: var(--s-4);
+}
+/* the Agents block: a status dot, the name (opens its own conversation), the answer's star and the seat */
+.agent-line {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2) var(--s-6);
+  min-width: 0;
+}
+.agent-line .status-dot {
+  margin: 0;
+}
+.agent-line .link-button {
+  font-family: var(--mono);
+  font-size: var(--text-12);
+}
+.answer-note,
+.seat-note {
+  font-size: var(--text-11);
+  line-height: var(--lh-11);
+  white-space: nowrap;
+}
+.answer-note {
+  color: var(--fg-2);
+}
+/* "seat" is a label: the kit's neutral outline badge (accent is for links and selection) */
+.seat-note {
+  margin-left: var(--s-4);
+}
+.agents-foot {
+  margin: var(--s-8) 0 0;
+}
+.facts-block .facts {
+  margin: 0;
+}
+.swatch {
+  width: 14px;
+  height: 14px;
+  border-radius: var(--r-3);
+  border-width: 1px;
+  border-style: solid;
+  padding: 0;
+  flex: none;
+}
+.swatch.author-neutral {
+  background: var(--author-agent-edge);
+}
+.swatch.author-amber {
+  background: var(--author-as-edge);
+}
+.swatch.author-violet {
+  background: var(--author-auditor-edge);
+}
+.swatch.author-muted {
+  background: var(--author-harness-edge);
+}
+
+/* Framework panels, metrics and the store in the side column */
+.panel-block > summary .badge {
+  float: right;
+  font-weight: 500;
+  height: 17px;
+  font-size: var(--text-11);
+}
+.facts {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--s-4) var(--s-12);
+  margin: 0 0 var(--s-8);
+  font-size: var(--text-12);
+}
+.facts > div {
+  display: contents;
+}
+.facts dt {
+  color: var(--fg-muted);
+}
+.facts dd {
+  margin: 0;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.metric-group + .metric-group {
+  margin-top: var(--s-12);
+}
+.metric-group-name {
+  margin: 0 0 var(--s-4);
+  font-size: var(--text-11);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--fg-muted);
+}
+.store-keys {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-4);
+}
+.store-key {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s-6);
+  width: 100%;
+  padding: var(--s-4) var(--s-6);
+  margin: 0 calc(var(--s-6) * -1);
+  border: 0;
+  border-radius: var(--r-4);
+  background: none;
+  font: inherit;
+  font-size: var(--text-12);
+  color: var(--accent-fg);
+  text-align: left;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.store-key:hover {
+  background: var(--surface-2);
+}
+.store-key:focus-visible {
+  outline: 2px solid var(--focus);
+}
+.store-key .disclosure-icon {
+  align-self: flex-start;
+  margin: 1px 0 0;
+}
+.store-value {
+  margin: var(--s-4) 0 var(--s-6);
+  padding: var(--s-6) var(--s-8);
+  max-height: 360px;
+  overflow: auto;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--r-4);
+}
+
+/* JSON tree: unknown panels and store values, all text */
+.json-node,
+.json-leaf {
+  font-family: var(--mono);
+  font-size: var(--text-12);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.json-node > summary {
+  cursor: pointer;
+  color: var(--fg-2);
+}
+.json-node > summary:focus-visible {
+  outline: 2px solid var(--focus);
+  border-radius: var(--r-3);
+}
+.json-children {
+  margin-left: var(--s-6);
+  padding-left: var(--s-12);
+  border-left: 1px solid var(--border);
+}
+/* a leaf leaves the room of a branch's disclosure icon, so its key lines up with the branches' keys */
+.json-leaf {
+  padding-left: calc(var(--s-12) + var(--s-2));
+}
+/* neutral syntax: the store is the agents' own data, so no authorship violet and no status green or amber */
+.json-key {
+  color: var(--fg-2);
+  font-weight: 500;
+}
+.json-string {
+  color: var(--fg);
+  white-space: pre-wrap;
+}
+.json-number,
+.json-boolean {
+  color: var(--fg-2);
+}
+.json-null {
+  color: var(--fg-muted);
+  font-style: italic;
+}
+.json-children > .link-button {
+  margin: var(--s-2) 0 var(--s-2) calc(var(--s-12) + var(--s-2));
+}
+
+/* the sample page's health block, at the top of the side column */
+.health-block {
+  padding: var(--s-8) var(--s-12);
+}
+.health-block-notice {
+  box-shadow: inset 3px 0 0 var(--health-notice);
+}
+.health-block-dirty {
+  box-shadow: inset 3px 0 0 var(--health-dirty);
+  border-color: color-mix(in srgb, var(--health-dirty) 35%, var(--border));
+}
+.health-block-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-6) var(--s-8);
+}
+.health-block-head .badge {
+  margin-left: 0;
+}
+.health-block-title {
+  margin: 0;
+  font-size: var(--text-12);
+  font-weight: 600;
+  color: var(--fg-2);
+}
+.flag-list-compact {
+  margin-top: var(--s-8);
+}
+.flag-list-compact .flag-row {
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--s-2);
+  padding: var(--s-6) 0;
+}
+/* the ops a flag names, each its own link (HealthBlock OpLinks) */
+.flag-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-4) var(--s-12);
+  min-width: 0;
+}
+/* under the flag's text, past its severity icon and the gap */
+.flag-detail {
+  padding-left: calc(var(--s-16) + var(--s-2) + 1px);
+  color: var(--fg-2);
+  overflow-wrap: anywhere;
+}
+.compare-with-panel {
+  width: min(360px, calc(100vw - 24px));
+}
+.repro-title,
+.compare-menu-title {
+  margin: 0 0 var(--s-8);
+  font-weight: 600;
+}
+.repro-head {
+  display: flex;
+  align-items: center;
+  gap: var(--s-8);
+  margin-bottom: var(--s-6);
+}
+.repro-head .repro-title {
+  margin: 0;
+}
+.repro-code {
+  margin: 0;
+  padding: var(--s-8) var(--s-12);
+  max-height: 260px;
+  overflow-wrap: break-word;
+}
+.repro-line {
+  display: block;
+  padding-left: 1.3em;
+  text-indent: -1.3em;
+}
+.repro-line + .repro-line {
+  margin-top: var(--s-4);
+}
+.repro-prompt {
+  color: var(--fg-muted);
+  user-select: none;
+}
+.repro-notes {
+  margin: var(--s-12) 0 0;
+  padding-left: var(--s-20);
+  color: var(--fg-2);
+}
+.repro-notes li + li {
+  margin-top: var(--s-4);
+}
+.compare-menu-heading {
+  display: block;
+  margin: var(--s-12) 0 var(--s-4);
+  font-size: var(--text-11);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--fg-muted);
+}
+.compare-menu section:first-of-type .compare-menu-heading {
+  margin-top: var(--s-4);
+}
+.compare-choices {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.compare-choices a {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-8);
+  padding: var(--s-6) var(--s-8);
+  border-radius: var(--r-4);
+  color: var(--fg);
+}
+.compare-choices a:hover {
+  background: var(--surface-2);
+  text-decoration: none;
+}
+.compare-any {
+  margin-top: var(--s-4);
+  padding-top: var(--s-8);
+  border-top: 1px solid var(--border);
+}
+.compare-any-row {
+  display: flex;
+  gap: var(--s-6);
+}
+.compare-any-row input {
+  flex: 1;
+  min-width: 0;
+}
+
+/* the ? overlay's content (the kit's Dialog draws the dialog) */
+.keys-groups {
+  column-count: 2;
+  column-gap: var(--s-24);
+}
+.keys-group {
+  break-inside: avoid;
+  margin-bottom: var(--s-16);
+}
+.keys-group h3 {
+  margin: 0 0 var(--s-6);
+  font-size: var(--text-11);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--fg-muted);
+}
+.keys-group dl {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-6);
+}
+.keys-row {
+  display: grid;
+  grid-template-columns: 112px minmax(0, 1fr);
+  gap: var(--s-12);
+  align-items: baseline;
+  font-size: var(--text-13);
+}
+.keys-row dd {
+  margin: 0;
+  color: var(--fg-2);
+}
+.keys {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2);
+}
+.keys-sep,
+.keys-then,
+.keys-plus {
+  color: var(--fg-muted);
+  font-size: var(--text-11);
+}
+.keys-foot {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-4);
+  margin: var(--s-12) 0 0;
+  padding: var(--s-12) 0 0;
+  border-top: 1px solid var(--border);
+  list-style: none;
+}
+@media (max-width: 720px) {
+  .keys-groups {
+    column-count: 1;
+  }
+}
+}

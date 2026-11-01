@@ -1,0 +1,68 @@
+/* Interventions: the filter bar's query and run combobox, and the audit table (cards on phones through the
+   kit's .table-stack, with the outcome in the card's corner). The run page's Interventions tab shares the table. */
+@layer pages {
+.audit-filters .filter-bar-query {
+  flex: 1 1 180px;
+  max-width: 300px;
+}
+/* More filters (the pull request, the commit, replayed ops): as wide as its controls, stacked at one width */
+.audit-filters .filter-bar-more > .popover-panel {
+  width: auto;
+  min-width: 240px;
+}
+.audit-filters .filter-bar-more-body {
+  align-items: stretch;
+}
+.audit-filters .filter-bar-more-body select,
+.audit-filters .filter-bar-more-body input:not([type="checkbox"]) {
+  width: 100%;
+}
+.audit-moment {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  min-width: 0;
+}
+.audit-where {
+  overflow-wrap: anywhere;
+}
+/* the run by its name, cut short on one line (its slug in the title) */
+.audit-run {
+  display: inline-block;
+  max-width: 32ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
+  color: var(--fg-2);
+}
+.audit-op {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--s-2) var(--s-6);
+}
+.audit-op .badge {
+  margin-left: 0;
+}
+.audit-table .cell-moment {
+  white-space: nowrap;
+}
+@media (max-width: 720px) {
+  .audit-table .cell-moment {
+    white-space: normal;
+    padding-right: calc(var(--s-48) + var(--s-32));
+  }
+  /* the badge says what it is: no "Outcome" label in the card's corner */
+  .audit-table .cell-outcome::before {
+    content: none;
+  }
+  .audit-table .cell-outcome {
+    position: absolute;
+    top: var(--s-8);
+    right: var(--s-12);
+    width: auto;
+    padding: 0;
+  }
+}
+}

@@ -335,6 +335,7 @@ function swarmSample(spec: SwarmSpec): MockSampleLike {
     summary,
     detail: {
       ...summary,
+      health: null,
       agents,
       models: { default: "mockllm/swarm", used: ["mockllm/swarm"] },
       scores: { includes: answer ? { value: "C", answer: "42", explanation: "42" } : { value: "I", answer: "", explanation: "", reason: "no_response" } },
@@ -409,6 +410,7 @@ function inspectSample(index: number): MockSampleLike {
     summary,
     detail: {
       ...summary,
+      health: null,
       agents: [],
       models: { default: `mockllm/${model}` },
       scores: { [task === "capitals" ? "includes" : "match"]: { value: answer === right ? "C" : "I", explanation: answer } },
@@ -481,5 +483,5 @@ export function inspectRunDetail(slug: string): RunDetail | undefined {
     framework: slug === SWARM_RUN ? [{ name: "inspect_ai", version: "0.3.286" }, { name: "inspect_swarm" }] : [{ name: "inspect_ai", version: "0.3.263" }],
     uploaded_with: "cli",
   };
-  return { ...summary, manifest, files, samples: inspectSummaries(slug), error: null, warnings: [], findings: [] };
+  return { ...summary, health: null, manifest, files, samples: inspectSummaries(slug), error: null, warnings: [], findings: [] };
 }

@@ -1,0 +1,400 @@
+"""`@handle` in a comment: resolving it, the loop guards, mention rows and their expiry.
+
+This is cosmos's one mention parser: notifications (`cosmos.notifications`) take the people it finds.
+
+A handle names an agent of the comment's project or a person who can open it (their GitHub login). An
+agent's handle may not be such a login when it is made; when both match anyway (the person joined later), the
+person wins, so `@login` always reaches them and that agent can no longer be mentioned there. Unknown handles
+stay plain text, and so do CI bot users (`<owner>/<repo>[ci]`, who never read). A person mentioning a disabled
+agent is refused (422) so they know; in an agent's comment the mention of a disabled agent stays text, so its
+answer is not lost over a name.
+
+Mentions of agents become rows in `mentions` (their inbox); mentions of people become notifications
+(`cosmos.agents.notify`). Loop guards:
+
+- an agent never wakes itself;
+- a chain of agent-to-agent mentions stops at depth 3: a person's (or cosmos's) mention is depth 0, an
+  agent's is one more than the mention it answers (a comment that answers none: than the deepest of its
+  mentions in the thread, open, or handed to it in the last hour, or 0); the 4th agent-to-agent mention is
+  kept as text, with a note on an expired mention row;
+- at most 20 agent comments per thread (comment target) an hour; a mention in a thread at that cap is
+  expired with a note, and an agent's comment there is refused (429);
+- at most `settings.max_pending` open mentions per agent; more are expired with a note.
+
+Ranges (`start`, `end`) count Unicode code points of the stored body.
+"""
+
+from __future__ import annotations
+
+import logging
+import re
+from dataclasses import dataclass
+from datetime import timedelta
+from typing import Any, Literal
+
+from fastapi import HTTPException
+from sqlalchemy import func, or_, select, update
+from sqlalchemy.orm import Session
+
+from cosmos import jobs
+from cosmos.agents.notify import Notification, notify
+from cosmos.agents.service import OPEN_STATUSES, SYSTEM_VIA, agent_settings, find_agent, utcnow
+from cosmos.config import Settings
+from cosmos.models import Agent, AgentProgress, Comment, Mention, Run, User
+from cosmos.notifications import is_ci_user
+from cosmos.projects import project_roles, project_settings
+
+log = logging.getLogger(__name__)
+
+MENTION = re.compile(r"(?<![\w@./+-])@([A-Za-z0-9][A-Za-z0-9-]{0,38})(?![\w-])")
+"""`@` and a GitHub login or agent handle, not inside an e-mail address, a path or a longer word."""
+MAX_DEPTH = 3
+CHAIN_HOURS = 1
+"""A comment an agent posts on its own continues the chains of the mentions handed to it this long ago."""
+THREAD_AGENT_COMMENTS_PER_HOUR = 20
+AGENT_COMMENTS_PER_HOUR = 30
+"""Comments one agent may post an hour besides its replies (like an OAuth grant or API token over MCP)."""
+AGENT_REPLY = "agent_reply"
+AGENT_WEBHOOK = "agent_webhook"
+
+
+@dataclass(frozen=True)
+class Resolved:
+    """One `@handle` of a comment that names an agent or a person of the project."""
+
+    kind: Literal["user", "agent"]
+    id: int
+    handle: str
+    start: int
+    end: int
+    agent: Agent | None = None
+    user: User | None = None
+
+    def json(self) -> dict[str, Any]:
+        return {"kind": self.kind, "id": self.id, "handle": self.handle, "start": self.start, "end": self.end}
+
+
+def parse(body: str) -> list[tuple[str, int, int]]:
+    """Every `@handle` token of `body`: (handle lower-cased, start, end), `start` at the `@`."""
+    return [(m.group(1).lower(), m.start(), m.end()) for m in MENTION.finditer(body)]
+
+
+def resolve(db: Session, settings: Settings, project_id: int, body: str) -> list[Resolved]:
+    """The `@handle`s of `body` that name an agent of the project or a person who can open it. The server
+    always parses the body itself, so mentions a client sends along are never needed to wake anyone."""
+    tokens = parse(body)
+    handles = {handle for handle, _, _ in tokens}
+    if not handles:
+        return []
+    agents = {
+        a.handle: a
+        for a in db.scalars(select(Agent).where(Agent.project_id == project_id, Agent.handle.in_(handles)))
+    }
+    people = people_named(db, settings, project_id, handles)
+    found: list[Resolved] = []
+    for handle, start, end in tokens:
+        if (user := people.get(handle)) is not None:
+            found.append(Resolved("user", user.id, user.login, start, end, user=user))
+        elif (agent := agents.get(handle)) is not None:
+            found.append(Resolved("agent", agent.id, agent.handle, start, end, agent=agent))
+    return found
+
+
+def people_named(db: Session, settings: Settings, project_id: int, handles: set[str]) -> dict[str, User]:
+    """The people among `handles` (GitHub logins, lower-cased) who can open the project and may be mentioned
+    there (not disabled, not CI bot users), by lower-cased login."""
+    people: dict[str, User] = {}
+    for user in db.scalars(select(User).where(func.lower(User.login).in_(handles))):
+        if not user.disabled and not is_ci_user(user) and project_id in project_roles(db, settings, user):
+            people[user.login.lower()] = user
+    return people
+
+
+def refuse_disabled(resolved: list[Resolved]) -> None:
+    """422 naming the first disabled agent a person's comment mentions."""
+    for item in resolved:
+        if item.agent is not None and item.agent.disabled_at is not None:
+            raise HTTPException(
+                422, f"@{item.handle} is disabled and cannot be mentioned; ask its owner or a project admin"
+            )
+
+
+# --- guards ---------------------------------------------------------------------------------
+
+
+def agent_comments_in_thread(db: Session, project_id: int, target_type: str, target_id: str) -> int:
+    """Comments agents posted in a thread (one target) in the last hour."""
+    return (
+        db.scalar(
+            select(func.count())
+            .select_from(Comment)
+            .where(
+                Comment.project_id == project_id,
+                Comment.target_type == target_type,
+                Comment.target_id == target_id,
+                Comment.author_agent_id.is_not(None),
+                Comment.created_at > utcnow() - timedelta(hours=1),
+            )
+        )
+        or 0
+    )
+
+
+def check_agent_comment(
+    db: Session, agent: Agent, project_id: int, target_type: str, target_id: str, *, reply: bool
+) -> None:
+    """429 when an agent may not post in this thread now: the thread had 20 agent comments in the last hour,
+    or (for a comment that answers no mention) the agent posted 30 such comments in the last hour."""
+    if agent_comments_in_thread(db, project_id, target_type, target_id) >= THREAD_AGENT_COMMENTS_PER_HOUR:
+        raise HTTPException(
+            429,
+            f"this thread had {THREAD_AGENT_COMMENTS_PER_HOUR} agent comments in the last hour; "
+            "agents can post here again later",
+        )
+    if reply:
+        return
+    recent = db.scalar(
+        select(func.count())
+        .select_from(Comment)
+        .where(
+            Comment.author_agent_id == agent.id,
+            Comment.parent_id.is_(None),
+            Comment.created_at > utcnow() - timedelta(hours=1),
+        )
+    )
+    if (recent or 0) >= AGENT_COMMENTS_PER_HOUR:
+        raise HTTPException(429, f"an agent may post at most {AGENT_COMMENTS_PER_HOUR} comments an hour")
+
+
+def chain_depth(
+    db: Session,
+    agent: Agent | None,
+    project_id: int,
+    target_type: str,
+    target_id: str,
+    answering: int | None = None,
+) -> int:
+    """The depth of the mentions a new comment makes: 0 for a person's; for an agent's, one more than the
+    depth of the mention it answers (`answering`). A comment that answers no mention (`post_comment`) is one
+    deeper than the deepest of the agent's mentions in the thread, open anywhere, or handed to it anywhere in
+    the last hour (0 when there is none): the chain goes on wherever the agent posts, so two agents cannot
+    restart it by moving to another thread, before or after they answer."""
+    if agent is None:
+        return 0
+    if answering is not None:
+        return answering + 1
+    in_thread = db.scalar(
+        select(func.max(Mention.depth))
+        .join(Comment, Comment.id == Mention.comment_id)
+        .where(
+            Mention.agent_id == agent.id,
+            Comment.project_id == project_id,
+            Comment.target_type == target_type,
+            Comment.target_id == target_id,
+        )
+    )
+    working = db.scalar(
+        select(func.max(Mention.depth)).where(
+            Mention.agent_id == agent.id,
+            Mention.depth <= MAX_DEPTH,  # deeper ones never woke it
+            or_(
+                Mention.status.in_(OPEN_STATUSES),
+                Mention.delivered_at > utcnow() - timedelta(hours=CHAIN_HOURS),
+            ),
+        )
+    )
+    return max(in_thread or 0, working or 0) + 1
+
+
+def _text_only(item: Resolved, author: Agent | None) -> bool:
+    """An agent's mention that an agent's comment keeps as text: its own handle, or a disabled agent's."""
+    agent = item.agent
+    return (
+        author is not None and agent is not None and (agent.id == author.id or agent.disabled_at is not None)
+    )
+
+
+def stored(resolved: list[Resolved], author: Agent | None, depth: int) -> list[dict[str, Any]]:
+    """`comments.mentions`: every resolved mention but those an agent's comment keeps as text (`_text_only`),
+    and none of agents once the chain is too deep (they stay text)."""
+    kept = []
+    for item in resolved:
+        if _text_only(item, author):
+            continue
+        if item.kind == "agent" and depth > MAX_DEPTH:
+            continue
+        kept.append(item.json())
+    return kept
+
+
+def open_mentions(db: Session, agent_id: int) -> int:
+    return (
+        db.scalar(
+            select(func.count())
+            .select_from(Mention)
+            .where(Mention.agent_id == agent_id, Mention.status.in_(OPEN_STATUSES))
+        )
+        or 0
+    )
+
+
+def create_mentions(
+    db: Session, comment: Comment, resolved: list[Resolved], *, author: Agent | None, depth: int
+) -> list[Mention]:
+    """A mention row for each agent the (flushed) comment wakes, applying the loop guards; queues a hosted
+    agent's reply and a webhook push for each pending one. Flushes."""
+    thread_full = (
+        agent_comments_in_thread(db, comment.project_id, comment.target_type, comment.target_id)
+        >= THREAD_AGENT_COMMENTS_PER_HOUR
+    )
+    rows: list[Mention] = []
+    seen: set[int] = set()
+    for item in resolved:
+        agent = item.agent
+        if agent is None or agent.id in seen or _text_only(item, author):
+            continue
+        seen.add(agent.id)
+        row = Mention(project_id=comment.project_id, comment_id=comment.id, agent_id=agent.id, depth=depth)
+        row.status, row.note = "pending", None
+        if depth > MAX_DEPTH:
+            row.status, row.note = (
+                "expired",
+                f"not woken: a chain of agent-to-agent mentions stops at depth {MAX_DEPTH}",
+            )
+        elif thread_full:
+            row.status = "expired"
+            row.note = (
+                f"not woken: this thread had {THREAD_AGENT_COMMENTS_PER_HOUR} agent comments in the last hour"
+            )
+        elif (count := open_mentions(db, agent.id)) >= agent_settings(agent).max_pending:
+            row.status, row.note = (
+                "expired",
+                f"not woken: @{agent.handle} has {count} open mentions, its limit",
+            )
+        db.add(row)
+        db.flush()
+        rows.append(row)
+        if row.status == "pending":
+            if agent.runner == "hosted":
+                jobs.enqueue(db, AGENT_REPLY, mention_id=row.id)
+            if agent_settings(agent).webhook_url and agent.webhook_secret_enc:
+                jobs.enqueue(db, AGENT_WEBHOOK, mention_id=row.id)
+    return rows
+
+
+def notify_people(db: Session, comment: Comment, resolved: list[Resolved], url: str, where: str) -> set[int]:
+    """Tell each person the comment mentions (not its author), once. Returns their user ids (whether or not
+    their preferences let the notifier record anything), so nobody hears of the comment twice."""
+    if comment.author_agent is not None:
+        actor = {
+            "kind": "agent",
+            "handle": comment.author_agent.handle,
+            "owner": comment.author_agent.owner.login,
+        }
+        who = f"@{comment.author_agent.handle}"
+    elif comment.author is not None:
+        actor, who = {"kind": "user", "login": comment.author.login}, comment.author.login
+    else:
+        actor, who = {"kind": "system"}, "cosmos"
+    told: set[int] = set()
+    for item in resolved:
+        if item.kind != "user" or item.id in told or item.id == comment.author_id:
+            continue
+        told.add(item.id)
+        notify(
+            db,
+            Notification(
+                kind="mention",
+                user_id=item.id,
+                project_id=comment.project_id,
+                comment_id=comment.id,
+                actor=actor,
+                text=f"{who} mentioned you on {where}",
+                url=url,
+                extra={"target_type": comment.target_type, "target_id": comment.target_id},
+            ),
+        )
+    return told
+
+
+# --- expiry and states ----------------------------------------------------------------------
+
+
+def expire_overdue(db: Session, settings: Settings, agent_id: int | None = None) -> int:
+    """Expire open mentions older than AGENT_MENTION_HOURS (of one agent, or all). Flushes; returns how many."""
+    hours = settings.agent_mention_hours
+    query = (
+        update(Mention)
+        .where(Mention.status.in_(OPEN_STATUSES), Mention.created_at < utcnow() - timedelta(hours=hours))
+        .values(status="expired", note=f"no answer within {hours} hours")
+        .execution_options(synchronize_session=False)
+    )
+    if agent_id is not None:
+        query = query.where(Mention.agent_id == agent_id)
+    result = db.execute(query)
+    return result.rowcount or 0
+
+
+def mention_state(mention: Mention, agent: Agent, progress: AgentProgress | None) -> dict[str, Any]:
+    return {
+        "id": mention.id,
+        "handle": agent.handle,
+        "display_name": agent.display_name,
+        "status": mention.status,
+        "progress": progress.text if progress is not None and mention.status in OPEN_STATUSES else None,
+        "progress_at": progress.updated_at if progress is not None else None,
+        "note": mention.note,
+        "answer_id": mention.answered_comment_id,
+        "created_at": mention.created_at,
+    }
+
+
+def mention_states(db: Session, comment_ids: list[int]) -> dict[int, list[dict[str, Any]]]:
+    """For each comment, the agents it woke (or tried to) and how far they got."""
+    if not comment_ids:
+        return {}
+    rows = db.execute(
+        select(Mention, Agent, AgentProgress)
+        .join(Agent, Agent.id == Mention.agent_id)
+        .outerjoin(AgentProgress, AgentProgress.mention_id == Mention.id)
+        .where(Mention.comment_id.in_(comment_ids))
+        .order_by(Mention.id)
+    )
+    states: dict[int, list[dict[str, Any]]] = {}
+    for mention, agent, progress in rows:
+        states.setdefault(mention.comment_id, []).append(mention_state(mention, agent, progress))
+    return states
+
+
+# --- auto-triage ----------------------------------------------------------------------------
+
+
+def on_run_ready(db: Session, settings: Settings, run: Run) -> Comment | None:
+    """With the project setting `agents.on_run_ready = "<handle>"`, post a run comment as cosmos that
+    mentions that agent (flushed; the caller commits). None when the setting is off or the agent cannot be
+    woken (unknown or disabled)."""
+    handle = project_settings(run.project).agents.on_run_ready
+    if not handle:
+        return None
+    agent = find_agent(db, run.project_id, handle)
+    if agent is None or agent.disabled_at is not None:
+        log.info("run %s: auto-triage agent @%s is missing or disabled", run.slug, handle)
+        return None
+    body = f"New run ready. @{agent.handle} please check it."
+    found = resolve(db, settings, run.project_id, body)
+    if not any(item.agent is not None for item in found):  # a person who joined later has the handle now
+        log.info("run %s: auto-triage handle @%s names a person of the project", run.slug, handle)
+        return None
+    comment = Comment(
+        project_id=run.project_id,
+        target_type="run",
+        target_id=run.slug,
+        run_id=run.id,
+        body=body,
+        via=SYSTEM_VIA,
+        mentions=stored(found, None, 0),
+    )
+    db.add(comment)
+    db.flush()
+    create_mentions(db, comment, found, author=None, depth=0)
+    return comment

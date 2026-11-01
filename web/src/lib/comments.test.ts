@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Comment } from "../api";
-import { branchThreads, draftSeqs, elsewhereLabel, messageTarget, sameThread, threadCount, threadTarget } from "./comments";
+import { branchThreads, draftRanges, draftSeqs, elsewhereLabel, messageTarget, rangeTarget, sameThread, threadCount, threadTarget } from "./comments";
 
 let nextId = 1;
 const c = (target_type: Comment["target_type"], target_id: string): Comment => ({
@@ -40,6 +40,38 @@ describe("branchThreads", () => {
   it("counts other branches' comments and ignores other samples", () => {
     expect([...threads.elsewhere]).toEqual([["branch-0", 2]]);
     expect(threadCount(threads)).toBe(5);
+  });
+});
+
+describe("range threads", () => {
+  const comments = [
+    c("range", "7:branch-1:12-18"),
+    c("range", "7:branch-1:2-4"),
+    c("message", "7:branch-1:3"),
+    c("range", "7:branch-1:12-18"),
+    c("range", "7:branch-0:1-2"),
+    c("range", "7:branch-1:x-y"),
+    c("range", "70:branch-1:2-4"),
+  ];
+  const threads = branchThreads(comments, 7, "branch-1");
+  it("groups range comments by range, in the order of their first message", () => {
+    expect([...threads.ranges.keys()]).toEqual(["2-4", "12-18"]);
+    expect(threads.ranges.get("12-18")!.range).toEqual({ from: 12, to: 18 });
+    expect(threads.ranges.get("12-18")!.comments.map((x) => x.id)).toEqual([comments[0]!.id, comments[3]!.id]);
+    expect([...threads.messages.keys()]).toEqual([3]);
+  });
+  it("counts them with the branch's threads, and other branches' as elsewhere", () => {
+    expect(threadCount(threads)).toBe(4);
+    expect([...threads.elsewhere]).toEqual([["branch-0", 1]]);
+  });
+  it("builds a range thread's target and finds its drafts", () => {
+    expect(threadTarget({ type: "range", from: 2, to: 4 }, 7, "branch-1")).toEqual({ target_type: "range", target_id: "7:branch-1:2-4" });
+    expect(rangeTarget(7, "branch-1", { from: 5, to: 9 })).toBe("7:branch-1:5-9");
+    expect(sameThread({ type: "range", from: 2, to: 4 }, { type: "range", from: 2, to: 4 })).toBe(true);
+    expect(sameThread({ type: "range", from: 2, to: 4 }, { type: "range", from: 2, to: 5 })).toBe(false);
+    const drafts = { "7:branch-1:2-4": "draft", "7:branch-1:3": "message draft", "7:branch-0:2-4": "other branch", "7:branch-1:5-6": "" };
+    expect(draftRanges(drafts, 7, "branch-1")).toEqual([{ from: 2, to: 4 }]);
+    expect(draftSeqs(drafts, 7, "branch-1")).toEqual([3]);
   });
 });
 

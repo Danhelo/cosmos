@@ -1,11 +1,13 @@
 import { useState, type FormEvent } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { api, type ProjectRequest } from "../api";
 import { Feedback, useAction } from "../components/Forms";
 import { ProjectAvatar, RequestStatusBadge } from "../components/Projects";
 import { Async, Loading } from "../components/States";
+import { Button, ButtonLink, PageHeader } from "../components/ui";
 import { useAsync, useDocumentTitle, useMe, useReloadMe, type AsyncState } from "../hooks";
-import { formatDate, timeAgo } from "../lib/format";
+import { formatDate, plural, timeAgo } from "../lib/format";
+import { MAX_LINK_REPOS, readPrefill } from "../lib/github";
 import { gbToBytes, isSiteAdmin, parseRepos, projectPath, slugify, slugProblem } from "../lib/projects";
 
 const REASON_MAX = 2000;
@@ -39,9 +41,9 @@ function RequestItem({ request }: { request: ProjectRequest }) {
         <p className="small muted">A site admin reviews it. Its status shows here.</p>
       )}
       {request.project ? (
-        <Link to={projectPath(request.project)} className="btn btn-small">
+        <ButtonLink to={projectPath(request.project)} size="sm">
           Open {request.name}
-        </Link>
+        </ButtonLink>
       ) : null}
     </li>
   );
@@ -74,6 +76,8 @@ export function RequestProjectPage() {
   const me = useMe();
   const reloadMe = useReloadMe();
   const navigate = useNavigate();
+  const [params] = useSearchParams();
+  const [prefill] = useState(() => readPrefill(params));
   const siteAdmin = isSiteAdmin(me);
   const mode = me?.project_creation;
   const direct = siteAdmin;
@@ -85,13 +89,13 @@ export function RequestProjectPage() {
   const [slug, setSlug] = useState("");
   const [slugEdited, setSlugEdited] = useState(false);
   const [description, setDescription] = useState("");
-  const [reposText, setReposText] = useState("");
+  const [reposText, setReposText] = useState(prefill.repos.join("\n"));
   const [reason, setReason] = useState("");
   const [quota, setQuota] = useState("");
   const [touched, setTouched] = useState(false);
   const submit = useAction();
 
-  if (!me) return <div className="page page-narrow"><Loading rows={6} /></div>;
+  if (!me) return <div className="page page-form"><Loading rows={6} /></div>;
 
   const effectiveSlug = slugEdited ? slug : slugify(name);
   const problem = slugProblem(effectiveSlug);
@@ -104,7 +108,9 @@ export function RequestProjectPage() {
     event.preventDefault();
     setTouched(true);
     if (!valid) return;
-    const body = { slug: effectiveSlug, name: name.trim(), description: description.trim(), repos };
+    // The setup page's installation, while the repositories are still the ones it offered.
+    const fromInstallation = prefill.installationId !== null && repos.every((r) => prefill.repos.some((p) => p.toLowerCase() === r.toLowerCase()));
+    const body = { slug: effectiveSlug, name: name.trim(), description: description.trim(), repos, installation_id: fromInstallation ? prefill.installationId : null };
     if (direct) {
       let created = "";
       const ok = await submit.run(async () => {
@@ -137,23 +143,25 @@ export function RequestProjectPage() {
   };
 
   return (
-    <div className="page page-narrow">
-      <div className="page-head">
-        <div>
-          <p className="crumbs">
-            <Link to="/">Projects</Link> / new
-          </p>
-          <h1>{title}</h1>
-        </div>
-        {siteAdmin ? (
-          <div className="head-actions">
-            <Link to="/admin/projects" className="btn btn-small">
+    <div className="page page-form">
+      <PageHeader
+        crumbs={[{ label: "Projects", to: "/" }, { label: title }]}
+        title={title}
+        actions={
+          siteAdmin ? (
+            <ButtonLink to="/admin/projects" size="sm">
               Review requests{me.pending_requests ? ` (${me.pending_requests})` : ""}
-            </Link>
-          </div>
-        ) : null}
-      </div>
+            </ButtonLink>
+          ) : null
+        }
+      />
 
+      {prefill.installationId !== null && !blocked ? (
+        <div className="notice" role="note">
+          The repositories come from the cosmos GitHub App installation you just set up. Once the project exists, their workflows can upload runs without a stored token.
+          {prefill.dropped ? ` Only the first ${MAX_LINK_REPOS} are filled in (${plural(prefill.dropped, "more was", "more were")} left out): link the others in the project's settings once it exists.` : ""}
+        </div>
+      ) : null}
       {blocked ? (
         <div className="notice" role="note">
           On this server only site admins create projects. Ask one to set up a project for your team, or ask a project admin to invite <code>{me.login}</code>.
@@ -239,9 +247,9 @@ export function RequestProjectPage() {
             ) : null}
           </fieldset>
           <div className="form-actions">
-            <button type="submit" className="btn btn-primary" disabled={submit.busy}>
+            <Button type="submit" variant="primary" loading={submit.busy}>
               {submit.busy ? "Sending…" : direct || mode === "open" ? "Create project" : "Send request"}
-            </button>
+            </Button>
             <Feedback error={submit.error} done={submit.done} />
           </div>
         </form>

@@ -1,0 +1,191 @@
+/* Home: project cards, the caller's project requests, and the welcome page of someone in no project yet. */
+@layer pages {
+.project-grid {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 290px), 1fr));
+  gap: var(--s-12);
+}
+.project-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-12);
+  height: 100%;
+  padding: var(--s-12) var(--s-16);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-10);
+  box-shadow: var(--shadow-1);
+  color: var(--fg);
+  transition:
+    border-color 0.15s ease,
+    box-shadow 0.15s ease,
+    transform 0.15s ease;
+}
+.project-card:hover {
+  text-decoration: none;
+  border-color: var(--border-strong);
+  box-shadow: var(--shadow-pop);
+  transform: translateY(-1px);
+}
+.project-card-head {
+  display: flex;
+  align-items: center;
+  gap: var(--s-12);
+}
+.project-card-title {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+}
+.project-card-title strong {
+  font-size: var(--text-16);
+  line-height: var(--lh-16);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.project-card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2) var(--s-6);
+  min-width: 0;
+}
+.project-card-meta .badge {
+  margin: 0;
+}
+/* two lines, kept even when shorter so the cards' stats line up */
+.project-card-desc {
+  margin: 0;
+  min-height: calc(2 * var(--lh-13));
+  font-size: var(--text-13);
+  line-height: var(--lh-13);
+  color: var(--fg-2);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.project-card-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--s-8);
+  margin: auto 0 0;
+  padding-top: var(--s-12);
+  border-top: 1px solid var(--border);
+}
+.project-card-stats dt {
+  font-size: var(--text-11);
+  line-height: var(--lh-11);
+  color: var(--fg-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.project-card-stats dd {
+  margin: 0;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* the welcome page: the mark, who you are, and the two ways in */
+.hero {
+  padding: var(--s-32) var(--s-24) var(--s-24);
+  margin-bottom: var(--s-16);
+  text-align: center;
+  background:
+    radial-gradient(ellipse 80% 70% at 50% 0%, var(--info-bg), transparent),
+    var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-10);
+}
+.hero h1 {
+  margin: var(--s-12) 0 var(--s-6);
+  font-size: var(--text-24);
+  line-height: var(--lh-24);
+}
+.hero > p {
+  max-width: 560px;
+  margin: 0 auto;
+}
+.hero-mark {
+  color: var(--brand-ring);
+}
+.hero-satellite {
+  fill: currentColor;
+  opacity: 0.5;
+}
+.hero-ways {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+  gap: var(--s-12);
+  margin-top: var(--s-24);
+  text-align: left;
+}
+.hero-way {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--s-6);
+  padding: var(--s-12) var(--s-16);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-6);
+}
+.hero-way p {
+  margin: 0;
+}
+.request-mini-list {
+  list-style: none;
+  margin: 0 0 var(--s-8);
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-6);
+}
+.request-mini-list li {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--s-8);
+  padding: var(--s-8) var(--s-12);
+  border: 1px solid transparent;
+  border-radius: var(--r-6);
+}
+.request-mini-list li.request-news {
+  background: var(--info-bg);
+  border-color: var(--accent);
+}
+.request-mini-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.request-mini-note {
+  flex-basis: 100%;
+  color: var(--fg-2);
+  overflow-wrap: anywhere;
+}
+@media (prefers-reduced-motion: reduce) {
+  .project-card {
+    transition: none;
+  }
+  .project-card:hover {
+    transform: none;
+  }
+}
+@media (max-width: 720px) {
+  .hero {
+    padding: var(--s-24) var(--s-16) var(--s-16);
+  }
+  .hero h1 {
+    font-size: var(--text-20);
+    line-height: var(--lh-20);
+  }
+}
+}

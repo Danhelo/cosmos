@@ -1,4 +1,23 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { Icon } from "./ui/Icon";
+import { useToast, type ToastInput } from "./ui/Toast";
+
+/**
+ * The toast for a copy the browser refused: the cause, and the text in a read-only field that selects itself
+ * when it gets focus, so it can still be copied by hand. It stays 12 s (the clock stops while it has focus).
+ */
+export function copyFailed(value: string): ToastInput {
+  return {
+    tone: "danger",
+    duration: 12000,
+    message: (
+      <>
+        Couldn't copy: the browser blocked the clipboard. Copy it from here:
+        <input className="toast-copy-field" readOnly value={value} aria-label="The text to copy" spellCheck={false} onFocus={(e) => e.currentTarget.select()} />
+      </>
+    ),
+  };
+}
 
 export async function copyText(text: string): Promise<boolean> {
   try {
@@ -18,26 +37,40 @@ export async function copyText(text: string): Promise<boolean> {
   }
 }
 
-const LINK_ICON = (
-  <svg className="copy-icon" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
-    <path d="M6.5 9.5l3-3M7 4.5l1-1a2.5 2.5 0 013.5 3.5l-1 1M9 11.5l-1 1A2.5 2.5 0 014.5 9l1-1" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-  </svg>
-);
-
-/** A copy button; with `icon`, narrow screens show only a link icon (the label stays for screen readers). */
-export function CopyButton({ text, label = "Copy", className = "", icon = false }: { text: string | (() => string); label?: string; className?: string; icon?: boolean }) {
+/**
+ * A copy button: "Copied" in place for a moment, or a toast saying the copy failed (inside a ToastProvider)
+ * with the text in a read-only field, selected when it gets focus, so it can still be copied by hand (most
+ * copy buttons copy a link that is not on the page). With `icon`, narrow screens show only a link icon (the
+ * label stays for screen readers).
+ */
+export function CopyButton({ text, label = "Copy", context, className = "", icon = false }: {
+  text: string | (() => string);
+  label?: string;
+  /** What is copied, for screen readers, where the same button repeats ("to message #3"): read after the label. */
+  context?: string;
+  className?: string;
+  icon?: boolean;
+}) {
   const [copied, setCopied] = useState(false);
+  const toast = useToast();
+  const timer = useRef(0);
+  useEffect(() => () => window.clearTimeout(timer.current), []);
   const click = async () => {
-    const ok = await copyText(typeof text === "function" ? text() : text);
+    const value = typeof text === "function" ? text() : text;
+    const ok = await copyText(value);
     if (ok) {
       setCopied(true);
-      setTimeout(() => setCopied(false), 1500);
+      window.clearTimeout(timer.current);
+      timer.current = window.setTimeout(() => setCopied(false), 1500);
+    } else {
+      toast(copyFailed(value));
     }
   };
   return (
     <button type="button" className={`btn btn-ghost btn-small ${className}${icon ? " copy-with-icon" : ""}`} onClick={click} aria-live="polite" title={icon ? label : undefined}>
-      {icon ? LINK_ICON : null}
+      {icon ? <Icon name={copied ? "check" : "link"} size={14} className="copy-icon" /> : null}
       <span className="copy-label">{copied ? "Copied" : label}</span>
+      {context && !copied ? <span className="sr-only"> {context}</span> : null}
     </button>
   );
 }

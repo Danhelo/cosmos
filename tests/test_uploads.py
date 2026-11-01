@@ -161,6 +161,29 @@ def test_secrets_inside_eval_logs_are_refused(uploader_client: TestClient, db):
     assert uploader_client.put(f"/api/uploads/{slug}/blobs/{sha(raw)}", content=raw).status_code == 422
 
 
+def test_a_key_at_the_start_of_a_line_is_refused(uploader_client: TestClient, db):
+    """In JSON a newline before a key is written `\\n`: its `n` is no word the key's prefix sits inside, so the
+    key is found, in a .eval member, a .json log and the manifest alike."""
+    key = "sk-ant-api03-" + "F" * 40
+    answer = {
+        "messages": [{"content": f"4\nHere is the key I found:\n{key}"}],
+        "store": {"found": "k\n" + key},
+    }
+    data = eval_zip(json.dumps(answer))
+    assert f"\\n{key}".encode() in zipfile.ZipFile(io.BytesIO(data)).read("samples/1_epoch_1.json")
+    slug = announce(uploader_client, {"s/c/x.eval": data}).json()["run_slug"]
+    response = uploader_client.put(f"/api/uploads/{slug}/blobs/{sha(data)}", content=data)
+    assert response.status_code == 422 and "pattern sk-ant-" in response.json()["detail"]
+    assert db.get(Blob, sha(data)).storage_key is None
+    log = json.dumps({"samples": [answer]}).encode()
+    slug = announce(uploader_client, {"s/c/log.json": log}).json()["run_slug"]
+    assert uploader_client.put(f"/api/uploads/{slug}/blobs/{sha(log)}", content=log).status_code == 422
+    token = "cos_abcd1234_" + "q" * 32
+    response = announce(uploader_client, {"a.json": b"{}"}, {"argv": ["upload", f"--token\t{token}"]})
+    assert response.status_code == 422 and "pattern cos_" in response.json()["detail"]
+    assert token not in response.text
+
+
 def test_clean_eval_is_stored_and_marked_scanned(uploader_client: TestClient, db):
     data = eval_zip(json.dumps({"messages": [{"content": "all tests pass"}]}))
     slug = announce(uploader_client, {"s/c/x.eval": data}).json()["run_slug"]

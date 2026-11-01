@@ -1,0 +1,230 @@
+/* Branch tree. */
+@layer pages {
+/* branch tree */
+.flow-wrap {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-6);
+  margin-bottom: var(--s-8);
+  background-image: radial-gradient(var(--border) 1px, transparent 1px);
+  background-size: 16px 16px;
+}
+.flow-wrap .react-flow__pane {
+  cursor: grab;
+}
+.flow-node {
+  width: 210px;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-left: 5px solid var(--st-unknown);
+  border-radius: var(--r-6);
+  padding: var(--s-6) var(--s-8);
+  box-shadow: var(--shadow-1);
+  cursor: pointer;
+  color: var(--fg);
+  font-size: var(--text-13);
+}
+.flow-node:hover {
+  border-color: var(--accent);
+}
+.flow-node.status-completed {
+  border-left-color: var(--st-completed);
+}
+.flow-node.status-rolled_back {
+  border-left-color: var(--st-rolled_back);
+}
+.flow-node.status-replay_desync {
+  border-left-color: var(--st-replay_desync);
+}
+.flow-node.status-budget_exhausted {
+  border-left-color: var(--st-budget_exhausted);
+}
+.flow-node.status-error {
+  border-left-color: var(--st-error);
+}
+.flow-selected {
+  box-shadow: 0 0 0 2px var(--focus);
+}
+.flow-node-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-weight: 600;
+}
+.flow-node-body {
+  margin-top: var(--s-4);
+  color: var(--fg-2);
+}
+.flow-select {
+  display: inline-flex;
+  padding: var(--s-2);
+  cursor: pointer;
+}
+/* a branch's checkbox, in the tree and the table: a finger's target on touch screens */
+.branch-check {
+  display: inline-grid;
+  place-items: center;
+  cursor: pointer;
+}
+@media (hover: none) {
+  .flow-select,
+  .branch-check {
+    min-width: var(--h-touch-sm);
+    min-height: var(--h-touch-sm);
+    place-items: center;
+    justify-content: center;
+    align-items: center;
+    margin: calc(-1 * var(--s-6));
+  }
+}
+.branch-check-cell {
+  width: 1px;
+}
+@media (hover: none) {
+  /* the table's branch link, a finger's target like the checkbox beside it */
+  .branch-name-link {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--h-touch-sm);
+  }
+}
+
+.flow-node .react-flow__handle {
+  opacity: 0;
+  width: 1px;
+  height: 1px;
+  min-width: 0;
+  min-height: 0;
+}
+.flow-edge {
+  stroke: var(--border-strong);
+  stroke-width: 1.5;
+}
+.flow-edge-label {
+  position: absolute;
+  pointer-events: all;
+  max-width: 190px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-4);
+  padding: 1px var(--s-6);
+  font-size: var(--text-11);
+  font-family: var(--mono);
+  color: var(--fg-2);
+  cursor: help;
+}
+.flow-wrap .react-flow__controls {
+  box-shadow: var(--shadow-1);
+  border-radius: var(--r-6);
+  overflow: hidden;
+}
+.flow-wrap .react-flow__controls-button {
+  background: var(--surface);
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  width: 26px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  color: var(--fg);
+}
+@media (hover: none) {
+  .flow-wrap .react-flow__controls-button {
+    width: var(--h-touch-sm);
+    height: var(--h-touch-sm);
+  }
+}
+.flow-wrap .react-flow__controls-button svg {
+  width: 12px;
+  height: 12px;
+  fill: currentColor;
+}
+.flow-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-4) var(--s-16);
+  margin: 0 var(--s-2) var(--s-12);
+  color: var(--fg-2);
+}
+.fork-cell {
+  min-width: 200px;
+  max-width: 460px;
+  color: var(--fg-2);
+}
+.fork-toggle {
+  margin-left: var(--s-4);
+}
+/* phones: each branch a card, its name, status and Diff with parent on one line, the fork reason under them
+   in two lines */
+@media (max-width: 720px) {
+  .branch-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+  }
+  .branch-table,
+  .branch-table tbody {
+    display: block;
+  }
+  .branch-table tr {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: var(--s-4) var(--s-8);
+    padding: var(--s-8) var(--s-12);
+    border-bottom: 1px solid var(--border);
+  }
+  .branch-table tbody tr:last-child {
+    border-bottom: 0;
+  }
+  .branch-table td:not(.hide-sm) {
+    display: block;
+    padding: 0;
+    border: 0;
+  }
+  /* the status takes what the line leaves, its reason under it, so Diff with parent stays on the branch's
+     line */
+  .branch-table .branch-cell-status {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+  .branch-table .branch-check-cell,
+  .branch-table .branch-actions {
+    width: auto;
+  }
+  .branch-table .branch-actions {
+    margin-left: auto;
+  }
+  /* the branch's name is its Open (.hide-sm sits in the base layer, under the button's display) */
+  .branch-table .branch-open {
+    display: none;
+  }
+  .branch-table .fork-cell {
+    order: 1;
+    flex: 1 1 100%;
+    min-width: 0;
+    max-width: none;
+  }
+  .fork-text:not(.fork-open) {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    overflow: hidden;
+  }
+  .fork-toggle {
+    margin-left: 0;
+  }
+}
+@media (hover: none) {
+  .fork-toggle {
+    min-height: var(--h-touch-sm);
+  }
+}
+}

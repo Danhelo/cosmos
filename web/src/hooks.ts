@@ -1,5 +1,8 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type RefObject } from "react";
-import type { Me } from "./api";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useLocation } from "react-router-dom";
+import { api, sharedReader, type Me, type Reader, type SharedInfo } from "./api";
+import { clearPageFacts, setPageFacts } from "./lib/feedback";
+import { documentTitle, type TitlePart } from "./lib/shell";
 
 export interface AsyncState<T> {
   data: T | undefined;
@@ -33,6 +36,25 @@ export function useAsync<T>(load: () => Promise<T>, deps: readonly unknown[]): A
 
 export const MeContext = createContext<Me | undefined>(undefined);
 export const useMe = () => useContext(MeContext);
+
+/** A page opened through a share link (`/s/<token>`): read-only, limited to what the link shows. */
+export interface Share {
+  token: string;
+  info: SharedInfo;
+  /** The app's root on this page (`/s/<token>`): what in-app paths are prefixed with outside the router. */
+  base: string;
+}
+
+export const ShareContext = createContext<Share | null>(null);
+/** The share link this page was opened through, or null for members. */
+export const useShare = () => useContext(ShareContext);
+
+/** Where the run and sample pages read from: the API, or the share link's endpoints. */
+export function useReader(): Reader {
+  const share = useShare();
+  const token = share?.token;
+  return useMemo(() => (token ? sharedReader(token) : api), [token]);
+}
 
 /** Re-fetch `/api/me` (after something changes the caller's projects); resolves once the answer is in. */
 export const ReloadMeContext = createContext<() => Promise<void>>(() => Promise.resolve());
@@ -82,21 +104,23 @@ export function useDismiss<T extends HTMLDetailsElement>(): RefObject<T> {
   return ref;
 }
 
-export function useDocumentTitle(title: string): void {
+/** Tell the feedback dialog what this page shows beyond its URL (a sample's run and project). */
+export function usePageFacts(run: string | undefined, project: string | undefined): void {
+  const { pathname } = useLocation();
   useEffect(() => {
-    document.title = title ? `${title} · cosmos` : "cosmos";
-  }, [title]);
+    setPageFacts(pathname, { run, project });
+    return () => clearPageFacts(pathname);
+  }, [pathname, run, project]);
 }
 
-export function useMediaQuery(query: string): boolean {
-  const get = () => typeof window !== "undefined" && window.matchMedia(query).matches;
-  const [matches, setMatches] = useState(get);
+/**
+ * Title the document after the page and where it sits: its own name, then its crumbs from the nearest to the
+ * farthest ("Members · Settings · Red team · cosmos"; `lib/shell.ts` `documentTitle`). Pass the crumbs the
+ * page's header shows; a crumb with `title: false` (a level such as "Runs") stays out of the title.
+ */
+export function useDocumentTitle(title: string, crumbs?: readonly TitlePart[]): void {
+  const text = documentTitle(title, crumbs);
   useEffect(() => {
-    const mql = window.matchMedia(query);
-    const onChange = () => setMatches(mql.matches);
-    onChange();
-    mql.addEventListener("change", onChange);
-    return () => mql.removeEventListener("change", onChange);
-  }, [query]);
-  return matches;
+    document.title = text;
+  }, [text]);
 }

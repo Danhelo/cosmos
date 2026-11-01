@@ -51,6 +51,41 @@ jobs:
       - name: Tests
         run: uv run --locked pytest -q --tb=short --durations=10
 
+  cli:
+    name: CLI package (without the server extra)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
+        with:
+          python-version: "3.11"
+          enable-cache: true
+      - name: Build the sdist and wheel
+        run: uv build
+      - name: Install the wheel alone in a clean environment
+        run: |
+          uv venv --python 3.11 /tmp/cli
+          uv pip install --python /tmp/cli/bin/python dist/*.whl
+      - name: The CLI works without the server dependencies
+        run: |
+          for module in fastapi sqlalchemy inspect_ai mcp; do
+            if /tmp/cli/bin/python -c "import $module" 2>/dev/null; then
+              echo "::error::$module is installed without the server extra"
+              exit 1
+            fi
+          done
+          /tmp/cli/bin/cosmos --version
+          /tmp/cli/bin/cosmos upload --dry-run tests/fixtures/rollback
+          # The agent bridge (`cosmos agent run`) is a client command too, templates included.
+          /tmp/cli/bin/cosmos agent run --help > /dev/null
+          /tmp/cli/bin/python -c "from cosmos.agents import acp, bridge, prompt; assert prompt.template('triage')"
+          # A server command explains the missing extra instead of a traceback.
+          if /tmp/cli/bin/cosmos migrate 2> /tmp/migrate.err; then exit 1; fi
+          grep -q "cosmos-evals\[server\]" /tmp/migrate.err
+
   web:
     name: Web (build + test)
     runs-on: ubuntu-latest
@@ -69,6 +104,8 @@ jobs:
           cache-dependency-path: web/package-lock.json
       - run: npm ci --no-audit --no-fund
       - run: npm run build
+      # mock mode (web/src/mock) compiles only with VITE_MOCK=1
+      - run: npm run build:mock
       - run: npm run test
 
   image:

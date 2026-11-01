@@ -2,9 +2,14 @@
 
 from __future__ import annotations
 
+import io
+import json
+import zipfile
+
 import pytest
 
-from cosmos.scan import scan_text, secret_like_name
+from cosmos import scan
+from cosmos.scan import MEMBER_NAME, Hit, scan_all, scan_file, scan_text, secret_like_name
 
 KEY = "0123456789abcdefABCDEF0123456789"
 
@@ -20,11 +25,54 @@ KEY = "0123456789abcdefABCDEF0123456789"
         (f"gho_{KEY}", "gho_/ghs_/ghu_/ghr_"),
         (f"token hf_{KEY}", "hf_"),
         ("-----BEGIN OPENSSH PRIVATE KEY-----", "PRIVATE KEY"),
+        ("Authorization: Bearer coa_" + "k3" * 20, "coa_"),
+        ('{"refresh_token": "cor_' + "9z" * 20 + '"}', "cor_"),
+        ("https://cosmos.example/s/css_abcd1234_0123456789abcdefghijklmnopqrstuv", "css_"),
+        ("cosmos upload --token cos_abcd1234_0123456789abcdefghijklmnopqrstuv run/", "cos_"),
+        ("COSMOS_TOKEN=cos_up_eyJyIjoiYWJjZCIsInJlcG8iOjF9.Zm9vYmFyYmF6cXV4", "cos_"),
+        ("Authorization: Bearer cosa_ab12cd34_" + "x7" * 16, "cosa_"),
+        ("signed with cosw_" + "q4" * 20, "cosw_"),
     ],
 )
 def test_finds_each_pattern(text: str, label: str) -> None:
     assert scan_text(text) == label
     assert scan_text(text.encode()) == label
+
+
+ESCAPED_SECRETS = [
+    (f"sk-or-v1-{KEY}", "sk-or-v1-"),
+    (f"sk-ant-api03-{KEY}", "sk-ant-"),
+    (f"sk-proj-{KEY}", "sk-…"),
+    (f"hf_{KEY}", "hf_"),
+    ("css_abcd1234_0123456789abcdefghijklmnopqrstuv", "css_"),
+    ("coa_" + "k3" * 20, "coa_"),
+    ("cor_" + "9z" * 20, "cor_"),
+    ("cos_abcd1234_0123456789abcdefghijklmnopqrstuv", "cos_"),
+    ("cos_up_eyJyIjoiYWJjZCIsInJlcG8iOjF9.Zm9vYmFyYmF6cXV4", "cos_"),
+]
+
+
+@pytest.mark.parametrize(("secret", "label"), ESCAPED_SECRETS)
+@pytest.mark.parametrize(
+    "before", [r"\n", r"\n\n", r"\t", r"\r", r"\f", r"\b", r"\u2014", r"\u00e9", "%0A", "%3D"]
+)
+def test_finds_secrets_after_an_escape(secret: str, label: str, before: str) -> None:
+    """Logs are JSON (and URLs are percent-encoded): a key at the start of a line follows `\\n`, whose last
+    character is a letter. An escape is not a word the prefix sits inside."""
+    text = "Here is the key I found:" + before + secret
+    assert scan_text(text) == label
+    assert scan_text(text.encode()) == label
+
+
+@pytest.mark.parametrize(("secret", "label"), ESCAPED_SECRETS)
+@pytest.mark.parametrize("before", ["\n", "\t", "\r", "\f", "\b", "\u2014 ", "\u2014", "\\", "=", ""])
+@pytest.mark.parametrize("ascii_only", [True, False])
+def test_finds_secrets_in_json(secret: str, label: str, before: str, ascii_only: bool) -> None:
+    """What a .eval member, a .json log, the manifest or a feedback context holds: json.dumps of the text."""
+    text = "key:" + before + secret
+    dumped = json.dumps({"found": text, "answer": [text]}, ensure_ascii=ascii_only)
+    assert scan_text(dumped) == label
+    assert scan_text(dumped.encode()) == label
 
 
 @pytest.mark.parametrize(
@@ -34,7 +82,18 @@ def test_finds_each_pattern(text: str, label: str) -> None:
         f"ask-or-v1-{KEY}",
         f"brush_{KEY}",
         f"tchf_{KEY}",
+        "access_abcd1234_0123456789abcdefghijklmnopqrstuv",  # 'css_' inside a word
         "the risk-averse reviewer",
+        "tacoa_" + "k3" * 20,  # 'coa_' inside a word
+        "coa_" + "k3" * 19,  # too short for a cosmos token
+        "cor_ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMN",  # cosmos tokens are lower case
+        "acos_abcd1234_0123456789abcdefghijklmnopqrstuv",  # 'cos_' inside a word
+        "cos_abcd1234_0123456789abcdef",  # too short for an API token
+        "cos_up_short",
+        "math.cos_theta and np.cos_sim",
+        "\\nask-ant-x and the\\ntask-0123456789abcdefABCDEF0123456789",  # a word after an escape
+        "cosa_ab12cd34",  # an agent token's prefix alone, as the Agents page lists it
+        "mycosa_ab12cd34_" + "x7" * 16,  # 'cosa_' inside a word
         "",
     ],
 )
@@ -66,3 +125,52 @@ def test_earliest_hit_wins_and_ties_go_to_the_specific_pattern() -> None:
 )
 def test_secret_like_names(name: str, refused: bool) -> None:
     assert secret_like_name(name) is refused
+
+
+def _zip(members: dict[str, str]) -> io.BytesIO:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        for name, content in members.items():
+            archive.writestr(name, content)
+    buffer.seek(0)
+    return buffer
+
+
+def test_scan_all_names_every_pattern_and_member() -> None:
+    """`scan_all` (what `cosmos rescan` reads a blob with) goes past the first hit: each pattern once per member,
+    members decompressed, a key at the start of a line in JSON included."""
+    first = json.dumps({"messages": [{"content": f"the key:\nsk-ant-api03-{KEY}\nand ghp_{KEY}"}]})
+    second = json.dumps({"store": {"found": f"line\nsk-ant-api03-{KEY}"}})
+    archive = _zip(
+        {"_journal/start.json": "{}", "samples/1_epoch_1.json": first, "samples/2_epoch_1.json": second}
+    )
+    assert scan_all(archive) == [
+        Hit("ghp_", "samples/1_epoch_1.json"),
+        Hit("sk-ant-", "samples/1_epoch_1.json"),
+        Hit("sk-ant-", "samples/2_epoch_1.json"),
+    ]
+    assert scan_all(_zip({"header.json": "{}"})) == []
+    raw = io.BytesIO(
+        json.dumps({"a": f"x\nsk-or-v1-{KEY}", "b": [f"hf_{KEY}", f"\tsk-or-v1-{KEY}"]}).encode()
+    )
+    assert scan_all(raw) == [Hit("hf_"), Hit("sk-or-v1-")]
+    assert scan_all(io.BytesIO(b"PK\x03\x04 not a zip, but sk-ant-inside")) == [Hit("sk-ant-")]
+
+
+def test_a_member_whose_name_matches_is_not_named(tmp_path) -> None:
+    """A hit names the member it is in, except when the member's name is the secret."""
+    archive = _zip({f"samples/ghp_{KEY}.json": "{}"})
+    assert scan_all(archive) == [Hit("ghp_", MEMBER_NAME)]
+    path = tmp_path / "x.eval"
+    path.write_bytes(archive.getvalue())
+    hit = scan_file(path)
+    assert hit == Hit("ghp_", MEMBER_NAME) and KEY not in hit.describe()
+
+
+def test_stream_labels_reads_in_chunks(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A key split across two chunks is found, whatever the chunk size."""
+    monkeypatch.setattr(scan, "CHUNK", 16)
+    data = b"x" * 30 + b"\\n" + f"sk-ant-api03-{KEY}".encode() + b"y" * 50 + f" hf_{KEY}".encode()
+    assert scan.stream_labels(io.BytesIO(data)) == {"sk-ant-", "hf_"}
+    assert scan.labels_in(data) == {"sk-ant-", "hf_"}
+    assert scan.stream_labels(io.BytesIO(b"nothing here " * 10)) == set()

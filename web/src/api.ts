@@ -1,4 +1,6 @@
 // Typed client for the cosmos HTTP API (docs/SPEC.md "HTTP API").
+import { recordApiError } from "./lib/feedback";
+import { noteRunProject, noteRunUnread, noteSampleProject } from "./lib/scope";
 
 export type RunStatus = "uploading" | "queued" | "parsing" | "ready" | "failed";
 /** A member's role in one project. */
@@ -12,6 +14,10 @@ export type MessageKind = "chat" | "channel" | "agent";
 /** How the run's folder was laid out: an ma-auto-evals run, any folder of Inspect logs, or one log. */
 export type RunLayout = "mae" | "inspect" | "single";
 export type DiffStatus = "same" | "changed" | "left_only" | "right_only";
+/** How far a run's or sample's results can be trusted (docs/SPEC.md "v2: Run health"). */
+export type HealthLevel = "clean" | "notice" | "dirty";
+/** What a flag weighs under a project's rules; `ignore`d flags do not count. */
+export type FlagSeverity = "dirty" | "notice" | "ignore";
 
 export interface ProjectRef {
   slug: string;
@@ -31,6 +37,59 @@ export interface Me {
   project_creation: ProjectCreation;
   /** Project requests waiting for a decision (site admins only, else null). */
   pending_requests: number | null;
+  /** The server's version (sent with feedback), and the oldest `cosmos` CLI it supports. */
+  version?: string;
+  min_cli?: string;
+  /** The caller's feedback reports whose status changed since they last looked. */
+  feedback_updates?: number;
+  /** Feedback reports still `new` (site admins only, else null). */
+  new_feedback?: number | null;
+}
+
+/** Where sign-in's GitHub App (or OAuth app) comes from: environment variables, or the setup's manifest flow. */
+export interface SetupGithubApp {
+  source: "environment" | "setup" | null;
+  app_id: string | null;
+  slug: string | null;
+  name: string | null;
+  owner: string | null;
+  html_url: string | null;
+  install_url: string | null;
+  created_at: string | null;
+  /** An App was stored under another COSMOS_SECRET_KEY and cannot be read: register it again. */
+  unreadable: boolean;
+}
+
+export interface SetupStorage {
+  backend: "disk" | "s3";
+  location: string;
+  /** Disk usage of the blob directory (disk storage only). */
+  disk: { total: number; used: number; free: number; pct: number } | null;
+  warn_pct: number;
+  refuse_pct: number;
+}
+
+export interface StorageCheck extends SetupStorage {
+  ok: boolean;
+  detail: string | null;
+  checked_at: string;
+}
+
+/** `GET /api/setup`: the first-run setup. The steps' details only come with `can_setup`. */
+export interface SetupState {
+  /** No site admin yet: the setup code from the server log claims the server. */
+  open: boolean;
+  /** A site admin, or the browser that entered the setup code. */
+  can_setup: boolean;
+  user: { login: string; site_admin: boolean } | null;
+  sign_in: { github: boolean; dev: boolean };
+  github_app?: SetupGithubApp;
+  manifest?: Record<string, unknown>;
+  storage?: SetupStorage;
+  /** Site admins only (null for a browser that only entered the code). `placeholder`: the empty project the
+   * database migration made (no runs, repo links or invites, never renamed), which the setup offers to replace. */
+  projects?: { slug: string; name: string; runs: number; url: string; placeholder: boolean }[] | null;
+  contact_email?: string | null;
 }
 
 export interface ProjectSummary {
@@ -44,12 +103,33 @@ export interface ProjectSummary {
   url: string;
 }
 
+/** What the GitHub App does for a linked repository's GitHub Actions runs (`project_repos.ci`). */
+export interface RepoCI {
+  /** Workflows of the repository may upload runs with their OIDC token. */
+  upload: boolean;
+  /** A `cosmos` check run on the uploaded commit. */
+  check_run: boolean;
+  /** One comment on the pull request, updated in place. */
+  comment: boolean;
+  /** Pin a pull request's latest ready run when it is merged. */
+  pin_on_merge: boolean;
+}
+
 export interface ProjectRepo {
   full_name: string;
   default_branch: string | null;
+  /** False once the GitHub App lost the repository (uninstalled, suspended or removed from it). */
   active: boolean;
+  /** The server's GitHub App is installed on the repository (always false without an App). */
   app_installed: boolean;
+  ci: RepoCI;
   added_at?: string;
+}
+
+/** The server's GitHub App: where people install it on their repositories. */
+export interface GitHubApp {
+  slug: string | null;
+  install_url: string | null;
 }
 
 /** What a run page grid groups samples by: their names, or the task and model they ran (their facets). */
@@ -66,10 +146,29 @@ export interface ProjectSettings {
   default_branch: string | null;
   /** The run page grid of the project's runs; null: the run layout's (Scenario × Condition, or Task × Model). */
   grid?: GridSettings | null;
+  /** The project's health rules; null: the defaults (read them with `api.healthRules`). */
+  health?: HealthRulesInput | null;
+  /** GitHub issues made from feedback sent in this project name it. */
+  feedback_share_slug?: boolean;
+  /** Share links; off until a project admin turns them on. */
+  sharing?: SharingSettings;
+  /** A Slack or Discord incoming webhook told when a run is ready or failed; null for anyone but project admins. */
+  notify_webhook_url?: string | null;
+  /** `on_run_ready`: the agent asked to check each new run (auto-triage), by handle. */
+  agents?: { on_run_ready: string | null };
+}
+
+export interface SharingSettings {
+  /** Uploaders may create share links, and links open. */
+  enabled: boolean;
+  /** The longest a new link may live, in days (1 to 365); null: links may also never expire. */
+  max_days: number | null;
 }
 
 export interface ProjectDetail extends ProjectSummary {
   repos: ProjectRepo[];
+  /** Null when the server has no GitHub App (repo links then come from the OAuth app's access check). */
+  github_app: GitHubApp | null;
   settings: ProjectSettings;
   /** The project's own quota; null means the server default. */
   quota_bytes: number | null;
@@ -179,6 +278,176 @@ export interface RunSummary {
   /** Samples each adapter read (`orbit_audit`, `orbit`, `inspect_swarm`, `agents`). */
   adapters?: Record<string, number>;
   layout?: RunLayout;
+  /** Null until the run is ready. */
+  health?: RunHealthSummary | null;
+  /** How the run arrived: `cosmos upload` with a token, or a GitHub Actions workflow with its OIDC token. */
+  source?: RunSource;
+}
+
+export interface LevelCounts {
+  clean: number;
+  notice: number;
+  dirty: number;
+}
+
+/** `RunSummary.health`: the run's level and how many samples are at each level. */
+export interface RunHealthSummary {
+  level: HealthLevel;
+  samples: LevelCounts;
+}
+
+/** `RunDetail.health`: plus, per flag, how many samples have it. */
+export interface RunHealth extends RunHealthSummary {
+  flags: Record<string, number>;
+  severity: Record<string, Exclude<FlagSeverity, "ignore">>;
+  /** Flags the project's rules ignore, with how many samples have them. */
+  ignored?: Record<string, number>;
+  /** Run-level parse warnings (not attributed to a sample). */
+  warnings: number;
+  /** A hash of the flag severities the health was computed under. */
+  flags_hash?: string;
+}
+
+/** `SampleSummary.health`: the sample's level and its flags that count, with a count each. */
+export interface SampleHealthSummary {
+  level: HealthLevel;
+  flags: Record<string, number>;
+}
+
+export interface SampleHealth extends SampleHealthSummary {
+  severity: Record<string, Exclude<FlagSeverity, "ignore">>;
+  ignored?: Record<string, number>;
+}
+
+export type RuleLevel = "notice" | "fail";
+export type Conclusion = "pass" | "notice" | "fail";
+
+/** A metric of a (scenario, condition) cell that moved too far from the baseline's. */
+export interface RegressionRule {
+  /** A cell metric or a glob of them: `dirty_rate`, `samples`, `score.*`, `metric.<name>`, `interventions.off_seat`. */
+  metric: string;
+  scenario?: string | null;
+  condition?: string | null;
+  direction: "up" | "down";
+  threshold: number;
+  /** The threshold is a fraction of the baseline value (0.2 = 20%). */
+  relative?: boolean;
+  level: RuleLevel;
+}
+
+/** `settings.health` as stored and as `PUT /api/projects/{slug}/health-rules` takes it. */
+export interface HealthRulesInput {
+  /** Only the flags whose severity differs from the default. */
+  flags?: Record<string, FlagSeverity>;
+  /** null: the default rules; an empty list: none. */
+  regressions?: RegressionRule[] | null;
+}
+
+/** `GET /api/projects/{slug}/health-rules`. */
+export interface HealthRules {
+  /** The severity of every known flag, and of the adapter flags the project set. */
+  flags: Record<string, FlagSeverity>;
+  regressions: RegressionRule[];
+  overrides: Record<string, FlagSeverity>;
+  custom_regressions: boolean;
+  defaults: { flags: Record<string, FlagSeverity>; regressions: RegressionRule[] };
+  /** After a PUT: how many runs' health is being recomputed. */
+  recomputing?: number;
+}
+
+export interface SampleCounts {
+  base: number;
+  head: number;
+}
+
+/** One metric of a (scenario, condition) cell; `n` is how many samples each side's value is taken from. */
+export interface CompareCell {
+  metric: string;
+  base: number | null;
+  head: number | null;
+  delta: number | null;
+  n: SampleCounts;
+}
+
+export interface CompareRow {
+  scenario: string;
+  condition: string;
+  cells: CompareCell[];
+  /** The two samples "Compare transcripts" opens for the cell: the first head sample (by epoch, then sample id)
+   * whose sample id and epoch the base's cell also has, else the first of each side. null without a baseline
+   * or when one side has no sample in the cell. */
+  pair: { base: number; head: number } | null;
+}
+
+export interface Regression {
+  rule: RegressionRule;
+  scenario: string;
+  condition: string;
+  metric: string;
+  base: number;
+  head: number;
+  delta: number | null;
+  n: SampleCounts;
+  level: RuleLevel;
+  /** Fewer than 3 samples on a side: a `fail` rule only raises a notice. */
+  small_sample: boolean;
+}
+
+/** `GET /api/runs/{slug}/compare`. */
+export interface Comparison {
+  head: RunSummary;
+  base: RunSummary | null;
+  /** The baseline was picked automatically (`base=auto`). */
+  auto: boolean;
+  rows: CompareRow[];
+  regressions: Regression[];
+  conclusion: Conclusion;
+}
+
+/** A GitHub Actions upload: the workflow run it came from (`url` links to it on GitHub). */
+export interface CiSource {
+  via: "ci";
+  repository: string | null;
+  workflow: string | null;
+  run_id: string | null;
+  run_attempt: string | null;
+  actor: string | null;
+  event: string | null;
+  pr: number | null;
+  url: string | null;
+}
+
+export type RunSource = { via: "cli" } | CiSource;
+
+/** A GitHub App installation, as the setup page shows it. */
+export interface GitHubInstallation {
+  id: number;
+  account_login: string;
+  account_type: string;
+  target_repos: "all" | "selected";
+  suspended: boolean;
+  /** The installation's settings on GitHub (repositories, permissions, uninstall). */
+  manage_url: string;
+}
+
+/** A repository of the installation that the caller can read. */
+export interface SetupRepo {
+  full_name: string;
+  private: boolean;
+  default_branch: string | null;
+  /** Linked to a live project: `project` names it when the caller can open it. */
+  linked: boolean;
+  project: { slug: string; name: string } | null;
+}
+
+export interface InstallationSetup {
+  installation: GitHubInstallation;
+  repos: SetupRepo[];
+  /** The projects the caller administers: where they can link repositories. */
+  projects: { slug: string; name: string }[];
+  /** Site admins create projects directly; others request one (`project_creation`). */
+  can_create: boolean;
+  project_creation: ProjectCreation;
 }
 
 /** An adapter that read a sample, and its version. */
@@ -206,6 +475,8 @@ export interface Facets {
   task_args?: Record<string, unknown>;
   eval_set_id?: string | null;
   run_id?: string | null;
+  /** The scorers the eval declares (run health flags a declared scorer that left no score). */
+  scorers?: string[];
 }
 
 /** A framework view for the sample page's side column: a table by `key`, else a JSON tree. */
@@ -220,6 +491,14 @@ export interface RunFile {
   path: string;
   kind: "eval" | "results" | "findings" | "report" | "manifest" | "other";
   size: number;
+}
+
+/** A sample's headline score on the run grid: the first declared scorer that scored it (else the first by
+ * name). `passed` is true for full credit, false for none (C, I/N, 1, 0, yes/no, booleans), null otherwise. */
+export interface SampleScore {
+  name: string;
+  value: string | number | boolean;
+  passed: boolean | null;
 }
 
 export interface SampleSummary {
@@ -237,6 +516,10 @@ export interface SampleSummary {
   adapters?: AdapterRef[];
   facets?: Facets;
   limit_hit?: LimitHit | null;
+  /** Null while the run's health has not been computed. */
+  health?: SampleHealthSummary | null;
+  /** Null when no scorer gave the sample a plain value. */
+  score?: SampleScore | null;
 }
 
 /** RunSummary with `samples` (a count there) replaced by the sample list. */
@@ -252,6 +535,7 @@ export interface RunDetail extends Omit<RunSummary, "samples"> {
   /** Headline findings (`{title, body}`) from the run's findings JSON. */
   findings?: Finding[];
   deleted_at?: string | null;
+  health?: RunHealth | null;
 }
 
 export interface Finding {
@@ -303,6 +587,7 @@ export interface SampleDetail extends Omit<SampleSummary, "branches"> {
   metrics?: Record<string, number>;
   /** Keys of the sample's Inspect store; each value is fetched with `api.storeValue`. */
   store_keys?: string[];
+  health?: SampleHealth | null;
 }
 
 export interface TimelineInfo {
@@ -444,9 +729,35 @@ export interface DiffResult {
   interventions: Intervention[];
 }
 
+/** One side of a comparison: the sample (as in a run's sample list) and the branch compared. */
+export interface CompareSide extends SampleSummary {
+  branch: string;
+}
+
+/**
+ * Any two transcripts side by side (`/api/compare/samples`), aligned like the branch diff. `a` and `b` are
+ * `<sample id>:<branch key>`; two samples share no fork, so `fork_revision` is null and each side lists the
+ * applied ops that shaped its own transcript.
+ */
+export interface CompareResult extends Omit<DiffResult, "interventions" | "fork_revision"> {
+  kind: MessageKind;
+  agent: string | null;
+  fork_revision: null;
+  interventions: { a: Intervention[]; b: Intervention[] };
+  samples: { a: CompareSide; b: CompareSide };
+}
+
+/** How to run a run, or one sample, again: shell lines in order, and what to know first. */
+export interface Reproduce {
+  lines: string[];
+  notes: string[];
+}
+
 export interface AuditRow extends Intervention {
   project: string;
   run_slug: string;
+  /** null for a run without a name. */
+  run_name: string | null;
   sample_id: number;
   scenario: string;
   condition: string;
@@ -462,6 +773,8 @@ export interface SearchHit {
   message: Message;
   project: string;
   run_slug: string;
+  /** null for a run without a name. */
+  run_name: string | null;
   sample_id: number;
   scenario: string;
   condition: string;
@@ -477,16 +790,279 @@ export interface SearchResult {
   limit?: number;
 }
 
+/** Who wrote a comment: a person, an agent of the project, or cosmos itself (the auto-triage comment). */
+export type CommentAuthor =
+  | { kind?: "user"; login: string; avatar_url: string | null }
+  | {
+      kind: "agent";
+      /** The agent's handle. */
+      login: string;
+      avatar_url: string | null;
+      handle: string;
+      display_name: string;
+      model_label: string;
+      runner: AgentRunner;
+      /** The login of the person who runs it. */
+      owner: string | null;
+      disabled: boolean;
+    }
+  | { kind: "system"; login: "cosmos"; avatar_url: null };
+
+/** An `@handle` of a comment: its range in the body counts Unicode code points. */
+export interface MentionRef {
+  kind: "user" | "agent";
+  id: number;
+  handle: string;
+  start: number;
+  end: number;
+}
+
+export type MentionStatus = "pending" | "delivered" | "working" | "answered" | "acked" | "failed" | "expired";
+
+/** An agent a comment mentioned, and how far it got. */
+export interface MentionState {
+  id: number;
+  handle: string;
+  display_name: string;
+  status: MentionStatus;
+  /** The agent's latest progress line, while it works. */
+  progress: string | null;
+  progress_at: string | null;
+  /** Why it failed, expired or was closed without a reply. */
+  note: string | null;
+  /** The reply's comment id. */
+  answer_id: number | null;
+  created_at: string;
+}
+
 export interface Comment {
   id: number;
-  author: { login: string; avatar_url: string | null };
-  target_type: "run" | "sample" | "branch" | "message";
+  author: CommentAuthor;
+  /** `range`: messages `<from>` to `<to>` of a branch, `target_id` `<sample id>:<branch key>:<from>-<to>`. */
+  target_type: "run" | "sample" | "branch" | "message" | "range";
   target_id: string;
   run_slug: string | null;
   project?: string;
   body: string;
   created_at: string;
   edited_at: string | null;
+  /** The app that posted it for its author over MCP ("Codex"), or the runner of an agent's reply. */
+  via?: string | null;
+  /** The comment this one answers (an agent's reply to the comment that mentioned it). */
+  parent_id?: number | null;
+  mentions?: MentionRef[];
+  mention_states?: MentionState[];
+}
+
+export type AgentRunner = "bridge" | "hosted" | "external";
+export type AgentProvider = "anthropic" | "openai" | "openrouter" | "openai_compatible";
+export type AgentTemplate = "triage" | "explain" | "diff" | "judge";
+
+export interface AgentSettings {
+  max_pending: number;
+  max_steps: number;
+  max_output_tokens: number;
+  daily_replies: number;
+  daily_tokens: number;
+  template: AgentTemplate | null;
+  /** Its owner and the project's admins only. */
+  instructions?: string;
+  webhook_url?: string | null;
+}
+
+export interface AgentUsage {
+  replies: number;
+  input_tokens: number;
+  output_tokens: number;
+}
+
+export interface AgentTokenInfo {
+  id: number;
+  prefix: string;
+  created_at: string;
+  last_used_at: string | null;
+  revoked_at: string | null;
+}
+
+/** An agent of a project (`/api/projects/{slug}/agents`). */
+export interface ProjectAgent {
+  handle: string;
+  project: string;
+  display_name: string;
+  description: string;
+  avatar_url: string | null;
+  runner: AgentRunner;
+  model_label: string;
+  owner: { login: string; name: string | null; avatar_url: string | null } | null;
+  /** `online`: seen in the last 2 minutes (a hosted agent: it has a key). */
+  status: "online" | "offline" | "disabled";
+  last_seen_at: string | null;
+  created_at: string;
+  disabled_at: string | null;
+  /** Who disabled it. Unless that was its owner, only a project admin enables it again. */
+  disabled_by: { login: string; name: string | null; avatar_url: string | null } | null;
+  /** Disabled, and the caller may enable it again. */
+  can_enable: boolean;
+  settings: AgentSettings;
+  webhook: boolean;
+  webhook_secret_set: boolean;
+  /** A hosted agent's provider and model; never the key. */
+  key: { provider: AgentProvider; model: string; base_url: string | null; created_at: string; last_used_at: string | null } | null;
+  usage_today: AgentUsage;
+  open_mentions: number;
+  is_owner: boolean;
+  can_edit: boolean;
+  /** One agent: 14 days of use. */
+  usage?: (AgentUsage & { day: string })[];
+  /** One agent, for its owner and the project's admins. */
+  tokens?: AgentTokenInfo[];
+}
+
+export interface AgentCreate {
+  handle: string;
+  runner: AgentRunner;
+  display_name?: string;
+  description?: string;
+  model_label?: string;
+  settings?: Partial<AgentSettings>;
+}
+
+/** A mention in the project's history (`/api/projects/{slug}/mentions`). */
+export interface MentionRow {
+  id: number;
+  agent: string;
+  status: MentionStatus;
+  depth: number;
+  attempts: number;
+  note: string | null;
+  progress: string | null;
+  created_at: string;
+  delivered_at: string | null;
+  answer_id: number | null;
+  /** `body` is null once the comment was deleted. */
+  comment: { id: number; author: CommentAuthor; body: string | null; deleted: boolean };
+  thread: { target_type: Comment["target_type"]; target_id: string; url: string };
+}
+
+/** Who the comment box offers after `@`. */
+export type Mentionable =
+  | {
+      kind: "agent";
+      handle: string;
+      name: string;
+      avatar_url: string | null;
+      model_label: string;
+      owner: string;
+      runner: AgentRunner;
+      status: ProjectAgent["status"];
+      description: string;
+    }
+  | { kind: "user"; handle: string; name: string | null; avatar_url: string | null };
+
+export interface OAuthClientInfo {
+  name: string;
+  /** An https URL (a Client ID Metadata Document) or the id cosmos gave a registered app. */
+  client_id: string;
+  /** `cimd`: identified by its metadata document's URL; `dcr`: registered itself (its name is unverified). */
+  kind: "cimd" | "dcr";
+  logo_uri: string | null;
+}
+
+export interface OAuthScope {
+  name: string;
+  description: string;
+}
+
+/** What the consent page shows for an authorization request (`GET /api/oauth/consent`). */
+export interface ConsentDetails {
+  client: OAuthClientInfo & { client_uri: string | null; host: string | null };
+  redirect_uri: string;
+  /** The host (or scheme) the browser goes back to. */
+  redirect_host: string;
+  /** The answer goes to a program on this computer (http://localhost or 127.0.0.1). */
+  loopback: boolean;
+  /** Every redirect the app registered is a loopback one. */
+  loopback_only: boolean;
+  scopes: OAuthScope[];
+  projects: { slug: string; name: string; role: Role }[];
+  resource: string;
+  user: { login: string; name: string | null; avatar_url: string | null };
+}
+
+/** An app the user connected over OAuth (`GET /api/oauth/grants`). */
+export interface OAuthGrant {
+  id: number;
+  client: OAuthClientInfo;
+  redirect_hosts: string[];
+  scopes: string[];
+  created_at: string;
+  last_used_at: string | null;
+}
+
+export type ShareTarget = "run" | "sample" | "branch" | "range";
+export type ShareStatus = "live" | "expired" | "revoked";
+
+/** A share link as its project's members see it (never its token). */
+export interface ShareLink {
+  id: number;
+  project: string;
+  target_type: ShareTarget;
+  /** A run's slug, a sample's id, `<sample>:<branch>` or `<sample>:<branch>:<from>-<to>`. */
+  target_id: string;
+  run_slug: string;
+  run_name: string | null;
+  sample: { id: number; scenario: string; condition: string; epoch: number; sample_id: string } | null;
+  /** The token's first characters after `css_`, to tell links apart. */
+  prefix: string;
+  created_by: { login: string; avatar_url: string | null } | null;
+  created_at: string;
+  /** null: never expires. */
+  expires_at: string | null;
+  revoked_at: string | null;
+  include_comments: boolean;
+  include_files: boolean;
+  /** Visits, counted once per IP address an hour. */
+  views: number;
+  last_viewed_at: string | null;
+  /** For members only; visitors never see it. */
+  note: string | null;
+  status: ShareStatus;
+  /** The caller created it or is a project admin, and it is not revoked yet. */
+  can_revoke: boolean;
+}
+
+export interface ShareLinkCreate {
+  target_type: ShareTarget;
+  target_id: string;
+  /** Left out: 7 days (or the project's max_days, when shorter); null: never, where the project allows it. */
+  expires_in_days?: number | null;
+  include_comments?: boolean;
+  include_files?: boolean;
+  note?: string;
+}
+
+/** The 201 answer: the only time the token is shown. */
+export interface ShareLinkCreated extends ShareLink {
+  url: string;
+  token: string;
+}
+
+/** What a share link shows, for anyone holding it (`GET /api/shared/{token}`). */
+export interface SharedInfo {
+  target_type: ShareTarget;
+  target_id: string;
+  project: { name: string; grid: GridSettings | null };
+  expires_at: string | null;
+  created_at: string;
+  shared_by: string | null;
+  /** Run links only. */
+  run_slug: string | null;
+  sample_id: number | null;
+  /** Branch and range links. */
+  branch: string | null;
+  range: { from: number; to: number } | null;
+  include_comments: boolean;
+  include_files: boolean;
 }
 
 export interface ApiToken {
@@ -508,7 +1084,8 @@ export interface AdminStats {
   warn_pct?: number;
   refuse_pct?: number;
   projected_months_to_warn: number | null;
-  per_run: { slug: string; project?: string; bytes: number }[];
+  /** The largest runs; `name` is null for a run without one. */
+  per_run: { slug: string; name: string | null; project?: string; bytes: number }[];
   per_project?: ProjectUsage[];
 }
 
@@ -533,6 +1110,218 @@ export interface AdminUser {
   created_at: string;
   access_checked_at: string | null;
   projects?: { slug: string; role: Role; source: "repo" | "invite" }[];
+}
+
+export type FeedbackKind = "bug" | "idea" | "question";
+export type FeedbackStatus = "new" | "triaged" | "planned" | "done" | "wontfix";
+
+/** One entry of the browser's error ring buffer: a JavaScript error or rejection, or a failed API call. */
+export interface ClientError {
+  kind: "error" | "rejection" | "api";
+  message?: string;
+  /** The first frame of the stack. */
+  frame?: string;
+  method?: string;
+  path?: string;
+  /** The HTTP status of a failed API call; null when it got no answer. */
+  status?: number | null;
+  at?: string;
+}
+
+/** What a feedback report says about the page it was sent from; the reporter may remove any part. */
+export interface FeedbackContext {
+  path?: string;
+  query?: string;
+  /** Only a message permalink (`#msg-N`, or `#msg-N-M` for a range). */
+  hash?: string;
+  project?: string;
+  run?: string;
+  sample?: number;
+  branch?: string;
+  /** The message's seq; the first one of a range. */
+  message?: number;
+  /** The last message's seq, when the page shows a range. */
+  message_to?: number;
+  tab?: string;
+  app_version?: string;
+  server_version?: string;
+  user_agent?: string;
+  viewport?: { width: number; height: number };
+  pixel_ratio?: number;
+  theme?: string;
+  errors?: ClientError[];
+}
+
+/** A report as its reporter sees it. */
+export interface FeedbackReport {
+  id: number;
+  kind: FeedbackKind;
+  body: string;
+  status: FeedbackStatus;
+  /** The project it was sent from, when the reporter could open it. */
+  project: string | null;
+  context: FeedbackContext;
+  /** Where its screenshot loads from (the reporter and site admins only). */
+  screenshot_url: string | null;
+  github_issue_url: string | null;
+  /** The status changed since the reporter last looked. */
+  unread: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+/** A report in the site admins' inbox. */
+export interface AdminFeedbackReport extends FeedbackReport {
+  admin_note: string | null;
+  user: Person;
+}
+
+export interface FeedbackInbox extends Page<AdminFeedbackReport> {
+  facets: { status: Record<string, number>; kind: Record<string, number>; project: Record<string, number> };
+  /** Whether reports can become GitHub issues (the GitHub App on `repo`), and whether bugs do so by themselves. */
+  forwarding: { repo: string | null; available: boolean; auto: boolean };
+}
+
+/** A tag's colour name; the stylesheet maps each to a light and a dark theme colour. */
+export type TagColor = "gray" | "blue" | "green" | "amber" | "red" | "violet" | "teal" | "pink";
+
+/** One tag of a project: its vocabulary entry (`defined`), or a tag its highlights use that is not in it. */
+export interface ProjectTag {
+  tag: string;
+  color: TagColor;
+  description: string;
+  /** Confirmed highlights that carry it. */
+  count: number;
+  defined: boolean;
+}
+
+export interface ProjectTags {
+  items: ProjectTag[];
+  colors: TagColor[];
+}
+
+export interface HighlightAuthor {
+  /** `agent`: proposed by an agent (docs/specs/05-agents.md), named by its handle. */
+  kind: "user" | "agent";
+  login: string;
+  avatar_url: string | null;
+  /** An agent's owner, who may edit and delete its highlights. */
+  owner?: string | null;
+}
+
+/** A quote from a transcript saved with tags and a note (`GET /api/highlights`). */
+export interface Highlight {
+  id: number;
+  project: string;
+  run_slug: string;
+  run_name: string | null;
+  sample_id: number;
+  scenario: string;
+  condition: string;
+  epoch: number;
+  branch_key: string;
+  seq_from: number;
+  seq_to: number;
+  /** The transcript view `seq_from` is in, and whose conversation for kind `agent`. */
+  kind: MessageKind;
+  agent: string | null;
+  quote: string;
+  /** Where the quote is in message `seq_from`'s content, when it was found there. */
+  quote_start: number | null;
+  quote_end: number | null;
+  tags: string[];
+  note: string;
+  author: HighlightAuthor;
+  /** The MCP client it came through, when not the web app. */
+  via: string | null;
+  /** Proposals (from an agent or an MCP client) wait for a person to confirm them. */
+  confirmed: boolean;
+  confirmed_by: string | null;
+  created_at: string;
+  updated_at: string;
+  /** Absolute link to the message. */
+  url: string;
+}
+
+export interface HighlightFacets {
+  tags: Record<string, number>;
+  runs: { slug: string; name: string | null; count: number }[];
+  scenarios: Record<string, number>;
+  authors: Record<string, number>;
+  /** Proposals waiting for a person. */
+  unconfirmed: number;
+}
+
+export interface HighlightPage extends Page<Highlight> {
+  facets?: HighlightFacets;
+}
+
+export interface HighlightCreate {
+  sample_id: number;
+  branch_key: string;
+  seq_from: number;
+  seq_to?: number | null;
+  quote?: string | null;
+  quote_start?: number | null;
+  quote_end?: number | null;
+  tags?: string[];
+  note?: string;
+}
+
+export type NotificationKind = "mention" | "reply" | "run_ready" | "regression" | "feedback_status" | "highlight_confirmed" | "saved_search";
+
+/** Something the caller should know about. `payload` depends on `kind` (docs/SPEC.md "Notifications"). */
+export interface AppNotification {
+  id: number;
+  kind: NotificationKind;
+  project: string | null;
+  payload: Record<string, unknown>;
+  /** A path in the web app. */
+  url: string;
+  created_at: string;
+  read_at: string | null;
+}
+
+export interface NotificationPage extends Page<AppNotification> {
+  /** The bell's count: unread notifications of the kinds shown on the web. */
+  unread: number;
+}
+
+export interface NotificationPrefs {
+  email: string | null;
+  /** False when the server sends no email (COSMOS_SMTP_URL and COSMOS_MAIL_FROM unset). */
+  email_available: boolean;
+  items: { kind: NotificationKind; web: boolean; email: boolean }[];
+}
+
+/** The search page's state, as a saved search stores it. */
+export interface SearchQuery {
+  mode?: "messages" | "events";
+  q?: string;
+  run?: string | null;
+  scenario?: string | null;
+  condition?: string | null;
+  /** `agents-and-auditor`: any of the other three, i.e. no system, user or tool message (the search page's default). */
+  author?: "agent" | "auditor-as" | "auditor" | "agents-and-auditor" | null;
+  agent?: string | null;
+  kind?: "chat" | "channel" | null;
+  op?: string | null;
+  outcome?: string | null;
+  actor?: string | null;
+  off_seat?: boolean | null;
+}
+
+export interface SavedSearch {
+  id: number;
+  project: string;
+  name: string;
+  query: SearchQuery;
+  /** The worker runs it on every new run of the project and notifies its owner of hits. */
+  notify: boolean;
+  last_run_at: string | null;
+  created_at: string;
+  /** The search page showing it. */
+  url: string;
 }
 
 export class ApiError extends Error {
@@ -565,6 +1354,16 @@ export function loginUrl(next: string): string {
 const MOCK = import.meta.env.VITE_MOCK === "1";
 
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  try {
+    return await send<T>(method, path, body);
+  } catch (error) {
+    // The last few failures go with a feedback report (method, path and status).
+    if (!(error instanceof ApiError && error.status === 401)) recordApiError(method, path, error);
+    throw error;
+  }
+}
+
+async function send<T>(method: string, path: string, body?: unknown): Promise<T> {
   if (MOCK) {
     const { mockRequest } = await import("./mock/server");
     return mockRequest<T>(method, path, body);
@@ -597,11 +1396,34 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
 const get = <T>(path: string, query?: Query) => request<T>("GET", withQuery(path, query));
 const enc = encodeURIComponent;
 
+/** Note the project of what was read (`lib/scope.ts`, the header's scope on run and sample pages): `seen` with
+ * the answer, `failed` when there was none. */
+function noting<T>(answer: Promise<T>, seen: (data: T) => void, failed?: (error: unknown) => void): Promise<T> {
+  return answer.then(
+    (data) => {
+      seen(data);
+      return data;
+    },
+    (error: unknown) => {
+      failed?.(error);
+      throw error;
+    },
+  );
+}
+
+function noteRun(run: RunDetail): RunDetail {
+  noteRunProject(run.slug, run.project);
+  for (const s of run.samples) noteSampleProject(s.id, run.project);
+  return run;
+}
+
 export interface ProjectCreate {
   slug: string;
   name: string;
   description?: string;
   repos?: string[];
+  /** The GitHub App installation the repos come from (the setup page); they must all be in it. */
+  installation_id?: number | null;
 }
 
 export const api = {
@@ -628,6 +1450,16 @@ export const api = {
     request<{ items: ProjectRepo[] }>("POST", `/api/projects/${enc(slug)}/repos`, { full_name }),
   removeRepo: (slug: string, full_name: string) =>
     request<{ items: ProjectRepo[] }>("DELETE", `/api/projects/${enc(slug)}/repos`, { full_name }),
+  healthRules: (slug: string) => get<HealthRules>(`/api/projects/${enc(slug)}/health-rules`),
+  /** Replaces the project's health rules and queues a recompute of its runs' health. */
+  putHealthRules: (slug: string, body: HealthRulesInput) => request<HealthRules>("PUT", `/api/projects/${enc(slug)}/health-rules`, body),
+  /** Change what the GitHub App does for a linked repo's CI; fields left out keep their value. */
+  patchRepo: (slug: string, full_name: string, ci: Partial<RepoCI>) =>
+    request<{ items: ProjectRepo[] }>("PATCH", `/api/projects/${enc(slug)}/repos`, { full_name, ci }),
+  /** The setup page after installing the GitHub App: 404 unless the caller can read one of its repos. */
+  githubInstallation: (id: number) => get<InstallationSetup>(`/api/github/installations/${id}`),
+  linkInstallationRepos: (id: number, project: string, repos: string[]) =>
+    request<{ project: string; url: string; items: ProjectRepo[] }>("POST", `/api/github/installations/${id}/link`, { project, repos }),
 
   /** Newest first: the caller's own, or every request for site admins (100 at a time unless `limit`). */
   projectRequests: (status?: RequestStatus, limit?: number) => get<Page<ProjectRequest>>("/api/project-requests", { status, limit }),
@@ -638,12 +1470,35 @@ export const api = {
 
   prs: (project?: string) => get<{ items: PrSummary[] }>("/api/prs", { project }),
   commits: (query: Query) => get<Page<Commit>>("/api/commits", query),
-  runs: (query: Query) => get<Page<RunSummary>>("/api/runs", query),
-  run: (slug: string) => get<RunDetail>(`/api/runs/${enc(slug)}`),
+  runs: (query: Query) =>
+    noting(get<Page<RunSummary>>("/api/runs", query), (page) => {
+      for (const r of page.items) noteRunProject(r.slug, r.project);
+    }),
+  run: (slug: string) => noting(get<RunDetail>(`/api/runs/${enc(slug)}`), noteRun, () => noteRunProject(slug, null)),
+  /** The run's samples, filtered by `health`, `scenario` and `condition`. */
+  runSamples: (slug: string, query: Query = {}) => get<Page<SampleSummary>>(`/api/runs/${enc(slug)}/samples`, query),
+  /** The run against `base` (a run slug) or, by default, the latest comparable run on the default branch. */
+  compare: (slug: string, base = "auto") =>
+    noting(
+      get<Comparison>(`/api/runs/${enc(slug)}/compare`, { base }),
+      (cmp) => noteRunProject(cmp.head.slug, cmp.head.project),
+      // With the automatic baseline a 404 is the run's own. With a named one it may be the baseline's, and the
+      // compare page reads the run to tell (which notes it); any other failure leaves the header without one.
+      (error) => {
+        const missing = error instanceof ApiError && error.status === 404;
+        if (missing && base === "auto") noteRunProject(slug, null);
+        else if (!missing) noteRunUnread(slug);
+      },
+    ),
   pin: (slug: string, pinned: boolean) => request<RunSummary>(pinned ? "POST" : "DELETE", `/api/runs/${enc(slug)}/pin`),
   fileUrl: (slug: string, path: string) => `/api/runs/${enc(slug)}/files/${path.split("/").map(enc).join("/")}`,
 
-  sample: (id: number | string) => get<SampleDetail>(`/api/samples/${id}`),
+  sample: (id: number | string) =>
+    noting(
+      get<SampleDetail>(`/api/samples/${id}`),
+      (s) => noteSampleProject(id, s.project ?? null),
+      () => noteSampleProject(id, null),
+    ),
   messages: (id: number | string, branch: string, query: Query) =>
     get<Page<Message>>(`/api/samples/${id}/branches/${enc(branch)}/messages`, query),
   events: (id: number | string, branch: string, includeReplayed = false) =>
@@ -652,20 +1507,111 @@ export const api = {
   /** One value of the sample's Inspect store, as raw JSON (at most 1 MB; never one with a secret). */
   storeValue: (id: number | string, key: string) => get<unknown>(`/api/samples/${id}/store`, { key }),
   diff: (id: number | string, query: Query) => get<DiffResult>(`/api/samples/${id}/diff`, query),
+  /** `a` and `b`: `<sample id>` (its adopted branch) or `<sample id>:<branch key>`. */
+  compareSamples: (query: { a: string; b: string; kind?: MessageKind; agent?: string | null }) => get<CompareResult>("/api/compare/samples", query),
+  runReproduce: (slug: string) => get<Reproduce>(`/api/runs/${enc(slug)}/reproduce`),
+  sampleReproduce: (id: number | string) => get<Reproduce>(`/api/samples/${id}/reproduce`),
 
   interventions: (query: Query) => get<AuditPage>("/api/interventions", query),
   search: (query: Query) => get<SearchResult>("/api/search", query),
 
   comments: (query: Query) => get<{ items: Comment[] }>("/api/comments", query),
-  addComment: (body: { target_type: Comment["target_type"]; target_id: string; body: string }) =>
+  addComment: (body: { target_type: Comment["target_type"]; target_id: string; body: string; parent_id?: number }) =>
     request<Comment>("POST", "/api/comments", body),
   editComment: (id: number, body: string) => request<Comment>("PATCH", `/api/comments/${id}`, { body }),
   deleteComment: (id: number) => request<void>("DELETE", `/api/comments/${id}`),
+
+  shareLinks: (query: { project?: string; target_type?: ShareTarget; target_id?: string; status?: "live" | "all" }) =>
+    get<{ items: ShareLink[] }>("/api/share-links", query),
+  createShareLink: (body: ShareLinkCreate) => request<ShareLinkCreated>("POST", "/api/share-links", body),
+  revokeShareLink: (id: number) => request<void>("DELETE", `/api/share-links/${id}`),
+  sharedInfo: (token: string) => get<SharedInfo>(`/api/shared/${enc(token)}`),
+
+  /** Newest first; `facets: 1` adds what the board's filters can pick. */
+  highlights: (query: Query) => get<HighlightPage>("/api/highlights", query),
+  /** The export download for the same filters (`format` md, csv or jsonl). */
+  highlightExportUrl: (query: Query) => withQuery("/api/highlights/export", query),
+  createHighlight: (body: HighlightCreate) => request<Highlight>("POST", "/api/highlights", body),
+  patchHighlight: (id: number, body: { tags?: string[]; note?: string }) => request<Highlight>("PATCH", `/api/highlights/${id}`, body),
+  deleteHighlight: (id: number) => request<void>("DELETE", `/api/highlights/${id}`),
+  confirmHighlight: (id: number) => request<Highlight>("POST", `/api/highlights/${id}/confirm`),
+  projectTags: (slug: string) => get<ProjectTags>(`/api/projects/${enc(slug)}/tags`),
+  putProjectTags: (slug: string, items: Pick<ProjectTag, "tag" | "color" | "description">[]) =>
+    request<ProjectTags>("PUT", `/api/projects/${enc(slug)}/tags`, { items }),
+
+  notifications: (query: Query) => get<NotificationPage>("/api/notifications", query),
+  markRead: (body: { ids: number[] } | { all: true }) => request<{ unread: number }>("POST", "/api/notifications/read", body),
+  notificationPrefs: () => get<NotificationPrefs>("/api/notifications/prefs"),
+  putNotificationPrefs: (body: { email?: string; items?: { kind: NotificationKind; web?: boolean; email?: boolean }[] }) =>
+    request<NotificationPrefs>("PUT", "/api/notifications/prefs", body),
+
+  savedSearches: (project?: string) => get<{ items: SavedSearch[] }>("/api/saved-searches", { project }),
+  createSavedSearch: (body: { project: string; name: string; query: SearchQuery; notify: boolean }) =>
+    request<SavedSearch>("POST", "/api/saved-searches", body),
+  patchSavedSearch: (id: number, body: { name?: string; query?: SearchQuery; notify?: boolean }) =>
+    request<SavedSearch>("PATCH", `/api/saved-searches/${id}`, body),
+  deleteSavedSearch: (id: number) => request<void>("DELETE", `/api/saved-searches/${id}`),
+
+  agents: (slug: string) => get<{ items: ProjectAgent[] }>(`/api/projects/${enc(slug)}/agents`),
+  agent: (slug: string, handle: string) => get<ProjectAgent>(`/api/projects/${enc(slug)}/agents/${enc(handle)}`),
+  /** The token comes back once (none for a hosted agent); the webhook secret once when it has a webhook. */
+  createAgent: (slug: string, body: AgentCreate) =>
+    request<{ agent: ProjectAgent; token: string | null; webhook_secret: string | null }>("POST", `/api/projects/${enc(slug)}/agents`, body),
+  patchAgent: (
+    slug: string,
+    handle: string,
+    body: { display_name?: string; description?: string; model_label?: string; settings?: Partial<AgentSettings>; disabled?: boolean },
+  ) => request<ProjectAgent & { webhook_secret?: string }>("PATCH", `/api/projects/${enc(slug)}/agents/${enc(handle)}`, body),
+  disableAgent: (slug: string, handle: string) => request<void>("DELETE", `/api/projects/${enc(slug)}/agents/${enc(handle)}`),
+  newAgentToken: (slug: string, handle: string) =>
+    request<{ id: number; prefix: string; created_at: string; token: string }>("POST", `/api/projects/${enc(slug)}/agents/${enc(handle)}/tokens`),
+  revokeAgentToken: (slug: string, handle: string, id: number) =>
+    request<void>("DELETE", `/api/projects/${enc(slug)}/agents/${enc(handle)}/tokens/${id}`),
+  rotateWebhookSecret: (slug: string, handle: string) =>
+    request<{ webhook_secret: string }>("POST", `/api/projects/${enc(slug)}/agents/${enc(handle)}/webhook-secret`),
+  putAgentKey: (slug: string, handle: string, body: { provider: AgentProvider; model: string; api_key: string; base_url?: string | null }) =>
+    request<ProjectAgent>("PUT", `/api/projects/${enc(slug)}/agents/${enc(handle)}/key`, body),
+  deleteAgentKey: (slug: string, handle: string) => request<void>("DELETE", `/api/projects/${enc(slug)}/agents/${enc(handle)}/key`),
+  /** Newest first. */
+  mentions: (slug: string, query: { agent?: string; status?: MentionStatus; limit?: number; offset?: number } = {}) =>
+    get<Page<MentionRow>>(`/api/projects/${enc(slug)}/mentions`, query),
+  mentionables: (slug: string) => get<{ items: Mentionable[] }>(`/api/projects/${enc(slug)}/mentionables`),
 
   tokens: () => get<{ items: ApiToken[] }>("/api/tokens"),
   createToken: (name: string, scope: ApiToken["scope"], project?: string | null) =>
     request<ApiToken & { token: string }>("POST", "/api/tokens", { name, scope, project: project || undefined }),
   revokeToken: (id: number) => request<void>("DELETE", `/api/tokens/${id}`),
+
+  /** The apps the user connected over OAuth (MCP clients), newest first. */
+  grants: () => get<{ items: OAuthGrant[] }>("/api/oauth/grants"),
+  revokeGrant: (id: number) => request<void>("DELETE", `/api/oauth/grants/${id}`),
+  consent: (requestToken: string) => get<ConsentDetails>("/api/oauth/consent", { request: requestToken }),
+  /** Approve or deny; the answer is the URL to send the browser to (the app's redirect URI). */
+  answerConsent: (requestToken: string, approve: boolean) =>
+    request<{ redirect: string }>("POST", "/api/oauth/consent", { request: requestToken, approve }),
+
+  /** Send a feedback report; `screenshot` is a base64 PNG (at most 5 MB). */
+  sendFeedback: (body: { kind: FeedbackKind; body: string; context: FeedbackContext; screenshot?: string }) =>
+    request<{ id: number }>("POST", "/api/feedback", body),
+  /** The caller's own reports, newest first; `unread` counts those whose status changed. */
+  myFeedback: (query?: Query) => get<Page<FeedbackReport> & { unread: number }>("/api/feedback/mine", query),
+  /** Mark the caller's reports (all, or `ids`) as seen. */
+  markFeedbackRead: (ids?: number[]) => request<void>("POST", "/api/feedback/mine/read", ids ? { ids } : {}),
+  feedbackInbox: (query: Query) => get<FeedbackInbox>("/api/admin/feedback", query),
+  feedbackItem: (id: number) => get<AdminFeedbackReport>(`/api/admin/feedback/${id}`),
+  triageFeedback: (id: number, body: { status?: FeedbackStatus; admin_note?: string | null }) =>
+    request<AdminFeedbackReport>("PATCH", `/api/admin/feedback/${id}`, body),
+  /** Open a GitHub issue for the report (409 without the GitHub App). */
+  feedbackIssue: (id: number) => request<{ url: string }>("POST", `/api/admin/feedback/${id}/issue`),
+
+  setup: () => get<SetupState>("/api/setup"),
+  claimSetup: (code: string) => request<SetupState>("POST", "/api/setup/claim", { code }),
+  /** Start GitHub's App manifest flow: post `manifest` to `action` from the browser. */
+  startGithubApp: (owner?: string) =>
+    request<{ action: string; manifest: string }>("POST", "/api/setup/github-app", { owner: owner || undefined }),
+  forgetGithubApp: () => request<SetupState>("DELETE", "/api/setup/github-app"),
+  checkStorage: () => request<StorageCheck>("POST", "/api/setup/storage-check"),
+  setContact: (email: string) => request<SetupState>("PUT", "/api/setup/contact", { email }),
 
   adminStats: () => get<AdminStats>("/api/admin/stats"),
   adminUsers: () => get<{ items: AdminUser[] }>("/api/admin/users"),
@@ -673,11 +1619,42 @@ export const api = {
     request<AdminUser>("PATCH", `/api/admin/users/${id}`, body),
 };
 
+/** What the run and sample pages read: the API as a member (`api`), or what a share link shows. */
+export interface Reader {
+  run: (slug: string) => Promise<RunDetail>;
+  fileUrl: (slug: string, path: string) => string;
+  sample: (id: number | string) => Promise<SampleDetail>;
+  messages: (id: number | string, branch: string, query: Query) => Promise<Page<Message>>;
+  events: (id: number | string, branch: string, includeReplayed?: boolean) => Promise<BranchEvents>;
+  timelines: (id: number | string) => Promise<{ items: Timeline[] }>;
+  storeValue: (id: number | string, key: string) => Promise<unknown>;
+  diff: (id: number | string, query: Query) => Promise<DiffResult>;
+  comments: (query: Query) => Promise<{ items: Comment[] }>;
+}
+
+/** The same reads through a share link (`/api/shared/{token}/...`): only what the link shows answers. */
+export function sharedReader(token: string): Reader {
+  const base = `/api/shared/${enc(token)}`;
+  return {
+    run: (slug) => get<RunDetail>(`${base}/runs/${enc(slug)}`),
+    fileUrl: (slug, path) => `${base}/runs/${enc(slug)}/files/${path.split("/").map(enc).join("/")}`,
+    sample: (id) => get<SampleDetail>(`${base}/samples/${id}`),
+    messages: (id, branch, query) => get<Page<Message>>(`${base}/samples/${id}/branches/${enc(branch)}/messages`, query),
+    events: (id, branch, includeReplayed = false) =>
+      get<BranchEvents>(`${base}/samples/${id}/branches/${enc(branch)}/events`, { include_replayed: includeReplayed }),
+    timelines: (id) => get<{ items: Timeline[] }>(`${base}/samples/${id}/timelines`),
+    storeValue: (id, key) => get<unknown>(`${base}/samples/${id}/store`, { key }),
+    diff: (id, query) => get<DiffResult>(`${base}/samples/${id}/diff`, query),
+    comments: (query) => get<{ items: Comment[] }>(`${base}/comments`, query),
+  };
+}
+
 export const MESSAGE_PAGE = 2000;
 
 /**
  * Fetch every page of a branch's messages (the API pages them, up to 2000 at a time): the first page
- * tells the total, the rest are fetched in parallel. `onFirstPage` lets the caller draw early.
+ * tells the total, the rest are fetched in parallel. `onFirstPage` lets the caller draw early; `reader`
+ * reads through a share link.
  */
 export async function allMessages(
   id: number | string,
@@ -685,13 +1662,14 @@ export async function allMessages(
   kind: MessageKind,
   onFirstPage?: (page: Page<Message>) => void,
   agent?: string | null,
+  reader: Pick<Reader, "messages"> = api,
 ): Promise<Page<Message>> {
   const limit = MESSAGE_PAGE;
-  const first = await api.messages(id, branch, { kind, agent, offset: 0, limit });
+  const first = await reader.messages(id, branch, { kind, agent, offset: 0, limit });
   if (first.items.length < limit || first.items.length >= first.total) return first;
   onFirstPage?.(first);
   const offsets: number[] = [];
   for (let offset = limit; offset < first.total; offset += limit) offsets.push(offset);
-  const rest = await Promise.all(offsets.map((offset) => api.messages(id, branch, { kind, agent, offset, limit })));
+  const rest = await Promise.all(offsets.map((offset) => reader.messages(id, branch, { kind, agent, offset, limit })));
   return { items: [...first.items, ...rest.flatMap((page) => page.items)], total: first.total };
 }

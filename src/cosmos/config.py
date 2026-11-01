@@ -8,12 +8,15 @@ from pathlib import Path
 from typing import Literal
 from urllib.parse import urlsplit
 
-from pydantic import Field, model_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 log = logging.getLogger(__name__)
 
 DEV_SECRET_KEY = "cosmos-dev-insecure-secret-key"
+GITHUB_ACTIONS_ISSUER = "https://token.actions.githubusercontent.com"
+GITHUB_URL = "https://github.com"
+GITHUB_API_URL = "https://api.github.com"
 
 
 def _split_logins(value: str) -> frozenset[str]:
@@ -27,10 +30,28 @@ class Settings(BaseSettings):
     public_url: str = "http://localhost:8000"
     secret_key: str = ""
 
+    github_auth: Literal["app", "oauth"] | None = None
+    """Which login flow is used: `app` (the GitHub App, docs/specs/02-github-app.md) or `oauth` (v1's OAuth
+    app). Unset: `app` when a GitHub App id is configured, else `oauth`."""
     github_client_id: str = ""
-    github_client_secret: str = ""
-    github_url: str = "https://github.com"
-    github_api_url: str = "https://api.github.com"
+    """The OAuth app's client id, or the GitHub App's when the App is used."""
+    github_client_secret: SecretStr = SecretStr("")
+    github_app_id: str = ""
+    github_app_slug: str = ""
+    """The App's URL name (github.com/apps/<slug>), for install links."""
+    github_app_private_key: SecretStr = SecretStr("")
+    """PEM of the App's private key (for installation tokens); `github_app_private_key_file` instead."""
+    github_app_private_key_file: Path | None = None
+    github_webhook_secret: SecretStr = SecretStr("")
+    """HMAC secret of the App's webhooks; webhooks are refused without it."""
+    github_url: str = GITHUB_URL
+    """GitHub's web URL (GitHub Enterprise Server: https://<host>); empty: github.com."""
+    github_api_url: str = GITHUB_API_URL
+    """GitHub's API URL (GitHub Enterprise Server: https://<host>/api/v3); empty: api.github.com."""
+    oidc_audience: str = ""
+    """The `aud` GitHub Actions OIDC tokens must carry to upload; empty: PUBLIC_URL."""
+    oidc_issuer: str = GITHUB_ACTIONS_ISSUER
+    """Issuer of the CI OIDC tokens (GitHub Enterprise Server: https://<host>/_services/token)."""
     access_repo: str = ""
     """Read by the migration to projects (0005), which creates the first project linked to this repo."""
     allowed_logins: str = ""
@@ -47,6 +68,21 @@ class Settings(BaseSettings):
     """Storage quota of a project without its own; 0 means unlimited."""
     admin_webhook_url: str = ""
     """Optional: gets a JSON message (`{"text": ...}`) for every new project request."""
+    feedback_repo: str = Field("", pattern=r"^$|^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+    """`owner/name` of the repository site admins turn feedback into GitHub issues on (needs the GitHub App
+    installed there with Issues write; docs/specs/07-feedback.md)."""
+    feedback_auto_issue: bool = False
+    """Bug reports become GitHub issues as they arrive (with FEEDBACK_REPO and the App), not only by hand."""
+    share_rate_per_minute: int = Field(120, ge=1, le=100_000)
+    """Requests one IP address may make through share links per minute (per server process)."""
+
+    smtp_url: str = ""
+    """Optional: `smtps://user:password@host:465` (TLS) or `smtp://user:password@host:587` (STARTTLS) for
+    notification emails; without it (or MAIL_FROM) there are none. The password is never logged."""
+    mail_from: str = ""
+    """The From address of notification emails, e.g. `cosmos <cosmos@example.org>`."""
+    mail_digest_hour: int = Field(7, ge=0, le=23)
+    """The hour (UTC) after which each day's digest email goes out."""
 
     storage: Literal["disk", "s3"] = "disk"
     blob_dir: Path = Path("/data/blobs")
@@ -69,11 +105,35 @@ class Settings(BaseSettings):
     allowed_hosts: str = ""
     """Extra Host header values accepted besides PUBLIC_URL's host and localhost (comma list)."""
 
+    mcp: bool = True
+    """Serve the MCP endpoint (`/mcp`) and the OAuth authorization server in front of it."""
+    oauth_dcr: bool = True
+    """Allow OAuth dynamic client registration (RFC 7591) for clients without a metadata document."""
+    rate_limit_per_minute: int = Field(600, ge=0)
+    """Requests per user per minute across the API and MCP (uploads excepted), counted by each server
+    process; 0 turns the limit off."""
+
+    agent_mention_hours: int = Field(24, ge=1, le=720)
+    """An agent mention nobody answered for this long expires ("@x didn't answer")."""
+    agent_private_urls: bool = False
+    """Let agent webhooks and hosted agents' OpenAI-compatible URLs reach private and loopback addresses (a
+    model server on the local network) and use http; off, they must be https and resolve to public addresses
+    only."""
+
+    @field_validator("github_auth", "github_app_private_key_file", mode="before")
+    @classmethod
+    def _empty_is_unset(cls, value: object) -> object:
+        """An empty variable (compose passes `${VAR:-}`) means the default, not "" or the current directory."""
+        return None if isinstance(value, str) and not value.strip() else value
+
     @model_validator(mode="after")
     def _check(self) -> Settings:
         self.public_url = _normalise_url(self.public_url)
+        self.oidc_issuer = self.oidc_issuer.strip().rstrip("/") or GITHUB_ACTIONS_ISSUER
+        self.github_url = self.github_url.strip().rstrip("/") or GITHUB_URL
+        self.github_api_url = self.github_api_url.strip().rstrip("/") or GITHUB_API_URL
         if not self.secret_key:
-            if self.is_https or self.github_client_id or not self.dev_login:
+            if self.is_https or self.github_client_id or self.github_app_id or not self.dev_login:
                 raise ValueError(
                     "COSMOS_SECRET_KEY is required (generate one with `openssl rand -hex 32`); "
                     "only a local COSMOS_DEV_LOGIN instance without GitHub OAuth may run without it"
@@ -115,15 +175,33 @@ class Settings(BaseSettings):
         return self.max_log_mb * 1024 * 1024
 
     @property
+    def mail_enabled(self) -> bool:
+        """Notification emails are configured (an SMTP server and a From address)."""
+        return bool(self.smtp_url and self.mail_from)
+
+    @property
     def default_quota_bytes(self) -> int | None:
         """The default project quota in bytes; None when unlimited."""
         return int(self.default_project_quota_gb * 1024**3) or None
+
+    @property
+    def mcp_url(self) -> str:
+        """The MCP endpoint, which is also the OAuth resource its tokens are bound to."""
+        return f"{self.public_url}/mcp"
+
+    @property
+    def ci_audience(self) -> str:
+        """The `aud` a GitHub Actions OIDC token must carry: OIDC_AUDIENCE, else PUBLIC_URL."""
+        return self.oidc_audience.strip() or self.public_url
 
     def run_url(self, slug: str) -> str:
         return f"{self.public_url}/runs/{slug}"
 
     def project_url(self, slug: str) -> str:
         return f"{self.public_url}/p/{slug}"
+
+    def share_url(self, token: str) -> str:
+        return f"{self.public_url}/s/{token}"
 
 
 def _normalise_url(url: str) -> str:

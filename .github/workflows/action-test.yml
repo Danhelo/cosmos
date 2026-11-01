@@ -1,0 +1,126 @@
+name: Action test
+
+# Runs the upload action (action/) against a throwaway cosmos server started in the job: upload a fixture
+# with an upload-scope token, check the run gets parsed, and check the action skips without credentials.
+# OIDC needs a real audience on a reachable server; its checks are the unit tests of the GitHub App.
+
+on:
+  push:
+    paths:
+      - "action/**"
+      - "src/cosmos/cli.py"
+      - "src/cosmos/__init__.py"
+      - "pyproject.toml"
+      - ".github/workflows/action-test.yml"
+  pull_request:
+    paths:
+      - "action/**"
+      - "src/cosmos/cli.py"
+      - "src/cosmos/__init__.py"
+      - "pyproject.toml"
+      - ".github/workflows/action-test.yml"
+  workflow_dispatch:
+
+# No id-token: write, so the second run of the action has neither a token nor OIDC and must skip.
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  UV_NO_ENV_FILE: "1"
+  SERVER: http://localhost:8000
+
+jobs:
+  action:
+    name: Upload with a token to a throwaway server
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: cosmos
+          POSTGRES_PASSWORD: cosmos
+          POSTGRES_DB: cosmos
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U cosmos -d cosmos"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      COSMOS_DATABASE_URL: postgresql+psycopg://cosmos:cosmos@localhost:5432/cosmos
+      COSMOS_PUBLIC_URL: http://localhost:8000
+      COSMOS_SECRET_KEY: action-test-not-a-secret
+      COSMOS_DEV_LOGIN: "true"
+      COSMOS_BLOB_DIR: /tmp/cosmos-blobs
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
+        with:
+          python-version: "3.12"
+          enable-cache: true
+      - name: Install the server
+        run: uv sync --locked
+      - name: Start a throwaway server
+        run: |
+          uv run cosmos migrate
+          nohup uv run cosmos serve --host 127.0.0.1 --port 8000 > "$RUNNER_TEMP/serve.log" 2>&1 &
+          for _ in $(seq 60); do curl -sf "$SERVER/healthz" > /dev/null && break; sleep 1; done
+          curl -sf "$SERVER/healthz"
+      - name: Create an upload token
+        id: token
+        run: |
+          jar="$RUNNER_TEMP/cookies"
+          curl -sf -c "$jar" -o /dev/null "$SERVER/auth/dev-login?login=ci&role=uploader"
+          token=$(curl -sf -b "$jar" -H "Content-Type: application/json" -H "Origin: $SERVER" \
+            -d '{"name": "action-test", "scope": "upload", "project": "default"}' "$SERVER/api/tokens" | jq -r .token)
+          echo "::add-mask::$token"
+          echo "token=$token" >> "$GITHUB_OUTPUT"
+
+      - name: Upload with the action
+        id: upload
+        uses: ./action
+        with:
+          run-dir: tests/fixtures/rollback
+          url: ${{ env.SERVER }}
+          project: default
+          name: action test
+          pr: "21"
+          sha: ${{ github.sha }}
+          token: ${{ steps.token.outputs.token }}
+      - name: Check the run
+        env:
+          RUN_URL: ${{ steps.upload.outputs.run-url }}
+        run: |
+          case "$RUN_URL" in
+            "$SERVER"/runs/*) ;;
+            *) echo "::error::unexpected run-url: $RUN_URL"; exit 1 ;;
+          esac
+          uv run cosmos worker --once
+          run=$(curl -sf -b "$RUNNER_TEMP/cookies" "$SERVER/api/runs/${RUN_URL##*/}")
+          echo "$run" | jq '{slug, status, name, pr, sha, samples, project}'
+          test "$(echo "$run" | jq -r .status)" = ready
+          test "$(echo "$run" | jq -r .name)" = "action test"
+          test "$(echo "$run" | jq -r .pr)" = 21
+
+      - name: Without a token or OIDC the action skips
+        id: skipped
+        uses: ./action
+        with:
+          run-dir: tests/fixtures/rollback
+          url: ${{ env.SERVER }}
+      - name: Check it skipped
+        env:
+          RUN_URL: ${{ steps.skipped.outputs.run-url }}
+        run: test -z "$RUN_URL"
+
+      - name: Server log
+        if: failure()
+        run: cat "$RUNNER_TEMP/serve.log"

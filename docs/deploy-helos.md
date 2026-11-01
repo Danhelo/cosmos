@@ -23,20 +23,36 @@ complete the Let's Encrypt HTTP challenge; you can turn proxying on later with S
 
 Check: `dig +short cosmos.danhelo.com` returns the server IP.
 
-## 2. GitHub OAuth app
+## 2. GitHub App
 
-1. GitHub → **Settings → Developer settings → OAuth Apps → New OAuth App** (on Daniel's account).
-2. Fill in:
-   - Application name: `cosmos`
-   - Homepage URL: `https://cosmos.danhelo.com`
-   - Authorization callback URL: `https://cosmos.danhelo.com/auth/callback`
-3. **Register application**, then **Generate a new client secret**. Keep the client ID and secret for
-   step 5.
+A new server can skip this step: leave the `COSMOS_GITHUB_*` variables and `COSMOS_ADMIN_LOGINS` empty, and
+the first-run setup at `/setup` registers a GitHub App for it (from `deploy/github-app-manifest.json`) and
+makes you the site admin (see [`self-hosting.md`](self-hosting.md#first-run-setup)). `cosmos.danhelo.com`
+keeps its App in environment variables, which always win over what the setup stores.
+
+Register the cosmos GitHub App on Daniel's account (it can be transferred to an organisation later), as in
+[`self-hosting.md`](self-hosting.md) "GitHub App", with:
+
+- GitHub App name `cosmos-danhelo` (any free name; its URL name is `COSMOS_GITHUB_APP_SLUG`), Homepage URL
+  `https://cosmos.danhelo.com`.
+- Callback URL `https://cosmos.danhelo.com/auth/callback`, **Expire user authorization tokens** and **Request
+  user authorization (OAuth) during installation** ticked; Setup URL
+  `https://cosmos.danhelo.com/github/setup` with **Redirect on update** ticked.
+- Webhook URL `https://cosmos.danhelo.com/api/github/webhook` and a secret from `openssl rand -hex 32`.
+- Repository permissions: Metadata read, Contents read, Checks read and write, Pull requests read and write,
+  Issues read and write (feedback issues on `COSMOS_FEEDBACK_REPO`). Events: Pull request, Check run,
+  Repository (GitHub sends the installation events to every App).
+- Installable on "Any account" (other teams install it on their repositories).
+
+Then note the App ID and Client ID, generate a client secret and a private key, and keep them for step 5.
+Install the App on `wlanderson0/ma-auto-evals` from `https://github.com/apps/<slug>`: William approves the
+installation as the repository's owner.
 
 Access works through projects: `COSMOS_ACCESS_REPO=wlanderson0/ma-auto-evals` makes the first project,
 `ma-auto-evals`, linked to that repository, so anyone who can read it can open the project, re-checked
-hourly. Because that repository is private, the GitHub consent screen asks each user for the `repo` scope;
-cosmos only uses it to call `GET /repos/<owner>/<name>` for the repositories linked to projects. Other teams
+hourly. The App asks people for no scope: their sign-in token sees only repositories where the App is
+installed, and cosmos uses it only to call `GET /repos/<owner>/<name>` for the repositories linked to
+projects, so the App must be installed on every linked repository. Other teams
 request their own project at `/projects/new`, and a site admin approves it on **Admin → Projects**. With
 `COSMOS_PROJECT_CREATION=approval` (the default) that means any GitHub account can sign in and ask; set it to
 `admin` to keep sign-in to people who can open a project, as before projects.
@@ -75,23 +91,41 @@ Save.
 ## 5. Environment variables
 
 In **Environment Variables**, Coolify has already listed every `${VAR}` it found in the compose file. Set
-these (mark the secrets as **Is Secret** where the UI offers it; leave **Build Variable** unchecked):
+these (mark the secrets as **Is Secret** where the UI offers it; leave **Build Variable** unchecked, except
+for `COSMOS_VERSION`):
 
 | Variable | Value |
 | --- | --- |
 | `POSTGRES_PASSWORD` | `openssl rand -hex 24` (hex only: it goes into a URL) |
 | `COSMOS_PUBLIC_URL` | `https://cosmos.danhelo.com` |
 | `COSMOS_SECRET_KEY` | `openssl rand -hex 32` (required; changing it later logs everyone out) |
-| `COSMOS_GITHUB_CLIENT_ID` | from step 2 |
-| `COSMOS_GITHUB_CLIENT_SECRET` | from step 2 |
+| `COSMOS_GITHUB_APP_ID` | the App ID from step 2 |
+| `COSMOS_GITHUB_APP_SLUG` | the App's URL name from step 2 |
+| `COSMOS_GITHUB_APP_PRIVATE_KEY` | the private key from step 2: the whole PEM, or on one line with `\n` for the line breaks (secret) |
+| `COSMOS_GITHUB_CLIENT_ID` | the App's Client ID from step 2 |
+| `COSMOS_GITHUB_CLIENT_SECRET` | the App's client secret from step 2 |
+| `COSMOS_GITHUB_WEBHOOK_SECRET` | the webhook secret from step 2 |
 | `COSMOS_ACCESS_REPO` | `wlanderson0/ma-auto-evals` |
 | `COSMOS_ADMIN_LOGINS` | `Danhelo` (comma-separate more logins) |
 | `COSMOS_DEV_LOGIN` | `false` |
+| `COSMOS_VERSION` | the short sha of the commit you deploy, with **Build Variable** checked |
+
+`COSMOS_VERSION` is the app version feedback reports carry. The build bakes it into the web app, and the
+image is built from a checkout without `.git`, so unless Coolify passes it at build time reports from this
+server name no version and nobody can tell which build a bug came from. Update it when you deploy another
+commit (a stale value only mislabels reports).
 
 Leave the rest at their defaults (`COSMOS_STORAGE=disk`, `COSMOS_RETENTION_DAYS=90`,
 `COSMOS_DISK_WARN_PCT=70`, `COSMOS_DISK_REFUSE_PCT=90`, `COSMOS_MAX_LOG_MB=512`, `COSMOS_STALE_UPLOAD_HOURS=24`,
 `COSMOS_ACCESS_CHECK_MINUTES=60`, `COSMOS_PROJECT_CREATION=approval`, `COSMOS_DEFAULT_PROJECT_QUOTA_GB=20`,
-`COSMOS_ADMIN_WEBHOOK_URL` empty,
+`COSMOS_ADMIN_WEBHOOK_URL` empty, `COSMOS_GITHUB_AUTH` empty (`app`, since `COSMOS_GITHUB_APP_ID` is set),
+`COSMOS_GITHUB_URL` and `COSMOS_GITHUB_API_URL` empty (`https://github.com` and `https://api.github.com`),
+`COSMOS_GITHUB_APP_PRIVATE_KEY_FILE` empty, `COSMOS_OIDC_AUDIENCE` empty (`COSMOS_PUBLIC_URL`),
+`COSMOS_OIDC_ISSUER=https://token.actions.githubusercontent.com`, `COSMOS_MCP=true`, `COSMOS_OAUTH_DCR=true`,
+`COSMOS_RATE_LIMIT_PER_MINUTE=600`, `COSMOS_FEEDBACK_REPO` empty (set it to `Danhelo/cosmos` once the GitHub
+App is installed there with Issues write), `COSMOS_FEEDBACK_AUTO_ISSUE=false`, `COSMOS_SHARE_RATE_PER_MINUTE=120`,
+`COSMOS_SMTP_URL` and `COSMOS_MAIL_FROM` empty (no notification emails; set both to send them),
+`COSMOS_MAIL_DIGEST_HOUR=7`, `COSMOS_AGENT_MENTION_HOURS=24`, `COSMOS_AGENT_PRIVATE_URLS=false`,
 `COSMOS_ALLOWED_HOSTS` empty: the host of `COSMOS_PUBLIC_URL` is accepted, and Traefik forwards the original Host header). No
 Traefik compress middleware is needed: the app gzips its own responses. Do not set `COMPOSE_PROJECT_NAME`, `COMPOSE_FILE`
 or `COSMOS_IMAGE` here: Coolify names the project after the resource UUID and builds the image from the
@@ -112,15 +146,22 @@ build`, a few minutes the first time) and starts the stack. Watch the deployment
 Check from anywhere:
 
 ```bash
-curl -fsS https://cosmos.danhelo.com/healthz      # {"ok":true}
+curl -fsS https://cosmos.danhelo.com/healthz      # {"ok":true,"version":"2.0.0","min_cli":"2.0.0"}
 ```
 
 Enable **Auto Deploy** (General → Advanced) if you want every push to `main` to redeploy; the GitHub App
 delivers the webhook.
 
+After an upgrade, follow the release's **Deploy notes** in `CHANGELOG.md`. For 2.0.0 that includes one secret
+rescan, because the runs stored before it were scanned by patterns that missed a key at the start of a line:
+in the Coolify **Terminal** on `web`, run `cosmos rescan`. It prints the pattern names that hit per run and file
+(never the text) and exits 1 if anything did. If it did, rotate those keys, run `cosmos rescan --quarantine` to
+hide the runs (deleted as an admin deletes them, share links revoked), keep the output as the record, and tell
+each run's owner; a project admin restores a run with `POST /api/runs/<slug>/restore` once they have decided.
+
 ## 7. First admin
 
-Open `https://cosmos.danhelo.com`, **Log in with GitHub**, approve the app. Because `Danhelo` is in
+Open `https://cosmos.danhelo.com`, **Log in with GitHub**, authorize the App. Because `Danhelo` is in
 `COSMOS_ADMIN_LOGINS`, that account is a site admin: it sees every project, the admin pages and the queue of
 project requests.
 
@@ -131,8 +172,10 @@ Alternative, or to promote someone later without a redeploy: open the **Terminal
 cosmos create-admin <github-login>
 ```
 
-Then create an upload-scope token bound to the `ma-auto-evals` project under **API tokens** in the user
-menu, at `/settings/tokens`, for CI (see `docs/ci-upload.md`) and a personal token for `cosmos login`.
+Run `cosmos github-sync` once in the same terminal: it reads the App's installations, so the `ma-auto-evals`
+link gets its installation even if William installed the App before the webhook could reach the server. CI
+then uploads with the workflow's OIDC token, with no stored secret (see `docs/ci-upload.md`); create a personal
+token under **API tokens** in the user menu, at `/settings/tokens`, for `cosmos login`.
 
 ## 8. Backups
 
@@ -198,8 +241,11 @@ redeploys, so the cron entry keeps working; it changes only if the resource is d
 | Task | How |
 | --- | --- |
 | Logs | Coolify → resource → **Logs** (per service), or `docker logs -f web-<uuid>` |
-| Shell / admin commands | Coolify **Terminal** → `web` → `cosmos reindex`, `cosmos compact`, `cosmos create-admin X` |
-| Redeploy a fix | push to `main` (auto deploy) or **Redeploy** |
+| Shell / admin commands | Coolify **Terminal** → `web` → `cosmos reindex`, `cosmos health --all`, `cosmos rescan`, `cosmos compact`, `cosmos create-admin X`, `cosmos github-sync` |
+| Secret rescan | Coolify **Terminal** → `web` → `cosmos rescan` (report; exit 1 if anything hit), then `cosmos rescan --quarantine` to hide those runs |
+| Which version runs | `curl -fsS https://cosmos.danhelo.com/healthz`, or the user menu; deploy notes per version in `CHANGELOG.md` |
+| Webhook deliveries | GitHub → the App's settings → **Advanced**: recent deliveries, their answers, **Redeliver** |
+| Redeploy a fix | push to `main` (auto deploy) or **Redeploy**; set `COSMOS_VERSION` to the new commit first |
 | Roll back | redeploy an earlier commit (General → set the commit SHA, or revert on `main`) |
 | Disk use | cosmos **Admin** page; on the host `docker system df -v` |
 | Stop everything | Coolify → **Stop**; volumes and data stay |

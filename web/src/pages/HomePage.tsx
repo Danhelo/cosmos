@@ -2,7 +2,8 @@ import { useEffect, useState } from "react";
 import { Link, Navigate, useSearchParams } from "react-router-dom";
 import { api, type ProjectRequest, type ProjectSummary } from "../api";
 import { ProjectAvatar, RequestStatusBadge, RoleBadge } from "../components/Projects";
-import { Async, Empty, Loading } from "../components/States";
+import { Async, Loading } from "../components/States";
+import { Badge, ButtonLink, EmptyState, PageHeader } from "../components/ui";
 import { useAsync, useCurrentProject, useDocumentTitle, useMe } from "../hooks";
 import { formatBytes, formatDate, plural, timeAgo } from "../lib/format";
 import { isSiteAdmin, loadSeenRequests, projectPath, recentRequests, saveSeenRequests, unseenDecisions } from "../lib/projects";
@@ -10,12 +11,21 @@ import { isSiteAdmin, loadSeenRequests, projectPath, recentRequests, saveSeenReq
 function ProjectCard({ project, current }: { project: ProjectSummary; current: boolean }) {
   return (
     <li>
-      <Link to={projectPath(project.slug)} className={`project-card${current ? " project-card-current" : ""}`}>
+      <Link to={projectPath(project.slug)} className="project-card">
         <div className="project-card-head">
           <ProjectAvatar slug={project.slug} name={project.name} size="lg" />
           <div className="project-card-title">
             <strong>{project.name}</strong>
-            <span className="mono small muted">{project.slug}</span>
+            <span className="small muted project-card-meta">
+              <span className="mono">{project.slug}</span>
+              {/* the project the switcher opens: said in words (a quiet badge that wraps as one piece), not with
+                  an edge that reads as focus */}
+              {current ? (
+                <Badge variant="outline" size="sm">
+                  last opened
+                </Badge>
+              ) : null}
+            </span>
           </div>
           <RoleBadge role={project.role} />
         </div>
@@ -61,9 +71,9 @@ function RequestNews({ requests, fresh }: { requests: ProjectRequest[]; fresh: R
             </span>
             {r.note ? <q className="request-mini-note small">{r.note}</q> : null}
             {r.project ? (
-              <Link to={projectPath(r.project)} className="btn btn-small">
+              <ButtonLink to={projectPath(r.project)} size="sm">
                 Open
-              </Link>
+              </ButtonLink>
             ) : null}
           </li>
         ))}
@@ -79,12 +89,12 @@ function NoProjects({ requests, fresh }: { requests: ProjectRequest[]; fresh: Re
   const me = useMe()!;
   const canAsk = me.project_creation !== "admin" || isSiteAdmin(me);
   return (
-    <div className="page page-narrow">
+    <div className="page page-form-wide">
       <div className="hero">
         <svg viewBox="0 0 48 48" width="44" height="44" aria-hidden="true" className="hero-mark">
-          <circle cx="24" cy="24" r="17" fill="none" stroke="currentColor" strokeWidth="2.5" />
-          <circle cx="24" cy="24" r="5" fill="currentColor" />
-          <circle cx="38" cy="10" r="3" fill="currentColor" opacity="0.5" />
+          <circle className="brand-ring" cx="24" cy="24" r="17" fill="none" strokeWidth="2.5" />
+          <circle className="brand-dot" cx="24" cy="24" r="5" />
+          <circle className="hero-satellite" cx="38" cy="10" r="3" />
         </svg>
         <h1>Welcome to cosmos, {me.name ?? me.login}</h1>
         <p className="muted">
@@ -106,9 +116,9 @@ function NoProjects({ requests, fresh }: { requests: ProjectRequest[]; fresh: Re
                 <p className="small muted">
                   {me.project_creation === "open" ? "Create a project for your team; it is ready at once." : "Ask for a project for your team; a site admin approves it."}
                 </p>
-                <Link to="/projects/new" className="btn btn-primary btn-small">
+                <ButtonLink to="/projects/new" variant="primary" size="sm">
                   {me.project_creation === "open" ? "Create a project" : "Request a project"}
-                </Link>
+                </ButtonLink>
               </>
             ) : (
               <p className="small muted">On this server only site admins create projects. Ask one to set it up.</p>
@@ -122,8 +132,8 @@ function NoProjects({ requests, fresh }: { requests: ProjectRequest[]; fresh: Re
 }
 
 export function HomePage() {
-  useDocumentTitle("Projects");
   const me = useMe();
+  useDocumentTitle("Projects");
   const { slug } = useCurrentProject();
   const [params] = useSearchParams();
   const projects = useAsync(() => api.projects(), []);
@@ -147,24 +157,18 @@ export function HomePage() {
   }
   return (
     <div className="page">
-      <div className="page-head">
-        <div>
-          <h1>Projects</h1>
-          <p className="muted small">{plural(me.projects.length, "project")} you can open</p>
-        </div>
-        <div className="head-actions">
-          {isSiteAdmin(me) ? (
-            <Link to="/admin/projects" className="btn btn-small">
-              Manage projects
-            </Link>
-          ) : null}
-          {me.project_creation !== "admin" || isSiteAdmin(me) ? (
-            <Link to="/projects/new" className="btn btn-small btn-primary">
-              {isSiteAdmin(me) ? "New project" : "Request a project"}
-            </Link>
-          ) : null}
-        </div>
-      </div>
+      <PageHeader
+        compact
+        title="Projects"
+        meta={[`${plural(me.projects.length, "project")} you can open`]}
+        actions={
+          me.project_creation !== "admin" || isSiteAdmin(me) ? (
+            <ButtonLink to="/projects/new" variant="primary" size="sm" icon="plus">
+              New project…
+            </ButtonLink>
+          ) : null
+        }
+      />
       <RequestNews requests={mine} fresh={fresh} />
       <Async state={projects} rows={4}>
         {({ items }) =>
@@ -175,7 +179,7 @@ export function HomePage() {
               ))}
             </ul>
           ) : (
-            <Empty title="No projects." />
+            <EmptyState icon="search" title="No projects." />
           )
         }
       </Async>

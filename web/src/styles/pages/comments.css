@@ -1,0 +1,332 @@
+/* Comments: run comments, transcript threads (the sample rail's Notes tab), agents in threads. */
+@layer pages {
+.comments {
+  list-style: none;
+  margin: 0 0 var(--s-12);
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-12);
+}
+/* one line in a 320px rail too, and in a reply indented inside it: an agent's handle, an app's "via" chip
+   and "edited" give way first (cut with an ellipsis), then the name, down to a few letters; the time and
+   Delete keep their size, Delete at the end. The weights make the first three take all of the cut before
+   the name takes any. */
+.comment-head {
+  display: flex;
+  align-items: center;
+  gap: var(--s-8);
+  min-width: 0;
+}
+.comment-head > * {
+  flex: none;
+}
+/* the gap spaces the badges here */
+.comment-head > .badge {
+  margin: 0;
+}
+.comment-head > strong,
+.comment-head > .comment-via,
+.comment-head > span.muted,
+.comment-head > .comment-edited {
+  flex: 0 1000 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.comment-head > strong {
+  flex-shrink: 1;
+  min-width: 3em;
+  max-width: 50%;
+}
+.comment-head time {
+  white-space: nowrap;
+}
+.comment-head > .comment-edited {
+  margin-left: calc(-1 * var(--s-4));
+}
+.comment-head > .push {
+  margin-left: auto;
+}
+.comment-body {
+  margin: var(--s-4) 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.comment-form {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--s-6);
+}
+
+/* ------------------------------------------------------------------ transcript comments */
+
+.comment-panel {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-6);
+  padding: var(--s-8) var(--s-12) var(--s-12);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-8);
+  min-width: 0;
+}
+.comment-panel-head {
+  display: flex;
+  align-items: center;
+  gap: var(--s-8);
+}
+.comment-panel .panel-title {
+  margin: 0;
+}
+.thread {
+  border-top: 1px solid var(--border);
+  padding-top: var(--s-8);
+  min-width: 0;
+}
+.thread-head {
+  display: flex;
+  align-items: center;
+  gap: var(--s-6);
+  min-height: 26px;
+  margin-bottom: var(--s-2);
+}
+.thread-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--s-6);
+  min-width: 0;
+  margin: 0;
+  font-size: var(--text-12);
+  font-weight: 600;
+  color: var(--fg-2);
+}
+.thread-title:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.thread-open .thread-title {
+  color: var(--fg);
+}
+.comment-group {
+  margin: var(--s-6) 0 0;
+  font-size: var(--text-11);
+  font-weight: 600;
+  color: var(--fg-muted);
+}
+.comment-panel .comments {
+  gap: var(--s-8);
+  margin-bottom: var(--s-6);
+}
+.comment-panel .comment-body {
+  font-size: var(--text-13);
+}
+.comment-form-actions {
+  display: flex;
+  gap: var(--s-6);
+}
+.comment-elsewhere {
+  margin: 0;
+  border-top: 1px solid var(--border);
+  padding-top: var(--s-8);
+}
+/* a message card's comment button (dim with the card's other actions until it has comments) */
+.msg-comments {
+  gap: var(--s-4);
+}
+.msg-comments.has-comments {
+  color: var(--accent-fg);
+  font-weight: 600;
+}
+.bubble-icon {
+  flex: none;
+}
+.comment-via {
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: 19px;
+  background: var(--accent-soft);
+  color: var(--fg-2);
+}
+
+/* ------------------------------------------------------------------ agents in threads (spec 05) */
+
+.comment-head .avatar,
+.comment-head .avatar-fallback {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  flex: none;
+}
+.comment-head .avatar-fallback {
+  font-size: var(--text-11);
+}
+.avatar.avatar-agent,
+.avatar-fallback.avatar-agent,
+.comment-head .avatar-agent {
+  border-radius: var(--r-6);
+}
+.avatar-fallback.avatar-agent {
+  background: var(--author-agent-bg);
+  color: var(--author-agent-fg);
+  box-shadow: inset 0 0 0 1px var(--author-agent-edge);
+}
+.avatar-fallback.avatar-system {
+  background: var(--author-harness-bg);
+  color: var(--author-harness-fg);
+  box-shadow: inset 0 0 0 1px var(--author-harness-edge);
+}
+/* a reply by one of the project's agents (its "agent" badge is a neutral outline): a quiet rail, never the
+   auditor's violet, which means only "the auditor wrote this" */
+.comment-agent {
+  border-left: 2px solid var(--border-strong);
+  padding-left: var(--s-12);
+}
+/* an agent's model and owner, and what a reply answers (and the "via" badge, there instead of the head) */
+.comment-meta {
+  margin: 1px 0 0;
+  overflow-wrap: anywhere;
+}
+
+/* an @-mention in a comment body: text in a tinted chip, never markup */
+.mention-chip {
+  background: var(--accent-soft);
+  color: var(--accent-fg);
+  padding: 0 var(--s-4);
+  border-radius: var(--r-4);
+  font-weight: 500;
+  white-space: nowrap;
+}
+/* an agent's mention: neutral, told apart from a person's (accent) chip without a colour of meaning */
+.mention-chip.mention-agent {
+  background: var(--surface-3);
+  color: var(--fg-2);
+}
+
+/* what became of the agents a comment mentioned */
+.mention-states {
+  list-style: none;
+  margin: var(--s-4) 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-4);
+}
+.mention-state {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s-6);
+  font-size: var(--text-12);
+  color: var(--fg-2);
+  min-width: 0;
+}
+.mention-state-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.mention-state time {
+  flex: none;
+  white-space: nowrap;
+}
+.mention-state-done {
+  color: var(--ok-fg);
+}
+.mention-state-warn {
+  color: var(--notice-fg);
+}
+.mention-state-muted {
+  color: var(--fg-muted);
+}
+/* the kit's spinner (ui/icon.css), centred on the line like the state marks */
+.mention-state .spinner {
+  align-self: center;
+}
+.state-mark {
+  display: inline-block;
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+  align-self: center;
+}
+
+/* the @-autocomplete under the comment box */
+.mention-box {
+  position: relative;
+  align-self: stretch;
+}
+.mention-box textarea {
+  display: block;
+  width: 100%;
+}
+.mention-list {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: calc(100% + 2px);
+  z-index: 30;
+  max-width: 420px;
+  max-height: 264px;
+  overflow-y: auto;
+  margin: 0;
+  padding: var(--s-4);
+  list-style: none;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-6);
+  box-shadow: var(--shadow-1);
+}
+.mention-option {
+  display: flex;
+  align-items: center;
+  gap: var(--s-8);
+  padding: var(--s-6) var(--s-8);
+  border-radius: var(--r-4);
+  cursor: pointer;
+  min-width: 0;
+}
+.mention-option.active {
+  background: var(--accent-soft);
+}
+.mention-option .avatar,
+.mention-option .avatar-fallback {
+  width: 22px;
+  height: 22px;
+  flex: none;
+}
+.mention-option-text {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+}
+.mention-option-main,
+.mention-option-meta {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mention-option-handle {
+  font-weight: 600;
+}
+.agent-status {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-4);
+}
+.agent-status .status-dot {
+  margin-right: 1px;
+}
+.agent-status-online .status-dot {
+  background: var(--st-completed);
+}
+.agent-status-disabled .status-dot {
+  background: var(--st-error);
+}
+}

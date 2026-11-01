@@ -1,0 +1,264 @@
+/* Loading skeletons, empty states, callouts (and the old notice and error boxes), commands. */
+@layer ui {
+/* ------------------------------------------------------------------ Skeleton */
+
+/* --surface-3 with a shimmer (static under reduced motion); widths come from classes, never inline styles */
+.loading {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-12);
+  padding: var(--s-12) 0;
+}
+.skeleton {
+  height: 14px;
+  border-radius: var(--r-4);
+  background: linear-gradient(90deg, var(--surface-3), var(--surface-2), var(--surface-3));
+  background-size: 200% 100%;
+  animation: shimmer 1.4s ease-in-out infinite;
+}
+@keyframes shimmer {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: -100% 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .skeleton {
+    animation: none;
+  }
+}
+.skeleton-w0 {
+  width: 92%;
+}
+.skeleton-w1 {
+  width: 75%;
+}
+.skeleton-w2 {
+  width: 58%;
+}
+.skeleton-w3 {
+  width: 83%;
+}
+.skeleton-w4 {
+  width: 66%;
+}
+.skeleton-text {
+  gap: var(--s-8);
+}
+.skeleton-text .skeleton {
+  height: 12px;
+}
+.skeleton-table {
+  gap: var(--s-2);
+}
+.skeleton-table .skeleton {
+  width: 100%;
+  height: 32px;
+  border-radius: 0;
+}
+.skeleton-table .skeleton:first-of-type {
+  border-radius: var(--r-6) var(--r-6) 0 0;
+}
+.skeleton-card {
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: var(--s-12);
+}
+.skeleton-card .skeleton {
+  flex: 1 1 200px;
+  width: auto;
+  height: 96px;
+  border-radius: var(--r-6);
+}
+.skeleton-transcript {
+  gap: var(--s-12);
+}
+.skeleton-transcript .skeleton {
+  height: 72px;
+  border-radius: var(--r-6);
+}
+.skeleton-transcript .skeleton:nth-of-type(odd) {
+  height: 48px;
+}
+
+/* ------------------------------------------------------------------ EmptyState */
+
+/* An icon in a circle, a title (14/600), one muted line (max 48ch) and an action. `inline` sits in a panel
+   (no border, p 24); `page` is centred (max 480, p 48). Dashed borders are for drop targets only. */
+.empty {
+  padding: var(--s-32) var(--s-16);
+  border: 1px solid var(--border);
+  border-radius: var(--r-6);
+  background: var(--surface);
+  color: var(--fg-muted);
+  text-align: center;
+  font-size: var(--text-13);
+  line-height: var(--lh-13);
+}
+.empty-title {
+  margin: 0 0 var(--s-6);
+  color: var(--fg);
+  font-size: var(--text-14);
+  line-height: var(--lh-14);
+  font-weight: 600;
+  /* also when it is the page's h1 (a not-found page): not the headings' tighter tracking */
+  letter-spacing: normal;
+}
+.empty-body p {
+  margin: var(--s-4) 0;
+}
+.empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--s-4);
+}
+.empty-state-inline {
+  padding: var(--s-24);
+  border: 0;
+  background: transparent;
+}
+.empty-state-page {
+  max-width: 480px;
+  margin: var(--s-48) auto;
+  padding: var(--s-48) var(--s-16);
+  border: 0;
+  background: transparent;
+}
+.empty-state-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  margin-bottom: var(--s-8);
+  border-radius: 50%;
+  background: var(--surface-2);
+  color: var(--fg-muted);
+}
+.empty-state .empty-title {
+  margin: 0;
+}
+.empty-state .empty-body {
+  max-width: 48ch;
+}
+.empty-state .empty-body p {
+  margin: 0;
+}
+.empty-state-action,
+.empty-state .command {
+  margin-top: var(--s-12);
+}
+
+/* ------------------------------------------------------------------ Callout */
+
+/* A message in the flow of the page: a 16px icon, an optional 13/600 title and a 13 body on the tone's soft
+   fill, with an edge of its solid colour. The old .notice (info), .notice-warn and .error-box
+   look the same. */
+.callout,
+.notice,
+.error-box {
+  --tone-solid: var(--info-solid);
+  --tone-bg: var(--info-bg);
+  --tone-fg: var(--info-fg);
+  margin-bottom: var(--s-12);
+  padding: var(--s-12) var(--s-16);
+  border: 1px solid color-mix(in srgb, var(--tone-solid) 30%, transparent);
+  border-radius: var(--r-6);
+  background: var(--tone-bg);
+  color: var(--fg);
+  font-size: var(--text-13);
+  line-height: var(--lh-13);
+  overflow-wrap: anywhere;
+}
+.callout-ok {
+  --tone-solid: var(--ok-solid);
+  --tone-bg: var(--ok-bg);
+  --tone-fg: var(--ok-fg);
+}
+.callout-notice,
+.notice-warn {
+  --tone-solid: var(--notice-solid);
+  --tone-bg: var(--notice-bg);
+  --tone-fg: var(--notice-fg);
+}
+.callout-danger,
+.error-box {
+  --tone-solid: var(--danger-solid);
+  --tone-bg: var(--danger-bg);
+  --tone-fg: var(--danger-fg);
+}
+/* the old warning box keeps its tone's text colour */
+.notice-warn {
+  color: var(--tone-fg);
+}
+/* ErrorBox (a danger Callout): the error's text under the title, Retry or the way back under that */
+.error-box-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-8);
+}
+.callout {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: flex-start;
+  gap: var(--s-8);
+}
+.callout-icon {
+  flex: none;
+  margin-top: 1px;
+  color: var(--tone-solid);
+}
+.callout-body {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.callout-title {
+  display: block;
+  color: var(--tone-fg);
+  font-weight: 600;
+}
+.callout-body > p {
+  margin: var(--s-4) 0 0;
+}
+.callout-body > :first-child {
+  margin-top: 0;
+}
+.callout-lg {
+  gap: var(--s-12);
+  padding: var(--s-16);
+  font-size: var(--text-14);
+  line-height: var(--lh-14);
+}
+.callout-lg .callout-title {
+  font-size: var(--text-16);
+  line-height: var(--lh-16);
+}
+
+.error-text {
+  margin: var(--s-6) 0;
+  color: var(--danger-fg);
+  font-size: var(--text-12);
+}
+.warn-text {
+  color: var(--notice-fg);
+}
+
+/* ------------------------------------------------------------------ commands */
+
+.command {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s-4) var(--s-6);
+  max-width: 100%;
+}
+.command code {
+  padding: var(--s-2) var(--s-6);
+  line-height: 1.6;
+  overflow-wrap: normal;
+  color: var(--fg);
+}
+}

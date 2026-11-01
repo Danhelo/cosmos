@@ -70,3 +70,7 @@ None. Sharing stays off until a project admin enables it.
 ## Open questions
 
 - Allow links without expiry? Default: only if the project admin sets `max_days: null`.
+- Should `include_files` on a sample, branch or range link share the run's files? Default (as built): no,
+  run links only. A `.eval` holds every sample of its eval and the run's reports cover all of them, so serving
+  them through a sample link would reach past its target ("exactly its target and what is under it"); such a
+  link with `include_files` shares the sample's store values instead.

@@ -1,0 +1,410 @@
+/* Compare runs (/runs/:slug/compare): the baseline picker, the two runs, the verdict, the regressions and the
+   cells, each with links to its samples. */
+@layer pages {
+/* ------------------------------------------------------------------ the picker */
+
+.compare-toolbar {
+  justify-content: space-between;
+}
+.baseline-picker {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-6) var(--s-12);
+  min-width: 0;
+}
+.baseline-picker .field {
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.baseline-picker select {
+  max-width: min(560px, 100%);
+}
+.baseline-search {
+  width: 180px;
+  max-width: 100%;
+}
+
+/* ------------------------------------------------------------------ base → head */
+
+.versus {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: stretch;
+  gap: var(--s-12);
+  margin-bottom: var(--s-12);
+}
+.versus-card {
+  min-width: 0;
+  padding: var(--s-12) var(--s-16);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-6);
+}
+.versus-base {
+  box-shadow: inset 0 3px 0 var(--border-strong);
+}
+.versus-head {
+  box-shadow: inset 0 3px 0 var(--accent);
+}
+.versus-empty {
+  border-style: dashed;
+  background: transparent;
+}
+.versus-role {
+  margin: 0 0 var(--s-4);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--s-4) var(--s-8);
+  font-size: var(--text-11);
+  line-height: var(--lh-11);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--fg-muted);
+}
+.versus-auto {
+  padding: 0 var(--s-6);
+  border-radius: var(--r-full);
+  background: var(--surface-2);
+  color: var(--fg-2);
+  font-weight: 500;
+  text-transform: none;
+  letter-spacing: 0;
+}
+.versus-name {
+  margin: 0;
+  font-size: var(--text-14);
+  line-height: var(--lh-14);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.versus-ref {
+  margin: var(--s-2) 0 var(--s-8);
+  color: var(--fg-2);
+  overflow-wrap: anywhere;
+}
+.versus-health {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-6) var(--s-12);
+}
+.versus-health .badge {
+  margin-left: 0;
+}
+.versus-arrow {
+  align-self: center;
+  font-size: var(--text-20);
+  line-height: var(--lh-20);
+  color: var(--fg-muted);
+}
+
+/* ------------------------------------------------------------------ the verdict */
+
+.verdict {
+  display: flex;
+  align-items: center;
+  gap: var(--s-12);
+  margin-bottom: var(--s-16);
+  padding: var(--s-12) var(--s-16);
+  border: 1px solid var(--border);
+  border-radius: var(--r-6);
+}
+.verdict > div {
+  flex: 1;
+  min-width: 0;
+}
+.verdict .badge {
+  margin-left: 0;
+}
+.verdict-clean {
+  background: var(--ok-bg);
+  border-color: color-mix(in srgb, var(--health-clean) 35%, transparent);
+}
+.verdict-notice {
+  background: var(--notice-bg);
+  border-color: color-mix(in srgb, var(--health-notice) 45%, transparent);
+}
+.verdict-dirty {
+  background: var(--danger-bg);
+  border-color: color-mix(in srgb, var(--health-dirty) 40%, transparent);
+}
+/* no baseline: the kit's info callout (its tint, border and icon), laid out as the other verdicts */
+.verdict.verdict-none {
+  align-items: flex-start;
+  border-color: color-mix(in srgb, var(--tone-solid) 30%, transparent);
+}
+.verdict-title {
+  margin: 0;
+  font-size: var(--text-16);
+  line-height: var(--lh-16);
+  font-weight: 600;
+}
+.verdict-clean .verdict-title {
+  color: var(--ok-fg);
+}
+.verdict-notice .verdict-title {
+  color: var(--notice-fg);
+}
+.verdict-dirty .verdict-title {
+  color: var(--danger-fg);
+}
+.verdict-sub {
+  margin: var(--s-2) 0 0;
+  color: var(--fg-2);
+}
+
+/* ------------------------------------------------------------------ regressions */
+
+.regression-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-8);
+}
+.regression {
+  display: grid;
+  grid-template-columns: 76px minmax(0, 1fr) auto;
+  grid-template-areas:
+    "level what values"
+    "level rule rule"
+    "level links links";
+  align-items: baseline;
+  gap: var(--s-2) var(--s-16);
+  padding: var(--s-8) var(--s-12);
+  border: 1px solid var(--border);
+  border-radius: var(--r-6);
+  box-shadow: inset 3px 0 0 var(--edge, var(--border));
+}
+.regression-fail {
+  --edge: var(--health-dirty);
+}
+.regression-notice {
+  --edge: var(--health-notice);
+}
+.regression-level {
+  grid-area: level;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-4);
+  font-size: var(--text-11);
+  line-height: var(--lh-11);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+.regression-fail .regression-level {
+  color: var(--danger-fg);
+}
+.regression-notice .regression-level {
+  color: var(--notice-fg);
+}
+.regression-what {
+  grid-area: what;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--s-2) var(--s-12);
+  min-width: 0;
+}
+.regression-metric {
+  font-weight: 600;
+}
+.regression-cell {
+  color: var(--fg-2);
+}
+.regression-values {
+  grid-area: values;
+  display: flex;
+  align-items: baseline;
+  gap: var(--s-8);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.regression-rule {
+  grid-area: rule;
+  color: var(--fg-2);
+}
+.regression .cell-links {
+  grid-area: links;
+  margin-top: var(--s-4);
+}
+.small-sample {
+  display: inline-block;
+  margin-left: var(--s-8);
+  padding: 0 var(--s-6);
+  border-radius: var(--r-4);
+  background: var(--surface-2);
+  color: var(--fg-2);
+  white-space: nowrap;
+}
+
+/* a cell's samples: each run's grid narrowed to the cell, and two of its transcripts side by side. Quiet
+   (12px, --fg-2) so the values lead; the accent and an underline come on hover and focus. */
+.cell-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2) var(--s-12);
+  font-size: var(--text-12);
+  line-height: var(--lh-12);
+  font-weight: 400;
+}
+.cell-links a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  color: var(--fg-2);
+  white-space: nowrap;
+}
+.cell-links a:hover,
+.cell-links a:focus-visible {
+  color: var(--accent-fg);
+  text-decoration: underline;
+}
+@media (hover: none) {
+  .cell-links a {
+    min-height: var(--h-touch-sm);
+  }
+}
+
+/* ------------------------------------------------------------------ the cells */
+
+.compare-panel {
+  margin-top: var(--s-16);
+}
+.compare-table {
+  font-variant-numeric: tabular-nums;
+}
+.compare-table th.num,
+.compare-table td.num {
+  width: 1%;
+  padding-left: var(--s-16);
+}
+.compare-group-row th {
+  background: var(--surface-2);
+  font-size: var(--text-13);
+  line-height: var(--lh-13);
+  font-weight: 600;
+}
+.compare-group-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-4) var(--s-12);
+}
+.compare-group-head .badge {
+  margin-left: 0;
+}
+.compare-group-head .cell-links {
+  margin-left: auto;
+}
+.compare-n {
+  font-size: var(--text-12);
+  line-height: var(--lh-12);
+  font-weight: 400;
+  color: var(--fg-muted);
+  white-space: nowrap;
+}
+.compare-n .badge {
+  margin-left: var(--s-6);
+}
+.compare-metric {
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+.compare-metric .health-icon {
+  margin-right: var(--s-6);
+}
+.metric-kind {
+  display: inline-block;
+  margin-right: var(--s-6);
+  font-size: var(--text-11);
+  line-height: var(--lh-11);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--fg-muted);
+}
+.compare-table tr.row-fail > * {
+  background: color-mix(in srgb, var(--danger-bg) 75%, transparent);
+}
+.compare-table tr.row-notice > * {
+  background: color-mix(in srgb, var(--notice-bg) 75%, transparent);
+}
+.compare-table tr.row-fail > th:first-child {
+  box-shadow: inset 3px 0 0 var(--health-dirty);
+}
+.compare-table tr.row-notice > th:first-child {
+  box-shadow: inset 3px 0 0 var(--health-notice);
+}
+.regression-badge-fail.badge {
+  gap: var(--s-4);
+  background: var(--danger-bg);
+  color: var(--danger-fg);
+}
+.regression-badge-notice.badge {
+  gap: var(--s-4);
+  background: var(--notice-bg);
+  color: var(--notice-fg);
+}
+.delta {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--s-4);
+  white-space: nowrap;
+}
+.delta-arrow {
+  font-size: var(--text-11);
+}
+.delta-fail {
+  color: var(--danger-fg);
+  font-weight: 600;
+}
+.delta-notice {
+  color: var(--notice-fg);
+  font-weight: 600;
+}
+.delta-good {
+  color: var(--ok-fg);
+}
+.delta-neutral {
+  color: var(--fg-2);
+}
+.delta-rel {
+  font-size: var(--text-11);
+  font-weight: 400;
+  color: var(--fg-muted);
+}
+.strong {
+  font-weight: 600;
+}
+@media (max-width: 720px) {
+  .versus {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--s-6);
+  }
+  .versus-arrow {
+    justify-self: center;
+    line-height: 1;
+    transform: rotate(90deg);
+  }
+  .regression {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "level" "what" "values" "rule" "links";
+  }
+  .compare-group-head .cell-links {
+    margin-left: 0;
+    width: 100%;
+  }
+  .delta-rel {
+    display: none;
+  }
+  .verdict {
+    flex-wrap: wrap;
+  }
+}
+}

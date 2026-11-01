@@ -1,0 +1,405 @@
+/* Account pages: API tokens, connect an app, connected apps, consent, My feedback. `.token-once` and
+   `.token-value` are also the shown-once panels of share links and agent tokens. */
+@layer pages {
+/* ------------------------------------------------------------------ tokens */
+
+.token-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(96px, max-content) minmax(160px, max-content) max-content;
+  align-items: end;
+  gap: var(--s-12);
+}
+.token-fields > .ui-field + .ui-field {
+  margin-top: 0;
+}
+.token-callout {
+  margin-top: var(--s-16);
+}
+.token-callout .callout-body {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--s-8);
+  min-width: 0;
+}
+.token-usage {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--s-6) var(--s-16);
+  margin: 0;
+  color: var(--fg);
+}
+.token-usage > div {
+  display: contents;
+}
+.token-usage dt {
+  color: var(--fg-2);
+  font-weight: 500;
+}
+.token-usage dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.token-once {
+  margin-top: var(--s-12);
+  padding: var(--s-12);
+  border-radius: var(--r-6);
+  background: var(--ok-bg);
+  border: 1px solid var(--ok-solid);
+}
+.token-once p {
+  margin: 0 0 var(--s-6);
+}
+.token-value {
+  display: flex;
+  align-items: center;
+  gap: var(--s-8);
+  flex-wrap: wrap;
+  max-width: 100%;
+}
+.token-value code {
+  overflow-wrap: anywhere;
+  font-size: var(--text-12);
+  line-height: var(--lh-12);
+  padding: var(--s-4) var(--s-6);
+}
+.token-name-cell {
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 720px) {
+  .token-fields {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+  .token-name,
+  .token-create {
+    grid-column: 1 / -1;
+  }
+  .token-usage {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--s-2);
+  }
+  .token-usage dd {
+    margin-bottom: var(--s-6);
+  }
+}
+
+/* ------------------------------------------------------------------ connect an app, connected apps, consent */
+
+.connect-url {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-6) var(--s-12);
+}
+.connect-url code {
+  font-size: var(--text-13);
+  line-height: var(--lh-13);
+  padding: var(--s-4) var(--s-8);
+  overflow-wrap: anywhere;
+}
+/* the app picker: one card per app, the open one outlined in the accent */
+.client-picker {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--s-6);
+  margin-bottom: var(--s-12);
+}
+.client-picker button {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--s-2);
+  min-width: 0;
+  min-height: var(--h-touch);
+  padding: var(--s-6) var(--s-12);
+  text-align: left;
+  color: var(--fg);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-6);
+  cursor: pointer;
+}
+.client-picker button:hover {
+  background: var(--surface-hover);
+  border-color: var(--border-strong);
+}
+.client-picker button.active {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+  background: var(--surface-selected);
+}
+.client-name {
+  font-weight: 600;
+}
+.client-where {
+  font-size: var(--text-12);
+  line-height: var(--lh-12);
+  color: var(--fg-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+.client-guide .form-section-title {
+  margin-top: var(--s-20);
+}
+.token-hint {
+  margin: var(--s-12) 0 0;
+}
+.steps {
+  margin: 0;
+  padding-left: var(--s-20);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-12);
+}
+.steps li::marker {
+  color: var(--fg-muted);
+  font-weight: 600;
+}
+.steps p {
+  margin: 0 0 var(--s-6);
+}
+.snippet {
+  border: 1px solid var(--border);
+  border-radius: var(--r-6);
+  background: var(--surface-2);
+  min-width: 0;
+}
+.snippet-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-8);
+  padding: var(--s-2) var(--s-4) var(--s-2) var(--s-12);
+  border-bottom: 1px solid var(--border);
+}
+.snippet-label {
+  font-family: var(--mono);
+  font-size: var(--text-12);
+  line-height: var(--lh-12);
+  color: var(--fg-muted);
+  overflow-wrap: anywhere;
+}
+.snippet-body {
+  margin: 0;
+  padding: var(--s-8) var(--s-12);
+  overflow-x: auto;
+  font-family: var(--mono);
+  font-size: var(--text-12);
+  line-height: var(--lh-14);
+}
+.snippet-body code {
+  background: none;
+  border: 0;
+  padding: 0;
+  font-size: inherit;
+  white-space: pre;
+}
+.plain-list {
+  margin: 0;
+  padding-left: var(--s-20);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-6);
+  color: var(--fg-2);
+}
+.app-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-8);
+  min-width: 0;
+}
+.app-cell-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.app-name {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.app-host + .app-host::before {
+  content: ", ";
+  font-family: var(--font);
+}
+.app-where .app-host {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+/* consent: one card in the focused shell, the app and who is signed in at its top */
+.consent-page {
+  padding-top: var(--s-32);
+}
+.consent {
+  padding: var(--s-20) var(--s-24);
+  box-shadow: var(--shadow-1);
+}
+.consent-head {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s-12);
+  margin-bottom: var(--s-16);
+}
+.consent-title {
+  margin: 0;
+  font-size: var(--text-16);
+  line-height: var(--lh-16);
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.consent-title strong {
+  font-weight: 600;
+}
+.consent-identity {
+  margin: var(--s-4) 0 0;
+  overflow-wrap: anywhere;
+}
+.consent-who {
+  display: flex;
+  align-items: center;
+  gap: var(--s-8);
+  margin: 0 0 var(--s-12);
+  padding: var(--s-8) var(--s-12);
+  border-radius: var(--r-6);
+  background: var(--surface-2);
+  overflow-wrap: anywhere;
+}
+.consent-redirect {
+  margin: 0 0 var(--s-12);
+  overflow-wrap: anywhere;
+}
+.consent-redirect strong {
+  color: var(--fg);
+}
+.consent-loopback {
+  margin-bottom: var(--s-4);
+}
+.consent-heading {
+  margin: var(--s-16) 0 var(--s-8);
+  font-size: var(--text-12);
+  line-height: var(--lh-12);
+  font-weight: 600;
+  color: var(--fg-2);
+}
+.consent-scopes,
+.consent-projects {
+  list-style: none;
+  margin: 0 0 var(--s-4);
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-6);
+}
+.consent-scopes li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: var(--s-12);
+  padding: var(--s-6) var(--s-12);
+  border: 1px solid var(--border);
+  border-radius: var(--r-6);
+  background: var(--surface-2);
+}
+.consent-projects li {
+  display: flex;
+  align-items: center;
+  gap: var(--s-8);
+}
+.consent-actions {
+  display: flex;
+  gap: var(--s-8);
+  margin: var(--s-20) 0 var(--s-12);
+}
+.consent-actions .btn {
+  min-width: 96px;
+  justify-content: center;
+}
+@media (max-width: 1100px) {
+  .client-picker {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 480px) {
+  .apps-table .app-cell .project-avatar {
+    display: none;
+  }
+  .client-where {
+    white-space: normal;
+  }
+  .consent-page {
+    padding-top: var(--s-12);
+  }
+  .consent {
+    padding: var(--s-16);
+  }
+  .consent-actions .btn {
+    flex: 1;
+  }
+}
+
+/* ------------------------------------------------------------------ My feedback */
+
+.fb-kind-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-4);
+  font-size: var(--text-12);
+  line-height: var(--lh-12);
+  font-weight: 600;
+  color: var(--fg-2);
+  white-space: nowrap;
+}
+.fb-reports {
+  list-style: none;
+  margin: var(--s-12) 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-12);
+}
+.fb-report {
+  padding: var(--s-12) var(--s-16);
+}
+.fb-report-updated {
+  border-color: var(--accent);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+.fb-report-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--s-6) var(--s-12);
+}
+.fb-report-head .badge {
+  margin-left: 0;
+}
+.fb-report-title {
+  flex: 1 1 220px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.fb-report-text {
+  margin: var(--s-6) 0 var(--s-2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--fg-2);
+}
+.fb-clamp {
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.fb-more {
+  margin-left: calc(-1 * var(--s-8));
+}
+.fb-report-meta,
+.fb-report-state {
+  margin: var(--s-4) 0 0;
+  overflow-wrap: anywhere;
+}
+}

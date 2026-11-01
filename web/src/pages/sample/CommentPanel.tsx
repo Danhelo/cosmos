@@ -1,13 +1,15 @@
-import { useCallback, useEffect, useRef, type MouseEvent, type ReactNode, type RefObject } from "react";
-import { Link } from "react-router-dom";
+import { useCallback, useEffect, useRef, type KeyboardEvent, type MouseEvent, type ReactNode, type RefObject } from "react";
+import { ScopedLink, useAppHref } from "../../components/ScopedLink";
 import type { Comment, Message, MessageKind } from "../../api";
 import { AuthorChip } from "../../components/Badges";
 import { CommentForm, CommentList } from "../../components/Comments";
 import { ErrorBox, Loading } from "../../components/States";
+import { scrollIntoScroller } from "../../components/ui";
 import type { AsyncState } from "../../hooks";
-import { draftSeqs, elsewhereLabel, sameThread, threadCount, threadTarget, type BranchThreads, type Thread } from "../../lib/comments";
+import { draftRanges, draftSeqs, elsewhereLabel, sameThread, threadCount, threadTarget, type BranchThreads, type Thread } from "../../lib/comments";
 import { plural } from "../../lib/format";
-import { branchHref, messageHref } from "../../lib/links";
+import { branchHref, messageHref, rangeHref } from "../../lib/links";
+import { rangeLabel, type MessageRange } from "../../lib/ranges";
 
 const BUBBLE = (
   <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" className="bubble-icon">
@@ -54,9 +56,13 @@ interface ThreadProps {
   onDraft: (targetId: string, body: string) => void;
   /** Message threads sit under the "Messages" heading. */
   level?: "h3" | "h4";
+  /** A shared page: the comments only, no box. */
+  readOnly?: boolean;
+  /** The sample's project: its comment boxes offer its people and agents after `@`. */
+  project?: string;
 }
 
-function ThreadBlock({ heading, subject, items, thread, open, onOpen, onCancel, target, onChanged, focusRef, drafts, onDraft, level: Title = "h3" }: ThreadProps) {
+function ThreadBlock({ heading, subject, items, thread, open, onOpen, onCancel, target, onChanged, focusRef, drafts, onDraft, level: Title = "h3", readOnly = false, project }: ThreadProps) {
   const titleRef = useRef<HTMLHeadingElement>(null);
   const commentButton = useRef<HTMLButtonElement>(null);
   // Cancel puts focus back on the button that opened the box.
@@ -74,7 +80,7 @@ function ThreadBlock({ heading, subject, items, thread, open, onOpen, onCancel, 
         <Title className="thread-title" tabIndex={-1} ref={titleRef}>
           {heading}
         </Title>
-        {!open ? (
+        {!open && !readOnly ? (
           <button
             ref={commentButton}
             type="button"
@@ -87,11 +93,12 @@ function ThreadBlock({ heading, subject, items, thread, open, onOpen, onCancel, 
         ) : null}
       </div>
       <CommentList items={items} onChanged={onChanged} empty="No comments yet." onEmptied={() => titleRef.current?.focus()} />
-      {open ? (
+      {open && !readOnly ? (
         <CommentForm
           targetType={target.target_type}
           targetId={target.target_id}
           onPosted={onChanged}
+          project={project}
           label={`Comment on ${subject}`}
           placeholder={`Comment on ${subject}…`}
           onCancel={() => {
@@ -129,32 +136,53 @@ export interface CommentPanelProps {
   transcriptSize?: number;
   /** Whose conversation the view shows (kind `agent`). */
   agent?: string | null;
-  onJump: (seq: number) => void;
+  /** Go to message `seq`, or to messages `seq` to `to` (a range thread). */
+  onJump: (seq: number, to?: number) => void;
   drafts: Record<string, string>;
   onDraft: (targetId: string, body: string) => void;
-  /** Phones: the panel is a sheet with a Close button. */
-  onClose?: () => void;
+  /** Phones and narrow windows: the panel is in the rail's sheet (the page behind it is inert). */
+  inSheet?: boolean;
+  /** Focus the open thread once drawn: the sheet mounts the panel on opening, after the card asked. */
+  focusOnMount?: boolean;
+  /** A shared page: comments are shown, never written. */
+  readOnly?: boolean;
+  /** The sample's project (for `@` in the comment boxes). */
+  project?: string;
 }
 
 
 
 /** Comments on the sample, the branch being viewed and its messages, with one comment box open at a time. */
-export function CommentPanel({ id, sampleId, branchKey, state, threads, open, onOpen, focusToken, messages, kind, loaded, transcriptSize, agent = null, onJump, drafts, onDraft, onClose }: CommentPanelProps) {
+export function CommentPanel({ id, sampleId, branchKey, state, threads, open, onOpen, focusToken, messages, kind, loaded, transcriptSize, agent = null, onJump, drafts, onDraft, inSheet = false, focusOnMount = false, readOnly = false, project }: CommentPanelProps) {
   const panelRef = useRef<HTMLElement>(null);
+  const appHref = useAppHref();
   const groupRef = useRef<HTMLHeadingElement>(null);
   const openRef = useRef<HTMLElement>(null);
-  // Message threads: those with comments, those with an unposted draft, and the open one.
+  // Message and range threads: those with comments, those with an unposted draft, and the open one; in the
+  // order of their first message, a message's own thread before the ranges that start at it.
   const listed = new Set([...threads.messages.keys(), ...draftSeqs(drafts, sampleId, branchKey)]);
   if (open?.type === "message") listed.add(open.seq);
-  const seqs = [...listed].sort((a, b) => a - b);
+  const ranges = new Map<string, MessageRange>([...threads.ranges].map(([key, t]) => [key, t.range]));
+  for (const r of draftRanges(drafts, sampleId, branchKey)) ranges.set(`${r.from}-${r.to}`, r);
+  if (open?.type === "range") ranges.set(`${open.from}-${open.to}`, { from: open.from, to: open.to });
+  const entries: ({ type: "message"; seq: number } | ({ type: "range" } & MessageRange))[] = [
+    ...[...listed].map((seq) => ({ type: "message" as const, seq })),
+    ...[...ranges.values()].map((r) => ({ type: "range" as const, ...r })),
+  ].sort((a, b) => {
+    const [fa, ta] = a.type === "message" ? [a.seq, a.seq - 0.5] : [a.from, a.to];
+    const [fb, tb] = b.type === "message" ? [b.seq, b.seq - 0.5] : [b.from, b.to];
+    return fa - fb || ta - tb;
+  });
 
   // A message card asked for its thread: focus it once it is drawn (after the comments have loaded).
-  const focused = useRef(focusToken);
+  const focused = useRef(focusOnMount ? focusToken - 1 : focusToken);
   useEffect(() => {
     const el = openRef.current;
     if (focusToken === focused.current || !el) return;
     focused.current = focusToken;
-    el.scrollIntoView({ block: "nearest" });
+    // only the rail (or the sheet) scrolls to the thread: scrollIntoView would scroll the window too and take
+    // the message being commented on away under the sticky bars
+    scrollIntoScroller(el);
     // an empty thread is opened to write in; one with comments to read first
     const target = el.querySelector<HTMLElement>(el.querySelector(".comment") ? ".thread-title" : "textarea");
     target?.focus({ preventScroll: true });
@@ -184,24 +212,32 @@ export function CommentPanel({ id, sampleId, branchKey, state, threads, open, on
     const seq = dropped.current;
     dropped.current = null;
     if (seq === null || open || panelRef.current?.contains(document.activeElement)) return;
-    const card = onClose ? null : document.querySelector<HTMLElement>(`#msg-${seq} .msg-comments`);
+    const card = inSheet ? null : document.querySelector<HTMLElement>(`#msg-${seq} .msg-comments`);
     (card ?? groupRef.current)?.focus();
-  }, [open, onClose]);
+  }, [open, inSheet]);
 
   const other: MessageKind = kind === "chat" ? "channel" : "chat";
   const total = threadCount(threads);
-  const common = { onOpen, onChanged, focusRef: openRef, drafts, onDraft };
+  const common = { onOpen, onChanged, focusRef: openRef, drafts, onDraft, readOnly, project };
+  // Escape in an empty comment box of the rail goes back to the message (or the range's first message) it is
+  // about, as closing the phone sheet does; a box with text in it keeps the focus
+  const backToMessage = (event: KeyboardEvent<HTMLElement>) => {
+    if (inSheet || event.key !== "Escape" || event.defaultPrevented) return;
+    const box = event.target;
+    if (!(box instanceof HTMLTextAreaElement) || box.value.trim()) return;
+    const seq = open?.type === "message" ? open.seq : open?.type === "range" ? open.from : null;
+    const link = seq === null ? null : document.querySelector<HTMLElement>(`#msg-${seq} .msg-seq`);
+    if (!link) return;
+    event.preventDefault();
+    link.focus({ preventScroll: true });
+    link.scrollIntoView({ block: "nearest" });
+  };
   return (
-    <section id={id} className="comment-panel" aria-labelledby={`${id}-title`} ref={panelRef}>
+    <section id={id} className="comment-panel" aria-labelledby={`${id}-title`} ref={panelRef} onKeyDown={backToMessage}>
       <div className="comment-panel-head">
         <h2 id={`${id}-title`} className="panel-title">
           Comments{total ? <span className="tab-count">{total}</span> : null}
         </h2>
-        {onClose ? (
-          <button type="button" className="btn btn-ghost btn-small push" onClick={onClose}>
-            Close
-          </button>
-        ) : null}
       </div>
       {state.error ? (
         <ErrorBox error={state.error} onRetry={state.reload} title="Couldn't load the comments." />
@@ -226,8 +262,43 @@ export function CommentPanel({ id, sampleId, branchKey, state, threads, open, on
           <h3 className="comment-group" ref={groupRef} tabIndex={-1}>
             Messages on {branchKey}
           </h3>
-          {seqs.length ? (
-            seqs.map((seq) => {
+          {entries.length ? (
+            entries.map((entry) => {
+              if (entry.type === "range") {
+                const thread: Thread = { type: "range", from: entry.from, to: entry.to };
+                const key = `${entry.from}-${entry.to}`;
+                return (
+                  <ThreadBlock
+                    key={`range ${key}`}
+                    heading={
+                      <>
+                        <a
+                          href={appHref(rangeHref(sampleId, branchKey, kind, entry, agent))}
+                          className="mono"
+                          onClick={(e) => {
+                            if (!plainClick(e)) return;
+                            e.preventDefault();
+                            onJump(entry.from, entry.to);
+                          }}
+                          aria-label={`Go to messages ${rangeLabel(entry)}`}
+                          title="Go to these messages"
+                        >
+                          {rangeLabel(entry)}
+                        </a>
+                        <span className="muted small">{plural(entry.to - entry.from + 1, "message")}</span>
+                      </>
+                    }
+                    subject={`messages ${rangeLabel(entry)}`}
+                    level="h4"
+                    items={threads.ranges.get(key)?.comments ?? []}
+                    thread={thread}
+                    open={sameThread(open, thread)}
+                    target={threadTarget(thread, sampleId, branchKey)}
+                    {...common}
+                  />
+                );
+              }
+              const seq = entry.seq;
               const thread: Thread = { type: "message", seq };
               const message = messages.get(seq);
               // seqs run on from the channel posts into the model chat (then the agents' conversations)
@@ -239,7 +310,7 @@ export function CommentPanel({ id, sampleId, branchKey, state, threads, open, on
                   heading={
                     <>
                       <a
-                        href={elsewhere ? messageHref(sampleId, branchKey, inAgents ? "agent" : kind === "agent" ? "chat" : other, seq) : messageHref(sampleId, branchKey, kind, seq, agent)}
+                        href={appHref(elsewhere ? messageHref(sampleId, branchKey, inAgents ? "agent" : kind === "agent" ? "chat" : other, seq) : messageHref(sampleId, branchKey, kind, seq, agent))}
                         className="mono"
                         onClick={(e) => {
                           if (!plainClick(e)) return;
@@ -272,7 +343,7 @@ export function CommentPanel({ id, sampleId, branchKey, state, threads, open, on
               );
             })
           ) : (
-            <p className="muted small">No message comments yet. Each message has a comment button next to its link button.</p>
+            <p className="muted small">{readOnly ? "No message comments." : "Press c on a message, or Shift-click a second # to comment on a range."}</p>
           )}
           {threads.elsewhere.size ? (
             <p className="muted small comment-elsewhere">
@@ -280,9 +351,9 @@ export function CommentPanel({ id, sampleId, branchKey, state, threads, open, on
               {[...threads.elsewhere].map(([key, n], i) => (
                 <span key={key}>
                   {i ? ", " : ""}
-                  <Link to={branchHref(sampleId, key)} className="mono">
+                  <ScopedLink to={branchHref(sampleId, key)} className="mono">
                     {key}
-                  </Link>{" "}
+                  </ScopedLink>{" "}
                   ({plural(n, "comment")})
                 </span>
               ))}

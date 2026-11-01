@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+import re
 from collections.abc import Iterable
 from typing import Any
 
@@ -9,13 +11,34 @@ from fastapi import HTTPException
 from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session, joinedload
 
+from cosmos.agents.service import SYSTEM_VIA, author_json
 from cosmos.config import Settings
+from cosmos.health.compare import score_number
 from cosmos.models import AuditorTurn, Branch, Comment, Intervention, Message, Run, Sample
 from cosmos.projects import Caller
 
 MAX_LIMIT = 500
 SUMMARY_FACETS = ("task", "model")
 """The facets every SampleSummary carries; SampleDetail has them all."""
+SCORE_TEXT = 64
+"""A text score value longer than this is cut in `SampleSummary.score` (SampleDetail.scores has it whole)."""
+
+
+def run_health_summary(run: Run) -> dict[str, Any] | None:
+    """`RunSummary.health`: the run's level and samples per level; null until its health is computed, and
+    while the run is not ready."""
+    health = run.health or {}
+    if not health or run.status != "ready":
+        return None
+    return {"level": health.get("level", "clean"), "samples": health.get("samples") or {}}
+
+
+def sample_health_summary(sample: Sample) -> dict[str, Any] | None:
+    """`SampleSummary.health`: the sample's level and the flags that count; null until computed."""
+    health = sample.health or {}
+    if not health:
+        return None
+    return {"level": health.get("level", "clean"), "flags": health.get("flags") or {}}
 
 
 def _int_or_none(value: Any) -> int | None:
@@ -27,9 +50,21 @@ def _int_or_none(value: Any) -> int | None:
 
 # --- lookups --------------------------------------------------------------------------------
 
+SAMPLE_ID = re.compile(r"[0-9]{1,18}")
+"""A sample id as a page path or a target id writes it: ASCII digits (`str.isdigit` also takes `²`, which `int`
+refuses), few enough for a bigint."""
+SEQ = re.compile(r"[0-9]{1,9}")
+"""A message's sequence number in a target id: at most nine digits, as the web app reads it (`lib/ranges.ts`)."""
+
+
+def parse_sample_id(value: str) -> int | None:
+    """`value` as a sample id, or None when it is not one."""
+    return int(value) if SAMPLE_ID.fullmatch(value) else None
+
 
 def get_run(db: Session, slug: str, caller: Caller) -> Run:
-    """A run by slug in a project the caller can open (404 otherwise, as for an unknown slug).
+    """A run by slug in a project the caller can open, and that a share-link caller's link reaches (404
+    otherwise, as for an unknown slug).
 
     Soft-deleted runs are visible to the project's admins only.
     """
@@ -38,29 +73,38 @@ def get_run(db: Session, slug: str, caller: Caller) -> Run:
         .where(Run.slug == slug)
         .options(joinedload(Run.commit), joinedload(Run.uploader), joinedload(Run.project))
     )
-    if run is None or not caller.can(run.project_id):
+    if run is None or not caller.can(run.project_id) or not caller.reaches_run(run):
         raise HTTPException(404, "run not found")
     if run.deleted_at is not None and not caller.can(run.project_id, "admin"):
         raise HTTPException(404, "run not found")
     return run
 
 
-def get_sample(db: Session, sample_id: int, caller: Caller) -> tuple[Sample, Run]:
-    """A sample of a live run in a project the caller can open (404 otherwise)."""
+def get_sample(db: Session, sample_id: int, caller: Caller, *, whole: bool = False) -> tuple[Sample, Run]:
+    """A sample of a live run in a project the caller can open, and that a share-link caller's link reaches
+    (404 otherwise). `whole`: what spans all its branches (timelines, the store), which a branch link does
+    not reach."""
     row = db.execute(
         select(Sample, Run)
         .join(Run, Run.id == Sample.run_id)
         .where(Sample.id == sample_id)
         .options(joinedload(Run.project))
     ).first()
-    if row is None or row[1].deleted_at is not None or not caller.can(row[1].project_id):
+    if (
+        row is None
+        or row[1].deleted_at is not None
+        or not caller.can(row[1].project_id)
+        or not caller.reaches_sample(row[0], whole=whole)
+    ):
         raise HTTPException(404, "sample not found")
     return row[0], row[1]
 
 
-def get_branch(db: Session, sample: Sample, key: str) -> Branch:
+def get_branch(db: Session, sample: Sample, key: str, caller: Caller) -> Branch:
+    """A branch of a sample `get_sample` gave the caller (404 when it has none, or a share link does not
+    reach it)."""
     branch = db.scalar(select(Branch).where(Branch.sample_id == sample.id, Branch.branch_key == key))
-    if branch is None:
+    if branch is None or not caller.reaches_branch(sample, key):
         raise HTTPException(404, f"branch {key} not found")
     return branch
 
@@ -71,15 +115,21 @@ def get_branch(db: Session, sample: Sample, key: str) -> Branch:
 def run_summary(run: Run, settings: Settings) -> dict[str, Any]:
     commit, summary, manifest = run.commit, run.summary or {}, run.manifest or {}
     counts = summary.get("interventions") or {}
+    pr = commit.pr if commit and commit.pr is not None else _int_or_none(manifest.get("pr"))
+    branch = (commit.branch if commit else None) or manifest.get("branch")
+    if (source := run.source or {}).get("via") == "ci":
+        # GitHub's word for this workflow run; the commit row is shared with other uploads of the commit.
+        pr = source.get("pr") if isinstance(source.get("pr"), int) else None
+        branch = manifest.get("branch") or branch
     return {
         "slug": run.slug,
         "project": run.project.slug,
         "name": run.name,
         "status": run.status,
-        "pr": commit.pr if commit and commit.pr is not None else _int_or_none(manifest.get("pr")),
+        "pr": pr,
         "sha": commit.sha if commit else None,
         "short_sha": commit.short_sha if commit else None,
-        "branch": (commit.branch if commit else None) or manifest.get("branch"),
+        "branch": branch,
         "uploader": run.uploader.login if run.uploader else None,
         "created_at": run.created_at,
         "ready_at": run.ready_at,
@@ -93,7 +143,28 @@ def run_summary(run: Run, settings: Settings) -> dict[str, Any]:
         "warning_count": summary.get("warning_count", len(summary.get("warnings", []))),
         "adapters": summary.get("adapters", {}),
         "layout": summary.get("layout", "mae"),
+        "health": run_health_summary(run),
+        "source": run_source(run, settings),
     }
+
+
+CI_SOURCE_KEYS = ("repository", "workflow", "run_id", "run_attempt", "actor", "event", "pr")
+
+
+def run_source(run: Run, settings: Settings) -> dict[str, Any]:
+    """How the run arrived: `{"via": "cli"}`, or for GitHub Actions the workflow run and its URL."""
+    source = run.source or {}
+    if source.get("via") != "ci":
+        return {"via": "cli"}
+    shown: dict[str, Any] = {"via": "ci", **{key: source.get(key) for key in CI_SOURCE_KEYS}}
+    repository, run_id = source.get("repository"), source.get("run_id")
+    url = None
+    if isinstance(repository, str) and repository and str(run_id or "").isdigit():
+        url = f"{settings.github_url}/{repository}/actions/runs/{run_id}"
+        if str(source.get("run_attempt") or "").isdigit() and str(source.get("run_attempt")) != "1":
+            url += f"/attempts/{source['run_attempt']}"
+    shown["url"] = url
+    return shown
 
 
 def intervention_counts(db: Session, sample_ids: Iterable[int]) -> dict[int, dict[str, int]]:
@@ -123,9 +194,60 @@ def branch_counts(db: Session, sample_ids: Iterable[int]) -> dict[int, int]:
     return dict(rows.all())
 
 
+def score_value(score: Any) -> Any:
+    """A scorer's value in `Sample.scores`: the `value` of an Inspect score, else the entry itself."""
+    return score.get("value") if isinstance(score, dict) else score
+
+
+def graded_scorers(scores: Iterable[dict[str, Any] | None]) -> frozenset[str]:
+    """The scorers that gave some sample (`scores` holds each sample's `Sample.scores`) a number other than 0
+    and 1: on such a scale a 1 or a 0 is a grade, not a pass or a fail."""
+    graded: set[str] = set()
+    for sample_scores in scores:
+        for name, score in (sample_scores or {}).items():
+            value = score_value(score)
+            if isinstance(value, int | float) and not isinstance(value, bool) and value not in (0, 1):
+                graded.add(name)
+    return frozenset(graded)
+
+
+def run_graded_scorers(db: Session, run_id: int) -> frozenset[str]:
+    """`graded_scorers` over every sample of a run."""
+    return graded_scorers(db.scalars(select(Sample.scores).where(Sample.run_id == run_id)))
+
+
+def primary_score(sample: Sample, graded: frozenset[str] = frozenset()) -> dict[str, Any] | None:
+    """The sample's headline score for the run grid: `{name, value, passed}` of the first scorer the task
+    declares that scored it, else of the first scorer by name; None when no scorer gave a plain value (a
+    string, number or boolean). `passed` is true for full credit and false for none (Inspect's C, or I and N;
+    yes or no; a boolean; a number 1 or 0 from a scorer that gives only 1 and 0 in the run), else null: P (a
+    partial), any other value, and a number from a scorer in `graded` (`graded_scorers` of the run), whose 1
+    and 0 are points on its scale."""
+    scores = sample.scores or {}
+    declared = [name for name in (sample.facets or {}).get("scorers") or [] if isinstance(name, str)]
+    for name in dict.fromkeys([*declared, *sorted(scores)]):
+        value = score_value(scores.get(name))
+        if value is None or isinstance(value, dict | list):
+            continue
+        if isinstance(value, float) and not math.isfinite(value):
+            continue
+        if isinstance(value, str) and len(value) > SCORE_TEXT:
+            value = value[: SCORE_TEXT - 1] + "…"
+        number = score_number(value)
+        on_a_scale = name in graded and isinstance(value, int | float) and not isinstance(value, bool)
+        passed = number == 1.0 if number in (0.0, 1.0) and not on_a_scale else None
+        return {"name": name, "value": value, "passed": passed}
+    return None
+
+
 def sample_summary(
-    sample: Sample, run: Run, branches: int, interventions: dict[str, int] | None
+    sample: Sample,
+    run: Run,
+    branches: int,
+    interventions: dict[str, int] | None,
+    graded: frozenset[str] = frozenset(),
 ) -> dict[str, Any]:
+    """`SampleSummary`; `graded` is the run's `graded_scorers`, for the score's pass or fail."""
     return {
         "id": sample.id,
         "scenario": sample.scenario,
@@ -141,6 +263,8 @@ def sample_summary(
         "adapters": sample.adapters or [],
         "facets": {key: (sample.facets or {}).get(key) for key in SUMMARY_FACETS},
         "limit_hit": sample.limit_hit,
+        "health": sample_health_summary(sample),
+        "score": primary_score(sample, graded),
     }
 
 
@@ -215,19 +339,33 @@ def auditor_turn_json(turn: AuditorTurn) -> dict[str, Any]:
     }
 
 
-def comment_json(comment: Comment, run_slug: str | None, project: str) -> dict[str, Any]:
-    author = comment.author
+def comment_json(
+    comment: Comment, run_slug: str | None, project: str, states: list[dict[str, Any]] | None = None
+) -> dict[str, Any]:
+    """`Comment`. `author.kind` is `user`, `agent` (with the agent's handle, name, model label and owner) or
+    `system` (cosmos itself); `mention_states` are the agents the comment woke and how far they got."""
     return {
         "id": comment.id,
-        "author": {
-            "login": author.login if author else "deleted user",
-            "avatar_url": author.avatar_url if author else None,
-        },
+        "author": comment_author(comment),
         "target_type": comment.target_type,
         "target_id": comment.target_id,
         "run_slug": run_slug,
         "project": project,
         "body": comment.body,
+        "via": comment.via,
         "created_at": comment.created_at,
         "edited_at": comment.edited_at,
+        "parent_id": comment.parent_id,
+        "mentions": comment.mentions or [],
+        "mention_states": states or [],
     }
+
+
+def comment_author(comment: Comment) -> dict[str, Any]:
+    if comment.author_agent is not None:
+        return author_json(comment.author_agent)
+    if comment.author is not None:
+        return {"kind": "user", "login": comment.author.login, "avatar_url": comment.author.avatar_url}
+    if comment.via == SYSTEM_VIA:
+        return {"kind": "system", "login": "cosmos", "avatar_url": None}
+    return {"kind": "user", "login": "deleted user", "avatar_url": None}

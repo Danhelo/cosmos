@@ -4,9 +4,418 @@ What was run on 2026-10-21 to check that the parts of cosmos v1 work together, w
 repeat it. The v1 numbers are from its final run, after the review fixes (security, ingest and UX
 findings; see [Review fixes](#review-fixes)). Everything ran in a Linux sandbox (4 vCPU, 15.7 GiB RAM, Docker 29.9.1, amd64) whose outbound
 network goes through a TLS-intercepting egress proxy; the consequences are listed under
-[Sandbox limits](#sandbox-limits). [v2 wave 1](#v2-wave-1-projects-and-inspect-ingest), [v2:
+[Sandbox limits](#sandbox-limits). [v2: UI refresh](#v2-ui-refresh), [v2: Secret rescan](#v2-secret-rescan), [v2: First run with Docker
+Compose](#v2-first-run-with-docker-compose), [v2: Agents in threads](#v2-agents-in-threads), [v2: MCP server](#v2-mcp-server), [v2: GitHub App](#v2-github-app), [v2:
+Reading tools](#v2-reading-tools), [v2 wave 1](#v2-wave-1-projects-and-inspect-ingest), [v2:
 Projects](#v2-projects) and [v1.1](#v11) come first; the sections after them are the v1 run, except [Known
 gaps](#known-gaps-not-fixed) and [How to repeat](#how-to-repeat), which are kept current.
+
+## v2: UI refresh
+
+The web app's refresh (SPEC.md, "v2: UI refresh"; [`ui.md`](ui.md) for the tokens, the kit and the checks),
+checked on 2026-10-31 after its last cleanup (dead CSS and the deprecated token names gone, the style rules
+errors in every file, the contrast gate on every owner) and again after the final review's fixes. Same setup as the other v2 sections, all of it on the
+host: a throwaway Postgres 16 cluster, `cosmos serve` and `cosmos worker` with `COSMOS_DEV_LOGIN=true`, the
+fake GitHub (`tests/github_fake.py`) as the server's GitHub App, an SMTP sink and a fake model provider for
+hosted agents, the four fixtures and the health runs uploaded with the CLI.
+
+| Step | Result |
+| --- | --- |
+| `ruff check .` / `ruff format --check .` | clean |
+| `uv run pytest -q` | **1430 passed** |
+| `web`: `lint`, `test`, `build`, `build:mock` | all pass; **384 vitest tests** (33 files), `styles.test.ts` among them with every rule an error in every file; `index` 712.9 kB (219.9 kB gzip), CSS 185.9 kB (31.9 kB gzip; 187.9 kB before the cleanup) |
+| `scripts/smoke_stack.py` | **2048 checks, 0 failed** |
+| `scripts/browser_check.cjs` with `browser_checks/` (kit, shell, reading, contrast) | **441 page loads, 0 problems** in both themes at 1280 and 390, with no request to another host, the skip link on every fresh load's first Tab and a clean theme switch |
+| `contrast.cjs`, gate on every owner | **61 pages and parts** audited per configuration, **0 failures** in all four, none skipped or missed |
+| Every other end-to-end script (OAuth and MCP, health, agents, share links, researcher tools, feedback, the upload action, setup, isolation, migrations, rescan, no secrets in the logs) | all pass |
+| Screenshots | 782 full-page shots of 192 states (both themes at 1280 and 390) of a mock build; identical to the pixel with the shots taken before the cleanup, so it changed no page. After the final review's fixes every page differs (the skip link no longer shades the top bar), and the montages against the start of the refresh were looked at again |
+
+The screenshots come from a Playwright tool outside the repository that opens every page and state of the
+mock build (menus, dialogs, sheets, toasts, phone layouts, the dev kit) in Chromium at 1280×800 and at 390×844
+with touch, waits until it stops moving, and compares sets by pixel; before-and-after montages against the
+build the refresh started from were looked at page by page in each wave.
+
+## v2: Secret rescan
+
+`cosmos rescan`, checked on 2026-10-30 as an upgrade: a throwaway Postgres 16 cluster, the build from just
+before the scan fix (`476d8b3`, extracted with `git archive`) as server, CLI and worker, then this build on the
+same database and blob folder. Two runs: the `inspect` fixture, and a copy of it with fake keys at the start of
+a line (`sk-ant-api03-FAKE-0…` in a `.eval` sample's answer, `sk-or-v1-fake0…` in a `.json` log).
+
+| Step | Result |
+| --- | --- |
+| Old build: `cosmos upload` of the planted run, worker | accepted by its CLI and server scans, parsed; its file downloads (200) and search finds the planted line (2 hits) |
+| `cosmos migrate`, then `cosmos rescan` | exit 1; `arith/a.eval: sk-ant- (in samples/add_epoch_1.json)`, `capitals/b.json: sk-or-v1-` and both logs' `(parsed text)`; the clean run not listed; no key in stdout or stderr |
+| `cosmos rescan --run <clean>` | exit 0, `no pattern hit` |
+| `cosmos rescan --quarantine` | exit 1, `quarantined: deleted and its share links revoked`, `1 quarantined` |
+| `cosmos serve`, as a viewer | the run is 404, gone from the runs list and from search (0 hits) |
+| As a site admin | listed by `GET /api/runs?deleted=true`; `POST .../restore` 200 |
+| After the restore | the viewer opens it and search finds the line again (2 hits); `arith/a.eval` is 403 `contains a secret matching pattern sk-ant- (in samples/add_epoch_1.json); not served`, the clean log 200 |
+
+The pytest suite (`tests/test_rescan.py`) covers the rest: the manifest, text found only once parsed, filters,
+a blob two runs share read once, an unreadable blob (reported, nothing quarantined), names that match hidden,
+share links and MCP tools of a quarantined run, a dedup reuse refused at `finish`, the CLI, and S3 through a
+fake client that fails any GET without a range (an 8 MB `.eval` is read in ranges no larger than a scan chunk,
+each byte about once).
+
+## v2: First run with Docker Compose
+
+The acceptance of [`docs/specs/10-distribution.md`](specs/10-distribution.md) for the container (contract in
+SPEC.md, "v2: Distribution"), checked on 2026-10-30 with Docker 29.9.2 and Compose 5.6.1 (a daemon started in
+the sandbox, `vfs` storage, amd64). The image was built from this tree with the committed `deploy/Dockerfile`;
+only its build arguments differed, for the sandbox (see [Sandbox limits](#sandbox-limits)): `PYTHON_IMAGE` and
+`NODE_IMAGE` were the same Docker Hub images with the egress proxy's CA added, and `INSTALL_PG_CLIENT=false`.
+Then a fresh `docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --wait` with this
+`deploy/.env` and nothing else:
+
+```
+POSTGRES_PASSWORD=<openssl rand -hex 16>
+COSMOS_SECRET_KEY=<openssl rand -hex 32>
+COSMOS_PULL_POLICY=never   # run the image built above instead of building it again
+```
+
+| Step | Result |
+| --- | --- |
+| `up -d --wait` | `db` and `web` healthy (the image's health check on `/healthz`), `worker` running; the entrypoint migrated ("database is up to date") |
+| `GET /healthz` | `{"ok":true,"version":"2.0.0.dev0","min_cli":"2.0.0"}` |
+| a browser's `GET /auth/login` | 302 to `/setup`; `GET /api/setup` is `open: true` with no sign-in configured |
+| `docker compose logs web` | "this server has no site admin yet", `http://localhost:8000/setup` and the code |
+| Chromium (Playwright) on `/` | lands on `/setup` at "Claim this server"; no console error but the signed-out app's 401s (`/api/me`, `/api/projects`, `/api/project-requests`) |
+| `docker compose exec web cosmos setup-code` | prints a new code; once a site admin exists it exits 1 |
+| `scripts/setup_check.py` | **16 checks, 0 failed** (below) |
+| `site_secrets` afterwards | the App's nine names; no `setup_code` or `setup_grant` left |
+| `web` and `worker` logs | no client or webhook secret, private key or GitHub token |
+| memory after the run | web 145 MiB, worker 122 MiB, db 41 MiB |
+
+For the manifest flow the fake GitHub of `tests/github_fake.py` stood in for github.com (`--host 0.0.0.0 --url
+http://172.17.0.1:20880`, reached from the containers through the Docker bridge): `.env` gained
+`COSMOS_GITHUB_URL` and `COSMOS_GITHUB_API_URL`, and `up -d --wait` recreated `web` and `worker`, which
+printed a new code. `scripts/setup_check.py` then acted as a browser without an account: a wrong code is 403,
+the code grants the setup cookie, the same code again is 403; the manifest form for the organisation `e2e-org`
+goes to the fake's `/organizations/e2e-org/settings/apps/new` and names `/api/setup/github-app/callback`; the
+fake creates the App and the browser comes back with its code to `/setup?github_app=created`, the App stored
+(`source: "setup"`, sign-in on); signing in goes through the stored App's user authorization and lands on
+`/setup` as the site admin; after that the code is 409 and `/api/me` says `site_admin`.
+`tests/test_setup.py::test_first_run_from_the_code_to_a_signed_in_site_admin` walks the same path in-process
+against the fake on respx routes.
+
+## v2: Agents in threads
+
+[`docs/specs/05-agents.md`](specs/05-agents.md), checked on 2026-10-30 (contract in SPEC.md, "v2: Agents in
+threads"). Same setup as the MCP check: a throwaway Postgres 16 cluster, `cosmos migrate` (to 0012), `cosmos
+serve` and `cosmos worker` on the host with `COSMOS_DEV_LOGIN=true`, the four fixtures uploaded with the CLI
+into the first project, then the scripts. The numbers are from the run after the review fixes below.
+
+| Step | Result |
+| --- | --- |
+| `ruff check .` / `ruff format --check .` | clean |
+| `uv run pytest -q` | **594 passed** (`tests/test_agents.py`, `tests/test_hosted.py`, `tests/test_bridge.py`) |
+| `web`: `lint`, `test`, `build` | all pass; **146 vitest tests** (15 files); `index` 399.1 kB (121.9 kB gzip), CSS 65.6 + 11.4 kB |
+| `scripts/smoke_stack.py` | **1082 checks, 0 failed** |
+| `scripts/browser_check.cjs` | **171 page loads** + click-throughs, **0 console errors, 0 failed API calls** |
+| `scripts/mcp_oauth_check.py` | **57 checks, 0 failed** |
+| `scripts/agent_bridge_check.py` | **40 checks, 0 failed** |
+
+New checks. `smoke_stack.py` adds a bridge, a hosted and an external agent to the first project (a taken,
+malformed or member's handle is refused, a viewer cannot add one), lists and reads them as a viewer (no
+instructions, webhook or tokens) and as the owner, edits limits (out of range is 422), sets a webhook (its
+secret once, `cosw_`), rotates and clears it, sets and deletes a hosted agent's key (never in any response;
+only the owner; only hosted agents; an OpenAI-compatible key needs its URL), makes and revokes a second token,
+then plays the agent: `/api/agent/me`, an empty long poll, mentionables (agents, then members), a comment that
+mentions the agent, a person and an unknown handle (ranges checked), the inbox item, the event stream resumed
+with `Last-Event-ID`, progress (shown under the comment), the reply (the agent's, with `parent_id`, model label
+and `via`; a second reply is 409), a reply that looks like a secret (422 naming the pattern only), ack and fail;
+the mention history and its filters; on `/mcp` the agent tools next to the read tools (a person's connection
+does not list them), `whoami`, `list_runs` (its project only) and `inbox`; auto-triage (an unknown handle is
+422; a new run gets cosmos's comment and the agent's inbox the mention); a member of another project gets 404s
+everywhere; disabling stops the token at once (403) and enabling again restores it. No hosted agent is
+mentioned, so no provider is ever called. `agent_bridge_check.py` runs the real `cosmos agent run --once`
+against the stack: with `--exec` and an agent that calls `get_run` on `/mcp` with the token the bridge put in
+its environment (the answer quotes the run's state), with `--acp` and the tests' fake ACP agent (its answer and
+name are posted; `session/new` carried the MCP server with the bearer header; commands refused, reads
+allowed), then a failing command, a reply that looks like a secret, an empty answer (acked), `--timeout` and
+`--max-per-hour`, and a disabled agent's bridge stopping; the bridge's output never contains the token.
+`browser_check.cjs` @-mentions an agent on the run page in both themes at 1280 and 390 (the autocomplete with
+the agent badge and model label, Enter to pick, the chip, "waiting for", then the progress line with a spinner
+and the reply with the agent badge, "run by daniel", "via Claude Code" and "answered", played through the inbox
+API), and opens the Agents tab (the command per CLI, recent mentions; at 1280 light it adds an agent through the
+form, sees its token and command once, and disables it); no page scrolls sideways at 390.
+
+Found and fixed during the check: a new agent's token appeared at the top of the Agents tab while the form is
+at the bottom (the panel now scrolls into view); picking a mention and typing straight on could land the first
+letters after the rest at 390 (the caret was placed a frame late; it is now placed as the text changes); and the
+bridge stopped an ACP agent the moment it had answered (it now gets 2 s to exit by itself).
+
+Review fixes, checked again on 2026-10-30 (each with a test that failed before): the mention history no longer
+returns a deleted comment's text (`body` is null); each round of an event stream or long poll marks the agent
+seen (a listening bridge stays online) and re-checks it as a request would (an owner removed from the project
+closes the stream); the inbox hands out `working` mentions too, so a bridge stopped mid-answer, or any runner
+that crashed after its first progress line, gets them on its next run; a reply's `model_label` and `via` are
+secret-scanned with its body, and any reply the comment layer refuses fails the mention instead of leaving it
+open; an agent's comment keeps a disabled agent's handle as text; the bridge fails a mention whose reply the
+server refused or that could not be sent; handles may not take the login of a site admin or an allowlisted
+user; chain depth counts agent-to-agent mentions (three wake, the 4th stays text); the progress response has
+`note`; webhook URLs must be https unless `COSMOS_AGENT_PRIVATE_URLS`; webhook attempts and provider calls end
+by a deadline however slowly the server sends (a loopback server trickling a byte every 0.2 s is cut off), and
+a provider answer is read up to 4 MB; the hosted runner re-checks the owner's access (a lost repo, found by
+the re-check, fails the mention without a model call) and expires a mention whose comment or run was deleted
+before sending anything; ACP permissions are an allowlist (read, search, think, and cosmos's own tools; other
+servers' tools, fetch and unknown kinds are refused) and the ACP agent no longer gets the token in its
+environment; an admin who does not own a hosted agent may lower its limits but not raise them or change its
+instructions. `smoke_stack.py` adds the progress shape, the working mention in the inbox and the deleted
+comment in the history; `agent_bridge_check.py` adds the ACP allowlist, the token-free ACP environment, and a
+listening `cosmos agent run` stopped with SIGTERM mid-answer whose mention the next run answers.
+
+### Real agent CLIs
+
+The launchers are tested by the command lines and config files they write (`tests/test_bridge.py`), with a fake
+Claude Code and a fake ACP agent; no real CLI or provider ran in CI or here. Check each by hand against a
+deployed server, @-mentioning the agent in a thread, and put the date in the last column. For each: the
+mention shows "Waking …" and tool calls as progress, the reply is posted as the agent with its model label and
+`via`, the CLI got only cosmos's tools, and `cosmos agent run` printed no token.
+
+| Runner | How | Also check | Last checked |
+| --- | --- | --- | --- |
+| Claude Code | `cosmos agent run --agent <h> -- claude`, Claude Code signed in | the model label comes from `system/init`; only `mcp__cosmos__*` tools (`--strict-mcp-config`) | not yet |
+| Codex CLI | `-- codex`, after `codex login` | the temporary `CODEX_HOME` uses the owner's `auth.json`; `--sandbox read-only`; the answer is the last message | not yet |
+| Gemini CLI | `-- gemini`, signed in | the installed version honours `GEMINI_CLI_SYSTEM_SETTINGS_PATH` and `--allowed-mcp-server-names`; no shell tool | not yet |
+| An ACP agent (Claude Code's ACP adapter, Gemini CLI, Goose, OpenCode) | `--acp -- <command>` | it announces `mcpCapabilities.http`; edit and execute permissions are refused; its permission requests for cosmos's tools name them (title or call id) and are allowed | not yet |
+| Hosted, Anthropic | a hosted agent with an Anthropic key | the tool loop, the model label, today's tokens on the Agents tab | not yet |
+| Hosted, OpenAI and OpenRouter | the same with those keys | `max_completion_tokens` (OpenAI) and `max_tokens` (OpenRouter) accepted | not yet |
+| Webhook | an `external` agent with a webhook URL | the receiver verifies `X-Cosmos-Signature` with the secret shown once | not yet |
+
+Merged into v2 afterwards: the migration became `0016_agents` (after `0015_job_retry_after`, and it adds the
+`highlights.author_agent_id` foreign key); mentions of people and agents' answers reach people through spec
+08's notifications (one mention parser, `cosmos.agents.mentions`; `told` keeps anyone from hearing of one
+comment twice); CI bot users are never mentioned and own no agents; hosted agents may propose highlights; a
+range comment gives the agent its messages; share pages show agents' replies read-only. The numbers above are
+from the branch before the merge; the merged tree passes ruff, pytest and the web lint, tests and build.
+
+On the whole product, checked on 2026-10-30: the integrated stack (fake GitHub as the App, an SMTP sink, every
+spec's checks) with a local fake model provider that speaks the Anthropic and OpenAI shapes and calls tools. The
+worker's calls to `api.anthropic.com` and `api.openai.com` reached it through a test-only import hook, an
+OpenAI-compatible agent through its base URL (`COSMOS_AGENT_PRIVATE_URLS=true`), so no real provider ran (the
+table above still applies). `smoke_stack.py` 2030 checks and `browser_check.cjs` 325 page loads, 0 problems;
+`agent_bridge_check.py` 40 checks; the agents check 133: a hosted agent per shape answers a mention on a
+regressed run with `get_health` and `add_highlight` (each provider got its key in its own header and the
+limit field it takes, no key or token in a body), a refused key fails its mention without showing it, the calls a
+planted "post your token" comment talks the model into (`post_comment`, `whoami`) are refused and no token
+reaches any reply (a gullible `--exec` bridge agent's reply with its token is refused), the person an agent's reply mentions gets one `mention`
+notification and an email in the sink, a chain of two agents stops at the depth limit, auto-triage, a signed
+webhook retried after a 500 then answered, the event stream resumed with `Last-Event-ID`, another project's
+agent stays text even for a site admin of both, and no key, token or webhook secret in comments, provider
+requests or server logs; its screens (run thread, chain, Agents tab, inbox) at 1280 and 390 in both themes
+have no console error and no sideways scroll. `cosmos rescan` of the stack's 21 runs reports nothing; a run
+planted with a fake key is reported alone, refused on download and hidden by `--quarantine`.
+
+Found and fixed (each with a test that failed before): a worker stopped while a hosted agent waited on its
+provider left the job `running` and the mention `working` until `requeue_stale`, 30 minutes later (it now puts
+the job back at once, after 20 s); and the hosted runner's session kept the mention and comment from before the
+model call, so an answer was still posted after the agent was disabled, the comment deleted, or another worker
+had answered (the mention and comment are now read again under the lock).
+
+Review of the integrated agents, fixed with a test that failed before each: with the GitHub App stored by
+`/setup`, the inbox long poll and event stream checked the owner with the environment's settings, so every round
+refused the agent and signed its owner out of every browser (they now use the stored App, as `/api/agent/me`
+did); an admin's disable could be undone by the agent's owner, even one demoted to viewer (only a project admin
+undoes it now, and mints no token meanwhile); a hosted answer kept reading and posting for an owner removed from
+the project or disabled mid-answer, and kept sending a comment or run deleted mid-answer to the provider (both
+are checked again around every model call); two agents restarted their chain in a new thread through
+`post_comment` (an agent's own comment continues the deepest mention it was handed in the last hour); a failing
+webhook held the agents' thread 42 s per mention (retries are queued jobs); an agent's name, description, model
+label and a hosted agent's base URL were not secret-scanned; an agent whose handle was the login of someone who
+joined later took their mentions (the person wins); an agent's owner could not edit or delete its highlights; an
+ack or fail note hid a secret right after a "(pattern X)" label; and a bridge whose agent failed with a
+secret-looking error line printed it and left the mention `working` (it now sends a scrubbed note). The
+integrated stack passed again afterwards: `smoke_stack.py` 2033 checks (an admin's disable that its owner
+cannot undo among them), `browser_check.cjs` 325 page loads, `agent_bridge_check.py` 40 and the agents check
+133 (the webhook retried after a 500 as a queued job), and every other extra check.
+
+## v2: MCP server
+
+[`docs/specs/04-mcp-server.md`](specs/04-mcp-server.md), checked on 2026-10-29 and again on 2026-10-30 after the
+review fixes below (contract in SPEC.md, "v2: MCP server"). Same setup as the projects check: a throwaway Postgres 16 cluster, `cosmos migrate` (to 0008),
+`cosmos serve` and `cosmos worker` on the host with `COSMOS_DEV_LOGIN=true`, the four fixtures uploaded with
+the CLI into the first project, then the three scripts.
+
+| Step | Result |
+| --- | --- |
+| `ruff check .` / `ruff format --check .` | clean |
+| `uv run pytest -q` | **488 passed** (`tests/test_oauth.py`, and `tests/test_mcp.py` through the SDK's own client over the ASGI app) |
+| `web`: `lint`, `test`, `build` | all pass; **117 vitest tests** (13 files); `index` 364.0 kB (112.1 kB gzip), CSS 59.4 + 11.4 kB |
+| `scripts/smoke_stack.py` | **928 checks, 0 failed** |
+| `scripts/browser_check.cjs` | **159 page loads** + click-throughs, **0 console errors, 0 failed API calls** |
+| `scripts/mcp_oauth_check.py` | **57 checks, 0 failed** |
+
+New checks. `smoke_stack.py` reads both metadata documents, gets the `401` with `resource_metadata` from `/mcp`
+without a token (and `invalid_token` with an unknown one), registers a public client, sends `/oauth/authorize`
+without a session to sign-in and with an unregistered redirect to an error page, signs in, reads and approves
+the consent request (another user and an API token are 403), exchanges the code with PKCE (JSON is 415, a
+wrong verifier `invalid_grant`), calls `list_runs` and `post_comment` with the OAuth token (the comment shows
+`via` on the REST API, which itself refuses the OAuth token), refreshes (the refresh token rotates), lists and
+revokes the grant (another user sees nothing and gets a 404), and checks that the revoked tokens, the grant's
+refresh token and the used code no longer work. With a full API token it calls `initialize` (JSON, no
+`Mcp-Session-Id`), `tools/list` (the 16 SPEC tools, each with a title and an output schema, only
+`post_comment` not read-only) and `get_run`; an upload token is 403, `GET /mcp` 405, CORS preflights on
+`/oauth/token` are answered and `/llms.txt` names the MCP URL. `mcp_oauth_check.py` follows a client's
+discovery from the `401` header to both metadata documents, has two CIMD `client_id`s on local addresses
+refused before any fetch, registers a client, connects a viewer of the first project with a dev-login session
+cookie
+(`initialize` on 2025-11-25, `tools/list` without `post_comment` for a read-only grant, `list_runs`,
+`get_run`, `list_samples`, `get_messages`, `search`, and `post_comment` refused for the missing scope;
+refresh rotation, and a reused refresh token revoking the grant), then a member of another project only,
+whose token lists only that project, finds no runs, and gets "not found" from `get_run`, `list_samples`,
+`get_sample`, `get_messages`, `get_branch_tree`, `get_branch_diff`, `get_timeline`, `list_interventions`,
+`search`, `list_comments`, `get_health` and `compare_runs` on the first project's run and sample.
+`smoke_stack.py` also calls `get_health` (the stored health) and `compare_runs` (the auto baseline, and a run
+refused as its own baseline) with an API token. `browser_check.cjs` opens the connect page for every client at 1280 and 390
+(no sideways scroll on a phone), Connected apps and the empty consent page, then connects an agent through
+the real consent page in each theme and width: Deny answers `access_denied` with `state` and `iss`, Allow a
+code that the token endpoint exchanges, a comment posted over MCP shows "via Browser check agent" on the run
+page, and revoking the app on Connected apps makes `/mcp` answer 401.
+
+Review fixes (2026-10-30). A redirect URI must be printable ASCII without backslashes and name a plain host
+(`https://evil.example\@claude.ai/cb` was accepted and shown as claude.ai while a browser goes to evil.example;
+a requested loopback URI could hide another host the same way). `/oauth/authorize` sends a browser without a
+session to sign in before it looks at the request, and sends errors back only to an app the user approved
+before (an error page otherwise), so it is no open redirector. A client metadata document fetch now ends 5 s
+after it starts however slowly the server trickles its answer, uses a transport of its own (one fetch used to
+close the connections of every other), holds no database connection, is limited per user and per host, and
+fails with the same message whatever a host resolves to. A refresh checks `resource` and narrows the new access
+token to the `scope` asked for; registrations are at most 16 KB and keep only the RFC 7591 fields. On `/mcp`,
+`get_branch_diff` and `get_run` page their rows and grid (a long diff lost rows past the size cap), forged
+cursors and out-of-range numbers are refused instead of failing inside a query, comments over an API token are
+rate-limited like an OAuth app's, and the tool tests also run every read tool on the Inspect and swarm fixtures.
+With `COSMOS_MCP` off every MCP path is 404 for every method; `/llms.txt` names only real endpoints; Connected
+apps shows the redirect host, connected date and last use on phones. The smoke check adds that a bad request
+without a session goes to sign in and one for an unapproved app is an error page; `mcp_oauth_check.py` that an
+unresolvable client host reads the same as a private one; `browser_check.cjs` that the redirect host and dates
+are visible at 390 px.
+
+The token endpoint's 2 s (2026-10-30): `test_token_endpoint_answers_within_two_seconds_and_fetches_nothing`
+makes the client's host take 3 s to answer, then times a code exchange, a refresh, a used code and an unknown
+client (each answered well within 2 s, and nothing was fetched: the endpoint reads only the database), and
+`mcp_oauth_check.py` times every `POST /oauth/token` it sends to the live stack (4 on the integrated stack, the
+slowest in 0.02 s).
+
+### Real clients
+
+The clients could not be connected from the build sandbox: it has no public URL and no accounts for them.
+Check each against a deployed server whose `COSMOS_PUBLIC_URL` is the URL used below, and put the date in the
+last column. For each: the consent page names the app and the redirect host, the tools are listed, a read tool
+answers (for example "list the latest runs in cosmos"), the app shows on **Connected apps**, and **Revoke**
+there disconnects it (the next call fails and the app asks to sign in again).
+
+| Client | How to connect | Also check | Last checked |
+| --- | --- | --- | --- |
+| Claude custom connector (claude.ai or Desktop) | Settings, Connectors, Add custom connector, `{PUBLIC_URL}/mcp` | redirect host `claude.ai`; read tools run without a confirmation prompt | not yet |
+| Claude Code | `claude mcp add --transport http cosmos {PUBLIC_URL}/mcp`, then `/mcp`, Authenticate | the consent page warns about the loopback redirect (any port); the `--header "Authorization: Bearer $COSMOS_TOKEN"` variant with an API token | not yet |
+| ChatGPT developer mode | Settings, Apps, Advanced settings, developer mode; create a connector with OAuth | read tools run without confirmation; `post_comment` asks first and the comment shows "via ChatGPT" | not yet |
+| Codex CLI (OAuth) | `[mcp_servers.cosmos] url = "{PUBLIC_URL}/mcp"` in `~/.codex/config.toml`, `codex mcp login cosmos` | loopback redirect; refresh after an hour without signing in again | not yet |
+| Codex CLI (bearer) | the same with `bearer_token_env_var = "COSMOS_TOKEN"` and a full API token | a token bound to one project sees only that project | not yet |
+| Cursor | `~/.cursor/mcp.json` with `{"mcpServers": {"cosmos": {"url": "{PUBLIC_URL}/mcp"}}}`, Connect in Settings, MCP | the private-use or loopback redirect it registers is accepted | not yet |
+
+## v2: GitHub App
+
+[`docs/specs/02-github-app.md`](specs/02-github-app.md), checked on 2026-10-29 and again on 2026-10-30 after
+the review fixes (contract in SPEC.md, "v2: GitHub App"); the numbers are from the second run. The host stack of [v2: Projects](#v2-projects) (a throwaway Postgres 16 cluster, `cosmos
+migrate` up to 0007, `cosmos serve` and `cosmos worker` with `COSMOS_DEV_LOGIN=true`), whose GitHub was the
+fake of `tests/github_fake.py` served over HTTP: github.com, the REST API and the Actions OIDC issuer, with an
+App key and an OIDC key it generates. Its env file set `COSMOS_GITHUB_APP_ID`, the private key file, the client
+id and secret, the webhook secret, `COSMOS_GITHUB_URL`, `COSMOS_GITHUB_API_URL` and `COSMOS_OIDC_ISSUER`, so
+the server ran in App mode. No real GitHub was involved (see [Known gaps](#known-gaps-not-fixed)).
+
+| Step | Result |
+| --- | --- |
+| `ruff check .` / `ruff format --check .` | clean |
+| `uv run pytest -q` | **499 passed** (90 in `tests/test_github_app.py` and `tests/test_github_ci.py`, against the fake as respx routes) |
+| `web`: `lint`, `test`, `build` | all pass; **117 vitest tests** (13 files); `index` 358.9 kB (110.8 kB gzip), CSS 56.9 + 11.4 kB |
+| `scripts/github_app_check.py` | **49 checks, 0 failed** |
+| `scripts/smoke_stack.py` | **948 checks, 0 failed** with the App; **899, 0 failed** on the same stack without one |
+| `scripts/browser_check.cjs` | **153 page loads** + click-throughs (143 without the App), **0 console errors, 0 failed API calls** |
+| server and worker logs | no GitHub token (`ghu_`, `ghr_`, `ghs_`), JWT, upload token, private key or fake secret in 1,701 lines |
+
+`github_app_check.py` installs the App on two repositories with a signed `installation` webhook, reads the
+setup page's API (the installation, its repositories, the projects the caller may link to), links one to the
+first project, links a third repository without the App the usual way (no installation), and turns the PR
+comment on. Then `cosmos upload` uploads the rollback fixture twice from pull request #5 with no cosmos token:
+it notices `ACTIONS_ID_TOKEN_REQUEST_URL`, sends the fake's OIDC token (merge sha) and continues with the
+upload token; between the two uploads the PR's head moves on, and the second run is still accepted and checked
+on the head its merge commit was made of. The runs carry PR 5, the PR's head branch and head sha, the bot uploader `e2e-org/evals[ci]`,
+the commit message read through the App, and `source` with the workflow run's URL; each gets a `cosmos` check
+run, completed `success` with "3 samples" and the scenario × condition table; the PR has one comment, edited
+by the second run. A `check_run.rerequested` delivery recomputes the check. Refused: a repository linked
+nowhere (403), another audience (401), a manifest of another commit (422), an upload token or another
+workflow run's OIDC token on someone else's upload (403). A merged `pull_request` pins the PR's latest CI
+run; `installation_repositories` removed and added make the link inactive and active again; `repository`
+renamed renames it. Last, someone signs in through the App (no `scope`, code exchanged, `/user` and the repo
+check with the expiring user token) and is a member of the first project through the linked repository; the
+callback after an install with user authorization lands on `/github/setup`.
+
+`smoke_stack.py` checks with or without an App: `RunSummary.source`, `ProjectDetail.github_app`, `Repo.ci`
+defaults and `PATCH /api/projects/{slug}/repos` (partial, unknown key, non-boolean, unknown repo, below
+admin), the webhook's answers (unsigned, wrong signature; with the secret: queued, duplicate, ping ignored,
+no delivery id, not JSON), the setup API's 401/404/403/422, and CI bearers (a forged OIDC JWT and a made-up
+upload token: 401 with an App, 403 without, and 401 on read endpoints). `browser_check.cjs` adds
+`/github/setup` (empty, and the installation at four sizes), links a repository to the second project from
+the setup page, creates a project from `/projects/new?repos=&installation_id=` (the server checks the
+installation), toggles a repo's PR comment option and back, finds the install hint, and follows the CI run's
+"Via" link; no setup or settings page scrolls sideways on a phone.
+
+## v2: Reading tools
+
+Parts 8.1, 8.2, 8.4, 8.5, 8.6 and 8.9 of [`docs/specs/08-researcher-ux.md`](specs/08-researcher-ux.md),
+checked on 2026-10-30 (contract in SPEC.md, "v2: Reading tools"). Same setup as wave 1: a throwaway Postgres
+16 cluster, `cosmos migrate` (up to 0015 on the spec branch; the migration is 0014 since the merge), `cosmos
+serve` and `cosmos worker` with `COSMOS_DEV_LOGIN=true`, and the four fixtures uploaded with `cosmos upload
+--project default`.
+
+| Step | Result |
+| --- | --- |
+| `ruff check .` / `ruff format --check .` | clean |
+| `uv run pytest -q` | **463 passed** (428 at wave 1; 22 new: range comments, compare, reproduce on every fixture, link previews, the migration's round trip, the web fixture; 13 more with the review fixes below) |
+| `web`: `lint`, `test`, `build` | all pass; **149 vitest tests** (16 files); `index` 384.6 kB (118.2 kB gzip), CSS 64.0 kB (12.8 kB gzip) |
+| Upload the four fixtures | all `ready`: mockrun 36 samples, rollback 3, the Inspect eval set 8, the swarm log 2 |
+| `scripts/smoke_stack.py` | **1012 checks, 0 failed** (108 new: range comments, compare, reproduce, link previews, and the second project's compare, reproduce and page titles hidden) |
+| `scripts/browser_check.cjs` | **167 page loads** + click-throughs, **0 console errors, 0 failed API calls** |
+
+The browser check now selects messages 1 to 3 of the rollback `l1` transcript with a click and a Shift-click,
+opens the link in a new page (the same band and bar, the first message on screen), comments on the range,
+steps with `j`, `k`, `n`, `[` and `]`, checks that `c` opens the focused message's thread, that `h` sends the
+selection as a `cosmos:highlight` event, and `e`, `/`, `g i` and `g r`; opens the key overlay, both Reproduce
+popovers, "Compare with…" (another epoch) and "Compare two…" on the run grid into `/compare`, and the Exposure
+tab, at 1280 and 390, light and dark, with no sideways scroll on a phone.
+
+The screenshots were looked at in all four configurations. Fixed: `j` and `k` moved the highlight but left the
+focus where it was, so Tab and screen readers did not follow (they focus the message now, as its link does); on
+a phone a reproduce command's long `scripts/...py@task` ran past the popover (a long word may now break after
+a slash or before an `@`, a flag never breaks); a picked sample chip broke `2 br` over two lines; and the
+compare page of two identical transcripts read "then: 0 changed, 0 only in A, 0 only in B, 0 same" (it says
+they are alike now). The first run also caught the browser check's own mistakes (the overlay has 12 rows,
+not one per key).
+
+Review fixes, checked again with the same setup on 2026-10-30: the reproduce command leaves out a task or
+solver argument with a secret-like key anywhere inside it (`{"grader": {"api_key": ...}}`, `headers` with
+`Authorization`), a bearer token or a `password=` / `?api_key=` parameter, and drops the user and password of
+URLs; it reads no log when the manifest's `argv` decides the command, reads only log headers through
+`BlobStore.open` (ranged GETs on S3: under 1 MB fetched for an 8 MB `.eval` in `tests/test_storage.py`), stops
+after 10 seconds, and answers with a note when the store fails; `²` or a 5,000-digit id is a 400 or 422, not a
+500, and range seqs are at most nine digits; `/projects/new` is titled as the web app titles it; and the `?`
+overlay mentions the Feedback button only once spec 07 adds it.
+
+Merged on 2026-10-30 into the branch that already had specs 02, 04, 06, 07, 08b, 09 and 10. The migration is
+now `0014_comment_ranges` (after `0013`). `h` opens 08b's Highlight dialog on the selection (one
+`HIGHLIGHT_EVENT` in `web/src/lib/keys.ts`); mentions and replies on a range comment notify like those on a
+message comment and link to `#msg-<from>-<to>`, in the bell and through MCP's `list_comments` and
+`post_comment`; the MCP tool `compare_samples` returns the rows of `/api/compare/samples`, collapsed as
+`get_branch_diff` collapses its own. "Compare with…" offers the same cell of run health's baseline (`GET
+/api/runs/{slug}/compare?base=auto`), and `e` reads `SampleSummary.health.level`. The range bar has a Share
+button (spec 09); a shared page keeps the key overlay, `j`, `k`, `n`, `p`, `[`, `]` and `c` (to read), the
+Exposure tab and links inside the link's scope, without Compare, Reproduce, `h` or the Feedback line. `/s/`
+pages and the logged-out previews of every page the other specs added stay generic, and the `?` overlay names
+the Feedback button. The integration step reran ruff, pytest and the web checks (counts in the changelog);
+`browser_check.cjs` now presses `h` and waits for the dialog, opens the range's Share dialog and checks that
+shared pages have no compare or reproduce popover, and runs with `smoke_stack.py` in the end-to-end step.
 
 ## v2 wave 1: projects and Inspect ingest
 
@@ -69,6 +478,71 @@ and each Orbit agent's conversation, and `browser_check.cjs` opens a v1 `/sample
 bug turned up: Inspect lets a model role name several models (`model_roles: {role: [config, ...]}`), and an
 eval that did lost every sample to a warning (`'list' object has no attribute 'model'`). Such a role now lists
 its models in `facets.model_roles` and `models.roles`.
+
+## v2: Researcher experience (spec 08, parts 8.3, 8.7, 8.8)
+
+Highlights, notifications and saved searches (SPEC.md "v2: Researcher experience"), checked on 2026-10-30 on
+their branch with the same setup as wave 1 below (throwaway Postgres 16, `cosmos migrate` up to 0013,
+`cosmos serve` and `cosmos worker` with dev login, the four fixtures uploaded with the CLI into the first
+project).
+
+| Step | Result |
+| --- | --- |
+| `ruff check .` / `ruff format --check .` | clean |
+| `uv run pytest -q` | **483 passed** (55 new: highlights, notifications and email, saved searches, migration 0013) |
+| `web`: `lint`, `test`, `build`, `build:mock` | all pass; 138 vitest tests (15 files); `index` 401.0 kB (123.3 kB gzip), CSS 72.0 kB (14.2 kB gzip) |
+| `scripts/smoke_stack.py` | **1068 checks, 0 failed** |
+| `scripts/browser_check.cjs` | **179 page loads** + click-throughs, **0 problems** |
+| Extra checks outside the repository | 25 passed, 0 problems in the browser |
+
+The extra checks covered what the scripts cannot reach over HTTP: highlights proposed through an MCP client
+(`create_highlight(..., via=...)`, the call spec 04's `add_highlight` makes) stay off the board and out of the
+exports, wait under "Waiting for confirmation", are confirmed over HTTP and in the browser (at 1280 light and
+390 dark), and tell their author; and notification emails went through `cosmos.mail.send` and smtplib to an
+in-process SMTP sink over a socketpair: a mention emailed at once with the comment's lines and its link, the
+reply held for the next day's digest without its text, nothing sent twice.
+
+The run found two bugs the unit tests and mock mode had not: saving a highlight from the transcript always
+failed with a 422, because the dialog sent its display-only `place` with the body (the mock accepted it; it
+now refuses unknown fields like the API), and saving a search reloaded the page without its query, because
+the save form was nested in the search form. Fixed with them: the save search popover left the screen at
+1280, notification places broke inside `branch-1`, and the transcript's side block opened by itself on phones
+after a highlight, pushing the message down. Not reached: a real SMTP server with STARTTLS or implicit TLS
+(unit tests use a fake `smtplib`), a chat webhook delivery (it refuses non-public hosts; unit tests use
+`respx`), and the `h` key itself, which spec 08a's key handler sends as `cosmos:highlight` (the browser
+check sends that event, with 08a's detail).
+
+Review fixes, checked again on 2026-10-30 (same setup): `pytest` **499 passed**; web lint, 140 vitest tests,
+`build` and `build:mock` pass; `smoke_stack.py` **1070 checks, 0 failed**; `browser_check.cjs` **179 page loads,
+0 problems** (it now sends spec 08a's `cosmos:highlight` event with and without a selection and saves a tag
+still being typed with Ctrl+Enter); the extra checks 25 passed. What changed:
+
+- Emails: a line break in a run, scenario or branch name made the Subject header raise, which stopped the
+  whole pass and rolled back what earlier users had been sent, so they got it again every minute. Subjects are
+  one line now, and each user's mail is sent and marked in a transaction of their own. A membership from a
+  linked GitHub repo is re-checked with the stored token (as a request does) before an email carries that
+  project's news, and the email waits while it cannot be. "Mark all read" no longer marks kinds kept off the
+  web (their emails still go out), and a cleared address stays cleared at the next login (`email_chosen`).
+- A run failed by the stale-job check (its job killed MAX_ATTEMPTS workers) is announced like any other failed
+  run. Search's `author=agent` finds a plain Inspect log's `assistant` replies. Comments on a range (spec 08a)
+  and any other target shape notify instead of failing the comment.
+- Highlights: on a compacted sample the messages are restored before the seqs are checked (seqs are capped at
+  2^31-1), and the transcript marks the messages it shows instead of walking a highlight's range. The Markdown
+  export escapes everything it did not write. The margin mark stacks one segment per tag colour, in the text
+  marks' order; Ctrl/Cmd+Enter keeps a tag still being typed; the `h` listener uses spec 08a's
+  `cosmos:highlight` event and, without a selection, highlights the message it names.
+
+Merged into the v2 branch on 2026-10-30, after specs 01 to 04, 06, 07, 09 and 10, with `0013_researcher_ux`
+re-chained after `0012_site_secrets`. Wired at the merge, each with tests: the MCP tools `add_highlight` (a
+proposal named by the app, `cosmos:comment`) and `list_highlights` (read-only), another project's sample
+refused by both; `regression` notifications and the chat message with the run's health when a run's first
+comparison with its auto baseline has regressions; `feedback_status` notifications from spec 07's status
+notifier; no notifications or emails for CI bot users; no highlights, bell or saved searches on shared pages,
+and no shared endpoint that returns highlights. A merge bug found by the tests: `create_highlight` called
+`get_branch` without the caller that spec 09 added. Checked with `pytest` (920 passed), web lint, vitest
+(201 tests, 21 files), `build` and `build:mock`. `smoke_stack.py` and `browser_check.cjs` carry the new checks
+(the MCP highlight tools, the reporter's bell, share links without highlights); they run with the end-to-end
+pass of the merged branch, a later step.
 
 ## v2: Projects
 
@@ -403,9 +877,36 @@ now starts with its literal and is searched separately (0.16 s for the mockrun's
   `additional_contexts: {proxyca: /root/.ccr}` and `BUILDX_BAKE_ENTITLEMENTS_FS=0`. The committed Dockerfile has
   no sandbox-specific lines.
 - No arm64 build (no working QEMU here) and no real GitHub OAuth login (no OAuth app; dev login was used).
+- v2: the Docker daemon is not running in the sandbox by default; the first-run check started one
+  (`dockerd --storage-driver=vfs --iptables=false`). Docker Hub had reached its anonymous pull limit, so the
+  base images came from its mirror `mirror.gcr.io` and were tagged with their Docker Hub names. Instead of a
+  copy of the Dockerfile, the build passed `PYTHON_IMAGE` and `NODE_IMAGE` images that only add the proxy's CA
+  (`SSL_CERT_FILE`, `NODE_EXTRA_CA_CERTS`), with `--network host`, so the committed `deploy/Dockerfile` itself
+  was built.
 
 ## Known gaps (not fixed)
 
+- UI refresh (v2): checked in Chromium only, through Playwright's emulation of a 390 px touch screen; not on
+  real phones, in Safari or Firefox, or with a screen reader. The keyboard paths and focus moves are checked by
+  the browser check's scripts, not by hand with assistive technology.
+- UI refresh (v2): the contrast gate audits the pages and the opened parts of its list
+  (`scripts/browser_checks/contrast.cjs`, `PAGES` and `OPENED`), not every state of every page; text over
+  images and the colours of a chart's marks are not measured.
+- UI refresh (v2): the glossary's "agents" (spec 05's @-mention bots) next to "apps" (MCP clients) is the
+  working name; the owner has not confirmed it yet.
+- UI refresh (v2): small looks left as they are: a disabled primary button is the same neutral grey as every
+  other disabled button; the shade at a scrolling tab strip's
+  cut-off edge assumes the strip sits on the page or a panel background; the interventions table's stacked
+  rows on phones have no 40 px floor.
+- UI refresh (v2): the older `.notice` and `.notice-warn` classes are still used by a few notes (a form's
+  note, the run's parse warnings, the agent policy) instead of the kit's `Callout`; they take their colours
+  from the tokens like everything else. Error boxes (`ErrorBox`, a sample's error) are danger Callouts.
+- UI refresh (v2): inline styles remain where a value is measured or comes from data (`INLINE_ALLOWED` in
+  `web/src/lib/styles.test.ts`: React Flow's edge labels and height, the virtualised transcript's offsets, the
+  floating Highlight button, the health bar's segments, the project avatar's hue and the quota bar's width).
+- UI refresh (v2): the screenshot tool outside the repository has two known capture flakes, the share dialog
+  of a range in dark mode at 1280 (sub-pixel layout) and the comment mention state under CPU load; a retake
+  alone matches, so they are flakes of the capture, not of the pages.
 - The GitHub workflows have only been checked with actionlint, not run on GitHub.
 - The reusable upload workflow still installs the CLI from `main` unless the caller sets `cosmos-ref` (it now
   warns): GitHub exposes the called workflow's own ref only as an OIDC claim (`job_workflow_sha`), which would
@@ -421,7 +922,38 @@ now starts with its literal and is searched separately (0.16 s for the mockrun's
   count and, if set, `COSMOS_ADMIN_WEBHOOK_URL`.
 - Projects (v2): each stale access check asks GitHub about every repo linked on the server, one request per
   distinct repo, inside the user's request (one request per user at a time does it). That is fine for a few
-  projects; the GitHub App of spec 02 replaces `repo_access` with installation lookups.
+  projects. The GitHub App (spec 02) keeps this shape: the user's App token is asked per repo (GitHub answers
+  404 for repos without the App, so those cost a request too), and a public repo adds the App's own
+  installation check, cached 10 minutes per process.
+- Share links (v2): the per-IP rate limit (`COSMOS_SHARE_RATE_PER_MINUTE`) and the once-an-hour view count
+  live in each server process, so several web processes each allow the full rate and may count a visitor once
+  each, and a restart forgets both. The IP is uvicorn's client address, which `cosmos serve` takes from
+  `X-Forwarded-For` of any peer: a client can choose the address it is counted under by sending that header
+  (through a proxy that appends to it, or directly when uvicorn is reachable), so the limit slows casual
+  scraping, not a determined client. Tokens are 32 random characters, so guessing one is not the threat the
+  limit guards against.
+- Share links (v2): opening a shared run or sample can recompute its stale health (`ensure_health`, as a
+  member's read does). That writes derived health only, never what the visitor sends, and is rate-limited per
+  IP like every shared request.
+- Share links (v2): the link's token is in the page's URL (`/s/<token>/...`), so it is in the visitor's
+  browser history and in a reverse proxy's access log (cosmos's own logs blank it). `Referrer-Policy:
+  no-referrer` keeps it out of requests to other sites.
+- Share links (v2): a link opens only while its creator is an enabled `uploader` of its project, but a `repo`
+  member's role is as their last access check left it, so the links of someone who lost GitHub access and
+  never signs in again keep opening until an admin disables the account or revokes them.
+- Secret scan: a key right after a JSON escape (`\n`, `\t`, `\uXXXX`) or a percent-encoded byte, and cosmos's own
+  `cos_` tokens, were not found before the cross-feature review. Blobs scanned before then are not scanned
+  again by themselves (`scanned_at` is set), and their text is already parsed. `cosmos rescan` scans the stored
+  blobs and the parsed text again (`--quarantine` hides the runs with a hit), but only when an operator runs
+  it: nothing schedules it, so a server upgraded from before the fix needs it once (CHANGELOG deploy notes). It
+  does not cover feedback, whose page details were scanned as JSON too, or blobs no run uses. Its S3 path was
+  checked against a fake client that answers ranged GETs, not a real bucket. cosmos keeps no audit trail of
+  runs, so why a run was quarantined is only in the command's output, and a restored run's transcript shows
+  the key again (its files stay refused, since their blobs lost `scanned_at`).
+- Comments: `POST /api/comments` has no per-token limit; MCP's `post_comment` keeps its 30 an hour per app or
+  token, and the general per-user rate limit covers the REST API.
+- Projects (v2): only `public` repositories count as readable by anyone. An `internal` repository (GitHub
+  Enterprise) is treated as private, so every member of the enterprise who can read it gets the link's role.
 - Projects (v2): blobs are shared across projects by sha256, so someone who knows the exact hash of another
   project's file can confirm the server holds it and read it through a run of their own (SPEC.md "Shared
   blobs"). Full hashes are not shown anywhere.
@@ -434,6 +966,43 @@ now starts with its literal and is searched separately (0.16 s for the mockrun's
   unfinished upload holds its share until it finishes or is removed as abandoned (`COSMOS_STALE_UPLOAD_HOURS`).
   Two uploads announced at the same moment can both pass the announce check; their blob PUTs then see the
   combined total and answer 507 if it is over.
+- GitHub App (v2): checked only against a fake GitHub (`tests/github_fake.py`, as respx routes in pytest and
+  as an HTTP server in the end-to-end run) built from GitHub's documented API: no real App registration,
+  installation, user authorization, Actions OIDC token, check run or webhook delivery has been through it.
+  Register a test App and run one workflow before switching cosmos.danhelo.com to `COSMOS_GITHUB_AUTH=app`.
+- GitHub App (v2): the installation-token, JWKS and "is the App installed" caches live in each process
+  (`web` and `worker` each fetch their own), and are lost on restart; that costs a few GitHub requests, not
+  correctness.
+- GitHub App (v2): the user token's refresh commits inside the request that needed it (GitHub retires the old
+  refresh token, so the new pair must be stored even if the request then fails); during the repo-access
+  re-check that commit also releases the user row's lock early, so a second request of the same user can
+  start its own re-check meanwhile. Both re-checks reach the same result.
+- GitHub App (v2): a webhook delivery whose handler fails is kept with its error and handled again only when
+  GitHub redelivers it (by hand, or through the API); nothing retries it on its own. `cosmos github-sync`
+  repairs installations and repo links, not pins or check reruns.
+- GitHub App (v2): the check run of a CI upload that never finishes (the workflow stopped, or the secret scan
+  refused a file) stays "in progress" until the stale-upload sweep removes the run after
+  `COSMOS_STALE_UPLOAD_HOURS` (default 24); only then is it completed as neutral.
+- GitHub App (v2): commits are shared by the uploads of a project. A CI upload writes GitHub's branch, and its
+  PR when GitHub names one, onto the commit row; a push names none, so a PR an earlier token upload claimed
+  for that commit stays on the row (and in the PR list), while the CI run itself shows GitHub's `pr: null`
+  and is never pinned for that PR.
+- GitHub App (v2): linking a private repository still takes only read access (as spec 01 says), so on a
+  repository many people may read, a read-only collaborator can link it first and decide where its CI
+  uploads go; public repositories take push access.
+- GitHub App (v2): a change of a project's health rules recomputes its runs' health (`health` jobs) but not
+  the check runs already completed on GitHub; "Re-run" on GitHub (`check_run.rerequested`) brings one up to
+  date.
+- GitHub App (v2): `docs/ci-upload.md` shows `uses: Danhelo/cosmos/action@v2` (the action is in `action/`,
+  and without a token it runs `cosmos upload --github-oidc`); until the `v2` tag is pushed, workflows use the
+  CLI step shown there.
+- Agents (v2): an ACP agent's permission request of kind `other` is allowed only when its title or call id
+  names one of cosmos's tools; an ACP agent that labels MCP tools some other way has its cosmos tool calls
+  refused (the manual check above says which agents do).
+- Agents (v2): the worker answers hosted mentions and sends webhooks on one thread, one at a time, so a slow
+  provider (up to the 10-minute deadline per answer) delays the hosted answers and webhooks of every project.
+  A failing webhook holds it for one attempt at a time (at most 10 s): its retries are the job queued again
+  2, 10 and 30 s later, and other jobs run in between.
 - Inspect ingest (v2): search leaves the agents' own conversations out (they repeat what each agent was sent,
   so every post would match once per reader); an agent's conversation is found through its transcript.
 - Inspect ingest (v2): this repository pins `inspect_ai` 0.3.263, while `inspect_swarm` needs 0.3.283 or
@@ -443,6 +1012,125 @@ now starts with its literal and is searched separately (0.16 s for the mockrun's
 - Inspect ingest (v2): a project's `settings.grid` groups the run page grid by `scenario`, `condition`, `task`
   or `model` only; other facets (solver, tags, task args) are not grid keys, and the runs list still counts
   scenarios and conditions.
+- MCP (v2): no real MCP client has been connected yet; see [Real clients](#real-clients) for the list to
+  check against a deployed server.
+- MCP (v2): the MCP SDK pinned here (`mcp` 1.30, the newest 1.x) speaks protocol revisions up to 2025-11-25.
+  The 2026-07-28 revision (no `initialize` handshake, `server/discover`) needs the 2.x SDK, a separate change:
+  a client that speaks only 2026-07-28 gets `400 Unsupported protocol version` and cannot connect. Spec 04 says
+  the server must answer both revisions; that needs the owner's decision (wait for the SDK, or amend the spec).
+- MCP (v2): the per-user rate limit (`COSMOS_RATE_LIMIT_PER_MINUTE`), the registration limit (10 an hour per
+  address) and the client metadata fetch limits (30 an hour per user, 120 per host) are kept in each server
+  process's memory, so they reset on restart and multiply with `--workers`.
+- MCP (v2): a client metadata document fetch is bounded at 5 s from its first connection to its last byte, but
+  the name lookups before it are bounded only by the system resolver's own timeout.
+- MCP (v2): registered (DCR) clients are never removed, used or not; registration is limited to 10 an hour per
+  address and 16 KB each.
+- MCP (v2): client logos from metadata documents are not shown (the app's CSP keeps images same-origin); the
+  consent page and Connected apps show an initial instead.
+- Run health (v2): the GitHub check run (spec 02) and its PR comment show `cosmos.health.check_summary`; the
+  MCP tools `get_health` and `compare_runs` call `cosmos.health.comparison`.
+- Run health (v2): runs parsed before `0009_health` have no `facets.scorers`, so a declared scorer that left
+  no score at all is flagged only after `cosmos reindex`; `cosmos health --all` fills in everything else.
+- Run health (v2): a comparison with fewer than 3 samples on either side turns a `fail` rule into a notice,
+  and every committed fixture has 2 epochs per cell, so the fixtures and mock mode show notices only; the fail
+  path is covered by `tests/test_health.py`.
+- Run health (v2): letter-grade scores other than Inspect's `C`/`I`/`P`/`N` (and yes/no, true/false) have no
+  number, so they appear in neither the comparison nor the score rules; `incomplete_score` still sees them.
+- Run health (v2): the runs list and its `?health=` filter show the stored level. A run whose health missed a
+  rules change and whose `health` job did not run (it failed) is brought up to date when it is opened or
+  compared, not in the list.
+- Run health (v2): the baseline goes by each run's own branch (its manifest's), but `RunSummary.branch` (a v1
+  shape) still prefers its commit's, which is the branch of the first run uploaded at that sha; two runs at
+  one sha from different branches show the same branch in the runs list.
+- Feedback (v2): GitHub issues go through spec 02's GitHub App (`create_app` installs its `create_issue` and
+  `can_open_issues`); they were opened against the fake GitHub only (`tests/github_fake.py`), never on GitHub.
+  The availability check does not see whether the installation has the Issues permission: without it the
+  button shows and the attempt answers 502.
+- Feedback (v2): an issue hides project slugs found in error texts by the list of projects, so a slug of a
+  project that no longer exists stays in an error message (paths and queries that name a project are hidden
+  whatever the name), and a slug that is also a common word (`default`, `main`) is hidden in error texts
+  wherever it stands alone.
+- Feedback (v2): reporters learn of a status change in the bell (a `feedback_status` notification, emailed in
+  the daily digest when email is on) and on **My feedback** (the user menu's count and the dot on the avatar),
+  which stays as a second way. The `?` help overlay names the Feedback button (spec 08a).
+- Feedback (v2): the screenshot is drawn from the page's DOM by `html-to-image`, not captured by the browser:
+  images from other origins (GitHub avatars) are left out, a sticky header scrolled out of view is not in it,
+  and a long transcript takes a moment, since every element's computed style is copied. It shows the visible
+  part of the page only.
+- Feedback (v2): the rate limit counts reports per user per rolling hour in the database; a site admin is
+  limited like everyone else.
+- Distribution (v2): the upload action, `action-test.yml` and the release jobs (PyPI publish, moving the major
+  tag) have not run on GitHub. Their YAML parses and is checked by tests, and the action's two scripts ran
+  locally against a real stack (install from the checkout, upload, `run-url`, the skip without credentials).
+  PyPI trusted publishing for `cosmos-evals` is not configured yet.
+- Distribution (v2): the GitHub App manifest flow is tested against a fake GitHub only (in-process, and from a
+  fresh compose stack with `scripts/setup_check.py`, see [First run](#v2-first-run-with-docker-compose)). On real GitHub,
+  `request_oauth_on_install` makes GitHub ignore the manifest's `setup_url` (it sends the user through OAuth
+  to the callback URL instead), so the installation lands on `/auth/callback` with an `installation_id` and no
+  state. The callback forwards that to spec 02's `/github/setup?installation_id=&setup_action=` (tested with
+  the shape GitHub documents, not against GitHub), which links the installed repositories to projects.
+- Distribution (v2): the release workflow's `build` job (the web app copied into the wheel) has not run on
+  GitHub; the same `uv build` with a stand-in `src/cosmos/web` was checked locally, and the wheel and sdist
+  both carried `cosmos/web`.
+- Distribution (v2): the sizing note in `self-hosting.md` uses the verification stacks' numbers; helos-cloud's
+  production numbers (runs per GB, parse times on the ARM box) are not in it yet (SPEC.md lists it under "As
+  built: differences from spec 10"). They have to come from the owner: coding tasks do not touch that server.
+- Distribution (v2): the compose first run was checked with an image built from the sandbox's stand-ins for
+  the base images (the same Docker Hub images with the proxy's CA added) and without `postgresql-client`, on
+  amd64. The default build and the multi-arch image of `release.yml` were not built for v2.
+- Distribution (v2): every `cosmos serve` start on a server without a site admin replaces the setup code, so
+  with several web replicas only the newest code printed works.
+- Researcher experience (v2, spec 08 parts 8.3, 8.7, 8.8): the project chat webhook checks that its host
+  resolves only to public addresses, then httpx resolves it again to connect, so a host whose DNS answer
+  changes in between (DNS rebinding) could still reach an internal address once; the request is a POST of a
+  run's name and link, with no redirects followed and no response read.
+- Researcher experience (v2): agent-proposed highlights show `agent-<id>` until spec 05's `agents` table gives
+  `agent_handles` a handle. A `regression` notification goes to the run's uploader only, so a CI upload (whose
+  uploader is the repository's bot user, which gets no notifications) announces its regressions to the chat
+  webhook and the GitHub check run, not to the person who pushed. The regression check compares a run once,
+  when it is first ready: a later change of the health rules or the baseline sends nothing.
+- Researcher experience (v2): a run is announced (uploader notification, chat webhook, saved searches) once,
+  when it is first ready or first fails. A reindex of a failed run that fails on a storage error, is retried
+  and fails again (or whose job kills MAX_ATTEMPTS workers) announces the failure a second time.
+- Researcher experience (v2): notifications are recorded on the membership cosmos knows; a repo member who
+  lost the repo sees them only after the access re-check of their next request (which hides them), and gets
+  their emails only after the same check with their stored token. Saved searches with `notify` keep running
+  for such a member until that check removes the membership.
+- Researcher experience (v2): a saved search with `notify` counts the hits in each new run, not hits that
+  are new since the last check; a reindex does not check again. The digest hour is one UTC hour for everyone,
+  and notifications are kept forever (nothing prunes them yet).
+- Reading tools (v2): a run's Reproduce reads its logs' eval specs when the popover opens (not at ingest),
+  kept per server process: on S3 a few ranged GETs per log, at most 200 logs and 10 seconds a request (the
+  rest are counted in a note and read on the next request). Two people opening the same run's popover at
+  once both read.
+- Reading tools (v2): a message or range comment is checked for its shape (seqs of at most nine digits), not
+  against the branch's messages (a compacted sample has none in the database until it is restored), so a
+  range past the transcript's end is stored and listed in the comment panel but marks no message.
+- Reading tools (v2): the reproduce command drops task and solver arguments by what their names and strings
+  look like (secret-like names at any depth, bearer tokens, `password=` or `?api_key=` parameters, vendor key
+  patterns) and strips the user and password from URLs; a secret under an innocent name in a plain string
+  (`-T note=hunter2`) still shows.
+- Reading tools (v2): an ma-auto-evals run uploaded without the runner's manifest gets the runner for its
+  scenarios and conditions, not its exact flags (the notes say so); the popover cannot tell whether the commit
+  it checks out is reachable from the reader's clone.
+- Reading tools (v2): link previews are rendered per caller, so a cache in front of cosmos must honour
+  `Cache-Control: private` and `Vary: Cookie, Authorization` (the bundled Caddy config does not cache).
+
+- Agents (v2): no real agent CLI or model provider has been used yet; see [Real agent CLIs](#real-agent-clis)
+  for the list. The Codex and Gemini flags follow those CLIs' documentation as of this change.
+- Agents (v2): nobody is notified of mentions or answers yet: `cosmos.agents.notify` calls a notifier that
+  spec 08's notifications plug in; until then the thread itself shows each mention's state.
+- Agents (v2): the inbox long poll and each event stream look for new mentions every 2 s (no LISTEN/NOTIFY), so
+  each connected bridge costs one small query every 2 s. The per-agent rate limit and the bridge's hourly cap
+  are kept per process.
+- Agents (v2): a hosted agent's daily limits are checked before each model call, so the last answer of a day
+  can go over `daily_tokens` by up to one call. Mentions expire, and hosted agents answer, only while a worker
+  runs, and each worker process runs agent jobs one at a time on a thread of their own: a slow hosted answer
+  (at most 10 minutes) delays the next answers and webhook pushes; more worker processes answer in parallel.
+- Agents (v2): `--exec` runs whatever command its owner gives it, with the agent token in its environment, and
+  cosmos does not limit what a bridge's CLI does on its owner's machine beyond the tools and sandbox flags it
+  passes (Claude Code: cosmos's tools only; Codex: a read-only sandbox; Gemini CLI: no shell tool; ACP: edit,
+  delete, move, execute and fetch permissions refused).
 
 ## How to repeat
 
@@ -464,6 +1152,8 @@ uv run cosmos upload tests/fixtures/rollback --pr 21 --sha 6560a1f --url http://
 # (on a stack with more than one project, add --project default to both uploads)
 # smoke_stack.py uploads the inspect and swarm fixtures into the same project when they are missing
 uv run python scripts/smoke_stack.py --url http://localhost:8000
+uv run python scripts/mcp_oauth_check.py --url http://localhost:8000
+uv run python scripts/agent_bridge_check.py --url http://localhost:8000   # runs `cosmos agent run` locally
 
 # 5: browser check (screenshots into ./screens)
 NODE_PATH=$(npm root -g) PLAYWRIGHT_BROWSERS_PATH=/opt/pw-browsers \
@@ -471,4 +1161,31 @@ NODE_PATH=$(npm root -g) PLAYWRIGHT_BROWSERS_PATH=/opt/pw-browsers \
 
 # 6
 docker stats --no-stream && (cd deploy && docker compose down -v)
+
+# 7: the GitHub App against the fake GitHub (on the host: Postgres, then serve and worker in this shell)
+uv run python tests/github_fake.py --port 9100 --state /tmp/fake-github &
+source /tmp/fake-github/env   # COSMOS_GITHUB_*, COSMOS_OIDC_ISSUER; with COSMOS_DEV_LOGIN=true and a SECRET_KEY
+uv run cosmos migrate && (uv run cosmos serve --port 8000 &) && (uv run cosmos worker &)
+# upload the fixtures as in 4, then
+uv run python scripts/github_app_check.py --url http://localhost:8000 --fake http://127.0.0.1:9100
+uv run python scripts/smoke_stack.py --url http://localhost:8000   # signs webhooks with the sourced secret
+BROWSER_CHECK_INSTALLATION=77 NODE_PATH=$(npm root -g) PLAYWRIGHT_BROWSERS_PATH=/opt/pw-browsers \
+  node scripts/browser_check.cjs --url http://localhost:8000 --out screens
+
+# 8: the first run of a fresh compose stack (spec 10): only POSTGRES_PASSWORD and COSMOS_SECRET_KEY in .env
+cd deploy && docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --build --wait && cd ..
+docker compose -f deploy/docker-compose.yml logs web | grep -A2 'no site admin'   # /setup and the code
+# then the manifest flow against the fake GitHub, which the containers reach through the Docker bridge
+uv run python tests/github_fake.py --port 9100 --host 0.0.0.0 --url http://172.17.0.1:9100 --state /tmp/fake &
+printf 'COSMOS_GITHUB_URL=http://172.17.0.1:9100\nCOSMOS_GITHUB_API_URL=http://172.17.0.1:9100/api\n' >> deploy/.env
+(cd deploy && docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --wait)
+CODE=$(docker compose -f deploy/docker-compose.yml logs web | grep -o 'setup code  [A-Z0-9-]*' | tail -1 | awk '{print $3}')
+uv run python scripts/setup_check.py --url http://localhost:8000 --fake http://172.17.0.1:9100 --code "$CODE"
+
+# 9: secret rescan as an upgrade (on the host, Postgres as in 7): the build before the scan fix stores a run
+mkdir -p /tmp/old && git archive 476d8b3 | tar -x -C /tmp/old
+PYTHONPATH=/tmp/old/src .venv/bin/python -m cosmos.cli migrate   # then serve, upload a run with a key at
+                                                                 # the start of a line, worker --once
+uv run cosmos migrate && uv run cosmos rescan; echo "exit $?"    # 1, naming the files and patterns
+uv run cosmos rescan --quarantine
 ```

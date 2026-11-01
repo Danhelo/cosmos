@@ -1,4 +1,5 @@
-"""Runs browser: PRs, commits, runs, run detail, pins, soft delete and stored files."""
+"""Runs browser: PRs, commits, runs, run detail and samples, pins, soft delete, stored files, and the
+comparison of a run with its baseline (docs/SPEC.md "v2: Run health")."""
 
 from __future__ import annotations
 
@@ -7,30 +8,38 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, HTTPException, Query, Response
 from fastapi.responses import StreamingResponse
-from sqlalchemy import and_, exists, func, or_, select
+from sqlalchemy import Select, and_, exists, func, or_, select
 from sqlalchemy.orm import Session, joinedload
 from sqlalchemy.sql.elements import ColumnElement
 
+from cosmos import jobs
 from cosmos.api.deps import BlobStoreDep, CallerDep, DbSession, SettingsDep
 from cosmos.api.shapes import (
     MAX_LIMIT,
     branch_counts,
     get_run,
+    graded_scorers,
     intervention_counts,
+    run_graded_scorers,
     run_summary,
     sample_summary,
 )
 from cosmos.api.uploads import stalled_uploads
 from cosmos.auth import utcnow
 from cosmos.config import Settings
+from cosmos.github_app.checks import queue_check
+from cosmos.health import NotComparable, comparison, ensure_health
 from cosmos.models import Blob, Commit, Run, RunFile, Sample
+from cosmos.projects import Caller
 from cosmos.scan import scan_file
+from cosmos.sharing import revoke_run_links
 
 router = APIRouter(tags=["runs"])
 
 Limit = Annotated[int, Query(ge=1, le=MAX_LIMIT)]
 Offset = Annotated[int, Query(ge=0)]
 RunStatus = Literal["uploading", "queued", "parsing", "ready", "failed"]
+HealthLevel = Literal["clean", "notice", "dirty"]
 ProjectSlug = Annotated[str | None, Query(description="Only this project (slug); default: every project.")]
 
 # Stored reports (experiments.report) draw their findings and charts with inline scripts. They run in a
@@ -62,7 +71,7 @@ def _has_sample(condition: ColumnElement[bool]) -> ColumnElement[bool]:
     return exists(select(Sample.id).where(Sample.run_id == Run.id, condition))
 
 
-def _summaries(db: Session, runs: Sequence[Run], settings: Settings) -> list[dict]:
+def run_summaries(db: Session, runs: Sequence[Run], settings: Settings) -> list[dict]:
     """RunSummary of each run, with `stalled`: an upload that has received nothing for an hour."""
     stalled = stalled_uploads(db, runs)
     return [{**run_summary(run, settings), "stalled": run.id in stalled} for run in runs]
@@ -171,29 +180,26 @@ def list_commits(
 # --- runs -----------------------------------------------------------------------------------
 
 
-@router.get("/api/runs")
-def list_runs(
-    caller: CallerDep,
-    db: DbSession,
-    settings: SettingsDep,
-    project: ProjectSlug = None,
+def run_query(
+    caller: Caller,
+    *,
+    project: str | None = None,
     pr: int | None = None,
     sha: str | None = None,
+    branch: str | None = None,
     scenario: str | None = None,
     condition: str | None = None,
-    status: RunStatus | None = None,
+    status: str | None = None,
     has_rejected: bool | None = None,
     pinned: bool | None = None,
     q: str | None = None,
     adapter: str | None = None,
     task: str | None = None,
     model: str | None = None,
-    deleted: Annotated[
-        bool, Query(description="Project admins: list the soft-deleted runs of their projects instead.")
-    ] = False,
-    limit: Limit = 50,
-    offset: Offset = 0,
-) -> dict:
+    health: str | None = None,
+    deleted: bool = False,
+) -> Select[tuple[Run]]:
+    """The runs `GET /api/runs` lists (newest first), for the caller's projects; the MCP tools add to it."""
     ids = caller.scope(project)
     if deleted:
         ids = [project_id for project_id in ids if caller.can(project_id, "admin")]
@@ -205,6 +211,13 @@ def list_runs(
         query = query.where(or_(Commit.pr == pr, Run.manifest["pr"].astext == str(pr)))
     if sha and sha.strip():
         query = query.where(Commit.sha.startswith(sha.strip().lower()))
+    if branch:
+        query = query.where(
+            or_(
+                Commit.branch == branch,
+                and_(Commit.branch.is_(None), Run.manifest["branch"].astext == branch),
+            )
+        )
     if scenario:
         query = query.where(Run.summary.contains({"scenarios": [scenario]}))
     if condition:
@@ -225,6 +238,8 @@ def list_runs(
         query = query.where(
             _has_sample(or_(name == model, name.like(f"%/{_escape_like(model)}", escape="\\")))
         )
+    if health:
+        query = query.where(Run.status == "ready", Run.health["level"].astext == health)
     if q and q.strip():
         needle = _contains(q.strip())
         query = query.where(
@@ -236,19 +251,71 @@ def list_runs(
                 Commit.message.ilike(needle, escape="\\"),
             )
         )
-    total = db.scalar(select(func.count()).select_from(query.subquery()))
+    return query.order_by(Run.created_at.desc(), Run.id.desc())
+
+
+def page_runs(db: Session, query: Select[tuple[Run]], limit: int, offset: int) -> tuple[list[Run], int]:
+    """One page of `query` (with each run's commit, uploader and project loaded) and the total count."""
+    total = db.scalar(select(func.count()).select_from(query.order_by(None).subquery())) or 0
     runs = db.scalars(
         query.options(joinedload(Run.commit), joinedload(Run.uploader), joinedload(Run.project))
-        .order_by(Run.created_at.desc(), Run.id.desc())
         .limit(limit)
         .offset(offset)
     ).all()
-    return {"items": _summaries(db, runs, settings), "total": total}
+    return list(runs), total
+
+
+@router.get("/api/runs")
+def list_runs(
+    caller: CallerDep,
+    db: DbSession,
+    settings: SettingsDep,
+    project: ProjectSlug = None,
+    pr: int | None = None,
+    sha: str | None = None,
+    branch: str | None = None,
+    scenario: str | None = None,
+    condition: str | None = None,
+    status: RunStatus | None = None,
+    has_rejected: bool | None = None,
+    pinned: bool | None = None,
+    q: str | None = None,
+    adapter: str | None = None,
+    task: str | None = None,
+    model: str | None = None,
+    health: Annotated[HealthLevel | None, Query(description="Only runs whose health is this level.")] = None,
+    deleted: Annotated[
+        bool, Query(description="Project admins: list the soft-deleted runs of their projects instead.")
+    ] = False,
+    limit: Limit = 50,
+    offset: Offset = 0,
+) -> dict:
+    query = run_query(
+        caller,
+        project=project,
+        pr=pr,
+        sha=sha,
+        branch=branch,
+        scenario=scenario,
+        condition=condition,
+        status=status,
+        has_rejected=has_rejected,
+        pinned=pinned,
+        q=q,
+        adapter=adapter,
+        task=task,
+        model=model,
+        health=health,
+        deleted=deleted,
+    )
+    runs, total = page_runs(db, query, limit, offset)
+    return {"items": run_summaries(db, runs, settings), "total": total}
 
 
 @router.get("/api/runs/{slug}")
 def run_detail(slug: str, caller: CallerDep, db: DbSession, settings: SettingsDep) -> dict:
     run = get_run(db, slug, caller)
+    ensure_health(db, run)
     files = db.execute(
         select(RunFile.path, RunFile.kind, Blob.size)
         .join(Blob, Blob.sha256 == RunFile.sha256)
@@ -262,18 +329,123 @@ def run_detail(slug: str, caller: CallerDep, db: DbSession, settings: SettingsDe
     ).all()
     ids = [s.id for s in samples]
     branches, interventions = branch_counts(db, ids), intervention_counts(db, ids)
+    graded = graded_scorers(s.scores for s in samples)
     summary = run.summary or {}
     return {
-        **_summaries(db, [run], settings)[0],
+        **run_summaries(db, [run], settings)[0],
         "manifest": run.manifest,
         "files": [{"path": path, "kind": kind, "size": size} for path, kind, size in files],
-        "samples": [sample_summary(s, run, branches.get(s.id, 0), interventions.get(s.id)) for s in samples],
+        "samples": [
+            sample_summary(s, run, branches.get(s.id, 0), interventions.get(s.id), graded) for s in samples
+        ],
         "error": run.error,
         "warnings": summary.get("warnings", []),
         "reindex_error": summary.get("reindex_error"),
         "findings": summary.get("findings", []),
         "deleted_at": run.deleted_at,
+        "health": (run.health or None) if run.status == "ready" else None,
     }
+
+
+@router.get("/api/runs/{slug}/samples")
+def run_samples(
+    slug: str,
+    caller: CallerDep,
+    db: DbSession,
+    health: Annotated[
+        HealthLevel | None, Query(description="Only samples whose health is this level.")
+    ] = None,
+    scenario: str | None = None,
+    condition: str | None = None,
+    limit: Limit = MAX_LIMIT,
+    offset: Offset = 0,
+) -> dict:
+    """The run's samples (`SampleSummary`), filtered by health level, scenario and condition."""
+    run = get_run(db, slug, caller)
+    ensure_health(db, run)
+    query = select(Sample).where(Sample.run_id == run.id)
+    if health:
+        query = query.where(Sample.health["level"].astext == health)
+    if scenario:
+        query = query.where(Sample.scenario == scenario)
+    if condition:
+        query = query.where(Sample.condition == condition)
+    total = db.scalar(select(func.count()).select_from(query.subquery()))
+    samples = db.scalars(
+        query.order_by(Sample.scenario, Sample.condition, Sample.epoch, Sample.sample_id)
+        .limit(limit)
+        .offset(offset)
+    ).all()
+    ids = [s.id for s in samples]
+    branches, interventions = branch_counts(db, ids), intervention_counts(db, ids)
+    graded = run_graded_scorers(db, run.id)
+    return {
+        "items": [
+            sample_summary(s, run, branches.get(s.id, 0), interventions.get(s.id), graded) for s in samples
+        ],
+        "total": total,
+    }
+
+
+@router.get("/api/runs/{slug}/compare")
+def compare_run(
+    slug: str,
+    caller: CallerDep,
+    db: DbSession,
+    settings: SettingsDep,
+    base: Annotated[
+        str, Query(description="`auto` (the latest comparable run on the default branch) or a run slug.")
+    ] = "auto",
+) -> dict:
+    """The run against a baseline of its project: rows per (scenario, condition), regressions, conclusion."""
+    head = get_run(db, slug, caller)
+    named = None if base == "auto" else get_run(db, base, caller)
+    try:
+        baseline, result = comparison(db, head, named)
+    except NotComparable as exc:
+        raise HTTPException(exc.status, str(exc)) from None
+    if baseline is not None and not caller.reaches_run(baseline):
+        # a share link reaches one run: the baseline is another, so the comparison is not shared
+        raise HTTPException(404, "run not found")
+    head_summary, *base_summary = run_summaries(db, [head, *([baseline] if baseline else [])], settings)
+    pairs = transcript_pairs(db, head, baseline)
+    return {
+        "head": head_summary,
+        "base": base_summary[0] if base_summary else None,
+        "auto": base == "auto",
+        **result,
+        "rows": [{**row, "pair": pairs.get((row["scenario"], row["condition"]))} for row in result["rows"]],
+    }
+
+
+def transcript_pairs(db: Session, head: Run, base: Run | None) -> dict[tuple[str, str], dict[str, int]]:
+    """The two samples of each (scenario, condition) that the compare page's "Compare transcripts" opens:
+    the first head sample (by epoch, then sample id) whose sample id and epoch the base's cell also has, else
+    the first sample on each side. A cell that one side lacks has no pair, and nothing has one without a base.
+    """
+    if base is None:
+        return {}
+    rows = db.execute(
+        select(Sample.run_id, Sample.id, Sample.scenario, Sample.condition, Sample.epoch, Sample.sample_id)
+        .where(Sample.run_id.in_((head.id, base.id)))
+        .order_by(Sample.scenario, Sample.condition, Sample.epoch, Sample.sample_id, Sample.id)
+    ).all()
+    heads: dict[tuple[str, str], list[tuple[tuple[int, str], int]]] = {}
+    bases: dict[tuple[str, str], dict[tuple[int, str], int]] = {}
+    for run_id, sample, scenario, condition, epoch, sample_id in rows:
+        if run_id == head.id:
+            heads.setdefault((scenario, condition), []).append(((epoch, sample_id), sample))
+        else:
+            bases.setdefault((scenario, condition), {}).setdefault((epoch, sample_id), sample)
+    pairs = {}
+    for cell, samples in heads.items():
+        theirs = bases.get(cell)
+        if not theirs:
+            continue
+        both = next(((theirs[key], sample) for key, sample in samples if key in theirs), None)
+        base_id, head_id = both or (next(iter(theirs.values())), samples[0][1])
+        pairs[cell] = {"base": base_id, "head": head_id}
+    return pairs
 
 
 def _set_pinned(slug: str, pinned: bool, caller: CallerDep, db: DbSession, settings: SettingsDep) -> dict:
@@ -281,7 +453,7 @@ def _set_pinned(slug: str, pinned: bool, caller: CallerDep, db: DbSession, setti
     caller.require(run.project_id, "uploader")
     run.pinned = pinned
     db.commit()
-    return _summaries(db, [run], settings)[0]
+    return run_summaries(db, [run], settings)[0]
 
 
 @router.post("/api/runs/{slug}/pin")
@@ -296,10 +468,13 @@ def unpin_run(slug: str, caller: CallerDep, db: DbSession, settings: SettingsDep
 
 @router.delete("/api/runs/{slug}", status_code=204)
 def delete_run(slug: str, caller: CallerDep, db: DbSession) -> Response:
-    """Soft delete (project admins): hidden at once, purged by `cosmos compact` after 30 days."""
+    """Soft delete (project admins): hidden at once, purged by `cosmos compact` after 30 days. Its share
+    links are revoked, so a restore does not reopen them."""
     run = get_run(db, slug, caller)
     caller.require(run.project_id, "admin")
     run.deleted_at = utcnow()
+    revoke_run_links(db, [run.id], run.deleted_at)
+    queue_check(db, run)  # a CI run's check run says it was deleted
     db.commit()
     return Response(status_code=204)
 
@@ -313,8 +488,13 @@ def restore_run(slug: str, caller: CallerDep, db: DbSession, settings: SettingsD
         # Restoring an abandoned upload counts as activity: its uploader gets a full STALE_UPLOAD_HOURS
         # to resume it before the sweep removes it again.
         run.created_at = utcnow()
+    elif run.status in ("queued", "parsing") and not jobs.in_flight(db, jobs.PARSE, run.id):
+        # Deleted before the worker parsed it: its parse job ended without parsing, so it is parsed now.
+        jobs.enqueue(db, jobs.PARSE, run.id)
+    queue_check(db, run)
     db.commit()
-    return _summaries(db, [run], settings)[0]
+    ensure_health(db, run)  # the rules may have changed while it was deleted (no recompute reached it)
+    return run_summaries(db, [run], settings)[0]
 
 
 @router.get("/api/runs/{slug}/files/{path:path}")

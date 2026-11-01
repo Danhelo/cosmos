@@ -28,6 +28,7 @@ from sqlalchemy.orm import Session
 
 from cosmos.config import Settings
 from cosmos.github import RepoAccess, repo_access
+from cosmos.health.rules import HealthRules
 from cosmos.models import (
     PROJECT_ROLES,
     Blob,
@@ -38,6 +39,7 @@ from cosmos.models import (
     ProjectRoleOverride,
     Run,
     RunFile,
+    Sample,
     User,
 )
 
@@ -54,6 +56,9 @@ ProjectRole = Literal["viewer", "uploader", "admin"]
 def utcnow() -> datetime:
     return datetime.now(UTC)
 
+
+MAX_SHARE_DAYS = 365
+"""The longest a share link may live, whatever a project allows."""
 
 GridKey = Literal["scenario", "condition", "task", "model"]
 """What a run page grid can group samples by: their names, or the task and model they ran
@@ -75,6 +80,28 @@ class GridSettings(BaseModel):
         return self
 
 
+class SharingSettings(BaseModel):
+    """Share links (docs/specs/09-share-links.md): off until a project admin turns them on."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool = False
+    """Members with the uploader role may create links, and links open. Turning it off closes every link
+    (they open again when it is turned back on, unless they expired or were revoked)."""
+    max_days: int | None = Field(30, ge=1, le=MAX_SHARE_DAYS)
+    """The longest a link may live, from its creation; it holds for the links already made too (a PATCH
+    shortens them, `cosmos.sharing.cap_links`). None: links may also never expire."""
+
+
+class AgentProjectSettings(BaseModel):
+    """`settings.agents` (docs/specs/05-agents.md): how the project uses its agents."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    on_run_ready: str | None = Field(None, pattern=r"^[a-z0-9][a-z0-9-]{1,30}$")
+    """The handle of an agent of the project that cosmos mentions on every run that becomes ready."""
+
+
 class ProjectSettings(BaseModel):
     """`projects.settings`. Later specs add their own keys; unknown keys are refused so typos show."""
 
@@ -89,6 +116,19 @@ class ProjectSettings(BaseModel):
     grid: GridSettings | None = None
     """The run page grid of every run in the project; None: the run layout's (Scenario x Condition for
     ma-auto-evals runs, Task x Model for other Inspect logs)."""
+    health: HealthRules | None = None
+    """Run health rules (docs/specs/06-health.md): flag severities and regression rules; None: the defaults.
+    Changed through `PUT /api/projects/{slug}/health-rules`, which also recomputes the runs' health."""
+    feedback_share_slug: bool = False
+    """GitHub issues made from feedback sent in this project name it (docs/specs/07-feedback.md); they may be
+    readable outside the project, so they leave the slug out by default."""
+    sharing: SharingSettings = Field(default_factory=SharingSettings)
+    """Share links; replaced as a whole by a PATCH (keys left out take their defaults)."""
+    notify_webhook_url: str | None = Field(None, max_length=500, pattern=r"^https://[^\s/@]+/\S*$")
+    """A Slack or Discord incoming webhook (https) told when a run is ready or failed
+    (docs/specs/08-researcher-ux.md "Notifications"); shown to project admins only."""
+    agents: AgentProjectSettings = Field(default_factory=AgentProjectSettings)
+    """Auto-triage: the agent mentioned when a run is ready."""
 
 
 def project_settings(project: Project) -> ProjectSettings:
@@ -186,19 +226,42 @@ def has_role(role: str | None, wanted: str) -> bool:
     return role is not None and ROLE_RANK[role] >= ROLE_RANK[wanted]
 
 
+@dataclass(frozen=True)
+class ShareScope:
+    """What a share link reaches (docs/specs/09-share-links.md): a run and its samples, one sample (a range
+    link lands on a range in it), or one branch of a sample. Nothing else of the project."""
+
+    link_id: int
+    run_id: int
+    sample_id: int | None = None
+    """None for a run link: every sample of the run."""
+    branch_key: str | None = None
+    """A branch link: no other branch of the sample, nor what spans them all (timelines, the store, the
+    sample's own comments)."""
+    comments: bool = False
+    files: bool = False
+    """The run's stored files (reports, raw logs) and the store values read from a sample's log."""
+
+
 @dataclass
 class Caller:
-    """Who is calling and which projects they can open (a bound API token: only its own)."""
+    """Who is calling and which projects they can open (a bound API token: only its own; a share link: its
+    target only, see `share`)."""
 
-    user: User
+    user: User | None
+    """None only for a share-link visitor, who reaches nothing but the shared endpoints."""
     site_admin: bool
     """Site admin, and not limited to one project by a bound token."""
     opened: dict[int, Opened]
     token_project_id: int | None = None
+    share: ShareScope | None = None
+    """Set for an anonymous visitor through a share link: a viewer of the link's project who reaches the
+    link's target and what is under it (`reaches_run`, `reaches_sample`, `reaches_branch`), and no project
+    by slug or in lists."""
 
     @property
     def project_ids(self) -> list[int]:
-        return list(self.opened)
+        return [] if self.share else list(self.opened)
 
     def role(self, project_id: int) -> str | None:
         opened = self.opened.get(project_id)
@@ -208,6 +271,8 @@ class Caller:
         return has_role(self.role(project_id), role)
 
     def find(self, slug: str) -> Opened | None:
+        if self.share:
+            return None
         return next((o for o in self.opened.values() if o.project.slug == slug), None)
 
     def project(self, slug: str, role: str = "viewer") -> Project:
@@ -226,6 +291,12 @@ class Caller:
         if not has_role(opened.role, role):
             raise HTTPException(403, f"requires the {role} role in project {opened.project.slug}")
 
+    def require_account(self, what: str) -> None:
+        """403 for a token bound to a project: `what` covers the whole account, beyond that project (its
+        other projects, its GitHub access, its email), which a token handed to CI must not reach."""
+        if self.token_project_id is not None:
+            raise HTTPException(403, f"a token bound to a project cannot {what}")
+
     def scope(self, slug: str | None) -> list[int]:
         """Project ids a list endpoint covers: `?project=<slug>` alone, else every project the caller opens."""
         if slug:
@@ -234,6 +305,31 @@ class Caller:
 
     def slug(self, project_id: int) -> str:
         return self.opened[project_id].project.slug
+
+    # A member reaches everything of the projects they open; a share link only its target.
+
+    def reaches_run(self, run: Run) -> bool:
+        """The run itself: its page, its files and the comments on all of it."""
+        return self.share is None or (self.share.sample_id is None and self.share.run_id == run.id)
+
+    def reaches_sample(self, sample: Sample, *, whole: bool = False) -> bool:
+        """A sample of the run; `whole`: also what spans all its branches (timelines, the store)."""
+        share = self.share
+        if share is None:
+            return True
+        if share.run_id != sample.run_id or share.sample_id not in (None, sample.id):
+            return False
+        return not whole or share.branch_key is None
+
+    def reaches_branch(self, sample: Sample, key: str) -> bool:
+        share = self.share
+        return self.reaches_sample(sample) and (share is None or share.branch_key in (None, key))
+
+
+def share_caller(project: Project, scope: ShareScope) -> Caller:
+    """The caller behind a share link: no user, a viewer of the link's project only, limited to its target
+    (the lookups in `cosmos.api.shapes` check it)."""
+    return Caller(user=None, site_admin=False, opened={project.id: Opened(project, "viewer")}, share=scope)
 
 
 def load_caller(db: Session, settings: Settings, user: User, token_project_id: int | None = None) -> Caller:
@@ -326,6 +422,8 @@ def linked_repos(db: Session, project_id: int | None = None) -> list[ProjectRepo
 def check_repos(settings: Settings, token: str, links: Iterable[ProjectRepo]) -> dict[int, RepoAccess]:
     """The projects whose linked repos the token's user can read: {project id: their best access}.
 
+    A public repository counts only for those who can push to it (or administer it), as linking one takes:
+    every GitHub account reads a public repository, so reading it says nothing about whose team they are on.
     Each repo is asked about once. Raises GitHubError or httpx.HTTPError when GitHub cannot answer.
     """
     answers: dict[str, RepoAccess | None] = {}
@@ -335,7 +433,9 @@ def check_repos(settings: Settings, token: str, links: Iterable[ProjectRepo]) ->
         if key not in answers:
             answers[key] = repo_access(settings, token, link.full_name)
         access = answers[key]
-        if access is not None and (link.project_id not in found or access.admin):
+        if access is None or (access.public and not (access.push or access.admin)):
+            continue
+        if link.project_id not in found or access.admin:
             found[link.project_id] = access
     return found
 

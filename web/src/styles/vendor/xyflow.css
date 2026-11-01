@@ -1,0 +1,4 @@
+/* React Flow's own styles, for the branch tree. Imported by BranchesTab only, so they load with its chunk,
+   after every other rule: in the pages layer they come last, and the branch tree's rules (pages/branches.css)
+   override them by specificity, as they did before the layers. */
+@import "@xyflow/react/dist/base.css" layer(pages);

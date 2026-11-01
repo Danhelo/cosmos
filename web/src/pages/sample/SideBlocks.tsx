@@ -1,7 +1,9 @@
 import { useState } from "react";
-import { api, type Panel, type SampleDetail } from "../../api";
+import type { Panel, SampleDetail } from "../../api";
 import { JsonTree } from "../../components/JsonTree";
+import { DisclosureIcon } from "../../components/ui";
 import { ErrorBox } from "../../components/States";
+import { useReader } from "../../hooks";
 import { adapterLabel, metricGroups } from "../../lib/adapters";
 import { panelView, type PanelTable } from "../../lib/panels";
 
@@ -67,8 +69,9 @@ export function PanelBlocks({ panels, wide }: { panels: Panel[]; wide: boolean }
   return (
     <>
       {panels.map((panel, i) => (
-        <details key={`${panel.key}-${wide}`} open={wide && i < 2} className="side-block panel-block">
+        <details key={`${panel.key}-${wide}`} id={`panel-${panel.key}`} open={wide && i < 2} className="side-block panel-block">
           <summary>
+            <DisclosureIcon />
             {panel.title || panel.key} <span className="badge adapter-badge">{adapterLabel(panel.adapter)}</span>
           </summary>
           <PanelBody panel={panel} />
@@ -83,7 +86,10 @@ export function MetricsBlock({ metrics, wide }: { metrics: SampleDetail["metrics
   if (!groups.length) return null;
   return (
     <details open={wide} key={`metrics-${wide}`} className="side-block">
-      <summary>Metrics</summary>
+      <summary>
+        <DisclosureIcon />
+        Metrics
+      </summary>
       {groups.map(([group, rows]) => (
         <div key={group} className="metric-group">
           {group ? <p className="metric-group-name">{adapterLabel(group)}</p> : null}
@@ -106,12 +112,13 @@ type Loaded = { state: "loading" } | { state: "done"; value: unknown } | { state
 /** The sample's Inspect store: its keys, each value fetched from the log on demand. */
 export function StoreBlock({ sample }: { sample: SampleDetail }) {
   const keys = sample.store_keys ?? [];
+  const reader = useReader();
   const [values, setValues] = useState<Record<string, Loaded>>({});
   if (!keys.length) return null;
   const load = async (key: string) => {
     setValues((v) => ({ ...v, [key]: { state: "loading" } }));
     try {
-      const value = await api.storeValue(sample.id, key);
+      const value = await reader.storeValue(sample.id, key);
       setValues((v) => ({ ...v, [key]: { state: "done", value } }));
     } catch (error) {
       setValues((v) => ({ ...v, [key]: { state: "error", error: error instanceof Error ? error : new Error(String(error)) } }));
@@ -125,14 +132,17 @@ export function StoreBlock({ sample }: { sample: SampleDetail }) {
     });
   return (
     <details className="side-block store-block">
-      <summary>Store ({keys.length})</summary>
+      <summary>
+        <DisclosureIcon />
+        Store ({keys.length})
+      </summary>
       <ul className="store-keys">
         {keys.map((key) => {
           const loaded = values[key];
           return (
             <li key={key}>
               <button type="button" className="store-key" aria-expanded={Boolean(loaded)} onClick={() => (loaded ? hide(key) : load(key))}>
-                <span aria-hidden="true">{loaded ? "▾" : "▸"}</span> <span className="mono">{key}</span>
+                <DisclosureIcon /> <span className="mono">{key}</span>
               </button>
               {loaded?.state === "loading" ? <p className="muted small">Reading the log…</p> : null}
               {loaded?.state === "error" ? <ErrorBox error={loaded.error} title="Couldn't read this value." onRetry={() => load(key)} /> : null}

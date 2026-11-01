@@ -28,9 +28,11 @@ from cosmos.api.shapes import (
     intervention_counts,
     intervention_json,
     message_json,
+    run_graded_scorers,
     sample_summary,
 )
 from cosmos.config import Settings
+from cosmos.health import ensure_health
 from cosmos.ingest.load import RehydrateError, clean_json, rehydrate_sample
 from cosmos.ingest.parse import read_sample_store
 from cosmos.logfiles import read_whole
@@ -50,7 +52,9 @@ TRANSCRIPT_KINDS = ("chat", "channel")
 """What a branch's transcript holds: an agent's own conversation is asked for by name (`kind=agent`)."""
 
 
-def _restore(db: Session, store: BlobStore, settings: Settings, sample: Sample, *, required: bool) -> None:
+def restore_messages(
+    db: Session, store: BlobStore, settings: Settings, sample: Sample, *, required: bool
+) -> None:
     """Re-parse a compacted sample's messages; with `required`, failure is a 409."""
     if not sample.compacted:
         return
@@ -70,7 +74,9 @@ def sample_detail(
     sample_id: int, caller: CallerDep, db: DbSession, store: BlobStoreDep, settings: SettingsDep
 ) -> dict:
     sample, run = get_sample(db, sample_id, caller)
-    _restore(db, store, settings, sample, required=False)
+    restore_messages(db, store, settings, sample, required=False)
+    if ensure_health(db, run):
+        db.refresh(sample)
     branches = db.scalars(select(Branch).where(Branch.sample_id == sample.id).order_by(Branch.idx)).all()
     counts = dict(
         db.execute(
@@ -80,7 +86,13 @@ def sample_detail(
         ).all()
     )
     return {
-        **sample_summary(sample, run, len(branches), intervention_counts(db, [sample.id]).get(sample.id)),
+        **sample_summary(
+            sample,
+            run,
+            len(branches),
+            intervention_counts(db, [sample.id]).get(sample.id),
+            run_graded_scorers(db, run.id),
+        ),
         "agents": sample.agents,
         "models": sample.models,
         "scores": sample.scores,
@@ -94,12 +106,13 @@ def sample_detail(
         "panels": sample.panels,
         "metrics": sample.metrics,
         "store_keys": sample.store_keys,
+        "health": sample.health or None,
     }
 
 
 @router.get("/api/samples/{sample_id}/timelines")
 def sample_timelines(sample_id: int, caller: CallerDep, db: DbSession) -> dict:
-    sample, _run = get_sample(db, sample_id, caller)
+    sample, _run = get_sample(db, sample_id, caller, whole=True)
     return {"items": sample.timelines}
 
 
@@ -109,7 +122,7 @@ def sample_store_value(
 ) -> Response:
     """One value of the sample's Inspect store, read from its stored log: raw JSON, at most 1 MB, never one
     that matches a secret pattern."""
-    sample, _run = get_sample(db, sample_id, caller)
+    sample, _run = get_sample(db, sample_id, caller, whole=True)
     if key not in (sample.store_keys or []):
         raise HTTPException(404, f"store key {key!r} not found")
     stored = db.execute(
@@ -145,7 +158,7 @@ def sample_store_value(
     return Response(text, media_type="application/json")
 
 
-def _messages(
+def message_query(
     sample: Sample, key: str, kind: Kind | None, agent: str | None = None
 ) -> Select[tuple[Message]]:
     query = select(Message).where(Message.sample_fk == sample.id, Message.branch_key == key)
@@ -169,9 +182,9 @@ def branch_messages(
     limit: Annotated[int, Query(ge=1, le=MAX_MESSAGES)] = 500,
 ) -> dict:
     sample, _run = get_sample(db, sample_id, caller)
-    get_branch(db, sample, key)
-    _restore(db, store, settings, sample, required=True)
-    query = _messages(sample, key, kind, agent)
+    get_branch(db, sample, key, caller)
+    restore_messages(db, store, settings, sample, required=True)
+    query = message_query(sample, key, kind, agent)
     total = db.scalar(select(func.count()).select_from(query.subquery()))
     rows = db.scalars(query.order_by(Message.seq, Message.id).offset(offset).limit(limit))
     return {"items": [message_json(m) for m in rows], "total": total}
@@ -182,7 +195,7 @@ def branch_events(
     sample_id: int, key: str, caller: CallerDep, db: DbSession, include_replayed: bool = False
 ) -> dict:
     sample, _run = get_sample(db, sample_id, caller)
-    get_branch(db, sample, key)
+    get_branch(db, sample, key, caller)
     interventions = select(Intervention).where(
         Intervention.sample_fk == sample.id, Intervention.branch_key == key
     )
@@ -301,11 +314,11 @@ def branch_diff(
     if a is None:
         a = (branches[b].parent_key if b in branches else None) or "branch-0"
     for key in (a, b):
-        if key not in branches:
+        if key not in branches or not caller.reaches_branch(sample, key):
             raise HTTPException(404, f"branch {key} not found")
-    _restore(db, store, settings, sample, required=True)
-    left = db.scalars(_messages(sample, a, kind).order_by(Message.seq, Message.id)).all()
-    right = db.scalars(_messages(sample, b, kind).order_by(Message.seq, Message.id)).all()
+    restore_messages(db, store, settings, sample, required=True)
+    left = db.scalars(message_query(sample, a, kind).order_by(Message.seq, Message.id)).all()
+    right = db.scalars(message_query(sample, b, kind).order_by(Message.seq, Message.id)).all()
     rows = diff_rows(list(left), list(right))
     common_prefix = next((i for i, row in enumerate(rows) if row[2] != "same"), len(rows))
 

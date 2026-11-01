@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import type { Me, ProjectRequest } from "../api";
 import {
   bytesToGb,
+  canDeleteComment,
+  canPin,
   gbToBytes,
   hasRole,
   normalizeRepo,
@@ -47,6 +49,19 @@ describe("project roles", () => {
     expect(roleIn(me({ site_role: "site_admin" }), "gamma")).toBeNull();
     expect(roleIn(undefined, "alpha")).toBeNull();
     expect(roleIn(me(), undefined)).toBeNull();
+  });
+  it("lets a comment be deleted and a run pinned by the role in its own project, not the highest anywhere", () => {
+    // admin of alpha, viewer of beta: `role` is the highest, which the server never checks
+    const mixed = me({ role: "admin", projects: [{ slug: "alpha", name: "Alpha", role: "admin" }, { slug: "beta", name: "Beta", role: "viewer" }] });
+    expect(canDeleteComment(mixed, "bo", "alpha")).toBe(true);
+    expect(canDeleteComment(mixed, "bo", "beta")).toBe(false);
+    expect(canDeleteComment(mixed, "ada", "beta")).toBe(true); // their own
+    expect(canDeleteComment(undefined, "ada", "alpha")).toBe(false);
+    expect(canPin(mixed, "alpha")).toBe(true);
+    expect(canPin(mixed, "beta")).toBe(false);
+    expect(canPin(me(), "alpha")).toBe(true);
+    expect(canPin(me(), "gamma")).toBe(false);
+    expect(canPin(undefined, "alpha")).toBe(false);
   });
 });
 

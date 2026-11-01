@@ -6,16 +6,19 @@ tuples below.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any, ClassVar
 
 from sqlalchemy import (
     BigInteger,
     Boolean,
+    CheckConstraint,
     Computed,
+    Date,
     DateTime,
     Enum,
     ForeignKey,
+    Identity,
     Index,
     Integer,
     MetaData,
@@ -24,7 +27,7 @@ from sqlalchemy import (
     func,
     text,
 )
-from sqlalchemy.dialects.postgresql import JSONB, TSVECTOR
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB, TSVECTOR
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 SITE_ROLES = ("user", "site_admin")
@@ -36,8 +39,27 @@ RUN_STATUSES = ("uploading", "queued", "parsing", "ready", "failed")
 FILE_KINDS = ("eval", "results", "findings", "report", "manifest", "other")
 MESSAGE_KINDS = ("chat", "channel", "agent")
 AUDITOR_TURN_KINDS = ("auditor", "seat")
-COMMENT_TARGETS = ("run", "sample", "branch", "message")
+COMMENT_TARGETS = ("run", "sample", "branch", "message", "range")
+SHARE_TARGETS = ("run", "sample", "branch", "range")
 JOB_STATUSES = ("queued", "running", "done", "failed")
+OAUTH_CLIENT_KINDS = ("cimd", "dcr")
+OAUTH_TOKEN_KINDS = ("access", "refresh")
+FEEDBACK_KINDS = ("bug", "idea", "question")
+FEEDBACK_STATUSES = ("new", "triaged", "planned", "done", "wontfix")
+INSTALLATION_TARGETS = ("all", "selected")
+NOTIFICATION_KINDS = (
+    "mention",
+    "reply",
+    "run_ready",
+    "regression",
+    "feedback_status",
+    "highlight_confirmed",
+    "saved_search",
+)
+NOTIFICATION_CHANNELS = ("web", "email")
+AGENT_RUNNERS = ("bridge", "hosted", "external")
+AGENT_PROVIDERS = ("anthropic", "openai", "openrouter", "openai_compatible")
+MENTION_STATUSES = ("pending", "delivered", "working", "answered", "acked", "failed", "expired")
 
 # Text search configuration of `messages.tsv`; query it with websearch_to_tsquery('english', q).
 TSV_CONFIG = "english"
@@ -82,9 +104,19 @@ class User(Base):
     """The site role: `site_admin` runs the server (admin pages, every project); roles in a project are
     `ProjectMember.role`."""
     gh_token_enc: Mapped[str | None] = mapped_column(Text)
+    """The user's GitHub access token, encrypted with SECRET_KEY (`cosmos.auth.encrypt_token`)."""
+    gh_refresh_enc: Mapped[str | None] = mapped_column(Text)
+    """The GitHub App's refresh token for it (encrypted); null for OAuth app tokens, which do not expire."""
+    gh_token_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    gh_refresh_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     access_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = _created()
     disabled: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
+    email: Mapped[str | None] = mapped_column(Text)
+    """Where notification emails go: the GitHub account's public email from a login, or what the user set
+    on their notification settings."""
+    email_chosen: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
+    """The user set or cleared `email` themselves: logins no longer fill it."""
 
 
 class ApiToken(Base):
@@ -143,7 +175,10 @@ class ProjectRepo(Base):
     """A GitHub repository linked to a project: whoever can read it is a member."""
 
     __tablename__ = "project_repos"
-    __table_args__ = (UniqueConstraint("project_id", "full_name"),)
+    __table_args__ = (
+        UniqueConstraint("project_id", "full_name"),
+        Index("ix_project_repos_github_repo_id", "github_repo_id"),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"))
@@ -154,8 +189,28 @@ class ProjectRepo(Base):
     """The GitHub App installation that covers the repo (docs/specs/02-github-app.md)."""
     active: Mapped[bool] = mapped_column(Boolean, server_default=text("true"))
     added_at: Mapped[datetime] = _created()
+    ci: Mapped[dict[str, Any]] = mapped_column(server_default=text("'{}'::jsonb"))
+    """What the GitHub App does for the repo's CI: `upload`, `check_run`, `comment`, `pin_on_merge`
+    (`cosmos.github_app.installations.RepoCI` has the defaults)."""
 
     project: Mapped[Project] = relationship(back_populates="repos")
+
+
+class GitHubInstallation(Base):
+    """An installation of the cosmos GitHub App on an account, kept in step by its webhooks."""
+
+    __tablename__ = "github_installations"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
+    """GitHub's installation id."""
+    account_login: Mapped[str] = mapped_column(Text)
+    account_type: Mapped[str] = mapped_column(Text, server_default="User")
+    target_repos: Mapped[str] = mapped_column(
+        _enum("github_target_repos", INSTALLATION_TARGETS), server_default="selected"
+    )
+    suspended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = _created()
+    updated_at: Mapped[datetime] = _created()
 
 
 class ProjectMember(Base):
@@ -272,6 +327,12 @@ class Run(Base):
     bytes: Mapped[int] = mapped_column(BigInteger, server_default=text("0"))
     summary: Mapped[dict[str, Any]] = mapped_column(server_default=text("'{}'::jsonb"))
     """Derived counts written by `cosmos.ingest.load`: scenarios, conditions, samples, interventions."""
+    health: Mapped[dict[str, Any]] = mapped_column(server_default=text("'{}'::jsonb"))
+    """`cosmos.health.run_health`: {level, samples: {clean, notice, dirty}, flags, severity, warnings};
+    empty until the run is loaded (or, for runs loaded before health existed, until `cosmos health`)."""
+    source: Mapped[dict[str, Any]] = mapped_column(server_default=text("'{}'::jsonb"))
+    """How the run arrived: `{via: "cli"}`, or from CI `{via: "ci", repository, repository_id, workflow,
+    run_id, run_attempt, actor, event, ref, head_sha, pr}` (`cosmos.github_app.oidc`); `{}` before 0007."""
 
     project: Mapped[Project] = relationship()
     commit: Mapped[Commit | None] = relationship()
@@ -310,7 +371,10 @@ class RunFile(Base):
 
 class Sample(Base):
     __tablename__ = "samples"
-    __table_args__ = (UniqueConstraint("run_id", "scenario", "condition", "epoch", "sample_id"),)
+    __table_args__ = (
+        UniqueConstraint("run_id", "scenario", "condition", "epoch", "sample_id"),
+        Index("ix_samples_run_id_health_level", "run_id", text("(health ->> 'level')")),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     run_id: Mapped[int] = mapped_column(ForeignKey("runs.id", ondelete="CASCADE"), index=True)
@@ -342,8 +406,25 @@ class Sample(Base):
     """The Inspect limit that stopped the sample: {type, limit, used, reason}."""
     store_keys: Mapped[list[Any]] = mapped_column(server_default=text("'[]'::jsonb"))
     """The keys of the sample's Inspect store (values are read from the log on demand)."""
+    health: Mapped[dict[str, Any]] = mapped_column(server_default=text("'{}'::jsonb"))
+    """`cosmos.health.sample_health`: {level, flags: {name: count}, severity, ignored?}."""
 
     run: Mapped[Run] = relationship()
+
+
+class RunComparison(Base):
+    """A cached `cosmos.health.compare` of a run with a baseline, under the rules whose digest it keeps.
+    Dropped when either run is loaded again; a change of the rules makes it stale."""
+
+    __tablename__ = "run_comparisons"
+
+    run_id: Mapped[int] = mapped_column(ForeignKey("runs.id", ondelete="CASCADE"), primary_key=True)
+    base_run_id: Mapped[int] = mapped_column(
+        ForeignKey("runs.id", ondelete="CASCADE"), primary_key=True, index=True
+    )
+    rules_hash: Mapped[str] = mapped_column(Text)
+    result: Mapped[dict[str, Any]]
+    computed_at: Mapped[datetime] = _created()
 
 
 class Branch(Base):
@@ -438,7 +519,10 @@ class AuditorTurn(Base):
 
 class Comment(Base):
     __tablename__ = "comments"
-    __table_args__ = (Index("ix_comments_target_type_target_id", "target_type", "target_id"),)
+    __table_args__ = (
+        Index("ix_comments_target_type_target_id", "target_type", "target_id"),
+        CheckConstraint("author_id IS NULL OR author_agent_id IS NULL", name="ck_comments_one_author"),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
@@ -451,7 +535,302 @@ class Comment(Base):
     edited_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
+    via: Mapped[str | None] = mapped_column(Text)
+    """The app that posted it for its author, when not the web app: an OAuth client's name ("Codex") or an
+    API token's, for comments posted over MCP."""
+    oauth_grant_id: Mapped[int | None] = mapped_column(
+        ForeignKey("oauth_grants.id", ondelete="SET NULL"), index=True
+    )
+    """The OAuth grant it was posted with (its comments are rate-limited per grant)."""
+    api_token_id: Mapped[int | None] = mapped_column(
+        ForeignKey("api_tokens.id", ondelete="SET NULL"), index=True
+    )
+    """The API token it was posted with over MCP (rate-limited per token, like a grant)."""
+
+    author_agent_id: Mapped[int | None] = mapped_column(
+        ForeignKey("agents.id", ondelete="SET NULL"), index=True
+    )
+    """The agent that wrote it (then `author_id` is NULL). With neither, cosmos itself posted it (`via`
+    "cosmos": the auto-triage comment)."""
+    mentions: Mapped[list[Any]] = mapped_column(server_default=text("'[]'::jsonb"))
+    """The people and agents it @-mentions: [{kind: user|agent, id, handle, start, end}], ranges in Unicode
+    code points of `body` (`cosmos.agents.mentions`)."""
+    parent_id: Mapped[int | None] = mapped_column(ForeignKey("comments.id", ondelete="SET NULL"), index=True)
+    """The comment this one answers (an agent's reply to its mention). Threads stay flat per target."""
+
     author: Mapped[User | None] = relationship()
+    author_agent: Mapped[Agent | None] = relationship()
+
+
+class Agent(Base):
+    """A project member you @-mention in comments (docs/specs/05-agents.md). Its owner runs it: `bridge` (the
+    owner's machine wakes a local agent CLI), `hosted` (cosmos's worker calls a model with the owner's API key)
+    or `external` (anything that reads the inbox)."""
+
+    __tablename__ = "agents"
+    __table_args__ = (UniqueConstraint("project_id", "handle"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    handle: Mapped[str] = mapped_column(Text)
+    display_name: Mapped[str] = mapped_column(Text)
+    description: Mapped[str] = mapped_column(Text, server_default="")
+    avatar_url: Mapped[str | None] = mapped_column(Text)
+    owner_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    runner: Mapped[str] = mapped_column(_enum("agent_runner", AGENT_RUNNERS))
+    model_label: Mapped[str] = mapped_column(Text, server_default="")
+    """Shown on its replies ("Codex · gpt-5"): set by the owner, reported by a runner, or a hosted agent's
+    configured model."""
+    settings: Mapped[dict[str, Any]] = mapped_column(server_default=text("'{}'::jsonb"))
+    """`cosmos.agents.service.AgentSettings`: limits, template, webhook URL."""
+    webhook_secret_enc: Mapped[str | None] = mapped_column(Text)
+    """The secret that signs its webhook calls, encrypted like `users.gh_token_enc`."""
+    created_at: Mapped[datetime] = _created()
+    disabled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    disabled_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    """Who disabled it. Unless that was its owner, only a project admin may enable it again (or mint its
+    tokens meanwhile); a disable whose author was deleted counts as an admin's."""
+    last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    """Its last call with an agent token (online = in the last 2 minutes)."""
+
+    owner: Mapped[User] = relationship(foreign_keys=[owner_id])
+    disabled_by: Mapped[User | None] = relationship(foreign_keys=[disabled_by_id])
+    project: Mapped[Project] = relationship()
+
+
+class AgentToken(Base):
+    """An agent's credential for the inbox API and `/mcp`: `cosa_<prefix8>_<secret32>`, stored hashed."""
+
+    __tablename__ = "agent_tokens"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    agent_id: Mapped[int] = mapped_column(ForeignKey("agents.id", ondelete="CASCADE"), index=True)
+    prefix: Mapped[str] = mapped_column(Text, unique=True)
+    token_hash: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = _created()
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    agent: Mapped[Agent] = relationship()
+
+
+class AgentKey(Base):
+    """A hosted agent's model provider and API key (encrypted; write-only through the API)."""
+
+    __tablename__ = "agent_keys"
+
+    agent_id: Mapped[int] = mapped_column(ForeignKey("agents.id", ondelete="CASCADE"), primary_key=True)
+    provider: Mapped[str] = mapped_column(_enum("agent_provider", AGENT_PROVIDERS))
+    base_url: Mapped[str | None] = mapped_column(Text)
+    model: Mapped[str] = mapped_column(Text)
+    key_enc: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = _created()
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class Mention(Base):
+    """An agent @-mentioned in a comment: an item of its inbox until it answers, acks or fails it, or it
+    expires."""
+
+    __tablename__ = "mentions"
+    __table_args__ = (Index("ix_mentions_agent_id_status", "agent_id", "status"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    comment_id: Mapped[int] = mapped_column(ForeignKey("comments.id", ondelete="CASCADE"), index=True)
+    agent_id: Mapped[int] = mapped_column(ForeignKey("agents.id", ondelete="CASCADE"))
+    status: Mapped[str] = mapped_column(_enum("mention_status", MENTION_STATUSES), server_default="pending")
+    attempts: Mapped[int] = mapped_column(Integer, server_default=text("0"))
+    depth: Mapped[int] = mapped_column(Integer, server_default=text("0"))
+    """Place in a chain of mentions: 0 for a person's, one more for each agent that mentions the next."""
+    created_at: Mapped[datetime] = _created()
+    delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    answered_comment_id: Mapped[int | None] = mapped_column(ForeignKey("comments.id", ondelete="SET NULL"))
+    note: Mapped[str | None] = mapped_column(Text)
+
+    agent: Mapped[Agent] = relationship()
+    comment: Mapped[Comment] = relationship(foreign_keys=[comment_id])
+
+
+class AgentProgress(Base):
+    """The latest progress line of a mention being worked on ("Reading get_run ...")."""
+
+    __tablename__ = "agent_progress"
+
+    mention_id: Mapped[int] = mapped_column(ForeignKey("mentions.id", ondelete="CASCADE"), primary_key=True)
+    text: Mapped[str] = mapped_column(Text)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
+class AgentUsage(Base):
+    """What a hosted agent used on one day (UTC), for its daily limits."""
+
+    __tablename__ = "agent_usage"
+
+    agent_id: Mapped[int] = mapped_column(ForeignKey("agents.id", ondelete="CASCADE"), primary_key=True)
+    day: Mapped[date] = mapped_column(Date, primary_key=True)
+    replies: Mapped[int] = mapped_column(Integer, server_default=text("0"))
+    input_tokens: Mapped[int] = mapped_column(BigInteger, server_default=text("0"))
+    output_tokens: Mapped[int] = mapped_column(BigInteger, server_default=text("0"))
+
+
+class OAuthClient(Base):
+    """An app that asked for access to `/mcp`: identified by a Client ID Metadata Document (`cimd`, its
+    `client_id` is the document's https URL and the row caches the document) or registered (`dcr`)."""
+
+    __tablename__ = "oauth_clients"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    client_id: Mapped[str] = mapped_column(Text, unique=True)
+    kind: Mapped[str] = mapped_column(_enum("oauth_client_kind", OAUTH_CLIENT_KINDS))
+    name: Mapped[str] = mapped_column(Text, server_default="")
+    logo_uri: Mapped[str | None] = mapped_column(Text)
+    redirect_uris: Mapped[list[Any]] = mapped_column(server_default=text("'[]'::jsonb"))
+    application_type: Mapped[str] = mapped_column(Text, server_default="web")
+    client_metadata: Mapped[dict[str, Any]] = mapped_column("metadata", server_default=text("'{}'::jsonb"))
+    """The document or registration as the client sent it (minus any secret)."""
+    secret_hash: Mapped[str | None] = mapped_column(Text)
+    """sha256 of a registered confidential client's secret; NULL for public clients."""
+    created_at: Mapped[datetime] = _created()
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    fetched_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    """CIMD: when the document was last fetched."""
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    """CIMD: the document is fetched again after this (its HTTP cache lifetime, at most 24 hours)."""
+
+
+class OAuthCode(Base):
+    """An authorization code: single use, 10 minutes. A used code keeps its row until it expires, so a
+    replay is recognised and revokes the grant it gave."""
+
+    __tablename__ = "oauth_codes"
+
+    code_hash: Mapped[str] = mapped_column(Text, primary_key=True)
+    client_id: Mapped[int] = mapped_column(ForeignKey("oauth_clients.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    redirect_uri: Mapped[str | None] = mapped_column(Text)
+    """The `redirect_uri` the authorization request named (NULL when it named none); the token request
+    must repeat it."""
+    code_challenge: Mapped[str] = mapped_column(Text)
+    scope: Mapped[str] = mapped_column(Text)
+    resource: Mapped[str] = mapped_column(Text)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    grant_id: Mapped[int | None] = mapped_column(ForeignKey("oauth_grants.id", ondelete="SET NULL"))
+
+
+class OAuthGrant(Base):
+    """What a user allowed an app: its scopes on the resource (`{PUBLIC_URL}/mcp`). Revoking it ends every
+    token issued under it."""
+
+    __tablename__ = "oauth_grants"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    client_id: Mapped[int] = mapped_column(ForeignKey("oauth_clients.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    scope: Mapped[str] = mapped_column(Text)
+    resource: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = _created()
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    client: Mapped[OAuthClient] = relationship()
+    user: Mapped[User] = relationship()
+
+
+class OAuthToken(Base):
+    """An access (`coa_`, 1 hour) or refresh (`cor_`, 30 days) token of a grant, stored hashed. A refresh
+    token is rotated on every use: `replaced_by` is its successor's hash, and presenting it again revokes the
+    grant."""
+
+    __tablename__ = "oauth_tokens"
+
+    token_hash: Mapped[str] = mapped_column(Text, primary_key=True)
+    grant_id: Mapped[int] = mapped_column(ForeignKey("oauth_grants.id", ondelete="CASCADE"), index=True)
+    kind: Mapped[str] = mapped_column(_enum("oauth_token_kind", OAUTH_TOKEN_KINDS))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    replaced_by: Mapped[str | None] = mapped_column(Text)
+    scope: Mapped[str | None] = mapped_column(Text)
+    """An access token's scopes when a refresh asked for fewer than its grant's; NULL: the grant's."""
+    created_at: Mapped[datetime] = _created()
+
+    grant: Mapped[OAuthGrant] = relationship()
+
+    @property
+    def granted_scope(self) -> str:
+        return self.scope or self.grant.scope
+
+
+class ShareLink(Base):
+    """A read-only link for people without an account (docs/specs/09-share-links.md). Only the token's hash
+    is stored; `prefix` finds the row and names the link in lists."""
+
+    __tablename__ = "share_links"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    run_id: Mapped[int] = mapped_column(ForeignKey("runs.id", ondelete="CASCADE"), index=True)
+    """The run the target is or belongs to: a link goes with its run when the run is purged."""
+    token_hash: Mapped[str] = mapped_column(Text)
+    prefix: Mapped[str] = mapped_column(Text, unique=True)
+    target_type: Mapped[str] = mapped_column(_enum("share_target", SHARE_TARGETS))
+    target_id: Mapped[str] = mapped_column(Text)
+    """As for comments: the run slug, the sample id, `<sample id>:<branch key>` or, for a range,
+    `<sample id>:<branch key>:<from seq>-<to seq>`."""
+    created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    created_at: Mapped[datetime] = _created()
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    """NULL: never (only where the project's `sharing.max_days` is null)."""
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    include_comments: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
+    include_files: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
+    views: Mapped[int] = mapped_column(Integer, server_default=text("0"))
+    last_viewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    note: Mapped[str | None] = mapped_column(Text)
+    """For the project's members; visitors never see it."""
+
+    project: Mapped[Project] = relationship()
+    run: Mapped[Run] = relationship()
+    creator: Mapped[User | None] = relationship()
+
+
+class CheckRun(Base):
+    """The `cosmos` check run the GitHub App keeps on a CI run's commit (`cosmos.github_app.checks`)."""
+
+    __tablename__ = "check_runs"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    run_id: Mapped[int] = mapped_column(ForeignKey("runs.id", ondelete="CASCADE"), unique=True)
+    repo: Mapped[str] = mapped_column(Text)
+    """The repository's full name when the check run was created."""
+    head_sha: Mapped[str] = mapped_column(Text)
+    github_check_id: Mapped[int] = mapped_column(BigInteger, index=True)
+    status: Mapped[str] = mapped_column(Text)
+    """`in_progress` or `completed`."""
+    conclusion: Mapped[str | None] = mapped_column(Text)
+    updated_at: Mapped[datetime] = _created()
+
+
+class GitHubDelivery(Base):
+    """A GitHub App webhook delivery: kept to drop redelivered ones (the newest 10,000) and handled by the
+    worker's `github_event` jobs."""
+
+    __tablename__ = "github_deliveries"
+    __table_args__ = (
+        Index("ix_github_deliveries_pending", "seq", postgresql_where=text("processed_at IS NULL")),
+    )
+
+    id: Mapped[str] = mapped_column(Text, primary_key=True)
+    """`X-GitHub-Delivery`."""
+    seq: Mapped[int] = mapped_column(BigInteger, Identity(always=True), unique=True)
+    event: Mapped[str] = mapped_column(Text)
+    action: Mapped[str | None] = mapped_column(Text)
+    payload: Mapped[dict[str, Any]] = mapped_column(server_default=text("'{}'::jsonb"))
+    received_at: Mapped[datetime] = _created()
+    processed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    error: Mapped[str | None] = mapped_column(Text)
 
 
 class Job(Base):
@@ -461,9 +840,159 @@ class Job(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     kind: Mapped[str] = mapped_column(Text)
     run_id: Mapped[int | None] = mapped_column(ForeignKey("runs.id", ondelete="CASCADE"), index=True)
+    mention_id: Mapped[int | None] = mapped_column(ForeignKey("mentions.id", ondelete="CASCADE"), index=True)
+    """The mention an agent job (`agent_reply`, `agent_webhook`) is about."""
     status: Mapped[str] = mapped_column(_enum("job_status", JOB_STATUSES), server_default="queued")
     attempts: Mapped[int] = mapped_column(Integer, server_default=text("0"))
     error: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = _created()
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    run_after: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    """A queued retry is not claimed before then (`cosmos.jobs.fail`); null: at once."""
+
+
+class Feedback(Base):
+    """A bug report, idea or question sent from the feedback button (docs/specs/07-feedback.md)."""
+
+    __tablename__ = "feedback"
+    __table_args__ = (Index("ix_feedback_user_id_created_at", "user_id", "created_at"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int | None] = mapped_column(ForeignKey("projects.id", ondelete="SET NULL"), index=True)
+    """The project the reporter was looking at, when they can open it."""
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    kind: Mapped[str] = mapped_column(_enum("feedback_kind", FEEDBACK_KINDS))
+    body: Mapped[str] = mapped_column(Text)
+    context: Mapped[dict[str, Any]] = mapped_column(server_default=text("'{}'::jsonb"))
+    """The page details the reporter chose to send (`cosmos.feedback.FeedbackContext`)."""
+    screenshot_sha256: Mapped[str | None] = mapped_column(ForeignKey("blobs.sha256"))
+    status: Mapped[str] = mapped_column(_enum("feedback_status", FEEDBACK_STATUSES), server_default="new")
+    admin_note: Mapped[str | None] = mapped_column(Text)
+    """Site admins' own note; the reporter never sees it."""
+    github_issue_url: Mapped[str | None] = mapped_column(Text)
+    reporter_unread: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
+    """The status changed since the reporter last looked at their reports."""
+    created_at: Mapped[datetime] = _created()
+    updated_at: Mapped[datetime] = _created()
+
+    user: Mapped[User] = relationship()
+    project: Mapped[Project | None] = relationship()
+
+
+class SiteSecret(Base):
+    """A value the server keeps for itself, encrypted with COSMOS_SECRET_KEY (`cosmos.site_secrets`): the
+    GitHub App the first-run setup registered, the setup's own state and the operator's contact address.
+    An environment variable of the same name wins over a stored value."""
+
+    __tablename__ = "site_secrets"
+
+    name: Mapped[str] = mapped_column(Text, primary_key=True)
+    value_enc: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = _created()
+
+
+class ProjectTag(Base):
+    """A tag of the project's highlight vocabulary (`auditor-leak`, `realism-break`, ...), with its colour."""
+
+    __tablename__ = "project_tags"
+
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), primary_key=True)
+    tag: Mapped[str] = mapped_column(Text, primary_key=True)
+    color: Mapped[str] = mapped_column(Text, server_default="gray")
+    description: Mapped[str] = mapped_column(Text, server_default="")
+
+
+class Highlight(Base):
+    """A quote from a transcript saved with tags and a note: the raw material of a write-up
+    (docs/specs/08-researcher-ux.md "Highlights board").
+
+    It points at messages `seq_from` to `seq_to` of a branch; `quote_start`/`quote_end` locate the quote in
+    the content of `seq_from` when it was found there verbatim. A person's highlight is confirmed by its
+    author at once; one proposed by an agent or an MCP client (`author_agent_id`, `via`) waits for a person
+    to confirm it (`confirmed_by` NULL until then).
+    """
+
+    __tablename__ = "highlights"
+    __table_args__ = (
+        Index("ix_highlights_sample_id_branch_key", "sample_id", "branch_key"),
+        Index("ix_highlights_tags", "tags", postgresql_using="gin"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    run_id: Mapped[int] = mapped_column(ForeignKey("runs.id", ondelete="CASCADE"), index=True)
+    sample_id: Mapped[int] = mapped_column(ForeignKey("samples.id", ondelete="CASCADE"))
+    branch_key: Mapped[str] = mapped_column(Text)
+    seq_from: Mapped[int] = mapped_column(Integer)
+    seq_to: Mapped[int] = mapped_column(Integer)
+    message_kind: Mapped[str] = mapped_column(_enum("message_kind", MESSAGE_KINDS), server_default="chat")
+    """The view `seq_from` is in, so a link opens the right one (also once the run's messages are compacted)."""
+    agent: Mapped[str | None] = mapped_column(Text)
+    """Whose own conversation `seq_from` is in (`message_kind` agent)."""
+    quote: Mapped[str] = mapped_column(Text, server_default="")
+    quote_start: Mapped[int | None] = mapped_column(Integer)
+    quote_end: Mapped[int | None] = mapped_column(Integer)
+    tags: Mapped[list[str]] = mapped_column(ARRAY(Text), server_default=text("'{}'::text[]"))
+    note: Mapped[str] = mapped_column(Text, server_default="")
+    author_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    author_agent_id: Mapped[int | None] = mapped_column(ForeignKey("agents.id", ondelete="SET NULL"))
+    """The agent that proposed it (docs/specs/05-agents.md)."""
+    via: Mapped[str | None] = mapped_column(Text)
+    """The MCP client or agent runner it came through, when not the web app."""
+    confirmed_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    created_at: Mapped[datetime] = _created()
+    updated_at: Mapped[datetime] = _created()
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    author: Mapped[User | None] = relationship(foreign_keys=[author_id])
+    confirmer: Mapped[User | None] = relationship(foreign_keys=[confirmed_by])
+
+
+class Notification(Base):
+    """Something a user should know about: a mention, a reply, their run is ready, ... (see `cosmos.notifications`)."""
+
+    __tablename__ = "notifications"
+    __table_args__ = (Index("ix_notifications_user_id_created_at", "user_id", "created_at"),)
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    project_id: Mapped[int | None] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    """NULL for notifications that belong to no project (a feedback report's status)."""
+    kind: Mapped[str] = mapped_column(_enum("notification_kind", NOTIFICATION_KINDS))
+    payload: Mapped[dict[str, Any]] = mapped_column(server_default=text("'{}'::jsonb"))
+    url: Mapped[str] = mapped_column(Text, server_default="")
+    """Path in the web app (`/samples/12?branch=branch-0#msg-3`)."""
+    created_at: Mapped[datetime] = _created()
+    read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    emailed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class NotificationPref(Base):
+    """A user's choice for one kind on one channel; without a row the default applies
+    (`cosmos.notifications.DEFAULT_PREFS`)."""
+
+    __tablename__ = "notification_prefs"
+
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    kind: Mapped[str] = mapped_column(_enum("notification_kind", NOTIFICATION_KINDS), primary_key=True)
+    channel: Mapped[str] = mapped_column(
+        _enum("notification_channel", NOTIFICATION_CHANNELS), primary_key=True
+    )
+    enabled: Mapped[bool] = mapped_column(Boolean)
+
+
+class SavedSearch(Base):
+    """A user's search in a project, run again by the worker on each new run when `notify` is set."""
+
+    __tablename__ = "saved_searches"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(Text)
+    query: Mapped[dict[str, Any]] = mapped_column(server_default=text("'{}'::jsonb"))
+    notify: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
+    last_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    """When the worker last ran it against a new run."""
+    created_at: Mapped[datetime] = _created()

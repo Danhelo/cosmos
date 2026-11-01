@@ -11,7 +11,7 @@ import respx
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 
-from cosmos import auth
+from cosmos import MIN_CLI_VERSION, __version__, auth
 from cosmos.config import Settings
 from cosmos.models import ApiToken, ProjectInvite, ProjectMember, ProjectRepo, User, WebSession
 
@@ -96,6 +96,10 @@ def test_callback_with_repo_access_creates_session(repo_client: TestClient, db, 
         "projects": [{"slug": "default", "name": "default", "role": "uploader"}],
         "project_creation": "approval",
         "pending_requests": None,
+        "version": __version__,
+        "min_cli": MIN_CLI_VERSION,
+        "feedback_updates": 0,
+        "new_feedback": None,
     }
     user = db.scalar(select(User).where(User.login == "octo"))
     assert user.gh_token_enc and "gho_secret_token" not in user.gh_token_enc
@@ -103,6 +107,32 @@ def test_callback_with_repo_access_creates_session(repo_client: TestClient, db, 
     assert user.access_checked_at is not None
     member = db.get(ProjectMember, (1, user.id))
     assert member.source == "repo" and member.role == "uploader" and member.checked_at is not None
+
+
+def test_callback_keeps_the_public_github_email_for_notifications(repo_client: TestClient, db):
+    """A login stores the account's public email (where notification emails go) while the user has none;
+    once they set or clear an address themselves, logins leave it alone."""
+
+    def login(email: str) -> User:
+        state = start_login(repo_client)
+        with respx.mock() as router:
+            mock_github(router)
+            router.get(f"{API}/user").respond(json={"login": "octo", "id": 42, "name": None, "email": email})
+            response = repo_client.get(
+                "/auth/callback", params={"code": "c", "state": state}, follow_redirects=False
+            )
+        assert response.status_code == 302, response.text
+        return db.scalar(select(User).where(User.login == "octo").execution_options(populate_existing=True))
+
+    assert login("octo@example.org").email == "octo@example.org"
+    assert login("new@example.org").email == "octo@example.org"
+    # cleared on the settings page: no email any more, whatever GitHub says at the next login
+    cleared = repo_client.put("/api/notifications/prefs", json={"email": ""})
+    assert cleared.status_code == 200 and cleared.json()["email"] is None
+    user = login("octo@example.org")
+    assert user.email is None and user.email_chosen
+    repo_client.put("/api/notifications/prefs", json={"email": "chosen@example.org"})
+    assert login("new@example.org").email == "chosen@example.org"
 
 
 def test_callback_without_any_project_is_refused_when_only_admins_create_projects(make_app, admin_mode, db):
@@ -145,10 +175,11 @@ def test_callback_without_any_project_lands_on_the_request_form(repo_client: Tes
 
 def test_callback_rejects_bad_state(repo_client: TestClient):
     start_login(repo_client)
-    response = repo_client.get(
-        "/auth/callback", params={"code": "c", "state": "forged"}, follow_redirects=False
-    )
-    assert response.status_code == 400
+    for state in ("forged", "f\u00f6rged"):  # non-ASCII is a 400 too, not a 500
+        response = repo_client.get(
+            "/auth/callback", params={"code": "c", "state": state}, follow_redirects=False
+        )
+        assert response.status_code == 400
 
 
 def test_allowed_and_admin_logins_need_no_repo_access(make_app, admin_mode: Settings):
@@ -356,7 +387,7 @@ def test_validation_errors_have_string_detail(uploader_client: TestClient):
 
 def test_healthz_and_security_headers(client: TestClient):
     response = client.get("/healthz")
-    assert response.json() == {"ok": True}
+    assert response.json() == {"ok": True, "version": __version__, "min_cli": MIN_CLI_VERSION}
     assert response.headers["x-frame-options"] == "DENY"
     assert response.headers["referrer-policy"] == "same-origin"
     assert "frame-ancestors 'none'" in response.headers["content-security-policy"]
@@ -381,7 +412,7 @@ def test_spa_served_with_fallback(make_app, settings: Settings, tmp_path):
         assert missing.status_code == 404 and missing.json() == {"detail": "Not Found"}
         assert client.get("/auth/nope").status_code == 404
         assert client.get("/api/me").status_code == 401
-        assert client.get("/healthz").json() == {"ok": True}
+        assert client.get("/healthz").json()["ok"] is True
 
 
 def test_spa_index_has_no_inline_scripts():
@@ -592,7 +623,8 @@ def test_cross_origin_cookie_writes_are_refused(admin_client: TestClient, make_t
     )
 
 
-def test_signed_out_page_and_html_login_fallback(make_app, settings):
+def test_signed_out_page_and_html_login_fallback(make_app, settings, make_user):
+    make_user("root", "site_admin")  # set up already: without one, browsers go to /setup instead
     custom = settings.model_copy(update={"github_client_id": ""})
     with TestClient(make_app(custom)) as client:
         page = client.get("/auth/signed-out")

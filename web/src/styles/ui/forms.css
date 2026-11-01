@@ -1,0 +1,233 @@
+/* Fields, checks, filter rows and form layouts. The controls' own look (a 3:1 --border-field, radius 6, the
+   focus ring) is in base.css; the kit's Field (components/ui/Field.tsx) stacks a label (12/500), the control,
+   a hint (12 muted) and an error (12 danger with an icon). */
+@layer ui {
+.filters,
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-8) var(--s-12);
+  margin-bottom: var(--s-12);
+}
+.toolbar {
+  padding: var(--s-8) var(--s-12);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-6);
+}
+.filter-small {
+  width: 120px;
+}
+@media (max-width: 720px) {
+  .filter-small {
+    width: calc(50% - var(--s-6));
+  }
+}
+.check {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-6);
+  font-size: var(--text-13);
+  line-height: var(--lh-13);
+  cursor: pointer;
+  white-space: nowrap;
+}
+/* a disabled box's label is muted with it */
+.check:has(> input:disabled) {
+  color: var(--fg-muted);
+  cursor: not-allowed;
+}
+@media (hover: none) {
+  .check {
+    min-height: var(--h-touch-sm);
+  }
+}
+
+/* the old inline field: a muted label beside its control (filter rows) */
+.field {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-6);
+}
+.field-label {
+  font-size: var(--text-12);
+  line-height: var(--lh-12);
+  color: var(--fg-muted);
+}
+
+/* the kit's Field: label, control, hint, error, one under the other */
+.ui-field {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--s-4);
+  min-width: 0;
+}
+.ui-field > .field-label {
+  color: var(--fg);
+  font-weight: 500;
+}
+.ui-field > input:not([type="checkbox"], [type="radio"]),
+.ui-field > select,
+.ui-field > textarea {
+  width: 100%;
+}
+.ui-field > .field-help,
+.ui-field > .field-error {
+  margin: 0;
+}
+/* stacked fields in a form or a dialog keep 16 apart */
+.ui-field + .ui-field {
+  margin-top: var(--s-16);
+}
+
+/* control sizes (Input and Select size="sm" | "lg"; md is the default 30) */
+input.control-sm,
+select.control-sm {
+  min-height: var(--h-sm);
+  padding-top: 0;
+  padding-bottom: 0;
+  font-size: var(--text-12);
+}
+input.control-lg,
+select.control-lg {
+  min-height: var(--h-lg);
+  font-size: var(--text-14);
+}
+.field-help {
+  font-size: var(--text-12);
+  line-height: var(--lh-12);
+  color: var(--fg-muted);
+}
+.field-error {
+  display: flex;
+  align-items: center;
+  gap: var(--s-4);
+  font-size: var(--text-12);
+  line-height: var(--lh-12);
+  color: var(--danger-fg);
+}
+.field-error .icon {
+  flex: none;
+}
+.ok-text {
+  margin: var(--s-6) 0;
+  color: var(--ok-fg);
+}
+input[aria-invalid="true"],
+select[aria-invalid="true"],
+textarea[aria-invalid="true"] {
+  border-color: var(--danger-solid);
+}
+
+/* form layouts */
+.form-panel fieldset,
+.request-decision fieldset,
+.setup-step fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--s-12) var(--s-16);
+}
+@media (max-width: 720px) {
+  .form-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.form-row {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-4);
+  min-width: 0;
+}
+.form-row-wide {
+  grid-column: 1 / -1;
+}
+.form-label {
+  font-size: var(--text-12);
+  line-height: var(--lh-12);
+  font-weight: 500;
+  color: var(--fg);
+}
+.form-row input,
+.form-row select {
+  width: 100%;
+}
+.form-static {
+  padding: var(--s-6) 0;
+  color: var(--fg-2);
+}
+.form-intro {
+  margin: 0 0 var(--s-16);
+}
+.form-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--s-8) var(--s-12);
+  margin-top: var(--s-16);
+}
+.form-actions .error-text,
+.form-actions .ok-text {
+  margin: 0;
+}
+fieldset:disabled input,
+fieldset:disabled select,
+fieldset:disabled textarea {
+  background: var(--surface-2);
+  border-color: var(--border-strong);
+  color: var(--fg-muted);
+}
+/* a section of a form: 16/600 with a hairline and 24 above it */
+.form-section-title {
+  margin: var(--s-24) 0 var(--s-12);
+  padding-top: var(--s-16);
+  border-top: 1px solid var(--border);
+  font-size: var(--text-16);
+  line-height: var(--lh-16);
+  font-weight: 600;
+}
+.form-section-title:first-child {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+
+/* a fixed prefix glued to its input */
+.input-prefix {
+  display: flex;
+  align-items: stretch;
+  min-width: 0;
+}
+.input-prefix-text {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 var(--s-8);
+  background: var(--surface-2);
+  border: 1px solid var(--border-field);
+  border-right: 0;
+  border-radius: var(--r-6) 0 0 var(--r-6);
+  color: var(--fg-muted);
+  font-size: var(--text-13);
+}
+.input-prefix input {
+  flex: 1;
+  border-radius: 0 var(--r-6) var(--r-6) 0;
+}
+.inline-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-8);
+  margin-top: var(--s-12);
+}
+.form-panel .inline-form {
+  margin-top: 0;
+}
+}

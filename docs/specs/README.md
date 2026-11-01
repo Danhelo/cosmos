@@ -1,9 +1,9 @@
 # cosmos v2 specs
 
 Proposed with Daniel on 2026-10-29 (brainstorm doc "cosmos: next features brainstorm"). Built so far: 01 and
-03 (wave 1); the others are proposed. Each file is one feature, written so it can be built as its own pull
-request by one agent or person, against `docs/SPEC.md` (the v1 contract) and `docs/design.md` (the agreed
-design). When a spec lands, its contract moves into SPEC.md in the same PR, as AGENTS.md requires.
+03 (wave 1), 02, 04, 06, 07, 09 and 10 (wave 2), and 08 (wave 3, as 08a and 08b); 05 is not merged yet. Each
+file is one feature, written so it can be built as its own pull request by one agent or person, against
+`docs/SPEC.md` (the v1 contract) and `docs/design.md` (the agreed design). When a spec lands, its contract moves into SPEC.md in the same PR, as AGENTS.md requires.
 
 ## Why v2
 
@@ -84,9 +84,18 @@ renumber its migration (and `down_revision`) before merging.
 | `0009_health` | 06 |
 | `0010_feedback` | 07 |
 | `0011_share_links` | 09 |
-| `0012_agents` | 05 |
-| `0013_researcher_ux` | 08 |
-| `0014_site_secrets` | 10 |
+| `0012_site_secrets` | 10 |
+| `0013_researcher_ux` | 08b |
+| `0014_comment_ranges` | 08a |
+| `0015_job_retry_after` | cross-feature fixes (02, 06, 08) |
+| `0016_agents` | 05 |
+
+These are the final numbers. Each revision's `down_revision` is the one above it: `0005` to `0016` are
+merged, one unbroken chain (`0007_github_app` revises `0006`, `0008_oauth_mcp` revises `0007`,
+`0013_researcher_ux` revises `0012`, `0014_comment_ranges` revises `0013`, `0015_job_retry_after` revises
+`0014` and `0016_agents` revises `0015`). Spec 10 was renumbered from `0014` and 08a from `0015` when they
+merged; `0015` went to the retry delay of jobs that the cross-feature review added, and 05 was renumbered to
+`0016` when it merged (its branch used `0012`).
 
 ## Rules for whoever builds these
 

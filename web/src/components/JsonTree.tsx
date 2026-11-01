@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { jsonChildren, jsonSummary } from "../lib/panels";
+import { DisclosureIcon } from "./ui";
 
 const PAGE = 100;
 
@@ -21,6 +22,7 @@ export function JsonTree({ value, label, depth = 0, open = depth < 1 }: { value:
   return (
     <details className="json-node" open={open}>
       <summary>
+        <DisclosureIcon />
         {label !== undefined ? <span className="json-key">{label}</span> : null} <span className="muted">{jsonSummary(value)}</span>
       </summary>
       <div className="json-children">
