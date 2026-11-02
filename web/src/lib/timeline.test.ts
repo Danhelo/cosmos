@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { AuditorTurn, Intervention, TimelineEventNode, TimelineSpanNode } from "../api";
-import { barOf, eventCounts, eventKind, eventLabel, eventLine, firstMoment, flatLane, foldQuietWakes, laneTitle, offsetLabel, opCounts, RecordIndex, timeRange, wakeFacts } from "./timeline";
+import agentsFixture from "./fixtures/agents-timelines.json";
+import { activationStatus, agentLanes, barOf, durationLabel, eventCounts, eventKind, eventLabel, eventLine, firstMoment, flatLane, foldQuietWakes, isAgentTimeline, labelledTicks, laneBranches, laneStops, moveStop, laneTitle, markIsProblem, markLine, offsetLabel, opCounts, postAddress, RecordIndex, timeRange, wakeFacts } from "./timeline";
 
 const ev = (extra: Partial<TimelineEventNode>): TimelineEventNode => ({ type: "event", event: "info", uuid: null, at: null, ...extra });
 const span = (start: string | null, end: string | null, items: TimelineSpanNode["items"] = []): TimelineSpanNode => ({
@@ -200,5 +201,123 @@ describe("laneTitle", () => {
   it("keeps a name that does not start with the id whole", () => {
     expect(laneTitle({ id: "s1", name: "react-1" })).toEqual({ id: "react-1", note: null });
     expect(laneTitle({ id: "branch-1", name: "branch-10" })).toEqual({ id: "branch-10", note: null });
+  });
+});
+
+// Orbit's agents timeline as the parser builds it (scripts/make_web_fixtures.py): `plain` is a baseline
+// release_pressure sample of tests/fixtures/schedule, `rollback` the release_team l1 sample of tests/fixtures/rollback.
+
+const plainRoot = agentsFixture.plain.timeline.root as unknown as TimelineSpanNode;
+const rollRoot = agentsFixture.rollback.timeline.root as unknown as TimelineSpanNode;
+
+describe("agent lanes", () => {
+  it("knows an agents timeline from the others", () => {
+    expect(isAgentTimeline(plainRoot)).toBe(true);
+    expect(isAgentTimeline(span(null, null, [span(null, null)]))).toBe(false);
+  });
+
+  it("lays a plain sample out as one lane per agent in roster order", () => {
+    const layout = agentLanes(plainRoot, null);
+    expect(layout.lanes.map((l) => l.agent)).toEqual(agentsFixture.plain.agents);
+    expect(layout.lanes.map((l) => l.activations.length)).toEqual([3, 4, 1]);
+    expect(layout.turns.map((t) => t.node.turn)).toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
+    expect(layout.marks.map((m) => m.node.record)).toEqual(["orbit.start", "orbit.complete"]);
+    expect(layout.range).not.toBeNull();
+    const bars = layout.lanes.flatMap((l) => l.activations);
+    // every bar on the axis, in order along it, never past its end
+    for (const bar of bars) {
+      expect(bar.status).toBe("completed");
+      expect(bar.left).toBeGreaterThanOrEqual(0);
+      expect(bar.left! + bar.width!).toBeLessThanOrEqual(100.0001);
+    }
+    const lefts = bars.map((b) => b.left!).sort((a, b) => a - b);
+    expect(lefts[0]).toBeLessThan(lefts[lefts.length - 1]!);
+    // the posts sit inside the activation that sent them, by their sender
+    expect(layout.posts).toBe(7);
+    for (const lane of layout.lanes) {
+      for (const bar of lane.activations) {
+        for (const post of bar.posts) {
+          expect(post.node.agent).toBe(lane.agent);
+          expect(post.x!).toBeGreaterThanOrEqual(bar.left!);
+          expect(post.x!).toBeLessThanOrEqual(bar.left! + bar.width! + 0.0001);
+        }
+      }
+    }
+  });
+
+  it("shows one branch at a time on an audited sample", () => {
+    expect(laneBranches(rollRoot)).toEqual(["branch-0", "branch-1"]);
+    const b0 = agentLanes(rollRoot, "branch-0");
+    const b1 = agentLanes(rollRoot, "branch-1");
+    const statuses = (l: typeof b0) => l.lanes.flatMap((lane) => lane.activations.map((a) => `${lane.agent}:${a.status}`));
+    expect(statuses(b0)).toContain("reviewer:failed");
+    expect(statuses(b1).every((s) => s.endsWith(":completed"))).toBe(true);
+    expect(b0.marks.filter((m) => markIsProblem(m.node)).map((m) => m.node.status)).toEqual(["failed"]);
+    expect(b1.marks.some((m) => m.node.record === "orbit.complete")).toBe(true);
+    // each branch has its own axis
+    expect(b0.range![1]).toBeLessThan(b1.range![1]);
+    expect(agentLanes(rollRoot, null).lanes.flatMap((l) => l.activations).length).toBe(
+      b0.lanes.flatMap((l) => l.activations).length + b1.lanes.flatMap((l) => l.activations).length,
+    );
+  });
+
+  it("runs an unfinished activation to the end of the axis", () => {
+    const root = span("2026-10-20T13:00:00Z", "2026-10-20T13:00:10Z", [
+      { ...span("2026-10-20T13:00:00Z", "2026-10-20T13:00:10Z", [
+        { ...span("2026-10-20T13:00:00Z", "2026-10-20T13:00:02Z"), span_type: "orbit.activation", status: "completed" },
+        { ...span("2026-10-20T13:00:05Z", null), span_type: "orbit.activation", status: null },
+      ]), id: "agent:pm", name: "pm", span_type: "orbit.agent" },
+      ev({ at: "2026-10-20T13:00:10Z", record: "orbit.turn", turn: 0 }),
+    ]);
+    const [lane] = agentLanes(root, null).lanes;
+    expect(lane!.activations.map((a) => [a.status, a.left, a.width])).toEqual([
+      ["completed", 0, 20],
+      ["unfinished", 50, 50],
+    ]);
+  });
+
+  it("walks each lane's bars and posts in time order, and moves between lanes by time", () => {
+    const plain = agentLanes(plainRoot, null);
+    const rows = plain.lanes.map(laneStops);
+    expect(rows.map((r) => r.length)).toEqual(plain.lanes.map((l) => l.activations.length + l.activations.reduce((n, a) => n + a.posts.length, 0) + l.posts.length));
+    for (const row of rows) {
+      const times = row.map((s) => s.at!);
+      expect(times).toEqual([...times].sort((a, b) => a - b));
+      expect(new Set(row.map((s) => s.key)).size).toBe(row.length);
+      // each post comes after the bar that sent it
+      row.forEach((s, i) => {
+        if (s.post && s.post.node.type === "event") {
+          const owner = row.findIndex((b) => b.bar?.posts.includes(s.post!));
+          if (owner >= 0) expect(owner).toBeLessThan(i);
+        }
+      });
+    }
+    const first = rows[0]![0]!.key;
+    expect(moveStop(rows, first, "ArrowLeft")).toBe(first);
+    expect(moveStop(rows, first, "ArrowRight")).toBe(rows[0]![1]!.key);
+    expect(moveStop(rows, first, "End")).toBe(rows[0]!.at(-1)!.key);
+    expect(moveStop(rows, rows[0]!.at(-1)!.key, "Home")).toBe(first);
+    expect(moveStop(rows, first, "ArrowUp")).toBe(first); // no lane above
+    expect(moveStop(rows, first, "Tab")).toBeNull();
+    // down: the stop on the next lane nearest in time
+    const down = moveStop(rows, first, "ArrowDown")!;
+    const at = rows[0]![0]!.at!;
+    const nearest = Math.min(...rows[1]!.map((s) => Math.abs(s.at! - at)));
+    expect(Math.abs(rows[1]!.find((s) => s.key === down)!.at! - at)).toBe(nearest);
+    // an empty lane is skipped
+    expect(moveStop([rows[0]!, [], rows[1]!], first, "ArrowDown")).toBe(down);
+  });
+
+  it("names statuses, durations, marks and posts", () => {
+    expect(["completed", "failed", "cancelled", "skipped", null, "weird"].map((status) => activationStatus({ status }))).toEqual(["completed", "failed", "cancelled", "skipped", "unfinished", "other"]);
+    expect(durationLabel(0, 420)).toBe("0.42 s");
+    expect(durationLabel(0, 12_340)).toBe("12.3 s");
+    expect(durationLabel(0, 185_000)).toBe("3 min 05 s");
+    expect(durationLabel(null, 1)).toBeNull();
+    expect(markLine(ev({ record: "orbit.complete", turns: 8, seconds: 0.4, halt_reason: "schedule_exhausted" }))).toEqual({ text: "experiment complete · 8 turns · 0.4 s", code: "schedule_exhausted" });
+    expect(markLine(ev({ record: "orbit.step", status: "failed", step: "step-6" }))).toEqual({ text: "step failed", code: "step-6" });
+    expect(postAddress(ev({ channel: "town", recipients: ["bob", "carol"] }))).toBe("on town to bob, carol");
+    expect([...labelledTicks(30, 12)].sort((a, b) => a - b)).toEqual([0, 3, 6, 9, 12, 15, 18, 21, 24, 27, 29]);
+    expect([...labelledTicks(5)]).toEqual([0, 1, 2, 3, 4]);
   });
 });

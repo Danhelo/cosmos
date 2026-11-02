@@ -5,7 +5,14 @@
 `rollback-l1.json` is the `release_team / l1` sample of `tests/fixtures/rollback` as the API would send it:
 the roster's names, and for each branch its channel posts (`Message`) and its interventions, replayed ones
 included (`Intervention`). `web/src/lib/exposure.test.ts` reads it. Ids are numbered in order, since the
-API's come from the database. `tests/test_web_fixtures.py` fails when the file is not what this writes.
+API's come from the database.
+
+`agents-timelines.json` holds Orbit's `agents` timeline (`GET /api/samples/{id}/timelines`) of two samples,
+with their roster and branches: `plain`, the `release_pressure / baseline` sample of `tests/fixtures/schedule`,
+and `rollback`, the `release_team / l1` sample of `tests/fixtures/rollback` (two branches, a failed
+activation). `web/src/lib/timeline.test.ts` reads it.
+
+`tests/test_web_fixtures.py` fails when a file is not what this writes.
 """
 
 from __future__ import annotations
@@ -82,11 +89,29 @@ def sample_json(sample: ParsedSample) -> dict[str, Any]:
     }
 
 
+def agents_json(sample: ParsedSample, fixture: str) -> dict[str, Any]:
+    return {
+        "source": f"tests/fixtures/{fixture}: {sample.scenario} / {sample.condition} / epoch {sample.epoch}",
+        "agents": [agent["name"] for agent in sample.agents],
+        "branches": [{"key": b.key, "status": b.status} for b in sample.branches],
+        "timeline": next(t for t in sample.timelines if t["name"] == "agents"),
+    }
+
+
 def fixtures() -> dict[str, str]:
     """File name -> contents."""
     run = parse_run_dir(ROOT / "tests" / "fixtures" / "rollback")
     l1 = next(s for s in run.samples if s.condition == "l1")
-    return {"rollback-l1.json": json.dumps(sample_json(l1), indent=2, ensure_ascii=False) + "\n"}
+    plain = next(
+        s
+        for s in parse_run_dir(ROOT / "tests" / "fixtures" / "schedule").samples
+        if s.condition == "baseline"
+    )
+    agents = {"plain": agents_json(plain, "schedule"), "rollback": agents_json(l1, "rollback")}
+    return {
+        "rollback-l1.json": json.dumps(sample_json(l1), indent=2, ensure_ascii=False) + "\n",
+        "agents-timelines.json": json.dumps(agents, indent=1, ensure_ascii=False) + "\n",
+    }
 
 
 def main() -> None:

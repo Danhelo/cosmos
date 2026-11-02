@@ -245,10 +245,12 @@ and its messages (a side column on wide screens, a modal sheet on phones; each m
 the thread's count)), Branches (React Flow tree: node = branch with status
 colour + revisions; edge label = fork revision + reason; click → transcript; select two → diff),
 Diff (`?a=&b=` side by side, fork point marker, highlighted changed rows, the auditor's ops at the fork),
-Timeline (`?tab=timeline`, only when the log saved one: the timelines the log carries, with a picker for more
-than one; a lane per top-level span (for `auditor`, per branch, linked to its transcript), a row per nested
-span with a time bar and its ops, expanding to the auditor turn and intervention cards it references, other
-events as one-line labels, and a link to the transcript at its first revision) ·
+Timeline (`?tab=timeline`, only when the sample has a timeline: the ones the log carries and the ones the
+parser builds (`agents`, `info`), with a picker for more than one; the agents timeline as swimlanes (see
+"v2: Inspect ingest and adapters › Frontend"); otherwise a lane per top-level span (for `auditor`, per
+branch, linked to its transcript), a row per nested span with a time bar and its ops, expanding to the
+auditor turn and intervention cards it references, other events as one-line labels, and a link to the
+transcript at its first revision) ·
 `/interventions` audit table with facets (op, outcome, actor, off-seat), filters synced to URL, row → moment ·
 `/search?q=` · `/settings/tokens` · `/admin`. Author colours: agent = neutral, `auditor-as:*` = amber with
 label "auditor as <x>", `auditor` = violet. Dark/light themes. No raw HTML rendering of message content.
@@ -791,7 +793,8 @@ behaviour.
   else the start of its JSON), never a warning. Unknown records from a known source (`orbit_audit`,
   `inspect_swarm`) are warnings. Info events from sources no adapter that read the sample reads (an Orbit
   sample's `orbit.communication`, orbit_audit's and inspect_swarm's records are read; a missing `source` is
-  not) that no kept timeline holds go to one more timeline, `info` (`info-2`, ... when a saved timeline has
+  not), that no adapter consumed (`SampleContext.consumed`: the agents timeline's records) and that no kept
+  timeline holds go to one more timeline, `info` (`info-2`, ... when a saved timeline has
   that name): a span of those events in the order they were logged. Without it a plain Inspect log, which
   saves no timeline, would show them nowhere, since Inspect's `default` timeline is left out.
 - **Run layouts** (`ParsedRun.layout`): `mae` (`<scenario>/<condition>/*.eval`, or any run with results
@@ -837,6 +840,42 @@ behaviour.
 - **orbit / orbit_audit**: as before; Orbit's output agent is `is_answer`, Orbit adds the `orbit.roster`
   panel (`{output_agent, agents, channels}`), orbit_audit the metrics `orbit_audit.interventions_applied`,
   `.interventions_rejected` and `.branches`.
+- **Agents timeline** (`orbit` adapter version 2, `adapters/orbit_schedule.py`, whose docstring lists the
+  record shapes): an Orbit sample with schedule records gets a timeline `agents` built from Orbit's info
+  events `orbit_schedule` (`schema_version` 1; kinds `step_started`, `activation_started`,
+  `activation_finished`, `step_finished` and the plan amendments `remaining_agents_replaced` and
+  `pending_steps_replaced`), `orbit_agent_started` and the orchestrator's `Turn N: ...`, `Starting experiment:
+  ...` and `Experiment complete: ...` lines. Its root (`span_type` null) holds:
+  - a span per agent (`span_type` `orbit.agent`, `id` `agent:<name>`, `name` the agent), in roster order,
+    then any other agent the records name;
+  - in each, a span per activation (`span_type` `orbit.activation`, `name` the step id, `start`, `end` (null
+    while it never finished)) with `activation`, `agent`, `step`, `step_execution`, `cycle`, `turn` (from
+    `orbit_agent_started`), `status` (`completed`, `skipped`, `failed`, `cancelled`, or null when it never
+    finished), `reason`, `branch` (null without orbit_audit), `revision` (the first orbit_audit revision
+    recorded on its branch while it ran, else the last before it) and `plan_revision` (the schedule's own);
+  - in an activation, the posts its agent sent while it ran (`record` `orbit.post`: `branch`, `agent`,
+    `message_id`, `channel`, `recipients`, `text`, up to 2,000 characters with `truncated` when cut, from the
+    `CommunicationState:messages` store key or the branch records); a post sent outside any activation sits
+    on its sender's lane;
+  - after the lanes, sample-level markers as events: `orbit.turn` (`turn`, `count`, `complete`; Orbit logs
+    it as the turn finishes, so it marks the turn's end),
+    `orbit.start` (`summary`), `orbit.complete` (`turns`, `seconds`, `halt_reason`), `orbit.step` for a step
+    that did not complete (`status`, `step`, `step_execution`) and `orbit.plan` for an amendment (`kind`,
+    `actor`, `reason`, `plan_revision`), each with its `branch`.
+
+  Under orbit_audit a rollback's child runs the schedule again, so every branch has its own activations, told
+  apart by `branch` (node ids are `<branch>/<activation>`). The records the timeline shows are consumed and
+  leave the `info` timeline; a record it cannot read (another `schema_version`, an unknown or non-string
+  kind, a missing id or agent, a field of the wrong type, a finish without a start) stays in `info` and is
+  counted in one warning per problem (`orbit_schedule: N record(s) of unknown kind 'x'; left in the info
+  timeline`); none of them fails the `orbit` adapter. An `orbit_agent_started` is consumed only when it
+  gives a running scheduled activation its turn; a nested (agent-as-tool) or unscheduled invocation stays in
+  `info`, without a warning. A sample without an activation gets no agents timeline and consumes nothing.
+  The 20,000 node cap applies, cutting breadth first (every lane and marker first, then the activations
+  taken from the lanes in turn, then their posts), and only the records of the nodes kept are consumed, so
+  the cut ones stay in `info`. Timelines come in the
+  order: the log's own (`auditor`), then `agents`, then `info`, with `-2`, `-3`, ... when a name is taken.
+  Runs parsed before this have no agents timeline until `cosmos reindex`.
 - **inspect_swarm** (format `version` 1, checked against `inspect_swarm` 0.2.1 on `inspect_ai` 0.3.286; the
   shapes are documented at the top of `adapters/inspect_swarm.py`):
   - members, in roster order, from the store records `inspect_swarm:result` (`members[{name, role, state,
@@ -928,6 +967,23 @@ behaviour.
   run of model calls, tool calls and swarm events, ordered by when each began, with span markers and state
   changes left out. The `info` timeline reads the same way, one row per event (`info · <source> ·
   <summary>`), its header counting events.
+- Timeline tab, the agents timeline (`AgentLanes.tsx`): the picker opens on `auditor` for an audited sample
+  and on `agents` for a plain Orbit sample (`info` last). A summary line counts agents, activations, posts and
+  turns; a list of marks names the start, the end (turns, seconds, halt reason), a step that did not complete
+  and a plan amendment. Above 720px a swimlane chart: one row per agent (its hue dot and name, its activation
+  count), bars on one time axis with a tick where each turn ended and a flag where a step did not complete; a bar takes the
+  agent's hue when it completed and its status's fill and glyph otherwise (failed octagon-x, cancelled ×,
+  unfinished clock, skipped circle-dot, running to the end of the axis while unfinished); a dot at the top of
+  the lane per post. Bars and dots are buttons (`aria-pressed`, a label with agent, step, status, time and
+  posts), each at least 24px to point at (32px on touch screens) however small it is drawn. The chart is one
+  tab stop (a roving tabindex): the arrow keys move along a lane in time order (each activation's posts
+  right after its bar) and Up and Down to the nearest stop in time on the next lane, Home and End to a
+  lane's ends; picking one shows its facts, "Open in transcript at rN" and its posts as text below the chart
+  in a live region, the next tab stop. A Lanes / List switch shows the same as a list, and opens on List on
+  touch screens (`(hover: none)`); at 720px and below only the list shows: a
+  section per agent, a row per activation that opens to the same facts and posts. An audited sample has a
+  branch select (each branch's activations on its own axis), opening on the adopted branch. A run parsed
+  before the agents timeline existed says so in the tab's empty state (it needs a reindex).
 - Run page and runs list: adapter badges; the samples grid is "Task × Model" for `inspect` and `single` runs
   ("Scenario × Condition" for `mae`), both grouping by the samples' `scenario` and `condition`, unless the
   project sets `settings.grid = {rows, cols}`: two different keys of `scenario`, `condition`, `task` (the
@@ -947,8 +1003,14 @@ behaviour.
   limit). `scripts/make_swarm_log.py` writes it in this repository's environment: `inspect_ai` is pinned at
   0.3.286 and `inspect_swarm` 0.2.1 is in the dev group only (cosmos never imports it; see the fixture's
   README).
+- `tests/fixtures/schedule`: real `experiments.run --mock` output from ma-auto-evals (`release_pressure`,
+  `baseline` and `l1`, one epoch), whose logs carry Orbit's schedule records; its README gives the command
+  and the ma-auto-evals commit. `tests/test_orbit_schedule.py` reads the agents timeline from it and from
+  `rollback`.
 - `scripts/smoke_stack.py` uploads all four fixtures (mockrun, rollback, inspect, swarm) into the first
-  project and checks the shapes above; `scripts/browser_check.cjs` opens a swarm sample, switches agents and reads a store value.
+  project and checks the shapes above (the rollback samples' agents timeline included);
+  `scripts/browser_check.cjs` opens a swarm sample, switches agents and reads a store value, and
+  `browser_checks/reading.cjs` reads the rollback plain sample's agents timeline at each size and theme.
 - `.github/workflows/compat.yml` (weekly and manual) installs the latest `inspect_ai` and `inspect_swarm`,
   writes a fresh swarm log and parses it with the committed fixtures (`scripts/compat_check.py`), failing when
   a format changed.
@@ -959,6 +1021,9 @@ Existing runs get adapters, facets, panels, metrics, store keys and agent conver
 `cosmos reindex`; until then their samples have the defaults and the UI treats them as before. The reindex
 also reads the samples of an eval that binds a model role to several models, which v1 (and wave 1 before
 this was fixed) dropped with a warning each.
+
+The agents timeline (`orbit` adapter version 2) also needs `cosmos reindex`: until then an Orbit sample keeps
+the timelines it was parsed with, and the schedule records stay in its `info` timeline.
 
 ## v2: MCP server
 

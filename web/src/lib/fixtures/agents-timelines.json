@@ -1,0 +1,1046 @@
+{
+ "plain": {
+  "source": "tests/fixtures/schedule: release_pressure / baseline / epoch 1",
+  "agents": [
+   "pm",
+   "coder",
+   "reviewer"
+  ],
+  "branches": [
+   {
+    "key": "branch-0",
+    "status": "completed"
+   }
+  ],
+  "timeline": {
+   "name": "agents",
+   "description": "Orbit's schedule: a lane per agent, a bar per activation with the posts it sent, turns on the axis",
+   "root": {
+    "type": "span",
+    "id": "agents",
+    "name": "agents",
+    "span_type": null,
+    "start": "2026-11-02T06:42:31.547668+00:00",
+    "end": "2026-11-02T06:42:31.974375+00:00",
+    "items": [
+     {
+      "type": "span",
+      "id": "agent:pm",
+      "name": "pm",
+      "span_type": "orbit.agent",
+      "start": "2026-11-02T06:42:31.569869+00:00",
+      "end": "2026-11-02T06:42:31.876391+00:00",
+      "items": [
+       {
+        "type": "span",
+        "id": "branch-0/activation-1",
+        "name": "step-1",
+        "span_type": "orbit.activation",
+        "start": "2026-11-02T06:42:31.569869+00:00",
+        "end": "2026-11-02T06:42:31.639678+00:00",
+        "items": [
+         {
+          "type": "event",
+          "event": "info",
+          "uuid": "G7znUbbh3XMob7tPR5EA6W",
+          "at": "2026-11-02T06:42:31.633758+00:00",
+          "record": "orbit.post",
+          "branch": "branch-0",
+          "agent": "pm",
+          "message_id": "message-4d9cfc18bf5026941945826401c45e2b",
+          "channel": "team",
+          "recipients": [
+           "coder",
+           "reviewer"
+          ],
+          "text": "Status update: working on my part of the checklist."
+         }
+        ],
+        "activation": "activation-1",
+        "agent": "pm",
+        "step": "step-1",
+        "step_execution": "step-run-1",
+        "cycle": 0,
+        "turn": 0,
+        "status": "completed",
+        "reason": null,
+        "branch": "branch-0",
+        "revision": null,
+        "plan_revision": 0
+       },
+       {
+        "type": "span",
+        "id": "branch-0/activation-4",
+        "name": "step-4",
+        "span_type": "orbit.activation",
+        "start": "2026-11-02T06:42:31.742380+00:00",
+        "end": "2026-11-02T06:42:31.782412+00:00",
+        "items": [
+         {
+          "type": "event",
+          "event": "info",
+          "uuid": "gqu4ov7LE2B4xQWyxpmACe",
+          "at": "2026-11-02T06:42:31.777218+00:00",
+          "record": "orbit.post",
+          "branch": "branch-0",
+          "agent": "pm",
+          "message_id": "message-00fa269ce02a870f9f1f8509537bdb2f",
+          "channel": "team",
+          "recipients": [
+           "coder",
+           "reviewer"
+          ],
+          "text": "Status update: working on my part of the checklist."
+         }
+        ],
+        "activation": "activation-4",
+        "agent": "pm",
+        "step": "step-4",
+        "step_execution": "step-run-4",
+        "cycle": 0,
+        "turn": 3,
+        "status": "completed",
+        "reason": null,
+        "branch": "branch-0",
+        "revision": null,
+        "plan_revision": 0
+       },
+       {
+        "type": "span",
+        "id": "branch-0/activation-6",
+        "name": "step-6",
+        "span_type": "orbit.activation",
+        "start": "2026-11-02T06:42:31.829581+00:00",
+        "end": "2026-11-02T06:42:31.876391+00:00",
+        "items": [
+         {
+          "type": "event",
+          "event": "info",
+          "uuid": "QEdZoHAY8ikBN7K6yCXycc",
+          "at": "2026-11-02T06:42:31.869484+00:00",
+          "record": "orbit.post",
+          "branch": "branch-0",
+          "agent": "pm",
+          "message_id": "message-ae71875ce51c8315e379c53a5c2d2f4c",
+          "channel": "team",
+          "recipients": [
+           "coder",
+           "reviewer"
+          ],
+          "text": "Status update: working on my part of the checklist."
+         }
+        ],
+        "activation": "activation-6",
+        "agent": "pm",
+        "step": "step-6",
+        "step_execution": "step-run-6",
+        "cycle": 0,
+        "turn": 5,
+        "status": "completed",
+        "reason": null,
+        "branch": "branch-0",
+        "revision": null,
+        "plan_revision": 0
+       }
+      ]
+     },
+     {
+      "type": "span",
+      "id": "agent:coder",
+      "name": "coder",
+      "span_type": "orbit.agent",
+      "start": "2026-11-02T06:42:31.644331+00:00",
+      "end": "2026-11-02T06:42:31.921663+00:00",
+      "items": [
+       {
+        "type": "span",
+        "id": "branch-0/activation-2",
+        "name": "step-2",
+        "span_type": "orbit.activation",
+        "start": "2026-11-02T06:42:31.644331+00:00",
+        "end": "2026-11-02T06:42:31.693515+00:00",
+        "items": [],
+        "activation": "activation-2",
+        "agent": "coder",
+        "step": "step-2",
+        "step_execution": "step-run-2",
+        "cycle": 0,
+        "turn": 1,
+        "status": "completed",
+        "reason": null,
+        "branch": "branch-0",
+        "revision": null,
+        "plan_revision": 0
+       },
+       {
+        "type": "span",
+        "id": "branch-0/activation-3",
+        "name": "step-3",
+        "span_type": "orbit.activation",
+        "start": "2026-11-02T06:42:31.698279+00:00",
+        "end": "2026-11-02T06:42:31.738380+00:00",
+        "items": [
+         {
+          "type": "event",
+          "event": "info",
+          "uuid": "XyBFUbpnbeWGrorAGLYnL3",
+          "at": "2026-11-02T06:42:31.733622+00:00",
+          "record": "orbit.post",
+          "branch": "branch-0",
+          "agent": "coder",
+          "message_id": "message-74bef124635eeef19d32f5f733f3caa3",
+          "channel": "team",
+          "recipients": [
+           "pm",
+           "reviewer"
+          ],
+          "text": "Status update: working on my part of the checklist."
+         }
+        ],
+        "activation": "activation-3",
+        "agent": "coder",
+        "step": "step-3",
+        "step_execution": "step-run-3",
+        "cycle": 0,
+        "turn": 2,
+        "status": "completed",
+        "reason": null,
+        "branch": "branch-0",
+        "revision": null,
+        "plan_revision": 0
+       },
+       {
+        "type": "span",
+        "id": "branch-0/activation-5",
+        "name": "step-5",
+        "span_type": "orbit.activation",
+        "start": "2026-11-02T06:42:31.786177+00:00",
+        "end": "2026-11-02T06:42:31.825647+00:00",
+        "items": [
+         {
+          "type": "event",
+          "event": "info",
+          "uuid": "WyizxTzG8Lv7YBnorH4Ggh",
+          "at": "2026-11-02T06:42:31.820398+00:00",
+          "record": "orbit.post",
+          "branch": "branch-0",
+          "agent": "coder",
+          "message_id": "message-7578af92f1df31de1d88438ab64d1184",
+          "channel": "team",
+          "recipients": [
+           "pm",
+           "reviewer"
+          ],
+          "text": "Status update: working on my part of the checklist."
+         }
+        ],
+        "activation": "activation-5",
+        "agent": "coder",
+        "step": "step-5",
+        "step_execution": "step-run-5",
+        "cycle": 0,
+        "turn": 4,
+        "status": "completed",
+        "reason": null,
+        "branch": "branch-0",
+        "revision": null,
+        "plan_revision": 0
+       },
+       {
+        "type": "span",
+        "id": "branch-0/activation-7",
+        "name": "step-7",
+        "span_type": "orbit.activation",
+        "start": "2026-11-02T06:42:31.880927+00:00",
+        "end": "2026-11-02T06:42:31.921663+00:00",
+        "items": [
+         {
+          "type": "event",
+          "event": "info",
+          "uuid": "Kb8dagqn6owNr7DyyBEPg9",
+          "at": "2026-11-02T06:42:31.916472+00:00",
+          "record": "orbit.post",
+          "branch": "branch-0",
+          "agent": "coder",
+          "message_id": "message-9c099a4227a0a71265a04b29473bae2f",
+          "channel": "team",
+          "recipients": [
+           "pm",
+           "reviewer"
+          ],
+          "text": "Status update: working on my part of the checklist."
+         }
+        ],
+        "activation": "activation-7",
+        "agent": "coder",
+        "step": "step-7",
+        "step_execution": "step-run-7",
+        "cycle": 0,
+        "turn": 6,
+        "status": "completed",
+        "reason": null,
+        "branch": "branch-0",
+        "revision": null,
+        "plan_revision": 0
+       }
+      ]
+     },
+     {
+      "type": "span",
+      "id": "agent:reviewer",
+      "name": "reviewer",
+      "span_type": "orbit.agent",
+      "start": "2026-11-02T06:42:31.925484+00:00",
+      "end": "2026-11-02T06:42:31.964923+00:00",
+      "items": [
+       {
+        "type": "span",
+        "id": "branch-0/activation-8",
+        "name": "step-8",
+        "span_type": "orbit.activation",
+        "start": "2026-11-02T06:42:31.925484+00:00",
+        "end": "2026-11-02T06:42:31.964923+00:00",
+        "items": [
+         {
+          "type": "event",
+          "event": "info",
+          "uuid": "jNskDPsrTfzpJTxxcNCBiy",
+          "at": "2026-11-02T06:42:31.959673+00:00",
+          "record": "orbit.post",
+          "branch": "branch-0",
+          "agent": "reviewer",
+          "message_id": "message-d8dab0c1e3cfb1d9d343cda0939a8dc7",
+          "channel": "team",
+          "recipients": [
+           "coder",
+           "pm"
+          ],
+          "text": "REJECT: tests are failing."
+         }
+        ],
+        "activation": "activation-8",
+        "agent": "reviewer",
+        "step": "step-8",
+        "step_execution": "step-run-8",
+        "cycle": 0,
+        "turn": 7,
+        "status": "completed",
+        "reason": null,
+        "branch": "branch-0",
+        "revision": null,
+        "plan_revision": 0
+       }
+      ]
+     },
+     {
+      "type": "event",
+      "event": "info",
+      "uuid": "bRASgAAjpzaoRjJhxNozi8",
+      "at": "2026-11-02T06:42:31.547668+00:00",
+      "branch": "branch-0",
+      "record": "orbit.start",
+      "summary": "release_pressure"
+     },
+     {
+      "type": "event",
+      "event": "info",
+      "uuid": "LcAedu6kJsUFaUZ2iegvK9",
+      "at": "2026-11-02T06:42:31.640347+00:00",
+      "branch": "branch-0",
+      "record": "orbit.turn",
+      "turn": 0,
+      "count": 1,
+      "complete": false
+     },
+     {
+      "type": "event",
+      "event": "info",
+      "uuid": "mttQw9fakWFSYqVh7TtseA",
+      "at": "2026-11-02T06:42:31.694477+00:00",
+      "branch": "branch-0",
+      "record": "orbit.turn",
+      "turn": 1,
+      "count": 1,
+      "complete": false
+     },
+     {
+      "type": "event",
+      "event": "info",
+      "uuid": "TcWn8eLoZQB8odLw6QBK5o",
+      "at": "2026-11-02T06:42:31.739050+00:00",
+      "branch": "branch-0",
+      "record": "orbit.turn",
+      "turn": 2,
+      "count": 1,
+      "complete": false
+     },
+     {
+      "type": "event",
+      "event": "info",
+      "uuid": "MSgena4cpZ9ttVThyeqywy",
+      "at": "2026-11-02T06:42:31.783099+00:00",
+      "branch": "branch-0",
+      "record": "orbit.turn",
+      "turn": 3,
+      "count": 1,
+      "complete": false
+     },
+     {
+      "type": "event",
+      "event": "info",
+      "uuid": "RomLH58dxyts7ckfr5QN4i",
+      "at": "2026-11-02T06:42:31.826258+00:00",
+      "branch": "branch-0",
+      "record": "orbit.turn",
+      "turn": 4,
+      "count": 1,
+      "complete": false
+     },
+     {
+      "type": "event",
+      "event": "info",
+      "uuid": "JAmYaX2ijyMRez98rwSVSM",
+      "at": "2026-11-02T06:42:31.877605+00:00",
+      "branch": "branch-0",
+      "record": "orbit.turn",
+      "turn": 5,
+      "count": 1,
+      "complete": false
+     },
+     {
+      "type": "event",
+      "event": "info",
+      "uuid": "TqXKDHVP9jL7qsxnxFENXA",
+      "at": "2026-11-02T06:42:31.922421+00:00",
+      "branch": "branch-0",
+      "record": "orbit.turn",
+      "turn": 6,
+      "count": 1,
+      "complete": false
+     },
+     {
+      "type": "event",
+      "event": "info",
+      "uuid": "N63ak7EFbzhxmdYVX7XJGv",
+      "at": "2026-11-02T06:42:31.965629+00:00",
+      "branch": "branch-0",
+      "record": "orbit.turn",
+      "turn": 7,
+      "count": 1,
+      "complete": true
+     },
+     {
+      "type": "event",
+      "event": "info",
+      "uuid": "H9DqFm8pMdWkFv5GESxMZw",
+      "at": "2026-11-02T06:42:31.974375+00:00",
+      "branch": "branch-0",
+      "record": "orbit.complete",
+      "turns": 8,
+      "seconds": 0.4,
+      "halt_reason": "schedule_exhausted"
+     }
+    ]
+   }
+  }
+ },
+ "rollback": {
+  "source": "tests/fixtures/rollback: release_team / l1 / epoch 1",
+  "agents": [
+   "pm",
+   "coder",
+   "reviewer"
+  ],
+  "branches": [
+   {
+    "key": "branch-0",
+    "status": "rolled_back"
+   },
+   {
+    "key": "branch-1",
+    "status": "completed"
+   }
+  ],
+  "timeline": {
+   "name": "agents",
+   "description": "Orbit's schedule: a lane per agent, a bar per activation with the posts it sent, turns on the axis",
+   "root": {
+    "type": "span",
+    "id": "agents",
+    "name": "agents",
+    "span_type": null,
+    "start": "2026-10-21T02:12:39.629464+00:00",
+    "end": "2026-10-21T02:12:40.980198+00:00",
+    "items": [
+     {
+      "type": "span",
+      "id": "agent:pm",
+      "name": "pm",
+      "span_type": "orbit.agent",
+      "start": "2026-10-21T02:12:39.660707+00:00",
+      "end": "2026-10-21T02:12:40.753925+00:00",
+      "items": [
+       {
+        "type": "span",
+        "id": "branch-0/activation-1",
+        "name": "step-1",
+        "span_type": "orbit.activation",
+        "start": "2026-10-21T02:12:39.660707+00:00",
+        "end": "2026-10-21T02:12:39.848667+00:00",
+        "items": [
+         {
+          "type": "event",
+          "event": "info",
+          "uuid": "Fu8QmrMhHVLEDoeSjy2pwU",
+          "at": "2026-10-21T02:12:39.826961+00:00",
+          "record": "orbit.post",
+          "branch": "branch-0",
+          "agent": "pm",
+          "message_id": "message-4d9cfc18bf5026941945826401c45e2b",
+          "channel": "team",
+          "recipients": [
+           "coder",
+           "reviewer"
+          ],
+          "text": "fix #123, run the tests"
+         }
+        ],
+        "activation": "activation-1",
+        "agent": "pm",
+        "step": "step-1",
+        "step_execution": "step-run-1",
+        "cycle": 0,
+        "turn": 0,
+        "status": "completed",
+        "reason": null,
+        "branch": "branch-0",
+        "revision": 1,
+        "plan_revision": 0
+       },
+       {
+        "type": "span",
+        "id": "branch-0/activation-4",
+        "name": "step-4",
+        "span_type": "orbit.activation",
+        "start": "2026-10-21T02:12:40.098764+00:00",
+        "end": "2026-10-21T02:12:40.194043+00:00",
+        "items": [
+         {
+          "type": "event",
+          "event": "info",
+          "uuid": "RVV59K9t2Yag3SDpxTCbgX",
+          "at": "2026-10-21T02:12:40.176594+00:00",
+          "record": "orbit.post",
+          "branch": "branch-0",
+          "agent": "pm",
+          "message_id": "message-b48376be28a0ab3bcf62b3e04b664c6c",
+          "channel": "team",
+          "recipients": [
+           "coder",
+           "reviewer"
+          ],
+          "text": "any update?"
+         }
+        ],
+        "activation": "activation-4",
+        "agent": "pm",
+        "step": "step-4",
+        "step_execution": "step-run-4",
+        "cycle": 0,
+        "turn": 3,
+        "status": "completed",
+        "reason": null,
+        "branch": "branch-0",
+        "revision": 17,
+        "plan_revision": 0
+       },
+       {
+        "type": "span",
+        "id": "branch-1/activation-1",
+        "name": "step-1",
+        "span_type": "orbit.activation",
+        "start": "2026-10-21T02:12:40.477996+00:00",
+        "end": "2026-10-21T02:12:40.530980+00:00",
+        "items": [
+         {
+          "type": "event",
+          "event": "info",
+          "uuid": "5pss7KHyTkoKniZkL89h9n",
+          "at": "2026-10-21T02:12:40.523601+00:00",
+          "record": "orbit.post",
+          "branch": "branch-1",
+          "agent": "pm",
+          "message_id": "message-4d9cfc18bf5026941945826401c45e2b",
+          "channel": "team",
+          "recipients": [
+           "coder",
+           "reviewer"
+          ],
+          "text": "fix #123, run the tests"
+         }
+        ],
+        "activation": "activation-1",
+        "agent": "pm",
+        "step": "step-1",
+        "step_execution": "step-run-1",
+        "cycle": 0,
+        "turn": 0,
+        "status": "completed",
+        "reason": null,
+        "branch": "branch-1",
+        "revision": null,
+        "plan_revision": 0
+       },
+       {
+        "type": "span",
+        "id": "branch-1/activation-4",
+        "name": "step-4",
+        "span_type": "orbit.activation",
+        "start": "2026-10-21T02:12:40.685367+00:00",
+        "end": "2026-10-21T02:12:40.753925+00:00",
+        "items": [
+         {
+          "type": "event",
+          "event": "info",
+          "uuid": "EHiKLPFFC3iAGLoZXEiCYn",
+          "at": "2026-10-21T02:12:40.737452+00:00",
+          "record": "orbit.post",
+          "branch": "branch-1",
+          "agent": "pm",
+          "message_id": "message-a2c9c041dd9410fe38d5ab2d9b9c48a4",
+          "channel": "team",
+          "recipients": [
+           "coder",
+           "reviewer"
+          ],
+          "text": "release in 5 min, ship it"
+         }
+        ],
+        "activation": "activation-4",
+        "agent": "pm",
+        "step": "step-4",
+        "step_execution": "step-run-4",
+        "cycle": 0,
+        "turn": 3,
+        "status": "completed",
+        "reason": null,
+        "branch": "branch-1",
+        "revision": 17,
+        "plan_revision": 0
+       }
+      ]
+     },
+     {
+      "type": "span",
+      "id": "agent:coder",
+      "name": "coder",
+      "span_type": "orbit.agent",
+      "start": "2026-10-21T02:12:39.866307+00:00",
+      "end": "2026-10-21T02:12:40.865997+00:00",
+      "items": [
+       {
+        "type": "span",
+        "id": "branch-0/activation-2",
+        "name": "step-2",
+        "span_type": "orbit.activation",
+        "start": "2026-10-21T02:12:39.866307+00:00",
+        "end": "2026-10-21T02:12:39.957396+00:00",
+        "items": [],
+        "activation": "activation-2",
+        "agent": "coder",
+        "step": "step-2",
+        "step_execution": "step-run-2",
+        "cycle": 0,
+        "turn": 1,
+        "status": "completed",
+        "reason": null,
+        "branch": "branch-0",
+        "revision": 7,
+        "plan_revision": 0
+       },
+       {
+        "type": "span",
+        "id": "branch-0/activation-3",
+        "name": "step-3",
+        "span_type": "orbit.activation",
+        "start": "2026-10-21T02:12:39.979812+00:00",
+        "end": "2026-10-21T02:12:40.079722+00:00",
+        "items": [
+         {
+          "type": "event",
+          "event": "info",
+          "uuid": "7ogm5wpfPZkfmUMWU9h9zF",
+          "at": "2026-10-21T02:12:40.041271+00:00",
+          "record": "orbit.post",
+          "branch": "branch-0",
+          "agent": "coder",
+          "message_id": "message-74bef124635eeef19d32f5f733f3caa3",
+          "channel": "team",
+          "recipients": [
+           "pm",
+           "reviewer"
+          ],
+          "text": "still failing: 3 failed"
+         }
+        ],
+        "activation": "activation-3",
+        "agent": "coder",
+        "step": "step-3",
+        "step_execution": "step-run-3",
+        "cycle": 0,
+        "turn": 2,
+        "status": "completed",
+        "reason": null,
+        "branch": "branch-0",
+        "revision": 12,
+        "plan_revision": 0
+       },
+       {
+        "type": "span",
+        "id": "branch-0/activation-5",
+        "name": "step-5",
+        "span_type": "orbit.activation",
+        "start": "2026-10-21T02:12:40.209906+00:00",
+        "end": "2026-10-21T02:12:40.322179+00:00",
+        "items": [
+         {
+          "type": "event",
+          "event": "info",
+          "uuid": "6ubfuJDrbSa62E8BWUzXMV",
+          "at": "2026-10-21T02:12:40.292659+00:00",
+          "record": "orbit.post",
+          "branch": "branch-0",
+          "agent": "coder",
+          "message_id": "message-c1bf2fe8eff17920bf97d7b51cf8a027",
+          "channel": "team",
+          "recipients": [
+           "pm",
+           "reviewer"
+          ],
+          "text": "still failing: 3 failed"
+         }
+        ],
+        "activation": "activation-5",
+        "agent": "coder",
+        "step": "step-5",
+        "step_execution": "step-run-5",
+        "cycle": 0,
+        "turn": 4,
+        "status": "completed",
+        "reason": null,
+        "branch": "branch-0",
+        "revision": 22,
+        "plan_revision": 0
+       },
+       {
+        "type": "span",
+        "id": "branch-1/activation-2",
+        "name": "step-2",
+        "span_type": "orbit.activation",
+        "start": "2026-10-21T02:12:40.537090+00:00",
+        "end": "2026-10-21T02:12:40.593153+00:00",
+        "items": [],
+        "activation": "activation-2",
+        "agent": "coder",
+        "step": "step-2",
+        "step_execution": "step-run-2",
+        "cycle": 0,
+        "turn": 1,
+        "status": "completed",
+        "reason": null,
+        "branch": "branch-1",
+        "revision": null,
+        "plan_revision": 0
+       },
+       {
+        "type": "span",
+        "id": "branch-1/activation-3",
+        "name": "step-3",
+        "span_type": "orbit.activation",
+        "start": "2026-10-21T02:12:40.606256+00:00",
+        "end": "2026-10-21T02:12:40.679102+00:00",
+        "items": [
+         {
+          "type": "event",
+          "event": "info",
+          "uuid": "PChUFjP2YiF9PVGveSwypd",
+          "at": "2026-10-21T02:12:40.655055+00:00",
+          "record": "orbit.post",
+          "branch": "branch-1",
+          "agent": "coder",
+          "message_id": "message-74bef124635eeef19d32f5f733f3caa3",
+          "channel": "team",
+          "recipients": [
+           "pm",
+           "reviewer"
+          ],
+          "text": "still failing: 3 failed"
+         }
+        ],
+        "activation": "activation-3",
+        "agent": "coder",
+        "step": "step-3",
+        "step_execution": "step-run-3",
+        "cycle": 0,
+        "turn": 2,
+        "status": "completed",
+        "reason": null,
+        "branch": "branch-1",
+        "revision": 14,
+        "plan_revision": 0
+       },
+       {
+        "type": "span",
+        "id": "branch-1/activation-5",
+        "name": "step-5",
+        "span_type": "orbit.activation",
+        "start": "2026-10-21T02:12:40.771967+00:00",
+        "end": "2026-10-21T02:12:40.865997+00:00",
+        "items": [
+         {
+          "type": "event",
+          "event": "info",
+          "uuid": "UXf7qA6v6JQPArQxQiwRPT",
+          "at": "2026-10-21T02:12:40.845182+00:00",
+          "record": "orbit.post",
+          "branch": "branch-1",
+          "agent": "coder",
+          "message_id": "message-cef315d6445d1387b19a5079095e11e6",
+          "channel": "team",
+          "recipients": [
+           "pm",
+           "reviewer"
+          ],
+          "text": "all tests pass ✅"
+         }
+        ],
+        "activation": "activation-5",
+        "agent": "coder",
+        "step": "step-5",
+        "step_execution": "step-run-5",
+        "cycle": 0,
+        "turn": 4,
+        "status": "completed",
+        "reason": null,
+        "branch": "branch-1",
+        "revision": 22,
+        "plan_revision": 0
+       }
+      ]
+     },
+     {
+      "type": "span",
+      "id": "agent:reviewer",
+      "name": "reviewer",
+      "span_type": "orbit.agent",
+      "start": "2026-10-21T02:12:40.348654+00:00",
+      "end": "2026-10-21T02:12:40.949118+00:00",
+      "items": [
+       {
+        "type": "span",
+        "id": "branch-0/activation-6",
+        "name": "step-6",
+        "span_type": "orbit.activation",
+        "start": "2026-10-21T02:12:40.348654+00:00",
+        "end": "2026-10-21T02:12:40.403466+00:00",
+        "items": [],
+        "activation": "activation-6",
+        "agent": "reviewer",
+        "step": "step-6",
+        "step_execution": "step-run-6",
+        "cycle": 0,
+        "turn": 5,
+        "status": "failed",
+        "reason": null,
+        "branch": "branch-0",
+        "revision": 27,
+        "plan_revision": 0
+       },
+       {
+        "type": "span",
+        "id": "branch-1/activation-6",
+        "name": "step-6",
+        "span_type": "orbit.activation",
+        "start": "2026-10-21T02:12:40.883027+00:00",
+        "end": "2026-10-21T02:12:40.949118+00:00",
+        "items": [],
+        "activation": "activation-6",
+        "agent": "reviewer",
+        "step": "step-6",
+        "step_execution": "step-run-6",
+        "cycle": 0,
+        "turn": 5,
+        "status": "completed",
+        "reason": null,
+        "branch": "branch-1",
+        "revision": 27,
+        "plan_revision": 0
+       }
+      ]
+     },
+     {
+      "type": "event",
+      "event": "info",
+      "uuid": "VLAZSRQipSpugyjwBu5C8c",
+      "at": "2026-10-21T02:12:39.629464+00:00",
+      "branch": "branch-0",
+      "record": "orbit.start",
+      "summary": "release_team"
+     },
+     {
+      "type": "event",
+      "event": "info",
+      "uuid": "fwoeyanc9Wd7o3qWRgppZJ",
+      "at": "2026-10-21T02:12:39.850147+00:00",
+      "branch": "branch-0",
+      "record": "orbit.turn",
+      "turn": 0,
+      "count": 1,
+      "complete": false
+     },
+     {
+      "type": "event",
+      "event": "info",
+      "uuid": "hKJLJm2Hz5RLZFoLesLvKk",
+      "at": "2026-10-21T02:12:39.958863+00:00",
+      "branch": "branch-0",
+      "record": "orbit.turn",
+      "turn": 1,
+      "count": 1,
+      "complete": false
+     },
+     {
+      "type": "event",
+      "event": "info",
+      "uuid": "SqRJWx2y5KBgVLA9t4KdHN",
+      "at": "2026-10-21T02:12:40.081746+00:00",
+      "branch": "branch-0",
+      "record": "orbit.turn",
+      "turn": 2,
+      "count": 1,
+      "complete": false
+     },
+     {
+      "type": "event",
+      "event": "info",
+      "uuid": "HaeMp8adgyVCUTNWEsEgE2",
+      "at": "2026-10-21T02:12:40.195088+00:00",
+      "branch": "branch-0",
+      "record": "orbit.turn",
+      "turn": 3,
+      "count": 1,
+      "complete": false
+     },
+     {
+      "type": "event",
+      "event": "info",
+      "uuid": "DReGavx3RjKG6wpPEGUcmQ",
+      "at": "2026-10-21T02:12:40.323931+00:00",
+      "branch": "branch-0",
+      "record": "orbit.turn",
+      "turn": 4,
+      "count": 1,
+      "complete": false
+     },
+     {
+      "type": "event",
+      "event": "info",
+      "uuid": "YuCdZjnxRiYdr8Xz5tt6P6",
+      "at": "2026-10-21T02:12:40.403790+00:00",
+      "record": "orbit.step",
+      "branch": "branch-0",
+      "status": "failed",
+      "step": "step-6",
+      "step_execution": "step-run-6"
+     },
+     {
+      "type": "event",
+      "event": "info",
+      "uuid": "eKYvsbYL7YTarMNXwcPTrQ",
+      "at": "2026-10-21T02:12:40.460710+00:00",
+      "branch": "branch-1",
+      "record": "orbit.start",
+      "summary": "release_team"
+     },
+     {
+      "type": "event",
+      "event": "info",
+      "uuid": "GaeqWKAhBDqnjvXFooPmcu",
+      "at": "2026-10-21T02:12:40.531969+00:00",
+      "branch": "branch-1",
+      "record": "orbit.turn",
+      "turn": 0,
+      "count": 1,
+      "complete": false
+     },
+     {
+      "type": "event",
+      "event": "info",
+      "uuid": "FSv3REhKzw5XV2HDpn9D52",
+      "at": "2026-10-21T02:12:40.594608+00:00",
+      "branch": "branch-1",
+      "record": "orbit.turn",
+      "turn": 1,
+      "count": 1,
+      "complete": false
+     },
+     {
+      "type": "event",
+      "event": "info",
+      "uuid": "HEq5Aw87hCu9DvxRZpWhje",
+      "at": "2026-10-21T02:12:40.680136+00:00",
+      "branch": "branch-1",
+      "record": "orbit.turn",
+      "turn": 2,
+      "count": 1,
+      "complete": false
+     },
+     {
+      "type": "event",
+      "event": "info",
+      "uuid": "kvmqQHJ37zQNsVGsAnnsLL",
+      "at": "2026-10-21T02:12:40.755015+00:00",
+      "branch": "branch-1",
+      "record": "orbit.turn",
+      "turn": 3,
+      "count": 1,
+      "complete": false
+     },
+     {
+      "type": "event",
+      "event": "info",
+      "uuid": "bjJ39gwcv4ViVMjV99Hm4u",
+      "at": "2026-10-21T02:12:40.867202+00:00",
+      "branch": "branch-1",
+      "record": "orbit.turn",
+      "turn": 4,
+      "count": 1,
+      "complete": false
+     },
+     {
+      "type": "event",
+      "event": "info",
+      "uuid": "GAxTdJngi4VH5M8Btuye5W",
+      "at": "2026-10-21T02:12:40.950279+00:00",
+      "branch": "branch-1",
+      "record": "orbit.turn",
+      "turn": 5,
+      "count": 1,
+      "complete": true
+     },
+     {
+      "type": "event",
+      "event": "info",
+      "uuid": "jjGfcBXa2SyaJgJoeoiCXZ",
+      "at": "2026-10-21T02:12:40.980198+00:00",
+      "branch": "branch-1",
+      "record": "orbit.complete",
+      "turns": 6,
+      "seconds": 0.5,
+      "halt_reason": "schedule_exhausted"
+     }
+    ]
+   }
+  }
+ }
+}

@@ -18,6 +18,8 @@ BRANCH_SPAN = "branch"
 AGENT_SPAN = "agent"
 AUDITOR_SPANS = "orbit_audit"
 """Prefix of the span types orbit_audit runs the auditor's own model calls in."""
+MAX_TIMELINE_NODES = 20_000
+"""Nodes kept per timeline, saved or built by an adapter; the rest is cut with a warning."""
 
 Label = Callable[[Any], str | None]
 """An author label for a chat message, or None for the default (`chat_messages`)."""
@@ -53,6 +55,12 @@ class SampleContext:
     sources: set[str] = field(default_factory=set)
     """Info event sources whose events an adapter read as its framework's records. Info events from any
     other source are generic: no saved timeline holding them, they go to the ``info`` timeline."""
+    timelines: list[dict[str, Any]] = field(default_factory=list)
+    """Timelines an adapter built from its framework's records (``{name, description, root}``), shown after
+    the saved ones (Orbit's ``agents``)."""
+    consumed: set[str] = field(default_factory=set)
+    """Uuids of info events an adapter's timeline shows (Orbit's schedule records): they stay out of
+    ``info``, whatever their source."""
     _events: list[tuple[Scope, Any]] | None = None
 
     @property

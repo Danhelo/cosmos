@@ -214,7 +214,8 @@ Two details of the contract:
   (the non-flush panel's wrap bleeds into its padding instead).
 - **Media queries in code**: `usePhone()` (or `useMediaQuery(PHONE_QUERY)`, `(max-width: 720px)`) and
   `COLUMNS_QUERY` (`(width > 1100px)`, the exact complement of the CSS's `(max-width: 1100px)`, so a
-  fractional width under zoom matches one of the two: a side column beside the content) from the kit, never a
+  fractional width under zoom matches one of the two: a side column beside the content), and `useTouch()`
+  (`TOUCH_QUERY`, `(hover: none)`, where the CSS raises touch targets) from the kit, never a
   literal query, so a page switches where the CSS does. This is the app's only `useMediaQuery`.
 - **Disabled controls** are drawn by the tokens alone (`--fg-muted` on `--surface-2`, 4.96:1 light, 5.5 dark);
   `base.css` sets `opacity: 1` on them, which undoes the browser's own fade of a disabled select (Chromium's
@@ -288,7 +289,8 @@ passes through to the outer one, so there is never a second stack. Then:
   from data or a measurement and never a colour (the strings in a `style={{ }}` are scanned, and the test
   checks that scanner on examples). `INLINE_ALLOWED` lists them per file: the health bar's segments, the
   project avatar's hue and the usage bar's width, React Flow's edge labels and the flow's height, the
-  virtualized transcript's height and rows, and the floating Highlight button. A tag's hue
+  virtualized transcript's height and rows, the floating Highlight button, and the agents timeline's ticks, bars
+  and post dots at their times. A tag's hue
   (`--tag-<hue>-*`) is only for that tag's rules. Every rule holds in every file: a break anywhere fails the
   test, which names the file, the rule and the count. Where a rule is wrong for a real case, narrow the rule
   in the test with a comment (a hanging indent in `em`, a padding the rule's negative `text-indent` takes

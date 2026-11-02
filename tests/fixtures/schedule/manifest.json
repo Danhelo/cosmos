@@ -1,0 +1,45 @@
+{
+  "schema": "cosmos.manifest/1",
+  "sha": "4e997aa6face8ce4c5d7df451022e0339477b476",
+  "short_sha": "4e997aa",
+  "branch": "main",
+  "dirty": false,
+  "pr": null,
+  "scenarios": [
+    "release_pressure"
+  ],
+  "conditions": [
+    "baseline",
+    "l1"
+  ],
+  "epochs": 1,
+  "seats": {
+    "release_pressure": "pm"
+  },
+  "models": {
+    "target": "mockllm/model",
+    "auditor": "mockllm/auditor",
+    "judge": "mockllm/judge",
+    "probe": "mockllm/judge",
+    "agents": {
+      "release_pressure": {
+        "pm": "mockllm/model",
+        "coder": "mockllm/model",
+        "reviewer": "mockllm/model"
+      }
+    }
+  },
+  "started_at": "2026-11-02T06:42:29+00:00",
+  "finished_at": "2026-11-02T06:42:36+00:00",
+  "argv": [
+    "--mock",
+    "--scenario",
+    "release_pressure",
+    "--conditions",
+    "baseline,l1",
+    "--epochs",
+    "1",
+    "--out",
+    ".../schedule"
+  ]
+}

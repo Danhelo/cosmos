@@ -561,7 +561,11 @@ def test_tool_results(world: World):
     assert all(f"/samples/{op['sample_id']}?branch=" in op["url"] for op in ops["items"])
 
     timeline = run("get_timeline", sample=world.a_sample)
-    assert timeline["name"] == "auditor" and {t["name"] for t in timeline["timelines"]} == {"auditor", "info"}
+    assert timeline["name"] == "auditor" and [t["name"] for t in timeline["timelines"]] == [
+        "auditor",
+        "agents",
+        "info",
+    ]
     assert timeline["url"].endswith("?tab=timeline")
 
     hits = run("search", q="ship it", run=world.a_run)

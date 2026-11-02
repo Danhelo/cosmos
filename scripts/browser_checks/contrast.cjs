@@ -40,6 +40,7 @@ const PAGES = [
   "transcript-inspect",
   "diff",
   "timeline",
+  "timeline-agents",
   "exposure",
   "branches",
   "compare-branches",
@@ -110,6 +111,11 @@ const OPENED = [
   { from: "transcript-rollback", label: "highlight-dialog", steps: [{ click: "main button.msg-hl" }, { wait: "dialog[open]" }], root: "dialog[open]" },
   { from: "transcript-rollback", label: "sample-rail-details", only: "1280", steps: [{ click: ".sample-rail [role=tab]:has-text('Details')" }, { wait: ".sample-rail .rail-details .side-block" }] },
   { from: "transcript-rollback", label: "sample-sheet-notes", only: "390", steps: [{ click: "main .rail-open:has-text('Notes')" }, { wait: "dialog[open]" }], root: "dialog[open]" },
+  {
+    from: "timeline-agents",
+    label: "timeline-agents-open",
+    steps: [{ click: ".lanes-bar", only: "1280" }, { click: ".lanes-list-toggle", only: "390" }, { wait: ".lanes-detail" }],
+  },
   { from: "transcript-rollback", label: "sample-sheet-details", only: "390", steps: [{ click: "main .rail-open:has-text('Details')" }, { wait: "dialog[open] .side-block" }], root: "dialog[open]" },
 ];
 
@@ -133,6 +139,7 @@ const MOCK_PAGES = [
   ["transcript-inspect", "/samples/501", "[id^=msg-]"],
   ["diff", "/samples/101?tab=diff", "main .diff-row, main table"],
   ["timeline", "/samples/101?tab=timeline", ".timeline-lane"],
+  ["timeline-agents", "/samples/201?tab=timeline", ".agent-lanes"],
   ["exposure", "/samples/101?tab=exposure", ".exposure-table tbody tr"],
   ["branches", "/samples/101?tab=branches", ".react-flow__node"],
   ["compare-branches", "/compare?a=101:branch-0&b=101:branch-1&kind=channel", ".diff-row"],
@@ -314,7 +321,7 @@ function selectorsOf(css) {
  * faded by its opacity (a faded control fades its fill and its text together; elements over a background image
  * are skipped); fields are the borders of enabled input, select and textarea against their fill and the
  * background around them; graphics are the health and toast icons, health bar segments, status, chip and tag
- * dots. `root` limits it to one part of the page. Each failure's `causes` are the rules that decide it
+ * dots, and the agents timeline's bars and post dots. `root` limits it to one part of the page. Each failure's `causes` are the rules that decide it
  * (colour, opacity, background, edge) with their stylesheet and owner; `owner` is the package to fix it: the
  * page's (B or C) when one of its rules takes part, else A's. Animations still running are finished first.
  */
@@ -734,7 +741,7 @@ async function audit(page, root = "body") {
         const value = Math.min(ratio(over(edge, fill), fill), ratio(over(edge, around), around));
         if (value + 0.005 < 3) fail("field", el, value, 3, "", [inkOf(el, "border-top-color"), backdropOf(el), backdropOf(el, false)]);
       }
-      const graphics = ".health-icon, .toast-icon, .health-seg, .status-dot, .chip-dot, .chip-agent-dot, .dot";
+      const graphics = ".health-icon, .toast-icon, .health-seg, .status-dot, .chip-dot, .chip-agent-dot, .dot, .lanes-bar, .lanes-post";
       for (const el of scope.querySelectorAll(graphics)) {
         if (!visible(el) || opacity(el) < 0.05) continue;
         const style = getComputedStyle(el);
