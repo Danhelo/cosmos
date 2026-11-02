@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, useSyncExternalStore, type FocusEvent, typ
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { api, type Me } from "../api";
 import { useMe } from "../hooks";
+import { GUIDE_PATH } from "../lib/guide";
 import { isSiteAdmin, projectPath } from "../lib/projects";
 import { knownProject, subscribeScope } from "../lib/scope";
 import { adminAttention, attentionText, isFocusedPage, shellScope } from "../lib/shell";
@@ -282,8 +283,8 @@ function focusSummary(selector: string) {
   document.querySelector<HTMLElement>(`${selector} > summary`)?.focus({ preventScroll: true });
 }
 
-/** Help "?": the keyboard shortcuts, feedback, the docs and the server's version. On a phone (no keyboard,
- * and no room in the bar) its feedback and docs items are in the person's menu instead. */
+/** Help "?": Getting started, the keyboard shortcuts, feedback, the docs and the server's version. On a phone
+ * (no keyboard, and no room in the bar) its guide, feedback and docs items are in the person's menu instead. */
 function HelpMenu({ me }: { me: Me }) {
   const openFeedback = useOpenFeedback();
   return (
@@ -294,6 +295,7 @@ function HelpMenu({ me }: { me: Me }) {
             label="Help"
             onClose={close}
             items={[
+              { label: "Getting started", icon: "bulb", to: GUIDE_PATH },
               {
                 label: "Keyboard shortcuts",
                 icon: "terminal",
@@ -345,7 +347,7 @@ function UserAvatar({ me, size }: { me: Me; size: 20 | 28 }) {
 
 /**
  * The person's menu: who they are, the theme, their settings, site admin (with what waits there) and sign out;
- * on a phone also feedback and the docs (Help's items there). `focused` (the focused shell, where a decision
+ * on a phone also Getting started, feedback and the docs (Help's items there). `focused` (the focused shell, where a decision
  * such as an app's access is being made): who they are and sign out only.
  */
 function UserMenu({ me, phone = false, focused = false }: { me: Me; phone?: boolean; focused?: boolean }) {
@@ -378,7 +380,9 @@ function UserMenu({ me, phone = false, focused = false }: { me: Me; phone?: bool
               },
             ]
           : []),
-        ...(phone ? ["separator" as const, feedbackItem(".user-menu", openFeedback), { label: "Docs", icon: "external" as const, href: DOCS_URL }] : []),
+        ...(phone
+          ? ["separator" as const, { label: "Getting started", icon: "bulb" as const, to: GUIDE_PATH }, feedbackItem(".user-menu", openFeedback), { label: "Docs", icon: "external" as const, href: DOCS_URL }]
+          : []),
         "separator",
         theme,
         "separator",

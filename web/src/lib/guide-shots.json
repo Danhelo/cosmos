@@ -1,0 +1,46 @@
+{
+  "upload": {
+    "width": 976,
+    "height": 424
+  },
+  "switcher": {
+    "width": 348,
+    "height": 323
+  },
+  "runs": {
+    "width": 1280,
+    "height": 440
+  },
+  "run": {
+    "width": 1264,
+    "height": 616
+  },
+  "sample": {
+    "width": 1280,
+    "height": 460
+  },
+  "keys": {
+    "width": 680,
+    "height": 640
+  },
+  "compare": {
+    "width": 1264,
+    "height": 520
+  },
+  "comments": {
+    "width": 336,
+    "height": 560
+  },
+  "share": {
+    "width": 560,
+    "height": 473
+  },
+  "connect": {
+    "width": 984,
+    "height": 560
+  },
+  "agents": {
+    "width": 976,
+    "height": 560
+  }
+}

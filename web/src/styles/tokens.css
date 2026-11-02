@@ -89,6 +89,9 @@
 
 :root {
   color-scheme: light;
+  /* what shows only in one theme (the guide's screenshots): `display` values, swapped by the dark blocks */
+  --show-light: block;
+  --show-dark: none;
 
   /* surfaces */
   --bg: #f6f7f9;
@@ -233,6 +236,8 @@
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     color-scheme: dark;
+    --show-light: none;
+    --show-dark: block;
     --bg: #111418;
     --surface: #171b21;
     --surface-2: #1d222a;
@@ -350,6 +355,8 @@
 
 :root[data-theme="dark"] {
   color-scheme: dark;
+  --show-light: none;
+  --show-dark: block;
   --bg: #111418;
   --surface: #171b21;
   --surface-2: #1d222a;

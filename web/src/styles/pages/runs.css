@@ -186,4 +186,10 @@
   padding-top: var(--s-16);
   border-top: 1px solid var(--border);
 }
+/* the second line under the rule (the guide, then connecting an app) */
+.first-run-apps + .first-run-apps {
+  margin-top: var(--s-8);
+  padding-top: 0;
+  border-top: 0;
+}
 }

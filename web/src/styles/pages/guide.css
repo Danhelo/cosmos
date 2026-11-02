@@ -1,0 +1,199 @@
+/* The guide (`/guide`, `/guide/agents`, in the guide shell): numbered steps with commands and screenshots, and
+   the welcome callout that points to it from the projects and runs pages. */
+@layer pages {
+.guide-lede {
+  margin: 0;
+  color: var(--fg-2);
+}
+
+/* the steps' links: a quiet numbered list in columns */
+.guide-contents ol {
+  margin: 0;
+  padding: var(--s-12) var(--s-16) var(--s-12) calc(var(--s-16) + var(--s-20));
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr));
+  gap: var(--s-4) var(--s-24);
+  border: 1px solid var(--border);
+  border-radius: var(--r-6);
+  background: var(--surface);
+}
+.guide-contents li::marker {
+  color: var(--fg-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.guide-step {
+  padding-top: var(--s-24);
+  border-top: 1px solid var(--border);
+  scroll-margin-top: calc(var(--topbar-h) + var(--s-16));
+}
+.guide-step-title {
+  display: flex;
+  align-items: center;
+  gap: var(--s-8);
+  margin: 0 0 var(--s-12);
+  font-size: var(--text-16);
+  line-height: var(--lh-16);
+  font-weight: 600;
+}
+.guide-step-n {
+  flex: none;
+  width: var(--s-24);
+  height: var(--s-24);
+  border-radius: 50%;
+  background: var(--surface-3);
+  color: var(--fg-2);
+  font-size: var(--text-12);
+  line-height: var(--s-24);
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.guide-step-body > * {
+  margin: 0;
+}
+.guide-step-body > * + * {
+  margin-top: var(--s-12);
+}
+.guide-step-body > .guide-subtitle {
+  margin-top: var(--s-20);
+}
+.guide-subtitle {
+  font-size: var(--text-14);
+  line-height: var(--lh-14);
+  font-weight: 600;
+}
+
+/* commands on lines of their own, left-aligned, under the sentence that introduces them */
+.guide-step-body .command {
+  display: flex;
+  justify-content: flex-start;
+  margin-top: var(--s-6);
+}
+.guide-step-body > .command + .command {
+  margin-top: var(--s-6);
+}
+.guide-step-body .snippet {
+  margin-top: var(--s-6);
+}
+.guide-list {
+  padding-left: var(--s-20);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-12);
+}
+.guide-list li::marker {
+  color: var(--fg-muted);
+  font-weight: 600;
+}
+
+/* a screenshot: the light or the dark one, as the theme on screen (the tokens swap `display`) */
+.guide-shot {
+  margin: 0;
+}
+.guide-shot-frame {
+  display: block;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--r-6);
+  background: var(--surface);
+}
+.guide-shot img {
+  width: 100%;
+  height: auto;
+}
+.guide-shot-light {
+  display: var(--show-light);
+}
+.guide-shot-dark {
+  display: var(--show-dark);
+}
+.guide-shot figcaption {
+  margin-top: var(--s-6);
+}
+
+.guide-tabs .guide-tab-name {
+  font-weight: 500;
+  white-space: nowrap;
+}
+.guide-tabs td:nth-child(2) {
+  white-space: nowrap;
+  color: var(--fg-2);
+}
+
+/* the apps, the tools, the runners and the bridge's presets */
+.guide-apps {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-12);
+}
+.guide-apps dt {
+  font-weight: 600;
+}
+.guide-apps dd {
+  margin: var(--s-2) 0 0;
+  min-width: 0;
+}
+.guide-tools,
+.guide-presets {
+  list-style: none;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-8);
+}
+.guide-tools li {
+  display: grid;
+  grid-template-columns: 180px minmax(0, 1fr);
+  gap: var(--s-4) var(--s-12);
+  align-items: baseline;
+}
+.guide-tools-label {
+  font-weight: 500;
+}
+.guide-tools-names {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-4) var(--s-8);
+}
+.guide-presets li {
+  min-width: 0;
+}
+.guide-runners {
+  padding-left: var(--s-20);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-6);
+}
+.guide-step-body .mcp-status {
+  margin-bottom: 0;
+}
+
+/* "New to cosmos?" on the projects and runs pages: the text, then Getting started and Dismiss */
+.welcome-callout .callout-body {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-8) var(--s-12);
+}
+.welcome-callout .welcome-text {
+  flex: 1 1 320px;
+  margin: 0;
+}
+.welcome-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--s-4);
+}
+
+@media (max-width: 720px) {
+  .guide-tools li {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .guide-tabs td:nth-child(2) {
+    white-space: normal;
+  }
+  .welcome-callout .welcome-text {
+    flex-basis: 100%;
+  }
+}
+}

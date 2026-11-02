@@ -1,24 +1,12 @@
 import type { KeyboardEvent } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { CopyButton } from "../components/CopyButton";
+import { McpStatus } from "../components/McpStatus";
+import { SnippetBlock } from "../components/Snippet";
 import { PageHeader, Panel } from "../components/ui";
-import { useDocumentTitle } from "../hooks";
-import { clientGuides, isClientId, mcpUrl, type Snippet, type Step } from "../lib/connect";
+import { useDocumentTitle, useMe } from "../hooks";
+import { clientGuides, isClientId, mcpUrl, type Step } from "../lib/connect";
 import { ACCOUNT_CRUMB } from "../lib/shell";
-
-function SnippetBlock({ snippet }: { snippet: Snippet }) {
-  return (
-    <div className="snippet">
-      <div className="snippet-head">
-        <span className="snippet-label">{snippet.label}</span>
-        <CopyButton text={snippet.text} label="Copy" />
-      </div>
-      <pre className="snippet-body">
-        <code>{snippet.text}</code>
-      </pre>
-    </div>
-  );
-}
 
 function Steps({ steps, start = 1 }: { steps: Step[]; start?: number }) {
   return (
@@ -55,6 +43,8 @@ export function ConnectAgentPage() {
     document.getElementById(`client-tab-${next.id}`)?.focus();
   };
 
+  const me = useMe();
+
   return (
     <>
       <PageHeader crumbs={[...CRUMBS, { label: "Connect an app" }]} title="Connect an app" />
@@ -62,6 +52,7 @@ export function ConnectAgentPage() {
         Add cosmos to the app you already use. It signs in as you and sees exactly the projects you can open: runs, transcripts, branch diffs, interventions, search and
         comments. If you allow it, it can also post comments and propose highlights in your name, marked with the app's name.
       </p>
+      <McpStatus me={me} />
       <section className="panel connect-url" aria-labelledby="mcp-url-label">
         <span id="mcp-url-label" className="field-label">
           MCP server URL

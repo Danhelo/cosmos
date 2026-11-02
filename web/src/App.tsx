@@ -2,7 +2,7 @@ import { lazy, Suspense, useCallback, useMemo, useState } from "react";
 import { Navigate, Outlet, Route, Routes, useLocation, useParams } from "react-router-dom";
 import { api, type Me } from "./api";
 import { Layout } from "./components/Layout";
-import { AccountShell, AdminSectionOrPage, AdminShell } from "./components/Shells";
+import { AccountShell, AdminSectionOrPage, AdminShell, GuideShell } from "./components/Shells";
 import { Loading } from "./components/States";
 import { ButtonLink, EmptyState } from "./components/ui";
 import { MeContext, ProjectContext, ReloadMeContext, useAsync, useCurrentProject, useDocumentTitle, useEnterProject, useMe } from "./hooks";
@@ -14,6 +14,8 @@ import { ConnectAgentPage } from "./pages/ConnectAgentPage";
 import { ConnectedAppsPage } from "./pages/ConnectedAppsPage";
 import { ConsentPage } from "./pages/ConsentPage";
 import { GitHubSetupPage } from "./pages/GitHubSetupPage";
+import { GuideAgentsPage } from "./pages/GuideAgentsPage";
+import { GuidePage } from "./pages/GuidePage";
 import { HighlightsPage } from "./pages/HighlightsPage";
 import { HomePage } from "./pages/HomePage";
 import { InboxPage } from "./pages/InboxPage";
@@ -134,6 +136,11 @@ function SignedInApp() {
                 <Route path="agents/connect" element={<ConnectAgentPage />} />
                 <Route path="tokens" element={<TokensPage />} />
                 <Route path="feedback" element={<MyFeedbackPage />} />
+                <Route path="*" element={<NotFound inShell />} />
+              </Route>
+              <Route path="guide" element={<GuideShell />}>
+                <Route index element={<GuidePage />} />
+                <Route path="agents" element={<GuideAgentsPage />} />
                 <Route path="*" element={<NotFound inShell />} />
               </Route>
               <Route path="oauth/consent" element={<ConsentPage />} />

@@ -4,6 +4,7 @@ import { api, type ProjectRequest, type ProjectSummary } from "../api";
 import { ProjectAvatar, RequestStatusBadge, RoleBadge } from "../components/Projects";
 import { Async, Loading } from "../components/States";
 import { Badge, ButtonLink, EmptyState, PageHeader } from "../components/ui";
+import { WelcomeCallout } from "../components/WelcomeCallout";
 import { useAsync, useCurrentProject, useDocumentTitle, useMe } from "../hooks";
 import { formatBytes, formatDate, plural, timeAgo } from "../lib/format";
 import { isSiteAdmin, loadSeenRequests, projectPath, recentRequests, saveSeenRequests, unseenDecisions } from "../lib/projects";
@@ -169,6 +170,7 @@ export function HomePage() {
           ) : null
         }
       />
+      <WelcomeCallout />
       <RequestNews requests={mine} fresh={fresh} />
       <Async state={projects} rows={4}>
         {({ items }) =>
