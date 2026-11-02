@@ -2391,8 +2391,10 @@ seq_from, seq_to, kind, agent, message_author, quote, quote_start, quote_end, ta
 avatar_url, owner (an agent's owner's login)}, via, confirmed, confirmed_by (login or null), created_at, updated_at, url}` (`url` =
 `{PUBLIC_URL}/samples/<id>?branch=&kind=[&agent=]#msg-<seq_from>`; a deleted author reads "deleted user", an
 agent without a handle `agent-<id>`; `message_author` is who wrote the quoted message `seq_from`, its
-`Message.author` label as the transcript shows it: `agent:<id>`, `auditor-as:<id>` or `auditor` from orbit_audit,
-`agent:<name>` for an agent's own assistant messages, else the role (`system`, `user`, `tool`, `assistant`); null
+`Message.author` label as the transcript shows it: `agent:<id>` for any agent's channel post or own assistant
+turn (Orbit and orbit_audit posts, `agents` and inspect_swarm members' conversations), `auditor-as:<id>` (a post
+the auditor wrote in an agent's name) or `auditor` (only from orbit_audit), else the role (`system`, `user`,
+`tool`, `assistant`); null
 when it is not known, for a highlight made before `0017` on a sample whose messages were compacted); `ProjectTag {tag, color, description, count (confirmed highlights),
 defined}`; `Notification {id, kind, project (slug or null), payload, url, created_at, read_at}`;
 `NotificationPrefs {email, email_available (false without COSMOS_SMTP_URL and COSMOS_MAIL_FROM),

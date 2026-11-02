@@ -280,6 +280,49 @@ def test_a_highlight_names_who_wrote_its_message(world: World):
             db.commit()
 
 
+def test_orbit_posts_and_swarm_members_name_their_agent(world: World):
+    """The other two adapters: a plain Orbit run's channel post is its sender's (`agent:<sender>`, with no
+    orbit_audit records), and a highlight in an inspect_swarm member's own conversation (`kind=agent`) names
+    that member for its assistant turns and the role for the rest. A reindex writes the agent view's label
+    again, as it does the transcript's."""
+    posts = world.uli.get(
+        f"/api/samples/{world.plain}/branches/branch-0/messages", params={"kind": "channel"}
+    ).json()["items"]
+    sent = posts[0]
+    assert sent["author"] == f"agent:{sent['sender']}"
+    swarm_run = upload(world.uli, next((FIXTURES / "swarm").glob("*.eval")), {"name": "swarm"})
+    assert run_worker(world.settings, once=True) == 1
+    try:
+        samples = world.uli.get(f"/api/runs/{swarm_run}").json()["samples"]
+        swarm = next(s["id"] for s in samples if s["sample_id"] == "answer")
+        own = world.uli.get(
+            f"/api/samples/{swarm}/branches/branch-0/messages", params={"kind": "agent", "agent": "react-2"}
+        ).json()["items"]
+        prompt = next(m for m in own if m["role"] == "system")
+        said = next(m for m in own if m["role"] == "assistant")
+
+        posted = post(world.vera, sample_id=world.plain, branch_key="branch-0", seq_from=sent["seq"])
+        assert posted["kind"] == "channel" and posted["message_author"] == sent["author"]
+        member = post(world.vera, sample_id=swarm, branch_key="branch-0", seq_from=said["seq"])
+        assert (member["kind"], member["agent"]) == ("agent", "react-2")
+        assert member["message_author"] == "agent:react-2"
+        system = post(world.vera, sample_id=swarm, branch_key="branch-0", seq_from=prompt["seq"])
+        assert (system["kind"], system["message_author"]) == ("agent", "system")
+        board = {h["id"]: h["message_author"] for h in listed(world.vera, project="default")["items"]}
+        assert board == {posted["id"]: sent["author"], member["id"]: "agent:react-2", system["id"]: "system"}
+
+        with Session(world.engine) as db:
+            row = db.get(Highlight, member["id"])
+            assert row is not None
+            row.message_author = "agent:someone-else"
+            db.commit()
+        assert reindex(world.settings, slug=swarm_run) == 1 and run_worker(world.settings, once=True) == 1
+        after = {h["id"]: h["message_author"] for h in listed(world.vera, sample=swarm)["items"]}
+        assert after == {member["id"]: "agent:react-2", system["id"]: "system"}
+    finally:
+        assert world.pam.delete(f"/api/runs/{swarm_run}").status_code == 204
+
+
 def test_the_message_author_outlives_compaction_and_follows_a_reload(world: World):
     """The label is kept on the highlight, so the board still names who wrote a quote once the run's messages
     are compacted; restoring the messages and reindexing the run write it again from the transcript."""

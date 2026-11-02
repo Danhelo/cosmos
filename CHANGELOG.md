@@ -107,7 +107,8 @@ v2 turns cosmos from one team's server into something any lab can install and ru
   repository's environment and the weekly compat job no longer overrides the pin.
 - The highlights board shows who wrote each quoted message, as the same author chip the transcript uses.
   Highlights in the API, the MCP tools and the JSON lines export carry `message_author` (the message's
-  `agent:<id>`, `auditor-as:<id>` or `auditor` label, or its role for plain Inspect messages); the Markdown
+  author label: `agent:<id>` for an agent's channel post or turn in Orbit, orbit_audit or inspect_swarm runs,
+  `auditor-as:<id>` or `auditor` from orbit_audit, else its role, as for plain Inspect messages); the Markdown
   export says "message by …" and the CSV export has a `message_author` column at the end.
 - The secret scan finds a key at the start of a line in a log (right after a JSON escape such as `\n`, `\t` or
   `\uXXXX`, or a percent-encoded byte), which it missed before, and cosmos's own `cos_` tokens. Comments are
