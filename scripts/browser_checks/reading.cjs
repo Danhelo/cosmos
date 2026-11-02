@@ -445,7 +445,9 @@ async function run(page, cfg, ctx) {
  * screens a lane per agent with its hue, bars for the activations that open, from the mouse and the keyboard,
  * what they hold below the chart as text, a post's dot that opens its text, ticks for the turns and a List view;
  * on phones a list per agent instead of the chart, whose rows open the same, at a finger's size on touch.
- * Never wider than the page. Exported so it can run against the mock build too (`/samples/201?tab=timeline`).
+ * The chart is one tab stop whose arrow keys walk the bars and dots, each at least 24px to point at, and the
+ * picked one's details are the next tab stop. The sample-level marks wrap as text, never mid-word or
+ * mid-offset. Never wider than the page. Exported so it can run against the mock build too (`/samples/201?tab=timeline`).
  */
 async function agentLanes(page, cfg, { url, out, problems }) {
   const { name } = cfg;
@@ -456,6 +458,29 @@ async function agentLanes(page, cfg, { url, out, problems }) {
   const picked = await page.locator(".timeline-head select").inputValue().catch(() => null);
   if (picked !== null && picked !== "agents") fail(`the plain sample opens the ${picked} timeline, not agents`);
   if ((await sideways(page)) > 0) fail("the timeline pushes the page sideways");
+  // the marks (experiment complete, a step that failed) wrap as one line of text
+  const marks = await page.evaluate(() =>
+    [...document.querySelectorAll(".lanes-marks li")].map((li) => {
+      const offset = li.querySelector(":scope > .num");
+      const code = li.querySelector(":scope > .mono");
+      let broken = false;
+      const word = code && [...code.childNodes].reverse().find((n) => n.nodeType === 3 && n.textContent.trim());
+      if (word) {
+        // the code's own text node (the span starts with a space of its own)
+        const text = word.textContent;
+        const range = document.createRange();
+        range.setStart(word, text.length - text.trimStart().length);
+        range.setEnd(word, text.length);
+        const width = range.getBoundingClientRect().width;
+        broken = width < li.getBoundingClientRect().width && range.getClientRects().length > 1;
+      }
+      return { text: li.textContent ?? "", offset: offset ? offset.getClientRects().length : 1, broken };
+    }),
+  );
+  if (!marks.some((m) => m.text.includes("experiment complete"))) fail("no experiment complete mark");
+  for (const m of marks) {
+    if (m.offset > 1 || m.broken) fail(`the mark ${JSON.stringify(m.text.trim())} breaks mid-word`);
+  }
   if (phone) {
     if (await page.locator(".lanes-chart").isVisible().catch(() => false)) fail("the chart shows on a phone");
     const lanes = await page.locator(".lanes-list section.timeline-lane").count();
@@ -491,10 +516,35 @@ async function agentLanes(page, cfg, { url, out, problems }) {
     const bar = bars.first();
     const label = (await bar.getAttribute("aria-label")) ?? "";
     if (!/completed|failed|cancelled|skipped|did not finish/.test(label)) fail(`a bar's name says nothing of how it ended: ${label}`);
+    const stops = await page.locator(".lanes-chart button[tabindex='0']").count();
+    if (stops !== 1) fail(`the chart has ${stops} tab stops, not one`);
+    // every bar and dot is at least 24px to point at (its ::after), on a 1px hairline of tolerance
+    const tiny = await page.evaluate(() =>
+      [...document.querySelectorAll(".lanes-bar, .lanes-post")]
+        .map((el) => {
+          const hit = getComputedStyle(el, "::after");
+          const box = el.getBoundingClientRect();
+          const w = Math.max(box.width, parseFloat(hit.width) || 0);
+          const h = Math.max(box.height, parseFloat(hit.height) || 0);
+          return { name: el.getAttribute("aria-label") ?? el.className, w, h };
+        })
+        .filter((t) => t.w < 23.5 || t.h < 23.5)
+        .map((t) => `${t.name.slice(0, 40)} ${t.w.toFixed(0)}x${t.h.toFixed(0)}`),
+    );
+    if (tiny.length) fail(`targets under 24px: ${tiny.slice(0, 4).join("; ")}`);
     await bar.focus();
+    // the arrow keys move along the lane and back
+    await page.keyboard.press("ArrowRight");
+    const moved = await page.evaluate(() => document.activeElement?.closest(".lanes-track") !== null && document.activeElement !== document.querySelector(".lanes-bar"));
+    if (!moved) fail("ArrowRight does not move along the lane");
+    await page.keyboard.press("ArrowLeft");
+    if (!(await bar.evaluate((el) => el === document.activeElement))) fail("ArrowLeft does not come back to the first bar");
     await page.keyboard.press("Enter");
     if ((await bar.getAttribute("aria-pressed")) !== "true") fail("Enter on a bar does not pick it");
     await page.locator(".lanes-picked .lanes-detail").waitFor({ timeout: 5000 }).catch(() => fail("a picked bar shows no activation"));
+    // Tab leaves the chart for what was picked
+    await page.keyboard.press("Tab");
+    if (!(await page.evaluate(() => !!document.activeElement?.closest(".lanes-picked")))) fail("Tab from the chart does not reach the picked activation's link");
     // a post's dot opens its text
     const post = page.locator(".lanes-post").first();
     if (await post.count()) {

@@ -318,7 +318,7 @@ export function agentLanes(root: TimelineSpanNode, branch: string | null): Agent
       for (const p of a.items) if (p.type === "event") keep(ms(p.at));
     }
     for (const p of stray) keep(ms(p.at));
-    return { agent: lane.id, activations, stray };
+    return { agent: lane.name, activations, stray };
   });
   for (const m of markers) keep(ms(m.at));
   const range: [number, number] | null = times.length ? [Math.min(...times), Math.max(...times)] : null;
@@ -406,4 +406,70 @@ export function markIsProblem(e: TimelineEventNode): boolean {
 export function postAddress(e: TimelineEventNode): string {
   const to = e.recipients?.length ? ` to ${e.recipients.join(", ")}` : "";
   return `${e.channel ? `on ${e.channel}` : "posted"}${to}`;
+}
+
+/** One keyboard stop on a lane of the chart: an activation's bar or a post's dot. */
+export interface LaneStop {
+  key: string;
+  at: number | null;
+  bar: ActivationBar | null;
+  post: PostMark | null;
+}
+
+/**
+ * A lane's bars and post dots in time order, each activation's posts right after its bar: the order the chart
+ * draws them in and the arrow keys walk them. Keys are unique within a layout (`a:<node id>`, `p:<agent>:<id>`).
+ */
+export function laneStops(lane: AgentLane): LaneStop[] {
+  const out: LaneStop[] = [];
+  const post = (p: PostMark, fallback: number | null): LaneStop => ({
+    key: `p:${lane.agent}:${p.node.message_id ?? p.node.uuid ?? out.length}`,
+    at: p.at ?? fallback,
+    bar: null,
+    post: p,
+  });
+  for (const a of lane.activations) {
+    out.push({ key: `a:${a.node.id}`, at: a.start, bar: a, post: null });
+    for (const p of a.posts) out.push(post(p, a.start));
+  }
+  for (const p of lane.posts) out.push(post(p, null));
+  // stable: a bar stays ahead of the posts it sent at its own start; stops without a time go last
+  const rank = (s: LaneStop) => s.at ?? Number.POSITIVE_INFINITY;
+  return out.map((s, i) => [s, i] as const).sort(([a, i], [b, j]) => rank(a) - rank(b) || i - j).map(([s]) => s);
+}
+
+/**
+ * Where an arrow key goes from the stop `key` among lanes of stops: Left and Right along the lane, Home and End
+ * to its ends, Up and Down to the stop nearest in time on the next lane that has any. Null for any other key.
+ */
+export function moveStop(rows: LaneStop[][], key: string, keyName: string): string | null {
+  const r = rows.findIndex((row) => row.some((s) => s.key === key));
+  if (r < 0) return null;
+  const row = rows[r]!;
+  const i = row.findIndex((s) => s.key === key);
+  switch (keyName) {
+    case "ArrowRight":
+      return row[Math.min(i + 1, row.length - 1)]!.key;
+    case "ArrowLeft":
+      return row[Math.max(i - 1, 0)]!.key;
+    case "Home":
+      return row[0]!.key;
+    case "End":
+      return row[row.length - 1]!.key;
+    case "ArrowDown":
+    case "ArrowUp": {
+      const step = keyName === "ArrowDown" ? 1 : -1;
+      let next = r + step;
+      while (next >= 0 && next < rows.length && !rows[next]!.length) next += step;
+      const target = rows[next];
+      if (!target) return key;
+      const at = row[i]!.at;
+      if (at === null) return target[0]!.key;
+      let best = target[0]!;
+      for (const s of target) if (s.at !== null && (best.at === null || Math.abs(s.at - at) < Math.abs(best.at - at))) best = s;
+      return best.key;
+    }
+    default:
+      return null;
+  }
 }

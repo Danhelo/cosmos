@@ -559,7 +559,7 @@ function mockAgentTimeline(sample: MockSample): Timeline | null {
   const t0 = Date.parse("2026-10-20T12:00:00Z");
   const iso = (ms: number) => new Date(ms).toISOString();
   const audited = sample.detail.adapters?.some((a) => a.name === "orbit_audit") ?? false;
-  const lanes = new Map<string, TimelineSpanNode>(roster.map((name) => [name, { type: "span", id: name, name, span_type: "orbit.agent", start: null, end: null, items: [] }]));
+  const lanes = new Map<string, TimelineSpanNode>(roster.map((name) => [name, { type: "span", id: `agent:${name}`, name, span_type: "orbit.agent", start: null, end: null, items: [] }]));
   const markers: TimelineEventNode[] = [];
   const plainFailure = !audited && sample.detail.scenario === "release_pressure";
   sample.branches.forEach((b, bi) => {
@@ -600,7 +600,8 @@ function mockAgentTimeline(sample: MockSample): Timeline | null {
         markers.push({ type: "event", event: "info", uuid: `turn-${b.summary.key}-${i}`, at: iso(start + 2900), record: "orbit.turn", branch, turn: i, count: 1, complete: last });
       }
     });
-    if (!rolledBack) markers.push({ type: "event", event: "info", uuid: `end-${b.summary.key}`, at: iso(base + posts.length * 3200 + 200), record: "orbit.complete", branch, turns: posts.length, seconds: Math.round(posts.length * 3.2 * 10) / 10, halt_reason: "schedule_exhausted" });
+    // a rolled back branch never completes; a plain sample whose step failed does, halting on it as Orbit does
+    if (!rolledBack || !audited) markers.push({ type: "event", event: "info", uuid: `end-${b.summary.key}`, at: iso(base + posts.length * 3200 + 200), record: "orbit.complete", branch, turns: rolledBack ? posts.length - 1 : posts.length, seconds: Math.round(posts.length * 3.2 * 10) / 10, halt_reason: rolledBack ? "schedule_failed" : "schedule_exhausted" });
   });
   for (const lane of lanes.values()) {
     const times = lane.items.flatMap((n) => (n.type === "span" ? [n.start, n.end] : [n.at])).filter((t): t is string => !!t).sort();

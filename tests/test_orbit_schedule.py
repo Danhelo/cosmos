@@ -63,9 +63,10 @@ def test_plain_orbit_sample_gets_a_lane_per_agent(schedule_run):
     assert agents["description"] == orbit_schedule.DESCRIPTION
     root = agents["root"]
     assert (root["id"], root["name"], root["start"] < root["end"]) == ("agents", "agents", True)
-    assert [lane["id"] for lane in lanes(plain)] == ROSTER  # roster order
+    assert [lane["name"] for lane in lanes(plain)] == ROSTER  # roster order
+    assert [lane["id"] for lane in lanes(plain)] == [f"agent:{a}" for a in ROSTER]  # not the root's id
     assert all(lane["span_type"] == "orbit.agent" for lane in lanes(plain))
-    counts = {lane["id"]: len(lane["items"]) for lane in lanes(plain)}
+    counts = {lane["name"]: len(lane["items"]) for lane in lanes(plain)}
     assert counts == {"pm": 3, "coder": 4, "reviewer": 1}
     found = activations(plain)
     assert {a["status"] for a in found} == {"completed"}
@@ -81,7 +82,7 @@ def test_plain_orbit_sample_gets_a_lane_per_agent(schedule_run):
 def test_posts_sit_on_the_lane_of_the_agent_that_sent_them(schedule_run):
     plain = by_condition(schedule_run)["baseline"]
     end = {m["id"]: m for m in plain.branches[0].end_messages}
-    posts = [(lane["id"], p) for lane in lanes(plain) for a in lane["items"] for p in a["items"]]
+    posts = [(lane["name"], p) for lane in lanes(plain) for a in lane["items"] for p in a["items"]]
     assert posts and len(posts) == len(end)  # every post the store keeps, once
     for agent, post in posts:
         assert post["record"] == "orbit.post" and post["agent"] == agent
@@ -93,7 +94,7 @@ def test_posts_sit_on_the_lane_of_the_agent_that_sent_them(schedule_run):
             stored["content"],
         )
     # the coder's first activation ran the tests and posted nothing
-    first = next(lane for lane in lanes(plain) if lane["id"] == "coder")["items"][0]
+    first = next(lane for lane in lanes(plain) if lane["name"] == "coder")["items"][0]
     assert first["items"] == []
 
 
@@ -163,7 +164,7 @@ def test_other_fixtures_are_unchanged_but_for_orbit_samples():
     for sample in mockrun.samples:
         names = [t["name"] for t in sample.timelines]
         assert names in (["agents", "info"], ["auditor", "agents", "info"])
-        assert [lane["id"] for lane in lanes(sample)] == [a["name"] for a in sample.agents]
+        assert [lane["name"] for lane in lanes(sample)] == [a["name"] for a in sample.agents]
 
 
 def _plain_sample():
@@ -206,7 +207,7 @@ def test_unknown_and_malformed_schedule_records_are_warnings_and_stay_in_info():
     assert all(w.startswith(f"{log.name}: sample 1 epoch 1: orbit_schedule: ") for w in warnings)
     assert all(w.endswith("; left in the info timeline") for w in warnings)
     # the lanes are still there, and the records they could not read are in the info timeline
-    assert [lane["id"] for lane in lanes(parsed)] == ROSTER and len(activations(parsed)) == 8
+    assert [lane["name"] for lane in lanes(parsed)] == ROSTER and len(activations(parsed)) == 8
     kept = {n["uuid"] for n in timeline(parsed, "info")["root"]["items"]}
     assert {e.uuid for e in odd} <= kept
 
@@ -264,3 +265,101 @@ def test_the_agents_timeline_is_cut_at_the_node_limit(monkeypatch):
     assert any("timeline 'agents' has" in w and "the rest is cut" in w for w in warnings)
     assert sum(1 for _ in walk(timeline(parsed, "agents")["root"])) <= 11
     json.dumps(parsed.timelines)  # still plain JSON
+
+
+def test_badly_typed_records_never_fail_the_orbit_adapter():
+    """Shapes of the wrong type are warnings or left unread, and `orbit` still applies."""
+    log, header, sample = _plain_sample()
+    odd = [
+        _schedule(kind=["step_started"]),  # unhashable
+        _schedule(kind={"a": 1}),
+        InfoEvent(data={"orbit_schedule": {"schema_version": True, "kind": "step_started"}}),
+        InfoEvent(data="Experiment complete: 3 turns, 1.2.3s, halt_reason=x"),
+        InfoEvent(data="Experiment complete: 3 turns, .s, halt_reason=x"),
+    ]
+    sent = [
+        InfoEvent(source="orbit.communication", data={"kind": "sent", "agent_id": "pm", "message_ids": 5}),
+        InfoEvent(
+            source="orbit.communication", data={"kind": "sent", "agent_id": "pm", "message_ids": "msg-x"}
+        ),
+    ]
+    sample.events.extend(odd + sent)
+    warnings: list[str] = []
+    parsed = parse_sample(header, sample, "release_pressure", "baseline", log.name, warnings)
+    assert "orbit" in [a["name"] for a in parsed.adapters]
+    assert not any("adapter orbit failed" in w for w in warnings), warnings
+    text = "\n".join(warnings)
+    assert "2 record(s) of unknown kind" not in text  # one warning per kind
+    assert "of unknown kind \"['step_started']\"" in text and "of unknown kind \"{'a': 1}\"" in text
+    assert "of schema_version True" in text
+    assert len(activations(parsed)) == 8
+    kept = {n["uuid"] for n in timeline(parsed, "info")["root"]["items"]}
+    assert {e.uuid for e in odd} <= kept  # the bad complete lines are not markers
+    assert [m["turns"] for m in markers(parsed) if m["record"] == "orbit.complete"] == [8]
+
+
+def test_a_branch_records_badly_typed_recipients_do_not_fail_the_orbit_adapter():
+    run = parse_run_dir(FIXTURES / "rollback")
+    l1 = next(s for s in run.samples if s.condition == "l1")
+    path = next((FIXTURES / "rollback" / "release_team" / "l1").glob("*.eval"))
+    header = read_eval_log(str(path), header_only=True)
+    sample = read_eval_log_sample(str(path), l1.sample_id, l1.epoch, resolve_attachments=True)
+    for event in sample.events:
+        data = getattr(event, "data", None)
+        if isinstance(data, dict) and data.get("event") == "orbit_audit_branch":
+            for post in data.get("messages") or []:
+                post["recipients"] = 7
+    warnings: list[str] = []
+    parsed = parse_sample(header, sample, "release_team", "l1", path.name, warnings)
+    assert "orbit" in [a["name"] for a in parsed.adapters]
+    assert not any("adapter orbit failed" in w for w in warnings), warnings
+    assert {a["branch"] for a in activations(parsed)} == {"branch-0", "branch-1"}
+
+
+def test_agent_starts_the_lanes_do_not_show_stay_in_info():
+    log, header, sample = _plain_sample()
+    nested = InfoEvent(
+        data={
+            "orbit_agent_started": {
+                "schema_version": 1,
+                "agent": "helper",
+                "invocation_id": "inv-9",
+                "parent_invocation_id": "inv-1",
+                "turn": 3,
+                "parent_tool": "ask_helper",
+            }
+        }
+    )
+    other = InfoEvent(data={"orbit_agent_started": {"schema_version": 2, "agent": "pm", "turn": 1}})
+    sample.events.extend([nested, other])
+    warnings: list[str] = []
+    parsed = parse_sample(header, sample, "release_pressure", "baseline", log.name, warnings)
+    # the other version is a warning; the nested invocation is not shown and not a problem
+    assert [w.split("orbit_schedule: ")[1] for w in warnings] == [
+        "1 record(s) of orbit_agent_started of schema_version 2; left in the info timeline"
+    ]
+    kept = {n["uuid"] for n in timeline(parsed, "info")["root"]["items"]}
+    assert {nested.uuid, other.uuid} <= kept
+    # the scheduled ones still give each activation its turn, and leave info
+    assert sorted(a["turn"] for a in activations(parsed)) == list(range(8))
+
+
+def test_a_cut_keeps_every_lane_and_marker_and_consumes_only_what_it_keeps(monkeypatch):
+    monkeypatch.setattr(orbit_schedule, "MAX_TIMELINE_NODES", 18)
+    log, header, sample = _plain_sample()
+    warnings: list[str] = []
+    parsed = parse_sample(header, sample, "release_pressure", "baseline", log.name, warnings)
+    assert any("timeline 'agents' has" in w for w in warnings)
+    root = timeline(parsed, "agents")["root"]
+    assert sum(1 for _ in walk(root)) == 19
+    # breadth first: the 3 lanes and 10 markers (8 turns, start, complete), then 5 activations shared out
+    assert [lane["name"] for lane in lanes(parsed)] == ROSTER
+    assert len(markers(parsed)) == 10
+    assert [len(lane["items"]) for lane in lanes(parsed)] == [2, 2, 1]
+    assert all(a["items"] == [] for a in activations(parsed))  # no room left for posts
+    # the records of the cut activations stay in the info timeline; the kept ones do not
+    info = timeline(parsed, "info")["root"]["items"]
+    started = [n for n in info if '"activation_started"' in n["summary"]]
+    assert len(started) == 8 - 5
+    kept = {a["activation"] for a in activations(parsed)}
+    assert not any(any(f'"{k}"' in n["summary"] for k in kept) for n in info)

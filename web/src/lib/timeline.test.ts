@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { AuditorTurn, Intervention, TimelineEventNode, TimelineSpanNode } from "../api";
 import agentsFixture from "./fixtures/agents-timelines.json";
-import { activationStatus, agentLanes, barOf, durationLabel, eventCounts, eventKind, eventLabel, eventLine, firstMoment, flatLane, foldQuietWakes, isAgentTimeline, labelledTicks, laneBranches, laneTitle, markIsProblem, markLine, offsetLabel, opCounts, postAddress, RecordIndex, timeRange, wakeFacts } from "./timeline";
+import { activationStatus, agentLanes, barOf, durationLabel, eventCounts, eventKind, eventLabel, eventLine, firstMoment, flatLane, foldQuietWakes, isAgentTimeline, labelledTicks, laneBranches, laneStops, moveStop, laneTitle, markIsProblem, markLine, offsetLabel, opCounts, postAddress, RecordIndex, timeRange, wakeFacts } from "./timeline";
 
 const ev = (extra: Partial<TimelineEventNode>): TimelineEventNode => ({ type: "event", event: "info", uuid: null, at: null, ...extra });
 const span = (start: string | null, end: string | null, items: TimelineSpanNode["items"] = []): TimelineSpanNode => ({
@@ -266,7 +266,7 @@ describe("agent lanes", () => {
       { ...span("2026-10-20T13:00:00Z", "2026-10-20T13:00:10Z", [
         { ...span("2026-10-20T13:00:00Z", "2026-10-20T13:00:02Z"), span_type: "orbit.activation", status: "completed" },
         { ...span("2026-10-20T13:00:05Z", null), span_type: "orbit.activation", status: null },
-      ]), id: "pm", span_type: "orbit.agent" },
+      ]), id: "agent:pm", name: "pm", span_type: "orbit.agent" },
       ev({ at: "2026-10-20T13:00:10Z", record: "orbit.turn", turn: 0 }),
     ]);
     const [lane] = agentLanes(root, null).lanes;
@@ -274,6 +274,38 @@ describe("agent lanes", () => {
       ["completed", 0, 20],
       ["unfinished", 50, 50],
     ]);
+  });
+
+  it("walks each lane's bars and posts in time order, and moves between lanes by time", () => {
+    const plain = agentLanes(plainRoot, null);
+    const rows = plain.lanes.map(laneStops);
+    expect(rows.map((r) => r.length)).toEqual(plain.lanes.map((l) => l.activations.length + l.activations.reduce((n, a) => n + a.posts.length, 0) + l.posts.length));
+    for (const row of rows) {
+      const times = row.map((s) => s.at!);
+      expect(times).toEqual([...times].sort((a, b) => a - b));
+      expect(new Set(row.map((s) => s.key)).size).toBe(row.length);
+      // each post comes after the bar that sent it
+      row.forEach((s, i) => {
+        if (s.post && s.post.node.type === "event") {
+          const owner = row.findIndex((b) => b.bar?.posts.includes(s.post!));
+          if (owner >= 0) expect(owner).toBeLessThan(i);
+        }
+      });
+    }
+    const first = rows[0]![0]!.key;
+    expect(moveStop(rows, first, "ArrowLeft")).toBe(first);
+    expect(moveStop(rows, first, "ArrowRight")).toBe(rows[0]![1]!.key);
+    expect(moveStop(rows, first, "End")).toBe(rows[0]!.at(-1)!.key);
+    expect(moveStop(rows, rows[0]!.at(-1)!.key, "Home")).toBe(first);
+    expect(moveStop(rows, first, "ArrowUp")).toBe(first); // no lane above
+    expect(moveStop(rows, first, "Tab")).toBeNull();
+    // down: the stop on the next lane nearest in time
+    const down = moveStop(rows, first, "ArrowDown")!;
+    const at = rows[0]![0]!.at!;
+    const nearest = Math.min(...rows[1]!.map((s) => Math.abs(s.at! - at)));
+    expect(Math.abs(rows[1]!.find((s) => s.key === down)!.at! - at)).toBe(nearest);
+    // an empty lane is skipped
+    expect(moveStop([rows[0]!, [], rows[1]!], first, "ArrowDown")).toBe(down);
   });
 
   it("names statuses, durations, marks and posts", () => {

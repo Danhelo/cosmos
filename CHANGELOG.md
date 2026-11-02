@@ -100,8 +100,9 @@ v2 turns cosmos from one team's server into something any lab can install and ru
   a step that did not complete and a plan amendment as markers. The records it shows leave the `info`
   timeline; one it cannot read stays there with a warning. The Timeline tab draws it as swimlanes on one time
   axis (status as glyph and colour, posts as dots that open to their text, turn ticks, a branch select on
-  audited samples) and as a list on phones; it is the tab's first timeline on a plain Orbit sample, after
-  `auditor` on an audited one.
+  audited samples) and as a list on phones and, by default, on touch screens; the chart is one tab stop
+  walked with the arrow keys. It is the tab's first timeline on a plain Orbit sample, after `auditor` on an
+  audited one.
 - `SECURITY.md`, `CONTRIBUTING.md` and this changelog.
 
 ### Changed

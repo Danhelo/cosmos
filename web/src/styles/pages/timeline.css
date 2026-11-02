@@ -262,11 +262,17 @@
   gap: var(--s-4) var(--s-16);
   color: var(--fg-2);
 }
+/* one line of text that wraps as text: the offset whole, a long code broken only when it must be */
 .lanes-marks li {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--s-4);
-  overflow-wrap: anywhere;
+  display: block;
+  overflow-wrap: break-word;
+}
+.lanes-marks li > .num {
+  white-space: nowrap;
+}
+.lanes-marks li > svg {
+  vertical-align: -2px;
+  margin-right: var(--s-4);
 }
 .lanes-marks .mono {
   font-size: var(--text-12);
@@ -334,9 +340,22 @@
   text-overflow: ellipsis;
   font-size: var(--text-12);
 }
+/*
+ * A lane is two rows of targets, each --lanes-hit tall: the post dots on top, the bars under them. The dots and
+ * bars are drawn small, and an ::after around each makes it at least --lanes-hit square to point at (24px, the
+ * WCAG target size; 32px, the kit's touch floor, on touch screens).
+ */
+.lanes-chart {
+  --lanes-hit: 24px;
+}
+@media (hover: none) {
+  .lanes-chart {
+    --lanes-hit: 32px;
+  }
+}
 .lanes-track {
   position: relative;
-  height: 30px;
+  height: calc(var(--lanes-hit) * 2 - 4px);
   list-style: none;
   margin: 0;
   padding: 0;
@@ -352,10 +371,11 @@
 /* an activation: from its start to its end on the axis, at least wide enough to point at */
 .lanes-slot {
   position: absolute;
-  top: 10px;
-  bottom: 4px;
+  top: calc(var(--lanes-hit) * 1.5 - 12px);
+  height: 16px;
 }
 .lanes-bar {
+  position: relative;
   display: grid;
   place-items: center;
   height: 100%;
@@ -367,6 +387,15 @@
   background: var(--agent-dot, var(--fg-muted));
   color: var(--surface);
   cursor: pointer;
+}
+.lanes-bar::after {
+  content: "";
+  position: absolute;
+  top: calc((16px - var(--lanes-hit)) / 2);
+  bottom: calc((16px - var(--lanes-hit)) / 2);
+  left: 50%;
+  width: max(100%, var(--lanes-hit));
+  transform: translateX(-50%);
 }
 .lanes-bar:hover,
 .lanes-bar[aria-pressed="true"] {
@@ -404,7 +433,7 @@
 /* a post: a dot at the top of the lane, at the time it was sent */
 .lanes-post-slot {
   position: absolute;
-  top: 1px;
+  top: calc(var(--lanes-hit) / 2 - 9px);
   width: 0;
 }
 .lanes-post {
@@ -417,6 +446,13 @@
   border-radius: 50%;
   background: var(--timeline-channel);
   cursor: pointer;
+}
+/* the dot's 8px inside its border, grown to --lanes-hit square */
+.lanes-post::after {
+  content: "";
+  position: absolute;
+  inset: calc((8px - var(--lanes-hit)) / 2);
+  border-radius: 50%;
 }
 .lanes-post:hover,
 .lanes-post[aria-pressed="true"] {

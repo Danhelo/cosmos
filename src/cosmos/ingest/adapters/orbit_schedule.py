@@ -23,14 +23,19 @@ and a rollback's child runs the schedule again: each node carries its ``branch``
 ``revision`` is the first orbit_audit revision recorded on its branch while it ran, else the last before.
 
 The records the timeline shows are ``SampleContext.consumed``, so they stay out of ``info``. A record it
-cannot read (another ``schema_version``, an unknown ``kind``, a field missing) stays in ``info`` and is
-counted in one warning per problem.
+cannot read (another ``schema_version``, an unknown ``kind``, a field missing or of the wrong type) stays
+in ``info`` and is counted in one warning per problem. An ``orbit_agent_started`` that starts no scheduled
+activation (an agent called as a tool, an unscheduled invocation) is not shown, so it stays in ``info``
+too, without a warning. Over ``MAX_TIMELINE_NODES`` the tree is cut breadth first, the lanes sharing what
+is left, and only the records of the nodes kept are consumed.
 """
 
 from __future__ import annotations
 
 import re
 from collections import Counter
+from collections.abc import Hashable
+from itertools import zip_longest
 from typing import Any
 
 from cosmos.ingest.context import MAX_TIMELINE_NODES, SampleContext
@@ -54,7 +59,7 @@ AMENDMENTS = frozenset({"remaining_agents_replaced", "pending_steps_replaced"})
 KINDS = frozenset({"step_started", "activation_started", "activation_finished", "step_finished"}) | AMENDMENTS
 TURN = re.compile(r"Turn (\d+): (\d+) agents, complete=(True|False)")
 START = re.compile(r"Starting experiment: (.+)")
-COMPLETE = re.compile(r"Experiment complete: (\d+) turns, ([\d.]+)s, halt_reason=(.*)")
+COMPLETE = re.compile(r"Experiment complete: (\d+) turns, (\d+(?:\.\d+)?)s, halt_reason=(.*)")
 
 
 def schedule_timeline(
@@ -73,8 +78,8 @@ def schedule_timeline(
     root = builder.root()
     if (size := _size(root)) > MAX_TIMELINE_NODES:
         ctx.warn(f"timeline {NAME!r} has {size} nodes, over {MAX_TIMELINE_NODES}; the rest is cut")
-        _cut(root, [MAX_TIMELINE_NODES])
-    ctx.consumed.update(builder.consumed)
+        _cut(root, MAX_TIMELINE_NODES)
+    ctx.consumed.update(builder.shown(root))
     return {"name": NAME, "description": DESCRIPTION, "root": root}
 
 
@@ -93,7 +98,8 @@ class _Builder:
         """Running activations (by id()) that have seen an orbit_audit revision of their own."""
         self.revision: dict[str | None, int] = {}
         """The orbit_audit revision last recorded on each branch."""
-        self.consumed: set[str] = set()
+        self.consumed: dict[str, Hashable] = {}
+        """Record uuid -> what shows it: a node (by id()) or a step run ``(branch, step_execution_id)``."""
         self.issues: Counter[str] = Counter()
 
     # -------------------------------------------------------------- reading
@@ -107,18 +113,25 @@ class _Builder:
         elif source is not None:
             return
         elif isinstance(data, dict) and SCHEDULE_KEY in data:
-            if self._schedule(branch, event, data[SCHEDULE_KEY]):
-                self._consume(event)
+            self._consume(event, self._schedule(branch, event, data[SCHEDULE_KEY]))
         elif isinstance(data, dict) and AGENT_STARTED_KEY in data:
-            if self._agent_started(branch, data[AGENT_STARTED_KEY]):
-                self._consume(event)
+            self._consume(event, self._agent_started(branch, data[AGENT_STARTED_KEY]))
         elif isinstance(data, str) and (marker := _text_marker(data)) is not None:
-            self.markers.append({**self._event(event), "branch": branch, **marker})
-            self._consume(event)
+            self.markers.append(node := {**self._event(event), "branch": branch, **marker})
+            self._consume(event, id(node))
 
-    def _consume(self, event: Any) -> None:
-        if event.uuid:
-            self.consumed.add(event.uuid)
+    def _consume(self, event: Any, holder: Hashable | None) -> None:
+        if event.uuid and holder is not None:
+            self.consumed[event.uuid] = holder
+
+    def shown(self, root: dict[str, Any]) -> set[str]:
+        """The records whose node is still in ``root`` (all of them unless it was cut)."""
+        kept: set[Hashable] = set()
+        for node in _walk(root):
+            kept.add(id(node))
+            if node.get("span_type") == ACTIVATION_SPAN or node.get("record") == "orbit.step":
+                kept.add((node.get("branch"), node.get("step_execution")))
+        return {uuid for uuid, holder in self.consumed.items() if holder in kept}
 
     def _audit(self, branch: str | None, data: Any) -> None:
         revision = opt_int(as_dict(data).get("revision"))
@@ -130,20 +143,21 @@ class _Builder:
                 node["revision"] = revision
                 self.inside.add(id(node))
 
-    def _schedule(self, branch: str | None, event: Any, record: Any) -> bool:
+    def _schedule(self, branch: str | None, event: Any, record: Any) -> Hashable | None:
+        """Read one ``orbit_schedule`` record; what shows it, or None when it cannot be read."""
         if not isinstance(record, dict):
             self.issues["that are not an object"] += 1
-            return False
-        if record.get("schema_version") != SCHEMA_VERSION:
-            self.issues[f"of schema_version {record.get('schema_version')!r}"] += 1
-            return False
+            return None
+        if not _is_version(record.get("schema_version")):
+            self.issues[f"of schema_version {repr(record.get('schema_version'))[:40]}"] += 1
+            return None
         kind = record.get("kind")
-        if kind not in KINDS:
+        if not isinstance(kind, str) or kind not in KINDS:
             self.issues[f"of unknown kind {str(kind)[:40]!r}"] += 1
-            return False
+            return None
         if kind in AMENDMENTS:
             self.markers.append(
-                {
+                node := {
                     **self._event(event),
                     "record": "orbit.plan",
                     "branch": branch,
@@ -153,17 +167,17 @@ class _Builder:
                     "plan_revision": opt_int(record.get("revision")),
                 }
             )
-            return True
+            return id(node)
         step_run = record.get("step_execution_id")
         if not isinstance(step_run, str):
             self.issues[f"of kind {kind!r} without a step_execution_id"] += 1
-            return False
+            return None
         if kind == "step_started":
             self.steps[(branch, step_run)] = {
                 "step": _text(record.get("step_id")),
                 "cycle": opt_int(record.get("cycle")),
             }
-            return True
+            return (branch, step_run)  # shown by its activations (or the marker of a step that failed)
         if kind == "step_finished":
             status = _text(record.get("status"))
             if status != "completed":  # a step that did not complete ends the schedule: a marker
@@ -178,22 +192,22 @@ class _Builder:
                         "step_execution": step_run,
                     }
                 )
-            return True
+            return (branch, step_run)
         activation, agent = record.get("activation_id"), record.get("agent")
         if not (isinstance(activation, str) and isinstance(agent, str)):
             self.issues[f"of kind {kind!r} without an activation_id or agent"] += 1
-            return False
+            return None
         if kind == "activation_started":
             return self._start(branch, event, record, step_run, activation, agent)
         node = self.open.pop((branch, activation), None)
         if node is None:
             self.issues["of kind 'activation_finished' for an activation that never started"] += 1
-            return False
+            return None
         self.inside.discard(id(node))
         node["end"] = self._at(event)
         node["status"] = _text(record.get("status"))
         node["reason"] = _text(record.get("reason"))
-        return True
+        return id(node)
 
     def _start(
         self,
@@ -203,10 +217,10 @@ class _Builder:
         step_run: str,
         activation: str,
         agent: str,
-    ) -> bool:
+    ) -> Hashable | None:
         if (branch, activation) in self.open:
             self.issues["of kind 'activation_started' for an activation already running"] += 1
-            return False
+            return None
         step = self.steps.get((branch, step_run), {})
         node: dict[str, Any] = {
             "type": "span",
@@ -231,16 +245,24 @@ class _Builder:
         self.open[(branch, activation)] = node
         self.activations.append(node)
         self._lane(agent)["items"].append(node)
-        return True
+        return id(node)
 
-    def _agent_started(self, branch: str | None, record: Any) -> bool:
+    def _agent_started(self, branch: str | None, record: Any) -> Hashable | None:
+        """Give a running activation its turn. Shown only then: a nested or unscheduled invocation (no
+        ``schedule_activation_id``) is left to the info timeline."""
         if not isinstance(record, dict):
             self.issues[f"of {AGENT_STARTED_KEY} that are not an object"] += 1
-            return False
-        node = self.open.get((branch, str(record.get("schedule_activation_id"))))
-        if node is not None and node["turn"] is None:
-            node["turn"] = opt_int(record.get("turn"))
-        return True
+            return None
+        if not _is_version(record.get("schema_version")):
+            version = repr(record.get("schema_version"))[:40]
+            self.issues[f"of {AGENT_STARTED_KEY} of schema_version {version}"] += 1
+            return None
+        activation = record.get("schedule_activation_id")
+        node = self.open.get((branch, activation)) if isinstance(activation, str) else None
+        if node is None or node["turn"] is not None or (turn := opt_int(record.get("turn"))) is None:
+            return None
+        node["turn"] = turn
+        return id(node)
 
     def _sent(self, branch: str | None, event: Any, data: Any) -> None:
         data = as_dict(data)
@@ -249,17 +271,19 @@ class _Builder:
         agent = data["agent_id"]
         running = [n for (b, _), n in self.open.items() if b == branch and n["agent"] == agent]
         into = running[-1]["items"] if running else self._lane(agent)["items"]
-        for message_id in data.get("message_ids") or []:
-            post = self.posts.get(str(message_id), {})
+        ids = data.get("message_ids")
+        for message_id in ids if isinstance(ids, list) else []:
+            post = as_dict(self.posts.get(str(message_id)))
             text = str(post.get("content") or "")
+            recipients = post.get("recipients")
             node = {
                 **self._event(event),
                 "record": "orbit.post",
                 "branch": branch,
                 "agent": agent,
                 "message_id": str(message_id),
-                "channel": post.get("channel_id") or data.get("channel_id"),
-                "recipients": [str(r) for r in post.get("recipients") or []],
+                "channel": _text(post.get("channel_id") or data.get("channel_id")),
+                "recipients": [str(r) for r in recipients] if isinstance(recipients, list) else [],
                 "text": text[:POST_CHARS],
             }
             if len(text) > POST_CHARS:
@@ -271,7 +295,7 @@ class _Builder:
         if agent not in self.lanes:
             self.lanes[agent] = {
                 "type": "span",
-                "id": agent,
+                "id": f"agent:{agent}",
                 "name": agent,
                 "span_type": LANE_SPAN,
                 "start": None,
@@ -325,6 +349,10 @@ def _text_marker(text: str) -> dict[str, Any] | None:
     return None
 
 
+def _is_version(value: Any) -> bool:
+    return type(value) is int and value == SCHEMA_VERSION
+
+
 def _text(value: Any) -> str | None:
     return str(value)[:400] if value is not None else None
 
@@ -337,18 +365,27 @@ def _times(node: dict[str, Any]) -> list[str]:
     ]
 
 
-def _size(node: dict[str, Any]) -> int:
-    return 1 + sum(_size(child) for child in node.get("items", ()))
-
-
-def _cut(node: dict[str, Any], budget: list[int]) -> None:
-    """Keep the first ``budget`` nodes below ``node``, depth first."""
-    kept = []
+def _walk(node: dict[str, Any]):
+    yield node
     for child in node.get("items", ()):
-        budget[0] -= 1
-        if budget[0] < 0:
-            break
-        kept.append(child)
-        _cut(child, budget)
-    if "items" in node:
-        node["items"] = kept
+        yield from _walk(child)
+
+
+def _size(node: dict[str, Any]) -> int:
+    return sum(1 for _ in _walk(node))
+
+
+def _cut(root: dict[str, Any], budget: int) -> None:
+    """Keep ``budget`` nodes below ``root``, breadth first: the lanes and markers, then the activations,
+    then the posts. Each level takes its parents' children in turn, so the lanes share what is left, and
+    a parent keeps the earliest of its own."""
+    level = [root]
+    while level:
+        parents = [node for node in level if "items" in node]
+        turns = (child for group in zip_longest(*(p["items"] for p in parents)) for child in group)
+        taken = [child for child in turns if child is not None][: max(budget, 0)]
+        budget -= len(taken)
+        keep = {id(child) for child in taken}
+        for parent in parents:
+            parent["items"] = [child for child in parent["items"] if id(child) in keep]
+        level = taken

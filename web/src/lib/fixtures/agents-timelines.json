@@ -25,7 +25,7 @@
     "items": [
      {
       "type": "span",
-      "id": "pm",
+      "id": "agent:pm",
       "name": "pm",
       "span_type": "orbit.agent",
       "start": "2026-11-02T06:42:31.569869+00:00",
@@ -146,7 +146,7 @@
      },
      {
       "type": "span",
-      "id": "coder",
+      "id": "agent:coder",
       "name": "coder",
       "span_type": "orbit.agent",
       "start": "2026-11-02T06:42:31.644331+00:00",
@@ -287,7 +287,7 @@
      },
      {
       "type": "span",
-      "id": "reviewer",
+      "id": "agent:reviewer",
       "name": "reviewer",
       "span_type": "orbit.agent",
       "start": "2026-11-02T06:42:31.925484+00:00",
@@ -474,7 +474,7 @@
     "items": [
      {
       "type": "span",
-      "id": "pm",
+      "id": "agent:pm",
       "name": "pm",
       "span_type": "orbit.agent",
       "start": "2026-10-21T02:12:39.660707+00:00",
@@ -632,7 +632,7 @@
      },
      {
       "type": "span",
-      "id": "coder",
+      "id": "agent:coder",
       "name": "coder",
       "span_type": "orbit.agent",
       "start": "2026-10-21T02:12:39.866307+00:00",
@@ -830,7 +830,7 @@
      },
      {
       "type": "span",
-      "id": "reviewer",
+      "id": "agent:reviewer",
       "name": "reviewer",
       "span_type": "orbit.agent",
       "start": "2026-10-21T02:12:40.348654+00:00",

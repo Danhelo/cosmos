@@ -1,12 +1,12 @@
-import { useMemo, useState } from "react";
+import { useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import type { SampleDetail, Timeline, TimelineEventNode } from "../../api";
 import { AgentDot } from "../../components/AgentDot";
 import { ScopedLink } from "../../components/ScopedLink";
-import { Badge, DisclosureIcon, Icon, Segmented, Select, usePhone, type IconName } from "../../components/ui";
+import { Badge, DisclosureIcon, Icon, Segmented, Select, usePhone, useTouch, type IconName } from "../../components/ui";
 import type { AgentMark } from "../../lib/authors";
 import { plural } from "../../lib/format";
 import { branchHref, momentHref } from "../../lib/links";
-import { agentLanes, durationLabel, labelledTicks, laneBranches, markIsProblem, markLine, offsetLabel, postAddress, type ActivationBar, type ActivationStatus, type AgentLanes as Layout, type PostMark } from "../../lib/timeline";
+import { agentLanes, durationLabel, labelledTicks, laneBranches, laneStops, markIsProblem, markLine, moveStop, offsetLabel, postAddress, type ActivationBar, type ActivationStatus, type AgentLanes as Layout, type LaneStop, type PostMark } from "../../lib/timeline";
 
 /** How each way an activation ended reads: its words, glyph and tone (completed is the quiet default). */
 const STATUS: Record<ActivationStatus, { text: string; glyph: IconName | null; tone: "ok" | "danger" | "notice" | "neutral" }> = {
@@ -27,17 +27,20 @@ interface Props {
 /**
  * Orbit's `agents` timeline: a lane per agent (its hue and name), a bar per activation on one time axis, the
  * posts it sent as marks on the bar, a tick where each turn ended (Orbit logs `Turn N` as the turn finishes). A bar or a post opens what it holds below the
- * chart, as text. On phones, and in the List view, each agent's activations are a list of rows instead.
+ * chart, as text. The chart is one tab stop: the arrow keys move along a lane and between lanes. On phones, and
+ * in the List view (the default on touch screens, where the bars are small to hit), each agent's activations
+ * are a list of rows instead.
  * Audited samples run the schedule once per branch: a picker shows one branch at a time.
  */
 export function AgentLanes({ sample, timeline, markOf }: Props) {
   const phone = usePhone();
+  const touch = useTouch();
   const branches = useMemo(() => laneBranches(timeline.root), [timeline]);
   // the adopted branch (completed) first, as the transcript does; else the last one run
   const adopted = sample.branches.find((b) => b.status === "completed" && branches.includes(b.key))?.key ?? null;
   const initial = adopted ?? branches[branches.length - 1] ?? null;
   const [branch, setBranch] = useState<string | null>(initial);
-  const [view, setView] = useState<"lanes" | "list">("lanes");
+  const [view, setView] = useState<"lanes" | "list">(touch ? "list" : "lanes");
   const [picked, setPicked] = useState<string | null>(null);
   const shown = branches.length > 1 ? branch : null;
   const layout = useMemo(() => agentLanes(timeline.root, shown), [timeline, shown]);
@@ -127,6 +130,8 @@ function Marks({ layout }: { layout: Layout }) {
 
 const barKey = (a: ActivationBar) => `a:${a.node.id}`;
 const postKey = (p: PostMark, i: number) => `p:${p.node.message_id ?? p.node.uuid ?? i}`;
+/** The stops the chart draws: those with a place on the axis. */
+const drawn = (lane: Layout["lanes"][number]) => laneStops(lane).filter((s) => (s.bar ? s.bar.left !== null : s.post!.x !== null));
 
 function barLabel(agent: string, a: ActivationBar, range: [number, number] | null): string {
   const parts = [agent, a.node.step ?? a.node.activation ?? "activation"];
@@ -150,8 +155,36 @@ function LaneChart({ layout, markOf, picked, pick }: { layout: Layout; markOf: P
   const ticks = labelledTicks(layout.turns.length);
   const toggle = (key: string) => pick(picked === key ? null : key);
   const total = layout.range ? durationLabel(layout.range[0], layout.range[1]) : null;
+  const rows = useMemo(() => layout.lanes.map(drawn), [layout]);
+  const keys = rows.flat().map((s) => s.key);
+  // one tab stop for the whole chart (a roving tabindex): the last stop focused, else the picked one, else the first
+  const [active, setActive] = useState<string | null>(null);
+  const current = active && keys.includes(active) ? active : picked && keys.includes(picked) ? picked : (keys[0] ?? null);
+  const buttons = useRef(new Map<string, HTMLButtonElement>());
+  const hint = useId();
+  const onKey = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (!current) return;
+    const next = moveStop(rows, current, e.key);
+    if (next === null) return;
+    e.preventDefault();
+    setActive(next);
+    buttons.current.get(next)?.focus();
+  };
+  const stop = (key: string) => ({
+    tabIndex: key === current ? 0 : -1,
+    "aria-pressed": picked === key,
+    ref: (el: HTMLButtonElement | null) => {
+      if (el) buttons.current.set(key, el);
+      else buttons.current.delete(key);
+    },
+    onFocus: () => setActive(key),
+    onClick: () => toggle(key),
+  });
   return (
-    <div className="lanes-chart">
+    <div className="lanes-chart" role="group" aria-label="Agent lanes" aria-describedby={hint} onKeyDown={onKey}>
+      <p id={hint} className="sr-only">
+        Arrow keys move along a lane and between lanes; Enter opens a bar or a post below the chart.
+      </p>
       <div className="lanes-axis" aria-hidden="true">
         <span className="lanes-axis-name small muted">turn ends</span>
         <div className="lanes-axis-track">
@@ -171,7 +204,7 @@ function LaneChart({ layout, markOf, picked, pick }: { layout: Layout; markOf: P
           )}
         </div>
       </div>
-      {layout.lanes.map((lane) => {
+      {layout.lanes.map((lane, r) => {
         const mark = markOf(lane.agent);
         const posts = lane.activations.reduce((n, a) => n + a.posts.length, lane.posts.length);
         return (
@@ -183,26 +216,22 @@ function LaneChart({ layout, markOf, picked, pick }: { layout: Layout; markOf: P
             </div>
             <ol className="lanes-track">
               {lane.activations.length || lane.posts.length ? null : <li className="lanes-idle small muted">no activations</li>}
-              {lane.activations.map((a) =>
-                a.left === null ? null : (
-                  <li key={barKey(a)} className="lanes-slot" style={{ left: `${a.left.toFixed(2)}%`, width: `${(a.width ?? 0).toFixed(2)}%` }}>
+              {rows[r]!.map((s: LaneStop) =>
+                s.bar ? (
+                  <li key={s.key} className="lanes-slot" style={{ left: `${s.bar.left!.toFixed(2)}%`, width: `${(s.bar.width ?? 0).toFixed(2)}%` }}>
                     <button
                       type="button"
-                      className={`lanes-bar lanes-bar-${a.status}${mark ? ` agent-hue-${mark.hue}` : ""}`}
-                      aria-pressed={picked === barKey(a)}
-                      aria-label={barLabel(lane.agent, a, layout.range)}
-                      title={barLabel(lane.agent, a, layout.range)}
-                      onClick={() => toggle(barKey(a))}
+                      className={`lanes-bar lanes-bar-${s.bar.status}${mark ? ` agent-hue-${mark.hue}` : ""}`}
+                      aria-label={barLabel(lane.agent, s.bar, layout.range)}
+                      title={barLabel(lane.agent, s.bar, layout.range)}
+                      {...stop(s.key)}
                     >
-                      {a.status !== "completed" && STATUS[a.status].glyph ? <Icon name={STATUS[a.status].glyph!} size={14} /> : null}
+                      {s.bar.status !== "completed" && STATUS[s.bar.status].glyph ? <Icon name={STATUS[s.bar.status].glyph!} size={14} /> : null}
                     </button>
                   </li>
-                ),
-              )}
-              {[...lane.activations.flatMap((a) => a.posts), ...lane.posts].map((p, i) =>
-                p.x === null ? null : (
-                  <li key={postKey(p, i)} className="lanes-post-slot" style={{ left: `${p.x.toFixed(2)}%` }}>
-                    <button type="button" className="lanes-post" aria-pressed={picked === postKey(p, i)} aria-label={postLabel(p)} title={postLabel(p)} onClick={() => toggle(postKey(p, i))} />
+                ) : (
+                  <li key={s.key} className="lanes-post-slot" style={{ left: `${s.post!.x!.toFixed(2)}%` }}>
+                    <button type="button" className="lanes-post" aria-label={postLabel(s.post!)} title={postLabel(s.post!)} {...stop(s.key)} />
                   </li>
                 ),
               )}
@@ -219,20 +248,18 @@ function LaneChart({ layout, markOf, picked, pick }: { layout: Layout; markOf: P
   );
 }
 
-/** What a picked bar or post holds, below the chart. */
+/** What a picked bar or post holds, below the chart: the chart's next tab stop. */
 function Picked({ layout, picked, sample, branch }: { layout: Layout; picked: string | null; sample: SampleDetail; branch: string | null }) {
   let body = null;
   for (const lane of layout.lanes) {
-    for (const a of lane.activations) {
-      if (picked === barKey(a)) body = <ActivationBody agent={lane.agent} a={a} layout={layout} sample={sample} branch={branch} />;
+    for (const s of laneStops(lane)) {
+      if (picked !== s.key) continue;
+      body = s.bar ? <ActivationBody agent={lane.agent} a={s.bar} layout={layout} sample={sample} branch={branch} /> : <Post post={s.post!.node} range={layout.range} />;
     }
-    [...lane.activations.flatMap((a) => a.posts), ...lane.posts].forEach((p, i) => {
-      if (picked === postKey(p, i)) body = <Post post={p.node} range={layout.range} />;
-    });
   }
   return (
     <div className="lanes-picked" aria-live="polite">
-      {body ?? <p className="small muted">Pick a bar for its activation, or a dot for the post it sent.</p>}
+      {body ?? <p className="small muted">Pick a bar for its activation, or a dot for the post it sent. In the chart, the arrow keys move between them.</p>}
     </div>
   );
 }

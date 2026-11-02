@@ -214,7 +214,8 @@ Two details of the contract:
   (the non-flush panel's wrap bleeds into its padding instead).
 - **Media queries in code**: `usePhone()` (or `useMediaQuery(PHONE_QUERY)`, `(max-width: 720px)`) and
   `COLUMNS_QUERY` (`(width > 1100px)`, the exact complement of the CSS's `(max-width: 1100px)`, so a
-  fractional width under zoom matches one of the two: a side column beside the content) from the kit, never a
+  fractional width under zoom matches one of the two: a side column beside the content), and `useTouch()`
+  (`TOUCH_QUERY`, `(hover: none)`, where the CSS raises touch targets) from the kit, never a
   literal query, so a page switches where the CSS does. This is the app's only `useMediaQuery`.
 - **Disabled controls** are drawn by the tokens alone (`--fg-muted` on `--surface-2`, 4.96:1 light, 5.5 dark);
   `base.css` sets `opacity: 1` on them, which undoes the browser's own fade of a disabled select (Chromium's

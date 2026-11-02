@@ -846,8 +846,8 @@ behaviour.
   `activation_finished`, `step_finished` and the plan amendments `remaining_agents_replaced` and
   `pending_steps_replaced`), `orbit_agent_started` and the orchestrator's `Turn N: ...`, `Starting experiment:
   ...` and `Experiment complete: ...` lines. Its root (`span_type` null) holds:
-  - a span per agent (`span_type` `orbit.agent`, `name` the agent), in roster order, then any other agent
-    the records name;
+  - a span per agent (`span_type` `orbit.agent`, `id` `agent:<name>`, `name` the agent), in roster order,
+    then any other agent the records name;
   - in each, a span per activation (`span_type` `orbit.activation`, `name` the step id, `start`, `end` (null
     while it never finished)) with `activation`, `agent`, `step`, `step_execution`, `cycle`, `turn` (from
     `orbit_agent_started`), `status` (`completed`, `skipped`, `failed`, `cancelled`, or null when it never
@@ -865,10 +865,15 @@ behaviour.
 
   Under orbit_audit a rollback's child runs the schedule again, so every branch has its own activations, told
   apart by `branch` (node ids are `<branch>/<activation>`). The records the timeline shows are consumed and
-  leave the `info` timeline; a record it cannot read (another `schema_version`, an unknown kind, a missing
-  id or agent, a finish without a start) stays in `info` and is counted in one warning per problem
-  (`orbit_schedule: N record(s) of unknown kind 'x'; left in the info timeline`). A sample without an
-  activation gets no agents timeline and consumes nothing. The 20,000 node cap applies. Timelines come in the
+  leave the `info` timeline; a record it cannot read (another `schema_version`, an unknown or non-string
+  kind, a missing id or agent, a field of the wrong type, a finish without a start) stays in `info` and is
+  counted in one warning per problem (`orbit_schedule: N record(s) of unknown kind 'x'; left in the info
+  timeline`); none of them fails the `orbit` adapter. An `orbit_agent_started` is consumed only when it
+  gives a running scheduled activation its turn; a nested (agent-as-tool) or unscheduled invocation stays in
+  `info`, without a warning. A sample without an activation gets no agents timeline and consumes nothing.
+  The 20,000 node cap applies, cutting breadth first (every lane and marker first, then the activations
+  taken from the lanes in turn, then their posts), and only the records of the nodes kept are consumed, so
+  the cut ones stay in `info`. Timelines come in the
   order: the log's own (`auditor`), then `agents`, then `info`, with `-2`, `-3`, ... when a name is taken.
   Runs parsed before this have no agents timeline until `cosmos reindex`.
 - **inspect_swarm** (format `version` 1, checked against `inspect_swarm` 0.2.1 on `inspect_ai` 0.3.286; the
@@ -970,8 +975,12 @@ behaviour.
   agent's hue when it completed and its status's fill and glyph otherwise (failed octagon-x, cancelled ×,
   unfinished clock, skipped circle-dot, running to the end of the axis while unfinished); a dot at the top of
   the lane per post. Bars and dots are buttons (`aria-pressed`, a label with agent, step, status, time and
-  posts); picking one shows its facts, "Open in transcript at rN" and its posts as text below the chart in a
-  live region. A Lanes / List switch shows the same as a list; at 720px and below only the list shows: a
+  posts), each at least 24px to point at (32px on touch screens) however small it is drawn. The chart is one
+  tab stop (a roving tabindex): the arrow keys move along a lane in time order (each activation's posts
+  right after its bar) and Up and Down to the nearest stop in time on the next lane, Home and End to a
+  lane's ends; picking one shows its facts, "Open in transcript at rN" and its posts as text below the chart
+  in a live region, the next tab stop. A Lanes / List switch shows the same as a list, and opens on List on
+  touch screens (`(hover: none)`); at 720px and below only the list shows: a
   section per agent, a row per activation that opens to the same facts and posts. An audited sample has a
   branch select (each branch's activations on its own axis), opening on the adopted branch. A run parsed
   before the agents timeline existed says so in the tab's empty state (it needs a reindex).

@@ -507,9 +507,9 @@ def test_sample_timelines(world: World):
     assert info["name"] == "info" and all(n["event"] == "info" for n in info["root"]["items"])
     # Orbit's schedule as lanes: one per agent, the activations of both branches in them
     assert [lane["id"] for lane in agents["root"]["items"] if lane["type"] == "span"] == [
-        "pm",
-        "coder",
-        "reviewer",
+        "agent:pm",
+        "agent:coder",
+        "agent:reviewer",
     ]
     branches = {
         a["branch"] for lane in agents["root"]["items"] if lane["type"] == "span" for a in lane["items"]
