@@ -61,6 +61,7 @@ two blocks differ. Change both.
 | `--shadow-1` / `-pop` / `-overlay` | | | cards on hover; popovers and menus; dialogs and sheets |
 | `--scrim` | `rgb(15 20 30 / 40%)` | `rgb(0 0 0 / 60%)` | every dialog's `::backdrop` (one rule, `ui/overlay.css`) |
 | `--toast-ok` / `--toast-danger` | `#5fcf8e` `#ff7b84` | `#1d7a46` `#b4232c` | a toast's icon, on its inverted (`--fg`) fill |
+| `--show-light` / `--show-dark` | `block` `none` | `none` `block` | `display` of an image made for one theme (the guide's screenshots: `.guide-shot-light`, `.guide-shot-dark`), so a page never asks `prefers-color-scheme` itself |
 
 Notice solid fills take dark text (`--notice-on-solid`, 5:1): white on amber is 3.6:1.
 
@@ -341,6 +342,8 @@ passes through to the outer one, so there is never a second stack. Then:
     `--out DIR`, `--configs light-1280,…`, `--only REGEX`, `--gate A,B,C`) audits the mock app's pages of
     the same list and parts (`MOCK_PAGES`), and `node scripts/browser_checks/kit.cjs` runs the gallery
     checks; each exits 1 on a problem. `mock.cjs` serves the build for both.
+  - `node scripts/browser_checks/shell.cjs --guide` runs the guide's checks alone on the mock build (both
+    guide pages, the Help menu's link, the welcome callout's dismissal) in the four configurations.
   - On touch configurations `shell.cjs` checks 40px topbar controls and 32px run page actions, and
     `reading.cjs` 32px controls in the sample header, the transcript toolbar, a note's "Show the replayed ops",
     the timeline's rows and the branch tree's zoom buttons (an inline link in a sentence is exempt).
@@ -358,7 +361,7 @@ The refresh was built in three packages, and the split still says where a change
 | Package | Owns |
 |---|---|
 | A: tokens, kit, checks | `styles/index.css`, `tokens.css`, `base.css`, `ui/*.css`, `pages/dev-kit.css`; `components/ui/*` and the generic components (`Badges`, `Health`, `States`, `Forms`, `CopyButton`, `Command`, `Pager`, `DebouncedInput`, `Projects`, `Popover`); `pages/DevKitPage.tsx`; `lib/theme.ts`, `lib/wrap.tsx`, `lib/format.ts`, `lib/styles.test.ts`; `scripts/browser_checks/kit.cjs` and `contrast.cjs`; this file |
-| B: shell, lists, run, settings, admin, account | `shell.css`; `pages/{home,runs,run,run-compare,interventions,search,inbox,settings,admin,account,setup}.css`; `App.tsx`, `hooks.ts`, `api.ts`, `mock/*`, `Layout.tsx` and the pages of those areas; `scripts/browser_checks/shell.cjs` |
+| B: shell, lists, run, settings, admin, account | `shell.css`; `pages/{home,runs,run,run-compare,interventions,search,inbox,settings,admin,account,setup,guide}.css`; `App.tsx`, `hooks.ts`, `api.ts`, `mock/*`, `Layout.tsx` and the pages of those areas; `scripts/browser_checks/shell.cjs` |
 | C: reading | `pages/{sample,transcript,diff,branches,timeline,exposure,highlights,share,comments}.css` and `vendor/xyflow.css`; the sample page, its tabs, the transcript compare, highlights and shared pages and their components; `scripts/browser_checks/reading.cjs` |
 
 The kit's props are a contract: they only grow. `contrast.cjs` names the owner of each failure by these lists
