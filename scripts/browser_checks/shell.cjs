@@ -29,8 +29,16 @@
 // bars; on phones, the first run's row above 420px with "Filters (n)" after the title opening a sheet without
 // sideways scroll, on the run page the Health panel above 300px and the first grid row above 1000px, and the
 // grid never wider than its panel in any Colour by mode.
+//
+// The guide: Getting started (/guide) and Connect an agent (/guide/agents) open in the guide shell with their
+// title, never scroll sideways, show each screenshot in the theme on screen (loaded, the other theme's hidden,
+// swapped when data-theme flips) and give the MCP URL as this origin's /mcp with a copy button; the Help menu
+// (the avatar menu on phones) links to Getting started; the welcome callout shows on the runs page until
+// Dismiss, stays dismissed after a reload, and on a phone keeps the first run's row above 420px. These checks
+// also run alone against the mock build: `node scripts/browser_checks/shell.cjs --guide [--dist DIR] [--out DIR]`.
 "use strict";
 
+const fs = require("node:fs");
 const path = require("node:path");
 
 /**
@@ -38,9 +46,9 @@ const path = require("node:path");
  * @param {{ name: string, viewport: { width: number, height: number }, colorScheme: string }} cfg
  * @param {{ base: string, out: string, ids: object, timings: object, problems: string[] }} ctx
  */
-async function run(page, cfg, ctx) {
+async function run(page, cfg, ctx, only) {
   const phone = cfg.viewport.width < 720;
-  const checks = [
+  const checks = only ?? [
     scope,
     missing,
     menus,
@@ -59,6 +67,7 @@ async function run(page, cfg, ctx) {
     tokenOnce,
     skipLink,
     themeSwitch,
+    ...GUIDE_CHECKS,
     ...(phone ? [phoneTopbar, settingsSelect, touchTargets, runsFold, runFold, gridFits] : [titleEdge, tabletTopbar, compareCells, filterRow]),
   ];
   for (const check of checks) {
@@ -164,7 +173,7 @@ async function menus(page, cfg, ctx) {
       if (lists !== 1) throw new Error(`the avatar menu has ${lists} menus, not one`);
       await box.locator("[role=menuitem]").first().focus();
       const seen = [];
-      for (let i = 0; i < 8 && !seen.includes("Sign out"); i++) {
+      for (let i = 0; i < 12 && !seen.includes("Sign out"); i++) {
         seen.push(await page.evaluate(() => document.activeElement?.textContent?.trim() ?? ""));
         await page.keyboard.press("ArrowDown");
       }
@@ -777,6 +786,157 @@ async function filterRow(page, cfg, ctx) {
     const first = tops[0];
     if (clear && first && clear.top >= first.bottom) throw new Error(`${url}: Clear wraps to a row of its own (${JSON.stringify(tops)})`);
   }
+}
+
+// ------------------------------------------------------------------ the guide
+
+const GUIDE_PAGES = [
+  ["/guide", "Getting started"],
+  ["/guide/agents", "Connect an agent"],
+];
+
+/** The theme on screen: data-theme when set, else the system's. */
+async function themeOnScreen(page) {
+  return page.evaluate(() => document.documentElement.dataset.theme || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"));
+}
+
+/** Each screenshot of the page: which of its images show, and whether the one that shows has loaded. */
+async function shots(page) {
+  return page.locator("main .guide-shot").evaluateAll((figures) =>
+    figures.map((fig) => {
+      const shown = [...fig.querySelectorAll("img")].filter((img) => getComputedStyle(img).display !== "none");
+      return { shown: shown.map((img) => img.getAttribute("src")), loaded: shown.every((img) => img.complete && img.naturalWidth > 0), alt: shown.every((img) => img.alt.trim().length > 20) };
+    }),
+  );
+}
+
+async function guidePages(page, cfg, ctx) {
+  for (const [url, title] of GUIDE_PAGES) {
+    await open(page, ctx, url, "main .guide-step");
+    const h1 = (await page.locator("main h1").first().innerText()).trim();
+    if (h1 !== title) throw new Error(`${url}: the title is "${h1}", not "${title}"`);
+    if (!(await page.locator(".section-nav, .shell-nav").first().count())) throw new Error(`${url}: not in the guide shell (no section nav)`);
+    const doc = await page.title();
+    if (!doc.startsWith(`${title} · Guide`)) throw new Error(`${url}: the document title is "${doc}"`);
+    const wide = await sideways(page);
+    if (wide > 0) throw new Error(`${url} scrolls sideways by ${wide}px`);
+    if (!(await page.locator("main .command button").count())) throw new Error(`${url}: no command has a copy button`);
+    await page.evaluate(() => Promise.all([...document.querySelectorAll("main .guide-shot img")].map((img) => (img.complete ? null : new Promise((done) => img.addEventListener("load", done, { once: true }))))));
+    for (const flip of [false, true]) {
+      const before = await page.evaluate(() => document.documentElement.getAttribute("data-theme"));
+      if (flip) await page.evaluate((theme) => document.documentElement.setAttribute("data-theme", theme), (await themeOnScreen(page)) === "dark" ? "light" : "dark");
+      try {
+        const theme = await themeOnScreen(page);
+        const found = await shots(page);
+        if (!found.length) throw new Error(`${url}: no screenshots`);
+        for (const [i, shot] of found.entries()) {
+          if (shot.shown.length !== 1 || !shot.shown[0].endsWith(`-${theme}.webp`)) throw new Error(`${url}: screenshot ${i + 1} in ${theme} shows ${JSON.stringify(shot.shown)}`);
+          if (!shot.loaded) throw new Error(`${url}: screenshot ${i + 1} (${shot.shown[0]}) did not load`);
+          if (!shot.alt) throw new Error(`${url}: screenshot ${i + 1} has no real alt text`);
+        }
+      } finally {
+        await page.evaluate((theme) => (theme === null ? document.documentElement.removeAttribute("data-theme") : document.documentElement.setAttribute("data-theme", theme)), before);
+      }
+    }
+    if (url === "/guide/agents") {
+      const want = `${new URL(page.url()).origin}/mcp`;
+      const got = (await page.locator("main .connect-url code").first().innerText()).trim();
+      if (got !== want) throw new Error(`the MCP URL is ${got}, not ${want}`);
+      if (!(await page.locator("main .connect-url button").filter({ hasText: "Copy" }).count())) throw new Error("the MCP URL has no Copy button");
+    }
+    await page.screenshot({ path: path.join(ctx.out, `shell-guide${url === "/guide" ? "" : "-agents"}-${cfg.name}.png`), fullPage: true });
+  }
+}
+
+// Help › Getting started (the avatar menu's on a phone) opens /guide.
+async function guideLink(page, cfg, ctx) {
+  await open(page, ctx, `/p/${ctx.ids.project}`, "table.table tbody tr, main .empty-title");
+  const menu = cfg.viewport.width < 720 ? ".user-menu" : ".help-menu";
+  await page.locator(`${menu} > summary`).click();
+  await page.locator(`${menu} .menu`).getByRole("menuitem", { name: "Getting started" }).click();
+  await page.waitForURL((u) => u.pathname === "/guide", { timeout: 10000 });
+  await page.locator("main .guide-step").first().waitFor({ timeout: 10000 });
+}
+
+// The welcome callout: on the runs page until dismissed, then gone for good (localStorage); on a phone the
+// first run's row stays above 420px while it shows. The stored value is put back afterwards.
+async function welcomeCallout(page, cfg, ctx) {
+  const KEY = "cosmos.guideDismissed";
+  await open(page, ctx, `/p/${ctx.ids.project}`, "table.runs-table tbody tr");
+  const before = await page.evaluate((key) => localStorage.getItem(key), KEY);
+  try {
+    await page.evaluate((key) => localStorage.removeItem(key), KEY);
+    await open(page, ctx, `/p/${ctx.ids.project}`, "table.runs-table tbody tr");
+    const callout = page.locator("main .welcome-callout");
+    if (!(await callout.isVisible())) throw new Error("no welcome callout on a fresh runs page");
+    if (!(await callout.getByRole("link", { name: "Getting started" }).count())) throw new Error("the welcome callout has no Getting started link");
+    if (cfg.viewport.width < 720) {
+      const top = await topOf(page.locator("table.runs-table tbody tr"));
+      if (top > 420) throw new Error(`with the welcome callout the first run's row starts at ${top}px`);
+    }
+    await page.screenshot({ path: path.join(ctx.out, `shell-welcome-${cfg.name}.png`) });
+    await callout.getByRole("button", { name: "Dismiss the welcome note" }).click();
+    if (await callout.count()) throw new Error("Dismiss leaves the welcome callout");
+    if (!(await focusedOn(page, "#main"))) throw new Error("after Dismiss focus is not on the main content");
+    await open(page, ctx, `/p/${ctx.ids.project}`, "table.runs-table tbody tr");
+    if (await page.locator("main .welcome-callout").count()) throw new Error("the welcome callout is back after a reload");
+  } finally {
+    await page.evaluate(([key, value]) => (value === null ? localStorage.removeItem(key) : localStorage.setItem(key, value)), [KEY, before]).catch(() => undefined);
+  }
+}
+
+const GUIDE_CHECKS = [guidePages, guideLink, welcomeCallout];
+
+// ------------------------------------------------------------------ command line: the guide on a mock build
+
+async function main(argv) {
+  const arg = (key, fallback) => {
+    const i = argv.indexOf(`--${key}`);
+    return i >= 0 ? argv[i + 1] : fallback;
+  };
+  if (!argv.includes("--guide")) throw new Error("only the guide's checks run alone: pass --guide");
+  const { mockDist, serve } = require("./mock.cjs");
+  const dist = mockDist(arg("dist"));
+  if (!dist) throw new Error("no mock build: run `npm run build:mock` in web/, or pass --dist DIR");
+  const out = path.resolve(arg("out", "shell-mock"));
+  fs.mkdirSync(out, { recursive: true });
+  const { chromium } = require("playwright");
+  const server = await serve(dist);
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const browser = await chromium.launch();
+  const problems = [];
+  try {
+    for (const { name, ...options } of [
+      { name: "light-1280", viewport: { width: 1280, height: 800 }, colorScheme: "light" },
+      { name: "dark-1280", viewport: { width: 1280, height: 800 }, colorScheme: "dark" },
+      { name: "light-390", viewport: { width: 390, height: 844 }, colorScheme: "light", isMobile: true, hasTouch: true },
+      { name: "dark-390", viewport: { width: 390, height: 844 }, colorScheme: "dark", isMobile: true, hasTouch: true },
+    ]) {
+      const context = await browser.newContext(options);
+      const page = await context.newPage();
+      page.on("pageerror", (err) => problems.push(`${name}: page error: ${err.message}`));
+      const found = [];
+      await run(page, { name, ...options }, { base, out, ids: { project: "ma-auto-evals" }, timings: {}, problems: found }, GUIDE_CHECKS);
+      await context.close();
+      problems.push(...found);
+      console.log(`shell.cjs --guide@${name}: ${found.length ? `${found.length} problem(s)` : "ok"}`);
+    }
+  } finally {
+    await browser.close();
+    await new Promise((resolve) => server.close(resolve));
+  }
+  for (const p of problems) console.log(`  PROBLEM ${p}`);
+  return problems.length ? 1 : 0;
+}
+
+if (require.main === module) {
+  main(process.argv.slice(2)).then(
+    (code) => process.exit(code),
+    (err) => {
+      console.error(err);
+      process.exit(2);
+    },
+  );
 }
 
 module.exports = { run };

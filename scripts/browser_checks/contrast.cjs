@@ -67,6 +67,8 @@ const PAGES = [
   "connected-apps",
   "consent-empty",
   "setup",
+  "guide",
+  "guide-agents",
   // empty and edge states
   "project-empty",
   "compare",
@@ -76,8 +78,10 @@ const PAGES = [
   // pages the tour has no label for: the command line's mock pages only (MOCK_ONLY)
   "consent",
   "admin-feedback-report",
+  "guide-agents-mcp-off",
+  "guide-agents-no-dcr",
 ];
-const MOCK_ONLY = new Set(["consent", "admin-feedback-report"]);
+const MOCK_ONLY = new Set(["consent", "admin-feedback-report", "guide-agents-mcp-off", "guide-agents-no-dcr"]);
 
 // Parts of a page that show only after a click: audited after a fresh load of that page. `from` is the page's
 // label, `label` the one the audit reports under, `steps` open it (click: the first visible match; press: a
@@ -160,6 +164,8 @@ const MOCK_PAGES = [
   ["connected-apps", "/settings/connected-apps", "main h1"],
   ["consent-empty", "/oauth/consent", "main .empty-title"],
   ["setup", "/setup?mock_setup=code", ".setup-steps .setup-step"],
+  ["guide", "/guide", ".guide-step"],
+  ["guide-agents", "/guide/agents", ".guide-step"],
   ["project-empty", "/p/orbit-dev", "main .first-run, main .empty-title"],
   ["compare", "/compare", "main form.compare-pick"],
   ["search-events", "/p/ma-auto-evals/search?mode=events&op=rewrite_message", "main table tbody tr"],
@@ -167,6 +173,8 @@ const MOCK_PAGES = [
   ["notfound", "/no/such/page", "main .empty-title"],
   ["consent", "/oauth/consent?request=demo", ".consent-title"],
   ["admin-feedback-report", "/admin/feedback/7", "main h1"],
+  ["guide-agents-mcp-off", "/guide/agents?mock_mcp=off", "main .mcp-status"],
+  ["guide-agents-no-dcr", "/guide/agents?mock_mcp=no-dcr", "main .mcp-status"],
 ];
 const MOCK_SHARED = "/s/css_demo0001_0123456789abcdefghijklmnopqrstuv";
 
@@ -175,7 +183,7 @@ const MOCK_SHARED = "/s/css_demo0001_0123456789abcdefghijklmnopqrstuv";
 const OWNERS = { A: "tokens and kit", B: "shell, lists, run, settings, admin, account", C: "reading" };
 const OWNED = {
   A: ["tokens.css", "base.css", "index.css", "ui/", "pages/dev-kit.css"],
-  B: ["shell.css", ...["home", "runs", "run", "run-compare", "interventions", "search", "inbox", "settings", "admin", "account", "setup"].map((p) => `pages/${p}.css`)],
+  B: ["shell.css", ...["home", "runs", "run", "run-compare", "interventions", "search", "inbox", "settings", "admin", "account", "setup", "guide"].map((p) => `pages/${p}.css`)],
   C: [...["sample", "transcript", "diff", "branches", "timeline", "exposure", "highlights", "share", "comments"].map((p) => `pages/${p}.css`), "vendor/"],
 };
 
