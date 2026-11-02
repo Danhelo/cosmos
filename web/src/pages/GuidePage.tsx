@@ -71,7 +71,11 @@ const TABS: { tab: string; when: string; what: string }[] = [
   { tab: "Branches", when: "More than one branch", what: "The tree of branches the auditor's rollbacks made, and where each forked." },
   { tab: "Diff", when: "More than one branch", what: "Two branches side by side, the same messages folded." },
   { tab: "Exposure", when: "Orbit samples", what: "Which agent saw which channel post, and the auditor's rewrites of them." },
-  { tab: "Timeline", when: "The log saved one", what: "The auditor's and the agents' spans over time." },
+  {
+    tab: "Timeline",
+    when: "Orbit samples, or the log saved one",
+    what: "Each Orbit agent's activations and posts as lanes on one time axis, and the auditor's spans over time.",
+  },
 ];
 
 /** `/guide`: Getting started, six short steps with a screenshot each. */
