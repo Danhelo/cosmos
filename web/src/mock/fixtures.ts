@@ -906,6 +906,10 @@ export function installationRepos(): Set<string> {
  */
 const NEWCOMER = typeof window !== "undefined" && new URLSearchParams(window.location.search).get("mock_me") === "newcomer";
 
+/** `?mock_mcp=off` (MCP turned off) or `?mock_mcp=no-dcr` (no dynamic client registration): what the connect
+ * guides say on such a server. Read once per page load. */
+const MOCK_MCP = typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("mock_mcp") : null;
+
 export function me(): Me {
   const projects = NEWCOMER ? [] : liveProjects();
   return {
@@ -921,6 +925,8 @@ export function me(): Me {
     min_cli: "2.0.0",
     feedback_updates: feedback.filter((f) => f.user.login === ME.login && f.unread).length,
     new_feedback: feedback.filter((f) => f.status === "new").length,
+    mcp: MOCK_MCP !== "off",
+    oauth_dcr: MOCK_MCP !== "off" && MOCK_MCP !== "no-dcr",
   };
 }
 

@@ -441,6 +441,8 @@ OTHER_PAGES = {
     "/admin/server": "Server · Site admin",
     "/admin/feedback": "Feedback · Site admin",
     "/admin/feedback/7": "Feedback #7 · Site admin",
+    "/guide": "Getting started · Guide",
+    "/guide/agents": "Connect an agent · Guide",
 }
 """Pages the other v2 specs and the UI refresh added, titled as the web app titles them: the page, then the
 levels it sits in (logged out: "cosmos")."""

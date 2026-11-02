@@ -44,6 +44,10 @@ export interface Me {
   feedback_updates?: number;
   /** Feedback reports still `new` (site admins only, else null). */
   new_feedback?: number | null;
+  /** The server offers its MCP endpoint (COSMOS_MCP), and apps may register themselves there (COSMOS_OAUTH_DCR;
+   * false whenever `mcp` is). Older servers send neither: treat a missing value as on. */
+  mcp?: boolean;
+  oauth_dcr?: boolean;
 }
 
 /** Where sign-in's GitHub App (or OAuth app) comes from: environment variables, or the setup's manifest flow. */
