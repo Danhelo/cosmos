@@ -585,6 +585,7 @@ function pages(ids) {
     ["branches", `/samples/${s}?tab=branches`, ".react-flow__node"],
     ["diff", `/samples/${s}?tab=diff&a=branch-0&b=branch-1`, "main table, main .diff, main [class*=diff]"],
     ["timeline", `/samples/${s}?tab=timeline`, ".timeline-lane .timeline-toggle"],
+    ["timeline-agents", `/samples/${ids.rollPlain}?tab=timeline`, ".agent-lanes"],
     ["exposure", `/samples/${s}?tab=exposure&branch=branch-0`, ".exposure-table tbody tr"],
     ["transcript-range", `/samples/${s}?branch=branch-1#msg-2-5`, ".msg-in-range"],
     ["compare", "/compare", "main form.compare-pick"],

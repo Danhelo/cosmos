@@ -437,6 +437,81 @@ async function run(page, cfg, ctx) {
   if (chips.length !== 3 || pressed.length !== 1 || !pressed[0].startsWith("react-2")) problems.push(`reading@${name}: the agent chips are ${JSON.stringify(chips)}`);
   if ((await sideways(page)) > 0) problems.push(`reading@${name}: the agent chips push the page sideways`);
   await page.screenshot({ path: path.join(out, `transcript-agent-chips-${name}.png`) });
+  await agentLanes(page, cfg, { url: `${base}/samples/${ids.rollPlain}?tab=timeline`, out, problems });
 }
 
-module.exports = { run };
+/**
+ * Orbit's agents timeline on a plain Orbit sample (`url`, its Timeline tab): the default timeline there; on wide
+ * screens a lane per agent with its hue, bars for the activations that open, from the mouse and the keyboard,
+ * what they hold below the chart as text, a post's dot that opens its text, ticks for the turns and a List view;
+ * on phones a list per agent instead of the chart, whose rows open the same, at a finger's size on touch.
+ * Never wider than the page. Exported so it can run against the mock build too (`/samples/201?tab=timeline`).
+ */
+async function agentLanes(page, cfg, { url, out, problems }) {
+  const { name } = cfg;
+  const phone = cfg.viewport.width < 720;
+  const fail = (what) => problems.push(`reading@${name}: agent lanes: ${what}`);
+  await page.goto(url);
+  await settle(page, ".agent-lanes");
+  const picked = await page.locator(".timeline-head select").inputValue().catch(() => null);
+  if (picked !== null && picked !== "agents") fail(`the plain sample opens the ${picked} timeline, not agents`);
+  if ((await sideways(page)) > 0) fail("the timeline pushes the page sideways");
+  if (phone) {
+    if (await page.locator(".lanes-chart").isVisible().catch(() => false)) fail("the chart shows on a phone");
+    const lanes = await page.locator(".lanes-list section.timeline-lane").count();
+    if (lanes < 2) fail(`the phone list has ${lanes} agent lanes`);
+    const dots = await page.locator(".lanes-list .timeline-lane-head .chip-agent-dot").count();
+    if (dots !== lanes) fail(`${dots} of ${lanes} lanes carry their agent's hue`);
+    const row = page.locator(".lanes-list-toggle").first();
+    await row.click();
+    if ((await row.getAttribute("aria-expanded")) !== "true") fail("a row does not open");
+    await page.locator(".lanes-list .lanes-detail").first().waitFor({ timeout: 5000 }).catch(() => fail("an open row shows no activation"));
+    const text = await page.locator(".lanes-list .lanes-post-text").allTextContents();
+    if (!text.some((t) => t.trim())) fail("no post text in the open rows");
+    if (cfg.hasTouch) {
+      const small = await smallControls(page, [".lanes-list-toggle"]);
+      if (small.length) fail(`controls under ${TOUCH_MIN}px on a touch screen: ${small.join("; ")}`);
+    }
+    if ((await sideways(page)) > 0) fail("an open row pushes the page sideways");
+  } else {
+    const rows = page.locator(".lanes-chart .lanes-row");
+    const lanes = await rows.count();
+    if (lanes < 2) fail(`the chart has ${lanes} agent lanes`);
+    for (let i = 0; i < lanes; i++) {
+      const row = rows.nth(i);
+      if (!(await row.getAttribute("aria-label"))) fail(`lane ${i} has no name`);
+      if (!(await row.locator(".chip-agent-dot").count())) fail(`lane ${i} has no hue dot`);
+    }
+    const bars = page.locator(".lanes-bar");
+    if (!(await bars.count())) fail("no activation bars");
+    const hued = await bars.evaluateAll((els) => els.filter((el) => /agent-hue-\d/.test(el.className)).length);
+    if (!hued) fail("no bar in its agent's hue");
+    if (!(await page.locator(".lanes-axis .lanes-tick").count())) fail("no turn ticks on the axis");
+    // the keyboard opens a bar
+    const bar = bars.first();
+    const label = (await bar.getAttribute("aria-label")) ?? "";
+    if (!/completed|failed|cancelled|skipped|did not finish/.test(label)) fail(`a bar's name says nothing of how it ended: ${label}`);
+    await bar.focus();
+    await page.keyboard.press("Enter");
+    if ((await bar.getAttribute("aria-pressed")) !== "true") fail("Enter on a bar does not pick it");
+    await page.locator(".lanes-picked .lanes-detail").waitFor({ timeout: 5000 }).catch(() => fail("a picked bar shows no activation"));
+    // a post's dot opens its text
+    const post = page.locator(".lanes-post").first();
+    if (await post.count()) {
+      const said = ((await post.getAttribute("aria-label")) ?? "").replace(/^.*?: /, "").replace(/…$/, "").slice(0, 30);
+      await post.click();
+      const shown = await page.locator(".lanes-picked .lanes-post-text").first().textContent().catch(() => "");
+      if (!said || !shown || !shown.replace(/\s+/g, " ").startsWith(said.trim())) fail(`a post's dot opens ${JSON.stringify(shown)}, not its text`);
+    } else fail("no post dots");
+    await page.screenshot({ path: path.join(out, `timeline-agents-${name}.png`), fullPage: true });
+    // the List view: the same rows as on phones
+    await page.locator(".agent-lanes .segmented button", { hasText: "List" }).click();
+    await page.locator(".lanes-list .lanes-list-toggle").first().waitFor({ timeout: 5000 }).catch(() => fail("the List view shows no rows"));
+    if (await page.locator(".lanes-chart").count()) fail("the List view keeps the chart");
+    if ((await sideways(page)) > 0) fail("the List view pushes the page sideways");
+    return;
+  }
+  await page.screenshot({ path: path.join(out, `timeline-agents-${name}.png`), fullPage: true });
+}
+
+module.exports = { run, agentLanes };

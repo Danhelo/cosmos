@@ -93,6 +93,15 @@ v2 turns cosmos from one team's server into something any lab can install and ru
   file, never the text; exits 1 when anything hit. A file that hits is no longer served, reused or parsed.
   `--quarantine` soft-deletes the runs with a hit (gone from every view, share link and MCP tool; a project admin
   can restore them).
+- **Orbit agent lanes**: an Orbit sample gets an `agents` timeline built from Orbit's schedule records
+  (`orbit_schedule`, `orbit_agent_started` and the orchestrator's turn lines; `orbit` adapter version 2): a
+  lane per agent in roster order, a bar per activation (step, cycle, turn, revision, status and reason, on
+  every branch of an audited sample), the posts each one sent, and the turns, the experiment's start and end,
+  a step that did not complete and a plan amendment as markers. The records it shows leave the `info`
+  timeline; one it cannot read stays there with a warning. The Timeline tab draws it as swimlanes on one time
+  axis (status as glyph and colour, posts as dots that open to their text, turn ticks, a branch select on
+  audited samples) and as a list on phones; it is the tab's first timeline on a plain Orbit sample, after
+  `auditor` on an audited one.
 - `SECURITY.md`, `CONTRIBUTING.md` and this changelog.
 
 ### Changed
@@ -201,6 +210,9 @@ v2 turns cosmos from one team's server into something any lab can install and ru
   keys and agent conversations (and the scorer facets the health flags read). Then `cosmos health --all` fills
   in run health for existing runs without re-parsing (otherwise each run is computed when it is first opened).
   The worker must be running for a change of health rules to take effect.
+- Run `cosmos reindex` for existing Orbit runs to get the agents timeline (the `orbit` adapter is now
+  version 2); until then they keep the timelines they were parsed with and the schedule records stay in their
+  `info` timeline. No migration and no new variable.
 - `0017_highlight_message_author` fills in the quoted message's author of existing highlights from their
   messages. A highlight on a compacted sample shows no author chip until the sample is opened (which restores
   its messages) or reindexed; no reindex is needed otherwise.
