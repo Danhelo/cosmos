@@ -153,6 +153,7 @@ function GithubAppStep({ state, onState }: { state: SetupState; onState: (s: Set
   const app = state.github_app!;
   const [params, setParams] = useSearchParams();
   const [owner, setOwner] = useState("");
+  const [visibility, setVisibility] = useState<"public" | "private">("public");
   const [post, setPost] = useState<{ action: string; manifest: string }>();
   const formRef = useRef<HTMLFormElement>(null);
   const start = useAction();
@@ -170,7 +171,7 @@ function GithubAppStep({ state, onState }: { state: SetupState; onState: (s: Set
     event.preventDefault();
     if (ownerProblem) return;
     await start.run(async () => {
-      const started = await api.startGithubApp(owner.trim());
+      const started = await api.startGithubApp(owner.trim(), visibility === "public");
       if (MOCK) {
         // No GitHub in mock mode: the mock API registered the App already; show the way back.
         onState(await api.setup());
@@ -199,9 +200,35 @@ function GithubAppStep({ state, onState }: { state: SetupState; onState: (s: Set
       ) : null}
       {app.source === "environment" ? (
         <p>
-          Sign-in uses the GitHub App set by <code>COSMOS_GITHUB_CLIENT_ID</code> (or <code>COSMOS_GITHUB_APP_ID</code>). Environment variables always win
-          over an App registered here.
+          Sign-in uses the GitHub App set by <code>COSMOS_GITHUB_APP_ID</code> and the other <code>COSMOS_GITHUB_*</code> variables. Environment variables
+          always win over an App registered here.
         </p>
+      ) : app.source === "oauth" && app.stored ? (
+        <>
+          <p className="setup-done-line">
+            <Icon name="circle-check" className="setup-done-icon" />
+            <span>
+              <strong>{app.name ?? "The GitHub App"}</strong> is registered here and waits to take over sign-in.
+            </span>
+          </p>
+          <AppFacts app={app} />
+          <p className="setup-intro">
+            Sign-in still uses the OAuth app set by <code>COSMOS_GITHUB_CLIENT_ID</code> (with the <code>repo</code> scope). Remove{" "}
+            <code>COSMOS_GITHUB_CLIENT_ID</code> and <code>COSMOS_GITHUB_CLIENT_SECRET</code> and restart the server: the App then signs people in, and you
+            install it on your repositories from here.
+          </p>
+          <div className="form-actions">
+            {app.html_url ? (
+              <a className={buttonClass({ variant: "secondary" })} href={app.html_url} rel="noreferrer">
+                App settings on GitHub
+              </a>
+            ) : null}
+            <Button variant="danger-ghost" onClick={onForget} loading={forget.busy}>
+              Forget this App…
+            </Button>
+            <Feedback error={forget.error} />
+          </div>
+        </>
       ) : app.source === "setup" ? (
         <>
           <p className="setup-done-line">
@@ -241,12 +268,34 @@ function GithubAppStep({ state, onState }: { state: SetupState; onState: (s: Set
               An App is stored, but it was saved under another <code>COSMOS_SECRET_KEY</code> and cannot be read. Register a new one.
             </Callout>
           ) : null}
+          {app.source === "oauth" ? (
+            <p className="setup-intro">
+              Sign-in uses the OAuth app set by <code>COSMOS_GITHUB_CLIENT_ID</code>, which asks for the <code>repo</code> scope. Register a GitHub App
+              below while it keeps working: the App takes over once you remove <code>COSMOS_GITHUB_CLIENT_ID</code> and{" "}
+              <code>COSMOS_GITHUB_CLIENT_SECRET</code> and restart the server.
+            </p>
+          ) : null}
           <p className="setup-intro">
             cosmos signs people in with a GitHub App that this server owns. GitHub creates it from the manifest below in one step; the server then stores
             its keys encrypted with <code>COSMOS_SECRET_KEY</code>. Prefer environment variables? Create the App by hand from{" "}
             <code>deploy/github-app-manifest.json</code> and set the <code>COSMOS_GITHUB_*</code> variables instead.
           </p>
           <form className="setup-app-form" onSubmit={create} noValidate>
+            <fieldset className="setup-install-choice">
+              <legend className="field-label">Who can install it</legend>
+              <label>
+                <input type="radio" name="app-visibility" value="public" checked={visibility === "public"} onChange={() => setVisibility("public")} />
+                <span>
+                  Any account <span className="muted">(anyone can install it on their repositories; signing in still takes a project)</span>
+                </span>
+              </label>
+              <label>
+                <input type="radio" name="app-visibility" value="private" checked={visibility === "private"} onChange={() => setVisibility("private")} />
+                <span>
+                  Only the account that owns it <span className="muted">(you can make it public later on GitHub)</span>
+                </span>
+              </label>
+            </fieldset>
             <Field
               label="Organisation (optional)"
               error={ownerProblem}
@@ -277,7 +326,7 @@ function GithubAppStep({ state, onState }: { state: SetupState; onState: (s: Set
               <DisclosureIcon />
               The manifest cosmos sends
             </summary>
-            <pre className="code small">{JSON.stringify(state.manifest, null, 2)}</pre>
+            <pre className="code small">{JSON.stringify({ ...state.manifest, public: visibility === "public" }, null, 2)}</pre>
           </details>
           {post ? (
             <form ref={formRef} method="post" action={post.action} hidden>

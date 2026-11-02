@@ -48,7 +48,11 @@ export interface Me {
 
 /** Where sign-in's GitHub App (or OAuth app) comes from: environment variables, or the setup's manifest flow. */
 export interface SetupGithubApp {
-  source: "environment" | "setup" | null;
+  /** `environment`: a GitHub App from COSMOS_GITHUB_APP_ID; `oauth`: only an OAuth app's COSMOS_GITHUB_CLIENT_ID
+   * (v1 sign-in), and an App can still be registered here; `setup`: the App registered here signs people in. */
+  source: "environment" | "oauth" | "setup" | null;
+  /** An App registered here can be read (under `oauth` it waits for the OAuth app's variables to go). */
+  stored: boolean;
   app_id: string | null;
   slug: string | null;
   name: string | null;
@@ -1610,8 +1614,8 @@ export const api = {
   setup: () => get<SetupState>("/api/setup"),
   claimSetup: (code: string) => request<SetupState>("POST", "/api/setup/claim", { code }),
   /** Start GitHub's App manifest flow: post `manifest` to `action` from the browser. */
-  startGithubApp: (owner?: string) =>
-    request<{ action: string; manifest: string }>("POST", "/api/setup/github-app", { owner: owner || undefined }),
+  startGithubApp: (owner?: string, isPublic = true) =>
+    request<{ action: string; manifest: string }>("POST", "/api/setup/github-app", { owner: owner || undefined, public: isPublic }),
   forgetGithubApp: () => request<SetupState>("DELETE", "/api/setup/github-app"),
   checkStorage: () => request<StorageCheck>("POST", "/api/setup/storage-check"),
   setContact: (email: string) => request<SetupState>("PUT", "/api/setup/contact", { email }),

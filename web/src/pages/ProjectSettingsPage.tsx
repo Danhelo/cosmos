@@ -343,7 +343,8 @@ function ReposTab({ project, admin, onChanged }: { project: ProjectDetail; admin
               <a href={project.github_app.install_url} target="_blank" rel="noopener noreferrer">
                 Install the App
               </a>{" "}
-              on more repositories: GitHub then brings you back here to link them.
+              on more repositories: GitHub then brings you back here to link them. A 404 there means the App is private to its owner's account; the
+              server's admin can make it public on GitHub.
             </>
           ) : null}
         </p>

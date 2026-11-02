@@ -2,7 +2,7 @@
   "name": "cosmos (cosmos.example.org)",
   "url": "https://cosmos.example.org",
   "description": "Sign-in, CI uploads and check runs for the cosmos server at https://cosmos.example.org",
-  "public": false,
+  "public": true,
   "redirect_url": "https://cosmos.example.org/api/setup/github-app/callback",
   "callback_urls": [
     "https://cosmos.example.org/auth/callback"
