@@ -13,6 +13,7 @@ from urllib.parse import parse_qs, urlparse
 
 import pytest
 import respx
+from conftest import dev_login
 from fastapi.testclient import TestClient
 from github_fake import CLIENT_ID
 from sqlalchemy import Engine, select, text
@@ -405,6 +406,57 @@ def test_codes_stay_out_of_the_access_log(make_app, fresh: Settings, caplog) -> 
     assert "/auth/callback?state=xyz&code=…&next=/" in caplog.text
 
 
+def test_the_manifest_registers_a_public_app_unless_asked_not_to(
+    make_app, fresh: Settings, code: str
+) -> None:
+    with TestClient(make_app(fresh)) as browser:
+        assert claim(browser, code).status_code == 200
+        assert browser.get("/api/setup").json()["manifest"]["public"] is True
+        _, started = start_app(browser)
+        assert json.loads(started["manifest"])["public"] is True
+        private = browser.post("/api/setup/github-app", json={"public": False})
+        assert private.status_code == 200, private.text
+        assert json.loads(private.json()["manifest"]) == setup.github_app_manifest(
+            "http://testserver", public=False
+        )
+    assert setup.github_app_manifest("http://testserver")["public"] is True
+
+
+def test_an_oauth_app_in_the_environment_still_offers_the_app(
+    admin_client: TestClient, db, settings: Settings
+) -> None:
+    """A v1 server: COSMOS_GITHUB_CLIENT_ID is its OAuth app. The setup offers to register the App, which
+    is stored and waits; sign-in keeps using the OAuth app until its variables are removed."""
+    app = admin_client.get("/api/setup").json()["github_app"]
+    assert app["source"] is None and app["oauth_app"] is True  # the test settings: an OAuth client id only
+    state, _ = start_app(admin_client)
+    with respx.mock(assert_all_called=True) as router:
+        router.post(f"{API}/app-manifests/the-code/conversions").respond(201, json=FAKE_APP)
+        back = admin_client.get(
+            "/api/setup/github-app/callback",
+            params={"code": "the-code", "state": state},
+            follow_redirects=False,
+        )
+    assert back.headers["location"] == "/setup?github_app=created"
+    app = admin_client.get("/api/setup").json()["github_app"]
+    assert app["source"] == "setup" and app["oauth_app"] is True
+    assert app["slug"] == "cosmos-testserver" and app["owner"] == "my-org"
+    assert app["install_url"] == f"{settings.github_url}/apps/cosmos-testserver/installations/new"
+    login = admin_client.get("/auth/login", follow_redirects=False)
+    assert parse_qs(urlparse(login.headers["location"]).query)["client_id"] == ["test-client-id"]
+    assert site_secrets.get(db, "github_client_id", settings) == FAKE_APP["client_id"]
+
+
+def test_an_app_in_the_environment_is_no_oauth_app(make_app, app_settings: Settings, db) -> None:
+    site_secrets.put(db, app_settings, {"github_client_id": "stored-id", "github_app_slug": "x"})
+    db.commit()
+    with TestClient(make_app(app_settings)) as client:
+        dev_login(client, "ada", "admin")
+        app = client.get("/api/setup").json()["github_app"]
+    assert app["source"] == "environment" and app["oauth_app"] is False
+    assert app["slug"] is None and app["install_url"] is None  # the stored App is not used
+
+
 def test_a_refused_conversion_stores_nothing(make_app, fresh: Settings, code: str, db) -> None:
     with TestClient(make_app(fresh)) as browser:
         assert claim(browser, code).status_code == 200
@@ -446,7 +498,8 @@ def test_forget_the_stored_app(admin_client: TestClient, db, settings: Settings)
     site_secrets.put(db, settings, {"github_client_id": "stored-id", "github_app_slug": "x"})
     db.commit()
     state = admin_client.get("/api/setup").json()
-    assert state["github_app"]["source"] == "environment"  # the test settings set a client id
+    # the test settings set an OAuth client id and no App, so the stored App waits for it to go
+    assert state["github_app"]["source"] == "setup" and state["github_app"]["oauth_app"] is True
     response = admin_client.delete("/api/setup/github-app")
     assert response.status_code == 200
     assert db.scalar(select(SiteSecret.name)) is None

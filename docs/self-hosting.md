@@ -143,7 +143,10 @@ The code works once and expires after 24 hours. Lost it? Restart `web`, or print
    sends GitHub the manifest (the same as [`deploy/github-app-manifest.json`](../deploy/github-app-manifest.json),
    with your URL); you confirm on GitHub, and cosmos stores the new App's id, private key, client secret and
    webhook secret in its database, encrypted with `COSMOS_SECRET_KEY`. Name an organisation to register it
-   there (you need to own it). GitHub's redirect back carries a code that buys those credentials for an hour;
+   there (you need to own it). **Who can install it** is "Any account" by default, so other people can install
+   the App on their own repositories (they still open only the projects they may see); "Only this account"
+   registers a private App, which GitHub lets only its owner install (you can make it public later under
+   **Advanced** in the App's settings on GitHub). GitHub's redirect back carries a code that buys those credentials for an hour;
    cosmos's own logs blank it, but a reverse proxy's access log records the full
    `/api/setup/github-app/callback?code=...` URL, so keep those logs private. Then **Install on repositories** for the repositories whose people and CI should
    reach cosmos; GitHub sends you to `/github/setup`, which links the installed repositories to a project (or
@@ -300,6 +303,12 @@ already be installed and used for CI uploads and check runs in that mode. To swi
 variables above with the App's client id and secret, install it on every linked repository (or links lose
 their members), run `cosmos github-sync`, then remove `COSMOS_GITHUB_AUTH=oauth`. Everyone whose access comes
 from a repository signs in once more; delete the old OAuth app afterwards.
+
+Or let `/setup` register the App while the OAuth app keeps sign-in working: with `COSMOS_GITHUB_CLIENT_ID`
+set and no `COSMOS_GITHUB_APP_ID`, the page says that sign-in uses the OAuth app and still offers "Create the
+App on GitHub". The App is stored, and you can install it on your repositories right away; it takes over sign-in
+once you remove `COSMOS_GITHUB_CLIENT_ID`, `COSMOS_GITHUB_CLIENT_SECRET` (and `COSMOS_GITHUB_AUTH=oauth`, if
+set) and restart.
 
 To keep the OAuth app instead: GitHub → **Settings → Developer settings → OAuth Apps → New OAuth App**,
 callback URL `https://cosmos.example.org/auth/callback`, then **Generate a new client secret**, and set

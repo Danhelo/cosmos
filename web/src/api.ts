@@ -49,6 +49,9 @@ export interface Me {
 /** Where sign-in's GitHub App (or OAuth app) comes from: environment variables, or the setup's manifest flow. */
 export interface SetupGithubApp {
   source: "environment" | "setup" | null;
+  /** The environment sets v1's OAuth app (COSMOS_GITHUB_CLIENT_ID without an App): it signs people in until its
+   * variables are removed, and an App registered here meanwhile takes over then. */
+  oauth_app: boolean;
   app_id: string | null;
   slug: string | null;
   name: string | null;
@@ -1610,8 +1613,8 @@ export const api = {
   setup: () => get<SetupState>("/api/setup"),
   claimSetup: (code: string) => request<SetupState>("POST", "/api/setup/claim", { code }),
   /** Start GitHub's App manifest flow: post `manifest` to `action` from the browser. */
-  startGithubApp: (owner?: string) =>
-    request<{ action: string; manifest: string }>("POST", "/api/setup/github-app", { owner: owner || undefined }),
+  startGithubApp: (owner?: string, isPublic = true) =>
+    request<{ action: string; manifest: string }>("POST", "/api/setup/github-app", { owner: owner || undefined, public: isPublic }),
   forgetGithubApp: () => request<SetupState>("DELETE", "/api/setup/github-app"),
   checkStorage: () => request<StorageCheck>("POST", "/api/setup/storage-check"),
   setContact: (email: string) => request<SetupState>("PUT", "/api/setup/contact", { email }),

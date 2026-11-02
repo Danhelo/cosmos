@@ -1819,8 +1819,8 @@ setup that registers the GitHub App, and versions the CLI and server compare.
   full-scope token that is not bound to a project. A site admin's token bound to a project has no setup
   authority, sees no `projects`, and its setup writes and claims answer 403, as an upload-scope token's do.
   - `GET /api/setup` → `SetupState {open, can_setup, user: {login, site_admin} | null, sign_in: {github,
-    dev}}`; with setup authority also `github_app {source: "environment" | "setup" | null, app_id, slug, name,
-    owner, html_url, install_url, created_at, unreadable}`, `manifest` (the App manifest below), `storage
+    dev}}`; with setup authority also `github_app {source: "environment" | "setup" | null, oauth_app, app_id,
+    slug, name, owner, html_url, install_url, created_at, unreadable}`, `manifest` (the App manifest below), `storage
     {backend, location, disk: {total, used, free, pct} | null, warn_pct, refuse_pct}`, `projects [{slug, name,
     runs, url, placeholder}]` (the projects the site admin opens, oldest first; null for a browser with only
     the grant) and `contact_email`. `placeholder` is true for the first project while it is still the empty
@@ -1832,7 +1832,14 @@ setup that registers the GitHub App, and versions the CLI and server compare.
     SameSite=Lax, path `/`; it and its stored digest expire 24 hours after the claim, however old the code
     was). The next sign-in in that browser, by GitHub (also under `PROJECT_CREATION=admin`) or dev login,
     makes that user the site admin, spends the grant and lands on `/setup`.
-  - `POST /api/setup/github-app {owner?}` → `{action, manifest}`: the page POSTs the form field `manifest`
+  - `github_app.source` is `environment` when the environment names an App of its own (`COSMOS_GITHUB_APP_ID`,
+    or `COSMOS_GITHUB_CLIENT_ID` with `COSMOS_GITHUB_AUTH=app`; nothing stored is used then and no stored
+    detail is shown), else `setup` when the setup stored one, else null. `oauth_app` is true when the
+    environment sets v1's OAuth app instead (`COSMOS_GITHUB_CLIENT_ID` without an App): it signs people in, the
+    page still offers to register the App, and a stored App (`source: "setup"`) takes over once the OAuth
+    app's variables are removed.
+  - `POST /api/setup/github-app {owner?, public?}` → `{action, manifest}`: `public` (default true) is the
+    manifest's `public`, who can install the App: any account, or only the one that owns it. The page POSTs the form field `manifest`
     (the manifest as a JSON string) to `action`, `{GITHUB_URL}/settings/apps/new?state=S` or
     `{GITHUB_URL}/organizations/<owner>/settings/apps/new?state=S`. `S` is also kept in the signed cookie
     `cosmos_setup_app` (path `/api/setup`, one hour).
@@ -1867,7 +1874,8 @@ setup that registers the GitHub App, and versions the CLI and server compare.
 ### GitHub App manifest
 
 `deploy/github-app-manifest.json` is `cosmos.setup.github_app_manifest("https://cosmos.example.org")` (a test
-keeps them equal; `/setup` sends the same with the server's `PUBLIC_URL`): private; permissions of
+keeps them equal; `/setup` sends the same with the server's `PUBLIC_URL`): public, so any account can install
+it (`/setup`'s "Who can install it: Only this account" sends `public: false`); permissions of
 [02](specs/02-github-app.md) (metadata read, contents read, checks write, pull requests write for the optional PR
 comment) and issues write for [07](specs/07-feedback.md)'s GitHub forwarding; events
 `check_run`, `pull_request`, `repository` (a manifest cannot list `installation` and
@@ -1908,11 +1916,13 @@ changes"). The name is `cosmos (<host>)`, cut to 34 characters.
   header with the logo and theme switch, then numbered steps (their text 14px), each badged Done, To do, Waiting or Optional:
   **Claim this server** (the code form, and where the code is printed: `docker compose logs web`, `docker
   compose exec web cosmos setup-code`, and for other installs the `cosmos serve` output and `cosmos
-  setup-code`), **GitHub App** (create it on GitHub, for an optional organisation, with the manifest shown as
-  text; or, once the App is registered, a done summary: the stored App's name, owner, id and age, "Change
+  setup-code`), **GitHub App** (create it on GitHub, for an optional organisation, with "Who can install it": Any
+  account (default) or Only this account, and the manifest shown as text; or, once the App is registered, a done summary: the stored App's name, owner, id and age, "Change
   repositories on GitHub", "App settings on GitHub" and "Forget this App…" (which asks first), and that GitHub
-  sends people to `/github/setup` after an installation, linked; or that
-  the environment configures sign-in; the outcome of `?github_app=` (`created`, `denied`, `expired`,
+  sends people to `/github/setup` after an installation, linked, and that a 404 on GitHub's install page means a
+  private App; or that the environment configures sign-in with an App. With `oauth_app`, a line above says
+  that sign-in uses the OAuth app from `COSMOS_GITHUB_CLIENT_ID` (`repo` scope) and that the stored App takes
+  over once its variables are removed, and the step still offers to create the App or shows the stored one; the outcome of `?github_app=` (`created`, `denied`, `expired`,
   `failed`) as a notice), **Sign in** (GitHub, or dev login where enabled,
   both back to `/setup`), **First project** (site admins: create one, To do while the only project is the
   `placeholder`; the form then says the migration made it, links its settings for keeping and renaming it,

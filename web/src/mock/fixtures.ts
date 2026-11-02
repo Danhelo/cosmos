@@ -1113,7 +1113,7 @@ export const shareTokens: Record<string, number> = { [SHARE_DEMO_TOKEN]: 1 };
 
 /** The first-run setup as a site admin sees it after the code: no GitHub App registered yet. */
 export const setup: { app: SetupGithubApp; contact_email: string | null } = {
-  app: { source: null, app_id: null, slug: null, name: null, owner: null, html_url: null, install_url: null, created_at: null, unreadable: false },
+  app: { source: null, oauth_app: false, app_id: null, slug: null, name: null, owner: null, html_url: null, install_url: null, created_at: null, unreadable: false },
   contact_email: null,
 };
 
@@ -1121,7 +1121,7 @@ export const SETUP_MANIFEST = {
   name: "cosmos (localhost)",
   url: "http://localhost:8000",
   description: "Sign-in and CI uploads for the cosmos server at http://localhost:8000.",
-  public: false,
+  public: true,
   redirect_url: "http://localhost:8000/api/setup/github-app/callback",
   callback_urls: ["http://localhost:8000/auth/callback"],
   setup_url: "http://localhost:8000/github/setup",
