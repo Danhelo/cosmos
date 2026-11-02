@@ -1193,6 +1193,13 @@ def test_add_highlight_proposes_and_list_highlights_lists(world: World):
     assert made["confirmed"] is False and made["via"] == "Codex" and made["author"]["login"] == "anna"
     assert made["tags"] == ["realism-break"] and (made["seq_from"], made["seq_to"]) == (0, 1)
     assert made["url"].endswith("#msg-0") and made["project"] == "default"
+    with Session(world.engine) as db:
+        said_by = db.scalar(
+            select(Message.author).where(
+                Message.sample_fk == world.a_sample, Message.branch_key == "branch-0", Message.seq == 0
+            )
+        )
+    assert said_by and made["message_author"] == said_by  # who wrote the quoted message
 
     def ids(token: str, **arguments: Any) -> set[int]:
         return {h["id"] for h in ok(call(world.app, token, "list_highlights", **arguments))["items"]}
@@ -1200,6 +1207,8 @@ def test_add_highlight_proposes_and_list_highlights_lists(world: World):
     assert made["id"] not in ids(token, tag="realism-break")  # the board counts confirmed ones only
     assert made["id"] in ids(token, tag="realism-break", confirmed="false")
     assert made["id"] in ids(world.anna_token, sample=world.a_sample, confirmed="any")
+    listed = ok(call(world.app, token, "list_highlights", sample=world.a_sample, confirmed="any"))["items"]
+    assert next(h for h in listed if h["id"] == made["id"])["message_author"] == said_by
     assert made["id"] not in ids(world.bert_token, confirmed="any")  # another project's member
     assert "not found" in error(call(world.app, world.bert_token, "list_highlights", run=world.a_run))
     confirmed = world.anna.post(f"/api/highlights/{made['id']}/confirm")

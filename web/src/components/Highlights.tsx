@@ -181,7 +181,8 @@ export interface HighlightCardProps {
   compact?: boolean;
   /** Extra line under the quote (e.g. where the board card comes from). */
   context?: ReactNode;
-  /** Who wrote the quoted message (the transcript knows it; the board's API rows do not say). */
+  /** Who wrote the quoted message, for its author chip: the board gives `message_author`, the transcript its own
+   * message with the agent's mark. */
   quoteBy?: { author: string; mark?: AgentMark | null };
   /** The board's tag group the card is shown in: its other tags read "also under …". */
   groupTag?: string;

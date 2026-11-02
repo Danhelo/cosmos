@@ -5,6 +5,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObje
 import { Link } from "react-router-dom";
 import type { Highlight, MessageKind, ProjectTag } from "../../api";
 import { HighlightCard, HighlighterIcon, type HighlightDraft } from "../../components/Highlights";
+import type { AgentMark } from "../../lib/authors";
 import { DisclosureIcon } from "../../components/ui";
 import { plural } from "../../lib/format";
 import { floatTop, inView, marginColors, selectionDraft, type SelectionDraft } from "../../lib/highlights";
@@ -169,7 +170,7 @@ export interface HighlightsBlockProps {
   onEdit: (h: Highlight) => void;
   onChanged: () => void;
   /** Who wrote a highlight's first message, for the chip on its quote. */
-  quoteBy?: (h: Highlight) => { author: string; hue?: number | null } | undefined;
+  quoteBy?: (h: Highlight) => { author: string; mark?: AgentMark | null } | undefined;
 }
 
 /** The Notes tab's list: the highlights on this view of the transcript, and how many are elsewhere. */

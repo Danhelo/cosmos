@@ -1225,6 +1225,9 @@ export interface Highlight {
   /** The transcript view `seq_from` is in, and whose conversation for kind `agent`. */
   kind: MessageKind;
   agent: string | null;
+  /** Who wrote message `seq_from`: its `Message.author` label (`agent:<id>`, `auditor-as:<id>`, `auditor`, or the
+   * role), null when not known. `author` below is who saved the highlight. */
+  message_author: string | null;
   quote: string;
   /** Where the quote is in message `seq_from`'s content, when it was found there. */
   quote_start: number | null;

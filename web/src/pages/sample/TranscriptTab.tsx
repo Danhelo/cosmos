@@ -861,8 +861,9 @@ export function TranscriptTab({ sample }: { sample: SampleDetail }) {
             onEdit={(h) => setDialog({ editing: h })}
             onChanged={highlights.reload}
             quoteBy={(h) => {
-              const m = bySeq.get(h.seq_from);
-              return m ? { author: m.author, mark: markFor(m.author) } : undefined;
+              // the loaded message, else the label the highlight keeps (its message is on another page)
+              const author = bySeq.get(h.seq_from)?.author || h.message_author;
+              return author ? { author, mark: markFor(author) } : undefined;
             }}
           />
         ) : null}

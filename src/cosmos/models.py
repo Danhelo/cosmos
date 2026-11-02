@@ -930,6 +930,10 @@ class Highlight(Base):
     """The view `seq_from` is in, so a link opens the right one (also once the run's messages are compacted)."""
     agent: Mapped[str | None] = mapped_column(Text)
     """Whose own conversation `seq_from` is in (`message_kind` agent)."""
+    message_author: Mapped[str | None] = mapped_column(Text)
+    """Who wrote message `seq_from`: its `messages.author` label (`agent:<id>`, `auditor-as:<id>`, `auditor`,
+    or the role), kept so the board names it also once the run's messages are compacted. A load or a restore
+    of the sample's messages writes it again."""
     quote: Mapped[str] = mapped_column(Text, server_default="")
     quote_start: Mapped[int | None] = mapped_column(Integer)
     quote_end: Mapped[int | None] = mapped_column(Integer)

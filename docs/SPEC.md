@@ -944,8 +944,9 @@ behaviour.
   models, no framework records (`scripts/make_inspect_fixtures.py`, in this repository's environment).
 - `tests/fixtures/swarm`: a real `inspect_swarm` 0.2.1 log, three `react()` members on a scripted `mockllm`
   model: sample `answer` (react-2 submits after reading the board) and `slow` (stopped by a 3,000 token
-  limit). `scripts/make_swarm_log.py` writes it; it needs `inspect_swarm`, which needs `inspect_ai >=
-  0.3.283`, newer than this repository's pin, so it runs in a separate environment (see the fixture's README).
+  limit). `scripts/make_swarm_log.py` writes it in this repository's environment: `inspect_ai` is pinned at
+  0.3.286 and `inspect_swarm` 0.2.1 is in the dev group only (cosmos never imports it; see the fixture's
+  README).
 - `scripts/smoke_stack.py` uploads all four fixtures (mockrun, rollback, inspect, swarm) into the first
   project and checks the shapes above; `scripts/browser_check.cjs` opens a swarm sample, switches agents and reads a store value.
 - `.github/workflows/compat.yml` (weekly and manual) installs the latest `inspect_ai` and `inspect_swarm`,
@@ -2244,7 +2245,12 @@ only that project's.
   → users set null, author_agent_id null, via null, confirmed_by → users set null, created_at, updated_at,
   deleted_at null)`; indexes on `project_id`, `run_id`, `(sample_id, branch_key)` and a GIN index on `tags`.
   `message_kind` and `agent` say which view of the transcript the messages are in (an agent's own
-  conversation for `agent`); `via` names the MCP client that proposed it. `author_agent_id` has no foreign key
+  conversation for `agent`); `via` names the MCP client that proposed it. `message_author text null` (added
+  by `0017_highlight_message_author`) is the `messages.author` label of message `seq_from`, written when the
+  highlight is saved and again whenever the sample's messages are loaded (`load_run`, a restore of a
+  compacted sample: `ingest.load.refresh_highlight_authors`), so it follows a reindex and outlives
+  compaction. `0017` fills it for existing highlights from their messages; those on a compacted sample get
+  it when the sample is next restored or reindexed. `author_agent_id` has no foreign key
   yet: the `agents` table arrives with spec 05, which adds it.
 - `project_tags(project_id → projects cascade, tag, color default 'gray', description default '')`, primary
   key `(project_id, tag)`: the project's tag vocabulary. Colours are names (`gray blue green amber red violet
@@ -2290,10 +2296,10 @@ only that project's.
   caller's projects, 403, 422) like the API.
 - **Export** (the board's filters, at most 5000): `md` has one section per tag (the project's vocabulary
   first, A to Z, then other tags A to Z, then "Untagged"; a highlight with several tags is under each, and with
-  `tag=` only that section is written), each highlight a quote block followed by its place, link, author and
-  note, ordered by run and place; `csv` has the columns `id, project, run, run_name, scenario, condition, epoch,
-  sample_id, branch, seq_from, seq_to, tags (joined by ;), quote, note, author, via, confirmed, created_at,
-  url` (a cell a spreadsheet would read as a formula starts with `'`); in `md` every text but the links (quotes,
+  `tag=` only that section is written), each highlight a quote block followed by its place, link, who wrote
+  the quoted message ("message by agent:pm", when known), author and note, ordered by run and place; `csv` has
+  the columns `id, project, run, run_name, scenario, condition, epoch, sample_id, branch, seq_from, seq_to,
+  tags (joined by ;), quote, note, author, via, confirmed, created_at, url, message_author` (a cell a spreadsheet would read as a formula starts with `'`); in `md` every text but the links (quotes,
   notes, places, tag descriptions, the project's name, who proposed it) is escaped with backslashes
   (`highlights.md_text`), so transcript text never becomes HTML, a link, an image or a heading in the
   write-up; `jsonl` is one `Highlight` per line,
@@ -2381,10 +2387,15 @@ only that project's.
 | DELETE `/api/saved-searches/{id}` | its owner | | 204; another user's search is a 404 |
 
 Shapes: `Highlight {id, project, run_slug, run_name, sample_id, scenario, condition, epoch, branch_key,
-seq_from, seq_to, kind, agent, quote, quote_start, quote_end, tags, note, author:{kind: user|agent, login,
+seq_from, seq_to, kind, agent, message_author, quote, quote_start, quote_end, tags, note, author:{kind: user|agent, login,
 avatar_url, owner (an agent's owner's login)}, via, confirmed, confirmed_by (login or null), created_at, updated_at, url}` (`url` =
 `{PUBLIC_URL}/samples/<id>?branch=&kind=[&agent=]#msg-<seq_from>`; a deleted author reads "deleted user", an
-agent without a handle `agent-<id>`); `ProjectTag {tag, color, description, count (confirmed highlights),
+agent without a handle `agent-<id>`; `message_author` is who wrote the quoted message `seq_from`, its
+`Message.author` label as the transcript shows it: `agent:<id>` for any agent's channel post or own assistant
+turn (Orbit and orbit_audit posts, `agents` and inspect_swarm members' conversations), `auditor-as:<id>` (a post
+the auditor wrote in an agent's name) or `auditor` (only from orbit_audit), else the role (`system`, `user`,
+`tool`, `assistant`); null
+when it is not known, for a highlight made before `0017` on a sample whose messages were compacted); `ProjectTag {tag, color, description, count (confirmed highlights),
 defined}`; `Notification {id, kind, project (slug or null), payload, url, created_at, read_at}`;
 `NotificationPrefs {email, email_available (false without COSMOS_SMTP_URL and COSMOS_MAIL_FROM),
 items:[{kind, web, email}]}`; `SearchQuery {mode: messages|events, q, run?, scenario?, condition?, author?:
@@ -2443,7 +2454,8 @@ Changed:
   filters the quote and note; Group by (a segmented control) groups the cards by tag (the vocabulary first),
   by run, or not at all (newest first). Highlights look like themselves, not like a tag: the cards are
   neutral; a tag chip is grey with a dot in its hue; the quote sits on `--surface-2` with a 3px rail in its
-  first tag's hue and, in the transcript's list, the quoted message's author chip; a card grouped by tag lists
+  first tag's hue under the quoted message's author chip (`message_author`, the transcript's `AuthorChip`;
+  in the transcript's list with the agent's hue dot); a card grouped by tag lists
   the other tags it is "also under"; a proposed highlight carries an outline "waiting for confirmation"
   badge. A card shows the quote, tags, note, author, place and **Open in transcript** (the highlighted range,
   `#msg-a-b`, or the message), with Edit and Delete… (which asks first and toasts) for its author or an

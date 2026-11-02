@@ -9,13 +9,11 @@ A real `inspect_swarm` log (`inspect_swarm` 0.2.1 on `inspect_ai` 0.3.286), writ
 - `slow`: the members keep writing until the sample's 3,000-token limit ends the swarm
   (`ended_by: sample_limit:token`, no answer).
 
-`inspect_swarm` needs a newer `inspect_ai` than cosmos pins, so regenerate it in an environment with both
-(as `.github/workflows/compat.yml` does):
+cosmos pins the same `inspect_ai` and has `inspect_swarm` in its dev group, so regenerate it in this
+repository's environment:
 
 ```bash
-uv pip install --upgrade inspect-ai inspect-swarm
-uv run --no-sync python scripts/make_swarm_log.py tests/fixtures/swarm
-uv sync   # back to the pinned inspect_ai
+uv run python scripts/make_swarm_log.py tests/fixtures/swarm
 ```
 
 Then delete the old log, and check `tests/test_adapters.py`, `tests/test_inspect_api.py`,

@@ -139,6 +139,7 @@ function Groups({ items, by, vocabulary, onEdit, onChanged }: { items: Highlight
                   item={h}
                   vocabulary={vocabulary}
                   groupTag={by === "tag" ? group.key : undefined}
+                  quoteBy={h.message_author ? { author: h.message_author } : undefined}
                   onEdit={onEdit}
                   onChanged={onChanged}
                   context={
