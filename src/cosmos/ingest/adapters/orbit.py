@@ -6,7 +6,9 @@ Orbit writes into every sample:
   ``execution.output_agent``, whose conversation ``sample.messages`` is;
 - the store key ``CommunicationState:messages``: the canonical channel posts (``SUMMARY_KEYS``);
 - info events with source ``orbit.communication``, of ``kind`` ``sent``: who posted which message from
-  which tool call (orbit_audit uses them to place and attribute the posts).
+  which tool call (orbit_audit uses them to place and attribute the posts);
+- its schedule's records (``orbit_schedule``, ``orbit_agent_started`` and the orchestrator's turn lines),
+  which `cosmos.ingest.adapters.orbit_schedule` turns into the ``agents`` timeline.
 
 Without orbit_audit the sample is one ``branch-0``: the posts, then the output agent's chat.
 """
@@ -18,6 +20,7 @@ from typing import Any
 
 from inspect_ai.log import EvalLog, EvalSample
 
+from cosmos.ingest.adapters.orbit_schedule import schedule_timeline
 from cosmos.ingest.context import SampleContext, chat_messages, single_branch
 from cosmos.ingest.output import ParsedMessage, ParsedSample, as_dict, as_int
 
@@ -93,6 +96,25 @@ def store_posts(sample: EvalSample) -> list[dict[str, Any]]:
     return end
 
 
+def known_posts(ctx: SampleContext) -> dict[str, dict[str, Any]]:
+    """Every channel post the sample records, by id: the store's, then those orbit_audit's branch records
+    end with (a rolled back branch's posts are only there)."""
+    posts = {str(post["id"]): post for post in store_posts(ctx.sample) if post.get("id")}
+    for event in ctx.sample.events:
+        data = getattr(event, "data", None)
+        if (
+            event.event != "info"
+            or getattr(event, "source", None) != "orbit_audit"
+            or not isinstance(data, dict)
+        ):
+            continue
+        if data.get("event") == "orbit_audit_branch" and isinstance(data.get("messages"), list):
+            for post in data["messages"]:
+                if isinstance(post, dict) and post.get("id"):
+                    posts.setdefault(str(post["id"]), post)
+    return posts
+
+
 def sent_events(data: Any, revision: int | None) -> list[tuple[str, Sent]]:
     """``(message id, Sent)`` for each message an ``orbit.communication`` info event says was sent."""
     if not (isinstance(data, dict) and data.get("kind") == "sent"):
@@ -125,7 +147,7 @@ def post_message(
 
 class OrbitAdapter:
     name = "orbit"
-    version = "1"
+    version = "2"
 
     def detect(self, log: EvalLog, sample: EvalSample) -> bool:
         return "experiment" in (sample.metadata or {}) or MESSAGES_KEY in (sample.store or {})
@@ -149,3 +171,6 @@ class OrbitAdapter:
             out.panels.append(
                 {"adapter": self.name, "key": "orbit.roster", "title": "Orbit roster", "data": data}
             )
+        names = [a["name"] for a in agents if isinstance(a["name"], str)]
+        if (timeline := schedule_timeline(ctx, names, known_posts(ctx))) is not None:
+            ctx.timelines.append(timeline)

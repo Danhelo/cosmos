@@ -39,7 +39,7 @@ from inspect_ai.log import (
 
 from cosmos.ingest.adapters import apply_adapters
 from cosmos.ingest.adapters.orbit_audit import _lineage, _placed  # noqa: F401 - re-exported for tests
-from cosmos.ingest.context import SampleContext, chat_messages, single_branch
+from cosmos.ingest.context import MAX_TIMELINE_NODES, SampleContext, chat_messages, single_branch
 from cosmos.ingest.output import (
     ParsedAuditorTurn,
     ParsedBranch,
@@ -72,7 +72,6 @@ SKIPPED_TIMELINES = frozenset({"default"})
 INFO_TIMELINE = "info"
 SUMMARY_CHARS = 160
 INFO_DESCRIPTION = "Info events from sources no adapter reads, in the order they were logged"
-MAX_TIMELINE_NODES = 20_000
 MAX_PANEL_BYTES = 256 * 1024
 MAX_TASK_ARGS_BYTES = 4 * 1024
 MAX_ARGS_LABEL = 80
@@ -529,8 +528,9 @@ def _models(log: EvalLog, sample: EvalSample) -> dict[str, Any]:
 
 # ------------------------------------------------------------------ timelines
 def _timelines(ctx: SampleContext) -> list[dict[str, Any]]:
-    """The timelines saved on the sample (but Inspect's ``default``), then the ``info`` timeline when info
-    events from a source no adapter reads are in none of them."""
+    """The timelines saved on the sample (but Inspect's ``default``), then those the adapters built from
+    their records (Orbit's ``agents``), then the ``info`` timeline when info events from a source no adapter
+    reads are in none of them."""
     timelines = []
     for timeline in ctx.sample.timelines or []:
         if timeline.name in SKIPPED_TIMELINES:
@@ -544,6 +544,9 @@ def _timelines(ctx: SampleContext) -> list[dict[str, Any]]:
         if budget[0] < 0:
             ctx.warn(f"timeline {timeline.name!r} has over {MAX_TIMELINE_NODES} nodes; the rest is cut")
         timelines.append({"name": timeline.name, "description": timeline.description, "root": root})
+    for built in ctx.timelines:
+        name = _free_name(built["name"], {timeline["name"] for timeline in timelines})
+        timelines.append({**built, "name": name})
     if (info := _info_timeline(ctx, timelines)) is not None:
         timelines.append(info)
     return timelines
@@ -559,7 +562,7 @@ def _info_timeline(ctx: SampleContext, kept: list[dict[str, Any]]) -> dict[str, 
         for event in ctx.sample.events
         if event.event == "info"
         and getattr(event, "source", None) not in ctx.sources
-        and (event.uuid is None or event.uuid not in shown)
+        and (event.uuid is None or (event.uuid not in shown and event.uuid not in ctx.consumed))
     ]
     if not events:
         return None
@@ -568,11 +571,7 @@ def _info_timeline(ctx: SampleContext, kept: list[dict[str, Any]]) -> dict[str, 
         events = events[:MAX_TIMELINE_NODES]
     items = [_timeline_event(event, ctx.annotators) for event in events]
     times = [item["at"] for item in items if item["at"]]
-    taken = {timeline["name"] for timeline in kept}
-    name, n = INFO_TIMELINE, 1
-    while name in taken:  # a saved timeline of that name
-        n += 1
-        name = f"{INFO_TIMELINE}-{n}"
+    name = _free_name(INFO_TIMELINE, {timeline["name"] for timeline in kept})
     root = {
         "type": "span",
         "id": name,
@@ -583,6 +582,15 @@ def _info_timeline(ctx: SampleContext, kept: list[dict[str, Any]]) -> dict[str, 
         "items": items,
     }
     return {"name": name, "description": INFO_DESCRIPTION, "root": root}
+
+
+def _free_name(name: str, taken: set[str]) -> str:
+    """``name``, or ``name-2``, ``name-3``, ... when a timeline already kept has it."""
+    found, n = name, 1
+    while found in taken:
+        n += 1
+        found = f"{name}-{n}"
+    return found
 
 
 def _nodes(node: dict[str, Any]) -> Iterator[dict[str, Any]]:

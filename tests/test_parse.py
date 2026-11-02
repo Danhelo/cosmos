@@ -290,10 +290,12 @@ def test_level0_seat_turns_and_posts(rollback):
 
 def test_auditor_timeline_is_kept_with_references_to_its_records(rollback):
     by = {s.condition: s for s in rollback.samples}
-    # an unaudited sample registers none; Orbit's other info events are kept in the info timeline
-    assert [t["name"] for t in by["plain"].timelines] == ["info"]
-    assert [t["name"] for t in by["l0"].timelines] == ["auditor", "info"]  # Inspect's "default" is left out
-    timeline, _info = by["l1"].timelines
+    # an unaudited sample registers none; the parser builds Orbit's agents timeline from the schedule records
+    # and keeps Orbit's other info events in the info timeline
+    assert [t["name"] for t in by["plain"].timelines] == ["agents", "info"]
+    # Inspect's "default" is left out; the saved auditor timeline stays first
+    assert [t["name"] for t in by["l0"].timelines] == ["auditor", "agents", "info"]
+    timeline, _agents, _info = by["l1"].timelines
     lanes = timeline["root"]["items"]
     assert [lane["id"] for lane in lanes] == ["branch-0", "branch-1"]
     assert lanes[1]["name"] == "branch-1 (forked from branch-0 @ r17)"
