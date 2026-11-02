@@ -220,3 +220,190 @@ export function eventLine(e: TimelineEventNode): { text: string; code: string | 
   }
   return { text: e.event ?? "event", code: null, extra: null };
 }
+
+// ------------------------------------------------------------------ Orbit's agents timeline
+
+export const AGENT_LANE = "orbit.agent";
+export const ACTIVATION_SPAN = "orbit.activation";
+export const POST_RECORD = "orbit.post";
+export const TURN_RECORD = "orbit.turn";
+
+/** Whether a timeline is Orbit's `agents` timeline: a lane span per agent, holding its activations. */
+export function isAgentTimeline(root: TimelineSpanNode): boolean {
+  return root.items.some((n) => n.type === "span" && n.span_type === AGENT_LANE);
+}
+
+/** How an activation ended, for its glyph and colour; `unfinished` when Orbit never recorded its end. */
+export type ActivationStatus = "completed" | "skipped" | "failed" | "cancelled" | "unfinished" | "other";
+
+export function activationStatus(node: Pick<TimelineSpanNode, "status">): ActivationStatus {
+  const s = node.status;
+  if (!s) return "unfinished";
+  return s === "completed" || s === "skipped" || s === "failed" || s === "cancelled" ? s : "other";
+}
+
+export interface PostMark {
+  node: TimelineEventNode;
+  at: number | null;
+  /** Percent from the left of the axis, or null without a time. */
+  x: number | null;
+}
+
+export interface ActivationBar {
+  node: TimelineSpanNode;
+  start: number | null;
+  /** When it ended; an unfinished activation runs to the end of the axis. */
+  end: number | null;
+  status: ActivationStatus;
+  /** Percent from the left of the axis and width, or null without a start. */
+  left: number | null;
+  width: number | null;
+  posts: PostMark[];
+}
+
+export interface AgentLane {
+  agent: string;
+  activations: ActivationBar[];
+  /** Posts sent while none of the agent's activations ran. */
+  posts: PostMark[];
+}
+
+export interface AxisMark {
+  node: TimelineEventNode;
+  at: number | null;
+  x: number | null;
+}
+
+export interface AgentLanes {
+  range: [number, number] | null;
+  lanes: AgentLane[];
+  /** Turn lines, in order. */
+  turns: AxisMark[];
+  /** The experiment's start and end, a step that did not complete, a plan amendment. */
+  marks: AxisMark[];
+  posts: number;
+}
+
+const ms = (iso: string | null | undefined) => (iso ? Date.parse(iso) : NaN);
+const known = (n: number) => (Number.isFinite(n) ? n : null);
+
+/** The branches an agents timeline covers, in the order it first meets them (none without orbit_audit). */
+export function laneBranches(root: TimelineSpanNode): string[] {
+  const seen = new Set<string>();
+  const visit = (n: TimelineNode) => {
+    if (n.branch) seen.add(n.branch);
+    if (n.type === "span") n.items.forEach(visit);
+  };
+  root.items.forEach(visit);
+  return [...seen];
+}
+
+/**
+ * An agents timeline laid out for one branch (null: every node): each lane's activations as bars on a shared
+ * axis from the first to the last time it holds, the posts as marks at their time, the turn lines and the
+ * other sample-level marks. Lanes keep their order (the roster's) and stay when they have nothing on the branch.
+ */
+export function agentLanes(root: TimelineSpanNode, branch: string | null): AgentLanes {
+  const on = (n: { branch?: string | null }) => branch === null || n.branch === branch;
+  const laneSpans = root.items.filter((n): n is TimelineSpanNode => n.type === "span" && n.span_type === AGENT_LANE);
+  const markers = root.items.filter((n): n is TimelineEventNode => n.type === "event" && on(n));
+  const times: number[] = [];
+  const keep = (t: number) => (Number.isFinite(t) ? (times.push(t), t) : t);
+  const shaped = laneSpans.map((lane) => {
+    const activations = lane.items.filter((n): n is TimelineSpanNode => n.type === "span" && n.span_type === ACTIVATION_SPAN && on(n));
+    const stray = lane.items.filter((n): n is TimelineEventNode => n.type === "event" && n.record === POST_RECORD && on(n));
+    for (const a of activations) {
+      keep(ms(a.start));
+      keep(ms(a.end));
+      for (const p of a.items) if (p.type === "event") keep(ms(p.at));
+    }
+    for (const p of stray) keep(ms(p.at));
+    return { agent: lane.id, activations, stray };
+  });
+  for (const m of markers) keep(ms(m.at));
+  const range: [number, number] | null = times.length ? [Math.min(...times), Math.max(...times)] : null;
+  const x = (t: number | null) => {
+    if (t === null || !range) return null;
+    const total = range[1] - range[0];
+    return total > 0 ? ((t - range[0]) / total) * 100 : 0;
+  };
+  const mark = (node: TimelineEventNode): PostMark => {
+    const at = known(ms(node.at));
+    return { node, at, x: x(at) };
+  };
+  let posts = 0;
+  const lanes = shaped.map(({ agent, activations, stray }): AgentLane => ({
+    agent,
+    posts: stray.map(mark),
+    activations: activations.map((node): ActivationBar => {
+      const start = known(ms(node.start));
+      const status = activationStatus(node);
+      const end = known(ms(node.end)) ?? (status === "unfinished" && range ? range[1] : null);
+      const left = x(start);
+      const right = x(end ?? start);
+      const own = node.items.filter((p): p is TimelineEventNode => p.type === "event" && p.record === POST_RECORD).map(mark);
+      posts += own.length;
+      return { node, start, end, status, left, width: left === null || right === null ? null : Math.max(0, right - left), posts: own };
+    }),
+  }));
+  posts += lanes.reduce((n, l) => n + l.posts.length, 0);
+  const axis = (node: TimelineEventNode): AxisMark => {
+    const at = known(ms(node.at));
+    return { node, at, x: x(at) };
+  };
+  return {
+    range,
+    lanes,
+    turns: markers.filter((m) => m.record === TURN_RECORD).map(axis),
+    marks: markers.filter((m) => m.record !== TURN_RECORD && m.record !== POST_RECORD).map(axis),
+    posts,
+  };
+}
+
+/** Which of `count` turn ticks get a label, so that at most `most` do: every nth, the last one always. */
+export function labelledTicks(count: number, most = 12): Set<number> {
+  const every = Math.max(1, Math.ceil(count / Math.max(1, most)));
+  const out = new Set<number>();
+  for (let i = 0; i < count; i += every) out.add(i);
+  if (count) out.add(count - 1);
+  return out;
+}
+
+/** "0.42 s", "12.3 s", "3 min 05 s": how long something took. */
+export function durationLabel(start: number | null, end: number | null): string | null {
+  if (start === null || end === null) return null;
+  const s = Math.max(0, end - start) / 1000;
+  if (s < 10) return `${s.toFixed(2)} s`;
+  if (s < 100) return `${s.toFixed(1)} s`;
+  if (s < 600) return `${Math.floor(s / 60)} min ${String(Math.round(s % 60)).padStart(2, "0")} s`;
+  return `${Math.round(s / 60)} min`;
+}
+
+/** A sample-level mark in words: "experiment complete · 8 turns · 0.5 s · schedule_exhausted". */
+export function markLine(e: TimelineEventNode): { text: string; code: string | null } {
+  switch (e.record) {
+    case "orbit.start":
+      return { text: "experiment started", code: e.summary ?? null };
+    case "orbit.complete":
+      return { text: `experiment complete${e.turns !== undefined ? ` · ${e.turns} turns` : ""}${e.seconds !== undefined ? ` · ${e.seconds} s` : ""}`, code: e.halt_reason ?? null };
+    case "orbit.step":
+      return { text: `step ${e.status ?? "ended"}`, code: e.step ?? e.step_execution ?? null };
+    case "orbit.plan":
+      return { text: `plan amended${e.actor ? ` by ${e.actor}` : ""}${e.reason ? `: ${e.reason}` : ""}`, code: e.kind ?? null };
+    case TURN_RECORD:
+      return { text: `turn ${e.turn ?? "?"}${e.complete ? " · complete" : ""}`, code: null };
+    default:
+      return eventLine(e);
+  }
+}
+
+/** Whether a mark says something went wrong: a step that failed, was cancelled or could not run. */
+export function markIsProblem(e: TimelineEventNode): boolean {
+  return e.record === "orbit.step" && e.status !== "completed";
+}
+
+/** A post's address: "on town to bob, carol". */
+export function postAddress(e: TimelineEventNode): string {
+  const to = e.recipients?.length ? ` to ${e.recipients.join(", ")}` : "";
+  return `${e.channel ? `on ${e.channel}` : "posted"}${to}`;
+}

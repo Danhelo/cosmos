@@ -46,6 +46,7 @@ const INLINE_ALLOWED: Record<string, number> = {
   "pages/sample/BranchesTab.tsx": 2, // an edge label at the x, y React Flow computes; the flow's height from the branch count
   "pages/sample/TranscriptTab.tsx": 2, // the virtualizer's total height and each row's offset
   "pages/sample/Highlights.tsx": 1, // the Highlight button at the selection's measured position
+  "pages/sample/AgentLanes.tsx": 4, // the agents timeline's axis: a turn tick, a failed step, a bar and a post at their times
 };
 
 /** A tag's own hue (--tag-<hue>-*) belongs to that tag's rules (.tag-<hue>, .tag-dot-<hue>): elsewhere a colour
