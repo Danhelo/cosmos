@@ -289,6 +289,7 @@ def test_manifest_flow_stores_the_app(make_app, fresh: Settings, code: str, db, 
         )
         manifest = json.loads(started["manifest"])
         assert manifest == setup.github_app_manifest("http://testserver")
+        assert manifest["public"] is True  # any account may install it; projects still decide who signs in
         assert manifest["default_permissions"] == {
             "metadata": "read",
             "contents": "read",
@@ -307,7 +308,7 @@ def test_manifest_flow_stores_the_app(make_app, fresh: Settings, code: str, db, 
         assert back.status_code == 302 and back.headers["location"] == "/setup?github_app=created"
 
         app_state = browser.get("/api/setup").json()["github_app"]
-        assert app_state["source"] == "setup"
+        assert app_state["source"] == "setup" and app_state["stored"] is True
         assert app_state["app_id"] == "123456" and app_state["slug"] == "cosmos-testserver"
         assert app_state["owner"] == "my-org"
         assert app_state["install_url"] == f"{GH}/apps/cosmos-testserver/installations/new"
@@ -442,11 +443,65 @@ def test_secrets_under_another_secret_key_read_as_missing(db, settings: Settings
     assert site_secrets.get(db, "github_client_secret", settings) == "fake-old-secret"
 
 
+def test_the_setup_can_choose_a_private_app(make_app, fresh: Settings, code: str) -> None:
+    with TestClient(make_app(fresh)) as browser:
+        assert claim(browser, code).status_code == 200
+        response = browser.post("/api/setup/github-app", json={"public": False})
+        assert response.status_code == 200
+        assert json.loads(response.json()["manifest"])["public"] is False
+
+
+def test_an_oauth_app_in_the_environment_still_lets_the_setup_register_an_app(
+    make_app, settings: Settings, code: str, db
+) -> None:
+    """v1's OAuth app (`COSMOS_GITHUB_CLIENT_ID` without an App id) is not a GitHub App: the setup says so and
+    registers one, which waits until the OAuth app's variables are removed."""
+    assert settings.github_client_id and not settings.github_app_id
+    with TestClient(make_app(settings)) as browser:
+        assert claim(browser, code).status_code == 200
+        app_state = browser.get("/api/setup").json()["github_app"]
+        assert app_state["source"] == "oauth" and app_state["stored"] is False
+        state, _ = start_app(browser)
+        with respx.mock(assert_all_called=True) as router:
+            router.post(f"{API}/app-manifests/the-code/conversions").respond(201, json=FAKE_APP)
+            back = browser.get(
+                "/api/setup/github-app/callback",
+                params={"code": "the-code", "state": state},
+                follow_redirects=False,
+            )
+        assert back.headers["location"] == "/setup?github_app=created"
+        app_state = browser.get("/api/setup").json()["github_app"]
+        assert app_state["source"] == "oauth" and app_state["stored"] is True
+        assert app_state["slug"] == "cosmos-testserver" and app_state["owner"] == "my-org"
+        assert app_state["install_url"] is None  # its webhooks would not verify yet
+        login = browser.get("/auth/login", follow_redirects=False)  # the OAuth app still signs people in
+        assert parse_qs(urlparse(login.headers["location"]).query)["client_id"] == ["test-client-id"]
+    switched = settings.model_copy(update={"github_client_id": "", "github_client_secret": ""})
+    with TestClient(make_app(switched)) as browser:
+        assert claim(browser, setup.new_code(db, switched)).status_code == 200
+        app_state = browser.get("/api/setup").json()["github_app"]
+        assert app_state["source"] == "setup"
+        assert app_state["install_url"] == f"{GH}/apps/cosmos-testserver/installations/new"
+
+
+def test_a_github_app_in_the_environment_hides_the_stored_one(
+    make_app, settings: Settings, code: str, db
+) -> None:
+    site_secrets.put(db, settings, {"github_client_id": "stored-id", "github_app_slug": "x"})
+    db.commit()
+    with TestClient(make_app(settings.model_copy(update={"github_app_id": "99"}))) as browser:
+        assert claim(browser, code).status_code == 200
+        app_state = browser.get("/api/setup").json()["github_app"]
+    assert app_state["source"] == "environment" and app_state["stored"] is False
+    assert app_state["slug"] is None and app_state["install_url"] is None
+
+
 def test_forget_the_stored_app(admin_client: TestClient, db, settings: Settings) -> None:
     site_secrets.put(db, settings, {"github_client_id": "stored-id", "github_app_slug": "x"})
     db.commit()
     state = admin_client.get("/api/setup").json()
-    assert state["github_app"]["source"] == "environment"  # the test settings set a client id
+    assert state["github_app"]["source"] == "oauth"  # the test settings set an OAuth app's client id
+    assert state["github_app"]["stored"] is True
     response = admin_client.delete("/api/setup/github-app")
     assert response.status_code == 200
     assert db.scalar(select(SiteSecret.name)) is None

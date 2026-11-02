@@ -127,6 +127,25 @@
   align-items: start;
   gap: var(--s-12);
 }
+.setup-install-choice {
+  grid-column: 1 / -1;
+  display: grid;
+  gap: var(--s-6);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.setup-install-choice > legend {
+  padding: 0;
+  margin-bottom: var(--s-4);
+  color: var(--fg);
+  font-weight: 500;
+}
+.setup-install-choice > label {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s-8);
+}
 /* the button lines up with the input, below the field's label */
 .setup-create {
   display: flex;

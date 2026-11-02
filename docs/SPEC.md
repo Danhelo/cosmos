@@ -1819,8 +1819,14 @@ setup that registers the GitHub App, and versions the CLI and server compare.
   full-scope token that is not bound to a project. A site admin's token bound to a project has no setup
   authority, sees no `projects`, and its setup writes and claims answer 403, as an upload-scope token's do.
   - `GET /api/setup` → `SetupState {open, can_setup, user: {login, site_admin} | null, sign_in: {github,
-    dev}}`; with setup authority also `github_app {source: "environment" | "setup" | null, app_id, slug, name,
-    owner, html_url, install_url, created_at, unreadable}`, `manifest` (the App manifest below), `storage
+    dev}}`; with setup authority also `github_app {source: "environment" | "oauth" | "setup" | null, stored,
+    app_id, slug, name, owner, html_url, install_url, created_at, unreadable}`. `source` is `environment` when
+    `COSMOS_GITHUB_APP_ID` is set, `oauth` when only `COSMOS_GITHUB_CLIENT_ID` is (an OAuth app, as on v1),
+    `setup` when the App stored here signs people in, else null; `stored` is true when a readable App is
+    stored and `source` is `setup` or `oauth`, and only then are the App's fields filled. Under `oauth` the
+    page still offers the manifest flow and says the stored App takes over once the OAuth app's variables
+    are removed (nothing stored is used while the environment names a client id or App id); `install_url` is
+    null until the App signs people in, since its webhook secret is not used before. Also `manifest` (the App manifest below), `storage
     {backend, location, disk: {total, used, free, pct} | null, warn_pct, refuse_pct}`, `projects [{slug, name,
     runs, url, placeholder}]` (the projects the site admin opens, oldest first; null for a browser with only
     the grant) and `contact_email`. `placeholder` is true for the first project while it is still the empty
@@ -1832,7 +1838,8 @@ setup that registers the GitHub App, and versions the CLI and server compare.
     SameSite=Lax, path `/`; it and its stored digest expire 24 hours after the claim, however old the code
     was). The next sign-in in that browser, by GitHub (also under `PROJECT_CREATION=admin`) or dev login,
     makes that user the site admin, spends the grant and lands on `/setup`.
-  - `POST /api/setup/github-app {owner?}` → `{action, manifest}`: the page POSTs the form field `manifest`
+  - `POST /api/setup/github-app {owner?, public? = true}` → `{action, manifest}` (`public` sets the
+    manifest's: any account may install the App, else only its owner; the form asks "Who can install it"): the page POSTs the form field `manifest`
     (the manifest as a JSON string) to `action`, `{GITHUB_URL}/settings/apps/new?state=S` or
     `{GITHUB_URL}/organizations/<owner>/settings/apps/new?state=S`. `S` is also kept in the signed cookie
     `cosmos_setup_app` (path `/api/setup`, one hour).
@@ -1867,7 +1874,10 @@ setup that registers the GitHub App, and versions the CLI and server compare.
 ### GitHub App manifest
 
 `deploy/github-app-manifest.json` is `cosmos.setup.github_app_manifest("https://cosmos.example.org")` (a test
-keeps them equal; `/setup` sends the same with the server's `PUBLIC_URL`): private; permissions of
+keeps them equal; `/setup` sends the same with the server's `PUBLIC_URL`, and `public` as chosen): public
+(any account may install it; installing grants no project, so who signs in is still the projects' choice; a
+private App installs only on its owner's account and GitHub answers others' install page with 404, which the
+install links on `/github/setup` and project settings explain); permissions of
 [02](specs/02-github-app.md) (metadata read, contents read, checks write, pull requests write for the optional PR
 comment) and issues write for [07](specs/07-feedback.md)'s GitHub forwarding; events
 `check_run`, `pull_request`, `repository` (a manifest cannot list `installation` and

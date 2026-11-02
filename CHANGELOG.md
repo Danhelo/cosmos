@@ -113,6 +113,14 @@ v2 turns cosmos from one team's server into something any lab can install and ru
 - The secret scan finds a key at the start of a line in a log (right after a JSON escape such as `\n`, `\t` or
   `\uXXXX`, or a percent-encoded byte), which it missed before, and cosmos's own `cos_` tokens. Comments are
   scanned too. A refusal names a zip member whose name is the secret as "a member's name".
+- `/setup` offers "Create the App on GitHub" while `COSMOS_GITHUB_CLIENT_ID` holds an OAuth app (no
+  `COSMOS_GITHUB_APP_ID`), as on a v1 server: it says sign-in uses the OAuth app, and that the App registered
+  there takes over once `COSMOS_GITHUB_CLIENT_ID` and `_SECRET` are removed. Before, it hid the button and said
+  a GitHub App was configured. `SetupState.github_app` has `source: "oauth"` for that case and `stored`.
+- The App the setup registers, and `deploy/github-app-manifest.json`, are **public** by default, so other
+  accounts can install the App on their repositories (who signs in is still up to the projects). The setup
+  form asks "Who can install it"; `POST /api/setup/github-app` takes `public`. The install links say what
+  GitHub's 404 for a private App means.
 - `deploy/entrypoint.sh` runs `cosmos github-sync` (and `rescan`) like the other server commands; before,
   `docker compose run web github-sync` tried to run a program of that name.
 - **UI refresh** of the web app (SPEC.md, "v2: UI refresh", and the frontend part of each feature's section;

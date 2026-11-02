@@ -109,6 +109,7 @@ SETUP_STATE = {"open", "can_setup", "user", "sign_in"}
 SETUP_DETAIL = SETUP_STATE | {"github_app", "manifest", "storage", "projects", "contact_email"}
 SETUP_APP = {
     "source",
+    "stored",
     "app_id",
     "slug",
     "name",
@@ -1190,6 +1191,14 @@ def check_distribution(
     r = admin.post("/api/setup/storage-check")
     smoke.status(r, 200, "POST /api/setup/storage-check")
     smoke.check(r.json().get("ok") is True and r.json().get("detail") is None, "the blob store works", r.text)
+    smoke.check(
+        manifest.get("public") is True, "the setup manifest lets any account install the App", manifest
+    )
+    r = admin.post("/api/setup/github-app", json={"public": False})
+    smoke.status(r, 200, "POST /api/setup/github-app {public: false}")
+    smoke.check(
+        json.loads(r.json().get("manifest", "{}")).get("public") is False, "a private App can be chosen"
+    )
     r = admin.post("/api/setup/github-app", json={})
     smoke.status(r, 200, "POST /api/setup/github-app")
     started = r.json()

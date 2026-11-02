@@ -207,14 +207,16 @@ def placeholder_project(db: Session) -> int | None:
 # --- the GitHub App -------------------------------------------------------------------------
 
 
-def github_app_manifest(public_url: str) -> dict[str, Any]:
-    """The App manifest for a server at `public_url` (docs/specs/02-github-app.md "The App")."""
+def github_app_manifest(public_url: str, public: bool = True) -> dict[str, Any]:
+    """The App manifest for a server at `public_url` (docs/specs/02-github-app.md "The App"). `public`: any
+    GitHub account may install the App (GitHub's "Any account"); a private App installs only on the account
+    that owns it. Installing it grants nobody a project: sign-in still needs a project's repository or invite."""
     host = urlsplit(public_url).netloc or public_url
     return {
         "name": f"cosmos ({host})"[:APP_NAME_MAX],
         "url": public_url,
         "description": "Sign-in, CI uploads and check runs for the cosmos server at " + public_url,
-        "public": False,
+        "public": public,
         "redirect_url": f"{public_url}/api/setup/github-app/callback",
         "callback_urls": [f"{public_url}/auth/callback"],
         "setup_url": f"{public_url}/github/setup",

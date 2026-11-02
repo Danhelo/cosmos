@@ -17,6 +17,13 @@ describe("setupStepStates", () => {
     expect(setupStepStates({ ...granted, sign_in: { github: false, dev: true } })).toMatchObject({ app: "optional", signIn: "todo" });
   });
 
+  it("an OAuth app in the environment leaves the App to do until one is registered here", () => {
+    const oauth: SetupState = { ...fresh, can_setup: true, sign_in: { github: true, dev: false }, github_app: { source: "oauth", stored: false } as SetupState["github_app"] };
+    expect(setupStepStates(oauth).app).toBe("todo");
+    expect(setupStepStates({ ...oauth, github_app: { source: "oauth", stored: true } as SetupState["github_app"] }).app).toBe("done");
+    expect(setupStepStates({ ...oauth, github_app: { source: "environment", stored: false } as SetupState["github_app"] }).app).toBe("done");
+  });
+
   it("a site admin with an App, a project, a checked store and an email is done", () => {
     const admin: SetupState = {
       open: false,

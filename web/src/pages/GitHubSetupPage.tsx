@@ -216,7 +216,7 @@ function AppStatus() {
   // The setup state has no install link for an App set by environment variables; a project's detail has it
   // (when COSMOS_GITHUB_APP_SLUG is set).
   const first = me?.projects[0]?.slug;
-  const ask = !!app?.source && !app.install_url && !!first;
+  const ask = (app?.source === "environment" || app?.source === "setup") && !app.install_url && !!first;
   const detail = useAsync(() => (ask && first ? api.project(first) : Promise.resolve(null)), [ask, first]);
   const installUrl = app?.install_url ?? detail.data?.github_app?.install_url ?? null;
   const linkKnown = !ask || !detail.loading;
@@ -243,6 +243,32 @@ function AppStatus() {
               <Callout tone="notice" title="The stored App cannot be read">
                 It was saved under another <code>COSMOS_SECRET_KEY</code>. <Link to="/admin/server">Register it again under Server</Link>.
               </Callout>
+            );
+          }
+          if (app?.source === "oauth") {
+            return (
+              <EmptyState
+                variant="page"
+                icon="git-branch"
+                title={app.stored ? "A GitHub App waits to take over sign-in." : "Sign-in uses an OAuth app, not a GitHub App."}
+                action={
+                  <ButtonLink to="/admin/server" size="sm" variant="primary">
+                    {app.stored ? "See it under Server" : "Set up under Server"}
+                  </ButtonLink>
+                }
+              >
+                {app.stored ? (
+                  <>
+                    It signs people in once <code>COSMOS_GITHUB_CLIENT_ID</code> and <code>COSMOS_GITHUB_CLIENT_SECRET</code> are removed and the server
+                    restarts; then you install it on repositories here.
+                  </>
+                ) : (
+                  <>
+                    <code>COSMOS_GITHUB_CLIENT_ID</code> holds an OAuth app, which asks for the <code>repo</code> scope. Register a GitHub App while it keeps
+                    working; the App takes over once the OAuth app's variables are removed.
+                  </>
+                )}
+              </EmptyState>
             );
           }
           if (!app?.source) {
@@ -277,7 +303,9 @@ function AppStatus() {
                   ) : undefined
                 }
               >
-                After an installation GitHub brings you back to this page, to link the installed repositories to a project or start a new one with them.
+                After an installation GitHub brings you back to this page, to link the installed repositories to a project or start a new one with them. A
+                private App installs only on the account that owns it, and GitHub shows others a 404: to let other accounts install it, make it public in its
+                settings on GitHub, under Advanced.
               </EmptyState>
               <p className="small muted github-app-source">
                 {app.source === "setup" ? (
@@ -353,7 +381,8 @@ function NoInstallation({ crumbs }: { crumbs: Crumb[] }) {
           </>
         }
       >
-        GitHub opens this page after you install the cosmos GitHub App, with the installation in its address.
+        GitHub opens this page after you install the cosmos GitHub App, with the installation in its address. If GitHub answers 404 on the install
+        page, the App is private to its owner's account: ask this server's admin to make it public.
       </EmptyState>
     </>
   );

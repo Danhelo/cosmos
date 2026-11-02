@@ -250,7 +250,10 @@ with the same settings as the manifest:
 4. **Subscribe to events**: Pull request, Check run and Repository. GitHub sends the `installation` and
    `installation_repositories` events to every App without a subscription.
 5. **Where can this GitHub App be installed?**: "Any account" if other people's repositories should use your
-   server, else "Only on this account".
+   server, else "Only on this account". A private App installs only on the account that owns it: if a linked
+   repository belongs to someone else, they get a 404 from GitHub until you make the App public (its settings
+   on GitHub, **Advanced → Make public**). Installing the App grants nobody a project. The manifest and the
+   setup's default are "Any account"; the setup form lets you choose.
 6. Create it. On its page, note the **App ID** and the **Client ID**, **Generate a new client secret**, and
    **Generate a private key** (a `.pem` file download).
 
@@ -294,7 +297,14 @@ and `COSMOS_OIDC_ISSUER=https://<host>/_services/token` (compose passes all thre
 
 ### Moving from the OAuth app
 
-v1 servers used an OAuth app with the `repo` scope. `COSMOS_GITHUB_AUTH=oauth` keeps that (with
+v1 servers used an OAuth app with the `repo` scope. The quickest switch is through `/setup`: while
+`COSMOS_GITHUB_CLIENT_ID` holds the OAuth app (and `COSMOS_GITHUB_APP_ID` is unset), the page says sign-in
+uses the OAuth app and still offers **Create the App on GitHub**. The App it registers waits; remove
+`COSMOS_GITHUB_CLIENT_ID` and `COSMOS_GITHUB_CLIENT_SECRET`, restart `web` and `worker`, and the stored App
+signs people in. Then install it on every linked repository from `/setup` (until then those links give
+nobody access) and run `cosmos github-sync`.
+
+With environment variables instead: `COSMOS_GITHUB_AUTH=oauth` keeps the OAuth app signing people in (with
 `COSMOS_GITHUB_CLIENT_ID` and `_SECRET` being the OAuth app's, as before) while you set the App up; the App can
 already be installed and used for CI uploads and check runs in that mode. To switch: register the App, set the
 variables above with the App's client id and secret, install it on every linked repository (or links lose

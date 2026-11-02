@@ -54,6 +54,8 @@ class Claim(BaseModel):
 class AppStart(BaseModel):
     owner: Annotated[str | None, Field(pattern=OWNER_PATTERN)] = None
     """An organisation to register the App under; none: the GitHub account that is signed in on GitHub."""
+    public: bool = True
+    """Any GitHub account may install the App; false: only the account that owns it."""
 
 
 class Contact(BaseModel):
@@ -89,27 +91,43 @@ def _require_authority(request: Request, db: Session, settings: Settings) -> Non
 
 
 def _github_app(db: Session, request: Request) -> dict[str, Any]:
-    """Where the GitHub App (or OAuth app) sign-in comes from, and what the setup stored of it."""
+    """Where the GitHub App (or OAuth app) sign-in comes from, and what the setup stored of it.
+
+    `source`: `environment` when the environment names a GitHub App (`COSMOS_GITHUB_APP_ID`), `oauth` when it
+    names only an OAuth app (`COSMOS_GITHUB_CLIENT_ID` without an App id, v1's sign-in), `setup` when the
+    stored App signs people in, else null. While the environment names either, nothing stored is used
+    (`site_secrets.overlay`); under `oauth` an App can still be registered here, and it takes over once the
+    OAuth app's variables are removed (no install link until then: its webhooks would not verify).
+    `stored`: an App the setup registered can be read."""
     raw: Settings = request.app.state.settings
     shown = ("github_app_id", "github_app_slug", "github_client_id", *site_secrets.GITHUB_APP_INFO)
     stored = site_secrets.get_many(db, raw, shown)
     unreadable = "github_client_id" not in stored and db.get(SiteSecret, "github_client_id") is not None
-    if any(site_secrets.from_environment(raw, name) for name in site_secrets.ENVIRONMENT_APP):
-        source = "environment"  # then nothing stored is used (`site_secrets.overlay`)
+    if site_secrets.from_environment(raw, "github_app_id"):
+        source = "environment"
+    elif site_secrets.from_environment(raw, "github_client_id"):
+        source = "oauth"
     elif "github_client_id" in stored:
         source = "setup"
     else:
         source = None
-    slug = stored.get("github_app_slug") if source == "setup" else None
+    kept = source in ("setup", "oauth") and "github_client_id" in stored
+    slug = stored.get("github_app_slug") if kept else None
     return {
         "source": source,
-        "app_id": stored.get("github_app_id") if source == "setup" else None,
+        "stored": kept,
+        "app_id": stored.get("github_app_id") if kept else None,
         "slug": slug,
-        "name": stored.get("github_app_name") if source == "setup" else None,
-        "owner": stored.get("github_app_owner") if source == "setup" else None,
-        "html_url": stored.get("github_app_html_url") if source == "setup" else None,
-        "install_url": f"{raw.github_url.rstrip('/')}/apps/{slug}/installations/new" if slug else None,
-        "created_at": site_secrets.stored_at(db, "github_client_id") if source == "setup" else None,
+        "name": stored.get("github_app_name") if kept else None,
+        "owner": stored.get("github_app_owner") if kept else None,
+        "html_url": stored.get("github_app_html_url") if kept else None,
+        # Not while it waits: its webhook secret is not used until it signs people in.
+        "install_url": (
+            f"{raw.github_url.rstrip('/')}/apps/{slug}/installations/new"
+            if slug and source == "setup"
+            else None
+        ),
+        "created_at": site_secrets.stored_at(db, "github_client_id") if kept else None,
         "unreadable": unreadable,
     }
 
@@ -234,7 +252,7 @@ def start_github_app(
         secure=settings.is_https,
         path="/api/setup",
     )
-    manifest = setup.github_app_manifest(settings.public_url)
+    manifest = setup.github_app_manifest(settings.public_url, public=body.public)
     return {"action": setup.manifest_form_url(settings, body.owner, state), "manifest": json.dumps(manifest)}
 
 

@@ -1360,15 +1360,16 @@ const routes: [string, RegExp, Handler][] = [
     /^\/api\/setup\/github-app$/,
     (_, _q, body) => {
       // No GitHub here: register the App at once, as GitHub's redirect back would.
-      fx.registerSetupApp((body as { owner?: string } | undefined)?.owner || fx.ME.login);
-      return { action: "https://github.com/settings/apps/new?state=mock", manifest: JSON.stringify(fx.SETUP_MANIFEST) };
+      const start = (body ?? {}) as { owner?: string; public?: boolean };
+      fx.registerSetupApp(start.owner || fx.ME.login);
+      return { action: "https://github.com/settings/apps/new?state=mock", manifest: JSON.stringify({ ...fx.SETUP_MANIFEST, public: start.public ?? true }) };
     },
   ],
   [
     "DELETE",
     /^\/api\/setup\/github-app$/,
     () => {
-      Object.assign(fx.setup.app, { source: null, app_id: null, slug: null, name: null, owner: null, html_url: null, install_url: null, created_at: null });
+      Object.assign(fx.setup.app, { source: null, stored: false, app_id: null, slug: null, name: null, owner: null, html_url: null, install_url: null, created_at: null });
       return fx.setupState();
     },
   ],
