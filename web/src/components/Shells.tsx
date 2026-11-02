@@ -4,6 +4,7 @@
 import type { ReactNode } from "react";
 import { Outlet, useLocation } from "react-router-dom";
 import { useDocumentTitle, useMe } from "../hooks";
+import { GUIDE_SECTIONS } from "../lib/guide";
 import { isSiteAdmin } from "../lib/projects";
 import { ACCOUNT_SECTIONS, adminAttention, adminSections, type Section } from "../lib/shell";
 import { Loading } from "./States";
@@ -37,6 +38,24 @@ export function AccountShell() {
             <span>{me.login}</span>
           </>
         ) : null
+      }
+    >
+      <Outlet />
+    </ShellFrame>
+  );
+}
+
+/** `/guide/*`: Getting started and Connect an agent, for anyone signed in. */
+export function GuideShell() {
+  return (
+    <ShellFrame
+      label="Guide"
+      sections={GUIDE_SECTIONS}
+      head={
+        <>
+          <Icon name="help" size={14} />
+          <span>Guide</span>
+        </>
       }
     >
       <Outlet />

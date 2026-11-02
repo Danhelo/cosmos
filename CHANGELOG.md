@@ -104,6 +104,15 @@ v2 turns cosmos from one team's server into something any lab can install and ru
   walked with the arrow keys. It is the tab's first timeline on a plain Orbit sample, after `auditor` on an
   audited one.
 - `SECURITY.md`, `CONTRIBUTING.md` and this changelog.
+- **Guide** in the app: **Getting started** (`/guide`: upload a run from your machine or CI, find your way,
+  read and triage, highlight, comment and @-mention, share a link) and **Connect an agent** (`/guide/agents`:
+  the MCP URL, sign-in and steps for Claude, ChatGPT, Codex and other clients, an API token instead, the tools,
+  and agents in threads with `cosmos agent run`), with this server's commands to copy and screenshots in the
+  theme on screen. Linked from Help (the avatar menu on phones), the empty runs list and a dismissible "New to
+  cosmos?" note on the projects and runs pages. `GET /api/me` adds `mcp` and `oauth_dcr`, so the guide and
+  Connect an app say when MCP or dynamic client registration is off; with MCP off neither shows the MCP URL,
+  and the guide offers the bridge only with `--exec`. The welcome page of someone in no project links to
+  Getting started. `scripts/make_guide_shots.cjs` remakes the screenshots from the mock build.
 
 ### Changed
 

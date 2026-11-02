@@ -548,8 +548,9 @@ created project while it exists, else null), installation_id, created_at}`.
 Changed:
 
 - `GET /api/me` → `{login, name, avatar_url, role, site_role, projects:[{slug, name, role}], project_creation,
-  pending_requests, version, min_cli, feedback_updates, new_feedback}` (`version` and `min_cli` from "v2:
-  Distribution", the last two from "v2: Feedback"; one `version`, the server's). `role` is the role in
+  pending_requests, version, min_cli, feedback_updates, new_feedback, mcp, oauth_dcr}` (`version` and `min_cli`
+  from "v2: Distribution", `feedback_updates` and `new_feedback` from "v2: Feedback", `mcp` and `oauth_dcr` from
+  "v2: MCP server"; one `version`, the server's). `role` is the role in
   `?project=` (null when the caller cannot open it), else the
   highest role in any project (null without one). `pending_requests` is the number of pending requests for
   site admins, else null.
@@ -641,8 +642,8 @@ Changed:
   sooner; `/` still opens the field there with the caret in it, Esc or × closes it back to its button, and it
   also closes once focus leaves it (what was typed stays). When the row is still too short for the project
   pages they scroll sideways, faded at the end that hides one, so no part of the row ever covers another.
-  - **Help** (`?` icon): Keyboard shortcuts (the `?` overlay, through `openShortcutHelp()` in
-    `components/Shortcuts.tsx`), Send feedback (the feedback dialog), My feedback, Docs (the repository's
+  - **Help** (`?` icon): Getting started (the guide, `/guide`), Keyboard shortcuts (the `?` overlay, through
+    `openShortcutHelp()` in `components/Shortcuts.tsx`), Send feedback (the feedback dialog), My feedback, Docs (the repository's
     README) and `llms.txt`, with the server's version at the foot. A dialog opened from Help gives focus back
     to Help when it closes.
   - **Avatar menu**: the person's name and login (and "site admin"), then one menu: Settings (the account
@@ -656,7 +657,7 @@ Changed:
     1 new feedback report", the same words as the Overview's callout); the footer links to the notification
     settings.
   - **Phones** (up to 720px): one 48px row (the mark, the switcher, a search button, the bell and the avatar;
-    no Help: Send feedback, Docs and the version are in the avatar menu there); the search opens over the
+    no Help: Getting started, Send feedback, Docs and the version are in the avatar menu there); the search opens over the
     row and Esc or × closes it back to its button. In a project's scope a 40px strip below lists the
     project's pages and scrolls sideways, with the open page kept in view. Under `(hover: none)` the row's
     buttons are 40px.
@@ -692,6 +693,35 @@ Changed:
     revoking an agent token and deleting the project ask first; after a removal focus goes to the section's
     heading. On Agents a disabled agent's card is a grey card whose text and controls keep full contrast; its
     open Manage panel is on an enabled card's colour, so its fields keep their 3:1 edges.
+  - **Guide** `/guide` (a section nav; a select on phones; anyone signed in): **Getting started** (`/guide`) and
+    **Connect an agent** (`/guide/agents`); an unknown `/guide/...` is the shell's not-found page. Getting
+    started has six numbered steps, each with commands (copy buttons; this server's origin and the project in
+    view or opened last, else the placeholder `PROJECT`; placeholders are capital words, never `<...>`) and
+    screenshots: upload a run (`cosmos login`, the ma-auto-evals mock run, `cosmos upload` with `--dry-run`,
+    `cosmos doctor`, an API token, the upload action's step for CI), find your way (the switcher, the runs list,
+    the run grid, and a table of the sample page's tabs with when each shows), read and triage (the `?`
+    overlay, the filters, the triage queue, Compare runs and two transcripts), highlight, comment and @-mention
+    (the inbox, the bell, the notification settings), share a link (a sample, a range, a run), and a link to
+    the second page. Connect an agent: the MCP URL (`window.location.origin` + `/mcp`, with Copy), the OAuth
+    sign-in, the steps for Claude, ChatGPT, Codex and any other MCP client (Connect an app has the rest), an API
+    token as a bearer header instead, the tools by group (the registry's; `tests/test_guide.py` keeps the lists
+    the same), then agents in threads: the Agents page, its runners, hosted agents, `cosmos agent run` with each
+    preset and its options, external runners, and the @-mention. The page waits for `GET /api/me` before it
+    shows either section. With `me.mcp` false it says MCP is off (`COSMOS_MCP=false`) and shows no URL, no app
+    steps and no tools, and in agents in threads it says the bridge then starts only `--exec` commands (the
+    other presets need MCP; hosted agents work), lists only the `--exec` command and names only the REST inbox
+    for external agents; with `me.oauth_dcr` false it says apps cannot register themselves
+    (`COSMOS_OAUTH_DCR=false`). The screenshots are `web/public/guide/<name>-<light|dark>.webp` (same-origin,
+    with alt text), made from the mock build by `scripts/make_guide_shots.cjs` (under 800 KB together;
+    `web/src/lib/guide-shots.json` holds their sizes), shown at most at their own size (a narrow crop is never
+    enlarged to the column); both are in the page and the tokens `--show-light` and `--show-dark` show the one
+    of the theme on screen, so a theme switch loads nothing. Every copy button names what it copies for screen
+    readers (the command, or the snippet's file). The welcome page of a member in no project links to Getting
+    started.
+  - **Welcome callout**: "New to cosmos?" above the runs list and the projects' cards, with Getting started and
+    Dismiss (×), until it is dismissed or the guide is opened from it (localStorage `cosmos.guideDismissed`,
+    read and written in try/catch; without storage it shows on every load). Dismiss gives focus to the page's
+    content.
   - A section's heading is 16/600 on every settings, account and site admin page, a kit Panel's title
     included. On phones the shells' pages have no crumbs (the section select and the switcher or strip say
     where they are).
@@ -723,7 +753,8 @@ Changed:
   a PR), then "cosmos": `Members · Settings · default · cosmos`, `<run> · <project> · cosmos`, `Compare runs ·
   <run> · <project> · cosmos`, `Search: <q> · <project> · cosmos`, `Runs · <project> · cosmos`, `API tokens ·
   Settings · cosmos`, `Connect an app · Connected apps · Settings · cosmos`, `Users · Site admin · cosmos`,
-  `Feedback #<id> · Site admin · cosmos`, and `GitHub App · Site admin · cosmos` for a site admin (`GitHub App
+  `Feedback #<id> · Site admin · cosmos`, `Getting started · Guide · cosmos`, `Connect an agent · Guide ·
+  cosmos`, and `GitHub App · Site admin · cosmos` for a site admin (`GitHub App
   · cosmos` for others). The reading pages follow the same format: `<scenario> / <condition> / epoch <n> ·
   <run> · <project> · cosmos` on a sample (a shared page names the run only when the link shares it), and
   `<sample A> vs <sample B> · <project> · cosmos` on `/compare` (`Compare transcripts · cosmos` until two
@@ -763,7 +794,8 @@ Changed:
   without the flag the mock server is claimed and `/setup` sends its site admin to `/admin/server`.
   `?mock_me=newcomer` signs the mock in as someone in no project (the welcome page), and
   `/setup?github_app=created` (and Site admin › Server's "Create the App on GitHub") registers the mock's App,
-  so the GitHub step shows its done state.
+  so the GitHub step shows its done state. `?mock_mcp=off` answers `/api/me` with MCP off and
+  `?mock_mcp=no-dcr` with dynamic client registration off (the guide's and Connect an app's notices).
 
 Projects change no parsing, so they need no `cosmos reindex` (the Inspect ingest below does). At deploy time:
 the migration reads `COSMOS_ACCESS_REPO`, `COSMOS_ALLOWED_LOGINS` and `COSMOS_ADMIN_LOGINS`, so they must be set
@@ -1198,7 +1230,10 @@ b?)`, each a short instruction naming the tool calls to start with.
   `codex mcp login cosmos` and the `bearer_token_env_var` variant, Cursor's `mcp.json` (OAuth and a bearer
   header), VS Code's `.vscode/mcp.json` (with a token prompt variant), Gemini CLI's `settings.json` with `/mcp
   auth`, and a curl call to the REST API (**Connect an app**). Linked from Connected apps, in the account
-  settings shell.
+  settings shell. Above the URL it says so when MCP is off or apps may not register themselves (`mcp` and
+  `oauth_dcr` in `GET /api/me`: `COSMOS_MCP`, and `COSMOS_OAUTH_DCR` while MCP is on); with MCP off it shows
+  neither the URL nor the clients' steps, and until `/api/me` answers it shows a placeholder in their place. The
+  guide's Connect an agent page (`/guide/agents`, "v2: Projects › Frontend routes") says the same.
 - `/settings/connected-apps`: the user's grants (app, where it sends you back, scopes, connected, last used) with
   Revoke…, which asks first. On phones the redirect hosts, the connected date and the last use move under the app's name.
 - `/oauth/consent?request=`: the consent page, in the focused shell (its card names who is signed in; the kit's
@@ -2653,7 +2688,8 @@ Compare runs `Compare runs · <run> · <project>`, a sample `<scenario> / <condi
 `<section> · Settings` (`Notifications` for `/settings`; `Connect an app · Connected apps · Settings`), site
 admin `<section> · Site admin` (`Overview`, `Users`, `Projects & requests`, `Feedback`, `Feedback #<id>`,
 `Server`), `GitHub App · Site admin` for a site admin (`GitHub App` for others), `Allow an app`
-(`/oauth/consent`), `Set up cosmos` (`/setup`), and on `/projects/new` `New project` for a site admin, else
+(`/oauth/consent`), `Set up cosmos` (`/setup`), `Getting started · Guide` and `Connect an agent · Guide` (the
+guide), and on `/projects/new` `New project` for a site admin, else
 `Create a project` when `COSMOS_PROJECT_CREATION=open`, else `Request a project`. A share link's pages
 (`/s/<token>/...`) are "cosmos run" for everyone, signed in or not. The web app sets the same titles once it
 has loaded. `index.html` itself is never served as a file.

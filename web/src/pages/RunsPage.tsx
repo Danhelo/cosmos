@@ -8,11 +8,13 @@ import { Pager } from "../components/Pager";
 import { Async } from "../components/States";
 import { Badge, Button, Callout, Checkbox, EmptyState, FacetList, FilterBar, FilterChip, Icon, PageHeader, Select, usePhone, type ActiveFilter, type Facet } from "../components/ui";
 import { useUrlFilters } from "../components/useUrlFilters";
+import { WelcomeCallout } from "../components/WelcomeCallout";
 import { useAsync, useDocumentTitle, useMe } from "../hooks";
 import { INSTALL_CLI } from "../lib/agents";
 import { adapterLabel, ADAPTER_ORDER, gridLabels } from "../lib/adapters";
 import { activeCount, normalizePr, toggleValue } from "../lib/filters";
 import { plural, timeAgo, truncate } from "../lib/format";
+import { GUIDE_PATH } from "../lib/guide";
 import { LEVELS, levelCountsText } from "../lib/health";
 import { hasRole, projectPath } from "../lib/projects";
 import { breakable } from "../lib/wrap";
@@ -189,6 +191,12 @@ function FirstRun({ project, canUpload }: { project: string; canUpload: boolean 
         </ol>
       ) : null}
       <p className="small muted first-run-apps">
+        <Icon name="bulb" size={14} />
+        <span>
+          New to cosmos? <Link to={GUIDE_PATH}>Getting started</Link> walks through uploading, reading and sharing a run.
+        </span>
+      </p>
+      <p className="small muted first-run-apps">
         <Icon name="link" size={14} />
         <span>
           To read runs from Claude, ChatGPT or Codex, <Link to="/settings/agents/connect">connect an app</Link>.
@@ -316,6 +324,7 @@ export function RunsPage() {
       ) : null}
       <section className="content" aria-label="Runs">
         <PageHeader title="Runs" live meta={runs.data && !empty ? [filtering ? `${plural(runs.data.total, "run")} match` : plural(runs.data.total, "run")] : undefined} />
+        <WelcomeCallout />
         {pr === null ? (
           <Callout tone="notice" role="status" className="runs-bad-pr">
             “{filters.pr}” is not a PR number, so it is ignored.{" "}

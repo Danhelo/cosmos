@@ -97,7 +97,7 @@ COMMENT = {
 }  # fmt: skip
 ME = {
     "login", "name", "avatar_url", "role", "site_role", "projects", "project_creation", "pending_requests",
-    "version", "min_cli", "feedback_updates", "new_feedback",
+    "version", "min_cli", "feedback_updates", "new_feedback", "mcp", "oauth_dcr",
 }  # fmt: skip
 FEEDBACK = {
     "id", "kind", "body", "status", "project", "context", "screenshot_url", "github_issue_url", "unread",

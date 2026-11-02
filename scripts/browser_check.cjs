@@ -25,7 +25,9 @@
 // @-mentions an agent in each theme and width (the autocomplete, the chip, its progress line with a spinner
 // and its reply with the agent badge, played through the inbox API with the agent's token), opens the
 // project's Agents tab (the run command per CLI; adding and disabling an agent through the form), opens the
-// first-run setup page (/setup) as the site admin and signed out at every size, and exits 1 on any console
+// first-run setup page (/setup) as the site admin and signed out at every size, reads the guide (/guide,
+// /guide/agents: its screenshots by theme, the MCP URL, the Help menu's link and the welcome callout's
+// dismissal, in browser_checks/shell.cjs), and exits 1 on any console
 // error, page error or failed API call.
 "use strict";
 
@@ -631,6 +633,8 @@ function pages(ids) {
     ["admin-users", "/admin/users", "main table"],
     ["admin-server", "/admin/server", "main h1"],
     ["setup", "/setup", ".setup-steps .setup-step"],
+    ["guide", "/guide", ".guide-step"],
+    ["guide-agents", "/guide/agents", ".guide-step"],
     ["project-notfound", "/p/no-such-project", "main .empty-title"],
     ["notfound", "/no/such/page", "main .empty-title"],
     // a site admin gets the GitHub App section (the App's status), anyone else an empty state

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib
+import mimetypes
 import re
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -227,6 +228,11 @@ def web_dist(settings: Settings) -> Path | None:
     the checkout, else the one in the installed package. None when there is none (the API still works)."""
     dist = settings.web_dist or _default_web_dist()
     return dist if dist is not None and (dist / "index.html").is_file() else None
+
+
+# The guide's screenshots (`web/public/guide/*.webp`): Python's own table has `.webp` only from 3.13, and a file
+# served as `text/plain` under nosniff would not show.
+mimetypes.add_type("image/webp", ".webp")
 
 
 def _mount_spa(app: FastAPI, dist: Path, settings: Settings) -> None:
