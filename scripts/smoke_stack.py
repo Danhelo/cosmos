@@ -109,6 +109,7 @@ SETUP_STATE = {"open", "can_setup", "user", "sign_in"}
 SETUP_DETAIL = SETUP_STATE | {"github_app", "manifest", "storage", "projects", "contact_email"}
 SETUP_APP = {
     "source",
+    "oauth_app",
     "app_id",
     "slug",
     "name",

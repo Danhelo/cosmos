@@ -5,7 +5,7 @@ import { Command } from "../components/Command";
 import { Feedback, errorMessage, useAction } from "../components/Forms";
 import { Brand, ThemeToggle } from "../components/Layout";
 import { ErrorBox, Loading } from "../components/States";
-import { Badge, Button, ButtonLink, buttonClass, Callout, Checkbox, DisclosureIcon, Field, Icon, Input, PageHeader, ToastProvider, useConfirm, useToast } from "../components/ui";
+import { Badge, Button, ButtonLink, buttonClass, Callout, Checkbox, DisclosureIcon, Field, Icon, Input, PageHeader, Select, ToastProvider, useConfirm, useToast } from "../components/ui";
 import { useAsync, useDocumentTitle } from "../hooks";
 import { formatBytes, formatDate, timeAgo } from "../lib/format";
 import { slugify, slugProblem } from "../lib/projects";
@@ -153,6 +153,7 @@ function GithubAppStep({ state, onState }: { state: SetupState; onState: (s: Set
   const app = state.github_app!;
   const [params, setParams] = useSearchParams();
   const [owner, setOwner] = useState("");
+  const [installable, setInstallable] = useState<"any" | "owner">("any");
   const [post, setPost] = useState<{ action: string; manifest: string }>();
   const formRef = useRef<HTMLFormElement>(null);
   const start = useAction();
@@ -170,7 +171,7 @@ function GithubAppStep({ state, onState }: { state: SetupState; onState: (s: Set
     event.preventDefault();
     if (ownerProblem) return;
     await start.run(async () => {
-      const started = await api.startGithubApp(owner.trim());
+      const started = await api.startGithubApp(owner.trim(), installable === "any");
       if (MOCK) {
         // No GitHub in mock mode: the mock API registered the App already; show the way back.
         onState(await api.setup());
@@ -197,24 +198,44 @@ function GithubAppStep({ state, onState }: { state: SetupState; onState: (s: Set
           {outcome.text}
         </Callout>
       ) : null}
+      {app.oauth_app ? (
+        <p className="setup-intro">
+          Sign-in uses the OAuth app set by <code>COSMOS_GITHUB_CLIENT_ID</code>, which asks people for the <code>repo</code> scope.{" "}
+          {app.source === "setup"
+            ? "The App below is stored and takes over once you remove "
+            : "Register the App here while it keeps working: the stored App takes over once you remove "}
+          <code>COSMOS_GITHUB_CLIENT_ID</code> and <code>COSMOS_GITHUB_CLIENT_SECRET</code> (and <code>COSMOS_GITHUB_AUTH=oauth</code>, if set) from the
+          environment and restart the server.
+        </p>
+      ) : null}
       {app.source === "environment" ? (
         <p>
-          Sign-in uses the GitHub App set by <code>COSMOS_GITHUB_CLIENT_ID</code> (or <code>COSMOS_GITHUB_APP_ID</code>). Environment variables always win
-          over an App registered here.
+          Sign-in uses the GitHub App set by <code>COSMOS_GITHUB_APP_ID</code> and the other <code>COSMOS_GITHUB_*</code> variables. Environment variables
+          always win over an App registered here.
         </p>
       ) : app.source === "setup" ? (
         <>
           <p className="setup-done-line">
             <Icon name="circle-check" className="setup-done-icon" />
             <span>
-              People sign in with <strong>{app.name ?? "this GitHub App"}</strong>, and CI uploads can use it instead of tokens on the repositories it is
-              installed on.
+              {app.oauth_app ? (
+                <>
+                  <strong>{app.name ?? "This GitHub App"}</strong> is registered. Install it on your repositories now, so they are ready when it takes over
+                  sign-in.
+                </>
+              ) : (
+                <>
+                  People sign in with <strong>{app.name ?? "this GitHub App"}</strong>, and CI uploads can use it instead of tokens on the repositories it is
+                  installed on.
+                </>
+              )}
             </span>
           </p>
           <AppFacts app={app} />
           <p className="setup-intro">
             Installing it on more repositories, or fewer, happens on GitHub; GitHub then sends you to the <Link to="/github/setup">GitHub App page</Link>,
-            which links the repositories to a project.
+            which links the repositories to a project. If GitHub shows other people a 404 when they install it, the App is private: make it public under
+            Advanced in its settings on GitHub.
           </p>
           <div className="form-actions">
             {app.install_url ? (
@@ -265,6 +286,17 @@ function GithubAppStep({ state, onState }: { state: SetupState; onState: (s: Set
                 />
               )}
             </Field>
+            <Field
+              label="Who can install it"
+              hint={installable === "any" ? "Other people can install it on their repositories; they still open only the projects they may see." : "Only the account that owns the App can install it."}
+            >
+              {(id, describedBy) => (
+                <Select id={id} value={installable} onChange={(e) => setInstallable(e.target.value === "owner" ? "owner" : "any")} aria-describedby={describedBy}>
+                  <option value="any">Any account</option>
+                  <option value="owner">Only this account</option>
+                </Select>
+              )}
+            </Field>
             <div className="setup-create">
               <Button type="submit" variant="primary" loading={start.busy || Boolean(post)}>
                 {post ? "Opening GitHub…" : start.busy ? "Preparing…" : "Create the App on GitHub"}
@@ -277,7 +309,7 @@ function GithubAppStep({ state, onState }: { state: SetupState; onState: (s: Set
               <DisclosureIcon />
               The manifest cosmos sends
             </summary>
-            <pre className="code small">{JSON.stringify(state.manifest, null, 2)}</pre>
+            <pre className="code small">{JSON.stringify({ ...state.manifest, public: installable === "any" }, null, 2)}</pre>
           </details>
           {post ? (
             <form ref={formRef} method="post" action={post.action} hidden>

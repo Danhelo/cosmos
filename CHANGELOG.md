@@ -102,6 +102,11 @@ v2 turns cosmos from one team's server into something any lab can install and ru
 - The self-hosting guide is organised around three ways to run cosmos: one VM with compose and Caddy,
   Coolify, or an existing Postgres and S3.
 - A site admin can sign in before any project exists.
+- `/setup` registers the GitHub App as installable by any account (the manifest's `public` is now true), with
+  a "Who can install it" choice to keep it on the owner's account only. A server whose environment still holds
+  v1's OAuth app (`COSMOS_GITHUB_CLIENT_ID` without an App) says so and still offers "Create the App on
+  GitHub": the stored App takes over sign-in once the OAuth app's variables are removed. `GET /api/setup`'s
+  `github_app` gains `oauth_app`, and its `source` is `environment` only for an App set by the environment.
 - The server reads Inspect logs with `inspect_ai` 0.3.286 (was 0.3.263), the release the swarm fixture was
   written with, and the dev group has `inspect_swarm` 0.2.1, so `scripts/make_swarm_log.py` runs in this
   repository's environment and the weekly compat job no longer overrides the pin.

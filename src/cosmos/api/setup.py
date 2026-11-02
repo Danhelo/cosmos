@@ -54,6 +54,8 @@ class Claim(BaseModel):
 class AppStart(BaseModel):
     owner: Annotated[str | None, Field(pattern=OWNER_PATTERN)] = None
     """An organisation to register the App under; none: the GitHub account that is signed in on GitHub."""
+    public: bool = True
+    """Who can install the App: any account (true), or only the account that owns it (false)."""
 
 
 class Contact(BaseModel):
@@ -89,13 +91,22 @@ def _require_authority(request: Request, db: Session, settings: Settings) -> Non
 
 
 def _github_app(db: Session, request: Request) -> dict[str, Any]:
-    """Where the GitHub App (or OAuth app) sign-in comes from, and what the setup stored of it."""
+    """Where the GitHub App sign-in comes from, and what the setup stored of it.
+
+    `source`: "environment" when the environment names an App of its own (then nothing stored is used,
+    `site_secrets.overlay`), else "setup" when the setup stored one, else None. `oauth_app`: the environment
+    sets v1's OAuth app (`COSMOS_GITHUB_CLIENT_ID` without an App), which signs people in until its variables
+    are removed; an App registered meanwhile is stored and takes over then."""
     raw: Settings = request.app.state.settings
     shown = ("github_app_id", "github_app_slug", "github_client_id", *site_secrets.GITHUB_APP_INFO)
     stored = site_secrets.get_many(db, raw, shown)
     unreadable = "github_client_id" not in stored and db.get(SiteSecret, "github_client_id") is not None
-    if any(site_secrets.from_environment(raw, name) for name in site_secrets.ENVIRONMENT_APP):
-        source = "environment"  # then nothing stored is used (`site_secrets.overlay`)
+    environment = any(site_secrets.from_environment(raw, name) for name in site_secrets.ENVIRONMENT_APP)
+    oauth_app = (
+        environment and not site_secrets.from_environment(raw, "github_app_id") and raw.github_auth != "app"
+    )
+    if environment and not oauth_app:
+        source = "environment"
     elif "github_client_id" in stored:
         source = "setup"
     else:
@@ -103,6 +114,7 @@ def _github_app(db: Session, request: Request) -> dict[str, Any]:
     slug = stored.get("github_app_slug") if source == "setup" else None
     return {
         "source": source,
+        "oauth_app": oauth_app,
         "app_id": stored.get("github_app_id") if source == "setup" else None,
         "slug": slug,
         "name": stored.get("github_app_name") if source == "setup" else None,
@@ -234,7 +246,7 @@ def start_github_app(
         secure=settings.is_https,
         path="/api/setup",
     )
-    manifest = setup.github_app_manifest(settings.public_url)
+    manifest = setup.github_app_manifest(settings.public_url, public=body.public)
     return {"action": setup.manifest_form_url(settings, body.owner, state), "manifest": json.dumps(manifest)}
 
 

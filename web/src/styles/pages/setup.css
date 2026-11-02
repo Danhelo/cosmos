@@ -123,17 +123,17 @@
 }
 .setup-app-form {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) max-content;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   align-items: start;
   gap: var(--s-12);
 }
-/* the button lines up with the input, below the field's label */
+/* the organisation and who can install it side by side, the button below them */
 .setup-create {
+  grid-column: 1 / -1;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--s-8);
-  padding-top: calc(var(--lh-12) + var(--s-4));
 }
 .setup-manifest {
   margin-top: var(--s-12);
@@ -182,9 +182,6 @@
   }
   .setup-app-form {
     grid-template-columns: minmax(0, 1fr);
-  }
-  .setup-create {
-    padding-top: 0;
   }
   .setup-code-form input {
     max-width: none;

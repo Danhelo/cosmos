@@ -343,7 +343,8 @@ function ReposTab({ project, admin, onChanged }: { project: ProjectDetail; admin
               <a href={project.github_app.install_url} target="_blank" rel="noopener noreferrer">
                 Install the App
               </a>{" "}
-              on more repositories: GitHub then brings you back here to link them.
+              on more repositories: GitHub then brings you back here to link them. If GitHub answers with a 404, the App can only be installed on its
+              owner's account; ask the site admin to make it public.
             </>
           ) : null}
         </p>

@@ -277,11 +277,18 @@ function AppStatus() {
                   ) : undefined
                 }
               >
-                After an installation GitHub brings you back to this page, to link the installed repositories to a project or start a new one with them.
+                After an installation GitHub brings you back to this page, to link the installed repositories to a project or start a new one with them. If
+                GitHub shows other people a 404 when they install it, the App is private: make it public under Advanced in its settings on GitHub.
               </EmptyState>
               <p className="small muted github-app-source">
                 {app.source === "setup" ? (
                   <>
+                    {app.oauth_app ? (
+                      <>
+                        Sign-in still uses the OAuth app set by <code>COSMOS_GITHUB_CLIENT_ID</code>; this App takes over once that variable and{" "}
+                        <code>COSMOS_GITHUB_CLIENT_SECRET</code> are removed.{" "}
+                      </>
+                    ) : null}
                     To register another App or forget this one, see <Link to="/admin/server">Server</Link>.
                   </>
                 ) : (
