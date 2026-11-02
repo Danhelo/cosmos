@@ -46,7 +46,8 @@ development login, so you do not need a GitHub App.
    ```
 
 4. Log in as an admin: open `http://localhost:8000/auth/dev-login?login=<your-name>&role=admin`. Then open
-   **Tokens** in the top bar (`/settings/tokens`), create a token and copy it. It is shown only once.
+   **Settings → API tokens** in the user menu (`/settings/tokens`), create a token and copy it. It is shown
+   only once.
 
 5. Upload the two test runs from the repository root:
 
@@ -82,7 +83,9 @@ is cut off, run the same command again to resume it. An upload that receives not
 `cosmos compact` purges it (with its unused blobs) once it has been deleted for 30 days.
 
 Without a checkout, install the CLI from PyPI: `uv tool install cosmos-evals` (or `pipx install cosmos-evals`).
-It needs only Python 3.11+, `httpx` and `typer`; `cosmos doctor` checks its configuration, the server and the
+Until 2.0.0 is released (no release tag yet, so the package is not on PyPI and `action@v2` does not resolve),
+install it from the repository instead: `uv tool install git+https://github.com/Danhelo/cosmos`. It needs only
+Python 3.11+, `httpx` and `typer`; `cosmos doctor` checks its configuration, the server and the
 token, and `cosmos --version` prints its version. From GitHub Actions, one step uploads a run:
 
 ```yaml

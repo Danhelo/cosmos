@@ -2,6 +2,11 @@
 
 How the first cosmos server runs at `https://cosmos.danhelo.com` as its own Coolify project on helos-cloud.
 
+**Current state (2026-11-02):** the server runs v2 from `main` but still signs people in through the GitHub
+OAuth app (`repo` scope). The GitHub App of step 2 is built but not registered, so App sign-in, CI uploads without
+a token (OIDC), check runs and PR comments described below are not live yet. The box's own runbook says what
+is deployed; this guide is the recipe for the switch.
+
 What this guide assumes about the box, and nothing more:
 
 - Coolify 4.4.6 manages it; its Traefik v3.6 proxy owns ports 80/443 and issues TLS certificates.
@@ -115,7 +120,7 @@ image is built from a checkout without `.git`, so unless Coolify passes it at bu
 server name no version and nobody can tell which build a bug came from. Update it when you deploy another
 commit (a stale value only mislabels reports).
 
-Leave the rest at their defaults (`COSMOS_STORAGE=disk`, `COSMOS_RETENTION_DAYS=90`,
+Leave the rest at their defaults (`COSMOS_STORAGE=disk`, `COSMOS_RETENTION_DAYS=90`, `COSMOS_SESSION_DAYS=30`,
 `COSMOS_DISK_WARN_PCT=70`, `COSMOS_DISK_REFUSE_PCT=90`, `COSMOS_MAX_LOG_MB=512`, `COSMOS_STALE_UPLOAD_HOURS=24`,
 `COSMOS_ACCESS_CHECK_MINUTES=60`, `COSMOS_PROJECT_CREATION=approval`, `COSMOS_DEFAULT_PROJECT_QUOTA_GB=20`,
 `COSMOS_ADMIN_WEBHOOK_URL` empty, `COSMOS_GITHUB_AUTH` empty (`app`, since `COSMOS_GITHUB_APP_ID` is set),
