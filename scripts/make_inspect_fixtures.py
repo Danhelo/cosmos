@@ -9,8 +9,7 @@ It deletes and rewrites ``<OUT>/inspect``: an Inspect eval set of two tiny tasks
 and match; ``capitals``: one tool call, then an answer) on two models (``mockllm/alpha`` answers right,
 ``mockllm/beta`` gets one capital wrong). No framework records: what any Inspect user uploads.
 
-``tests/fixtures/swarm`` is a real ``inspect_swarm`` log from ``scripts/make_swarm_log.py``, which needs a
-newer ``inspect_ai`` (see its README).
+``tests/fixtures/swarm`` is a real ``inspect_swarm`` log from ``scripts/make_swarm_log.py`` (see its README).
 """
 
 from __future__ import annotations

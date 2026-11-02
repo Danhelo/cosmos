@@ -1005,10 +1005,9 @@ now starts with its literal and is searched separately (0.16 s for the mockrun's
   2, 10 and 30 s later, and other jobs run in between.
 - Inspect ingest (v2): search leaves the agents' own conversations out (they repeat what each agent was sent,
   so every post would match once per reader); an agent's conversation is found through its transcript.
-- Inspect ingest (v2): this repository pins `inspect_ai` 0.3.263, while `inspect_swarm` needs 0.3.283 or
-  newer. The pinned version reads the committed swarm log (written by 0.3.286), but regenerating it with
-  `scripts/make_swarm_log.py` needs a separate environment, and only the weekly `compat.yml` job parses logs
-  with the latest releases.
+- Inspect ingest (v2): this repository pins `inspect_ai` 0.3.286 exactly (the release the swarm fixture was
+  written with) and has `inspect_swarm` 0.2.1 in its dev group, so `scripts/make_swarm_log.py` runs in this
+  environment. Logs from newer releases are parsed only by the weekly `compat.yml` job.
 - Inspect ingest (v2): a project's `settings.grid` groups the run page grid by `scenario`, `condition`, `task`
   or `model` only; other facets (solver, tags, task args) are not grid keys, and the runs list still counts
   scenarios and conditions.

@@ -35,10 +35,10 @@ jobs:
       - name: Install locked environment
         run: uv sync --locked
       - name: Upgrade to the latest inspect_ai and inspect_swarm
-        # inspect_swarm needs a newer inspect_ai than cosmos pins: override the pin in this environment only.
+        # The locked environment has both at their pins (inspect_swarm through the dev group); upgrade them
+        # past the pins in this environment only.
         run: |
-          echo "inspect-ai>=0.3.283" > "$RUNNER_TEMP/overrides.txt"
-          uv pip install --upgrade --override "$RUNNER_TEMP/overrides.txt" inspect-ai inspect-swarm
+          uv pip install --upgrade inspect-ai inspect-swarm
           uv pip show inspect-ai inspect-swarm
       - name: Write a fresh swarm log (scripted mockllm members, no network)
         run: uv run --no-sync python scripts/make_swarm_log.py "$RUNNER_TEMP/swarm"

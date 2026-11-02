@@ -102,6 +102,9 @@ v2 turns cosmos from one team's server into something any lab can install and ru
 - The self-hosting guide is organised around three ways to run cosmos: one VM with compose and Caddy,
   Coolify, or an existing Postgres and S3.
 - A site admin can sign in before any project exists.
+- The server reads Inspect logs with `inspect_ai` 0.3.286 (was 0.3.263), the release the swarm fixture was
+  written with, and the dev group has `inspect_swarm` 0.2.1, so `scripts/make_swarm_log.py` runs in this
+  repository's environment and the weekly compat job no longer overrides the pin.
 - The secret scan finds a key at the start of a line in a log (right after a JSON escape such as `\n`, `\t` or
   `\uXXXX`, or a percent-encoded byte), which it missed before, and cosmos's own `cos_` tokens. Comments are
   scanned too. A refusal names a zip member whose name is the secret as "a member's name".

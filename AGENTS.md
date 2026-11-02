@@ -187,9 +187,9 @@ SPEC.md, as the rule for chat message revisions does.
   records), from [`scripts/make_inspect_fixtures.py`](scripts/make_inspect_fixtures.py) in this repository's
   environment: `uv run python scripts/make_inspect_fixtures.py tests/fixtures`.
 - `tests/fixtures/swarm`: one real `inspect_swarm` log (three `react()` members; samples `answer` and `slow`,
-  stopped by a token limit), from [`scripts/make_swarm_log.py`](scripts/make_swarm_log.py). `inspect_swarm`
-  needs a newer `inspect_ai` than this repository pins, so its README says how to run the script in a
-  separate environment.
+  stopped by a token limit), from [`scripts/make_swarm_log.py`](scripts/make_swarm_log.py) in this repository's
+  environment (`inspect_swarm` is in the dev group, never a runtime dependency):
+  `uv run python scripts/make_swarm_log.py tests/fixtures/swarm`, then delete the old log.
 
 To regenerate `rollback`, run the script in an ma-auto-evals checkout next to this one (it imports `orbit` and
 `orbit_audit`, so it needs that environment):
@@ -244,7 +244,8 @@ variable, a reindex), say so in your report.
   exception inside an adapter becomes a warning naming it. `ingest/` stays pure. Cover new event handling
   with a test, like `test_unknown_and_malformed_events_become_warnings`.
 - Keep cosmos and ma-auto-evals independent. cosmos reads the files ma-auto-evals writes and never imports
-  `orbit`, `orbit_audit` or `inspect_swarm` (only `scripts/make_fixtures.py` and `scripts/make_swarm_log.py`
-  do, and they run in their own environments). ma-auto-evals never imports cosmos: it only writes `manifest.json`
-  (`schema: "cosmos.manifest/1"`) for `cosmos upload` to read.
+  `orbit`, `orbit_audit` or `inspect_swarm` (only `scripts/make_fixtures.py`, which runs in ma-auto-evals'
+  environment, and `scripts/make_swarm_log.py`, which uses the dev group's `inspect_swarm`; keep
+  `inspect_swarm` out of the CLI's dependencies and the `server` extra). ma-auto-evals never imports cosmos:
+  it only writes `manifest.json` (`schema: "cosmos.manifest/1"`) for `cosmos upload` to read.
 - No AI or tool attribution anywhere: not in commits, PR descriptions, code comments or docs.

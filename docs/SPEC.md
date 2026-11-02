@@ -944,8 +944,9 @@ behaviour.
   models, no framework records (`scripts/make_inspect_fixtures.py`, in this repository's environment).
 - `tests/fixtures/swarm`: a real `inspect_swarm` 0.2.1 log, three `react()` members on a scripted `mockllm`
   model: sample `answer` (react-2 submits after reading the board) and `slow` (stopped by a 3,000 token
-  limit). `scripts/make_swarm_log.py` writes it; it needs `inspect_swarm`, which needs `inspect_ai >=
-  0.3.283`, newer than this repository's pin, so it runs in a separate environment (see the fixture's README).
+  limit). `scripts/make_swarm_log.py` writes it in this repository's environment: `inspect_ai` is pinned at
+  0.3.286 and `inspect_swarm` 0.2.1 is in the dev group only (cosmos never imports it; see the fixture's
+  README).
 - `scripts/smoke_stack.py` uploads all four fixtures (mockrun, rollback, inspect, swarm) into the first
   project and checks the shapes above; `scripts/browser_check.cjs` opens a swarm sample, switches agents and reads a store value.
 - `.github/workflows/compat.yml` (weekly and manual) installs the latest `inspect_ai` and `inspect_swarm`,

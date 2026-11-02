@@ -1,11 +1,9 @@
 """Write a real ``inspect_swarm`` log: three ``react()`` members on a scripted ``mockllm`` model.
 
-Needs ``inspect_swarm``, which needs a newer ``inspect_ai`` than cosmos pins (see
-docs/specs/03-inspect-ingest.md), so it runs in an environment that has both, as the weekly compat job
-does (.github/workflows/compat.yml):
+Runs in this repository's environment: ``inspect_swarm`` is in the dev group, on the pinned
+``inspect_ai`` (the weekly compat job, .github/workflows/compat.yml, runs it on the latest releases too):
 
-    uv pip install --upgrade inspect-ai inspect-swarm
-    uv run --no-sync python scripts/make_swarm_log.py OUT_DIR
+    uv run python scripts/make_swarm_log.py OUT_DIR
 
 No network and no key: the members' model is scripted. The log has two samples of the task
 ``swarm_quiz``:
