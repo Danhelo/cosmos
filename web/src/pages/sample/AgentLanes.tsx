@@ -26,7 +26,7 @@ interface Props {
 
 /**
  * Orbit's `agents` timeline: a lane per agent (its hue and name), a bar per activation on one time axis, the
- * posts it sent as marks on the bar, the turns on the axis. A bar or a post opens what it holds below the
+ * posts it sent as marks on the bar, a tick where each turn ended (Orbit logs `Turn N` as the turn finishes). A bar or a post opens what it holds below the
  * chart, as text. On phones, and in the List view, each agent's activations are a list of rows instead.
  * Audited samples run the schedule once per branch: a picker shows one branch at a time.
  */
@@ -153,7 +153,7 @@ function LaneChart({ layout, markOf, picked, pick }: { layout: Layout; markOf: P
   return (
     <div className="lanes-chart">
       <div className="lanes-axis" aria-hidden="true">
-        <span className="lanes-axis-name small muted">turns</span>
+        <span className="lanes-axis-name small muted">turn ends</span>
         <div className="lanes-axis-track">
           {layout.turns.map((t, i) =>
             t.x === null ? null : (

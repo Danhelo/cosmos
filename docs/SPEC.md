@@ -857,7 +857,8 @@ behaviour.
     `message_id`, `channel`, `recipients`, `text`, up to 2,000 characters with `truncated` when cut, from the
     `CommunicationState:messages` store key or the branch records); a post sent outside any activation sits
     on its sender's lane;
-  - after the lanes, sample-level markers as events: `orbit.turn` (`turn`, `count`, `complete`),
+  - after the lanes, sample-level markers as events: `orbit.turn` (`turn`, `count`, `complete`; Orbit logs
+    it as the turn finishes, so it marks the turn's end),
     `orbit.start` (`summary`), `orbit.complete` (`turns`, `seconds`, `halt_reason`), `orbit.step` for a step
     that did not complete (`status`, `step`, `step_execution`) and `orbit.plan` for an amendment (`kind`,
     `actor`, `reason`, `plan_revision`), each with its `branch`.
@@ -965,7 +966,7 @@ behaviour.
   and on `agents` for a plain Orbit sample (`info` last). A summary line counts agents, activations, posts and
   turns; a list of marks names the start, the end (turns, seconds, halt reason), a step that did not complete
   and a plan amendment. Above 720px a swimlane chart: one row per agent (its hue dot and name, its activation
-  count), bars on one time axis with turn ticks and a flag where a step did not complete; a bar takes the
+  count), bars on one time axis with a tick where each turn ended and a flag where a step did not complete; a bar takes the
   agent's hue when it completed and its status's fill and glyph otherwise (failed octagon-x, cancelled ×,
   unfinished clock, skipped circle-dot, running to the end of the axis while unfinished); a dot at the top of
   the lane per post. Bars and dots are buttons (`aria-pressed`, a label with agent, step, status, time and
