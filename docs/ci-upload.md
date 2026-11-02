@@ -10,6 +10,10 @@ earlier step, wrote. There are three ways, from simplest:
 
 All three run `cosmos upload`, with the same allowlist and secret scan as on a laptop.
 
+**Before 2.0.0 is released** there is no `v2` tag and `cosmos-evals` is not on PyPI, so `@v2` and `uv tool
+install cosmos-evals` fail. Until then use the reusable workflow with `cosmos-ref` set to a commit of `main`,
+or install the CLI with `uv tool install git+https://github.com/Danhelo/cosmos@<sha>` in a CLI step.
+
 On a server with the cosmos GitHub App (see [`self-hosting.md`](self-hosting.md), "GitHub App"), a workflow
 uploads with nothing stored in the repository: GitHub Actions gives each job a short-lived OIDC token, and
 cosmos checks that it comes from a workflow of a repository linked to a project. The App then puts a `cosmos`
@@ -142,6 +146,10 @@ This repository tests the action against a throwaway server on every change to i
    - **Pin on merge** (on): when the pull request is merged, its latest ready run is pinned.
 
 Nothing else is needed: no secret, no token, no variable in the repository.
+
+`cosmos.danhelo.com` does not use the GitHub App yet (it still signs people in through the OAuth app), so its
+uploads need a token until the App is registered there; the examples that name it show the workflow it will
+use then.
 
 ### The workflow
 

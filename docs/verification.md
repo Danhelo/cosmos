@@ -918,7 +918,8 @@ now starts with its literal and is searched separately (0.16 s for the mockrun's
   `.html`, before they have arrived; a file not received yet opens as a 404 `file was never uploaded`.
 - Projects (v2): requesters learn of an approval or a decline only in the app (`/projects/new`, and the home
   page, which shows a new decision once even to someone it would otherwise send straight into their only
-  project); the e-mail or bell notifications of specs 05 and 08 do not exist yet. Site admins get the header
+  project): a project decision is not one of the notification kinds, so it reaches neither the bell nor
+  email. Site admins get the header
   count and, if set, `COSMOS_ADMIN_WEBHOOK_URL`.
 - Projects (v2): each stale access check asks GitHub about every repo linked on the server, one request per
   distinct repo, inside the user's request (one request per user at a time does it). That is fine for a few

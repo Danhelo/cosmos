@@ -196,6 +196,9 @@ Install the CLI anywhere you have run folders (Python 3.11+; it does not pull in
 uv tool install cosmos-evals          # or: pipx install cosmos-evals, pip install cosmos-evals
 ```
 
+Until 2.0.0 is released, the package is not on PyPI: install it from the repository with
+`uv tool install git+https://github.com/Danhelo/cosmos`.
+
 Create a token in the web app under **API tokens** in the user menu (`/settings/tokens`), then:
 
 ```bash
@@ -213,7 +216,7 @@ branch, diff and intervention views appear when the logs contain `orbit_audit` e
 The server tells the CLI the oldest version it supports; an older CLI prints a warning with the upgrade
 command (`uv tool upgrade cosmos-evals`).
 
-From GitHub Actions, use the upload action (`uses: Danhelo/cosmos/action@v2`); see
+From GitHub Actions, use the upload action (`uses: Danhelo/cosmos/action@v2`, once the `v2` tag exists); see
 [`ci-upload.md`](ci-upload.md). With the [GitHub App](#github-app) installed on a repository, its workflows
 upload with their GitHub Actions OIDC token (no stored secret), and the App adds a `cosmos` check run to each
 uploaded commit and, if a project admin turns it on, a comment on the pull request. Each linked repository's
@@ -403,6 +406,7 @@ Every variable is documented in [`deploy/.env.example`](../deploy/.env.example).
 - `COSMOS_SECRET_KEY` is required (the server refuses to start without it) unless the instance is a local
   `COSMOS_DEV_LOGIN=true` one without GitHub sign-in. It signs session cookies and CI upload tokens, and
   encrypts the stored GitHub tokens and the App the setup registered.
+- `COSMOS_SESSION_DAYS` (default 30) is how long a browser sign-in lasts.
 - The GitHub App's variables (`COSMOS_GITHUB_*`, `COSMOS_OIDC_AUDIENCE`, `COSMOS_OIDC_ISSUER`) are described in
   [GitHub App](#github-app). The App's private key, client secret and webhook secret are never logged.
 - The server answers only to the host in `COSMOS_PUBLIC_URL` (and `localhost`); add other names to

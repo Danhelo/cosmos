@@ -195,6 +195,8 @@ v2 turns cosmos from one team's server into something any lab can install and ru
     and contrast fails on any element under AA in either theme at 1280 and 390. The browser check also fails
     on a request to another host than the server's (GitHub's avatars aside), on a first Tab that misses the
     skip link, and on text drawn in its background's colour after a theme switch; CI builds the mock mode too.
+- `COSMOS_SESSION_DAYS` (how long a sign-in lasts, default 30) is now in `deploy/.env.example` and passed by
+  `deploy/docker-compose.yml`, so a compose deploy can set it.
 
 ### Deploy notes
 
