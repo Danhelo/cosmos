@@ -49,6 +49,7 @@ of design.md and takes effect when this PR is approved.
 | 08 | [Researcher experience](08-researcher-ux.md) | Range links, highlights board, compare, reproduce, keyboard, notifications, saved searches |
 | 09 | [Share links](09-share-links.md) | Opt-in, expiring, read-only links for people without an account |
 | 10 | [Distribution](10-distribution.md) | Published CLI, public upload action, first-run setup, self-host docs |
+| 11 | [L2 studies](11-l2-studies.md) | Per-target results, factor grids and chance checks for ma-auto-evals L2 experiments (proposed) |
 
 ## Build order
 
@@ -89,6 +90,8 @@ renumber its migration (and `down_revision`) before merging.
 | `0014_comment_ranges` | 08a |
 | `0015_job_retry_after` | cross-feature fixes (02, 06, 08) |
 | `0016_agents` | 05 |
+| `0017_highlight_message_author` | highlight authors (after v2) |
+| `0018_l2_results` | 11 (proposed) |
 
 These are the final numbers. Each revision's `down_revision` is the one above it: `0005` to `0016` are
 merged, one unbroken chain (`0007_github_app` revises `0006`, `0008_oauth_mcp` revises `0007`,
