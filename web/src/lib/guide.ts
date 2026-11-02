@@ -2,6 +2,7 @@
 // Connect an agent (`/guide/agents`). The commands and URLs they show, the MCP tools they list, their
 // screenshots, and whether the welcome callout was dismissed. Pure, except the two storage helpers (try/catch).
 import shots from "./guide-shots.json";
+import { PRESETS, type Preset } from "./agents";
 import { mcpUrl } from "./connect";
 
 export const GUIDE_PATH = "/guide";
@@ -42,12 +43,16 @@ export function uploadCommands(origin: string, project: string | undefined | nul
   };
 }
 
-/** The upload action's step in a GitHub Actions job (docs/ci-upload.md). */
+/** Where the CI job writes its run, and the upload action reads it. */
+export const CI_RUN_DIR = "logs/live/ci";
+
+/** A GitHub Actions job's last two steps (docs/ci-upload.md): write the run to a known folder, then upload it. */
 export function actionStep(origin: string, project: string | undefined | null): string {
   return [
+    `- run: uv run python -m experiments.run --mock --out ${CI_RUN_DIR}`,
     "- uses: Danhelo/cosmos/action@v2",
     "  with:",
-    "    run-dir: logs/live/ci",
+    `    run-dir: ${CI_RUN_DIR}`,
     `    url: ${origin.replace(/\/+$/, "")}`,
     `    project: ${projectArg(project)}`,
     "    token: ${{ secrets.COSMOS_TOKEN }}",
@@ -70,6 +75,12 @@ export const MCP_TOOLS: { label: string; tools: string[] }[] = [
   { label: "Interventions and notes", tools: ["list_interventions", "list_comments", "list_highlights"] },
   { label: "Write, if you allow it", tools: ["post_comment", "add_highlight"] },
 ];
+
+/** The `cosmos agent run` presets that start on this server: with MCP off the bridge refuses every preset but
+ * `--exec` (bridge.py `needs_mcp`), since the agent CLIs read runs over MCP. */
+export function bridgePresets(mcp: boolean): Preset[] {
+  return mcp ? PRESETS : PRESETS.filter((p) => p.id === "exec");
+}
 
 /** The tools only an agent's own token gets: its inbox of @-mentions and its answers. */
 export const AGENT_TOOLS = ["inbox", "progress", "reply", "ack", "fail", "whoami"];

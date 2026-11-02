@@ -80,8 +80,10 @@ const PAGES = [
   "admin-feedback-report",
   "guide-agents-mcp-off",
   "guide-agents-no-dcr",
+  "connect-agent-mcp-off",
+  "home-newcomer",
 ];
-const MOCK_ONLY = new Set(["consent", "admin-feedback-report", "guide-agents-mcp-off", "guide-agents-no-dcr"]);
+const MOCK_ONLY = new Set(["consent", "admin-feedback-report", "guide-agents-mcp-off", "guide-agents-no-dcr", "connect-agent-mcp-off", "home-newcomer"]);
 
 // Parts of a page that show only after a click: audited after a fresh load of that page. `from` is the page's
 // label, `label` the one the audit reports under, `steps` open it (click: the first visible match; press: a
@@ -175,6 +177,8 @@ const MOCK_PAGES = [
   ["admin-feedback-report", "/admin/feedback/7", "main h1"],
   ["guide-agents-mcp-off", "/guide/agents?mock_mcp=off", "main .mcp-status"],
   ["guide-agents-no-dcr", "/guide/agents?mock_mcp=no-dcr", "main .mcp-status"],
+  ["connect-agent-mcp-off", "/settings/agents/connect?mock_mcp=off", "main .mcp-status"],
+  ["home-newcomer", "/?mock_me=newcomer", "main .hero h1"],
 ];
 const MOCK_SHARED = "/s/css_demo0001_0123456789abcdefghijklmnopqrstuv";
 

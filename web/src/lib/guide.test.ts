@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { actionStep, AGENT_TOOLS, GUIDE_SECTIONS, guideMcpUrl, MCP_TOOLS, projectArg, SHOT_NAMES, shotSize, shotSrc, uploadCommands } from "./guide";
+import { actionStep, AGENT_TOOLS, bridgePresets, CI_RUN_DIR, GUIDE_SECTIONS, guideMcpUrl, MCP_TOOLS, projectArg, SHOT_NAMES, shotSize, shotSrc, uploadCommands } from "./guide";
 
 const PUBLIC = join(__dirname, "..", "..", "public");
 
@@ -18,13 +18,22 @@ describe("guide", () => {
 
   it("writes the upload action's step with the server and the project", () => {
     const step = actionStep("https://cosmos.example.org", "orbit-dev");
-    expect(step.split("\n")[0]).toBe("- uses: Danhelo/cosmos/action@v2");
+    const lines = step.split("\n");
+    expect(lines[1]).toBe("- uses: Danhelo/cosmos/action@v2");
+    // the job writes the run where the action reads it (experiments.run's default folder has a timestamp)
+    expect(lines[0]).toBe(`- run: uv run python -m experiments.run --mock --out ${CI_RUN_DIR}`);
+    expect(step).toContain(`    run-dir: ${CI_RUN_DIR}\n`);
     expect(step).toContain("    url: https://cosmos.example.org\n    project: orbit-dev\n");
     expect(step).toContain("token: ${{ secrets.COSMOS_TOKEN }}");
   });
 
   it("points apps at the site's own MCP endpoint", () => {
     expect(guideMcpUrl("https://cosmos.example.org")).toBe("https://cosmos.example.org/mcp");
+  });
+
+  it("offers only --exec to the bridge when the server has MCP off", () => {
+    expect(bridgePresets(true).map((p) => p.id)).toEqual(["claude", "codex", "gemini", "acp", "exec"]);
+    expect(bridgePresets(false).map((p) => p.id)).toEqual(["exec"]);
   });
 
   it("lists each MCP tool once", () => {

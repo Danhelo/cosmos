@@ -7,6 +7,7 @@ import { Badge, ButtonLink, EmptyState, PageHeader } from "../components/ui";
 import { WelcomeCallout } from "../components/WelcomeCallout";
 import { useAsync, useCurrentProject, useDocumentTitle, useMe } from "../hooks";
 import { formatBytes, formatDate, plural, timeAgo } from "../lib/format";
+import { GUIDE_PATH } from "../lib/guide";
 import { isSiteAdmin, loadSeenRequests, projectPath, recentRequests, saveSeenRequests, unseenDecisions } from "../lib/projects";
 
 function ProjectCard({ project, current }: { project: ProjectSummary; current: boolean }) {
@@ -101,6 +102,9 @@ function NoProjects({ requests, fresh }: { requests: ProjectRequest[]; fresh: Re
         <p className="muted">
           You are not in any project yet. A project holds one team's eval runs, comments and settings, and only its
           members can see them.
+        </p>
+        <p className="small">
+          New here? <Link to={GUIDE_PATH}>Getting started</Link> shows how cosmos works, from an upload to an agent answering in a thread.
         </p>
         <div className="hero-ways">
           <div className="hero-way">

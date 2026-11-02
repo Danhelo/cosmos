@@ -90,15 +90,19 @@
 .guide-shot {
   margin: 0;
 }
+/* never wider than the picture itself: a narrow crop (the switcher, the Notes rail) keeps its real size instead
+   of being blown up to the column; a wide one shrinks to fit */
 .guide-shot-frame {
   display: block;
+  width: fit-content;
+  max-width: 100%;
   overflow: hidden;
   border: 1px solid var(--border);
   border-radius: var(--r-6);
   background: var(--surface);
 }
 .guide-shot img {
-  width: 100%;
+  max-width: 100%;
   height: auto;
 }
 .guide-shot-light {

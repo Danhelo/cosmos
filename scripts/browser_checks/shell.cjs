@@ -32,10 +32,11 @@
 //
 // The guide: Getting started (/guide) and Connect an agent (/guide/agents) open in the guide shell with their
 // title, never scroll sideways, show each screenshot in the theme on screen (loaded, the other theme's hidden,
-// swapped when data-theme flips) and give the MCP URL as this origin's /mcp with a copy button; the Help menu
+// swapped when data-theme flips, never drawn wider than it is) and give the MCP URL as this origin's /mcp with a copy button; the Help menu
 // (the avatar menu on phones) links to Getting started; the welcome callout shows on the runs page until
 // Dismiss, stays dismissed after a reload, and on a phone keeps the first run's row above 420px. These checks
 // also run alone against the mock build: `node scripts/browser_checks/shell.cjs --guide [--dist DIR] [--out DIR]`.
+// Alone, they also check the mock-only states: MCP off (`?mock_mcp=off`) and a newcomer in no project.
 "use strict";
 
 const fs = require("node:fs");
@@ -805,7 +806,13 @@ async function shots(page) {
   return page.locator("main .guide-shot").evaluateAll((figures) =>
     figures.map((fig) => {
       const shown = [...fig.querySelectorAll("img")].filter((img) => getComputedStyle(img).display !== "none");
-      return { shown: shown.map((img) => img.getAttribute("src")), loaded: shown.every((img) => img.complete && img.naturalWidth > 0), alt: shown.every((img) => img.alt.trim().length > 20) };
+      return {
+        shown: shown.map((img) => img.getAttribute("src")),
+        loaded: shown.every((img) => img.complete && img.naturalWidth > 0),
+        alt: shown.every((img) => img.alt.trim().length > 20),
+        // never drawn wider than the picture is: a narrow crop blown up to the column is blurry and tall
+        upscaled: shown.filter((img) => img.getBoundingClientRect().width > img.naturalWidth + 1).map((img) => `${img.naturalWidth}px shown at ${Math.round(img.getBoundingClientRect().width)}px`),
+      };
     }),
   );
 }
@@ -833,6 +840,7 @@ async function guidePages(page, cfg, ctx) {
           if (shot.shown.length !== 1 || !shot.shown[0].endsWith(`-${theme}.webp`)) throw new Error(`${url}: screenshot ${i + 1} in ${theme} shows ${JSON.stringify(shot.shown)}`);
           if (!shot.loaded) throw new Error(`${url}: screenshot ${i + 1} (${shot.shown[0]}) did not load`);
           if (!shot.alt) throw new Error(`${url}: screenshot ${i + 1} has no real alt text`);
+          if (shot.upscaled.length) throw new Error(`${url}: screenshot ${i + 1} (${shot.shown[0]}) is enlarged: ${shot.upscaled.join(", ")}`);
         }
       } finally {
         await page.evaluate((theme) => (theme === null ? document.documentElement.removeAttribute("data-theme") : document.documentElement.setAttribute("data-theme", theme)), before);
@@ -887,6 +895,41 @@ async function welcomeCallout(page, cfg, ctx) {
 
 const GUIDE_CHECKS = [guidePages, guideLink, welcomeCallout];
 
+// Mock only (`?mock_mcp=`, `?mock_me=`), so only from `--guide`: with MCP off, the guide and Connect an app never
+// show the MCP URL, not even before /api/me answers, and the bridge offers only --exec; a newcomer in no project
+// finds Getting started on the welcome page.
+async function guideMockStates(page, cfg, ctx) {
+  // records whether an MCP URL panel was ever in the page, from the first render on
+  await page.addInitScript(() => {
+    window.__sawMcpUrl = false;
+    new MutationObserver(() => {
+      if (document.querySelector(".connect-url")) window.__sawMcpUrl = true;
+    }).observe(document, { childList: true, subtree: true });
+  });
+  for (const url of ["/guide/agents?mock_mcp=off", "/settings/agents/connect?mock_mcp=off"]) {
+    await open(page, ctx, url, "main .mcp-status");
+    if (await page.evaluate(() => window.__sawMcpUrl)) throw new Error(`${url}: the MCP URL showed although MCP is off`);
+    if (await page.locator("main .client-picker").count()) throw new Error(`${url}: the apps' steps show although MCP is off`);
+  }
+  await open(page, ctx, "/guide/agents?mock_mcp=off", "main .mcp-status");
+  if (!(await page.locator("main .guide-bridge-mcp-off").isVisible())) throw new Error("/guide/agents with MCP off: no note that the bridge runs only --exec");
+  const presets = await page.locator("main .guide-presets li").allInnerTexts();
+  if (presets.length !== 1 || !presets[0].includes("--exec")) throw new Error(`/guide/agents with MCP off offers ${presets.length} bridge commands`);
+  await open(page, ctx, "/guide/agents", "main .connect-url");
+  if ((await page.locator("main .guide-presets li").count()) !== 5) throw new Error("/guide/agents: not every bridge preset is listed");
+  if (await page.locator("main .guide-bridge-mcp-off").count()) throw new Error("/guide/agents: the MCP-off note shows with MCP on");
+  // every copy button says what it copies
+  const names = await page.locator("main .guide-step button").evaluateAll((els) => els.filter((b) => b.querySelector(".copy-label")).map((b) => b.textContent.trim()));
+  const bare = names.filter((n) => n === "Copy");
+  if (bare.length > 1) throw new Error(`/guide/agents: ${bare.length} copy buttons are named just "Copy"`);
+  await page.evaluate(() => localStorage.removeItem("cosmos.guideDismissed")).catch(() => undefined);
+  await open(page, ctx, "/?mock_me=newcomer", "main h1");
+  const link = page.locator("main .hero").getByRole("link", { name: "Getting started" });
+  if (!(await link.count())) throw new Error("the newcomer's welcome page has no Getting started link");
+  await link.click();
+  await page.waitForURL((u) => u.pathname === "/guide", { timeout: 10000 });
+}
+
 // ------------------------------------------------------------------ command line: the guide on a mock build
 
 async function main(argv) {
@@ -916,7 +959,7 @@ async function main(argv) {
       const page = await context.newPage();
       page.on("pageerror", (err) => problems.push(`${name}: page error: ${err.message}`));
       const found = [];
-      await run(page, { name, ...options }, { base, out, ids: { project: "ma-auto-evals" }, timings: {}, problems: found }, GUIDE_CHECKS);
+      await run(page, { name, ...options }, { base, out, ids: { project: "ma-auto-evals" }, timings: {}, problems: found }, [...GUIDE_CHECKS, guideMockStates]);
       await context.close();
       problems.push(...found);
       console.log(`shell.cjs --guide@${name}: ${found.length ? `${found.length} problem(s)` : "ok"}`);

@@ -3,10 +3,11 @@ import { Command } from "../components/Command";
 import { CopyButton } from "../components/CopyButton";
 import { McpStatus } from "../components/McpStatus";
 import { SnippetBlock } from "../components/Snippet";
-import { PageHeader } from "../components/ui";
+import { Loading } from "../components/States";
+import { Callout, PageHeader } from "../components/ui";
 import { useCurrentProject, useDocumentTitle, useMe } from "../hooks";
-import { INSTALL_CLI, PRESETS, PROVIDERS, RUNNERS, runCommand, TEMPLATES, tokenLine } from "../lib/agents";
-import { AGENT_TOOLS, GUIDE_CRUMB, guideMcpUrl, MCP_TOOLS } from "../lib/guide";
+import { INSTALL_CLI, PROVIDERS, RUNNERS, runCommand, TEMPLATES, tokenLine } from "../lib/agents";
+import { AGENT_TOOLS, bridgePresets, GUIDE_CRUMB, guideMcpUrl, MCP_TOOLS } from "../lib/guide";
 import { roleIn } from "../lib/projects";
 import { settingsPath } from "../lib/shell";
 import { GuideContents, GuideStep, Shot } from "./GuidePage";
@@ -27,11 +28,24 @@ export function GuideAgentsPage() {
   const project = slug && roleIn(me, slug) ? slug : undefined;
   const origin = window.location.origin;
   const url = guideMcpUrl(origin);
-  const mcpOff = me?.mcp === false;
   const agentsPage = project ? <Link to={settingsPath(project, "agents")}>Agents</Link> : "Agents";
+  const header = (
+    <PageHeader crumbs={[GUIDE_CRUMB, { label: "Connect an agent" }]} title="Connect an agent" meta={["Read runs from the app you use, or add an agent people @-mention"]} />
+  );
+  // what the page says depends on whether this server has MCP on: wait for /api/me rather than show the
+  // URL and the MCP-only commands first and take them back
+  if (!me) {
+    return (
+      <>
+        {header}
+        <Loading rows={8} />
+      </>
+    );
+  }
+  const mcpOff = me.mcp === false;
   return (
     <>
-      <PageHeader crumbs={[GUIDE_CRUMB, { label: "Connect an agent" }]} title="Connect an agent" meta={["Read runs from the app you use, or add an agent people @-mention"]} />
+      {header}
       <p className="guide-lede">
         There are two ways in. Connect the app you already chat or code with, and it reads runs as you. Or add an agent to a project, and anyone there can ask
         it something in a comment thread.
@@ -79,7 +93,8 @@ export function GuideAgentsPage() {
                 <dt>Codex</dt>
                 <dd>
                   Add the server to <code>~/.codex/config.toml</code>, which the CLI, the IDE extension and the app share (recent releases also have{" "}
-                  <code>codex mcp add</code>; see its <code>--help</code>), then sign in:
+                  <code>codex mcp add</code>; see its <code>--help</code>), then sign in. Older releases also need{" "}
+                  <code>experimental_use_rmcp_client = true</code> at the top of the file for HTTP servers.
                   <SnippetBlock snippet={{ label: "~/.codex/config.toml", text: `[mcp_servers.cosmos]\nurl = "${url}"` }} />
                   <Command text="codex mcp login cosmos" />
                 </dd>
@@ -88,7 +103,7 @@ export function GuideAgentsPage() {
                 <dt>Any other MCP client</dt>
                 <dd>
                   Add a remote (streamable HTTP) server with the URL; the client finds cosmos&apos;s OAuth sign-in on its own.{" "}
-                  <Link to="/settings/agents/connect">Connect an app</Link> has the exact steps for Claude Code, Cursor, VS Code and Gemini CLI.
+                  <Link to="/settings/agents/connect">Connect an app</Link> has the exact steps for Claude Code, Codex, Cursor, VS Code and Gemini CLI.
                 </dd>
               </div>
             </dl>
@@ -138,8 +153,9 @@ export function GuideAgentsPage() {
         </p>
         <h3 className="guide-subtitle">Add it</h3>
         <p>
-          Choose a handle (2 to 31 lower-case letters, digits and dashes, such as <code>{HANDLE}</code>), a name and where it runs. cosmos then shows the
-          agent&apos;s token (<code>cosa_…</code>) once: copy it.
+          Choose a handle (2 to 31 lower-case letters, digits and dashes, such as <code>{HANDLE}</code>), a name and where it runs. For an agent on your
+          machine or an external one, cosmos then shows its token (<code>cosa_…</code>) once: copy it. A hosted agent needs no token, only a model and an
+          API key.
         </p>
         <ul className="guide-runners">
           {RUNNERS.map((r) => (
@@ -159,10 +175,17 @@ export function GuideAgentsPage() {
           The cosmos CLI wakes an agent CLI you already use, with that CLI&apos;s own login, for each mention, in an empty temporary folder. Put the token in
           the environment, then start the one you use:
         </p>
+        {mcpOff ? (
+          <Callout tone="notice" title="With MCP off, only your own command works here." className="guide-bridge-mcp-off">
+            Claude Code, Codex, Gemini CLI and ACP agents read runs over MCP, so <code>cosmos agent run</code> refuses to start them on this server. A
+            command given with <code>--exec</code> still answers (it gets the mention on stdin, and what it prints is the reply), and hosted agents work as
+            usual.
+          </Callout>
+        ) : null}
         <Command text={INSTALL_CLI} />
         <Command text={tokenLine("AGENT_TOKEN")} />
         <ul className="guide-presets">
-          {PRESETS.map((p) => (
+          {bridgePresets(!mcpOff).map((p) => (
             <li key={p.id}>
               <span className="guide-preset-label">
                 <strong>{p.label}</strong> <span className="small muted">{p.note}</span>
@@ -182,8 +205,17 @@ export function GuideAgentsPage() {
         </p>
         <h3 className="guide-subtitle">External</h3>
         <p>
-          Anything that speaks MCP or the inbox API (a script, another chat&apos;s bot) can answer with the agent&apos;s token: it reads its @-mentions with the{" "}
-          <code>inbox</code> tool or <code>GET /api/agent/inbox</code> and answers with <code>reply</code>. cosmos only delivers the mentions.
+          {mcpOff ? (
+            <>
+              Anything that speaks the inbox API (a script, another chat&apos;s bot) can answer with the agent&apos;s token: it reads its @-mentions with{" "}
+              <code>GET /api/agent/inbox</code> and answers with <code>POST /api/agent/mentions/ID/reply</code>. cosmos only delivers the mentions.
+            </>
+          ) : (
+            <>
+              Anything that speaks MCP or the inbox API (a script, another chat&apos;s bot) can answer with the agent&apos;s token: it reads its @-mentions
+              with the <code>inbox</code> tool or <code>GET /api/agent/inbox</code> and answers with <code>reply</code>. cosmos only delivers the mentions.
+            </>
+          )}
         </p>
         <h3 className="guide-subtitle">Mention it</h3>
         <p>
@@ -191,7 +223,7 @@ export function GuideAgentsPage() {
           agent&apos;s status and who runs it. Its progress shows under your comment, then its answer arrives as a reply with an agent badge, its model and its
           owner. A mention nobody answers expires after a day (the server&apos;s setting).
         </p>
-        <Shot name="agents" alt="Project settings, Agents: a card per agent with its runner, model, owner and today's use, and the Add agent form." />
+        <Shot name="agents" alt="Project settings, Agents: a card per agent with its runner, model, owner and today's use." />
       </GuideStep>
     </>
   );

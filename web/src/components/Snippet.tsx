@@ -6,7 +6,7 @@ export function SnippetBlock({ snippet }: { snippet: { label: string; text: stri
     <div className="snippet">
       <div className="snippet-head">
         <span className="snippet-label">{snippet.label}</span>
-        <CopyButton text={snippet.text} label="Copy" />
+        <CopyButton text={snippet.text} label="Copy" context={snippet.label} />
       </div>
       <pre className="snippet-body">
         <code>{snippet.text}</code>

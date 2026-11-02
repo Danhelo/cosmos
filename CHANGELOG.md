@@ -100,8 +100,9 @@ v2 turns cosmos from one team's server into something any lab can install and ru
   and agents in threads with `cosmos agent run`), with this server's commands to copy and screenshots in the
   theme on screen. Linked from Help (the avatar menu on phones), the empty runs list and a dismissible "New to
   cosmos?" note on the projects and runs pages. `GET /api/me` adds `mcp` and `oauth_dcr`, so the guide and
-  Connect an app say when MCP or dynamic client registration is off. `scripts/make_guide_shots.cjs` remakes
-  the screenshots from the mock build.
+  Connect an app say when MCP or dynamic client registration is off; with MCP off neither shows the MCP URL,
+  and the guide offers the bridge only with `--exec`. The welcome page of someone in no project links to
+  Getting started. `scripts/make_guide_shots.cjs` remakes the screenshots from the mock build.
 
 ### Changed
 

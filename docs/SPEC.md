@@ -704,12 +704,18 @@ Changed:
     sign-in, the steps for Claude, ChatGPT, Codex and any other MCP client (Connect an app has the rest), an API
     token as a bearer header instead, the tools by group (the registry's; `tests/test_guide.py` keeps the lists
     the same), then agents in threads: the Agents page, its runners, hosted agents, `cosmos agent run` with each
-    preset and its options, external runners, and the @-mention. With `me.mcp` false the page says MCP is off
-    (`COSMOS_MCP=false`) and shows no URL; with `me.oauth_dcr` false it says apps cannot register themselves
+    preset and its options, external runners, and the @-mention. The page waits for `GET /api/me` before it
+    shows either section. With `me.mcp` false it says MCP is off (`COSMOS_MCP=false`) and shows no URL, no app
+    steps and no tools, and in agents in threads it says the bridge then starts only `--exec` commands (the
+    other presets need MCP; hosted agents work), lists only the `--exec` command and names only the REST inbox
+    for external agents; with `me.oauth_dcr` false it says apps cannot register themselves
     (`COSMOS_OAUTH_DCR=false`). The screenshots are `web/public/guide/<name>-<light|dark>.webp` (same-origin,
     with alt text), made from the mock build by `scripts/make_guide_shots.cjs` (under 800 KB together;
-    `web/src/lib/guide-shots.json` holds their sizes); both are in the page and the tokens `--show-light` and
-    `--show-dark` show the one of the theme on screen, so a theme switch loads nothing.
+    `web/src/lib/guide-shots.json` holds their sizes), shown at most at their own size (a narrow crop is never
+    enlarged to the column); both are in the page and the tokens `--show-light` and `--show-dark` show the one
+    of the theme on screen, so a theme switch loads nothing. Every copy button names what it copies for screen
+    readers (the command, or the snippet's file). The welcome page of a member in no project links to Getting
+    started.
   - **Welcome callout**: "New to cosmos?" above the runs list and the projects' cards, with Getting started and
     Dismiss (×), until it is dismissed or the guide is opened from it (localStorage `cosmos.guideDismissed`,
     read and written in try/catch; without storage it shows on every load). Dismiss gives focus to the page's
@@ -1160,8 +1166,9 @@ b?)`, each a short instruction naming the tool calls to start with.
   header), VS Code's `.vscode/mcp.json` (with a token prompt variant), Gemini CLI's `settings.json` with `/mcp
   auth`, and a curl call to the REST API (**Connect an app**). Linked from Connected apps, in the account
   settings shell. Above the URL it says so when MCP is off or apps may not register themselves (`mcp` and
-  `oauth_dcr` in `GET /api/me`: `COSMOS_MCP`, and `COSMOS_OAUTH_DCR` while MCP is on); the guide's Connect an
-  agent page (`/guide/agents`, "v2: Projects › Frontend routes") says the same.
+  `oauth_dcr` in `GET /api/me`: `COSMOS_MCP`, and `COSMOS_OAUTH_DCR` while MCP is on); with MCP off it shows
+  neither the URL nor the clients' steps, and until `/api/me` answers it shows a placeholder in their place. The
+  guide's Connect an agent page (`/guide/agents`, "v2: Projects › Frontend routes") says the same.
 - `/settings/connected-apps`: the user's grants (app, where it sends you back, scopes, connected, last used) with
   Revoke…, which asks first. On phones the redirect hosts, the connected date and the last use move under the app's name.
 - `/oauth/consent?request=`: the consent page, in the focused shell (its card names who is signed in; the kit's

@@ -124,12 +124,13 @@ export function GuidePage() {
         </ol>
         <h3 className="guide-subtitle">From GitHub Actions</h3>
         <p>
-          Add the upload action to the job that writes the run, and link the repository in Project settings › {settings("repos")}. With the cosmos GitHub App on
+          In the job, write the run to a fixed folder (<code>--out</code>; without it the folder is named after the time), add the upload action after
+          it, and link the repository in Project settings › {settings("repos")}. With the cosmos GitHub App on
           the repository the job needs no token (give it <code>permissions: id-token: write</code>); without it, store an upload token as the{" "}
           <code>COSMOS_TOKEN</code> secret. <a href={CI_DOCS}>Uploading runs from CI</a> has the whole recipe, other CI systems included.
         </p>
         <SnippetBlock snippet={{ label: ".github/workflows/*.yml", text: actionStep(origin, project) }} />
-        <Shot name="upload" alt="A project with no runs yet, listing the commands to install the CLI, sign in and upload, and the GitHub Actions option." caption="A project without runs shows the same steps." />
+        <Shot name="upload" alt="A project with no runs yet, listing the commands to install the CLI, sign in and upload, and the GitHub Actions option." caption="A project without runs shows a short version of these steps: it names the project on each upload instead of at sign-in." />
       </GuideStep>
 
       <GuideStep id="find" n={2} title="Find your way">
@@ -137,7 +138,7 @@ export function GuidePage() {
           The switcher next to the cosmos mark lists your projects; inside one, the header has its pages (Runs, Highlights, Interventions, Settings) and the
           message search (<Kbd>/</Kbd>).
         </p>
-        <Shot name="switcher" alt="The project switcher open under the header, listing two projects with their roles and a New project item." />
+        <Shot name="switcher" alt="The project switcher open under the header, listing your projects with their roles and a New project item." />
         <p>
           <strong>Runs</strong> lists the project&apos;s runs, newest first, with their health (clean, notice or dirty), pull request and commit. Filter by name,
           health, scenario and condition; the rail at the left keeps one pull request.{project ? <> Open <Link to={projectPath(project)}>your runs</Link>.</> : null}
@@ -216,10 +217,10 @@ export function GuidePage() {
         </p>
         <p>
           For someone outside the project, <strong>Share</strong> (<Kbd>s</Kbd>) makes a read-only share link to a run, a sample, a branch or a range, with an
-          expiry and, if you choose, its comments and files. Project settings › {settings("sharing")} lists the project&apos;s links, and any of them can be
+          expiry and, if you choose, its comments and (for a run) its files or (for a sample or a range) the sample&apos;s store values. Project settings › {settings("sharing")} lists the project&apos;s links, and any of them can be
           revoked there.
         </p>
-        <Shot name="share" alt="The Share this sample dialog: expiry, include comments, include files, a note and Create link." />
+        <Shot name="share" alt="The Share this sample dialog: expiry, include comments, include the sample's store values, a note and Create link." />
       </GuideStep>
 
       <GuideStep id="agents" n={6} title="Connect an agent">

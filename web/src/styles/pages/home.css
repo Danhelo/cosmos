@@ -112,6 +112,9 @@
   max-width: 560px;
   margin: 0 auto;
 }
+.hero > p + p {
+  margin-top: var(--s-8);
+}
 .hero-mark {
   color: var(--brand-ring);
 }
