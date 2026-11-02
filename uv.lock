@@ -23,19 +23,6 @@ wheels = [
 ]
 
 [[package]]
-name = "aioboto3"
-version = "15.5.0"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "aiobotocore", extra = ["boto3"] },
-    { name = "aiofiles" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/a2/01/92e9ab00f36e2899315f49eefcd5b4685fbb19016c7f19a9edf06da80bb0/aioboto3-15.5.0.tar.gz", hash = "sha256:ea8d8787d315594842fbfcf2c4dce3bac2ad61be275bc8584b2ce9a3402a6979", size = 255069, upload-time = "2025-10-30T13:37:16.122Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/e5/3e/e8f5b665bca646d43b916763c901e00a07e40f7746c9128bdc912a089424/aioboto3-15.5.0-py3-none-any.whl", hash = "sha256:cc880c4d6a8481dd7e05da89f41c384dbd841454fc1998ae25ca9c39201437a6", size = 35913, upload-time = "2025-10-30T13:37:14.549Z" },
-]
-
-[[package]]
 name = "aiobotocore"
 version = "2.25.1"
 source = { registry = "https://pypi.org/simple" }
@@ -51,20 +38,6 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/62/94/2e4ec48cf1abb89971cb2612d86f979a6240520f0a659b53a43116d344dc/aiobotocore-2.25.1.tar.gz", hash = "sha256:ea9be739bfd7ece8864f072ec99bb9ed5c7e78ebb2b0b15f29781fbe02daedbc", size = 120560, upload-time = "2025-10-28T22:33:21.787Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/95/2a/d275ec4ce5cd0096665043995a7d76f5d0524853c76a3d04656de49f8808/aiobotocore-2.25.1-py3-none-any.whl", hash = "sha256:eb6daebe3cbef5b39a0bb2a97cffbe9c7cb46b2fcc399ad141f369f3c2134b1f", size = 86039, upload-time = "2025-10-28T22:33:19.949Z" },
-]
-
-[package.optional-dependencies]
-boto3 = [
-    { name = "boto3" },
-]
-
-[[package]]
-name = "aiofiles"
-version = "25.1.0"
-source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/41/c3/534eac40372d8ee36ef40df62ec129bee4fdb5ad9706e58a29be53b2c970/aiofiles-25.1.0.tar.gz", hash = "sha256:a8d728f0a29de45dc521f18f07297428d56992a742f0cd2701ba86e44d23d5b2", size = 46354, upload-time = "2025-10-09T20:51:04.358Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/bc/8a/340a1555ae33d7354dbca4faa54948d76d89a27ceef032c8c3bc661d003e/aiofiles-25.1.0-py3-none-any.whl", hash = "sha256:abe311e527c862958650f9438e859c1fa7568a141b22abcd015e120e86a85695", size = 14668, upload-time = "2025-10-09T20:51:03.174Z" },
 ]
 
 [[package]]
@@ -657,6 +630,7 @@ server = [
 [package.dev-dependencies]
 dev = [
     { name = "cosmos-evals", extra = ["server"] },
+    { name = "inspect-swarm" },
     { name = "pytest" },
     { name = "respx" },
     { name = "ruff" },
@@ -669,7 +643,7 @@ requires-dist = [
     { name = "cryptography", marker = "extra == 'server'", specifier = ">=42" },
     { name = "fastapi", marker = "extra == 'server'", specifier = ">=0.115" },
     { name = "httpx", specifier = ">=0.27" },
-    { name = "inspect-ai", marker = "extra == 'server'", specifier = "==0.3.263" },
+    { name = "inspect-ai", marker = "extra == 'server'", specifier = "==0.3.286" },
     { name = "jsonschema", marker = "extra == 'server'", specifier = ">=4.20" },
     { name = "mcp", marker = "extra == 'server'", specifier = ">=1.20,<2" },
     { name = "psycopg", extras = ["binary"], marker = "extra == 'server'", specifier = ">=3.2" },
@@ -686,6 +660,7 @@ provides-extras = ["s3", "server"]
 [package.metadata.requires-dev]
 dev = [
     { name = "cosmos-evals", extras = ["server"] },
+    { name = "inspect-swarm", specifier = "==0.2.1" },
     { name = "pytest", specifier = ">=8" },
     { name = "respx", specifier = ">=0.21" },
     { name = "ruff", specifier = ">=0.5" },
@@ -1192,11 +1167,11 @@ wheels = [
 
 [[package]]
 name = "inspect-ai"
-version = "0.3.263"
+version = "0.3.286"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "agent-client-protocol" },
-    { name = "aioboto3" },
+    { name = "aiobotocore" },
     { name = "anyio" },
     { name = "beautifulsoup4" },
     { name = "boto3" },
@@ -1237,9 +1212,23 @@ dependencies = [
     { name = "zipp" },
     { name = "zstandard" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/92/03/3bd61990e197e6e0a68ebd7f1496d0b80af6c1966eea0e48fcfc1ed3b793/inspect_ai-0.3.263.tar.gz", hash = "sha256:54553ca8bfe711853414b49d962e492a60fd4cac8df935be47287a4b719f92b1", size = 35796833, upload-time = "2026-09-04T01:38:04.104Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/e1/2d/6b88c050adf3c88f25ad02deab8a3da67d55eebed25d19ed83629335369f/inspect_ai-0.3.286.tar.gz", hash = "sha256:ce71524a938fb96951b8185364c1dfaa612ffe5c129afefb9488480d4b14287e", size = 36775635, upload-time = "2026-10-28T14:25:20.017Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/5a/c0/c12e505462462d5cc2b3fa98b6b2142c9589ebc0308144498f6e9de0c70c/inspect_ai-0.3.263-py3-none-any.whl", hash = "sha256:503e7ff509d77fcdf65989027a19fea966fb668deb88a234468c3290964fd86a", size = 34294681, upload-time = "2026-09-04T01:37:58.013Z" },
+    { url = "https://files.pythonhosted.org/packages/6d/01/bb308a114fa0dec02a0d9d07075cc1eb16c1d7d35c4359dfa230747bcb0f/inspect_ai-0.3.286-py3-none-any.whl", hash = "sha256:f11c2afed84026507d902bbcc68e7a8ee95e8070786ba2914c880761e97a220f", size = 35508580, upload-time = "2026-10-28T14:25:16.574Z" },
+]
+
+[[package]]
+name = "inspect-swarm"
+version = "0.2.1"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "anyio" },
+    { name = "inspect-ai" },
+    { name = "pydantic" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/06/c5/4b62f9eeec04601054eeeac42b258132fc1e30a7a0f35beb642b54fa89e7/inspect_swarm-0.2.1.tar.gz", hash = "sha256:7db8c93d148fc4923014339781df4f10318e1fa6f2110c814891a2cb2796c495", size = 84868, upload-time = "2026-10-28T16:21:18.873Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/c4/96/2c92e69e7a1f8757f11a75635fec7585723423101c48e4700deeabb31372/inspect_swarm-0.2.1-py3-none-any.whl", hash = "sha256:82822278d249df49515386e1333719cd84311c07ecfed0c45696205ae2a8e01f", size = 97001, upload-time = "2026-10-28T16:21:17.641Z" },
 ]
 
 [[package]]
