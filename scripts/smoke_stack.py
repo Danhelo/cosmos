@@ -205,8 +205,8 @@ SHARED_HEADERS = {
 SHARE_GONE = "This link is no longer available"
 HIGHLIGHT = {
     "id", "project", "run_slug", "run_name", "sample_id", "scenario", "condition", "epoch", "branch_key",
-    "seq_from", "seq_to", "kind", "agent", "quote", "quote_start", "quote_end", "tags", "note", "author", "via",
-    "confirmed", "confirmed_by", "created_at", "updated_at", "url",
+    "seq_from", "seq_to", "kind", "agent", "message_author", "quote", "quote_start", "quote_end", "tags", "note",
+    "author", "via", "confirmed", "confirmed_by", "created_at", "updated_at", "url",
 }  # fmt: skip
 PROJECT_TAG = {"tag", "color", "description", "count", "defined"}
 NOTIFICATION = {"id", "kind", "project", "payload", "url", "created_at", "read_at"}
@@ -3513,10 +3513,11 @@ def check_researcher_ux(
         and mark["confirmed"] is True
         and mark["author"]
         == {"kind": "user", "login": "e2e-viewer", "avatar_url": mark["author"]["avatar_url"]}
+        and mark["message_author"] == (target["author"] or None)
         and mark["url"].endswith(
             f"/samples/{sample_id}?branch=branch-1&kind={target['kind']}#msg-{target['seq']}"
         ),
-        "a highlight keeps the quote, its place, normalised tags and a link to the message",
+        "a highlight keeps the quote, its place, its message's author, normalised tags and a link to it",
         mark,
     )
     later = next((m for m in chat if m["seq"] > target["seq"]), target)
@@ -3643,8 +3644,9 @@ def check_researcher_ux(
         and "## auditor-leak" in md
         and md.index("## auditor-leak") < md.index("## interesting")
         and f"> {md_text(quote)}" in md
-        and mark["url"] in md,
-        "the Markdown export has a section per tag in vocabulary order, quote blocks and links",
+        and mark["url"] in md
+        and (not mark["message_author"] or md_text(f"message by {mark['message_author']} · ") in md),
+        "the Markdown export has a section per tag in vocabulary order, quote blocks, links and who said it",
         md[:300],
     )
     smoke.check(
@@ -3654,7 +3656,8 @@ def check_researcher_ux(
         md[-300:],
     )
     smoke.check(
-        exported["csv"].text.splitlines()[0].startswith("id,project,run,run_name,scenario,condition"),
+        exported["csv"].text.splitlines()[0].startswith("id,project,run,run_name,scenario,condition")
+        and exported["csv"].text.splitlines()[0].endswith(",url,message_author"),
         "the CSV export has its header",
         exported["csv"].text[:120],
     )

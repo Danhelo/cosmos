@@ -59,7 +59,7 @@ function messagesOf(sample: number, branch: string) {
   return b ? [...b.channel, ...b.chat] : [];
 }
 
-function build(fields: Omit<Highlight, "id" | "url" | "project" | "run_slug" | "run_name" | "scenario" | "condition" | "epoch" | "kind" | "agent" | "quote_start" | "quote_end" | "updated_at"> & { updated_at?: string }): Highlight {
+function build(fields: Omit<Highlight, "id" | "url" | "project" | "run_slug" | "run_name" | "scenario" | "condition" | "epoch" | "kind" | "agent" | "message_author" | "quote_start" | "quote_end" | "updated_at"> & { updated_at?: string }): Highlight {
   const sample = fx.mockSample(fields.sample_id) ?? fail(404, "sample not found");
   const message = messagesOf(fields.sample_id, fields.branch_key).find((m) => m.seq === fields.seq_from);
   const quote = fields.quote || message?.content.slice(0, 2000) || "";
@@ -76,6 +76,7 @@ function build(fields: Omit<Highlight, "id" | "url" | "project" | "run_slug" | "
     epoch: sample.detail.epoch,
     kind: message?.kind ?? "channel",
     agent: message?.kind === "agent" ? message.agent : null,
+    message_author: message?.author || null,
     quote,
     quote_start: at >= 0 ? at : null,
     quote_end: at >= 0 ? at + quote.length : null,

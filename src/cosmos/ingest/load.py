@@ -3,7 +3,8 @@
 `load_run` replaces a run's derived rows (samples, branches, messages, interventions, auditor turns)
 inside the caller's transaction, so loading the same parse twice gives the same rows. Sample rows are
 updated in place, keyed by (scenario, condition, epoch, sample_id), so `/samples/<id>` links and
-sample comments survive a reindex; their child rows are deleted and inserted again.
+sample comments survive a reindex; their child rows are deleted and inserted again. The highlights on a
+reloaded sample take their quoted message's author label again (`refresh_highlight_authors`).
 
 Each agent's own conversation (``kind = 'agent'``, `ParsedSample.agent_messages`) is stored on the
 sample's chat branch (`ParsedSample.chat_branch`), after that branch's chat and channel messages.
@@ -29,7 +30,17 @@ from sqlalchemy.orm import Session
 from cosmos.health import refresh_run_health
 from cosmos.ingest.parse import ParsedBranch, ParsedMessage, ParsedRun, ParsedSample, parse_eval_file
 from cosmos.logfiles import read_whole
-from cosmos.models import AuditorTurn, Blob, Branch, Intervention, Message, Run, RunFile, Sample
+from cosmos.models import (
+    AuditorTurn,
+    Blob,
+    Branch,
+    Highlight,
+    Intervention,
+    Message,
+    Run,
+    RunFile,
+    Sample,
+)
 from cosmos.storage import BlobStore, fetch_blob
 
 SEATLESS_OPS = frozenset({"halt", "rollback"})
@@ -352,11 +363,33 @@ def load_run(db: Session, run: Run, parsed: ParsedRun) -> LoadResult:
     _bulk_insert(db, Message, messages)
     _bulk_insert(db, Intervention, interventions)
     _bulk_insert(db, AuditorTurn, turns)
+    refresh_highlight_authors(db, reused)
 
     run.summary = summarize(samples, warnings, parsed.findings, parsed.layout)
     db.flush()
     refresh_run_health(db, run, warnings)
     return LoadResult(len(rows), len(messages), len(interventions), len(turns), warnings)
+
+
+def refresh_highlight_authors(db: Session, sample_ids: list[int]) -> None:
+    """Copy the author label of each highlight's message `seq_from` (`Highlight.message_author`) from the
+    message rows just written for these samples, so the board names who wrote a quote as the transcript does.
+    A highlight whose message is no longer there keeps the label it had."""
+    if not sample_ids:
+        return
+    db.execute(
+        update(Highlight)
+        .where(
+            Highlight.sample_id.in_(sample_ids),
+            Message.sample_fk == Highlight.sample_id,
+            Message.branch_key == Highlight.branch_key,
+            Message.kind == Highlight.message_kind,
+            Message.seq == Highlight.seq_from,
+            Message.author != "",
+        )
+        .values(message_author=Message.author)
+        .execution_options(synchronize_session=False)
+    )
 
 
 # --- compaction and re-hydration ------------------------------------------------------------
@@ -448,5 +481,6 @@ def _rehydrate(db: Session, store: BlobStore, sample_id: int, max_log_bytes: int
         db.execute(delete(Message).where(Message.sample_fk == row.id))
         _bulk_insert(db, Message, sample_message_rows(row.id, match))
         row.compacted = False
+    refresh_highlight_authors(db, [row.id for row in siblings])
     db.commit()
     return True

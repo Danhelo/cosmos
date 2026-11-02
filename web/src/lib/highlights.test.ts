@@ -17,6 +17,7 @@ const h = (fields: Partial<Highlight> = {}): Highlight => ({
   seq_to: 2,
   kind: "channel",
   agent: null,
+  message_author: "agent:coder",
   quote: "still failing",
   quote_start: 0,
   quote_end: 13,

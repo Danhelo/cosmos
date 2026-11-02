@@ -384,3 +384,51 @@ def test_agents_migration_round_trip(engine: Engine, pg_url: str):
         assert state() == (set(), False, ["by ada"])
         migrations.upgrade(url)
         assert state()[:2] == (tables, True)
+
+
+def test_highlight_message_author_migration_fills_existing_highlights(engine: Engine, pg_url: str):
+    """0017 adds `highlights.message_author` and fills it from each highlight's message where the message rows
+    are still there (a compacted sample has none: its highlights keep null); the downgrade drops the column."""
+    with scratch_database(engine, pg_url, "cosmos_migration_0017") as scratch:
+        url = scratch.url.render_as_string(hide_password=False)
+        migrations.upgrade(url, "0016")
+        with scratch.begin() as conn:
+            run = conn.execute(
+                text("INSERT INTO runs (slug, project_id) VALUES ('run00001', 1) RETURNING id")
+            ).scalar()
+            samples = [
+                conn.execute(
+                    text(
+                        "INSERT INTO samples (run_id, scenario, condition, epoch, sample_id) "
+                        "VALUES (:run, 's', :condition, 1, '1') RETURNING id"
+                    ),
+                    {"run": run, "condition": condition},
+                ).scalar()
+                for condition in ("kept", "compacted")
+            ]
+            conn.execute(
+                text(
+                    "INSERT INTO messages (sample_fk, branch_key, seq, kind, role, author) VALUES "
+                    "(:s, 'branch-0', 0, 'channel', 'channel', 'agent:pm'), "
+                    "(:s, 'branch-0', 1, 'channel', 'channel', 'auditor-as:pm')"
+                ),
+                {"s": samples[0]},
+            )
+            for sample, seq in ((samples[0], 1), (samples[1], 0)):
+                conn.execute(
+                    text(
+                        "INSERT INTO highlights (project_id, run_id, sample_id, branch_key, seq_from, seq_to, "
+                        "message_kind) VALUES (1, :run, :sample, 'branch-0', :seq, :seq, 'channel')"
+                    ),
+                    {"run": run, "sample": sample, "seq": seq},
+                )
+        migrations.upgrade(url)
+        with scratch.connect() as conn:
+            found = conn.execute(text("SELECT message_author FROM highlights ORDER BY id")).scalars()
+            assert list(found) == ["auditor-as:pm", None]
+        migrations.downgrade(url, "0016")
+        with scratch.connect() as conn:
+            columns = conn.execute(
+                text("SELECT column_name FROM information_schema.columns WHERE table_name = 'highlights'")
+            ).scalars()
+            assert "message_author" not in set(columns)

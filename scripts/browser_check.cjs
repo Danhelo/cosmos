@@ -1314,6 +1314,8 @@ async function highlightFlow(page, ids, timings, name) {
   await settle(page, "main .hl-card");
   const card = page.locator(".hl-card", { hasText: note });
   await card.waitFor({ timeout: 10000 });
+  // the quote sits under the author chip of the message it came from, as in the transcript
+  if (!(await card.locator(".hl-quote-by").count())) throw new Error("the board card does not say who wrote the quoted message");
   await noSideways(page, "the highlights board");
   // phones: the facets are in the FilterBar's "Filters" sheet (C2)
   if (!wide) await page.locator(".filter-bar-open").click();

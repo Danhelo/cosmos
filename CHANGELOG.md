@@ -105,6 +105,10 @@ v2 turns cosmos from one team's server into something any lab can install and ru
 - The server reads Inspect logs with `inspect_ai` 0.3.286 (was 0.3.263), the release the swarm fixture was
   written with, and the dev group has `inspect_swarm` 0.2.1, so `scripts/make_swarm_log.py` runs in this
   repository's environment and the weekly compat job no longer overrides the pin.
+- The highlights board shows who wrote each quoted message, as the same author chip the transcript uses.
+  Highlights in the API, the MCP tools and the JSON lines export carry `message_author` (the message's
+  `agent:<id>`, `auditor-as:<id>` or `auditor` label, or its role for plain Inspect messages); the Markdown
+  export says "message by …" and the CSV export has a `message_author` column at the end.
 - The secret scan finds a key at the start of a line in a log (right after a JSON escape such as `\n`, `\t` or
   `\uXXXX`, or a percent-encoded byte), which it missed before, and cosmos's own `cos_` tokens. Comments are
   scanned too. A refusal names a zip member whose name is the secret as "a member's name".
@@ -190,12 +194,15 @@ v2 turns cosmos from one team's server into something any lab can install and ru
 
 - Migrations `0005_projects`, `0006_ingest_adapters`, `0007_github_app`, `0008_oauth_mcp`, `0009_health`,
   `0010_feedback`, `0011_share_links`, `0012_site_secrets`, `0013_researcher_ux`, `0014_comment_ranges`,
-  `0015_job_retry_after` and `0016_agents` run on start. `0005` reads `COSMOS_ACCESS_REPO`, `COSMOS_ALLOWED_LOGINS` and `COSMOS_ADMIN_LOGINS`, so keep
+  `0015_job_retry_after`, `0016_agents` and `0017_highlight_message_author` run on start. `0005` reads `COSMOS_ACCESS_REPO`, `COSMOS_ALLOWED_LOGINS` and `COSMOS_ADMIN_LOGINS`, so keep
   them set as before when it runs.
 - Run `cosmos reindex` once after the upgrade, so existing runs get adapters, facets, panels, metrics, store
   keys and agent conversations (and the scorer facets the health flags read). Then `cosmos health --all` fills
   in run health for existing runs without re-parsing (otherwise each run is computed when it is first opened).
   The worker must be running for a change of health rules to take effect.
+- `0017_highlight_message_author` fills in the quoted message's author of existing highlights from their
+  messages. A highlight on a compacted sample shows no author chip until the sample is opened (which restores
+  its messages) or reindexed; no reindex is needed otherwise.
 - Run `cosmos rescan` once after upgrading: runs stored before were scanned by patterns that missed a key at
   the start of a line, and their blobs are never scanned again by themselves. It prints what hit per run and file
   and exits 1 if anything did; then rotate those keys and run `cosmos rescan --quarantine` to hide those runs

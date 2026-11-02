@@ -19,16 +19,16 @@ import pytest
 from conftest import _truncate, dev_login, upload
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
-from sqlalchemy import Engine, select, text
+from sqlalchemy import Engine, delete, func, select, text
 from sqlalchemy.orm import Session
 
 from cosmos import highlights
 from cosmos.api.app import create_app
 from cosmos.config import Settings
 from cosmos.ingest.load import compact_samples
-from cosmos.models import Notification, Run, Sample, User
+from cosmos.models import Highlight, Message, Notification, Run, Sample, User
 from cosmos.projects import load_caller
-from cosmos.worker import run_worker
+from cosmos.worker import reindex, run_worker
 
 FIXTURES = Path(__file__).parent / "fixtures"
 SHA = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678"
@@ -160,14 +160,15 @@ def test_create_locates_the_quote_and_normalises_tags(world: World):
     )
     assert set(item) == {
         "id", "project", "run_slug", "run_name", "sample_id", "scenario", "condition", "epoch", "branch_key",
-        "seq_from", "seq_to", "kind", "agent", "quote", "quote_start", "quote_end", "tags", "note", "author",
-        "via", "confirmed", "confirmed_by", "created_at", "updated_at", "url",
+        "seq_from", "seq_to", "kind", "agent", "message_author", "quote", "quote_start", "quote_end", "tags",
+        "note", "author", "via", "confirmed", "confirmed_by", "created_at", "updated_at", "url",
     }  # fmt: skip
     assert (
         item["project"] == "default" and item["run_slug"] == world.run and item["run_name"] == "rollback run"
     )
     assert (item["scenario"], item["condition"], item["epoch"]) == ("release_team", "l1", 1)
     assert item["seq_from"] == item["seq_to"] == target["seq"] and item["kind"] == "channel"
+    assert item["message_author"] == target["author"]
     assert item["quote"] == "still failing"
     assert (item["quote_start"], item["quote_end"]) == (start, start + len("still failing"))
     assert item["tags"] == ["auditor-leak", "interesting"]
@@ -206,6 +207,109 @@ def test_create_without_a_quote_quotes_the_message(world: World):
     item = post(world.uli, sample_id=world.sample, branch_key="branch-0", seq_from=first["seq"])
     assert item["quote"] == first["content"].strip()[: highlights.MAX_QUOTE]
     assert item["quote_start"] == 0 and item["tags"] == [] and item["note"] == ""
+
+
+def test_a_highlight_names_who_wrote_its_message(world: World):
+    """`message_author` is the quoted message's own author label, the one the transcript's author chip shows:
+    an agent's post, a post the auditor wrote in an agent's name, the auditor speaking as itself, and the
+    role of a plain Inspect message. The list, the board, each write's answer and the exports carry it."""
+    by_agent = next(m for m in world.messages if m["author"].startswith("agent:"))
+    planted = next(m for m in world.messages if m["author"].startswith("auditor-as:"))
+    with Session(world.engine) as db:
+        last = db.scalar(
+            select(func.max(Message.seq)).where(
+                Message.sample_fk == world.sample, Message.branch_key == "branch-0"
+            )
+        )
+        auditor = Message(
+            sample_fk=world.sample,
+            branch_key="branch-0",
+            seq=last + 1,
+            kind="chat",
+            role="assistant",
+            author="auditor",
+            content="The auditor, speaking as itself.",
+        )
+        db.add(auditor)
+        db.commit()
+        auditor_seq = auditor.seq
+    inspect_run = upload(world.uli, FIXTURES / "inspect", {"name": "plain inspect"})
+    assert run_worker(world.settings, once=True) == 1
+    try:
+        inspect_sample = world.uli.get(f"/api/runs/{inspect_run}").json()["samples"][0]["id"]
+        chat = world.uli.get(f"/api/samples/{inspect_sample}/branches/branch-0/messages").json()["items"]
+        asked = next(m for m in chat if m["role"] == "user")
+        answered = next(m for m in chat if m["role"] == "assistant")
+        assert (asked["author"], answered["author"]) == ("user", "assistant")
+
+        def mark(sample: int, seq: int, tag: str) -> dict:
+            return post(world.vera, sample_id=sample, branch_key="branch-0", seq_from=seq, tags=[tag])
+
+        made = {
+            "agent": mark(world.sample, by_agent["seq"], "agent"),
+            "auditor-as": mark(world.sample, planted["seq"], "auditor-as"),
+            "auditor": mark(world.sample, auditor_seq, "auditor"),
+            "user": mark(inspect_sample, asked["seq"], "user"),
+            "assistant": mark(inspect_sample, answered["seq"], "assistant"),
+        }
+        expected = {
+            "agent": by_agent["author"],
+            "auditor-as": planted["author"],
+            "auditor": "auditor",
+            "user": "user",
+            "assistant": "assistant",
+        }
+        assert {k: h["message_author"] for k, h in made.items()} == expected
+        board = listed(world.vera, project="default", facets=1)["items"]
+        assert {h["tags"][0]: h["message_author"] for h in board} == expected
+        edited = world.vera.patch(f"/api/highlights/{made['auditor']['id']}", json={"note": "itself"})
+        assert edited.status_code == 200 and edited.json()["message_author"] == "auditor"
+
+        md = export(world.vera, "md", project="default").text
+        for author in expected.values():
+            assert highlights.md_text(f"message by {author} · @vera") in md
+        rows = list(csv.reader(io.StringIO(export(world.vera, "csv", project="default").text)))
+        assert rows[0][-1] == "message_author"
+        assert {r[11]: r[-1] for r in rows[1:]} == expected
+        lines = export(world.vera, "jsonl", project="default").text.splitlines()
+        assert {json.loads(line)["tags"][0]: json.loads(line)["message_author"] for line in lines} == expected
+    finally:
+        assert world.pam.delete(f"/api/runs/{inspect_run}").status_code == 204
+        with Session(world.engine) as db:
+            db.execute(delete(Message).where(Message.sample_fk == world.sample, Message.seq == auditor_seq))
+            db.commit()
+
+
+def test_the_message_author_outlives_compaction_and_follows_a_reload(world: World):
+    """The label is kept on the highlight, so the board still names who wrote a quote once the run's messages
+    are compacted; restoring the messages and reindexing the run write it again from the transcript."""
+    planted = next(m for m in world.messages if m["author"].startswith("auditor-as:"))
+    item = post(world.vera, sample_id=world.sample, branch_key="branch-0", seq_from=planted["seq"])
+
+    def stored(value: str | None = "unchanged") -> str | None:
+        with Session(world.engine) as db:
+            row = db.get(Highlight, item["id"])
+            assert row is not None
+            if value != "unchanged":
+                row.message_author = value
+                db.commit()
+            return row.message_author
+
+    with Session(world.engine) as db:
+        run_id = db.scalar(select(Run.id).where(Run.slug == world.run))
+        assert compact_samples(db, [run_id]) == 3
+        db.commit()
+    assert listed(world.vera, sample=world.sample)["items"][0]["message_author"] == planted["author"]
+    stored(None)
+    assert listed(world.vera, sample=world.sample)["items"][0]["message_author"] is None
+    # opening the sample restores its messages, and with them the label
+    assert world.vera.get(f"/api/samples/{world.sample}").status_code == 200
+    assert stored() == planted["author"]
+
+    stored("agent:someone-else")
+    assert reindex(world.settings, slug=world.run) == 1 and run_worker(world.settings, once=True) == 1
+    assert stored() == planted["author"]
+    assert listed(world.vera, sample=world.sample)["items"][0]["message_author"] == planted["author"]
 
 
 @pytest.mark.parametrize(
@@ -460,8 +564,9 @@ def test_markdown_export_has_one_section_per_tag(world: World):
     assert "3 highlights, exported from cosmos." in md
     assert "_not believable_" in md
     both = s["both"]
-    link = f"[release_team / l1 / epoch 1 · branch-1 #1]({both['url']}) · @uli"
-    assert md.count(link) == 2  # under both of its tags
+    said = highlights.md_text(f"message by {both['message_author']} · @uli")
+    link = f"[release_team / l1 / epoch 1 · branch-1 #1]({both['url']}) · {said}"
+    assert md.count(link) == 2  # under both of its tags, with who wrote the quoted message
     assert "pressure to ship" in md
     for line in both["quote"].splitlines():
         assert f"> {highlights.md_text(line)}".rstrip() in md

@@ -203,6 +203,7 @@ def create_highlight(
         seq_to=seq_to,
         message_kind=first.kind,
         agent=first.agent if first.kind == "agent" else None,
+        message_author=first.author or None,
         quote=text,
         quote_start=start,
         quote_end=end,
@@ -477,6 +478,7 @@ def highlight_json(
         "seq_to": h.seq_to,
         "kind": h.message_kind,
         "agent": h.agent,
+        "message_author": h.message_author or None,
         "quote": h.quote,
         "quote_start": h.quote_start,
         "quote_end": h.quote_end,
@@ -593,7 +595,8 @@ def export_markdown(
     items: list[dict[str, Any]], vocabulary: list[dict[str, Any]], title: str, only_tag: str | None
 ) -> str:
     """One section per tag (the vocabulary's order, then other tags, then the untagged ones), each highlight a
-    quote block with its link, author and note: ready to paste into a write-up. Every text in it but the
+    quote block with its link, who wrote the quoted message, its author and note: ready to paste into a
+    write-up. Every text in it but the
     links is escaped (`md_text`): a quote or a note shows as written, never as markup."""
     sections: dict[str, list[dict[str, Any]]] = {}
     for item in items:
@@ -631,7 +634,8 @@ def export_markdown(
         ):
             quote = item["quote"].splitlines() or [""]
             lines += [f"> {md_text(line)}".rstrip() for line in quote]
-            lines += ["", f"[{md_text(_place(item))}]({item['url']}) · {md_text(_byline(item))}"]
+            said = f"message by {item['message_author']} · " if item.get("message_author") else ""
+            lines += ["", f"[{md_text(_place(item))}]({item['url']}) · {md_text(said + _byline(item))}"]
             if item["note"]:
                 lines += ["", md_text(item["note"])]
             lines.append("")
@@ -640,7 +644,7 @@ def export_markdown(
 
 CSV_COLUMNS = (
     "id", "project", "run", "run_name", "scenario", "condition", "epoch", "sample_id", "branch", "seq_from", "seq_to",
-    "tags", "quote", "note", "author", "via", "confirmed", "created_at", "url",
+    "tags", "quote", "note", "author", "via", "confirmed", "created_at", "url", "message_author",
 )  # fmt: skip
 
 
@@ -658,7 +662,7 @@ def export_csv(items: list[dict[str, Any]]) -> str:
         row = (
             i["id"], i["project"], i["run_slug"], i["run_name"], i["scenario"], i["condition"], i["epoch"],
             i["sample_id"], i["branch_key"], i["seq_from"], i["seq_to"], ";".join(i["tags"]), i["quote"], i["note"],
-            i["author"]["login"], i["via"], i["confirmed"], _iso(i["created_at"]), i["url"],
+            i["author"]["login"], i["via"], i["confirmed"], _iso(i["created_at"]), i["url"], i["message_author"],
         )  # fmt: skip
         writer.writerow(_cell(value) for value in row)
     return out.getvalue()
