@@ -65,6 +65,14 @@ development login, so you do not need a GitHub App.
 
 To stop, run `docker compose down` in `deploy/`. Add `-v` to delete the database and the uploaded files too.
 
+## Using cosmos
+
+Once you are signed in, **Help > Getting started** (`/guide`; on a phone, in the avatar menu) walks through
+uploading a run, finding your way, reading and triaging, commenting and @-mentions, and share links, with
+commands for your server to copy. **Connect an agent** (`/guide/agents`) does the same for MCP clients (Claude,
+ChatGPT, Codex and others) and agents in threads. `scripts/make_guide_shots.cjs` remakes the guide's
+screenshots from the mock build.
+
 ## Uploading runs
 
 `cosmos upload RUN_DIR` takes a folder written by ma-auto-evals' `experiments.run`, any folder of Inspect logs

@@ -245,10 +245,12 @@ and its messages (a side column on wide screens, a modal sheet on phones; each m
 the thread's count)), Branches (React Flow tree: node = branch with status
 colour + revisions; edge label = fork revision + reason; click → transcript; select two → diff),
 Diff (`?a=&b=` side by side, fork point marker, highlighted changed rows, the auditor's ops at the fork),
-Timeline (`?tab=timeline`, only when the log saved one: the timelines the log carries, with a picker for more
-than one; a lane per top-level span (for `auditor`, per branch, linked to its transcript), a row per nested
-span with a time bar and its ops, expanding to the auditor turn and intervention cards it references, other
-events as one-line labels, and a link to the transcript at its first revision) ·
+Timeline (`?tab=timeline`, only when the sample has a timeline: the ones the log carries and the ones the
+parser builds (`agents`, `info`), with a picker for more than one; the agents timeline as swimlanes (see
+"v2: Inspect ingest and adapters › Frontend"); otherwise a lane per top-level span (for `auditor`, per
+branch, linked to its transcript), a row per nested span with a time bar and its ops, expanding to the
+auditor turn and intervention cards it references, other events as one-line labels, and a link to the
+transcript at its first revision) ·
 `/interventions` audit table with facets (op, outcome, actor, off-seat), filters synced to URL, row → moment ·
 `/search?q=` · `/settings/tokens` · `/admin`. Author colours: agent = neutral, `auditor-as:*` = amber with
 label "auditor as <x>", `auditor` = violet. Dark/light themes. No raw HTML rendering of message content.
@@ -546,8 +548,9 @@ created project while it exists, else null), installation_id, created_at}`.
 Changed:
 
 - `GET /api/me` → `{login, name, avatar_url, role, site_role, projects:[{slug, name, role}], project_creation,
-  pending_requests, version, min_cli, feedback_updates, new_feedback}` (`version` and `min_cli` from "v2:
-  Distribution", the last two from "v2: Feedback"; one `version`, the server's). `role` is the role in
+  pending_requests, version, min_cli, feedback_updates, new_feedback, mcp, oauth_dcr}` (`version` and `min_cli`
+  from "v2: Distribution", `feedback_updates` and `new_feedback` from "v2: Feedback", `mcp` and `oauth_dcr` from
+  "v2: MCP server"; one `version`, the server's). `role` is the role in
   `?project=` (null when the caller cannot open it), else the
   highest role in any project (null without one). `pending_requests` is the number of pending requests for
   site admins, else null.
@@ -639,8 +642,8 @@ Changed:
   sooner; `/` still opens the field there with the caret in it, Esc or × closes it back to its button, and it
   also closes once focus leaves it (what was typed stays). When the row is still too short for the project
   pages they scroll sideways, faded at the end that hides one, so no part of the row ever covers another.
-  - **Help** (`?` icon): Keyboard shortcuts (the `?` overlay, through `openShortcutHelp()` in
-    `components/Shortcuts.tsx`), Send feedback (the feedback dialog), My feedback, Docs (the repository's
+  - **Help** (`?` icon): Getting started (the guide, `/guide`), Keyboard shortcuts (the `?` overlay, through
+    `openShortcutHelp()` in `components/Shortcuts.tsx`), Send feedback (the feedback dialog), My feedback, Docs (the repository's
     README) and `llms.txt`, with the server's version at the foot. A dialog opened from Help gives focus back
     to Help when it closes.
   - **Avatar menu**: the person's name and login (and "site admin"), then one menu: Settings (the account
@@ -654,7 +657,7 @@ Changed:
     1 new feedback report", the same words as the Overview's callout); the footer links to the notification
     settings.
   - **Phones** (up to 720px): one 48px row (the mark, the switcher, a search button, the bell and the avatar;
-    no Help: Send feedback, Docs and the version are in the avatar menu there); the search opens over the
+    no Help: Getting started, Send feedback, Docs and the version are in the avatar menu there); the search opens over the
     row and Esc or × closes it back to its button. In a project's scope a 40px strip below lists the
     project's pages and scrolls sideways, with the open page kept in view. Under `(hover: none)` the row's
     buttons are 40px.
@@ -690,6 +693,35 @@ Changed:
     revoking an agent token and deleting the project ask first; after a removal focus goes to the section's
     heading. On Agents a disabled agent's card is a grey card whose text and controls keep full contrast; its
     open Manage panel is on an enabled card's colour, so its fields keep their 3:1 edges.
+  - **Guide** `/guide` (a section nav; a select on phones; anyone signed in): **Getting started** (`/guide`) and
+    **Connect an agent** (`/guide/agents`); an unknown `/guide/...` is the shell's not-found page. Getting
+    started has six numbered steps, each with commands (copy buttons; this server's origin and the project in
+    view or opened last, else the placeholder `PROJECT`; placeholders are capital words, never `<...>`) and
+    screenshots: upload a run (`cosmos login`, the ma-auto-evals mock run, `cosmos upload` with `--dry-run`,
+    `cosmos doctor`, an API token, the upload action's step for CI), find your way (the switcher, the runs list,
+    the run grid, and a table of the sample page's tabs with when each shows), read and triage (the `?`
+    overlay, the filters, the triage queue, Compare runs and two transcripts), highlight, comment and @-mention
+    (the inbox, the bell, the notification settings), share a link (a sample, a range, a run), and a link to
+    the second page. Connect an agent: the MCP URL (`window.location.origin` + `/mcp`, with Copy), the OAuth
+    sign-in, the steps for Claude, ChatGPT, Codex and any other MCP client (Connect an app has the rest), an API
+    token as a bearer header instead, the tools by group (the registry's; `tests/test_guide.py` keeps the lists
+    the same), then agents in threads: the Agents page, its runners, hosted agents, `cosmos agent run` with each
+    preset and its options, external runners, and the @-mention. The page waits for `GET /api/me` before it
+    shows either section. With `me.mcp` false it says MCP is off (`COSMOS_MCP=false`) and shows no URL, no app
+    steps and no tools, and in agents in threads it says the bridge then starts only `--exec` commands (the
+    other presets need MCP; hosted agents work), lists only the `--exec` command and names only the REST inbox
+    for external agents; with `me.oauth_dcr` false it says apps cannot register themselves
+    (`COSMOS_OAUTH_DCR=false`). The screenshots are `web/public/guide/<name>-<light|dark>.webp` (same-origin,
+    with alt text), made from the mock build by `scripts/make_guide_shots.cjs` (under 800 KB together;
+    `web/src/lib/guide-shots.json` holds their sizes), shown at most at their own size (a narrow crop is never
+    enlarged to the column); both are in the page and the tokens `--show-light` and `--show-dark` show the one
+    of the theme on screen, so a theme switch loads nothing. Every copy button names what it copies for screen
+    readers (the command, or the snippet's file). The welcome page of a member in no project links to Getting
+    started.
+  - **Welcome callout**: "New to cosmos?" above the runs list and the projects' cards, with Getting started and
+    Dismiss (×), until it is dismissed or the guide is opened from it (localStorage `cosmos.guideDismissed`,
+    read and written in try/catch; without storage it shows on every load). Dismiss gives focus to the page's
+    content.
   - A section's heading is 16/600 on every settings, account and site admin page, a kit Panel's title
     included. On phones the shells' pages have no crumbs (the section select and the switcher or strip say
     where they are).
@@ -721,7 +753,8 @@ Changed:
   a PR), then "cosmos": `Members · Settings · default · cosmos`, `<run> · <project> · cosmos`, `Compare runs ·
   <run> · <project> · cosmos`, `Search: <q> · <project> · cosmos`, `Runs · <project> · cosmos`, `API tokens ·
   Settings · cosmos`, `Connect an app · Connected apps · Settings · cosmos`, `Users · Site admin · cosmos`,
-  `Feedback #<id> · Site admin · cosmos`, and `GitHub App · Site admin · cosmos` for a site admin (`GitHub App
+  `Feedback #<id> · Site admin · cosmos`, `Getting started · Guide · cosmos`, `Connect an agent · Guide ·
+  cosmos`, and `GitHub App · Site admin · cosmos` for a site admin (`GitHub App
   · cosmos` for others). The reading pages follow the same format: `<scenario> / <condition> / epoch <n> ·
   <run> · <project> · cosmos` on a sample (a shared page names the run only when the link shares it), and
   `<sample A> vs <sample B> · <project> · cosmos` on `/compare` (`Compare transcripts · cosmos` until two
@@ -761,7 +794,8 @@ Changed:
   without the flag the mock server is claimed and `/setup` sends its site admin to `/admin/server`.
   `?mock_me=newcomer` signs the mock in as someone in no project (the welcome page), and
   `/setup?github_app=created` (and Site admin › Server's "Create the App on GitHub") registers the mock's App,
-  so the GitHub step shows its done state.
+  so the GitHub step shows its done state. `?mock_mcp=off` answers `/api/me` with MCP off and
+  `?mock_mcp=no-dcr` with dynamic client registration off (the guide's and Connect an app's notices).
 
 Projects change no parsing, so they need no `cosmos reindex` (the Inspect ingest below does). At deploy time:
 the migration reads `COSMOS_ACCESS_REPO`, `COSMOS_ALLOWED_LOGINS` and `COSMOS_ADMIN_LOGINS`, so they must be set
@@ -791,7 +825,8 @@ behaviour.
   else the start of its JSON), never a warning. Unknown records from a known source (`orbit_audit`,
   `inspect_swarm`) are warnings. Info events from sources no adapter that read the sample reads (an Orbit
   sample's `orbit.communication`, orbit_audit's and inspect_swarm's records are read; a missing `source` is
-  not) that no kept timeline holds go to one more timeline, `info` (`info-2`, ... when a saved timeline has
+  not), that no adapter consumed (`SampleContext.consumed`: the agents timeline's records) and that no kept
+  timeline holds go to one more timeline, `info` (`info-2`, ... when a saved timeline has
   that name): a span of those events in the order they were logged. Without it a plain Inspect log, which
   saves no timeline, would show them nowhere, since Inspect's `default` timeline is left out.
 - **Run layouts** (`ParsedRun.layout`): `mae` (`<scenario>/<condition>/*.eval`, or any run with results
@@ -837,6 +872,42 @@ behaviour.
 - **orbit / orbit_audit**: as before; Orbit's output agent is `is_answer`, Orbit adds the `orbit.roster`
   panel (`{output_agent, agents, channels}`), orbit_audit the metrics `orbit_audit.interventions_applied`,
   `.interventions_rejected` and `.branches`.
+- **Agents timeline** (`orbit` adapter version 2, `adapters/orbit_schedule.py`, whose docstring lists the
+  record shapes): an Orbit sample with schedule records gets a timeline `agents` built from Orbit's info
+  events `orbit_schedule` (`schema_version` 1; kinds `step_started`, `activation_started`,
+  `activation_finished`, `step_finished` and the plan amendments `remaining_agents_replaced` and
+  `pending_steps_replaced`), `orbit_agent_started` and the orchestrator's `Turn N: ...`, `Starting experiment:
+  ...` and `Experiment complete: ...` lines. Its root (`span_type` null) holds:
+  - a span per agent (`span_type` `orbit.agent`, `id` `agent:<name>`, `name` the agent), in roster order,
+    then any other agent the records name;
+  - in each, a span per activation (`span_type` `orbit.activation`, `name` the step id, `start`, `end` (null
+    while it never finished)) with `activation`, `agent`, `step`, `step_execution`, `cycle`, `turn` (from
+    `orbit_agent_started`), `status` (`completed`, `skipped`, `failed`, `cancelled`, or null when it never
+    finished), `reason`, `branch` (null without orbit_audit), `revision` (the first orbit_audit revision
+    recorded on its branch while it ran, else the last before it) and `plan_revision` (the schedule's own);
+  - in an activation, the posts its agent sent while it ran (`record` `orbit.post`: `branch`, `agent`,
+    `message_id`, `channel`, `recipients`, `text`, up to 2,000 characters with `truncated` when cut, from the
+    `CommunicationState:messages` store key or the branch records); a post sent outside any activation sits
+    on its sender's lane;
+  - after the lanes, sample-level markers as events: `orbit.turn` (`turn`, `count`, `complete`; Orbit logs
+    it as the turn finishes, so it marks the turn's end),
+    `orbit.start` (`summary`), `orbit.complete` (`turns`, `seconds`, `halt_reason`), `orbit.step` for a step
+    that did not complete (`status`, `step`, `step_execution`) and `orbit.plan` for an amendment (`kind`,
+    `actor`, `reason`, `plan_revision`), each with its `branch`.
+
+  Under orbit_audit a rollback's child runs the schedule again, so every branch has its own activations, told
+  apart by `branch` (node ids are `<branch>/<activation>`). The records the timeline shows are consumed and
+  leave the `info` timeline; a record it cannot read (another `schema_version`, an unknown or non-string
+  kind, a missing id or agent, a field of the wrong type, a finish without a start) stays in `info` and is
+  counted in one warning per problem (`orbit_schedule: N record(s) of unknown kind 'x'; left in the info
+  timeline`); none of them fails the `orbit` adapter. An `orbit_agent_started` is consumed only when it
+  gives a running scheduled activation its turn; a nested (agent-as-tool) or unscheduled invocation stays in
+  `info`, without a warning. A sample without an activation gets no agents timeline and consumes nothing.
+  The 20,000 node cap applies, cutting breadth first (every lane and marker first, then the activations
+  taken from the lanes in turn, then their posts), and only the records of the nodes kept are consumed, so
+  the cut ones stay in `info`. Timelines come in the
+  order: the log's own (`auditor`), then `agents`, then `info`, with `-2`, `-3`, ... when a name is taken.
+  Runs parsed before this have no agents timeline until `cosmos reindex`.
 - **inspect_swarm** (format `version` 1, checked against `inspect_swarm` 0.2.1 on `inspect_ai` 0.3.286; the
   shapes are documented at the top of `adapters/inspect_swarm.py`):
   - members, in roster order, from the store records `inspect_swarm:result` (`members[{name, role, state,
@@ -928,6 +999,23 @@ behaviour.
   run of model calls, tool calls and swarm events, ordered by when each began, with span markers and state
   changes left out. The `info` timeline reads the same way, one row per event (`info · <source> ·
   <summary>`), its header counting events.
+- Timeline tab, the agents timeline (`AgentLanes.tsx`): the picker opens on `auditor` for an audited sample
+  and on `agents` for a plain Orbit sample (`info` last). A summary line counts agents, activations, posts and
+  turns; a list of marks names the start, the end (turns, seconds, halt reason), a step that did not complete
+  and a plan amendment. Above 720px a swimlane chart: one row per agent (its hue dot and name, its activation
+  count), bars on one time axis with a tick where each turn ended and a flag where a step did not complete; a bar takes the
+  agent's hue when it completed and its status's fill and glyph otherwise (failed octagon-x, cancelled ×,
+  unfinished clock, skipped circle-dot, running to the end of the axis while unfinished); a dot at the top of
+  the lane per post. Bars and dots are buttons (`aria-pressed`, a label with agent, step, status, time and
+  posts), each at least 24px to point at (32px on touch screens) however small it is drawn. The chart is one
+  tab stop (a roving tabindex): the arrow keys move along a lane in time order (each activation's posts
+  right after its bar) and Up and Down to the nearest stop in time on the next lane, Home and End to a
+  lane's ends; picking one shows its facts, "Open in transcript at rN" and its posts as text below the chart
+  in a live region, the next tab stop. A Lanes / List switch shows the same as a list, and opens on List on
+  touch screens (`(hover: none)`); at 720px and below only the list shows: a
+  section per agent, a row per activation that opens to the same facts and posts. An audited sample has a
+  branch select (each branch's activations on its own axis), opening on the adopted branch. A run parsed
+  before the agents timeline existed says so in the tab's empty state (it needs a reindex).
 - Run page and runs list: adapter badges; the samples grid is "Task × Model" for `inspect` and `single` runs
   ("Scenario × Condition" for `mae`), both grouping by the samples' `scenario` and `condition`, unless the
   project sets `settings.grid = {rows, cols}`: two different keys of `scenario`, `condition`, `task` (the
@@ -947,8 +1035,14 @@ behaviour.
   limit). `scripts/make_swarm_log.py` writes it in this repository's environment: `inspect_ai` is pinned at
   0.3.286 and `inspect_swarm` 0.2.1 is in the dev group only (cosmos never imports it; see the fixture's
   README).
+- `tests/fixtures/schedule`: real `experiments.run --mock` output from ma-auto-evals (`release_pressure`,
+  `baseline` and `l1`, one epoch), whose logs carry Orbit's schedule records; its README gives the command
+  and the ma-auto-evals commit. `tests/test_orbit_schedule.py` reads the agents timeline from it and from
+  `rollback`.
 - `scripts/smoke_stack.py` uploads all four fixtures (mockrun, rollback, inspect, swarm) into the first
-  project and checks the shapes above; `scripts/browser_check.cjs` opens a swarm sample, switches agents and reads a store value.
+  project and checks the shapes above (the rollback samples' agents timeline included);
+  `scripts/browser_check.cjs` opens a swarm sample, switches agents and reads a store value, and
+  `browser_checks/reading.cjs` reads the rollback plain sample's agents timeline at each size and theme.
 - `.github/workflows/compat.yml` (weekly and manual) installs the latest `inspect_ai` and `inspect_swarm`,
   writes a fresh swarm log and parses it with the committed fixtures (`scripts/compat_check.py`), failing when
   a format changed.
@@ -959,6 +1053,9 @@ Existing runs get adapters, facets, panels, metrics, store keys and agent conver
 `cosmos reindex`; until then their samples have the defaults and the UI treats them as before. The reindex
 also reads the samples of an eval that binds a model role to several models, which v1 (and wave 1 before
 this was fixed) dropped with a warning each.
+
+The agents timeline (`orbit` adapter version 2) also needs `cosmos reindex`: until then an Orbit sample keeps
+the timelines it was parsed with, and the schedule records stay in its `info` timeline.
 
 ## v2: MCP server
 
@@ -1133,7 +1230,10 @@ b?)`, each a short instruction naming the tool calls to start with.
   `codex mcp login cosmos` and the `bearer_token_env_var` variant, Cursor's `mcp.json` (OAuth and a bearer
   header), VS Code's `.vscode/mcp.json` (with a token prompt variant), Gemini CLI's `settings.json` with `/mcp
   auth`, and a curl call to the REST API (**Connect an app**). Linked from Connected apps, in the account
-  settings shell.
+  settings shell. Above the URL it says so when MCP is off or apps may not register themselves (`mcp` and
+  `oauth_dcr` in `GET /api/me`: `COSMOS_MCP`, and `COSMOS_OAUTH_DCR` while MCP is on); with MCP off it shows
+  neither the URL nor the clients' steps, and until `/api/me` answers it shows a placeholder in their place. The
+  guide's Connect an agent page (`/guide/agents`, "v2: Projects › Frontend routes") says the same.
 - `/settings/connected-apps`: the user's grants (app, where it sends you back, scopes, connected, last used) with
   Revoke…, which asks first. On phones the redirect hosts, the connected date and the last use move under the app's name.
 - `/oauth/consent?request=`: the consent page, in the focused shell (its card names who is signed in; the kit's
@@ -2598,7 +2698,8 @@ Compare runs `Compare runs · <run> · <project>`, a sample `<scenario> / <condi
 `<section> · Settings` (`Notifications` for `/settings`; `Connect an app · Connected apps · Settings`), site
 admin `<section> · Site admin` (`Overview`, `Users`, `Projects & requests`, `Feedback`, `Feedback #<id>`,
 `Server`), `GitHub App · Site admin` for a site admin (`GitHub App` for others), `Allow an app`
-(`/oauth/consent`), `Set up cosmos` (`/setup`), and on `/projects/new` `New project` for a site admin, else
+(`/oauth/consent`), `Set up cosmos` (`/setup`), `Getting started · Guide` and `Connect an agent · Guide` (the
+guide), and on `/projects/new` `New project` for a site admin, else
 `Create a project` when `COSMOS_PROJECT_CREATION=open`, else `Request a project`. A share link's pages
 (`/s/<token>/...`) are "cosmos run" for everyone, signed in or not. The web app sets the same titles once it
 has loaded. `index.html` itself is never served as a file.

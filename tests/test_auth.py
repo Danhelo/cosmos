@@ -8,6 +8,7 @@ from urllib.parse import parse_qs, urlparse
 import httpx
 import pytest
 import respx
+from conftest import dev_login
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 
@@ -100,6 +101,8 @@ def test_callback_with_repo_access_creates_session(repo_client: TestClient, db, 
         "min_cli": MIN_CLI_VERSION,
         "feedback_updates": 0,
         "new_feedback": None,
+        "mcp": True,
+        "oauth_dcr": True,
     }
     user = db.scalar(select(User).where(User.login == "octo"))
     assert user.gh_token_enc and "gho_secret_token" not in user.gh_token_enc
@@ -413,6 +416,33 @@ def test_spa_served_with_fallback(make_app, settings: Settings, tmp_path):
         assert client.get("/auth/nope").status_code == 404
         assert client.get("/api/me").status_code == 401
         assert client.get("/healthz").json()["ok"] is True
+
+
+@pytest.mark.parametrize(
+    ("update", "flags"),
+    [({}, (True, True)), ({"oauth_dcr": False}, (True, False)), ({"mcp": False}, (False, False))],
+)
+def test_me_says_whether_mcp_and_registration_are_on(make_app, settings: Settings, update, flags):
+    """The connect guides read these: with MCP off nothing registers, whatever COSMOS_OAUTH_DCR says."""
+    with TestClient(make_app(settings.model_copy(update=update))) as client:
+        dev_login(client, "vera", "viewer")
+        me = client.get("/api/me").json()
+        assert (me["mcp"], me["oauth_dcr"]) == flags
+
+
+def test_guide_screenshots_are_images_and_its_routes_the_app(make_app, settings: Settings, tmp_path):
+    """`/guide` and `/guide/agents` are pages of the app although `guide/` holds its screenshots, which are
+    served as WebP (under nosniff a wrong type would not show)."""
+    dist = tmp_path / "dist"
+    (dist / "guide").mkdir(parents=True)
+    (dist / "index.html").write_text("<html>cosmos</html>")
+    (dist / "guide" / "runs-light.webp").write_bytes(b"RIFF\x00\x00\x00\x00WEBPVP8 ")
+    with TestClient(make_app(settings.model_copy(update={"web_dist": dist}))) as client:
+        for path in ("/guide", "/guide/", "/guide/agents"):
+            assert client.get(path).text == "<html>cosmos</html>", path
+        shot = client.get("/guide/runs-light.webp")
+        assert shot.status_code == 200 and shot.headers["content-type"] == "image/webp"
+        assert shot.headers["x-content-type-options"] == "nosniff"
 
 
 def test_spa_index_has_no_inline_scripts():

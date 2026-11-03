@@ -235,4 +235,309 @@
     gap: var(--s-6);
   }
 }
+
+/* Orbit's agents timeline (AgentLanes.tsx): a lane per agent on one time axis, a bar per activation in the
+   agent's hue, a dot per post, the turns as ticks above; what a bar or dot holds opens below the chart */
+.agent-lanes {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-12);
+  min-width: 0;
+}
+.lanes-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-8) var(--s-12);
+}
+.lanes-summary {
+  overflow-wrap: anywhere;
+}
+.lanes-marks {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-4) var(--s-16);
+  color: var(--fg-2);
+}
+/* one line of text that wraps as text: the offset whole, a long code broken only when it must be */
+.lanes-marks li {
+  display: block;
+  overflow-wrap: break-word;
+}
+.lanes-marks li > .num {
+  white-space: nowrap;
+}
+.lanes-marks li > svg {
+  vertical-align: -2px;
+  margin-right: var(--s-4);
+}
+.lanes-marks .mono {
+  font-size: var(--text-12);
+}
+.lanes-mark-problem {
+  color: var(--danger-fg);
+}
+.lanes-chart {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-4);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-10);
+  padding: var(--s-8) var(--s-12);
+  min-width: 0;
+}
+.lanes-axis,
+.lanes-row,
+.lanes-foot {
+  display: grid;
+  grid-template-columns: minmax(80px, 160px) minmax(0, 1fr);
+  align-items: center;
+  gap: 0 var(--s-12);
+}
+.lanes-axis-track {
+  position: relative;
+  height: 22px;
+  border-bottom: 1px solid var(--border-strong);
+}
+/* a turn: a tick on the axis, every nth one numbered */
+.lanes-tick {
+  position: absolute;
+  bottom: 0;
+  width: 1px;
+  height: 6px;
+  background: var(--border-strong);
+}
+.lanes-tick-label {
+  position: absolute;
+  bottom: 6px;
+  transform: translateX(-50%);
+  color: var(--fg-muted);
+  font-size: var(--text-11);
+  line-height: var(--lh-11);
+}
+/* a step that did not complete, on the axis */
+.lanes-flag {
+  position: absolute;
+  top: 0;
+  display: inline-flex;
+  transform: translateX(-7px);
+  color: var(--danger-fg);
+}
+.lanes-who {
+  display: flex;
+  align-items: center;
+  gap: var(--s-4);
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.lanes-who .mono {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: var(--text-12);
+}
+/*
+ * A lane is two rows of targets, each --lanes-hit tall: the post dots on top, the bars under them. The dots and
+ * bars are drawn small, and an ::after around each makes it at least --lanes-hit square to point at (24px, the
+ * WCAG target size; 32px, the kit's touch floor, on touch screens).
+ */
+.lanes-chart {
+  --lanes-hit: 24px;
+}
+@media (hover: none) {
+  .lanes-chart {
+    --lanes-hit: 32px;
+  }
+}
+.lanes-track {
+  position: relative;
+  height: calc(var(--lanes-hit) * 2 - 4px);
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  background: var(--surface-2);
+  border-radius: var(--r-4);
+}
+.lanes-idle {
+  position: absolute;
+  left: var(--s-8);
+  top: 50%;
+  transform: translateY(-50%);
+}
+/* an activation: from its start to its end on the axis, at least wide enough to point at */
+.lanes-slot {
+  position: absolute;
+  top: calc(var(--lanes-hit) * 1.5 - 12px);
+  height: 16px;
+}
+.lanes-bar {
+  position: relative;
+  display: grid;
+  place-items: center;
+  height: 100%;
+  min-width: 6px;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-3);
+  background: var(--agent-dot, var(--fg-muted));
+  color: var(--surface);
+  cursor: pointer;
+}
+.lanes-bar::after {
+  content: "";
+  position: absolute;
+  top: calc((16px - var(--lanes-hit)) / 2);
+  bottom: calc((16px - var(--lanes-hit)) / 2);
+  left: 50%;
+  width: max(100%, var(--lanes-hit));
+  transform: translateX(-50%);
+}
+.lanes-bar:hover,
+.lanes-bar[aria-pressed="true"] {
+  outline: 2px solid var(--fg);
+  outline-offset: 1px;
+}
+.lanes-bar:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+/* how it ended, when not completed: the status's solid fill and its glyph (failed ×, cancelled, unfinished) */
+.lanes-bar-failed,
+.lanes-bar-cancelled,
+.lanes-bar-unfinished {
+  min-width: 18px;
+}
+.lanes-bar-failed {
+  background: var(--timeline-failed);
+  color: var(--timeline-on-failed);
+}
+.lanes-bar-cancelled,
+.lanes-bar-unfinished {
+  background: var(--notice-solid);
+  color: var(--notice-on-solid);
+}
+.lanes-bar-skipped {
+  min-width: 18px;
+  background: var(--surface-3);
+  color: var(--fg-muted);
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+}
+.lanes-bar-other {
+  background: var(--fg-muted);
+}
+/* a post: a dot at the top of the lane, at the time it was sent */
+.lanes-post-slot {
+  position: absolute;
+  top: calc(var(--lanes-hit) / 2 - 9px);
+  width: 0;
+}
+.lanes-post {
+  position: absolute;
+  left: -5px;
+  width: 10px;
+  height: 10px;
+  padding: 0;
+  border: 1px solid var(--surface);
+  border-radius: 50%;
+  background: var(--timeline-channel);
+  cursor: pointer;
+}
+/* the dot's 8px inside its border, grown to --lanes-hit square */
+.lanes-post::after {
+  content: "";
+  position: absolute;
+  inset: calc((8px - var(--lanes-hit)) / 2);
+  border-radius: 50%;
+}
+.lanes-post:hover,
+.lanes-post[aria-pressed="true"] {
+  background: var(--fg);
+}
+.lanes-post:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+.lanes-foot > span:last-child {
+  text-align: right;
+}
+.lanes-foot {
+  grid-template-columns: minmax(80px, 160px) minmax(0, 1fr) auto;
+}
+.lanes-picked {
+  min-width: 0;
+}
+.lanes-detail {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-8);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-10);
+  padding: var(--s-12);
+  min-width: 0;
+}
+.timeline-body > .lanes-detail {
+  padding: var(--s-8) var(--s-12);
+}
+.lanes-detail-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-4) var(--s-8);
+}
+.lanes-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-4) var(--s-16);
+  margin: 0;
+}
+.lanes-facts div {
+  display: flex;
+  gap: var(--s-4);
+  min-width: 0;
+}
+.lanes-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.lanes-posts {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-6);
+}
+.lanes-post-card {
+  border-left: 2px solid var(--timeline-channel);
+  padding: var(--s-2) 0 var(--s-2) var(--s-8);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.lanes-post-card .mono {
+  font-size: var(--text-12);
+}
+.lanes-post-text {
+  margin: var(--s-2) 0 0;
+  white-space: pre-wrap;
+  color: var(--fg);
+}
+.lanes-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-12);
+}
+.lanes-list .timeline-toggle {
+  grid-template-columns: 14px minmax(0, 1fr) auto;
+}
+@media (max-width: 720px) {
+  .lanes-chart {
+    display: none;
+  }
+}
 }

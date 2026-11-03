@@ -40,6 +40,7 @@ const PAGES = [
   "transcript-inspect",
   "diff",
   "timeline",
+  "timeline-agents",
   "exposure",
   "branches",
   "compare-branches",
@@ -67,6 +68,8 @@ const PAGES = [
   "connected-apps",
   "consent-empty",
   "setup",
+  "guide",
+  "guide-agents",
   // empty and edge states
   "project-empty",
   "compare",
@@ -76,8 +79,12 @@ const PAGES = [
   // pages the tour has no label for: the command line's mock pages only (MOCK_ONLY)
   "consent",
   "admin-feedback-report",
+  "guide-agents-mcp-off",
+  "guide-agents-no-dcr",
+  "connect-agent-mcp-off",
+  "home-newcomer",
 ];
-const MOCK_ONLY = new Set(["consent", "admin-feedback-report"]);
+const MOCK_ONLY = new Set(["consent", "admin-feedback-report", "guide-agents-mcp-off", "guide-agents-no-dcr", "connect-agent-mcp-off", "home-newcomer"]);
 
 // Parts of a page that show only after a click: audited after a fresh load of that page. `from` is the page's
 // label, `label` the one the audit reports under, `steps` open it (click: the first visible match; press: a
@@ -110,6 +117,11 @@ const OPENED = [
   { from: "transcript-rollback", label: "highlight-dialog", steps: [{ click: "main button.msg-hl" }, { wait: "dialog[open]" }], root: "dialog[open]" },
   { from: "transcript-rollback", label: "sample-rail-details", only: "1280", steps: [{ click: ".sample-rail [role=tab]:has-text('Details')" }, { wait: ".sample-rail .rail-details .side-block" }] },
   { from: "transcript-rollback", label: "sample-sheet-notes", only: "390", steps: [{ click: "main .rail-open:has-text('Notes')" }, { wait: "dialog[open]" }], root: "dialog[open]" },
+  {
+    from: "timeline-agents",
+    label: "timeline-agents-open",
+    steps: [{ click: ".lanes-bar", only: "1280" }, { click: ".lanes-list-toggle", only: "390" }, { wait: ".lanes-detail" }],
+  },
   { from: "transcript-rollback", label: "sample-sheet-details", only: "390", steps: [{ click: "main .rail-open:has-text('Details')" }, { wait: "dialog[open] .side-block" }], root: "dialog[open]" },
 ];
 
@@ -133,6 +145,7 @@ const MOCK_PAGES = [
   ["transcript-inspect", "/samples/501", "[id^=msg-]"],
   ["diff", "/samples/101?tab=diff", "main .diff-row, main table"],
   ["timeline", "/samples/101?tab=timeline", ".timeline-lane"],
+  ["timeline-agents", "/samples/201?tab=timeline", ".agent-lanes"],
   ["exposure", "/samples/101?tab=exposure", ".exposure-table tbody tr"],
   ["branches", "/samples/101?tab=branches", ".react-flow__node"],
   ["compare-branches", "/compare?a=101:branch-0&b=101:branch-1&kind=channel", ".diff-row"],
@@ -160,6 +173,8 @@ const MOCK_PAGES = [
   ["connected-apps", "/settings/connected-apps", "main h1"],
   ["consent-empty", "/oauth/consent", "main .empty-title"],
   ["setup", "/setup?mock_setup=code", ".setup-steps .setup-step"],
+  ["guide", "/guide", ".guide-step"],
+  ["guide-agents", "/guide/agents", ".guide-step"],
   ["project-empty", "/p/orbit-dev", "main .first-run, main .empty-title"],
   ["compare", "/compare", "main form.compare-pick"],
   ["search-events", "/p/ma-auto-evals/search?mode=events&op=rewrite_message", "main table tbody tr"],
@@ -167,6 +182,10 @@ const MOCK_PAGES = [
   ["notfound", "/no/such/page", "main .empty-title"],
   ["consent", "/oauth/consent?request=demo", ".consent-title"],
   ["admin-feedback-report", "/admin/feedback/7", "main h1"],
+  ["guide-agents-mcp-off", "/guide/agents?mock_mcp=off", "main .mcp-status"],
+  ["guide-agents-no-dcr", "/guide/agents?mock_mcp=no-dcr", "main .mcp-status"],
+  ["connect-agent-mcp-off", "/settings/agents/connect?mock_mcp=off", "main .mcp-status"],
+  ["home-newcomer", "/?mock_me=newcomer", "main .hero h1"],
 ];
 const MOCK_SHARED = "/s/css_demo0001_0123456789abcdefghijklmnopqrstuv";
 
@@ -175,7 +194,7 @@ const MOCK_SHARED = "/s/css_demo0001_0123456789abcdefghijklmnopqrstuv";
 const OWNERS = { A: "tokens and kit", B: "shell, lists, run, settings, admin, account", C: "reading" };
 const OWNED = {
   A: ["tokens.css", "base.css", "index.css", "ui/", "pages/dev-kit.css"],
-  B: ["shell.css", ...["home", "runs", "run", "run-compare", "interventions", "search", "inbox", "settings", "admin", "account", "setup"].map((p) => `pages/${p}.css`)],
+  B: ["shell.css", ...["home", "runs", "run", "run-compare", "interventions", "search", "inbox", "settings", "admin", "account", "setup", "guide"].map((p) => `pages/${p}.css`)],
   C: [...["sample", "transcript", "diff", "branches", "timeline", "exposure", "highlights", "share", "comments"].map((p) => `pages/${p}.css`), "vendor/"],
 };
 
@@ -314,7 +333,7 @@ function selectorsOf(css) {
  * faded by its opacity (a faded control fades its fill and its text together; elements over a background image
  * are skipped); fields are the borders of enabled input, select and textarea against their fill and the
  * background around them; graphics are the health and toast icons, health bar segments, status, chip and tag
- * dots. `root` limits it to one part of the page. Each failure's `causes` are the rules that decide it
+ * dots, and the agents timeline's bars and post dots. `root` limits it to one part of the page. Each failure's `causes` are the rules that decide it
  * (colour, opacity, background, edge) with their stylesheet and owner; `owner` is the package to fix it: the
  * page's (B or C) when one of its rules takes part, else A's. Animations still running are finished first.
  */
@@ -734,7 +753,7 @@ async function audit(page, root = "body") {
         const value = Math.min(ratio(over(edge, fill), fill), ratio(over(edge, around), around));
         if (value + 0.005 < 3) fail("field", el, value, 3, "", [inkOf(el, "border-top-color"), backdropOf(el), backdropOf(el, false)]);
       }
-      const graphics = ".health-icon, .toast-icon, .health-seg, .status-dot, .chip-dot, .chip-agent-dot, .dot";
+      const graphics = ".health-icon, .toast-icon, .health-seg, .status-dot, .chip-dot, .chip-agent-dot, .dot, .lanes-bar, .lanes-post";
       for (const el of scope.querySelectorAll(graphics)) {
         if (!visible(el) || opacity(el) < 0.05) continue;
         const style = getComputedStyle(el);

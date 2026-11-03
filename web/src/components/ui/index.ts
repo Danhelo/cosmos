@@ -14,7 +14,7 @@ export { FilterChip, type FilterChipProps } from "./FilterChip";
 export { DisclosureIcon, Icon, ICON_NAMES, type IconName, type IconProps } from "./Icon";
 export { IdentityChip, type AuthorTone, type IdentityChipProps } from "./IdentityChip";
 export { IconToggle, Kbd } from "./Kbd";
-export { COLUMNS_QUERY, PHONE_QUERY, useMediaQuery, usePhone } from "./media";
+export { COLUMNS_QUERY, PHONE_QUERY, TOUCH_QUERY, useMediaQuery, usePhone, useTouch } from "./media";
 export { Menu, OverflowMenu, type MenuEntry, type MenuItem, type MenuRadios } from "./Menu";
 export { Crumbs, PageHeader, type Crumb } from "./PageHeader";
 export { Card, Panel, type PanelProps } from "./Panel";

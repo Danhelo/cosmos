@@ -44,6 +44,10 @@ export interface Me {
   feedback_updates?: number;
   /** Feedback reports still `new` (site admins only, else null). */
   new_feedback?: number | null;
+  /** The server offers its MCP endpoint (COSMOS_MCP), and apps may register themselves there (COSMOS_OAUTH_DCR;
+   * false whenever `mcp` is). Older servers send neither: treat a missing value as on. */
+  mcp?: boolean;
+  oauth_dcr?: boolean;
 }
 
 /** Where sign-in's GitHub App (or OAuth app) comes from: environment variables, or the setup's manifest flow. */
@@ -581,8 +585,9 @@ export interface SampleDetail extends Omit<SampleSummary, "branches"> {
   /** The agent whose seat the auditor holds, when known. */
   seat?: string | null;
   /**
-   * Inspect timelines saved on the sample (ma-auto-evals registers `auditor`), then `info` when info events
-   * from sources no adapter reads are in none of them; fetched with `api.timelines`.
+   * Inspect timelines saved on the sample (ma-auto-evals registers `auditor`), then those the adapters build
+   * (Orbit's `agents`), then `info` when info events from sources no adapter reads are in none of them;
+   * fetched with `api.timelines`.
    */
   timelines?: TimelineInfo[];
   panels?: Panel[];
@@ -625,6 +630,32 @@ export interface TimelineEventNode {
   source?: string | null;
   summary?: string;
   member?: string | null;
+  /**
+   * Orbit's `agents` timeline (`record` `orbit.post`, `orbit.turn`, `orbit.start`, `orbit.complete`,
+   * `orbit.step`, `orbit.plan`): a channel post's `agent` (its sender), `message_id`, `channel`,
+   * `recipients` and `text` (cut at 2,000 characters, then `truncated`); a turn line's `turn`, `count` (agents
+   * that ran) and `complete`; the end's `turns`, `seconds` and `halt_reason`; a step that did not complete its
+   * `status`, `step` and `step_execution`; a plan amendment's `kind`, `actor`, `reason` and `plan_revision`.
+   */
+  agent?: string | null;
+  message_id?: string;
+  channel?: string | null;
+  recipients?: string[];
+  text?: string;
+  truncated?: boolean;
+  turn?: number;
+  count?: number;
+  complete?: boolean;
+  turns?: number;
+  seconds?: number;
+  halt_reason?: string;
+  kind?: string;
+  actor?: string | null;
+  reason?: string | null;
+  status?: string | null;
+  step?: string | null;
+  step_execution?: string;
+  plan_revision?: number | null;
 }
 
 export interface TimelineSpanNode {
@@ -636,6 +667,24 @@ export interface TimelineSpanNode {
   end: string | null;
   items: TimelineNode[];
   branches?: TimelineSpanNode[];
+  /**
+   * An activation of Orbit's `agents` timeline (`span_type` `orbit.activation`, inside its agent's
+   * `orbit.agent` lane): its `activation` id, `agent`, schedule `step` and `step_execution`, `cycle`, the
+   * agent's `turn`, `status` (`completed`, `skipped`, `failed`, `cancelled`; null when it never finished, and
+   * then `end` is null too) and `reason`, its `branch`, the orbit_audit `revision` it ran at and the plan's own
+   * `plan_revision`.
+   */
+  activation?: string;
+  agent?: string;
+  step?: string | null;
+  step_execution?: string;
+  cycle?: number | null;
+  turn?: number | null;
+  status?: string | null;
+  reason?: string | null;
+  branch?: string | null;
+  revision?: number | null;
+  plan_revision?: number | null;
 }
 
 export type TimelineNode = TimelineSpanNode | TimelineEventNode;

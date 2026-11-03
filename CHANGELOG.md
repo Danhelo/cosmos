@@ -93,6 +93,25 @@ v2 turns cosmos from one team's server into something any lab can install and ru
   file, never the text; exits 1 when anything hit. A file that hits is no longer served, reused or parsed.
   `--quarantine` soft-deletes the runs with a hit (gone from every view, share link and MCP tool; a project admin
   can restore them).
+- **Orbit agent lanes**: an Orbit sample gets an `agents` timeline built from Orbit's schedule records
+  (`orbit_schedule`, `orbit_agent_started` and the orchestrator's turn lines; `orbit` adapter version 2): a
+  lane per agent in roster order, a bar per activation (step, cycle, turn, revision, status and reason, on
+  every branch of an audited sample), the posts each one sent, and the turns, the experiment's start and end,
+  a step that did not complete and a plan amendment as markers. The records it shows leave the `info`
+  timeline; one it cannot read stays there with a warning. The Timeline tab draws it as swimlanes on one time
+  axis (status as glyph and colour, posts as dots that open to their text, turn ticks, a branch select on
+  audited samples) and as a list on phones and, by default, on touch screens; the chart is one tab stop
+  walked with the arrow keys. It is the tab's first timeline on a plain Orbit sample, after `auditor` on an
+  audited one.
+- **Guide** in the app: **Getting started** (`/guide`: upload a run from your machine or CI, find your way,
+  read and triage, highlight, comment and @-mention, share a link) and **Connect an agent** (`/guide/agents`:
+  the MCP URL, sign-in and steps for Claude, ChatGPT, Codex and other clients, an API token instead, the tools,
+  and agents in threads with `cosmos agent run`), with this server's commands to copy and screenshots in the
+  theme on screen. Linked from Help (the avatar menu on phones), the empty runs list and a dismissible "New to
+  cosmos?" note on the projects and runs pages. `GET /api/me` adds `mcp` and `oauth_dcr`, so the guide and
+  Connect an app say when MCP or dynamic client registration is off; with MCP off neither shows the MCP URL,
+  and the guide offers the bridge only with `--exec`. The welcome page of someone in no project links to
+  Getting started. `scripts/make_guide_shots.cjs` remakes the screenshots from the mock build.
 - `SECURITY.md`, `CONTRIBUTING.md` and this changelog.
 
 ### Changed
@@ -208,6 +227,9 @@ v2 turns cosmos from one team's server into something any lab can install and ru
   keys and agent conversations (and the scorer facets the health flags read). Then `cosmos health --all` fills
   in run health for existing runs without re-parsing (otherwise each run is computed when it is first opened).
   The worker must be running for a change of health rules to take effect.
+- Run `cosmos reindex` for existing Orbit runs to get the agents timeline (the `orbit` adapter is now
+  version 2); until then they keep the timelines they were parsed with and the schedule records stay in their
+  `info` timeline. No migration and no new variable.
 - `0017_highlight_message_author` fills in the quoted message's author of existing highlights from their
   messages. A highlight on a compacted sample shows no author chip until the sample is opened (which restores
   its messages) or reindexed; no reindex is needed otherwise.

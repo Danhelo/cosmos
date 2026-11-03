@@ -277,7 +277,8 @@ def me(caller: CallerDep, db: DbSession, settings: SettingsDep, project: str | N
     """The caller, their site role and the projects they can open. `role` is their role in `?project=`
     (null when they cannot open it), else their highest role in any project (null when none).
     `feedback_updates` counts the caller's reports whose status changed since they looked; site admins also
-    get the number of new reports (`new_feedback`)."""
+    get the number of new reports (`new_feedback`). `mcp` and `oauth_dcr` say whether the server offers its MCP
+    endpoint and lets apps register themselves (COSMOS_MCP, COSMOS_OAUTH_DCR), for the connect guides."""
     user = caller.user
     opened = list(caller.opened.values())
     if project is not None:
@@ -309,6 +310,8 @@ def me(caller: CallerDep, db: DbSession, settings: SettingsDep, project: str | N
         "min_cli": MIN_CLI_VERSION,
         "feedback_updates": updates,
         "new_feedback": new_feedback,
+        "mcp": settings.mcp,
+        "oauth_dcr": settings.mcp and settings.oauth_dcr,
     }
 
 

@@ -97,7 +97,7 @@ COMMENT = {
 }  # fmt: skip
 ME = {
     "login", "name", "avatar_url", "role", "site_role", "projects", "project_creation", "pending_requests",
-    "version", "min_cli", "feedback_updates", "new_feedback",
+    "version", "min_cli", "feedback_updates", "new_feedback", "mcp", "oauth_dcr",
 }  # fmt: skip
 FEEDBACK = {
     "id", "kind", "body", "status", "project", "context", "screenshot_url", "github_issue_url", "unread",
@@ -1669,7 +1669,7 @@ def main() -> int:
     smoke.check(bool(events["auditor_turns"]), "branch-1 has auditor turns")
 
     smoke.check(
-        [t["name"] for t in sample.get("timelines") or []] == ["auditor", "info"],
+        [t["name"] for t in sample.get("timelines") or []] == ["auditor", "agents", "info"],
         "SampleDetail.timelines",
         sample.get("timelines"),
     )
@@ -1685,6 +1685,38 @@ def main() -> int:
         if n.get("record") == "orbit_audit_intervention"
     ]
     smoke.check(bool(refs) and set(refs) <= sequences, "timeline ops resolve to branch events", refs)
+
+    # the agents timeline (Orbit's schedule): a lane per roster agent, bars per activation with their posts
+    agents = next((t for t in timelines if t["name"] == "agents"), None)
+    agent_lanes = [
+        n for n in (agents["root"]["items"] if agents else []) if n.get("span_type") == "orbit.agent"
+    ]
+    smoke.check(
+        [lane["name"] for lane in agent_lanes] == ["pm", "coder", "reviewer"],
+        "agents timeline has a lane per roster agent, in roster order",
+        [lane["name"] for lane in agent_lanes],
+    )
+    bars = [n for lane in agent_lanes for n in lane["items"] if n.get("span_type") == "orbit.activation"]
+    smoke.check(
+        bool(bars)
+        and {b["branch"] for b in bars} == {"branch-0", "branch-1"}
+        and all(b["agent"] for b in bars),
+        "agents timeline has activations on both branches",
+        sorted({(b.get("branch"), b.get("status")) for b in bars}, key=str),
+    )
+    posts = [n for b in bars for n in b["items"] if n.get("record") == "orbit.post"]
+    smoke.check(
+        bool(posts) and all(isinstance(p.get("text"), str) for p in posts),
+        "activations carry posts",
+        len(posts),
+    )
+    plain_detail = next(s for s in roll_detail["samples"] if s["condition"] == "plain")
+    plain_sample = admin.get(f"/api/samples/{plain_detail['id']}").json()
+    smoke.check(
+        [t["name"] for t in plain_sample.get("timelines") or []] == ["agents", "info"],
+        "a plain Orbit sample has the agents timeline first",
+        plain_sample.get("timelines"),
+    )
 
     diff = admin.get(
         f"/api/samples/{l1['id']}/diff", params={"a": "branch-0", "b": "branch-1", "kind": "channel"}

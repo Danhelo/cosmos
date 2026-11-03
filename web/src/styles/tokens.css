@@ -89,6 +89,9 @@
 
 :root {
   color-scheme: light;
+  /* what shows only in one theme (the guide's screenshots): `display` values, swapped by the dark blocks */
+  --show-light: block;
+  --show-dark: none;
 
   /* surfaces */
   --bg: #f6f7f9;
@@ -233,6 +236,8 @@
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     color-scheme: dark;
+    --show-light: none;
+    --show-dark: block;
     --bg: #111418;
     --surface: #171b21;
     --surface-2: #1d222a;
@@ -310,6 +315,9 @@
     --agent-6: #94a3b8;
     --timeline-tool: #2dd4bf;
     --timeline-slate: #94a3b8;
+    /* a failed activation's bar: lighter than --danger-solid, to keep 3:1 on the lane's --surface-2 */
+    --timeline-failed: #f0606c;
+    --timeline-on-failed: #111418;
     --shadow-1: 0 1px 2px rgb(0 0 0 / 40%);
     --shadow-pop: 0 8px 24px rgb(0 0 0 / 50%);
     --shadow-overlay: 0 16px 48px rgb(0 0 0 / 60%);
@@ -350,6 +358,8 @@
 
 :root[data-theme="dark"] {
   color-scheme: dark;
+  --show-light: none;
+  --show-dark: block;
   --bg: #111418;
   --surface: #171b21;
   --surface-2: #1d222a;
@@ -427,6 +437,9 @@
   --agent-6: #94a3b8;
   --timeline-tool: #2dd4bf;
   --timeline-slate: #94a3b8;
+  /* a failed activation's bar: lighter than --danger-solid, to keep 3:1 on the lane's --surface-2 */
+  --timeline-failed: #f0606c;
+  --timeline-on-failed: #111418;
   --shadow-1: 0 1px 2px rgb(0 0 0 / 40%);
   --shadow-pop: 0 8px 24px rgb(0 0 0 / 50%);
   --shadow-overlay: 0 16px 48px rgb(0 0 0 / 60%);
@@ -490,6 +503,8 @@
   --timeline-framework: var(--timeline-slate);
   --timeline-channel: var(--timeline-slate);
   --timeline-wake: var(--fg-muted);
+  --timeline-failed: var(--danger-solid);
+  --timeline-on-failed: var(--danger-on-solid);
 
   /* the brand mark (D7): a ring in the text colour with the accent's dot */
   --brand-ring: var(--fg);

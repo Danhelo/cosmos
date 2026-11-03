@@ -11,7 +11,8 @@ import { rosterMarks, type AgentMark } from "../../lib/authors";
 import { revisionSpan } from "../../lib/events";
 import { branchHref, momentHref } from "../../lib/links";
 import { plural } from "../../lib/format";
-import { barOf, BRANCH_RECORD, eventCounts, eventKind, eventLine, firstMoment, flatLane, foldQuietWakes, laneTitle, offsetLabel, opCounts, RecordIndex, timeRange, wakeFacts, type LaneRow } from "../../lib/timeline";
+import { barOf, BRANCH_RECORD, eventCounts, eventKind, eventLine, firstMoment, flatLane, foldQuietWakes, isAgentTimeline, laneTitle, offsetLabel, opCounts, RecordIndex, timeRange, wakeFacts, type LaneRow } from "../../lib/timeline";
+import { AgentLanes } from "./AgentLanes";
 
 interface Ctx {
   sample: SampleDetail;
@@ -37,7 +38,8 @@ async function load(sample: SampleDetail, reader: Reader): Promise<{ timelines: 
  * Inspect timelines saved on the sample. ma-auto-evals registers `auditor`: one lane per branch and one
  * row per auditor wake, each holding the wake's model call, its turn record and the ops it queued.
  * inspect_swarm saves one timeline per member, shown as one run of its model calls, tool calls and records.
- * The parser adds `info`: info events from sources no adapter reads, which no saved timeline holds.
+ * The parser builds `agents` from Orbit's schedule records (a lane per agent, a bar per activation; see
+ * AgentLanes), and `info`: info events from sources no adapter reads, which no other timeline holds.
  */
 export function TimelineTab({ sample }: { sample: SampleDetail }) {
   const reader = useReader();
@@ -49,7 +51,7 @@ export function TimelineTab({ sample }: { sample: SampleDetail }) {
           <TimelineView sample={sample} timelines={data.timelines} events={data.events} />
         ) : (
           <Empty title="No timeline in this log">
-            Audited samples logged by ma-auto-evals after #18 carry an auditor timeline; inspect_swarm samples carry one per member; info events from other sources make an info timeline.
+            Orbit samples get an agents timeline from Orbit's schedule records (a run parsed before cosmos read them needs a reindex); audited samples logged by ma-auto-evals after #18 carry an auditor timeline; inspect_swarm samples carry one per member; info events from other sources make an info timeline.
           </Empty>
         )
       }
@@ -65,7 +67,8 @@ function TimelineView({ sample, timelines, events }: { sample: SampleDetail; tim
     [sample, events, timeline],
   );
   const lanes = timeline.root.items;
-  const flat = flatLane(timeline.root);
+  const agents = isAgentTimeline(timeline.root);
+  const flat = agents ? null : flatLane(timeline.root);
   const answer = new Set(sample.agents.filter((a) => a.is_answer).map((a) => a.name));
   const unit = timeline.name === "auditor" ? "wake" : "span";
   return (
@@ -88,7 +91,9 @@ function TimelineView({ sample, timelines, events }: { sample: SampleDetail; tim
         )}
         <span className="muted small">{timeline.description}</span>
       </div>
-      {flat ? (
+      {agents ? (
+        <AgentLanes key={timeline.name} sample={sample} timeline={timeline} markOf={ctx.markOf} />
+      ) : flat ? (
         <FlatLane name={timeline.name} span={flat.span} events={flat.events} ctx={ctx} />
       ) : (
         lanes.map((node, i) => (node.type === "span" ? <Lane key={node.id} span={node} ctx={ctx} unit={unit} /> : <EventRow key={node.uuid ?? i} event={node} ctx={ctx} />))

@@ -48,6 +48,8 @@ STATIC_TITLES = {
     "/admin/projects": f"Projects & requests · {ADMIN}",
     "/admin/feedback": f"Feedback · {ADMIN}",
     "/admin/server": f"Server · {ADMIN}",
+    "/guide": "Getting started · Guide",
+    "/guide/agents": "Connect an agent · Guide",
 }
 """Pages whose title names nothing stored, as the web app titles them (`useDocumentTitle` with the page's
 crumbs): the account settings (`/settings` opens Notifications) and site admin sections name their shell."""

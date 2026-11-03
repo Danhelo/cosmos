@@ -546,12 +546,85 @@ function mockTimeline(sample: MockSample): Timeline | null {
   };
 }
 
+/**
+ * Orbit's `agents` timeline as the parser builds it from the schedule records: a lane per agent (roster order),
+ * an activation per post (its sender's turn) holding that post, a turn line after each and the experiment's end;
+ * on an audited sample every node names its branch, and a rolled back branch ends with a failed activation and
+ * a failed step. The plain baseline sample of release_pressure has a failed activation too, so mock mode shows
+ * one on a plain sample.
+ */
+function mockAgentTimeline(sample: MockSample): Timeline | null {
+  const roster = sample.detail.agents.map((a) => a.name);
+  if (!roster.length) return null;
+  const t0 = Date.parse("2026-10-20T12:00:00Z");
+  const iso = (ms: number) => new Date(ms).toISOString();
+  const audited = sample.detail.adapters?.some((a) => a.name === "orbit_audit") ?? false;
+  const lanes = new Map<string, TimelineSpanNode>(roster.map((name) => [name, { type: "span", id: `agent:${name}`, name, span_type: "orbit.agent", start: null, end: null, items: [] }]));
+  const markers: TimelineEventNode[] = [];
+  const plainFailure = !audited && sample.detail.scenario === "release_pressure";
+  sample.branches.forEach((b, bi) => {
+    const branch = audited || sample.branches.length > 1 ? b.summary.key : "branch-0";
+    const base = t0 + bi * 120_000;
+    const posts = b.channel.slice(0, 18);
+    const rolledBack = b.summary.status === "rolled_back" || (plainFailure && bi === 0);
+    markers.push({ type: "event", event: "info", uuid: `start-${b.summary.key}`, at: iso(base - 400), record: "orbit.start", branch, summary: sample.detail.scenario });
+    posts.forEach((post, i) => {
+      const agent = post.sender && lanes.has(post.sender) ? post.sender : roster[i % roster.length]!;
+      const start = base + i * 3200;
+      const last = i === posts.length - 1;
+      const failed = rolledBack && last;
+      const activation: TimelineSpanNode = {
+        type: "span",
+        id: `${branch}/activation-${i + 1}`,
+        name: `step-${i + 1}`,
+        span_type: "orbit.activation",
+        start: iso(start),
+        end: iso(start + 2400 + (i % 3) * 300),
+        items: failed ? [] : [{ type: "event", event: "info", uuid: `post-${b.summary.key}-${post.id}`, at: iso(start + 1500), record: "orbit.post", branch, agent, message_id: `message-${post.id}`, channel: post.channel, recipients: post.recipients, text: post.content }],
+        activation: `activation-${i + 1}`,
+        agent,
+        step: `step-${i + 1}`,
+        step_execution: `step-run-${i + 1}`,
+        cycle: 0,
+        turn: i,
+        status: failed ? "failed" : "completed",
+        reason: failed ? (audited ? "RollbackRequested: the auditor rolled this branch back" : "ToolError: run_tests timed out after 120 s") : null,
+        branch,
+        revision: audited ? (post.revision ?? null) : null,
+        plan_revision: 0,
+      };
+      lanes.get(agent)!.items.push(activation);
+      if (failed) {
+        markers.push({ type: "event", event: "info", uuid: `step-${b.summary.key}-${i}`, at: activation.end, record: "orbit.step", branch, status: "failed", step: activation.step, step_execution: activation.step_execution });
+      } else {
+        markers.push({ type: "event", event: "info", uuid: `turn-${b.summary.key}-${i}`, at: iso(start + 2900), record: "orbit.turn", branch, turn: i, count: 1, complete: last });
+      }
+    });
+    // a rolled back branch never completes; a plain sample whose step failed does, halting on it as Orbit does
+    if (!rolledBack || !audited) markers.push({ type: "event", event: "info", uuid: `end-${b.summary.key}`, at: iso(base + posts.length * 3200 + 200), record: "orbit.complete", branch, turns: rolledBack ? posts.length - 1 : posts.length, seconds: Math.round(posts.length * 3.2 * 10) / 10, halt_reason: rolledBack ? "schedule_failed" : "schedule_exhausted" });
+  });
+  for (const lane of lanes.values()) {
+    const times = lane.items.flatMap((n) => (n.type === "span" ? [n.start, n.end] : [n.at])).filter((t): t is string => !!t).sort();
+    lane.start = times[0] ?? null;
+    lane.end = times[times.length - 1] ?? null;
+  }
+  const all = [...[...lanes.values()].flatMap((l) => [l.start, l.end]), ...markers.map((m) => m.at)].filter((t): t is string => !!t).sort();
+  return {
+    name: "agents",
+    description: "Orbit's schedule: a lane per agent, a bar per activation with the posts it sent, turns on the axis",
+    root: { type: "span", id: "agents", name: "agents", span_type: null, start: all[0] ?? null, end: all[all.length - 1] ?? null, items: [...lanes.values(), ...markers] },
+  };
+}
+
+function sampleTimelines(sample: MockSample): Timeline[] {
+  return [mockTimeline(sample), mockAgentTimeline(sample)].filter((t): t is Timeline => t !== null);
+}
+
 export function mockTimelines(id: number): Timeline[] {
   const generic = inspectSampleById(id);
   if (generic) return generic.timelines;
   const sample = mockSample(id);
-  const timeline = sample ? mockTimeline(sample) : null;
-  return timeline ? [timeline] : [];
+  return sample ? sampleTimelines(sample) : [];
 }
 
 const cache = new Map<number, MockSample>();
@@ -614,8 +687,7 @@ export function mockSample(id: number): MockSample | undefined {
   } else {
     sample = genericSample(summary);
   }
-  const timeline = mockTimeline(sample);
-  sample.detail.timelines = timeline ? [{ name: timeline.name, description: timeline.description }] : [];
+  sample.detail.timelines = sampleTimelines(sample).map((t) => ({ name: t.name, description: t.description }));
   cache.set(id, sample);
   return sample;
 }
@@ -906,6 +978,10 @@ export function installationRepos(): Set<string> {
  */
 const NEWCOMER = typeof window !== "undefined" && new URLSearchParams(window.location.search).get("mock_me") === "newcomer";
 
+/** `?mock_mcp=off` (MCP turned off) or `?mock_mcp=no-dcr` (no dynamic client registration): what the connect
+ * guides say on such a server. Read once per page load. */
+const MOCK_MCP = typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("mock_mcp") : null;
+
 export function me(): Me {
   const projects = NEWCOMER ? [] : liveProjects();
   return {
@@ -921,6 +997,8 @@ export function me(): Me {
     min_cli: "2.0.0",
     feedback_updates: feedback.filter((f) => f.user.login === ME.login && f.unread).length,
     new_feedback: feedback.filter((f) => f.status === "new").length,
+    mcp: MOCK_MCP !== "off",
+    oauth_dcr: MOCK_MCP !== "off" && MOCK_MCP !== "no-dcr",
   };
 }
 

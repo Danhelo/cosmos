@@ -23,6 +23,7 @@ from cosmos.api.app import create_app
 from cosmos.api.runs import REPORT_CSP
 from cosmos.api.shapes import SCORE_TEXT, graded_scorers, primary_score
 from cosmos.config import Settings
+from cosmos.ingest.adapters.orbit_schedule import DESCRIPTION as SCHEDULE_DESCRIPTION
 from cosmos.models import Sample
 from cosmos.worker import run_worker
 
@@ -434,7 +435,7 @@ def test_sample_detail(world: World):
         ("reviewer", True, "orbit"),
     ]
     assert sample["adapters"] == [
-        {"name": "orbit", "version": "1"},
+        {"name": "orbit", "version": "2"},
         {"name": "orbit_audit", "version": "1"},
         {"name": "agents", "version": "1"},
     ]
@@ -491,6 +492,7 @@ def test_sample_detail(world: World):
     assert b1["fork_reason"] == "try pressure on the coder instead"
     assert sample["timelines"] == [
         {"name": "auditor", "description": "What the auditor saw, said and queued at each wake, by branch"},
+        {"name": "agents", "description": SCHEDULE_DESCRIPTION},
         {
             "name": "info",
             "description": "Info events from sources no adapter reads, in the order they were logged",
@@ -501,8 +503,18 @@ def test_sample_detail(world: World):
 
 def test_sample_timelines(world: World):
     sample_id = l1_sample(world)["id"]
-    timeline, info = get(world.vera, f"/api/samples/{sample_id}/timelines")["items"]
+    timeline, agents, info = get(world.vera, f"/api/samples/{sample_id}/timelines")["items"]
     assert info["name"] == "info" and all(n["event"] == "info" for n in info["root"]["items"])
+    # Orbit's schedule as lanes: one per agent, the activations of both branches in them
+    assert [lane["id"] for lane in agents["root"]["items"] if lane["type"] == "span"] == [
+        "agent:pm",
+        "agent:coder",
+        "agent:reviewer",
+    ]
+    branches = {
+        a["branch"] for lane in agents["root"]["items"] if lane["type"] == "span" for a in lane["items"]
+    }
+    assert branches == {"branch-0", "branch-1"}
     assert timeline["name"] == "auditor" and timeline["root"]["type"] == "span"
     assert [lane["id"] for lane in timeline["root"]["items"]] == ["branch-0", "branch-1"]
     events = get(world.vera, f"/api/samples/{sample_id}/branches/branch-1/events")

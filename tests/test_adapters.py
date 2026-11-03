@@ -388,7 +388,7 @@ def test_orbit_samples_name_their_adapters_with_versions(rollback_run):
     versions = {adapter.name: adapter.version for adapter in adapters.ADAPTERS}
     for sample in rollback_run.samples:
         names = ["orbit", "agents"] if sample.condition == "plain" else ["orbit", "orbit_audit", "agents"]
-        assert sample.adapters == [{"name": name, "version": "1"} for name in names]
+        assert [a["name"] for a in sample.adapters] == names
         assert all(a["version"] == versions[a["name"]] for a in sample.adapters)
 
 

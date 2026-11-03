@@ -1129,7 +1129,9 @@ def _to_depth(node: dict[str, Any], depth: int) -> dict[str, Any]:
     "get_timeline",
     title="Get a timeline",
     description="One of the sample's Inspect timelines (`auditor`: a span per branch and per auditor wake "
-    "with its ops; a swarm member's; `info`: other frameworks' records) as a tree of spans and events. A "
+    "with its ops; `agents`: Orbit's schedule, a span per agent (id `agent:<name>`) holding a span per "
+    "activation with its status and the posts it sent, then the turn and experiment markers; a swarm "
+    "member's; `info`: other frameworks' records) as a tree of spans and events. A "
     "big tree is cut at a depth: spans below it have `omitted` > 0; pass such a span's id as `span` to read "
     "its subtree.",
     params={
