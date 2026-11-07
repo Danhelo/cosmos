@@ -3469,7 +3469,10 @@ is `exp-<n>` and whose value looks like a run slug.
   optional), invalid JSON (`study/<name>.json: not valid JSON: <error type>`) or the wrong shape (`must be a
   JSON array`, `must be a JSON object`, `item N is not an object`, `must be {"text": <the brief>}`, `budget_usd
   must be a number`) is a warning in `ParsedRun.warnings` (the run page) and in `study.warnings` under its
-  section, and that section is `null`. Nothing raises.
+  section, and that section is `null`. A `proposed.json` row whose `trace_seq` is not a whole number keeps
+  `trace_seq: null` (its launch is unknown on the timeline) with a warning naming it (`study/proposed.json: row
+  N: trace_seq is not a whole number; its launch is unknown`). Nothing raises, and the study page uses only
+  whole numbers and text from these files as keys.
 
 ### Database (`0019_studies`)
 

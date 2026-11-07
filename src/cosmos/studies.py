@@ -136,7 +136,7 @@ def study_summary(db: Session, study: Study, runs: list[Run] | None = None) -> d
     runs = study_runs(db, study) if runs is None else runs
     audit = next((r for r in runs if r.study_role == "audit"), None)
     data = _data(audit)
-    ledger = data.get("ledger") or {}
+    ledger = data.get("ledger") if isinstance(data.get("ledger"), dict) else {}
     return {
         "slug": study.slug,
         "project": study.project.slug,
@@ -199,17 +199,22 @@ def timeline(data: dict[str, Any], runs: list[Run]) -> list[dict[str, Any]]:
     `run_experiment` call that proposed them), each with its experiment's run, spend and L2's stated reason;
     then any experiment run that `proposed.json` does not mention, in launch order."""
     by_exp = {r.study_experiment: r for r in runs if r.study_experiment}
-    spend = (data.get("ledger") or {}).get("by_experiment")
+    ledger = data.get("ledger") if isinstance(data.get("ledger"), dict) else {}
+    spend = ledger.get("by_experiment")
     spend = spend if isinstance(spend, dict) else {}
     launches = {
         row.get("experiment"): row
         for row in data.get("launches") or []
-        if isinstance(row.get("experiment"), str)
+        if isinstance(row, dict) and isinstance(row.get("experiment"), str)
     }
-    said = {c.get("seq"): c for c in data.get("calls") or [] if isinstance(c, dict)}
-    groups: dict[Any, list[dict[str, Any]]] = {}
+    # Only whole numbers and text from the audit's files are used as keys: anything else (a list, an object)
+    # would not hash, and a row the parser could not place is grouped under None.
+    said = {c["seq"]: c for c in data.get("calls") or [] if isinstance(c, dict) and _whole(c.get("seq"))}
+    groups: dict[int | None, list[dict[str, Any]]] = {}
     for row in data.get("proposed") or []:
-        groups.setdefault(row.get("trace_seq"), []).append(row)
+        if isinstance(row, dict):
+            seq = row.get("trace_seq")
+            groups.setdefault(seq if _whole(seq) else None, []).append(row)
     entries = []
     for seq, rows in groups.items():
         experiment = next((r["experiment"] for r in rows if isinstance(r.get("experiment"), str)), None)
@@ -217,7 +222,7 @@ def timeline(data: dict[str, Any], runs: list[Run]) -> list[dict[str, Any]]:
         launch = launches.get(experiment) or {}
         entries.append(
             {
-                "seq": seq if isinstance(seq, int) else None,
+                "seq": seq,
                 "call_id": call.get("id"),
                 "experiment": experiment,
                 "status": _text(rows[0].get("launch")),
@@ -246,6 +251,10 @@ def timeline(data: dict[str, Any], runs: list[Run]) -> list[dict[str, Any]]:
                 }
             )
     return entries
+
+
+def _whole(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
 
 
 def _text(value: Any) -> str | None:
@@ -277,6 +286,6 @@ def _variant(row: dict[str, Any], run: Run | None) -> dict[str, Any]:
         "rationale": _text(proposed.get("rationale")),
         "problems": _strings(row.get("problems")),
         "warnings": _strings(row.get("warnings")),
-        "epochs_done": row.get("epochs_done") if isinstance(row.get("epochs_done"), int) else 0,
+        "epochs_done": row["epochs_done"] if _whole(row.get("epochs_done")) else 0,
         "scenario": scenario,
     }

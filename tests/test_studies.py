@@ -358,3 +358,45 @@ def test_study_runs_never_take_a_run_from_another_study(
     assert audit_warnings(uploader_client, slug) == [
         f"manifest study.runs: exp-2 → {elsewhere}: the run is in another study; not linked"
     ]
+
+
+def test_a_trace_seq_that_is_not_a_number_is_a_warning(tmp_path):
+    audit = copy_audit(tmp_path)
+    rows = json.loads((audit / "study" / "proposed.json").read_text())
+    rows[0]["trace_seq"], rows[1]["trace_seq"], rows[2]["trace_seq"] = [2], {"seq": 2}, True
+    (audit / "study" / "proposed.json").write_text(json.dumps(rows))
+    parsed = parse_run_dir(audit)
+    assert [w for w in parsed.warnings if "trace_seq" in w] == [
+        f"study/proposed.json: row {i}: trace_seq is not a whole number; its launch is unknown"
+        for i in (1, 2, 3)
+    ]
+    assert [r["trace_seq"] for r in parsed.study["proposed"]] == [None, None, None, 6]
+    assert "proposed" not in parsed.study["warnings"]
+
+
+def test_the_study_page_answers_when_the_audit_files_hold_odd_values(
+    uploader_client, upload_run, engine, settings, db, tmp_path
+):
+    """Values from the audit's files that are lists or objects where numbers or text belong (trace_seq,
+    experiment, epochs_done, the ledger's by_experiment) never break the study page."""
+    audit = copy_audit(tmp_path)
+    rows = json.loads((audit / "study" / "proposed.json").read_text())
+    rows[0].update(trace_seq=[2], experiment=["exp-1"], epochs_done={"n": 2}, launch=[1], status={})
+    rows[1].update(trace_seq={"seq": 2}, proposed={"id": ["C0"], "rationale": 3})
+    (audit / "study" / "proposed.json").write_text(json.dumps(rows))
+    launches = json.loads((audit / "study" / "launches.json").read_text())
+    launches[0]["experiment"] = {"exp": 1}
+    (audit / "study" / "launches.json").write_text(json.dumps(launches))
+    ledger = json.loads((audit / "study" / "ledger.json").read_text())
+    ledger["by_experiment"] = {"exp-1": [0.04], "exp-2": {"usd": 1}}
+    (audit / "study" / "ledger.json").write_text(json.dumps(ledger))
+    slug = upload_run(uploader_client, audit)
+    parse_all(engine, settings)
+    run = uploader_client.get(f"/api/runs/{slug}").json()
+    assert run["status"] == "ready" and sum("trace_seq" in w for w in run["warnings"]) == 2
+    detail = uploader_client.get(f"/api/studies/{run['study']['slug']}")
+    assert detail.status_code == 200
+    timeline = detail.json()["experiments"]
+    assert timeline[0]["seq"] is None and [v["id"] for v in timeline[0]["variants"]] == ["C0", None]
+    assert all(e["spend"] is None for e in timeline)
+    assert {v["epochs_done"] for e in timeline for v in e["variants"]} <= {0, 2}

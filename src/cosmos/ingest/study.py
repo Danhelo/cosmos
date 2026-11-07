@@ -117,6 +117,8 @@ def parse_study(root: Path, samples: list[ParsedSample], warnings: list[str]) ->
         if name in LIST_FILES and len(value) > MAX_ITEMS:
             warn(name, f"{where}: {len(value)} rows; the first {MAX_ITEMS} are kept")
             value = value[:MAX_ITEMS]
+        if name == "proposed":
+            value = _proposed_rows(value, where, warnings)
         data[name] = value
     brief = data.pop("brief")
     data["brief"] = brief["text"][:MAX_TEXT] if brief is not None else None
@@ -124,6 +126,23 @@ def parse_study(root: Path, samples: list[ParsedSample], warnings: list[str]) ->
     data["claim_count"] = len(claims) if claims is not None else None
     data["conclusions"], data["calls"] = _from_log(samples)
     return data
+
+
+def _whole(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _proposed_rows(rows: list[dict[str, Any]], where: str, warnings: list[str]) -> list[dict[str, Any]]:
+    """`proposed.json`'s rows, each `trace_seq` (the call that proposed it, which groups the timeline) a whole
+    number or None: any other value is a warning naming the row, and the row is kept with `trace_seq: None`."""
+    kept = []
+    for i, row in enumerate(rows, 1):
+        seq = row.get("trace_seq")
+        if seq is not None and not _whole(seq):
+            warnings.append(f"{where}: row {i}: trace_seq is not a whole number; its launch is unknown")
+            row = {**row, "trace_seq": None}
+        kept.append(row)
+    return kept
 
 
 def _shape(name: str, value: Any) -> str | None:
