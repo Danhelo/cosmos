@@ -12,8 +12,9 @@ sample's chat branch (`ParsedSample.chat_branch`), after that branch's chat and 
 A run whose manifest names an L2 study joins it (`cosmos.studies.link_study`), and an audit run keeps its
 parsed `study/*.json` in `runs.summary.study`.
 
-Loading also computes the run's health (`cosmos.health.refresh_run_health`) from the rows it wrote and the
-parse warnings, under the project's rules.
+Loading also derives the run's factors from its L2 variants (`cosmos.ingest.factors`: `runs.factors` and
+each sample's `facets.factors`), and computes the run's health (`cosmos.health.refresh_run_health`) from the
+rows it wrote and the parse warnings, under the project's rules.
 
 `rehydrate_sample` re-parses a compacted sample's `.eval` file and restores its message rows.
 """
@@ -31,6 +32,7 @@ from sqlalchemy import delete, insert, select, update
 from sqlalchemy.orm import Session
 
 from cosmos.health import refresh_run_health
+from cosmos.ingest.factors import apply_factors
 from cosmos.ingest.parse import ParsedBranch, ParsedMessage, ParsedRun, ParsedSample, parse_eval_file
 from cosmos.logfiles import read_whole
 from cosmos.models import (
@@ -320,6 +322,7 @@ def load_run(db: Session, run: Run, parsed: ParsedRun) -> LoadResult:
     db.execute(select(Run.id).where(Run.id == run.id).with_for_update())
     warnings = list(parsed.warnings)
     samples = _dedupe(parsed.samples, warnings)
+    factors = apply_factors(samples)
     seats = scenario_seats(parsed.results_rows, samples, run.manifest)
 
     existing = {_key(s): s for s in db.scalars(select(Sample).where(Sample.run_id == run.id))}
@@ -375,6 +378,7 @@ def load_run(db: Session, run: Run, parsed: ParsedRun) -> LoadResult:
     run.summary = summarize(samples, warnings, parsed.findings, parsed.layout)
     if parsed.study is not None:
         run.summary["study"] = clean_json(parsed.study)
+    run.factors = clean_json(factors)
     db.flush()
     refresh_run_health(db, run, warnings)
     return LoadResult(len(rows), len(messages), len(interventions), len(turns), warnings)

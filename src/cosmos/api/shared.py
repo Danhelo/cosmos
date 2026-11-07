@@ -115,6 +115,20 @@ def shared_results(
     return results.get_results(slug, link.caller, db, measure, count_as, rows, cols, targets)
 
 
+@router.get("/runs/{slug}/samples")
+def shared_run_samples(
+    slug: str,
+    link: SharedLink,
+    db: DbSession,
+    values: Annotated[str | None, Query(max_length=200)] = None,
+    limit: Annotated[int, Query(ge=1, le=runs.MAX_LIMIT)] = runs.MAX_LIMIT,
+    offset: Offset = 0,
+) -> dict:
+    """The run's samples, as `GET /api/runs/{slug}/samples` without its filters: what the run page colours its
+    grid by (`values`)."""
+    return runs.run_samples(slug, link.caller, db, values=values, limit=limit, offset=offset)
+
+
 @router.get("/runs/{slug}/files/{path:path}")
 def shared_file(slug: str, path: str, link: SharedLink, db: DbSession, store: BlobStoreDep) -> Response:
     if not link.scope.files:

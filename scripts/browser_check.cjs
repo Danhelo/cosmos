@@ -4,7 +4,9 @@
 //     node scripts/browser_check.cjs --url http://localhost:8000 --out /tmp/screens
 //
 // Needs the fixtures uploaded and ready, in one project: mockrun (PR 22), rollback (PR 21), the
-// Inspect eval set, the swarm log, the l2 experiment and the l2-audit study (scripts/smoke_stack.py uploads any that is missing). Creates an empty
+// Inspect eval set, the swarm log, the l2 experiment and the l2-audit study (scripts/smoke_stack.py uploads any that is missing).
+// The l2 run's factor grid, Colour by a per-agent measure and the sample's factor chips are checked in every
+// configuration (factorGrid). Creates an empty
 // second project, `browser-check`, when it is missing, so the project switcher has a choice. Visits every
 // route in light and dark at 1280x800 and at 390x844 (the project list, both projects, the project settings
 // tabs, the request page and /admin/projects among them), saves a screenshot of each, opens the project
@@ -99,9 +101,9 @@ async function discover(context) {
   const inProject = `project=${encodeURIComponent(mock.project)}&status=ready&limit=50`;
   const [swarm] = (await getJson(context, `/api/runs?adapter=inspect_swarm&${inProject}`)).items.slice(-1);
   const [inspect] = (await getJson(context, `/api/runs?task=arithmetic&${inProject}`)).items.slice(-1);
-  if (!swarm || !inspect) throw new Error("upload the inspect and swarm fixtures first (scripts/smoke_stack.py does)");
   const [l2] = (await getJson(context, `/api/runs?adapter=l2&${inProject}`)).items.slice(-1);
-  if (!l2) throw new Error("upload the l2 fixture first (scripts/smoke_stack.py does)");
+  if (!swarm || !inspect || !l2) throw new Error("upload the inspect, swarm and l2 fixtures first (scripts/smoke_stack.py does)");
+  const l2Detail = await getJson(context, `/api/runs/${l2.slug}`);
   const swarmDetail = await getJson(context, `/api/runs/${swarm.slug}`);
   const inspectDetail = await getJson(context, `/api/runs/${inspect.slug}`);
   const swarmSample = swarmDetail.samples.find((s) => s.sample_id === "answer") ?? swarmDetail.samples[0];
@@ -138,13 +140,14 @@ async function discover(context) {
     swarmSample: swarmSample.id,
     inspect: inspect.slug,
     inspectSample: inspectDetail.samples[0].id,
+    l2: l2.slug,
+    l2Sample: l2Detail.samples[0].id,
     regressed,
     rollSamples: rollDetail.samples.map((s) => s.id),
     ci: ci ? ci.slug : null,
     installation: app && INSTALLATION ? INSTALLATION : null,
     mockOther: mockOther.id,
     rollPlain: rollPlain.id,
-    l2: l2.slug,
     study: study.slug,
     studyRun,
   };
@@ -609,6 +612,9 @@ function pages(ids) {
     ["run-inspect", `/runs/${ids.inspect}`, ".grid-table .sample-chip"],
     ["run-swarm", `/runs/${ids.swarm}`, ".grid-table .sample-chip"],
     ["run-results", `/runs/${ids.l2}?tab=results`, ".results-table .results-count"],
+    ["run-l2", `/runs/${ids.l2}`, ".grid-factors"],
+    ["run-l2-score", `/runs/${ids.l2}?colour=score&target=carol`, ".grid-table .chip-score-value"],
+    ["sample-l2", `/samples/${ids.l2Sample}`, ".meta-badge-factor"],
     ["transcript-inspect", `/samples/${ids.inspectSample}`, "[id^=msg-]"],
     ["transcript-swarm", `/samples/${ids.swarmSample}`, ".agent-picker"],
     ["transcript-swarm-agent", `/samples/${ids.swarmSample}?kind=agent&agent=react-1`, "[id^=msg-]"],
@@ -1830,6 +1836,56 @@ async function swarm(page, ids) {
   }
 }
 
+// An L2 run (the l2 fixture): its grid is model × opening by its factors, the page says which factors it
+// found and from what, the axis picker swaps the axes (kept in the URL), Colour by Score shows one target's
+// outcome.uses on every chip and its target picker keeps ?target=, and a sample shows its factor values as
+// chips under its title. Nothing scrolls sideways. Every configuration.
+async function factorGrid(page, ids, timings, name) {
+  const corner = async () => (await page.locator(".grid-corner").innerText()).replace(/\s+/g, " ").trim();
+  await page.goto(`${BASE}/runs/${ids.l2}`);
+  await settle(page, ".grid-factors");
+  const note = await page.locator(".grid-factors").innerText();
+  if (!/model \(gpt-4\.1-mini, glm-5\.2\) from set_model on alice, bob, carol, dave/.test(note) || !/opening \(B[01], B[01]\) from the inner opening/.test(note)) throw new Error(`the factor note says ${note}`);
+  if ((await corner()) !== "model × opening") throw new Error(`the l2 grid is ${await corner()}`);
+  const cols = await page.locator(".grid-table thead th:not(.grid-corner)").allInnerTexts();
+  if (cols.join(",") !== "B0,B1") throw new Error(`the l2 grid's columns are ${cols.join(", ")}`);
+  if ((await page.locator(".grid-table tbody .sample-chip").count()) !== 12) throw new Error("the l2 grid does not show its 12 samples");
+  await page.getByRole("combobox", { name: "Grid rows" }).selectOption("factor:opening");
+  await page.waitForURL(/grid_rows=factor%3Aopening.*grid_cols=factor%3Amodel|grid_cols=factor%3Amodel.*grid_rows=factor%3Aopening/, { timeout: 5000 });
+  if ((await corner()) !== "opening × model") throw new Error(`picking opening rows gives ${await corner()}`);
+  await page.getByRole("combobox", { name: "Grid columns" }).selectOption("scenario");
+  await page.waitForURL(/grid_cols=scenario/, { timeout: 5000 });
+  const names = await page.locator(".grid-table .sample-chip .chip-names").allInnerTexts();
+  if (names.length !== 12 || names.some((n) => !/^(gpt-4\.1-mini|glm-5\.2)$/.test(n.trim()))) throw new Error(`an opening × scenario grid's chips name ${names.slice(0, 3).join(", ")}`);
+  let wide = await sideways(page);
+  if (wide > 0) throw new Error(`the l2 run page scrolls sideways by ${wide}px`);
+  await page.screenshot({ path: path.join(OUT, `run-l2-axes-${name}.png`), fullPage: true });
+
+  await page.goto(`${BASE}/runs/${ids.l2}`);
+  await settle(page, ".grid-factors");
+  await page.locator(".grid-colour [role=group]").getByRole("button", { name: "Score" }).click();
+  await page.waitForURL(/[?&]colour=score\b/, { timeout: 5000 });
+  if ((await page.getByRole("combobox", { name: "Score shown" }).inputValue()) !== "outcome.uses") throw new Error("Colour by Score does not default to outcome.uses");
+  await page.locator(".grid-table .sample-chip > .chip-score-value").first().waitFor({ timeout: 10000 });
+  await page.getByRole("combobox", { name: "Target agent" }).selectOption("carol");
+  await page.waitForURL(/[?&]target=carol\b/, { timeout: 5000 });
+  const legend = (await page.locator(".grid-legend").innerText()).trim();
+  if (!legend.startsWith("outcome.uses of carol")) throw new Error(`the legend says ${legend}`);
+  // the value's own span (a chip showing a value is .chip-score-value too)
+  const values = await page.locator(".grid-table .sample-chip > .chip-score-value").allInnerTexts();
+  if (values.length !== 12 || values.some((v) => !/^[01]$/.test(v.trim()))) throw new Error(`carol's chips show ${values.join(", ")}`);
+  wide = await sideways(page);
+  if (wide > 0) throw new Error(`the l2 run page scrolls sideways by ${wide}px coloured by a measure`);
+  await page.screenshot({ path: path.join(OUT, `run-l2-score-${name}.png`), fullPage: true });
+
+  await page.goto(`${BASE}/samples/${ids.l2Sample}`);
+  await settle(page, ".meta-badge-factor");
+  const chips = (await page.locator(".meta-badge-factor").allInnerTexts()).map((t) => t.trim());
+  if (chips.length !== 2 || !/^model (gpt-4\.1-mini|glm-5\.2)$/.test(chips[0]) || !/^opening B[01]$/.test(chips[1])) throw new Error(`the sample's factor chips are ${chips.join(", ")}`);
+  wide = await sideways(page);
+  if (wide > 0) throw new Error(`the l2 sample page scrolls sideways by ${wide}px`);
+}
+
 /** The run health pages: [label, url, selector] (the comparison with a regression when there is one). */
 function healthPages(ids) {
   return [
@@ -2325,10 +2381,10 @@ async function readingTools(page, ids, timings, name) {
     }
     // interactions() signs out, so it goes last
     const checks = {
-      "light-1280": [resultsFlow, studyFlow, switcher, comments, agentThread, agentsPage, chatOrder, swarm, readingTools, highlightFlow, notificationFlow, savedSearchFlow, tagsFlow, healthShots, health, requestFlow, feedbackFlow, shareDialog, oauthConsent, setupPage, githubApp, interactions],
-      "dark-1280": [resultsFlow, studyFlow, agentThread, agentsPage, readingTools, highlightFlow, notificationFlow, healthShots, feedbackLook, oauthConsent, setupPage],
-      "light-390": [resultsFlow, studyFlow, switcher, phoneProjects, phone, readingTools, highlightFlow, notificationFlow, savedSearchFlow, healthShots, healthPhone, requestFlow, feedbackFlow, shareDialog, phoneAgents, agentThread, agentsPage, oauthConsent, setupPage, githubApp],
-      "dark-390": [resultsFlow, studyFlow, switcher, phone, readingTools, highlightFlow, notificationFlow, tagsFlow, healthShots, feedbackLook, phoneAgents, agentThread, agentsPage, oauthConsent, setupPage],
+      "light-1280": [resultsFlow, studyFlow, factorGrid, switcher, comments, agentThread, agentsPage, chatOrder, swarm, readingTools, highlightFlow, notificationFlow, savedSearchFlow, tagsFlow, healthShots, health, requestFlow, feedbackFlow, shareDialog, oauthConsent, setupPage, githubApp, interactions],
+      "dark-1280": [resultsFlow, studyFlow, factorGrid, agentThread, agentsPage, readingTools, highlightFlow, notificationFlow, healthShots, feedbackLook, oauthConsent, setupPage],
+      "light-390": [resultsFlow, studyFlow, factorGrid, switcher, phoneProjects, phone, readingTools, highlightFlow, notificationFlow, savedSearchFlow, healthShots, healthPhone, requestFlow, feedbackFlow, shareDialog, phoneAgents, agentThread, agentsPage, oauthConsent, setupPage, githubApp],
+      "dark-390": [resultsFlow, studyFlow, factorGrid, switcher, phone, readingTools, highlightFlow, notificationFlow, tagsFlow, healthShots, feedbackLook, phoneAgents, agentThread, agentsPage, oauthConsent, setupPage],
     };
     for (const check of checks[name] ?? []) {
       try {

@@ -1386,8 +1386,10 @@ so a PR shows "2 regressions vs main" instead of a bare link.
 - `RunDetail.health` and `SampleDetail.health` are the stored objects above (or null; `RunDetail.health` is
   null while the run is not ready).
 - `GET /api/runs?health=clean|notice|dirty`: ready runs at that level (422 for another value).
-- `GET /api/runs/{slug}/samples?health=&scenario=&condition=&limit=&offset=` → `{items: [SampleSummary],
-  total}`, ordered by scenario, condition, epoch and sample id; `limit` up to 500 (the default).
+- `GET /api/runs/{slug}/samples?health=&scenario=&condition=&values=&limit=&offset=` → `{items:
+  [SampleSummary], total}`, ordered by scenario, condition, epoch and sample id; `limit` up to 500 (the
+  default). `values=<measure>` (a key of `RunDetail.measures`, "v2: L2 results") adds each item's
+  `agent_values`.
 - `GET /api/runs/{slug}/compare?base=auto|<slug>` (any member of the run's project) → `{head: RunSummary,
   base: RunSummary | null, auto: bool, rows, regressions, conclusion}`. 409 when the head or the named base is
   not ready (or the base is deleted); 422 when the base is the head or a run of another project; 404 when
@@ -1450,7 +1452,8 @@ GitHub App's check run shows for a run, from its auto comparison:
   outcome colours, red (`--op-rejected`) with a rejected op and green (`--op-applied`) with applied ops only,
   and it shows the op counts on any run. An error's or a limit's edge is drawn only by health. The chip's
   title adds the score's line. The legend follows the mode: by score the check and the cross, by ops a swatch
-  of each edge.
+  of each edge. A run with per-agent values can show one target's value of a measure instead ("v2: L2 results ›
+  Factors and the run grid").
 - Sample page: the health badge leads the outcome strip under the title (on phones a one-line banner over the
   transcript, when the sample is not clean, opens Details at the health), and a Health block at the top of
   the rail's Details: each flag with what it points to: the error, the limit, the scores block, the run's
@@ -1732,6 +1735,7 @@ This changes design.md's v1 "no public share links".
 | DELETE `/api/share-links/{id}` | creator or project admin | | 204 |
 | GET `/api/shared/{token}` | anyone | | `SharedInfo`; counts a view |
 | GET `/api/shared/{token}/runs/{slug}` | anyone | | `RunDetail` (run links; `files` is empty without `include_files`) |
+| GET `/api/shared/{token}/runs/{slug}/samples?values=&limit=&offset=` | anyone | | as `GET /api/runs/{slug}/samples` without its filters (run links): what the shared run page colours its grid by |
 | GET `/api/shared/{token}/runs/{slug}/files/{path}` | anyone | | as `GET /api/runs/{slug}/files/{path}` (run links with `include_files`) |
 | GET `/api/shared/{token}/samples/{id}` | anyone | | `SampleDetail` (trimmed for branch links, see Rules) |
 | GET `/api/shared/{token}/samples/{id}/branches/{key}/messages`, `.../events` | anyone | as the private endpoints | the same shapes |
@@ -3359,9 +3363,9 @@ documents the tokens, the kit, how to use them and the checks.
 ## v2: L2 results
 
 Built from [`specs/11-l2-studies.md`](specs/11-l2-studies.md), step 11.1: per-agent values, the `l2` adapter,
-the fixture and the migration with every column and table of spec 11; step 11.3: `cosmos.stats`, the results,
-compare, checks and holm endpoints, the Results tab, the checks log and the MCP tools `get_results` and
-`compare_cells`. Factors (11.2) fill `runs.factors`; until then the results fall back as "Results" says.
+the fixture and the migration with every column and table of spec 11; step 11.2: the factors that fill
+`runs.factors` (§Factors and the run grid below); step 11.3: `cosmos.stats`, the results, compare, checks and
+holm endpoints, the Results tab, the checks log and the MCP tools `get_results` and `compare_cells`.
 
 ### Parse output
 
@@ -3472,8 +3476,10 @@ compare, checks and holm endpoints, the Results tab, the checks log and the MCP 
   every check (no run states pre-registered comparisons yet, spec 11 open question 1).
 - `POST /api/runs/{slug}/results/holm` `{check_ids}` (1 to 200, each a check of the run, no repeats; else 422) →
   `{items: [{check_id, p, p_holm}]}` in the order given.
-- `GET /api/runs/{slug}/samples?values=<measure>`: each item gains `agent_values: {agent: value}` of that
-  measure (null when incomplete; agents without it left out). Without `values` there is no `agent_values`.
+- `GET /api/runs/{slug}/samples?values=<measure>` (and its share-link twin, `GET
+  /api/shared/{token}/runs/{slug}/samples`): each item gains `agent_values: {agent: value}` of that measure
+  (null when incomplete; agents without it left out, so `{}` for an unknown measure). Without `values` there is
+  no `agent_values`.
 - `RunDetail.measures` (above), `[]` for a run without per-agent values.
 - A share link of a run: `GET /api/shared/{token}/runs/{slug}/results` answers as the private route with
   `checks: null`; compare, checks and holm have no shared route.
@@ -3520,10 +3526,67 @@ compare, checks and holm endpoints, the Results tab, the checks log and the MCP 
   Results tab and ticks a check into a family at 1280 and 390 px in both themes; `contrast.cjs` audits the tab
   and its pick bar.
 
+### Factors and the run grid (11.2)
+
+- **Derivation** (`cosmos.ingest.factors`, pure; the loader calls it once every sample is parsed, from the
+  `l2` record the `l2` adapter keeps on `ParsedSample.l2_record`, which is not stored). The samples are
+  grouped by `l2.variant_id`, and each variant is described by its settings: `base`; each mutation as
+  `(axis, op, agent)` valued by its other arguments (one text argument as itself, else JSON; a variant without
+  that mutation has the value `""`, labelled `unchanged`); the inner `condition` (else the record's); the
+  inner `opening` as the first 8 hex digits of the sha256 of its JSON. A setting with one value in every
+  variant is not a factor. The settings of one `(axis, op)` with the same value in every variant merge into
+  one factor named by the axis without a final `s` (`set_model` on every agent with one model: `model`); a
+  setting of one agent alone is `<axis>.<agent>` (`model.bob`), so per-agent models never merge into `model`.
+  Factors are ordered base, mutations, condition, opening; values in the order of the variant ids, `""`
+  first. Labels: a base's suffix past the common prefix of the variants' bases (`plain` when empty: `plain`,
+  `soft`; a lone base its whole name, a missing one `unchanged`); an
+  opening by the one variant id token (split on `-_.:/` and spaces) its variants share and the others' do not
+  (`B1`, `B0`), else `opening 1`, `opening 2`; a mutation value with a `/` by its last path segment
+  (`glm-5.2`; the value itself when that is empty), else by such a token, else the value. Labels that would repeat fall back to the values.
+- **Fallback**: one variant, no varying setting, more than four factors, or a factor with more values than
+  half the variants: the only factor is `variant` (each variant id its own value and label), and its
+  `source` says why (`the variant ids: the variants differ in 5 ways, more than 4`). Malformed records are
+  not settings; nothing raises. A run without `l2` records has `factors: []` and its samples no
+  `facets.factors`.
+- **Stored**: `runs.factors = [{key, label, values: [{value, label}], source}]`, `source` in words (`set_model
+  on alice, bob, carol, dave`, `the base scenario`, `the inner condition`, `the inner opening`); each sample's
+  `facets.factors = {key: value}`. Derived at load, so existing runs need `cosmos reindex`.
+- **API**:
+  - `RunDetail.factors` (as stored; `[]` for a run without them). `RunDetail.measures` and `?values=` are
+    11.3's (§API above); the grid reads them too.
+  - `SampleSummary.factors: {key: value}` (`{}` outside L2 runs).
+  - `SampleDetail.factor_values: [{key, label, value, value_label}]`, in the run's factor order.
+- **Run page** (`/runs/:slug`, Samples tab):
+  - Grid axes (web `GRID_KEYS` plus `factor:<key>`): picked on the page (`?grid_rows=&grid_cols=`, an axis of
+    the run), else the project's `settings.grid`, else an L2 run's two factors with the most values (one
+    factor: it × Condition), else the layout's. A factor axis shows its values' labels in the run's value
+    order (a sample without the factor in "–"). On a factor grid, each chip names the labels of the factors
+    not on the axes (`B1` on a model × base grid).
+  - A run with factors gets **Rows** and **Columns** `Select`s (its factors first, then Scenario, Condition,
+    Task, Model, less any name whose label a factor already has; picking the other axis's key swaps them) and a line under the toolbar naming each factor, its
+    values and its source ("Factors found: model (gpt-4.1-mini, glm-5.2) from set_model on alice, …"; "No
+    factors found: variant (…) from the variant ids: <reason>").
+  - **Colour by: Score** is offered when a sample has a headline score or the run has measures. A `Select`
+    (**Score shown**: "Headline score" when a sample has one, then each measure, `?score=`) and, for a
+    measure, **Target agent** (the agents with a value of it, sorted; the first by default, else
+    `?target=`). Without `?score=` the headline score is used when a sample has one, else the first numeric
+    `outcome.*` measure, else `post_judge`, else the first. The page reads the values with `?values=` (all
+    pages); each chip shows its target's value: true and false as the score's check and cross, a number to
+    two decimals, text cut at five characters, "–" when incomplete; the legend says `<measure> of <target>`.
+    `primary_score` keeps its rule for plain scores.
+- **Sample page**: the factor values as outline chips (`model glm-5.2`, `opening B1`) under its title, after
+  the model badge. The sample page's run order (the triage bar) follows the same factor grid.
+- Mock mode: the run `l2b0ard7` (samples 801–812, in `web/src/mock/l2.ts` beside 11.3's `l2gr1d4m`) mirrors
+  the fixture by hand, with transcripts, factors, measures and `?values=`.
+  `tests/test_factors.py` covers the derivation (the fixture: `model` and `opening`; a synthetic 3 × 2 × 2:
+  `base`, `model`, `opening`; the fallbacks; per-agent models) and the API; `browser_check.cjs` (factorGrid)
+  checks the grid, picker, Colour by a measure and the chips in every configuration, and `contrast.cjs` audits
+  `run-l2`, `run-l2-score` and `sample-l2`.
+
 ### Deploy
 
 Run `cosmos reindex` on runs with L2 or orbit_audit samples (or all runs; it is idempotent) so their
-`agent_values` and the `l2` facets and panel are filled in. No new variable.
+`agent_values`, the `l2` facets and panel, and the run's factors are filled in. No new variable.
 
 ## v2: L2 studies
 

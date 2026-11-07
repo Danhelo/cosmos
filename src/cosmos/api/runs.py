@@ -31,7 +31,7 @@ from cosmos.github_app.checks import queue_check
 from cosmos.health import NotComparable, comparison, ensure_health
 from cosmos.models import Blob, Commit, Run, RunFile, Sample
 from cosmos.projects import Caller
-from cosmos.results import measure_values, measures
+from cosmos.results import measures
 from cosmos.scan import scan_file
 from cosmos.sharing import revoke_run_links
 
@@ -345,6 +345,7 @@ def run_detail(slug: str, caller: CallerDep, db: DbSession, settings: SettingsDe
         "findings": summary.get("findings", []),
         "deleted_at": run.deleted_at,
         "health": (run.health or None) if run.status == "ready" else None,
+        "factors": run.factors or [],
         "measures": measures(samples),
     }
 
@@ -360,7 +361,10 @@ def run_samples(
     scenario: str | None = None,
     condition: str | None = None,
     values: Annotated[
-        str | None, Query(max_length=200, description="A measure: each sample's agent_values of it.")
+        str | None,
+        Query(
+            max_length=200, description="A measure (`RunDetail.measures`): each sample's agent_values of it."
+        ),
     ] = None,
     limit: Limit = MAX_LIMIT,
     offset: Offset = 0,
@@ -385,11 +389,13 @@ def run_samples(
     ids = [s.id for s in samples]
     branches, interventions = branch_counts(db, ids), intervention_counts(db, ids)
     graded = run_graded_scorers(db, run.id)
-    items = [sample_summary(s, run, branches.get(s.id, 0), interventions.get(s.id), graded) for s in samples]
-    if values:
-        for item, sample in zip(items, samples, strict=True):
-            item["agent_values"] = measure_values(sample, values)
-    return {"items": items, "total": total}
+    return {
+        "items": [
+            sample_summary(s, run, branches.get(s.id, 0), interventions.get(s.id), graded, values or None)
+            for s in samples
+        ],
+        "total": total,
+    }
 
 
 @router.get("/api/runs/{slug}/compare")

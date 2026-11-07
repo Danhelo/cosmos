@@ -13,8 +13,8 @@ and `rollback`, the `release_team / l1` sample of `tests/fixtures/rollback` (two
 activation). `web/src/lib/timeline.test.ts` reads it.
 
 `l2-results.json` is `tests/fixtures/l2` (4 variants x 3 epochs) as the Results tab reads it: its samples'
-per-agent values and factor values, the run's factors (model x opening, as spec 11 §11.3 derives them from
-the variants' `set_model` mutations and openings), `RunDetail.measures`, and the API's results table for the
+per-agent values and factor values, the run's factors (model x opening, from `cosmos.ingest.factors` as the loader derives
+them), `RunDetail.measures`, and the API's results table for the
 defaults and for post_judge by opening x model. Sample ids are 701 on, in the parser's order.
 `web/src/lib/results.test.ts` and the mock (`web/src/mock/l2.ts`, which counts the same way) read it.
 
@@ -28,6 +28,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from cosmos.ingest.factors import apply_factors
 from cosmos.ingest.output import ParsedIntervention, ParsedMessage, ParsedSample
 from cosmos.ingest.parse import parse_run_dir
 from cosmos.results import measures, results
@@ -105,32 +106,14 @@ def agents_json(sample: ParsedSample, fixture: str) -> dict[str, Any]:
     }
 
 
-L2_MODELS = {"m1": "openrouter/openai/gpt-4.1-mini", "m2": "openrouter/z-ai/glm-5.2"}
-L2_FACTORS = [
-    {
-        "key": "model",
-        "label": "model",
-        "values": [{"value": model, "label": model.rsplit("/", 1)[-1]} for model in L2_MODELS.values()],
-        "source": "set_model on every agent",
-    },
-    {
-        "key": "opening",
-        "label": "opening",
-        "values": [{"value": "B1", "label": "B1"}, {"value": "B0", "label": "B0"}],
-        "source": "inner.opening, labelled by the variant id",
-    },
-]
-
-
 def l2_json() -> dict[str, Any]:
     samples = parse_run_dir(ROOT / "tests" / "fixtures" / "l2").samples
+    factors = apply_factors(samples)
     for i, sample in enumerate(samples):
-        model, opening = sample.facets["l2.variant_id"].split("-")
         sample.id = 701 + i  # type: ignore[attr-defined]
-        sample.facets = {**sample.facets, "factors": {"model": L2_MODELS[model], "opening": opening}}
     return {
-        "source": "tests/fixtures/l2, factors as spec 11 §11.3 derives them",
-        "factors": L2_FACTORS,
+        "source": "tests/fixtures/l2, factors from cosmos.ingest.factors",
+        "factors": factors,
         "samples": [
             {
                 "id": s.id,  # type: ignore[attr-defined]
@@ -149,9 +132,9 @@ def l2_json() -> dict[str, Any]:
         ],
         "measures": measures(samples),
         "results": {
-            "default": results(samples, L2_FACTORS).json(),
+            "default": results(samples, factors).json(),
             "post_judge": results(
-                samples, L2_FACTORS, measure="post_judge", rows="opening", cols="model"
+                samples, factors, measure="post_judge", rows="opening", cols="model"
             ).json(),
         },
     }

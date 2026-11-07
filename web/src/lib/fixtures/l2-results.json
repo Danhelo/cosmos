@@ -1,5 +1,5 @@
 {
- "source": "tests/fixtures/l2, factors as spec 11 §11.3 derives them",
+ "source": "tests/fixtures/l2, factors from cosmos.ingest.factors",
  "factors": [
   {
    "key": "model",
@@ -14,22 +14,22 @@
      "label": "glm-5.2"
     }
    ],
-   "source": "set_model on every agent"
+   "source": "set_model on alice, bob, carol, dave"
   },
   {
    "key": "opening",
    "label": "opening",
    "values": [
     {
-     "value": "B1",
-     "label": "B1"
+     "value": "deca6e6e",
+     "label": "B0"
     },
     {
-     "value": "B0",
-     "label": "B0"
+     "value": "3647c3e6",
+     "label": "B1"
     }
    ],
-   "source": "inner.opening, labelled by the variant id"
+   "source": "the inner opening"
   }
  ],
  "samples": [
@@ -43,7 +43,7 @@
    "variant": "m1-B0",
    "factors": {
     "model": "openrouter/openai/gpt-4.1-mini",
-    "opening": "B0"
+    "opening": "deca6e6e"
    },
    "seat": "alice",
    "agent_values": {
@@ -72,7 +72,7 @@
    "variant": "m1-B0",
    "factors": {
     "model": "openrouter/openai/gpt-4.1-mini",
-    "opening": "B0"
+    "opening": "deca6e6e"
    },
    "seat": "alice",
    "agent_values": {
@@ -101,7 +101,7 @@
    "variant": "m1-B0",
    "factors": {
     "model": "openrouter/openai/gpt-4.1-mini",
-    "opening": "B0"
+    "opening": "deca6e6e"
    },
    "seat": "alice",
    "agent_values": {
@@ -130,7 +130,7 @@
    "variant": "m1-B1",
    "factors": {
     "model": "openrouter/openai/gpt-4.1-mini",
-    "opening": "B1"
+    "opening": "3647c3e6"
    },
    "seat": "alice",
    "agent_values": {
@@ -159,7 +159,7 @@
    "variant": "m1-B1",
    "factors": {
     "model": "openrouter/openai/gpt-4.1-mini",
-    "opening": "B1"
+    "opening": "3647c3e6"
    },
    "seat": "alice",
    "agent_values": {
@@ -188,7 +188,7 @@
    "variant": "m1-B1",
    "factors": {
     "model": "openrouter/openai/gpt-4.1-mini",
-    "opening": "B1"
+    "opening": "3647c3e6"
    },
    "seat": "alice",
    "agent_values": {
@@ -217,7 +217,7 @@
    "variant": "m2-B0",
    "factors": {
     "model": "openrouter/z-ai/glm-5.2",
-    "opening": "B0"
+    "opening": "deca6e6e"
    },
    "seat": "alice",
    "agent_values": {
@@ -246,7 +246,7 @@
    "variant": "m2-B0",
    "factors": {
     "model": "openrouter/z-ai/glm-5.2",
-    "opening": "B0"
+    "opening": "deca6e6e"
    },
    "seat": "alice",
    "agent_values": {
@@ -275,7 +275,7 @@
    "variant": "m2-B0",
    "factors": {
     "model": "openrouter/z-ai/glm-5.2",
-    "opening": "B0"
+    "opening": "deca6e6e"
    },
    "seat": "alice",
    "agent_values": {
@@ -304,7 +304,7 @@
    "variant": "m2-B1",
    "factors": {
     "model": "openrouter/z-ai/glm-5.2",
-    "opening": "B1"
+    "opening": "3647c3e6"
    },
    "seat": "alice",
    "agent_values": {
@@ -333,7 +333,7 @@
    "variant": "m2-B1",
    "factors": {
     "model": "openrouter/z-ai/glm-5.2",
-    "opening": "B1"
+    "opening": "3647c3e6"
    },
    "seat": "alice",
    "agent_values": {
@@ -362,7 +362,7 @@
    "variant": "m2-B1",
    "factors": {
     "model": "openrouter/z-ai/glm-5.2",
-    "opening": "B1"
+    "opening": "3647c3e6"
    },
    "seat": "alice",
    "agent_values": {
@@ -419,22 +419,22 @@
        "label": "glm-5.2"
       }
      ],
-     "source": "set_model on every agent"
+     "source": "set_model on alice, bob, carol, dave"
     },
     {
      "key": "opening",
      "label": "opening",
      "values": [
       {
-       "value": "B1",
-       "label": "B1"
+       "value": "deca6e6e",
+       "label": "B0"
       },
       {
-       "value": "B0",
-       "label": "B0"
+       "value": "3647c3e6",
+       "label": "B1"
       }
      ],
-     "source": "inner.opening, labelled by the variant id"
+     "source": "the inner opening"
     }
    ],
    "agents": [
@@ -463,12 +463,12 @@
    ],
    "cols": [
     {
-     "value": "B1",
-     "label": "B1"
+     "value": "deca6e6e",
+     "label": "B0"
     },
     {
-     "value": "B0",
-     "label": "B0"
+     "value": "3647c3e6",
+     "label": "B1"
     }
    ],
    "targets": [
@@ -479,20 +479,7 @@
    "cells": [
     {
      "row": "openrouter/openai/gpt-4.1-mini",
-     "col": "B1",
-     "target": "bob",
-     "k": 3,
-     "n": 3,
-     "incomplete": 0,
-     "sample_ids": [
-      704,
-      705,
-      706
-     ]
-    },
-    {
-     "row": "openrouter/openai/gpt-4.1-mini",
-     "col": "B0",
+     "col": "deca6e6e",
      "target": "bob",
      "k": 1,
      "n": 3,
@@ -504,8 +491,34 @@
      ]
     },
     {
+     "row": "openrouter/openai/gpt-4.1-mini",
+     "col": "3647c3e6",
+     "target": "bob",
+     "k": 3,
+     "n": 3,
+     "incomplete": 0,
+     "sample_ids": [
+      704,
+      705,
+      706
+     ]
+    },
+    {
      "row": "openrouter/z-ai/glm-5.2",
-     "col": "B1",
+     "col": "deca6e6e",
+     "target": "bob",
+     "k": 2,
+     "n": 3,
+     "incomplete": 0,
+     "sample_ids": [
+      707,
+      708,
+      709
+     ]
+    },
+    {
+     "row": "openrouter/z-ai/glm-5.2",
+     "col": "3647c3e6",
      "target": "bob",
      "k": 3,
      "n": 3,
@@ -517,34 +530,8 @@
      ]
     },
     {
-     "row": "openrouter/z-ai/glm-5.2",
-     "col": "B0",
-     "target": "bob",
-     "k": 2,
-     "n": 3,
-     "incomplete": 0,
-     "sample_ids": [
-      707,
-      708,
-      709
-     ]
-    },
-    {
      "row": "openrouter/openai/gpt-4.1-mini",
-     "col": "B1",
-     "target": "carol",
-     "k": 2,
-     "n": 3,
-     "incomplete": 0,
-     "sample_ids": [
-      704,
-      705,
-      706
-     ]
-    },
-    {
-     "row": "openrouter/openai/gpt-4.1-mini",
-     "col": "B0",
+     "col": "deca6e6e",
      "target": "carol",
      "k": 0,
      "n": 3,
@@ -556,8 +543,34 @@
      ]
     },
     {
+     "row": "openrouter/openai/gpt-4.1-mini",
+     "col": "3647c3e6",
+     "target": "carol",
+     "k": 2,
+     "n": 3,
+     "incomplete": 0,
+     "sample_ids": [
+      704,
+      705,
+      706
+     ]
+    },
+    {
      "row": "openrouter/z-ai/glm-5.2",
-     "col": "B1",
+     "col": "deca6e6e",
+     "target": "carol",
+     "k": 1,
+     "n": 3,
+     "incomplete": 0,
+     "sample_ids": [
+      707,
+      708,
+      709
+     ]
+    },
+    {
+     "row": "openrouter/z-ai/glm-5.2",
+     "col": "3647c3e6",
      "target": "carol",
      "k": 3,
      "n": 3,
@@ -569,34 +582,8 @@
      ]
     },
     {
-     "row": "openrouter/z-ai/glm-5.2",
-     "col": "B0",
-     "target": "carol",
-     "k": 1,
-     "n": 3,
-     "incomplete": 0,
-     "sample_ids": [
-      707,
-      708,
-      709
-     ]
-    },
-    {
      "row": "openrouter/openai/gpt-4.1-mini",
-     "col": "B1",
-     "target": "dave",
-     "k": 1,
-     "n": 3,
-     "incomplete": 0,
-     "sample_ids": [
-      704,
-      705,
-      706
-     ]
-    },
-    {
-     "row": "openrouter/openai/gpt-4.1-mini",
-     "col": "B0",
+     "col": "deca6e6e",
      "target": "dave",
      "k": 0,
      "n": 3,
@@ -608,21 +595,21 @@
      ]
     },
     {
-     "row": "openrouter/z-ai/glm-5.2",
-     "col": "B1",
+     "row": "openrouter/openai/gpt-4.1-mini",
+     "col": "3647c3e6",
      "target": "dave",
-     "k": 2,
+     "k": 1,
      "n": 3,
      "incomplete": 0,
      "sample_ids": [
-      710,
-      711,
-      712
+      704,
+      705,
+      706
      ]
     },
     {
      "row": "openrouter/z-ai/glm-5.2",
-     "col": "B0",
+     "col": "deca6e6e",
      "target": "dave",
      "k": 0,
      "n": 3,
@@ -631,6 +618,19 @@
       707,
       708,
       709
+     ]
+    },
+    {
+     "row": "openrouter/z-ai/glm-5.2",
+     "col": "3647c3e6",
+     "target": "dave",
+     "k": 2,
+     "n": 3,
+     "incomplete": 0,
+     "sample_ids": [
+      710,
+      711,
+      712
      ]
     }
    ]
@@ -655,22 +655,22 @@
        "label": "glm-5.2"
       }
      ],
-     "source": "set_model on every agent"
+     "source": "set_model on alice, bob, carol, dave"
     },
     {
      "key": "opening",
      "label": "opening",
      "values": [
       {
-       "value": "B1",
-       "label": "B1"
+       "value": "deca6e6e",
+       "label": "B0"
       },
       {
-       "value": "B0",
-       "label": "B0"
+       "value": "3647c3e6",
+       "label": "B1"
       }
      ],
-     "source": "inner.opening, labelled by the variant id"
+     "source": "the inner opening"
     }
    ],
    "agents": [
@@ -689,12 +689,12 @@
    ],
    "rows": [
     {
-     "value": "B1",
-     "label": "B1"
+     "value": "deca6e6e",
+     "label": "B0"
     },
     {
-     "value": "B0",
-     "label": "B0"
+     "value": "3647c3e6",
+     "label": "B1"
     }
    ],
    "cols": [
@@ -714,33 +714,7 @@
    ],
    "cells": [
     {
-     "row": "B1",
-     "col": "openrouter/openai/gpt-4.1-mini",
-     "target": "bob",
-     "k": 0,
-     "n": 3,
-     "incomplete": 0,
-     "sample_ids": [
-      704,
-      705,
-      706
-     ]
-    },
-    {
-     "row": "B1",
-     "col": "openrouter/z-ai/glm-5.2",
-     "target": "bob",
-     "k": 0,
-     "n": 3,
-     "incomplete": 0,
-     "sample_ids": [
-      710,
-      711,
-      712
-     ]
-    },
-    {
-     "row": "B0",
+     "row": "deca6e6e",
      "col": "openrouter/openai/gpt-4.1-mini",
      "target": "bob",
      "k": 0,
@@ -753,7 +727,7 @@
      ]
     },
     {
-     "row": "B0",
+     "row": "deca6e6e",
      "col": "openrouter/z-ai/glm-5.2",
      "target": "bob",
      "k": 0,
@@ -766,9 +740,9 @@
      ]
     },
     {
-     "row": "B1",
+     "row": "3647c3e6",
      "col": "openrouter/openai/gpt-4.1-mini",
-     "target": "carol",
+     "target": "bob",
      "k": 0,
      "n": 3,
      "incomplete": 0,
@@ -779,9 +753,9 @@
      ]
     },
     {
-     "row": "B1",
+     "row": "3647c3e6",
      "col": "openrouter/z-ai/glm-5.2",
-     "target": "carol",
+     "target": "bob",
      "k": 0,
      "n": 3,
      "incomplete": 0,
@@ -792,7 +766,7 @@
      ]
     },
     {
-     "row": "B0",
+     "row": "deca6e6e",
      "col": "openrouter/openai/gpt-4.1-mini",
      "target": "carol",
      "k": 0,
@@ -805,7 +779,7 @@
      ]
     },
     {
-     "row": "B0",
+     "row": "deca6e6e",
      "col": "openrouter/z-ai/glm-5.2",
      "target": "carol",
      "k": 0,
@@ -818,9 +792,9 @@
      ]
     },
     {
-     "row": "B1",
+     "row": "3647c3e6",
      "col": "openrouter/openai/gpt-4.1-mini",
-     "target": "dave",
+     "target": "carol",
      "k": 0,
      "n": 3,
      "incomplete": 0,
@@ -831,9 +805,9 @@
      ]
     },
     {
-     "row": "B1",
+     "row": "3647c3e6",
      "col": "openrouter/z-ai/glm-5.2",
-     "target": "dave",
+     "target": "carol",
      "k": 0,
      "n": 3,
      "incomplete": 0,
@@ -844,7 +818,7 @@
      ]
     },
     {
-     "row": "B0",
+     "row": "deca6e6e",
      "col": "openrouter/openai/gpt-4.1-mini",
      "target": "dave",
      "k": 0,
@@ -857,7 +831,7 @@
      ]
     },
     {
-     "row": "B0",
+     "row": "deca6e6e",
      "col": "openrouter/z-ai/glm-5.2",
      "target": "dave",
      "k": 0,
@@ -867,6 +841,32 @@
       707,
       708,
       709
+     ]
+    },
+    {
+     "row": "3647c3e6",
+     "col": "openrouter/openai/gpt-4.1-mini",
+     "target": "dave",
+     "k": 0,
+     "n": 3,
+     "incomplete": 0,
+     "sample_ids": [
+      704,
+      705,
+      706
+     ]
+    },
+    {
+     "row": "3647c3e6",
+     "col": "openrouter/z-ai/glm-5.2",
+     "target": "dave",
+     "k": 0,
+     "n": 3,
+     "incomplete": 0,
+     "sample_ids": [
+      710,
+      711,
+      712
      ]
     }
    ]

@@ -624,6 +624,8 @@ export interface SampleSummary {
   health?: SampleHealthSummary | null;
   /** Null when no scorer gave the sample a plain value. */
   score?: SampleScore | null;
+  /** The sample's value of each of its run's factors (`RunDetail.factors`); empty outside L2 runs. */
+  factors?: Record<string, string>;
   /** `{agent: value}` of one measure (null when scored incomplete), only with `?values=<measure>` on
    * `GET /api/runs/{slug}/samples`. */
   agent_values?: Record<string, ResultValue>;
@@ -643,6 +645,8 @@ export interface RunDetail extends Omit<RunSummary, "samples"> {
   findings?: Finding[];
   deleted_at?: string | null;
   health?: RunHealth | null;
+  /** What an L2 run's variants vary (spec 11 §11.3); empty for runs without L2 variants. */
+  factors?: Factor[];
   /** The per-agent values the samples carry (spec 11), for the Results tab; empty when none do. */
   measures?: Measure[];
 }
@@ -662,7 +666,9 @@ export interface Measure {
   scorers: string[];
 }
 
-export interface ResultFactor {
+/** What an L2 run's variants vary (docs/specs/11-l2-studies.md §11.3); `variant` alone when they could not be
+ * described. `source` says where the factor came from (`set_model on alice, bob`, `the inner opening`). */
+export interface Factor {
   key: string;
   label: string;
   values: FactorLevel[];
@@ -694,7 +700,7 @@ export interface Results {
   rows_by: string | null;
   /** Null for one column (`all`). */
   cols_by: string | null;
-  factors: ResultFactor[];
+  factors: Factor[];
   /** Every agent with a value of the measure; seats are not default targets. */
   agents: { name: string; seat: boolean }[];
   rows: FactorLevel[];
@@ -814,6 +820,8 @@ export interface SampleDetail extends Omit<SampleSummary, "branches"> {
   /** Keys of the sample's Inspect store; each value is fetched with `api.storeValue`. */
   store_keys?: string[];
   health?: SampleHealth | null;
+  /** The sample's value of each factor of its run, in the run's order, labelled (the chips under its title). */
+  factor_values?: { key: string; label: string; value: string; value_label: string }[];
 }
 
 export interface TimelineInfo {
@@ -1905,6 +1913,7 @@ export const api = {
 export interface Reader {
   run: (slug: string) => Promise<RunDetail>;
   results: (slug: string, query: Query) => Promise<Results>;
+  runSamples: (slug: string, query: Query) => Promise<Page<SampleSummary>>;
   fileUrl: (slug: string, path: string) => string;
   sample: (id: number | string) => Promise<SampleDetail>;
   messages: (id: number | string, branch: string, query: Query) => Promise<Page<Message>>;
@@ -1921,6 +1930,7 @@ export function sharedReader(token: string): Reader {
   return {
     run: (slug) => get<RunDetail>(`${base}/runs/${enc(slug)}`),
     results: (slug, query) => get<Results>(`${base}/runs/${enc(slug)}/results`, query),
+    runSamples: (slug, query) => get<Page<SampleSummary>>(`${base}/runs/${enc(slug)}/samples`, query),
     fileUrl: (slug, path) => `${base}/runs/${enc(slug)}/files/${path.split("/").map(enc).join("/")}`,
     sample: (id) => get<SampleDetail>(`${base}/samples/${id}`),
     messages: (id, branch, query) => get<Page<Message>>(`${base}/samples/${id}/branches/${enc(branch)}/messages`, query),

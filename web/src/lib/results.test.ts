@@ -16,8 +16,8 @@ describe("the mock counts as cosmos.results does", () => {
   it("counts the fixture's cells", () => {
     const table = l2Results({ targets: ["carol"] });
     const cell = (row: string, col: string) => table.cells.find((c) => c.row === row && c.col === col)!;
-    expect([cell("openrouter/openai/gpt-4.1-mini", "B1").k, cell("openrouter/openai/gpt-4.1-mini", "B0").k]).toEqual([2, 0]);
-    expect(cell("openrouter/z-ai/glm-5.2", "B1")).toMatchObject({ k: 3, n: 3, incomplete: 0 });
+    expect([cell("openrouter/openai/gpt-4.1-mini", "3647c3e6").k, cell("openrouter/openai/gpt-4.1-mini", "deca6e6e").k]).toEqual([2, 0]);
+    expect(cell("openrouter/z-ai/glm-5.2", "3647c3e6")).toMatchObject({ k: 3, n: 3, incomplete: 0 });
   });
 });
 
@@ -47,10 +47,10 @@ describe("results helpers", () => {
   });
   it("names and encodes picks", () => {
     const table = python.default;
-    expect(cellName(table, { row: "openrouter/openai/gpt-4.1-mini", col: "B1" })).toBe("gpt-4.1-mini · B1");
+    expect(cellName(table, { row: "openrouter/openai/gpt-4.1-mini", col: "3647c3e6" })).toBe("gpt-4.1-mini · B1");
     const pick = decodePick(encodePick({ target: "carol.x", row: 1, col: 0 }))!;
     expect(pick).toEqual({ target: "carol.x", row: 1, col: 0 });
-    expect(pickRef(table, pick)).toEqual({ row: "openrouter/z-ai/glm-5.2", col: "B1" });
+    expect(pickRef(table, pick)).toEqual({ row: "openrouter/z-ai/glm-5.2", col: "deca6e6e" });
     expect(pickRef(table, { target: "bob", row: 9, col: 0 })).toBeNull();
     expect(decodePick("nope")).toBeNull();
   });

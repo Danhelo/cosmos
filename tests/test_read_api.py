@@ -280,9 +280,10 @@ def test_run_detail(world: World):
     assert l1["interventions"] == {"applied": 4, "rejected": 1}
     assert set(l1) == {
         "id", "scenario", "condition", "epoch", "sample_id", "task", "error", "branches", "interventions", "run_slug",
-        "project", "adapters", "facets", "limit_hit", "health", "score",
+        "project", "adapters", "facets", "limit_hit", "health", "score", "factors",
     }  # fmt: skip
     assert l1["score"] is None  # the fixture's samples have no scores
+    assert l1["factors"] == {} and run["factors"] == []  # not an L2 run
     assert l1["run_slug"] == world.report and l1["sample_id"] == "ship-123" and l1["epoch"] == 1
     assert [a["name"] for a in l1["adapters"]] == ["orbit", "orbit_audit", "agents"]
     assert l1["facets"] == {"task": "release_team", "model": "mockllm/model"} and l1["limit_hit"] is None

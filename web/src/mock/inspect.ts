@@ -2,6 +2,7 @@
 // single inspect_swarm log, shaped like the parser's output for tests/fixtures/inspect and tests/fixtures/swarm
 // (a real inspect_swarm 0.2.1 log: three react() members on a scripted mockllm model).
 import type { Agent, Message, Panel, RunDetail, RunFile, RunSummary, SampleDetail, SampleSummary, Timeline, TimelineEventNode } from "../api";
+import { l2RunDetail, l2SampleById, l2Summaries } from "./l2";
 
 const HOUR = 3600_000;
 const NOW = Date.now();
@@ -442,6 +443,8 @@ export interface MockSampleLike {
 const cache = new Map<number, MockSampleLike>();
 
 export function inspectSampleById(id: number): MockSampleLike | undefined {
+  const l2 = l2SampleById(id);
+  if (l2) return l2;
   if (cache.has(id)) return cache.get(id);
   const spec = SWARM.find((s) => s.id === id);
   const sample = spec ? swarmSample(spec) : id >= 501 && id < 501 + TASKS.length * MODELS.length ? inspectSample(id - 501) : undefined;
@@ -462,10 +465,13 @@ const SAMPLE_IDS: Record<string, number[]> = {
 
 /** Every sample of the two runs, as SampleSummary (for filters by task and model). */
 export function inspectSummaries(slug: string): SampleSummary[] {
+  if (l2Summaries(slug).length) return l2Summaries(slug);
   return (SAMPLE_IDS[slug] ?? []).map((id) => inspectSampleById(id)!.summary);
 }
 
 export function inspectRunDetail(slug: string): RunDetail | undefined {
+  const l2 = l2RunDetail(slug);
+  if (l2) return l2;
   const summary = inspectRuns.find((r) => r.slug === slug);
   if (!summary) return undefined;
   const files: RunFile[] =

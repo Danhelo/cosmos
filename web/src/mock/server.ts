@@ -660,8 +660,8 @@ function sharedInfo(link: ShareLink): SharedInfo {
 /** Whether a shared read stays inside the link's target (the server checks it in its access layer). */
 function sharedReaches(link: ShareLink, rest: string): boolean {
   const [sample, branch] = link.target_id.split(":");
-  const run = rest.match(/^\/runs\/([^/]+)(\/files\/.*|\/results)?$/);
-  if (run) return link.target_type === "run" && decodeURIComponent(run[1]!) === link.run_slug && (!run[2] || run[2] === "/results" || link.include_files);
+  const run = rest.match(/^\/runs\/([^/]+)(\/files\/.*|\/results|\/samples)?$/);
+  if (run) return link.target_type === "run" && decodeURIComponent(run[1]!) === link.run_slug && (!run[2] || run[2] === "/results" || run[2] === "/samples" || link.include_files);
   const s = rest.match(/^\/samples\/(\d+)(\/.*)?$/);
   if (s) {
     const detail = fx.mockSample(Number(s[1]))?.detail;
@@ -1146,9 +1146,8 @@ const routes: [string, RegExp, Handler][] = [
     /^\/api\/runs\/([^/]+)\/samples$/,
     (m, q) => {
       const run = healthDetail(m[1]!) ?? notFound("run");
-      const listed = page(run.samples.filter((s) => matches(s.health?.level, q.get("health")) && matches(s.scenario, q.get("scenario")) && matches(s.condition, q.get("condition"))), q, 500);
-      const measure = q.get("values");
-      return measure ? { ...listed, items: listed.items.map((s) => ({ ...s, agent_values: l2.l2Values(s.id, measure) ?? {} })) } : listed;
+      const samples = run.samples.filter((s) => matches(s.health?.level, q.get("health")) && matches(s.scenario, q.get("scenario")) && matches(s.condition, q.get("condition")));
+      return page(samples.map((s) => l2.withAgentValues(s, q.get("values"))), q, 500);
     },
   ],
   ["GET", /^\/api\/runs\/([^/]+)\/results$/, (m, q) => resultsOf(m[1]!, q)],

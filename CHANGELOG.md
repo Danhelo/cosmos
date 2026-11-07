@@ -134,8 +134,8 @@ v2 turns cosmos from one team's server into something any lab can install and ru
   dependency) matches the board study's published p, Holm and "smallest B1" values. API: `GET
   /api/runs/{slug}/results`, `POST .../results/compare`, `GET .../results/checks`, `POST .../results/holm`,
   `RunDetail.measures`, `?values=` on a run's samples; MCP tools `get_results` and `compare_cells` (logged
-  with the agent as author). Until factors land (11.2), a run's cells fall back to its L2 variants, else to
-  scenario and condition.
+  with the agent as author). A run without factors falls back to its L2 variants, else to scenario and
+  condition.
 - **L2 studies** ([spec 12](docs/specs/12-l2-review.md), 12.1): an L2 audit uploaded with its experiments
   becomes one study at `/studies/<slug>`: a search timeline of every launch L2 asked for (its experiment's run,
   spend, L2's stated reason, and the variants launched, warned or rejected), the ledger against the budget,
@@ -147,6 +147,17 @@ v2 turns cosmos from one team's server into something any lab can install and ru
   of its section. `GET /api/projects/{slug}/studies`, `GET /api/studies/{slug}` and `RunSummary.study`.
   `tests/fixtures/l2-audit` comes from `scripts/make_l2_audit_fixture.py`, which stands in for ma-auto-evals'
   export of an audit. An upload without `study` is unchanged.
+- **L2 factors and the run grid** ([spec 11](docs/specs/11-l2-studies.md), 11.2): an L2 run's factors
+  (`runs.factors`, e.g. model x opening) are derived at load from its variants' `l2` records (base, changes,
+  inner condition, opening), with short labels (`glm-5.2`, `soft`, `B1`); when the variants cannot be described
+  that way the only factor is `variant`, and the run page says which factors it found and from what. The
+  Samples grid defaults to an L2 run's two biggest factors, has a rows/columns picker (`?grid_rows=&grid_cols=`,
+  `factor:<key>` or a name), and its chips name the other factors. **Colour by Score** works for per-agent
+  scores: pick a measure and a target agent (`?score=&target=`) and each chip shows that value. The sample page
+  shows its factor values as chips under the title. API: `RunDetail.factors` and `.measures`,
+  `SampleSummary.factors`, `SampleDetail.factor_values`, `?values=<measure>` on `GET /api/runs/{slug}/samples`
+  (`SampleSummary.agent_values`) and the same list through a run's share link
+  (`GET /api/shared/{token}/runs/{slug}/samples`).
 
 ### Changed
 
@@ -272,6 +283,9 @@ v2 turns cosmos from one team's server into something any lab can install and ru
   idempotent) so their per-agent values and the `l2` adapter's facets and Variant panel are filled in; until
   then they have none. No new variable. The Results tab and its checks (11.3) need no other migration: they
   read the same columns and write `result_checks`; a run shows the tab once it is reindexed.
+- Factors (11.2) need no migration either (`runs.factors` is in `0018_l2_results`), but they are derived at
+  load: the same `cosmos reindex` fills `runs.factors` and each sample's `facets.factors`; until then an L2
+  run's grid is scenario x condition as before. No new variable.
 - `0019_studies` adds the `studies` table and `runs.study_id`, `runs.study_experiment` and `runs.study_role`.
   Studies appear only for L2 audits uploaded with `study` in their manifests (after ma-auto-evals' export
   change); no reindex and no new variable.

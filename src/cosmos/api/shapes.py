@@ -16,6 +16,7 @@ from cosmos.config import Settings
 from cosmos.health.compare import score_number
 from cosmos.models import AuditorTurn, Branch, Comment, Intervention, Message, Run, Sample
 from cosmos.projects import Caller
+from cosmos.results import measure_values
 from cosmos.studies import study_link
 
 MAX_LIMIT = 500
@@ -242,14 +243,42 @@ def primary_score(sample: Sample, graded: frozenset[str] = frozenset()) -> dict[
     return None
 
 
+def sample_factors(sample: Sample) -> dict[str, str]:
+    """`SampleSummary.factors`: the sample's value of each of its run's factors (`facets.factors`)."""
+    found = (sample.facets or {}).get("factors")
+    return {k: v for k, v in found.items() if isinstance(v, str)} if isinstance(found, dict) else {}
+
+
+def factor_values(sample: Sample, run: Run) -> list[dict[str, Any]]:
+    """`SampleDetail.factor_values`: `{key, label, value, value_label}` per factor of the run, in its order."""
+    mine = sample_factors(sample)
+    out = []
+    for factor in run.factors or []:
+        if not isinstance(factor, dict) or (value := mine.get(factor.get("key"))) is None:
+            continue
+        labels = {v.get("value"): v.get("label") for v in factor.get("values") or [] if isinstance(v, dict)}
+        out.append(
+            {
+                "key": factor["key"],
+                "label": factor.get("label"),
+                "value": value,
+                "value_label": labels.get(value, value),
+            }
+        )
+    return out
+
+
 def sample_summary(
     sample: Sample,
     run: Run,
     branches: int,
     interventions: dict[str, int] | None,
     graded: frozenset[str] = frozenset(),
+    measure: str | None = None,
 ) -> dict[str, Any]:
-    """`SampleSummary`; `graded` is the run's `graded_scorers`, for the score's pass or fail."""
+    """`SampleSummary`; `graded` is the run's `graded_scorers`, for the score's pass or fail. With `measure`
+    (`?values=`), it carries `agent_values`: each agent's value of that measure."""
+    extra = {"agent_values": measure_values(sample, measure)} if measure else {}
     return {
         "id": sample.id,
         "scenario": sample.scenario,
@@ -267,6 +296,8 @@ def sample_summary(
         "limit_hit": sample.limit_hit,
         "health": sample_health_summary(sample),
         "score": primary_score(sample, graded),
+        "factors": sample_factors(sample),
+        **extra,
     }
 
 

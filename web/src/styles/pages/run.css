@@ -205,6 +205,20 @@ a.sample-chip:hover {
   align-items: center;
   gap: var(--s-8);
 }
+/* the score's measure and target, and the axes of a run with factors */
+.grid-pickers {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-8);
+}
+.grid-pickers select {
+  max-width: 220px;
+}
+/* which factors the run's variants vary, and where each came from */
+.grid-factors {
+  margin: 0 0 var(--s-8);
+}
 /* a cell with a dirty sample: a rail, whatever the filter shows */
 .grid-table td.cell-dirty {
   box-shadow: inset 3px 0 0 var(--health-dirty);

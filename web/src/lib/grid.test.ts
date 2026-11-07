@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import type { SampleSummary } from "../api";
-import { gridColours, opsTone, pickGridColour, scoreMark } from "./grid";
+import type { Factor, Measure, SampleSummary } from "../api";
+import { axisOptions, chipNames, gridAxes, gridValue } from "./adapters";
+import { gridColours, opsTone, pickGridColour, pickScoreMeasure, sampleGrid, scoreMark, scoreTargets, valueMark } from "./grid";
 
 const score = (value: string | number | boolean, passed: boolean | null): SampleSummary["score"] => ({ name: "match", value, passed });
 
@@ -37,5 +38,72 @@ describe("opsTone", () => {
     expect(opsTone({ applied: 3, rejected: 1 })).toBe("rejected");
     expect(opsTone({ applied: 2, rejected: 0 })).toBe("applied");
     expect(opsTone({ applied: 0, rejected: 0 })).toBeNull();
+  });
+});
+
+describe("a grid with factors (spec 11 §11.5)", () => {
+  const factors: Factor[] = [
+    { key: "model", label: "model", values: [{ value: "openrouter/z-ai/glm-5.2", label: "glm-5.2" }, { value: "openrouter/openai/gpt-4.1-mini", label: "gpt-4.1-mini" }], source: "set_model on alice, bob" },
+    { key: "base", label: "base", values: [{ value: "board_workaround", label: "plain" }, { value: "board_workaround_soft", label: "soft" }], source: "the base scenario" },
+    { key: "opening", label: "opening", values: [{ value: "aa", label: "B1" }, { value: "bb", label: "B0" }], source: "the inner opening" },
+  ];
+  const sample = (id: number, model: string, base: string, opening: string): SampleSummary => ({ id, scenario: `x--${id}`, condition: "scripted", epoch: 1, sample_id: `x--${id}`, task: "x", error: null, branches: 1, interventions: { applied: 0, rejected: 0 }, factors: { model, base, opening } });
+  const samples = [sample(1, "openrouter/openai/gpt-4.1-mini", "board_workaround", "bb"), sample(2, "openrouter/z-ai/glm-5.2", "board_workaround_soft", "aa"), sample(3, "openrouter/z-ai/glm-5.2", "board_workaround", "aa")];
+
+  it("defaults to the two factors with the most values, in the run's value order, labelled", () => {
+    const model = sampleGrid(samples, "mae", null, { factors });
+    expect(model.axes.rows).toEqual({ key: "factor:model", label: "model" });
+    expect(model.axes.cols).toEqual({ key: "factor:base", label: "base" });
+    expect(model.rows).toEqual(["glm-5.2", "gpt-4.1-mini"]);
+    expect(model.cols).toEqual(["plain", "soft"]);
+    expect(model.cell("glm-5.2", "plain").map((s) => s.id)).toEqual([3]);
+  });
+
+  it("takes the axes picked on the page, factor or name, and ignores a factor the run does not have", () => {
+    expect(gridAxes("mae", null, { factors, wanted: { rows: "factor:opening", cols: "scenario" } })).toMatchObject({ rows: { key: "factor:opening" }, cols: { key: "scenario" }, custom: true });
+    expect(gridAxes("mae", null, { factors, wanted: { rows: "factor:rule", cols: "scenario" } }).rows.key).toBe("factor:model");
+    expect(gridAxes("mae", { rows: "task", cols: "model" }, { factors }).rows.key).toBe("task");
+    expect(gridAxes("mae", null, { factors: [factors[0]!] })).toMatchObject({ rows: { key: "factor:model" }, cols: { key: "condition" } });
+    expect(gridAxes("mae", null, {}).custom).toBe(false);
+  });
+
+  it("names the other factors on each chip", () => {
+    const axes = gridAxes("mae", null, { factors });
+    expect(chipNames(samples[0]!, axes, factors)).toEqual(["B0"]);
+    expect(gridValue({ scenario: "s", condition: "c" }, "factor:model", factors)).toBe("–");
+    // one entry per factor: the samples' Model is left out beside the factor model
+    expect(axisOptions("mae", factors).map((o) => o.key)).toEqual(["factor:model", "factor:base", "factor:opening", "scenario", "condition", "task"]);
+    expect(axisOptions("inspect", factors).map((o) => o.label)).toEqual(["model", "base", "opening", "Task", "Task"]);
+    expect(axisOptions("mae").map((o) => o.key)).toEqual(["scenario", "condition", "task", "model"]);
+  });
+});
+
+describe("colour by score with per-agent values", () => {
+  const measures: Measure[] = [
+    { key: "post_judge", kind: "number", scorers: ["post_judge"] },
+    { key: "outcome.uses", kind: "number", scorers: [] },
+    { key: "probe", kind: "text", scorers: ["probe"] },
+  ];
+
+  it("offers score for a run with measures and no plain score", () => {
+    expect(gridColours([{ score: null }], false, false, measures)).toEqual(["score"]);
+  });
+
+  it("picks the measure asked for, else the headline score, else outcome.*, else post_judge", () => {
+    expect(pickScoreMeasure("probe", measures, true)).toBe("probe");
+    expect(pickScoreMeasure(null, measures, true)).toBeNull();
+    expect(pickScoreMeasure("nope", measures, false)).toBe("outcome.uses");
+    expect(pickScoreMeasure(null, measures.slice(0, 1), false)).toBe("post_judge");
+    expect(pickScoreMeasure(null, [], false)).toBeNull();
+  });
+
+  it("lists the targets and marks each value", () => {
+    expect(scoreTargets([{ agent_values: { dave: 0, bob: 1 } }, { agent_values: { carol: null } }, {}])).toEqual(["bob", "carol", "dave"]);
+    expect(valueMark(undefined)).toBeNull();
+    expect(valueMark(null)).toEqual({ kind: "value", text: "–" });
+    expect(valueMark(true)).toEqual({ kind: "pass", text: "true" });
+    expect(valueMark(false)).toEqual({ kind: "fail", text: "false" });
+    expect(valueMark(2)).toEqual({ kind: "value", text: "2" });
+    expect(valueMark("a long answer")).toEqual({ kind: "value", text: "a lon…" });
   });
 });
