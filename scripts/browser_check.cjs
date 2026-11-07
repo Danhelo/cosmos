@@ -3,8 +3,8 @@
 //   NODE_PATH=$(npm root -g) PLAYWRIGHT_BROWSERS_PATH=/opt/pw-browsers \
 //     node scripts/browser_check.cjs --url http://localhost:8000 --out /tmp/screens
 //
-// Needs the four fixtures uploaded and ready, in one project: mockrun (PR 22), rollback (PR 21), the
-// Inspect eval set and the swarm log (scripts/smoke_stack.py uploads any that is missing). Creates an empty
+// Needs the fixtures uploaded and ready, in one project: mockrun (PR 22), rollback (PR 21), the
+// Inspect eval set, the swarm log and the l2-audit study (scripts/smoke_stack.py uploads any that is missing). Creates an empty
 // second project, `browser-check`, when it is missing, so the project switcher has a choice. Visits every
 // route in light and dark at 1280x800 and at 390x844 (the project list, both projects, the project settings
 // tabs, the request page and /admin/projects among them), saves a screenshot of each, opens the project
@@ -27,7 +27,8 @@
 // project's Agents tab (the run command per CLI; adding and disabling an agent through the form), opens the
 // first-run setup page (/setup) as the site admin and signed out at every size, reads the guide (/guide,
 // /guide/agents: its screenshots by theme, the MCP URL, the Help menu's link and the welcome callout's
-// dismissal, in browser_checks/shell.cjs), and exits 1 on any console
+// dismissal, in browser_checks/shell.cjs), opens the L2 study (its tabs, the crumb from its run, the runs
+// list's group, the transcript's run_experiment links), and exits 1 on any console
 // error, page error or failed API call.
 "use strict";
 
@@ -117,6 +118,11 @@ async function discover(context) {
     (s) => s.id !== mockSample.id && s.scenario === mockSample.scenario && s.condition === mockSample.condition && s.sample_id === mockSample.sample_id,
   );
   const rollPlain = rollDetail.samples.find((s) => s.condition === "plain");
+  // the l2-audit fixture's study (scripts/smoke_stack.py uploads its three runs)
+  const study = (await getJson(context, `/api/projects/${encodeURIComponent(mock.project)}/studies`)).items.find((s) => s.name === "mfa-fixture-audit");
+  if (!study || !study.audit) throw new Error("upload the l2-audit fixture first (scripts/smoke_stack.py does)");
+  const studyDetail = await getJson(context, `/api/studies/${study.slug}`);
+  const studyRun = studyDetail.experiments.find((e) => e.run).run.slug;
   if (!mockOther || !rollPlain) throw new Error("the mockrun fixture needs two epochs, the rollback fixture a plain sample");
   return {
     project: mock.project,
@@ -135,6 +141,8 @@ async function discover(context) {
     installation: app && INSTALLATION ? INSTALLATION : null,
     mockOther: mockOther.id,
     rollPlain: rollPlain.id,
+    study: study.slug,
+    studyRun,
   };
 }
 
@@ -635,6 +643,11 @@ function pages(ids) {
     ["setup", "/setup", ".setup-steps .setup-step"],
     ["guide", "/guide", ".guide-step"],
     ["guide-agents", "/guide/agents", ".guide-step"],
+    ["study", `/studies/${ids.study}`, ".study-launch"],
+    ["study-ledger", `/studies/${ids.study}?tab=ledger`, ".study-ledger table tbody tr"],
+    ["study-transcript", `/studies/${ids.study}?tab=transcript`, "[id^=msg-]"],
+    ["study-brief", `/studies/${ids.study}?tab=brief`, ".study-text"],
+    ["run-in-study", `/runs/${ids.studyRun}`, "main h1"],
     ["project-notfound", "/p/no-such-project", "main .empty-title"],
     ["notfound", "/no/such/page", "main .empty-title"],
     // a site admin gets the GitHub App section (the App's status), anyone else an empty state
@@ -642,6 +655,39 @@ function pages(ids) {
     ...(ids.installation ? [["github-setup", `/github/setup?installation_id=${ids.installation}&setup_action=install`, ".setup-repo"]] : []),
     ...(ids.ci ? [["run-ci", `/runs/${ids.ci}`, "main h1"]] : []),
   ];
+}
+
+// The L2 study (spec 12 §12.1): its run's crumb leads back to it, the runs list groups its runs under it, the
+// timeline links each experiment to its run, the L2 transcript links each run_experiment call to its run, and
+// the brief labels L2's conclusions as unchecked; no page scrolls sideways.
+async function studyFlow(page, ids, timings, name) {
+  const t0 = Date.now();
+  await page.goto(`${BASE}/runs/${ids.studyRun}`);
+  await page.locator(`.crumbs a[href="/studies/${ids.study}"]`).first().click();
+  await page.waitForURL(`**/studies/${ids.study}`);
+  await settle(page, ".study-launch");
+  await noSideways(page, "the study page");
+  const launches = await page.locator(".study-launch").count();
+  if (launches !== 3) throw new Error(`the search timeline shows ${launches} launches, not 3`);
+  if (!(await page.locator(".study-launch .badge", { hasText: "rejected" }).count())) throw new Error("no rejected launch on the timeline");
+  await page.locator(".study-launch a.study-launch-name").first().click();
+  await page.waitForURL(/\/runs\//);
+  await page.goto(`${BASE}/p/${ids.project}`);
+  await settle(page, "table.table tbody tr");
+  const group = page.locator(".runs-study-row a", { hasText: "mfa-fixture-audit" });
+  if ((await group.count()) !== 1) throw new Error("the runs list does not group the study's runs under one row");
+  await page.goto(`${BASE}/studies/${ids.study}?tab=transcript`);
+  await settle(page, "[id^=msg-]");
+  const links = page.locator("a.tool-call-link");
+  await links.first().waitFor({ timeout: 15000 });
+  if ((await links.count()) !== 2) throw new Error(`L2's transcript links ${await links.count()} run_experiment calls, not 2`);
+  await noSideways(page, "the study transcript");
+  await page.goto(`${BASE}/studies/${ids.study}?tab=brief`);
+  await settle(page, ".study-text");
+  if (!(await page.getByText("interpretation, unchecked").count())) throw new Error("L2's conclusions are not labelled unchecked");
+  await noSideways(page, "the study brief");
+  await page.screenshot({ path: path.join(OUT, `study-brief-full-${name}.png`), fullPage: true });
+  timings[`study@${name}`] = Date.now() - t0;
 }
 
 // The project switcher lists every project, marks the current one, fits the screen, and switches.
@@ -2241,10 +2287,10 @@ async function readingTools(page, ids, timings, name) {
     }
     // interactions() signs out, so it goes last
     const checks = {
-      "light-1280": [switcher, comments, agentThread, agentsPage, chatOrder, swarm, readingTools, highlightFlow, notificationFlow, savedSearchFlow, tagsFlow, healthShots, health, requestFlow, feedbackFlow, shareDialog, oauthConsent, setupPage, githubApp, interactions],
-      "dark-1280": [agentThread, agentsPage, readingTools, highlightFlow, notificationFlow, healthShots, feedbackLook, oauthConsent, setupPage],
-      "light-390": [switcher, phoneProjects, phone, readingTools, highlightFlow, notificationFlow, savedSearchFlow, healthShots, healthPhone, requestFlow, feedbackFlow, shareDialog, phoneAgents, agentThread, agentsPage, oauthConsent, setupPage, githubApp],
-      "dark-390": [switcher, phone, readingTools, highlightFlow, notificationFlow, tagsFlow, healthShots, feedbackLook, phoneAgents, agentThread, agentsPage, oauthConsent, setupPage],
+      "light-1280": [studyFlow, switcher, comments, agentThread, agentsPage, chatOrder, swarm, readingTools, highlightFlow, notificationFlow, savedSearchFlow, tagsFlow, healthShots, health, requestFlow, feedbackFlow, shareDialog, oauthConsent, setupPage, githubApp, interactions],
+      "dark-1280": [studyFlow, agentThread, agentsPage, readingTools, highlightFlow, notificationFlow, healthShots, feedbackLook, oauthConsent, setupPage],
+      "light-390": [studyFlow, switcher, phoneProjects, phone, readingTools, highlightFlow, notificationFlow, savedSearchFlow, healthShots, healthPhone, requestFlow, feedbackFlow, shareDialog, phoneAgents, agentThread, agentsPage, oauthConsent, setupPage, githubApp],
+      "dark-390": [studyFlow, switcher, phone, readingTools, highlightFlow, notificationFlow, tagsFlow, healthShots, feedbackLook, phoneAgents, agentThread, agentsPage, oauthConsent, setupPage],
     };
     for (const check of checks[name] ?? []) {
       try {

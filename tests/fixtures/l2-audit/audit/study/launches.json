@@ -1,0 +1,80 @@
+[
+  {
+    "available_usd": 0.8976000000000001,
+    "confirm": false,
+    "epochs": 2,
+    "estimate": {
+      "basis": [
+        "mock models (free)"
+      ],
+      "epochs": 2,
+      "per_variant": {
+        "C0": 0.0,
+        "V1": 0.0
+      },
+      "usd": 0.0
+    },
+    "experiment": "exp-1",
+    "ids": [
+      "C0",
+      "V1"
+    ],
+    "reason": null,
+    "rejections": [],
+    "remaining_usd": 0.9576,
+    "spent_usd": 0.04,
+    "status": "ran",
+    "stopped": null,
+    "time": "2026-11-07T12:01:08-0500"
+  },
+  {
+    "available_usd": null,
+    "confirm": false,
+    "epochs": 2,
+    "estimate": null,
+    "experiment": null,
+    "ids": [
+      "V 2"
+    ],
+    "reason": "a variant failed its checks, so nothing ran",
+    "rejections": [
+      [
+        "V 2",
+        [
+          "variant V 2: id may only use letters, digits, '_' and '-'"
+        ]
+      ]
+    ],
+    "remaining_usd": 0.954,
+    "spent_usd": null,
+    "status": "rejected",
+    "stopped": null,
+    "time": "2026-11-07T12:01:08-0500"
+  },
+  {
+    "available_usd": 0.8528,
+    "confirm": false,
+    "epochs": 2,
+    "estimate": {
+      "basis": [
+        "mock models (free)"
+      ],
+      "epochs": 2,
+      "per_variant": {
+        "V2": 0.0
+      },
+      "usd": 0.0
+    },
+    "experiment": "exp-2",
+    "ids": [
+      "V2"
+    ],
+    "reason": null,
+    "rejections": [],
+    "remaining_usd": 0.9328,
+    "spent_usd": 0.02,
+    "status": "ran",
+    "stopped": null,
+    "time": "2026-11-07T12:01:13-0500"
+  }
+]

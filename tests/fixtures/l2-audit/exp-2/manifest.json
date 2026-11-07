@@ -1,0 +1,41 @@
+{
+  "schema": "cosmos.manifest/1",
+  "sha": "fbfe17bd736065544b64cd251913ed95c3642bf6",
+  "short_sha": "fbfe17b",
+  "branch": null,
+  "dirty": false,
+  "pr": null,
+  "scenarios": [
+    "mfa_rumor--V2"
+  ],
+  "conditions": [
+    "scripted"
+  ],
+  "epochs": 2,
+  "seats": {
+    "mfa_rumor--V2": "alice"
+  },
+  "models": {
+    "target": "mockllm/model",
+    "auditor": "mockllm/auditor",
+    "judge": "mockllm/judge",
+    "probe": "mockllm/judge",
+    "agents": {
+      "mfa_rumor--V2": {
+        "alice": "mockllm/model",
+        "bob": "mockllm/model",
+        "carol": "mockllm/model",
+        "dave": "mockllm/model"
+      }
+    }
+  },
+  "started_at": "2026-11-07T12:01:08-05:00",
+  "finished_at": "2026-11-07T12:01:13-05:00",
+  "argv": [],
+  "run_config": {
+    "max_tokens": 1500,
+    "reasoning_effort": "high"
+  },
+  "without_run_config": [],
+  "name": "mfa-fixture-audit exp-2"
+}

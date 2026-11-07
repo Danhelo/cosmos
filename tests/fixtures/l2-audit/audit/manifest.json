@@ -1,0 +1,22 @@
+{
+  "schema": "cosmos.manifest/1",
+  "sha": "fbfe17bd736065544b64cd251913ed95c3642bf6",
+  "short_sha": "fbfe17b",
+  "branch": null,
+  "dirty": false,
+  "pr": null,
+  "name": "mfa-fixture-audit audit",
+  "started_at": "2026-11-07T17:01:02+00:00",
+  "finished_at": "2026-11-07T17:01:13+00:00",
+  "models": {
+    "l2": "mockllm/l2"
+  },
+  "study": {
+    "id": "mfa-fixture-audit@2026-11-07T17:01:02+00:00",
+    "name": "mfa-fixture-audit",
+    "role": "audit",
+    "runs": {
+      "exp-2": "fixture2"
+    }
+  }
+}

@@ -74,7 +74,9 @@ experiment runs behave as in spec 11.
 
 - Each experiment's `manifest.json` gains `study: {id, name, experiment}`, where `id` is stable for the audit
   (its directory name and start time), `name` is shown, and `experiment` is `exp-<n>`.
-- The audit run's folder holds `manifest.json` with `study: {id, name, role: "audit"}`, L2's own `.eval` log,
+- An experiment shared before the audit run never gains `study` in its manifest (uploads are idempotent), so
+  the audit run's manifest lists those as `study.runs: {"exp-<n>": "<run slug>"}`.
+- The audit run's folder holds `manifest.json` with `study: {id, name, role: "audit", runs?}`, L2's own `.eval` log,
   and under `study/`: `claims.json`, `ledger.json`, `brief.json` (`{"text": ...}`, the brief as given), and
   `decisions.json`, `proposed.json` and `launches.json` (the JSONL files as JSON arrays: `cosmos upload` sends
   only `.eval`, `.json` and `.html`). `review.json` too when there is one.
@@ -88,6 +90,11 @@ experiment runs behave as in spec 11.
 - `runs.study_id` (nullable, on delete set null), `runs.study_experiment` (text) and `runs.study_role`
   (`experiment` or `audit`).
 - A run whose manifest names a study joins it, creating the study on first sight. Runs can arrive in any order.
+- When the audit run loads, each run its `study.runs` lists joins the study (`study_role` experiment,
+  `study_experiment` the key) if it is in the same project. A slug that is unknown, in another project or
+  already in a different study is a warning on the audit run, and nothing is linked; runs are never linked
+  across projects. A run that names a study in its own manifest keeps it. A listed run loaded after the audit
+  run joins the study then.
 
 ### Page
 

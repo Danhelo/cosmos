@@ -454,6 +454,9 @@
 .tool-fn {
   font-weight: 600;
 }
+.tool-call-link {
+  margin-left: var(--s-8);
+}
 .msg-rewrites {
   display: flex;
   flex-direction: column;

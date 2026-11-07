@@ -50,6 +50,7 @@ from cosmos.ingest.output import (
     as_dict,
     brief,
 )
+from cosmos.ingest.study import STUDY_DIR, parse_study, read_manifest, study_ref
 from cosmos.ingest.values import index_agent_values
 from cosmos.logfiles import is_inspect_json
 
@@ -85,11 +86,16 @@ def parse_run_dir(path: str | Path) -> ParsedRun:
     """Parse a run: a local folder (every log below it and its results/findings JSON) or one log file."""
     root = Path(path)
     warnings: list[str] = []
+    audit = False
     if root.is_file():
         logs, base, rows, findings = [root], root.parent, [], []
     else:
         logs, base = _log_files(root), root
-        rows, findings = _read_json_files(root, warnings, skip=set(logs))
+        ref = study_ref(read_manifest(root))
+        audit = ref is not None and ref.role == "audit"
+        # an audit run's study/*.json are read by name (`parse_study`), never as results or findings
+        study_files = set((root / STUDY_DIR).rglob("*.json")) if audit else set()
+        rows, findings = _read_json_files(root, warnings, skip=set(logs) | study_files)
     samples: list[ParsedSample] = []
     named_by_path = 0
     gridded: list[GridLog] = []
@@ -124,6 +130,7 @@ def parse_run_dir(path: str | Path) -> ParsedRun:
         warnings=warnings,
         layout=layout,
         logs=len(logs),
+        study=parse_study(root, samples, warnings) if audit else None,
     )
 
 

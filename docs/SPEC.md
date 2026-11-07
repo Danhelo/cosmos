@@ -24,6 +24,8 @@ src/cosmos/
     context.py, output.py # per-sample context the adapters share; the parse dataclasses
     adapters/             # orbit, orbit_audit, inspect_swarm, agents (see "v2: Inspect ingest and adapters")
     load.py               # writes parse output into Postgres for one run (idempotent per run)
+    study.py              # PURE: an L2 study's manifest entry and the audit run's study/*.json (v2)
+  studies.py              # L2 studies: runs join their study; the study page's data (v2)
   jobs.py                 # Postgres job queue (enqueue, claim with FOR UPDATE SKIP LOCKED, finish/fail)
   worker.py               # `cosmos worker` loop: claim job -> parse+load -> mark run ready/failed
   rescan.py               # `cosmos rescan`: stored runs scanned again with the current secret patterns (v2)
@@ -32,7 +34,7 @@ src/cosmos/
     routers: auth.py, runs.py, samples.py, interventions.py, comments.py, uploads.py, tokens.py, admin.py, search.py;
              v2: projects.py, github.py, oauth.py, connect.py, setup.py, feedback.py, share_links.py, shared.py,
              compare.py, previews.py, reproduce.py, highlights.py, notifications.py, saved_searches.py,
-             agents.py
+             agents.py, studies.py
     deps.py, shapes.py    # shared dependencies (caller, db, settings) and response shapes
   cli.py                  # Typer app `cosmos`: upload, import-drive, login, doctor, agent run (v2);
                           # server commands: serve, worker, migrate, reindex, health, rescan, create-admin,
@@ -3424,3 +3426,127 @@ statistics and checks (11.3) build on them; until then `runs.factors` is `[]` an
 
 Run `cosmos reindex` on runs with L2 or orbit_audit samples (or all runs; it is idempotent) so their
 `agent_values` and the `l2` facets and panel are filled in. No new variable.
+
+## v2: L2 studies
+
+Built from [`specs/12-l2-review.md`](specs/12-l2-review.md), step 12.1 (design: Flow A of
+[`specs/12-l2-review-ux.md`](specs/12-l2-review-ux.md)): one L2 audit becomes one **study** that groups its
+experiment runs and its **audit run**. Claims (their table, citations, recount, Read and blind review) are
+12.2's: 12.1 stores `claims.json` with the audit run and counts its claims, nothing more. An upload whose
+manifest has no `study` behaves exactly as before.
+
+### Upload
+
+What ma-auto-evals' export uploads (spec 12 §12.1 "Upload"; `scripts/make_l2_audit_fixture.py` writes the same
+layout and stands in for the export until it lands):
+
+- each experiment run's `manifest.json` has `study: {id, name, experiment}` (`id` stable for the audit: its
+  directory name and start time; `experiment` is `exp-<n>`);
+- an experiment shared before the audit run keeps a manifest without `study` (uploads are idempotent); the
+  audit run's manifest lists those as `study.runs: {"exp-<n>": "<run slug>"}`;
+- the audit run's folder holds `manifest.json` with `study: {id, name, role: "audit", runs?}`, L2's own `.eval` log
+  (under `l2/`) and, under `study/`: `claims.json` (an array), `ledger.json` (an object), `brief.json`
+  (`{"text": <the brief>}`), `decisions.json`, `proposed.json` and `launches.json` (the JSONL files as arrays of
+  objects) and, when there is one, `review.json`.
+
+`cosmos.ingest.study.study_ref` reads `manifest.study`: no `study`, or one without a text `id` (at most 300
+characters), names no study; `name` defaults to the id (cut at 200); a `role` other than `audit` is
+`experiment`; an `experiment` that is not `exp-<n>` is dropped; an audit's `runs` keeps the entries whose key
+is `exp-<n>` and whose value looks like a run slug.
+
+### Parse output
+
+- **`ParsedRun.study`**: for a run whose `manifest.json` has `study.role: "audit"` only (else `None`),
+  `cosmos.ingest.study.parse_study` reads each `study/<name>.json` by name, and `parse_run_dir` never reads
+  the audit run's `study/` files as results rows or findings. The data: `brief` (the text, at most 100,000
+  characters), `ledger`, `decisions`, `proposed`, `launches`, `review` (each as given, an array cut at 5,000
+  rows with a warning), `claim_count` (the length of `claims.json`), `conclusions` (the `conclusions` argument
+  of L2's last `end_audit` call in its log), `calls` (each `run_experiment` call in L2's chat: `{seq, id,
+  experiment, said}`, its number in L2's trace from the result's `[call N]`, else its place among L2's calls;
+  the experiment from `Ran exp-<n>` in the result; `said` the text of the assistant message that made the
+  call), and `warnings` (`{section: message}`).
+- **Warnings**: a missing required file (`study/ledger.json: missing from the audit run`; `review.json` is
+  optional), invalid JSON (`study/<name>.json: not valid JSON: <error type>`) or the wrong shape (`must be a
+  JSON array`, `must be a JSON object`, `item N is not an object`, `must be {"text": <the brief>}`, `budget_usd
+  must be a number`) is a warning in `ParsedRun.warnings` (the run page) and in `study.warnings` under its
+  section, and that section is `null`. Nothing raises.
+
+### Database (`0019_studies`)
+
+- `studies(id, slug text unique, project_id → projects on delete cascade, external_id text, name text default
+  '', brief text null, created_at)`, unique `(project_id, external_id)`, index on `project_id`. `slug` (eight
+  base32 characters, like a run's) addresses the study page; `external_id` is `manifest.study.id`.
+- `runs.study_id → studies on delete set null` (indexed), `runs.study_experiment text` (`exp-<n>`) and
+  `runs.study_role text` (`experiment` or `audit`).
+- Loading a run (`cosmos.ingest.load.load_run`, so a reindex too) joins it to the study its manifest names,
+  creating the study on first sight (an insert that loses a race with another run of the study does nothing),
+  so runs can arrive in any order; a run whose manifest names none leaves its study. The audit run sets the
+  study's `name` and `brief`; an experiment run names a study that has no name yet. The audit run keeps its
+  parse's study data in `runs.summary.study`.
+- **`study.runs`**: loading the audit run also links each run it lists, by slug, if that run is in the same
+  project (`study_role` `experiment`, `study_experiment` the key). A slug that is unknown or in another project
+  (`manifest study.runs: exp-<n> → <slug>: no such run in this project; not linked`) or a run already in a
+  different study (`...: the run is in another study; not linked`) is a warning on the audit run, and nothing
+  is linked; runs are never linked across projects. A run whose own manifest names a study keeps it. A run
+  whose manifest names no study, loaded (or reindexed) after the audit run, joins the study whose audit run
+  lists it; otherwise it leaves every study.
+- It revises `0018_l2_results`.
+
+### HTTP API
+
+- **`RunSummary.study`** (so `RunDetail` too): `{slug, name, role, experiment}` or `null`.
+- **`GET /api/projects/{slug}/studies`** → `{items: [StudySummary]}`, newest first; 404 for a project the
+  caller cannot open. `StudySummary {slug, project, name, created_at, experiment_count, audit: {slug, name,
+  status} | null, spent_usd, budget_usd, claim_count}` (the money and the count from the audit run's ledger and
+  `claims.json`, `null` without them).
+- **`GET /api/studies/{slug}?blind=`** → `StudyDetail`: `StudySummary` plus `brief`, `audit_sample` (the audit
+  run's sample id once it is ready, for the transcript), `experiments` (the search timeline, below), `ledger`
+  (`ledger.json` as given), `conclusions`, `review`, `checks_tried` (spec 11's `result_checks` across the
+  study's live runs) and `warnings` (`{section: message}`: the parse's, or for every section "The audit run has
+  not been uploaded yet." / "The audit run is <status>."). With `blind=1` and claims in the study,
+  `conclusions` and `review` are left out (12.2 narrows this to claims the caller has not answered). 404 when
+  the caller cannot open the study's project; share links do not reach studies.
+- **The search timeline**: one entry per launch L2 asked for, in order (`proposed.json` grouped by the
+  `trace_seq` of the `run_experiment` call that proposed them), then any experiment run `proposed.json` does
+  not mention: `{seq, call_id, experiment, status (the launch: ran, failed, rejected, refused, …), run: {slug,
+  name, status} | null, spend (the ledger's by_experiment), reason (what L2 wrote before the call), launch_reason
+  (why the tools refused or stopped it), variants: [{id, status, rationale, problems, warnings, epochs_done,
+  scenario}]}`. A variant is `rejected` (by its checks or a refused launch), `warned` (launched with warnings),
+  `launched` or `proposed`; `scenario` is the experiment run's scenario `<base>--<id>`.
+
+### Frontend
+
+- **`/studies/:slug`** (`?tab=timeline|ledger|transcript|brief`): crumbs project › Studies, the study's name
+  with an outline badge "L2 audit", and a meta line with the experiments, the spend against the budget, the
+  claim count and the checks tried; "Open the audit run" in its menu. Tabs:
+  - **Search timeline**: each launch with its experiment (linked to its run), status, call number, spend and
+    L2's stated reason, and its variants (linked to the run filtered to their scenario) with their status,
+    rationale, problems and warnings;
+  - **Ledger**: spend against the budget (budget, spent by kind, reserve, remaining) and by experiment;
+  - **L2 transcript**: the audit run's sample in the transcript view, where each `run_experiment` call links to
+    its run's Results tab ("Open exp-<n>");
+  - **Brief**: the brief's text, then L2's conclusions and `review.json`, each badged "interpretation,
+    unchecked".
+
+  A section's warning shows in its place (a danger callout for a file, a notice while the audit run is not
+  there). All text is rendered as text. The Claims tab comes with 12.2.
+- **Runs of a study**: the run page's crumbs gain the study (project › Runs › study › run); the runs list puts a
+  study's runs on the page together under a row naming and linking the study, and each such run's subtitle
+  says its part (`exp-<n>` or "audit run").
+
+### Fixtures and checks
+
+- `tests/fixtures/l2-audit`: a scripted L2 audit of ma-auto-evals' `milestone2.md` brief on the mock models,
+  with two experiments (`exp-1`: C0, V1; `exp-2`: V2, linked only through the audit run's `study.runs`, whose
+  slug `fixture2` the uploader replaces with the one `exp-2` got) and one rejected launch, laid out as above, from
+  `scripts/make_l2_audit_fixture.py` run in an ma-auto-evals checkout at `fbfe17b` (its README names the commit
+  and the edits to `claims.json` for 12.2: one claim of each kind, one planted disagreement, one unresolved
+  citation). `tests/test_studies.py` reads it; `smoke_stack.py` uploads its three runs and checks the
+  studies endpoints; `browser_check.cjs` tours the study's tabs and the run in it and checks the crumb, the
+  runs list's group and the transcript's links; `contrast.cjs` covers the four tabs (`MOCK_PAGES` uses the
+  mock study `st4dy7ab`).
+
+### Deploy
+
+Migration `0019_studies`. Studies appear only for audits uploaded with `study` in their manifests (after
+ma-auto-evals' export change); nothing needs a reindex, and there is no new variable.

@@ -143,6 +143,8 @@ class ParsedRun:
     logs: int = 0
     """How many log files the run holds (every ``.eval``, and each ``.json`` that starts like an Inspect log),
     whether or not they could be read."""
+    study: dict[str, Any] | None = None
+    """An L2 audit run's study data (``cosmos.ingest.study.parse_study``); None for any other run."""
 
 
 # ------------------------------------------------------------------ value helpers

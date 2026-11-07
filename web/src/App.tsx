@@ -27,6 +27,7 @@ import { ProjectSettingsPage } from "./pages/ProjectSettingsPage";
 import { RequestProjectPage } from "./pages/RequestProjectPage";
 import { RunComparePage } from "./pages/RunComparePage";
 import { RunPage } from "./pages/RunPage";
+import { StudyPage } from "./pages/StudyPage";
 import { RunsPage } from "./pages/RunsPage";
 import { SamplePage } from "./pages/SamplePage";
 import { SearchPage } from "./pages/SearchPage";
@@ -122,6 +123,7 @@ function SignedInApp() {
                 }
               />
               <Route path="runs/:slug" element={<RunPage />} />
+              <Route path="studies/:slug" element={<StudyPage />} />
               <Route path="runs/:slug/compare" element={<RunComparePage />} />
               <Route path="samples/:id" element={<SamplePage />} />
               <Route path="compare" element={<TranscriptComparePage />} />

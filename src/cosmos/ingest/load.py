@@ -9,6 +9,9 @@ reloaded sample take their quoted message's author label again (`refresh_highlig
 Each agent's own conversation (``kind = 'agent'``, `ParsedSample.agent_messages`) is stored on the
 sample's chat branch (`ParsedSample.chat_branch`), after that branch's chat and channel messages.
 
+A run whose manifest names an L2 study joins it (`cosmos.studies.link_study`), and an audit run keeps its
+parsed `study/*.json` in `runs.summary.study`.
+
 Loading also computes the run's health (`cosmos.health.refresh_run_health`) from the rows it wrote and the
 parse warnings, under the project's rules.
 
@@ -42,6 +45,7 @@ from cosmos.models import (
     Sample,
 )
 from cosmos.storage import BlobStore, fetch_blob
+from cosmos.studies import link_study
 
 SEATLESS_OPS = frozenset({"halt", "rollback"})
 """Ops that act on the whole run, never "in" someone's seat."""
@@ -367,7 +371,10 @@ def load_run(db: Session, run: Run, parsed: ParsedRun) -> LoadResult:
     _bulk_insert(db, AuditorTurn, turns)
     refresh_highlight_authors(db, reused)
 
+    warnings.extend(link_study(db, run, parsed.study))
     run.summary = summarize(samples, warnings, parsed.findings, parsed.layout)
+    if parsed.study is not None:
+        run.summary["study"] = clean_json(parsed.study)
     db.flush()
     refresh_run_health(db, run, warnings)
     return LoadResult(len(rows), len(messages), len(interventions), len(turns), warnings)

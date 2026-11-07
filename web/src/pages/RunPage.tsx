@@ -687,7 +687,7 @@ function RunBody({ run, reload }: { run: RunDetail; reload: () => void }) {
  * has the project and the run as text.
  */
 export function runCrumbs(
-  run: { slug: RunSummary["slug"]; name: RunSummary["name"]; pr: RunSummary["pr"]; project: RunSummary["project"] },
+  run: { slug: RunSummary["slug"]; name: RunSummary["name"]; pr: RunSummary["pr"]; project: RunSummary["project"]; study?: RunSummary["study"] },
   project: string,
   { links, here }: { links: boolean; here: boolean },
 ): (Crumb & { title?: string | false })[] {
@@ -704,6 +704,8 @@ export function runCrumbs(
   return [
     { label: project, to: runs() },
     ...(links ? [{ label: "Runs", to: runs(), title: false as const }] : []),
+    // a run of an L2 study: back to the study (spec 12 §12.1)
+    ...(run.study ? [{ label: run.study.name, to: links ? `/studies/${encodeURIComponent(run.study.slug)}` : undefined, title: `Study ${run.study.name}` }] : []),
     {
       label: (
         <>

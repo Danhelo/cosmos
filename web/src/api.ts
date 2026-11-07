@@ -289,6 +289,103 @@ export interface RunSummary {
   health?: RunHealthSummary | null;
   /** How the run arrived: `cosmos upload` with a token, or a GitHub Actions workflow with its OIDC token. */
   source?: RunSource;
+  /** The L2 study the run belongs to (spec 12 §12.1), or null. */
+  study?: RunStudy | null;
+}
+
+/** `RunSummary.study`: the study a run is part of, and how. */
+export interface RunStudy {
+  slug: string;
+  name: string;
+  role: "experiment" | "audit";
+  /** `exp-<n>` for an experiment run; null for the audit run. */
+  experiment: string | null;
+}
+
+/** A run named on a study page. */
+export interface StudyRunRef {
+  slug: string;
+  name: string | null;
+  status: RunStatus;
+}
+
+/** One L2 audit, as the project's studies list shows it. */
+export interface StudySummary {
+  slug: string;
+  project: string;
+  name: string;
+  created_at: string;
+  /** How many experiment runs have arrived. */
+  experiment_count: number;
+  /** The audit run (L2's log and `study/*.json`); null until it is uploaded. */
+  audit: StudyRunRef | null;
+  spent_usd: number | null;
+  budget_usd: number | null;
+  /** How many claims `claims.json` holds; null without a readable one. */
+  claim_count: number | null;
+}
+
+/** A variant L2 proposed in one launch. `warned` ran with warnings; `rejected` never ran. */
+export interface StudyVariant {
+  id: string | null;
+  status: "proposed" | "launched" | "warned" | "rejected";
+  rationale: string | null;
+  problems: string[];
+  warnings: string[];
+  epochs_done: number;
+  /** The scenario its samples are filed under in the experiment's run (`<base>--<id>`). */
+  scenario: string | null;
+}
+
+/** One launch on the search timeline, in the order L2 asked for them. */
+export interface StudyLaunch {
+  /** The `run_experiment` call's number in L2's trace. */
+  seq: number | null;
+  /** The call's id in L2's transcript. */
+  call_id: string | null;
+  /** `exp-<n>`, or null for a launch that never ran. */
+  experiment: string | null;
+  /** `ran`, `failed`, `rejected`, `refused`, `needs_confirmation`, … as L2's tools recorded it. */
+  status: string | null;
+  run: StudyRunRef | null;
+  spend: number | null;
+  /** What L2 wrote before the call. */
+  reason: string | null;
+  /** Why the tools refused or stopped the launch, when they did. */
+  launch_reason: string | null;
+  variants: StudyVariant[];
+}
+
+/** The audit's `ledger.json`, as L2 writes it (fields it may lack are absent). */
+export interface StudyLedger {
+  budget_usd?: number;
+  spent_usd?: number;
+  remaining_usd?: number;
+  reserve_usd?: number;
+  run_budget_usd?: number | null;
+  by_kind?: Record<string, number>;
+  by_experiment?: Record<string, number>;
+  stopped?: string | null;
+  final?: boolean;
+  [key: string]: unknown;
+}
+
+export type StudySection = "claims" | "ledger" | "brief" | "decisions" | "proposed" | "launches" | "review";
+
+export interface StudyDetail extends StudySummary {
+  brief: string | null;
+  /** The audit run's one sample (L2's transcript), once it is ready. */
+  audit_sample: number | null;
+  experiments: StudyLaunch[];
+  ledger: StudyLedger | null;
+  /** L2's prose conclusions: interpretation, unchecked. Left out with `blind=1` while claims are unanswered. */
+  conclusions?: string | null;
+  /** `review.json`, an AI critique of the audit, when there is one. Left out like `conclusions`. */
+  review?: unknown;
+  /** Chance checks tried across the study's runs (spec 11's `result_checks`). */
+  checks_tried: number;
+  /** A section's problem (a missing or malformed file, or the audit run not ready), shown in its place. */
+  warnings: Partial<Record<StudySection, string>>;
 }
 
 export interface LevelCounts {
@@ -1522,6 +1619,9 @@ export const api = {
   approveRequest: (id: number, body: { slug?: string; name?: string; quota_bytes?: number | null } = {}) =>
     request<ProjectDetail>("POST", `/api/project-requests/${id}/approve`, body),
   declineRequest: (id: number, note?: string) => request<ProjectRequest>("POST", `/api/project-requests/${id}/decline`, { note }),
+
+  studies: (project: string) => get<{ items: StudySummary[] }>(`/api/projects/${enc(project)}/studies`),
+  study: (slug: string, blind = false) => get<StudyDetail>(`/api/studies/${enc(slug)}`, blind ? { blind: 1 } : {}),
 
   prs: (project?: string) => get<{ items: PrSummary[] }>("/api/prs", { project }),
   commits: (query: Query) => get<Page<Commit>>("/api/commits", query),

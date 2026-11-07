@@ -42,6 +42,7 @@ import { normalizeRepo, slugProblem } from "../lib/projects";
 import * as fx from "./fixtures";
 import { autoBaseline, checkRules, compare, gradedScorers, primaryScore, runHealth, rulesJson, sampleFlags, scoreValues, transcriptPairs, weigh, type Point } from "./health";
 import { inspectSampleById, inspectSummaries, storeValue } from "./inspect";
+import { studies, studyDetail } from "./studies";
 import * as rx from "./researcher";
 
 /** The highlights export as a file, made in the browser (mock mode has no server to download from). */
@@ -1110,6 +1111,8 @@ const routes: [string, RegExp, Handler][] = [
 
   ["GET", /^\/api\/prs$/, (_, q) => ({ items: fx.prs.filter((p) => matches(p.project, q.get("project"))) })],
   ["GET", /^\/api\/commits$/, (_, q) => page(fx.commits.filter((c) => matches(c.project, q.get("project")) && matches(c.pr, q.get("pr")) && matches(c.branch, q.get("branch"))), q)],
+  ["GET", /^\/api\/projects\/([^/]+)\/studies$/, (m) => ({ items: studies.filter((st) => st.project === project(m[1]!).slug) })],
+  ["GET", /^\/api\/studies\/([^/]+)$/, (m, q) => studyDetail(m[1]!, q.get("blind") === "1") ?? notFound("study")],
   ["GET", /^\/api\/runs$/, (_, q) => page(filterRuns(q).map(withHealth), q)],
   ["GET", /^\/api\/runs\/([^/]+)$/, (m) => healthDetail(m[1]!) ?? notFound("run")],
   [
