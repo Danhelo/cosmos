@@ -494,4 +494,24 @@ a.sample-chip:hover {
     max-width: 40vw;
   }
 }
+
+/* ------------------------------------------------------------------ tags */
+
+/* the run's own tags, under its header */
+.run-tags {
+  margin: 0 0 var(--s-12);
+}
+/* a sample chip's tag: its own first one, or the one the grid is filtered by ("inside" when a branch or
+   message of it carries the tag) */
+.chip-tag {
+  color: var(--fg-2);
+  font-weight: 500;
+}
+.chip-tag-where {
+  color: var(--fg-muted);
+  font-weight: 400;
+}
+.grid-tag-select {
+  width: auto;
+}
 }

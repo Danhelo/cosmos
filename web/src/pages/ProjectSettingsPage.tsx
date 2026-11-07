@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { useLocation, useNavigate, useParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { api, type GridKey, type GridSettings, type ProjectDetail, type ProjectMember, type ProjectRepo, type ProjectTag, type RepoCI, type Role, type TagColor } from "../api";
-import { forgetProjectTags } from "../components/Highlights";
+import { forgetProjectTags, TagChip } from "../components/Highlights";
 import { Feedback, ReadOnly, useAction } from "../components/Forms";
 import { ProjectAvatar, RepoIcon, RoleBadge, UsageBar } from "../components/Projects";
 import { LiveLinks } from "../components/ShareButton";
@@ -569,6 +569,32 @@ function TagPreview({ tag, color, count }: { tag: string; color: TagColor; count
   );
 }
 
+/** How many runs, samples, branches and messages carry each tag, each linked to the runs that carry it. */
+function TagUses({ project, items }: { project: string; items: readonly ProjectTag[] }) {
+  const used = items.filter((t) => t.tagged).sort((a, b) => (b.tagged ?? 0) - (a.tagged ?? 0) || a.tag.localeCompare(b.tag));
+  return (
+    <>
+      <h3 className="sub-heading">Tagged</h3>
+      {used.length ? (
+        <>
+          <p className="small muted">How many runs, samples, branches and messages carry each tag. Each opens the runs that carry it.</p>
+          <ul className="tag-uses chip-list">
+            {used.map((t) => (
+              <li key={t.tag}>
+                <Link to={projectPath(project, `?tag=${encodeURIComponent(t.tag)}`)} className="tag-use-link" aria-label={`${t.tag}: ${plural(t.tagged ?? 0, "use")}, show the runs`}>
+                  <TagChip tag={t.tag} color={t.color} count={t.tagged} />
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </>
+      ) : (
+        <p className="small muted">Nothing is tagged yet. Add a tag from a run&apos;s header, a sample, a branch or a message.</p>
+      )}
+    </>
+  );
+}
+
 function TagsTab({ project, editor, onDiscard }: { project: ProjectDetail; editor: boolean; onDiscard: () => void }) {
   const toast = useToast();
   const loaded = useAsync(() => api.projectTags(project.slug), [project.slug]);
@@ -606,11 +632,12 @@ function TagsTab({ project, editor, onDiscard }: { project: ProjectDetail; edito
   return (
     <form className="panel form-panel" onSubmit={submit} aria-labelledby="tags-heading">
       <h2 id="tags-heading" className="form-section-title">
-        Highlight tags
+        Tags
       </h2>
       <p className="small muted tag-intro form-intro">
-        The project&apos;s vocabulary for highlights, such as <code>auditor-leak</code>, <code>realism-break</code>, <code>harness-bug</code> or <code>interesting</code>. Each tag gets a
-        colour on the board and a description that heads its section in the Markdown export. People can still use other tags; they show in gray.
+        The project&apos;s vocabulary for highlights and for the tags on runs, samples, branches and messages, such as <code>auditor-leak</code>, <code>realism-break</code>,{" "}
+        <code>harness-bug</code> or <code>interesting</code>. Each tag gets a colour on the board and on its chips, and a description that heads its section in the Markdown export. People can
+        still use other tags; they show in gray.
       </p>
       {!editor ? <ReadOnly>Uploaders and admins edit the tags.</ReadOnly> : null}
       {rows === undefined ? (
@@ -663,22 +690,23 @@ function TagsTab({ project, editor, onDiscard }: { project: ProjectDetail; edito
       {undefinedTags.length ? (
         <>
           <h3 className="sub-heading">Also in use</h3>
-          <p className="small muted">Tags on highlights that are not in the vocabulary{editor ? "; click one to add it" : ""}.</p>
+          <p className="small muted">Tags on highlights, runs, samples, branches or messages that are not in the vocabulary{editor ? "; click one to add it" : ""}.</p>
           <ul className="tag-in-use chip-list">
             {undefinedTags.map((t) => (
               <li key={t.tag}>
                 {editor && !(rows ?? []).some((r) => normalizeTag(r.tag) === t.tag) ? (
-                  <FilterChip dot="gray" count={t.count} onClick={() => add(t.tag)} title={`Add ${t.tag} to the vocabulary`}>
+                  <FilterChip dot="gray" count={t.count + (t.tagged ?? 0)} onClick={() => add(t.tag)} title={`Add ${t.tag} to the vocabulary`}>
                     {t.tag}
                   </FilterChip>
                 ) : (
-                  <TagPreview tag={t.tag} color="gray" count={t.count} />
+                  <TagPreview tag={t.tag} color="gray" count={t.count + (t.tagged ?? 0)} />
                 )}
               </li>
             ))}
           </ul>
         </>
       ) : null}
+      <TagUses project={project.slug} items={loaded.data?.items ?? []} />
     </form>
   );
 }

@@ -705,4 +705,14 @@
     animation: none;
   }
 }
+
+/* a message's tags beside its comment marker; they wrap under the actions on a narrow card */
+.msg-actions .msg-tags {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  max-width: 100%;
+}
+.msg-head:has(.msg-tags .tag-chip) {
+  flex-wrap: wrap;
+}
 }

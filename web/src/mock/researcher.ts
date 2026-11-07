@@ -5,6 +5,7 @@ import { groupHighlights, normalizeTag, placeLabel } from "../lib/highlights";
 import { KINDS } from "../lib/notifications";
 import { compactQuery, paramsFromQuery } from "../lib/searchQuery";
 import * as fx from "./fixtures";
+import { counts as tagUses } from "./tags";
 
 const HOUR = 3600_000;
 const ago = (hours: number) => new Date(Date.now() - hours * HOUR).toISOString();
@@ -219,18 +220,22 @@ export function confirmHighlight(id: string): Highlight {
   return h;
 }
 
+/** A tag's colour in the project's vocabulary (gray outside it). */
+export function tagColour(slug: string | undefined, tag: string): TagColor {
+  return (slug ? vocabularies[slug]?.find((t) => t.tag === tag)?.color : undefined) ?? "gray";
+}
+
 export function projectTags(slug: string) {
   const used = count(
     highlights().filter((h) => h.project === slug && h.confirmed),
     (h) => h.tags,
   );
+  const tagged = tagUses(slug);
   const defined = [...(vocabularies[slug] ?? [])].sort((a, b) => a.tag.localeCompare(b.tag));
+  const others = [...new Set([...Object.keys(used), ...Object.keys(tagged)])].filter((tag) => !defined.some((t) => t.tag === tag)).sort();
   const items: ProjectTag[] = [
-    ...defined.map((t) => ({ ...t, count: used[t.tag] ?? 0, defined: true })),
-    ...Object.entries(used)
-      .filter(([tag]) => !defined.some((t) => t.tag === tag))
-      .sort(([a], [b]) => a.localeCompare(b))
-      .map(([tag, n]) => ({ tag, color: "gray" as TagColor, description: "", count: n, defined: false })),
+    ...defined.map((t) => ({ ...t, count: used[t.tag] ?? 0, tagged: tagged[t.tag] ?? 0, defined: true })),
+    ...others.map((tag) => ({ tag, color: "gray" as TagColor, description: "", count: used[tag] ?? 0, tagged: tagged[tag] ?? 0, defined: false })),
   ];
   return { items, colors: COLORS };
 }

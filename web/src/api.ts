@@ -289,6 +289,8 @@ export interface RunSummary {
   health?: RunHealthSummary | null;
   /** How the run arrived: `cosmos upload` with a token, or a GitHub Actions workflow with its OIDC token. */
   source?: RunSource;
+  /** The tags on the run itself (each once, A to Z); `GET /api/tags?run=` has who put them there. */
+  tags?: string[];
 }
 
 export interface LevelCounts {
@@ -527,6 +529,8 @@ export interface SampleSummary {
   health?: SampleHealthSummary | null;
   /** Null when no scorer gave the sample a plain value. */
   score?: SampleScore | null;
+  /** The tags on the sample itself (each once, A to Z). */
+  tags?: string[];
 }
 
 /** RunSummary with `samples` (a count there) replaced by the sample list. */
@@ -1244,7 +1248,30 @@ export interface ProjectTag {
   description: string;
   /** Confirmed highlights that carry it. */
   count: number;
+  /** Runs, samples, branches and messages that carry it (each author's tag counts once). */
+  tagged?: number;
   defined: boolean;
+}
+
+/** What a tag can sit on (comments' encoding, without ranges). */
+export type TagTarget = "run" | "sample" | "branch" | "message";
+
+/** A tag on a run, sample, branch or message (`GET /api/tags`), by a person or an agent. */
+export interface Tag {
+  id: number;
+  tag: string;
+  color: TagColor;
+  target_type: TagTarget;
+  /** A run slug, `<sample id>`, `<sample id>:<branch key>` or `<sample id>:<branch key>:<seq>`. */
+  target_id: string;
+  /** The person who tagged; null for an agent's tag (or a deleted user's). */
+  author: { login: string; avatar_url: string | null } | null;
+  /** The agent that tagged, with its owner, who may remove its tags. */
+  agent: CommentAuthor | null;
+  /** The MCP client, agent runner or import (`annotations`) it came through. */
+  via: string | null;
+  created_at: string;
+  url: string;
 }
 
 export interface ProjectTags {
@@ -1530,7 +1557,7 @@ export const api = {
       for (const r of page.items) noteRunProject(r.slug, r.project);
     }),
   run: (slug: string) => noting(get<RunDetail>(`/api/runs/${enc(slug)}`), noteRun, () => noteRunProject(slug, null)),
-  /** The run's samples, filtered by `health`, `scenario` and `condition`. */
+  /** The run's samples, filtered by `health`, `scenario`, `condition` and `tag` (on the sample or inside it). */
   runSamples: (slug: string, query: Query = {}) => get<Page<SampleSummary>>(`/api/runs/${enc(slug)}/samples`, query),
   /** The run against `base` (a run slug) or, by default, the latest comparable run on the default branch. */
   compare: (slug: string, base = "auto") =>
@@ -1591,6 +1618,11 @@ export const api = {
   deleteHighlight: (id: number) => request<void>("DELETE", `/api/highlights/${id}`),
   confirmHighlight: (id: number) => request<Highlight>("POST", `/api/highlights/${id}/confirm`),
   projectTags: (slug: string) => get<ProjectTags>(`/api/projects/${enc(slug)}/tags`),
+  /** One target's tags (`target_type` and `target_id`), a run's (`run`) or a sample's (`sample`: it, its branches and their messages). */
+  tags: (query: { target_type?: TagTarget; target_id?: string; run?: string; sample?: number | string }) => get<{ items: Tag[] }>("/api/tags", query),
+  /** The same tag by the same person again returns the one already there. */
+  addTag: (body: { target_type: TagTarget; target_id: string; tag: string }) => request<Tag>("POST", "/api/tags", body),
+  removeTag: (id: number) => request<void>("DELETE", `/api/tags/${id}`),
   putProjectTags: (slug: string, items: Pick<ProjectTag, "tag" | "color" | "description">[]) =>
     request<ProjectTags>("PUT", `/api/projects/${enc(slug)}/tags`, { items }),
 

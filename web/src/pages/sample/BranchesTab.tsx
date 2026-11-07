@@ -15,6 +15,10 @@ import "../../styles/vendor/xyflow.css";
 import { useMemo, useState, type KeyboardEvent } from "react";
 import { useNavigate } from "react-router-dom";
 import { ScopedLink, useInScope } from "../../components/ScopedLink";
+import { useProjectTags } from "../../components/Highlights";
+import { TargetTags, useTags } from "../../components/Tags";
+import { useShare } from "../../hooks";
+import { byTarget, targetKey } from "../../lib/tags";
 import type { BranchSummary, SampleDetail } from "../../api";
 import { BRANCH_STATUS_LABEL, BranchStatusBadge } from "../../components/Badges";
 import { Empty } from "../../components/States";
@@ -95,6 +99,12 @@ export function BranchesTab({ sample }: { sample: SampleDetail }) {
   const navigate = useNavigate();
   // on a shared page, only what the link shows has an Open or a Diff
   const inScope = useInScope();
+  // each branch's tags (the sample's in one request); a shared page shows none
+  const share = useShare();
+  const project = share ? undefined : sample.project;
+  const tags = useTags(project ? { sample: sample.id } : null);
+  const vocabulary = useProjectTags(project);
+  const tagged = useMemo(() => byTarget(tags.data ?? []), [tags.data]);
   const [selected, setSelected] = useState<string[]>([]);
   const toggle = (key: string) => setSelected((prev) => (prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key].slice(-2)));
 
@@ -232,6 +242,17 @@ export function BranchesTab({ sample }: { sample: SampleDetail }) {
                     <ScopedLink to={`/samples/${sample.id}?branch=${encodeURIComponent(b.key)}`} className="mono nowrap branch-name-link">
                       {b.key}
                     </ScopedLink>
+                    {project ? (
+                      <TargetTags
+                        project={project}
+                        targetType="branch"
+                        targetId={`${sample.id}:${b.key}`}
+                        tags={tagged.get(targetKey("branch", `${sample.id}:${b.key}`)) ?? []}
+                        vocabulary={vocabulary.data}
+                        label={b.key}
+                        className="branch-tags"
+                      />
+                    ) : null}
                   </td>
                   <td className="branch-cell-status">
                     <BranchStatusBadge status={b.status} />

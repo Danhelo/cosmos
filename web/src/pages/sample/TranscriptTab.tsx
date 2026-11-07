@@ -11,6 +11,7 @@ import { AuditorTurnCard, InterventionCard, QuietTurns, type OpFork, type OpTarg
 import { HealthIcon } from "../../components/Health";
 import { HighlightDialog, useProjectTags, type HighlightDraft } from "../../components/Highlights";
 import { MessageCard } from "../../components/MessageCard";
+import { TargetTags, useTags } from "../../components/Tags";
 import { useShortcutHelp, useShortcuts } from "../../components/Shortcuts";
 import { Empty, ErrorBox, Loading } from "../../components/States";
 import { Button, COLUMNS_QUERY, FilterChip, Icon, Kbd, Popover, Segmented, Sheet, useMediaQuery, usePhone, useToast, type SegmentedOption } from "../../components/ui";
@@ -24,6 +25,7 @@ import { flagInfo, orderFlags } from "../../lib/health";
 import { marksBySeq, quoteMarks, selectionDraft, seqLabel, type QuoteMark, type SelectionDraft } from "../../lib/highlights";
 import { growRange, HIGHLIGHT_EVENT, neighbour, step, type HighlightRequest } from "../../lib/keys";
 import { branchHref, rangeHref } from "../../lib/links";
+import { byTarget, targetKey } from "../../lib/tags";
 import { extendRange, inRange, isSpan, parseRangeHash, rangeHash, rangeLabel, seqsInRange, type MessageRange } from "../../lib/ranges";
 import { collapseQuiet, foldScaffolding, interleave, messageForRevision, parseMessageHash, repeatedPrompts, type TranscriptItem } from "../../lib/revisions";
 import { defaultBranch } from "../../lib/tree";
@@ -607,6 +609,9 @@ export function TranscriptTab({ sample }: { sample: SampleDetail }) {
     [sample.id, writes],
   );
   const tags = useProjectTags(writes ? sample.project : undefined, highlights.data?.total);
+  // the tags on this sample's messages (and its branches), in one request; beside each message's comment marker
+  const messageTags = useTags(writes && sample.project ? { sample: sample.id } : null);
+  const tagsOn = useMemo(() => byTarget(messageTags.data ?? []), [messageTags.data]);
   const marks = useMemo(
     () => marksBySeq(highlights.data?.items ?? [], branchKey, kind, agent, [...bySeq.keys()]),
     [highlights.data, branchKey, kind, agent, bySeq],
@@ -659,14 +664,18 @@ export function TranscriptTab({ sample }: { sample: SampleDetail }) {
       // read-only: only threads that have comments open
       const comment = !showComments || (!writes && !count) ? null : <MessageCommentButton seq={message.seq} count={count} onOpen={openMessageThread} />;
       if (!writes) return comment;
+      const target = `${sample.id}:${branchKey}:${message.seq}`;
       return (
         <>
           <MessageHighlightButton seq={message.seq} count={marks.get(message.seq)?.length ?? 0} onHighlight={highlightMessage} />
           {comment}
+          {sample.project ? (
+            <TargetTags project={sample.project} targetType="message" targetId={target} tags={tagsOn.get(targetKey("message", target)) ?? []} vocabulary={tags.data} label={`message #${message.seq}`} className="msg-tags" />
+          ) : null}
         </>
       );
     },
-    [threads, openMessageThread, showComments, writes, marks, highlightMessage],
+    [threads, openMessageThread, showComments, writes, marks, highlightMessage, sample.id, sample.project, branchKey, tagsOn, tags.data],
   );
   // With agent conversations, seqs past the branch's transcript are theirs.
   const transcriptSize = views.some((v) => v.kind === "agent") ? branch?.messages : undefined;

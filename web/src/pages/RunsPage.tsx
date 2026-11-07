@@ -1,9 +1,10 @@
 import { Link, useParams } from "react-router-dom";
-import { api, type HealthLevel, type PrSummary, type RunSummary } from "../api";
+import { api, type HealthLevel, type PrSummary, type ProjectTag, type RunSummary } from "../api";
 import { Counts, RunStatusBadge } from "../components/Badges";
 import { HealthBar, HealthCounts, HealthIcon } from "../components/Health";
 import { Command } from "../components/Command";
 import { DebouncedInput } from "../components/DebouncedInput";
+import { TagList, useProjectTags } from "../components/Highlights";
 import { Pager } from "../components/Pager";
 import { Async } from "../components/States";
 import { Badge, Button, Callout, Checkbox, EmptyState, FacetList, FilterBar, FilterChip, Icon, PageHeader, Select, usePhone, type ActiveFilter, type Facet } from "../components/ui";
@@ -17,9 +18,10 @@ import { plural, timeAgo, truncate } from "../lib/format";
 import { GUIDE_PATH } from "../lib/guide";
 import { LEVELS, levelCountsText } from "../lib/health";
 import { hasRole, projectPath } from "../lib/projects";
+import { carriesLabel, splitTagQuery } from "../lib/tags";
 import { breakable } from "../lib/wrap";
 
-const KEYS = ["pr", "sha", "scenario", "condition", "adapter", "status", "health", "has_rejected", "pinned", "q", "offset"] as const;
+const KEYS = ["pr", "sha", "scenario", "condition", "adapter", "status", "health", "has_rejected", "pinned", "tag", "q", "offset"] as const;
 const LIMIT = 50;
 const STATUSES = ["ready", "parsing", "queued", "uploading", "failed"];
 /** The health chips, worst first (the order people triage in). */
@@ -86,8 +88,9 @@ function runSubtitle(run: RunSummary) {
   return [run.branch, grid].filter(Boolean).join(" · ");
 }
 
-function RunRow({ run }: { run: RunSummary }) {
+function RunRow({ run, tag, vocabulary }: { run: RunSummary; tag?: string; vocabulary?: readonly ProjectTag[] }) {
   const sub = runSubtitle(run);
+  const inside = tag !== undefined && carriesLabel(run.tags, tag) === "inside";
   const health = run.status === "ready" ? run.health : null;
   return (
     <tr>
@@ -119,6 +122,16 @@ function RunRow({ run }: { run: RunSummary }) {
                 </Badge>
               ) : null}
             </div>
+            {run.tags?.length || inside ? (
+              <div className="run-row-tags">
+                <TagList tags={run.tags ?? []} vocabulary={vocabulary} />
+                {inside ? (
+                  <Badge variant="outline" size="sm" className="run-tag-inside" title={`A sample, branch or message of this run carries ${tag}`}>
+                    {tag} inside
+                  </Badge>
+                ) : null}
+              </div>
+            ) : null}
             <div className="run-sub small muted">
               {sub ? <span>{sub} · </span> : null}
               <span className="mono">{run.slug}</span>
@@ -216,10 +229,15 @@ export function RunsPage() {
   const [filters, set] = useUrlFilters(KEYS);
   const offset = Number(filters.offset ?? 0);
   const pr = normalizePr(filters.pr);
-  const query = { ...filters, pr: pr ?? undefined, project };
+  // `tag:<name>` typed in the query box is the tag filter (it wins over More filters' Tag); the rest is the text
+  const typed = splitTagQuery(filters.q ?? "");
+  const tag = typed.tag ?? filters.tag;
+  const query = { ...filters, q: typed.tag ? typed.rest || undefined : filters.q, tag, pr: pr ?? undefined, project };
   const runs = useAsync(() => api.runs({ ...query, limit: LIMIT, offset }), [JSON.stringify(query)]);
   const counts = useHealthCounts(query);
   const prs = useAsync(() => api.prs(project), [project]);
+  const vocabulary = useProjectTags(project);
+  const tagChoices = (vocabulary.data ?? []).filter((t) => t.tagged || t.defined);
   const options = (pick: (r: RunSummary) => string[]) => [...new Set((runs.data?.items ?? []).flatMap(pick))].sort();
   const scenarios = options((r) => r.scenarios);
   const conditions = options((r) => r.conditions);
@@ -290,6 +308,16 @@ export function RunsPage() {
           <option key={s}>{s}</option>
         ))}
       </Select>
+      <Select aria-label="Tag" value={filters.tag ?? ""} onChange={(e) => set({ tag: e.target.value })}>
+        <option value="">Any tag</option>
+        {filters.tag && !tagChoices.some((t) => t.tag === filters.tag) ? <option value={filters.tag}>{filters.tag}</option> : null}
+        {tagChoices.map((t) => (
+          <option key={t.tag} value={t.tag}>
+            {t.tag}
+            {t.tagged ? ` (${t.tagged})` : ""}
+          </option>
+        ))}
+      </Select>
       <Checkbox label="Has rejected ops" checked={filters.has_rejected === "true"} onChange={(e) => set({ has_rejected: e.target.checked ? "true" : undefined })} />
       <Checkbox label="Pinned" checked={filters.pinned === "true"} onChange={(e) => set({ pinned: e.target.checked ? "true" : undefined })} />
     </>
@@ -304,8 +332,9 @@ export function RunsPage() {
     ...(filters.status ? [{ key: "status", label: filters.status, onRemove: () => set({ status: undefined }) }] : []),
     ...(filters.has_rejected ? [{ key: "has_rejected", label: "has rejected ops", onRemove: () => set({ has_rejected: undefined }) }] : []),
     ...(filters.pinned ? [{ key: "pinned", label: "pinned", onRemove: () => set({ pinned: undefined }) }] : []),
+    ...(tag ? [{ key: "tag", label: <span className="mono">tag:{tag}</span>, onRemove: () => set(typed.tag ? { q: typed.rest, tag: undefined } : { tag: undefined }) }] : []),
   ];
-  const moreCount = [filters.adapter, filters.status, filters.has_rejected, filters.pinned].filter(Boolean).length;
+  const moreCount = [filters.adapter, filters.status, filters.has_rejected, filters.pinned, filters.tag].filter(Boolean).length;
 
   return (
     <div className={empty ? "page page-reading" : "page page-split"}>
@@ -337,7 +366,7 @@ export function RunsPage() {
           <FilterBar
             className="runs-filters"
             label="Filter runs"
-            query={<DebouncedInput type="search" aria-label="Filter by name, slug or branch" placeholder="Name, slug or branch…" value={filters.q ?? ""} onCommit={(q) => set({ q }, true)} />}
+            query={<DebouncedInput type="search" aria-label="Filter by name, slug, branch or tag:name" placeholder="Name, slug, branch or tag:…" value={filters.q ?? ""} onCommit={(q) => set({ q }, true)} />}
             controls={controls}
             more={more}
             moreCount={moreCount}
@@ -372,7 +401,7 @@ export function RunsPage() {
                     </thead>
                     <tbody>
                       {items.map((run) => (
-                        <RunRow key={run.slug} run={run} />
+                        <RunRow key={run.slug} run={run} tag={tag} vocabulary={vocabulary.data} />
                       ))}
                     </tbody>
                   </table>

@@ -192,4 +192,13 @@
   padding-top: 0;
   border-top: 0;
 }
+
+/* a row's tags under its name; "<tag> inside" when the filter's tag is on something in the run */
+.run-row-tags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-4);
+  margin-top: var(--s-4);
+}
 }
