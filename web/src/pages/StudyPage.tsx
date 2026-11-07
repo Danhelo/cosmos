@@ -1,19 +1,21 @@
-import { useMemo } from "react";
-import { Link, useParams, useSearchParams } from "react-router-dom";
-import { ApiError, api, type StudyDetail, type StudyLaunch } from "../api";
+import { useEffect, useMemo, useState } from "react";
+import { Navigate, useParams, useSearchParams } from "react-router-dom";
+import { ApiError, api, type Claim, type StudyDetail, type StudyLaunch } from "../api";
+import { ScopedLink as Link } from "../components/ScopedLink";
 import { Async } from "../components/States";
 import { ToolCallLinks } from "../components/toolCallLinks";
-import { Badge, Callout, EmptyState, OverflowMenu, PageHeader, Panel, Tabs, tabId, type MenuEntry, type TabItem } from "../components/ui";
-import { useAsync, useDocumentTitle, useEnterProject, useMe } from "../hooks";
+import { Badge, ButtonLink, Callout, EmptyState, OverflowMenu, PageHeader, Panel, Tabs, tabId, useToast, type MenuEntry, type TabItem } from "../components/ui";
+import { useAsync, useDocumentTitle, useEnterProject, useMe, useReader, useReloadMe, useShare } from "../hooks";
 import { plural, pretty } from "../lib/format";
 import { projectName, projectPath } from "../lib/projects";
 import { callLinks, experimentSpend, launchLabel, launchTone, ledgerRows, spendLine, usd, variantHref, variantTone } from "../lib/studies";
 import { breakable } from "../lib/wrap";
 import { ItemNotFound } from "./NotFound";
 import { TranscriptTab } from "./sample/TranscriptTab";
+import { ClaimsTab } from "./study/Claims";
 
-type StudyTab = "timeline" | "ledger" | "transcript" | "brief";
-const TABS: StudyTab[] = ["timeline", "ledger", "transcript", "brief"];
+type StudyTab = "claims" | "timeline" | "ledger" | "transcript" | "brief";
+const TABS: StudyTab[] = ["claims", "timeline", "ledger", "transcript", "brief"];
 
 /** A section's problem in its place: a file the parser could not read (danger), or the audit run not there yet. */
 function SectionWarning({ warning }: { warning: string | undefined }) {
@@ -81,9 +83,21 @@ function LaunchRow({ launch }: { launch: StudyLaunch }) {
 
 function Timeline({ study }: { study: StudyDetail }) {
   const warning = study.warnings.proposed ?? study.warnings.launches;
+  const rows = study.row_warnings?.proposed ?? [];
   return (
     <>
       <SectionWarning warning={warning} />
+      {rows.length ? (
+        <Callout tone="notice" role="status" title="Some proposed variants were read with problems" className="study-callout">
+          <ul className="study-row-warnings">
+            {rows.map((w, i) => (
+              <li key={i} className="mono small">
+                {w}
+              </li>
+            ))}
+          </ul>
+        </Callout>
+      ) : null}
       {study.experiments.length ? (
         <Panel flush title="Launches, in the order L2 asked for them" titleId="study-timeline-title">
           <ol className="study-launches">
@@ -191,19 +205,29 @@ function Brief({ study }: { study: StudyDetail }) {
   );
 }
 
-const LABELS: Record<StudyTab, string> = { timeline: "Search timeline", ledger: "Ledger", transcript: "L2 transcript", brief: "Brief" };
+const LABELS: Record<StudyTab, string> = { claims: "Claims", timeline: "Search timeline", ledger: "Ledger", transcript: "L2 transcript", brief: "Brief" };
 
-function StudyBody({ study }: { study: StudyDetail }) {
+function StudyBody({ study, initialClaims }: { study: StudyDetail; initialClaims: Claim[] }) {
   const me = useMe();
-  useEnterProject(study.project);
+  const share = useShare();
+  const reloadMe = useReloadMe();
+  const toast = useToast();
+  useEnterProject(share ? undefined : study.project);
+  const [claims, setClaims] = useState(initialClaims);
+  useEffect(() => setClaims(initialClaims), [initialClaims]);
+  const accuracy = useAsync(() => (share ? Promise.resolve(null) : api.claimAccuracy(study.slug)), [study.slug, share, claims]);
   const [params, setParams] = useSearchParams();
+  const tabs = share ? TABS.filter((t) => t !== "transcript") : TABS;
   const wanted = params.get("tab") as StudyTab | null;
-  const tab: StudyTab = wanted && TABS.includes(wanted) ? wanted : "timeline";
+  const tab: StudyTab = wanted && tabs.includes(wanted) ? wanted : "claims";
+  const unanswered = share ? 0 : claims.filter((c) => !c.mine).length;
+  // the preference opens blind review on arrival only (not when the Claims tab is picked later)
+  const [startBlind] = useState(() => Boolean(me?.review_blind) && unanswered > 0 && !params.get("tab"));
   const setTab = (next: StudyTab) =>
     setParams(
       (prev) => {
         const out = new URLSearchParams(prev);
-        if (next === "timeline") out.delete("tab");
+        if (next === "claims") out.delete("tab");
         else out.set("tab", next);
         out.delete("branch");
         out.delete("kind");
@@ -212,7 +236,11 @@ function StudyBody({ study }: { study: StudyDetail }) {
       },
       { replace: true },
     );
-  const items: TabItem<StudyTab>[] = TABS.map((id) => ({ id, label: LABELS[id], ...(id === "timeline" ? { count: study.experiments.length } : {}) }));
+  const items: TabItem<StudyTab>[] = tabs.map((id) => ({
+    id,
+    label: LABELS[id],
+    ...(id === "timeline" ? { count: study.experiments.length } : id === "claims" ? { count: claims.length } : {}),
+  }));
   const spend = spendLine(study.spent_usd, study.budget_usd);
   const meta = [
     plural(study.experiments.filter((e) => e.run).length, "experiment"),
@@ -220,12 +248,28 @@ function StudyBody({ study }: { study: StudyDetail }) {
     ...(study.claim_count !== null ? [plural(study.claim_count, "claim")] : []),
     `${plural(study.checks_tried, "check")} tried`,
   ];
-  const overflow: MenuEntry[] = study.audit ? [{ label: "Open the audit run", icon: "external", to: `/runs/${encodeURIComponent(study.audit.slug)}` }] : [];
+  const blind = Boolean(me?.review_blind);
+  const toggleBlind = async () => {
+    try {
+      await api.patchMe({ review_blind: !blind });
+      await reloadMe();
+      toast({ tone: "ok", message: !blind ? "Studies open in blind review while you have claims to answer." : "Studies open in the Read view." });
+    } catch {
+      toast({ tone: "danger", message: "Could not save the preference." });
+    }
+  };
+  const overflow: MenuEntry[] = share
+    ? []
+    : [
+        ...(study.audit ? [{ label: "Open the audit run", icon: "external" as const, to: `/runs/${encodeURIComponent(study.audit.slug)}` }] : []),
+        { label: blind ? "Always start in blind review: on" : "Always start in blind review: off", icon: blind ? ("check" as const) : undefined, onSelect: toggleBlind },
+      ];
   const panelId = "study-tab";
+  if (startBlind) return <Navigate to={`/studies/${encodeURIComponent(study.slug)}/review`} replace />;
   return (
     <>
       <PageHeader
-        crumbs={[{ label: projectName(me, study.project), to: projectPath(study.project) }, { label: "Studies" }]}
+        crumbs={share ? [{ label: "Studies" }] : [{ label: projectName(me, study.project), to: projectPath(study.project) }, { label: "Studies" }]}
         title={breakable(study.name)}
         badges={
           <>
@@ -233,11 +277,19 @@ function StudyBody({ study }: { study: StudyDetail }) {
             <Badge variant="outline">L2 audit</Badge>
           </>
         }
+        actions={
+          unanswered > 0 ? (
+            <ButtonLink to={`/studies/${encodeURIComponent(study.slug)}/review`} size="sm">
+              Review {plural(unanswered, "claim")} blind
+            </ButtonLink>
+          ) : undefined
+        }
         overflow={overflow.length ? <OverflowMenu items={overflow} label="More study actions" /> : undefined}
         meta={meta}
       />
       <Tabs items={items} value={tab} onChange={setTab} label="Study" panelId={panelId} className="study-tabs" />
       <div id={`${panelId}-${tab}`} role="tabpanel" aria-labelledby={tabId(panelId, tab)} className="study-panel">
+        {tab === "claims" ? <ClaimsTab study={study} claims={claims} accuracy={accuracy.data ?? null} share={Boolean(share)} onChange={(c) => setClaims((all) => all.map((x) => (x.idx === c.idx ? c : x)))} /> : null}
         {tab === "timeline" ? <Timeline study={study} /> : null}
         {tab === "ledger" ? <Ledger study={study} /> : null}
         {tab === "transcript" ? <Transcript study={study} /> : null}
@@ -249,9 +301,10 @@ function StudyBody({ study }: { study: StudyDetail }) {
 
 export function StudyPage() {
   const { slug = "" } = useParams();
-  const study = useAsync(() => api.study(slug), [slug]);
+  const reader = useReader();
+  const study = useAsync(() => Promise.all([reader.study(slug), reader.claims(slug)]), [slug, reader]);
   const notFound = study.error instanceof ApiError && study.error.status === 404;
-  useDocumentTitle(notFound ? "Study not found" : (study.data?.name ?? `Study ${slug}`));
+  useDocumentTitle(notFound ? "Study not found" : (study.data?.[0].name ?? `Study ${slug}`));
   if (notFound) {
     return (
       <div className="page page-reading">
@@ -262,7 +315,7 @@ export function StudyPage() {
   return (
     <div className="page">
       <Async state={study} rows={8}>
-        {(data) => <StudyBody study={data} />}
+        {([data, claims]) => <StudyBody study={data} initialClaims={claims.items} />}
       </Async>
     </div>
   );

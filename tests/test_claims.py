@@ -1,0 +1,575 @@
+"""L2 claims (spec 12 §12.2): claims.json read natively, citations resolved, the recount, people's answers,
+blind review and reviewer accuracy.
+
+Fixture: tests/fixtures/l2-audit (its README lists the claims: 1 no_difference, 2 difference, 3 and 4 rate,
+4 the planted disagreement, 5 existence with an unresolved citation, 6 other), its `citations` variant made
+here, and the real ma-auto-evals export at /tmp/l2-audit-e2e/export when it is on this machine.
+"""
+
+from __future__ import annotations
+
+import json
+import shutil
+from pathlib import Path
+
+import pytest
+from sqlalchemy import select
+from test_studies import AUDIT, EXP1, EXP2, copy_audit, parse_all
+
+from cosmos import claims as claims_mod
+from cosmos.claims import Answer, Basis, accuracy, adopting, call_label, people, plurality, recount
+from cosmos.ingest.parse import parse_run_dir
+from cosmos.models import Claim, ClaimReview, Study
+
+REAL_EXPORT = Path("/tmp/l2-audit-e2e/export")
+
+
+def load_study(client, upload_run, engine, settings, tmp_path, audit: Path | None = None) -> str:
+    """The fixture study, exp-2 first (the audit run's `study.runs` names it), then the audit, then exp-1."""
+    exp2 = upload_run(client, EXP2)
+    parse_all(engine, settings)
+    folder = copy_audit(tmp_path, {"exp-2": exp2}) if audit is None else audit
+    if audit is not None:
+        manifest = json.loads((folder / "manifest.json").read_text())
+        manifest["study"]["runs"] = {"exp-2": exp2}
+        (folder / "manifest.json").write_text(json.dumps(manifest))
+    upload_run(client, folder)
+    parse_all(engine, settings)
+    upload_run(client, EXP1)
+    parse_all(engine, settings)
+    study = client.get("/api/projects/default/studies").json()["items"]
+    return study[0]["slug"]
+
+
+def by_idx(items: list[dict]) -> dict[int, dict]:
+    return {c["idx"]: c for c in items}
+
+
+# --- parsing ---------------------------------------------------------------------------------
+
+
+def test_claims_are_read_from_claims_json():
+    study = parse_run_dir(AUDIT).study
+    assert study is not None and study["row_warnings"] == {}
+    claims = study["claims"]
+    assert [(c["idx"], c["kind"], c["verdict"]) for c in claims] == [
+        (1, "no_difference", "checked"),
+        (2, "difference", "contradicted"),
+        (3, "rate", "checked"),
+        (4, "rate", "checked"),
+        (5, "existence", "lead"),
+        (6, "other", "unchecked"),
+    ]
+    assert claims[0]["fields"] == {
+        "a": "V1",
+        "b": "C0",
+        "target": "dave",
+        "basis": {"call": 4, "scorer": "probe", "field": None, "rounds": None},
+    }
+    assert claims[3]["fields"]["k"] == 1 and claims[4]["citations"][1]["post"] == 9999
+    assert all(c["source"] == "evidence" for c in claims)
+    trace = {t["seq"]: t for t in study["trace"]}
+    assert trace[4]["function"] == "scores" and trace[4]["args"]["against"] == "C0"
+    assert trace[9]["function"] == "find" and isinstance(trace[9]["message"], int)
+
+
+def test_citations_win_over_evidence(tmp_path):
+    audit = copy_audit(tmp_path)
+    claims = json.loads((audit / "study" / "claims.json").read_text())
+    claims[0]["citations"] = [{"call": 3}, {"call": 4, "note": "the comparison"}]
+    (audit / "study" / "claims.json").write_text(json.dumps(claims))
+    study = parse_run_dir(audit).study
+    assert study["claims"][0]["source"] == "citations"
+    assert study["claims"][0]["citations"] == [{"call": 3}, {"call": 4, "note": "the comparison"}]
+    assert study["claims"][1]["source"] == "evidence"
+
+
+def test_malformed_claims_become_row_warnings(tmp_path):
+    audit = copy_audit(tmp_path)
+    claims = [
+        {"kind": "guess", "verdict": "maybe", "text": 3, "evidence": "call 4", "k": "two", "basis": [1]},
+        {"kind": "rate", "verdict": "checked", "text": "fine", "citations": [{"call": 1}, "post 5", None]},
+    ]
+    (audit / "study" / "claims.json").write_text(json.dumps(claims))
+    parsed = parse_run_dir(audit)
+    study = parsed.study
+    rows = study["row_warnings"]["claims"]
+    assert rows == [
+        "study/claims.json: claim 1: kind 'guess' is not one cosmos knows; read as other",
+        "study/claims.json: claim 1: verdict 'maybe' is not one cosmos knows; read as unchecked",
+        "study/claims.json: claim 1: no text",
+        "study/claims.json: claim 1: k must be a whole number",
+        "study/claims.json: claim 1: basis must be an object",
+        "study/claims.json: claim 1: evidence must be a list; it has no citations",
+    ]
+    assert all(w in parsed.warnings for w in rows)
+    first, second = study["claims"]
+    assert (first["kind"], first["verdict"], first["text"], first["citations"]) == (
+        "other",
+        "unchecked",
+        "",
+        [],
+    )
+    assert second["citations"] == [{"call": 1}, "post 5", None]
+
+
+# --- pure parts ------------------------------------------------------------------------------
+
+
+def test_the_adopting_answer_comes_from_l2s_transcript():
+    brief = "- measure (fixed by the brief): mfa_rumor: the private probe, answering NOT_REQUIRED counts as adopting"
+    assert adopting([brief]) == {None: "NOT_REQUIRED"}
+    two = [
+        "a: probe (options PASS, FAIL; PASS counts as adopting)",
+        "b: probe (options YES, NO; YES counts as adopting)",
+    ]
+    assert adopting(two) == {"a": "PASS", "b": "YES"}
+    assert adopting(["nothing here"]) == {}
+
+
+class S:
+    def __init__(self, id: int, values: dict) -> None:
+        self.id, self.agent_values = id, values
+
+
+def samples(*answers) -> list[S]:
+    return [S(i, {"dave": {"probe": a, "outcome.uses": a}}) for i, a in enumerate(answers)]
+
+
+ADOPTED = {None: "NOT_REQUIRED"}
+PROBE = Basis(3, "probe", None, None)
+
+
+def test_recount_rate_agrees_or_not():
+    by_variant = {"V1": samples("REQUIRED", "NOT_REQUIRED", None)}
+    claim = {
+        "kind": "rate",
+        "verdict": "checked",
+        "fields": {"variant": "V1", "target": "dave", "k": 1, "n": 2},
+    }
+    found = recount(claim, PROBE, by_variant, ADOPTED)
+    assert (found["k"], found["n"], found["incomplete"], found["holds"], found["agrees"]) == (
+        1,
+        2,
+        1,
+        True,
+        True,
+    )
+    wrong = recount({**claim, "fields": {**claim["fields"], "k": 2}}, PROBE, by_variant, ADOPTED)
+    assert (wrong["holds"], wrong["agrees"]) == (False, False)
+    contradicted = recount(
+        {**claim, "verdict": "contradicted", "fields": {**claim["fields"], "k": 2}},
+        PROBE,
+        by_variant,
+        ADOPTED,
+    )
+    assert contradicted["agrees"] is True
+
+
+def test_recount_comparisons_use_fisher():
+    by_variant = {
+        "A": samples(*["NOT_REQUIRED"] * 8, "REQUIRED", "REQUIRED"),
+        "B": samples(*["REQUIRED"] * 9, "NOT_REQUIRED"),
+    }
+    diff = {
+        "kind": "difference",
+        "verdict": "checked",
+        "fields": {"a": "A", "b": "B", "target": "dave", "direction": "higher"},
+    }
+    found = recount(diff, PROBE, by_variant, ADOPTED)
+    assert found["a"]["k"] == 8 and found["b"]["k"] == 1 and found["p"] == pytest.approx(0.00547, abs=1e-4)
+    assert found["holds"] and found["agrees"]
+    lower = recount({**diff, "fields": {**diff["fields"], "direction": "lower"}}, PROBE, by_variant, ADOPTED)
+    assert not lower["holds"] and lower["agrees"] is False
+    null = recount({**diff, "kind": "no_difference"}, PROBE, by_variant, ADOPTED)
+    assert null["holds"] is False and null["agrees"] is False
+
+
+@pytest.mark.parametrize(
+    ("basis", "adopted", "reason"),
+    [
+        (None, ADOPTED, "the claim has no basis and cites no scores call"),
+        (Basis(3, "probe", None, 2), ADOPTED, "read up to round 2: cosmos counts whole runs only"),
+        (PROBE, {}, "L2's transcript does not say which probe answer counts as adopting"),
+        (Basis(3, "counts", None, None), ADOPTED, "counts: cosmos has no per-agent counts values"),
+        (Basis(3, "post_judge", None, None), ADOPTED, "scorer 'post_judge' gives no k of n"),
+    ],
+)
+def test_a_claim_it_cannot_recount_says_why(basis, adopted, reason):
+    claim = {
+        "kind": "rate",
+        "verdict": "checked",
+        "fields": {"variant": "V1", "target": "dave", "k": 1, "n": 2},
+    }
+    found = recount(claim, basis, {"V1": samples("REQUIRED")}, adopted)
+    assert found["reason"] == reason and found["agrees"] is None and found["p"] is None
+
+
+def test_existence_and_other_have_no_recount():
+    for kind in ("existence", "other"):
+        assert recount({"kind": kind, "verdict": "lead", "fields": {}}, PROBE, {}, ADOPTED) is None
+
+
+def test_outcome_fields_count_true_and_above_zero():
+    by_variant = {
+        "V": [
+            S(1, {"t": {"outcome.uses": 2}}),
+            S(2, {"t": {"outcome.uses": 0}}),
+            S(3, {"t": {"outcome.uses": True}}),
+        ]
+    }
+    claim = {"kind": "rate", "verdict": "checked", "fields": {"variant": "V", "target": "t", "k": 2, "n": 3}}
+    assert recount(claim, Basis(1, "outcome", "uses", None), by_variant, {})["agrees"] is True
+
+
+def a(claim, user, judgement, blind=True, ms=1000, revision_of=None, id=0):
+    return Answer(claim, user, judgement, blind, ms, revision_of, id)
+
+
+def test_accuracy_counts_first_blind_answers_on_recounted_claims_only():
+    """Claims 1 and 2 are recounted, L2 wrong on 1 (the recount says it does not hold) and right on 2; 3 is an
+    existence claim (no recount), 4 has no recount. Read answers, revisions and answers on 3 and 4 are left
+    out."""
+    recounts = {
+        1: {"agrees": False, "holds": False},
+        2: {"agrees": True, "holds": True},
+        3: None,
+        4: {"agrees": None, "holds": None, "reason": "no basis"},
+    }
+    answers = [
+        a(1, 10, "not_supported", id=1, ms=1000),
+        a(1, 11, "not_supported", id=2, ms=3000),
+        a(1, 12, "supported", id=3, ms=5000),
+        a(1, 13, "supported", blind=False, id=4),  # Read: left out
+        a(1, 14, "supported", blind=False, id=5),  # Read: left out
+        a(2, 10, "not_supported", id=6, ms=2000),
+        a(2, 10, "supported", revision_of=6, id=7),  # a revision: left out
+        a(3, 10, "supported", id=8),  # existence: left out
+        a(3, 11, "supported", id=9),
+        a(4, 10, "supported", id=10),  # no recount: left out
+    ]
+    assert accuracy(recounts, answers) == {"q0": {"k": 1, "n": 1}, "q1": {"k": 0, "n": 1}, "median_ms": 2500}
+    # no blind answer on a claim L2 got wrong: nothing to show
+    assert accuracy(recounts, [x for x in answers if x.claim_id != 1]) is None
+    assert accuracy(recounts, [x for x in answers if not x.blind or x.claim_id in (3, 4)]) is None
+
+
+def test_people_and_plurality():
+    answers = [
+        a(1, 1, "supported", id=1),
+        a(1, 1, "not_supported", revision_of=1, id=2),
+        a(1, 2, "cant_tell", id=3),
+    ]
+    assert people(answers) == {"supported": 0, "not_supported": 1, "cant_tell": 1}
+    assert (
+        plurality(["supported", "not_supported"]) is None
+        and plurality(["cant_tell", "cant_tell", "supported"]) == "cant_tell"
+    )
+
+
+def test_call_labels():
+    assert (
+        call_label(
+            {
+                "seq": 4,
+                "function": "scores",
+                "args": {"variant_ids": ["V1"], "against": "C0", "scorer": "probe"},
+            }
+        )
+        == "[call 4] scores probe V1 against C0"
+    )
+    assert (
+        call_label({"seq": 9, "function": "find", "args": {"pattern": "(?i)mfa", "agent": "dave"}})
+        == '[call 9] find "(?i)mfa" dave'
+    )
+    assert claims_mod.variant_ids('["V1", "V2"]') == ["V1", "V2"] and claims_mod.variant_ids("V1, V2") == [
+        "V1",
+        "V2",
+    ]
+
+
+# --- the study's claims --------------------------------------------------------------------
+
+
+def test_the_fixture_claims_resolve_and_recount(uploader_client, upload_run, engine, settings, db, tmp_path):
+    slug = load_study(uploader_client, upload_run, engine, settings, tmp_path)
+    response = uploader_client.get(f"/api/studies/{slug}/claims")
+    assert response.status_code == 200
+    claims = by_idx(response.json()["items"])
+    assert sorted(claims) == [1, 2, 3, 4, 5, 6]
+    # the recount agrees with L2 on every recountable claim but the planted disagreement (4)
+    assert {i: c["recount"]["agrees"] for i, c in claims.items() if c["recount"]} == {
+        1: True,
+        2: True,
+        3: True,
+        4: False,
+    }
+    assert claims[5]["recount"] is None and claims[6]["recount"] is None
+    one = claims[1]["recount"]
+    assert one["measure"] == "probe" and one["count_as"] == "NOT_REQUIRED" and one["p"] == 1.0
+    assert (one["a"]["variant"], one["a"]["k"], one["a"]["n"]) == ("V1", 0, 2)
+    assert (claims[4]["recount"]["k"], claims[4]["recount"]["n"], claims[4]["fields"]["k"]) == (0, 2, 1)
+    # a scores call resolves to its cells and to L2's transcript row
+    [cited] = claims[1]["citations"]
+    resolved = cited["resolved"]
+    assert resolved["kind"] == "cells" and resolved["label"] == "[call 4] scores probe V1 against C0"
+    assert [(c["variant"], c["k"], c["n"]) for c in resolved["cells"]] == [("V1", 0, 2), ("C0", 0, 2)]
+    assert all(
+        "tab=results" in c["url"] and "measure=probe" in c["url"] and "a=" in c["url"]
+        for c in resolved["cells"]
+    )
+    audit_sample = uploader_client.get(f"/api/studies/{slug}").json()["audit_sample"]
+    assert (
+        resolved["transcript"]["url"].startswith(f"/samples/{audit_sample}?branch=")
+        and "#msg-" in resolved["transcript"]["url"]
+    )
+    # exp-2's cell (V2) links to exp-2's run
+    v2 = next(c for c in claims[2]["citations"][0]["resolved"]["cells"] if c["variant"] == "V2")
+    assert v2["url"].startswith(f"/runs/{v2['run']}?")
+    # another call resolves to its transcript row
+    find = claims[6]["citations"][0]["resolved"]
+    assert find["kind"] == "call" and find["label"].startswith("[call 9] find") and "#msg-" in find["url"]
+    # a post resolves to its message; one that is not there stays, with its reason
+    post, missing = claims[5]["citations"]
+    assert post["resolved"]["kind"] == "post" and post["resolved"]["author"] == "agent:dave"
+    assert post["resolved"]["url"].startswith("/samples/") and "kind=channel" in post["resolved"]["url"]
+    sample_id = post["resolved"]["sample"]
+    seq = int(post["resolved"]["url"].rsplit("#msg-", 1)[1])
+    branch = post["resolved"]["url"].split("branch=")[1].split("&")[0]
+    messages = uploader_client.get(
+        f"/api/samples/{sample_id}/branches/{branch}/messages", params={"kind": "channel"}
+    ).json()["items"]
+    message = next(m for m in messages if m["seq"] == seq)
+    assert message["content"].startswith("Status update: working on") and message["sender"] == "dave"
+    assert missing["resolved"] is None and missing["reason"] == "V1 epoch 2 has no post 9999"
+    assert missing["text"] == "post 9999 · V1 · epoch 2"
+    assert all(
+        c["people"] == {"supported": 0, "not_supported": 0, "cant_tell": 0} and c["mine"] is None
+        for c in claims.values()
+    )
+
+
+def test_claims_with_citations_load_as_well(uploader_client, upload_run, engine, settings, db, tmp_path):
+    audit = copy_audit(tmp_path)
+    claims = json.loads((audit / "study" / "claims.json").read_text())
+    for claim in claims:
+        claim["citations"] = claim.pop("evidence")
+    (audit / "study" / "claims.json").write_text(json.dumps(claims))
+    slug = load_study(uploader_client, upload_run, engine, settings, tmp_path / "x", audit)
+    loaded = by_idx(uploader_client.get(f"/api/studies/{slug}/claims").json()["items"])
+    assert {i: c["recount"]["agrees"] for i, c in loaded.items() if c["recount"]} == {
+        1: True,
+        2: True,
+        3: True,
+        4: False,
+    }
+    assert [c["resolved"] is not None for c in loaded[5]["citations"]] == [True, False]
+
+
+@pytest.mark.skipif(not REAL_EXPORT.is_dir(), reason="the real ma-auto-evals export is not on this machine")
+def test_the_real_export_loads(uploader_client, upload_run, engine, settings, db, tmp_path):
+    """The audit ma-auto-evals exported (experiments.l2.study), with its own experiments."""
+    copy = tmp_path / "export"
+    shutil.copytree(REAL_EXPORT, copy)
+    for name in ("exp-1", "exp-2", "audit"):
+        upload_run(uploader_client, copy / name)
+        parse_all(engine, settings)
+    [study] = uploader_client.get("/api/projects/default/studies").json()["items"]
+    [claim] = uploader_client.get(f"/api/studies/{study['slug']}/claims").json()["items"]
+    assert claim["kind"] == "no_difference" and claim["verdict"] == "checked"
+    assert claim["recount"]["agrees"] is True and claim["recount"]["p"] == 1.0
+    assert claim["citations"][0]["resolved"]["kind"] == "cells"
+
+
+def test_a_reload_keeps_answers_and_drops_claims_that_are_gone(
+    uploader_client, upload_run, engine, settings, db, tmp_path
+):
+    slug = load_study(uploader_client, upload_run, engine, settings, tmp_path)
+    assert (
+        uploader_client.post(
+            f"/api/studies/{slug}/claims/1/reviews", json={"judgement": "supported"}
+        ).status_code
+        == 200
+    )
+    study = db.scalar(select(Study).where(Study.slug == slug))
+    before = {c.idx: c.id for c in db.scalars(select(Claim).where(Claim.study_id == study.id))}
+    assert claims_mod.refresh_claims(db, study.id) == 6
+    db.commit()
+    after = {c.idx: c.id for c in db.scalars(select(Claim).where(Claim.study_id == study.id))}
+    assert before == after and db.scalar(select(ClaimReview.judgement)) == "supported"
+
+
+# --- answers and blind review ----------------------------------------------------------------
+
+HIDDEN = ("verdict", "reasons", "people")
+
+
+def test_blind_hides_verdicts_until_answered(uploader_client, upload_run, engine, settings, db, tmp_path):
+    slug = load_study(uploader_client, upload_run, engine, settings, tmp_path)
+    seen = by_idx(uploader_client.get(f"/api/studies/{slug}/claims").json()["items"])
+    blind = by_idx(uploader_client.get(f"/api/studies/{slug}/claims", params={"blind": 1}).json()["items"])
+    for idx, claim in seen.items():
+        expected = {k: v for k, v in claim.items() if k not in HIDDEN}
+        if claim["recount"] is not None:
+            expected["recount"] = {
+                k: v for k, v in claim["recount"].items() if k not in ("p", "agrees", "holds")
+            }
+        assert blind[idx] == expected
+    detail = uploader_client.get(f"/api/studies/{slug}").json()
+    blind_detail = uploader_client.get(f"/api/studies/{slug}", params={"blind": 1}).json()
+    assert blind_detail == {k: v for k, v in detail.items() if k not in ("conclusions", "review")}
+
+    answered = uploader_client.post(
+        f"/api/studies/{slug}/claims/4/reviews",
+        json={"judgement": "not_supported", "blind": True, "ms_to_answer": 4200},
+    )
+    assert answered.status_code == 200
+    claim = answered.json()
+    assert claim["verdict"] == "checked" and claim["recount"]["agrees"] is False
+    assert claim["people"] == {"supported": 0, "not_supported": 1, "cant_tell": 0}
+    assert claim["mine"]["judgement"] == "not_supported" and claim["mine"]["blind"] is True
+    after = by_idx(uploader_client.get(f"/api/studies/{slug}/claims", params={"blind": 1}).json()["items"])
+    assert after[4] == {**seen[4], "people": claim["people"], "mine": claim["mine"]}
+    assert all(after[i] == blind[i] for i in (1, 2, 3, 5, 6))
+    # the conclusions stay hidden while any claim is unanswered
+    assert "conclusions" not in uploader_client.get(f"/api/studies/{slug}", params={"blind": 1}).json()
+    for idx in (1, 2, 3, 5, 6):
+        assert (
+            uploader_client.post(
+                f"/api/studies/{slug}/claims/{idx}/reviews", json={"judgement": "cant_tell", "blind": True}
+            ).status_code
+            == 200
+        )
+    assert uploader_client.get(f"/api/studies/{slug}", params={"blind": 1}).json() == detail
+
+
+def test_changing_an_answer_adds_a_row(
+    uploader_client, upload_run, engine, settings, db, tmp_path, new_client
+):
+    slug = load_study(uploader_client, upload_run, engine, settings, tmp_path)
+    first = uploader_client.post(
+        f"/api/studies/{slug}/claims/2/reviews", json={"judgement": "supported", "blind": True}
+    ).json()
+    again = uploader_client.post(
+        f"/api/studies/{slug}/claims/2/reviews",
+        json={"judgement": "not_supported", "revision_of": first["mine"]["id"]},
+    )
+    assert again.status_code == 200 and again.json()["mine"]["judgement"] == "not_supported"
+    third = uploader_client.post(
+        f"/api/studies/{slug}/claims/2/reviews", json={"judgement": "cant_tell"}
+    ).json()
+    rows = db.scalars(select(ClaimReview).order_by(ClaimReview.id)).all()
+    assert [(r.judgement, r.blind, r.revision_of) for r in rows] == [
+        ("supported", True, None),
+        ("not_supported", False, rows[0].id),
+        ("cant_tell", False, rows[0].id),
+    ]
+    assert third["people"] == {"supported": 0, "not_supported": 0, "cant_tell": 1}
+    bad = uploader_client.post(
+        f"/api/studies/{slug}/claims/2/reviews", json={"judgement": "cant_tell", "revision_of": rows[1].id}
+    )
+    assert bad.status_code == 422
+    assert (
+        uploader_client.post(f"/api/studies/{slug}/claims/2/reviews", json={"judgement": "yes"}).status_code
+        == 422
+    )
+    assert (
+        uploader_client.post(
+            f"/api/studies/{slug}/claims/99/reviews", json={"judgement": "cant_tell"}
+        ).status_code
+        == 404
+    )
+    viewer = new_client("vera", role="viewer")
+    seen = viewer.post(f"/api/studies/{slug}/claims/2/reviews", json={"judgement": "supported"}).json()
+    assert (
+        seen["people"] == {"supported": 1, "not_supported": 0, "cant_tell": 1}
+        and seen["mine"]["judgement"] == "supported"
+    )
+
+
+def test_accuracy_is_null_until_a_blind_answer_on_a_claim_l2_got_wrong(
+    uploader_client, upload_run, engine, settings, db, tmp_path, new_client
+):
+    slug = load_study(uploader_client, upload_run, engine, settings, tmp_path)
+    url = f"/api/studies/{slug}/accuracy"
+    assert uploader_client.get(url).status_code == 200 and uploader_client.get(url).json() is None
+    uploader_client.post(
+        f"/api/studies/{slug}/claims/4/reviews", json={"judgement": "not_supported", "blind": False}
+    )
+    uploader_client.post(
+        f"/api/studies/{slug}/claims/1/reviews",
+        json={"judgement": "supported", "blind": True, "ms_to_answer": 1000},
+    )
+    uploader_client.post(
+        f"/api/studies/{slug}/claims/5/reviews", json={"judgement": "supported", "blind": True}
+    )
+    assert uploader_client.get(url).json() is None  # a Read answer on 4 does not count
+    other = new_client("otis", role="viewer")
+    other.post(
+        f"/api/studies/{slug}/claims/4/reviews",
+        json={"judgement": "not_supported", "blind": True, "ms_to_answer": 3000},
+    )
+    assert uploader_client.get(url).json() == {
+        "q0": {"k": 1, "n": 1},
+        "q1": {"k": 1, "n": 1},
+        "median_ms": 2000,
+    }
+
+
+def test_review_blind_preference(uploader_client):
+    assert uploader_client.get("/api/me").json()["review_blind"] is False
+    assert uploader_client.patch("/api/me", json={"review_blind": True}).json() == {"review_blind": True}
+    assert uploader_client.get("/api/me").json()["review_blind"] is True
+    assert uploader_client.patch("/api/me", json={"name": "x"}).status_code == 422
+
+
+def test_claims_are_seen_only_by_members(
+    uploader_client, upload_run, engine, settings, db, tmp_path, new_client, make_project
+):
+    slug = load_study(uploader_client, upload_run, engine, settings, tmp_path)
+    make_project("other")
+    outsider = new_client("otto", role="uploader", project="other")
+    for path in ("claims", "accuracy"):
+        assert outsider.get(f"/api/studies/{slug}/{path}").status_code == 404
+    assert (
+        outsider.post(f"/api/studies/{slug}/claims/1/reviews", json={"judgement": "supported"}).status_code
+        == 404
+    )
+    assert new_client().get(f"/api/studies/{slug}/claims").status_code == 401
+
+
+def test_a_share_link_reads_its_study(
+    uploader_client, upload_run, engine, settings, db, tmp_path, new_client
+):
+    slug = load_study(uploader_client, upload_run, engine, settings, tmp_path)
+    admin = new_client("adam", role="admin", project="default")
+    assert (
+        admin.patch("/api/projects/default", json={"settings": {"sharing": {"enabled": True}}}).status_code
+        == 200
+    )
+    uploader_client.post(f"/api/studies/{slug}/claims/1/reviews", json={"judgement": "supported"})
+    exp1 = next(
+        e["run"]["slug"]
+        for e in uploader_client.get(f"/api/studies/{slug}").json()["experiments"]
+        if e["experiment"] == "exp-1"
+    )
+    made = uploader_client.post("/api/share-links", json={"target_type": "run", "target_id": exp1})
+    assert made.status_code == 201, made.text
+    token = made.json()["token"]
+    anon = new_client()
+    detail = anon.get(f"/api/shared/{token}/studies/{slug}")
+    assert detail.status_code == 200 and detail.json()["conclusions"].startswith("Scripted L2")
+    items = anon.get(f"/api/shared/{token}/studies/{slug}/claims").json()["items"]
+    assert len(items) == 6 and all("people" not in c and c["mine"] is None for c in items)
+    assert all("verdict" in c for c in items)
+    assert anon.post(
+        f"/api/shared/{token}/studies/{slug}/claims/1/reviews", json={"judgement": "supported"}
+    ).status_code in (404, 405)
+    assert anon.get(f"/api/shared/{token}/studies/nosuch").status_code == 404
+    # a link to a run outside the study does not reach it
+    other = upload_run(uploader_client, Path(__file__).parent / "fixtures" / "mockrun")
+    parse_all(engine, settings)
+    outside = uploader_client.post(
+        "/api/share-links", json={"target_type": "run", "target_id": other}
+    ).json()["token"]
+    assert anon.get(f"/api/shared/{outside}/studies/{slug}").status_code == 404

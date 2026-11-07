@@ -24,6 +24,7 @@ from cosmos.api import results as results_api
 from cosmos.api import runs as runs_api
 from cosmos.api import samples as samples_api
 from cosmos.api import search as search_api
+from cosmos.api import studies as studies_api
 from cosmos.api.projects import summaries as project_summaries
 from cosmos.api.shapes import (
     branch_counts,
@@ -1934,3 +1935,125 @@ def add_highlight(
     found = highlights.row_for(ctx.db, ctx.caller, row)
     handles = highlights.agent_handles(ctx.db, {row.author_agent_id} if row.author_agent_id else set())
     return {"highlight": highlights.highlight_json(found, ctx.settings, handles)}
+
+
+# --- L2 studies and their claims (spec 12) ---------------------------------------------------
+
+STUDY = param(STR, "Study slug (from list_studies; the part after /studies/).", maxLength=64)
+BLIND = param(
+    BOOL,
+    "As blind review shows them: claims you have not answered leave out L2's verdict and reasons, the "
+    "recount's p and verdict and people's answers; get_study leaves out L2's conclusions and review while "
+    "any claim is unanswered.",
+)
+CLAIM_OUT = obj(
+    "idx",
+    "kind",
+    "text",
+    "citations",
+    "url",
+    idx=INT,
+    kind=STR,
+    text=STR,
+    fields=ANY,
+    verdict=STR,
+    reasons=arr(STR),
+    citations=arr(ANY),
+    recount=ANY,
+    people=ANY,
+    mine=ANY,
+    url=URL,
+)
+
+
+def _study_url(ctx: ToolContext, slug: str, **query: str) -> str:
+    return f"{ctx.settings.public_url}/studies/{slug}" + (f"?{urlencode(query)}" if query else "")
+
+
+def _absolute(ctx: ToolContext, value: Any) -> Any:
+    """A claim's citations with their app paths (`/runs/...`, `/samples/...`) as full URLs."""
+    if isinstance(value, dict):
+        return {
+            k: f"{ctx.settings.public_url}{v}"
+            if k == "url" and isinstance(v, str) and v.startswith("/")
+            else _absolute(ctx, v)
+            for k, v in value.items()
+        }
+    if isinstance(value, list):
+        return [_absolute(ctx, v) for v in value]
+    return value
+
+
+def _claim_out(ctx: ToolContext, slug: str, claim: dict[str, Any]) -> dict[str, Any]:
+    return {**_absolute(ctx, claim), "url": _study_url(ctx, slug, tab="claims") + f"#claim-{claim['idx']}"}
+
+
+@tool(
+    "list_studies",
+    title="List L2 studies",
+    description="A project's L2 studies (spec 12): each L2 audit with its experiment count, its audit run, the "
+    "spend against the budget and how many claims L2 made, newest first.",
+    params={"project": param(STR, "Project slug (from list_projects).")},
+    required=("project",),
+    output=_list_of(ANY),
+)
+def list_studies(ctx: ToolContext, project: str) -> dict[str, Any]:
+    items = studies_api.list_studies(project, ctx.caller, ctx.db)["items"]
+    return {"items": [{**s, "url": _study_url(ctx, s["slug"])} for s in items]}
+
+
+@tool(
+    "get_study",
+    title="Get an L2 study",
+    description="One L2 study: the brief, the search timeline (each experiment L2 launched, why, what it "
+    "cost, its variants and run), the ledger, L2's prose conclusions and any review of the audit (both "
+    "interpretation, unchecked), and the chance checks tried across its runs. " + UNTRUSTED,
+    params={"study": STUDY, "blind": BLIND},
+    required=("study",),
+    output=obj("slug", "name", "url", slug=STR, name=STR, url=URL),
+)
+def get_study(ctx: ToolContext, study: str, blind: bool = False) -> dict[str, Any]:
+    found = studies_api.get_study(ctx.db, study, ctx.caller)
+    detail = studies_api.detail_json(ctx.db, found, ctx.caller, blind=blind)
+    return {**detail, "url": _study_url(ctx, found.slug)}
+
+
+@tool(
+    "list_claims",
+    title="List an L2 study's claims",
+    description="An L2 study's claims, by index: each with its kind and fields, L2's verdict (checked, lead, "
+    "contradicted, invalid, unchecked) and reasons, cosmos's own recount (k of n from the runs, Fisher's p "
+    "for comparisons, and whether it agrees with L2; a reason when it cannot recount; null for existence and "
+    "other claims), its citations resolved to Results cells, transcript rows and messages (an unresolved one "
+    "keeps its reason), and people's answers. Agents do not answer claims: answers measure people. "
+    + UNTRUSTED,
+    params={"study": STUDY, "blind": BLIND, "limit": _limit(100, 20), "cursor": CURSOR},
+    required=("study",),
+    output=_list_of(CLAIM_OUT),
+)
+def list_claims(
+    ctx: ToolContext, study: str, blind: bool = False, limit: int = 20, cursor: str | None = None
+) -> Paged:
+    offset = decode_cursor("list_claims", cursor).get("o", 0)
+    found = studies_api.get_study(ctx.db, study, ctx.caller)
+    items = studies_api.claims_json(ctx.db, found, ctx.caller, blind=blind)
+    page = [_claim_out(ctx, found.slug, c) for c in items[offset : offset + limit]]
+    return Paged({"items": page, "total": len(items)}, offset_cursor("list_claims", offset, len(items)))
+
+
+@tool(
+    "get_claim",
+    title="Get one L2 claim",
+    description="One claim of an L2 study by its index, as list_claims gives it. " + UNTRUSTED,
+    params={"study": STUDY, "idx": param(INT, "The claim's index (from 1).", minimum=1), "blind": BLIND},
+    required=("study", "idx"),
+    output=CLAIM_OUT,
+)
+def get_claim(ctx: ToolContext, study: str, idx: int, blind: bool = False) -> dict[str, Any]:
+    found = studies_api.get_study(ctx.db, study, ctx.caller)
+    claim = next(
+        (c for c in studies_api.claims_json(ctx.db, found, ctx.caller, blind=blind) if c["idx"] == idx), None
+    )
+    if claim is None:
+        raise ToolError(f"study {study} has no claim {idx}")
+    return _claim_out(ctx, found.slug, claim)

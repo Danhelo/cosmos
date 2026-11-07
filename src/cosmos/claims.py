@@ -1,0 +1,677 @@
+"""An L2 study's claims (spec 12 §12.2): each citation resolved inside cosmos, cosmos's own recount of the
+count claims, people's answers, and how well blind reviewers catch L2's mistakes.
+
+`refresh_claims` runs whenever a run of a study is ready (`cosmos.worker`): it reads the audit run's parsed
+`claims.json` (`cosmos.ingest.study`) and rebuilds the study's `claims` rows in place by index, so people's
+answers stay with their claim. Nothing in a claim, a citation or the runs makes it raise: what cannot be
+resolved or recounted says why.
+
+- **Citations.** `{"call": N}` names a call in L2's transcript (its `[call N]`): a `scores` call resolves to
+  the Results cells it read and to its row in L2's transcript, any other call to that row. `{"variant",
+  "epoch", "post", "quote"?}` is a post: the variant's sample of that epoch, its post with that Orbit
+  `sequence` on the branch cosmos shows (the newest completed one). One that cannot be resolved keeps its
+  reference and the reason.
+- **Recount** (`rate`, `difference`, `no_difference`): k of n again from the experiment runs' `agent_values`
+  with the scorer, field and rounds of the claim's `basis` call (else its cited `scores` call), counted as
+  L2 counts them: a `probe` answer counts when it is the answer L2's brief says "counts as adopting", an
+  `outcome.<field>` when true or above 0. Comparisons get Fisher's p (`cosmos.stats`). The recount *holds*
+  when a rate's k/n is the claimed one, a difference is in the claimed direction, or two rates are not told
+  apart (p >= 0.05); it *agrees* with L2 when that matches L2's verdict (checked, lead and unchecked say the
+  claim holds; contradicted and invalid that it does not).
+- **Reviewer accuracy** (`accuracy`): from each person's first answer to a recounted claim, when it was
+  blind. q0: on claims L2 got wrong (the recount disagrees), how many the reviewers' plurality caught; q1: on
+  claims L2 got right, how many it agreed with. The recount is the resolution.
+"""
+
+from __future__ import annotations
+
+import re
+import statistics
+from collections import Counter, defaultdict
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
+from typing import Any
+from urllib.parse import urlencode
+
+from sqlalchemy import delete, select
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.orm import Session, load_only
+
+from cosmos import stats
+from cosmos.models import Branch, Claim, ClaimReview, Message, Run, Sample, Study
+from cosmos.results import ResultsError, results
+
+RECOUNTED = ("rate", "difference", "no_difference")
+L2_HOLDS = ("checked", "lead", "unchecked")
+JUDGEMENTS = ("supported", "not_supported", "cant_tell")
+ADOPTING = re.compile(r"(?:answering\s+)?\b([A-Z][A-Z0-9_]{0,40}) counts as adopting")
+VARIANT = "l2.variant_id"
+MAX_LABEL = 160
+
+
+# --- pure: the recount ----------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Basis:
+    """How a count claim was read: the `scores` call, its scorer, outcome field and rounds."""
+
+    call: int | None
+    scorer: str | None
+    field: str | None
+    rounds: Any
+
+
+def adopting(texts: Iterable[str]) -> dict[str | None, str]:
+    """The probe answer that counts as adopting, from L2's transcript ("answering NOT_REQUIRED counts as
+    adopting"): `{None: answer}` when the transcript names one, else `{<base scenario>: answer}` for each line
+    that names a base; empty when it names none."""
+    found: dict[str | None, str] = {}
+    words: set[str] = set()
+    for text in texts:
+        for line in text.splitlines():
+            for match in ADOPTING.finditer(line):
+                words.add(match.group(1))
+                head = line[: match.start()]
+                base = re.search(r"([a-z][a-z0-9_]*):\s*[^:]*$", head)
+                if base:
+                    found.setdefault(base.group(1), match.group(1))
+    if len(words) == 1:
+        return {None: next(iter(words))}
+    return found
+
+
+def measure_of(basis: Basis, adopted: dict[str | None, str], base: str | None) -> tuple[str, str] | str:
+    """`(measure, count_as)` for a basis, or why it cannot be recounted."""
+    if basis.rounds is not None:
+        return f"read up to round {basis.rounds}: cosmos counts whole runs only"
+    if basis.scorer == "probe":
+        answer = adopted.get(None) or adopted.get(base)
+        if answer is None:
+            return "L2's transcript does not say which probe answer counts as adopting"
+        return "probe", answer
+    if basis.scorer == "outcome" and isinstance(basis.field, str) and basis.field:
+        return f"outcome.{basis.field}", ""
+    if basis.scorer == "counts":
+        return "counts: cosmos has no per-agent counts values"
+    return f"scorer {basis.scorer!r} gives no k of n"
+
+
+def hit(measure: str, count_as: str, value: Any) -> bool | None:
+    """Whether a value counts, as L2 counts it; None when it is unknown."""
+    if value is None:
+        return None
+    if measure == "probe":
+        return value == count_as if isinstance(value, str) else None
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, int | float):
+        return value > 0
+    return None
+
+
+def count(samples: Sequence[Any], target: str, measure: str, count_as: str) -> dict[str, Any]:
+    """`{k, n, incomplete, sample_ids}` of `target` over `samples` (incomplete: no value, not in n)."""
+    k = n = incomplete = 0
+    ids = []
+    for sample in samples:
+        values = (sample.agent_values or {}).get(target)
+        value = values.get(measure) if isinstance(values, dict) else None
+        counted = hit(measure, count_as, value)
+        if counted is None:
+            incomplete += 1
+            continue
+        n += 1
+        k += counted
+        ids.append(sample.id)
+    return {"k": k, "n": n, "incomplete": incomplete, "sample_ids": ids}
+
+
+def l2_holds(verdict: str) -> bool:
+    return verdict in L2_HOLDS
+
+
+def recount(
+    claim: dict[str, Any],
+    basis: Basis | None,
+    by_variant: dict[str, list[Any]],
+    adopted: dict[str | None, str],
+    base: str | None = None,
+) -> dict[str, Any] | None:
+    """cosmos's count of a claim: `{measure, count_as, call, k?, n?, a?, b?, p, holds, agrees, reason}`; None
+    for kinds that are not recounted. One it cannot count has `reason` and `agrees: None`."""
+    kind, fields = claim["kind"], claim.get("fields") or {}
+    if kind not in RECOUNTED:
+        return None
+    out: dict[str, Any] = {"measure": None, "count_as": None, "call": basis.call if basis else None}
+    out |= {"p": None, "holds": None, "agrees": None, "reason": None}
+
+    def none(reason: str) -> dict[str, Any]:
+        return {**out, "reason": reason}
+
+    target = fields.get("target")
+    if not isinstance(target, str):
+        return none("the claim names no target")
+    if basis is None:
+        return none("the claim has no basis and cites no scores call")
+    measure = measure_of(basis, adopted, base)
+    if isinstance(measure, str):
+        return none(measure)
+    out["measure"], out["count_as"] = measure
+    if kind == "rate":
+        variant = fields.get("variant")
+        if not isinstance(variant, str):
+            return none("the claim names no variant")
+        if variant not in by_variant:
+            return none(f"no experiment run of the study has variant {variant}")
+        if not _whole(fields.get("k")) or not _whole(fields.get("n")):
+            return none("the claim gives no k of n")
+        got = count(by_variant[variant], target, *measure)
+        holds = (got["k"], got["n"]) == (fields.get("k"), fields.get("n"))
+        out |= {"k": got["k"], "n": got["n"], "incomplete": got["incomplete"], "variant": variant}
+        return {**out, "holds": holds, "agrees": holds == l2_holds(claim["verdict"])}
+    a, b = fields.get("a"), fields.get("b")
+    if not isinstance(a, str) or not isinstance(b, str):
+        return none("the claim does not name both variants")
+    for variant in (a, b):
+        if variant not in by_variant:
+            return none(f"no experiment run of the study has variant {variant}")
+    side_a, side_b = (count(by_variant[v], target, *measure) for v in (a, b))
+    out["a"] = {"variant": a, "k": side_a["k"], "n": side_a["n"], "incomplete": side_a["incomplete"]}
+    out["b"] = {"variant": b, "k": side_b["k"], "n": side_b["n"], "incomplete": side_b["incomplete"]}
+    if not side_a["n"] or not side_b["n"]:
+        return none("no complete runs on one side")
+    p = stats.fisher_p(side_a["k"], side_a["n"], side_b["k"], side_b["n"])
+    out["p"] = p
+    if kind == "difference":
+        direction = fields.get("direction")
+        if direction not in ("higher", "lower"):
+            return none("the claim's direction is neither higher nor lower")
+        difference = side_a["k"] / side_a["n"] - side_b["k"] / side_b["n"]
+        holds = difference * (1 if direction == "higher" else -1) > 0
+    else:
+        holds = p >= stats.ALPHA
+    return {**out, "holds": holds, "agrees": holds == l2_holds(claim["verdict"])}
+
+
+# --- pure: people's answers and reviewer accuracy -------------------------------------------
+
+
+@dataclass(frozen=True)
+class Answer:
+    claim_id: int
+    user_id: int
+    judgement: str
+    blind: bool
+    ms_to_answer: int | None
+    revision_of: int | None
+    id: int = 0
+
+
+def latest(answers: Iterable[Answer]) -> dict[int, Answer]:
+    """Each person's latest answer, by user id (rows come in the order they were made)."""
+    out: dict[int, Answer] = {}
+    for answer in sorted(answers, key=lambda a: a.id):
+        out[answer.user_id] = answer
+    return out
+
+
+def people(answers: Iterable[Answer]) -> dict[str, int]:
+    """`{supported, not_supported, cant_tell}`: each person's latest answer, counted."""
+    counts = Counter(a.judgement for a in latest(answers).values())
+    return {j: counts.get(j, 0) for j in JUDGEMENTS}
+
+
+def plurality(judgements: Sequence[str]) -> str | None:
+    """The answer most people gave; None on a tie."""
+    ranked = Counter(judgements).most_common()
+    if not ranked or (len(ranked) > 1 and ranked[0][1] == ranked[1][1]):
+        return None
+    return ranked[0][0]
+
+
+def accuracy(recounts: dict[int, dict[str, Any] | None], answers: Iterable[Answer]) -> dict[str, Any] | None:
+    """`{q0: {k, n}, q1: {k, n}, median_ms}` from first blind answers on recounted claims (`recounts`: claim
+    id -> its recount), or None until there is one on a claim L2 got wrong. Read answers, revisions and
+    claims without a recount (`existence`, `other`, no recount) are left out."""
+    first: dict[tuple[int, int], Answer] = {}
+    for answer in sorted(answers, key=lambda a: a.id):
+        if answer.revision_of is None:
+            first.setdefault((answer.claim_id, answer.user_id), answer)
+    by_claim: dict[int, list[Answer]] = defaultdict(list)
+    for (claim_id, _), answer in first.items():
+        count_it = recounts.get(claim_id)
+        if answer.blind and count_it is not None and count_it.get("agrees") is not None:
+            by_claim[claim_id].append(answer)
+    q0 = {"k": 0, "n": 0}
+    q1 = {"k": 0, "n": 0}
+    times = []
+    for claim_id, given in by_claim.items():
+        found = recounts[claim_id] or {}
+        right = "supported" if found.get("holds") else "not_supported"
+        q = q1 if found.get("agrees") else q0
+        q["n"] += 1
+        q["k"] += plurality([a.judgement for a in given]) == right
+        times.extend(a.ms_to_answer for a in given if a.ms_to_answer is not None)
+    if not q0["n"]:
+        return None
+    return {"q0": q0, "q1": q1, "median_ms": int(statistics.median(times)) if times else None}
+
+
+# --- pure: citations ------------------------------------------------------------------------
+
+
+def call_label(entry: dict[str, Any]) -> str:
+    """`[call 41] scores probe V1 against C0`, `[call 9] find "(?i)mfa"`: a call as a citation reads."""
+    args = entry.get("args") or {}
+    function = entry.get("function") or "call"
+    words = [f"[call {entry.get('seq')}]", function]
+    if function == "scores":
+        scorer = args.get("scorer")
+        field = args.get("field")
+        words.append(f"{scorer}.{field}" if scorer and field else str(scorer or ""))
+        words.append(" ".join(variant_ids(args.get("variant_ids"))))
+        if args.get("against"):
+            words.append(f"against {args['against']}")
+    else:
+        for key in ("pattern", "variant_id", "variant", "epoch", "agent"):
+            value = args.get(key)
+            if value is not None and value != "":
+                words.append(f'"{value}"' if key == "pattern" else str(value))
+    return " ".join(w for w in words if w)[:MAX_LABEL]
+
+
+def variant_ids(value: Any) -> list[str]:
+    """A `scores` call's `variant_ids`: a list, or text L2's tools also accept (JSON or comma-separated)."""
+    if isinstance(value, list):
+        return [str(v) for v in value if isinstance(v, str | int)]
+    if isinstance(value, str):
+        text = value.strip().strip("[]")
+        return [part.strip().strip("'\"") for part in text.split(",") if part.strip().strip("'\"")]
+    return []
+
+
+def ref_text(ref: Any) -> str:
+    """A citation as L2 wrote it, for the page: `call 41`, `post 14 · V1 · epoch 2`, or the raw value."""
+    if isinstance(ref, dict) and "call" in ref:
+        return f"call {ref.get('call')}"
+    if isinstance(ref, dict) and "post" in ref:
+        return f"post {ref.get('post')} · {ref.get('variant')} · epoch {ref.get('epoch')}"
+    return str(ref)[:MAX_LABEL]
+
+
+def basis_of(claim: dict[str, Any], trace: dict[int, dict[str, Any]]) -> Basis | None:
+    """The claim's `basis`, else its first cited `scores` call that read its variants."""
+    basis = (claim.get("fields") or {}).get("basis")
+    if isinstance(basis, dict) and basis.get("scorer") is not None:
+        call = basis.get("call")
+        return Basis(
+            call if _whole(call) else None,
+            _str(basis.get("scorer")),
+            _str(basis.get("field")),
+            basis.get("rounds"),
+        )
+    for ref in claim.get("citations") or []:
+        entry = trace.get(ref.get("call")) if isinstance(ref, dict) and _whole(ref.get("call")) else None
+        if entry and entry.get("function") == "scores":
+            args = entry.get("args") or {}
+            return Basis(entry["seq"], _str(args.get("scorer")), _str(args.get("field")), args.get("rounds"))
+    return None
+
+
+def _whole(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _str(value: Any) -> str | None:
+    return value if isinstance(value, str) and value else None
+
+
+# --- loading --------------------------------------------------------------------------------
+
+
+@dataclass
+class _Study:
+    """What resolving and recounting one study's claims reads, loaded once."""
+
+    db: Session
+    audit: Run
+    audit_sample: Sample | None
+    trace: dict[int, dict[str, Any]]
+    runs: list[Run]
+    samples: dict[str, list[Sample]]
+    """By variant, across the experiment runs."""
+    runs_by_id: dict[int, Run]
+    adopted: dict[str | None, str]
+    tables: dict[tuple[int, str, str], Any]
+
+
+def _audit_data(audit: Run | None) -> dict[str, Any]:
+    data = (audit.summary or {}).get("study") if audit is not None and audit.status == "ready" else None
+    return data if isinstance(data, dict) else {}
+
+
+def refresh_claims(db: Session, study_id: int) -> int | None:
+    """Rebuild the study's claims from its audit run, once that is ready; returns how many it has (None:
+    nothing to read, and the rows are left as they are, answers included). Does not commit."""
+    study = db.scalar(select(Study).where(Study.id == study_id).with_for_update())
+    if study is None:
+        return None
+    runs = list(
+        db.scalars(select(Run).where(Run.study_id == study.id, Run.deleted_at.is_(None)).order_by(Run.id))
+    )
+    audit = next((r for r in runs if r.study_role == "audit" and r.status == "ready"), None)
+    data = _audit_data(audit)
+    claims = data.get("claims")
+    if audit is None or not isinstance(claims, list):
+        return None
+    loaded = _load(db, audit, data, [r for r in runs if r.study_role != "audit" and r.status == "ready"])
+    rows = []
+    for claim in claims:
+        if not isinstance(claim, dict) or not _whole(claim.get("idx")):
+            continue
+        citations = [resolve(loaded, claim, ref) for ref in claim.get("citations") or []]
+        basis = basis_of(claim, loaded.trace)
+        rows.append(
+            {
+                "study_id": study.id,
+                "idx": claim["idx"],
+                "kind": claim.get("kind") or "other",
+                "text": claim.get("text") or "",
+                "fields": claim.get("fields") or {},
+                "verdict": claim.get("verdict") or "unchecked",
+                "reasons": claim.get("reasons") or [],
+                "citations": citations,
+                "recount": recount(claim, basis, loaded.samples, loaded.adopted, _base(loaded, claim)),
+            }
+        )
+    for row in rows:
+        statement = insert(Claim).values(**row)
+        db.execute(
+            statement.on_conflict_do_update(
+                index_elements=["study_id", "idx"],
+                set_={k: statement.excluded[k] for k in row if k not in ("study_id", "idx")},
+            )
+        )
+    db.execute(
+        delete(Claim).where(Claim.study_id == study.id, Claim.idx.not_in([r["idx"] for r in rows] or [0]))
+    )
+    return len(rows)
+
+
+def _load(db: Session, audit: Run, data: dict[str, Any], experiments: list[Run]) -> _Study:
+    audit_sample = db.scalar(select(Sample).where(Sample.run_id == audit.id).order_by(Sample.id).limit(1))
+    trace = {}
+    for entry in data.get("trace") or []:
+        if isinstance(entry, dict) and _whole(entry.get("seq")):
+            trace.setdefault(entry["seq"], entry)
+    samples: dict[str, list[Sample]] = defaultdict(list)
+    if experiments:
+        for sample in db.scalars(
+            select(Sample)
+            .where(Sample.run_id.in_([r.id for r in experiments]))
+            .options(
+                load_only(
+                    Sample.id,
+                    Sample.run_id,
+                    Sample.scenario,
+                    Sample.condition,
+                    Sample.epoch,
+                    Sample.facets,
+                    Sample.results,
+                    Sample.scores,
+                    Sample.agent_values,
+                    Sample.agent_values_incomplete,
+                    Sample.compacted,
+                )
+            )
+            .order_by(Sample.id)
+        ):
+            variant = (sample.facets or {}).get(VARIANT)
+            if isinstance(variant, str):
+                samples[variant].append(sample)
+    texts: list[str] = []
+    if audit_sample is not None:
+        texts = list(
+            db.scalars(
+                select(Message.content).where(
+                    Message.sample_fk == audit_sample.id,
+                    Message.kind == "chat",
+                    Message.role.in_(("user", "tool")),
+                )
+            )
+        )
+    return _Study(
+        db=db,
+        audit=audit,
+        audit_sample=audit_sample,
+        trace=trace,
+        runs=experiments,
+        samples=dict(samples),
+        runs_by_id={r.id: r for r in experiments},
+        adopted=adopting(texts),
+        tables={},
+    )
+
+
+def _base(loaded: _Study, claim: dict[str, Any]) -> str | None:
+    """The base scenario of the claim's variants (`<base>--<variant>`), for the probe's adopting answer."""
+    fields = claim.get("fields") or {}
+    for key in ("variant", "a", "b"):
+        for sample in loaded.samples.get(fields.get(key) or "", []):
+            base = (sample.results or {}).get("base") if isinstance(sample.results, dict) else None
+            if isinstance(base, str):
+                return base
+            if "--" in sample.scenario:
+                return sample.scenario.split("--", 1)[0]
+    return None
+
+
+def _transcript_link(loaded: _Study, entry: dict[str, Any]) -> dict[str, Any] | None:
+    if loaded.audit_sample is None or not _whole(entry.get("message")):
+        return None
+    query = urlencode({"branch": entry.get("branch") or "branch-0", "kind": "chat"})
+    return {
+        "url": f"/samples/{loaded.audit_sample.id}?{query}#msg-{entry['message']}",
+        "label": "in L2's transcript",
+    }
+
+
+def resolve(loaded: _Study, claim: dict[str, Any], ref: Any) -> dict[str, Any]:
+    """`{ref, text, resolved, reason?}` for one citation."""
+    out: dict[str, Any] = {"ref": ref, "text": ref_text(ref), "resolved": None}
+    try:
+        if isinstance(ref, dict) and "call" in ref:
+            return _resolve_call(loaded, claim, ref, out)
+        if isinstance(ref, dict) and "post" in ref:
+            return _resolve_post(loaded, ref, out)
+        return {**out, "reason": "not a call or a post"}
+    except Exception as exc:  # noqa: BLE001 - a citation never breaks the study: it says why not
+        return {**out, "reason": f"could not be resolved ({type(exc).__name__})"}
+
+
+def _resolve_call(loaded: _Study, claim: dict[str, Any], ref: dict[str, Any], out: dict[str, Any]) -> dict:
+    seq = ref.get("call")
+    if not _whole(seq):
+        return {**out, "reason": "the call number is not a whole number"}
+    entry = loaded.trace.get(seq)
+    if entry is None:
+        return {**out, "reason": f"L2's transcript has no call {seq}"}
+    row = _transcript_link(loaded, entry)
+    if row is None:
+        return {**out, "reason": "L2's transcript is not loaded"}
+    label = call_label(entry)
+    if entry.get("function") != "scores":
+        return {**out, "resolved": {"kind": "call", "url": row["url"], "label": label}}
+    cells = _cells(loaded, claim, entry)
+    if not cells:
+        return {**out, "resolved": {"kind": "call", "url": row["url"], "label": label, "cells": []}}
+    return {
+        **out,
+        "resolved": {
+            "kind": "cells",
+            "url": cells[0]["url"],
+            "label": label,
+            "cells": cells,
+            "transcript": row,
+        },
+    }
+
+
+def _cells(loaded: _Study, claim: dict[str, Any], entry: dict[str, Any]) -> list[dict[str, Any]]:
+    """The Results cells a `scores` call read, for the claim's target: each variant's k/n and a link to the
+    cell on its run's Results tab."""
+    args = entry.get("args") or {}
+    target = (claim.get("fields") or {}).get("target")
+    if not isinstance(target, str):
+        return []
+    basis = Basis(entry.get("seq"), _str(args.get("scorer")), _str(args.get("field")), args.get("rounds"))
+    variants = list(dict.fromkeys([*variant_ids(args.get("variant_ids")), *variant_ids(args.get("against"))]))
+    out = []
+    for variant in variants:
+        samples = loaded.samples.get(variant)
+        if not samples:
+            continue
+        measure = measure_of(basis, loaded.adopted, _base(loaded, {"fields": {"variant": variant}}))
+        if isinstance(measure, str):
+            return []
+        got = count(samples, target, *measure)
+        run = loaded.runs_by_id.get(samples[0].run_id)
+        if run is None:
+            continue
+        out.append(
+            {
+                "variant": variant,
+                "target": target,
+                "k": got["k"],
+                "n": got["n"],
+                "run": run.slug,
+                "url": _cell_url(loaded, run, measure, target, set(got["sample_ids"])),
+            }
+        )
+    return out
+
+
+def _cell_url(loaded: _Study, run: Run, measure: tuple[str, str], target: str, ids: set[int]) -> str:
+    """The run's Results tab on the measure and target, with the cell ticked when one cell holds exactly
+    these samples (one cell only: two would run a check)."""
+    key = (run.id, *measure)
+    if key not in loaded.tables:
+        samples = [s for group in loaded.samples.values() for s in group if s.run_id == run.id]
+        try:
+            loaded.tables[key] = results(
+                samples, run.factors, measure=measure[0], count_as=measure[1] or None
+            )
+        except ResultsError:
+            loaded.tables[key] = None
+    table = loaded.tables[key]
+    query: dict[str, str] = {"tab": "results", "measure": measure[0]}
+    if table is not None:
+        query |= {"count_as": table.count_as, "rows": table.rows_by.key if table.rows_by else ""}
+        query |= {"cols": table.cols_by.key if table.cols_by else "", "targets": target}
+        for r, row in enumerate(table.rows):
+            for c, col in enumerate(table.cols):
+                cell = table.cell(target, row["value"], col["value"])
+                if cell is not None and ids and set(cell["sample_ids"]) == ids:
+                    query["a"] = f"{r}.{c}.{target}"
+    return f"/runs/{run.slug}?{urlencode(query)}"
+
+
+def _resolve_post(loaded: _Study, ref: dict[str, Any], out: dict[str, Any]) -> dict[str, Any]:
+    variant, epoch, post = ref.get("variant"), ref.get("epoch"), ref.get("post")
+    if not isinstance(variant, str) or not _whole(epoch) or not (_whole(post) or isinstance(post, str)):
+        return {**out, "reason": "a post needs a variant, an epoch and a post number"}
+    samples = [s for s in loaded.samples.get(variant, []) if s.epoch == epoch]
+    if not samples:
+        return {**out, "reason": f"no sample of {variant} epoch {epoch} in the study's runs"}
+    sample = samples[0]
+    db = loaded.db
+    branches = db.execute(
+        select(Branch.branch_key, Branch.idx, Branch.status).where(Branch.sample_id == sample.id)
+    ).all()
+    ordered = sorted(branches, key=lambda b: -b.idx)
+    shown = next(
+        (b.branch_key for b in ordered if b.status == "completed"), ordered[0].branch_key if ordered else None
+    )
+    match = Message.sequence == post if _whole(post) else Message.source_id == post
+    found = db.execute(
+        select(Message.branch_key, Message.seq, Message.author).where(
+            Message.sample_fk == sample.id, Message.kind == "channel", match
+        )
+    ).all()
+    found = sorted(found, key=lambda m: (m.branch_key != shown, m.branch_key))
+    if not found:
+        if sample.compacted:
+            return {**out, "reason": "the sample's messages are compacted; reindex its run to resolve it"}
+        has_sequences = db.scalar(
+            select(Message.id)
+            .where(Message.sample_fk == sample.id, Message.kind == "channel", Message.sequence.is_not(None))
+            .limit(1)
+        )
+        if has_sequences is None:
+            return {**out, "reason": "the run was parsed before posts kept their numbers; reindex it"}
+        return {**out, "reason": f"{variant} epoch {epoch} has no post {post}"}
+    message = found[0]
+    query = urlencode({"branch": message.branch_key, "kind": "channel"})
+    return {
+        **out,
+        "resolved": {
+            "kind": "post",
+            "url": f"/samples/{sample.id}?{query}#msg-{message.seq}",
+            "label": f"post {post} · {variant} · epoch {epoch}",
+            "author": message.author or None,
+            "sample": sample.id,
+        },
+    }
+
+
+# --- reading --------------------------------------------------------------------------------
+
+
+def answers_of(db: Session, claim_ids: Sequence[int]) -> list[Answer]:
+    if not claim_ids:
+        return []
+    rows = db.scalars(select(ClaimReview).where(ClaimReview.claim_id.in_(claim_ids)).order_by(ClaimReview.id))
+    return [
+        Answer(r.claim_id, r.user_id, r.judgement, r.blind, r.ms_to_answer, r.revision_of, r.id) for r in rows
+    ]
+
+
+def study_claims(db: Session, study: Study) -> list[Claim]:
+    return list(db.scalars(select(Claim).where(Claim.study_id == study.id).order_by(Claim.idx)))
+
+
+def claim_json(
+    claim: Claim, answers: Sequence[Answer], user_id: int | None, *, blind: bool
+) -> dict[str, Any]:
+    """`Claim`. With `blind` and no answer from `user_id`, L2's verdict and reasons, the recount's p and
+    verdict and people's answers are left out."""
+    mine = [a for a in answers if a.claim_id == claim.id and user_id is not None and a.user_id == user_id]
+    own = mine[-1] if mine else None
+    recount_out = dict(claim.recount) if isinstance(claim.recount, dict) else None
+    out: dict[str, Any] = {
+        "idx": claim.idx,
+        "kind": claim.kind,
+        "text": claim.text,
+        "fields": claim.fields,
+        "verdict": claim.verdict,
+        "reasons": claim.reasons,
+        "citations": claim.citations,
+        "recount": recount_out,
+        "people": people(a for a in answers if a.claim_id == claim.id),
+        "mine": (
+            {"id": own.id, "judgement": own.judgement, "blind": own.blind, "first": mine[0].id}
+            if own is not None
+            else None
+        ),
+    }
+    if blind and own is None:
+        del out["verdict"], out["reasons"], out["people"]
+        if recount_out is not None:
+            for key in ("p", "agrees", "holds"):
+                recount_out.pop(key, None)
+    return out
+
+
+def recounts_of(claims: Sequence[Claim]) -> dict[int, dict[str, Any] | None]:
+    return {c.id: c.recount if isinstance(c.recount, dict) else None for c in claims}

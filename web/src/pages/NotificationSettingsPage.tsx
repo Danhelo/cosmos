@@ -2,8 +2,8 @@ import { useEffect, useState, type FormEvent } from "react";
 import { api, type NotificationKind, type NotificationPrefs } from "../api";
 import { Feedback, useAction } from "../components/Forms";
 import { Async } from "../components/States";
-import { Button, PageHeader } from "../components/ui";
-import { useAsync, useDocumentTitle } from "../hooks";
+import { Button, Checkbox, PageHeader } from "../components/ui";
+import { useAsync, useDocumentTitle, useMe, useReloadMe } from "../hooks";
 import { KINDS } from "../lib/notifications";
 import { ACCOUNT_CRUMB } from "../lib/shell";
 
@@ -30,6 +30,27 @@ function EmailForm({ prefs, onSaved }: { prefs: NotificationPrefs; onSaved: (p: 
       </Button>
       <Feedback error={save.error} done={save.done} />
     </form>
+  );
+}
+
+/** The one review preference (spec 12 §12.2): open an L2 study in blind review while it has claims to answer. */
+function BlindReview() {
+  const me = useMe();
+  const reloadMe = useReloadMe();
+  const change = useAction();
+  if (!me) return null;
+  const toggle = async (value: boolean) => {
+    if (await change.run(() => api.patchMe({ review_blind: value }), "Saved.")) await reloadMe();
+  };
+  return (
+    <section className="panel" aria-labelledby="review-heading">
+      <h2 id="review-heading" className="panel-title">
+        L2 studies
+      </h2>
+      <Checkbox label="Always start in blind review" checked={Boolean(me.review_blind)} disabled={change.busy} onChange={(e) => toggle(e.target.checked)} />
+      <p className="small muted">A study then opens on the claims you have not answered, with L2&apos;s verdicts and the recount hidden until you answer each one.</p>
+      <Feedback error={change.error} done={change.done} />
+    </section>
   );
 }
 
@@ -115,6 +136,7 @@ export function NotificationSettingsPage() {
                 <Feedback error={change.error} />
                 {!current.email_available ? <p className="small muted">This server sends no email, so notifications show in the bell and the inbox only.</p> : null}
               </section>
+              <BlindReview />
             </>
           ) : null
         }

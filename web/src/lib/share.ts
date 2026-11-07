@@ -22,7 +22,8 @@ export function landingPath(info: Scope): string {
 /**
  * Whether an in-app path (as the pages link it: `/runs/<slug>`, `/samples/12?branch=b#msg-3`) is inside what
  * the link shows. A run link reaches the run and its samples; a sample or range link that sample; a branch
- * link that sample on its own branch only. The API refuses the rest anyway; this keeps such links off the page.
+ * link that sample on its own branch only; any link the study page (`/studies/<slug>`, which the API opens only for
+ * the shared run's study). The API refuses the rest anyway; this keeps such links off the page.
  */
 export function inShareScope(info: Scope, to: string): boolean {
   let url: URL;
@@ -34,6 +35,8 @@ export function inShareScope(info: Scope, to: string): boolean {
   if (url.origin !== "http://share.invalid") return false;
   const path = url.pathname;
   if (path === "/" || path === "") return true;
+  // the study of the shared run, read-only (spec 12): the API answers only for that one
+  if (/^\/studies\/[^/]+$/.test(path)) return true;
   if (info.target_type === "run") {
     if (path === `/runs/${encodeURIComponent(info.run_slug ?? "")}`) return true;
     return /^\/samples\/\d+$/.test(path);

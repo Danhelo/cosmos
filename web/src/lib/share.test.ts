@@ -70,6 +70,11 @@ describe("inShareScope", () => {
     expect(inShareScope(branch, "/samples/12?branch=branch-0")).toBe(false);
     expect(inShareScope(branch, "/samples/13?branch=branch-1")).toBe(false);
   });
+  it("lets any link reach a study page, which the API opens only for the shared run's study", () => {
+    expect(inShareScope(sample, "/studies/st4dy7ab")).toBe(true);
+    expect(inShareScope(run, "/studies/st4dy7ab?tab=ledger")).toBe(true);
+    expect(inShareScope(run, "/studies/st4dy7ab/review")).toBe(false);
+  });
   it("never reaches another site", () => {
     expect(inShareScope(run, "https://example.com/runs/r1")).toBe(false);
     expect(inShareScope(run, "//example.com/runs/r1")).toBe(false);

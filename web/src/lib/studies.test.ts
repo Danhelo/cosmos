@@ -45,6 +45,8 @@ describe("studies", () => {
     ]);
     expect(ledgerRows({ spent_usd: "x" as unknown as number })).toEqual([]);
     expect(experimentSpend(ledger).map(([name]) => name)).toEqual(["exp-1", "exp-2", "exp-10"]);
+    // a malformed ledger's list is not read as experiments named "0", "1"
+    expect(experimentSpend({ by_experiment: [0.04, 0.02] as unknown as Record<string, number> })).toEqual([]);
   });
 
   it("groups a study's runs where its first run is", () => {

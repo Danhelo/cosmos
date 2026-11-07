@@ -118,6 +118,8 @@ class User(Base):
     on their notification settings."""
     email_chosen: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
     """The user set or cleared `email` themselves: logins no longer fill it."""
+    review_blind: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
+    """Open a study in blind review while it has claims the user has not answered (spec 12 §12.2)."""
 
 
 class ApiToken(Base):
@@ -370,6 +372,51 @@ class Study(Base):
     project: Mapped[Project] = relationship()
 
 
+class Claim(Base):
+    """One of an L2 study's claims (spec 12 §12.2), from its audit run's `study/claims.json`: rebuilt by
+    `cosmos.claims.refresh_claims` whenever a run of the study is loaded, in place by `idx`, so people's
+    answers stay with it."""
+
+    __tablename__ = "claims"
+    __table_args__ = (UniqueConstraint("study_id", "idx"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    study_id: Mapped[int] = mapped_column(ForeignKey("studies.id", ondelete="CASCADE"))
+    idx: Mapped[int] = mapped_column(Integer)
+    """Its place in `claims.json`, from 1."""
+    kind: Mapped[str] = mapped_column(Text)
+    fields: Mapped[dict[str, Any]] = mapped_column(server_default=text("'{}'::jsonb"))
+    """The kind's own fields (`a`, `b`, `target`, `direction`, `variant`, `k`, `n`) and `basis`."""
+    verdict: Mapped[str] = mapped_column(Text)
+    reasons: Mapped[list[Any]] = mapped_column(server_default=text("'[]'::jsonb"))
+    citations: Mapped[list[Any]] = mapped_column(server_default=text("'[]'::jsonb"))
+    """[{ref, text, resolved: {kind, url, label, ...} | null, reason?}], resolved at load."""
+    recount: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    """cosmos's own count (`cosmos.claims.recount`); null for `existence` and `other` claims."""
+    created_at: Mapped[datetime] = _created()
+    # Last: the name `text` would hide sqlalchemy's `text()` from the columns after it.
+    text: Mapped[str] = mapped_column(Text, server_default="")
+    """The claim in L2's words."""
+
+
+class ClaimReview(Base):
+    """A person's answer to a claim: supported, not supported or can't tell. A changed answer is a new row
+    whose `revision_of` is the person's first answer, which is kept."""
+
+    __tablename__ = "claim_reviews"
+    __table_args__ = (Index("ix_claim_reviews_claim_id_user_id", "claim_id", "user_id"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    claim_id: Mapped[int] = mapped_column(ForeignKey("claims.id", ondelete="CASCADE"))
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    judgement: Mapped[str] = mapped_column(Text)
+    blind: Mapped[bool] = mapped_column(Boolean)
+    """Given in blind review, before L2's verdict and the recount were shown."""
+    ms_to_answer: Mapped[int | None] = mapped_column(Integer)
+    revision_of: Mapped[int | None] = mapped_column(ForeignKey("claim_reviews.id", ondelete="CASCADE"))
+    created_at: Mapped[datetime] = _created()
+
+
 class Blob(Base):
     """A stored file, deduplicated by sha256.
 
@@ -528,6 +575,8 @@ class Message(Base):
     revision: Mapped[int | None] = mapped_column(Integer)
     rewrites: Mapped[list[Any]] = mapped_column(server_default=text("'[]'::jsonb"))
     """Per-recipient rewrites of a channel post: [{recipients, content, revision, sequence}]."""
+    sequence: Mapped[int | None] = mapped_column(Integer)
+    """A channel post's `sequence` in Orbit's store: how L2 cites a post (`post N`, spec 12 §12.2)."""
     tsv: Mapped[Any] = mapped_column(
         TSVECTOR, Computed(f"to_tsvector('{TSV_CONFIG}', {TSV_DOCUMENT})", persisted=True)
     )

@@ -71,9 +71,12 @@ export function ledgerRows(ledger: StudyLedger): LedgerRow[] {
   return rows;
 }
 
-/** A study's experiments in launch order, with what each spent (from the ledger). */
+/** A study's experiments in launch order, with what each spent (from the ledger). A `by_experiment` that is not
+ * an object of numbers (a list, say) gives none: its indexes are not experiment names. */
 export function experimentSpend(ledger: StudyLedger): [string, number][] {
-  return Object.entries(ledger.by_experiment ?? {})
+  const spend: unknown = ledger.by_experiment;
+  if (typeof spend !== "object" || spend === null || Array.isArray(spend)) return [];
+  return Object.entries(spend as Record<string, unknown>)
     .filter((e): e is [string, number] => typeof e[1] === "number")
     .sort(([a], [b]) => Number(a.slice(4)) - Number(b.slice(4)) || a.localeCompare(b));
 }

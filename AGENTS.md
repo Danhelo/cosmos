@@ -24,6 +24,7 @@ src/cosmos/
   ingest/load.py     writes the parser's output into Postgres for one run
   ingest/study.py    pure: an L2 study's manifest entry and the audit run's study/*.json
   studies.py         L2 studies: runs join the study their manifest names; what the study page shows
+  claims.py          L2 claims: citations resolved, the recount, people's answers, reviewer accuracy (spec 12.2)
   reproduce.py       pure: the commands that run a run or a sample again, from its manifest or eval specs
   results.py         pure: a run's results by target (measures, factors, count rules, cells; spec 11)
   stats.py           pure: Fisher's exact test, Holm, the smallest detectable count (standard library only)

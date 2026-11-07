@@ -32,6 +32,8 @@ class ParsedMessage:
     rewrites: list[dict[str, Any]] = field(default_factory=list)
     """Applied ``rewrite_message`` overlays of a channel post: what some recipients saw instead,
     ``{recipients, content, revision, sequence, replayed}``. The post itself stays its sender's."""
+    sequence: int | None = None
+    """A channel post's ``sequence`` in Orbit's store, which L2 cites as ``post N`` (spec 12 §12.2)."""
 
 
 @dataclass

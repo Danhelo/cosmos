@@ -228,6 +228,7 @@ def _message_rows(sample_fk: int, branch_key: str, messages: list[ParsedMessage]
             "source_id": clean_text(m.source_id),
             "revision": m.revision,
             "rewrites": clean_json(m.rewrites),
+            "sequence": m.sequence,
         }
         for m in messages
     ]

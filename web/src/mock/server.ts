@@ -6,6 +6,7 @@ import {
   type AgentProvider,
   type AgentSettings,
   type AuditRow,
+  type Claim,
   type Comment,
   type CompareCellsBody,
   type CompareSide,
@@ -45,7 +46,7 @@ import * as fx from "./fixtures";
 import * as l2 from "./l2";
 import { autoBaseline, checkRules, compare, gradedScorers, primaryScore, runHealth, rulesJson, sampleFlags, scoreValues, transcriptPairs, weigh, type Point } from "./health";
 import { inspectSampleById, inspectSummaries, storeValue } from "./inspect";
-import { studies, studyDetail } from "./studies";
+import { claimAccuracy, reviewClaim, setReviewBlind, studies, studyClaims, studyDetail, studyRuns } from "./studies";
 import * as rx from "./researcher";
 
 /** The highlights export as a file, made in the browser (mock mode has no server to download from). */
@@ -673,6 +674,9 @@ function sharedReaches(link: ShareLink, rest: string): boolean {
     const own = s[2]?.match(/^\/branches\/([^/]+)\//);
     return s[2] === undefined || (own !== null && own !== undefined && decodeURIComponent(own[1]!) === branch);
   }
+  // the study of the shared run, read-only (spec 12)
+  const study = rest.match(/^\/studies\/([^/]+)(\/claims)?$/);
+  if (study) return studyRuns.some((r) => r.slug === link.run_slug && r.study?.slug === decodeURIComponent(study[1]!));
   return rest === "/comments" && link.include_comments;
 }
 
@@ -689,6 +693,9 @@ function sharedAnswer(link: ShareLink, rest: string, answer: unknown): unknown {
       timelines: branch ? [] : detail.timelines,
       store_keys: branch || !link.include_files ? [] : detail.store_keys,
     };
+  }
+  if (/^\/studies\/[^/]+\/claims$/.test(rest)) {
+    return { items: (answer as { items: Claim[] }).items.map(({ people: _p, ...c }) => ({ ...c, mine: null })) };
   }
   if (rest === "/comments") {
     const branch = link.target_type === "branch" ? link.target_id : null;
@@ -788,6 +795,10 @@ function simulateAgent(comment: Comment, state: MentionState) {
 
 const routes: [string, RegExp, Handler][] = [
   ["GET", /^\/api\/me$/, () => fx.me()],
+  ["PATCH", /^\/api\/me$/, (_m, _q, body) => {
+    setReviewBlind(Boolean((body as { review_blind?: boolean }).review_blind));
+    return { review_blind: Boolean((body as { review_blind?: boolean }).review_blind) };
+  }],
   ["POST", /^\/auth\/logout$/, () => undefined],
 
   ["GET", /^\/api\/projects$/, () => ({ items: fx.liveProjects().map(fx.projectSummary) })],
@@ -1139,6 +1150,12 @@ const routes: [string, RegExp, Handler][] = [
   ["GET", /^\/api\/commits$/, (_, q) => page(fx.commits.filter((c) => matches(c.project, q.get("project")) && matches(c.pr, q.get("pr")) && matches(c.branch, q.get("branch"))), q)],
   ["GET", /^\/api\/projects\/([^/]+)\/studies$/, (m) => ({ items: studies.filter((st) => st.project === project(m[1]!).slug) })],
   ["GET", /^\/api\/studies\/([^/]+)$/, (m, q) => studyDetail(m[1]!, q.get("blind") === "1") ?? notFound("study")],
+  ["GET", /^\/api\/studies\/([^/]+)\/claims$/, (m, q) => studyClaims(m[1]!, q.get("blind") === "1") ?? notFound("study")],
+  ["POST", /^\/api\/studies\/([^/]+)\/claims\/(\d+)\/reviews$/, (m, _q, body) => reviewClaim(m[1]!, Number(m[2]), body as { judgement: "supported" | "not_supported" | "cant_tell"; blind?: boolean; ms_to_answer?: number }) ?? notFound("claim")],
+  ["GET", /^\/api\/studies\/([^/]+)\/accuracy$/, (m) => {
+    const found = claimAccuracy(m[1]!);
+    return found === undefined ? notFound("study") : found;
+  }],
   ["GET", /^\/api\/runs$/, (_, q) => page(filterRuns(q).map(withHealth), q)],
   ["GET", /^\/api\/runs\/([^/]+)$/, (m) => healthDetail(m[1]!) ?? notFound("run")],
   [
