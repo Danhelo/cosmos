@@ -44,15 +44,15 @@ web/                 React 18 + Vite + TypeScript app (see web/README.md)
 action/              the upload action (`uses: Danhelo/cosmos/action@v2`): action.yml, install.sh, upload.sh
 deploy/              Dockerfile, entrypoint.sh, docker-compose*.yml, Caddyfile, .env.example, backup.sh,
                      github-app-manifest.json
-scripts/             make_fixtures.py, make_inspect_fixtures.py, make_swarm_log.py, make_web_fixtures.py,
-                     compat_check.py, smoke_stack.py (API smoke test), mcp_oauth_check.py (an MCP client's
+scripts/             make_fixtures.py, make_inspect_fixtures.py, make_swarm_log.py, make_l2_fixtures.py,
+                     make_web_fixtures.py, compat_check.py, smoke_stack.py (API smoke test), mcp_oauth_check.py (an MCP client's
                      OAuth flow), browser_check.cjs (Playwright check; browser_checks/ holds its kit, shell,
                      reading and contrast modules), github_app_check.py (the GitHub App
                      end to end, against tests/github_fake.py), setup_check.py (first-run setup),
                      agent_bridge_check.py (`cosmos agent run` against a running stack)
 tests/               pytest; conftest.py documents the shared fixtures; support/ holds fake agents for the
                      bridge tests (an --exec script, an ACP agent)
-tests/fixtures/      mockrun, rollback and schedule run folders, inspect (an Inspect eval set) and swarm (one log)
+tests/fixtures/      mockrun, rollback, schedule and l2 run folders, inspect (an Inspect eval set) and swarm (one log)
 docs/                design, SPEC, ui (tokens, kit, style checks), self-hosting, deploy-helos, ci-upload,
                      verification; specs/ holds the v2 feature specs
 .github/workflows/   ci.yml, release.yml (image to GHCR, package to PyPI, major tag), upload.yml (reusable
@@ -197,6 +197,11 @@ SPEC.md, as the rule for chat message revisions does.
   stopped by a token limit), from [`scripts/make_swarm_log.py`](scripts/make_swarm_log.py) in this repository's
   environment (`inspect_swarm` is in the dev group, never a runtime dependency):
   `uv run python scripts/make_swarm_log.py tests/fixtures/swarm`, then delete the old log.
+- `tests/fixtures/l2`: a mock L2 experiment (4 variants of `board_workaround`, 2 models x 2 openings, x 3
+  epochs) exported with ma-auto-evals' `experiments.l2.cosmos`, from
+  [`scripts/make_l2_fixtures.py`](scripts/make_l2_fixtures.py) in an ma-auto-evals checkout of `main` at
+  `fbfe17b` or later: `cd ../ma-auto-evals && uv run python ../cosmos/scripts/make_l2_fixtures.py
+  ../cosmos/tests/fixtures/l2`. Its README names the commit.
 
 To regenerate `rollback`, run the script in an ma-auto-evals checkout next to this one (it imports `orbit` and
 `orbit_audit`, so it needs that environment):

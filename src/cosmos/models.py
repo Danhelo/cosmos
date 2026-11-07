@@ -16,6 +16,7 @@ from sqlalchemy import (
     Computed,
     Date,
     DateTime,
+    Double,
     Enum,
     ForeignKey,
     Identity,
@@ -333,6 +334,8 @@ class Run(Base):
     source: Mapped[dict[str, Any]] = mapped_column(server_default=text("'{}'::jsonb"))
     """How the run arrived: `{via: "cli"}`, or from CI `{via: "ci", repository, repository_id, workflow,
     run_id, run_attempt, actor, event, ref, head_sha, pr}` (`cosmos.github_app.oidc`); `{}` before 0007."""
+    factors: Mapped[list[Any]] = mapped_column(server_default=text("'[]'::jsonb"))
+    """The factors the run's variants vary: [{key, label, values: [{value, label}], source}] (spec 11)."""
 
     project: Mapped[Project] = relationship()
     commit: Mapped[Commit | None] = relationship()
@@ -408,6 +411,11 @@ class Sample(Base):
     """The keys of the sample's Inspect store (values are read from the log on demand)."""
     health: Mapped[dict[str, Any]] = mapped_column(server_default=text("'{}'::jsonb"))
     """`cosmos.health.sample_health`: {level, flags: {name: count}, severity, ignored?}."""
+    agent_values: Mapped[dict[str, Any]] = mapped_column(server_default=text("'{}'::jsonb"))
+    """Each agent's scalar values: {agent: {"<scorer>": value, "<scorer>.<field>": value}}
+    (`cosmos.ingest.values`); an incomplete value is null."""
+    agent_values_incomplete: Mapped[dict[str, Any]] = mapped_column(server_default=text("'{}'::jsonb"))
+    """{agent: {key: reason}} for each null of `agent_values`."""
 
     run: Mapped[Run] = relationship()
 
@@ -425,6 +433,29 @@ class RunComparison(Base):
     rules_hash: Mapped[str] = mapped_column(Text)
     result: Mapped[dict[str, Any]]
     computed_at: Mapped[datetime] = _created()
+
+
+class ResultCheck(Base):
+    """One chance check on a run's results (spec 11): Fisher's exact test between two cells of one measure
+    and target, by a person or an agent. Every check is kept, so the run can say how many were tried."""
+
+    __tablename__ = "result_checks"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    run_id: Mapped[int] = mapped_column(ForeignKey("runs.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    agent_id: Mapped[int | None] = mapped_column(ForeignKey("agents.id", ondelete="SET NULL"))
+    measure: Mapped[str] = mapped_column(Text)
+    target: Mapped[str] = mapped_column(Text)
+    a: Mapped[dict[str, Any]]
+    """The first cell: {row, col}."""
+    b: Mapped[dict[str, Any]]
+    k_a: Mapped[int] = mapped_column(Integer)
+    n_a: Mapped[int] = mapped_column(Integer)
+    k_b: Mapped[int] = mapped_column(Integer)
+    n_b: Mapped[int] = mapped_column(Integer)
+    p: Mapped[float] = mapped_column(Double)
+    created_at: Mapped[datetime] = _created()
 
 
 class Branch(Base):

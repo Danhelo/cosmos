@@ -672,7 +672,7 @@ def test_agents_adapter_marks_the_agent_whose_reply_is_the_answer():
 
 
 def test_adapter_order():
-    assert [a.name for a in adapters.ADAPTERS] == ["orbit", "orbit_audit", "inspect_swarm", "agents"]
+    assert [a.name for a in adapters.ADAPTERS] == ["orbit", "orbit_audit", "inspect_swarm", "agents", "l2"]
 
 
 # ------------------------------------------------------------------ the weekly compat check

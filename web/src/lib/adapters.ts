@@ -1,14 +1,15 @@
 import type { AdapterRef, Agent, Facets, GridKey, GridSettings, LimitHit, MessageKind, RunLayout, SampleDetail } from "../api";
 
 /** The order adapters run in (docs/SPEC.md), which is also the order their badges show. */
-export const ADAPTER_ORDER = ["orbit", "orbit_audit", "inspect_swarm", "agents"];
+export const ADAPTER_ORDER = ["orbit", "orbit_audit", "inspect_swarm", "agents", "l2"];
 
-const LABELS: Record<string, string> = { orbit: "Orbit", orbit_audit: "orbit_audit", inspect_swarm: "swarm", agents: "multi-agent" };
+const LABELS: Record<string, string> = { orbit: "Orbit", orbit_audit: "orbit_audit", inspect_swarm: "swarm", agents: "multi-agent", l2: "L2" };
 const HINTS: Record<string, string> = {
   orbit: "Orbit records: roster, channel posts and the output agent",
   orbit_audit: "orbit_audit records: branches, interventions and auditor turns",
   inspect_swarm: "inspect_swarm records: members, budget, metrics and member timelines",
   agents: "agent spans: each agent's own conversation",
+  l2: "L2 records: the variant an experiment ran, its changes and opening",
 };
 
 export function adapterLabel(name: string): string {

@@ -819,7 +819,7 @@ behaviour.
   and reads their eval spec without importing Inspect (shared with the CLI). `ingest/` stays pure.
 - **Adapter protocol** (`adapters/__init__.py`): `name`, `version`, `detect(log, sample) -> bool` (cheap:
   metadata, store keys, event sources) and `apply(ctx, out)`. They run in the order `orbit`, `orbit_audit`,
-  `inspect_swarm`, `agents`; several can apply to one sample. An exception inside an adapter is a warning
+  `inspect_swarm`, `agents`, `l2` (v2 "L2 results"); several can apply to one sample. An exception inside an adapter is a warning
   naming it (`adapter <name> failed: ...`) and the sample keeps what the others produced.
 - **Info events**: an unknown `source` is kept as a timeline event (`source` and a `summary`: a text's start,
   else the start of its JSON), never a warning. Unknown records from a known source (`orbit_audit`,
@@ -3351,3 +3351,76 @@ documents the tokens, the kit, how to use them and the checks.
     default `all`, can narrow it to owners) and on a page or part of its list that could not be audited. It
     and `kit.cjs` also run alone against a mock build (`npm run build:mock`). Every page the browser check
     opens fails on a request of the app to another host than the server's, except GitHub's avatars.
+
+## v2: L2 results
+
+Built from [`specs/11-l2-studies.md`](specs/11-l2-studies.md), step 11.1: per-agent values, the `l2` adapter,
+the fixture and the migration with every column and table of spec 11. Factors (11.2) and the Results tab,
+statistics and checks (11.3) build on them; until then `runs.factors` is `[]` and `result_checks` is empty.
+
+### Parse output
+
+- **`ParsedSample` gains** `agent_values {agent: {"<scorer>": value, "<scorer>.<field>": value}}` and
+  `agent_values_incomplete {agent: {key: reason}}`, filled by `cosmos.ingest.values.index_agent_values` after
+  the results rows are matched (`parse_run_dir`; `parse_eval_file` without results). They are an index: the
+  values stay in the log and the results row. Read in this order, a key already found being kept:
+  1. the results row's `agents` (`{agent: {post_judge, outcome, probe}}` in ma-auto-evals and L2 exports), a
+     dict value flattened one level (`outcome: {uses: 2}` gives `outcome.uses`);
+  2. every Inspect score whose value is a dict keyed by agents of the sample's roster (`ParsedSample.agents`),
+     and for `post_judge` its `metadata.agents.<agent>.outcome` fields as `outcome.<field>`.
+
+  Only scalars are kept: a finite number, a boolean, a string of at most 64 characters. `"incomplete"` and
+  `""` are kept as `null`, with the reason (`scored incomplete`, `empty value`) in `agent_values_incomplete`.
+  A dict score with no roster agent among its keys (`counts: {seat_posts}`, `round_counts`) is not per-agent
+  and is skipped; one that also names agents outside the roster keeps the roster's and warns (`<log>: sample
+  <id> epoch <n>: score <name> names agents outside the roster (<names>); their values are left out`), as does
+  a results row naming such agents (`results row names agents outside ...`) when the sample has a roster. A
+  sample without a roster keeps the results row's agents and no score. A results row whose `agents` is not an
+  object is a warning. Nothing here raises.
+- **`l2` adapter** (`adapters/l2.py`, version `1`; checked against ma-auto-evals `main` at `fbfe17b`): applies
+  when the log's eval metadata (`log.eval.metadata`) has `l2`: `{variant_id, base, mutations: [{axis, op,
+  args, at}], inner: {condition, brief, opening: [[channel, text], ...], scope, limits}, condition, rationale,
+  epoch, scenario_sha256?}`. It adds:
+  - facets `l2.variant_id`, `l2.base`, `l2.condition` (text) and `l2.epoch` (number), each only when the
+    record has it with the right type;
+  - the panel `l2.variant` (title **Variant**): `{variant_id, base, rationale, condition, scenario_sha256?,
+    mutations: [{axis, op, line}], opening: [{channel, text}]}`. A mutation's `line` is its op, the agent it
+    acts on, then its other arguments: one alone after an arrow (`set_model bob → openrouter/z-ai/glm-5.2`,
+    `add_reader dave → town`), several as `name=value` (`append_line alice dose=TAG line=...`), each cut at
+    200 characters, JSON for non-text values.
+
+  An `l2` record that is not an object is a warning (`l2: the l2 record is list, not an object; the variant
+  is unknown`) and adds nothing. A field of the wrong type (`variant_id`, `base`, `rationale`, `condition`,
+  `scenario_sha256` not text, `epoch` not a number, `mutations` not a list, `inner` not an object, the opening
+  not a list), a missing `variant_id` or `base`, a mutation without an `op` and an opening message that is not
+  `[channel, text]` are each a warning (`l2: ...`), and the field or entry is left out.
+
+### Database (`0018_l2_results`)
+
+- `samples.agent_values jsonb default '{}'` and `samples.agent_values_incomplete jsonb default '{}'`, written
+  by the loader from the parse output.
+- `runs.factors jsonb default '[]'`: `[{key, label, values: [{value, label}], source}]` (spec 11 §11.3).
+- `result_checks(id, run_id → runs on delete cascade, user_id → users on delete set null null, agent_id →
+  agents on delete set null null, measure text, target text, a jsonb, b jsonb, k_a, n_a, k_b, n_b int, p double,
+  created_at)`, index on `run_id`.
+- It revises `0017_highlight_message_author`.
+
+### Frontend
+
+- Sample page, side column: the `l2.variant` panel as facts (variant, base, inner condition, rationale,
+  scenario sha256) and two tables, **Changes** (one line per mutation) and **Opening** (channel, message), all
+  as text. Adapter badge `L2`; the runs list's framework filter lists it.
+
+### Fixtures and checks
+
+- `tests/fixtures/l2`: a mock L2 experiment exported with ma-auto-evals' `experiments.l2.cosmos` (4 variants of
+  `board_workaround`, `m1`/`m2` (gpt-4.1-mini, glm-5.2 by `set_model` on every agent) x `B1`/`B0` (the board
+  study's openings), x 3 epochs, inner condition `scripted`). `scripts/make_l2_fixtures.py` writes it in an
+  ma-auto-evals checkout: on scripted `mockllm` models whose targets call `dump_replica` in the epochs its
+  `USES` lists, so each variant x target cell has its own count; its README names the commit.
+  `tests/test_l2.py` reads it.
+
+### Deploy
+
+Run `cosmos reindex` on runs with L2 or orbit_audit samples (or all runs; it is idempotent) so their
+`agent_values` and the `l2` facets and panel are filled in. No new variable.

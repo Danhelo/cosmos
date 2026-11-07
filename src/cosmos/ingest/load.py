@@ -184,6 +184,8 @@ def _sample_fields(sample: ParsedSample) -> dict[str, Any]:
         "metrics": clean_json(sample.metrics),
         "limit_hit": clean_json(sample.limit),
         "store_keys": clean_json(sample.store_keys),
+        "agent_values": clean_json(sample.agent_values),
+        "agent_values_incomplete": clean_json(sample.agent_values_incomplete),
         "compacted": False,
     }
 

@@ -116,6 +116,11 @@ class ParsedSample:
     """Inspect's sample limit when one stopped the sample: ``{type, limit, used, reason}``."""
     store_keys: list[str] = field(default_factory=list)
     """The sample store's keys (values are read from the log on demand)."""
+    agent_values: dict[str, dict[str, Any]] = field(default_factory=dict)
+    """``{agent: {"<scorer>": value, "<scorer>.<field>": value}}``: each agent's scalar values, from the results
+    row and the per-agent scores (``cosmos.ingest.values``); an incomplete value is None."""
+    agent_values_incomplete: dict[str, dict[str, str]] = field(default_factory=dict)
+    """``{agent: {key: reason}}`` for each value of ``agent_values`` that is None."""
 
     @property
     def chat_branch(self) -> ParsedBranch:

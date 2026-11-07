@@ -113,6 +113,15 @@ v2 turns cosmos from one team's server into something any lab can install and ru
   and the guide offers the bridge only with `--exec`. The welcome page of someone in no project links to
   Getting started. `scripts/make_guide_shots.cjs` remakes the screenshots from the mock build.
 - `SECURITY.md`, `CONTRIBUTING.md` and this changelog.
+- **L2 results, first step** ([spec 11](docs/specs/11-l2-studies.md), 11.1): each sample indexes its
+  per-agent values (`samples.agent_values`: every target's value for each scorer, from the results row and
+  the scores keyed by agent, `outcome.uses` and the like flattened; incomplete values listed apart), and an
+  `l2` adapter reads the variant an ma-auto-evals L2 experiment ran: facets `l2.variant_id`, `l2.base`,
+  `l2.condition` and `l2.epoch`, and a **Variant** panel on the sample page (rationale, inner condition, one
+  line per change, the opening as text, the written scenario's hash). Malformed `l2` records and dict scores
+  naming agents outside the roster are warnings. `tests/fixtures/l2` (from `scripts/make_l2_fixtures.py`, run
+  in ma-auto-evals) is a mock 2 models x 2 openings experiment. The tables for factors and chance checks
+  (`runs.factors`, `result_checks`) are created now and filled by the next steps.
 
 ### Changed
 
@@ -221,7 +230,7 @@ v2 turns cosmos from one team's server into something any lab can install and ru
 
 - Migrations `0005_projects`, `0006_ingest_adapters`, `0007_github_app`, `0008_oauth_mcp`, `0009_health`,
   `0010_feedback`, `0011_share_links`, `0012_site_secrets`, `0013_researcher_ux`, `0014_comment_ranges`,
-  `0015_job_retry_after`, `0016_agents` and `0017_highlight_message_author` run on start. `0005` reads `COSMOS_ACCESS_REPO`, `COSMOS_ALLOWED_LOGINS` and `COSMOS_ADMIN_LOGINS`, so keep
+  `0015_job_retry_after`, `0016_agents`, `0017_highlight_message_author` and `0018_l2_results` run on start. `0005` reads `COSMOS_ACCESS_REPO`, `COSMOS_ALLOWED_LOGINS` and `COSMOS_ADMIN_LOGINS`, so keep
   them set as before when it runs.
 - Run `cosmos reindex` once after the upgrade, so existing runs get adapters, facets, panels, metrics, store
   keys and agent conversations (and the scorer facets the health flags read). Then `cosmos health --all` fills
@@ -233,6 +242,10 @@ v2 turns cosmos from one team's server into something any lab can install and ru
 - `0017_highlight_message_author` fills in the quoted message's author of existing highlights from their
   messages. A highlight on a compacted sample shows no author chip until the sample is opened (which restores
   its messages) or reindexed; no reindex is needed otherwise.
+- `0018_l2_results` adds `samples.agent_values`, `samples.agent_values_incomplete`, `runs.factors` and the
+  `result_checks` table. Run `cosmos reindex` on runs with L2 or orbit_audit samples (or on all runs; it is
+  idempotent) so their per-agent values and the `l2` adapter's facets and Variant panel are filled in; until
+  then they have none. No new variable.
 - Run `cosmos rescan` once after upgrading: runs stored before were scanned by patterns that missed a key at
   the start of a line, and their blobs are never scanned again by themselves. It prints what hit per run and file
   and exits 1 if anything did; then rotate those keys and run `cosmos rescan --quarantine` to hide those runs

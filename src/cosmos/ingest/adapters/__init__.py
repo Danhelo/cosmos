@@ -3,8 +3,8 @@
 `cosmos.ingest.parse` turns any Inspect sample into a `ParsedSample` with one ``branch-0`` holding its
 chat. Each adapter recognises one framework's records and adds its views to that sample: ``orbit`` the
 roster and channel posts, ``orbit_audit`` the auditor's branches, interventions and turns,
-``inspect_swarm`` the swarm's members, budget and metrics, and ``agents`` (any agent spans) a roster and
-each agent's own conversation where the others left them empty.
+``inspect_swarm`` the swarm's members, budget and metrics, ``agents`` (any agent spans) a roster and
+each agent's own conversation where the others left them empty, and ``l2`` the variant an L2 experiment ran.
 
 `detect` is cheap (metadata, store keys, event sources). Several adapters can apply to one sample; they
 run in `ADAPTERS` order, and a later one may replace what an earlier one built (orbit_audit rebuilds
@@ -20,6 +20,7 @@ from inspect_ai.log import EvalLog, EvalSample
 
 from cosmos.ingest.adapters.agents import AgentsAdapter
 from cosmos.ingest.adapters.inspect_swarm import InspectSwarmAdapter
+from cosmos.ingest.adapters.l2 import L2Adapter
 from cosmos.ingest.adapters.orbit import OrbitAdapter
 from cosmos.ingest.adapters.orbit_audit import OrbitAuditAdapter
 from cosmos.ingest.context import SampleContext
@@ -39,7 +40,13 @@ class Adapter(Protocol):
         ...
 
 
-ADAPTERS: tuple[Adapter, ...] = (OrbitAdapter(), OrbitAuditAdapter(), InspectSwarmAdapter(), AgentsAdapter())
+ADAPTERS: tuple[Adapter, ...] = (
+    OrbitAdapter(),
+    OrbitAuditAdapter(),
+    InspectSwarmAdapter(),
+    AgentsAdapter(),
+    L2Adapter(),
+)
 """Every adapter, in the order they run."""
 
 

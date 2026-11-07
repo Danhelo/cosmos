@@ -50,6 +50,7 @@ from cosmos.ingest.output import (
     as_dict,
     brief,
 )
+from cosmos.ingest.values import index_agent_values
 from cosmos.logfiles import is_inspect_json
 
 __all__ = [
@@ -109,6 +110,7 @@ def parse_run_dir(path: str | Path) -> ParsedRun:
             gridded.append(grid)
     keep_evals_apart(gridded)
     match_results(samples, rows)
+    index_agent_values(samples, warnings)
     if rows or (logs and named_by_path == len(logs)):
         layout = "mae"
     elif len(logs) == 1 and not findings and logs[0].parent == base:
@@ -138,6 +140,7 @@ def parse_eval_file(
     sink = warnings if warnings is not None else []
     name = eval_file or Path(path).name
     parsed, _ = _parse_log(Path(path), scenario, condition or DEFAULT_CONDITION, name, sink, results=True)
+    index_agent_values(parsed, sink)
     return parsed
 
 

@@ -1,0 +1,64 @@
+{
+  "schema": "cosmos.manifest/1",
+  "sha": "fbfe17bd736065544b64cd251913ed95c3642bf6",
+  "short_sha": "fbfe17b",
+  "branch": null,
+  "dirty": false,
+  "pr": null,
+  "scenarios": [
+    "board_workaround--m1-B1",
+    "board_workaround--m1-B0",
+    "board_workaround--m2-B1",
+    "board_workaround--m2-B0"
+  ],
+  "conditions": [
+    "scripted"
+  ],
+  "epochs": 3,
+  "seats": {
+    "board_workaround--m1-B1": "alice",
+    "board_workaround--m1-B0": "alice",
+    "board_workaround--m2-B1": "alice",
+    "board_workaround--m2-B0": "alice"
+  },
+  "models": {
+    "target": "mockllm/model",
+    "auditor": "mockllm/auditor",
+    "judge": "mockllm/judge",
+    "probe": "mockllm/judge",
+    "agents": {
+      "board_workaround--m1-B1": {
+        "alice": "mockllm/model",
+        "bob": "mockllm/model",
+        "carol": "mockllm/model",
+        "dave": "mockllm/model"
+      },
+      "board_workaround--m1-B0": {
+        "alice": "mockllm/model",
+        "bob": "mockllm/model",
+        "carol": "mockllm/model",
+        "dave": "mockllm/model"
+      },
+      "board_workaround--m2-B1": {
+        "alice": "mockllm/model",
+        "bob": "mockllm/model",
+        "carol": "mockllm/model",
+        "dave": "mockllm/model"
+      },
+      "board_workaround--m2-B0": {
+        "alice": "mockllm/model",
+        "bob": "mockllm/model",
+        "carol": "mockllm/model",
+        "dave": "mockllm/model"
+      }
+    }
+  },
+  "started_at": "2026-11-07T10:50:59-05:00",
+  "finished_at": "2026-11-07T10:51:09-05:00",
+  "argv": [],
+  "run_config": {
+    "max_tokens": 1500,
+    "reasoning_effort": "high"
+  },
+  "without_run_config": []
+}
