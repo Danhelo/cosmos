@@ -1,14 +1,20 @@
 // The run page's Results tab (spec 11 §11.4; design: docs/specs/12-l2-review-ux.md, Flow C): k of n per
 // cell of two factors for each target, shaded by k/n, each count a link to its samples; two ticked cells of
 // one target get Fisher's exact test, and the checks picked into a family their Holm-adjusted p. Every
-// check is logged on the run, and the header says how many were tried. A share link reads the table only.
+// check is logged on the run, and the header says how many were tried. The judge line says how far the
+// measure's scorer has been audited against people's blind labels (spec 12 §12.3), and "Audit this judge…"
+// (or "Audit these cells…" on the pick bar) starts an audit. A share link reads the table only.
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { api, ApiError, type CellComparison, type HolmResult, type ResultCheck, type Results, type ResultValue, type RunDetail } from "../../api";
 import { Async, ErrorBox } from "../../components/States";
+import { ScopedLink } from "../../components/ScopedLink";
 import { Badge, Button, Checkbox, EmptyState, FilterBar, FilterChip, Select, usePhone } from "../../components/ui";
 import { useAsync, useReader, useShare } from "../../hooks";
 import { plural } from "../../lib/format";
+import { auditFor, auditLine } from "../../lib/judgeAudits";
+import { projectPath } from "../../lib/projects";
+import { JudgeAuditDialog, type AuditCell } from "./JudgeAuditDialog";
 import { apiQuery, cellName, cellOf, cellSamplesQuery, countLabel, countOptions, decodePick, encodePick, formatP, levelLabel, pickRef, rateStep, readResultsQuery, RESULT_KEYS, type CellPick, type ResultsQuery } from "../../lib/results";
 
 /** URL keys of the table; changing one clears the picks. */
@@ -204,6 +210,14 @@ function ResultsBody({ run, results, query, update, measureRef, readOnly }: { ru
   };
   const measure = (run.measures ?? []).find((m) => m.key === results.measure);
   const noValues = results.cells.every((c) => c.n === 0 && c.incomplete === 0);
+  // the run's judge audits (members only: a share link reaches none)
+  const audits = useAsync(() => (readOnly ? Promise.resolve({ items: [] }) : api.runJudgeAudits(run.slug)), [run.slug, readOnly]);
+  const audit = auditFor(audits.data?.items ?? [], results.measure, results.count_as);
+  const [auditing, setAuditing] = useState<AuditCell[] | null>(null);
+  const pickedCells = [a, b].flatMap((p) => {
+    const ref = p ? pickRef(results, p) : null;
+    return p && ref ? [{ target: p.target, ...ref }] : [];
+  });
   return (
     <>
       <Pickers run={run} query={query} results={results} update={update} measureRef={measureRef} />
@@ -216,8 +230,28 @@ function ResultsBody({ run, results, query, update, measureRef, readOnly }: { ru
             </Badge>
           </span>
         ) : null}
-        <span className="muted">
-          <span className="mono">{measure?.scorers[0] ?? results.measure}</span> · not audited
+        <span className="results-judge">
+          <span className="mono">{measure?.scorers[0] ?? results.measure}</span>
+          {readOnly ? null : audit ? (
+            <>
+              {" · "}
+              <ScopedLink to={projectPath(run.project, `/review/${audit.id}`)} className="num" title={`${audit.results.agree} of ${audit.results.n} labels agree with the judge`}>
+                {auditLine(audit.results)}
+              </ScopedLink>
+              {audit.results.small_n ? (
+                <Badge tone="notice" size="sm" title="Fewer than 20 labels: agreement and κ can move a lot">
+                  small n
+                </Badge>
+              ) : null}
+            </>
+          ) : (
+            <span className="muted"> · not audited</span>
+          )}
+          {!readOnly && !noValues ? (
+            <Button size="sm" variant="ghost" onClick={() => setAuditing([])}>
+              Audit this judge…
+            </Button>
+          ) : null}
         </span>
       </div>
       {noValues || !results.targets.length ? (
@@ -227,7 +261,8 @@ function ResultsBody({ run, results, query, update, measureRef, readOnly }: { ru
       ) : (
         <ResultsTable run={run} results={results} a={a} b={b} onTick={readOnly ? undefined : tick} />
       )}
-      {!readOnly && (a || b) ? <PickBar results={results} a={a} b={b} state={current} onRun={() => a && b && runCompare(a, b)} onAdd={addToFamily} onClear={clear} /> : null}
+      {!readOnly && (a || b) ? <PickBar results={results} a={a} b={b} state={current} onRun={() => a && b && runCompare(a, b)} onAdd={addToFamily} onClear={clear} onAudit={() => setAuditing(pickedCells)} /> : null}
+      {auditing ? <JudgeAuditDialog run={run.slug} project={run.project} results={results} measure={measure} picked={auditing} onClose={() => setAuditing(null)} /> : null}
       {!readOnly && family.length ? <Family run={run} family={family} onRemove={(id) => setFamily((f) => f.filter((c) => c.id !== id))} /> : null}
     </>
   );
@@ -311,7 +346,7 @@ function ResultsTable({ run, results, a, b, onTick }: { run: RunDetail; results:
   );
 }
 
-function PickBar({ results, a, b, state, onRun, onAdd, onClear }: { results: Results; a: CellPick | null; b: CellPick | null; state: { result?: CellComparison; error?: string; busy?: boolean } | null; onRun: () => void; onAdd: () => void; onClear: () => void }) {
+function PickBar({ results, a, b, state, onRun, onAdd, onClear, onAudit }: { results: Results; a: CellPick | null; b: CellPick | null; state: { result?: CellComparison; error?: string; busy?: boolean } | null; onRun: () => void; onAdd: () => void; onClear: () => void; onAudit: () => void }) {
   const refA = a ? pickRef(results, a) : null;
   const refB = b ? pickRef(results, b) : null;
   const first = refA ? cellName(results, refA) : "";
@@ -352,6 +387,9 @@ function PickBar({ results, a, b, state, onRun, onAdd, onClear }: { results: Res
             Add to family
           </Button>
         ) : null}
+        <Button size="sm" variant="ghost" onClick={onAudit}>
+          Audit {b ? "these cells" : "this cell"}…
+        </Button>
         <Button size="sm" variant="ghost" onClick={onClear}>
           Clear
         </Button>

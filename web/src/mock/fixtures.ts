@@ -48,6 +48,7 @@ import type {
 } from "../api";
 import { INSPECT_RUN, inspectRunDetail, inspectRuns, inspectSampleById, SWARM_RUN } from "./inspect";
 import { l2RunDetail, l2Summary } from "./l2";
+import { l2SampleById } from "./judgeAudits";
 
 const HOUR = 3600_000;
 const NOW = Date.now();
@@ -642,6 +643,12 @@ export function mockSample(id: number): MockSample | undefined {
       interventions: [],
       turns: [],
     };
+    cache.set(id, sample);
+    return sample;
+  }
+  const board = l2SampleById(id);
+  if (board) {
+    const sample: MockSample = { detail: board.detail, branches: [{ summary: board.detail.branches[0]!, channel: board.channel, chat: [] }], interventions: [], turns: [] };
     cache.set(id, sample);
     return sample;
   }

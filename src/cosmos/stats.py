@@ -7,6 +7,8 @@
 - `holm`: Holm's step-down adjustment of a family of p values, in the order given.
 - `smallest_k`: the smallest count in the first cell, above the second cell's, that would have reached
   p < alpha given the second (the board study's "smallest detectable effect").
+- `cohen_kappa`: Cohen's kappa between two raters' yes/no labels of the same items (spec 12 "Statistics"),
+  None when it is undefined: no items, or either rater gave one label throughout.
 """
 
 from __future__ import annotations
@@ -49,3 +51,19 @@ def smallest_k(k_b: int, n_b: int, n_a: int, alpha: float = ALPHA) -> int | None
     """The smallest k above `k_b` (of `n_a`) whose Fisher p against k_b of n_b is below `alpha`; None when
     no count of n_a would have reached it."""
     return next((k for k in range(k_b + 1, n_a + 1) if fisher_p(k, n_a, k_b, n_b) < alpha), None)
+
+
+def cohen_kappa(pairs: Sequence[tuple[bool, bool]]) -> float | None:
+    """Cohen's kappa of `pairs` (one rater's label, the other's): (observed - chance) / (1 - chance), where
+    chance agreement comes from each rater's own share of yes. None for no pairs, or when either rater's
+    labels are constant (kappa is then 0/0 or says nothing)."""
+    n = len(pairs)
+    if not n:
+        return None
+    yes_a = sum(1 for a, _ in pairs if a)
+    yes_b = sum(1 for _, b in pairs if b)
+    if yes_a in (0, n) or yes_b in (0, n):
+        return None
+    observed = sum(1 for a, b in pairs if a == b) / n
+    chance = (yes_a * yes_b + (n - yes_a) * (n - yes_b)) / (n * n)
+    return (observed - chance) / (1 - chance)

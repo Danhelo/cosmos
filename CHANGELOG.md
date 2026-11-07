@@ -136,6 +136,22 @@ v2 turns cosmos from one team's server into something any lab can install and ru
   `RunDetail.measures`, `?values=` on a run's samples; MCP tools `get_results` and `compare_cells` (logged
   with the agent as author). Until factors land (11.2), a run's cells fall back to its L2 variants, else to
   scenario and condition.
+- **Judge audits** ([spec 12](docs/specs/12-l2-review.md) §12.3): check an LLM-judge scorer against people's
+  blind labels. Any member opens "Audit this judge…" on the Results tab (or "Audit these cells…" on the pick
+  bar), picks the scorer, the cells (all, or the ticked ones), items per cell (default 6) and writes the
+  question; the dialog names the cells with fewer samples than asked before it starts. cosmos draws a seeded
+  random sample stratified by cell (reproducible from its seed). People label the items at
+  `/p/<project>/review/<audit>/<item>` in their own random order, once each, with one click or 1, 2, 3 (yes,
+  no, can't tell) and `e` to skip, in a blind frame: the transcript with author chips, but no sample title,
+  crumbs, id, scenario, condition, factors, Variant panel, scores, outcome strip, health, comments or
+  highlights; the item endpoints never carry the judge's label or the cell. When they stop or finish, the audit
+  page reveals their labels against the judge's, each cell named and linked, and prints "audited n · agree x% ·
+  κ y" (Cohen's κ in `cosmos.stats`, "–" when undefined), "small n" under 20, the judge's errors by direction
+  (flagged, missed) linked to the items the person has labelled, and how often people agreed with each other.
+  The Results tab prints the same line next to the measure, or "not audited"; never "validated" or "disputed".
+  API: `POST`/`GET /api/runs/{slug}/judge-audits`, `GET /api/judge-audits/{id}`, `.../next`,
+  `.../items/{position}` (and its branches' messages and events), `POST .../items/{position}/label`,
+  `.../reveal`; MCP tool `get_judge_audit`. Share links reach no audits.
 
 ### Changed
 
@@ -261,6 +277,8 @@ v2 turns cosmos from one team's server into something any lab can install and ru
   idempotent) so their per-agent values and the `l2` adapter's facets and Variant panel are filled in; until
   then they have none. No new variable. The Results tab and its checks (11.3) need no other migration: they
   read the same columns and write `result_checks`; a run shows the tab once it is reindexed.
+- `0022_judge_audits` adds the tables `judge_audits`, `judge_audit_items` and `judge_audit_labels` (and the
+  enum `judge_audit_label`). Nothing existing changes: no reindex, no backfill, no new variable.
 - Run `cosmos rescan` once after upgrading: runs stored before were scanned by patterns that missed a key at
   the start of a line, and their blobs are never scanned again by themselves. It prints what hit per run and file
   and exits 1 if anything did; then rotate those keys and run `cosmos rescan --quarantine` to hide those runs

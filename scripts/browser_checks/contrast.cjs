@@ -84,8 +84,11 @@ const PAGES = [
   "guide-agents-no-dcr",
   "connect-agent-mcp-off",
   "home-newcomer",
+  // a judge audit (made by browser_check.cjs's judgeAuditFlow on a stack, which audits its own views)
+  "judge-audit",
+  "judge-audit-item",
 ];
-const MOCK_ONLY = new Set(["consent", "admin-feedback-report", "guide-agents-mcp-off", "guide-agents-no-dcr", "connect-agent-mcp-off", "home-newcomer"]);
+const MOCK_ONLY = new Set(["consent", "admin-feedback-report", "guide-agents-mcp-off", "guide-agents-no-dcr", "connect-agent-mcp-off", "home-newcomer", "judge-audit", "judge-audit-item"]);
 
 // Parts of a page that show only after a click: audited after a fresh load of that page. `from` is the page's
 // label, `label` the one the audit reports under, `steps` open it (click: the first visible match; press: a
@@ -103,6 +106,8 @@ const OPENED = [
     label: "run-results-compare",
     steps: [{ click: ".results-table tbody tr:nth-child(1) td:nth-of-type(1) .results-pick input" }, { click: ".results-table tbody tr:nth-child(2) td:nth-of-type(1) .results-pick input" }, { wait: ".results-pickbar .results-pickbar-actions button" }],
   },
+  { from: "run-results", label: "judge-audit-dialog", steps: [{ click: ".results-judge button:has-text('Audit this judge')" }, { wait: "dialog[open] .callout" }], root: "dialog[open]" },
+  { from: "judge-audit", label: "judge-audit-cells", steps: [{ click: ".audit-cells > summary" }, { wait: ".audit-cells[open] li" }] },
   { from: "run-rollback", label: "run-share-dialog", steps: [{ click: "main .page-head button:has-text('Share')" }, { wait: "dialog[open]" }], root: "dialog[open]" },
   {
     from: "transcript-rollback",
@@ -193,6 +198,8 @@ const MOCK_PAGES = [
   ["guide-agents-no-dcr", "/guide/agents?mock_mcp=no-dcr", "main .mcp-status"],
   ["connect-agent-mcp-off", "/settings/agents/connect?mock_mcp=off", "main .mcp-status"],
   ["home-newcomer", "/?mock_me=newcomer", "main .hero h1"],
+  ["judge-audit", "/p/ma-auto-evals/review/1", ".audit-reveal tbody tr"],
+  ["judge-audit-item", "/p/ma-auto-evals/review/1/6", "#audit-ask-question"],
 ];
 const MOCK_SHARED = "/s/css_demo0001_0123456789abcdefghijklmnopqrstuv";
 
@@ -202,7 +209,7 @@ const OWNERS = { A: "tokens and kit", B: "shell, lists, run, settings, admin, ac
 const OWNED = {
   A: ["tokens.css", "base.css", "index.css", "ui/", "pages/dev-kit.css"],
   B: ["shell.css", ...["home", "runs", "run", "run-compare", "interventions", "search", "inbox", "settings", "admin", "account", "setup", "guide"].map((p) => `pages/${p}.css`)],
-  C: [...["sample", "transcript", "diff", "branches", "timeline", "exposure", "highlights", "share", "comments"].map((p) => `pages/${p}.css`), "vendor/"],
+  C: [...["sample", "transcript", "diff", "branches", "timeline", "exposure", "highlights", "share", "comments", "judge-audit"].map((p) => `pages/${p}.css`), "vendor/"],
 };
 
 /** The package that owns a stylesheet (a path under web/src/styles), or "?" for one no list names yet. */

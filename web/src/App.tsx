@@ -20,6 +20,7 @@ import { HighlightsPage } from "./pages/HighlightsPage";
 import { HomePage } from "./pages/HomePage";
 import { InboxPage } from "./pages/InboxPage";
 import { InterventionsPage } from "./pages/InterventionsPage";
+import { JudgeAuditItemPage, JudgeAuditPage } from "./pages/JudgeAuditPage";
 import { MyFeedbackPage } from "./pages/MyFeedbackPage";
 import { NotFound } from "./pages/NotFound";
 import { NotificationSettingsPage } from "./pages/NotificationSettingsPage";
@@ -109,6 +110,8 @@ function SignedInApp() {
                 <Route path="interventions" element={<InterventionsPage />} />
                 <Route path="search" element={<SearchPage />} />
                 <Route path="highlights" element={<HighlightsPage />} />
+                <Route path="review/:audit" element={<JudgeAuditPage />} />
+                <Route path="review/:audit/:item" element={<JudgeAuditItemPage />} />
                 <Route path="settings" element={<ProjectSettingsPage />} />
                 <Route path="settings/:tab" element={<ProjectSettingsPage />} />
               </Route>

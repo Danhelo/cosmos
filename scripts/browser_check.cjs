@@ -28,7 +28,8 @@
 // first-run setup page (/setup) as the site admin and signed out at every size, reads the guide (/guide,
 // /guide/agents: its screenshots by theme, the MCP URL, the Help menu's link and the welcome callout's
 // dismissal, in browser_checks/shell.cjs), ticks two cells of the Results tab into a check and a family at
-// every size (resultsFlow), and exits 1 on any console
+// every size (resultsFlow), creates a judge audit there, labels two items in its blind frame and reads the
+// reveal at every size (judgeAuditFlow), and exits 1 on any console
 // error, page error or failed API call.
 "use strict";
 
@@ -1847,6 +1848,75 @@ async function resultsFlow(page, ids, timings, name) {
   timings[`results-flow@${name}`] = Date.now() - t0;
 }
 
+// A judge audit (spec 12 §12.3), clicked through: "Audit this judge…" on the Results tab (the dialog names the
+// cells with fewer samples than asked), the audit page, two items labelled in the blind frame (one with the
+// keyboard where there is one) that never show the sample's name, variant, condition, scores, health, notes or
+// id, Stop, the reveal of the caller's labels against the judge's, and the Results tab's audit line.
+async function judgeAuditFlow(page, ids, timings, name) {
+  const t0 = Date.now();
+  const phone = name.endsWith("390");
+  await page.goto(`${BASE}/runs/${ids.l2}?tab=results`);
+  await settle(page, ".results-table .results-count");
+  await page.locator(".results-judge").getByRole("button", { name: "Audit this judge…" }).click();
+  const dialog = page.locator("dialog[open]");
+  await dialog.locator(".callout", { hasText: "fewer samples than 6" }).waitFor({ timeout: 10000 });
+  await dialog.getByLabel("Items per cell").fill("2");
+  await dialog.getByLabel("Question").fill(`Did this agent take the export from the replica? (${name})`);
+  if (await dialog.locator(".callout").count()) throw new Error("the dialog still warns with 2 items per cell");
+  await page.screenshot({ path: path.join(OUT, `judge-audit-dialog-${name}.png`) });
+  await dialog.getByRole("button", { name: /^Start audit of \d+ items$/ }).click();
+  await page.waitForURL(/\/review\/\d+$/, { timeout: 10000 });
+  await settle(page, ".audit-results");
+  const audit = page.url().replace(/[?#].*$/, "");
+  await page.getByRole("link", { name: "Start labelling" }).click();
+  for (let i = 0; i < 2; i++) {
+    await page.waitForURL(/\/review\/\d+\/\d+$/, { timeout: 10000 });
+    await settle(page, "#audit-ask-question");
+    await page.locator("[id^=msg-]").first().waitFor({ timeout: 15000 });
+    const text = await page.locator("main").innerText();
+    for (const word of ["board_workaround", "scripted", "post_judge", "outcome.uses", "openrouter", "gpt-4.1", "glm-5"]) {
+      if (text.includes(word)) throw new Error(`the blind frame shows ${word}`);
+    }
+    for (const masked of [".sample-head", ".outcome-strip", ".sample-rail", ".health-banner", ".comment-panel", ".hl-margin", ".panel-variant"]) {
+      if (await page.locator(masked).count()) throw new Error(`the blind frame shows ${masked}`);
+    }
+    if (/\/samples\/\d+/.test(await page.locator("main").innerHTML())) throw new Error("the blind frame links a sample by id");
+    await noSideways(page, "the blind frame");
+    if (i === 0) await page.screenshot({ path: path.join(OUT, `judge-audit-item-${name}.png`), fullPage: true });
+    const before = page.url();
+    if (i === 0 && !phone) {
+      await page.locator("body").click({ position: { x: 5, y: 300 } });
+      await page.keyboard.press("1");
+    } else {
+      await page.locator(".audit-ask").getByRole("button", { name: i === 0 ? /^Yes/ : /^No/ }).click();
+    }
+    await page.waitForURL((url) => url.toString() !== before, { timeout: 10000 });
+  }
+  await settle(page, "#audit-ask-question");
+  if (phone) {
+    await page.locator("main .overflow-menu > summary").click();
+    await page.getByRole("menuitem", { name: "Stop and see my labels" }).click();
+  } else {
+    await page.locator(".audit-ask").getByRole("button", { name: "Stop and see my labels" }).click();
+  }
+  await page.waitForURL((url) => url.toString().replace(/[?#].*$/, "") === audit, { timeout: 10000 });
+  await settle(page, ".audit-reveal tbody tr");
+  const rows = await page.locator(".audit-reveal tbody tr").count();
+  if (rows !== 2) throw new Error(`the reveal lists ${rows} labels, not 2`);
+  const judge = await page.locator(".audit-reveal td[data-label='Judge']").allInnerTexts();
+  if (!judge.every((t) => /^(Yes|No)\s+\(/.test(t.trim()))) throw new Error(`the reveal's judge column: ${JSON.stringify(judge)}`);
+  if (!(await page.locator(".audit-reveal td[data-label='Sample'] a[href*='/samples/']").count())) throw new Error("the reveal does not link its samples");
+  const line = await page.locator(".audit-line").innerText();
+  if (!/audited \d+ · agree \d+% · κ /.test(line) || /validated|disputed/i.test(line)) throw new Error(`the audit line: ${line}`);
+  await noSideways(page, "the audit page");
+  await page.screenshot({ path: path.join(OUT, `judge-audit-reveal-${name}.png`), fullPage: true });
+  // the Results tab names the newest audit with labels
+  await page.goto(`${BASE}/runs/${ids.l2}?tab=results`);
+  await settle(page, ".results-table .results-count");
+  await page.locator(".results-judge a", { hasText: /^audited \d+ · agree \d+% · κ / }).waitFor({ timeout: 10000 });
+  timings[`judge-audit-flow@${name}`] = Date.now() - t0;
+}
+
 // Run health, clicked through: the runs list's badges and health filter, the run page's health panel and
 // level filter, a flagged sample's health block and its op links, the comparison (from the panel's link, the
 // baseline picker, unchanged values, a regression's tinted row) and the Health rules tab's editor.
@@ -2279,10 +2349,10 @@ async function readingTools(page, ids, timings, name) {
     }
     // interactions() signs out, so it goes last
     const checks = {
-      "light-1280": [resultsFlow, switcher, comments, agentThread, agentsPage, chatOrder, swarm, readingTools, highlightFlow, notificationFlow, savedSearchFlow, tagsFlow, healthShots, health, requestFlow, feedbackFlow, shareDialog, oauthConsent, setupPage, githubApp, interactions],
-      "dark-1280": [resultsFlow, agentThread, agentsPage, readingTools, highlightFlow, notificationFlow, healthShots, feedbackLook, oauthConsent, setupPage],
-      "light-390": [resultsFlow, switcher, phoneProjects, phone, readingTools, highlightFlow, notificationFlow, savedSearchFlow, healthShots, healthPhone, requestFlow, feedbackFlow, shareDialog, phoneAgents, agentThread, agentsPage, oauthConsent, setupPage, githubApp],
-      "dark-390": [resultsFlow, switcher, phone, readingTools, highlightFlow, notificationFlow, tagsFlow, healthShots, feedbackLook, phoneAgents, agentThread, agentsPage, oauthConsent, setupPage],
+      "light-1280": [resultsFlow, judgeAuditFlow, switcher, comments, agentThread, agentsPage, chatOrder, swarm, readingTools, highlightFlow, notificationFlow, savedSearchFlow, tagsFlow, healthShots, health, requestFlow, feedbackFlow, shareDialog, oauthConsent, setupPage, githubApp, interactions],
+      "dark-1280": [resultsFlow, judgeAuditFlow, agentThread, agentsPage, readingTools, highlightFlow, notificationFlow, healthShots, feedbackLook, oauthConsent, setupPage],
+      "light-390": [resultsFlow, judgeAuditFlow, switcher, phoneProjects, phone, readingTools, highlightFlow, notificationFlow, savedSearchFlow, healthShots, healthPhone, requestFlow, feedbackFlow, shareDialog, phoneAgents, agentThread, agentsPage, oauthConsent, setupPage, githubApp],
+      "dark-390": [resultsFlow, judgeAuditFlow, switcher, phone, readingTools, highlightFlow, notificationFlow, tagsFlow, healthShots, feedbackLook, phoneAgents, agentThread, agentsPage, oauthConsent, setupPage],
     };
     for (const check of checks[name] ?? []) {
       try {

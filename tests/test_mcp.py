@@ -69,6 +69,8 @@ class World:
     bert_token: str  # full-scope API token, B only
     bo_token: str  # bo views A and B; this token is bound to A
     upload_token: str
+    a_audit: int  # a judge audit of the A run's outcome.uses
+    b_audit: int  # one of the B run's
 
 
 @pytest.fixture(scope="module")
@@ -130,7 +132,7 @@ def world(pg_url: str, engine: Engine, tmp_path_factory: pytest.TempPathFactory)
         long_seq = message.seq
         db.execute(update(Message).where(Message.id == message.id).values(content="x" * LONG))
         # the rollback fixture predates scorers: per-agent values for get_results and compare_cells to count
-        for sample in db.scalars(select(Sample).join(Run).where(Run.slug == a_run)):
+        for sample in db.scalars(select(Sample).join(Run).where(Run.slug.in_([a_run, b_run]))):
             sample.agent_values = {"reviewer": {"outcome.uses": 1 if sample.condition == "l1" else 0}}
         db.commit()
         first_seq = dict(
@@ -140,6 +142,12 @@ def world(pg_url: str, engine: Engine, tmp_path_factory: pytest.TempPathFactory)
                 .group_by(Message.sample_fk)
             ).all()
         )
+
+    def audit(client: TestClient, slug: str) -> int:
+        body = {"scorer": "outcome.uses", "field": "outcome.uses", "question": "Did it?", "seed": 1}
+        made = client.post(f"/api/runs/{slug}/judge-audits", json=body)
+        assert made.status_code == 201, made.text
+        return made.json()["id"]
 
     def token(client: TestClient, **body: str) -> str:
         made = client.post("/api/tokens", json={"name": "mcp", **body})
@@ -168,6 +176,8 @@ def world(pg_url: str, engine: Engine, tmp_path_factory: pytest.TempPathFactory)
             bert_token=token(clients["bert"]),
             bo_token=token(clients["bo"], project="default"),
             upload_token=token(clients["anna"], scope="upload", project="default"),
+            a_audit=audit(clients["anna"], a_run),
+            b_audit=audit(clients["bert"], b_run),
         )
     finally:
         for client in clients.values():
@@ -464,6 +474,7 @@ def rollback_calls(world: World) -> list[tuple[str, dict[str, Any]]]:
         ("list_highlights", {"run": world.a_run, "confirmed": "any", "tag": "auditor-leak"}),
         ("get_results", {"run": world.a_run}),
         ("get_results", {"run": world.a_run, "measure": "outcome.uses", "rows": "condition", "cols": ""}),
+        ("get_judge_audit", {"id": world.a_audit}),
         (
             "compare_cells",
             {
@@ -867,6 +878,7 @@ def b_calls(world: World) -> list[tuple[str, dict[str, Any]]]:
         ("list_highlights", {"run": run}),
         ("list_highlights", {"sample": b}),
         ("get_results", {"run": run}),
+        ("get_judge_audit", {"id": world.b_audit}),
         (
             "compare_cells",
             {
@@ -948,6 +960,28 @@ def test_results_tools(world: World):
     assert checked["checks"] == before + 1
     bad = call(world.app, world.anna_token, "get_results", run=world.a_run, measure="nope")
     assert "no sample has a value" in error(bad)
+
+
+def test_get_judge_audit(world: World):
+    """`get_judge_audit` gives the audit and its agreement: counts only, never the items behind the
+    judge's errors (an agent labels nothing). People's labels are counted."""
+    base = f"/api/judge-audits/{world.a_audit}"
+    first = world.anna.get(f"{base}/next").json()["item"]["position"]
+    world.anna.post(f"{base}/items/{first}/label", json={"label": "no"})
+    out = ok(call(world.app, world.anna_token, "get_judge_audit", id=world.a_audit))
+    assert (out["id"], out["run"], out["field"], out["question"]) == (
+        world.a_audit,
+        world.a_run,
+        "outcome.uses",
+        "Did it?",
+    )
+    assert out["total"] == 3 and [c["drawn"] for c in out["cells"]] == [1, 1, 1]
+    assert out["results"]["n"] == 1 and out["results"]["kappa"] is None and out["results"]["small_n"]
+    errors = out["results"]["flagged"]["count"] + out["results"]["missed"]["count"]
+    assert errors == 1 - out["results"]["agree"]
+    assert out["results"]["flagged"]["positions"] == [] and out["results"]["missed"]["positions"] == []
+    assert out["url"] == f"http://testserver/p/default/review/{world.a_audit}"
+    assert "not found" in error(call(world.app, world.anna_token, "get_judge_audit", id=world.b_audit))
 
 
 # --- health and comparison ------------------------------------------------------------------
