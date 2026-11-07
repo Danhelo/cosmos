@@ -57,7 +57,7 @@ FIXTURES = Path(__file__).resolve().parent.parent / "tests" / "fixtures"
 RUN_SUMMARY = {
     "slug", "project", "name", "status", "pr", "sha", "short_sha", "branch", "uploader", "created_at",
     "ready_at", "pinned", "scenarios", "conditions", "samples", "interventions", "bytes", "url", "adapters",
-    "layout", "health", "source", "warning_count", "stalled",
+    "layout", "health", "source", "warning_count", "stalled", "tags",
 }  # fmt: skip
 RUN_DETAIL = RUN_SUMMARY | {
     "manifest", "files", "samples", "error", "warnings", "findings", "deleted_at", "reindex_error",
@@ -68,7 +68,7 @@ ADMIN_STATS = {
 CI_SOURCE = {"via", "repository", "workflow", "run_id", "run_attempt", "actor", "event", "pr", "url"}
 SAMPLE_SUMMARY = {
     "id", "project", "scenario", "condition", "epoch", "sample_id", "task", "error", "branches",
-    "interventions", "adapters", "facets", "limit_hit", "health", "run_slug", "score",
+    "interventions", "adapters", "facets", "limit_hit", "health", "run_slug", "score", "tags",
 }  # fmt: skip
 SAMPLE_DETAIL = SAMPLE_SUMMARY | {
     "agents", "models", "scores", "results", "branches", "panels", "metrics", "store_keys", "eval_file",
@@ -161,8 +161,9 @@ MCP_TOOLS = {
     "list_projects", "list_runs", "get_run", "list_samples", "get_sample", "get_messages", "get_message",
     "get_branch_tree", "get_branch_diff", "list_interventions", "get_timeline", "search", "list_comments",
     "get_health", "compare_runs", "compare_samples", "post_comment", "list_highlights", "add_highlight",
+    "tag", "untag", "list_tags",
 }  # fmt: skip
-MCP_WRITE_TOOLS = {"post_comment", "add_highlight"}
+MCP_WRITE_TOOLS = {"post_comment", "add_highlight", "tag", "untag"}
 AGENT = {
     "handle", "project", "display_name", "description", "avatar_url", "runner", "model_label", "owner",
     "status", "last_seen_at", "created_at", "disabled_at", "disabled_by", "can_enable", "settings", "webhook",
@@ -209,7 +210,8 @@ HIGHLIGHT = {
     "seq_from", "seq_to", "kind", "agent", "message_author", "quote", "quote_start", "quote_end", "tags", "note",
     "author", "via", "confirmed", "confirmed_by", "created_at", "updated_at", "url",
 }  # fmt: skip
-PROJECT_TAG = {"tag", "color", "description", "count", "defined"}
+PROJECT_TAG = {"tag", "color", "description", "count", "tagged", "defined"}
+TAG = {"id", "tag", "color", "target_type", "target_id", "author", "agent", "via", "created_at", "url"}
 NOTIFICATION = {"id", "kind", "project", "payload", "url", "created_at", "read_at"}
 NOTIFICATION_PREFS = {"email", "email_available", "items"}
 SAVED_SEARCH = {"id", "project", "name", "query", "notify", "last_run_at", "created_at", "url"}
@@ -1931,6 +1933,7 @@ def main() -> int:
 
     # --- highlights, notifications, saved searches (v2) ---------------------------------------
     check_researcher_ux(smoke, admin, viewer, uploader, first, roll, l1["id"], chat["items"], word)
+    check_tags(smoke, admin, viewer, uploader, roll["slug"], l1, word)
 
     # --- admin -----------------------------------------------------------------------------
     stats = admin.get("/api/admin/stats").json()
@@ -2111,7 +2114,7 @@ def check_mcp(
     smoke.check(names == MCP_TOOLS, "tools/list lists the SPEC tools", sorted(names ^ MCP_TOOLS))
     smoke.check(
         all(t["annotations"]["readOnlyHint"] is (t["name"] not in MCP_WRITE_TOOLS) for t in tools),
-        "only post_comment and add_highlight are not read-only",
+        "only post_comment, add_highlight, tag and untag are not read-only",
     )
     smoke.check(
         all(t.get("outputSchema") and t.get("title") for t in tools),
@@ -3482,6 +3485,109 @@ def check_health(
     smoke.check(wait_level(viewer, roll["slug"], "notice"), "the rollback is a notice again")
     for slug in (base, head, pending):
         smoke.status(admin.delete(f"/api/runs/{slug}"), 204, "delete a run health smoke run")
+
+
+def check_tags(
+    smoke: Smoke,
+    admin: httpx.Client,
+    viewer: httpx.Client,
+    uploader: httpx.Client,
+    run: str,
+    sample: dict,
+    word: str,
+) -> None:
+    """Tags on the four targets, who removes them, the `tag=` filters and the annotations import
+    (docs/SPEC.md "v2: Tags")."""
+    stamp = int(time.time() * 1000) % 1_000_000
+    tag = f"smoke-tag-{stamp}"
+    sid = sample["id"]
+    targets = {"run": run, "sample": str(sid), "branch": f"{sid}:branch-1", "message": f"{sid}:branch-1:1"}
+    made = []
+    for target_type, target_id in targets.items():
+        r = viewer.post("/api/tags", json={"target_type": target_type, "target_id": target_id, "tag": tag})
+        smoke.status(r, 201, f"POST /api/tags on a {target_type}")
+        if r.status_code == 201:
+            smoke.shape(r.json(), TAG, "Tag")
+            made.append(r.json())
+    again = viewer.post("/api/tags", json={"target_type": "run", "target_id": run, "tag": tag})
+    smoke.check(bool(made) and again.json().get("id") == made[0]["id"], "tagging twice returns the same tag")
+    smoke.status(
+        viewer.post(
+            "/api/tags", json={"target_type": "range", "target_id": f"{sid}:branch-1:1-2", "tag": tag}
+        ),
+        422,
+        "a range cannot be tagged",
+    )
+    listed = viewer.get("/api/tags", params={"run": run}).json()["items"]
+    smoke.check(
+        {t["target_type"] for t in listed if t["tag"] == tag} == set(targets), "GET /api/tags?run= lists all"
+    )
+    smoke.shapes(listed, TAG, "Tag")
+    on_sample = viewer.get("/api/tags", params={"sample": sid}).json()["items"]
+    smoke.check(
+        {t["target_type"] for t in on_sample if t["tag"] == tag} == {"sample", "branch", "message"},
+        "GET /api/tags?sample= lists the sample, its branches and messages",
+    )
+    runs = viewer.get("/api/runs", params={"tag": tag}).json()["items"]
+    smoke.check([r["slug"] for r in runs] == [run] and tag in runs[0]["tags"], "GET /api/runs?tag=", runs)
+    samples = viewer.get(f"/api/runs/{run}/samples", params={"tag": tag}).json()["items"]
+    smoke.check([s["id"] for s in samples] == [sid] and tag in samples[0]["tags"], "GET samples?tag=")
+    hits = viewer.get("/api/search", params={"q": word, "tag": tag}).json()["items"]
+    smoke.check(all(h["run_slug"] == run for h in hits), "GET /api/search?tag= stays in the tagged run")
+    vocabulary = {t["tag"]: t for t in viewer.get(f"/api/projects/{sample['project']}/tags").json()["items"]}
+    smoke.check(vocabulary.get(tag, {}).get("tagged") == 4, "the vocabulary counts the tag's uses")
+    if made:
+        smoke.status(uploader.delete(f"/api/tags/{made[0]['id']}"), 403, "another member cannot remove a tag")
+        for t in made:
+            smoke.status(
+                viewer.delete(f"/api/tags/{t['id']}"), 204, f"its author removes the {t['target_type']} tag"
+            )
+
+    # annotations (an uploader imports; `l2` is kept as by the importer)
+    url = f"/api/runs/{run}/annotations"
+    records = [
+        {"id": f"smoke-{stamp}-1", "kind": "tag", "target": {"type": "run"}, "tags": [tag], "author": "l2"},
+        {
+            "id": f"smoke-{stamp}-2",
+            "kind": "comment",
+            "target": {
+                "type": "sample",
+                "scenario": sample["scenario"],
+                "condition": sample["condition"],
+                "epoch": sample["epoch"],
+            },
+            "body": "imported note",
+            "author": "l2",
+            "at": "2026-11-05T12:00:00Z",
+        },
+        {
+            "id": f"smoke-{stamp}-3",
+            "kind": "tag",
+            "target": {"type": "sample", "variant": "nope"},
+            "tags": [tag],
+        },
+        {"id": f"smoke-{stamp}-4", "kind": "comment", "target": {"type": "run"}, "body": f"key {FAKE_KEY}"},
+    ]
+    smoke.status(viewer.post(url, json={"records": records}), 403, "a viewer cannot import annotations")
+    r = uploader.post(url, json={"records": records})
+    body = r.json() if r.status_code == 200 else {}
+    smoke.check(
+        body.get("created") == 2
+        and {p["id"] for p in body.get("problems", [])} == {records[2]["id"], records[3]["id"]}
+        and FAKE_KEY not in r.text,
+        "POST /api/runs/{slug}/annotations imports and reports what it cannot",
+        r.text[:300],
+    )
+    again = uploader.post(url, json={"records": records}).json()
+    smoke.check(
+        again.get("created") == 0 and again.get("unchanged") == 2, "a repeated import changes nothing", again
+    )
+    for t in admin.get("/api/tags", params={"run": run}).json()["items"]:
+        if t["tag"] == tag:
+            admin.delete(f"/api/tags/{t['id']}")
+    for c in admin.get("/api/comments", params={"run": run}).json()["items"]:
+        if c["via"] == "annotations" and c["body"].startswith("imported note"):
+            admin.delete(f"/api/comments/{c['id']}")
 
 
 def check_researcher_ux(

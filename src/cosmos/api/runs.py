@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session, joinedload
 from sqlalchemy.sql.elements import ColumnElement
 
 from cosmos import jobs
+from cosmos import tags as tag_service
 from cosmos.api.deps import BlobStoreDep, CallerDep, DbSession, SettingsDep
 from cosmos.api.shapes import (
     MAX_LIMIT,
@@ -72,9 +73,20 @@ def _has_sample(condition: ColumnElement[bool]) -> ColumnElement[bool]:
 
 
 def run_summaries(db: Session, runs: Sequence[Run], settings: Settings) -> list[dict]:
-    """RunSummary of each run, with `stalled`: an upload that has received nothing for an hour."""
+    """RunSummary of each run, with `stalled`: an upload that has received nothing for an hour, and `tags`:
+    the tags on the run itself."""
     stalled = stalled_uploads(db, runs)
-    return [{**run_summary(run, settings), "stalled": run.id in stalled} for run in runs]
+    tagged = tag_service.names_on(db, "run", [run.slug for run in runs])
+    return [
+        {**run_summary(run, settings), "stalled": run.id in stalled, "tags": tagged.get(run.slug, [])}
+        for run in runs
+    ]
+
+
+def sample_tags(db: Session, samples: Sequence[Sample]) -> dict[int, list[str]]:
+    """{sample id: the tags on the sample itself} (`SampleSummary.tags`)."""
+    found = tag_service.names_on(db, "sample", [str(s.id) for s in samples])
+    return {int(key): names for key, names in found.items()}
 
 
 # --- PRs and commits ------------------------------------------------------------------------
@@ -197,6 +209,7 @@ def run_query(
     task: str | None = None,
     model: str | None = None,
     health: str | None = None,
+    tag: str | None = None,
     deleted: bool = False,
 ) -> Select[tuple[Run]]:
     """The runs `GET /api/runs` lists (newest first), for the caller's projects; the MCP tools add to it."""
@@ -240,6 +253,8 @@ def run_query(
         )
     if health:
         query = query.where(Run.status == "ready", Run.health["level"].astext == health)
+    if tag:
+        query = query.where(tag_service.run_clause(tag_service.filter_name(tag)))
     if q and q.strip():
         needle = _contains(q.strip())
         query = query.where(
@@ -284,6 +299,10 @@ def list_runs(
     task: str | None = None,
     model: str | None = None,
     health: Annotated[HealthLevel | None, Query(description="Only runs whose health is this level.")] = None,
+    tag: Annotated[
+        str | None,
+        Query(max_length=41, description="Only runs that carry this tag, or hold something that does."),
+    ] = None,
     deleted: Annotated[
         bool, Query(description="Project admins: list the soft-deleted runs of their projects instead.")
     ] = False,
@@ -306,6 +325,7 @@ def list_runs(
         task=task,
         model=model,
         health=health,
+        tag=tag or None,
         deleted=deleted,
     )
     runs, total = page_runs(db, query, limit, offset)
@@ -330,13 +350,15 @@ def run_detail(slug: str, caller: CallerDep, db: DbSession, settings: SettingsDe
     ids = [s.id for s in samples]
     branches, interventions = branch_counts(db, ids), intervention_counts(db, ids)
     graded = graded_scorers(s.scores for s in samples)
+    tagged = sample_tags(db, samples)
     summary = run.summary or {}
     return {
         **run_summaries(db, [run], settings)[0],
         "manifest": run.manifest,
         "files": [{"path": path, "kind": kind, "size": size} for path, kind, size in files],
         "samples": [
-            sample_summary(s, run, branches.get(s.id, 0), interventions.get(s.id), graded) for s in samples
+            sample_summary(s, run, branches.get(s.id, 0), interventions.get(s.id), graded, tagged.get(s.id))
+            for s in samples
         ],
         "error": run.error,
         "warnings": summary.get("warnings", []),
@@ -357,10 +379,17 @@ def run_samples(
     ] = None,
     scenario: str | None = None,
     condition: str | None = None,
+    tag: Annotated[
+        str | None,
+        Query(
+            max_length=41,
+            description="Only samples that carry this tag, or hold a branch or message that does.",
+        ),
+    ] = None,
     limit: Limit = MAX_LIMIT,
     offset: Offset = 0,
 ) -> dict:
-    """The run's samples (`SampleSummary`), filtered by health level, scenario and condition."""
+    """The run's samples (`SampleSummary`), filtered by health level, scenario, condition and tag."""
     run = get_run(db, slug, caller)
     ensure_health(db, run)
     query = select(Sample).where(Sample.run_id == run.id)
@@ -370,6 +399,8 @@ def run_samples(
         query = query.where(Sample.scenario == scenario)
     if condition:
         query = query.where(Sample.condition == condition)
+    if tag:
+        query = query.where(tag_service.sample_clause(tag_service.filter_name(tag)))
     total = db.scalar(select(func.count()).select_from(query.subquery()))
     samples = db.scalars(
         query.order_by(Sample.scenario, Sample.condition, Sample.epoch, Sample.sample_id)
@@ -379,9 +410,11 @@ def run_samples(
     ids = [s.id for s in samples]
     branches, interventions = branch_counts(db, ids), intervention_counts(db, ids)
     graded = run_graded_scorers(db, run.id)
+    tagged = sample_tags(db, samples)
     return {
         "items": [
-            sample_summary(s, run, branches.get(s.id, 0), interventions.get(s.id), graded) for s in samples
+            sample_summary(s, run, branches.get(s.id, 0), interventions.get(s.id), graded, tagged.get(s.id))
+            for s in samples
         ],
         "total": total,
     }

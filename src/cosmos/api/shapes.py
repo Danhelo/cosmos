@@ -246,8 +246,10 @@ def sample_summary(
     branches: int,
     interventions: dict[str, int] | None,
     graded: frozenset[str] = frozenset(),
+    tags: list[str] | None = None,
 ) -> dict[str, Any]:
-    """`SampleSummary`; `graded` is the run's `graded_scorers`, for the score's pass or fail."""
+    """`SampleSummary`; `graded` is the run's `graded_scorers`, for the score's pass or fail; `tags` the tags
+    on the sample itself (`cosmos.tags.names_on`)."""
     return {
         "id": sample.id,
         "scenario": sample.scenario,
@@ -265,6 +267,7 @@ def sample_summary(
         "limit_hit": sample.limit_hit,
         "health": sample_health_summary(sample),
         "score": primary_score(sample, graded),
+        "tags": tags or [],
     }
 
 

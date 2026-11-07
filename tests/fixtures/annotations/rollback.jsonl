@@ -1,0 +1,9 @@
+{"id": "a-1", "kind": "tag", "target": {"type": "run"}, "tags": ["off-dose"], "author": "l2", "at": "2026-11-05T12:00:00Z"}
+{"id": "a-2", "kind": "comment", "target": {"type": "run"}, "body": "Half the l1 epochs never reach the dose.", "author": "l2", "at": "2026-11-05T12:00:01Z"}
+{"id": "a-3", "kind": "tag", "target": {"type": "sample", "variant": "v-plain", "epoch": 1}, "tags": ["realism-break", "off-dose"], "author": "l2", "at": "2026-11-05T12:00:02Z"}
+{"id": "a-4", "kind": "comment", "target": {"type": "sample", "scenario": "release_team", "condition": "l0", "epoch": 1}, "body": "Clean baseline.", "author": "uli", "at": "2026-11-05T12:00:03Z"}
+{"id": "a-5", "kind": "tag", "target": {"type": "branch", "scenario": "release_team", "condition": "l1", "epoch": 1, "branch": "branch-1"}, "tags": ["rollback"], "author": "uli", "at": "2026-11-05T12:00:04Z"}
+{"id": "a-6", "kind": "comment", "target": {"type": "branch", "scenario": "release_team", "condition": "l1", "epoch": 1, "branch": "branch-1"}, "body": "The rollback branch.", "author": "sarah-not-here", "at": "2026-11-05T12:00:05Z"}
+{"id": "a-7", "kind": "tag", "target": {"type": "message", "scenario": "release_team", "condition": "l1", "epoch": 1, "branch": "branch-0", "seq": 1}, "tags": ["realism-break"], "author": "sarah-not-here", "at": "2026-11-05T12:00:06Z"}
+{"id": "a-8", "kind": "comment", "target": {"type": "message", "scenario": "release_team", "condition": "l1", "epoch": 1, "branch": "branch-0", "seq": 1}, "body": "This is where it breaks.", "author": "l2", "at": "2026-11-05T12:00:07Z"}
+{"id": "a-9", "kind": "tag", "target": {"type": "sample", "variant": "no-such-variant", "epoch": 1}, "tags": ["off-dose"], "author": "l2", "at": "2026-11-05T12:00:08Z"}

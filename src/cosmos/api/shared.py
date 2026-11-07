@@ -97,6 +97,9 @@ def shared_run(slug: str, link: SharedLink, db: DbSession, settings: SettingsDep
     detail = runs.run_detail(slug, link.caller, db, settings)
     if not link.scope.files:
         detail["files"] = []
+    if not link.scope.comments:  # tags are people's notes: shared with the comments
+        detail["tags"] = []
+        detail["samples"] = [{**s, "tags": []} for s in detail["samples"]]
     return detail
 
 
@@ -139,6 +142,8 @@ def shared_sample(
         detail["interventions"] = _branch_ops(db, sample_id, scope.branch_key)
     if scope.branch_key is not None or not scope.files:
         detail["store_keys"] = []
+    if scope.branch_key is not None or not scope.comments:
+        detail["tags"] = []
     return detail
 
 

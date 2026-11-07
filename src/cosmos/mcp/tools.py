@@ -16,6 +16,7 @@ from urllib.parse import urlencode
 from sqlalchemy import and_, func, select
 
 from cosmos import highlights
+from cosmos import tags as tag_service
 from cosmos.api import comments as comments_api
 from cosmos.api import compare as compare_api
 from cosmos.api import interventions as interventions_api
@@ -66,7 +67,7 @@ from cosmos.mcp.registry import (
     size,
     tool,
 )
-from cosmos.models import Agent, Branch, Comment, Highlight, Message, Run, Sample
+from cosmos.models import Agent, Branch, Comment, Highlight, Message, Run, Sample, Tag
 from cosmos.oauth import COMMENT
 from cosmos.scan import scan_text
 
@@ -93,6 +94,9 @@ BRANCH = param(STR, "Branch key, e.g. branch-0 (see get_branch_tree).")
 CURSOR = param(STR, "The next_cursor of the previous page, to continue.")
 HEALTH = param(
     {"type": "string", "enum": list(health_rules.LEVELS)}, "Only runs or samples at this health level."
+)
+TAG_FILTER = param(
+    STR, "Only what carries this tag, or holds something that does (see list_tags).", maxLength=41
 )
 
 
@@ -150,6 +154,7 @@ RUN_OUT = obj(
     adapters={"type": "object"},
     layout=STR,
     health=nullable(RUN_HEALTH_OUT),
+    tags=arr(STR),
     url=URL,
 )
 SAMPLE_OUT = obj(
@@ -169,6 +174,7 @@ SAMPLE_OUT = obj(
     interventions=COUNTS,
     limit_hit=nullable({"type": "object"}),
     health=nullable(HEALTH_OUT),
+    tags=arr(STR),
     url=URL,
 )
 BRANCH_OUT = obj(
@@ -389,6 +395,7 @@ def list_projects(ctx: ToolContext) -> dict[str, Any]:
             STR, "Only runs a framework adapter read: orbit, orbit_audit, inspect_swarm, agents."
         ),
         "q": param(STR, "Text in the run's name, slug, branch, SHA or commit message."),
+        "tag": TAG_FILTER,
         "limit": _limit(50, 20),
         "cursor": CURSOR,
     },
@@ -404,12 +411,21 @@ def list_runs(
     health: str | None = None,
     adapter: str | None = None,
     q: str | None = None,
+    tag: str | None = None,
     limit: int = 20,
     cursor: str | None = None,
 ) -> Paged:
     offset = decode_cursor("list_runs", cursor).get("o", 0)
     query = runs_api.run_query(
-        ctx.caller, project=project, pr=pr, sha=sha, branch=branch, status=status, adapter=adapter, q=q
+        ctx.caller,
+        project=project,
+        pr=pr,
+        sha=sha,
+        branch=branch,
+        status=status,
+        adapter=adapter,
+        q=q,
+        tag=tag or None,
     )
     if health:
         query = query.where(health_rules.run_condition(health))
@@ -519,6 +535,7 @@ def get_run_tool(ctx: ToolContext, run: str, cursor: str | None = None) -> Paged
         "condition": param(STR, "Condition (for Inspect logs: the model)."),
         "health": HEALTH,
         "has_error": param(BOOL, "Only samples that errored (true) or did not (false)."),
+        "tag": TAG_FILTER,
         "limit": _limit(100, 50),
         "cursor": CURSOR,
     },
@@ -532,6 +549,7 @@ def list_samples(
     condition: str | None = None,
     health: str | None = None,
     has_error: bool | None = None,
+    tag: str | None = None,
     limit: int = 50,
     cursor: str | None = None,
 ) -> Paged:
@@ -548,6 +566,8 @@ def list_samples(
         query = query.where(errored if has_error else ~errored)
     if health:
         query = query.where(health_rules.sample_condition(health))
+    if tag:
+        query = query.where(tag_service.sample_clause(tag_service.filter_name(tag)))
     total = ctx.db.scalar(select(func.count()).select_from(query.subquery())) or 0
     samples = list(
         ctx.db.scalars(
@@ -559,9 +579,12 @@ def list_samples(
     ids = [s.id for s in samples]
     branches, interventions = branch_counts(ctx.db, ids), intervention_counts(ctx.db, ids)
     graded = run_graded_scorers(ctx.db, the_run.id)
+    tagged = runs_api.sample_tags(ctx.db, samples)
     items = [
         {
-            **sample_summary(s, the_run, branches.get(s.id, 0), interventions.get(s.id), graded),
+            **sample_summary(
+                s, the_run, branches.get(s.id, 0), interventions.get(s.id), graded, tagged.get(s.id)
+            ),
             "health": health_rules.sample_health(s),
             "url": sample_url(ctx.settings, s.id),
         }
@@ -1191,6 +1214,9 @@ def get_timeline(
         "q": param(STR, "What to search for.", minLength=1),
         "project": PROJECT,
         "run": RUN,
+        "tag": param(
+            STR, "Only messages that carry this tag, or whose branch, sample or run does.", maxLength=41
+        ),
         "limit": _limit(50, 20),
     },
     required=("q",),
@@ -1216,11 +1242,18 @@ def get_timeline(
     ),
 )
 def search(
-    ctx: ToolContext, q: str, project: str | None = None, run: str | None = None, limit: int = 20
+    ctx: ToolContext,
+    q: str,
+    project: str | None = None,
+    run: str | None = None,
+    tag: str | None = None,
+    limit: int = 20,
 ) -> dict[str, Any]:
     if run:
         get_run(ctx.db, run, ctx.caller)  # as in list_interventions
-    found = search_api.search(caller=ctx.caller, db=ctx.db, q=q, project=project, run=run, limit=limit)
+    found = search_api.search(
+        caller=ctx.caller, db=ctx.db, q=q, project=project, run=run, tag=tag or None, limit=limit
+    )
     items = []
     for hit in found["items"]:
         message = hit["message"]
@@ -1733,3 +1766,158 @@ def add_highlight(
     found = highlights.row_for(ctx.db, ctx.caller, row)
     handles = highlights.agent_handles(ctx.db, {row.author_agent_id} if row.author_agent_id else set())
     return {"highlight": highlights.highlight_json(found, ctx.settings, handles)}
+
+
+# --- tags (docs/specs/13-tags.md) -----------------------------------------------------------
+
+TAG_TARGET = param(
+    obj(
+        "type",
+        "id",
+        type={"type": "string", "enum": list(tag_service.TARGET_TYPES)},
+        id={**STR, "minLength": 1, "maxLength": 300},
+    )
+    | {"additionalProperties": False},
+    "What to tag: {type: run, id: <run slug>}, {type: sample, id: <sample id>}, {type: branch, id: "
+    "<sample id>:<branch>} or {type: message, id: <sample id>:<branch>:<seq>}.",
+)
+TAG_NAME = {**STR, "minLength": 1, "maxLength": 41}
+TAG_OUT = obj(
+    "id",
+    "tag",
+    "target_type",
+    "target_id",
+    "url",
+    id=INT,
+    tag=STR,
+    color=STR,
+    target_type=STR,
+    target_id=STR,
+    author=nullable(obj(login=STR, avatar_url=nullable(STR))),
+    agent=nullable({"type": "object"}),
+    via=nullable(STR),
+    created_at=STR,
+    url=URL,
+)
+TAGS_PER_HOUR = 300
+"""Tags one connection (an OAuth grant, an API token or an agent) may add an hour through MCP."""
+
+
+def _tagger(ctx: ToolContext) -> Agent | None:
+    return ctx.db.get(Agent, ctx.agent_id) if ctx.agent_id is not None else None
+
+
+@tool(
+    "tag",
+    title="Tag a run, sample, branch or message",
+    description="Put short tags (lower-case words like off-dose or realism-break; see list_tags for the ones in "
+    "use) on a run, a sample, a branch or a message, so people and agents find it again by tag. They show "
+    "as yours, through this app; tagging twice changes nothing. Tags help find things; they are not evidence.",
+    params={
+        "target": TAG_TARGET,
+        "tags": param(arr(TAG_NAME), f"Up to {tag_service.MAX_TAGS} tags.", minItems=1, maxItems=12),
+    },
+    required=("target", "tags"),
+    output=obj("items", items=arr(TAG_OUT)),
+    scope=COMMENT,
+    read_only=False,
+    destructive=False,
+    idempotent=True,
+)
+def tag(ctx: ToolContext, target: dict[str, str], tags: list[str]) -> dict[str, Any]:
+    agent = _tagger(ctx)
+    if agent is not None:
+        mine = Tag.author_agent_id == agent.id
+    else:
+        mine = and_(Tag.author_id == ctx.caller.user.id, Tag.via.is_not(None))
+    recent = ctx.db.scalar(
+        select(func.count()).select_from(Tag).where(mine, Tag.created_at > utcnow() - timedelta(hours=1))
+    )
+    if (recent or 0) >= TAGS_PER_HOUR:
+        raise ToolError(f"tag refused (429): at most {TAGS_PER_HOUR} tags an hour")
+    rows = tag_service.add_tags(
+        ctx.db,
+        ctx.caller,
+        target["type"],
+        target["id"],
+        tags,
+        agent=agent,
+        via=ctx.via or (None if agent is not None else "MCP"),
+    )
+    return {"items": tag_service.tags_json(ctx.db, ctx.settings, rows)}
+
+
+@tool(
+    "untag",
+    title="Remove a tag",
+    description="Remove your own tag from a run, sample, branch or message (an agent: its own). Others' tags "
+    "stay; a person removes those on the web.",
+    params={"target": TAG_TARGET, "tag": param(TAG_NAME, "The tag to remove.")},
+    required=("target", "tag"),
+    output=obj("removed", "url", removed=INT, url=URL),
+    scope=COMMENT,
+    read_only=False,
+    destructive=True,
+    idempotent=True,
+)
+def untag(ctx: ToolContext, target: dict[str, str], tag: str) -> dict[str, Any]:
+    removed, target_id = tag_service.remove_named(
+        ctx.db, ctx.caller, target["type"], target["id"], tag, agent=_tagger(ctx)
+    )
+    return {"removed": removed, "url": comments_api.thread_url(ctx.settings, target["type"], target_id)}
+
+
+@tool(
+    "list_tags",
+    title="List tags",
+    description="Tags with who put them there and when, oldest first: on one target, or on everything in a "
+    "run (pass `run`). Without either, the projects' tags (`project` for one) with how many targets carry "
+    "each (`tagged`) and how many highlights (`highlights`), each linked to the runs that carry it. Filter by a tag with list_runs, list_samples or search.",
+    params={
+        "target": TAG_TARGET,
+        "run": RUN,
+        "project": PROJECT,
+        "limit": _limit(200, 100),
+        "cursor": CURSOR,
+    },
+    output=obj(
+        "items",
+        items=arr({"type": "object", "required": ["tag", "url"]}),
+        total=INT,
+        next_cursor=CURSOR_OUT,
+    ),
+)
+def list_tags(
+    ctx: ToolContext,
+    target: dict[str, str] | None = None,
+    run: str | None = None,
+    project: str | None = None,
+    limit: int = 100,
+    cursor: str | None = None,
+) -> dict[str, Any] | Paged:
+    if target is None and not run:
+        vocabulary = []
+        for project_id in ctx.caller.scope(project):
+            the_project = ctx.caller.opened[project_id].project
+            for item in highlights.project_tags(ctx.db, the_project):
+                vocabulary.append(
+                    {
+                        "project": the_project.slug,
+                        "tag": item["tag"],
+                        "color": item["color"],
+                        "description": item["description"],
+                        "tagged": item["tagged"],
+                        "highlights": item["count"],
+                        "url": f"{ctx.settings.project_url(the_project.slug)}?{urlencode({'tag': item['tag']})}",
+                    }
+                )
+        return {"items": vocabulary, "total": len(vocabulary)}
+    offset = decode_cursor("list_tags", cursor).get("o", 0)
+    if target is not None:
+        rows, _ = tag_service.list_tags(
+            ctx.db, ctx.caller, target_type=target["type"], target_id=target["id"]
+        )
+    else:
+        rows, _ = tag_service.list_tags(ctx.db, ctx.caller, run=run)
+    items = tag_service.tags_json(ctx.db, ctx.settings, rows[offset : offset + limit])
+    return Paged({"items": items, "total": len(rows)}, offset_cursor("list_tags", offset, len(rows)))

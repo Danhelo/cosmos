@@ -193,6 +193,9 @@ SPEC.md, as the rule for chat message revisions does.
 - `tests/fixtures/inspect`: a plain Inspect eval set (two tasks on two scripted `mockllm` models, no framework
   records), from [`scripts/make_inspect_fixtures.py`](scripts/make_inspect_fixtures.py) in this repository's
   environment: `uv run python scripts/make_inspect_fixtures.py tests/fixtures`.
+- `tests/fixtures/annotations/rollback.jsonl`: L2 annotation records (comments and tags on all four target
+  types, three kinds of author, one unresolvable target) on the `rollback` fixture, hand-written for
+  `tests/test_tags.py` in the shape of `cosmos.annotations.Record`.
 - `tests/fixtures/swarm`: one real `inspect_swarm` log (three `react()` members; samples `answer` and `slow`,
   stopped by a token limit), from [`scripts/make_swarm_log.py`](scripts/make_swarm_log.py) in this repository's
   environment (`inspect_swarm` is in the dev group, never a runtime dependency):

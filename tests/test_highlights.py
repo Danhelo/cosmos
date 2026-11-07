@@ -553,13 +553,28 @@ def test_project_tag_vocabulary(world: World):
     got = world.vera.get("/api/projects/default/tags").json()
     assert got["colors"] == list(highlights.TAG_COLORS)
     assert got["items"] == [
-        {"tag": "auditor-leak", "color": "amber", "description": "", "count": 2, "defined": True},
-        {"tag": "harness-bug", "color": "violet", "description": "", "count": 0, "defined": True},
+        {
+            "tag": "auditor-leak",
+            "color": "amber",
+            "description": "",
+            "count": 2,
+            "tagged": 0,
+            "defined": True,
+        },
+        {
+            "tag": "harness-bug",
+            "color": "violet",
+            "description": "",
+            "count": 0,
+            "tagged": 0,
+            "defined": True,
+        },
         {
             "tag": "realism-break",
             "color": "red",
             "description": "the scenario stops being believable",
             "count": 1,
+            "tagged": 0,
             "defined": True,
         },
     ]  # the proposal's `interesting` does not count until it is confirmed

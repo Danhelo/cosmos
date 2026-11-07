@@ -953,6 +953,58 @@ class Highlight(Base):
     confirmer: Mapped[User | None] = relationship(foreign_keys=[confirmed_by])
 
 
+class Tag(Base):
+    """A short label on a run, a sample, a branch or a message (docs/specs/13-tags.md), by a person or an
+    agent. `target_type` and `target_id` encode the target as comments do (`cosmos.api.comments`), without
+    ranges. The same tag on the same target once per author; the vocabulary is `project_tags`, shared with
+    highlights."""
+
+    __tablename__ = "tags"
+    __table_args__ = (
+        UniqueConstraint(
+            "target_type",
+            "target_id",
+            "tag",
+            "author_id",
+            "author_agent_id",
+            postgresql_nulls_not_distinct=True,
+        ),
+        Index("ix_tags_project_id_tag", "project_id", "tag"),
+        Index("ix_tags_run_id", "run_id"),
+        CheckConstraint("target_type::text <> 'range'", name="ck_tags_no_range"),
+        CheckConstraint("author_id IS NULL OR author_agent_id IS NULL", name="ck_tags_one_author"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"))
+    run_id: Mapped[int] = mapped_column(ForeignKey("runs.id", ondelete="CASCADE"))
+    target_type: Mapped[str] = mapped_column(_enum("comment_target", COMMENT_TARGETS))
+    target_id: Mapped[str] = mapped_column(Text)
+    tag: Mapped[str] = mapped_column(Text)
+    author_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    author_agent_id: Mapped[int | None] = mapped_column(ForeignKey("agents.id", ondelete="SET NULL"))
+    """The agent that tagged it (then `author_id` is NULL)."""
+    via: Mapped[str | None] = mapped_column(Text)
+    """The MCP client, agent runner or import it came through, when not the web app."""
+    created_at: Mapped[datetime] = _created()
+
+    author: Mapped[User | None] = relationship()
+    author_agent: Mapped[Agent | None] = relationship()
+
+
+class AnnotationImport(Base):
+    """One record of L2's `annotations.jsonl` imported into a run (`POST /api/runs/{slug}/annotations`): the
+    comment or tag it became, so importing it again changes nothing."""
+
+    __tablename__ = "annotation_imports"
+
+    run_id: Mapped[int] = mapped_column(ForeignKey("runs.id", ondelete="CASCADE"), primary_key=True)
+    external_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    comment_id: Mapped[int | None] = mapped_column(ForeignKey("comments.id", ondelete="SET NULL"))
+    tag_id: Mapped[int | None] = mapped_column(ForeignKey("tags.id", ondelete="SET NULL"))
+    created_at: Mapped[datetime] = _created()
+
+
 class Notification(Base):
     """Something a user should know about: a mention, a reply, their run is ready, ... (see `cosmos.notifications`)."""
 
