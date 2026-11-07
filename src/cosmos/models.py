@@ -961,13 +961,25 @@ class Tag(Base):
 
     __tablename__ = "tags"
     __table_args__ = (
-        UniqueConstraint(
+        # once per person and once per agent; a tag whose author was deleted (both NULL) is never in the way,
+        # so deleting a user or an agent cannot fail on two of their tags colliding
+        Index(
+            "uq_tags_person",
             "target_type",
             "target_id",
             "tag",
             "author_id",
+            unique=True,
+            postgresql_where=text("author_id IS NOT NULL"),
+        ),
+        Index(
+            "uq_tags_agent",
+            "target_type",
+            "target_id",
+            "tag",
             "author_agent_id",
-            postgresql_nulls_not_distinct=True,
+            unique=True,
+            postgresql_where=text("author_agent_id IS NOT NULL"),
         ),
         Index("ix_tags_project_id_tag", "project_id", "tag"),
         Index("ix_tags_run_id", "run_id"),

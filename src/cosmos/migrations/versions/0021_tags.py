@@ -2,7 +2,8 @@
 
 - `tags`: a short label on one target (`target_type` reuses `comment_target`, without `range`; `target_id`
   follows comments' encoding), by a person (`author_id`) or an agent (`author_agent_id`), once per author
-  and target (unique with nulls not distinct). The vocabulary stays `project_tags`, shared with highlights.
+  and target: two partial unique indexes, one per kind of author, so a tag whose author was deleted (both
+  NULL) never blocks deleting another user or agent. The vocabulary stays `project_tags`, shared with highlights.
 - `annotation_imports`: the records of `annotations.jsonl` imported into a run, keyed by their own id, with
   the comment or tag each became, so a repeated import creates nothing.
 
@@ -59,15 +60,20 @@ def upgrade() -> None:
             ["run_id"], ["runs.id"], name=op.f("fk_tags_run_id_runs"), ondelete="CASCADE"
         ),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_tags")),
-        sa.UniqueConstraint(
-            "target_type",
-            "target_id",
-            "tag",
-            "author_id",
-            "author_agent_id",
-            name=op.f("uq_tags_target_type_target_id_tag_author_id_author_agent_id"),
-            postgresql_nulls_not_distinct=True,
-        ),
+    )
+    op.create_index(
+        "uq_tags_person",
+        "tags",
+        ["target_type", "target_id", "tag", "author_id"],
+        unique=True,
+        postgresql_where=sa.text("author_id IS NOT NULL"),
+    )
+    op.create_index(
+        "uq_tags_agent",
+        "tags",
+        ["target_type", "target_id", "tag", "author_agent_id"],
+        unique=True,
+        postgresql_where=sa.text("author_agent_id IS NOT NULL"),
     )
     op.create_index("ix_tags_project_id_tag", "tags", ["project_id", "tag"], unique=False)
     op.create_index("ix_tags_run_id", "tags", ["run_id"], unique=False)
@@ -98,4 +104,6 @@ def downgrade() -> None:
     op.drop_table("annotation_imports")
     op.drop_index("ix_tags_run_id", table_name="tags")
     op.drop_index("ix_tags_project_id_tag", table_name="tags")
+    op.drop_index("uq_tags_agent", table_name="tags")
+    op.drop_index("uq_tags_person", table_name="tags")
     op.drop_table("tags")

@@ -22,9 +22,10 @@ from sqlalchemy import Engine, delete, select, text, update
 from sqlalchemy.orm import Session
 from test_mcp import call, error, ok
 
+from cosmos import annotations
 from cosmos.api.app import create_app
 from cosmos.config import Settings
-from cosmos.models import AnnotationImport, Comment, Message, ProjectTag, Sample, Tag
+from cosmos.models import Agent, AnnotationImport, Comment, Message, ProjectTag, Sample, Tag, User
 from cosmos.worker import run_worker
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -391,7 +392,8 @@ def test_annotations_import(world: World):
         ("run", world.run, "off-dose"): ("@l2", "annotations", "2026-11-05T12:00:00Z"),
         ("sample", str(plain), "realism-break"): ("@l2", "annotations", "2026-11-05T12:00:02Z"),
         ("sample", str(plain), "off-dose"): ("@l2", "annotations", "2026-11-05T12:00:02Z"),
-        ("branch", f"{l1}:branch-1", "rollback"): ("uli", "annotations", "2026-11-05T12:00:04Z"),
+        # another member's login is not taken: the agent keeps it, naming uli
+        ("branch", f"{l1}:branch-1", "rollback"): ("@l2", "annotations from uli", "2026-11-05T12:00:04Z"),
         (
             "message",
             f"{l1}:branch-0:1",
@@ -415,7 +417,7 @@ def test_annotations_import(world: World):
             "Half the l1 epochs never reach the dose.",
             "2026-11-05T12:00:01Z",
         ),
-        ("sample", str(l0)): ("uli", "user", "Clean baseline.", "2026-11-05T12:00:03Z"),
+        ("sample", str(l0)): ("l2", "agent", "Clean baseline.\n\n— uli", "2026-11-05T12:00:03Z"),
         ("branch", f"{l1}:branch-1"): (
             "l2",
             "agent",
@@ -448,15 +450,27 @@ def test_annotations_import_by_a_person_and_who_may(world: World):
         world.anon.post(beta, json={"records": [record]}, headers=bearer(world.agent_token)).status_code
         == 404
     )
-    done = world.otto.post(url, json={"records": [record, comment]})
-    assert done.status_code == 200 and done.json() == {"created": 2, "unchanged": 0, "problems": []}
-    (tag,) = world.uli.get("/api/tags", params={"run": world.run}).json()["items"]
-    assert tag["author"]["login"] == "otto" and tag["agent"] is None and tag["via"] == "annotations from l2"
-    (posted,) = world.uli.get("/api/comments", params={"run": world.run}).json()["items"]
-    assert posted["author"]["login"] == "otto" and posted["body"] == "hello\n\n— l2"
+    own = {"id": "p-3", "kind": "comment", "target": {"type": "run"}, "body": "mine", "author": "Otto"}
+    own_tag = {"id": "p-4", "kind": "tag", "target": {"type": "run"}, "tags": ["by-otto"], "author": "otto"}
+    other = {"id": "p-5", "kind": "comment", "target": {"type": "run"}, "body": "not otto's", "author": "uli"}
+    done = world.otto.post(url, json={"records": [record, comment, own, own_tag, other]})
+    assert done.status_code == 200 and done.json() == {"created": 5, "unchanged": 0, "problems": []}
+    tags = world.uli.get("/api/tags", params={"run": world.run}).json()["items"]
+    assert {(t["tag"], t["author"]["login"], t["agent"], t["via"]) for t in tags} == {
+        ("by-l2", "otto", None, "annotations from l2"),  # l2 from a person: the importer, naming l2
+        ("by-otto", "otto", None, "annotations"),  # the importer's own login maps to them
+    }
+    posted = world.uli.get("/api/comments", params={"run": world.run}).json()["items"]
+    assert {(c["author"]["login"], c["body"]) for c in posted} == {
+        ("otto", "hello\n\n— l2"),
+        ("otto", "mine"),
+        ("otto", "not otto's\n\n— uli"),  # another member's login never posts as them
+    }
     # the same ids from the agent are the same records of this run
-    again = world.anon.post(url, json={"records": [record, comment]}, headers=bearer(world.agent_token))
-    assert again.json() == {"created": 0, "unchanged": 2, "problems": []}
+    again = world.anon.post(
+        url, json={"records": [record, comment, other]}, headers=bearer(world.agent_token)
+    )
+    assert again.json() == {"created": 0, "unchanged": 3, "problems": []}
 
 
 def test_tags_go_with_their_run(world: World):
@@ -473,3 +487,56 @@ def test_tags_go_with_their_run(world: World):
         assert "gone-soon" not in items
     finally:
         assert world.pam.post(f"/api/runs/{world.run}/restore").status_code == 200
+
+
+def test_deleting_people_and_agents_who_tagged_the_same_target(world: World):
+    """Their tags stay, without an author; deleting the second of them must not collide with the first."""
+    people = {login: TestClient(world.app) for login in ("del-a", "del-b")}
+    try:
+        for login, client in people.items():
+            dev_login(client, login, "viewer")
+            add(client, "run", world.run, "same")
+        tokens = []
+        for handle in ("del-x", "del-y"):
+            made = world.uli.post(
+                "/api/projects/default/agents", json={"handle": handle, "runner": "external"}
+            )
+            assert made.status_code == 201, made.text
+            tokens.append(made.json()["token"])
+        for token in tokens:
+            ok(call(world.app, token, "tag", target={"type": "run", "id": world.run}, tags=["same"]))
+    finally:
+        for client in people.values():
+            client.close()
+    with Session(world.engine) as db:
+        db.execute(delete(Agent).where(Agent.handle.in_(["del-x", "del-y"])))
+        db.commit()
+        db.execute(delete(User).where(User.login.in_(["del-a", "del-b"])))
+        db.commit()
+        rows = db.execute(select(Tag.author_id, Tag.author_agent_id).where(Tag.tag == "same")).all()
+    assert rows == [(None, None)] * 4
+    listed = world.vera.get("/api/tags", params={"target_type": "run", "target_id": world.run}).json()[
+        "items"
+    ]
+    assert [(t["author"], t["agent"]) for t in listed] == [(None, None)] * 4
+    # and anyone may tag it again
+    assert add(world.vera, "run", world.run, "same")["author"]["login"] == "vera"
+
+
+def test_an_import_racing_an_identical_one_counts_it_unchanged(world: World, monkeypatch: pytest.MonkeyPatch):
+    """Two imports of the same records at once: the one whose insert comes second keeps the first's rows."""
+    real_store = annotations._store
+
+    def raced(db, caller, run, samples, record, agent):
+        with Session(world.engine) as other:  # the other import commits the record first
+            other.add(AnnotationImport(run_id=run.id, external_id=record.id))
+            other.commit()
+        return real_store(db, caller, run, samples, record, agent)
+
+    monkeypatch.setattr(annotations, "_store", raced)
+    record = {"id": "race-1", "kind": "tag", "target": {"type": "run"}, "tags": ["raced"], "author": "l2"}
+    url = f"/api/runs/{world.run}/annotations"
+    response = world.anon.post(url, json={"records": [record]}, headers=bearer(world.agent_token))
+    assert response.status_code == 200, response.text
+    assert response.json() == {"created": 0, "unchanged": 1, "problems": []}
+    assert world.uli.get("/api/tags", params={"run": world.run}).json()["items"] == []  # rolled back

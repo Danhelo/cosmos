@@ -3362,8 +3362,10 @@ find things; nothing in specs 11 or 12 counts them.
 
 - `tags(id, project_id → projects on delete cascade, run_id → runs on delete cascade, target_type
   comment_target, target_id, tag, author_id → users on delete set null, author_agent_id → agents on delete set
-  null, via null, created_at)`, unique `(target_type, target_id, tag, author_id, author_agent_id)` nulls not
-  distinct, indexes `(project_id, tag)` and `(run_id)`, checks `target_type::text <> 'range'` and at most one
+  null, via null, created_at)`, unique indexes `uq_tags_person (target_type, target_id, tag, author_id) WHERE
+  author_id IS NOT NULL` and `uq_tags_agent (target_type, target_id, tag, author_agent_id) WHERE
+  author_agent_id IS NOT NULL` (a tag whose author was deleted is never in the way, so deleting a user or an
+  agent cannot fail), indexes `(project_id, tag)` and `(run_id)`, checks `target_type::text <> 'range'` and at most one
   of the two authors. `target_id` follows comments' encoding (a run slug, `<sample id>`, `<sample id>:<branch
   key>`, `<sample id>:<branch key>:<seq>`). The vocabulary stays `project_tags`, shared with highlights.
 - `annotation_imports(run_id → runs on delete cascade, external_id, comment_id → comments null, tag_id → tags
@@ -3416,11 +3418,14 @@ side, spec 13 open question 1):
   by `seq` (checked unless the sample is compacted). Not found, or several samples: a problem naming why.
 - Each record is checked on its own: a malformed one, an unknown target, a tag that is not one, a tag record
   without tags or a comment whose body holds a secret (the pattern named, never the match) is a problem; the
-  rest are stored. A record whose `(run, id)` was imported before is `unchanged`, whatever it says now; a
+  rest are stored. A record whose `(run, id)` was imported before is `unchanged`, whatever it says now (also
+  when two imports of it run at once: the one whose insert conflicts counts it unchanged); a
   problem record is not remembered, so a fixed one imports later.
-- Authors: `l2` is the importing agent token's agent; a GitHub login that can open the project is that member;
-  anyone else, or `l2` from a person's import, is the importer (the agent, for an agent token), with the
+- Authors: `l2` is the importing agent token's agent; a GitHub login is that member only when it is the
+  importer's own (a person's import; an agent token has no login of its own). Any other login (a member or
+  not), and `l2` from a person's import, is kept as the importer's (the agent, for an agent token), with the
   original author named: a comment's text ends with `— <author>`, a tag's `via` is `annotations from <author>`.
+  Nobody can post in another member's name through an import.
   Otherwise `via` is `annotations`. Times are the record's `at` (now without one).
 - An imported comment keeps `mentions: []`: it wakes no agent and notifies nobody.
 

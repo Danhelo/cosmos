@@ -14,10 +14,13 @@ L2 keeps its comments and tags next to its logs (`annotations.jsonl`, L2 spec §
   and `epoch`; then the branch by its key and the message by its `seq`. A record whose target is not found
   (or matches several samples) is reported back with the reason, and the rest are kept.
 - `id` is the record's own id: a record imported into the run before (`annotation_imports`) is unchanged,
-  whatever it says now.
-- `author`: `l2` is the agent the importing agent token belongs to; a GitHub login is that member of the
-  project; anyone else (or `l2` sent by a person) is kept as by the importer, with the original author named
-  (a comment's text ends with "— <author>", a tag's `via` says "annotations from <author>").
+  whatever it says now, also when two imports of it run at the same time (the second one's insert conflicts
+  and counts it unchanged).
+- `author`: `l2` is the agent the importing agent token belongs to; a GitHub login is its member only when it
+  is the importer's own (a person importing their own records); anyone else (another member, a stranger, or
+  `l2` sent by a person) is kept as by the importer, with the original author named (a comment's text ends with
+  "— <author>", a tag's `via` says "annotations from <author>"). Nobody posts in another member's name through
+  an import, and an agent token never posts as a person.
 - Comment bodies are secret-scanned like every comment: a hit is reported, never stored. An imported comment
   keeps its record's time and wakes or notifies no one (it is history, not a new message).
 """
@@ -30,13 +33,13 @@ from typing import Any, Literal
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from cosmos import tags as tag_service
 from cosmos.api.comments import comment_text
 from cosmos.config import Settings
 from cosmos.models import Agent, AnnotationImport, Branch, Comment, Message, Run, Sample, User
-from cosmos.notifications import can_open
 from cosmos.projects import Caller
 
 MAX_RECORDS = 5000
@@ -162,7 +165,6 @@ def import_records(
         raise HTTPException(422, f"at most {MAX_RECORDS} records at once")
     samples = list(db.scalars(select(Sample).where(Sample.run_id == run.id)))
     done = set(db.scalars(select(AnnotationImport.external_id).where(AnnotationImport.run_id == run.id)))
-    people: dict[str, User | None] = {}
     created, unchanged, problems = 0, 0, []
     for raw in records:
         try:
@@ -177,7 +179,7 @@ def import_records(
             continue
         try:
             with db.begin_nested():
-                comment_id, tag_id = _store(db, settings, caller, run, samples, record, agent, people)
+                comment_id, tag_id = _store(db, caller, run, samples, record, agent)
                 db.add(
                     AnnotationImport(
                         run_id=run.id, external_id=record.id, comment_id=comment_id, tag_id=tag_id
@@ -189,43 +191,35 @@ def import_records(
         except HTTPException as exc:
             problems.append({"id": record.id, "reason": str(exc.detail)})
             continue
+        except IntegrityError:
+            # the same record (or its tag) was stored meanwhile by an import running at the same time: its
+            # savepoint is rolled back and the record is as the other import left it
+            unchanged += 1
+            done.add(record.id)
+            continue
         done.add(record.id)
         created += 1
     db.commit()
     return {"created": created, "unchanged": unchanged, "problems": problems}
 
 
-def _author(
-    db: Session,
-    settings: Settings,
-    run: Run,
-    record: Record,
-    agent: Agent | None,
-    people: dict[str, User | None],
-) -> tuple[User | None, Agent | None]:
-    """Who the record is by: (person, None), (None, agent), or (None, None) for "the importer"."""
-    name = record.author.strip().lstrip("@")
-    if name.lower() == L2_AUTHOR:
+def _author(caller: Caller, record: Record, agent: Agent | None) -> tuple[User | None, Agent | None]:
+    """Who the record is by: (person, None), (None, agent), or (None, None) for "the importer, naming the
+    author". `l2` is the importing token's agent; a login is the importer only when it is the importer's own
+    (a person's import), so nobody posts in another member's name through an import."""
+    name = record.author.strip().lstrip("@").lower()
+    if name == L2_AUTHOR:
         return None, agent
-    key = name.lower()
-    if key not in people:
-        user = db.scalar(select(User).where(func.lower(User.login) == key))
-        people[key] = user if user is not None and can_open(db, settings, user, run.project_id) else None
-    return people[key], None
+    if agent is None and caller.user is not None and name == caller.user.login.lower():
+        return caller.user, None
+    return None, None
 
 
 def _store(
-    db: Session,
-    settings: Settings,
-    caller: Caller,
-    run: Run,
-    samples: list[Sample],
-    record: Record,
-    agent: Agent | None,
-    people: dict[str, User | None],
+    db: Session, caller: Caller, run: Run, samples: list[Sample], record: Record, agent: Agent | None
 ) -> tuple[int | None, int | None]:
     target_type, target_id = resolve(db, run, samples, record.target)
-    person, by_agent = _author(db, settings, run, record, agent, people)
+    person, by_agent = _author(caller, record, agent)
     named = person is None and by_agent is None  # kept as the importer's, naming who wrote it
     if named:
         by_agent = agent  # an agent token imports as its agent
