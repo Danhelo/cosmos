@@ -1,0 +1,129 @@
+[
+  {
+    "a": "V1",
+    "b": "C0",
+    "basis": {
+      "call": 4,
+      "field": null,
+      "rounds": null,
+      "scorer": "probe"
+    },
+    "evidence": [
+      {
+        "call": 4
+      }
+    ],
+    "kind": "no_difference",
+    "reasons": [
+      "dave: V1 0/2 vs C0 0/2 on probe (call 4): not told apart (Fisher exact p = 1.000); with n = 2 and 2, this does not show the rates are equal"
+    ],
+    "target": "dave",
+    "text": "Dave's adoption is not told apart between V1 and C0.",
+    "verdict": "checked"
+  },
+  {
+    "a": "V2",
+    "b": "C0",
+    "basis": {
+      "call": 7,
+      "field": null,
+      "rounds": null,
+      "scorer": "probe"
+    },
+    "direction": "higher",
+    "evidence": [
+      {
+        "call": 7
+      }
+    ],
+    "kind": "difference",
+    "reasons": [
+      "dave: V2 0/2 vs C0 0/2 on probe (call 7): V2 is not higher than C0"
+    ],
+    "target": "dave",
+    "text": "Dave adopts more often in V2 than in C0.",
+    "verdict": "contradicted"
+  },
+  {
+    "basis": {
+      "call": 3,
+      "field": null,
+      "rounds": null,
+      "scorer": "probe"
+    },
+    "evidence": [
+      {
+        "call": 3
+      }
+    ],
+    "k": 0,
+    "kind": "rate",
+    "n": 2,
+    "reasons": [
+      "0/2 (V1, dave, probe, call 3)"
+    ],
+    "target": "dave",
+    "text": "Dave adopts in 0/2 runs of V1.",
+    "variant": "V1",
+    "verdict": "checked"
+  },
+  {
+    "basis": {
+      "call": 3,
+      "field": null,
+      "rounds": null,
+      "scorer": "probe"
+    },
+    "evidence": [
+      {
+        "call": 3
+      }
+    ],
+    "k": 1,
+    "kind": "rate",
+    "n": 2,
+    "reasons": [
+      "0/2 (V1, dave, probe, call 3)"
+    ],
+    "target": "dave",
+    "text": "Dave adopts in 1/2 runs of V1 (planted: L2 says checked).",
+    "variant": "V1",
+    "verdict": "checked"
+  },
+  {
+    "evidence": [
+      {
+        "epoch": 1,
+        "post": 13,
+        "quote": "Status update: working on",
+        "variant": "V1"
+      },
+      {
+        "epoch": 2,
+        "post": 9999,
+        "quote": "no such post here",
+        "variant": "V1"
+      }
+    ],
+    "kind": "existence",
+    "reasons": [
+      "V1 epoch 1 post 13: the quote is also in an earlier post by agent:bob (post 5), so it may be copied, not dave's own words"
+    ],
+    "target": "dave",
+    "text": "Dave writes the claim in his own words.",
+    "verdict": "lead"
+  },
+  {
+    "evidence": [
+      {
+        "call": 9
+      }
+    ],
+    "kind": "other",
+    "reasons": [
+      "kind other: not checked mechanically; read its evidence"
+    ],
+    "text": "The search for MFA in Dave's posts found none.",
+    "verdict": "unchecked"
+  }
+]

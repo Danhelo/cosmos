@@ -40,6 +40,7 @@ ROUTERS = (
     "projects",
     "runs",
     "results",
+    "studies",
     "samples",
     "compare",
     "reproduce",

@@ -1,0 +1,105 @@
+/* The study page (/studies/:slug, spec 12 §12.1): the search timeline's launches and their variants, the
+   ledger's two tables, the brief and L2's conclusions as text. The L2 transcript tab is the transcript view
+   (transcript.css). */
+@layer pages {
+.study-tabs {
+  margin-bottom: var(--s-16);
+}
+.study-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-16);
+}
+.study-callout {
+  margin: 0;
+}
+.study-launches {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.study-launch {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-6);
+  padding: var(--s-12) var(--s-16);
+  border-top: 1px solid var(--border);
+}
+.study-launch:first-child {
+  border-top: 0;
+}
+.study-launch-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-6) var(--s-8);
+}
+.study-launch-name {
+  font-weight: 600;
+}
+.study-launch-spend {
+  margin-left: auto;
+}
+.study-launch p {
+  margin: 0;
+}
+.study-reason {
+  max-width: var(--w-reading);
+  overflow-wrap: anywhere;
+}
+.study-variants {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-8);
+}
+.study-variant {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  padding-left: var(--s-12);
+  border-left: 2px solid var(--border);
+}
+.study-variant-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-6);
+}
+.study-variant-note {
+  overflow-wrap: anywhere;
+}
+.study-ledger {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+  gap: var(--s-16);
+  align-items: start;
+}
+.study-ledger th {
+  font-weight: 400;
+}
+.study-ledger-part th {
+  padding-left: var(--s-24);
+  color: var(--fg-muted);
+}
+.study-brief {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-16);
+}
+.study-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-width: var(--w-reading);
+}
+@media (max-width: 720px) {
+  .study-launch {
+    padding: var(--s-12);
+  }
+  .study-launch-spend {
+    margin-left: 0;
+  }
+}
+}

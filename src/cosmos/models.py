@@ -336,11 +336,38 @@ class Run(Base):
     run_id, run_attempt, actor, event, ref, head_sha, pr}` (`cosmos.github_app.oidc`); `{}` before 0007."""
     factors: Mapped[list[Any]] = mapped_column(server_default=text("'[]'::jsonb"))
     """The factors the run's variants vary: [{key, label, values: [{value, label}], source}] (spec 11)."""
+    study_id: Mapped[int | None] = mapped_column(ForeignKey("studies.id", ondelete="SET NULL"), index=True)
+    """The L2 study the run's manifest names (`manifest.study`), set when the run is loaded (spec 12)."""
+    study_experiment: Mapped[str | None] = mapped_column(Text)
+    """`exp-<n>` for an experiment run of a study."""
+    study_role: Mapped[str | None] = mapped_column(Text)
+    """`experiment` or `audit` (the run holding L2's own log and `study/*.json`)."""
 
     project: Mapped[Project] = relationship()
     commit: Mapped[Commit | None] = relationship()
     uploader: Mapped[User | None] = relationship()
     files: Mapped[list[RunFile]] = relationship(back_populates="run", order_by="RunFile.path")
+    study: Mapped[Study | None] = relationship()
+
+
+class Study(Base):
+    """One L2 audit (spec 12 §12.1): its experiment runs and its audit run join it by `manifest.study.id`,
+    in any order, and the first to be loaded creates it."""
+
+    __tablename__ = "studies"
+    __table_args__ = (UniqueConstraint("project_id", "external_id"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    slug: Mapped[str] = mapped_column(Text, unique=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    external_id: Mapped[str] = mapped_column(Text)
+    """`manifest.study.id`: the audit's directory name and start time."""
+    name: Mapped[str] = mapped_column(Text, server_default="")
+    brief: Mapped[str | None] = mapped_column(Text)
+    """The brief's text, from the audit run's `study/brief.json`."""
+    created_at: Mapped[datetime] = _created()
+
+    project: Mapped[Project] = relationship()
 
 
 class Blob(Base):

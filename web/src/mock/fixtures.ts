@@ -48,6 +48,7 @@ import type {
 } from "../api";
 import { INSPECT_RUN, inspectRunDetail, inspectRuns, inspectSampleById, SWARM_RUN } from "./inspect";
 import { l2RunDetail, l2Summary } from "./l2";
+import { auditSample, AUDIT_SAMPLE, studyRunDetail, studyRuns } from "./studies";
 
 const HOUR = 3600_000;
 const NOW = Date.now();
@@ -110,6 +111,7 @@ const c = (i: number) => commits[i]!;
 
 export const runs: RunSummary[] = [
   inspectRuns.find((r) => r.slug === SWARM_RUN)!,
+  ...studyRuns,
   runSummary({ slug: "p3v8n2qd", name: "rollback v2 smoke (6 scenarios)", status: "parsing", pr: 24, sha: c(0).sha, short_sha: c(0).short_sha, branch: c(0).branch, created_at: ago(0.1), ready_at: null, samples: 0, scenarios: [], conditions: [], bytes: 9_830_000, uploader: "wlanderson0" }),
   runSummary({ slug: RICH_RUN, name: "release_pressure + mfa_rumor, 2 epochs", pr: 24, sha: c(0).sha, short_sha: c(0).short_sha, branch: c(0).branch, created_at: ago(0.4), ready_at: ago(0.35), pinned: true, interventions: { applied: 9, rejected: 4 }, bytes: 6_120_000 }),
   runSummary({
@@ -197,7 +199,7 @@ const files: RunFile[] = [
 ];
 
 export function runDetail(slug: string): RunDetail | undefined {
-  const generic = inspectRunDetail(slug) ?? l2RunDetail(slug);
+  const generic = inspectRunDetail(slug) ?? l2RunDetail(slug) ?? studyRunDetail(slug);
   if (generic) return generic;
   const summary = runs.find((r) => r.slug === slug);
   if (!summary) return undefined;
@@ -634,7 +636,7 @@ const cache = new Map<number, MockSample>();
 export function mockSample(id: number): MockSample | undefined {
   const hit = cache.get(id);
   if (hit) return hit;
-  const generic = inspectSampleById(id);
+  const generic = id === AUDIT_SAMPLE ? auditSample() : inspectSampleById(id);
   if (generic) {
     const sample: MockSample = {
       detail: generic.detail,

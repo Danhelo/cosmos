@@ -3,7 +3,8 @@
 Uses the four fixtures in the server's first project, uploading any that is not there yet the way
 `cosmos upload` would (see docs/verification.md): `tests/fixtures/mockrun` on PR 22 (sha 20c9798),
 `tests/fixtures/rollback` on PR 21, the Inspect eval set `tests/fixtures/inspect` and the single swarm log in
-`tests/fixtures/swarm`.
+`tests/fixtures/swarm`; for the studies checks also the L2 audit `tests/fixtures/l2-audit` (its audit run and
+two experiment runs).
 
     uv run python scripts/smoke_stack.py --url http://localhost:8000
 
@@ -37,8 +38,10 @@ import json
 import os
 import re
 import secrets
+import shutil
 import struct
 import sys
+import tempfile
 import time
 import zipfile
 import zlib
@@ -57,8 +60,27 @@ FIXTURES = Path(__file__).resolve().parent.parent / "tests" / "fixtures"
 RUN_SUMMARY = {
     "slug", "project", "name", "status", "pr", "sha", "short_sha", "branch", "uploader", "created_at",
     "ready_at", "pinned", "scenarios", "conditions", "samples", "interventions", "bytes", "url", "adapters",
-    "layout", "health", "source", "warning_count", "stalled",
+    "layout", "health", "source", "warning_count", "stalled", "study",
 }  # fmt: skip
+RUN_STUDY = {"slug", "name", "role", "experiment"}
+STUDY_SUMMARY = {
+    "slug", "project", "name", "created_at", "experiment_count", "audit", "spent_usd", "budget_usd", "claim_count",
+}  # fmt: skip
+STUDY_DETAIL = STUDY_SUMMARY | {
+    "brief", "audit_sample", "experiments", "ledger", "conclusions", "review", "checks_tried", "warnings",
+}  # fmt: skip
+STUDY_LAUNCH = {
+    "seq",
+    "call_id",
+    "experiment",
+    "status",
+    "run",
+    "spend",
+    "reason",
+    "launch_reason",
+    "variants",
+}
+STUDY_VARIANT = {"id", "status", "rationale", "problems", "warnings", "epochs_done", "scenario"}
 RUN_DETAIL = RUN_SUMMARY | {
     "manifest", "files", "samples", "error", "warnings", "findings", "deleted_at", "reindex_error", "measures",
 }  # fmt: skip
@@ -1873,6 +1895,9 @@ def main() -> int:
     # --- Inspect ingest (v2) ----------------------------------------------------------------
     check_inspect_ingest(smoke, admin, viewer, roll)
 
+    # --- L2 studies (spec 12 §12.1) ---------------------------------------------------------
+    check_studies(smoke, admin, viewer, bearer, first)
+
     # --- run health (v2) --------------------------------------------------------------------
     check_health(smoke, admin, viewer, bearer, first, mock, roll)
     # --- feedback (v2) ---------------------------------------------------------------------
@@ -3240,6 +3265,73 @@ def check_feedback(smoke: Smoke, admin: httpx.Client, viewer: httpx.Client, firs
     smoke.check(codes[:10] == [201] * 10 and codes[10] == 429, "10 reports an hour, then 429", codes)
     r = hurried.post("/api/feedback", json={"kind": "idea", "body": "one more"})
     smoke.check(r.status_code == 429 and int(r.headers.get("retry-after", "0")) > 0, "429 has Retry-After")
+
+
+def check_studies(
+    smoke: Smoke, admin: httpx.Client, viewer: httpx.Client, uploader: httpx.Client, first: str
+) -> None:
+    """The l2-audit fixture's three runs make one study (docs/SPEC.md "v2: L2 studies")."""
+    audit = FIXTURES / "l2-audit"
+    names = {
+        part: json.loads((audit / part / "manifest.json").read_text())["name"]
+        for part in ("exp-1", "exp-2", "audit")
+    }
+    # exp-2 was shared before the audit run: only the audit run's study.runs names it, by the slug it got
+    ensure_fixture(smoke, admin, uploader, {"q": names["exp-2"]}, audit / "exp-2", {}, first)
+    exp2 = admin.get("/api/runs", params={"q": names["exp-2"], "project": first, "status": "ready"}).json()[
+        "items"
+    ]
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = Path(tmp) / "audit"
+        shutil.copytree(audit / "audit", folder)
+        manifest = json.loads((folder / "manifest.json").read_text())
+        manifest["study"]["runs"] = {"exp-2": exp2[-1]["slug"]}
+        (folder / "manifest.json").write_text(json.dumps(manifest))
+        ensure_fixture(smoke, admin, uploader, {"q": names["audit"]}, folder, {}, first)
+    ensure_fixture(smoke, admin, uploader, {"q": names["exp-1"]}, audit / "exp-1", {}, first)
+    items = admin.get(f"/api/projects/{first}/studies").json()["items"]
+    smoke.shapes(items, STUDY_SUMMARY, "StudySummary")
+    study = next((s for s in items if s["name"] == "mfa-fixture-audit"), None)
+    if not smoke.check(study is not None, "the l2-audit fixture makes a study", [s["name"] for s in items]):
+        return
+    smoke.check(
+        study["experiment_count"] == 2 and study["audit"] is not None, "the study has its 3 runs", study
+    )
+    smoke.check(
+        study["claim_count"] == 6 and study["budget_usd"] == 1.0, "the study reads claims and ledger", study
+    )
+    detail = viewer.get(f"/api/studies/{study['slug']}").json()
+    smoke.shape(detail, STUDY_DETAIL, "StudyDetail")
+    smoke.shapes(detail["experiments"], STUDY_LAUNCH, "StudyDetail.experiments")
+    smoke.shapes([v for e in detail["experiments"] for v in e["variants"]], STUDY_VARIANT, "StudyVariant")
+    smoke.check(
+        [(e["experiment"], e["status"]) for e in detail["experiments"]]
+        == [("exp-1", "ran"), (None, "rejected"), ("exp-2", "ran")],
+        "the search timeline lists the launches in order",
+        [(e["experiment"], e["status"]) for e in detail["experiments"]],
+    )
+    smoke.check(
+        all(e["run"] for e in detail["experiments"] if e["experiment"]), "each experiment links its run"
+    )
+    smoke.check(
+        detail["warnings"] == {} and detail["audit_sample"] is not None, "the study has no warnings", detail
+    )
+    blind = viewer.get(f"/api/studies/{study['slug']}", params={"blind": 1}).json()
+    smoke.check(
+        "conclusions" not in blind
+        and "review" not in blind
+        and blind["experiments"] == detail["experiments"],
+        "?blind=1 leaves out conclusions and review",
+    )
+    for launch in detail["experiments"]:
+        if launch["run"]:
+            run = admin.get(f"/api/runs/{launch['run']['slug']}").json()
+            smoke.shape(run["study"] or {}, RUN_STUDY, "RunSummary.study")
+            smoke.check(
+                run["study"]["slug"] == study["slug"], f"{launch['experiment']} names its study", run["study"]
+            )
+    smoke.status(viewer.get("/api/studies/nosuchstudy"), 404, "unknown study is a 404")
+    smoke.status(viewer.get("/api/projects/no-such-project/studies"), 404, "studies of an unknown project")
 
 
 def check_inspect_ingest(smoke: Smoke, admin: httpx.Client, viewer: httpx.Client, roll: dict) -> None:

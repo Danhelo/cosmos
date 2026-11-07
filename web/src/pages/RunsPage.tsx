@@ -16,6 +16,7 @@ import { activeCount, normalizePr, toggleValue } from "../lib/filters";
 import { plural, timeAgo, truncate } from "../lib/format";
 import { GUIDE_PATH } from "../lib/guide";
 import { LEVELS, levelCountsText } from "../lib/health";
+import { groupByStudy, studyRole, type RunGroup } from "../lib/studies";
 import { hasRole, projectPath } from "../lib/projects";
 import { breakable } from "../lib/wrap";
 
@@ -120,6 +121,7 @@ function RunRow({ run }: { run: RunSummary }) {
               ) : null}
             </div>
             <div className="run-sub small muted">
+              {run.study ? <span>{studyRole(run.study)} · </span> : null}
               {sub ? <span>{sub} · </span> : null}
               <span className="mono">{run.slug}</span>
             </div>
@@ -148,6 +150,29 @@ function RunRow({ run }: { run: RunSummary }) {
         </span>
       </td>
     </tr>
+  );
+}
+
+/** A study's runs on this page, together under a row naming the study (spec 12 §12.1). */
+function StudyGroup({ group }: { group: RunGroup }) {
+  const study = group.study!;
+  return (
+    <>
+      <tr className="runs-study-row">
+        <th scope="rowgroup" colSpan={6}>
+          <span className="runs-study-head">
+            <Badge variant="outline" size="sm">
+              L2 study
+            </Badge>
+            <Link to={`/studies/${encodeURIComponent(study.slug)}`}>{breakable(study.name)}</Link>
+            <span className="muted small">{plural(group.runs.length, "run")} on this page</span>
+          </span>
+        </th>
+      </tr>
+      {group.runs.map((run) => (
+        <RunRow key={run.slug} run={run} />
+      ))}
+    </>
   );
 }
 
@@ -371,9 +396,13 @@ export function RunsPage() {
                       </tr>
                     </thead>
                     <tbody>
-                      {items.map((run) => (
-                        <RunRow key={run.slug} run={run} />
-                      ))}
+                      {groupByStudy(items).map((group) =>
+                        group.study ? (
+                          <StudyGroup key={`study-${group.study.slug}`} group={group} />
+                        ) : (
+                          <RunRow key={group.runs[0]!.slug} run={group.runs[0]!} />
+                        ),
+                      )}
                     </tbody>
                   </table>
                 </div>

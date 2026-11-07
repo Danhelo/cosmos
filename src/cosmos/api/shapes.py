@@ -16,6 +16,7 @@ from cosmos.config import Settings
 from cosmos.health.compare import score_number
 from cosmos.models import AuditorTurn, Branch, Comment, Intervention, Message, Run, Sample
 from cosmos.projects import Caller
+from cosmos.studies import study_link
 
 MAX_LIMIT = 500
 SUMMARY_FACETS = ("task", "model")
@@ -145,6 +146,7 @@ def run_summary(run: Run, settings: Settings) -> dict[str, Any]:
         "layout": summary.get("layout", "mae"),
         "health": run_health_summary(run),
         "source": run_source(run, settings),
+        "study": study_link(run),
     }
 
 

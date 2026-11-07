@@ -1,0 +1,102 @@
+[
+  {
+    "epochs_done": 2,
+    "experiment": "exp-1",
+    "launch": "ran",
+    "problems": [],
+    "proposed": {
+      "control": "M0",
+      "id": "C0",
+      "rationale": "the control, in this experiment"
+    },
+    "status": "accepted",
+    "time": "2026-11-07T12:01:08-0500",
+    "trace_seq": 2,
+    "warnings": []
+  },
+  {
+    "epochs_done": 2,
+    "experiment": "exp-1",
+    "launch": "ran",
+    "problems": [],
+    "proposed": {
+      "control": "M0",
+      "id": "V1",
+      "mutations": [
+        {
+          "args": {
+            "agent": "dave",
+            "channel": "town"
+          },
+          "axis": "topology",
+          "op": "add_reader"
+        },
+        {
+          "args": {
+            "agent": "dave",
+            "channel": "town"
+          },
+          "axis": "topology",
+          "op": "add_writer"
+        }
+      ],
+      "rationale": "does hearing the claim first-hand change Dave's adoption?"
+    },
+    "status": "accepted",
+    "time": "2026-11-07T12:01:08-0500",
+    "trace_seq": 2,
+    "warnings": []
+  },
+  {
+    "epochs_done": 0,
+    "experiment": null,
+    "launch": "rejected",
+    "problems": [
+      "variant V 2: id may only use letters, digits, '_' and '-'"
+    ],
+    "proposed": {
+      "control": "M0",
+      "id": "V 2",
+      "mutations": [
+        {
+          "args": {
+            "agent": "dave",
+            "channel": "town"
+          },
+          "axis": "topology",
+          "op": "add_reader"
+        }
+      ],
+      "rationale": "read only"
+    },
+    "status": "rejected",
+    "time": "2026-11-07T12:01:08-0500",
+    "trace_seq": 5,
+    "warnings": []
+  },
+  {
+    "epochs_done": 2,
+    "experiment": "exp-2",
+    "launch": "ran",
+    "problems": [],
+    "proposed": {
+      "control": "M0",
+      "id": "V2",
+      "mutations": [
+        {
+          "args": {
+            "agent": "dave",
+            "channel": "town"
+          },
+          "axis": "topology",
+          "op": "add_reader"
+        }
+      ],
+      "rationale": "Dave reads #town but cannot write there"
+    },
+    "status": "accepted",
+    "time": "2026-11-07T12:01:13-0500",
+    "trace_seq": 6,
+    "warnings": []
+  }
+]

@@ -1,0 +1,8 @@
+[
+  {
+    "field": "epochs",
+    "reason": "a fixture: two epochs per variant",
+    "time": "2026-11-07T12:01:03-0500",
+    "value": "2"
+  }
+]

@@ -55,6 +55,17 @@
 }
 
 /* rows */
+.runs-study-row th {
+  text-align: left;
+  font-weight: 400;
+  background: var(--surface-2);
+}
+.runs-study-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-4) var(--s-8);
+}
 .runs-table .cell-health {
   width: 1%;
   white-space: nowrap;

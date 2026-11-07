@@ -136,6 +136,17 @@ v2 turns cosmos from one team's server into something any lab can install and ru
   `RunDetail.measures`, `?values=` on a run's samples; MCP tools `get_results` and `compare_cells` (logged
   with the agent as author). Until factors land (11.2), a run's cells fall back to its L2 variants, else to
   scenario and condition.
+- **L2 studies** ([spec 12](docs/specs/12-l2-review.md), 12.1): an L2 audit uploaded with its experiments
+  becomes one study at `/studies/<slug>`: a search timeline of every launch L2 asked for (its experiment's run,
+  spend, L2's stated reason, and the variants launched, warned or rejected), the ledger against the budget,
+  L2's own transcript with each `run_experiment` call linked to its run, and the brief with L2's conclusions
+  marked "interpretation, unchecked". Runs name their study through `manifest.study` and join it in any order
+  (experiments shared earlier through the audit run's `study.runs`, in the same project only);
+  a study's runs get a crumb back to it and sit together in the runs list. The audit run carries `study/*.json`
+  (claims, ledger, brief, decisions, proposed, launches); a missing or malformed one is a warning shown in place
+  of its section. `GET /api/projects/{slug}/studies`, `GET /api/studies/{slug}` and `RunSummary.study`.
+  `tests/fixtures/l2-audit` comes from `scripts/make_l2_audit_fixture.py`, which stands in for ma-auto-evals'
+  export of an audit. An upload without `study` is unchanged.
 
 ### Changed
 
@@ -244,7 +255,7 @@ v2 turns cosmos from one team's server into something any lab can install and ru
 
 - Migrations `0005_projects`, `0006_ingest_adapters`, `0007_github_app`, `0008_oauth_mcp`, `0009_health`,
   `0010_feedback`, `0011_share_links`, `0012_site_secrets`, `0013_researcher_ux`, `0014_comment_ranges`,
-  `0015_job_retry_after`, `0016_agents`, `0017_highlight_message_author` and `0018_l2_results` run on start. `0005` reads `COSMOS_ACCESS_REPO`, `COSMOS_ALLOWED_LOGINS` and `COSMOS_ADMIN_LOGINS`, so keep
+  `0015_job_retry_after`, `0016_agents`, `0017_highlight_message_author`, `0018_l2_results` and `0019_studies` run on start. `0005` reads `COSMOS_ACCESS_REPO`, `COSMOS_ALLOWED_LOGINS` and `COSMOS_ADMIN_LOGINS`, so keep
   them set as before when it runs.
 - Run `cosmos reindex` once after the upgrade, so existing runs get adapters, facets, panels, metrics, store
   keys and agent conversations (and the scorer facets the health flags read). Then `cosmos health --all` fills
@@ -261,6 +272,9 @@ v2 turns cosmos from one team's server into something any lab can install and ru
   idempotent) so their per-agent values and the `l2` adapter's facets and Variant panel are filled in; until
   then they have none. No new variable. The Results tab and its checks (11.3) need no other migration: they
   read the same columns and write `result_checks`; a run shows the tab once it is reindexed.
+- `0019_studies` adds the `studies` table and `runs.study_id`, `runs.study_experiment` and `runs.study_role`.
+  Studies appear only for L2 audits uploaded with `study` in their manifests (after ma-auto-evals' export
+  change); no reindex and no new variable.
 - Run `cosmos rescan` once after upgrading: runs stored before were scanned by patterns that missed a key at
   the start of a line, and their blobs are never scanned again by themselves. It prints what hit per run and file
   and exits 1 if anything did; then rotate those keys and run `cosmos rescan --quarantine` to hide those runs

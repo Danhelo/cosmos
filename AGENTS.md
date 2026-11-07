@@ -22,6 +22,8 @@ src/cosmos/
   ingest/parse.py    pure parser: .eval logs and results JSON -> dataclasses (no DB, no network)
   ingest/adapters/   one module per framework: orbit, orbit_audit, inspect_swarm, agents
   ingest/load.py     writes the parser's output into Postgres for one run
+  ingest/study.py    pure: an L2 study's manifest entry and the audit run's study/*.json
+  studies.py         L2 studies: runs join the study their manifest names; what the study page shows
   reproduce.py       pure: the commands that run a run or a sample again, from its manifest or eval specs
   results.py         pure: a run's results by target (measures, factors, count rules, cells; spec 11)
   stats.py           pure: Fisher's exact test, Holm, the smallest detectable count (standard library only)
@@ -47,6 +49,7 @@ action/              the upload action (`uses: Danhelo/cosmos/action@v2`): actio
 deploy/              Dockerfile, entrypoint.sh, docker-compose*.yml, Caddyfile, .env.example, backup.sh,
                      github-app-manifest.json
 scripts/             make_fixtures.py, make_inspect_fixtures.py, make_swarm_log.py, make_l2_fixtures.py,
+                     make_l2_audit_fixture.py,
                      make_web_fixtures.py, compat_check.py, smoke_stack.py (API smoke test), mcp_oauth_check.py (an MCP client's
                      OAuth flow), browser_check.cjs (Playwright check; browser_checks/ holds its kit, shell,
                      reading and contrast modules), github_app_check.py (the GitHub App
@@ -54,7 +57,7 @@ scripts/             make_fixtures.py, make_inspect_fixtures.py, make_swarm_log.
                      agent_bridge_check.py (`cosmos agent run` against a running stack)
 tests/               pytest; conftest.py documents the shared fixtures; support/ holds fake agents for the
                      bridge tests (an --exec script, an ACP agent)
-tests/fixtures/      mockrun, rollback, schedule and l2 run folders, inspect (an Inspect eval set) and swarm (one log)
+tests/fixtures/      mockrun, rollback, schedule and l2 run folders, l2-audit (a study: three runs), inspect (an Inspect eval set) and swarm (one log)
 docs/                design, SPEC, ui (tokens, kit, style checks), self-hosting, deploy-helos, ci-upload,
                      verification; specs/ holds the v2 feature specs
 .github/workflows/   ci.yml, release.yml (image to GHCR, package to PyPI, major tag), upload.yml (reusable
@@ -204,6 +207,13 @@ SPEC.md, as the rule for chat message revisions does.
   [`scripts/make_l2_fixtures.py`](scripts/make_l2_fixtures.py) in an ma-auto-evals checkout of `main` at
   `fbfe17b` or later: `cd ../ma-auto-evals && uv run python ../cosmos/scripts/make_l2_fixtures.py
   ../cosmos/tests/fixtures/l2`. Its README names the commit.
+- `tests/fixtures/l2-audit`: a scripted L2 audit (ma-auto-evals' `milestone2.md` brief on the mock models)
+  with two experiments, laid out as spec 12 §12.1 "Upload" says: `audit/` (the audit run: L2's log and
+  `study/*.json`) and `exp-1/`, `exp-2/` (the experiment runs, whose manifests name the study), from
+  [`scripts/make_l2_audit_fixture.py`](scripts/make_l2_audit_fixture.py), which stands in for ma-auto-evals'
+  export of an audit, in an ma-auto-evals checkout at `fbfe17b`: `cd ../ma-auto-evals && uv run python
+  ../cosmos/scripts/make_l2_audit_fixture.py ../cosmos/tests/fixtures/l2-audit`. Its README names the commit
+  and how `claims.json` was edited for spec 12.2.
 
 To regenerate `rollback`, run the script in an ma-auto-evals checkout next to this one (it imports `orbit` and
 `orbit_audit`, so it needs that environment):
