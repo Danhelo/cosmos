@@ -32,7 +32,7 @@ src/cosmos/
     routers: auth.py, runs.py, samples.py, interventions.py, comments.py, uploads.py, tokens.py, admin.py, search.py;
              v2: projects.py, github.py, oauth.py, connect.py, setup.py, feedback.py, share_links.py, shared.py,
              compare.py, previews.py, reproduce.py, highlights.py, notifications.py, saved_searches.py,
-             agents.py
+             agents.py, results.py
     deps.py, shapes.py    # shared dependencies (caller, db, settings) and response shapes
   cli.py                  # Typer app `cosmos`: upload, import-drive, login, doctor, agent run (v2);
                           # server commands: serve, worker, migrate, reindex, health, rescan, create-admin,
@@ -1137,8 +1137,8 @@ Rules:
 ### Tools
 
 Each tool has a `title`, an `inputSchema`, an `outputSchema` and annotations: the read tools `readOnlyHint:
-true, openWorldHint: false`; `post_comment` and `add_highlight` `readOnlyHint: false, destructiveHint: false,
-idempotentHint: false`. Results are `structuredContent` plus the same JSON as text. Every item carries `url`, its cosmos page.
+true, openWorldHint: false`; `post_comment`, `add_highlight` and `compare_cells` (which logs a check, with the
+read scope) `readOnlyHint: false, destructiveHint: false, idempotentHint: false`. Results are `structuredContent` plus the same JSON as text. Every item carries `url`, its cosmos page.
 Lists take an opaque `cursor` and return `next_cursor` (null on the last page). A result stays under 25,000
 characters: long message bodies and tool output are cut (`truncated: true`) and lists shrink to fit (saying
 so). An error (unknown id, missing scope, bad argument) is a tool result with `isError: true`, not a protocol
@@ -1168,6 +1168,8 @@ seqs, PR numbers and offsets beyond that range in arguments ("invalid arguments"
 | `compare_runs` | `head, base?, cursor?` | `head` and `base` (run summaries with health; `base` null without a baseline), `auto`, `conclusion`, `rows` (scenario × condition with each metric's base, head, delta and `n`) with `rows_total` and `next_cursor` (later pages carry only the runs, the conclusion and the rest of the rows), `regressions` (≤50, first page) with `regressions_total`, `url`; both runs resolved through the caller's projects (another project's run is not found, or refused when the caller can open it), not ready is an error |
 | `post_comment` | `target_type` (`run`, `sample`, `branch`, `message` or `range`), `target_id, body≤8000` | the comment; needs `cosmos:comment`; secret-scanned (refused naming the pattern only); 30 an hour per OAuth grant, or per API token for a bearer API token |
 | `list_highlights` | `project?, run?, sample?, branch?, tag?, author?, scenario?, condition?, q?, confirmed?` (`true` (default), `false` or `any`), `limit≤100, cursor?` | `Highlight` items (spec 08, "v2: Researcher experience"), newest first, through `cosmos.highlights.list_highlights`; a run or sample outside the caller's projects is not found |
+| `get_results` | `run, measure?, rows?, cols?, targets?, count_as?` | spec 11's results: cells with k, n, incomplete and sample ids per target, the factors, measures and `url` ("v2: L2 results") |
+| `compare_cells` | `run, measure, a, b, target, rows?, cols?, count_as?` | Fisher's exact test between two cells: counts, `p`, `smallest_k_a`, `check_id`, `checks`; logged on the run as a lead, with the agent as author for an agent token ("v2: L2 results") |
 | `add_highlight` | `sample, branch, seq_from, seq_to?, quote?≤2000, tags?≤12, note?≤4000` | the `Highlight`; needs `cosmos:comment`; a proposal (`via` = the app's name, `MCP` for an API token; `confirmed: false`) until a person confirms it on the web; `cosmos.highlights.create_highlight` with the blob store, so a compacted sample is restored; secret-scanned like the API (422 naming the pattern); 60 an hour per user through MCP |
 
 Health: the tools read what spec 06 stores ("v2: Run health"; `cosmos.mcp.health`, `source: "stored"`):
@@ -3355,8 +3357,9 @@ documents the tokens, the kit, how to use them and the checks.
 ## v2: L2 results
 
 Built from [`specs/11-l2-studies.md`](specs/11-l2-studies.md), step 11.1: per-agent values, the `l2` adapter,
-the fixture and the migration with every column and table of spec 11. Factors (11.2) and the Results tab,
-statistics and checks (11.3) build on them; until then `runs.factors` is `[]` and `result_checks` is empty.
+the fixture and the migration with every column and table of spec 11; step 11.3: `cosmos.stats`, the results,
+compare, checks and holm endpoints, the Results tab, the checks log and the MCP tools `get_results` and
+`compare_cells`. Factors (11.2) fill `runs.factors`; until then the results fall back as "Results" says.
 
 ### Parse output
 
@@ -3411,6 +3414,94 @@ statistics and checks (11.3) build on them; until then `runs.factors` is `[]` an
   scenario sha256) and two tables, **Changes** (one line per mutation) and **Opening** (channel, message), all
   as text. Adapter badge `L2`; the runs list's framework filter lists it.
 
+### Results (`cosmos.results`, pure)
+
+- **Measures** (`RunDetail.measures`): `[{key, kind, scorers}]`, one per key of the samples' `agent_values`, by
+  key. `kind` is `bool` when every non-null value is a boolean, `number` when every one is a finite number, else
+  `text`. `scorers`: the key's first part when a sample has a score of that name (`post_judge`, `probe`), and for
+  an `outcome.*` field the scorers whose `metadata.agents.<agent>.outcome` is set (none when it comes from the
+  results rows only). The default measure is the first numeric `outcome.*` key, else `post_judge`, else the
+  first.
+- **Count as**: for numbers `>T`, `>=T`, `<T`, `<=T` or `=T` (default `>0`); for booleans `true` (default) or
+  `false`; for text an answer (default: the most common, ties by name). A rule that does not fit the kind is a
+  422.
+- **Factors**: `runs.factors`, each sample's value in `facets.factors[key]`. A run without them falls back to
+  one factor `variant` (values: the samples' `l2.variant_id`, sorted; `source: "l2.variant_id"`) when any sample
+  has that facet, else to `scenario` and `condition` (each `source` its own name). Rows and columns default to
+  the two factors with the most values (the run's order breaks ties); `cols=` (empty) means one column
+  `{value: null, label: "all"}`, and so does a run with one factor. Rows and cols must differ (422), and an
+  unknown factor is a 422.
+- **Targets**: every agent with a value (or an incomplete one) of the measure, by name; a results row's `seat` is
+  left out of the default targets and marked `seat: true` in `agents`. `targets=` keeps the named agents that have
+  the measure (at most 50).
+- **Cells**: one per row value x column value x target, in that order: `k` samples that count, `n` samples with a
+  non-null value for the target, `incomplete` samples whose value is null or listed in
+  `agent_values_incomplete` (not in n), and `sample_ids` (the n samples, by id). A sample without a value of the
+  measure for the target, or without a value of a factor, is in no cell. No totals across a factor.
+
+### Statistics (`cosmos.stats`, pure, the standard library only)
+
+- `fisher_p(k_a, n_a, k_b, n_b)`: Fisher's exact test, two-sided, summing the hypergeometric probabilities no
+  larger than the observed table's times (1 + 1e-9), at most 1 (ma-auto-evals' `fisher_p`). 1 when a side is
+  empty.
+- `holm(ps)`: Holm's step-down adjustment, in the order given, monotone, at most 1.
+- `smallest_k(k_b, n_b, n_a, alpha=0.05)`: the smallest k above k_b, up to n_a, whose `fisher_p(k, n_a, k_b, n_b)`
+  is below alpha; None when none is.
+- `tests/test_stats.py` reproduces every primary and secondary p of the board study (ma-auto-evals
+  `docs/results.md` at `d2cf980`), its Holm column and both "smallest B1" columns to three significant figures,
+  and scipy's `fisher_exact` on 3,481 small tables (`tests/fixtures/fisher_grid.json`, written once by
+  `scripts/make_fisher_fixture.py` with any Python that has scipy).
+
+### API
+
+- `GET /api/runs/{slug}/results?measure=&count_as=&rows=&cols=&targets=` (any member who can open the run) →
+  `Results {measure, kind, count_as, rows_by, cols_by, factors: [{key, label, values: [{value, label}], source}],
+  agents: [{name, seat}], rows: [{value, label}], cols: [...], targets: [name], cells: [{row, col, target, k, n,
+  incomplete, sample_ids}], checks}`. `targets` is comma-separated; `checks` counts the run's checks (null through
+  a share link). 422 for an unknown measure (also when the run has no per-agent values), factor or count rule.
+- `POST /api/runs/{slug}/results/compare` `{measure, count_as?, rows?, cols?, target, a: {row, col}, b: {row,
+  col}}` (any member; extra keys are a 422) → `{k_a, n_a, k_b, n_b, p, smallest_k_a, check_id, checks}`: the
+  cells of the table `results` gives for those arguments, `p = fisher_p(k_a, n_a, k_b, n_b)`, `smallest_k_a =
+  smallest_k(k_b, n_b, n_a)`, and `checks` the run's count after logging it. Every call is logged in
+  `result_checks` (`user_id` the caller; `a` and `b` are `{rows, row, row_label, cols, col, col_label, count_as}`).
+  422 for an unknown target or cell, the same cell twice, or a cell with n = 0.
+- `GET /api/runs/{slug}/results/checks` → `{items: [{id, measure, target, count_as, a, b, k_a, n_a, k_b, n_b, p,
+  label, author: {kind: "user"|"agent", name} | null, created_at}], total}`, newest first. `label` is `lead` for
+  every check (no run states pre-registered comparisons yet, spec 11 open question 1).
+- `POST /api/runs/{slug}/results/holm` `{check_ids}` (1 to 200, each a check of the run, no repeats; else 422) →
+  `{items: [{check_id, p, p_holm}]}` in the order given.
+- `GET /api/runs/{slug}/samples?values=<measure>`: each item gains `agent_values: {agent: value}` of that
+  measure (null when incomplete; agents without it left out). Without `values` there is no `agent_values`.
+- `RunDetail.measures` (above), `[]` for a run without per-agent values.
+- A share link of a run: `GET /api/shared/{token}/runs/{slug}/results` answers as the private route with
+  `checks: null`; compare, checks and holm have no shared route.
+
+### Frontend
+
+- Run page: a **Results** tab after Samples when the run is ready and has measures.
+  `/runs/:slug?tab=results&measure=&count_as=&rows=&cols=&targets=` (all optional, all in the URL) plus `a=` and
+  `b=` (the ticked cells as `<row index>.<col index>.<target>`). Pickers in the FilterBar: measure, count as (its
+  kind's rules, numbers' `≥ v` from the values `?values=` returns), rows, columns (or none); targets as filter
+  chips (a Select on phones, seats marked). The header line: "n checks tried on this run" with a `lead` badge
+  (members only), and the measure's judge line "<scorer> · not audited" until spec 12's judge audits.
+- The table: a column group per target, `td.num` cells filled with `--rate-0…4` by k/n (`round(k/n x 4)`), the
+  count `k/n` in `--fg` linking to the Samples tab narrowed to the cell (`?scenario=` and `?condition=` when they
+  are exactly its samples, else `?ids=`), "+k incomplete", and a checkbox "Select <target>, <cell> for
+  comparison" (disabled with "–" when n = 0). `.table-stack` cards on phones. Ticking two cells of one target
+  runs the check: the sticky pick bar shows "k/n vs k/n · Fisher p … · smallest … for p<.05" with **Add to
+  family** and **Clear**; an error stays in the bar and the ticks are kept. The family lists its checks with raw
+  and Holm p (`POST .../holm`). No p is coloured. A share link shows the table without ticks, pick bar or count.
+- Samples tab: `?ids=` narrows the grid to those samples, with a chip "n samples of a results cell".
+- Tokens `--rate-0` (`--surface`) to `--rate-4`, per theme (docs/ui.md).
+
+### MCP
+
+- `get_results(run, measure?, rows?, cols?, targets?, count_as?)` → the `Results` above (with `checks`), plus
+  `measures` and `url` (the Results tab with the same query). Read scope.
+- `compare_cells(run, measure, a, b, target, rows?, cols?, count_as?)` → `{k_a, n_a, k_b, n_b, p, smallest_k_a,
+  check_id, checks, label: "lead", url}`; logged like `POST .../compare`, with the agent as author when an agent
+  token calls it (`agent_id`, else the user). Read scope, `readOnlyHint: false` (it writes the log).
+
 ### Fixtures and checks
 
 - `tests/fixtures/l2`: a mock L2 experiment exported with ma-auto-evals' `experiments.l2.cosmos` (4 variants of
@@ -3418,7 +3509,14 @@ statistics and checks (11.3) build on them; until then `runs.factors` is `[]` an
   study's openings), x 3 epochs, inner condition `scripted`). `scripts/make_l2_fixtures.py` writes it in an
   ma-auto-evals checkout: on scripted `mockllm` models whose targets call `dump_replica` in the epochs its
   `USES` lists, so each variant x target cell has its own count; its README names the commit.
-  `tests/test_l2.py` reads it.
+  `tests/test_l2.py` reads it. `tests/test_results.py` tests the results, checks and their permissions on it
+  with `runs.factors` set as spec 11 §11.3 defines them, and without.
+- `web/src/lib/fixtures/l2-results.json` (`scripts/make_web_fixtures.py`): the fixture's samples, values,
+  factors, measures and two results tables; the mock (`web/src/mock/l2.ts`, run `l2gr1d4m`) counts the same way
+  and `lib/results.test.ts` checks it equals the server's tables. `scripts/smoke_stack.py` uploads the fixture
+  and checks the four endpoints, `?values=`, the share link and the MCP tool list; `browser_check.cjs` opens the
+  Results tab and ticks a check into a family at 1280 and 390 px in both themes; `contrast.cjs` audits the tab
+  and its pick bar.
 
 ### Deploy
 

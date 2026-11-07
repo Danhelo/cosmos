@@ -25,6 +25,8 @@ import { breakable } from "../lib/wrap";
 import { AuditTable } from "./InterventionsPage";
 import { ItemNotFound } from "./NotFound";
 import { HealthPanel } from "./run/HealthPanel";
+import { ResultsTab } from "./run/ResultsTab";
+import { readIds } from "../lib/results";
 
 /** The parser's message without its "parse failed:" lead-in, which the callout's title already says. */
 function parseError(error: string | null | undefined): string {
@@ -407,7 +409,7 @@ function ManifestDialog({ manifest, onClose }: { manifest: Record<string, unknow
   );
 }
 
-type RunTab = "samples" | "interventions" | "files";
+type RunTab = "samples" | "results" | "interventions" | "files";
 
 /** The meta line under the run's title: commit, branch, who uploaded it and how, when, its size and frameworks. */
 function runMeta(run: RunDetail, runs: (query?: string) => string): ReactNode[] {
@@ -495,28 +497,44 @@ function RunBody({ run, reload }: { run: RunDetail; reload: () => void }) {
   // one scenario × condition (Compare runs links here as "Head samples ›" and "Base samples ›")
   const scenario = params.get("scenario");
   const condition = params.get("condition");
-  const narrowed = scenario || condition;
-  const samples = narrowed ? run.samples.filter((s) => (!scenario || s.scenario === scenario) && (!condition || s.condition === condition)) : run.samples;
+  // a Results cell's samples (`?ids=`), when they are not one scenario and condition
+  const ids = readIds(params.get("ids"));
+  const narrowed = scenario || condition || ids;
+  const samples = narrowed ? run.samples.filter((s) => (!scenario || s.scenario === scenario) && (!condition || s.condition === condition) && (!ids || ids.includes(s.id))) : run.samples;
   const widen = () =>
     setParams(
       (prev) => {
         const out = new URLSearchParams(prev);
         out.delete("scenario");
         out.delete("condition");
+        out.delete("ids");
         return out;
       },
       { replace: true },
     );
+  const narrowLabel = ids && !scenario && !condition ? `${ids.length} samples of a results cell` : [scenario, condition].filter(Boolean).join(" / ");
   // runs that orbit_audit never read have no interventions (runs parsed before adapters may)
   const audited = Boolean(run.adapters?.orbit_audit) || (!Object.keys(run.adapters ?? {}).length && (run.layout ?? "mae") === "mae");
   const tabs: TabItem<RunTab>[] = [
     { id: "samples", label: "Samples", count: run.samples.length },
+    ...(ready && run.measures?.length ? [{ id: "results" as const, label: "Results" }] : []),
     ...(audited && !share && ready ? [{ id: "interventions" as const, label: "Interventions", count: run.interventions.applied + run.interventions.rejected }] : []),
     { id: "files", label: "Files", count: run.files.length },
   ];
   const wantedTab = params.get("tab") as RunTab | null;
   const tab: RunTab = tabs.some((t) => t.id === wantedTab) ? wantedTab! : "samples";
-  const setTab = (next: RunTab) => setParam("tab", next === "samples" ? null : next);
+  // a cell's link opens the Samples tab with its filters; the Results tab's own keys stay for the way back
+  const setTab = (next: RunTab) =>
+    setParams(
+      (prev) => {
+        const out = new URLSearchParams(prev);
+        if (next === "samples") out.delete("tab");
+        else out.set("tab", next);
+        if (next === "results") for (const k of ["scenario", "condition", "ids"]) out.delete(k);
+        return out;
+      },
+      { replace: true },
+    );
   const levelCounts = Object.fromEntries(LEVELS.map((l) => [l, samples.filter((s) => s.health?.level === l).length])) as Record<HealthLevel, number>;
   // what the chips are coloured by (`?colour=`, health by default)
   const colours = gridColours(run.samples, Boolean(run.health), audited);
@@ -594,7 +612,7 @@ function RunBody({ run, reload }: { run: RunDetail; reload: () => void }) {
       ) : null}
       <HealthPanel run={run} compareHref={runCompareHref} rulesHref={runs("/settings/health")} />
       <div className="run-layout">
-        <section className="run-main" aria-label="Samples, interventions and files">
+        <section className="run-main" aria-label="Samples, results, interventions and files">
           <Tabs items={tabs} value={tab} onChange={setTab} label="Run" panelId={panelId} className="run-tabs" />
           <div className="run-tab-panel" role="tabpanel" id={`${panelId}-${tab}`} aria-labelledby={tabId(panelId, tab)}>
             {tab === "samples" ? (
@@ -606,8 +624,8 @@ function RunBody({ run, reload }: { run: RunDetail; reload: () => void }) {
                     ) : (
                       <>
                         {narrowed ? (
-                          <FilterChip active onRemove={widen} removeLabel="Show every scenario and condition" className="grid-cell-chip" title="The samples of one scenario and condition">
-                            <span className="mono">{[scenario, condition].filter(Boolean).join(" / ")}</span>
+                          <FilterChip active onRemove={widen} removeLabel="Show every scenario and condition" className="grid-cell-chip" title={ids && !scenario && !condition ? "The samples of one cell of the Results tab" : "The samples of one scenario and condition"}>
+                            <span className="mono">{narrowLabel}</span>
                           </FilterChip>
                         ) : null}
                         {run.health ? <HealthChips value={level} counts={levelCounts} onChange={setLevel} /> : null}
@@ -649,7 +667,7 @@ function RunBody({ run, reload }: { run: RunDetail; reload: () => void }) {
                   ) : (
                     narrowed && !samples.length ? (
                       <p className="muted small tab-empty">
-                        No samples in <span className="mono">{[scenario, condition].filter(Boolean).join(" / ")}</span>.{" "}
+                        No samples in <span className="mono">{narrowLabel}</span>.{" "}
                         <button type="button" className="link-button" onClick={widen}>
                           Show every sample
                         </button>
@@ -664,6 +682,8 @@ function RunBody({ run, reload }: { run: RunDetail; reload: () => void }) {
                   </p>
                 )}
               </>
+            ) : tab === "results" ? (
+              <ResultsTab run={run} />
             ) : tab === "interventions" ? (
               <RunInterventions run={run} />
             ) : (

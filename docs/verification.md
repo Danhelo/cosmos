@@ -886,6 +886,12 @@ now starts with its literal and is searched separately (0.16 s for the mockrun's
 
 ## Known gaps (not fixed)
 
+- L2 results (v2, spec 11 step 11.3): the Results tab's family of checks lives in the page (Holm is asked for the
+  checks added since it opened; the URL keeps the table and the two ticked cells, not the family). The judge
+  line always reads "not audited" until spec 12's judge audits exist, with no "Audit this judge…" link yet.
+  Until 11.2 fills `runs.factors`, a run's cells fall back to its L2 variants (one factor), else to scenario
+  and condition. A check logged by a member through REST names the member; only MCP calls with an agent token
+  name the agent.
 - UI refresh (v2): checked in Chromium only, through Playwright's emulation of a 390 px touch screen; not on
   real phones, in Safari or Firefox, or with a screen reader. The keyboard paths and focus moves are checked by
   the browser check's scripts, not by hand with assistive technology.

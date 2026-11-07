@@ -122,6 +122,20 @@ v2 turns cosmos from one team's server into something any lab can install and ru
   naming agents outside the roster are warnings. `tests/fixtures/l2` (from `scripts/make_l2_fixtures.py`, run
   in ma-auto-evals) is a mock 2 models x 2 openings experiment. The tables for factors and chance checks
   (`runs.factors`, `result_checks`) are created now and filled by the next steps.
+- **L2 results: the Results tab and chance checks** ([spec 11](docs/specs/11-l2-studies.md), 11.3): a run
+  whose samples carry per-agent values gets a **Results** tab: for a measure (`outcome.uses`, `post_judge`,
+  ...) and a count rule (`> 0`, `≥ 2`, `true`, an answer), k of n samples per cell of two factors for each
+  target agent (the seat left out unless picked), shaded by k/n with the counts always in the text colour,
+  "+k incomplete" under them, and each count a link to its samples. Everything is in the URL
+  (`?tab=results&measure=&count_as=&rows=&cols=&targets=`). Tick two cells of one target for Fisher's exact
+  test (two-sided), the counts and the smallest count that would have reached p < 0.05; add checks to a
+  family for Holm-adjusted p. Every check is logged on the run and counted in the tab ("n checks tried",
+  each a lead). Viewers can run checks; a share link shows the table only. `cosmos.stats` (no new
+  dependency) matches the board study's published p, Holm and "smallest B1" values. API: `GET
+  /api/runs/{slug}/results`, `POST .../results/compare`, `GET .../results/checks`, `POST .../results/holm`,
+  `RunDetail.measures`, `?values=` on a run's samples; MCP tools `get_results` and `compare_cells` (logged
+  with the agent as author). Until factors land (11.2), a run's cells fall back to its L2 variants, else to
+  scenario and condition.
 
 ### Changed
 
@@ -245,7 +259,8 @@ v2 turns cosmos from one team's server into something any lab can install and ru
 - `0018_l2_results` adds `samples.agent_values`, `samples.agent_values_incomplete`, `runs.factors` and the
   `result_checks` table. Run `cosmos reindex` on runs with L2 or orbit_audit samples (or on all runs; it is
   idempotent) so their per-agent values and the `l2` adapter's facets and Variant panel are filled in; until
-  then they have none. No new variable.
+  then they have none. No new variable. The Results tab and its checks (11.3) need no other migration: they
+  read the same columns and write `result_checks`; a run shows the tab once it is reindexed.
 - Run `cosmos rescan` once after upgrading: runs stored before were scanned by patterns that missed a key at
   the start of a line, and their blobs are never scanned again by themselves. It prints what hit per run and file
   and exits 1 if anything did; then rotate those keys and run `cosmos rescan --quarantine` to hide those runs

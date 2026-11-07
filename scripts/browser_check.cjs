@@ -3,8 +3,8 @@
 //   NODE_PATH=$(npm root -g) PLAYWRIGHT_BROWSERS_PATH=/opt/pw-browsers \
 //     node scripts/browser_check.cjs --url http://localhost:8000 --out /tmp/screens
 //
-// Needs the four fixtures uploaded and ready, in one project: mockrun (PR 22), rollback (PR 21), the
-// Inspect eval set and the swarm log (scripts/smoke_stack.py uploads any that is missing). Creates an empty
+// Needs the five fixtures uploaded and ready, in one project: mockrun (PR 22), rollback (PR 21), the
+// Inspect eval set, the swarm log and the l2 experiment (scripts/smoke_stack.py uploads any that is missing). Creates an empty
 // second project, `browser-check`, when it is missing, so the project switcher has a choice. Visits every
 // route in light and dark at 1280x800 and at 390x844 (the project list, both projects, the project settings
 // tabs, the request page and /admin/projects among them), saves a screenshot of each, opens the project
@@ -27,7 +27,8 @@
 // project's Agents tab (the run command per CLI; adding and disabling an agent through the form), opens the
 // first-run setup page (/setup) as the site admin and signed out at every size, reads the guide (/guide,
 // /guide/agents: its screenshots by theme, the MCP URL, the Help menu's link and the welcome callout's
-// dismissal, in browser_checks/shell.cjs), and exits 1 on any console
+// dismissal, in browser_checks/shell.cjs), ticks two cells of the Results tab into a check and a family at
+// every size (resultsFlow), and exits 1 on any console
 // error, page error or failed API call.
 "use strict";
 
@@ -98,6 +99,8 @@ async function discover(context) {
   const [swarm] = (await getJson(context, `/api/runs?adapter=inspect_swarm&${inProject}`)).items.slice(-1);
   const [inspect] = (await getJson(context, `/api/runs?task=arithmetic&${inProject}`)).items.slice(-1);
   if (!swarm || !inspect) throw new Error("upload the inspect and swarm fixtures first (scripts/smoke_stack.py does)");
+  const [l2] = (await getJson(context, `/api/runs?adapter=l2&${inProject}`)).items.slice(-1);
+  if (!l2) throw new Error("upload the l2 fixture first (scripts/smoke_stack.py does)");
   const swarmDetail = await getJson(context, `/api/runs/${swarm.slug}`);
   const inspectDetail = await getJson(context, `/api/runs/${inspect.slug}`);
   const swarmSample = swarmDetail.samples.find((s) => s.sample_id === "answer") ?? swarmDetail.samples[0];
@@ -135,6 +138,7 @@ async function discover(context) {
     installation: app && INSTALLATION ? INSTALLATION : null,
     mockOther: mockOther.id,
     rollPlain: rollPlain.id,
+    l2: l2.slug,
   };
 }
 
@@ -596,6 +600,7 @@ function pages(ids) {
     ["compare-epochs", `/compare?a=${ids.mockSample}&b=${ids.mockOther}`, ".diff-row"],
     ["run-inspect", `/runs/${ids.inspect}`, ".grid-table .sample-chip"],
     ["run-swarm", `/runs/${ids.swarm}`, ".grid-table .sample-chip"],
+    ["run-results", `/runs/${ids.l2}?tab=results`, ".results-table .results-count"],
     ["transcript-inspect", `/samples/${ids.inspectSample}`, "[id^=msg-]"],
     ["transcript-swarm", `/samples/${ids.swarmSample}`, ".agent-picker"],
     ["transcript-swarm-agent", `/samples/${ids.swarmSample}?kind=agent&agent=react-1`, "[id^=msg-]"],
@@ -1809,6 +1814,39 @@ async function healthShots(page, ids, timings, name) {
   if (!ids.regressed) console.log(`${name}: no run with a regression against its auto baseline; skipped that page`);
 }
 
+// The Results tab (spec 11): the table of the l2 fixture, its counts in --fg on the shade, two cells of one
+// target ticked into a Fisher check (the pick bar's counts and p), the check counted in the header, added to
+// the family (raw and Holm p), and a count's link to the Samples tab narrowed to that cell. No sideways scroll.
+async function resultsFlow(page, ids, timings, name) {
+  const t0 = Date.now();
+  await page.goto(`${BASE}/runs/${ids.l2}?tab=results&targets=bob,carol`);
+  await settle(page, ".results-table .results-count");
+  const before = Number(((await page.locator(".results-meta").innerText()).match(/(\d+) checks?/) ?? [])[1] ?? NaN);
+  // the first target's cells in the first two rows: one target, with or without a column factor
+  const rows = page.locator(".results-table tbody tr");
+  await rows.nth(0).locator("td").first().locator(".results-pick input").check();
+  await page.locator(".results-pickbar").waitFor();
+  await rows.nth(1).locator("td").first().locator(".results-pick input").check();
+  await page.locator(".results-pickbar", { hasText: "Fisher p" }).waitFor({ timeout: 10000 });
+  const bar = await page.locator(".results-pickbar").innerText();
+  if (!/\d+\/\d+ vs \d+\/\d+/.test(bar)) throw new Error(`the pick bar has no counts: ${bar}`);
+  await page.locator(".results-meta", { hasText: `${before + 1} check` }).waitFor({ timeout: 10000 });
+  await page.screenshot({ path: path.join(OUT, `results-compare-${name}.png`), fullPage: true });
+  await page.getByRole("button", { name: "Add to family" }).click();
+  await page.locator(".results-family td", { hasText: /\d/ }).first().waitFor();
+  await page.locator(".results-family tbody tr td[data-label='Holm p']", { hasText: /^[\d.]+$/ }).first().waitFor({ timeout: 10000 });
+  await noSideways(page, "the Results tab");
+  await page.screenshot({ path: path.join(OUT, `results-family-${name}.png`), fullPage: true });
+  // the counts are in --fg on every shade
+  const colours = await page.locator(".results-count").evaluateAll((els) => [...new Set(els.map((el) => getComputedStyle(el).color))]);
+  const fg = await page.evaluate(() => getComputedStyle(document.body).color);
+  if (colours.length !== 1 || colours[0] !== fg) throw new Error(`the counts are not in --fg: ${colours.join(", ")} (fg ${fg})`);
+  await page.locator(".results-table a.results-count").first().click();
+  await page.waitForURL(/scenario=|ids=/, { timeout: 10000 });
+  await settle(page, ".grid-table .sample-chip");
+  timings[`results-flow@${name}`] = Date.now() - t0;
+}
+
 // Run health, clicked through: the runs list's badges and health filter, the run page's health panel and
 // level filter, a flagged sample's health block and its op links, the comparison (from the panel's link, the
 // baseline picker, unchanged values, a regression's tinted row) and the Health rules tab's editor.
@@ -2241,10 +2279,10 @@ async function readingTools(page, ids, timings, name) {
     }
     // interactions() signs out, so it goes last
     const checks = {
-      "light-1280": [switcher, comments, agentThread, agentsPage, chatOrder, swarm, readingTools, highlightFlow, notificationFlow, savedSearchFlow, tagsFlow, healthShots, health, requestFlow, feedbackFlow, shareDialog, oauthConsent, setupPage, githubApp, interactions],
-      "dark-1280": [agentThread, agentsPage, readingTools, highlightFlow, notificationFlow, healthShots, feedbackLook, oauthConsent, setupPage],
-      "light-390": [switcher, phoneProjects, phone, readingTools, highlightFlow, notificationFlow, savedSearchFlow, healthShots, healthPhone, requestFlow, feedbackFlow, shareDialog, phoneAgents, agentThread, agentsPage, oauthConsent, setupPage, githubApp],
-      "dark-390": [switcher, phone, readingTools, highlightFlow, notificationFlow, tagsFlow, healthShots, feedbackLook, phoneAgents, agentThread, agentsPage, oauthConsent, setupPage],
+      "light-1280": [resultsFlow, switcher, comments, agentThread, agentsPage, chatOrder, swarm, readingTools, highlightFlow, notificationFlow, savedSearchFlow, tagsFlow, healthShots, health, requestFlow, feedbackFlow, shareDialog, oauthConsent, setupPage, githubApp, interactions],
+      "dark-1280": [resultsFlow, agentThread, agentsPage, readingTools, highlightFlow, notificationFlow, healthShots, feedbackLook, oauthConsent, setupPage],
+      "light-390": [resultsFlow, switcher, phoneProjects, phone, readingTools, highlightFlow, notificationFlow, savedSearchFlow, healthShots, healthPhone, requestFlow, feedbackFlow, shareDialog, phoneAgents, agentThread, agentsPage, oauthConsent, setupPage, githubApp],
+      "dark-390": [resultsFlow, switcher, phone, readingTools, highlightFlow, notificationFlow, tagsFlow, healthShots, feedbackLook, phoneAgents, agentThread, agentsPage, oauthConsent, setupPage],
     };
     for (const check of checks[name] ?? []) {
       try {

@@ -448,7 +448,7 @@ class ResultCheck(Base):
     measure: Mapped[str] = mapped_column(Text)
     target: Mapped[str] = mapped_column(Text)
     a: Mapped[dict[str, Any]]
-    """The first cell: {row, col}."""
+    """The first cell: {rows, row, row_label, cols, col, col_label, count_as} (`cosmos.api.results`)."""
     b: Mapped[dict[str, Any]]
     k_a: Mapped[int] = mapped_column(Integer)
     n_a: Mapped[int] = mapped_column(Integer)

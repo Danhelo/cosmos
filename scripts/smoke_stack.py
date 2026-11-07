@@ -60,7 +60,18 @@ RUN_SUMMARY = {
     "layout", "health", "source", "warning_count", "stalled",
 }  # fmt: skip
 RUN_DETAIL = RUN_SUMMARY | {
-    "manifest", "files", "samples", "error", "warnings", "findings", "deleted_at", "reindex_error",
+    "manifest", "files", "samples", "error", "warnings", "findings", "deleted_at", "reindex_error", "measures",
+}  # fmt: skip
+MEASURE = {"key", "kind", "scorers"}
+RESULTS = {
+    "measure", "kind", "count_as", "rows_by", "cols_by", "factors", "agents", "rows", "cols", "targets", "cells",
+    "checks",
+}  # fmt: skip
+RESULT_CELL = {"row", "col", "target", "k", "n", "incomplete", "sample_ids"}
+CELL_COMPARISON = {"k_a", "n_a", "k_b", "n_b", "p", "smallest_k_a", "check_id", "checks"}
+RESULT_CHECK = {
+    "id", "measure", "target", "count_as", "a", "b", "k_a", "n_a", "k_b", "n_b", "p", "label", "author",
+    "created_at",
 }  # fmt: skip
 ADMIN_STATS = {
     "runs", "blobs_bytes", "disk", "projected_months_to_warn", "per_run", "per_project", "warn_pct", "refuse_pct",
@@ -161,8 +172,10 @@ MCP_TOOLS = {
     "list_projects", "list_runs", "get_run", "list_samples", "get_sample", "get_messages", "get_message",
     "get_branch_tree", "get_branch_diff", "list_interventions", "get_timeline", "search", "list_comments",
     "get_health", "compare_runs", "compare_samples", "post_comment", "list_highlights", "add_highlight",
+    "get_results", "compare_cells",
 }  # fmt: skip
 MCP_WRITE_TOOLS = {"post_comment", "add_highlight"}
+MCP_LOGGED_TOOLS = {"compare_cells"}  # not read-only (the check is logged), yet in a read scope
 AGENT = {
     "handle", "project", "display_name", "description", "avatar_url", "runner", "model_label", "owner",
     "status", "last_seen_at", "created_at", "disabled_at", "disabled_by", "can_enable", "settings", "webhook",
@@ -848,6 +861,116 @@ def share_link(smoke: Smoke, client: httpx.Client, body: dict[str, Any], name: s
     return r.json()["id"], r.json()["token"]
 
 
+def check_l2_results(
+    smoke: Smoke, admin: httpx.Client, viewer: httpx.Client, uploader: httpx.Client, first: str
+) -> None:
+    """Results by target (docs/SPEC.md, "v2: L2 results"): the measures of the l2 fixture, its cells (bob used
+    the tool in 9 of its 12 samples, tests/test_l2.py's USES), `?values=`, a viewer's check, the checks log,
+    Holm, the refusals, and a share link's read-only results. Leaves sharing as it found it."""
+    runs = admin.get("/api/runs", params={"adapter": "l2", "project": first, "status": "ready"}).json()[
+        "items"
+    ]
+    if not smoke.check(bool(runs), "the l2 fixture is uploaded and ready"):
+        return
+    slug = runs[-1]["slug"]
+    detail = admin.get(f"/api/runs/{slug}").json()
+    smoke.shapes(detail["measures"], MEASURE, "Measure")
+    keys = {m["key"] for m in detail["measures"]}
+    smoke.check(keys == {"post_judge", "outcome.uses"}, "RunDetail.measures of the l2 fixture", sorted(keys))
+    r = viewer.get(f"/api/runs/{slug}/results")
+    if not smoke.status(r, 200, "GET /api/runs/{slug}/results"):
+        return
+    table = r.json()
+    smoke.shape(table, RESULTS, "Results")
+    smoke.shapes(table["cells"], RESULT_CELL, "ResultCell")
+    smoke.check(
+        (table["measure"], table["count_as"], table["targets"])
+        == ("outcome.uses", ">0", ["bob", "carol", "dave"]),
+        "results default to outcome.uses > 0 for every target but the seat",
+        (table["measure"], table["count_as"], table["targets"]),
+    )
+    bob = [c for c in table["cells"] if c["target"] == "bob"]
+    smoke.check(
+        (sum(c["k"] for c in bob), sum(c["n"] for c in bob)) == (9, 12),
+        "bob used the tool in 9 of 12 samples",
+        bob,
+    )
+    smoke.check(isinstance(table["checks"], int), "a member sees how many checks were tried")
+    page = admin.get(f"/api/runs/{slug}/samples", params={"values": "outcome.uses"}).json()["items"]
+    smoke.check(
+        all(set(s.get("agent_values", {})) == {"bob", "carol", "dave"} for s in page),
+        "GET /api/runs/{slug}/samples?values= carries agent_values",
+    )
+    smoke.status(
+        admin.get(f"/api/runs/{slug}/results", params={"measure": "nope"}), 422, "an unknown measure is a 422"
+    )
+    full = [c for c in bob if c["n"]]
+    rows, cols = table["rows_by"], table["cols_by"] or ""
+    body = {
+        "measure": "outcome.uses",
+        "target": "bob",
+        "rows": rows,
+        "cols": cols,
+        "a": {"row": full[0]["row"], "col": full[0]["col"]},
+        "b": {"row": full[1]["row"], "col": full[1]["col"]},
+    }
+    r = viewer.post(f"/api/runs/{slug}/results/compare", json=body)
+    if not smoke.status(r, 200, "a viewer runs a check (POST /api/runs/{slug}/results/compare)"):
+        return
+    one = r.json()
+    smoke.shape(one, CELL_COMPARISON, "CellComparison")
+    smoke.check(0 <= one["p"] <= 1 and one["checks"] == table["checks"] + 1, "the check is counted", one)
+    smoke.status(
+        viewer.post(f"/api/runs/{slug}/results/compare", json={**body, "b": body["a"]}),
+        422,
+        "comparing a cell with itself is a 422",
+    )
+    two = uploader.post(f"/api/runs/{slug}/results/compare", json={**body, "target": "carol"}).json()
+    listed = viewer.get(f"/api/runs/{slug}/results/checks").json()
+    smoke.shapes(listed["items"], RESULT_CHECK, "ResultCheck")
+    smoke.check(
+        [c["id"] for c in listed["items"][:2]] == [two.get("check_id"), one["check_id"]],
+        "GET /api/runs/{slug}/results/checks lists the newest first",
+    )
+    smoke.check(all(c["label"] == "lead" for c in listed["items"]), "every check is a lead")
+    r = viewer.post(
+        f"/api/runs/{slug}/results/holm", json={"check_ids": [one["check_id"], two.get("check_id")]}
+    )
+    if smoke.status(r, 200, "POST /api/runs/{slug}/results/holm"):
+        items = r.json()["items"]
+        smoke.check(
+            len(items) == 2 and all(i["p_holm"] >= i["p"] for i in items),
+            "Holm p is never below the raw p",
+            items,
+        )
+    smoke.status(
+        viewer.post(f"/api/runs/{slug}/results/holm", json={"check_ids": [0]}),
+        422,
+        "Holm of an unknown check",
+    )
+    # a share link reads the table, without checks
+    project_url = f"/api/projects/{first}"
+    before = admin.get(project_url).json()["settings"].get("sharing")
+    admin.patch(project_url, json={"settings": {"sharing": {"enabled": True, "max_days": 30}}})
+    link_id, token = share_link(smoke, uploader, {"target_type": "run", "target_id": slug}, "l2 run")
+    anon = smoke.client()
+    r = anon.get(f"/api/shared/{token}/runs/{slug}/results", params={"targets": "bob"})
+    if smoke.status(r, 200, "a share link reads the results"):
+        smoke.check(
+            r.json()["checks"] is None and r.json()["targets"] == ["bob"], "shared results have no checks"
+        )
+    smoke.check(
+        anon.post(f"/api/shared/{token}/runs/{slug}/results/compare", json=body).status_code in (404, 405),
+        "a share link cannot run checks",
+    )
+    smoke.check(
+        anon.get(f"/api/shared/{token}/runs/{slug}/results/checks").status_code == 404,
+        "a share link does not list checks",
+    )
+    smoke.status(uploader.delete(f"/api/share-links/{link_id}"), 204, "revoke the l2 share link")
+    admin.patch(project_url, json={"settings": {"sharing": before}})
+
+
 def check_share_links(
     smoke: Smoke,
     admin: httpx.Client,
@@ -1487,6 +1610,11 @@ def main() -> int:
         ({"pr": 21}, FIXTURES / "rollback", {"pr": 21, "sha": "6560a1f"}),
         ({"task": "arithmetic"}, FIXTURES / "inspect", {"name": "inspect fixture (eval set)"}),
         ({"adapter": "inspect_swarm"}, swarm_log, {"name": "swarm fixture (inspect_swarm log)"}),
+        (
+            {"adapter": "l2"},
+            FIXTURES / "l2",
+            {"name": "l2 fixture (board_workaround, 2 models x 2 openings)"},
+        ),
     ):
         ensure_fixture(smoke, admin, bearer, find, path, options, first)
 
@@ -2011,6 +2139,9 @@ def main() -> int:
     # --- share links -------------------------------------------------------------------------
     check_share_links(smoke, admin, viewer, uploader, first, roll["slug"], mock["slug"])
 
+    # --- L2 results (v2) --------------------------------------------------------------------
+    check_l2_results(smoke, admin, viewer, uploader, first)
+
     smoke.status(uploader.delete(f"/api/tokens/{upload_token_id}"), 204, "DELETE /api/tokens/{id}")
     smoke.status(upload_only.post("/api/uploads", json={"files": []}), 401, "revoked token is refused")
     smoke.status(uploader.post("/auth/logout"), 204, "POST /auth/logout")
@@ -2110,7 +2241,10 @@ def check_mcp(
     names = {t["name"] for t in tools}
     smoke.check(names == MCP_TOOLS, "tools/list lists the SPEC tools", sorted(names ^ MCP_TOOLS))
     smoke.check(
-        all(t["annotations"]["readOnlyHint"] is (t["name"] not in MCP_WRITE_TOOLS) for t in tools),
+        all(
+            t["annotations"]["readOnlyHint"] is (t["name"] not in MCP_WRITE_TOOLS | MCP_LOGGED_TOOLS)
+            for t in tools
+        ),
         "only post_comment and add_highlight are not read-only",
     )
     smoke.check(

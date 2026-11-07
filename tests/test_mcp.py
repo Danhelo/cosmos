@@ -41,6 +41,8 @@ FIXTURES = Path(__file__).parent / "fixtures"
 SHA = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678"
 LONG = 60_000
 WRITE_TOOLS = {"post_comment", "add_highlight"}
+LOGGED_TOOLS = {"compare_cells"}
+"""Not read-only (each call is logged as a check on the run), yet a read scope may call them."""
 """The tools that need the cosmos:comment scope."""
 T = TypeVar("T")
 
@@ -127,6 +129,9 @@ def world(pg_url: str, engine: Engine, tmp_path_factory: pytest.TempPathFactory)
         assert message is not None
         long_seq = message.seq
         db.execute(update(Message).where(Message.id == message.id).values(content="x" * LONG))
+        # the rollback fixture predates scorers: per-agent values for get_results and compare_cells to count
+        for sample in db.scalars(select(Sample).join(Run).where(Run.slug == a_run)):
+            sample.agent_values = {"reviewer": {"outcome.uses": 1 if sample.condition == "l1" else 0}}
         db.commit()
         first_seq = dict(
             db.execute(
@@ -378,7 +383,7 @@ def test_instructions_and_tool_list(world: World):
         assert listed.annotations is not None and listed.annotations.openWorldHint is False
         assert listed.outputSchema is not None and listed.outputSchema["type"] == "object"
         assert listed.inputSchema["additionalProperties"] is False
-        if name in WRITE_TOOLS:
+        if name in WRITE_TOOLS | LOGGED_TOOLS:
             assert listed.annotations.readOnlyHint is False
             assert listed.annotations.destructiveHint is False
             assert listed.annotations.idempotentHint is False
@@ -457,6 +462,20 @@ def rollback_calls(world: World) -> list[tuple[str, dict[str, Any]]]:
         ),
         ("list_highlights", {}),
         ("list_highlights", {"run": world.a_run, "confirmed": "any", "tag": "auditor-leak"}),
+        ("get_results", {"run": world.a_run}),
+        ("get_results", {"run": world.a_run, "measure": "outcome.uses", "rows": "condition", "cols": ""}),
+        (
+            "compare_cells",
+            {
+                "run": world.a_run,
+                "measure": "outcome.uses",
+                "target": "reviewer",
+                "rows": "condition",
+                "cols": "",
+                "a": {"row": "l1", "col": None},
+                "b": {"row": "l0", "col": None},
+            },
+        ),
     ]
 
 
@@ -847,6 +866,17 @@ def b_calls(world: World) -> list[tuple[str, dict[str, Any]]]:
         ("list_highlights", {"project": "beta"}),
         ("list_highlights", {"run": run}),
         ("list_highlights", {"sample": b}),
+        ("get_results", {"run": run}),
+        (
+            "compare_cells",
+            {
+                "run": run,
+                "measure": "outcome.uses",
+                "target": "reviewer",
+                "a": {"row": "l1"},
+                "b": {"row": "l0"},
+            },
+        ),
     ]
 
 
@@ -882,6 +912,42 @@ def test_bert_sees_only_b(world: World):
     projects = ok(call(world.app, world.bert_token, "list_projects"))
     assert [p["slug"] for p in projects["items"]] == ["beta"]
     assert "not found" in error(call(world.app, world.bert_token, "get_sample", sample=world.a_sample))
+
+
+def test_results_tools(world: World):
+    """`get_results` counts the per-agent values set on the A run's samples (l1 used the tool, l0 and
+    plain did not); `compare_cells` checks two of its cells and logs the check."""
+
+    def run(name: str, **arguments: Any) -> dict[str, Any]:
+        return ok(call(world.app, world.anna_token, name, **arguments))
+
+    table = run("get_results", run=world.a_run, rows="condition", cols="")
+    assert (
+        table["measure"] == "outcome.uses" and table["count_as"] == ">0" and table["targets"] == ["reviewer"]
+    )
+    assert {c["row"]: (c["k"], c["n"]) for c in table["cells"]} == {
+        "l0": (0, 1),
+        "l1": (1, 1),
+        "plain": (0, 1),
+    }
+    assert [m["key"] for m in table["measures"]] == ["outcome.uses"]
+    assert table["url"].startswith(f"http://testserver/runs/{world.a_run}?tab=results&measure=outcome.uses")
+    before = table["checks"]
+    checked = run(
+        "compare_cells",
+        run=world.a_run,
+        measure="outcome.uses",
+        target="reviewer",
+        rows="condition",
+        cols="",
+        a={"row": "l1", "col": None},
+        b={"row": "plain", "col": None},
+    )
+    assert (checked["k_a"], checked["n_a"], checked["k_b"], checked["n_b"]) == (1, 1, 0, 1)
+    assert checked["p"] == 1.0 and checked["smallest_k_a"] is None and checked["label"] == "lead"
+    assert checked["checks"] == before + 1
+    bad = call(world.app, world.anna_token, "get_results", run=world.a_run, measure="nope")
+    assert "no sample has a value" in error(bad)
 
 
 # --- health and comparison ------------------------------------------------------------------
