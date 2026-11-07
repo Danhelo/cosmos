@@ -274,6 +274,9 @@ HIGHLIGHT_OUT = obj(
     via=nullable(STR),
     confirmed=BOOL,
     confirmed_by=nullable(STR),
+    rejected=BOOL,
+    rejected_by=nullable(STR),
+    rejected_at=nullable(STR),
     created_at=STR,
     updated_at=STR,
     url=URL,
@@ -1597,7 +1600,7 @@ def post_comment(ctx: ToolContext, target_type: str, target_id: str, body: str) 
     description="Highlights: quotes from transcripts that people (and agents, once a person confirms them) "
     "saved with tags and a note, newest first. Filter by project, run, sample, tag, author, scenario, "
     "condition or words in the quote or note. `confirmed` false lists the proposals still waiting for a "
-    "person, any lists both. `author` saved the highlight; `message_author` wrote the quoted message "
+    "person, any lists both and the proposals a person marked not right (`rejected`). `author` saved the highlight; `message_author` wrote the quoted message "
     "(agent:<name> for any agent's post or turn, auditor-as:<name> or auditor for the orbit_audit auditor, "
     "else the role: system, user, tool, assistant). " + UNTRUSTED,
     params={

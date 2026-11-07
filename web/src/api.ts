@@ -966,8 +966,17 @@ export interface ProjectAgent {
   can_edit: boolean;
   /** One agent: 14 days of use. */
   usage?: (AgentUsage & { day: string })[];
+  /** One agent: what became of its highlight proposals, totals only (no per-member numbers). */
+  highlights?: AgentHighlightTotals;
   /** One agent, for its owner and the project's admins. */
   tokens?: AgentTokenInfo[];
+}
+
+export interface AgentHighlightTotals {
+  confirmed: number;
+  not_right: number;
+  /** Over the proposals confirmed since the confirm time was kept; null with none. */
+  median_ms_to_confirm: number | null;
 }
 
 export interface AgentCreate {
@@ -1292,6 +1301,11 @@ export interface Highlight {
   /** Proposals (from an agent or an MCP client) wait for a person to confirm them. */
   confirmed: boolean;
   confirmed_by: string | null;
+  /** A member said the proposal is not right: it left the waiting list, stays on record and cannot be confirmed
+   * (listed with `confirmed=any` only). */
+  rejected: boolean;
+  rejected_by: string | null;
+  rejected_at: string | null;
   created_at: string;
   updated_at: string;
   /** Absolute link to the message. */
@@ -1590,6 +1604,7 @@ export const api = {
   patchHighlight: (id: number, body: { tags?: string[]; note?: string }) => request<Highlight>("PATCH", `/api/highlights/${id}`, body),
   deleteHighlight: (id: number) => request<void>("DELETE", `/api/highlights/${id}`),
   confirmHighlight: (id: number) => request<Highlight>("POST", `/api/highlights/${id}/confirm`),
+  rejectHighlight: (id: number) => request<Highlight>("POST", `/api/highlights/${id}/reject`),
   projectTags: (slug: string) => get<ProjectTags>(`/api/projects/${enc(slug)}/tags`),
   putProjectTags: (slug: string, items: Pick<ProjectTag, "tag" | "color" | "description">[]) =>
     request<ProjectTags>("PUT", `/api/projects/${enc(slug)}/tags`, { items }),

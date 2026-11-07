@@ -693,6 +693,11 @@ function agentOf(slug: string, handle: string): ProjectAgent {
   return fx.agents.find((a) => a.project === p && a.handle === decodeURIComponent(handle).replace(/^@/, "")) ?? notFound("agent");
 }
 
+/** One agent as its page reads it: with the totals of its highlight proposals. */
+function withHighlights(agent: ProjectAgent): ProjectAgent {
+  return { ...agent, highlights: rx.agentHighlightTotals(agent.project, agent.handle) };
+}
+
 function agentToken(agent: ProjectAgent) {
   const prefix = fakeSecret(8);
   const row = { id: nextAgentTokenId++, prefix, created_at: now(), last_used_at: null, revoked_at: null };
@@ -834,7 +839,7 @@ const routes: [string, RegExp, Handler][] = [
       return { agent, token, webhook_secret: null };
     },
   ],
-  ["GET", /^\/api\/projects\/([^/]+)\/agents\/([^/]+)$/, (m) => agentOf(m[1]!, m[2]!)],
+  ["GET", /^\/api\/projects\/([^/]+)\/agents\/([^/]+)$/, (m) => withHighlights(agentOf(m[1]!, m[2]!))],
   [
     "PATCH",
     /^\/api\/projects\/([^/]+)\/agents\/([^/]+)$/,
@@ -870,7 +875,7 @@ const routes: [string, RegExp, Handler][] = [
       if (patch.disabled === true && !agent.disabled_at) Object.assign(agent, { disabled_at: now(), disabled_by: fx.ME, can_enable: true, status: "disabled" });
       if (patch.disabled === false) Object.assign(agent, { disabled_at: null, disabled_by: null, can_enable: false, status: "offline" });
       hostedStatus(agent);
-      return webhook_secret ? { ...agent, webhook_secret } : agent;
+      return webhook_secret ? { ...withHighlights(agent), webhook_secret } : withHighlights(agent);
     },
   ],
   [
@@ -922,7 +927,7 @@ const routes: [string, RegExp, Handler][] = [
       agent.key = { provider: input.provider, model: input.model.trim(), base_url: input.provider === "openai_compatible" ? (input.base_url ?? null) : null, created_at: now(), last_used_at: null };
       agent.model_label = agent.key.model;
       hostedStatus(agent);
-      return agent;
+      return withHighlights(agent);
     },
   ],
   [
@@ -1252,6 +1257,7 @@ const routes: [string, RegExp, Handler][] = [
   ["PATCH", /^\/api\/highlights\/(\d+)$/, (m, _q, body) => rx.patchHighlight(m[1]!, body as { tags?: string[]; note?: string })],
   ["DELETE", /^\/api\/highlights\/(\d+)$/, (m) => rx.deleteHighlight(m[1]!)],
   ["POST", /^\/api\/highlights\/(\d+)\/confirm$/, (m) => rx.confirmHighlight(m[1]!)],
+  ["POST", /^\/api\/highlights\/(\d+)\/reject$/, (m) => rx.rejectHighlight(m[1]!)],
   ["GET", /^\/api\/projects\/([^/]+)\/tags$/, (m) => rx.projectTags(project(m[1]!).slug)],
   ["PUT", /^\/api\/projects\/([^/]+)\/tags$/, (m, _q, body) => rx.putProjectTags(project(m[1]!).slug, body as Parameters<typeof rx.putProjectTags>[1])],
   ["GET", /^\/api\/notifications$/, (_, q) => rx.listNotifications(q)],

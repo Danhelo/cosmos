@@ -945,12 +945,19 @@ class Highlight(Base):
     via: Mapped[str | None] = mapped_column(Text)
     """The MCP client or agent runner it came through, when not the web app."""
     confirmed_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    """When a proposal was confirmed (null for a person's own highlight and for those confirmed before 0023)."""
+    rejected_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    rejected_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    """A member said the proposal is not right (docs/specs/12-l2-review.md §12.4): it leaves the unconfirmed
+    list, stays on record and can no longer be confirmed."""
     created_at: Mapped[datetime] = _created()
     updated_at: Mapped[datetime] = _created()
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     author: Mapped[User | None] = relationship(foreign_keys=[author_id])
     confirmer: Mapped[User | None] = relationship(foreign_keys=[confirmed_by])
+    rejecter: Mapped[User | None] = relationship(foreign_keys=[rejected_by])
 
 
 class Notification(Base):

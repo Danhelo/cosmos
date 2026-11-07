@@ -169,6 +169,14 @@ def confirm_highlight(highlight_id: int, caller: CallerDep, db: DbSession, setti
     return _one(db, caller, settings, row)
 
 
+@router.post("/api/highlights/{highlight_id}/reject")
+def reject_highlight(highlight_id: int, caller: CallerDep, db: DbSession, settings: SettingsDep) -> dict:
+    """Anyone in the project says a proposed highlight is not right: it leaves the unconfirmed list and stays
+    on record (docs/specs/12-l2-review.md §12.4)."""
+    row = highlights.reject_highlight(db, caller, highlight_id)
+    return _one(db, caller, settings, row)
+
+
 def _one(db: Session, caller: Caller, settings: Settings, row: Highlight) -> dict:
     handles = highlights.agent_handles(db, {row.author_agent_id} if row.author_agent_id else set())
     return highlights.highlight_json(highlights.row_for(db, caller, row), settings, handles)

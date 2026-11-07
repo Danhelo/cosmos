@@ -7,8 +7,7 @@ import { api, type Highlight, type HighlightCreate, type ProjectTag, type TagCol
 import { useAsync, useMe } from "../hooks";
 import type { AgentMark } from "../lib/authors";
 import { formatDate, timeAgo } from "../lib/format";
-import { highlightHref, MAX_NOTE, MAX_TAGS, normalizeTag, placeLabel, seqLabel, tagColor, tagSuggestions } from "../lib/highlights";
-import { hasRole, roleIn } from "../lib/projects";
+import { canEditHighlight, highlightHref, MAX_NOTE, MAX_TAGS, normalizeTag, placeLabel, seqLabel, tagColor, tagSuggestions } from "../lib/highlights";
 import { useCloseThen } from "./closing";
 import { errorMessage } from "./Forms";
 import { AuthorChip } from "./MessageCard";
@@ -193,9 +192,7 @@ export function HighlightCard({ item, vocabulary, onOpen, onEdit, onChanged, com
   const me = useMe();
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
-  const role = roleIn(me, item.project);
-  const mine = !!me && (item.author.kind === "user" ? item.author.login : item.author.owner) === me.login;
-  const canEdit = mine || hasRole(role, "admin");
+  const canEdit = canEditHighlight(me, item);
   const confirm = useConfirm();
   const toast = useToast();
   const act = async (action: () => Promise<unknown>) => {
@@ -226,6 +223,7 @@ export function HighlightCard({ item, vocabulary, onOpen, onEdit, onChanged, com
   const place = placeLabel(item);
   const color = item.tags.length ? tagColor(item.tags[0]!, vocabulary) : "gray";
   const href = highlightHref(item);
+  const waiting = !item.confirmed && !item.rejected;
   // in a tag's group the group names that tag: the card names the others it is also filed under
   const others = groupTag !== undefined ? item.tags.filter((t) => t !== groupTag) : item.tags;
   return (
@@ -239,10 +237,16 @@ export function HighlightCard({ item, vocabulary, onOpen, onEdit, onChanged, com
         ) : null}
         <blockquote className="hl-quote">{item.quote || <span className="muted">(no quote)</span>}</blockquote>
       </div>
+      {/* the agent's note right under the quote, never collapsed: it is what a person checks the quote against */}
+      {item.note ? <p className="hl-note">{item.note}</p> : null}
       {context}
       {others.length || !item.confirmed ? (
         <div className="hl-tags">
-          {!item.confirmed ? (
+          {item.rejected ? (
+            <Badge tone="danger" variant="outline" size="sm" glyph="x" className="hl-proposed" title={item.rejected_by ? `${item.rejected_by} said this proposal is not right; it stays on record` : "Marked not right; it stays on record"}>
+              not right
+            </Badge>
+          ) : !item.confirmed ? (
             <Badge variant="outline" size="sm" glyph="clock" className="hl-proposed" title="Proposed by an agent or an MCP client: it counts on the board once a person confirms it">
               waiting for confirmation
             </Badge>
@@ -251,7 +255,6 @@ export function HighlightCard({ item, vocabulary, onOpen, onEdit, onChanged, com
           <TagList tags={others} vocabulary={vocabulary} />
         </div>
       ) : null}
-      {item.note ? <p className="hl-note">{item.note}</p> : null}
       <footer className="hl-foot small">
         <span className="hl-by">
           {item.author.kind === "agent" ? <span className="badge badge-outline agent-badge">agent</span> : <Avatar login={item.author.login} url={item.author.avatar_url} />}
@@ -286,7 +289,7 @@ export function HighlightCard({ item, vocabulary, onOpen, onEdit, onChanged, com
           </span>
         )}
       </footer>
-      {canEdit || !item.confirmed || !onOpen ? (
+      {canEdit || waiting || !onOpen ? (
         <div className="hl-actions">
           {/* the board's way to the message: its range selected in the transcript */}
           {!onOpen ? (
@@ -294,10 +297,16 @@ export function HighlightCard({ item, vocabulary, onOpen, onEdit, onChanged, com
               Open in transcript
             </Link>
           ) : null}
-          {!item.confirmed && me ? (
-            <Button size="sm" disabled={busy} onClick={() => act(() => api.confirmHighlight(item.id))} title="It counts on the board once confirmed" aria-label={`Confirm the highlight on ${place}`}>
-              Confirm
-            </Button>
+          {waiting && me ? (
+            // the two answers to a proposal: the same kind and size, side by side (40 px on phones)
+            <div className="hl-decide" role="group" aria-label="Is this proposal right?">
+              <Button variant="secondary" size="sm" disabled={busy} onClick={() => act(() => api.confirmHighlight(item.id))} title="It counts on the board once confirmed" aria-label={`Confirm the highlight on ${place}`}>
+                Confirm
+              </Button>
+              <Button variant="secondary" size="sm" disabled={busy} onClick={() => act(() => api.rejectHighlight(item.id))} title="It leaves the waiting list and stays on record" aria-label={`Not right: the highlight on ${place}`}>
+                Not right
+              </Button>
+            </div>
           ) : null}
           {canEdit && onEdit ? (
             <Button size="sm" variant="ghost" disabled={busy} onClick={() => onEdit(item)} aria-label={`Edit the highlight on ${place}`}>

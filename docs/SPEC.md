@@ -1167,7 +1167,7 @@ seqs, PR numbers and offsets beyond that range in arguments ("invalid arguments"
 | `get_health` | `run` | `status`, level (null while the run is not ready), flags (samples per flag) with their `severity`, sample counts, run-level `warnings`, the samples needing attention (≤50, dirty first) with `attention_total`; `comparison` against the auto baseline (`base` run, `conclusion`, `regressions` ≤50 with `regressions_total`, the comparison page's `url`), null without a baseline; `source: "stored"` |
 | `compare_runs` | `head, base?, cursor?` | `head` and `base` (run summaries with health; `base` null without a baseline), `auto`, `conclusion`, `rows` (scenario × condition with each metric's base, head, delta and `n`) with `rows_total` and `next_cursor` (later pages carry only the runs, the conclusion and the rest of the rows), `regressions` (≤50, first page) with `regressions_total`, `url`; both runs resolved through the caller's projects (another project's run is not found, or refused when the caller can open it), not ready is an error |
 | `post_comment` | `target_type` (`run`, `sample`, `branch`, `message` or `range`), `target_id, body≤8000` | the comment; needs `cosmos:comment`; secret-scanned (refused naming the pattern only); 30 an hour per OAuth grant, or per API token for a bearer API token |
-| `list_highlights` | `project?, run?, sample?, branch?, tag?, author?, scenario?, condition?, q?, confirmed?` (`true` (default), `false` or `any`), `limit≤100, cursor?` | `Highlight` items (spec 08, "v2: Researcher experience"), newest first, through `cosmos.highlights.list_highlights`; a run or sample outside the caller's projects is not found |
+| `list_highlights` | `project?, run?, sample?, branch?, tag?, author?, scenario?, condition?, q?, confirmed?` (`true` (default), `false` or `any`), `limit≤100, cursor?` | `Highlight` items (spec 08, "v2: Researcher experience"; `rejected`, `rejected_by` and `rejected_at` from spec 12 §12.4: `false` leaves out proposals marked not right, `any` lists them), newest first, through `cosmos.highlights.list_highlights`; a run or sample outside the caller's projects is not found |
 | `add_highlight` | `sample, branch, seq_from, seq_to?, quote?≤2000, tags?≤12, note?≤4000` | the `Highlight`; needs `cosmos:comment`; a proposal (`via` = the app's name, `MCP` for an API token; `confirmed: false`) until a person confirms it on the web; `cosmos.highlights.create_highlight` with the blob store, so a compacted sample is restored; secret-scanned like the API (422 naming the pattern); 60 an hour per user through MCP |
 
 Health: the tools read what spec 06 stores ("v2: Run health"; `cosmos.mcp.health`, `source: "stored"`):
@@ -2361,7 +2361,10 @@ only that project's.
   compacted sample: `ingest.load.refresh_highlight_authors`), so it follows a reindex and outlives
   compaction. `0017` fills it for existing highlights from their messages; those on a compacted sample get
   it when the sample is next restored or reindexed. `author_agent_id` has no foreign key
-  yet: the `agents` table arrives with spec 05, which adds it.
+  yet: the `agents` table arrives with spec 05, which adds it. `0023_highlight_rejections` (spec 12 §12.4)
+  adds `rejected_by → users set null`, `rejected_at null` (a member said the proposal is not right) and
+  `confirmed_at null` (when a proposal was confirmed; null for a person's own highlight and for those
+  confirmed before `0023`, which is not backfilled). Nothing is parsed differently: no reindex.
 - `project_tags(project_id → projects cascade, tag, color default 'gray', description default '')`, primary
   key `(project_id, tag)`: the project's tag vocabulary. Colours are names (`gray blue green amber red violet
   teal pink`); the web app maps each to a light and a dark colour.
@@ -2397,6 +2400,13 @@ only that project's.
   `confirmed: false`, shown as "by @<agent>" (or "via <client>") until any member confirms it, which notifies
   its author (`highlight_confirmed`) when that is someone else. The board and the exports list only confirmed
   highlights unless asked (`confirmed=false|any`).
+- **Not right** (spec 12 §12.4): any member who can confirm a proposal can instead say it is not right
+  (`POST /api/highlights/{id}/reject`). It sets `rejected_by` and `rejected_at`, leaves the waiting list
+  (`confirmed=false` and the board's `unconfirmed` count) and stays on record: `confirmed=any` still lists it,
+  with `rejected: true`, and its author, its agent's owner and admins can still edit or delete it. Rejecting
+  twice changes nothing (the first rejecter stays); confirming a rejected proposal, or rejecting a confirmed
+  highlight, is a 409 with a message. Nobody is notified. In a transcript the web app shows a rejected proposal
+  only to whoever can edit it, as "not right"; the Markdown export's byline says "marked not right".
 - **Service functions** (`cosmos.highlights`, shared with the MCP tools of spec 04): `create_highlight(db,
   caller, *, sample_id, branch_key, seq_from, seq_to=None, quote=None, quote_start=None, quote_end=None,
   tags=(), note="", via=None, agent_id=None, store=None, max_log_bytes=None) -> Highlight` (`store` restores a
@@ -2483,7 +2493,8 @@ only that project's.
 | POST `/api/highlights` | member | `{sample_id, branch_key, seq_from, seq_to?, quote?, quote_start?, quote_end?, tags?, note?}` | 201 `Highlight`; 404 for a sample outside the caller's projects or an unknown branch; 422 for a message not on the branch (a compacted sample is restored first), `seq_to < seq_from`, a seq over 2^31-1, a bad tag, a long quote or note, or a secret; 409 for a compacted sample whose log cannot be read |
 | PATCH `/api/highlights/{id}` | author (an agent's owner) or project admin | `{tags?, note?}` | `Highlight`; 403 for others |
 | DELETE `/api/highlights/{id}` | author (an agent's owner) or project admin | | 204 (soft delete) |
-| POST `/api/highlights/{id}/confirm` | member | | `Highlight` with `confirmed: true`; confirming again changes nothing |
+| POST `/api/highlights/{id}/confirm` | member | | `Highlight` with `confirmed: true`; confirming again changes nothing; 409 for a proposal marked not right |
+| POST `/api/highlights/{id}/reject` | member | | `Highlight` with `rejected: true` (spec 12 §12.4); rejecting again changes nothing; 409 for a confirmed highlight; 404 outside the caller's projects |
 | GET `/api/highlights/export` | member | the list's filters + `format=md\|csv\|jsonl` (md) | the file as an attachment |
 | GET `/api/projects/{slug}/tags` | member | | `{items:[ProjectTag], colors:[name]}`: the vocabulary A to Z, then the other tags highlights use (`defined: false`, `gray`) |
 | PUT `/api/projects/{slug}/tags` | uploader | `{items:[{tag, color=gray, description≤300}] (≤100)}` | the same shape; replaces the vocabulary (highlights keep their tags); 422 for a bad tag, a duplicate, an unknown colour or a secret |
@@ -2498,7 +2509,8 @@ only that project's.
 
 Shapes: `Highlight {id, project, run_slug, run_name, sample_id, scenario, condition, epoch, branch_key,
 seq_from, seq_to, kind, agent, message_author, quote, quote_start, quote_end, tags, note, author:{kind: user|agent, login,
-avatar_url, owner (an agent's owner's login)}, via, confirmed, confirmed_by (login or null), created_at, updated_at, url}` (`url` =
+avatar_url, owner (an agent's owner's login)}, via, confirmed, confirmed_by (login or null), rejected, rejected_by
+(login or null), rejected_at (null unless rejected), created_at, updated_at, url}` (`url` =
 `{PUBLIC_URL}/samples/<id>?branch=&kind=[&agent=]#msg-<seq_from>`; a deleted author reads "deleted user", an
 agent without a handle `agent-<id>`; `message_author` is who wrote the quoted message `seq_from`, its
 `Message.author` label as the transcript shows it: `agent:<id>` for any agent's channel post or own assistant
@@ -3161,7 +3173,7 @@ please check it.", which mentions the agent and notifies nobody.
 | --- | --- | --- |
 | GET `/api/projects/{slug}/agents` | member | `{items: [Agent]}`, enabled first |
 | POST `/api/projects/{slug}/agents` | uploader | `{handle, runner, display_name?, description?, model_label?, avatar_url?, settings?}` → 201 `{agent, token, webhook_secret}`: the caller owns it; the token once (null for a hosted agent); 409 for a taken handle or over 50 agents |
-| GET `/api/projects/{slug}/agents/{handle}` | member | `Agent` with `usage` (14 days) and, for its owner and admins, `tokens` |
+| GET `/api/projects/{slug}/agents/{handle}` | member | `Agent` with `usage` (14 days), `highlights` and, for its owner and admins, `tokens` |
 | PATCH `/api/projects/{slug}/agents/{handle}` | owner or project admin | `{display_name?, description?, model_label?, avatar_url?, settings?, disabled?}` → `Agent` (plus `webhook_secret` once when a webhook URL is set for the first time). A hosted agent runs on its owner's key: anyone else may lower its `max_steps`, `max_output_tokens`, `daily_replies` and `daily_tokens` but not raise them, nor change its `template` or `instructions` (403). `disabled: false` on an agent a project admin disabled is 403 for anyone but a project admin |
 | DELETE `/api/projects/{slug}/agents/{handle}` | owner or project admin | 204; disabled at once (its tokens stop, its open mentions expire, its comments stay). An admin's disable sticks: its owner cannot undo it (`disabled_by`), and an admin disabling an agent its owner had disabled takes the disable over |
 | POST `/api/projects/{slug}/agents/{handle}/tokens` | owner | 201 `{id, prefix, created_at, token}`, shown once; older tokens work until revoked; 403 while a project admin's disable holds (unless the owner is a project admin) |
@@ -3178,7 +3190,11 @@ last_seen_at, created_at, disabled_at, disabled_by{login, name, avatar_url} (nul
 was deleted), can_enable (disabled, and the caller may enable it again), settings{max_pending, max_steps, max_output_tokens, daily_replies,
 daily_tokens, template, instructions and webhook_url (owner and admins only)}, webhook, webhook_secret_set,
 key{provider, model, base_url, created_at, last_used_at} (never the key), usage_today, open_mentions,
-is_owner, can_edit}`. Unknown settings keys are 422. A `display_name`, `description`, `model_label` or
+is_owner, can_edit}`. One agent (wherever `usage` comes with it) adds
+`highlights{confirmed, not_right, median_ms_to_confirm}` (spec 12 §12.4): of its live highlight proposals, how
+many a person confirmed and how many a member said were not right, and the median of `confirmed_at -
+created_at` over those that have a `confirmed_at` (null with none). Totals only, no per-member numbers; the
+agent's page in Project settings › Agents prints "confirmed n · not right n · median time to confirm 6 s". Unknown settings keys are 422. A `display_name`, `description`, `model_label` or
 `avatar_url` that looks like a secret is 422 naming the field and the pattern (they show in the Agents tab, the
 comment box, on every reply and on share links). A project the caller cannot open is 404 throughout.
 

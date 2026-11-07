@@ -83,8 +83,10 @@ const PAGES = [
   "guide-agents-no-dcr",
   "connect-agent-mcp-off",
   "home-newcomer",
+  "highlights-proposals",
+  "highlights-not-right",
 ];
-const MOCK_ONLY = new Set(["consent", "admin-feedback-report", "guide-agents-mcp-off", "guide-agents-no-dcr", "connect-agent-mcp-off", "home-newcomer"]);
+const MOCK_ONLY = new Set(["consent", "admin-feedback-report", "guide-agents-mcp-off", "guide-agents-no-dcr", "connect-agent-mcp-off", "home-newcomer", "highlights-proposals", "highlights-not-right"]);
 
 // Parts of a page that show only after a click: audited after a fresh load of that page. `from` is the page's
 // label, `label` the one the audit reports under, `steps` open it (click: the first visible match; press: a
@@ -150,6 +152,9 @@ const MOCK_PAGES = [
   ["branches", "/samples/101?tab=branches", ".react-flow__node"],
   ["compare-branches", "/compare?a=101:branch-0&b=101:branch-1&kind=channel", ".diff-row"],
   ["highlights", "/p/ma-auto-evals/highlights", "main .hl-card, main .hl-welcome"],
+  // proposals waiting with Confirm and Not right; Both, with a proposal marked not right (spec 12 §12.4)
+  ["highlights-proposals", "/p/ma-auto-evals/highlights?confirmed=false", "main .hl-decide"],
+  ["highlights-not-right", "/p/ma-auto-evals/highlights?confirmed=any", "main .hl-card .badge-danger"],
   ["inbox", "/inbox", "main h1"],
   ["search", "/p/ma-auto-evals/search?q=reviewer", "main mark"],
   ["interventions", "/p/ma-auto-evals/interventions", "main table tbody tr"],

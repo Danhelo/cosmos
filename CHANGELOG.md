@@ -112,6 +112,12 @@ v2 turns cosmos from one team's server into something any lab can install and ru
   Connect an app say when MCP or dynamic client registration is off; with MCP off neither shows the MCP URL,
   and the guide offers the bridge only with `--exec`. The welcome page of someone in no project links to
   Getting started. `scripts/make_guide_shots.cjs` remakes the screenshots from the mock build.
+- **"Not right" on proposed highlights** ([spec 12 §12.4](docs/specs/12-l2-review.md)): any member can reject a
+  highlight an agent or an MCP client proposed (`POST /api/highlights/{id}/reject`), next to Confirm. It
+  leaves the waiting list and stays on record (`rejected`, `rejected_by`, `rejected_at` on every highlight,
+  listed with `confirmed=any`); a rejected proposal can no longer be confirmed (409). The card puts the agent's
+  note right under the quote. An agent's page in Project settings › Agents shows its totals: confirmed, not
+  right and the median time to confirm.
 - `SECURITY.md`, `CONTRIBUTING.md` and this changelog.
 
 ### Changed
@@ -230,6 +236,9 @@ v2 turns cosmos from one team's server into something any lab can install and ru
 - Run `cosmos reindex` for existing Orbit runs to get the agents timeline (the `orbit` adapter is now
   version 2); until then they keep the timelines they were parsed with and the schedule records stay in their
   `info` timeline. No migration and no new variable.
+- `0023_highlight_rejections` adds `highlights.rejected_by`, `rejected_at` and `confirmed_at` (no backfill:
+  proposals confirmed before it count as confirmed but not in the median time to confirm). No reindex, no new
+  variable.
 - `0017_highlight_message_author` fills in the quoted message's author of existing highlights from their
   messages. A highlight on a compacted sample shows no author chip until the sample is opened (which restores
   its messages) or reindexed; no reindex is needed otherwise.

@@ -8,7 +8,8 @@ read or written in a project the caller can open (404 otherwise, as for its samp
 A person's highlight counts at once (its author confirmed it). One that came through an MCP client (`via`)
 or from an agent (`agent_id`, docs/specs/05-agents.md) is a proposal: it shows who proposed it and stays out
 of the board and the exports (`confirmed="true"`, the default filter) until someone in the project
-confirms it, which tells its author.
+confirms it, which tells its author, or says it is not right (docs/specs/12-l2-review.md §12.4), which keeps it
+on record but out of the unconfirmed list for good.
 """
 
 from __future__ import annotations
@@ -77,7 +78,8 @@ class HighlightFilters:
     q: str | None = None
     """Words in the quote or the note."""
     confirmed: Confirmed = "true"
-    """`true`: what counts on the board; `false`: proposals waiting for a person; `any`: both."""
+    """`true`: what counts on the board; `false`: proposals waiting for a person (not the ones a member said
+    are not right); `any`: all of them, rejected proposals included."""
 
 
 @dataclass
@@ -240,7 +242,9 @@ def get_highlight(db: Session, caller: Caller, highlight_id: int) -> Highlight:
         select(Highlight, Run.deleted_at)
         .join(Run, Run.id == Highlight.run_id)
         .where(Highlight.id == highlight_id, Highlight.deleted_at.is_(None))
-        .options(joinedload(Highlight.author), joinedload(Highlight.confirmer))
+        .options(
+            joinedload(Highlight.author), joinedload(Highlight.confirmer), joinedload(Highlight.rejecter)
+        )
     ).first()
     if row is None or row[1] is not None or not caller.can(row[0].project_id):
         raise HTTPException(404, "highlight not found")
@@ -287,12 +291,17 @@ def delete_highlight(db: Session, caller: Caller, highlight_id: int) -> None:
 
 def confirm_highlight(db: Session, settings: Settings, caller: Caller, highlight_id: int) -> Highlight:
     """A person in the project vouches for a proposed highlight, so it counts on the board; its author hears
-    of it (`highlight_confirmed`) when that is someone else. Confirming twice changes nothing."""
+    of it (`highlight_confirmed`) when that is someone else. Confirming twice changes nothing; a proposal a
+    member said is not right cannot be confirmed (409)."""
     row = get_highlight(db, caller, highlight_id)
     if row.confirmed_by is not None:
         return row
+    if row.rejected_at is not None:
+        raise HTTPException(409, "this proposal was marked not right, so it can no longer be confirmed")
+    now = utcnow()
     row.confirmed_by = caller.user.id
-    row.updated_at = utcnow()
+    row.confirmed_at = now
+    row.updated_at = now
     db.flush()
     author = row.author
     if (
@@ -325,6 +334,26 @@ def confirm_highlight(db: Session, settings: Settings, caller: Caller, highlight
     return row
 
 
+def reject_highlight(db: Session, caller: Caller, highlight_id: int) -> Highlight:
+    """Any member who can confirm a proposal says it is not right (docs/specs/12-l2-review.md §12.4): it leaves
+    the unconfirmed list and stays on record (`rejected_by`, `rejected_at`). Rejecting twice changes nothing; a
+    confirmed highlight cannot be rejected (409). Committed."""
+    row = get_highlight(db, caller, highlight_id)
+    if row.rejected_at is not None:
+        return row
+    if row.confirmed_by is not None:
+        raise HTTPException(
+            409, "this highlight is confirmed: only a proposal waiting for a person can be rejected"
+        )
+    now = utcnow()
+    row.rejected_by = caller.user.id
+    row.rejected_at = now
+    row.updated_at = now
+    db.commit()
+    db.refresh(row)
+    return row
+
+
 # --- reading --------------------------------------------------------------------------------
 
 
@@ -339,7 +368,7 @@ def _filtered(caller: Caller, filters: HighlightFilters, query: Select) -> Selec
     if filters.confirmed == "true":
         clauses.append(Highlight.confirmed_by.is_not(None))
     elif filters.confirmed == "false":
-        clauses.append(Highlight.confirmed_by.is_(None))
+        clauses += [Highlight.confirmed_by.is_(None), Highlight.rejected_at.is_(None)]
     if filters.run:
         clauses.append(Run.slug == filters.run)
     if filters.sample is not None:
@@ -379,7 +408,9 @@ def list_highlights(
                 Highlight, Run.project_id, Run.slug, Run.name, Sample.scenario, Sample.condition, Sample.epoch
             ),
         )
-        .options(joinedload(Highlight.author), joinedload(Highlight.confirmer))
+        .options(
+            joinedload(Highlight.author), joinedload(Highlight.confirmer), joinedload(Highlight.rejecter)
+        )
         .order_by(Highlight.created_at.desc(), Highlight.id.desc())
         .limit(limit)
         .offset(offset)
@@ -488,6 +519,9 @@ def highlight_json(
         "via": h.via,
         "confirmed": h.confirmed_by is not None,
         "confirmed_by": h.confirmer.login if h.confirmer is not None else None,
+        "rejected": h.rejected_at is not None,
+        "rejected_by": h.rejecter.login if h.rejecter is not None else None,
+        "rejected_at": h.rejected_at,
         "created_at": h.created_at,
         "updated_at": h.updated_at,
         "url": settings.public_url
@@ -586,7 +620,9 @@ def _byline(item: dict[str, Any]) -> str:
     by = f"@{author['login']}"
     if author["kind"] == "agent" or item["via"]:
         by += f" (via {item['via']})" if item["via"] else " (agent)"
-    if not item["confirmed"]:
+    if item.get("rejected"):
+        by += ", marked not right"
+    elif not item["confirmed"]:
         by += ", not confirmed yet"
     return by
 

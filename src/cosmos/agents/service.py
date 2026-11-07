@@ -33,6 +33,7 @@ from cosmos.models import (
     AgentKey,
     AgentToken,
     AgentUsage,
+    Highlight,
     Mention,
     ProjectInvite,
     User,
@@ -436,12 +437,39 @@ def agent_json(
             .order_by(AgentUsage.day)
         )
         body["usage"] = [{"day": row.day.isoformat(), **usage_json(row)} for row in usage]
+        body["highlights"] = highlight_totals(db, agent.id)
         if editor:
             tokens = db.scalars(
                 select(AgentToken).where(AgentToken.agent_id == agent.id).order_by(AgentToken.id.desc())
             )
             body["tokens"] = [token_json(row) for row in tokens]
     return body
+
+
+def highlight_totals(db: Session, agent_id: int) -> dict[str, Any]:
+    """What became of the agent's live highlight proposals (docs/specs/12-l2-review.md §12.4): how many a person
+    confirmed, how many a member said were not right, and the median time from proposal to confirmation (over
+    the proposals confirmed since `0023`, which keep their confirm time; null with none). Totals only: no
+    per-member numbers."""
+    live = (Highlight.author_agent_id == agent_id, Highlight.deleted_at.is_(None))
+    confirmed, not_right = db.execute(
+        select(
+            func.count().filter(Highlight.confirmed_by.is_not(None)),
+            func.count().filter(Highlight.rejected_at.is_not(None)),
+        ).where(*live)
+    ).one()
+    median = db.scalar(
+        select(
+            func.percentile_cont(0.5).within_group(
+                func.extract("epoch", Highlight.confirmed_at - Highlight.created_at)
+            )
+        ).where(*live, Highlight.confirmed_at.is_not(None))
+    )
+    return {
+        "confirmed": confirmed or 0,
+        "not_right": not_right or 0,
+        "median_ms_to_confirm": round(float(median) * 1000) if median is not None else None,
+    }
 
 
 def author_json(agent: Agent) -> dict[str, Any]:
