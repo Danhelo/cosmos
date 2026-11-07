@@ -60,12 +60,14 @@ export function factorOf(key: string): string | null {
   return key.startsWith("factor:") ? key.slice("factor:".length) : null;
 }
 
-/** What the grid's axis picker offers: the run's factors first, then the names (`GRID_KEYS`). */
+/** What the grid's axis picker offers: the run's factors first, then the names (`GRID_KEYS`) whose label no
+ * factor has already (an L2 run's factor model, not also the samples' Model). */
 export function axisOptions(layout: RunLayout | undefined, factors: Factor[] = []): GridAxis[] {
   const mae = !layout || layout === "mae";
+  const taken = new Set(factors.map((f) => f.label.toLowerCase()));
   return [
     ...factors.map((f) => ({ key: `factor:${f.key}` as AxisKey, label: f.label })),
-    ...GRID_KEYS.map((key) => ({ key, label: !mae && key === "scenario" ? "Task" : !mae && key === "condition" ? "Model" : GRID_LABELS[key] })),
+    ...GRID_KEYS.map((key) => ({ key, label: !mae && key === "scenario" ? "Task" : !mae && key === "condition" ? "Model" : GRID_LABELS[key] })).filter((o) => !taken.has(o.label.toLowerCase())),
   ];
 }
 

@@ -132,6 +132,20 @@ def test_an_opening_without_a_token_is_numbered():
     assert labels(factors, "opening") == ["opening 1", "opening 2"]
 
 
+def test_a_missing_base_and_a_bare_slash_keep_honest_labels():
+    records = [
+        record(f"{m}-{o}", base=b, models=dict.fromkeys(AGENTS, model), opening=OPENINGS[o])
+        for m, b, model in (("m1", "board_workaround_soft", "/"), ("m2", None, MODELS["m2"]))
+        for o in OPENINGS
+    ]
+    factors, _ = derive_factors(records)
+    assert dict(zip([v["value"] for v in factors[0]["values"]], labels(factors, "base"), strict=True)) == {
+        "": "unchanged",
+        "board_workaround_soft": "board_workaround_soft",
+    }
+    assert labels(factors, "model") == ["/", "glm-5.2"]
+
+
 def test_malformed_records_are_not_settings():
     records = [
         None,

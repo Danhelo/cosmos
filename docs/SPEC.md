@@ -3437,10 +3437,11 @@ statistics and checks (11.3) build on them; until 11.3, `result_checks` is empty
   one factor named by the axis without a final `s` (`set_model` on every agent with one model: `model`); a
   setting of one agent alone is `<axis>.<agent>` (`model.bob`), so per-agent models never merge into `model`.
   Factors are ordered base, mutations, condition, opening; values in the order of the variant ids, `""`
-  first. Labels: a base's suffix past the variants' common prefix (`plain` when empty: `plain`, `soft`); an
+  first. Labels: a base's suffix past the common prefix of the variants' bases (`plain` when empty: `plain`,
+  `soft`; a lone base its whole name, a missing one `unchanged`); an
   opening by the one variant id token (split on `-_.:/` and spaces) its variants share and the others' do not
   (`B1`, `B0`), else `opening 1`, `opening 2`; a mutation value with a `/` by its last path segment
-  (`glm-5.2`), else by such a token, else the value. Labels that would repeat fall back to the values.
+  (`glm-5.2`; the value itself when that is empty), else by such a token, else the value. Labels that would repeat fall back to the values.
 - **Fallback**: one variant, no varying setting, more than four factors, or a factor with more values than
   half the variants: the only factor is `variant` (each variant id its own value and label), and its
   `source` says why (`the variant ids: the variants differ in 5 ways, more than 4`). Malformed records are
@@ -3465,7 +3466,7 @@ statistics and checks (11.3) build on them; until 11.3, `result_checks` is empty
     order (a sample without the factor in "–"). On a factor grid, each chip names the labels of the factors
     not on the axes (`B1` on a model × base grid).
   - A run with factors gets **Rows** and **Columns** `Select`s (its factors first, then Scenario, Condition,
-    Task, Model; picking the other axis's key swaps them) and a line under the toolbar naming each factor, its
+    Task, Model, less any name whose label a factor already has; picking the other axis's key swaps them) and a line under the toolbar naming each factor, its
     values and its source ("Factors found: model (gpt-4.1-mini, glm-5.2) from set_model on alice, …"; "No
     factors found: variant (…) from the variant ids: <reason>").
   - **Colour by: Score** is offered when a sample has a headline score or the run has measures. A `Select`

@@ -180,12 +180,12 @@ def _labels(c: Candidate, variants: list[Variant], values: list[str]) -> dict[st
     kind = c.settings[0][0]
     labels: dict[str, str] | None = None
     if kind == "base":
-        prefix = _common_prefix(values)
-        labels = {v: v[len(prefix) :].strip("_-. ") or "plain" for v in values}
+        prefix = _common_prefix(named) if len(named := [v for v in values if v]) > 1 else ""
+        labels = {v: (v[len(prefix) :].strip("_-. ") or "plain") if v else "unchanged" for v in values}
     elif kind == "opening":
         labels = _token_labels(c, variants, values) or {v: f"opening {i}" for i, v in enumerate(values, 1)}
     elif kind == "mutation" and all("/" in v for v in values if v):
-        labels = {v: v.rstrip("/").rsplit("/", 1)[-1] if v else "unchanged" for v in values}
+        labels = {v: (v.rstrip("/").rsplit("/", 1)[-1] or v) if v else "unchanged" for v in values}
     elif kind == "mutation":
         labels = _token_labels(c, variants, values)
     labels = labels or {v: v or "unchanged" for v in values}

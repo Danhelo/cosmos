@@ -71,7 +71,10 @@ describe("a grid with factors (spec 11 §11.5)", () => {
     const axes = gridAxes("mae", null, { factors });
     expect(chipNames(samples[0]!, axes, factors)).toEqual(["B0"]);
     expect(gridValue({ scenario: "s", condition: "c" }, "factor:model", factors)).toBe("–");
-    expect(axisOptions("mae", factors).map((o) => o.key)).toEqual(["factor:model", "factor:base", "factor:opening", "scenario", "condition", "task", "model"]);
+    // one entry per factor: the samples' Model is left out beside the factor model
+    expect(axisOptions("mae", factors).map((o) => o.key)).toEqual(["factor:model", "factor:base", "factor:opening", "scenario", "condition", "task"]);
+    expect(axisOptions("inspect", factors).map((o) => o.label)).toEqual(["model", "base", "opening", "Task", "Task"]);
+    expect(axisOptions("mae").map((o) => o.key)).toEqual(["scenario", "condition", "task", "model"]);
   });
 });
 
