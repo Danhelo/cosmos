@@ -214,15 +214,17 @@ approved but not rejected, and its confirm rate is 100% by construction.
 
 ### API
 
-- `GET /api/projects/{slug}/studies` → `{items: [StudySummary]}`; `GET /api/studies/{slug}` → `StudyDetail
-  {slug, name, brief, experiments: [{run, experiment, spend, reason, variants}], ledger, conclusions, review,
-  checks_tried, warnings}`.
+- `GET /api/projects/{slug}/studies` → `{items: [StudySummary]}`; `GET /api/studies/{slug}?blind=` →
+  `StudyDetail {slug, name, brief, experiments: [{run, experiment, spend, reason, variants}], ledger,
+  conclusions, review, checks_tried, warnings}`. With `blind=1` and claims the caller has not answered,
+  `conclusions` and `review` are omitted (the blind review route asks with `blind=1`).
 - `GET /api/studies/{slug}/claims?blind=` → `{items: [Claim]}`, `Claim {idx, kind, text, fields, verdict,
   reasons, citations: [{ref, resolved: {kind, url, label} | null, reason?}], recount, people: {supported,
   not_supported, cant_tell}, mine}`. With `blind=1`, claims the caller has not answered omit `verdict`,
-  `reasons`, `recount.p`, `recount.agrees` and `people`, and the study's `conclusions` and `review` are omitted.
+  `reasons`, `recount.p`, `recount.agrees` and `people`.
 - `POST /api/studies/{slug}/claims/{idx}/reviews` `{judgement, blind, ms_to_answer, revision_of?}` → the full
-  claim. `GET /api/studies/{slug}/accuracy` → `{q0: {k, n}, q1: {k, n}, median_ms}`.
+  claim. `GET /api/studies/{slug}/accuracy` → `{q0: {k, n}, q1: {k, n}, median_ms}`, or `null`
+  until there are blind answers on recountable claims L2 got wrong.
 - `PATCH /api/me` `{review_blind}` (new; the only field it accepts for now), and `GET /api/me` returns it.
 - `POST /api/runs/{slug}/judge-audits` `{scorer, field, cells, per_cell, question}` → `JudgeAudit`;
   `GET /api/judge-audits/{id}` → the audit and its results; `GET /api/judge-audits/{id}/next` → the caller's
@@ -235,7 +237,7 @@ approved but not rejected, and its confirm rate is 100% by construction.
 
 ### MCP
 
-`list_studies(project)`, `get_study(study)`, `list_claims(study, blind?)` and `get_claim(study, idx, blind?)`
+`list_studies(project)`, `get_study(study, blind?)`, `list_claims(study, blind?)` and `get_claim(study, idx, blind?)`
 (the same omissions as the API), `get_judge_audit(id)`. Agents do not answer claims or label audit items: both
 measure people.
 
@@ -268,10 +270,13 @@ measure people.
 - Claims: every claim shows its verdict and recount; every resolvable citation opens the right cell, message or
   transcript row; unresolved ones are listed and badged; `citations` and `evidence` fixtures both load; the
   recount agrees with L2 on the fixture's recountable claims except the planted disagreement.
-- Blind: with `blind=1` the API returns no verdict data for unanswered claims and returns it after an answer
-  (test checks the whole payload); MCP `get_claim` matches.
+- Blind: with `blind=1`, `GET …/claims` returns no verdict data for unanswered claims and returns it after an
+  answer, and `GET /api/studies/{slug}` omits `conclusions` and `review` while any claim is unanswered (tests
+  check both whole payloads); MCP `get_claim` and `get_study` match.
 - Accuracy: q₀ and q₁ count only blind answers on recountable claims (a test with Read answers and `existence`
-  answers that must be ignored).
+  answers that must be ignored). The panel is absent until there are blind answers on recountable claims L2
+  got wrong: `GET …/accuracy` returns `null` and the study page renders no panel and no empty state (API test
+  and browser check).
 - Judge audit: the sample is reproducible from its seed and stratified per cell; item payloads leak no judge
   label, scenario, variant or condition before the reveal; agreement and κ match hand-computed values,
   including an undefined κ.

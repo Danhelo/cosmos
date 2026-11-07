@@ -189,15 +189,17 @@ a fixture so scipy is not a dependency.
   (`/runs/3elx467v`) and confirm the Results tab shows, for `outcome.uses > 0`, rows model × rule, columns
   opening, the table in `docs/results.md` (e.g. gpt-4.1-mini, soft, Carol: 17/20 vs 8/20, p 0.00791).
 
-## Build steps (one PR each)
+## Build steps (one task each)
 
-1. `agent_values`, the `l2` adapter, the fixture script and fixture, the migration (all columns and the
-   table). SPEC.md: parse output and database.
-2. Factors and the grid axes, Colour by Score for dict scores. SPEC.md: run page.
-3. `cosmos.stats`, the results and compare endpoints, the Results tab, the checks log, MCP tools. SPEC.md:
-   API, routes, MCP.
+These are tasks 11.1, 11.2 and 11.3 of the build. They are not the sections above (§11.1 to §11.6).
 
-Each step is reviewable alone; 2 and 3 can be built in parallel after 1.
+- **11.1**: `agent_values`, the `l2` adapter, the fixture script and fixture, the migration (all columns and the
+  table). SPEC.md: parse output and database.
+- **11.2**: Factors and the grid axes, Colour by Score for dict scores. SPEC.md: run page.
+- **11.3**: `cosmos.stats`, the results and compare endpoints, the Results tab, the checks log, MCP tools.
+  SPEC.md: API, routes, MCP.
+
+Each step is reviewable alone; 11.2 and 11.3 can be built in parallel after 11.1.
 
 ## After this spec
 

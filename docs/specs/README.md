@@ -126,10 +126,10 @@ renumber its migration (and `down_revision`) before merging.
 | `0022_judge_audits` | 12, R10 |
 | `0023_highlight_rejections` | 12, R12 |
 
-`0005` to `0017` are final; `0018` to `0023` are reserved, in build order. Each revision's `down_revision` is the one above it: `0005` to `0016` are
+`0005` to `0017` are final; `0018` to `0023` are reserved, in build order. Each revision's `down_revision` is the one above it: `0005` to `0017` are
 merged, one unbroken chain (`0007_github_app` revises `0006`, `0008_oauth_mcp` revises `0007`,
 `0013_researcher_ux` revises `0012`, `0014_comment_ranges` revises `0013`, `0015_job_retry_after` revises
-`0014` and `0016_agents` revises `0015`). Spec 10 was renumbered from `0014` and 08a from `0015` when they
+`0014`, `0016_agents` revises `0015` and `0017_highlight_message_author` revises `0016`). Spec 10 was renumbered from `0014` and 08a from `0015` when they
 merged; `0015` went to the retry delay of jobs that the cross-feature review added, and 05 was renumbered to
 `0016` when it merged (its branch used `0012`).
 
