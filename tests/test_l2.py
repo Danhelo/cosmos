@@ -103,7 +103,7 @@ def test_agent_values_are_stored(db: Session, l2_run):
         assert row.agent_values["bob"]["outcome.uses"] in (0, 1)
         assert row.agent_values_incomplete == {}
         assert row.facets["l2.variant_id"] == row.scenario.removeprefix("board_workaround--")
-    assert run.factors == []  # filled by the factors step (11.2)
+    assert [f["key"] for f in run.factors] == ["model", "opening"]
 
 
 # ------------------------------------------------------------------ synthetic samples

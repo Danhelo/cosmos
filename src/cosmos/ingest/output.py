@@ -121,6 +121,9 @@ class ParsedSample:
     row and the per-agent scores (``cosmos.ingest.values``); an incomplete value is None."""
     agent_values_incomplete: dict[str, dict[str, str]] = field(default_factory=dict)
     """``{agent: {key: reason}}`` for each value of ``agent_values`` that is None."""
+    l2_record: dict[str, Any] | None = None
+    """The log's ``l2`` record as written, kept by the ``l2`` adapter for ``cosmos.ingest.factors``; not
+    stored."""
 
     @property
     def chat_branch(self) -> ParsedBranch:

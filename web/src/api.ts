@@ -527,6 +527,33 @@ export interface SampleSummary {
   health?: SampleHealthSummary | null;
   /** Null when no scorer gave the sample a plain value. */
   score?: SampleScore | null;
+  /** The sample's value of each of its run's factors (`RunDetail.factors`); empty outside L2 runs. */
+  factors?: Record<string, string>;
+  /** Each agent's value of one measure: only with `?values=<measure>` on `GET /api/runs/{slug}/samples`
+   * (null when incomplete). */
+  agent_values?: Record<string, string | number | boolean | null>;
+}
+
+/** One value of a factor: as stored on the samples, and its short label (`glm-5.2`, `B1`). */
+export interface FactorValue {
+  value: string;
+  label: string;
+}
+
+/** What an L2 run's variants vary (docs/specs/11-l2-studies.md §11.3); `variant` alone when they could not be
+ * described. `source` says where the factor came from (`set_model on alice, bob`, `the inner opening`). */
+export interface Factor {
+  key: string;
+  label: string;
+  values: FactorValue[];
+  source: string;
+}
+
+/** A per-agent value the run's samples have (`samples.agent_values` keys: `post_judge`, `outcome.uses`). */
+export interface Measure {
+  key: string;
+  kind: "number" | "bool" | "text";
+  scorers: string[];
 }
 
 /** RunSummary with `samples` (a count there) replaced by the sample list. */
@@ -543,6 +570,9 @@ export interface RunDetail extends Omit<RunSummary, "samples"> {
   findings?: Finding[];
   deleted_at?: string | null;
   health?: RunHealth | null;
+  /** Empty for runs without L2 variants. */
+  factors?: Factor[];
+  measures?: Measure[];
 }
 
 export interface Finding {
@@ -596,6 +626,8 @@ export interface SampleDetail extends Omit<SampleSummary, "branches"> {
   /** Keys of the sample's Inspect store; each value is fetched with `api.storeValue`. */
   store_keys?: string[];
   health?: SampleHealth | null;
+  /** The sample's value of each factor of its run, in the run's order, labelled (the chips under its title). */
+  factor_values?: { key: string; label: string; value: string; value_label: string }[];
 }
 
 export interface TimelineInfo {
@@ -1677,6 +1709,7 @@ export const api = {
 /** What the run and sample pages read: the API as a member (`api`), or what a share link shows. */
 export interface Reader {
   run: (slug: string) => Promise<RunDetail>;
+  runSamples: (slug: string, query: Query) => Promise<Page<SampleSummary>>;
   fileUrl: (slug: string, path: string) => string;
   sample: (id: number | string) => Promise<SampleDetail>;
   messages: (id: number | string, branch: string, query: Query) => Promise<Page<Message>>;
@@ -1692,6 +1725,7 @@ export function sharedReader(token: string): Reader {
   const base = `/api/shared/${enc(token)}`;
   return {
     run: (slug) => get<RunDetail>(`${base}/runs/${enc(slug)}`),
+    runSamples: (slug, query) => get<Page<SampleSummary>>(`${base}/runs/${enc(slug)}/samples`, query),
     fileUrl: (slug, path) => `${base}/runs/${enc(slug)}/files/${path.split("/").map(enc).join("/")}`,
     sample: (id) => get<SampleDetail>(`${base}/samples/${id}`),
     messages: (id, branch, query) => get<Page<Message>>(`${base}/samples/${id}/branches/${enc(branch)}/messages`, query),

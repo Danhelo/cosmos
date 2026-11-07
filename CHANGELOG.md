@@ -122,6 +122,17 @@ v2 turns cosmos from one team's server into something any lab can install and ru
   naming agents outside the roster are warnings. `tests/fixtures/l2` (from `scripts/make_l2_fixtures.py`, run
   in ma-auto-evals) is a mock 2 models x 2 openings experiment. The tables for factors and chance checks
   (`runs.factors`, `result_checks`) are created now and filled by the next steps.
+- **L2 factors and the run grid** ([spec 11](docs/specs/11-l2-studies.md), 11.2): an L2 run's factors
+  (`runs.factors`, e.g. model x opening) are derived at load from its variants' `l2` records (base, changes,
+  inner condition, opening), with short labels (`glm-5.2`, `soft`, `B1`); when the variants cannot be described
+  that way the only factor is `variant`, and the run page says which factors it found and from what. The
+  Samples grid defaults to an L2 run's two biggest factors, has a rows/columns picker (`?grid_rows=&grid_cols=`,
+  `factor:<key>` or a name), and its chips name the other factors. **Colour by Score** works for per-agent
+  scores: pick a measure and a target agent (`?score=&target=`) and each chip shows that value. The sample page
+  shows its factor values as chips under the title. API: `RunDetail.factors` and `.measures`,
+  `SampleSummary.factors`, `SampleDetail.factor_values`, `?values=<measure>` on `GET /api/runs/{slug}/samples`
+  (`SampleSummary.agent_values`) and the same list through a run's share link
+  (`GET /api/shared/{token}/runs/{slug}/samples`).
 
 ### Changed
 
@@ -246,6 +257,9 @@ v2 turns cosmos from one team's server into something any lab can install and ru
   `result_checks` table. Run `cosmos reindex` on runs with L2 or orbit_audit samples (or on all runs; it is
   idempotent) so their per-agent values and the `l2` adapter's facets and Variant panel are filled in; until
   then they have none. No new variable.
+- Factors (11.2) need no migration (`runs.factors` is in `0018_l2_results`), but they are derived at load:
+  run `cosmos reindex` on L2 runs (or all runs) so `runs.factors` and each sample's `facets.factors` are
+  filled; until then an L2 run's grid is scenario x condition as before. No new variable.
 - Run `cosmos rescan` once after upgrading: runs stored before were scanned by patterns that missed a key at
   the start of a line, and their blobs are never scanned again by themselves. It prints what hit per run and file
   and exits 1 if anything did; then rotate those keys and run `cosmos rescan --quarantine` to hide those runs

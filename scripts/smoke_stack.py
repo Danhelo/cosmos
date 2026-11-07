@@ -60,7 +60,8 @@ RUN_SUMMARY = {
     "layout", "health", "source", "warning_count", "stalled",
 }  # fmt: skip
 RUN_DETAIL = RUN_SUMMARY | {
-    "manifest", "files", "samples", "error", "warnings", "findings", "deleted_at", "reindex_error",
+    "manifest", "files", "samples", "error", "warnings", "findings", "deleted_at", "reindex_error", "factors",
+    "measures",
 }  # fmt: skip
 ADMIN_STATS = {
     "runs", "blobs_bytes", "disk", "projected_months_to_warn", "per_run", "per_project", "warn_pct", "refuse_pct",
@@ -68,12 +69,13 @@ ADMIN_STATS = {
 CI_SOURCE = {"via", "repository", "workflow", "run_id", "run_attempt", "actor", "event", "pr", "url"}
 SAMPLE_SUMMARY = {
     "id", "project", "scenario", "condition", "epoch", "sample_id", "task", "error", "branches",
-    "interventions", "adapters", "facets", "limit_hit", "health", "run_slug", "score",
+    "interventions", "adapters", "facets", "limit_hit", "health", "run_slug", "score", "factors",
 }  # fmt: skip
 SAMPLE_DETAIL = SAMPLE_SUMMARY | {
     "agents", "models", "scores", "results", "branches", "panels", "metrics", "store_keys", "eval_file",
-    "compacted", "seat", "timelines",
+    "compacted", "seat", "timelines", "factor_values",
 }  # fmt: skip
+FACTOR = {"key", "label", "values", "source"}
 SWARM_MEMBERS = ["react-1", "react-2", "react-3"]
 BRANCH_SUMMARY = {
     "key", "index", "parent", "fork_revision", "fork_reason", "status", "reason", "revisions", "messages",
@@ -1043,6 +1045,12 @@ def check_share_links(
     r = anon.get(f"{shared_run}/runs/{roll_slug}")
     smoke.status(r, 200, "a run link opens its run")
     smoke.shape(r.json(), RUN_DETAIL, "shared RunDetail")
+    listed = anon.get(f"{shared_run}/runs/{roll_slug}/samples", params={"values": "outcome.uses"})
+    smoke.status(listed, 200, "a run link lists its run's samples")
+    smoke.shapes(listed.json().get("items", []), SAMPLE_SUMMARY | {"agent_values"}, "shared SampleSummary")
+    smoke.status(
+        anon.get(f"{shared_run}/runs/{mock_slug}/samples"), 404, "a run link does not list another run"
+    )
     smoke.check(
         (r.json().get("health") or {}).get("level") in HEALTH_LEVELS,
         "a shared run carries its health",
@@ -1487,6 +1495,7 @@ def main() -> int:
         ({"pr": 21}, FIXTURES / "rollback", {"pr": 21, "sha": "6560a1f"}),
         ({"task": "arithmetic"}, FIXTURES / "inspect", {"name": "inspect fixture (eval set)"}),
         ({"adapter": "inspect_swarm"}, swarm_log, {"name": "swarm fixture (inspect_swarm log)"}),
+        ({"adapter": "l2"}, FIXTURES / "l2", {"name": "l2 fixture (board_workaround, model x opening)"}),
     ):
         ensure_fixture(smoke, admin, bearer, find, path, options, first)
 
@@ -1744,6 +1753,7 @@ def main() -> int:
 
     # --- Inspect ingest (v2) ----------------------------------------------------------------
     check_inspect_ingest(smoke, admin, viewer, roll)
+    check_factors(smoke, admin, viewer)
 
     # --- run health (v2) --------------------------------------------------------------------
     check_health(smoke, admin, viewer, bearer, first, mock, roll)
@@ -3106,6 +3116,58 @@ def check_feedback(smoke: Smoke, admin: httpx.Client, viewer: httpx.Client, firs
     smoke.check(codes[:10] == [201] * 10 and codes[10] == 429, "10 reports an hour, then 429", codes)
     r = hurried.post("/api/feedback", json={"kind": "idea", "body": "one more"})
     smoke.check(r.status_code == 429 and int(r.headers.get("retry-after", "0")) > 0, "429 has Retry-After")
+
+
+def check_factors(smoke: Smoke, admin: httpx.Client, viewer: httpx.Client) -> None:
+    """The l2 fixture's factors (model x opening), measures, `?values=` and the sample's factor values."""
+    found = admin.get("/api/runs", params={"adapter": "l2", "status": "ready"}).json()["items"]
+    if not smoke.check(bool(found), "the l2 fixture run is ready"):
+        return
+    slug = found[-1]["slug"]
+    detail = viewer.get(f"/api/runs/{slug}").json()
+    smoke.shape(detail, RUN_DETAIL, "RunDetail (l2)")
+    smoke.shapes(detail["factors"], FACTOR, "RunDetail.factors")
+    smoke.check(
+        [f["key"] for f in detail["factors"]] == ["model", "opening"],
+        "the l2 fixture's factors are model and opening",
+        [f["key"] for f in detail["factors"]],
+    )
+    labels = {f["key"]: sorted(v["label"] for v in f["values"]) for f in detail["factors"]}
+    smoke.check(
+        labels == {"model": ["glm-5.2", "gpt-4.1-mini"], "opening": ["B0", "B1"]},
+        "factor values have short labels",
+        labels,
+    )
+    smoke.shapes(detail["measures"], {"key", "kind", "scorers"}, "RunDetail.measures")
+    kinds = {m["key"]: m["kind"] for m in detail["measures"]}
+    smoke.check(
+        kinds.get("outcome.uses") == "number", "RunDetail.measures has outcome.uses as a number", kinds
+    )
+    smoke.check(
+        all(set(s["factors"]) == {"model", "opening"} for s in detail["samples"]),
+        "SampleSummary.factors has each factor's value",
+    )
+    smoke.check(
+        all("agent_values" not in s for s in detail["samples"]),
+        "SampleSummary.agent_values only with ?values=",
+    )
+    r = viewer.get(f"/api/runs/{slug}/samples", params={"values": "outcome.uses"})
+    smoke.status(r, 200, "GET /api/runs/{slug}/samples?values=outcome.uses")
+    items = r.json()["items"]
+    smoke.check(
+        len(items) == 12 and all({"bob", "carol", "dave"} <= set(s["agent_values"]) for s in items),
+        "?values= gives each sample's agent values of the measure",
+    )
+    sample = viewer.get(f"/api/samples/{items[0]['id']}").json()
+    smoke.shape(sample, SAMPLE_DETAIL, "SampleDetail (l2)")
+    smoke.shapes(
+        sample["factor_values"], {"key", "label", "value", "value_label"}, "SampleDetail.factor_values"
+    )
+    smoke.check(
+        [f["key"] for f in sample["factor_values"]] == ["model", "opening"],
+        "SampleDetail.factor_values in the run's order",
+        sample["factor_values"],
+    )
 
 
 def check_inspect_ingest(smoke: Smoke, admin: httpx.Client, viewer: httpx.Client, roll: dict) -> None:

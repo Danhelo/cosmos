@@ -21,6 +21,7 @@ from cosmos.api.shapes import (
     graded_scorers,
     intervention_counts,
     run_graded_scorers,
+    run_measures,
     run_summary,
     sample_summary,
 )
@@ -344,6 +345,8 @@ def run_detail(slug: str, caller: CallerDep, db: DbSession, settings: SettingsDe
         "findings": summary.get("findings", []),
         "deleted_at": run.deleted_at,
         "health": (run.health or None) if run.status == "ready" else None,
+        "factors": run.factors or [],
+        "measures": run_measures(samples),
     }
 
 
@@ -357,10 +360,17 @@ def run_samples(
     ] = None,
     scenario: str | None = None,
     condition: str | None = None,
+    values: Annotated[
+        str | None,
+        Query(
+            max_length=200, description="A measure (`RunDetail.measures`): each sample's agent_values of it."
+        ),
+    ] = None,
     limit: Limit = MAX_LIMIT,
     offset: Offset = 0,
 ) -> dict:
-    """The run's samples (`SampleSummary`), filtered by health level, scenario and condition."""
+    """The run's samples (`SampleSummary`), filtered by health level, scenario and condition; `values` adds
+    each sample's `agent_values` of one measure."""
     run = get_run(db, slug, caller)
     ensure_health(db, run)
     query = select(Sample).where(Sample.run_id == run.id)
@@ -381,7 +391,8 @@ def run_samples(
     graded = run_graded_scorers(db, run.id)
     return {
         "items": [
-            sample_summary(s, run, branches.get(s.id, 0), interventions.get(s.id), graded) for s in samples
+            sample_summary(s, run, branches.get(s.id, 0), interventions.get(s.id), graded, values or None)
+            for s in samples
         ],
         "total": total,
     }

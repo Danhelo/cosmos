@@ -71,8 +71,8 @@ export function Counts({ applied, rejected }: { applied: number; rejected: numbe
  * Metadata about a run or a sample, as an outline badge: its framework or adapter (`value` is the adapter's
  * name, as `lib/adapters.ts` gives it), its layout or a model.
  */
-export function MetaBadge({ kind, value, title, children }: { kind: "framework" | "adapter" | "layout" | "model"; value?: string; title?: string; children: ReactNode }) {
-  const today = kind === "model" ? "model-badge mono" : kind === "layout" ? "layout-badge" : cx("adapter-badge", value && `adapter-${value}`);
+export function MetaBadge({ kind, value, title, children }: { kind: "framework" | "adapter" | "layout" | "model" | "factor"; value?: string; title?: string; children: ReactNode }) {
+  const today = kind === "model" || kind === "factor" ? "model-badge mono" : kind === "layout" ? "layout-badge" : cx("adapter-badge", value && `adapter-${value}`);
   return (
     <span className={cx("badge", "meta-badge", `meta-badge-${kind}`, today)} title={title}>
       {children}

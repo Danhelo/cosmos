@@ -23,6 +23,7 @@ from cosmos.api.deps import BlobStoreDep, CallerDep, DbSession, SettingsDep
 from cosmos.api.shapes import (
     auditor_turn_json,
     branch_summary,
+    factor_values,
     get_branch,
     get_sample,
     intervention_counts,
@@ -107,6 +108,7 @@ def sample_detail(
         "metrics": sample.metrics,
         "store_keys": sample.store_keys,
         "health": sample.health or None,
+        "factor_values": factor_values(sample, run),
     }
 
 

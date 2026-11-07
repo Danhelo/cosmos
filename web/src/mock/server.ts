@@ -42,6 +42,7 @@ import { normalizeRepo, slugProblem } from "../lib/projects";
 import * as fx from "./fixtures";
 import { autoBaseline, checkRules, compare, gradedScorers, primaryScore, runHealth, rulesJson, sampleFlags, scoreValues, transcriptPairs, weigh, type Point } from "./health";
 import { inspectSampleById, inspectSummaries, storeValue } from "./inspect";
+import { withAgentValues } from "./l2";
 import * as rx from "./researcher";
 
 /** The highlights export as a file, made in the browser (mock mode has no server to download from). */
@@ -634,8 +635,8 @@ function sharedInfo(link: ShareLink): SharedInfo {
 /** Whether a shared read stays inside the link's target (the server checks it in its access layer). */
 function sharedReaches(link: ShareLink, rest: string): boolean {
   const [sample, branch] = link.target_id.split(":");
-  const run = rest.match(/^\/runs\/([^/]+)(\/files\/.*)?$/);
-  if (run) return link.target_type === "run" && decodeURIComponent(run[1]!) === link.run_slug && (!run[2] || link.include_files);
+  const run = rest.match(/^\/runs\/([^/]+)(\/files\/.*|\/samples)?$/);
+  if (run) return link.target_type === "run" && decodeURIComponent(run[1]!) === link.run_slug && (!run[2] || run[2] === "/samples" || link.include_files);
   const s = rest.match(/^\/samples\/(\d+)(\/.*)?$/);
   if (s) {
     const detail = fx.mockSample(Number(s[1]))?.detail;
@@ -1117,7 +1118,8 @@ const routes: [string, RegExp, Handler][] = [
     /^\/api\/runs\/([^/]+)\/samples$/,
     (m, q) => {
       const run = healthDetail(m[1]!) ?? notFound("run");
-      return page(run.samples.filter((s) => matches(s.health?.level, q.get("health")) && matches(s.scenario, q.get("scenario")) && matches(s.condition, q.get("condition"))), q, 500);
+      const samples = run.samples.filter((s) => matches(s.health?.level, q.get("health")) && matches(s.scenario, q.get("scenario")) && matches(s.condition, q.get("condition")));
+      return page(samples.map((s) => withAgentValues(s, q.get("values"))), q, 500);
     },
   ],
   ["GET", /^\/api\/runs\/([^/]+)\/compare$/, (m, q) => compareRun(m[1]!, q.get("base") || "auto")],

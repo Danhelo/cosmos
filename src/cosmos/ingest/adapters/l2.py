@@ -66,6 +66,7 @@ class L2Adapter:
         if not isinstance(found, dict):
             ctx.warn(f"l2: the l2 record is {type(found).__name__}, not an object; the variant is unknown")
             return
+        out.l2_record = found
         data: dict[str, Any] = {}
         for field in ("variant_id", "base", "rationale", "condition", "scenario_sha256"):
             value = found.get(field)

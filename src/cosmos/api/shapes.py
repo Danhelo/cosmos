@@ -240,14 +240,81 @@ def primary_score(sample: Sample, graded: frozenset[str] = frozenset()) -> dict[
     return None
 
 
+def sample_factors(sample: Sample) -> dict[str, str]:
+    """`SampleSummary.factors`: the sample's value of each of its run's factors (`facets.factors`)."""
+    found = (sample.facets or {}).get("factors")
+    return {k: v for k, v in found.items() if isinstance(v, str)} if isinstance(found, dict) else {}
+
+
+def factor_values(sample: Sample, run: Run) -> list[dict[str, Any]]:
+    """`SampleDetail.factor_values`: `{key, label, value, value_label}` per factor of the run, in its order."""
+    mine = sample_factors(sample)
+    out = []
+    for factor in run.factors or []:
+        if not isinstance(factor, dict) or (value := mine.get(factor.get("key"))) is None:
+            continue
+        labels = {v.get("value"): v.get("label") for v in factor.get("values") or [] if isinstance(v, dict)}
+        out.append(
+            {
+                "key": factor["key"],
+                "label": factor.get("label"),
+                "value": value,
+                "value_label": labels.get(value, value),
+            }
+        )
+    return out
+
+
+def measure_kind(values: Iterable[Any]) -> str:
+    """`number`, `bool` or `text`: what every non-null value of a measure is (text when they are mixed)."""
+    kinds = {
+        "bool" if isinstance(v, bool) else "number" if isinstance(v, int | float) else "text"
+        for v in values
+        if v is not None
+    }
+    return kinds.pop() if len(kinds) == 1 else "text"
+
+
+def run_measures(samples: Iterable[Sample]) -> list[dict[str, Any]]:
+    """`RunDetail.measures`: each key of the samples' `agent_values`, sorted, with its kind and the scorers (of
+    the samples' scores) its head names (`outcome.uses` from the results row has none)."""
+    values: dict[str, list[Any]] = {}
+    scorers: set[str] = set()
+    for sample in samples:
+        scorers.update(sample.scores or {})
+        for agent_values in (sample.agent_values or {}).values():
+            for key, value in (agent_values or {}).items():
+                values.setdefault(key, []).append(value)
+    return [
+        {
+            "key": key,
+            "kind": measure_kind(values[key]),
+            "scorers": [head] if (head := key.split(".", 1)[0]) in scorers else [],
+        }
+        for key in sorted(values)
+    ]
+
+
+def measure_values(sample: Sample, measure: str) -> dict[str, Any]:
+    """`SampleSummary.agent_values` for `?values=<measure>`: each agent's value of it (null when incomplete)."""
+    return {
+        agent: values.get(measure)
+        for agent, values in sorted((sample.agent_values or {}).items())
+        if isinstance(values, dict) and measure in values
+    }
+
+
 def sample_summary(
     sample: Sample,
     run: Run,
     branches: int,
     interventions: dict[str, int] | None,
     graded: frozenset[str] = frozenset(),
+    measure: str | None = None,
 ) -> dict[str, Any]:
-    """`SampleSummary`; `graded` is the run's `graded_scorers`, for the score's pass or fail."""
+    """`SampleSummary`; `graded` is the run's `graded_scorers`, for the score's pass or fail. With `measure`
+    (`?values=`), it carries `agent_values`: each agent's value of that measure."""
+    extra = {"agent_values": measure_values(sample, measure)} if measure else {}
     return {
         "id": sample.id,
         "scenario": sample.scenario,
@@ -265,6 +332,8 @@ def sample_summary(
         "limit_hit": sample.limit_hit,
         "health": sample_health_summary(sample),
         "score": primary_score(sample, graded),
+        "factors": sample_factors(sample),
+        **extra,
     }
 
 

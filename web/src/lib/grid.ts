@@ -1,5 +1,5 @@
-import type { GridSettings, HealthLevel, RunLayout, SampleSummary } from "../api";
-import { gridAxes, gridValue, type GridAxis } from "./adapters";
+import type { GridSettings, HealthLevel, Measure, RunLayout, SampleSummary } from "../api";
+import { factorLabel, factorOf, gridAxes, gridValue, type AxisKey, type GridAxis, type GridChoice } from "./adapters";
 import type { LevelledSample } from "./keys";
 
 /** A run page's sample grid: its axes, the row and column values in display order, and each cell's samples. */
@@ -10,13 +10,22 @@ export interface SampleGridModel {
   cell: (row: string, col: string) => SampleSummary[];
 }
 
-export function sampleGrid(samples: SampleSummary[], layout?: RunLayout, grid?: GridSettings | null): SampleGridModel {
-  const axes = gridAxes(layout, grid);
-  const rows = [...new Set(samples.map((s) => gridValue(s, axes.rows.key)))].sort();
-  const cols = [...new Set(samples.map((s) => gridValue(s, axes.cols.key)))].sort((a, b) => (a === "baseline" ? -1 : b === "baseline" ? 1 : a.localeCompare(b)));
+/** A factor axis keeps its run's value order (`RunDetail.factors`); other axes sort by name, baseline first. */
+function axisOrder(key: AxisKey, values: string[], choice: GridChoice): string[] {
+  const factor = factorOf(key);
+  const order = factor !== null ? (choice.factors?.find((f) => f.key === factor)?.values ?? []).map((v) => factorLabel(choice.factors ?? [], factor, v.value)) : null;
+  if (order) return values.sort((a, b) => (order.indexOf(a) + 1 || order.length + 1) - (order.indexOf(b) + 1 || order.length + 1) || a.localeCompare(b));
+  return values.sort((a, b) => (a === "baseline" ? -1 : b === "baseline" ? 1 : a.localeCompare(b)));
+}
+
+export function sampleGrid(samples: SampleSummary[], layout?: RunLayout, grid?: GridSettings | null, choice: GridChoice = {}): SampleGridModel {
+  const axes = gridAxes(layout, grid, choice);
+  const value = (s: SampleSummary, key: AxisKey) => gridValue(s, key, choice.factors);
+  const rows = factorOf(axes.rows.key) !== null ? axisOrder(axes.rows.key, [...new Set(samples.map((s) => value(s, axes.rows.key)))], choice) : [...new Set(samples.map((s) => value(s, axes.rows.key)))].sort();
+  const cols = axisOrder(axes.cols.key, [...new Set(samples.map((s) => value(s, axes.cols.key)))], choice);
   const cells = new Map<string, SampleSummary[]>();
   for (const s of samples) {
-    const key = `${gridValue(s, axes.rows.key)}\u0000${gridValue(s, axes.cols.key)}`;
+    const key = `${value(s, axes.rows.key)}\u0000${value(s, axes.cols.key)}`;
     const list = cells.get(key);
     if (list) list.push(s);
     else cells.set(key, [s]);
@@ -54,10 +63,38 @@ export function otherEpochs(samples: SampleSummary[], sample: Pick<SampleSummary
 /** What the run grid's chips are coloured by ("Colour by" on the run page). */
 export type GridColour = "health" | "score" | "ops";
 
-/** The colourings a run offers, in the Segmented's order: health once computed, score when a sample has one,
- * ops when orbit_audit read the run. */
-export function gridColours(samples: Pick<SampleSummary, "health" | "score">[], hasHealth: boolean, audited: boolean): GridColour[] {
-  return [...(hasHealth ? ["health" as const] : []), ...(samples.some((s) => s.score) ? ["score" as const] : []), ...(audited ? ["ops" as const] : [])];
+/** The colourings a run offers, in the Segmented's order: health once computed, score when a sample has one or
+ * the run has per-agent values (`measures`), ops when orbit_audit read the run. */
+export function gridColours(samples: Pick<SampleSummary, "health" | "score">[], hasHealth: boolean, audited: boolean, measures: Measure[] = []): GridColour[] {
+  return [...(hasHealth ? ["health" as const] : []), ...(samples.some((s) => s.score) || measures.length ? ["score" as const] : []), ...(audited ? ["ops" as const] : [])];
+}
+
+/**
+ * The score the chips show by score (`?score=`): a measure of the run's per-agent values, or null for each
+ * sample's headline score (`SampleSummary.score`). Without `?score=`: the headline score when a sample has one,
+ * else the first numeric `outcome.*` measure, else `post_judge`, else the first measure (as the Results tab).
+ */
+export function pickScoreMeasure(wanted: string | null, measures: Measure[], headline: boolean): string | null {
+  if (wanted && measures.some((m) => m.key === wanted)) return wanted;
+  if (headline || !measures.length) return null;
+  const outcome = measures.find((m) => m.kind === "number" && m.key.startsWith("outcome."));
+  return (outcome ?? measures.find((m) => m.key === "post_judge") ?? measures[0]!).key;
+}
+
+/** The agents that have a value of the measure, sorted; the target in use is the one asked for, else the first. */
+export function scoreTargets(samples: Pick<SampleSummary, "agent_values">[]): string[] {
+  return [...new Set(samples.flatMap((s) => Object.keys(s.agent_values ?? {})))].sort();
+}
+
+type AgentValue = NonNullable<SampleSummary["agent_values"]>[string];
+
+/** A chip's mark for one agent's value: a boolean passes or fails, a number or text is shown, null is incomplete. */
+export function valueMark(value: AgentValue | undefined): { kind: "pass" | "fail" | "value"; text: string } | null {
+  if (value === undefined) return null;
+  if (value === null) return { kind: "value", text: "–" };
+  if (typeof value === "boolean") return { kind: value ? "pass" : "fail", text: value ? "true" : "false" };
+  const text = typeof value === "number" ? String(Number(value.toFixed(2))) : value;
+  return { kind: "value", text: text.length > 6 ? `${text.slice(0, 5)}…` : text };
 }
 
 /** The colouring in use: the one asked for (`?colour=`) when the run offers it, else the first it offers. */
