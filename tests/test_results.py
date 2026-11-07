@@ -176,6 +176,11 @@ def set_factors(db: Session, slug: str) -> None:
 
 
 def test_results_endpoint(db, l2_run, uploader_client):
+    loaded = uploader_client.get(f"/api/runs/{l2_run}/results").json()
+    assert (loaded["rows_by"], loaded["cols_by"]) == ("model", "opening")  # the loader's factors (11.2)
+    run = db.scalar(select(Run).where(Run.slug == l2_run))
+    run.factors = []
+    db.commit()
     plain = uploader_client.get(f"/api/runs/{l2_run}/results")
     assert plain.status_code == 200, plain.text
     body = plain.json()
