@@ -1535,7 +1535,7 @@ async function targetTagsFlow(page, ids, timings, name) {
   await page.goto(`${BASE}/samples/${s}?branch=branch-1`);
   await settle(page, "article.msg");
   const message = page.locator("article.msg").first();
-  const add = message.locator(".msg-tags .tag-add > summary");
+  const add = message.locator(".msg-actions .tag-add > summary");
   await add.click();
   const input = message.locator(".tag-add-panel input");
   await input.waitFor({ timeout: 10000 });

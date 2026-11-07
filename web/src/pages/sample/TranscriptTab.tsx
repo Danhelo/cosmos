@@ -11,7 +11,7 @@ import { AuditorTurnCard, InterventionCard, QuietTurns, type OpFork, type OpTarg
 import { HealthIcon } from "../../components/Health";
 import { HighlightDialog, useProjectTags, type HighlightDraft } from "../../components/Highlights";
 import { MessageCard } from "../../components/MessageCard";
-import { TargetTags, useTags } from "../../components/Tags";
+import { AddTag, TargetTags, useTags } from "../../components/Tags";
 import { useShortcutHelp, useShortcuts } from "../../components/Shortcuts";
 import { Empty, ErrorBox, Loading } from "../../components/States";
 import { Button, COLUMNS_QUERY, FilterChip, Icon, Kbd, Popover, Segmented, Sheet, useMediaQuery, usePhone, useToast, type SegmentedOption } from "../../components/ui";
@@ -65,6 +65,8 @@ interface ListProps {
   opContext: (iv: Intervention) => { target: OpTarget | null; forks: OpFork[] };
   noteFor: (message: Message) => ReactNode;
   actionsFor: (message: Message) => ReactNode;
+  /** The message's tags, under its header. */
+  tagsFor?: (message: Message) => ReactNode;
   /** The messages a share link's range outlines. */
   inShared?: (seq: number) => boolean;
   /** The range a shared link shows: outlined, with the selection's band in the gutter. */
@@ -78,7 +80,7 @@ interface ListProps {
   repeats?: Map<number, number>;
 }
 
-function VirtualTranscript({ items, highlightSeq, range, cursor, scrollKey, focusSeq, onFocused, permalink, onAnchor, seat, opContext, noteFor, actionsFor, inShared, shared, marksFor, marginFor, markFor, repeats }: ListProps) {
+function VirtualTranscript({ items, highlightSeq, range, cursor, scrollKey, focusSeq, onFocused, permalink, onAnchor, seat, opContext, noteFor, actionsFor, tagsFor, inShared, shared, marksFor, marginFor, markFor, repeats }: ListProps) {
   const listRef = useRef<HTMLDivElement>(null);
   const [margin, setMargin] = useState(0);
   useLayoutEffect(() => {
@@ -187,6 +189,7 @@ function VirtualTranscript({ items, highlightSeq, range, cursor, scrollKey, focu
                 onAnchor={onAnchor}
                 note={noteFor(item.message)}
                 actions={actionsFor(item.message)}
+                tags={tagsFor?.(item.message)}
                 marks={marksFor?.(item.message)}
                 margin={marginFor?.(item.message)}
                 mark={markFor?.(item.message.author)}
@@ -669,13 +672,20 @@ export function TranscriptTab({ sample }: { sample: SampleDetail }) {
         <>
           <MessageHighlightButton seq={message.seq} count={marks.get(message.seq)?.length ?? 0} onHighlight={highlightMessage} />
           {comment}
-          {sample.project ? (
-            <TargetTags project={sample.project} targetType="message" targetId={target} tags={tagsOn.get(targetKey("message", target)) ?? []} vocabulary={tags.data} label={`message #${message.seq}`} className="msg-tags" />
-          ) : null}
+          {sample.project ? <AddTag project={sample.project} targetType="message" targetId={target} label={`message #${message.seq}`} /> : null}
         </>
       );
     },
-    [threads, openMessageThread, showComments, writes, marks, highlightMessage, sample.id, sample.project, branchKey, tagsOn, tags.data],
+    [threads, openMessageThread, showComments, writes, marks, highlightMessage, sample.id, sample.project, branchKey],
+  );
+  const tagsFor = useCallback(
+    (message: Message) => {
+      const target = `${sample.id}:${branchKey}:${message.seq}`;
+      const on = tagsOn.get(targetKey("message", target));
+      if (!writes || !sample.project || !on?.length) return null;
+      return <TargetTags project={sample.project} targetType="message" targetId={target} tags={on} vocabulary={tags.data} label={`message #${message.seq}`} add={false} className="msg-tags" />;
+    },
+    [writes, sample.id, sample.project, branchKey, tagsOn, tags.data],
   );
   // With agent conversations, seqs past the branch's transcript are theirs.
   const transcriptSize = views.some((v) => v.kind === "agent") ? branch?.messages : undefined;
@@ -1098,6 +1108,7 @@ export function TranscriptTab({ sample }: { sample: SampleDetail }) {
               opContext={opContext}
               noteFor={noteFor}
               actionsFor={actionsFor}
+              tagsFor={tagsFor}
               inShared={sharedRange ? inShared : undefined}
               shared={sharedRange}
               marksFor={marksFor}

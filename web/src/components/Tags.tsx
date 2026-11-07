@@ -37,7 +37,7 @@ function chipTitle(items: readonly Tag[], description?: string): string {
  * A target's tags as chips (one per tag, naming everyone who put it there), and, unless `readOnly`, a "Tag"
  * button that adds one. `label` names the target for screen readers ("message #4").
  */
-export function TargetTags({ project, targetType, targetId, tags, vocabulary, label, readOnly, className = "" }: {
+export function TargetTags({ project, targetType, targetId, tags, vocabulary, label, readOnly, add = true, className = "" }: {
   project: string;
   targetType: TagTarget;
   targetId: string;
@@ -45,6 +45,8 @@ export function TargetTags({ project, targetType, targetId, tags, vocabulary, la
   vocabulary?: readonly ProjectTag[];
   label: string;
   readOnly?: boolean;
+  /** False: only the chips (the transcript puts "Tag" beside the message's comment marker instead). */
+  add?: boolean;
   className?: string;
 }) {
   const me = useMe();
@@ -78,13 +80,13 @@ export function TargetTags({ project, targetType, targetId, tags, vocabulary, la
           />
         );
       })}
-      {readOnly || !me ? null : <AddTag project={project} targetType={targetType} targetId={targetId} label={label} />}
+      {readOnly || !me || !add ? null : <AddTag project={project} targetType={targetType} targetId={targetId} label={label} />}
     </span>
   );
 }
 
 /** "Tag": a small panel with the tag picker; Enter adds what is typed (or the suggestion picked). */
-function AddTag({ project, targetType, targetId, label }: { project: string; targetType: TagTarget; targetId: string; label: string }) {
+export function AddTag({ project, targetType, targetId, label }: { project: string; targetType: TagTarget; targetId: string; label: string }) {
   return (
     <Popover
       label={

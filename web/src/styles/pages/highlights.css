@@ -488,13 +488,24 @@ mark.hl-mark {
   flex-direction: column;
   gap: var(--s-6);
 }
-@media (max-width: 720px) {
-  .msg-tags .tag-add-label {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
+/* touch screens: the add button and a chip's × are a finger's size (32px) */
+@media (hover: none) {
+  .tag-add > summary {
+    height: var(--h-touch-sm);
+    min-height: var(--h-touch-sm);
+    padding: 0 var(--s-8);
+  }
+  .tag-chip:has(.tag-remove) {
+    height: var(--h-touch-sm);
+    padding-right: 0;
+  }
+  .tag-remove {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: var(--h-touch-sm);
+    min-height: var(--h-touch-sm);
+    padding: 0;
   }
 }
 }

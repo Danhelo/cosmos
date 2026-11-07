@@ -3439,8 +3439,9 @@ agents get `list_tags` with the other read tools.
 
 - Tag chips (one per tag, the title naming everyone who put it there; × on the ones the user may remove) and
   "Tag" (the highlights' tag picker in a popover; Enter adds) under the run's header, under the sample's header,
-  under each branch's name in the Branches tab, and beside each transcript message's comment marker. A sample
-  chip on the run's grid shows its first tag (`+n` for more).
+  under each branch's name in the Branches tab, and on transcript messages: "Tag" beside the comment marker
+  (an icon like its neighbours) and the message's chips in a row under its header. On touch screens "Tag" and a
+  chip's × are 32px. A sample chip on the run's grid shows its first tag (`+n` for more).
 - Runs list: `tag:<name>` typed in the query box (kept in `?q=` as typed) is sent as `tag=` with the rest as
   `q`, and wins over `?tag=`, which "Tag" in More filters sets from the project's tags and their counts; the
   active chip reads `tag:<name>`; each row shows the
