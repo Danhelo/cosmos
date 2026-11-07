@@ -34,6 +34,7 @@ const PAGES = [
   "runs",
   "run-rollback",
   "run-swarm",
+  "run-results",
   "compare-rollback",
   "transcript-rollback",
   "transcript-mockrun",
@@ -97,6 +98,11 @@ const OPENED = [
   { from: "runs", label: "avatar-menu-open", steps: [{ click: ".user-menu > summary" }, { wait: ".user-menu [role=menu]" }], root: ".user-menu .popover-panel" },
   { from: "runs", label: "bell-open", steps: [{ click: ".bell > summary" }, { wait: ".bell-menu" }], root: ".bell-menu" },
   { from: "runs", label: "runs-filters-sheet", only: "390", steps: [{ click: "main .filter-bar-open" }, { wait: "dialog[open]" }], root: "dialog[open]" },
+  {
+    from: "run-results",
+    label: "run-results-compare",
+    steps: [{ click: ".results-table tbody tr:nth-child(1) td:nth-of-type(1) .results-pick input" }, { click: ".results-table tbody tr:nth-child(2) td:nth-of-type(1) .results-pick input" }, { wait: ".results-pickbar .results-pickbar-actions button" }],
+  },
   { from: "run-rollback", label: "run-share-dialog", steps: [{ click: "main .page-head button:has-text('Share')" }, { wait: "dialog[open]" }], root: "dialog[open]" },
   {
     from: "transcript-rollback",
@@ -139,6 +145,7 @@ const MOCK_PAGES = [
   ["runs", "/p/ma-auto-evals", "table.table tbody tr"],
   ["run-rollback", "/runs/k7q2m4xa", ".grid-table"],
   ["run-swarm", "/runs/s8w4rm2x", ".grid-table .sample-chip"],
+  ["run-results", "/runs/l2gr1d4m?tab=results", ".results-table .results-count"],
   ["compare-rollback", "/runs/k7q2m4xa/compare", ".verdict"],
   ["transcript-rollback", "/samples/101", "[id^=msg-]"],
   ["transcript-mockrun", "/samples/216", "[id^=msg-]"],

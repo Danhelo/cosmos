@@ -47,6 +47,7 @@ import type {
   TimelineSpanNode,
 } from "../api";
 import { INSPECT_RUN, inspectRunDetail, inspectRuns, inspectSampleById, SWARM_RUN } from "./inspect";
+import { l2RunDetail, l2Summary } from "./l2";
 
 const HOUR = 3600_000;
 const NOW = Date.now();
@@ -136,6 +137,7 @@ export const runs: RunSummary[] = [
     },
   }),
   inspectRuns.find((r) => r.slug === INSPECT_RUN)!,
+  l2Summary,
   runSummary({ slug: "u6e2h8tn", name: "kestrel_naming + compute_quota sweep", status: "uploading", stalled: true, pr: 24, sha: c(1).sha, short_sha: c(1).short_sha, branch: c(1).branch, created_at: ago(7), ready_at: null, samples: 0, scenarios: [], conditions: [], bytes: 3_400_000, uploader: "wlanderson0" }),
   runSummary({ slug: "f2w6x0rb", name: "budget accounting check", status: "failed", pr: 24, sha: c(2).sha, short_sha: c(2).short_sha, branch: c(2).branch, created_at: ago(9), ready_at: null, samples: 0, scenarios: [], conditions: [], bytes: 1_020_000 }),
   runSummary({ slug: "m5t8c3hj", name: "mfa_rumor probes", pr: 22, sha: c(3).sha, short_sha: c(3).short_sha, branch: c(3).branch, created_at: ago(26), ready_at: ago(25.8), scenarios: ["mfa_rumor"], samples: 6, interventions: { applied: 2, rejected: 1 }, uploader: "wlanderson0" }),
@@ -195,7 +197,7 @@ const files: RunFile[] = [
 ];
 
 export function runDetail(slug: string): RunDetail | undefined {
-  const generic = inspectRunDetail(slug);
+  const generic = inspectRunDetail(slug) ?? l2RunDetail(slug);
   if (generic) return generic;
   const summary = runs.find((r) => r.slug === slug);
   if (!summary) return undefined;

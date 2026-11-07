@@ -39,6 +39,7 @@ ROUTERS = (
     "admin",
     "projects",
     "runs",
+    "results",
     "samples",
     "compare",
     "reproduce",

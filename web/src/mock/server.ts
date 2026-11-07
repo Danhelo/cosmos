@@ -7,6 +7,7 @@ import {
   type AgentSettings,
   type AuditRow,
   type Comment,
+  type CompareCellsBody,
   type CompareSide,
   type DiffRow,
   type FeedbackContext,
@@ -23,6 +24,7 @@ import {
   type ProjectCreate,
   type ProjectRepo,
   type ProjectSettings,
+  type Results,
   type RepoCI,
   type Reproduce,
   type RequestStatus,
@@ -40,6 +42,7 @@ import { rowStatus } from "../lib/diff";
 import { defaultBranch } from "../lib/tree";
 import { normalizeRepo, slugProblem } from "../lib/projects";
 import * as fx from "./fixtures";
+import * as l2 from "./l2";
 import { autoBaseline, checkRules, compare, gradedScorers, primaryScore, runHealth, rulesJson, sampleFlags, scoreValues, transcriptPairs, weigh, type Point } from "./health";
 import { inspectSampleById, inspectSummaries, storeValue } from "./inspect";
 import * as rx from "./researcher";
@@ -55,6 +58,28 @@ function page<T>(items: T[], query: URLSearchParams, defaultLimit = 50) {
   const offset = Number(query.get("offset") ?? 0);
   const limit = Number(query.get("limit") ?? defaultLimit);
   return { items: items.slice(offset, offset + limit), total: items.length };
+}
+
+/** The mock's runs with per-agent values: only the L2 run (other runs answer as the server does with none). */
+function l2Run(slug: string): void {
+  if (!fx.runDetail(decodeURIComponent(slug))) notFound("run");
+  if (decodeURIComponent(slug) !== l2.L2_RUN) fail(422, "no measures");
+}
+
+function results422<T>(fn: () => T): T {
+  try {
+    return fn();
+  } catch (error) {
+    if (error instanceof l2.ResultsError) fail(422, error.message);
+    throw error;
+  }
+}
+
+function resultsOf(slug: string, q: URLSearchParams): Results {
+  l2Run(slug);
+  const targets = q.get("targets")?.split(",").map((t) => t.trim()).filter(Boolean);
+  const table = results422(() => l2.l2Results({ measure: q.get("measure"), count_as: q.get("count_as"), rows: q.get("rows"), cols: q.get("cols"), targets }));
+  return { ...table, checks: l2.l2Checks.length };
 }
 
 function notFound(what: string): never {
@@ -634,8 +659,8 @@ function sharedInfo(link: ShareLink): SharedInfo {
 /** Whether a shared read stays inside the link's target (the server checks it in its access layer). */
 function sharedReaches(link: ShareLink, rest: string): boolean {
   const [sample, branch] = link.target_id.split(":");
-  const run = rest.match(/^\/runs\/([^/]+)(\/files\/.*)?$/);
-  if (run) return link.target_type === "run" && decodeURIComponent(run[1]!) === link.run_slug && (!run[2] || link.include_files);
+  const run = rest.match(/^\/runs\/([^/]+)(\/files\/.*|\/results)?$/);
+  if (run) return link.target_type === "run" && decodeURIComponent(run[1]!) === link.run_slug && (!run[2] || run[2] === "/results" || link.include_files);
   const s = rest.match(/^\/samples\/(\d+)(\/.*)?$/);
   if (s) {
     const detail = fx.mockSample(Number(s[1]))?.detail;
@@ -653,6 +678,7 @@ function sharedReaches(link: ShareLink, rest: string): boolean {
 /** Trim a shared answer as the server does: no files or store unless included, one branch for a branch link. */
 function sharedAnswer(link: ShareLink, rest: string, answer: unknown): unknown {
   if (/^\/runs\/[^/]+$/.test(rest) && !link.include_files) return { ...(answer as RunDetail), files: [] };
+  if (/^\/runs\/[^/]+\/results$/.test(rest)) return { ...(answer as Results), checks: null };
   if (/^\/samples\/\d+$/.test(rest)) {
     const detail = answer as SampleDetail;
     const branch = link.target_type === "branch" ? link.target_id.split(":")[1] : null;
@@ -1117,7 +1143,34 @@ const routes: [string, RegExp, Handler][] = [
     /^\/api\/runs\/([^/]+)\/samples$/,
     (m, q) => {
       const run = healthDetail(m[1]!) ?? notFound("run");
-      return page(run.samples.filter((s) => matches(s.health?.level, q.get("health")) && matches(s.scenario, q.get("scenario")) && matches(s.condition, q.get("condition"))), q, 500);
+      const listed = page(run.samples.filter((s) => matches(s.health?.level, q.get("health")) && matches(s.scenario, q.get("scenario")) && matches(s.condition, q.get("condition"))), q, 500);
+      const measure = q.get("values");
+      return measure ? { ...listed, items: listed.items.map((s) => ({ ...s, agent_values: l2.l2Values(s.id, measure) ?? {} })) } : listed;
+    },
+  ],
+  ["GET", /^\/api\/runs\/([^/]+)\/results$/, (m, q) => resultsOf(m[1]!, q)],
+  [
+    "POST",
+    /^\/api\/runs\/([^/]+)\/results\/compare$/,
+    (m, _q, body) => {
+      l2Run(m[1]!);
+      return results422(() => l2.l2Compare(body as CompareCellsBody, fx.me().login));
+    },
+  ],
+  [
+    "GET",
+    /^\/api\/runs\/([^/]+)\/results\/checks$/,
+    (m) => {
+      l2Run(m[1]!);
+      return { items: l2.l2Checks, total: l2.l2Checks.length };
+    },
+  ],
+  [
+    "POST",
+    /^\/api\/runs\/([^/]+)\/results\/holm$/,
+    (m, _q, body) => {
+      l2Run(m[1]!);
+      return results422(() => l2.l2Holm((body as { check_ids: number[] }).check_ids));
     },
   ],
   ["GET", /^\/api\/runs\/([^/]+)\/compare$/, (m, q) => compareRun(m[1]!, q.get("base") || "auto")],

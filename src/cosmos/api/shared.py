@@ -19,7 +19,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from cosmos.api import comments, runs, samples
+from cosmos.api import comments, results, runs, samples
 from cosmos.api.deps import BlobStoreDep, DbSession, SettingsDep
 from cosmos.api.samples import DiffKind, Kind
 from cosmos.models import Intervention, Project
@@ -98,6 +98,21 @@ def shared_run(slug: str, link: SharedLink, db: DbSession, settings: SettingsDep
     if not link.scope.files:
         detail["files"] = []
     return detail
+
+
+@router.get("/runs/{slug}/results")
+def shared_results(
+    slug: str,
+    link: SharedLink,
+    db: DbSession,
+    measure: Annotated[str | None, Query(max_length=200)] = None,
+    count_as: Annotated[str | None, Query(max_length=200)] = None,
+    rows: Annotated[str | None, Query(max_length=200)] = None,
+    cols: Annotated[str | None, Query(max_length=200)] = None,
+    targets: Annotated[str | None, Query(max_length=2000)] = None,
+) -> dict:
+    """The Results tab, read-only: the cells, without checks (`checks` is null)."""
+    return results.get_results(slug, link.caller, db, measure, count_as, rows, cols, targets)
 
 
 @router.get("/runs/{slug}/files/{path:path}")

@@ -527,6 +527,9 @@ export interface SampleSummary {
   health?: SampleHealthSummary | null;
   /** Null when no scorer gave the sample a plain value. */
   score?: SampleScore | null;
+  /** `{agent: value}` of one measure (null when scored incomplete), only with `?values=<measure>` on
+   * `GET /api/runs/{slug}/samples`. */
+  agent_values?: Record<string, ResultValue>;
 }
 
 /** RunSummary with `samples` (a count there) replaced by the sample list. */
@@ -543,6 +546,124 @@ export interface RunDetail extends Omit<RunSummary, "samples"> {
   findings?: Finding[];
   deleted_at?: string | null;
   health?: RunHealth | null;
+  /** The per-agent values the samples carry (spec 11), for the Results tab; empty when none do. */
+  measures?: Measure[];
+}
+
+// --- results by target (spec 11 §11.4) ---------------------------------------------------------
+
+export type ResultValue = number | boolean | string | null;
+/** A factor's value as the run stores it (a model, an opening, a variant id, ...). */
+export type FactorValue = string | number | boolean | null;
+export type MeasureKind = "number" | "bool" | "text";
+
+export interface Measure {
+  /** `<scorer>` or `<scorer>.<field>` (`post_judge`, `outcome.uses`). */
+  key: string;
+  kind: MeasureKind;
+  /** The scorers the key comes from (empty for a results-row field). */
+  scorers: string[];
+}
+
+export interface ResultFactor {
+  key: string;
+  label: string;
+  values: FactorLevel[];
+  source: string;
+}
+
+export interface FactorLevel {
+  value: FactorValue;
+  label: string;
+}
+
+export interface ResultCell {
+  row: FactorValue;
+  col: FactorValue;
+  target: string;
+  k: number;
+  /** Samples with a value for the target. */
+  n: number;
+  /** Samples scored incomplete for the target (not in n). */
+  incomplete: number;
+  sample_ids: number[];
+}
+
+/** `GET /api/runs/{slug}/results`. */
+export interface Results {
+  measure: string;
+  kind: MeasureKind;
+  count_as: string;
+  rows_by: string | null;
+  /** Null for one column (`all`). */
+  cols_by: string | null;
+  factors: ResultFactor[];
+  /** Every agent with a value of the measure; seats are not default targets. */
+  agents: { name: string; seat: boolean }[];
+  rows: FactorLevel[];
+  cols: FactorLevel[];
+  targets: string[];
+  cells: ResultCell[];
+  /** Checks tried on the run; null through a share link. */
+  checks: number | null;
+}
+
+export interface CellRef {
+  row: FactorValue;
+  col: FactorValue;
+}
+
+export interface CompareCellsBody {
+  measure: string;
+  count_as?: string;
+  rows?: string | null;
+  cols?: string | null;
+  target: string;
+  a: CellRef;
+  b: CellRef;
+}
+
+/** `POST /api/runs/{slug}/results/compare`. */
+export interface CellComparison {
+  k_a: number;
+  n_a: number;
+  k_b: number;
+  n_b: number;
+  p: number;
+  /** The smallest count in a, above b's, that would have reached p < 0.05; null when none would. */
+  smallest_k_a: number | null;
+  check_id: number;
+  checks: number;
+}
+
+export interface CheckSide extends CellRef {
+  rows: string | null;
+  row_label: string;
+  cols: string | null;
+  col_label: string;
+  count_as: string;
+}
+
+export interface ResultCheck {
+  id: number;
+  measure: string;
+  target: string;
+  count_as: string | null;
+  a: CheckSide;
+  b: CheckSide;
+  k_a: number;
+  n_a: number;
+  k_b: number;
+  n_b: number;
+  p: number;
+  /** Every check is a lead until runs state pre-registered comparisons. */
+  label: "lead" | "pre-registered";
+  author: { kind: "user" | "agent"; name: string } | null;
+  created_at: string;
+}
+
+export interface HolmResult {
+  items: { check_id: number; p: number; p_holm: number }[];
 }
 
 export interface Finding {
@@ -1530,7 +1651,13 @@ export const api = {
       for (const r of page.items) noteRunProject(r.slug, r.project);
     }),
   run: (slug: string) => noting(get<RunDetail>(`/api/runs/${enc(slug)}`), noteRun, () => noteRunProject(slug, null)),
-  /** The run's samples, filtered by `health`, `scenario` and `condition`. */
+  /** The run's cells of one measure (`measure`, `count_as`, `rows`, `cols`, `targets`). */
+  results: (slug: string, query: Query = {}) => get<Results>(`/api/runs/${enc(slug)}/results`, query),
+  /** Fisher's exact test between two cells; logged as a check on the run. */
+  compareCells: (slug: string, body: CompareCellsBody) => request<CellComparison>("POST", `/api/runs/${enc(slug)}/results/compare`, body),
+  resultChecks: (slug: string) => get<{ items: ResultCheck[]; total: number }>(`/api/runs/${enc(slug)}/results/checks`),
+  holm: (slug: string, checkIds: number[]) => request<HolmResult>("POST", `/api/runs/${enc(slug)}/results/holm`, { check_ids: checkIds }),
+  /** The run's samples, filtered by `health`, `scenario` and `condition`; `values` adds a measure's `agent_values`. */
   runSamples: (slug: string, query: Query = {}) => get<Page<SampleSummary>>(`/api/runs/${enc(slug)}/samples`, query),
   /** The run against `base` (a run slug) or, by default, the latest comparable run on the default branch. */
   compare: (slug: string, base = "auto") =>
@@ -1677,6 +1804,7 @@ export const api = {
 /** What the run and sample pages read: the API as a member (`api`), or what a share link shows. */
 export interface Reader {
   run: (slug: string) => Promise<RunDetail>;
+  results: (slug: string, query: Query) => Promise<Results>;
   fileUrl: (slug: string, path: string) => string;
   sample: (id: number | string) => Promise<SampleDetail>;
   messages: (id: number | string, branch: string, query: Query) => Promise<Page<Message>>;
@@ -1692,6 +1820,7 @@ export function sharedReader(token: string): Reader {
   const base = `/api/shared/${enc(token)}`;
   return {
     run: (slug) => get<RunDetail>(`${base}/runs/${enc(slug)}`),
+    results: (slug, query) => get<Results>(`${base}/runs/${enc(slug)}/results`, query),
     fileUrl: (slug, path) => `${base}/runs/${enc(slug)}/files/${path.split("/").map(enc).join("/")}`,
     sample: (id) => get<SampleDetail>(`${base}/samples/${id}`),
     messages: (id, branch, query) => get<Page<Message>>(`${base}/samples/${id}/branches/${enc(branch)}/messages`, query),

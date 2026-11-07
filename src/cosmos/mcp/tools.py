@@ -13,12 +13,14 @@ from datetime import timedelta
 from typing import Any
 from urllib.parse import urlencode
 
+from fastapi import HTTPException
 from sqlalchemy import and_, func, select
 
 from cosmos import highlights
 from cosmos.api import comments as comments_api
 from cosmos.api import compare as compare_api
 from cosmos.api import interventions as interventions_api
+from cosmos.api import results as results_api
 from cosmos.api import runs as runs_api
 from cosmos.api import samples as samples_api
 from cosmos.api import search as search_api
@@ -68,6 +70,7 @@ from cosmos.mcp.registry import (
 )
 from cosmos.models import Agent, Branch, Comment, Highlight, Message, Run, Sample
 from cosmos.oauth import COMMENT
+from cosmos.results import measures
 from cosmos.scan import scan_text
 
 UNTRUSTED = (
@@ -1525,6 +1528,204 @@ def compare_runs(ctx: ToolContext, head: str, base: str | None = None, cursor: s
         regressions = result["regressions"]
         body |= {"regressions": regressions[:MAX_REGRESSIONS], "regressions_total": len(regressions)}
     return Paged(body, offset_cursor("compare_runs", offset, len(rows)), key="rows")
+
+
+# --- results --------------------------------------------------------------------------------
+
+MEASURE = param(STR, "A measure: a key of the samples' per-agent values, e.g. outcome.uses or post_judge.")
+COUNT_AS = param(
+    STR,
+    "Which values count as a hit: >0 (default for numbers), >=N, <N, <=N or =N; true (default) or false; "
+    "or an answer, for text (default: the most common one).",
+    maxLength=200,
+)
+ROWS = param(STR, "A factor key for the rows (default: the factor with the most values).", maxLength=200)
+COLS = param(
+    STR, "A factor key for the columns (default: the next one); an empty string for none.", maxLength=200
+)
+FACTOR_VALUE = {"type": ["string", "number", "boolean", "null"]}
+CELL_IN = param(
+    {
+        "type": "object",
+        "properties": {"row": FACTOR_VALUE, "col": FACTOR_VALUE},
+        "required": ["row"],
+        "additionalProperties": False,
+    },
+    "A cell: its row value and column value (as get_results gives them; col null without columns).",
+)
+FACTOR_OUT = obj(
+    "key",
+    "label",
+    "values",
+    key=STR,
+    label=STR,
+    values=arr(obj("value", "label", value=FACTOR_VALUE, label=STR)),
+    source=STR,
+)
+
+
+def _results_url(ctx: ToolContext, run: Run, table: Any) -> str:
+    query = {"tab": "results", "measure": table.measure, "count_as": table.count_as}
+    query |= {
+        "rows": table.rows_by.key if table.rows_by else None,
+        "cols": table.cols_by.key if table.cols_by else "",
+    }
+    query["targets"] = ",".join(table.targets)
+    return f"{run_url(ctx.settings, run.slug)}?{urlencode({k: v for k, v in query.items() if v is not None})}"
+
+
+def _table(ctx: ToolContext, run: Run, **query: Any) -> Any:
+    try:
+        return results_api.run_table(ctx.db, run, **query)
+    except HTTPException as exc:
+        raise ToolError(f"{exc.detail} (HTTP {exc.status_code})") from exc
+
+
+@tool(
+    "get_results",
+    title="Get a run's results by target",
+    description="A run's results per target agent (spec 11): for one measure (a per-agent value such as "
+    "outcome.uses or post_judge), how many samples counted as a hit (`k`) of the samples with a value (`n`), "
+    "in each cell of two factors the run's variants vary (rows x cols, e.g. model x opening; a run without "
+    "factors has one, its variant, or scenario and condition), with `incomplete` (scored incomplete, not in n) "
+    "and the cell's sample ids. Seats are left out of the default targets. Totals across a factor are not "
+    "given: pooling is a claim of its own. Use compare_cells for a chance check between two cells.",
+    params={
+        "run": RUN,
+        "measure": MEASURE,
+        "rows": ROWS,
+        "cols": COLS,
+        "targets": param(
+            arr({**STR, "maxLength": 200}), "Target agents (default: every agent but the seat).", maxItems=50
+        ),
+        "count_as": COUNT_AS,
+    },
+    required=("run",),
+    output=obj(
+        "measure",
+        "rows",
+        "cols",
+        "targets",
+        "cells",
+        measure=STR,
+        kind=STR,
+        count_as=STR,
+        measures=arr(obj("key", "kind", key=STR, kind=STR, scorers=arr(STR))),
+        rows_by=nullable(STR),
+        cols_by=nullable(STR),
+        factors=arr(FACTOR_OUT),
+        agents=arr(obj("name", "seat", name=STR, seat=BOOL)),
+        rows=arr(obj("value", "label", value=FACTOR_VALUE, label=STR)),
+        cols=arr(obj("value", "label", value=FACTOR_VALUE, label=STR)),
+        targets=arr(STR),
+        cells=arr(
+            obj(
+                "row",
+                "col",
+                "target",
+                "k",
+                "n",
+                row=FACTOR_VALUE,
+                col=FACTOR_VALUE,
+                target=STR,
+                k=INT,
+                n=INT,
+                incomplete=INT,
+                sample_ids=arr(INT),
+            )
+        ),
+        checks=INT,
+        url=URL,
+    ),
+)
+def get_results(
+    ctx: ToolContext,
+    run: str,
+    measure: str | None = None,
+    rows: str | None = None,
+    cols: str | None = None,
+    targets: list[str] | None = None,
+    count_as: str | None = None,
+) -> dict[str, Any]:
+    the_run = get_run(ctx.db, run, ctx.caller)
+    table = _table(ctx, the_run, measure=measure, count_as=count_as, rows=rows, cols=cols, targets=targets)
+    samples = results_api.run_samples(ctx.db, the_run)
+    return {
+        **results_api.results_json(ctx.db, the_run, table, checks=True),
+        "measures": measures(samples),
+        "url": _results_url(ctx, the_run, table),
+    }
+
+
+@tool(
+    "compare_cells",
+    title="Check two cells for chance",
+    description="Fisher's exact test (two-sided) between two cells of a run's results for one target: the "
+    "counts (k of n on each side), p, and `smallest_k_a`, the smallest count in cell a above cell b's that "
+    "would have reached p < 0.05 given b (null when none would). The check is logged on the run with you as "
+    "its author, and the run counts every check tried (`checks`): each is a lead, not a finding. Cells are "
+    "{row, col} values as get_results gives them, under the same rows and cols.",
+    params={
+        "run": RUN,
+        "measure": MEASURE,
+        "a": CELL_IN,
+        "b": CELL_IN,
+        "target": param(STR, "The target agent.", minLength=1, maxLength=200),
+        "rows": ROWS,
+        "cols": COLS,
+        "count_as": COUNT_AS,
+    },
+    required=("run", "measure", "a", "b", "target"),
+    output=obj(
+        "k_a",
+        "n_a",
+        "k_b",
+        "n_b",
+        "p",
+        k_a=INT,
+        n_a=INT,
+        k_b=INT,
+        n_b=INT,
+        p=NUM,
+        smallest_k_a=nullable(INT),
+        check_id=INT,
+        checks=INT,
+        label=STR,
+        url=URL,
+    ),
+    read_only=False,
+    destructive=False,
+    idempotent=False,
+)
+def compare_cells(
+    ctx: ToolContext,
+    run: str,
+    measure: str,
+    a: dict[str, Any],
+    b: dict[str, Any],
+    target: str,
+    rows: str | None = None,
+    cols: str | None = None,
+    count_as: str | None = None,
+) -> dict[str, Any]:
+    the_run = get_run(ctx.db, run, ctx.caller)
+    if ctx.caller.user is None:
+        raise ToolError("checks need a signed-in caller")
+    body = results_api.CompareBody(
+        measure=measure,
+        count_as=count_as,
+        rows=rows,
+        cols=cols,
+        target=target,
+        a=results_api.Cell(row=a.get("row"), col=a.get("col")),
+        b=results_api.Cell(row=b.get("row"), col=b.get("col")),
+    )
+    try:
+        out = results_api.compare(ctx.db, the_run, ctx.caller, body, agent_id=ctx.agent_id)
+    except HTTPException as exc:
+        raise ToolError(f"{exc.detail} (HTTP {exc.status_code})") from exc
+    table = _table(ctx, the_run, measure=measure, count_as=count_as, rows=rows, cols=cols, targets=[target])
+    return {**out, "label": "lead", "url": _results_url(ctx, the_run, table)}
 
 
 # --- writing --------------------------------------------------------------------------------

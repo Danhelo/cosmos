@@ -23,6 +23,8 @@ src/cosmos/
   ingest/adapters/   one module per framework: orbit, orbit_audit, inspect_swarm, agents
   ingest/load.py     writes the parser's output into Postgres for one run
   reproduce.py       pure: the commands that run a run or a sample again, from its manifest or eval specs
+  results.py         pure: a run's results by target (measures, factors, count rules, cells; spec 11)
+  stats.py           pure: Fisher's exact test, Holm, the smallest detectable count (standard library only)
   page_style.py      the colours, brand and layout of the pages the server writes itself (404, sign-in, OAuth)
   agents/            agents in threads: mentions (the one @-mention parser), inbox, hosted runner, the
                      `cosmos agent run` bridge (bridge.py, acp.py: CLI-only, no server imports), templates/
