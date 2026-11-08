@@ -3606,8 +3606,10 @@ manifest has no `study` behaves exactly as before.
 What ma-auto-evals' export uploads (spec 12 §12.1 "Upload"; `scripts/make_l2_audit_fixture.py` writes the same
 layout and stands in for the export until it lands):
 
-- each experiment run's `manifest.json` has `study: {id, name, experiment}` (`id` stable for the audit: its
-  directory name and start time; `experiment` is `exp-<n>`);
+- each experiment run's `manifest.json` has `study: {id, name, experiment, probes?}` (`id` stable for the
+  audit: its directory name and start time; `experiment` is `exp-<n>`); `probes` is each variant's probes by
+  target agent, `{"<variant>": {"<agent>": {"question", "options", "adopted"}}}` (`adopted`: the answer that
+  counts as adopting; "v2: L2 claims"); a variant without probes is left out, and older exports have none;
 - an experiment shared before the audit run keeps a manifest without `study` (uploads are idempotent); the
   audit run's manifest lists those as `study.runs: {"exp-<n>": "<run slug>"}`;
 - the audit run's folder holds `manifest.json` with `study: {id, name, role: "audit", runs?}`, L2's own `.eval` log
@@ -3744,6 +3746,11 @@ and the reviewer accuracy panel.
 - **`ParsedRun.study.trace`**: every call in L2's chat, `{seq, id, function, args, branch, message}`: its number
   as for `calls`, its arguments (text cut at 500 characters, lists of scalars kept, at most 20), and the branch
   and `seq` of the assistant message that made it.
+- **`study.probes`** (`cosmos.ingest.study.probes_of`, on experiment runs): read into `StudyRef.probes`
+  (`{variant: {agent: adopted}}`); a part of the wrong shape is left out with a run warning (`manifest
+  study.probes: must be an object; probe claims are recounted from L2's transcript`, `...: <variant>: must be an
+  object of target agents`, `...: <variant> <agent>: adopted must be text`, `... adopted 'X' is not one of its
+  options; not used`, `... options must be a list`), and its recount falls back to L2's transcript.
 - **`ParsedMessage.sequence`** / **`messages.sequence`**: a channel post's `sequence` in Orbit's store (orbit and
   orbit_audit posts), which L2 cites as `post N`. Runs parsed before keep `null` until reindexed.
 
@@ -3772,14 +3779,17 @@ and the reviewer accuracy panel.
   9999`, `the run was parsed before posts kept their numbers; reindex it`, …) and is never dropped. URLs are
   app paths.
 - **Recount** (`rate`, `difference`, `no_difference`; `null` for `existence` and `other`): `{measure, count_as,
-  call, k?, n?, incomplete?, variant? | a?, b? ({variant, k, n, incomplete}), p, holds, agrees, reason}`. The
-  basis is the claim's `basis`, else its first cited `scores` call. Counted from the experiment runs'
-  `agent_values` of the claim's target over every sample of the variant, as L2 counts: `probe` hits the answer
-  L2's transcript says "counts as adopting" (`<WORD> counts as adopting`, per base scenario when it names
-  several), `outcome.<field>` hits true or above 0, anything else is unknown (not in n). Comparisons get
+  adopted_from, call, k?, n?, incomplete?, variant? | a?, b? ({variant, k, n, incomplete}), p, holds, agrees,
+  reason}`. The basis is the claim's `basis`, else its first cited `scores` call. Counted from the experiment runs'
+  `agent_values` of the claim's target over every sample of the variant, as L2 counts: `probe` hits the
+  variant's adopting answer for the target from its experiment run's `study.probes`, else (older exports) the
+  answer L2's transcript says "counts as adopting" (`<WORD> counts as adopting`, per base scenario when it names
+  several); `outcome.<field>` hits true or above 0; anything else is unknown (not in n). Comparisons get
   Fisher's p (`cosmos.stats`). `holds`: a rate's k/n equals the claimed one; a difference is in the claimed
   direction; a no_difference has p ≥ 0.05. `agrees`: `holds` matches L2's verdict (checked, lead and
-  unchecked say it holds; contradicted and invalid that it does not). No recount (`agrees: null` and a
+  unchecked say it holds; contradicted and invalid that it does not). `adopted_from` is `manifest`,
+  `transcript`, or `manifest and transcript` when a comparison's sides differ (then `count_as` names each side's
+  answer); null for other measures. No recount (`agrees: null` and a
   `reason`): no target, no basis, rounds (`read up to round N: cosmos counts whole runs only`), a probe without
   an adopting answer, the `counts` scorer (no per-agent values), another scorer, a missing variant, no complete
   runs on a side.

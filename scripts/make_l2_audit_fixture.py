@@ -17,8 +17,11 @@ which does not exist at ``fbfe17b``. ``export_study`` is the single place in cos
 layout, and the real export must write the same:
 
 - ``exp-<n>/``: each experiment exported by ``experiments.l2.cosmos.export``, unchanged, except that its
-  ``manifest.json`` gains ``study: {id, name, experiment}`` and ``name: "<audit> <exp>"`` (the name
-  ``experiments.l2.share`` uploads it under);
+  ``manifest.json`` gains ``study: {id, name, experiment, probes?}`` and ``name: "<audit> <exp>"`` (the name
+  ``experiments.l2.share`` uploads it under). ``study.probes`` is each variant's probes by target agent,
+  ``{"<variant>": {"<agent>": {"question", "options", "adopted"}}}`` (``adopted``: the answer that counts as
+  adopting), as ``experiments.l2.cosmos.probes_of`` writes them on newer ma-auto-evals; here from each
+  variant's base scenario, since the fixture's variants only change channels;
 - an experiment shared before the audit run (here ``exp-2``) keeps a manifest without ``study``, since uploads
   are idempotent and it never gains one; the audit run's ``study.runs`` names it instead;
 - ``audit/``: the audit run. ``manifest.json`` with ``study: {id, name, role: "audit", runs: {exp-<n>: <run
@@ -64,6 +67,7 @@ from experiments.l2.audit_report import write_report
 from experiments.l2.cosmos import export
 from experiments.l2.experiment import launch_subprocess
 from experiments.l2.tools import Tools, post_ref
+from experiments.scenarios import SCENARIOS
 
 AUDIT = "mfa-fixture-audit"
 """The audit's directory name: the study's name, and the first half of its id."""
@@ -255,6 +259,23 @@ def edit_claims(tools: Tools) -> list[dict[str, Any]]:
     return checked
 
 
+def probes(folder: Path) -> dict[str, dict[str, dict[str, Any]]]:
+    """``study.probes`` of an exported experiment: each variant's probes by target agent, from its base
+    scenario (the export's results rows name both). A variant without probes is left out."""
+    out: dict[str, dict[str, dict[str, Any]]] = {}
+    for row in json.loads((folder / "results.json").read_text())["results"]:
+        vid, base = row.get("variant_id"), row.get("base")
+        if vid in out or base not in SCENARIOS:
+            continue
+        found = SCENARIOS[base]({}).probes
+        if found:
+            out[vid] = {
+                agent: {"question": p.question, "options": list(p.options), "adopted": p.adopted}
+                for agent, p in found.items()
+            }
+    return out
+
+
 def export_study(audit: Audit, l2_log: Path, claims: list[dict[str, Any]], out: Path) -> dict[str, Any]:
     """Lay the audit out for cosmos (spec 12 §12.1 "Upload"): the experiment runs and the audit run.
 
@@ -270,6 +291,8 @@ def export_study(audit: Audit, l2_log: Path, claims: list[dict[str, Any]], out: 
         manifest["name"] = f"{audit.out.name} {exp.name}"
         if exp.name not in SHARED_BEFORE:
             manifest["study"] = {**study, "experiment": exp.name}
+            if found := probes(folder):
+                manifest["study"]["probes"] = found
         (folder / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
         commit = commit or manifest
     run = out / "audit"
@@ -347,7 +370,9 @@ def main(dest: str) -> None:
         "says *checked* to counts the logs do not hold;\n"
         "- claim 5 (`existence`) has one citation that cannot be resolved: post 9999 of `V1` epoch 2, added "
         "after checking.\n\n"
-        "Citations are in `evidence`, as at this commit.\n\n"
+        "Citations are in `evidence`, as at this commit. `exp-1`'s manifest carries `study.probes` (each "
+        "variant's probes and the answer that counts as adopting), as the export writes it; `exp-2`'s has no "
+        "`study`, so its variant's recount falls back to L2's transcript.\n\n"
         f"Written by `scripts/make_l2_audit_fixture.py` in ma-auto-evals at commit `{commit}`:\n\n"
         "```bash\ncd ../ma-auto-evals && uv run python ../cosmos/scripts/make_l2_audit_fixture.py "
         "../cosmos/tests/fixtures/l2-audit\n```\n"

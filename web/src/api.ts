@@ -443,6 +443,9 @@ export interface RecountSide {
 export interface ClaimRecount {
   measure: string | null;
   count_as: string | null;
+  /** Where a probe's adopting answer came from: the experiment run's `study.probes` (`manifest`), L2's
+   * `transcript` (older exports), or `manifest and transcript` when a comparison's sides differ; null otherwise. */
+  adopted_from?: string | null;
   /** The `scores` call it was read from. */
   call: number | null;
   /** A rate's count. */

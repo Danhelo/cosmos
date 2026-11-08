@@ -157,7 +157,8 @@ v2 turns cosmos from one team's server into something any lab can install and ru
   /api/studies/{slug}/claims?blind=`, `POST .../claims/{idx}/reviews` and `GET .../accuracy`; MCP tools
   `list_studies`, `get_study`, `list_claims` and `get_claim`. Share links of a study's run show the study
   read-only. The timeline lists proposed rows' warnings, and a ledger whose `by_experiment` is a list no longer
-  shows its indexes as experiments.
+  shows its indexes as experiments. Probe claims are recounted with the adopting answer each experiment run's
+  `study.probes` gives (ma-auto-evals' export); audits exported before it fall back to L2's transcript.
 - **L2 factors and the run grid** ([spec 11](docs/specs/11-l2-studies.md), 11.2): an L2 run's factors
   (`runs.factors`, e.g. model x opening) are derived at load from its variants' `l2` records (base, changes,
   inner condition, opening), with short labels (`glm-5.2`, `soft`, `B1`); when the variants cannot be described

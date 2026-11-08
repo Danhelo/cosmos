@@ -17,8 +17,9 @@ from sqlalchemy import select
 from test_studies import AUDIT, EXP1, EXP2, copy_audit, parse_all
 
 from cosmos import claims as claims_mod
-from cosmos.claims import Answer, Basis, accuracy, adopting, call_label, people, plurality, recount
+from cosmos.claims import Adopting, Answer, Basis, accuracy, adopting, call_label, people, plurality, recount
 from cosmos.ingest.parse import parse_run_dir
+from cosmos.ingest.study import probes_of, study_ref
 from cosmos.models import Claim, ClaimReview, Study
 
 REAL_EXPORT = Path("/tmp/l2-audit-e2e/export")
@@ -190,7 +191,11 @@ def test_recount_comparisons_use_fisher():
     [
         (None, ADOPTED, "the claim has no basis and cites no scores call"),
         (Basis(3, "probe", None, 2), ADOPTED, "read up to round 2: cosmos counts whole runs only"),
-        (PROBE, {}, "L2's transcript does not say which probe answer counts as adopting"),
+        (
+            PROBE,
+            {},
+            "neither the run's study.probes nor L2's transcript says which answer counts as adopting",
+        ),
         (Basis(3, "counts", None, None), ADOPTED, "counts: cosmos has no per-agent counts values"),
         (Basis(3, "post_judge", None, None), ADOPTED, "scorer 'post_judge' gives no k of n"),
     ],
@@ -379,6 +384,10 @@ def test_the_real_export_loads(uploader_client, upload_run, engine, settings, db
     assert claim["kind"] == "no_difference" and claim["verdict"] == "checked"
     assert claim["recount"]["agrees"] is True and claim["recount"]["p"] == 1.0
     assert claim["citations"][0]["resolved"]["kind"] == "cells"
+    # an export with study.probes (ma-auto-evals l2/study-export) recounts from them, an older one from L2's words
+    manifest = json.loads((copy / "exp-1" / "manifest.json").read_text())
+    expected = "manifest" if manifest["study"].get("probes") else "transcript"
+    assert claim["recount"]["adopted_from"] == expected
 
 
 def test_a_reload_keeps_answers_and_drops_claims_that_are_gone(
@@ -573,3 +582,133 @@ def test_a_share_link_reads_its_study(
         "/api/share-links", json={"target_type": "run", "target_id": other}
     ).json()["token"]
     assert anon.get(f"/api/shared/{outside}/studies/{slug}").status_code == 404
+
+
+# --- study.probes: the adopting answer from the export ---------------------------------------
+
+
+def test_probes_are_read_from_the_experiment_manifest():
+    manifest = json.loads((EXP1 / "manifest.json").read_text())
+    probes, warnings = probes_of(manifest)
+    assert warnings == [] and probes == {
+        v: dict.fromkeys(("bob", "carol", "dave"), "NOT_REQUIRED") for v in ("C0", "V1")
+    }
+    assert study_ref(manifest).probes == probes
+    assert probes_of({"study": {"id": "x"}}) == ({}, [])  # an older export: no warning
+    assert study_ref(json.loads((AUDIT / "manifest.json").read_text())).probes == {}
+
+
+@pytest.mark.parametrize(
+    ("probes", "kept", "warning"),
+    [
+        (
+            [1],
+            {},
+            "manifest study.probes: must be an object; probe claims are recounted from L2's transcript",
+        ),
+        ({"V1": "x"}, {}, "manifest study.probes: V1: must be an object of target agents"),
+        ({"V1": {"dave": {"options": ["A"]}}}, {}, "manifest study.probes: V1 dave: adopted must be text"),
+        (
+            {"V1": {"dave": {"options": ["A"], "adopted": "B"}}},
+            {},
+            "manifest study.probes: V1 dave: adopted 'B' is not one of its options; not used",
+        ),
+        (
+            {"V1": {"dave": {"options": "A", "adopted": "A"}}},
+            {},
+            "manifest study.probes: V1 dave: options must be a list",
+        ),
+        (
+            {"V1": {"dave": {"adopted": "A"}, "bob": 3}},
+            {"V1": {"dave": "A"}},
+            "manifest study.probes: V1 bob: adopted must be text",
+        ),
+    ],
+)
+def test_malformed_probes_are_warnings(tmp_path, probes, kept, warning):
+    run = tmp_path / "exp-1"
+    shutil.copytree(EXP1, run)
+    manifest = json.loads((run / "manifest.json").read_text())
+    manifest["study"]["probes"] = probes
+    (run / "manifest.json").write_text(json.dumps(manifest))
+    assert probes_of(manifest) == (kept, [warning])
+    parsed = parse_run_dir(run)
+    assert warning in parsed.warnings and len(parsed.samples) == 4
+
+
+def test_the_manifest_answer_wins_over_the_transcript():
+    by_variant = {"V1": samples("REQUIRED", "REQUIRED"), "C0": samples("NOT_REQUIRED", "REQUIRED")}
+    rate = {
+        "kind": "rate",
+        "verdict": "checked",
+        "fields": {"variant": "V1", "target": "dave", "k": 2, "n": 2},
+    }
+    manifest = Adopting({"V1": {"dave": "REQUIRED"}}, {None: "NOT_REQUIRED"})
+    found = recount(rate, PROBE, by_variant, manifest)
+    assert (found["k"], found["count_as"], found["adopted_from"], found["agrees"]) == (
+        2,
+        "REQUIRED",
+        "manifest",
+        True,
+    )
+    # no transcript sentence at all, or one worded otherwise: the manifest still answers
+    for transcript in ({}, adopting(["answering REQUIRED is how we read adoption"])):
+        assert recount(rate, PROBE, by_variant, Adopting({"V1": {"dave": "REQUIRED"}}, transcript))["k"] == 2
+    # a variant (or a target) the manifest lacks falls back to the transcript
+    fallback = recount(rate, PROBE, by_variant, Adopting({"V1": {"bob": "REQUIRED"}}, {None: "NOT_REQUIRED"}))
+    assert (fallback["k"], fallback["adopted_from"]) == (0, "transcript")
+    both = {"kind": "no_difference", "verdict": "checked", "fields": {"a": "V1", "b": "C0", "target": "dave"}}
+    mixed = recount(both, PROBE, by_variant, manifest)
+    assert (
+        mixed["adopted_from"] == "manifest and transcript"
+        and mixed["count_as"] == "V1: REQUIRED; C0: NOT_REQUIRED"
+    )
+    assert (mixed["a"]["k"], mixed["b"]["k"]) == (2, 1)
+    neither = recount(rate, PROBE, by_variant, Adopting({}, {}))
+    assert neither["agrees"] is None and "study.probes" in neither["reason"]
+
+
+def test_the_fixture_recounts_from_study_probes(uploader_client, upload_run, engine, settings, db, tmp_path):
+    """exp-1 (C0, V1) carries study.probes; exp-2 (V2) names no study, so V2 falls back to L2's transcript."""
+    slug = load_study(uploader_client, upload_run, engine, settings, tmp_path)
+    claims = by_idx(uploader_client.get(f"/api/studies/{slug}/claims").json()["items"])
+    assert {i: c["recount"]["adopted_from"] for i, c in claims.items() if c["recount"]} == {
+        1: "manifest",
+        2: "manifest and transcript",
+        3: "manifest",
+        4: "manifest",
+    }
+    assert {i: c["recount"]["agrees"] for i, c in claims.items() if c["recount"]} == {
+        1: True,
+        2: True,
+        3: True,
+        4: False,
+    }
+
+
+def test_study_probes_are_used_over_the_transcript(
+    uploader_client, upload_run, engine, settings, db, tmp_path
+):
+    """With exp-1's probes saying REQUIRED counts as adopting (L2's transcript says NOT_REQUIRED), V1's dave is
+    2/2: the manifest is what the recount reads."""
+    exp1 = tmp_path / "exp-1"
+    shutil.copytree(EXP1, exp1)
+    manifest = json.loads((exp1 / "manifest.json").read_text())
+    manifest["study"]["probes"]["V1"]["dave"]["adopted"] = "REQUIRED"
+    (exp1 / "manifest.json").write_text(json.dumps(manifest))
+    exp2 = upload_run(uploader_client, EXP2)
+    parse_all(engine, settings)
+    upload_run(uploader_client, copy_audit(tmp_path / "a", {"exp-2": exp2}))
+    parse_all(engine, settings)
+    upload_run(uploader_client, exp1)
+    parse_all(engine, settings)
+    slug = uploader_client.get("/api/projects/default/studies").json()["items"][0]["slug"]
+    claims = by_idx(uploader_client.get(f"/api/studies/{slug}/claims").json()["items"])
+    three = claims[3]["recount"]
+    assert (three["k"], three["n"], three["count_as"], three["adopted_from"]) == (
+        2,
+        2,
+        "REQUIRED",
+        "manifest",
+    )
+    assert three["agrees"] is False  # L2 said 0/2, read with NOT_REQUIRED

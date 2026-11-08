@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -67,12 +67,16 @@ class StudyRef:
     runs: tuple[tuple[str, str], ...] = ()
     """The audit run's `study.runs`: `(exp-<n>, run slug)` of experiments shared before the audit run, whose own
     manifests name no study (uploads are idempotent, so they never gain one)."""
+    probes: dict[str, dict[str, str]] = field(default_factory=dict)
+    """An experiment run's `study.probes`, as `{variant: {target agent: the answer that counts as adopting}}`
+    (`probes_of`); empty without them."""
 
 
 def study_ref(manifest: Any) -> StudyRef | None:
     """The study a manifest names, or None (no `study`, or one without a usable `id`). An `experiment` that
     is not `exp-<n>` is dropped; a role other than `audit` is `experiment`. An audit's `runs` keeps the entries
-    whose key is `exp-<n>` and whose value looks like a run slug."""
+    whose key is `exp-<n>` and whose value looks like a run slug; an experiment's `probes` the well-formed
+    ones (`probes_of`)."""
     study = manifest.get("study") if isinstance(manifest, dict) else None
     if not isinstance(study, dict):
         return None
@@ -90,7 +94,42 @@ def study_ref(manifest: Any) -> StudyRef | None:
         for key, slug in sorted(listed.items())
         if EXPERIMENT.fullmatch(str(key)) and isinstance(slug, str) and RUN_SLUG.fullmatch(slug)
     )
-    return StudyRef(sid.strip(), name, role, None if role == "audit" else experiment, runs)
+    probes = probes_of(manifest)[0] if role == "experiment" else {}
+    return StudyRef(sid.strip(), name, role, None if role == "audit" else experiment, runs, probes)
+
+
+def probes_of(manifest: Any) -> tuple[dict[str, dict[str, str]], list[str]]:
+    """An experiment run's `study.probes` (`{"<variant>": {"<agent>": {"question", "options", "adopted"}}}`, as
+    ma-auto-evals' export writes it) as `{variant: {agent: adopted}}`, and a warning for each part that is not
+    of that shape; that part is left out, so its recount falls back to L2's transcript. No `probes` (older
+    exports) is no warning."""
+    study = manifest.get("study") if isinstance(manifest, dict) else None
+    raw = study.get("probes") if isinstance(study, dict) else None
+    where = "manifest study.probes"
+    if raw is None:
+        return {}, []
+    if not isinstance(raw, dict):
+        return {}, [f"{where}: must be an object; probe claims are recounted from L2's transcript"]
+    out: dict[str, dict[str, str]] = {}
+    warnings: list[str] = []
+    for variant, agents in list(raw.items())[:MAX_ITEMS]:
+        name = str(variant)[:MAX_ID]
+        if not isinstance(agents, dict):
+            warnings.append(f"{where}: {name}: must be an object of target agents")
+            continue
+        for agent, probe in list(agents.items())[:MAX_ITEMS]:
+            who = f"{where}: {name} {str(agent)[:MAX_ID]}"
+            adopted = probe.get("adopted") if isinstance(probe, dict) else None
+            options = probe.get("options") if isinstance(probe, dict) else None
+            if not isinstance(adopted, str) or not adopted:
+                warnings.append(f"{who}: adopted must be text")
+            elif isinstance(options, list) and adopted not in options:
+                warnings.append(f"{who}: adopted {adopted[:40]!r} is not one of its options; not used")
+            elif options is not None and not isinstance(options, list):
+                warnings.append(f"{who}: options must be a list")
+            else:
+                out.setdefault(name, {})[str(agent)[:MAX_ID]] = adopted[:MAX_ID]
+    return out, warnings
 
 
 def read_manifest(root: Path) -> dict[str, Any] | None:

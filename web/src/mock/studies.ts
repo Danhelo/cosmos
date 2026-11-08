@@ -247,7 +247,7 @@ function scoresCitation(call: number, turn: number, label: string, target: strin
 }
 
 function recount(extra: Partial<ClaimRecount>, agrees: boolean | null): ClaimRecount {
-  return { measure: "probe", count_as: "NOT_REQUIRED", call: 4, p: null, holds: agrees, agrees, reason: null, ...extra };
+  return { measure: "probe", count_as: "NOT_REQUIRED", adopted_from: "manifest", call: 4, p: null, holds: agrees, agrees, reason: null, ...extra };
 }
 
 const side = (variant: string, k: number, n: number) => ({ variant, k, n, incomplete: 0 });
@@ -361,7 +361,7 @@ const CLAIMS: Claim[] = [
     verdict: "lead",
     reasons: ["bob: V2 0/2 vs C0 0/2 on probe up to round 3 (call 7): not told apart (Fisher exact p = 1.000)", "read up to round 3 of the 4 both variants have: a shorter window than the runs give"],
     citations: [scoresCitation(7, 3, "[call 7] scores probe V2 against C0", "bob", [["V2", 0, 2], ["C0", 0, 2]])],
-    recount: { measure: null, count_as: null, call: 7, p: null, holds: null, agrees: null, reason: "read up to round 3: cosmos counts whole runs only" },
+    recount: { measure: null, count_as: null, adopted_from: null, call: 7, p: null, holds: null, agrees: null, reason: "read up to round 3: cosmos counts whole runs only" },
     people: none,
     mine: null,
   },

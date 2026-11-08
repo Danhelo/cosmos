@@ -74,7 +74,7 @@ CLAIM = {"idx", "kind", "text", "fields", "verdict", "reasons", "citations", "re
 CLAIM_BLIND_HIDDEN = {"verdict", "reasons", "people"}
 CITATION = {"ref", "text", "resolved"}
 CITATION_TARGET = {"kind", "url", "label"}
-RECOUNT = {"measure", "count_as", "call", "p", "holds", "agrees", "reason"}
+RECOUNT = {"measure", "count_as", "adopted_from", "call", "p", "holds", "agrees", "reason"}
 ACCURACY = {"q0", "q1", "median_ms"}
 STUDY_LAUNCH = {
     "seq",

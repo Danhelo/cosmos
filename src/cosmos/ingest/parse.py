@@ -50,7 +50,7 @@ from cosmos.ingest.output import (
     as_dict,
     brief,
 )
-from cosmos.ingest.study import STUDY_DIR, parse_study, read_manifest, study_ref
+from cosmos.ingest.study import STUDY_DIR, parse_study, probes_of, read_manifest, study_ref
 from cosmos.ingest.values import index_agent_values
 from cosmos.logfiles import is_inspect_json
 
@@ -91,8 +91,11 @@ def parse_run_dir(path: str | Path) -> ParsedRun:
         logs, base, rows, findings = [root], root.parent, [], []
     else:
         logs, base = _log_files(root), root
-        ref = study_ref(read_manifest(root))
+        manifest = read_manifest(root)
+        ref = study_ref(manifest)
         audit = ref is not None and ref.role == "audit"
+        if ref is not None and not audit:
+            warnings.extend(probes_of(manifest)[1])  # what the recount cannot use (spec 12 §12.2)
         # an audit run's study/*.json are read by name (`parse_study`), never as results or findings
         study_files = set((root / STUDY_DIR).rglob("*.json")) if audit else set()
         rows, findings = _read_json_files(root, warnings, skip=set(logs) | study_files)

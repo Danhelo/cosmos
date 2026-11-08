@@ -886,11 +886,11 @@ now starts with its literal and is searched separately (0.16 s for the mockrun's
 
 ## Known gaps (not fixed)
 
-- L2 claims (v2, spec 12 step 12.2): cosmos's recount learns which `probe` answer counts as adopting from L2's
-  own transcript ("answering NOT_REQUIRED counts as adopting", as ma-auto-evals' brief and `describe` write
-  it), because neither the experiment runs nor the export carry the scenario's probe spec; a study whose
-  transcript does not say it gets "no recount" for its probe claims. Claims read with the `counts` scorer
-  (cosmos has no per-agent counts) or up to a round (cosmos counts whole runs) are "no recount" too. Post
+- L2 claims (v2, spec 12 step 12.2): cosmos's recount reads which `probe` answer counts as adopting from the
+  experiment runs' `study.probes` (ma-auto-evals' export). Only audits exported before that field fall back to
+  L2's own transcript wording ("answering NOT_REQUIRED counts as adopting", as the brief and `describe` write
+  it); such a study whose transcript does not say it gets "no recount" for its probe claims. Claims read with
+  the `counts` scorer (cosmos has no per-agent counts) or up to a round (cosmos counts whole runs) are "no recount" too. Post
   citations resolve only for experiment runs parsed with `messages.sequence` (reindex older ones).
 - L2 results (v2, spec 11 step 11.3): the Results tab's family of checks lives in the page (Holm is asked for the
   checks added since it opened; the URL keeps the table and the two ticked cells, not the family). The judge

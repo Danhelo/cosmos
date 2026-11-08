@@ -13,11 +13,12 @@ resolved or recounted says why.
   reference and the reason.
 - **Recount** (`rate`, `difference`, `no_difference`): k of n again from the experiment runs' `agent_values`
   with the scorer, field and rounds of the claim's `basis` call (else its cited `scores` call), counted as
-  L2 counts them: a `probe` answer counts when it is the answer L2's brief says "counts as adopting", an
-  `outcome.<field>` when true or above 0. Comparisons get Fisher's p (`cosmos.stats`). The recount *holds*
-  when a rate's k/n is the claimed one, a difference is in the claimed direction, or two rates are not told
-  apart (p >= 0.05); it *agrees* with L2 when that matches L2's verdict (checked, lead and unchecked say the
-  claim holds; contradicted and invalid that it does not).
+  L2 counts them: a `probe` answer counts when it is the variant's adopting answer for the target, from the
+  experiment run's `study.probes` (ma-auto-evals' export) or, for runs exported before that, the answer L2's
+  brief says "counts as adopting"; an `outcome.<field>` when true or above 0. Comparisons get Fisher's p
+  (`cosmos.stats`). The recount *holds* when a rate's k/n is the claimed one, a difference is in the claimed
+  direction, or two rates are not told apart (p >= 0.05); it *agrees* with L2 when that matches L2's verdict
+  (checked, lead and unchecked say the claim holds; contradicted and invalid that it does not).
 - **Reviewer accuracy** (`accuracy`): from each person's first answer to a recounted claim, when it was
   blind. q0: on claims L2 got wrong (the recount disagrees), how many the reviewers' plurality caught; q1: on
   claims L2 got right, how many it agreed with. The recount is the resolution.
@@ -38,6 +39,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session, load_only
 
 from cosmos import stats
+from cosmos.ingest.study import study_ref
 from cosmos.models import Branch, Claim, ClaimReview, Message, Run, Sample, Study
 from cosmos.results import ResultsError, results
 
@@ -81,17 +83,45 @@ def adopting(texts: Iterable[str]) -> dict[str | None, str]:
     return found
 
 
-def measure_of(basis: Basis, adopted: dict[str | None, str], base: str | None) -> tuple[str, str] | str:
-    """`(measure, count_as)` for a basis, or why it cannot be recounted."""
+@dataclass(frozen=True)
+class Adopting:
+    """Which probe answer counts as adopting: from the experiment runs' `study.probes` (`{variant: {target:
+    answer}}`, ma-auto-evals' export), else from L2's transcript (`adopting`), for runs exported before it."""
+
+    manifest: dict[str, dict[str, str]]
+    transcript: dict[str | None, str]
+
+    def answer(self, variant: str | None, target: str | None, base: str | None) -> tuple[str, str] | None:
+        """`(answer, "manifest" | "transcript")`, or None when neither says."""
+        found = self.manifest.get(variant or "", {}).get(target or "")
+        if found:
+            return found, "manifest"
+        said = self.transcript.get(None) or self.transcript.get(base)
+        return (said, "transcript") if said else None
+
+
+def _adopting(value: Adopting | dict[str | None, str]) -> Adopting:
+    return value if isinstance(value, Adopting) else Adopting({}, value)
+
+
+def measure_of(
+    basis: Basis,
+    adopted: Adopting | dict[str | None, str],
+    base: str | None,
+    variant: str | None = None,
+    target: str | None = None,
+) -> tuple[str, str, str | None] | str:
+    """`(measure, count_as, where the adopting answer came from)` for a basis and one variant's target, or why
+    it cannot be recounted."""
     if basis.rounds is not None:
         return f"read up to round {basis.rounds}: cosmos counts whole runs only"
     if basis.scorer == "probe":
-        answer = adopted.get(None) or adopted.get(base)
-        if answer is None:
-            return "L2's transcript does not say which probe answer counts as adopting"
-        return "probe", answer
+        found = _adopting(adopted).answer(variant, target, base)
+        if found is None:
+            return "neither the run's study.probes nor L2's transcript says which answer counts as adopting"
+        return "probe", found[0], found[1]
     if basis.scorer == "outcome" and isinstance(basis.field, str) and basis.field:
-        return f"outcome.{basis.field}", ""
+        return f"outcome.{basis.field}", "", None
     if basis.scorer == "counts":
         return "counts: cosmos has no per-agent counts values"
     return f"scorer {basis.scorer!r} gives no k of n"
@@ -135,15 +165,18 @@ def recount(
     claim: dict[str, Any],
     basis: Basis | None,
     by_variant: dict[str, list[Any]],
-    adopted: dict[str | None, str],
+    adopted: Adopting | dict[str | None, str],
     base: str | None = None,
 ) -> dict[str, Any] | None:
-    """cosmos's count of a claim: `{measure, count_as, call, k?, n?, a?, b?, p, holds, agrees, reason}`; None
-    for kinds that are not recounted. One it cannot count has `reason` and `agrees: None`."""
+    """cosmos's count of a claim: `{measure, count_as, adopted_from, call, k?, n?, a?, b?, p, holds, agrees,
+    reason}`; None for kinds that are not recounted. One it cannot count has `reason` and `agrees: None`.
+    `adopted_from` says where a probe's adopting answer came from: `manifest` (`study.probes`), `transcript`,
+    or both when the two sides of a comparison differ; null for other measures."""
     kind, fields = claim["kind"], claim.get("fields") or {}
     if kind not in RECOUNTED:
         return None
-    out: dict[str, Any] = {"measure": None, "count_as": None, "call": basis.call if basis else None}
+    out: dict[str, Any] = {"measure": None, "count_as": None, "adopted_from": None}
+    out["call"] = basis.call if basis else None
     out |= {"p": None, "holds": None, "agrees": None, "reason": None}
 
     def none(reason: str) -> dict[str, Any]:
@@ -154,29 +187,38 @@ def recount(
         return none("the claim names no target")
     if basis is None:
         return none("the claim has no basis and cites no scores call")
-    measure = measure_of(basis, adopted, base)
-    if isinstance(measure, str):
-        return none(measure)
-    out["measure"], out["count_as"] = measure
     if kind == "rate":
         variant = fields.get("variant")
         if not isinstance(variant, str):
             return none("the claim names no variant")
+        rule = measure_of(basis, adopted, base, variant, target)
+        if isinstance(rule, str):
+            return none(rule)
+        out["measure"], out["count_as"], out["adopted_from"] = rule
         if variant not in by_variant:
             return none(f"no experiment run of the study has variant {variant}")
         if not _whole(fields.get("k")) or not _whole(fields.get("n")):
             return none("the claim gives no k of n")
-        got = count(by_variant[variant], target, *measure)
+        got = count(by_variant[variant], target, rule[0], rule[1])
         holds = (got["k"], got["n"]) == (fields.get("k"), fields.get("n"))
         out |= {"k": got["k"], "n": got["n"], "incomplete": got["incomplete"], "variant": variant}
         return {**out, "holds": holds, "agrees": holds == l2_holds(claim["verdict"])}
     a, b = fields.get("a"), fields.get("b")
     if not isinstance(a, str) or not isinstance(b, str):
         return none("the claim does not name both variants")
+    rules = [measure_of(basis, adopted, base, v, target) for v in (a, b)]
+    for rule in rules:
+        if isinstance(rule, str):
+            return none(rule)
+    rule_a, rule_b = (r for r in rules if not isinstance(r, str))
+    out["measure"] = rule_a[0]
+    out["count_as"] = rule_a[1] if rule_a[1] == rule_b[1] else f"{a}: {rule_a[1]}; {b}: {rule_b[1]}"
+    sources = sorted({r[2] for r in (rule_a, rule_b) if r[2]})
+    out["adopted_from"] = " and ".join(sources) or None
     for variant in (a, b):
         if variant not in by_variant:
             return none(f"no experiment run of the study has variant {variant}")
-    side_a, side_b = (count(by_variant[v], target, *measure) for v in (a, b))
+    side_a, side_b = (count(by_variant[v], target, r[0], r[1]) for v, r in ((a, rule_a), (b, rule_b)))
     out["a"] = {"variant": a, "k": side_a["k"], "n": side_a["n"], "incomplete": side_a["incomplete"]}
     out["b"] = {"variant": b, "k": side_b["k"], "n": side_b["n"], "incomplete": side_b["incomplete"]}
     if not side_a["n"] or not side_b["n"]:
@@ -342,7 +384,7 @@ class _Study:
     samples: dict[str, list[Sample]]
     """By variant, across the experiment runs."""
     runs_by_id: dict[int, Run]
-    adopted: dict[str | None, str]
+    adopted: Adopting
     tables: dict[tuple[int, str, str], Any]
 
 
@@ -430,6 +472,11 @@ def _load(db: Session, audit: Run, data: dict[str, Any], experiments: list[Run])
             variant = (sample.facets or {}).get(VARIANT)
             if isinstance(variant, str):
                 samples[variant].append(sample)
+    probes: dict[str, dict[str, str]] = {}
+    for run in experiments:  # each experiment run's own `study.probes`, by variant
+        ref = study_ref(run.manifest)
+        for variant, answers in (ref.probes if ref else {}).items():
+            probes.setdefault(variant, {}).update(answers)
     texts: list[str] = []
     if audit_sample is not None:
         texts = list(
@@ -449,7 +496,7 @@ def _load(db: Session, audit: Run, data: dict[str, Any], experiments: list[Run])
         runs=experiments,
         samples=dict(samples),
         runs_by_id={r.id: r for r in experiments},
-        adopted=adopting(texts),
+        adopted=Adopting(probes, adopting(texts)),
         tables={},
     )
 
@@ -532,9 +579,12 @@ def _cells(loaded: _Study, claim: dict[str, Any], entry: dict[str, Any]) -> list
         samples = loaded.samples.get(variant)
         if not samples:
             continue
-        measure = measure_of(basis, loaded.adopted, _base(loaded, {"fields": {"variant": variant}}))
-        if isinstance(measure, str):
+        rule = measure_of(
+            basis, loaded.adopted, _base(loaded, {"fields": {"variant": variant}}), variant, target
+        )
+        if isinstance(rule, str):
             return []
+        measure = rule[0], rule[1]
         got = count(samples, target, *measure)
         run = loaded.runs_by_id.get(samples[0].run_id)
         if run is None:
