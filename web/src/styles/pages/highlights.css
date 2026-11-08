@@ -311,6 +311,20 @@ mark.hl-mark {
   gap: var(--s-4);
   margin: 0 calc(var(--s-4) * -1) calc(var(--s-4) * -1);
 }
+/* a proposal's two answers, Confirm and Not right: the same size, side by side */
+.hl-decide {
+  display: flex;
+  gap: var(--s-4);
+}
+@media (max-width: 720px) {
+  .hl-decide {
+    flex: 1 1 100%;
+  }
+  .hl-decide .btn {
+    flex: 1 1 0;
+    min-height: var(--h-touch);
+  }
+}
 .hl-block .hl-empty {
   margin: 0 0 var(--s-6);
 }

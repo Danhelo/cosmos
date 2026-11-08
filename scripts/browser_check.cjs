@@ -1321,6 +1321,66 @@ async function onScreen(page, locator, what) {
   }
 }
 
+// Proposals (spec 12 §12.4): the browser check's agent proposes two highlights over MCP; on the board's
+// waiting list each card has the quote, the agent's note right under it, then the tags, and Confirm and
+// "Not right" side by side at the same size (40 px on phones). "Not right" takes one off the list (still
+// listed under Both, marked "not right"), Confirm the other, and the agent's page counts both.
+async function proposalsFlow(page, ids, timings, name) {
+  const t0 = Date.now();
+  const wide = page.viewportSize().width > 999;
+  const http = await request.newContext();
+  const messages = await (await page.request.get(`${BASE}/api/samples/${ids.rollSample}/branches/branch-0/messages?limit=2`)).json();
+  const seq = messages.items[0].seq;
+  const stamp = `${name} ${Date.now() % 1000000}`;
+  const init = await mcp(http, ids.agentToken, 1, "initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "browser-check", version: "1" } });
+  if (!init.ok()) throw new Error(`initialize -> ${init.status()}`);
+  const notes = [`proposal to reject ${stamp}`, `proposal to confirm ${stamp}`];
+  for (const [i, note] of notes.entries()) {
+    const r = await mcp(http, ids.agentToken, 2 + i, "tools/call", { name: "add_highlight", arguments: { sample: ids.rollSample, branch: "branch-0", seq_from: seq, tags: ["browser-proposal"], note } });
+    const result = (await r.json()).result;
+    if (!r.ok() || result.isError || result.structuredContent.highlight.confirmed !== false) throw new Error(`add_highlight -> ${r.status()} ${JSON.stringify(result).slice(0, 200)}`);
+  }
+  await http.dispose();
+  await page.goto(`${BASE}/p/${ids.project}/highlights?confirmed=false`);
+  await settle(page, "main .hl-card");
+  const [doomed, kept] = notes.map((note) => page.locator(".hl-card", { hasText: note }));
+  await doomed.waitFor({ timeout: 10000 });
+  // the quote first, the agent's note right under it, then the tags
+  const order = await doomed.evaluate((card) => [...card.children].map((c) => c.className.split(" ")[0]));
+  const at = (cls) => order.indexOf(cls);
+  if (!(at("hl-quote-box") === 0 && at("hl-note") === 1 && at("hl-tags") > at("hl-note"))) throw new Error(`the proposal card's order is ${order.join(", ")}`);
+  const confirmButton = doomed.getByRole("button", { name: /^Confirm the highlight/ });
+  const rejectButton = doomed.getByRole("button", { name: /^Not right/ });
+  const [a, b] = [await confirmButton.boundingBox(), await rejectButton.boundingBox()];
+  if (!a || !b) throw new Error("Confirm or Not right is missing on a proposal");
+  if (Math.abs(a.height - b.height) > 0.5 || Math.abs(a.y - b.y) > 0.5) throw new Error(`Confirm (${a.width}x${a.height}) and Not right (${b.width}x${b.height}) are not side by side at one size`);
+  if (!wide && (a.height < 40 || Math.abs(a.width - b.width) > 1)) throw new Error(`on a phone Confirm and Not right are ${a.width}x${a.height} and ${b.width}x${b.height}, not 40 px and equal`);
+  await onScreen(page, doomed, "a proposal card");
+  await noSideways(page, "the proposals list");
+  await doomed.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: path.join(OUT, `highlights-proposals-${name}.png`), fullPage: true });
+  await rejectButton.click();
+  await doomed.waitFor({ state: "detached", timeout: 10000 });
+  await kept.getByRole("button", { name: /^Confirm the highlight/ }).click();
+  await kept.waitFor({ state: "detached", timeout: 10000 });
+  // still on record: Both lists it, marked not right, without the two buttons
+  await page.goto(`${BASE}/p/${ids.project}/highlights?confirmed=any`);
+  await settle(page, "main .hl-card");
+  const record = page.locator(".hl-card", { hasText: notes[0] });
+  await record.waitFor({ timeout: 10000 });
+  if (!(await record.locator(".badge", { hasText: "not right" }).count())) throw new Error("a rejected proposal is not marked not right");
+  if (await record.getByRole("button", { name: /^(Confirm the highlight|Not right)/ }).count()) throw new Error("a rejected proposal still offers Confirm or Not right");
+  // the agent's page: totals only
+  await page.goto(`${BASE}/p/${ids.project}/settings/agents`);
+  await settle(page, ".agent-list .agent-card");
+  const card = page.locator(".agent-card", { hasText: `@${ids.agentHandle}` });
+  await card.getByRole("button", { name: "Manage" }).click();
+  const totals = card.locator(".agent-section", { hasText: "Highlights it proposed" });
+  await totals.waitFor({ timeout: 10000 });
+  if (!/confirmed [1-9]\d* · not right [1-9]\d* · median time to confirm \d/.test(await totals.textContent())) throw new Error(`the agent's totals read "${await totals.textContent()}"`);
+  timings[`proposals@${name}`] = Date.now() - t0;
+}
+
 // A selection in a message becomes a highlight: the floating button, the dialog (tag + note), the quote marked
 // in the message with a margin mark, the side block; the `h` key's event (for the selection, else the message
 // it names) and the message's own button open the dialog too, and Ctrl+Enter saves a tag still being typed.
@@ -2549,10 +2609,10 @@ async function readingTools(page, ids, timings, name) {
     }
     // interactions() signs out, so it goes last
     const checks = {
-      "light-1280": [resultsFlow, studyFlow, factorGrid, judgeAuditFlow, switcher, comments, agentThread, agentsPage, chatOrder, swarm, readingTools, highlightFlow, notificationFlow, savedSearchFlow, tagsFlow, targetTagsFlow, healthShots, health, requestFlow, feedbackFlow, shareDialog, oauthConsent, setupPage, githubApp, interactions],
-      "dark-1280": [resultsFlow, studyFlow, factorGrid, judgeAuditFlow, agentThread, agentsPage, readingTools, highlightFlow, notificationFlow, targetTagsFlow, healthShots, feedbackLook, oauthConsent, setupPage],
-      "light-390": [resultsFlow, studyFlow, factorGrid, judgeAuditFlow, switcher, phoneProjects, phone, readingTools, highlightFlow, notificationFlow, savedSearchFlow, targetTagsFlow, healthShots, healthPhone, requestFlow, feedbackFlow, shareDialog, phoneAgents, agentThread, agentsPage, oauthConsent, setupPage, githubApp],
-      "dark-390": [resultsFlow, studyFlow, factorGrid, judgeAuditFlow, switcher, phone, readingTools, highlightFlow, notificationFlow, tagsFlow, targetTagsFlow, healthShots, feedbackLook, phoneAgents, agentThread, agentsPage, oauthConsent, setupPage],
+      "light-1280": [resultsFlow, studyFlow, factorGrid, judgeAuditFlow, switcher, comments, agentThread, agentsPage, chatOrder, swarm, readingTools, highlightFlow, proposalsFlow, notificationFlow, savedSearchFlow, tagsFlow, targetTagsFlow, healthShots, health, requestFlow, feedbackFlow, shareDialog, oauthConsent, setupPage, githubApp, interactions],
+      "dark-1280": [resultsFlow, studyFlow, factorGrid, judgeAuditFlow, agentThread, agentsPage, readingTools, highlightFlow, proposalsFlow, notificationFlow, targetTagsFlow, healthShots, feedbackLook, oauthConsent, setupPage],
+      "light-390": [resultsFlow, studyFlow, factorGrid, judgeAuditFlow, switcher, phoneProjects, phone, readingTools, highlightFlow, proposalsFlow, notificationFlow, savedSearchFlow, targetTagsFlow, healthShots, healthPhone, requestFlow, feedbackFlow, shareDialog, phoneAgents, agentThread, agentsPage, oauthConsent, setupPage, githubApp],
+      "dark-390": [resultsFlow, studyFlow, factorGrid, judgeAuditFlow, switcher, phone, readingTools, highlightFlow, proposalsFlow, notificationFlow, tagsFlow, targetTagsFlow, healthShots, feedbackLook, phoneAgents, agentThread, agentsPage, oauthConsent, setupPage],
     };
     for (const check of checks[name] ?? []) {
       try {

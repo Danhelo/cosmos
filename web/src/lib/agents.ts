@@ -1,4 +1,4 @@
-import type { AgentProvider, AgentRunner, AgentSettings, AgentTemplate, ProjectAgent } from "../api";
+import type { AgentHighlightTotals, AgentProvider, AgentRunner, AgentSettings, AgentTemplate, ProjectAgent } from "../api";
 
 // The project's Agents page (docs/SPEC.md "v2: Agents in threads"): what each runner is, and the exact
 // commands and config an agent's owner copies.
@@ -91,6 +91,23 @@ export function compactCount(n: number): string {
   if (n < 1000) return String(n);
   if (n < 1_000_000) return `${(n / 1000).toFixed(n < 10_000 ? 1 : 0).replace(/\.0$/, "")}k`;
   return `${(n / 1_000_000).toFixed(n < 10_000_000 ? 1 : 0).replace(/\.0$/, "")}M`;
+}
+
+/** A wait in words, to the second under a minute: "6 s", "4 m 12 s", "2 h 5 m", "3 d 4 h". */
+export function waitLabel(ms: number): string {
+  const s = Math.max(0, Math.round(ms / 1000));
+  if (s < 60) return `${s} s`;
+  const [m, h, d] = [Math.floor(s / 60), Math.floor(s / 3600), Math.floor(s / 86400)];
+  if (s < 3600) return s % 60 ? `${m} m ${s % 60} s` : `${m} m`;
+  if (s < 86400) return m % 60 ? `${h} h ${m % 60} m` : `${h} h`;
+  return h % 24 ? `${d} d ${h % 24} h` : `${d} d`;
+}
+
+/** What became of an agent's highlight proposals, totals only (docs/specs/12-l2-review.md §12.4):
+ * "confirmed 81 · not right 9 · median time to confirm 6 s". */
+export function highlightTotalsLine(totals: AgentHighlightTotals): string {
+  const median = totals.median_ms_to_confirm;
+  return [`confirmed ${totals.confirmed}`, `not right ${totals.not_right}`, ...(median === null ? [] : [`median time to confirm ${waitLabel(median)}`])].join(" · ");
 }
 
 export function statusText(agent: Pick<ProjectAgent, "status" | "runner" | "key">): string {

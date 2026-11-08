@@ -222,7 +222,9 @@ approved but not rejected, and its confirm rate is 100% by construction.
   cascade, sample_id → samples on delete cascade, position, cell)` (`cell`: the index in `cells` the item was drawn
   from, added in R10, since one sample can be drawn for two targets); `judge_audit_labels(item_id → judge_audit_items on
   delete cascade, user_id, label, ms_to_answer, created_at)`, primary key `(item_id, user_id)`.
-- `0023_highlight_rejections`: `highlights.rejected_by → users on delete set null`, `highlights.rejected_at`.
+- `0023_highlight_rejections`: `highlights.rejected_by → users on delete set null`, `highlights.rejected_at`,
+  and `highlights.confirmed_at` (set when a proposal is confirmed; existing rows stay null, no backfill), from
+  which the agent's median time to confirm (`confirmed_at - created_at`) is computed over the rows that have it.
 
 `0021` is spec 13's. The numbers follow the build order; renumber on merge if they land in another order.
 
@@ -248,7 +250,10 @@ approved but not rejected, and its confirm rate is 100% by construction.
   `GET /api/runs/{slug}/judge-audits` (the run's audits, for the Results tab's line) and the blind frame's reads
   `GET /api/judge-audits/{id}/items/{position}` and its branches' `messages` and `events`.
 - `POST /api/highlights/{id}/reject` (a member who can confirm; unconfirmed proposals only; idempotent);
-  `POST …/confirm` on a rejected proposal is 409. Highlight shapes gain `rejected`.
+  `POST …/confirm` on a rejected proposal is 409, and so is rejecting a confirmed highlight. Highlight shapes gain
+  `rejected`, `rejected_by` and `rejected_at`; `confirmed=false` leaves rejected proposals out, `confirmed=any`
+  lists them. `GET /api/projects/{slug}/agents/{handle}` gains `highlights {confirmed, not_right,
+  median_ms_to_confirm}`.
 - Share links see studies read-only: Read only, no answers, no audits. Only a link for a whole run opens that
   run's study; sample, branch and range links see only their own target (the study is a 404).
 

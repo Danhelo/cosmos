@@ -267,8 +267,10 @@ SHARE_GONE = "This link is no longer available"
 HIGHLIGHT = {
     "id", "project", "run_slug", "run_name", "sample_id", "scenario", "condition", "epoch", "branch_key",
     "seq_from", "seq_to", "kind", "agent", "message_author", "quote", "quote_start", "quote_end", "tags", "note",
-    "author", "via", "confirmed", "confirmed_by", "created_at", "updated_at", "url",
+    "author", "via", "confirmed", "confirmed_by", "rejected", "rejected_by", "rejected_at", "created_at",
+    "updated_at", "url",
 }  # fmt: skip
+AGENT_HIGHLIGHTS = {"confirmed", "not_right", "median_ms_to_confirm"}
 PROJECT_TAG = {"tag", "color", "description", "count", "tagged", "defined"}
 TAG = {"id", "tag", "color", "target_type", "target_id", "author", "agent", "via", "created_at", "url"}
 NOTIFICATION = {"id", "kind", "project", "payload", "url", "created_at", "read_at"}
@@ -2674,7 +2676,31 @@ def check_mcp(
         r.text[:300],
     )
     if proposed.get("id"):
-        smoke.status(user.delete(f"/api/highlights/{proposed['id']}"), 204, "delete the MCP highlight")
+        # "Not right" (spec 12 §12.4): the proposal leaves the waiting list, stays on record, and can no longer
+        # be confirmed
+        path = f"/api/highlights/{proposed['id']}"
+        r = user.post(f"{path}/reject")
+        smoke.check(
+            r.status_code == 200 and r.json().get("rejected") is True and r.json().get("rejected_at"),
+            "POST /api/highlights/{id}/reject marks a proposal not right",
+            r.text[:300],
+        )
+        if r.status_code == 200:
+            smoke.shape(r.json(), HIGHLIGHT, "a rejected Highlight")
+        smoke.status(user.post(f"{path}/reject"), 200, "rejecting again changes nothing")
+        smoke.status(user.post(f"{path}/confirm"), 409, "a proposal marked not right cannot be confirmed")
+        waiting = user.get(
+            "/api/highlights", params={"run": run_slug, "tag": "smoke-mcp", "confirmed": "false"}
+        )
+        on_record = user.get(
+            "/api/highlights", params={"run": run_slug, "tag": "smoke-mcp", "confirmed": "any"}
+        )
+        smoke.check(
+            waiting.json()["items"] == []
+            and [(h["id"], h["rejected"]) for h in on_record.json()["items"]] == [(proposed["id"], True)],
+            "a rejected proposal leaves confirmed=false and stays in confirmed=any",
+        )
+        smoke.status(user.delete(path), 204, "delete the MCP highlight")
     r = anon.post(
         "/oauth/token",
         data={
@@ -2758,7 +2784,7 @@ def check_agents(
     smoke.status(r, 201, "POST /api/projects/{slug}/agents (bridge)")
     created = r.json()
     smoke.check(set(created) == {"agent", "token", "webhook_secret"}, "create answers agent, token, secret")
-    smoke.shape(created.get("agent"), AGENT | {"usage", "tokens"}, "Agent (created)")
+    smoke.shape(created.get("agent"), AGENT | {"usage", "highlights", "tokens"}, "Agent (created)")
     token = created.get("token") or ""
     smoke.check(
         token.startswith("cosa_") and len(token.split("_")[1]) == 8 and len(token.split("_")[2]) == 32,
@@ -2809,6 +2835,13 @@ def check_agents(
     smoke.check(
         r.status_code == 200 and len(r.json().get("tokens", [])) == 1 and "usage" in r.json(),
         "the owner sees the agent's tokens and use",
+    )
+    totals = viewer.get(f"{base}/agents/{bridge}").json().get("highlights")
+    smoke.shape(totals, AGENT_HIGHLIGHTS, "Agent highlights (totals only)")
+    smoke.check(
+        totals == {"confirmed": 0, "not_right": 0, "median_ms_to_confirm": None},
+        "an agent with no proposals has zero totals and no median",
+        totals,
     )
     smoke.status(
         viewer.patch(f"{base}/agents/{bridge}", json={"model_label": "x"}), 403, "viewer cannot edit"

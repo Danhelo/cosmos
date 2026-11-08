@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { Highlight, ProjectTag } from "../api";
-import { cleanQuote, floatTop, groupHighlights, highlightHref, inView, locateQuote, marginColors, markParts, marksBySeq, MAX_MARGIN, normalizeTag, parseTags, placeLabel, quoteMarks, selectionDraft, tagColor, tagSuggestions } from "./highlights";
+import type { Highlight, Me, ProjectTag } from "../api";
+import { canEditHighlight, cleanQuote, floatTop, groupHighlights, highlightHref, inView, locateQuote, marginColors, markParts, marksBySeq, MAX_MARGIN, normalizeTag, parseTags, placeLabel, quoteMarks, selectionDraft, shownInTranscript, tagColor, tagSuggestions } from "./highlights";
 
 let nextId = 1;
 const h = (fields: Partial<Highlight> = {}): Highlight => ({
@@ -27,6 +27,9 @@ const h = (fields: Partial<Highlight> = {}): Highlight => ({
   via: null,
   confirmed: true,
   confirmed_by: "vera",
+  rejected: false,
+  rejected_by: null,
+  rejected_at: null,
   created_at: "2026-10-29T12:00:00Z",
   updated_at: "2026-10-29T12:00:00Z",
   url: "http://cosmos/samples/7?branch=branch-0&kind=channel#msg-2",
@@ -208,5 +211,35 @@ describe("floatTop", () => {
 
   it("ignores a bar above the selection", () => {
     expect(floatTop({ top: 500, bottom: 520 }, true, 844, 300)).toBe(528);
+  });
+});
+
+describe("rejected proposals", () => {
+  const person = (login: string, role: "viewer" | "admin" = "viewer"): Me => ({
+    login,
+    name: null,
+    avatar_url: null,
+    role,
+    site_role: "user",
+    projects: [{ slug: "default", name: "Default", role }],
+    project_creation: "approval",
+    pending_requests: null,
+  });
+  const proposal = (rejected: boolean) =>
+    h({ author: { kind: "agent", login: "scout", avatar_url: null, owner: "otto" }, confirmed: false, confirmed_by: null, rejected, rejected_by: rejected ? "vera" : null });
+
+  it("show in a transcript only to whoever can edit them", () => {
+    const waiting = proposal(false);
+    const rejected = proposal(true);
+    expect(shownInTranscript([waiting, rejected], person("vera"))).toEqual([waiting]);
+    expect(shownInTranscript([waiting, rejected], person("otto"))).toEqual([waiting, rejected]);
+    expect(shownInTranscript([waiting, rejected], person("pam", "admin"))).toEqual([waiting, rejected]);
+    expect(shownInTranscript([waiting, rejected], undefined)).toEqual([waiting]);
+  });
+
+  it("are edited by the agent's owner or an admin", () => {
+    expect(canEditHighlight(person("otto"), proposal(true))).toBe(true);
+    expect(canEditHighlight(person("vera"), proposal(true))).toBe(false);
+    expect(canEditHighlight(person("vera"), h())).toBe(true);
   });
 });

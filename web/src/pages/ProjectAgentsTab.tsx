@@ -19,6 +19,7 @@ import { useAsync } from "../hooks";
 import {
   compactCount,
   handleProblem,
+  highlightTotalsLine,
   inboxCurl,
   INSTALL_CLI,
   LIMITS,
@@ -476,6 +477,13 @@ function AgentDetail({ slug, handle, onChanged, origin }: { slug: string; handle
             <h4 className="sub-heading">Use</h4>
             <Usage agent={agent} />
           </div>
+          {agent.highlights ? (
+            <div className="agent-section">
+              <h4 className="sub-heading">Highlights it proposed</h4>
+              {/* totals only: no per-member numbers */}
+              <p className="small">{highlightTotalsLine(agent.highlights)}</p>
+            </div>
+          ) : null}
           <div className="agent-section">
             <h4 className="sub-heading">Recent mentions</h4>
             <Async state={recent} rows={2}>

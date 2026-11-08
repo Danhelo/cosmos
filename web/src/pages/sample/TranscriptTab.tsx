@@ -15,14 +15,14 @@ import { AddTag, TargetTags, useTags } from "../../components/Tags";
 import { useShortcutHelp, useShortcuts } from "../../components/Shortcuts";
 import { Empty, ErrorBox, Loading } from "../../components/States";
 import { Button, COLUMNS_QUERY, FilterChip, Icon, Kbd, Popover, Segmented, Sheet, useMediaQuery, usePhone, useToast, type SegmentedOption } from "../../components/ui";
-import { useAsync, useReader, useShare } from "../../hooks";
+import { useAsync, useMe, useReader, useShare } from "../../hooks";
 import { hasChannelPosts, isAudited, pickView, transcriptViews, type TranscriptView } from "../../lib/adapters";
 import { authorMarks, parseAuthor, rosterMarks, type AgentMark } from "../../lib/authors";
 import { branchThreads, threadCount, type Thread } from "../../lib/comments";
 import { rollbackRevision, targetMessageId } from "../../lib/events";
 import { plural } from "../../lib/format";
 import { flagInfo, orderFlags } from "../../lib/health";
-import { marksBySeq, quoteMarks, selectionDraft, seqLabel, type QuoteMark, type SelectionDraft } from "../../lib/highlights";
+import { marksBySeq, quoteMarks, selectionDraft, seqLabel, shownInTranscript, type QuoteMark, type SelectionDraft } from "../../lib/highlights";
 import { growRange, HIGHLIGHT_EVENT, neighbour, step, type HighlightRequest } from "../../lib/keys";
 import { branchHref, rangeHref } from "../../lib/links";
 import { byTarget, targetKey } from "../../lib/tags";
@@ -618,9 +618,15 @@ export function TranscriptTab({ sample, blind }: { sample: SampleDetail; blind?:
 
   // Highlights: every one of the sample (proposals too), marked on the messages of this view. A shared
   // page has none: share links never carry highlights, and nobody there can make one.
+  // A proposal marked not right shows only to whoever can edit it (its author, its agent's owner, an admin).
+  const me = useMe();
   const highlights = useAsync(
-    () => (writes ? api.highlights({ sample: sample.id, confirmed: "any", limit: 500 }) : Promise.resolve({ items: [] as Highlight[], total: 0 })),
-    [sample.id, writes],
+    async () => {
+      if (!writes) return { items: [] as Highlight[], total: 0 };
+      const page = await api.highlights({ sample: sample.id, confirmed: "any", limit: 500 });
+      return { ...page, items: shownInTranscript(page.items, me) };
+    },
+    [sample.id, writes, me],
   );
   const tags = useProjectTags(writes ? sample.project : undefined, highlights.data?.total);
   // the tags on this sample's messages (and its branches), in one request; beside each message's comment marker
