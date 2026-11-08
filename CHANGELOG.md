@@ -155,7 +155,7 @@ v2 turns cosmos from one team's server into something any lab can install and ru
   1/2/3 and `e`), and can make blind review their default (`PATCH /api/me`). A reviewer accuracy panel (q₀, q₁,
   always k of n) appears once blind answers catch a claim L2 got wrong. New endpoints `GET
   /api/studies/{slug}/claims?blind=`, `POST .../claims/{idx}/reviews` and `GET .../accuracy`; MCP tools
-  `list_studies`, `get_study`, `list_claims` and `get_claim`. Share links of a study's run show the study
+  `list_studies`, `get_study`, `list_claims` and `get_claim`. A share link for a whole run of a study shows the study
   read-only. The timeline lists proposed rows' warnings, and a ledger whose `by_experiment` is a list no longer
   shows its indexes as experiments. Probe claims are recounted with the adopting answer each experiment run's
   `study.probes` gives (ma-auto-evals' export); audits exported before it fall back to L2's transcript.

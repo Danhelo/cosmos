@@ -3677,7 +3677,7 @@ is `exp-<n>` and whose value looks like a run slug.
   not been uploaded yet." / "The audit run is <status>."), and `row_warnings` (`{section: [message]}`: problems
   with single rows of a file that was read, a claim or a proposed variant; see "v2: L2 claims"). With `blind=1`
   and claims the caller has not answered, `conclusions` and `review` are left out. 404 when the caller cannot
-  open the study's project. A share link reaches the study of the run it shares, read-only ("v2: L2 claims").
+  open the study's project. A share link for a whole run reaches that run's study, read-only ("v2: L2 claims").
 - **The search timeline**: one entry per launch L2 asked for, in order (`proposed.json` grouped by the
   `trace_seq` of the `run_experiment` call that proposed them), then any experiment run `proposed.json` does
   not mention: `{seq, call_id, experiment, status (the launch: ran, failed, rejected, refused, …), run: {slug,
@@ -3743,6 +3743,14 @@ and the reviewer accuracy panel.
   `... verdict ...; read as unchecked`, `no text`, `k must be a whole number`, `basis must be an object`,
   `evidence must be a list; it has no citations`, `N citations; the first 200 are kept`) is a warning on the
   run and in `study.row_warnings.claims`; `proposed.json`'s row warnings go to `row_warnings.proposed` too.
+- **`ParsedRun.study.adopting`** (`cosmos.ingest.study.adopting_answers`): the probe answer that counts as
+  adopting as L2's transcript says it (its chat's user and tool messages, "answering <ANSWER> counts as
+  adopting"), the fallback for experiment runs without `study.probes`: `{"": answer}` when it names one answer,
+  else `{<base>: answer}` per mention after a `<base>:`. A linear scan (no backtracking pattern; 4,000
+  characters before each mention, 1,000 mentions). A second answer named for one base keeps the first, with a
+  warning in `row_warnings.claims` (`L2's transcript names another answer that counts as adopting for <base>:
+  <first> is used, <other> is not`). Audits parsed before it are scanned at load the same way, without
+  warnings.
 - **`ParsedRun.study.trace`**: every call in L2's chat, `{seq, id, function, args, branch, message}`: its number
   as for `calls`, its arguments (text cut at 500 characters, lists of scalars kept, at most 20), and the branch
   and `seq` of the assistant message that made it.
@@ -3813,7 +3821,8 @@ and the reviewer accuracy panel.
 - **`GET /api/me`** gains `review_blind`; **`PATCH /api/me`** `{review_blind}` (the only field; any other is 422)
   → `{review_blind}`.
 - **Share links**: `GET /api/shared/{token}/studies/{slug}` and `.../claims` answer for the study of the link's
-  run (any link type), read-only: the Read view, `people` left out and `mine` null, no blind route, no answers,
+  run when the link is for the whole run, read-only (a sample, branch or range link sees only its own target:
+  the study is a 404): the Read view, `people` left out and `mine` null, no blind route, no answers,
   no accuracy. Any other study is a 404.
 
 ### MCP
@@ -3850,8 +3859,8 @@ and the reviewer accuracy panel.
   the buttons (`role=alert`). Done: "You've answered every claim in this study." On phones the answers stay at
   the bottom of the screen.
 - **Account settings › Notifications**: a panel "L2 studies" with the checkbox "Always start in blind review".
-- **Share links**: `/s/<token>/studies/:slug` shows the study read-only (no transcript tab, no answers, no blind
-  button, citations as text), and a shared run's crumb links to its study.
+- **Share links**: `/s/<token>/studies/:slug` (run links only) shows the study read-only (no transcript tab,
+  no answers, no blind button, citations as text), and a shared run's crumb links to its study.
 
 ### Fixtures and checks
 

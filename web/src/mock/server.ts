@@ -676,7 +676,7 @@ function sharedReaches(link: ShareLink, rest: string): boolean {
   }
   // the study of the shared run, read-only (spec 12)
   const study = rest.match(/^\/studies\/([^/]+)(\/claims)?$/);
-  if (study) return studyRuns.some((r) => r.slug === link.run_slug && r.study?.slug === decodeURIComponent(study[1]!));
+  if (study) return link.target_type === "run" && studyRuns.some((r) => r.slug === link.run_slug && r.study?.slug === decodeURIComponent(study[1]!));
   return rest === "/comments" && link.include_comments;
 }
 

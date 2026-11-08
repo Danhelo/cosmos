@@ -26,12 +26,14 @@ Blind = Annotated[
 
 
 def get_study(db: Session, slug: str, caller: Caller) -> Study:
-    """A study in a project the caller can open (404 otherwise, as for an unknown slug). A share link reaches
-    the study of the run it shares, read-only."""
+    """A study in a project the caller can open (404 otherwise, as for an unknown slug). A share link of a whole
+    run reaches that run's study, read-only; a sample, branch or range link sees only its own target."""
     study = db.scalar(select(Study).where(Study.slug == slug).options(joinedload(Study.project)))
     if study is None or study.project.deleted_at is not None:
         raise HTTPException(404, "study not found")
     if caller.share is not None:
+        if caller.share.sample_id is not None:  # a sample, branch or range link: not the run's study
+            raise HTTPException(404, "study not found")
         shared = db.get(Run, caller.share.run_id)
         if shared is None or shared.study_id != study.id:
             raise HTTPException(404, "study not found")

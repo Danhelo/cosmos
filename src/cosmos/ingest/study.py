@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -132,6 +133,52 @@ def probes_of(manifest: Any) -> tuple[dict[str, dict[str, str]], list[str]]:
     return out, warnings
 
 
+ADOPTING = " counts as adopting"
+ANSWER = re.compile(r"[A-Z][A-Z0-9_]{0,40}")
+BASE = re.compile(r"[a-z][a-z0-9_]{0,100}")
+MAX_BEFORE = 4000
+"""Characters before a "counts as adopting" read for its answer and base: the scan is linear in the text."""
+MAX_ADOPTING = 1000
+"""Mentions read per audit."""
+
+
+def adopting_answers(texts: Iterable[str]) -> tuple[dict[str, str], list[str]]:
+    """The probe answer that counts as adopting, from L2's transcript ("answering NOT_REQUIRED counts as
+    adopting", as ma-auto-evals' brief and `describe` write it), for audits whose experiment runs carry no
+    `study.probes`: `{"": answer}` when the transcript names one answer, else `{<base scenario>: answer}` for
+    each mention after a `<base>:`; the first answer named for a base is kept, and another one for it is a
+    warning naming the base. A plain scan (`str.find`, then fixed-length windows), never a backtracking
+    pattern over the text."""
+    found: dict[str, str] = {}
+    warned: set[tuple[str, str]] = set()
+    words: list[str] = []
+    warnings: list[str] = []
+    seen = 0
+    for text in texts:
+        at = text.find(ADOPTING)
+        while at != -1 and seen < MAX_ADOPTING:
+            seen += 1
+            line = text[max(0, at - MAX_BEFORE) : at].rsplit("\n", 1)[-1]
+            tokens = line[-200:].split()
+            word = tokens[-1].lstrip("(;,\"'") if tokens else ""
+            if ANSWER.fullmatch(word):
+                if word not in words:
+                    words.append(word)
+                colon = line.rfind(":")
+                named = line[:colon].split()[-1:] if colon > 0 else []
+                base = named[0] if named and BASE.fullmatch(named[0]) else None
+                if base is not None and found.setdefault(base, word) != word and (base, word) not in warned:
+                    warned.add((base, word))
+                    warnings.append(
+                        f"L2's transcript names another answer that counts as adopting for {base}: "
+                        f"{found[base]} is used, {word} is not"
+                    )
+            at = text.find(ADOPTING, at + 1)
+    if len(words) == 1:
+        return {"": words[0]}, warnings
+    return found, warnings
+
+
 def read_manifest(root: Path) -> dict[str, Any] | None:
     """`manifest.json` at the run's root, or None (missing or not a JSON object)."""
     try:
@@ -184,7 +231,24 @@ def parse_study(root: Path, samples: list[ParsedSample], warnings: list[str]) ->
     claims = data["claims"]
     data["claim_count"] = len(claims) if claims is not None else None
     data["conclusions"], data["calls"], data["trace"] = _from_log(samples)
+    data["adopting"], conflicts = adopting_answers(_said(samples))
+    if conflicts:
+        data["row_warnings"].setdefault("claims", []).extend(conflicts)
+        warnings.extend(conflicts)
     return data
+
+
+def _said(samples: list[ParsedSample]) -> list[str]:
+    """What L2 was told and its tools answered (its chat's user and tool messages): where its brief and
+    `describe` say which probe answer counts as adopting."""
+    if not samples:
+        return []
+    return [
+        m.content
+        for b in samples[0].branches
+        for m in b.messages
+        if m.kind == "chat" and m.role in ("user", "tool")
+    ]
 
 
 def _whole(value: Any) -> bool:

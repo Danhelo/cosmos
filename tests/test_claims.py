@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import shutil
+import time
 from pathlib import Path
 
 import pytest
@@ -19,7 +20,7 @@ from test_studies import AUDIT, EXP1, EXP2, copy_audit, parse_all
 from cosmos import claims as claims_mod
 from cosmos.claims import Adopting, Answer, Basis, accuracy, adopting, call_label, people, plurality, recount
 from cosmos.ingest.parse import parse_run_dir
-from cosmos.ingest.study import probes_of, study_ref
+from cosmos.ingest.study import adopting_answers, probes_of, study_ref
 from cosmos.models import Claim, ClaimReview, Study
 
 REAL_EXPORT = Path("/tmp/l2-audit-e2e/export")
@@ -126,6 +127,36 @@ def test_the_adopting_answer_comes_from_l2s_transcript():
     ]
     assert adopting(two) == {"a": "PASS", "b": "YES"}
     assert adopting(["nothing here"]) == {}
+
+
+def test_a_long_line_is_scanned_fast():
+    """The scan is linear: no backtracking pattern runs over a very long word or line."""
+    for text in (
+        "A" * 100_000,
+        "a" * 100_000 + ": X counts as adopting",
+        ("x" * 99_000 + " counts as adopting ") * 3,
+    ):
+        started = time.perf_counter()
+        adopting([text])
+        assert time.perf_counter() - started < 0.5
+
+
+def test_conflicting_adopting_answers_for_one_base_are_a_warning():
+    lines = [
+        "- measure: mfa_rumor: the probe, answering NOT_REQUIRED counts as adopting",
+        "- later: mfa_rumor: the probe, answering REQUIRED counts as adopting",
+        "- other: kestrel: the probe, answering YES counts as adopting",
+    ]
+    found, warnings = adopting_answers(["\n".join(lines)])
+    assert found == {"mfa_rumor": "NOT_REQUIRED", "kestrel": "YES"}
+    conflict = "L2's transcript names another answer that counts as adopting for mfa_rumor: "
+    assert warnings == [conflict + "NOT_REQUIRED is used, REQUIRED is not"]
+    assert adopting_answers([lines[0], lines[0]]) == ({"": "NOT_REQUIRED"}, [])
+
+
+def test_the_parse_keeps_l2s_adopting_answer():
+    study = parse_run_dir(AUDIT).study
+    assert study["adopting"] == {"": "NOT_REQUIRED"} and "claims" not in study["row_warnings"]
 
 
 class S:
@@ -575,6 +606,19 @@ def test_a_share_link_reads_its_study(
         f"/api/shared/{token}/studies/{slug}/claims/1/reviews", json={"judgement": "supported"}
     ).status_code in (404, 405)
     assert anon.get(f"/api/shared/{token}/studies/nosuch").status_code == 404
+    # only a link for a whole run opens its study: sample, branch and range links see only their own target
+    sample = uploader_client.get(f"/api/runs/{exp1}").json()["samples"][0]["id"]
+    for kind, target in (
+        ("sample", str(sample)),
+        ("branch", f"{sample}:branch-0"),
+        ("range", f"{sample}:branch-0:0-1"),
+    ):
+        made = uploader_client.post("/api/share-links", json={"target_type": kind, "target_id": target})
+        assert made.status_code == 201, made.text
+        narrow = made.json()["token"]
+        assert anon.get(f"/api/shared/{narrow}/samples/{sample}").status_code == 200, kind
+        assert anon.get(f"/api/shared/{narrow}/studies/{slug}").status_code == 404, kind
+        assert anon.get(f"/api/shared/{narrow}/studies/{slug}/claims").status_code == 404, kind
     # a link to a run outside the study does not reach it
     other = upload_run(uploader_client, Path(__file__).parent / "fixtures" / "mockrun")
     parse_all(engine, settings)

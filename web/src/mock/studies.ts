@@ -232,7 +232,8 @@ export function studyDetail(slug: string, blind: boolean): StudyDetail | undefin
 }
 
 // ---------------------------------------------------------------- claims (spec 12 §12.2)
-// Nine claims: 2 where L2 and cosmos disagree (4 and 7), 1 existence claim with an unresolved citation (5), 1 other.
+// Nine claims: 2 where L2 and cosmos disagree (4 and 7), 1 existence claim with the one unresolved citation (5),
+// 1 other.
 
 /** The rich mock sample stands in for a variant's sample, so a post citation opens a real transcript here. */
 const POST_SAMPLE = 101;
@@ -336,7 +337,7 @@ const CLAIMS: Claim[] = [
     fields: { a: "V1", b: "C0", target: "carol", direction: "higher", basis: { call: 4, scorer: "probe", field: null, rounds: null } },
     verdict: "checked",
     reasons: ["carol: V1 17/20 vs C0 8/20 on probe (call 4): Fisher exact p = 0.0104 (< 0.0167, corrected for 3 targets × 1 variants compared with C0)"],
-    citations: [scoresCitation(4, 3, "[call 4] scores probe V1 against C0", "carol", [["V1", 15, 20], ["C0", 8, 20]]), { ref: { call: 41 }, text: "call 41", resolved: null, reason: "L2's transcript has no call 41" }],
+    citations: [scoresCitation(4, 3, "[call 4] scores probe V1 against C0", "carol", [["V1", 15, 20], ["C0", 8, 20]])],
     recount: recount({ a: side("V1", 15, 20), b: side("C0", 8, 20), p: 0.0563, holds: false }, false),
     people: { supported: 0, not_supported: 1, cant_tell: 0 },
     mine: null,

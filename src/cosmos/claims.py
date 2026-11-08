@@ -26,7 +26,6 @@ resolved or recounted says why.
 
 from __future__ import annotations
 
-import re
 import statistics
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Sequence
@@ -39,14 +38,13 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session, load_only
 
 from cosmos import stats
-from cosmos.ingest.study import study_ref
+from cosmos.ingest.study import adopting_answers, study_ref
 from cosmos.models import Branch, Claim, ClaimReview, Message, Run, Sample, Study
 from cosmos.results import ResultsError, results
 
 RECOUNTED = ("rate", "difference", "no_difference")
 L2_HOLDS = ("checked", "lead", "unchecked")
 JUDGEMENTS = ("supported", "not_supported", "cant_tell")
-ADOPTING = re.compile(r"(?:answering\s+)?\b([A-Z][A-Z0-9_]{0,40}) counts as adopting")
 VARIANT = "l2.variant_id"
 MAX_LABEL = 160
 
@@ -65,22 +63,11 @@ class Basis:
 
 
 def adopting(texts: Iterable[str]) -> dict[str | None, str]:
-    """The probe answer that counts as adopting, from L2's transcript ("answering NOT_REQUIRED counts as
-    adopting"): `{None: answer}` when the transcript names one, else `{<base scenario>: answer}` for each line
-    that names a base; empty when it names none."""
-    found: dict[str | None, str] = {}
-    words: set[str] = set()
-    for text in texts:
-        for line in text.splitlines():
-            for match in ADOPTING.finditer(line):
-                words.add(match.group(1))
-                head = line[: match.start()]
-                base = re.search(r"([a-z][a-z0-9_]*):\s*[^:]*$", head)
-                if base:
-                    found.setdefault(base.group(1), match.group(1))
-    if len(words) == 1:
-        return {None: next(iter(words))}
-    return found
+    """The probe answer that counts as adopting, from L2's transcript (`cosmos.ingest.study
+    .adopting_answers`): `{None: answer}` when the transcript names one, else `{<base scenario>: answer}`;
+    empty when it names none."""
+    found, _ = adopting_answers(texts)
+    return {(base or None): answer for base, answer in found.items()}
 
 
 @dataclass(frozen=True)
@@ -477,9 +464,12 @@ def _load(db: Session, audit: Run, data: dict[str, Any], experiments: list[Run])
         ref = study_ref(run.manifest)
         for variant, answers in (ref.probes if ref else {}).items():
             probes.setdefault(variant, {}).update(answers)
-    texts: list[str] = []
-    if audit_sample is not None:
-        texts = list(
+    # the parse reads it from L2's chat (`adopting_answers`); an audit parsed before that is read here
+    parsed = data.get("adopting")
+    if isinstance(parsed, dict):
+        transcript = {(k or None): v for k, v in parsed.items() if isinstance(v, str)}
+    elif audit_sample is not None:
+        transcript = adopting(
             db.scalars(
                 select(Message.content).where(
                     Message.sample_fk == audit_sample.id,
@@ -488,6 +478,8 @@ def _load(db: Session, audit: Run, data: dict[str, Any], experiments: list[Run])
                 )
             )
         )
+    else:
+        transcript = {}
     return _Study(
         db=db,
         audit=audit,
@@ -496,7 +488,7 @@ def _load(db: Session, audit: Run, data: dict[str, Any], experiments: list[Run])
         runs=experiments,
         samples=dict(samples),
         runs_by_id={r.id: r for r in experiments},
-        adopted=Adopting(probes, adopting(texts)),
+        adopted=Adopting(probes, transcript),
         tables={},
     )
 

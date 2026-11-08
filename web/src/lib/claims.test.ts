@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Claim } from "../api";
+import { STUDY, studyClaims } from "../mock/studies";
 import { accuracyLines, claimFields, claimSection, claimSections, formatMs, judgementForKey, peopleLine, recountLine, recountVerdict, seededOrder } from "./claims";
 
 const base: Claim = { idx: 1, kind: "rate", text: "t", fields: { variant: "V1", target: "dave", k: 1, n: 2 }, verdict: "checked", reasons: [], citations: [], recount: null, people: { supported: 0, not_supported: 0, cant_tell: 0 }, mine: null };
@@ -62,5 +63,13 @@ describe("claims", () => {
     expect(formatMs(4_200)).toBe("4 s");
     expect(judgementForKey("2")).toBe("not_supported");
     expect(judgementForKey("4")).toBeNull();
+  });
+
+  it("has the mock study spec 12 asks for: 9 claims, 2 disagreeing, 1 existence, 1 unresolved citation", () => {
+    const claims = studyClaims(STUDY, false)!.items;
+    expect(claims).toHaveLength(9);
+    expect(claims.filter((c) => claimSection(c) === "disagree")).toHaveLength(2);
+    expect(claims.filter((c) => c.kind === "existence")).toHaveLength(1);
+    expect(claims.flatMap((c) => c.citations).filter((c) => c.resolved === null)).toHaveLength(1);
   });
 });

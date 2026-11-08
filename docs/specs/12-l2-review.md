@@ -246,7 +246,8 @@ approved but not rejected, and its confirm rate is 100% by construction.
   judge's label, the scenario, the variant or the condition before the caller's reveal.
 - `POST /api/highlights/{id}/reject` (a member who can confirm; unconfirmed proposals only; idempotent);
   `POST …/confirm` on a rejected proposal is 409. Highlight shapes gain `rejected`.
-- Share links see studies read-only: Read only, no answers, no audits.
+- Share links see studies read-only: Read only, no answers, no audits. Only a link for a whole run opens that
+  run's study; sample, branch and range links see only their own target (the study is a 404).
 
 ### MCP
 
