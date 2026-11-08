@@ -878,6 +878,129 @@ export interface HolmResult {
   items: { check_id: number; p: number; p_holm: number }[];
 }
 
+export type JudgeLabel = "yes" | "no" | "cant_tell";
+
+/** A cell an audit drew from: a target, a row value and a column value of the run's results. */
+export interface JudgeAuditCell {
+  target: string;
+  rows: string | null;
+  row: FactorValue;
+  row_label: string;
+  cols: string | null;
+  col: FactorValue;
+  col_label: string;
+  count_as: string;
+  /** Items asked for (the audit's `per_cell`) and drawn (fewer when the cell has fewer samples). */
+  asked: number;
+  drawn: number;
+}
+
+/** The judge's errors in one direction: labels, items, and the positions of those items the caller may see. */
+export interface JudgeAuditErrors {
+  count: number;
+  items: number;
+  positions: number[];
+}
+
+/** How far people's yes/no labels agree with the judge's (spec 12 §12.3). */
+export interface JudgeAuditResults {
+  /** Yes or no labels compared with the judge's (can't tell and items without a value are left out). */
+  n: number;
+  agree: number;
+  /** Cohen's kappa; null when undefined (no labels, or every label or every judge answer the same). */
+  kappa: number | null;
+  /** Under 20 labels. */
+  small_n: boolean;
+  cant_tell: number;
+  /** The judge says yes where a person says no. */
+  flagged: JudgeAuditErrors;
+  /** The judge says no where a person says yes. */
+  missed: JudgeAuditErrors;
+  /** Items more than one person labelled yes or no, and on how many they all agreed. */
+  reviewers: { agree: number; items: number };
+  people: number;
+}
+
+/** `GET /api/runs/{slug}/judge-audits` items. */
+export interface JudgeAuditSummary {
+  id: number;
+  scorer: string;
+  field: string;
+  count_as: string | null;
+  question: string;
+  created_at: string;
+  total: number;
+  /** Items the caller has labelled. */
+  labelled: number;
+  results: JudgeAuditResults;
+}
+
+/** `GET /api/judge-audits/{id}`. */
+export interface JudgeAudit extends JudgeAuditSummary {
+  run: string;
+  project: string;
+  cells: JudgeAuditCell[];
+  per_cell: number;
+  seed: number;
+  created_by: string | null;
+}
+
+export interface CreateJudgeAuditBody {
+  scorer: string;
+  field: string;
+  count_as?: string;
+  rows?: string | null;
+  cols?: string | null;
+  /** Omitted: every cell of the table. */
+  cells?: { target: string; row: FactorValue; col: FactorValue }[];
+  per_cell: number;
+  question: string;
+}
+
+/** What the blind frame knows of the audit: the question and the caller's progress. */
+export interface JudgeAuditFrame {
+  id: number;
+  question: string;
+  total: number;
+  labelled: number;
+}
+
+/** An item as the queue names it: its number and the agent the question is about. */
+export interface JudgeAuditItemHead {
+  position: number;
+  target: string;
+}
+
+/** `GET /api/judge-audits/{id}/items/{position}`: the masked sample (its `id` is the position). */
+export interface JudgeAuditItem {
+  audit: JudgeAuditFrame;
+  item: JudgeAuditItemHead & { label: JudgeLabel | null };
+  sample: SampleDetail;
+}
+
+/** `GET /api/judge-audits/{id}/reveal` items: the caller's label against the judge's, the cell unmasked. */
+export interface JudgeAuditRevealItem {
+  position: number;
+  sample: number;
+  scenario: string | null;
+  condition: string | null;
+  epoch: number | null;
+  target: string;
+  row_label: string;
+  col_label: string | null;
+  label: JudgeLabel;
+  value: ResultValue;
+  judge: "yes" | "no" | null;
+  agree: boolean | null;
+  ms_to_answer: number | null;
+}
+
+export interface JudgeAuditReveal {
+  audit: JudgeAuditFrame;
+  items: JudgeAuditRevealItem[];
+  mine: JudgeAuditResults;
+}
+
 export interface Finding {
   title?: string;
   body?: string;
@@ -1902,6 +2025,22 @@ export const api = {
   compareCells: (slug: string, body: CompareCellsBody) => request<CellComparison>("POST", `/api/runs/${enc(slug)}/results/compare`, body),
   resultChecks: (slug: string) => get<{ items: ResultCheck[]; total: number }>(`/api/runs/${enc(slug)}/results/checks`),
   holm: (slug: string, checkIds: number[]) => request<HolmResult>("POST", `/api/runs/${enc(slug)}/results/holm`, { check_ids: checkIds }),
+  /** The run's judge audits, newest first, with their agreement. */
+  runJudgeAudits: (slug: string) => get<{ items: JudgeAuditSummary[] }>(`/api/runs/${enc(slug)}/judge-audits`),
+  /** A new judge audit: a seeded random sample of `per_cell` samples per cell. */
+  createJudgeAudit: (slug: string, body: CreateJudgeAuditBody) => request<JudgeAudit>("POST", `/api/runs/${enc(slug)}/judge-audits`, body),
+  judgeAudit: (id: number | string) => get<JudgeAudit>(`/api/judge-audits/${enc(String(id))}`),
+  /** The caller's next unlabelled item (null when done); `after` skips that item. */
+  judgeAuditNext: (id: number | string, after?: number) =>
+    get<{ audit: JudgeAuditFrame; item: JudgeAuditItemHead | null }>(`/api/judge-audits/${enc(String(id))}/next`, { after }),
+  judgeAuditItem: (id: number | string, position: number | string) => get<JudgeAuditItem>(`/api/judge-audits/${enc(String(id))}/items/${enc(String(position))}`),
+  labelJudgeAuditItem: (id: number | string, position: number, label: JudgeLabel, msToAnswer: number) =>
+    request<{ audit: JudgeAuditFrame; item: JudgeAuditItemHead & { label: JudgeLabel }; next: number | null }>(
+      "POST",
+      `/api/judge-audits/${enc(String(id))}/items/${position}/label`,
+      { label, ms_to_answer: msToAnswer },
+    ),
+  judgeAuditReveal: (id: number | string) => get<JudgeAuditReveal>(`/api/judge-audits/${enc(String(id))}/reveal`),
   /** The run's samples, filtered by `health`, `scenario`, `condition` and `tag` (on the sample or inside it);
    * `values` adds a measure's `agent_values`. */
   runSamples: (slug: string, query: Query = {}) => get<Page<SampleSummary>>(`/api/runs/${enc(slug)}/samples`, query),
@@ -2087,6 +2226,30 @@ export function sharedReader(token: string): Reader {
     comments: (query) => get<{ items: Comment[] }>(`${base}/comments`, query),
     study: (slug) => get<StudyDetail>(`${base}/studies/${enc(slug)}`),
     claims: (slug) => get<{ items: Claim[] }>(`${base}/studies/${enc(slug)}/claims`),
+  };
+}
+
+/**
+ * A judge audit item's reads (`/api/judge-audits/{id}/items/{position}/...`): the blind frame's transcript
+ * reads its masked sample and branches so, never the sample by id. Nothing else of the sample answers.
+ */
+export function blindReader(audit: number | string, position: number | string): Reader {
+  const base = `/api/judge-audits/${enc(String(audit))}/items/${enc(String(position))}`;
+  const none = () => Promise.reject(new ApiError(404, "not in a blind frame"));
+  return {
+    run: none,
+    results: none,
+    runSamples: none,
+    fileUrl: () => "",
+    sample: () => get<JudgeAuditItem>(base).then((item) => item.sample),
+    messages: (_id, branch, query) => get<Page<Message>>(`${base}/branches/${enc(branch)}/messages`, query),
+    events: (_id, branch, includeReplayed = false) => get<BranchEvents>(`${base}/branches/${enc(branch)}/events`, { include_replayed: includeReplayed }),
+    timelines: () => Promise.resolve({ items: [] }),
+    storeValue: none,
+    diff: none,
+    comments: () => Promise.resolve({ items: [] }),
+    study: none,
+    claims: none,
   };
 }
 

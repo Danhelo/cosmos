@@ -21,6 +21,7 @@ from cosmos import tags as tag_service
 from cosmos.api import comments as comments_api
 from cosmos.api import compare as compare_api
 from cosmos.api import interventions as interventions_api
+from cosmos.api import judge_audits as judge_audits_api
 from cosmos.api import results as results_api
 from cosmos.api import runs as runs_api
 from cosmos.api import samples as samples_api
@@ -1760,6 +1761,87 @@ def compare_cells(
         raise ToolError(f"{exc.detail} (HTTP {exc.status_code})") from exc
     table = _table(ctx, the_run, measure=measure, count_as=count_as, rows=rows, cols=cols, targets=[target])
     return {**out, "label": "lead", "url": _results_url(ctx, the_run, table)}
+
+
+ERRORS_OUT = obj("count", "items", "positions", count=INT, items=INT, positions=arr(INT))
+
+
+@tool(
+    "get_judge_audit",
+    title="Get a judge audit",
+    description="A judge audit (spec 12): one scorer field of a run (e.g. outcome.uses from post_judge) checked "
+    "against people's blind labels of a seeded random sample, stratified by results cell. Gives the question "
+    "people answer, the cells (target, row and column labels, asked and drawn), and the agreement: `n` yes or "
+    "no labels compared with the judge's, how many `agree`, Cohen's `kappa` (null when undefined: every label "
+    "or every judge answer the same), `small_n` under 20, can't-tell answers, the judge's errors by direction "
+    "(`flagged`: the judge says yes where a person says no; `missed`: the reverse) and how often people agreed "
+    "on items several labelled. Agents do not label items: the labels measure people.",
+    params={"id": param(INT, "The audit's id.", minimum=1, maximum=MAX_INT)},
+    required=("id",),
+    output=obj(
+        "id",
+        "run",
+        "scorer",
+        "field",
+        "question",
+        "total",
+        "results",
+        id=INT,
+        run=STR,
+        scorer=STR,
+        field=STR,
+        count_as=nullable(STR),
+        question=STR,
+        per_cell=INT,
+        cells=arr(
+            obj(
+                "target",
+                "asked",
+                "drawn",
+                target=STR,
+                row_label=STR,
+                col_label=STR,
+                asked=INT,
+                drawn=INT,
+            )
+        ),
+        total=INT,
+        results=obj(
+            "n",
+            "agree",
+            "kappa",
+            "small_n",
+            n=INT,
+            agree=INT,
+            kappa=nullable(NUM),
+            small_n=BOOL,
+            cant_tell=INT,
+            flagged=ERRORS_OUT,
+            missed=ERRORS_OUT,
+            reviewers=obj("agree", "items", agree=INT, items=INT),
+            people=INT,
+        ),
+        url=URL,
+    ),
+)
+def get_judge_audit(ctx: ToolContext, id: int) -> dict[str, Any]:
+    if ctx.caller.user is None:
+        raise ToolError("judge audits need a signed-in caller")
+    try:
+        audit, run = judge_audits_api.get_audit(ctx.db, id, ctx.caller)
+    except HTTPException as exc:
+        raise ToolError(f"{exc.detail} (HTTP {exc.status_code})") from exc
+    # an agent has labelled nothing, so the errors list counts only, never the items behind them
+    out = judge_audits_api.audit_json(ctx.db, run, audit, None)
+    keep = ("id", "run", "scorer", "field", "count_as", "question", "per_cell", "total", "results")
+    return {
+        **{k: out[k] for k in keep},
+        "cells": [
+            {k: c.get(k) for k in ("target", "row_label", "col_label", "asked", "drawn")}
+            for c in out["cells"]
+        ],
+        "url": f"{ctx.settings.public_url}/p/{out['project']}/review/{audit.id}",
+    }
 
 
 # --- writing --------------------------------------------------------------------------------

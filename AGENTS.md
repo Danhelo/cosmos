@@ -27,7 +27,8 @@ src/cosmos/
   claims.py          L2 claims: citations resolved, the recount, people's answers, reviewer accuracy (spec 12.2)
   reproduce.py       pure: the commands that run a run or a sample again, from its manifest or eval specs
   results.py         pure: a run's results by target (measures, factors, count rules, cells; spec 11)
-  stats.py           pure: Fisher's exact test, Holm, the smallest detectable count (standard library only)
+  stats.py           pure: Fisher's exact test, Holm, the smallest detectable count, Cohen's kappa (stdlib only)
+  judge_audits.py    pure: a judge audit's seeded draw, each person's order, agreement with the judge (spec 12)
   page_style.py      the colours, brand and layout of the pages the server writes itself (404, sign-in, OAuth)
   agents/            agents in threads: mentions (the one @-mention parser), inbox, hosted runner, the
                      `cosmos agent run` bridge (bridge.py, acp.py: CLI-only, no server imports), templates/

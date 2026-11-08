@@ -1,0 +1,129 @@
+/* Judge audits (spec 12 §12.3): the audit page, and the blind frame's question beside the transcript (over
+   1100px) or in a bar that floats at the bottom of the screen (narrower). */
+@layer pages {
+.judge-audit-page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-16);
+}
+.audit-question {
+  margin: 0 0 var(--s-8);
+  font-size: var(--text-16);
+  line-height: var(--lh-16);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.audit-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-6);
+  margin: 0 0 var(--s-8);
+  font-weight: 600;
+}
+.audit-facts {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-4);
+  margin: 0;
+  padding-left: var(--s-20);
+}
+.audit-reveal-note {
+  margin: 0;
+  padding: var(--s-8) var(--s-12);
+}
+.audit-cells summary {
+  cursor: pointer;
+  color: var(--fg-2);
+}
+.audit-cells ul {
+  margin: var(--s-8) 0 0;
+  padding-left: var(--s-20);
+}
+.audit-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-12);
+}
+
+/* the results line on the Results tab */
+.results-judge {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-4) var(--s-6);
+}
+
+/* the blind frame */
+.blind-head .page-title {
+  font-size: var(--text-20);
+}
+.blind-done {
+  margin: 0 0 var(--s-12);
+}
+.audit-ask {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-8);
+  padding: var(--s-12);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-6);
+}
+.audit-ask p {
+  margin: 0;
+}
+.audit-ask-question {
+  font-weight: 600;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.audit-target {
+  color: var(--fg);
+}
+.audit-ask-buttons {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--s-6);
+}
+.audit-ask-buttons .btn {
+  justify-content: center;
+  gap: var(--s-6);
+}
+.audit-ask-more {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-6);
+}
+.blind-side {
+  position: sticky;
+  top: var(--reading-top);
+}
+.audit-ask-footer {
+  position: sticky;
+  bottom: var(--s-8);
+  z-index: calc(var(--z-topbar) - 1);
+  margin-top: var(--s-12);
+  background: var(--surface-raised);
+  border-color: var(--border-strong);
+  box-shadow: var(--shadow-pop);
+}
+@media (width <= 720px) {
+  .audit-ask-footer {
+    gap: var(--s-6);
+    padding: var(--s-8);
+  }
+  .audit-ask-buttons {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  html:has(.audit-ask-footer) {
+    scroll-padding-bottom: calc(3 * var(--h-touch) + 160px);
+    --toast-lift: calc(3 * var(--h-touch) + 140px);
+  }
+}
+@media (hover: none) {
+  .audit-kbd {
+    display: none;
+  }
+}
+}

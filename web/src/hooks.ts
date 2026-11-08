@@ -49,11 +49,15 @@ export const ShareContext = createContext<Share | null>(null);
 /** The share link this page was opened through, or null for members. */
 export const useShare = () => useContext(ShareContext);
 
-/** Where the run and sample pages read from: the API, or the share link's endpoints. */
+/** A reader that replaces the API for what is under it: a judge audit's blind frame reads one item so. */
+export const ReaderContext = createContext<Reader | null>(null);
+
+/** Where the run and sample pages read from: the API, the share link's endpoints, or a blind frame's item. */
 export function useReader(): Reader {
   const share = useShare();
+  const own = useContext(ReaderContext);
   const token = share?.token;
-  return useMemo(() => (token ? sharedReader(token) : api), [token]);
+  return useMemo(() => own ?? (token ? sharedReader(token) : api), [own, token]);
 }
 
 /** Re-fetch `/api/me` (after something changes the caller's projects); resolves once the answer is in. */

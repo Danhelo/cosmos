@@ -41,6 +41,7 @@ ROUTERS = (
     "runs",
     "results",
     "studies",
+    "judge_audits",
     "samples",
     "compare",
     "reproduce",

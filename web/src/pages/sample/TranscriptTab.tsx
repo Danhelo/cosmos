@@ -354,7 +354,13 @@ function RailButtons({ notes, onOpen, dock }: { notes: number | null; onOpen: (t
   );
 }
 
-export function TranscriptTab({ sample }: { sample: SampleDetail }) {
+/** A judge audit's blind frame (`pages/JudgeAuditItemPage.tsx`): the transcript alone, with `aside` (the
+ * question) where the rail would be. No comments, highlights, Details, health, sharing or links by sample id. */
+export interface BlindFrame {
+  aside: ReactNode;
+}
+
+export function TranscriptTab({ sample, blind }: { sample: SampleDetail; blind?: BlindFrame }) {
   const [params] = useSearchParams();
   const navigate = useNavigate();
   const location = useLocation();
@@ -362,8 +368,8 @@ export function TranscriptTab({ sample }: { sample: SampleDetail }) {
   const share = useShare();
   const reader = useReader();
   const appHref = useAppHref();
-  const writes = !share;
-  const showComments = !share || share.info.include_comments;
+  const writes = !share && !blind;
+  const showComments = !blind && (!share || share.info.include_comments);
   const branchKey = params.get("branch") ?? share?.info.branch ?? defaultBranch(sample.branches) ?? "branch-0";
   const sharedRange = share?.info.range && share.info.branch === branchKey ? share.info.range : null;
   // More than one agent: an Agent picker (all of the chat, Orbit's channel posts, each agent's own
@@ -465,7 +471,12 @@ export function TranscriptTab({ sample }: { sample: SampleDetail }) {
     [navigate, location.search],
   );
   // On a shared page the links stay under `/s/<token>`.
-  const linkTo = useCallback((r: MessageRange) => `${window.location.origin}${appHref(rangeHref(sample.id, branchKey, kind, r, agent))}`, [branchKey, kind, agent, sample.id, appHref]);
+  // in a blind frame the page's own link: the sample's would name it
+  const linkTo = useCallback(
+    (r: MessageRange) => (blind ? `${window.location.href.split("#")[0]}${rangeHash(r)}` : `${window.location.origin}${appHref(rangeHref(sample.id, branchKey, kind, r, agent))}`),
+    [branchKey, kind, agent, sample.id, appHref, blind],
+  );
+  const branchTo = useCallback((key: string) => (blind ? `?${new URLSearchParams({ branch: key }).toString()}` : branchHref(sample.id, key)), [blind, sample.id]);
   // A message's Copy link copies the selected range's link when the message is in it.
   const permalink = useCallback(
     (seq: number) => {
@@ -488,11 +499,11 @@ export function TranscriptTab({ sample }: { sample: SampleDetail }) {
         const to = rollbackRevision(iv.payload ?? {}, iv.details ?? {});
         forks = children
           .filter((b) => to === null || b.fork_revision === to)
-          .map((b) => ({ key: b.key, href: branchHref(sample.id, b.key), forkRevision: b.fork_revision }));
+          .map((b) => ({ key: b.key, href: branchTo(b.key), forkRevision: b.fork_revision }));
       }
       return { target, forks };
     },
-    [bySource, children, onAnchor, sample.id],
+    [bySource, children, onAnchor, branchTo],
   );
 
   // On a child branch, posts before the fork were replayed from the parent; say so on the auditor-touched ones.
@@ -505,7 +516,7 @@ export function TranscriptTab({ sample }: { sample: SampleDetail }) {
       return (
         <>
           Replayed from{" "}
-          <ScopedLink to={branchHref(sample.id, parent)} className="mono">
+          <ScopedLink to={branchTo(parent)} className="mono">
             {parent}
           </ScopedLink>{" "}
           (before the fork at r{forkRevision}).{" "}
@@ -517,7 +528,7 @@ export function TranscriptTab({ sample }: { sample: SampleDetail }) {
         </>
       );
     },
-    [parent, forkRevision, replayedOps, sample.id, setParam, showReplayed],
+    [parent, forkRevision, replayedOps, branchTo, setParam, showReplayed],
   );
 
   // Comments: the sample's own, its branches' and their messages' in one request. Wide screens show the
@@ -1016,9 +1027,9 @@ export function TranscriptTab({ sample }: { sample: SampleDetail }) {
             </button>
           ) : null}
           {/* narrow windows: the rail's sheet at the toolbar's end (phones: the bar at the bottom) */}
-          {!wide && !narrow ? <RailButtons notes={notesCount} onOpen={showRail} dock={false} /> : null}
+          {!wide && !narrow && !blind ? <RailButtons notes={notesCount} onOpen={showRail} dock={false} /> : null}
         </div>
-        {narrow ? <HealthBanner sample={sample} onOpen={showRail} /> : null}
+        {narrow && !blind ? <HealthBanner sample={sample} onOpen={showRail} /> : null}
         {kind === "agent" && views.length ? <AgentChips views={views} current={currentView} onPick={pickAgentView} markOf={markOf} /> : null}
         {branch && strip ? (
           <div className="branch-strip">
@@ -1026,7 +1037,7 @@ export function TranscriptTab({ sample }: { sample: SampleDetail }) {
             {parent ? (
               <span className="branch-fork" title={branch.fork_reason || undefined}>
                 forked from{" "}
-                <ScopedLink to={branchHref(sample.id, parent)} className="mono">
+                <ScopedLink to={branchTo(parent)} className="mono">
                   {parent}
                 </ScopedLink>{" "}
                 at r{branch.fork_revision ?? "?"}
@@ -1044,7 +1055,7 @@ export function TranscriptTab({ sample }: { sample: SampleDetail }) {
             {children.map((child) => (
               <span key={child.key} className="nowrap branch-child">
                 <Icon name="git-branch" size={14} />{" "}
-                <ScopedLink to={branchHref(sample.id, child.key)} className="mono">
+                <ScopedLink to={branchTo(child.key)} className="mono">
                   {child.key}
                 </ScopedLink>{" "}
                 <span className="muted">forked at r{child.fork_revision ?? "?"}</span>
@@ -1133,15 +1144,15 @@ export function TranscriptTab({ sample }: { sample: SampleDetail }) {
             )}
           </Empty>
         )}
-        {narrow ? <RailButtons notes={notesCount} onOpen={showRail} dock /> : null}
+        {narrow && !blind ? <RailButtons notes={notesCount} onOpen={showRail} dock /> : null}
       </div>
       {wide ? (
-        <aside className="transcript-side sample-rail" aria-label="Notes and details">
-          {rail(false)}
+        <aside className={blind ? "transcript-side blind-side" : "transcript-side sample-rail"} aria-label={blind ? "The question" : "Notes and details"}>
+          {blind ? blind.aside : rail(false)}
         </aside>
       ) : null}
       {dialog && sample.project && writes ? <HighlightDialog project={sample.project} draft={dialog.draft} editing={dialog.editing} onClose={() => setDialog(null)} onSaved={savedHighlight} /> : null}
-      {!wide ? (
+      {!wide && !blind ? (
         <Sheet open={sheetOpen} onClose={hideSheet} title="Notes and details" className="comment-sheet sample-sheet">
           {rail(true)}
         </Sheet>

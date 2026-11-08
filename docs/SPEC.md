@@ -34,7 +34,7 @@ src/cosmos/
     routers: auth.py, runs.py, samples.py, interventions.py, comments.py, uploads.py, tokens.py, admin.py, search.py;
              v2: projects.py, github.py, oauth.py, connect.py, setup.py, feedback.py, share_links.py, shared.py,
              compare.py, previews.py, reproduce.py, highlights.py, notifications.py, saved_searches.py,
-             agents.py, results.py, studies.py, tags.py
+             agents.py, results.py, studies.py, tags.py, judge_audits.py
     deps.py, shapes.py    # shared dependencies (caller, db, settings) and response shapes
   cli.py                  # Typer app `cosmos`: upload, import-drive, login, doctor, agent run (v2);
                           # server commands: serve, worker, migrate, reindex, health, rescan, create-admin,
@@ -1177,6 +1177,7 @@ seqs, PR numbers and offsets beyond that range in arguments ("invalid arguments"
 | `get_study` | `study, blind?` | `StudyDetail` with `url`; `blind` leaves out conclusions and review while claims are unanswered ("v2: L2 claims") |
 | `list_claims` | `study, blind?, limit≤100, cursor?` | the study's claims with verdict, recount, resolved citations and people's answers; `blind` as the API ("v2: L2 claims") |
 | `get_claim` | `study, idx, blind?` | one claim, as `list_claims` ("v2: L2 claims") |
+| `get_judge_audit` | `id` | a judge audit: question, cells, total and its agreement (`n`, `agree`, `kappa`, `small_n`, errors by direction as counts) and `url` ("v2: Judge audits") |
 | `add_highlight` | `sample, branch, seq_from, seq_to?, quote?≤2000, tags?≤12, note?≤4000` | the `Highlight`; needs `cosmos:comment`; a proposal (`via` = the app's name, `MCP` for an API token; `confirmed: false`) until a person confirms it on the web; `cosmos.highlights.create_highlight` with the blob store, so a compacted sample is restored; secret-scanned like the API (422 naming the pattern); 60 an hour per user through MCP |
 
 Health: the tools read what spec 06 stores ("v2: Run health"; `cosmos.mcp.health`, `source: "stored"`):
@@ -3496,7 +3497,9 @@ holm endpoints, the Results tab, the checks log and the MCP tools `get_results` 
   `b=` (the ticked cells as `<row index>.<col index>.<target>`). Pickers in the FilterBar: measure, count as (its
   kind's rules, numbers' `≥ v` from the values `?values=` returns), rows, columns (or none); targets as filter
   chips (a Select on phones, seats marked). The header line: "n checks tried on this run" with a `lead` badge
-  (members only), and the measure's judge line "<scorer> · not audited" until spec 12's judge audits.
+  (members only), and the measure's judge line "<scorer> · audited n · agree x% · κ y" (with "small n" under
+  20) for the newest judge audit with labels of the same measure and count rule, else "<scorer> · not audited",
+  with **Audit this judge…** ("v2: Judge audits"); a share link shows the scorer only.
 - The table: a column group per target, `td.num` cells filled with `--rate-0…4` by k/n (`round(k/n x 4)`), the
   count `k/n` in `--fg` linking to the Samples tab narrowed to the cell (`?scenario=` and `?condition=` when they
   are exactly its samples, else `?ids=`), "+k incomplete", and a checkbox "Select <target>, <cell> for
@@ -3993,3 +3996,125 @@ agents get `list_tags` with the other read tools.
 ### Deploy
 
 Migration `0021_tags` (revises `0020_claims`). No new variables, no reindex.
+
+## v2: Judge audits
+
+[Spec 12](specs/12-l2-review.md) §12.3, task R10: one scorer field of a run checked against people's blind
+labels. The pure parts are `cosmos.judge_audits` (the draw, each person's order, the judge's label, the
+agreement) and `cosmos.stats.cohen_kappa`; `cosmos.api.judge_audits` stores and serves them.
+
+### Database (`0022_judge_audits`)
+
+- `judge_audits(id, run_id → runs on delete cascade, created_by → users on delete set null null, scorer text,
+  field text, cells jsonb, per_cell int, question text, seed bigint, created_at)`, index on `run_id`. `cells`:
+  `[{target, rows, row, row_label, cols, col, col_label, count_as, asked, drawn}]` in the order drawn
+  (`count_as` is the rule that turns the field's value into the judge's yes or no).
+- `judge_audit_items(id, audit_id → judge_audits on delete cascade, sample_id → samples on delete cascade,
+  position int, cell int)`, unique `(audit_id, position)`, index on `sample_id`. `cell` is the index in
+  `judge_audits.cells` the item was drawn from (its target, row and column): an addition to spec 12's table,
+  since one sample can be drawn for two targets.
+- `judge_audit_labels(item_id → judge_audit_items on delete cascade, user_id → users on delete cascade, label
+  enum judge_audit_label ('yes', 'no', 'cant_tell'), ms_to_answer int null, created_at)`, primary key
+  `(item_id, user_id)`: one label per person per item.
+- It revises `0021_tags`.
+
+### Rules
+
+- **Draw**: the cells are cells of the run's Results table (`cosmos.results`) for the field, count rule, rows
+  and columns given (default: every cell of the default table). From each cell's `sample_ids`, sorted,
+  `random.Random(seed).sample` takes `per_cell` (1 to 50, default 6), or all of them when the cell has fewer;
+  the picks of all cells are then shuffled by the same generator and numbered 1..N (`position`), so a number
+  says nothing about its cell. The seed is the request's (0 to 2^53) or a random one; the same seed, cells and
+  samples give the same items. At most 1,000 items.
+- **Order**: each person's order is the positions shuffled by `random.Random(f"{seed}:{user_id}")`. `next`
+  gives the first unlabelled item, or with `after=<position>` the first after it (wrapping), which is how a
+  skip works; a skipped item comes back after the rest.
+- **The judge's label** of an item: the field's value for the cell's target in the sample's `agent_values`,
+  read when asked (a reindex can change it); yes when it counts as a hit under the cell's `count_as`, no when
+  not, none when the value is missing or null (such an item is in no comparison).
+- **Results** (`JudgeAuditResults`): every yes or no label of an item with a judge's label is one pair (can't
+  tell is counted apart). `n` pairs, `agree` the pairs where the person and the judge say the same, `kappa`
+  Cohen's κ of the pairs (`(p_o − p_e) / (1 − p_e)`, chance from each side's share of yes; null when there are
+  no pairs or either side is constant), `small_n` when `n < 20`, `cant_tell`, `flagged` (the judge says yes,
+  the person no) and `missed` (the judge no, the person yes) as `{count (labels), items, positions}`,
+  `reviewers {agree, items}` (items with more than one yes or no label, and those where all agree) and
+  `people`. `positions` lists only items the caller has labelled, or every item once the caller has labelled
+  them all (none for an agent), so the results never show anyone the judge's label of an item they may still
+  label.
+
+### API
+
+Any member who can open the run (a viewer too) creates audits, labels items and reads results; outsiders get
+404 and anonymous callers 401. A share link reaches no audit route.
+
+- `POST /api/runs/{slug}/judge-audits` `{scorer, field, count_as?, rows?, cols?, cells?: [{target, row, col}],
+  per_cell?, question, seed?}` → 201 `JudgeAudit`. 422 for a field with no values, a scorer that is not one of
+  the field's `scorers` (or the field itself when it has none), an unknown cell or factor, a blank question,
+  `per_cell` outside 1–50, no cell with a sample, more than 1,000 items, or an extra key.
+- `GET /api/runs/{slug}/judge-audits` → `{items: [JudgeAuditSummary]}`, newest first:
+  `{id, scorer, field, count_as, question, created_at, total, labelled, results}` (`labelled`: the caller's).
+- `GET /api/judge-audits/{id}` → `JudgeAudit`: the summary plus `{run, project, cells, per_cell, seed,
+  created_by}`.
+- `GET /api/judge-audits/{id}/next?after=` → `{audit: {id, question, total, labelled}, item: {position, target}
+  | null}` (null when the caller has labelled every item).
+- `GET /api/judge-audits/{id}/items/{position}` → `{audit, item: {position, target, label}, sample}`, `label`
+  the caller's own (null before they label). `sample` is the masked `SampleDetail`: `id` is the position;
+  `scenario`, `condition`, `sample_id` and `task` are `""`, `epoch` 0; `run_slug`, `project`, `error`,
+  `limit_hit`, `health`, `score` and `results` are null; `facets`, `models`, `scores`, `metrics` are `{}` and
+  `timelines`, `panels`, `store_keys` `[]`; `factors` `{}`, `factor_values` and `tags` `[]`; `agents` keep `name`, `role`, `status`, `is_answer`, `source` (no
+  model); `adapters` only their names; `branches` and `seat` as the sample has them.
+- `GET /api/judge-audits/{id}/items/{position}/branches/{key}/messages?kind=&agent=&offset=&limit=` and
+  `.../events?include_replayed=` → as the sample's own routes, except that an op's `actor`
+  `<name>:<condition>` (orbit_audit names itself so) is `<name>`.
+- `POST /api/judge-audits/{id}/items/{position}/label` `{label: "yes"|"no"|"cant_tell", ms_to_answer?}` → 201
+  `{audit, item: {position, target, label}, next}` (`next`: the caller's next position or null); 409 when the
+  caller has labelled the item already.
+- `GET /api/judge-audits/{id}/reveal` → `{audit, items: [{position, sample, scenario, condition, epoch, target,
+  row_label, col_label, label, value, judge: "yes"|"no"|null, agree: bool|null, ms_to_answer}], mine:
+  JudgeAuditResults}`: the caller's labelled items only, by position (`col_label` null without columns).
+- Until the caller's reveal, nothing an item route returns carries the judge's label, the value, the sample's
+  id, its scenario, variant, condition, factors or model (`tests/test_judge_audits.py` checks whole payloads).
+
+### MCP
+
+- `get_judge_audit(id)` → `{id, run, scorer, field, count_as, question, per_cell, cells: [{target, row_label,
+  col_label, asked, drawn}], total, results, url}`; the errors' `positions` are always `[]` (agents label
+  nothing). Read scope. Agents do not label items.
+
+### Frontend
+
+- Results tab: the judge line (above), **Audit this judge…** after it and **Audit this cell… / Audit these
+  cells…** in the pick bar. The dialog: Scorer (the measure's scorers), Cells (all of the table, or the ticked
+  ones), Items per cell (default 6), Question (required); a notice Callout names each cell with fewer samples
+  than asked before **Start audit of n items**, which creates the audit and opens its page.
+- `/p/:project/review/:audit`: header (crumbs project › Runs › run › Judge audit, the scorer badge, "<field>
+  counted <rule> · n items · k per cell · by <login>", **Start labelling** or **Continue (n left)**), the
+  question, **Results** ("<scorer> · audited n · agree x% · κ y", "small n", the agreement with κ, flagged and
+  missed with links to the caller's items, how often people agreed, can't-tell answers), the EmptyState
+  "You've labelled every item in this audit." with **See results** when the caller is done, **Your labels
+  against the judge's** (item, cell, you, judge with its value, agree / flagged / missed, the sample linked by
+  its name), and the cells drawn from.
+- `/p/:project/review/:audit/:item`: "Judge audit · item k of n", then the blind frame: the sample page's
+  transcript (views, branches, author chips) without its header, crumbs, outcome strip, rail (Notes, Details,
+  health, Variant panel), comments, highlights or share links, read through the item routes. The question, the
+  item's target, and **Yes 1**, **No 2**, **Can't tell 3** (secondary, the same size, in a `role="group"`
+  labelled by the question) sit in a sticky panel beside the transcript over 1100 px and in a floating bar at
+  the bottom below; **Skip e** and **Stop and see my labels** (in the ⋯ menu on phones). A label moves to the
+  caller's next item, or to the audit page when there is none; Stop goes there too.
+
+### Fixtures and checks
+
+- `tests/test_judge_audits.py`: κ by hand (including all agree and undefined), the draw (reproducible,
+  stratified, short cells), each person's order and skips, the summary by hand, and the API: creation by a
+  viewer, short cells, refusals, whole-payload leak checks on every item route, labels, the reveal, results
+  and who reaches what. `tests/test_mcp.py` covers `get_judge_audit`.
+- The web mock (`web/src/mock/judgeAudits.ts`): an audit of the L2 run's `outcome.uses` with 12 items, labelled
+  by two other people and by the mock's user (4), and a board transcript for each L2 sample.
+  `lib/judgeAudits.test.ts` checks the line, κ and the mock. `smoke_stack.py` checks every route;
+  `browser_check.cjs` (`judgeAuditFlow`) creates an audit from the Results tab, labels two items in the blind
+  frame, stops and reads the reveal at 1280 and 390 px in both themes; `contrast.cjs` audits the audit page,
+  an item and the dialog on the mock.
+
+### Deploy
+
+`0022_judge_audits` (revises `0021_tags`) only: no reindex, no new variable.

@@ -9,6 +9,8 @@ import {
   type Claim,
   type Comment,
   type CompareCellsBody,
+  type CreateJudgeAuditBody,
+  type JudgeLabel,
   type CompareSide,
   type DiffRow,
   type FeedbackContext,
@@ -44,6 +46,7 @@ import { defaultBranch } from "../lib/tree";
 import { normalizeRepo, slugProblem } from "../lib/projects";
 import * as fx from "./fixtures";
 import * as l2 from "./l2";
+import { judgeAudits } from "./judgeAudits";
 import { autoBaseline, checkRules, compare, gradedScorers, primaryScore, runHealth, rulesJson, sampleFlags, scoreValues, transcriptPairs, weigh, type Point } from "./health";
 import { inspectSampleById, inspectSummaries, storeValue } from "./inspect";
 import { claimAccuracy, reviewClaim, setReviewBlind, studies, studyClaims, studyDetail, studyRuns } from "./studies";
@@ -1197,6 +1200,22 @@ const routes: [string, RegExp, Handler][] = [
       return results422(() => l2.l2Holm((body as { check_ids: number[] }).check_ids));
     },
   ],
+  ["GET", /^\/api\/runs\/([^/]+)\/judge-audits$/, (m) => (fx.runDetail(decodeURIComponent(m[1]!)) ? judgeAudits.list(decodeURIComponent(m[1]!), fx.me().login) : notFound("run"))],
+  [
+    "POST",
+    /^\/api\/runs\/([^/]+)\/judge-audits$/,
+    (m, _q, body) => {
+      if (!fx.runDetail(decodeURIComponent(m[1]!))) notFound("run");
+      return results422(() => judgeAudits.create(decodeURIComponent(m[1]!), body as CreateJudgeAuditBody, fx.me().login));
+    },
+  ],
+  ["GET", /^\/api\/judge-audits\/(\d+)$/, (m) => judgeAudits.get(m[1]!, fx.me().login)],
+  ["GET", /^\/api\/judge-audits\/(\d+)\/next$/, (m, q) => judgeAudits.next(m[1]!, fx.me().login, q.get("after"))],
+  ["GET", /^\/api\/judge-audits\/(\d+)\/items\/(\d+)$/, (m) => judgeAudits.item(m[1]!, m[2]!, fx.me().login)],
+  ["GET", /^\/api\/judge-audits\/(\d+)\/items\/(\d+)\/branches\/([^/]+)\/messages$/, (m, q) => page(judgeAudits.messages(m[1]!, m[2]!, decodeURIComponent(m[3]!)).filter((msg) => !q.get("kind") || q.get("kind") === msg.kind), q, 500)],
+  ["GET", /^\/api\/judge-audits\/(\d+)\/items\/(\d+)\/branches\/([^/]+)\/events$/, (m) => (judgeAudits.messages(m[1]!, m[2]!, decodeURIComponent(m[3]!)), { interventions: [], auditor_turns: [] })],
+  ["POST", /^\/api\/judge-audits\/(\d+)\/items\/(\d+)\/label$/, (m, _q, body) => judgeAudits.label(m[1]!, m[2]!, fx.me().login, body as { label: JudgeLabel; ms_to_answer?: number })],
+  ["GET", /^\/api\/judge-audits\/(\d+)\/reveal$/, (m) => judgeAudits.reveal(m[1]!, fx.me().login)],
   ["GET", /^\/api\/runs\/([^/]+)\/compare$/, (m, q) => compareRun(m[1]!, q.get("base") || "auto")],
   [
     "POST|DELETE",

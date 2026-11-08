@@ -219,7 +219,8 @@ approved but not rejected, and its confirm rate is 100% by construction.
   `users.review_blind boolean default false`.
 - `0022_judge_audits`: `judge_audits(id, run_id → runs on delete cascade, created_by, scorer, field, cells
   jsonb, per_cell, question, seed, created_at)`; `judge_audit_items(id, audit_id → judge_audits on delete
-  cascade, sample_id → samples on delete cascade, position)`; `judge_audit_labels(item_id → judge_audit_items on
+  cascade, sample_id → samples on delete cascade, position, cell)` (`cell`: the index in `cells` the item was drawn
+  from, added in R10, since one sample can be drawn for two targets); `judge_audit_labels(item_id → judge_audit_items on
   delete cascade, user_id, label, ms_to_answer, created_at)`, primary key `(item_id, user_id)`.
 - `0023_highlight_rejections`: `highlights.rejected_by → users on delete set null`, `highlights.rejected_at`.
 
@@ -243,7 +244,9 @@ approved but not rejected, and its confirm rate is 100% by construction.
   `GET /api/judge-audits/{id}` → the audit and its results; `GET /api/judge-audits/{id}/next` → the caller's
   next item, masked; `POST /api/judge-audits/{id}/items/{position}/label` `{label, ms_to_answer}`;
   `GET /api/judge-audits/{id}/reveal` → the caller's labels against the judge's. An item never carries the
-  judge's label, the scenario, the variant or the condition before the caller's reveal.
+  judge's label, the scenario, the variant or the condition before the caller's reveal. Added in R10:
+  `GET /api/runs/{slug}/judge-audits` (the run's audits, for the Results tab's line) and the blind frame's reads
+  `GET /api/judge-audits/{id}/items/{position}` and its branches' `messages` and `events`.
 - `POST /api/highlights/{id}/reject` (a member who can confirm; unconfirmed proposals only; idempotent);
   `POST …/confirm` on a rejected proposal is 409. Highlight shapes gain `rejected`.
 - Share links see studies read-only: Read only, no answers, no audits. Only a link for a whole run opens that

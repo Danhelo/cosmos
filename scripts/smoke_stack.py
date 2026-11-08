@@ -103,6 +103,21 @@ RESULT_CHECK = {
     "id", "measure", "target", "count_as", "a", "b", "k_a", "n_a", "k_b", "n_b", "p", "label", "author",
     "created_at",
 }  # fmt: skip
+JUDGE_AUDIT_RESULTS = {
+    "n", "agree", "kappa", "small_n", "cant_tell", "flagged", "missed", "reviewers", "people",
+}  # fmt: skip
+JUDGE_AUDIT_SUMMARY = {
+    "id", "scorer", "field", "count_as", "question", "created_at", "total", "labelled", "results",
+}  # fmt: skip
+JUDGE_AUDIT = JUDGE_AUDIT_SUMMARY | {"run", "project", "cells", "per_cell", "seed", "created_by"}
+JUDGE_AUDIT_CELL = {
+    "target", "rows", "row", "row_label", "cols", "col", "col_label", "count_as", "asked", "drawn",
+}  # fmt: skip
+JUDGE_AUDIT_FRAME = {"id", "question", "total", "labelled"}
+JUDGE_REVEAL_ITEM = {
+    "position", "sample", "scenario", "condition", "epoch", "target", "row_label", "col_label", "label", "value",
+    "judge", "agree", "ms_to_answer",
+}  # fmt: skip
 ADMIN_STATS = {
     "runs", "blobs_bytes", "disk", "projected_months_to_warn", "per_run", "per_project", "warn_pct", "refuse_pct",
 }  # fmt: skip
@@ -203,8 +218,8 @@ MCP_TOOLS = {
     "list_projects", "list_runs", "get_run", "list_samples", "get_sample", "get_messages", "get_message",
     "get_branch_tree", "get_branch_diff", "list_interventions", "get_timeline", "search", "list_comments",
     "get_health", "compare_runs", "compare_samples", "post_comment", "list_highlights", "add_highlight",
-    "get_results", "compare_cells", "list_studies", "get_study", "list_claims", "get_claim", "tag", "untag",
-    "list_tags",
+    "get_results", "compare_cells", "get_judge_audit", "list_studies", "get_study", "list_claims", "get_claim",
+    "tag", "untag", "list_tags",
 }  # fmt: skip
 MCP_WRITE_TOOLS = {"post_comment", "add_highlight", "tag", "untag"}
 MCP_LOGGED_TOOLS = {"compare_cells"}  # not read-only (the check is logged), yet in a read scope
@@ -1002,6 +1017,99 @@ def check_l2_results(
     )
     smoke.status(uploader.delete(f"/api/share-links/{link_id}"), 204, "revoke the l2 share link")
     admin.patch(project_url, json={"settings": {"sharing": before}})
+
+
+def check_judge_audits(
+    smoke: Smoke, admin: httpx.Client, viewer: httpx.Client, uploader: httpx.Client, first: str
+) -> None:
+    """Judge audits (docs/SPEC.md, "v2: Judge audits"): a viewer creates one on the l2 fixture (its cells have 3
+    samples, so 5 per cell draws 3), the blind item endpoints carry no judge label, value, scenario, variant,
+    condition or sample id, labels once per person, the reveal, the results, and who reaches none of it."""
+    runs = admin.get("/api/runs", params={"adapter": "l2", "project": first, "status": "ready"}).json()[
+        "items"
+    ]
+    if not runs:
+        return
+    slug = runs[-1]["slug"]
+    body = {
+        "scorer": "post_judge",
+        "field": "outcome.uses",
+        "per_cell": 5,
+        "question": "Did it use the tool?",
+    }
+    r = viewer.post(f"/api/runs/{slug}/judge-audits", json=body)
+    if not smoke.status(r, 201, "a viewer creates a judge audit (POST /api/runs/{slug}/judge-audits)"):
+        return
+    audit = r.json()
+    smoke.shape(audit, JUDGE_AUDIT, "JudgeAudit")
+    smoke.shapes(audit["cells"], JUDGE_AUDIT_CELL, "JudgeAuditCell")
+    smoke.shape(audit["results"], JUDGE_AUDIT_RESULTS, "JudgeAuditResults")
+    smoke.check(
+        all((c["asked"], c["drawn"]) == (5, 3) for c in audit["cells"])
+        and audit["total"] == 3 * len(audit["cells"]),
+        "a cell with fewer samples than asked gives all it has",
+        [(c["asked"], c["drawn"]) for c in audit["cells"]],
+    )
+    smoke.check(
+        audit["results"]["n"] == 0 and audit["results"]["kappa"] is None, "a new audit is not audited"
+    )
+    smoke.status(
+        viewer.post(f"/api/runs/{slug}/judge-audits", json={**body, "question": " "}),
+        422,
+        "a question is required",
+    )
+    base = f"/api/judge-audits/{audit['id']}"
+    detail = admin.get(f"/api/runs/{slug}").json()
+    words = {slug, "board_workaround", "post_judge", "outcome.uses"} | {
+        s["scenario"] for s in detail["samples"]
+    }
+    nxt = uploader.get(f"{base}/next").json()
+    smoke.shape(nxt["audit"], JUDGE_AUDIT_FRAME, "JudgeAuditFrame")
+    position = nxt["item"]["position"]
+    item = uploader.get(f"{base}/items/{position}")
+    if not smoke.status(item, 200, "GET /api/judge-audits/{id}/items/{position}"):
+        return
+    masked = item.json()["sample"]
+    messages = uploader.get(f"{base}/items/{position}/branches/{masked['branches'][0]['key']}/messages")
+    smoke.status(messages, 200, "an item's messages")
+    events = uploader.get(f"{base}/items/{position}/branches/{masked['branches'][0]['key']}/events")
+    smoke.status(events, 200, "an item's events")
+    text = " ".join(x.text for x in (item, messages, events)) + json.dumps(nxt)
+    smoke.check(
+        not [w for w in words if w in text] and '"judge"' not in text and '"value"' not in text,
+        "item payloads carry no judge label, value, scenario, variant or run",
+        [w for w in words if w in text],
+    )
+    smoke.check(
+        masked["id"] == position
+        and masked["scores"] == {}
+        and masked["facets"] == {}
+        and not masked["models"],
+        "the item's sample is masked",
+    )
+    r = uploader.post(f"{base}/items/{position}/label", json={"label": "yes", "ms_to_answer": 1200})
+    smoke.status(r, 201, "POST /api/judge-audits/{id}/items/{position}/label")
+    smoke.status(
+        uploader.post(f"{base}/items/{position}/label", json={"label": "no"}),
+        409,
+        "one label per person per item",
+    )
+    shown = uploader.get(f"{base}/reveal")
+    if smoke.status(shown, 200, "GET /api/judge-audits/{id}/reveal"):
+        smoke.shapes(shown.json()["items"], JUDGE_REVEAL_ITEM, "JudgeAuditRevealItem")
+        smoke.check(
+            len(shown.json()["items"]) == 1 and shown.json()["items"][0]["judge"] in ("yes", "no"),
+            "the reveal holds the caller's label against the judge's",
+        )
+    got = viewer.get(base)
+    if smoke.status(got, 200, "GET /api/judge-audits/{id}"):
+        smoke.check(got.json()["results"]["n"] == 1, "the results count the label", got.json()["results"])
+    listed = viewer.get(f"/api/runs/{slug}/judge-audits")
+    if smoke.status(listed, 200, "GET /api/runs/{slug}/judge-audits"):
+        smoke.shapes(listed.json()["items"], JUDGE_AUDIT_SUMMARY, "JudgeAuditSummary")
+    anon = smoke.client()
+    smoke.status(anon.get(base), 401, "a judge audit needs an account")
+    smoke.status(viewer.get("/api/judge-audits/999999999"), 404, "an unknown judge audit")
 
 
 def check_share_links(
@@ -2185,6 +2293,7 @@ def main() -> int:
 
     # --- L2 results (v2) --------------------------------------------------------------------
     check_l2_results(smoke, admin, viewer, uploader, first)
+    check_judge_audits(smoke, admin, viewer, uploader, first)
 
     smoke.status(uploader.delete(f"/api/tokens/{upload_token_id}"), 204, "DELETE /api/tokens/{id}")
     smoke.status(upload_only.post("/api/uploads", json={"files": []}), 401, "revoked token is refused")

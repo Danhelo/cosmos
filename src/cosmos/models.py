@@ -47,6 +47,7 @@ OAUTH_CLIENT_KINDS = ("cimd", "dcr")
 OAUTH_TOKEN_KINDS = ("access", "refresh")
 FEEDBACK_KINDS = ("bug", "idea", "question")
 FEEDBACK_STATUSES = ("new", "triaged", "planned", "done", "wontfix")
+JUDGE_AUDIT_LABELS = ("yes", "no", "cant_tell")
 INSTALLATION_TARGETS = ("all", "selected")
 NOTIFICATION_KINDS = (
     "mention",
@@ -529,6 +530,55 @@ class ResultCheck(Base):
     k_b: Mapped[int] = mapped_column(Integer)
     n_b: Mapped[int] = mapped_column(Integer)
     p: Mapped[float] = mapped_column(Double)
+    created_at: Mapped[datetime] = _created()
+
+
+class JudgeAudit(Base):
+    """A check of one scorer field against people's blind labels (spec 12 §12.3): a seeded random sample of
+    a run's samples, stratified by the results cells it was drawn from. `cosmos.judge_audits`."""
+
+    __tablename__ = "judge_audits"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    run_id: Mapped[int] = mapped_column(ForeignKey("runs.id", ondelete="CASCADE"), index=True)
+    created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    scorer: Mapped[str] = mapped_column(Text)
+    field: Mapped[str] = mapped_column(Text)
+    """The measure (`cosmos.results`) the judge's label is read from, e.g. `outcome.uses`."""
+    cells: Mapped[list[Any]]
+    """[{target, rows, row, row_label, cols, col, col_label, count_as, asked, drawn}], in the order drawn."""
+    per_cell: Mapped[int] = mapped_column(Integer)
+    question: Mapped[str] = mapped_column(Text)
+    seed: Mapped[int] = mapped_column(BigInteger)
+    created_at: Mapped[datetime] = _created()
+
+
+class JudgeAuditItem(Base):
+    """One drawn sample of an audit, for the target of its cell; `position` is its number in the audit,
+    which routes use instead of the sample id."""
+
+    __tablename__ = "judge_audit_items"
+    __table_args__ = (UniqueConstraint("audit_id", "position"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    audit_id: Mapped[int] = mapped_column(ForeignKey("judge_audits.id", ondelete="CASCADE"))
+    sample_id: Mapped[int] = mapped_column(ForeignKey("samples.id", ondelete="CASCADE"), index=True)
+    position: Mapped[int] = mapped_column(Integer)
+    cell: Mapped[int] = mapped_column(Integer)
+    """The index in `JudgeAudit.cells` it was drawn from (its target, row and column)."""
+
+
+class JudgeAuditLabel(Base):
+    """A person's label of one audit item: yes, no or can't tell. One per person per item."""
+
+    __tablename__ = "judge_audit_labels"
+
+    item_id: Mapped[int] = mapped_column(
+        ForeignKey("judge_audit_items.id", ondelete="CASCADE"), primary_key=True
+    )
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    label: Mapped[str] = mapped_column(_enum("judge_audit_label", JUDGE_AUDIT_LABELS))
+    ms_to_answer: Mapped[int | None] = mapped_column(Integer)
     created_at: Mapped[datetime] = _created()
 
 
