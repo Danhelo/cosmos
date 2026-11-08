@@ -112,7 +112,93 @@ v2 turns cosmos from one team's server into something any lab can install and ru
   Connect an app say when MCP or dynamic client registration is off; with MCP off neither shows the MCP URL,
   and the guide offers the bridge only with `--exec`. The welcome page of someone in no project links to
   Getting started. `scripts/make_guide_shots.cjs` remakes the screenshots from the mock build.
+- **Tags** ([spec 13](docs/specs/13-tags.md)): tag runs, samples, branches and messages (chips with "Tag" under
+  the run's and the sample's headers, on each branch and beside each message's comment marker, sharing the
+  highlights' vocabulary and colours), filter the runs list (`tag:<name>` in its query), the Samples grid and
+  search by tag, including what carries it inside; the project's **Tags** settings count each tag's uses with a
+  link to the runs. `GET/POST /api/tags`, `DELETE /api/tags/{id}`, `tag=` on the runs, samples and search
+  endpoints, and the MCP tools `tag`, `untag` and `list_tags`. `POST /api/runs/{slug}/annotations` imports L2's
+  `annotations.jsonl` (comments and tags, L2 as the author agent; importing again changes nothing).
+- **"Not right" on proposed highlights** ([spec 12 §12.4](docs/specs/12-l2-review.md)): any member can reject a
+  highlight an agent or an MCP client proposed (`POST /api/highlights/{id}/reject`), next to Confirm. It
+  leaves the waiting list and stays on record (`rejected`, `rejected_by`, `rejected_at` on every highlight,
+  listed with `confirmed=any`); a rejected proposal can no longer be confirmed (409). The card puts the agent's
+  note right under the quote. An agent's page in Project settings › Agents shows its totals: confirmed, not
+  right and the median time to confirm.
 - `SECURITY.md`, `CONTRIBUTING.md` and this changelog.
+- **L2 results, first step** ([spec 11](docs/specs/11-l2-studies.md), 11.1): each sample indexes its
+  per-agent values (`samples.agent_values`: every target's value for each scorer, from the results row and
+  the scores keyed by agent, `outcome.uses` and the like flattened; incomplete values listed apart), and an
+  `l2` adapter reads the variant an ma-auto-evals L2 experiment ran: facets `l2.variant_id`, `l2.base`,
+  `l2.condition` and `l2.epoch`, and a **Variant** panel on the sample page (rationale, inner condition, one
+  line per change, the opening as text, the written scenario's hash). Malformed `l2` records and dict scores
+  naming agents outside the roster are warnings. `tests/fixtures/l2` (from `scripts/make_l2_fixtures.py`, run
+  in ma-auto-evals) is a mock 2 models x 2 openings experiment. The tables for factors and chance checks
+  (`runs.factors`, `result_checks`) are created now and filled by the next steps.
+- **L2 results: the Results tab and chance checks** ([spec 11](docs/specs/11-l2-studies.md), 11.3): a run
+  whose samples carry per-agent values gets a **Results** tab: for a measure (`outcome.uses`, `post_judge`,
+  ...) and a count rule (`> 0`, `≥ 2`, `true`, an answer), k of n samples per cell of two factors for each
+  target agent (the seat left out unless picked), shaded by k/n with the counts always in the text colour,
+  "+k incomplete" under them, and each count a link to its samples. Everything is in the URL
+  (`?tab=results&measure=&count_as=&rows=&cols=&targets=`). Tick two cells of one target for Fisher's exact
+  test (two-sided), the counts and the smallest count that would have reached p < 0.05; add checks to a
+  family for Holm-adjusted p. Every check is logged on the run and counted in the tab ("n checks tried",
+  each a lead). Viewers can run checks; a share link shows the table only. `cosmos.stats` (no new
+  dependency) matches the board study's published p, Holm and "smallest B1" values. API: `GET
+  /api/runs/{slug}/results`, `POST .../results/compare`, `GET .../results/checks`, `POST .../results/holm`,
+  `RunDetail.measures`, `?values=` on a run's samples; MCP tools `get_results` and `compare_cells` (logged
+  with the agent as author). A run without factors falls back to its L2 variants, else to scenario and
+  condition.
+- **L2 studies** ([spec 12](docs/specs/12-l2-review.md), 12.1): an L2 audit uploaded with its experiments
+  becomes one study at `/studies/<slug>`: a search timeline of every launch L2 asked for (its experiment's run,
+  spend, L2's stated reason, and the variants launched, warned or rejected), the ledger against the budget,
+  L2's own transcript with each `run_experiment` call linked to its run, and the brief with L2's conclusions
+  marked "interpretation, unchecked". Runs name their study through `manifest.study` and join it in any order
+  (experiments shared earlier through the audit run's `study.runs`, in the same project only);
+  a study's runs get a crumb back to it and sit together in the runs list. The audit run carries `study/*.json`
+  (claims, ledger, brief, decisions, proposed, launches); a missing or malformed one is a warning shown in place
+  of its section. `GET /api/projects/{slug}/studies`, `GET /api/studies/{slug}` and `RunSummary.study`.
+  `tests/fixtures/l2-audit` comes from `scripts/make_l2_audit_fixture.py`, which stands in for ma-auto-evals'
+  export of an audit. An upload without `study` is unchanged.
+- **L2 claims** ([spec 12](docs/specs/12-l2-review.md), 12.2): a study's Claims tab shows each of L2's claims
+  with its verdict, cosmos's own recount (k/n and Fisher's p from the experiment runs) and its citations
+  resolved to Results cells, L2's transcript rows and messages (an unresolved one stays, badged, with its
+  reason). Disagreements between L2 and the recount come first. Anyone can record their view (supported, not
+  supported, can't tell), or review blind at `/studies/<slug>/review` (verdicts hidden until they answer, keys
+  1/2/3 and `e`), and can make blind review their default (`PATCH /api/me`). A reviewer accuracy panel (q₀, q₁,
+  always k of n) appears once blind answers catch a claim L2 got wrong. New endpoints `GET
+  /api/studies/{slug}/claims?blind=`, `POST .../claims/{idx}/reviews` and `GET .../accuracy`; MCP tools
+  `list_studies`, `get_study`, `list_claims` and `get_claim`. A share link for a whole run of a study shows the study
+  read-only. The timeline lists proposed rows' warnings, and a ledger whose `by_experiment` is a list no longer
+  shows its indexes as experiments. Probe claims are recounted with the adopting answer each experiment run's
+  `study.probes` gives (ma-auto-evals' export); audits exported before it fall back to L2's transcript.
+- **L2 factors and the run grid** ([spec 11](docs/specs/11-l2-studies.md), 11.2): an L2 run's factors
+  (`runs.factors`, e.g. model x opening) are derived at load from its variants' `l2` records (base, changes,
+  inner condition, opening), with short labels (`glm-5.2`, `soft`, `B1`); when the variants cannot be described
+  that way the only factor is `variant`, and the run page says which factors it found and from what. The
+  Samples grid defaults to an L2 run's two biggest factors, has a rows/columns picker (`?grid_rows=&grid_cols=`,
+  `factor:<key>` or a name), and its chips name the other factors. **Colour by Score** works for per-agent
+  scores: pick a measure and a target agent (`?score=&target=`) and each chip shows that value. The sample page
+  shows its factor values as chips under the title. API: `RunDetail.factors` and `.measures`,
+  `SampleSummary.factors`, `SampleDetail.factor_values`, `?values=<measure>` on `GET /api/runs/{slug}/samples`
+  (`SampleSummary.agent_values`) and the same list through a run's share link
+  (`GET /api/shared/{token}/runs/{slug}/samples`).
+- **Judge audits** ([spec 12](docs/specs/12-l2-review.md) §12.3): check an LLM-judge scorer against people's
+  blind labels. Any member opens "Audit this judge…" on the Results tab (or "Audit these cells…" on the pick
+  bar), picks the scorer, the cells (all, or the ticked ones), items per cell (default 6) and writes the
+  question; the dialog names the cells with fewer samples than asked before it starts. cosmos draws a seeded
+  random sample stratified by cell (reproducible from its seed). People label the items at
+  `/p/<project>/review/<audit>/<item>` in their own random order, once each, with one click or 1, 2, 3 (yes,
+  no, can't tell) and `e` to skip, in a blind frame: the transcript with author chips, but no sample title,
+  crumbs, id, scenario, condition, factors, Variant panel, scores, outcome strip, health, comments or
+  highlights; the item endpoints never carry the judge's label or the cell. When they stop or finish, the audit
+  page reveals their labels against the judge's, each cell named and linked, and prints "audited n · agree x% ·
+  κ y" (Cohen's κ in `cosmos.stats`, "–" when undefined), "small n" under 20, the judge's errors by direction
+  (flagged, missed) linked to the items the person has labelled, and how often people agreed with each other.
+  The Results tab prints the same line next to the measure, or "not audited"; never "validated" or "disputed".
+  API: `POST`/`GET /api/runs/{slug}/judge-audits`, `GET /api/judge-audits/{id}`, `.../next`,
+  `.../items/{position}` (and its branches' messages and events), `POST .../items/{position}/label`,
+  `.../reveal`; MCP tool `get_judge_audit`. Share links reach no audits.
 
 ### Changed
 
@@ -221,8 +307,9 @@ v2 turns cosmos from one team's server into something any lab can install and ru
 
 - Migrations `0005_projects`, `0006_ingest_adapters`, `0007_github_app`, `0008_oauth_mcp`, `0009_health`,
   `0010_feedback`, `0011_share_links`, `0012_site_secrets`, `0013_researcher_ux`, `0014_comment_ranges`,
-  `0015_job_retry_after`, `0016_agents` and `0017_highlight_message_author` run on start. `0005` reads `COSMOS_ACCESS_REPO`, `COSMOS_ALLOWED_LOGINS` and `COSMOS_ADMIN_LOGINS`, so keep
-  them set as before when it runs.
+  `0015_job_retry_after`, `0016_agents`, `0017_highlight_message_author`, `0018_l2_results`, `0019_studies`,
+  `0020_claims`, `0021_tags`, `0022_judge_audits` and `0023_highlight_rejections` run on start. `0005` reads `COSMOS_ACCESS_REPO`, `COSMOS_ALLOWED_LOGINS` and
+  `COSMOS_ADMIN_LOGINS`, so keep them set as before when it runs.
 - Run `cosmos reindex` once after the upgrade, so existing runs get adapters, facets, panels, metrics, store
   keys and agent conversations (and the scorer facets the health flags read). Then `cosmos health --all` fills
   in run health for existing runs without re-parsing (otherwise each run is computed when it is first opened).
@@ -230,9 +317,30 @@ v2 turns cosmos from one team's server into something any lab can install and ru
 - Run `cosmos reindex` for existing Orbit runs to get the agents timeline (the `orbit` adapter is now
   version 2); until then they keep the timelines they were parsed with and the schedule records stay in their
   `info` timeline. No migration and no new variable.
+- `0021_tags` adds the `tags` and `annotation_imports` tables (tags and imported annotations). No reindex and
+  no new variable.
+- `0023_highlight_rejections` adds `highlights.rejected_by`, `rejected_at` and `confirmed_at` (no backfill:
+  proposals confirmed before it count as confirmed but not in the median time to confirm). No reindex, no new
+  variable.
 - `0017_highlight_message_author` fills in the quoted message's author of existing highlights from their
   messages. A highlight on a compacted sample shows no author chip until the sample is opened (which restores
   its messages) or reindexed; no reindex is needed otherwise.
+- `0018_l2_results` adds `samples.agent_values`, `samples.agent_values_incomplete`, `runs.factors` and the
+  `result_checks` table. Run `cosmos reindex` on runs with L2 or orbit_audit samples (or on all runs; it is
+  idempotent) so their per-agent values and the `l2` adapter's facets and Variant panel are filled in; until
+  then they have none. No new variable. The Results tab and its checks (11.3) need no other migration: they
+  read the same columns and write `result_checks`; a run shows the tab once it is reindexed.
+- Factors (11.2) need no migration either (`runs.factors` is in `0018_l2_results`), but they are derived at
+  load: the same `cosmos reindex` fills `runs.factors` and each sample's `facets.factors`; until then an L2
+  run's grid is scenario x condition as before. No new variable.
+- `0019_studies` adds the `studies` table and `runs.study_id`, `runs.study_experiment` and `runs.study_role`.
+  Studies appear only for L2 audits uploaded with `study` in their manifests (after ma-auto-evals' export
+  change); no reindex and no new variable.
+- `0020_claims` adds `claims`, `claim_reviews`, `users.review_blind` and `messages.sequence`. Then run `cosmos
+  reindex` on the runs of existing studies: the audit run, so its claims and L2's call trace are read, and the
+  experiment runs, so their posts get their Orbit sequence and post citations resolve. No new variable.
+- `0022_judge_audits` adds the tables `judge_audits`, `judge_audit_items` and `judge_audit_labels` (and the
+  enum `judge_audit_label`). Nothing existing changes: no reindex, no backfill, no new variable.
 - Run `cosmos rescan` once after upgrading: runs stored before were scanned by patterns that missed a key at
   the start of a line, and their blobs are never scanned again by themselves. It prints what hit per run and file
   and exits 1 if anything did; then rotate those keys and run `cosmos rescan --quarantine` to hide those runs

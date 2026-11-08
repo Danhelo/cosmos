@@ -26,7 +26,7 @@ from cosmos import highlights
 from cosmos.api.app import create_app
 from cosmos.config import Settings
 from cosmos.ingest.load import compact_samples
-from cosmos.models import Highlight, Message, Notification, Run, Sample, User
+from cosmos.models import Agent, Highlight, Message, Notification, Project, Run, Sample, User
 from cosmos.projects import load_caller
 from cosmos.worker import reindex, run_worker
 
@@ -122,7 +122,9 @@ def world(pg_url: str, engine: Engine, tmp_path_factory: pytest.TempPathFactory)
 def fresh(world: World) -> Iterator[None]:
     yield
     with world.engine.begin() as conn:
-        conn.execute(text("TRUNCATE highlights, project_tags, notifications RESTART IDENTITY"))
+        conn.execute(
+            text("TRUNCATE highlights, project_tags, notifications, agents RESTART IDENTITY CASCADE")
+        )
 
 
 def post(client: TestClient, expect: int = 201, **body) -> dict:
@@ -161,7 +163,8 @@ def test_create_locates_the_quote_and_normalises_tags(world: World):
     assert set(item) == {
         "id", "project", "run_slug", "run_name", "sample_id", "scenario", "condition", "epoch", "branch_key",
         "seq_from", "seq_to", "kind", "agent", "message_author", "quote", "quote_start", "quote_end", "tags",
-        "note", "author", "via", "confirmed", "confirmed_by", "created_at", "updated_at", "url",
+        "note", "author", "via", "confirmed", "confirmed_by", "rejected", "rejected_by", "rejected_at", "created_at",
+        "updated_at", "url",
     }  # fmt: skip
     assert (
         item["project"] == "default" and item["run_slug"] == world.run and item["run_name"] == "rollback run"
@@ -523,6 +526,115 @@ def test_confirming_your_own_proposal_tells_nobody(world: World):
         assert db.query(Notification).count() == 0
 
 
+def agent_proposal(world: World, owner: str = "otto", handle: str = "scout", seq: int = 2) -> dict:
+    """A highlight proposed by an agent of `owner` in default (created the first time), as the agent's MCP
+    tool add_highlight does."""
+    with Session(world.engine, expire_on_commit=False) as db:
+        user = db.query(User).filter_by(login=owner).one()
+        agent = db.scalar(select(Agent).where(Agent.handle == handle))
+        if agent is None:
+            project = db.scalar(select(Project).where(Project.slug == "default"))
+            agent = Agent(
+                project_id=project.id, handle=handle, display_name=handle, owner_id=user.id, runner="external"
+            )
+            db.add(agent)
+            db.commit()
+        caller = load_caller(db, world.settings, user)
+        row = highlights.create_highlight(
+            db, caller, sample_id=world.sample, branch_key="branch-0", seq_from=seq, agent_id=agent.id
+        )
+        handles = highlights.agent_handles(db, {agent.id})
+        return highlights.highlight_json(highlights.row_for(db, caller, row), world.settings, handles)
+
+
+def test_any_member_can_say_a_proposal_is_not_right(world: World):
+    """docs/specs/12-l2-review.md §12.4: vera, a viewer who is neither its author nor the agent's owner,
+    rejects it; it leaves the unconfirmed list, stays on record, and its owner sees it as rejected."""
+    proposal = agent_proposal(world)
+    assert (
+        proposal["rejected"] is False and proposal["rejected_by"] is None and proposal["rejected_at"] is None
+    )
+    path = f"/api/highlights/{proposal['id']}"
+    response = world.vera.post(path + "/reject")
+    assert response.status_code == 200, response.text
+    rejected = response.json()
+    assert rejected["rejected"] is True and rejected["rejected_by"] == "vera" and rejected["rejected_at"]
+    assert rejected["confirmed"] is False
+    # gone from the waiting list and its count, not on the board
+    assert ids(listed(world.vera, confirmed="false")) == []
+    assert listed(world.vera, project="default", facets=1)["facets"]["unconfirmed"] == 0
+    assert ids(listed(world.vera)) == []
+    # on record: in the database, and listed with `any`, to its owner too
+    with Session(world.engine) as db:
+        row = db.get(Highlight, proposal["id"])
+        assert row is not None and row.deleted_at is None and row.rejected_at is not None
+    mine = listed(world.otto, confirmed="any")["items"]
+    assert [(i["id"], i["rejected"], i["rejected_by"]) for i in mine] == [(proposal["id"], True, "vera")]
+    # rejecting twice changes nothing; the first rejecter stays
+    again = world.pam.post(path + "/reject")
+    assert again.status_code == 200 and again.json()["rejected_by"] == "vera"
+    assert again.json()["rejected_at"] == rejected["rejected_at"]
+    # confirming it afterwards is refused with a reason
+    refused = world.pam.post(path + "/confirm")
+    assert refused.status_code == 409 and "not right" in refused.json()["detail"]
+    assert world.otto.get("/api/notifications").json()["items"] == []
+    # the export names it
+    assert "marked not right" in export(world.vera, "md", confirmed="any").text
+
+
+def test_a_confirmed_highlight_cannot_be_rejected(world: World):
+    proposal = agent_proposal(world)
+    path = f"/api/highlights/{proposal['id']}"
+    assert world.vera.post(path + "/confirm").status_code == 200
+    refused = world.otto.post(path + "/reject")
+    assert refused.status_code == 409 and "confirmed" in refused.json()["detail"]
+    own = post(world.uli, sample_id=world.sample, branch_key="branch-0", seq_from=0)
+    assert world.vera.post(f"/api/highlights/{own['id']}/reject").status_code == 409
+    assert listed(world.vera)["total"] == 2
+
+
+def test_rejecting_outside_the_project_is_not_found(world: World):
+    theirs = post(world.bert, sample_id=world.beta_sample, branch_key="branch-0", seq_from=0)
+    assert world.pam.post(f"/api/highlights/{theirs['id']}/reject").status_code == 404
+    assert world.vera.post("/api/highlights/999999/reject").status_code == 404
+    assert world.anon.post(f"/api/highlights/{theirs['id']}/reject").status_code == 401
+    headers = {"Authorization": f"Bearer {world.bo_token}"}
+    assert world.anon.post(f"/api/highlights/{theirs['id']}/reject", headers=headers).status_code == 404
+
+
+def test_the_agents_totals_count_confirmed_and_not_right(world: World):
+    """Project settings › Agents › the agent: confirmed, not right and the median time to confirm, totals
+    only; pending proposals, a deleted one and another agent's do not count."""
+    first, second, third, pending, rejected, deleted = (
+        agent_proposal(world, seq=seq) for seq in (0, 1, 2, 0, 1, 2)
+    )
+    other = agent_proposal(world, handle="other")
+    for item, who in ((first, world.vera), (second, world.pam), (third, world.uli), (other, world.vera)):
+        assert who.post(f"/api/highlights/{item['id']}/confirm").status_code == 200
+    assert world.vera.post(f"/api/highlights/{rejected['id']}/reject").status_code == 200
+    assert world.vera.post(f"/api/highlights/{deleted['id']}/reject").status_code == 200
+    assert world.otto.delete(f"/api/highlights/{deleted['id']}").status_code == 204
+    with world.engine.begin() as conn:  # proposed 4 s, 10 s and 60 s before they were confirmed
+        for item, seconds in ((first, 4), (second, 10), (third, 60)):
+            conn.execute(
+                text(
+                    "UPDATE highlights SET created_at = confirmed_at - make_interval(secs => :s) WHERE id = :id"
+                ),
+                {"s": seconds, "id": item["id"]},
+            )
+    detail = world.vera.get("/api/projects/default/agents/scout")
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["highlights"] == {"confirmed": 3, "not_right": 1, "median_ms_to_confirm": 10000}
+    assert pending["confirmed"] is False
+    fresh = world.vera.get("/api/projects/default/agents/other").json()["highlights"]
+    assert fresh["confirmed"] == 1 and fresh["not_right"] == 0
+    # confirmed before 0023 (no confirm time): counted, but not in the median
+    with world.engine.begin() as conn:
+        conn.execute(text("UPDATE highlights SET confirmed_at = NULL"))
+    totals = world.vera.get("/api/projects/default/agents/scout").json()["highlights"]
+    assert totals == {"confirmed": 3, "not_right": 1, "median_ms_to_confirm": None}
+
+
 def test_highlights_of_a_deleted_run_disappear(world: World):
     seed(world)
     assert world.pam.delete(f"/api/runs/{world.run}").status_code == 204
@@ -553,13 +665,28 @@ def test_project_tag_vocabulary(world: World):
     got = world.vera.get("/api/projects/default/tags").json()
     assert got["colors"] == list(highlights.TAG_COLORS)
     assert got["items"] == [
-        {"tag": "auditor-leak", "color": "amber", "description": "", "count": 2, "defined": True},
-        {"tag": "harness-bug", "color": "violet", "description": "", "count": 0, "defined": True},
+        {
+            "tag": "auditor-leak",
+            "color": "amber",
+            "description": "",
+            "count": 2,
+            "tagged": 0,
+            "defined": True,
+        },
+        {
+            "tag": "harness-bug",
+            "color": "violet",
+            "description": "",
+            "count": 0,
+            "tagged": 0,
+            "defined": True,
+        },
         {
             "tag": "realism-break",
             "color": "red",
             "description": "the scenario stops being believable",
             "count": 1,
+            "tagged": 0,
             "defined": True,
         },
     ]  # the proposal's `interesting` does not count until it is confirmed

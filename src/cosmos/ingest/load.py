@@ -9,8 +9,12 @@ reloaded sample take their quoted message's author label again (`refresh_highlig
 Each agent's own conversation (``kind = 'agent'``, `ParsedSample.agent_messages`) is stored on the
 sample's chat branch (`ParsedSample.chat_branch`), after that branch's chat and channel messages.
 
-Loading also computes the run's health (`cosmos.health.refresh_run_health`) from the rows it wrote and the
-parse warnings, under the project's rules.
+A run whose manifest names an L2 study joins it (`cosmos.studies.link_study`), and an audit run keeps its
+parsed `study/*.json` in `runs.summary.study`.
+
+Loading also derives the run's factors from its L2 variants (`cosmos.ingest.factors`: `runs.factors` and
+each sample's `facets.factors`), and computes the run's health (`cosmos.health.refresh_run_health`) from the
+rows it wrote and the parse warnings, under the project's rules.
 
 `rehydrate_sample` re-parses a compacted sample's `.eval` file and restores its message rows.
 """
@@ -28,6 +32,7 @@ from sqlalchemy import delete, insert, select, update
 from sqlalchemy.orm import Session
 
 from cosmos.health import refresh_run_health
+from cosmos.ingest.factors import apply_factors
 from cosmos.ingest.parse import ParsedBranch, ParsedMessage, ParsedRun, ParsedSample, parse_eval_file
 from cosmos.logfiles import read_whole
 from cosmos.models import (
@@ -42,6 +47,7 @@ from cosmos.models import (
     Sample,
 )
 from cosmos.storage import BlobStore, fetch_blob
+from cosmos.studies import link_study
 
 SEATLESS_OPS = frozenset({"halt", "rollback"})
 """Ops that act on the whole run, never "in" someone's seat."""
@@ -184,6 +190,8 @@ def _sample_fields(sample: ParsedSample) -> dict[str, Any]:
         "metrics": clean_json(sample.metrics),
         "limit_hit": clean_json(sample.limit),
         "store_keys": clean_json(sample.store_keys),
+        "agent_values": clean_json(sample.agent_values),
+        "agent_values_incomplete": clean_json(sample.agent_values_incomplete),
         "compacted": False,
     }
 
@@ -220,6 +228,7 @@ def _message_rows(sample_fk: int, branch_key: str, messages: list[ParsedMessage]
             "source_id": clean_text(m.source_id),
             "revision": m.revision,
             "rewrites": clean_json(m.rewrites),
+            "sequence": m.sequence,
         }
         for m in messages
     ]
@@ -314,6 +323,7 @@ def load_run(db: Session, run: Run, parsed: ParsedRun) -> LoadResult:
     db.execute(select(Run.id).where(Run.id == run.id).with_for_update())
     warnings = list(parsed.warnings)
     samples = _dedupe(parsed.samples, warnings)
+    factors = apply_factors(samples)
     seats = scenario_seats(parsed.results_rows, samples, run.manifest)
 
     existing = {_key(s): s for s in db.scalars(select(Sample).where(Sample.run_id == run.id))}
@@ -365,7 +375,11 @@ def load_run(db: Session, run: Run, parsed: ParsedRun) -> LoadResult:
     _bulk_insert(db, AuditorTurn, turns)
     refresh_highlight_authors(db, reused)
 
+    warnings.extend(link_study(db, run, parsed.study))
     run.summary = summarize(samples, warnings, parsed.findings, parsed.layout)
+    if parsed.study is not None:
+        run.summary["study"] = clean_json(parsed.study)
+    run.factors = clean_json(factors)
     db.flush()
     refresh_run_health(db, run, warnings)
     return LoadResult(len(rows), len(messages), len(interventions), len(turns), warnings)

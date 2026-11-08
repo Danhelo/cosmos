@@ -158,6 +158,10 @@
 
 /* one hairline card of items; each item has a hairline at its left and top, which the card's edge clips for
    the first of each row and the first row, so wrapped rows stay divided */
+/* the sample's factor values (an L2 variant's model and opening), under its title */
+.sample-factors {
+  margin: calc(-1 * var(--s-4)) 0 var(--s-12);
+}
 .outcome-strip {
   display: flex;
   flex-wrap: wrap;
@@ -968,5 +972,10 @@ span.outcome-answer-text {
   .keys-groups {
     column-count: 1;
   }
+}
+
+/* the sample's own tags, under its header */
+.sample-tags {
+  margin: 0 0 var(--s-8);
 }
 }

@@ -6,7 +6,11 @@ import {
   type AgentProvider,
   type AgentSettings,
   type AuditRow,
+  type Claim,
   type Comment,
+  type CompareCellsBody,
+  type CreateJudgeAuditBody,
+  type JudgeLabel,
   type CompareSide,
   type DiffRow,
   type FeedbackContext,
@@ -23,6 +27,7 @@ import {
   type ProjectCreate,
   type ProjectRepo,
   type ProjectSettings,
+  type Results,
   type RepoCI,
   type Reproduce,
   type RequestStatus,
@@ -40,9 +45,13 @@ import { rowStatus } from "../lib/diff";
 import { defaultBranch } from "../lib/tree";
 import { normalizeRepo, slugProblem } from "../lib/projects";
 import * as fx from "./fixtures";
+import * as l2 from "./l2";
+import { judgeAudits } from "./judgeAudits";
 import { autoBaseline, checkRules, compare, gradedScorers, primaryScore, runHealth, rulesJson, sampleFlags, scoreValues, transcriptPairs, weigh, type Point } from "./health";
 import { inspectSampleById, inspectSummaries, storeValue } from "./inspect";
+import { claimAccuracy, reviewClaim, setReviewBlind, studies, studyClaims, studyDetail, studyRuns } from "./studies";
 import * as rx from "./researcher";
+import * as tg from "./tags";
 
 /** The highlights export as a file, made in the browser (mock mode has no server to download from). */
 export const mockExport = rx.exportHighlights;
@@ -55,6 +64,28 @@ function page<T>(items: T[], query: URLSearchParams, defaultLimit = 50) {
   const offset = Number(query.get("offset") ?? 0);
   const limit = Number(query.get("limit") ?? defaultLimit);
   return { items: items.slice(offset, offset + limit), total: items.length };
+}
+
+/** The mock's runs with per-agent values: only the L2 run (other runs answer as the server does with none). */
+function l2Run(slug: string): void {
+  if (!fx.runDetail(decodeURIComponent(slug))) notFound("run");
+  if (decodeURIComponent(slug) !== l2.L2_RUN) fail(422, "no measures");
+}
+
+function results422<T>(fn: () => T): T {
+  try {
+    return fn();
+  } catch (error) {
+    if (error instanceof l2.ResultsError) fail(422, error.message);
+    throw error;
+  }
+}
+
+function resultsOf(slug: string, q: URLSearchParams): Results {
+  l2Run(slug);
+  const targets = q.get("targets")?.split(",").map((t) => t.trim()).filter(Boolean);
+  const table = results422(() => l2.l2Results({ measure: q.get("measure"), count_as: q.get("count_as"), rows: q.get("rows"), cols: q.get("cols"), targets }));
+  return { ...table, checks: l2.l2Checks.length };
 }
 
 function notFound(what: string): never {
@@ -123,14 +154,15 @@ function healthDetail(slug: string): RunDetail | undefined {
   const score = (id: number) => sampleScore(id, graded);
   return {
     ...detail,
-    samples: detail.samples.map((s, i) => ({ ...s, health: { level: healths[i]!.level, flags: healths[i]!.flags }, score: score(s.id) })),
+    tags: tg.namesOn("run", detail.slug),
+    samples: detail.samples.map((s, i) => ({ ...s, health: { level: healths[i]!.level, flags: healths[i]!.flags }, score: score(s.id), tags: tg.namesOn("sample", String(s.id)) })),
     health: runHealth(healths, detail.warnings?.length ?? 0, rulesOf(detail.project)),
   };
 }
 
 function withHealth(run: RunSummary): RunSummary {
   const health = run.status === "ready" ? healthDetail(run.slug)?.health : null;
-  return { ...run, health: health ? { level: health.level, samples: health.samples } : null };
+  return { ...run, health: health ? { level: health.level, samples: health.samples } : null, tags: tg.namesOn("run", run.slug) };
 }
 
 /** The samples as the comparison reads them; the baseline run's l1 spread scores are lower than the head's. */
@@ -183,6 +215,7 @@ function filterRuns(query: URLSearchParams): RunSummary[] {
       matches(r.status, query.get("status")) &&
       (query.get("has_rejected") !== "true" || r.interventions.rejected > 0) &&
       (query.get("pinned") !== "true" || r.pinned) &&
+      (!query.get("tag") || tg.runCarries(r.slug, query.get("tag")!)) &&
       (!query.get("health") || withHealth(r).health?.level === query.get("health")) &&
       (!query.get("adapter") || Boolean(r.adapters?.[query.get("adapter")!])) &&
       (!task || runFacets(r.slug).some((f) => f.task === task)) &&
@@ -340,6 +373,7 @@ function search(query: URLSearchParams) {
         if (author && !authorMatches(message.author, author)) continue;
         if (agent && message.agent !== agent && message.sender !== agent) continue;
         if (kind && message.kind !== kind) continue;
+        if (query.get("tag") && !tg.messageCarries(s.run_slug ?? "", s.id, branch.summary.key, message.seq, query.get("tag")!)) continue;
         if (words.every((w) => text.includes(w))) {
           const headline = message.content.replace(new RegExp(`(${words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})`, "gi"), "\u0001$1\u0002");
           hits.push({ message, project: run?.project ?? "ma-auto-evals", run_slug: s.run_slug ?? "k7q2m4xa", run_name: run?.name ?? null, sample_id: s.id, scenario: s.scenario, condition: s.condition, epoch: s.epoch, branch_key: branch.summary.key, headline });
@@ -634,8 +668,8 @@ function sharedInfo(link: ShareLink): SharedInfo {
 /** Whether a shared read stays inside the link's target (the server checks it in its access layer). */
 function sharedReaches(link: ShareLink, rest: string): boolean {
   const [sample, branch] = link.target_id.split(":");
-  const run = rest.match(/^\/runs\/([^/]+)(\/files\/.*)?$/);
-  if (run) return link.target_type === "run" && decodeURIComponent(run[1]!) === link.run_slug && (!run[2] || link.include_files);
+  const run = rest.match(/^\/runs\/([^/]+)(\/files\/.*|\/results|\/samples)?$/);
+  if (run) return link.target_type === "run" && decodeURIComponent(run[1]!) === link.run_slug && (!run[2] || run[2] === "/results" || run[2] === "/samples" || link.include_files);
   const s = rest.match(/^\/samples\/(\d+)(\/.*)?$/);
   if (s) {
     const detail = fx.mockSample(Number(s[1]))?.detail;
@@ -647,12 +681,16 @@ function sharedReaches(link: ShareLink, rest: string): boolean {
     const own = s[2]?.match(/^\/branches\/([^/]+)\//);
     return s[2] === undefined || (own !== null && own !== undefined && decodeURIComponent(own[1]!) === branch);
   }
+  // the study of the shared run, read-only (spec 12)
+  const study = rest.match(/^\/studies\/([^/]+)(\/claims)?$/);
+  if (study) return link.target_type === "run" && studyRuns.some((r) => r.slug === link.run_slug && r.study?.slug === decodeURIComponent(study[1]!));
   return rest === "/comments" && link.include_comments;
 }
 
 /** Trim a shared answer as the server does: no files or store unless included, one branch for a branch link. */
 function sharedAnswer(link: ShareLink, rest: string, answer: unknown): unknown {
   if (/^\/runs\/[^/]+$/.test(rest) && !link.include_files) return { ...(answer as RunDetail), files: [] };
+  if (/^\/runs\/[^/]+\/results$/.test(rest)) return { ...(answer as Results), checks: null };
   if (/^\/samples\/\d+$/.test(rest)) {
     const detail = answer as SampleDetail;
     const branch = link.target_type === "branch" ? link.target_id.split(":")[1] : null;
@@ -662,6 +700,9 @@ function sharedAnswer(link: ShareLink, rest: string, answer: unknown): unknown {
       timelines: branch ? [] : detail.timelines,
       store_keys: branch || !link.include_files ? [] : detail.store_keys,
     };
+  }
+  if (/^\/studies\/[^/]+\/claims$/.test(rest)) {
+    return { items: (answer as { items: Claim[] }).items.map(({ people: _p, ...c }) => ({ ...c, mine: null })) };
   }
   if (rest === "/comments") {
     const branch = link.target_type === "branch" ? link.target_id : null;
@@ -691,6 +732,11 @@ function refuseShownSecrets(fields: Record<string, string | null | undefined>, h
 function agentOf(slug: string, handle: string): ProjectAgent {
   const p = project(slug).slug;
   return fx.agents.find((a) => a.project === p && a.handle === decodeURIComponent(handle).replace(/^@/, "")) ?? notFound("agent");
+}
+
+/** One agent as its page reads it: with the totals of its highlight proposals. */
+function withHighlights(agent: ProjectAgent): ProjectAgent {
+  return { ...agent, highlights: rx.agentHighlightTotals(agent.project, agent.handle) };
 }
 
 function agentToken(agent: ProjectAgent) {
@@ -761,6 +807,10 @@ function simulateAgent(comment: Comment, state: MentionState) {
 
 const routes: [string, RegExp, Handler][] = [
   ["GET", /^\/api\/me$/, () => fx.me()],
+  ["PATCH", /^\/api\/me$/, (_m, _q, body) => {
+    setReviewBlind(Boolean((body as { review_blind?: boolean }).review_blind));
+    return { review_blind: Boolean((body as { review_blind?: boolean }).review_blind) };
+  }],
   ["POST", /^\/auth\/logout$/, () => undefined],
 
   ["GET", /^\/api\/projects$/, () => ({ items: fx.liveProjects().map(fx.projectSummary) })],
@@ -834,7 +884,7 @@ const routes: [string, RegExp, Handler][] = [
       return { agent, token, webhook_secret: null };
     },
   ],
-  ["GET", /^\/api\/projects\/([^/]+)\/agents\/([^/]+)$/, (m) => agentOf(m[1]!, m[2]!)],
+  ["GET", /^\/api\/projects\/([^/]+)\/agents\/([^/]+)$/, (m) => withHighlights(agentOf(m[1]!, m[2]!))],
   [
     "PATCH",
     /^\/api\/projects\/([^/]+)\/agents\/([^/]+)$/,
@@ -870,7 +920,7 @@ const routes: [string, RegExp, Handler][] = [
       if (patch.disabled === true && !agent.disabled_at) Object.assign(agent, { disabled_at: now(), disabled_by: fx.ME, can_enable: true, status: "disabled" });
       if (patch.disabled === false) Object.assign(agent, { disabled_at: null, disabled_by: null, can_enable: false, status: "offline" });
       hostedStatus(agent);
-      return webhook_secret ? { ...agent, webhook_secret } : agent;
+      return webhook_secret ? { ...withHighlights(agent), webhook_secret } : withHighlights(agent);
     },
   ],
   [
@@ -922,7 +972,7 @@ const routes: [string, RegExp, Handler][] = [
       agent.key = { provider: input.provider, model: input.model.trim(), base_url: input.provider === "openai_compatible" ? (input.base_url ?? null) : null, created_at: now(), last_used_at: null };
       agent.model_label = agent.key.model;
       hostedStatus(agent);
-      return agent;
+      return withHighlights(agent);
     },
   ],
   [
@@ -1110,6 +1160,14 @@ const routes: [string, RegExp, Handler][] = [
 
   ["GET", /^\/api\/prs$/, (_, q) => ({ items: fx.prs.filter((p) => matches(p.project, q.get("project"))) })],
   ["GET", /^\/api\/commits$/, (_, q) => page(fx.commits.filter((c) => matches(c.project, q.get("project")) && matches(c.pr, q.get("pr")) && matches(c.branch, q.get("branch"))), q)],
+  ["GET", /^\/api\/projects\/([^/]+)\/studies$/, (m) => ({ items: studies.filter((st) => st.project === project(m[1]!).slug) })],
+  ["GET", /^\/api\/studies\/([^/]+)$/, (m, q) => studyDetail(m[1]!, q.get("blind") === "1") ?? notFound("study")],
+  ["GET", /^\/api\/studies\/([^/]+)\/claims$/, (m, q) => studyClaims(m[1]!, q.get("blind") === "1") ?? notFound("study")],
+  ["POST", /^\/api\/studies\/([^/]+)\/claims\/(\d+)\/reviews$/, (m, _q, body) => reviewClaim(m[1]!, Number(m[2]), body as { judgement: "supported" | "not_supported" | "cant_tell"; blind?: boolean; ms_to_answer?: number }) ?? notFound("claim")],
+  ["GET", /^\/api\/studies\/([^/]+)\/accuracy$/, (m) => {
+    const found = claimAccuracy(m[1]!);
+    return found === undefined ? notFound("study") : found;
+  }],
   ["GET", /^\/api\/runs$/, (_, q) => page(filterRuns(q).map(withHealth), q)],
   ["GET", /^\/api\/runs\/([^/]+)$/, (m) => healthDetail(m[1]!) ?? notFound("run")],
   [
@@ -1117,9 +1175,52 @@ const routes: [string, RegExp, Handler][] = [
     /^\/api\/runs\/([^/]+)\/samples$/,
     (m, q) => {
       const run = healthDetail(m[1]!) ?? notFound("run");
-      return page(run.samples.filter((s) => matches(s.health?.level, q.get("health")) && matches(s.scenario, q.get("scenario")) && matches(s.condition, q.get("condition"))), q, 500);
+      const tag = q.get("tag");
+      const samples = run.samples.filter((s) => matches(s.health?.level, q.get("health")) && matches(s.scenario, q.get("scenario")) && matches(s.condition, q.get("condition")) && (!tag || tg.sampleCarries(s.id, tag)));
+      return page(samples.map((s) => l2.withAgentValues(s, q.get("values"))), q, 500);
     },
   ],
+  ["GET", /^\/api\/runs\/([^/]+)\/results$/, (m, q) => resultsOf(m[1]!, q)],
+  [
+    "POST",
+    /^\/api\/runs\/([^/]+)\/results\/compare$/,
+    (m, _q, body) => {
+      l2Run(m[1]!);
+      return results422(() => l2.l2Compare(body as CompareCellsBody, fx.me().login));
+    },
+  ],
+  [
+    "GET",
+    /^\/api\/runs\/([^/]+)\/results\/checks$/,
+    (m) => {
+      l2Run(m[1]!);
+      return { items: l2.l2Checks, total: l2.l2Checks.length };
+    },
+  ],
+  [
+    "POST",
+    /^\/api\/runs\/([^/]+)\/results\/holm$/,
+    (m, _q, body) => {
+      l2Run(m[1]!);
+      return results422(() => l2.l2Holm((body as { check_ids: number[] }).check_ids));
+    },
+  ],
+  ["GET", /^\/api\/runs\/([^/]+)\/judge-audits$/, (m) => (fx.runDetail(decodeURIComponent(m[1]!)) ? judgeAudits.list(decodeURIComponent(m[1]!), fx.me().login) : notFound("run"))],
+  [
+    "POST",
+    /^\/api\/runs\/([^/]+)\/judge-audits$/,
+    (m, _q, body) => {
+      if (!fx.runDetail(decodeURIComponent(m[1]!))) notFound("run");
+      return results422(() => judgeAudits.create(decodeURIComponent(m[1]!), body as CreateJudgeAuditBody, fx.me().login));
+    },
+  ],
+  ["GET", /^\/api\/judge-audits\/(\d+)$/, (m) => judgeAudits.get(m[1]!, fx.me().login)],
+  ["GET", /^\/api\/judge-audits\/(\d+)\/next$/, (m, q) => judgeAudits.next(m[1]!, fx.me().login, q.get("after"))],
+  ["GET", /^\/api\/judge-audits\/(\d+)\/items\/(\d+)$/, (m) => judgeAudits.item(m[1]!, m[2]!, fx.me().login)],
+  ["GET", /^\/api\/judge-audits\/(\d+)\/items\/(\d+)\/branches\/([^/]+)\/messages$/, (m, q) => page(judgeAudits.messages(m[1]!, m[2]!, decodeURIComponent(m[3]!)).filter((msg) => !q.get("kind") || q.get("kind") === msg.kind), q, 500)],
+  ["GET", /^\/api\/judge-audits\/(\d+)\/items\/(\d+)\/branches\/([^/]+)\/events$/, (m) => (judgeAudits.messages(m[1]!, m[2]!, decodeURIComponent(m[3]!)), { interventions: [], auditor_turns: [] })],
+  ["POST", /^\/api\/judge-audits\/(\d+)\/items\/(\d+)\/label$/, (m, _q, body) => judgeAudits.label(m[1]!, m[2]!, fx.me().login, body as { label: JudgeLabel; ms_to_answer?: number })],
+  ["GET", /^\/api\/judge-audits\/(\d+)\/reveal$/, (m) => judgeAudits.reveal(m[1]!, fx.me().login)],
   ["GET", /^\/api\/runs\/([^/]+)\/compare$/, (m, q) => compareRun(m[1]!, q.get("base") || "auto")],
   [
     "POST|DELETE",
@@ -1252,7 +1353,11 @@ const routes: [string, RegExp, Handler][] = [
   ["PATCH", /^\/api\/highlights\/(\d+)$/, (m, _q, body) => rx.patchHighlight(m[1]!, body as { tags?: string[]; note?: string })],
   ["DELETE", /^\/api\/highlights\/(\d+)$/, (m) => rx.deleteHighlight(m[1]!)],
   ["POST", /^\/api\/highlights\/(\d+)\/confirm$/, (m) => rx.confirmHighlight(m[1]!)],
+  ["POST", /^\/api\/highlights\/(\d+)\/reject$/, (m) => rx.rejectHighlight(m[1]!)],
   ["GET", /^\/api\/projects\/([^/]+)\/tags$/, (m) => rx.projectTags(project(m[1]!).slug)],
+  ["GET", /^\/api\/tags$/, (_, q) => tg.list(q)],
+  ["POST", /^\/api\/tags$/, (_, _q, body) => tg.add(body as Parameters<typeof tg.add>[0])],
+  ["DELETE", /^\/api\/tags\/(\d+)$/, (m) => tg.remove(m[1]!)],
   ["PUT", /^\/api\/projects\/([^/]+)\/tags$/, (m, _q, body) => rx.putProjectTags(project(m[1]!).slug, body as Parameters<typeof rx.putProjectTags>[1])],
   ["GET", /^\/api\/notifications$/, (_, q) => rx.listNotifications(q)],
   ["POST", /^\/api\/notifications\/read$/, (_, _q, body) => rx.markRead(body as { ids?: number[]; all?: boolean })],

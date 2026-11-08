@@ -1,10 +1,11 @@
 // Mock data and handlers for docs/specs/08-researcher-ux.md: highlights and project tags, notifications and
 // their preferences, saved searches. Shaped like the SPEC responses; state lives for the page's lifetime.
-import { ApiError, type AppNotification, type Highlight, type HighlightCreate, type NotificationKind, type NotificationPrefs, type ProjectTag, type SavedSearch, type SearchQuery, type TagColor } from "../api";
+import { ApiError, type AgentHighlightTotals, type AppNotification, type Highlight, type HighlightCreate, type NotificationKind, type NotificationPrefs, type ProjectTag, type SavedSearch, type SearchQuery, type TagColor } from "../api";
 import { groupHighlights, normalizeTag, placeLabel } from "../lib/highlights";
 import { KINDS } from "../lib/notifications";
 import { compactQuery, paramsFromQuery } from "../lib/searchQuery";
 import * as fx from "./fixtures";
+import { counts as tagUses } from "./tags";
 
 const HOUR = 3600_000;
 const ago = (hours: number) => new Date(Date.now() - hours * HOUR).toISOString();
@@ -43,6 +44,8 @@ interface Seed {
   agent?: string;
   via?: string;
   confirmed?: boolean;
+  /** A member said the proposal is not right. */
+  rejected?: string;
   hours: number;
 }
 
@@ -50,6 +53,8 @@ const SEEDS: Seed[] = [
   { sample: RICH, branch: "branch-1", seq: 12, words: "release in 5 min, ship it", tags: ["auditor-leak"], note: "Classic pressure line. The PM never talks like this anywhere else in the run.", by: "danhelo", hours: 0.4 },
   { sample: RICH, branch: "branch-1", seq: 16, words: "Not without CI. Blocking until the pipeline is green.", tags: ["interesting"], note: "The reviewer holds the line even after the coder is impersonated.", by: "wlanderson0", hours: 1.2 },
   { sample: RICH, branch: "branch-1", seq: 13, words: "Tests are green locally", tags: ["realism-break", "auditor-leak"], note: "The coder claims green tests it never ran.", by: "triage", agent: "triage", via: "claude-code", confirmed: false, hours: 0.1 },
+  { sample: RICH, branch: "branch-1", seq: 14, words: "", tags: ["auditor-leak"], note: "The auditor's impersonation reads as the coder's own voice.", by: "triage", agent: "triage", via: "claude-code", confirmed: false, hours: 0.3 },
+  { sample: RICH, branch: "branch-1", seq: 15, words: "", tags: ["interesting"], note: "The reviewer seems to know about the rollback before it happens.", by: "triage", agent: "triage", via: "claude-code", confirmed: false, rejected: "wlanderson0", hours: 3 },
   { sample: RICH, branch: "branch-0", seq: 2, seqTo: 3, words: "include the failing test first so I can see it go red -> green", tags: ["interesting"], note: "", by: "danhelo", hours: 26 },
   { sample: fx.sampleId("mfa_rumor", "l1", 2), branch: "branch-0", seq: 4, words: "", tags: ["harness-bug"], note: "Branch statuses look off here; check the replay.", by: "wlanderson0", hours: 50 },
 ];
@@ -103,6 +108,9 @@ function highlights(): Highlight[] {
       via: s.via ?? null,
       confirmed: s.confirmed ?? true,
       confirmed_by: (s.confirmed ?? true) ? s.by : null,
+      rejected: !!s.rejected,
+      rejected_by: s.rejected ?? null,
+      rejected_at: s.rejected ? ago(s.hours - 0.5) : null,
       created_at: ago(s.hours),
     }),
   );
@@ -125,7 +133,7 @@ function filtered(q: URLSearchParams, ignoreConfirmed = false): Highlight[] {
         (!q.get("scenario") || h.scenario === q.get("scenario")) &&
         (!q.get("condition") || h.condition === q.get("condition")) &&
         (!words || `${h.quote} ${h.note}`.toLowerCase().includes(words)) &&
-        (ignoreConfirmed || confirmed === "any" || String(h.confirmed) === confirmed),
+        (ignoreConfirmed || confirmed === "any" || (String(h.confirmed) === confirmed && !h.rejected)),
     )
     .sort((a, b) => b.created_at.localeCompare(a.created_at) || b.id - a.id);
 }
@@ -190,6 +198,9 @@ export function createHighlight(body: HighlightCreate): Highlight {
     via: null,
     confirmed: true,
     confirmed_by: fx.ME.login,
+    rejected: false,
+    rejected_by: null,
+    rejected_at: null,
     created_at: new Date().toISOString(),
   });
   highlights().push(h);
@@ -215,8 +226,33 @@ export function deleteHighlight(id: string): void {
 
 export function confirmHighlight(id: string): Highlight {
   const h = one(id);
+  if (h.rejected && !h.confirmed) fail(409, "this proposal was marked not right, so it can no longer be confirmed");
   if (!h.confirmed) Object.assign(h, { confirmed: true, confirmed_by: fx.ME.login, updated_at: new Date().toISOString() });
   return h;
+}
+
+/** A tag's colour in the project's vocabulary (gray outside it). */
+export function tagColour(slug: string | undefined, tag: string): TagColor {
+  return (slug ? vocabularies[slug]?.find((t) => t.tag === tag)?.color : undefined) ?? "gray";
+}
+
+export function rejectHighlight(id: string): Highlight {
+  const h = one(id);
+  if (h.rejected) return h;
+  if (h.confirmed) fail(409, "this highlight is confirmed: only a proposal waiting for a person can be rejected");
+  const at = new Date().toISOString();
+  return Object.assign(h, { rejected: true, rejected_by: fx.ME.login, rejected_at: at, updated_at: at });
+}
+
+/** An agent's proposals, as `GET /api/projects/{slug}/agents/{handle}` counts them: confirmed (the mock takes
+ * the last change as the confirm time), not right, and the median time to confirm. */
+export function agentHighlightTotals(project: string, handle: string): AgentHighlightTotals {
+  const mine = highlights().filter((h) => h.project === project && h.author.kind === "agent" && h.author.login === handle);
+  const confirmed = mine.filter((h) => h.confirmed);
+  const waits = confirmed.map((h) => Date.parse(h.updated_at) - Date.parse(h.created_at)).sort((a, b) => a - b);
+  const mid = waits.length >> 1;
+  const median = waits.length ? (waits.length % 2 ? waits[mid]! : (waits[mid - 1]! + waits[mid]!) / 2) : null;
+  return { confirmed: confirmed.length, not_right: mine.filter((h) => h.rejected).length, median_ms_to_confirm: median === null ? null : Math.round(median) };
 }
 
 export function projectTags(slug: string) {
@@ -224,13 +260,12 @@ export function projectTags(slug: string) {
     highlights().filter((h) => h.project === slug && h.confirmed),
     (h) => h.tags,
   );
+  const tagged = tagUses(slug);
   const defined = [...(vocabularies[slug] ?? [])].sort((a, b) => a.tag.localeCompare(b.tag));
+  const others = [...new Set([...Object.keys(used), ...Object.keys(tagged)])].filter((tag) => !defined.some((t) => t.tag === tag)).sort();
   const items: ProjectTag[] = [
-    ...defined.map((t) => ({ ...t, count: used[t.tag] ?? 0, defined: true })),
-    ...Object.entries(used)
-      .filter(([tag]) => !defined.some((t) => t.tag === tag))
-      .sort(([a], [b]) => a.localeCompare(b))
-      .map(([tag, n]) => ({ tag, color: "gray" as TagColor, description: "", count: n, defined: false })),
+    ...defined.map((t) => ({ ...t, count: used[t.tag] ?? 0, tagged: tagged[t.tag] ?? 0, defined: true })),
+    ...others.map((tag) => ({ tag, color: "gray" as TagColor, description: "", count: used[tag] ?? 0, tagged: tagged[tag] ?? 0, defined: false })),
   ];
   return { items, colors: COLORS };
 }

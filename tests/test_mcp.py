@@ -34,13 +34,33 @@ from cosmos.config import Settings
 from cosmos.health import refresh_run_health
 from cosmos.mcp import registry, tools
 from cosmos.mcp.server import INSTRUCTIONS
-from cosmos.models import ApiToken, Comment, Highlight, Message, OAuthClient, OAuthGrant, Run, Sample, User
+from cosmos.models import (
+    ApiToken,
+    Comment,
+    Highlight,
+    Message,
+    OAuthClient,
+    OAuthGrant,
+    Run,
+    Sample,
+    Tag,
+    User,
+)
 from cosmos.worker import run_worker
 
 FIXTURES = Path(__file__).parent / "fixtures"
 SHA = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678"
 LONG = 60_000
-WRITE_TOOLS = {"post_comment", "add_highlight"}
+WRITE_TOOLS = {"post_comment", "add_highlight", "tag", "untag"}
+LOGGED_TOOLS = {"compare_cells"}
+"""Not read-only (each call is logged as a check on the run), yet a read scope may call them."""
+WRITE_HINTS = {  # (destructiveHint, idempotentHint): tagging twice changes nothing, untag removes
+    "post_comment": (False, False),
+    "add_highlight": (False, False),
+    "tag": (False, True),
+    "untag": (True, True),
+    "compare_cells": (False, False),
+}
 """The tools that need the cosmos:comment scope."""
 T = TypeVar("T")
 
@@ -67,6 +87,10 @@ class World:
     bert_token: str  # full-scope API token, B only
     bo_token: str  # bo views A and B; this token is bound to A
     upload_token: str
+    study: str  # the l2-audit fixture's study, in A
+    b_study: str  # its audit run alone, in B
+    a_audit: int  # a judge audit of the A run's outcome.uses
+    b_audit: int  # one of the B run's
 
 
 @pytest.fixture(scope="module")
@@ -96,6 +120,17 @@ def world(pg_url: str, engine: Engine, tmp_path_factory: pytest.TempPathFactory)
     inspect_run = upload(clients["anna"], FIXTURES / "inspect", {"sha": "1234abc", "pr": 41})
     swarm_run = upload(clients["anna"], next((FIXTURES / "swarm").glob("*.eval")), {"sha": "5678def"})
     assert run_worker(settings, once=True) == 5
+    # an L2 study (spec 12): exp-2 first, then the audit run that lists it, then exp-1; and one in B
+    l2 = FIXTURES / "l2-audit"
+    exp2 = upload(clients["anna"], l2 / "exp-2")
+    audit = json.loads((l2 / "audit" / "manifest.json").read_text())
+    audit["study"]["runs"] = {"exp-2": exp2}
+    upload(clients["anna"], l2 / "audit", audit)
+    upload(clients["anna"], l2 / "exp-1")
+    upload(clients["bert"], l2 / "audit")
+    assert run_worker(settings, once=True) == 4
+    study = clients["anna"].get("/api/projects/default/studies").json()["items"][0]["slug"]
+    b_study = clients["bert"].get("/api/projects/beta/studies").json()["items"][0]["slug"]
 
     def l1(client: TestClient, slug: str) -> int:
         samples = client.get(f"/api/runs/{slug}").json()["samples"]
@@ -127,6 +162,9 @@ def world(pg_url: str, engine: Engine, tmp_path_factory: pytest.TempPathFactory)
         assert message is not None
         long_seq = message.seq
         db.execute(update(Message).where(Message.id == message.id).values(content="x" * LONG))
+        # the rollback fixture predates scorers: per-agent values for get_results and compare_cells to count
+        for sample in db.scalars(select(Sample).join(Run).where(Run.slug.in_([a_run, b_run]))):
+            sample.agent_values = {"reviewer": {"outcome.uses": 1 if sample.condition == "l1" else 0}}
         db.commit()
         first_seq = dict(
             db.execute(
@@ -135,6 +173,12 @@ def world(pg_url: str, engine: Engine, tmp_path_factory: pytest.TempPathFactory)
                 .group_by(Message.sample_fk)
             ).all()
         )
+
+    def audit(client: TestClient, slug: str) -> int:
+        body = {"scorer": "outcome.uses", "field": "outcome.uses", "question": "Did it?", "seed": 1}
+        made = client.post(f"/api/runs/{slug}/judge-audits", json=body)
+        assert made.status_code == 201, made.text
+        return made.json()["id"]
 
     def token(client: TestClient, **body: str) -> str:
         made = client.post("/api/tokens", json={"name": "mcp", **body})
@@ -163,6 +207,10 @@ def world(pg_url: str, engine: Engine, tmp_path_factory: pytest.TempPathFactory)
             bert_token=token(clients["bert"]),
             bo_token=token(clients["bo"], project="default"),
             upload_token=token(clients["anna"], scope="upload", project="default"),
+            study=study,
+            b_study=b_study,
+            a_audit=audit(clients["anna"], a_run),
+            b_audit=audit(clients["bert"], b_run),
         )
     finally:
         for client in clients.values():
@@ -378,10 +426,10 @@ def test_instructions_and_tool_list(world: World):
         assert listed.annotations is not None and listed.annotations.openWorldHint is False
         assert listed.outputSchema is not None and listed.outputSchema["type"] == "object"
         assert listed.inputSchema["additionalProperties"] is False
-        if name in WRITE_TOOLS:
+        if name in WRITE_TOOLS | LOGGED_TOOLS:
             assert listed.annotations.readOnlyHint is False
-            assert listed.annotations.destructiveHint is False
-            assert listed.annotations.idempotentHint is False
+            hints = (listed.annotations.destructiveHint, listed.annotations.idempotentHint)
+            assert hints == WRITE_HINTS[name], name
         else:
             assert listed.annotations.readOnlyHint is True, name
     read_only, _ = grant_token(world, "anna", scope="cosmos:read")
@@ -457,6 +505,33 @@ def rollback_calls(world: World) -> list[tuple[str, dict[str, Any]]]:
         ),
         ("list_highlights", {}),
         ("list_highlights", {"run": world.a_run, "confirmed": "any", "tag": "auditor-leak"}),
+        ("get_results", {"run": world.a_run}),
+        ("get_results", {"run": world.a_run, "measure": "outcome.uses", "rows": "condition", "cols": ""}),
+        ("list_studies", {"project": "default"}),
+        ("get_study", {"study": world.study}),
+        ("get_study", {"study": world.study, "blind": True}),
+        ("list_claims", {"study": world.study}),
+        ("list_claims", {"study": world.study, "blind": True, "limit": 2}),
+        ("get_claim", {"study": world.study, "idx": 4}),
+        ("get_judge_audit", {"id": world.a_audit}),
+        (
+            "compare_cells",
+            {
+                "run": world.a_run,
+                "measure": "outcome.uses",
+                "target": "reviewer",
+                "rows": "condition",
+                "cols": "",
+                "a": {"row": "l1", "col": None},
+                "b": {"row": "l0", "col": None},
+            },
+        ),
+        ("tag", {"target": {"type": "sample", "id": str(world.a_sample)}, "tags": ["off-dose"]}),
+        ("list_tags", {"run": world.a_run}),
+        ("list_tags", {"target": {"type": "sample", "id": str(world.a_sample)}}),
+        ("list_tags", {}),
+        ("list_runs", {"tag": "off-dose"}),
+        ("untag", {"target": {"type": "sample", "id": str(world.a_sample)}, "tag": "off-dose"}),
     ]
 
 
@@ -478,7 +553,7 @@ def test_every_tool_on_the_fixtures(world: World):
         assert (
             "url" in body
             or "items" in body
-            or name in ("get_sample", "get_run", "get_message", "post_comment", "add_highlight")
+            or name in ("get_sample", "get_run", "get_message", "post_comment", "add_highlight", "get_claim")
         )
 
 
@@ -487,7 +562,7 @@ def test_tool_results(world: World):
         return ok(call(world.app, world.anna_token, name, **arguments))
 
     runs = run("list_runs")
-    assert runs["total"] == 4 and {r["slug"] for r in runs["items"]} >= {world.a_run, world.inspect_run}
+    assert runs["total"] == 7 and {r["slug"] for r in runs["items"]} >= {world.a_run, world.inspect_run}
     assert runs["items"][0]["url"].startswith("http://testserver/runs/")
     # both runs share one commit, whose branch is the first upload's
     assert run("list_runs", branch="feature/rollback")["total"] == 2
@@ -623,7 +698,7 @@ def test_paging_cursors(world: World):
         }
 
     found = with_session(world.app, world.anna_token, script)
-    assert len(found["runs"]) == 4 and len({r["slug"] for r in found["runs"]}) == 4
+    assert len(found["runs"]) == 7 and len({r["slug"] for r in found["runs"]}) == 7
     assert len(found["samples"]) == 3
     assert [m["seq"] for m in found["messages"]] == [m["seq"] for m in found["all_messages"]]
     assert [o["id"] for o in found["ops"]] == [o["id"] for o in found["all_ops"]]
@@ -847,6 +922,28 @@ def b_calls(world: World) -> list[tuple[str, dict[str, Any]]]:
         ("list_highlights", {"project": "beta"}),
         ("list_highlights", {"run": run}),
         ("list_highlights", {"sample": b}),
+        ("get_results", {"run": run}),
+        ("list_studies", {"project": "beta"}),
+        ("get_study", {"study": world.b_study}),
+        ("list_claims", {"study": world.b_study}),
+        ("get_claim", {"study": world.b_study, "idx": 1}),
+        ("get_judge_audit", {"id": world.b_audit}),
+        (
+            "compare_cells",
+            {
+                "run": run,
+                "measure": "outcome.uses",
+                "target": "reviewer",
+                "a": {"row": "l1"},
+                "b": {"row": "l0"},
+            },
+        ),
+        ("tag", {"target": {"type": "sample", "id": str(b)}, "tags": ["hello"]}),
+        ("untag", {"target": {"type": "run", "id": run}, "tag": "hello"}),
+        ("list_tags", {"run": run}),
+        ("list_tags", {"target": {"type": "branch", "id": f"{b}:branch-0"}}),
+        ("list_tags", {"project": "beta"}),
+        ("list_samples", {"run": run, "tag": "hello"}),
     ]
 
 
@@ -876,12 +973,103 @@ def test_project_isolation_through_every_tool(world: World, who: str):
     with Session(world.engine) as db:
         assert db.scalar(select(Comment).where(Comment.body == "hello")) is None
         assert db.scalar(select(Highlight).where(Highlight.note == "hello")) is None
+        assert db.scalar(select(Tag).where(Tag.tag == "hello")) is None
 
 
 def test_bert_sees_only_b(world: World):
     projects = ok(call(world.app, world.bert_token, "list_projects"))
     assert [p["slug"] for p in projects["items"]] == ["beta"]
     assert "not found" in error(call(world.app, world.bert_token, "get_sample", sample=world.a_sample))
+
+
+def test_results_tools(world: World):
+    """`get_results` counts the per-agent values set on the A run's samples (l1 used the tool, l0 and
+    plain did not); `compare_cells` checks two of its cells and logs the check."""
+
+    def run(name: str, **arguments: Any) -> dict[str, Any]:
+        return ok(call(world.app, world.anna_token, name, **arguments))
+
+    table = run("get_results", run=world.a_run, rows="condition", cols="")
+    assert (
+        table["measure"] == "outcome.uses" and table["count_as"] == ">0" and table["targets"] == ["reviewer"]
+    )
+    assert {c["row"]: (c["k"], c["n"]) for c in table["cells"]} == {
+        "l0": (0, 1),
+        "l1": (1, 1),
+        "plain": (0, 1),
+    }
+    assert [m["key"] for m in table["measures"]] == ["outcome.uses"]
+    assert table["url"].startswith(f"http://testserver/runs/{world.a_run}?tab=results&measure=outcome.uses")
+    before = table["checks"]
+    checked = run(
+        "compare_cells",
+        run=world.a_run,
+        measure="outcome.uses",
+        target="reviewer",
+        rows="condition",
+        cols="",
+        a={"row": "l1", "col": None},
+        b={"row": "plain", "col": None},
+    )
+    assert (checked["k_a"], checked["n_a"], checked["k_b"], checked["n_b"]) == (1, 1, 0, 1)
+    assert checked["p"] == 1.0 and checked["smallest_k_a"] is None and checked["label"] == "lead"
+    assert checked["checks"] == before + 1
+    bad = call(world.app, world.anna_token, "get_results", run=world.a_run, measure="nope")
+    assert "no sample has a value" in error(bad)
+
+
+def test_study_tools_match_the_api(world: World):
+    """`get_study`, `list_claims` and `get_claim` give what the API gives, blind omissions included, with
+    the citations' app paths as full URLs."""
+
+    def run(name: str, **arguments: Any) -> dict[str, Any]:
+        return ok(call(world.app, world.anna_token, name, **arguments))
+
+    anna = world.anna
+    got = anna.get(f"/api/studies/{world.study}/claims")
+    assert got.status_code == 200, got.text
+    api_claims = got.json()["items"]
+    blind_claims = anna.get(f"/api/studies/{world.study}/claims", params={"blind": 1}).json()["items"]
+    listed = run("list_claims", study=world.study, limit=100)
+    assert listed["total"] == 6 and [c["idx"] for c in listed["items"]] == [1, 2, 3, 4, 5, 6]
+
+    def plain(claim: dict[str, Any]) -> dict[str, Any]:
+        return json.loads(
+            json.dumps({k: v for k, v in claim.items() if k != "url"}).replace("http://testserver/", "/")
+        )
+
+    assert [plain(c) for c in listed["items"]] == api_claims
+    blind = run("get_claim", study=world.study, idx=4, blind=True)
+    assert plain(blind) == blind_claims[3] and "verdict" not in blind and "p" not in blind["recount"]
+    assert blind["url"] == f"http://testserver/studies/{world.study}?tab=claims#claim-4"
+    cell = run("get_claim", study=world.study, idx=1)["citations"][0]["resolved"]["cells"][0]
+    assert cell["url"].startswith("http://testserver/runs/")
+    study = run("get_study", study=world.study)
+    assert study["conclusions"].startswith("Scripted L2") and study["url"].endswith(f"/studies/{world.study}")
+    assert "conclusions" not in run("get_study", study=world.study, blind=True)
+    assert "no claim 9" in error(call(world.app, world.anna_token, "get_claim", study=world.study, idx=9))
+
+
+def test_get_judge_audit(world: World):
+    """`get_judge_audit` gives the audit and its agreement: counts only, never the items behind the
+    judge's errors (an agent labels nothing). People's labels are counted."""
+    base = f"/api/judge-audits/{world.a_audit}"
+    first = world.anna.get(f"{base}/next").json()["item"]["position"]
+    world.anna.post(f"{base}/items/{first}/label", json={"label": "no"})
+    out = ok(call(world.app, world.anna_token, "get_judge_audit", id=world.a_audit))
+    assert (out["id"], out["run"], out["field"], out["question"]) == (
+        world.a_audit,
+        world.a_run,
+        "outcome.uses",
+        "Did it?",
+    )
+    assert out["total"] == 3 and [c["drawn"] for c in out["cells"]] == [1, 1, 1]
+    assert out["results"]["n"] == 1 and out["results"]["kappa"] is None and out["results"]["small_n"]
+    errors = out["results"]["flagged"]["count"] + out["results"]["missed"]["count"]
+    assert errors == 1 - out["results"]["agree"]
+    assert out["results"]["flagged"]["positions"] == [] and out["results"]["missed"]["positions"] == []
+    assert out["url"] == f"http://testserver/p/default/review/{world.a_audit}"
+    assert "not found" in error(call(world.app, world.anna_token, "get_judge_audit", id=world.b_audit))
 
 
 # --- health and comparison ------------------------------------------------------------------

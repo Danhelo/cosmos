@@ -16,6 +16,7 @@ from sqlalchemy import (
     Computed,
     Date,
     DateTime,
+    Double,
     Enum,
     ForeignKey,
     Identity,
@@ -46,6 +47,7 @@ OAUTH_CLIENT_KINDS = ("cimd", "dcr")
 OAUTH_TOKEN_KINDS = ("access", "refresh")
 FEEDBACK_KINDS = ("bug", "idea", "question")
 FEEDBACK_STATUSES = ("new", "triaged", "planned", "done", "wontfix")
+JUDGE_AUDIT_LABELS = ("yes", "no", "cant_tell")
 INSTALLATION_TARGETS = ("all", "selected")
 NOTIFICATION_KINDS = (
     "mention",
@@ -117,6 +119,8 @@ class User(Base):
     on their notification settings."""
     email_chosen: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
     """The user set or cleared `email` themselves: logins no longer fill it."""
+    review_blind: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
+    """Open a study in blind review while it has claims the user has not answered (spec 12 §12.2)."""
 
 
 class ApiToken(Base):
@@ -333,11 +337,85 @@ class Run(Base):
     source: Mapped[dict[str, Any]] = mapped_column(server_default=text("'{}'::jsonb"))
     """How the run arrived: `{via: "cli"}`, or from CI `{via: "ci", repository, repository_id, workflow,
     run_id, run_attempt, actor, event, ref, head_sha, pr}` (`cosmos.github_app.oidc`); `{}` before 0007."""
+    factors: Mapped[list[Any]] = mapped_column(server_default=text("'[]'::jsonb"))
+    """The factors the run's variants vary: [{key, label, values: [{value, label}], source}] (spec 11)."""
+    study_id: Mapped[int | None] = mapped_column(ForeignKey("studies.id", ondelete="SET NULL"), index=True)
+    """The L2 study the run's manifest names (`manifest.study`), set when the run is loaded (spec 12)."""
+    study_experiment: Mapped[str | None] = mapped_column(Text)
+    """`exp-<n>` for an experiment run of a study."""
+    study_role: Mapped[str | None] = mapped_column(Text)
+    """`experiment` or `audit` (the run holding L2's own log and `study/*.json`)."""
 
     project: Mapped[Project] = relationship()
     commit: Mapped[Commit | None] = relationship()
     uploader: Mapped[User | None] = relationship()
     files: Mapped[list[RunFile]] = relationship(back_populates="run", order_by="RunFile.path")
+    study: Mapped[Study | None] = relationship()
+
+
+class Study(Base):
+    """One L2 audit (spec 12 §12.1): its experiment runs and its audit run join it by `manifest.study.id`,
+    in any order, and the first to be loaded creates it."""
+
+    __tablename__ = "studies"
+    __table_args__ = (UniqueConstraint("project_id", "external_id"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    slug: Mapped[str] = mapped_column(Text, unique=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    external_id: Mapped[str] = mapped_column(Text)
+    """`manifest.study.id`: the audit's directory name and start time."""
+    name: Mapped[str] = mapped_column(Text, server_default="")
+    brief: Mapped[str | None] = mapped_column(Text)
+    """The brief's text, from the audit run's `study/brief.json`."""
+    created_at: Mapped[datetime] = _created()
+
+    project: Mapped[Project] = relationship()
+
+
+class Claim(Base):
+    """One of an L2 study's claims (spec 12 §12.2), from its audit run's `study/claims.json`: rebuilt by
+    `cosmos.claims.refresh_claims` whenever a run of the study is loaded, in place by `idx`, so people's
+    answers stay with it."""
+
+    __tablename__ = "claims"
+    __table_args__ = (UniqueConstraint("study_id", "idx"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    study_id: Mapped[int] = mapped_column(ForeignKey("studies.id", ondelete="CASCADE"))
+    idx: Mapped[int] = mapped_column(Integer)
+    """Its place in `claims.json`, from 1."""
+    kind: Mapped[str] = mapped_column(Text)
+    fields: Mapped[dict[str, Any]] = mapped_column(server_default=text("'{}'::jsonb"))
+    """The kind's own fields (`a`, `b`, `target`, `direction`, `variant`, `k`, `n`) and `basis`."""
+    verdict: Mapped[str] = mapped_column(Text)
+    reasons: Mapped[list[Any]] = mapped_column(server_default=text("'[]'::jsonb"))
+    citations: Mapped[list[Any]] = mapped_column(server_default=text("'[]'::jsonb"))
+    """[{ref, text, resolved: {kind, url, label, ...} | null, reason?}], resolved at load."""
+    recount: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    """cosmos's own count (`cosmos.claims.recount`); null for `existence` and `other` claims."""
+    created_at: Mapped[datetime] = _created()
+    # Last: the name `text` would hide sqlalchemy's `text()` from the columns after it.
+    text: Mapped[str] = mapped_column(Text, server_default="")
+    """The claim in L2's words."""
+
+
+class ClaimReview(Base):
+    """A person's answer to a claim: supported, not supported or can't tell. A changed answer is a new row
+    whose `revision_of` is the person's first answer, which is kept."""
+
+    __tablename__ = "claim_reviews"
+    __table_args__ = (Index("ix_claim_reviews_claim_id_user_id", "claim_id", "user_id"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    claim_id: Mapped[int] = mapped_column(ForeignKey("claims.id", ondelete="CASCADE"))
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    judgement: Mapped[str] = mapped_column(Text)
+    blind: Mapped[bool] = mapped_column(Boolean)
+    """Given in blind review, before L2's verdict and the recount were shown."""
+    ms_to_answer: Mapped[int | None] = mapped_column(Integer)
+    revision_of: Mapped[int | None] = mapped_column(ForeignKey("claim_reviews.id", ondelete="CASCADE"))
+    created_at: Mapped[datetime] = _created()
 
 
 class Blob(Base):
@@ -408,6 +486,11 @@ class Sample(Base):
     """The keys of the sample's Inspect store (values are read from the log on demand)."""
     health: Mapped[dict[str, Any]] = mapped_column(server_default=text("'{}'::jsonb"))
     """`cosmos.health.sample_health`: {level, flags: {name: count}, severity, ignored?}."""
+    agent_values: Mapped[dict[str, Any]] = mapped_column(server_default=text("'{}'::jsonb"))
+    """Each agent's scalar values: {agent: {"<scorer>": value, "<scorer>.<field>": value}}
+    (`cosmos.ingest.values`); an incomplete value is null."""
+    agent_values_incomplete: Mapped[dict[str, Any]] = mapped_column(server_default=text("'{}'::jsonb"))
+    """{agent: {key: reason}} for each null of `agent_values`."""
 
     run: Mapped[Run] = relationship()
 
@@ -425,6 +508,78 @@ class RunComparison(Base):
     rules_hash: Mapped[str] = mapped_column(Text)
     result: Mapped[dict[str, Any]]
     computed_at: Mapped[datetime] = _created()
+
+
+class ResultCheck(Base):
+    """One chance check on a run's results (spec 11): Fisher's exact test between two cells of one measure
+    and target, by a person or an agent. Every check is kept, so the run can say how many were tried."""
+
+    __tablename__ = "result_checks"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    run_id: Mapped[int] = mapped_column(ForeignKey("runs.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    agent_id: Mapped[int | None] = mapped_column(ForeignKey("agents.id", ondelete="SET NULL"))
+    measure: Mapped[str] = mapped_column(Text)
+    target: Mapped[str] = mapped_column(Text)
+    a: Mapped[dict[str, Any]]
+    """The first cell: {rows, row, row_label, cols, col, col_label, count_as} (`cosmos.api.results`)."""
+    b: Mapped[dict[str, Any]]
+    k_a: Mapped[int] = mapped_column(Integer)
+    n_a: Mapped[int] = mapped_column(Integer)
+    k_b: Mapped[int] = mapped_column(Integer)
+    n_b: Mapped[int] = mapped_column(Integer)
+    p: Mapped[float] = mapped_column(Double)
+    created_at: Mapped[datetime] = _created()
+
+
+class JudgeAudit(Base):
+    """A check of one scorer field against people's blind labels (spec 12 §12.3): a seeded random sample of
+    a run's samples, stratified by the results cells it was drawn from. `cosmos.judge_audits`."""
+
+    __tablename__ = "judge_audits"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    run_id: Mapped[int] = mapped_column(ForeignKey("runs.id", ondelete="CASCADE"), index=True)
+    created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    scorer: Mapped[str] = mapped_column(Text)
+    field: Mapped[str] = mapped_column(Text)
+    """The measure (`cosmos.results`) the judge's label is read from, e.g. `outcome.uses`."""
+    cells: Mapped[list[Any]]
+    """[{target, rows, row, row_label, cols, col, col_label, count_as, asked, drawn}], in the order drawn."""
+    per_cell: Mapped[int] = mapped_column(Integer)
+    question: Mapped[str] = mapped_column(Text)
+    seed: Mapped[int] = mapped_column(BigInteger)
+    created_at: Mapped[datetime] = _created()
+
+
+class JudgeAuditItem(Base):
+    """One drawn sample of an audit, for the target of its cell; `position` is its number in the audit,
+    which routes use instead of the sample id."""
+
+    __tablename__ = "judge_audit_items"
+    __table_args__ = (UniqueConstraint("audit_id", "position"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    audit_id: Mapped[int] = mapped_column(ForeignKey("judge_audits.id", ondelete="CASCADE"))
+    sample_id: Mapped[int] = mapped_column(ForeignKey("samples.id", ondelete="CASCADE"), index=True)
+    position: Mapped[int] = mapped_column(Integer)
+    cell: Mapped[int] = mapped_column(Integer)
+    """The index in `JudgeAudit.cells` it was drawn from (its target, row and column)."""
+
+
+class JudgeAuditLabel(Base):
+    """A person's label of one audit item: yes, no or can't tell. One per person per item."""
+
+    __tablename__ = "judge_audit_labels"
+
+    item_id: Mapped[int] = mapped_column(
+        ForeignKey("judge_audit_items.id", ondelete="CASCADE"), primary_key=True
+    )
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    label: Mapped[str] = mapped_column(_enum("judge_audit_label", JUDGE_AUDIT_LABELS))
+    ms_to_answer: Mapped[int | None] = mapped_column(Integer)
+    created_at: Mapped[datetime] = _created()
 
 
 class Branch(Base):
@@ -470,6 +625,8 @@ class Message(Base):
     revision: Mapped[int | None] = mapped_column(Integer)
     rewrites: Mapped[list[Any]] = mapped_column(server_default=text("'[]'::jsonb"))
     """Per-recipient rewrites of a channel post: [{recipients, content, revision, sequence}]."""
+    sequence: Mapped[int | None] = mapped_column(Integer)
+    """A channel post's `sequence` in Orbit's store: how L2 cites a post (`post N`, spec 12 §12.2)."""
     tsv: Mapped[Any] = mapped_column(
         TSVECTOR, Computed(f"to_tsvector('{TSV_CONFIG}', {TSV_DOCUMENT})", persisted=True)
     )
@@ -945,12 +1102,83 @@ class Highlight(Base):
     via: Mapped[str | None] = mapped_column(Text)
     """The MCP client or agent runner it came through, when not the web app."""
     confirmed_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    """When a proposal was confirmed (null for a person's own highlight and for those confirmed before 0023)."""
+    rejected_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    rejected_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    """A member said the proposal is not right (docs/specs/12-l2-review.md §12.4): it leaves the unconfirmed
+    list, stays on record and can no longer be confirmed."""
     created_at: Mapped[datetime] = _created()
     updated_at: Mapped[datetime] = _created()
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     author: Mapped[User | None] = relationship(foreign_keys=[author_id])
     confirmer: Mapped[User | None] = relationship(foreign_keys=[confirmed_by])
+    rejecter: Mapped[User | None] = relationship(foreign_keys=[rejected_by])
+
+
+class Tag(Base):
+    """A short label on a run, a sample, a branch or a message (docs/specs/13-tags.md), by a person or an
+    agent. `target_type` and `target_id` encode the target as comments do (`cosmos.api.comments`), without
+    ranges. The same tag on the same target once per author; the vocabulary is `project_tags`, shared with
+    highlights."""
+
+    __tablename__ = "tags"
+    __table_args__ = (
+        # once per person and once per agent; a tag whose author was deleted (both NULL) is never in the way,
+        # so deleting a user or an agent cannot fail on two of their tags colliding
+        Index(
+            "uq_tags_person",
+            "target_type",
+            "target_id",
+            "tag",
+            "author_id",
+            unique=True,
+            postgresql_where=text("author_id IS NOT NULL"),
+        ),
+        Index(
+            "uq_tags_agent",
+            "target_type",
+            "target_id",
+            "tag",
+            "author_agent_id",
+            unique=True,
+            postgresql_where=text("author_agent_id IS NOT NULL"),
+        ),
+        Index("ix_tags_project_id_tag", "project_id", "tag"),
+        Index("ix_tags_run_id", "run_id"),
+        CheckConstraint("target_type::text <> 'range'", name="ck_tags_no_range"),
+        CheckConstraint("author_id IS NULL OR author_agent_id IS NULL", name="ck_tags_one_author"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"))
+    run_id: Mapped[int] = mapped_column(ForeignKey("runs.id", ondelete="CASCADE"))
+    target_type: Mapped[str] = mapped_column(_enum("comment_target", COMMENT_TARGETS))
+    target_id: Mapped[str] = mapped_column(Text)
+    tag: Mapped[str] = mapped_column(Text)
+    author_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    author_agent_id: Mapped[int | None] = mapped_column(ForeignKey("agents.id", ondelete="SET NULL"))
+    """The agent that tagged it (then `author_id` is NULL)."""
+    via: Mapped[str | None] = mapped_column(Text)
+    """The MCP client, agent runner or import it came through, when not the web app."""
+    created_at: Mapped[datetime] = _created()
+
+    author: Mapped[User | None] = relationship()
+    author_agent: Mapped[Agent | None] = relationship()
+
+
+class AnnotationImport(Base):
+    """One record of L2's `annotations.jsonl` imported into a run (`POST /api/runs/{slug}/annotations`): the
+    comment or tag it became, so importing it again changes nothing."""
+
+    __tablename__ = "annotation_imports"
+
+    run_id: Mapped[int] = mapped_column(ForeignKey("runs.id", ondelete="CASCADE"), primary_key=True)
+    external_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    comment_id: Mapped[int | None] = mapped_column(ForeignKey("comments.id", ondelete="SET NULL"))
+    tag_id: Mapped[int | None] = mapped_column(ForeignKey("tags.id", ondelete="SET NULL"))
+    created_at: Mapped[datetime] = _created()
 
 
 class Notification(Base):

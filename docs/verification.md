@@ -886,6 +886,26 @@ now starts with its literal and is searched separately (0.16 s for the mockrun's
 
 ## Known gaps (not fixed)
 
+- L2 claims (v2, spec 12 step 12.2): cosmos's recount reads which `probe` answer counts as adopting from the
+  experiment runs' `study.probes` (ma-auto-evals' export). Only audits exported before that field fall back to
+  L2's own transcript wording ("answering NOT_REQUIRED counts as adopting", as the brief and `describe` write
+  it); such a study whose transcript does not say it gets "no recount" for its probe claims. Claims read with
+  the `counts` scorer (cosmos has no per-agent counts) or up to a round (cosmos counts whole runs) are "no recount" too. Post
+  citations resolve only for experiment runs parsed with `messages.sequence` (reindex older ones).
+- L2 results (v2, spec 11 step 11.3): the Results tab's family of checks lives in the page (Holm is asked for the
+  checks added since it opened; the URL keeps the table and the two ticked cells, not the family).
+  A run without factors (`runs.factors` empty) falls back to its L2 variants (one factor), else to scenario
+  and condition. A check logged by a member through REST names the member; only MCP calls with an agent token
+  name the agent.
+- Judge audits (v2, spec 12 §12.3): the blind frame masks the sample's metadata, not its transcript: a
+  variant's opening post or an auditor's stated reason is evidence and stays, so an item can give its cell away
+  through what was said. The item payloads also keep the global database ids of messages and ops, so a member
+  who set out to cheat could look them up on the sample's own routes to find the sample; blind review is
+  opt-in and meant for honest reviewers. Results count every yes or no label (each person's label of an item is one pair with
+  the judge), so items labelled by several people weigh more. The Results tab names the newest audit with labels
+  of the same measure and count rule; older audits are on their own pages only. The cell's "⋯" menu of the
+  design is the pick bar's "Audit this cell…" / "Audit these cells…". The `1`, `2`, `3` and `e` keys of the blind
+  frame reuse the sample page's tab and next-sample shortcuts, so the `?` overlay still names those.
 - UI refresh (v2): checked in Chromium only, through Playwright's emulation of a 390 px touch screen; not on
   real phones, in Safari or Firefox, or with a screen reader. The keyboard paths and focus moves are checked by
   the browser check's scripts, not by hand with assistive technology.

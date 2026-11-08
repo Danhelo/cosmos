@@ -22,7 +22,7 @@ from inspect_ai.log import EvalLog, EvalSample
 
 from cosmos.ingest.adapters.orbit_schedule import schedule_timeline
 from cosmos.ingest.context import SampleContext, chat_messages, single_branch
-from cosmos.ingest.output import ParsedMessage, ParsedSample, as_dict, as_int
+from cosmos.ingest.output import ParsedMessage, ParsedSample, as_dict, as_int, opt_int
 
 COMMUNICATION_SOURCE = "orbit.communication"
 MESSAGES_KEY = "CommunicationState:messages"
@@ -142,6 +142,7 @@ def post_message(
         source_id=post.get("id"),
         revision=revision,
         rewrites=rewrites,
+        sequence=opt_int(post.get("sequence")),
     )
 
 

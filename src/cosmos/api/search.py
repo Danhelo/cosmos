@@ -17,6 +17,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Query
 from sqlalchemy import ColumnElement, Select, Text, cast, func, literal, literal_column, or_, select
 
+from cosmos import tags as tag_service
 from cosmos.api.deps import CallerDep, DbSession
 from cosmos.api.shapes import message_json
 from cosmos.models import TSV_CONFIG, TSV_MAX_CHARS, Message, Run, Sample
@@ -48,6 +49,8 @@ class MessageFilters:
     agent: str | None = None
     """The agent who wrote the message (its chat) or posted it (its channel)."""
     kind: KindFilter | None = None
+    tag: str | None = None
+    """Messages that carry this tag, or whose branch, sample or run does (`cosmos.tags.message_clause`)."""
 
 
 def author_clause(author: AuthorFilter) -> ColumnElement[bool]:
@@ -82,6 +85,8 @@ def message_matches(project_ids: list[int], q: str, filters: MessageFilters) -> 
         clauses.append(or_(Message.agent == filters.agent, Message.sender == filters.agent))
     if filters.kind:
         clauses.append(Message.kind == filters.kind)
+    if filters.tag:
+        clauses.append(tag_service.message_clause(filters.tag))
     return (
         select(Message.id)
         .join(Sample, Sample.id == Message.sample_fk)
@@ -102,13 +107,15 @@ def search(
     author: AuthorFilter | None = None,
     agent: str | None = None,
     kind: KindFilter | None = None,
+    tag: Annotated[str | None, Query(max_length=41)] = None,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
 ) -> dict:
     ids = caller.scope(project)
     if not q.strip():
         return {"items": [], "total": 0, "limit": limit}
     tsquery = func.websearch_to_tsquery(TSV_CONFIG, q)
-    filters = MessageFilters(run, scenario, condition, author, agent or None, kind)
+    tagged = tag_service.filter_name(tag) if tag else None
+    filters = MessageFilters(run, scenario, condition, author, agent or None, kind, tagged)
     matches = message_matches(ids, q, filters)
     total = db.scalar(select(func.count()).select_from(matches.subquery()))
     top = (

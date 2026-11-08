@@ -489,6 +489,12 @@
   min-width: 0;
   max-width: 360px;
 }
+/* a select keeps the row on one line at 1280: a long value (an L2 scenario) ends in an ellipsis, and the
+   select's title (the kit's Select sets it) holds the whole text */
+.filter-bar-row select {
+  max-width: calc(var(--s-48) * 4);
+  text-overflow: ellipsis;
+}
 .filter-bar-query > input,
 .filter-bar-query input[type="search"] {
   width: 100%;

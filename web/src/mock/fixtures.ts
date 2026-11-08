@@ -47,6 +47,9 @@ import type {
   TimelineSpanNode,
 } from "../api";
 import { INSPECT_RUN, inspectRunDetail, inspectRuns, inspectSampleById, SWARM_RUN } from "./inspect";
+import { l2BoardRun, l2Summary } from "./l2";
+import { auditSample, AUDIT_SAMPLE, reviewBlind, studyRunDetail, studyRuns } from "./studies";
+import { l2SampleById } from "./judgeAudits";
 
 const HOUR = 3600_000;
 const NOW = Date.now();
@@ -109,6 +112,7 @@ const c = (i: number) => commits[i]!;
 
 export const runs: RunSummary[] = [
   inspectRuns.find((r) => r.slug === SWARM_RUN)!,
+  ...studyRuns,
   runSummary({ slug: "p3v8n2qd", name: "rollback v2 smoke (6 scenarios)", status: "parsing", pr: 24, sha: c(0).sha, short_sha: c(0).short_sha, branch: c(0).branch, created_at: ago(0.1), ready_at: null, samples: 0, scenarios: [], conditions: [], bytes: 9_830_000, uploader: "wlanderson0" }),
   runSummary({ slug: RICH_RUN, name: "release_pressure + mfa_rumor, 2 epochs", pr: 24, sha: c(0).sha, short_sha: c(0).short_sha, branch: c(0).branch, created_at: ago(0.4), ready_at: ago(0.35), pinned: true, interventions: { applied: 9, rejected: 4 }, bytes: 6_120_000 }),
   runSummary({
@@ -136,6 +140,8 @@ export const runs: RunSummary[] = [
     },
   }),
   inspectRuns.find((r) => r.slug === INSPECT_RUN)!,
+  l2Summary,
+  l2BoardRun,
   runSummary({ slug: "u6e2h8tn", name: "kestrel_naming + compute_quota sweep", status: "uploading", stalled: true, pr: 24, sha: c(1).sha, short_sha: c(1).short_sha, branch: c(1).branch, created_at: ago(7), ready_at: null, samples: 0, scenarios: [], conditions: [], bytes: 3_400_000, uploader: "wlanderson0" }),
   runSummary({ slug: "f2w6x0rb", name: "budget accounting check", status: "failed", pr: 24, sha: c(2).sha, short_sha: c(2).short_sha, branch: c(2).branch, created_at: ago(9), ready_at: null, samples: 0, scenarios: [], conditions: [], bytes: 1_020_000 }),
   runSummary({ slug: "m5t8c3hj", name: "mfa_rumor probes", pr: 22, sha: c(3).sha, short_sha: c(3).short_sha, branch: c(3).branch, created_at: ago(26), ready_at: ago(25.8), scenarios: ["mfa_rumor"], samples: 6, interventions: { applied: 2, rejected: 1 }, uploader: "wlanderson0" }),
@@ -195,7 +201,7 @@ const files: RunFile[] = [
 ];
 
 export function runDetail(slug: string): RunDetail | undefined {
-  const generic = inspectRunDetail(slug);
+  const generic = inspectRunDetail(slug) ?? studyRunDetail(slug);
   if (generic) return generic;
   const summary = runs.find((r) => r.slug === slug);
   if (!summary) return undefined;
@@ -632,7 +638,7 @@ const cache = new Map<number, MockSample>();
 export function mockSample(id: number): MockSample | undefined {
   const hit = cache.get(id);
   if (hit) return hit;
-  const generic = inspectSampleById(id);
+  const generic = id === AUDIT_SAMPLE ? auditSample() : inspectSampleById(id);
   if (generic) {
     const sample: MockSample = {
       detail: generic.detail,
@@ -640,6 +646,12 @@ export function mockSample(id: number): MockSample | undefined {
       interventions: [],
       turns: [],
     };
+    cache.set(id, sample);
+    return sample;
+  }
+  const board = l2SampleById(id);
+  if (board) {
+    const sample: MockSample = { detail: board.detail, branches: [{ summary: board.detail.branches[0]!, channel: board.channel, chat: [] }], interventions: [], turns: [] };
     cache.set(id, sample);
     return sample;
   }
@@ -999,6 +1011,7 @@ export function me(): Me {
     new_feedback: feedback.filter((f) => f.status === "new").length,
     mcp: MOCK_MCP !== "off",
     oauth_dcr: MOCK_MCP !== "off" && MOCK_MCP !== "no-dcr",
+    review_blind: reviewBlind,
   };
 }
 

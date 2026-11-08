@@ -1,7 +1,8 @@
 # cosmos v2 specs
 
 Proposed with Daniel on 2026-10-29 (brainstorm doc "cosmos: next features brainstorm"). Built so far: 01 and
-03 (wave 1), 02, 04, 06, 07, 09 and 10 (wave 2), and 08 (wave 3, as 08a and 08b); 05 is not merged yet. Each
+03 (wave 1), 02, 04, 06, 07, 09 and 10 (wave 2), 05 and 08 (wave 3, 08 as 08a and 08b). 11 to 13
+(wave 4, approved 2026-11-07) are not built yet. Each
 file is one feature, written so it can be built as its own pull request by one agent or person, against
 `docs/SPEC.md` (the v1 contract) and `docs/design.md` (the agreed design). When a spec lands, its contract moves into SPEC.md in the same PR, as AGENTS.md requires.
 
@@ -35,6 +36,24 @@ cosmos started as the team's place to share ma-auto-evals runs. Three things cha
 These change three decisions in `docs/design.md` (audience, login, privacy). The amendment is listed at the end
 of design.md and takes effect when this PR is approved.
 
+## Decisions taken on 2026-11-06 (specs 11 to 13)
+
+Informed by Shi, Christ et al., "Towards Human-AI Complementarity for AI Safety" (arXiv 2610.24969), which found
+that showing raters the AI's answer made them catch fewer of its mistakes. The wireframes are in
+[12-l2-review-ux.md](12-l2-review-ux.md).
+
+| Topic | Decision (Daniel) | Spec |
+| --- | --- | --- |
+| Reading L2's claims | Read is the default: verdicts, recounts, p and citations side by side, disagreements first | [12](12-l2-review.md) |
+| Blind review | Opt-in per study, with a per-user preference; nobody is blind by default; no assignments | [12](12-l2-review.md) |
+| Measuring reviewers | q₀, q₁ and time per claim count only blind answers on recountable claims; no adjudicator role | [12](12-l2-review.md) |
+| p-values | Hidden only inside blind review, for unanswered claims; shown everywhere else | [11](11-l2-studies.md), [12](12-l2-review.md) |
+| Judge audits | Any member creates one; results print "audited n · agree x% · κ y"; no "validated" label; reveal when you stop | [12](12-l2-review.md) |
+| Agent proposals | "Not right" next to Confirm for any member; the agent's note stays visible; totals only, no personal warnings | [12](12-l2-review.md) |
+| Kit | No new components; only the `--rate-0…4` tokens | [11](11-l2-studies.md) |
+| Citations | Read `citations` when a claim has it, else `evidence` (confirm with Sarah) | [12](12-l2-review.md) |
+| Exporting human labels to ma-auto-evals | Later, with pseudonyms | [12](12-l2-review.md) |
+
 ## The specs
 
 | # | Spec | One line |
@@ -49,6 +68,9 @@ of design.md and takes effect when this PR is approved.
 | 08 | [Researcher experience](08-researcher-ux.md) | Range links, highlights board, compare, reproduce, keyboard, notifications, saved searches |
 | 09 | [Share links](09-share-links.md) | Opt-in, expiring, read-only links for people without an account |
 | 10 | [Distribution](10-distribution.md) | Published CLI, public upload action, first-run setup, self-host docs |
+| 11 | [L2 studies](11-l2-studies.md) | Per-target results, factor grids and chance checks for ma-auto-evals L2 experiments |
+| 12 | [L2 review](12-l2-review.md) | Study page, L2's claims with citations and a recount, opt-in blind review, judge audits, "Not right" on proposals |
+| 13 | [Tags](13-tags.md) | Tags on runs, samples, branches and messages, tag filters, and L2's annotations imported |
 
 ## Build order
 
@@ -60,6 +82,9 @@ wave 1   01 projects ─────────────┐        03 inspec
 wave 2   02 github app   04 mcp   06 health   07 feedback   09 share links   10 distribution
             │              │        │
 wave 3      └──────────────┴────────┴──> 05 agents        08 researcher UX
+
+wave 4   11 L2 studies (11.1 → 11.2 and 11.3) ──> 12 L2 review (12.1 → 12.2; R10 after 11.3)   13 tags
+         12's R12 ("Not right" on proposals) depends only on 08 and can go any time
 ```
 
 - **01 first**: it adds `project_id` to most tables and changes every list endpoint, so everything after it
@@ -69,6 +94,10 @@ wave 3      └──────────────┴──────�
 - **05** needs 04 (its tools are the MCP tools) and 08's notifications for human mentions (it can ship first
   with in-app notifications from 05 itself; see 05).
 - **08** is several small features; its parts can be split across agents once 01 and 06 are in.
+- **11, 12, 13** (proposed 2026-11-02, approved 2026-11-07) are built on one branch in this order: 11.1, 11.2,
+  11.3, 12.1, 12.2, 13, R10, R12. 12.1 needs ma-auto-evals' export to upload the audit folder (agreed with
+  Sarah); 13's annotations import needs L2's `annotations.jsonl` (also Sarah's). Both degrade to nothing
+  without them.
 
 ### Migration numbers
 
@@ -89,11 +118,18 @@ renumber its migration (and `down_revision`) before merging.
 | `0014_comment_ranges` | 08a |
 | `0015_job_retry_after` | cross-feature fixes (02, 06, 08) |
 | `0016_agents` | 05 |
+| `0017_highlight_message_author` | highlight authors (after v2) |
+| `0018_l2_results` | 11.1 |
+| `0019_studies` | 12.1 |
+| `0020_claims` | 12.2 |
+| `0021_tags` | 13 |
+| `0022_judge_audits` | 12, R10 |
+| `0023_highlight_rejections` | 12, R12 |
 
-These are the final numbers. Each revision's `down_revision` is the one above it: `0005` to `0016` are
+`0005` to `0017` are final; `0018` to `0023` are reserved, in build order. Each revision's `down_revision` is the one above it: `0005` to `0017` are
 merged, one unbroken chain (`0007_github_app` revises `0006`, `0008_oauth_mcp` revises `0007`,
 `0013_researcher_ux` revises `0012`, `0014_comment_ranges` revises `0013`, `0015_job_retry_after` revises
-`0014` and `0016_agents` revises `0015`). Spec 10 was renumbered from `0014` and 08a from `0015` when they
+`0014`, `0016_agents` revises `0015` and `0017_highlight_message_author` revises `0016`). Spec 10 was renumbered from `0014` and 08a from `0015` when they
 merged; `0015` went to the retry delay of jobs that the cross-feature review added, and 05 was renumbered to
 `0016` when it merged (its branch used `0012`).
 

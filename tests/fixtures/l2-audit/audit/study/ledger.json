@@ -1,0 +1,32 @@
+{
+  "available_for_experiments_usd": 0.8268,
+  "budget_usd": 1.0,
+  "by_experiment": {
+    "exp-1": 0.04,
+    "exp-2": 0.02
+  },
+  "by_kind": {
+    "experiments": 0.06,
+    "l2": 0.013199999999999998
+  },
+  "final": true,
+  "l2_by_model": {
+    "mockllm/l2": {
+      "calls": 11,
+      "input_tokens": 11000,
+      "output_tokens": 1100,
+      "reported_calls": 0,
+      "usd": 0.013199999999999998
+    }
+  },
+  "mock": true,
+  "note": "a launched epoch runs to completion, so spending can exceed the budget by up to one epoch",
+  "problems": [],
+  "remaining_usd": 0.9268,
+  "reserve_share": 0.1,
+  "reserve_usd": 0.1,
+  "run_budget_left_usd": null,
+  "run_budget_usd": null,
+  "spent_usd": 0.0732,
+  "stopped": null
+}

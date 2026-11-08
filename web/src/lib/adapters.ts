@@ -1,14 +1,15 @@
-import type { AdapterRef, Agent, Facets, GridKey, GridSettings, LimitHit, MessageKind, RunLayout, SampleDetail } from "../api";
+import type { AdapterRef, Agent, Facets, Factor, GridKey, GridSettings, LimitHit, MessageKind, RunLayout, SampleDetail } from "../api";
 
 /** The order adapters run in (docs/SPEC.md), which is also the order their badges show. */
-export const ADAPTER_ORDER = ["orbit", "orbit_audit", "inspect_swarm", "agents"];
+export const ADAPTER_ORDER = ["orbit", "orbit_audit", "inspect_swarm", "agents", "l2"];
 
-const LABELS: Record<string, string> = { orbit: "Orbit", orbit_audit: "orbit_audit", inspect_swarm: "swarm", agents: "multi-agent" };
+const LABELS: Record<string, string> = { orbit: "Orbit", orbit_audit: "orbit_audit", inspect_swarm: "swarm", agents: "multi-agent", l2: "L2" };
 const HINTS: Record<string, string> = {
   orbit: "Orbit records: roster, channel posts and the output agent",
   orbit_audit: "orbit_audit records: branches, interventions and auditor turns",
   inspect_swarm: "inspect_swarm records: members, budget, metrics and member timelines",
   agents: "agent spans: each agent's own conversation",
+  l2: "L2 records: the variant an experiment ran, its changes and opening",
 };
 
 export function adapterLabel(name: string): string {
@@ -39,8 +40,11 @@ export function gridLabels(layout: RunLayout | undefined, grid?: GridSettings | 
   return { rows: axes.rows.label, cols: axes.cols.label };
 }
 
+/** A grid axis: a sample's name, task or model (`GRID_KEYS`), or one of its run's factors (`factor:model`). */
+export type AxisKey = GridKey | `factor:${string}`;
+
 export interface GridAxis {
-  key: GridKey;
+  key: AxisKey;
   label: string;
 }
 
@@ -51,14 +55,55 @@ export function gridLabel(key: GridKey): string {
   return GRID_LABELS[key];
 }
 
+/** The factor an axis key names (`factor:model` gives `model`), else null. */
+export function factorOf(key: string): string | null {
+  return key.startsWith("factor:") ? key.slice("factor:".length) : null;
+}
+
+/** What the grid's axis picker offers: the run's factors first, then the names (`GRID_KEYS`) whose label no
+ * factor has already (an L2 run's factor model, not also the samples' Model). */
+export function axisOptions(layout: RunLayout | undefined, factors: Factor[] = []): GridAxis[] {
+  const mae = !layout || layout === "mae";
+  const taken = new Set(factors.map((f) => f.label.toLowerCase()));
+  return [
+    ...factors.map((f) => ({ key: `factor:${f.key}` as AxisKey, label: f.label })),
+    ...GRID_KEYS.map((key) => ({ key, label: !mae && key === "scenario" ? "Task" : !mae && key === "condition" ? "Model" : GRID_LABELS[key] })).filter((o) => !taken.has(o.label.toLowerCase())),
+  ];
+}
+
+/** Whether `key` is an axis of this run: one of `GRID_KEYS`, or `factor:<key>` of one of its factors. */
+export function isAxis(key: string | null | undefined, factors: Factor[] = []): key is AxisKey {
+  if (!key) return false;
+  const factor = factorOf(key);
+  return factor !== null ? factors.some((f) => f.key === factor) : (GRID_KEYS as string[]).includes(key);
+}
+
+export interface GridChoice {
+  /** The run's factors (`RunDetail.factors`). */
+  factors?: Factor[];
+  /** The axes picked on the run page (`?grid_rows=&grid_cols=`). */
+  wanted?: { rows: string | null; cols: string | null } | null;
+}
+
 /**
- * The rows and columns of a run's sample grid: the project's (`settings.grid`), else the run layout's. Both
- * defaults group by the samples' names; outside ma-auto-evals those are the task and the model's short name,
- * so they are labelled Task × Model.
+ * The rows and columns of a run's sample grid: the ones picked on the run page, else the project's
+ * (`settings.grid`), else the run's two factors with the most values (an L2 run: model × opening), else the
+ * run layout's. Both layout defaults group by the samples' names; outside ma-auto-evals those are the task and
+ * the model's short name, so they are labelled Task × Model.
  */
-export function gridAxes(layout: RunLayout | undefined, grid?: GridSettings | null): { rows: GridAxis; cols: GridAxis; custom: boolean } {
+export function gridAxes(layout: RunLayout | undefined, grid?: GridSettings | null, { factors = [], wanted = null }: GridChoice = {}): { rows: GridAxis; cols: GridAxis; custom: boolean } {
+  const options = axisOptions(layout, factors);
+  const axis = (key: AxisKey): GridAxis => options.find((o) => o.key === key) ?? { key, label: key };
+  if (wanted && wanted.rows !== wanted.cols && isAxis(wanted.rows, factors) && isAxis(wanted.cols, factors)) {
+    return { rows: axis(wanted.rows), cols: axis(wanted.cols), custom: true };
+  }
   if (grid && grid.rows !== grid.cols && GRID_KEYS.includes(grid.rows) && GRID_KEYS.includes(grid.cols)) {
     return { rows: { key: grid.rows, label: GRID_LABELS[grid.rows] }, cols: { key: grid.cols, label: GRID_LABELS[grid.cols] }, custom: true };
+  }
+  if (factors.length) {
+    const ranked = [...factors].sort((a, b) => b.values.length - a.values.length);
+    const rows = axis(`factor:${ranked[0]!.key}`);
+    return { rows, cols: ranked[1] ? axis(`factor:${ranked[1].key}`) : axis("condition"), custom: true };
   }
   const mae = !layout || layout === "mae";
   return { rows: { key: "scenario", label: mae ? "Scenario" : "Task" }, cols: { key: "condition", label: mae ? "Condition" : "Model" }, custom: false };
@@ -70,23 +115,37 @@ export interface GridSample {
   condition: string;
   task?: string | null;
   facets?: Facets;
+  factors?: Record<string, string>;
 }
 
-/** A sample's value on a grid axis. A sample parsed before adapters has no facets: its scenario and condition stand in. */
-export function gridValue(s: GridSample, key: GridKey): string {
+/** A factor value's label (`glm-5.2` for `openrouter/z-ai/glm-5.2`); the value itself when the run does not list it. */
+export function factorLabel(factors: Factor[], key: string, value: string | undefined): string {
+  if (value === undefined) return "–";
+  return factors.find((f) => f.key === key)?.values.find((v) => v.value === value)?.label ?? value;
+}
+
+/** A sample's value on a grid axis. A sample parsed before adapters has no facets: its scenario and condition
+ * stand in. On a factor axis it is the value's label, and "–" for a sample without that factor. */
+export function gridValue(s: GridSample, key: AxisKey, factors: Factor[] = []): string {
+  const factor = factorOf(key);
+  if (factor !== null) return factorLabel(factors, factor, s.factors?.[factor]);
   if (key === "task") return s.facets?.task || s.task || s.scenario;
   if (key === "model") return s.facets?.model || s.condition;
   return key === "scenario" ? s.scenario : s.condition;
 }
 
 /**
- * What a sample's grid chip names besides its id and epoch: its scenario and condition when the grid groups
- * by something else and they say more than the axes do (`l1` on a Scenario × Model grid; not `alpha` beside
- * the model `mockllm/alpha`).
+ * What a sample's grid chip names besides its id and epoch. On a factor grid: the labels of the run's other
+ * factors (the opening on a model × rule grid). Otherwise its scenario and condition when the grid groups by
+ * something else and they say more than the axes do (`l1` on a Scenario × Model grid; not `alpha` beside the
+ * model `mockllm/alpha`).
  */
-export function chipNames(s: GridSample, axes: { rows: GridAxis; cols: GridAxis }): string[] {
-  const shown = [gridValue(s, axes.rows.key), gridValue(s, axes.cols.key)];
+export function chipNames(s: GridSample, axes: { rows: GridAxis; cols: GridAxis }, factors: Factor[] = []): string[] {
   const keys = [axes.rows.key, axes.cols.key];
+  if (factors.length && keys.some((k) => factorOf(k) !== null)) {
+    return factors.filter((f) => !keys.includes(`factor:${f.key}`) && s.factors?.[f.key] !== undefined).map((f) => factorLabel(factors, f.key, s.factors?.[f.key]));
+  }
+  const shown = [gridValue(s, axes.rows.key, factors), gridValue(s, axes.cols.key, factors)];
   return (["scenario", "condition"] as const)
     .filter((key) => !keys.includes(key))
     .map((key) => gridValue(s, key))

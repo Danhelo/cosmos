@@ -10,6 +10,7 @@ import { headlineParts, highlightParts, snippet, type Part } from "../lib/highli
 import { messageHref } from "../lib/links";
 import { projectPath } from "../lib/projects";
 import { AUTHOR_LABELS, DEFAULT_AUTHOR, eventParams, pageParams, pageQuery, queryFromParams, runnable } from "../lib/searchQuery";
+import { splitTagQuery } from "../lib/tags";
 import { cellOptions, CellSelect, RunCombobox, runLabel, SAVED_AS_ID, SaveSearch, useProjectRuns, useSavedFacets, useSavedSearches } from "./SearchShared";
 
 const LIMIT = 100;
@@ -124,8 +125,11 @@ function MessageSearch({ project }: { project: string }) {
   const runs = useProjectRuns(project);
   const saved = useSavedSearches(project, "messages", query);
   const savedFacets = useSavedFacets(project, saved.items, saved.reload);
+  // `tag:<name>` in the box narrows the hits to messages that carry it, or whose branch, sample or run does
+  const typed = splitTagQuery(q);
+  const words = typed.tag ? typed.rest : q;
   const results = useAsync(
-    () => (q.trim() ? api.search({ ...query, mode: undefined, project, limit: LIMIT }) : Promise.resolve<SearchResult>({ items: [] })),
+    () => (words.trim() ? api.search({ ...query, q: words, tag: typed.tag ?? undefined, mode: undefined, project, limit: LIMIT }) : Promise.resolve<SearchResult>({ items: [] })),
     [pageParams(query).toString(), project],
   );
   /** Patch the URL (`undefined` removes a key). */
@@ -196,6 +200,7 @@ function MessageSearch({ project }: { project: string }) {
     ...(query.condition ? [{ key: "condition", label: query.condition, onRemove: () => apply({ condition: undefined }) }] : []),
     ...(query.agent ? [{ key: "agent", label: `agent ${query.agent}`, onRemove: () => apply({ agent: undefined }) }] : []),
     ...(query.kind ? [{ key: "kind", label: query.kind === "chat" ? "model chat" : "channel posts", onRemove: () => apply({ kind: undefined }) }] : []),
+    ...(typed.tag ? [{ key: "tag", label: <span className="mono">tag:{typed.tag}</span>, onRemove: () => apply({ q: typed.rest || undefined }) }] : []),
     ...(query.author !== DEFAULT_AUTHOR ? [{ key: "author", label: query.author ? `by ${AUTHOR_LABELS[query.author]}` : "with system and user", onRemove: () => setAuthor(undefined) }] : []),
   ];
   const narrowed = Boolean(query.run || query.scenario || query.condition || query.agent || query.kind || (query.author && query.author !== DEFAULT_AUTHOR));
@@ -259,7 +264,7 @@ function MessageSearch({ project }: { project: string }) {
                   ) : null}
                   <ol className="search-results">
                     {sameText(found.items).map((group) => (
-                      <HitGroup key={`${group[0]!.sample_id}-${group[0]!.branch_key}-${group[0]!.message.id}`} hits={group} q={q} />
+                      <HitGroup key={`${group[0]!.sample_id}-${group[0]!.branch_key}-${group[0]!.message.id}`} hits={group} q={words} />
                     ))}
                   </ol>
                 </>

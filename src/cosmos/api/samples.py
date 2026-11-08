@@ -19,10 +19,12 @@ from fastapi import APIRouter, HTTPException, Query, Response
 from sqlalchemy import Select, func, select
 from sqlalchemy.orm import Session
 
+from cosmos import tags as tag_service
 from cosmos.api.deps import BlobStoreDep, CallerDep, DbSession, SettingsDep
 from cosmos.api.shapes import (
     auditor_turn_json,
     branch_summary,
+    factor_values,
     get_branch,
     get_sample,
     intervention_counts,
@@ -92,6 +94,7 @@ def sample_detail(
             len(branches),
             intervention_counts(db, [sample.id]).get(sample.id),
             run_graded_scorers(db, run.id),
+            tag_service.names_on(db, "sample", [str(sample.id)]).get(str(sample.id)),
         ),
         "agents": sample.agents,
         "models": sample.models,
@@ -107,6 +110,7 @@ def sample_detail(
         "metrics": sample.metrics,
         "store_keys": sample.store_keys,
         "health": sample.health or None,
+        "factor_values": factor_values(sample, run),
     }
 
 

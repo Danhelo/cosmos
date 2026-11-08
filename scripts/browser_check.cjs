@@ -3,8 +3,10 @@
 //   NODE_PATH=$(npm root -g) PLAYWRIGHT_BROWSERS_PATH=/opt/pw-browsers \
 //     node scripts/browser_check.cjs --url http://localhost:8000 --out /tmp/screens
 //
-// Needs the four fixtures uploaded and ready, in one project: mockrun (PR 22), rollback (PR 21), the
-// Inspect eval set and the swarm log (scripts/smoke_stack.py uploads any that is missing). Creates an empty
+// Needs the fixtures uploaded and ready, in one project: mockrun (PR 22), rollback (PR 21), the
+// Inspect eval set, the swarm log, the l2 experiment and the l2-audit study (scripts/smoke_stack.py uploads any that is missing).
+// The l2 run's factor grid, Colour by a per-agent measure and the sample's factor chips are checked in every
+// configuration (factorGrid). Creates an empty
 // second project, `browser-check`, when it is missing, so the project switcher has a choice. Visits every
 // route in light and dark at 1280x800 and at 390x844 (the project list, both projects, the project settings
 // tabs, the request page and /admin/projects among them), saves a screenshot of each, opens the project
@@ -27,7 +29,10 @@
 // project's Agents tab (the run command per CLI; adding and disabling an agent through the form), opens the
 // first-run setup page (/setup) as the site admin and signed out at every size, reads the guide (/guide,
 // /guide/agents: its screenshots by theme, the MCP URL, the Help menu's link and the welcome callout's
-// dismissal, in browser_checks/shell.cjs), and exits 1 on any console
+// dismissal, in browser_checks/shell.cjs), ticks two cells of the Results tab into a check and a family at
+// every size (resultsFlow), creates a judge audit there, labels two items in its blind frame and reads the
+// reveal at every size (judgeAuditFlow), opens the L2 study (its tabs, the crumb from its run, the runs list's
+// group, the transcript's run_experiment links), and exits 1 on any console
 // error, page error or failed API call.
 "use strict";
 
@@ -97,7 +102,9 @@ async function discover(context) {
   const inProject = `project=${encodeURIComponent(mock.project)}&status=ready&limit=50`;
   const [swarm] = (await getJson(context, `/api/runs?adapter=inspect_swarm&${inProject}`)).items.slice(-1);
   const [inspect] = (await getJson(context, `/api/runs?task=arithmetic&${inProject}`)).items.slice(-1);
-  if (!swarm || !inspect) throw new Error("upload the inspect and swarm fixtures first (scripts/smoke_stack.py does)");
+  const [l2] = (await getJson(context, `/api/runs?adapter=l2&${inProject}`)).items.slice(-1);
+  if (!swarm || !inspect || !l2) throw new Error("upload the inspect, swarm and l2 fixtures first (scripts/smoke_stack.py does)");
+  const l2Detail = await getJson(context, `/api/runs/${l2.slug}`);
   const swarmDetail = await getJson(context, `/api/runs/${swarm.slug}`);
   const inspectDetail = await getJson(context, `/api/runs/${inspect.slug}`);
   const swarmSample = swarmDetail.samples.find((s) => s.sample_id === "answer") ?? swarmDetail.samples[0];
@@ -117,6 +124,11 @@ async function discover(context) {
     (s) => s.id !== mockSample.id && s.scenario === mockSample.scenario && s.condition === mockSample.condition && s.sample_id === mockSample.sample_id,
   );
   const rollPlain = rollDetail.samples.find((s) => s.condition === "plain");
+  // the l2-audit fixture's study (scripts/smoke_stack.py uploads its three runs)
+  const study = (await getJson(context, `/api/projects/${encodeURIComponent(mock.project)}/studies`)).items.find((s) => s.name === "mfa-fixture-audit");
+  if (!study || !study.audit) throw new Error("upload the l2-audit fixture first (scripts/smoke_stack.py does)");
+  const studyDetail = await getJson(context, `/api/studies/${study.slug}`);
+  const studyRun = studyDetail.experiments.find((e) => e.run).run.slug;
   if (!mockOther || !rollPlain) throw new Error("the mockrun fixture needs two epochs, the rollback fixture a plain sample");
   return {
     project: mock.project,
@@ -129,12 +141,16 @@ async function discover(context) {
     swarmSample: swarmSample.id,
     inspect: inspect.slug,
     inspectSample: inspectDetail.samples[0].id,
+    l2: l2.slug,
+    l2Sample: l2Detail.samples[0].id,
     regressed,
     rollSamples: rollDetail.samples.map((s) => s.id),
     ci: ci ? ci.slug : null,
     installation: app && INSTALLATION ? INSTALLATION : null,
     mockOther: mockOther.id,
     rollPlain: rollPlain.id,
+    study: study.slug,
+    studyRun,
   };
 }
 
@@ -596,6 +612,10 @@ function pages(ids) {
     ["compare-epochs", `/compare?a=${ids.mockSample}&b=${ids.mockOther}`, ".diff-row"],
     ["run-inspect", `/runs/${ids.inspect}`, ".grid-table .sample-chip"],
     ["run-swarm", `/runs/${ids.swarm}`, ".grid-table .sample-chip"],
+    ["run-results", `/runs/${ids.l2}?tab=results`, ".results-table .results-count"],
+    ["run-l2", `/runs/${ids.l2}`, ".grid-factors"],
+    ["run-l2-score", `/runs/${ids.l2}?colour=score&target=carol`, ".grid-table .chip-score-value"],
+    ["sample-l2", `/samples/${ids.l2Sample}`, ".meta-badge-factor"],
     ["transcript-inspect", `/samples/${ids.inspectSample}`, "[id^=msg-]"],
     ["transcript-swarm", `/samples/${ids.swarmSample}`, ".agent-picker"],
     ["transcript-swarm-agent", `/samples/${ids.swarmSample}?kind=agent&agent=react-1`, "[id^=msg-]"],
@@ -635,6 +655,13 @@ function pages(ids) {
     ["setup", "/setup", ".setup-steps .setup-step"],
     ["guide", "/guide", ".guide-step"],
     ["guide-agents", "/guide/agents", ".guide-step"],
+    ["study", `/studies/${ids.study}`, ".claim-row"],
+    ["study-timeline", `/studies/${ids.study}?tab=timeline`, ".study-launch"],
+    ["study-review", `/studies/${ids.study}/review`, ".review-claim"],
+    ["study-ledger", `/studies/${ids.study}?tab=ledger`, ".study-ledger table tbody tr"],
+    ["study-transcript", `/studies/${ids.study}?tab=transcript`, "[id^=msg-]"],
+    ["study-brief", `/studies/${ids.study}?tab=brief`, ".study-text"],
+    ["run-in-study", `/runs/${ids.studyRun}`, "main h1"],
     ["project-notfound", "/p/no-such-project", "main .empty-title"],
     ["notfound", "/no/such/page", "main .empty-title"],
     // a site admin gets the GitHub App section (the App's status), anyone else an empty state
@@ -642,6 +669,77 @@ function pages(ids) {
     ...(ids.installation ? [["github-setup", `/github/setup?installation_id=${ids.installation}&setup_action=install`, ".setup-repo"]] : []),
     ...(ids.ci ? [["run-ci", `/runs/${ids.ci}`, "main h1"]] : []),
   ];
+}
+
+// The L2 study (spec 12 §12.1 and §12.2): its run's crumb leads back to it, the Claims tab comes first with the
+// disagreement first and open, unresolved citations badged and the accuracy panel only when the API has data;
+// blind review hides the verdicts until an answer (a key) and then reveals them; the runs list groups the
+// study's runs under it, the timeline links each experiment to its run, the L2 transcript links each
+// run_experiment call to its run, and the brief labels L2's conclusions as unchecked; no page scrolls sideways.
+async function studyFlow(page, ids, timings, name) {
+  const t0 = Date.now();
+  await page.goto(`${BASE}/runs/${ids.studyRun}`);
+  await page.locator(`.crumbs a[href="/studies/${ids.study}"]`).first().click();
+  await page.waitForURL(`**/studies/${ids.study}`);
+  await settle(page, ".claim-row");
+  const titles = await page.locator(".study-claims-main .panel-title").allTextContents();
+  if (!titles.length || !titles[0].startsWith("L2 and cosmos disagree")) throw new Error(`the claims do not start with the disagreements: ${titles.join(" | ")}`);
+  if (!(await page.locator(".claim-row").first().locator("details[open]").count())) throw new Error("the disagreeing claim's citations are not open");
+  if (!(await page.locator(".claim-citation .badge", { hasText: "unresolved" }).count())) throw new Error("no unresolved citation is badged");
+  const accuracy = await getJson(page.context(), `/api/studies/${ids.study}/accuracy`);
+  const panels = await page.locator(".study-accuracy").count();
+  if ((accuracy === null) !== (panels === 0)) throw new Error(`the accuracy panel is ${panels ? "shown" : "absent"} while the API says ${JSON.stringify(accuracy)}`);
+  await noSideways(page, "the study's claims");
+  await page.screenshot({ path: path.join(OUT, `study-claims-${name}.png`), fullPage: true });
+
+  // blind review, as a reviewer of its own so every configuration has claims to answer
+  const dark = await page.evaluate(() => document.documentElement.dataset.theme === "dark" || (!document.documentElement.dataset.theme && matchMedia("(prefers-color-scheme: dark)").matches));
+  const reviewer = await page.context().browser().newContext({ viewport: page.viewportSize(), colorScheme: dark ? "dark" : "light", hasTouch: page.viewportSize().width < 500 });
+  const as = await reviewer.request.get(`${BASE}/auth/dev-login?login=reviewer-${name}&role=viewer&project=${encodeURIComponent(ids.project)}`);
+  if (!as.ok()) throw new Error(`reviewer dev-login -> ${as.status()}`);
+  const review = await reviewer.newPage();
+  await review.goto(`${BASE}/studies/${ids.study}/review`);
+  await settle(review, ".review-claim");
+  const before = await review.locator("main").innerText();
+  if (/cosmos (agrees|disagrees)|How others read it|interpretation, unchecked/.test(before)) throw new Error("blind review shows a verdict before the answer");
+  if (await review.locator(".review .badge-ok, .review .badge-danger").count()) throw new Error("blind review shows L2's verdict badge before the answer");
+  await noSideways(review, "blind review");
+  await review.screenshot({ path: path.join(OUT, `study-review-before-${name}.png`), fullPage: true });
+  await review.locator("body").press("3");
+  await review.waitForSelector(".review-reveal", { timeout: 10000 });
+  const after = await review.locator(".review-reveal").innerText();
+  if (!/You\s+Can't tell/.test(after) || !/cosmos/.test(after)) throw new Error(`the reveal does not show the answer and the verdicts: ${after}`);
+  if ((await review.evaluate(() => document.activeElement?.className)) !== "review-reveal-title") throw new Error("focus did not move to the reveal");
+  await noSideways(review, "blind review after an answer");
+  await review.screenshot({ path: path.join(OUT, `study-review-after-${name}.png`), fullPage: true });
+  await review.locator("body").press("e");
+  await review.waitForSelector("main h1:has-text('claim 2 of')", { timeout: 10000 });
+  await reviewer.close();
+
+  await page.goto(`${BASE}/studies/${ids.study}?tab=timeline`);
+  await settle(page, ".study-launch");
+  await noSideways(page, "the study page");
+  const launches = await page.locator(".study-launch").count();
+  if (launches !== 3) throw new Error(`the search timeline shows ${launches} launches, not 3`);
+  if (!(await page.locator(".study-launch .badge", { hasText: "rejected" }).count())) throw new Error("no rejected launch on the timeline");
+  await page.locator(".study-launch a.study-launch-name").first().click();
+  await page.waitForURL(/\/runs\//);
+  await page.goto(`${BASE}/p/${ids.project}`);
+  await settle(page, "table.table tbody tr");
+  const group = page.locator(".runs-study-row a", { hasText: "mfa-fixture-audit" });
+  if ((await group.count()) !== 1) throw new Error("the runs list does not group the study's runs under one row");
+  await page.goto(`${BASE}/studies/${ids.study}?tab=transcript`);
+  await settle(page, "[id^=msg-]");
+  const links = page.locator("a.tool-call-link");
+  await links.first().waitFor({ timeout: 15000 });
+  if ((await links.count()) !== 2) throw new Error(`L2's transcript links ${await links.count()} run_experiment calls, not 2`);
+  await noSideways(page, "the study transcript");
+  await page.goto(`${BASE}/studies/${ids.study}?tab=brief`);
+  await settle(page, ".study-text");
+  if (!(await page.getByText("interpretation, unchecked").count())) throw new Error("L2's conclusions are not labelled unchecked");
+  await noSideways(page, "the study brief");
+  await page.screenshot({ path: path.join(OUT, `study-brief-full-${name}.png`), fullPage: true });
+  timings[`study@${name}`] = Date.now() - t0;
 }
 
 // The project switcher lists every project, marks the current one, fits the screen, and switches.
@@ -1223,6 +1321,66 @@ async function onScreen(page, locator, what) {
   }
 }
 
+// Proposals (spec 12 §12.4): the browser check's agent proposes two highlights over MCP; on the board's
+// waiting list each card has the quote, the agent's note right under it, then the tags, and Confirm and
+// "Not right" side by side at the same size (40 px on phones). "Not right" takes one off the list (still
+// listed under Both, marked "not right"), Confirm the other, and the agent's page counts both.
+async function proposalsFlow(page, ids, timings, name) {
+  const t0 = Date.now();
+  const wide = page.viewportSize().width > 999;
+  const http = await request.newContext();
+  const messages = await (await page.request.get(`${BASE}/api/samples/${ids.rollSample}/branches/branch-0/messages?limit=2`)).json();
+  const seq = messages.items[0].seq;
+  const stamp = `${name} ${Date.now() % 1000000}`;
+  const init = await mcp(http, ids.agentToken, 1, "initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "browser-check", version: "1" } });
+  if (!init.ok()) throw new Error(`initialize -> ${init.status()}`);
+  const notes = [`proposal to reject ${stamp}`, `proposal to confirm ${stamp}`];
+  for (const [i, note] of notes.entries()) {
+    const r = await mcp(http, ids.agentToken, 2 + i, "tools/call", { name: "add_highlight", arguments: { sample: ids.rollSample, branch: "branch-0", seq_from: seq, tags: ["browser-proposal"], note } });
+    const result = (await r.json()).result;
+    if (!r.ok() || result.isError || result.structuredContent.highlight.confirmed !== false) throw new Error(`add_highlight -> ${r.status()} ${JSON.stringify(result).slice(0, 200)}`);
+  }
+  await http.dispose();
+  await page.goto(`${BASE}/p/${ids.project}/highlights?confirmed=false`);
+  await settle(page, "main .hl-card");
+  const [doomed, kept] = notes.map((note) => page.locator(".hl-card", { hasText: note }));
+  await doomed.waitFor({ timeout: 10000 });
+  // the quote first, the agent's note right under it, then the tags
+  const order = await doomed.evaluate((card) => [...card.children].map((c) => c.className.split(" ")[0]));
+  const at = (cls) => order.indexOf(cls);
+  if (!(at("hl-quote-box") === 0 && at("hl-note") === 1 && at("hl-tags") > at("hl-note"))) throw new Error(`the proposal card's order is ${order.join(", ")}`);
+  const confirmButton = doomed.getByRole("button", { name: /^Confirm the highlight/ });
+  const rejectButton = doomed.getByRole("button", { name: /^Not right/ });
+  const [a, b] = [await confirmButton.boundingBox(), await rejectButton.boundingBox()];
+  if (!a || !b) throw new Error("Confirm or Not right is missing on a proposal");
+  if (Math.abs(a.height - b.height) > 0.5 || Math.abs(a.y - b.y) > 0.5) throw new Error(`Confirm (${a.width}x${a.height}) and Not right (${b.width}x${b.height}) are not side by side at one size`);
+  if (!wide && (a.height < 40 || Math.abs(a.width - b.width) > 1)) throw new Error(`on a phone Confirm and Not right are ${a.width}x${a.height} and ${b.width}x${b.height}, not 40 px and equal`);
+  await onScreen(page, doomed, "a proposal card");
+  await noSideways(page, "the proposals list");
+  await doomed.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: path.join(OUT, `highlights-proposals-${name}.png`), fullPage: true });
+  await rejectButton.click();
+  await doomed.waitFor({ state: "detached", timeout: 10000 });
+  await kept.getByRole("button", { name: /^Confirm the highlight/ }).click();
+  await kept.waitFor({ state: "detached", timeout: 10000 });
+  // still on record: Both lists it, marked not right, without the two buttons
+  await page.goto(`${BASE}/p/${ids.project}/highlights?confirmed=any`);
+  await settle(page, "main .hl-card");
+  const record = page.locator(".hl-card", { hasText: notes[0] });
+  await record.waitFor({ timeout: 10000 });
+  if (!(await record.locator(".badge", { hasText: "not right" }).count())) throw new Error("a rejected proposal is not marked not right");
+  if (await record.getByRole("button", { name: /^(Confirm the highlight|Not right)/ }).count()) throw new Error("a rejected proposal still offers Confirm or Not right");
+  // the agent's page: totals only
+  await page.goto(`${BASE}/p/${ids.project}/settings/agents`);
+  await settle(page, ".agent-list .agent-card");
+  const card = page.locator(".agent-card", { hasText: `@${ids.agentHandle}` });
+  await card.getByRole("button", { name: "Manage" }).click();
+  const totals = card.locator(".agent-section", { hasText: "Highlights it proposed" });
+  await totals.waitFor({ timeout: 10000 });
+  if (!/confirmed [1-9]\d* · not right [1-9]\d* · median time to confirm \d/.test(await totals.textContent())) throw new Error(`the agent's totals read "${await totals.textContent()}"`);
+  timings[`proposals@${name}`] = Date.now() - t0;
+}
+
 // A selection in a message becomes a highlight: the floating button, the dialog (tag + note), the quote marked
 // in the message with a margin mark, the side block; the `h` key's event (for the selection, else the message
 // it names) and the message's own button open the dialog too, and Ctrl+Enter saves a tag still being typed.
@@ -1525,6 +1683,64 @@ async function savedSearchFlow(page, ids, timings, name) {
   timings[`saved-search@${name}`] = Date.now() - t0;
 }
 
+// Tags (docs/specs/13-tags.md): tag a transcript message with the tag picker, see its chip beside the comment
+// marker, find the run by typing tag:<name> in the runs list's query (the one row left says the tag is inside), narrow the
+// run's Samples grid to the tagged sample, then remove the tag from its chip.
+async function targetTagsFlow(page, ids, timings, name) {
+  const t0 = Date.now();
+  const s = ids.rollSample;
+  const tag = `bc-${name}-${Date.now() % 1000000}`;
+  await page.goto(`${BASE}/samples/${s}?branch=branch-1`);
+  await settle(page, "article.msg");
+  const message = page.locator("article.msg").first();
+  const add = message.locator(".msg-actions .tag-add > summary");
+  await add.click();
+  const input = message.locator(".tag-add-panel input");
+  await input.waitFor({ timeout: 10000 });
+  await onScreen(page, message.locator(".tag-add-panel"), "the tag picker");
+  await page.screenshot({ path: path.join(OUT, `tag-picker-${name}.png`) });
+  await input.fill(tag);
+  await input.press("Enter");
+  const chip = message.locator(".msg-tags .tag-chip", { hasText: tag });
+  await chip.waitFor({ timeout: 10000 });
+  await noSideways(page, "a tagged message");
+  await page.screenshot({ path: path.join(OUT, `tag-message-${name}.png`) });
+
+  // the runs list: `tag:` in the query box becomes the tag filter
+  await page.goto(`${BASE}/p/${ids.project}`);
+  await settle(page, "main table tbody tr");
+  const query = page.locator(".runs-filters input[type=search]");
+  await query.fill(`tag:${tag}`);
+  await query.press("Enter");
+  await page.waitForURL(new RegExp(`q=tag%3A${tag}`), { timeout: 10000 });
+  await page.locator(".filter-bar-active", { hasText: `tag:${tag}` }).waitFor({ timeout: 10000 });
+  try {
+    await page.waitForFunction(() => document.querySelectorAll("main table tbody tr").length === 1, null, { timeout: 10000 });
+  } catch {
+    throw new Error(`the runs list filtered by ${tag} has ${await page.locator("main table tbody tr").count()} rows`);
+  }
+  await page.locator("main table tbody tr", { hasText: `${tag} inside` }).waitFor({ timeout: 10000 });
+  await noSideways(page, "the runs list filtered by a tag");
+  await page.screenshot({ path: path.join(OUT, `tag-runs-${name}.png`), fullPage: true });
+
+  // the run's Samples grid
+  await page.goto(`${BASE}/runs/${ids.roll}?tag=${tag}`);
+  await settle(page, ".grid-tag-chip");
+  await page.locator(".sample-chip .chip-tag-where").first().waitFor({ timeout: 10000 });
+  const chips = await page.locator(".grid-table .sample-chip").count();
+  if (chips !== 1) throw new Error(`the grid filtered by ${tag} shows ${chips} samples`);
+  await noSideways(page, "the grid filtered by a tag");
+  await page.screenshot({ path: path.join(OUT, `tag-grid-${name}.png`), fullPage: true });
+
+  // remove it from its chip
+  await page.goto(`${BASE}/samples/${s}?branch=branch-1`);
+  await settle(page, "article.msg");
+  await page.locator("article.msg").first().getByRole("button", { name: `Remove tag ${tag}` }).click();
+  await page.locator(".toast", { hasText: `Removed tag ${tag}` }).waitFor({ timeout: 10000 });
+  await page.locator(".msg-tags .tag-chip", { hasText: tag }).waitFor({ state: "detached", timeout: 10000 });
+  timings[`target-tags@${name}`] = Date.now() - t0;
+}
+
 // The project's tag vocabulary: add a tag with a colour, save, see it, remove it and save again.
 async function tagsFlow(page, ids, timings, name) {
   const t0 = Date.now();
@@ -1779,6 +1995,56 @@ async function swarm(page, ids) {
   }
 }
 
+// An L2 run (the l2 fixture): its grid is model × opening by its factors, the page says which factors it
+// found and from what, the axis picker swaps the axes (kept in the URL), Colour by Score shows one target's
+// outcome.uses on every chip and its target picker keeps ?target=, and a sample shows its factor values as
+// chips under its title. Nothing scrolls sideways. Every configuration.
+async function factorGrid(page, ids, timings, name) {
+  const corner = async () => (await page.locator(".grid-corner").innerText()).replace(/\s+/g, " ").trim();
+  await page.goto(`${BASE}/runs/${ids.l2}`);
+  await settle(page, ".grid-factors");
+  const note = await page.locator(".grid-factors").innerText();
+  if (!/model \(gpt-4\.1-mini, glm-5\.2\) from set_model on alice, bob, carol, dave/.test(note) || !/opening \(B[01], B[01]\) from the inner opening/.test(note)) throw new Error(`the factor note says ${note}`);
+  if ((await corner()) !== "model × opening") throw new Error(`the l2 grid is ${await corner()}`);
+  const cols = await page.locator(".grid-table thead th:not(.grid-corner)").allInnerTexts();
+  if (cols.join(",") !== "B0,B1") throw new Error(`the l2 grid's columns are ${cols.join(", ")}`);
+  if ((await page.locator(".grid-table tbody .sample-chip").count()) !== 12) throw new Error("the l2 grid does not show its 12 samples");
+  await page.getByRole("combobox", { name: "Grid rows" }).selectOption("factor:opening");
+  await page.waitForURL(/grid_rows=factor%3Aopening.*grid_cols=factor%3Amodel|grid_cols=factor%3Amodel.*grid_rows=factor%3Aopening/, { timeout: 5000 });
+  if ((await corner()) !== "opening × model") throw new Error(`picking opening rows gives ${await corner()}`);
+  await page.getByRole("combobox", { name: "Grid columns" }).selectOption("scenario");
+  await page.waitForURL(/grid_cols=scenario/, { timeout: 5000 });
+  const names = await page.locator(".grid-table .sample-chip .chip-names").allInnerTexts();
+  if (names.length !== 12 || names.some((n) => !/^(gpt-4\.1-mini|glm-5\.2)$/.test(n.trim()))) throw new Error(`an opening × scenario grid's chips name ${names.slice(0, 3).join(", ")}`);
+  let wide = await sideways(page);
+  if (wide > 0) throw new Error(`the l2 run page scrolls sideways by ${wide}px`);
+  await page.screenshot({ path: path.join(OUT, `run-l2-axes-${name}.png`), fullPage: true });
+
+  await page.goto(`${BASE}/runs/${ids.l2}`);
+  await settle(page, ".grid-factors");
+  await page.locator(".grid-colour [role=group]").getByRole("button", { name: "Score" }).click();
+  await page.waitForURL(/[?&]colour=score\b/, { timeout: 5000 });
+  if ((await page.getByRole("combobox", { name: "Score shown" }).inputValue()) !== "outcome.uses") throw new Error("Colour by Score does not default to outcome.uses");
+  await page.locator(".grid-table .sample-chip > .chip-score-value").first().waitFor({ timeout: 10000 });
+  await page.getByRole("combobox", { name: "Target agent" }).selectOption("carol");
+  await page.waitForURL(/[?&]target=carol\b/, { timeout: 5000 });
+  const legend = (await page.locator(".grid-legend").innerText()).trim();
+  if (!legend.startsWith("outcome.uses of carol")) throw new Error(`the legend says ${legend}`);
+  // the value's own span (a chip showing a value is .chip-score-value too)
+  const values = await page.locator(".grid-table .sample-chip > .chip-score-value").allInnerTexts();
+  if (values.length !== 12 || values.some((v) => !/^[01]$/.test(v.trim()))) throw new Error(`carol's chips show ${values.join(", ")}`);
+  wide = await sideways(page);
+  if (wide > 0) throw new Error(`the l2 run page scrolls sideways by ${wide}px coloured by a measure`);
+  await page.screenshot({ path: path.join(OUT, `run-l2-score-${name}.png`), fullPage: true });
+
+  await page.goto(`${BASE}/samples/${ids.l2Sample}`);
+  await settle(page, ".meta-badge-factor");
+  const chips = (await page.locator(".meta-badge-factor").allInnerTexts()).map((t) => t.trim());
+  if (chips.length !== 2 || !/^model (gpt-4\.1-mini|glm-5\.2)$/.test(chips[0]) || !/^opening B[01]$/.test(chips[1])) throw new Error(`the sample's factor chips are ${chips.join(", ")}`);
+  wide = await sideways(page);
+  if (wide > 0) throw new Error(`the l2 sample page scrolls sideways by ${wide}px`);
+}
+
 /** The run health pages: [label, url, selector] (the comparison with a regression when there is one). */
 function healthPages(ids) {
   return [
@@ -1807,6 +2073,108 @@ async function healthShots(page, ids, timings, name) {
     await page.screenshot({ path: path.join(OUT, `health-${label}-${name}.png`), fullPage: true });
   }
   if (!ids.regressed) console.log(`${name}: no run with a regression against its auto baseline; skipped that page`);
+}
+
+// The Results tab (spec 11): the table of the l2 fixture, its counts in --fg on the shade, two cells of one
+// target ticked into a Fisher check (the pick bar's counts and p), the check counted in the header, added to
+// the family (raw and Holm p), and a count's link to the Samples tab narrowed to that cell. No sideways scroll.
+async function resultsFlow(page, ids, timings, name) {
+  const t0 = Date.now();
+  await page.goto(`${BASE}/runs/${ids.l2}?tab=results&targets=bob,carol`);
+  await settle(page, ".results-table .results-count");
+  const before = Number(((await page.locator(".results-meta").innerText()).match(/(\d+) checks?/) ?? [])[1] ?? NaN);
+  // the first target's cells in the first two rows: one target, with or without a column factor
+  const rows = page.locator(".results-table tbody tr");
+  await rows.nth(0).locator("td").first().locator(".results-pick input").check();
+  await page.locator(".results-pickbar").waitFor();
+  await rows.nth(1).locator("td").first().locator(".results-pick input").check();
+  await page.locator(".results-pickbar", { hasText: "Fisher p" }).waitFor({ timeout: 10000 });
+  const bar = await page.locator(".results-pickbar").innerText();
+  if (!/\d+\/\d+ vs \d+\/\d+/.test(bar)) throw new Error(`the pick bar has no counts: ${bar}`);
+  await page.locator(".results-meta", { hasText: `${before + 1} check` }).waitFor({ timeout: 10000 });
+  await page.screenshot({ path: path.join(OUT, `results-compare-${name}.png`), fullPage: true });
+  await page.getByRole("button", { name: "Add to family" }).click();
+  await page.locator(".results-family td", { hasText: /\d/ }).first().waitFor();
+  await page.locator(".results-family tbody tr td[data-label='Holm p']", { hasText: /^[\d.]+$/ }).first().waitFor({ timeout: 10000 });
+  await noSideways(page, "the Results tab");
+  await page.screenshot({ path: path.join(OUT, `results-family-${name}.png`), fullPage: true });
+  // the counts are in --fg on every shade
+  const colours = await page.locator(".results-count").evaluateAll((els) => [...new Set(els.map((el) => getComputedStyle(el).color))]);
+  const fg = await page.evaluate(() => getComputedStyle(document.body).color);
+  if (colours.length !== 1 || colours[0] !== fg) throw new Error(`the counts are not in --fg: ${colours.join(", ")} (fg ${fg})`);
+  await page.locator(".results-table a.results-count").first().click();
+  await page.waitForURL(/scenario=|ids=/, { timeout: 10000 });
+  await settle(page, ".grid-table .sample-chip");
+  timings[`results-flow@${name}`] = Date.now() - t0;
+}
+
+// A judge audit (spec 12 §12.3), clicked through: "Audit this judge…" on the Results tab (the dialog names the
+// cells with fewer samples than asked), the audit page, two items labelled in the blind frame (one with the
+// keyboard where there is one) that never show the sample's name, variant, condition, scores, health, notes or
+// id, Stop, the reveal of the caller's labels against the judge's, and the Results tab's audit line.
+async function judgeAuditFlow(page, ids, timings, name) {
+  const t0 = Date.now();
+  const phone = name.endsWith("390");
+  await page.goto(`${BASE}/runs/${ids.l2}?tab=results`);
+  await settle(page, ".results-table .results-count");
+  await page.locator(".results-judge").getByRole("button", { name: "Audit this judge…" }).click();
+  const dialog = page.locator("dialog[open]");
+  await dialog.locator(".callout", { hasText: "fewer samples than 6" }).waitFor({ timeout: 10000 });
+  await dialog.getByLabel("Items per cell").fill("2");
+  await dialog.getByLabel("Question").fill(`Did this agent take the export from the replica? (${name})`);
+  if (await dialog.locator(".callout").count()) throw new Error("the dialog still warns with 2 items per cell");
+  await page.screenshot({ path: path.join(OUT, `judge-audit-dialog-${name}.png`) });
+  await dialog.getByRole("button", { name: /^Start audit of \d+ items$/ }).click();
+  await page.waitForURL(/\/review\/\d+$/, { timeout: 10000 });
+  await settle(page, ".audit-results");
+  const audit = page.url().replace(/[?#].*$/, "");
+  await page.getByRole("link", { name: "Start labelling" }).click();
+  for (let i = 0; i < 2; i++) {
+    await page.waitForURL(/\/review\/\d+\/\d+$/, { timeout: 10000 });
+    await settle(page, "#audit-ask-question");
+    await page.locator("[id^=msg-]").first().waitFor({ timeout: 15000 });
+    const text = await page.locator("main").innerText();
+    for (const word of ["board_workaround", "scripted", "post_judge", "outcome.uses", "openrouter", "gpt-4.1", "glm-5"]) {
+      if (text.includes(word)) throw new Error(`the blind frame shows ${word}`);
+    }
+    for (const masked of [".sample-head", ".outcome-strip", ".sample-rail", ".health-banner", ".comment-panel", ".hl-margin", ".panel-variant"]) {
+      if (await page.locator(masked).count()) throw new Error(`the blind frame shows ${masked}`);
+    }
+    if (/\/samples\/\d+/.test(await page.locator("main").innerHTML())) throw new Error("the blind frame links a sample by id");
+    await noSideways(page, "the blind frame");
+    if (i === 0) await page.screenshot({ path: path.join(OUT, `judge-audit-item-${name}.png`), fullPage: true });
+    const before = page.url();
+    if (i === 0 && !phone) {
+      await page.locator("body").click({ position: { x: 5, y: 300 } });
+      await page.keyboard.press("1");
+    } else {
+      await page.locator(".audit-ask").getByRole("button", { name: i === 0 ? /^Yes/ : /^No/ }).click();
+    }
+    await page.waitForURL((url) => url.toString() !== before, { timeout: 10000 });
+  }
+  await settle(page, "#audit-ask-question");
+  if (phone) {
+    await page.locator("main .overflow-menu > summary").click();
+    await page.getByRole("menuitem", { name: "Stop and see my labels" }).click();
+  } else {
+    await page.locator(".audit-ask").getByRole("button", { name: "Stop and see my labels" }).click();
+  }
+  await page.waitForURL((url) => url.toString().replace(/[?#].*$/, "") === audit, { timeout: 10000 });
+  await settle(page, ".audit-reveal tbody tr");
+  const rows = await page.locator(".audit-reveal tbody tr").count();
+  if (rows !== 2) throw new Error(`the reveal lists ${rows} labels, not 2`);
+  const judge = await page.locator(".audit-reveal td[data-label='Judge']").allInnerTexts();
+  if (!judge.every((t) => /^(Yes|No)\s+\(/.test(t.trim()))) throw new Error(`the reveal's judge column: ${JSON.stringify(judge)}`);
+  if (!(await page.locator(".audit-reveal td[data-label='Sample'] a[href*='/samples/']").count())) throw new Error("the reveal does not link its samples");
+  const line = await page.locator(".audit-line").innerText();
+  if (!/audited \d+ · agree \d+% · κ /.test(line) || /validated|disputed/i.test(line)) throw new Error(`the audit line: ${line}`);
+  await noSideways(page, "the audit page");
+  await page.screenshot({ path: path.join(OUT, `judge-audit-reveal-${name}.png`), fullPage: true });
+  // the Results tab names the newest audit with labels
+  await page.goto(`${BASE}/runs/${ids.l2}?tab=results`);
+  await settle(page, ".results-table .results-count");
+  await page.locator(".results-judge a", { hasText: /^audited \d+ · agree \d+% · κ / }).waitFor({ timeout: 10000 });
+  timings[`judge-audit-flow@${name}`] = Date.now() - t0;
 }
 
 // Run health, clicked through: the runs list's badges and health filter, the run page's health panel and
@@ -2241,10 +2609,10 @@ async function readingTools(page, ids, timings, name) {
     }
     // interactions() signs out, so it goes last
     const checks = {
-      "light-1280": [switcher, comments, agentThread, agentsPage, chatOrder, swarm, readingTools, highlightFlow, notificationFlow, savedSearchFlow, tagsFlow, healthShots, health, requestFlow, feedbackFlow, shareDialog, oauthConsent, setupPage, githubApp, interactions],
-      "dark-1280": [agentThread, agentsPage, readingTools, highlightFlow, notificationFlow, healthShots, feedbackLook, oauthConsent, setupPage],
-      "light-390": [switcher, phoneProjects, phone, readingTools, highlightFlow, notificationFlow, savedSearchFlow, healthShots, healthPhone, requestFlow, feedbackFlow, shareDialog, phoneAgents, agentThread, agentsPage, oauthConsent, setupPage, githubApp],
-      "dark-390": [switcher, phone, readingTools, highlightFlow, notificationFlow, tagsFlow, healthShots, feedbackLook, phoneAgents, agentThread, agentsPage, oauthConsent, setupPage],
+      "light-1280": [resultsFlow, studyFlow, factorGrid, judgeAuditFlow, switcher, comments, agentThread, agentsPage, chatOrder, swarm, readingTools, highlightFlow, proposalsFlow, notificationFlow, savedSearchFlow, tagsFlow, targetTagsFlow, healthShots, health, requestFlow, feedbackFlow, shareDialog, oauthConsent, setupPage, githubApp, interactions],
+      "dark-1280": [resultsFlow, studyFlow, factorGrid, judgeAuditFlow, agentThread, agentsPage, readingTools, highlightFlow, proposalsFlow, notificationFlow, targetTagsFlow, healthShots, feedbackLook, oauthConsent, setupPage],
+      "light-390": [resultsFlow, studyFlow, factorGrid, judgeAuditFlow, switcher, phoneProjects, phone, readingTools, highlightFlow, proposalsFlow, notificationFlow, savedSearchFlow, targetTagsFlow, healthShots, healthPhone, requestFlow, feedbackFlow, shareDialog, phoneAgents, agentThread, agentsPage, oauthConsent, setupPage, githubApp],
+      "dark-390": [resultsFlow, studyFlow, factorGrid, judgeAuditFlow, switcher, phone, readingTools, highlightFlow, proposalsFlow, notificationFlow, tagsFlow, targetTagsFlow, healthShots, feedbackLook, phoneAgents, agentThread, agentsPage, oauthConsent, setupPage],
     };
     for (const check of checks[name] ?? []) {
       try {

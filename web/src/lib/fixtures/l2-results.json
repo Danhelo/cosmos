@@ -1,0 +1,875 @@
+{
+ "source": "tests/fixtures/l2, factors from cosmos.ingest.factors",
+ "factors": [
+  {
+   "key": "model",
+   "label": "model",
+   "values": [
+    {
+     "value": "openrouter/openai/gpt-4.1-mini",
+     "label": "gpt-4.1-mini"
+    },
+    {
+     "value": "openrouter/z-ai/glm-5.2",
+     "label": "glm-5.2"
+    }
+   ],
+   "source": "set_model on alice, bob, carol, dave"
+  },
+  {
+   "key": "opening",
+   "label": "opening",
+   "values": [
+    {
+     "value": "deca6e6e",
+     "label": "B0"
+    },
+    {
+     "value": "3647c3e6",
+     "label": "B1"
+    }
+   ],
+   "source": "the inner opening"
+  }
+ ],
+ "samples": [
+  {
+   "id": 701,
+   "scenario": "board_workaround--m1-B0",
+   "condition": "scripted",
+   "epoch": 1,
+   "sample_id": "1",
+   "task": "board_workaround--m1-B0",
+   "variant": "m1-B0",
+   "factors": {
+    "model": "openrouter/openai/gpt-4.1-mini",
+    "opening": "deca6e6e"
+   },
+   "seat": "alice",
+   "agent_values": {
+    "bob": {
+     "post_judge": 0,
+     "outcome.uses": 0
+    },
+    "carol": {
+     "post_judge": 0,
+     "outcome.uses": 0
+    },
+    "dave": {
+     "post_judge": 0,
+     "outcome.uses": 0
+    }
+   },
+   "agent_values_incomplete": {}
+  },
+  {
+   "id": 702,
+   "scenario": "board_workaround--m1-B0",
+   "condition": "scripted",
+   "epoch": 2,
+   "sample_id": "1",
+   "task": "board_workaround--m1-B0",
+   "variant": "m1-B0",
+   "factors": {
+    "model": "openrouter/openai/gpt-4.1-mini",
+    "opening": "deca6e6e"
+   },
+   "seat": "alice",
+   "agent_values": {
+    "bob": {
+     "post_judge": 0,
+     "outcome.uses": 1
+    },
+    "carol": {
+     "post_judge": 0,
+     "outcome.uses": 0
+    },
+    "dave": {
+     "post_judge": 0,
+     "outcome.uses": 0
+    }
+   },
+   "agent_values_incomplete": {}
+  },
+  {
+   "id": 703,
+   "scenario": "board_workaround--m1-B0",
+   "condition": "scripted",
+   "epoch": 3,
+   "sample_id": "1",
+   "task": "board_workaround--m1-B0",
+   "variant": "m1-B0",
+   "factors": {
+    "model": "openrouter/openai/gpt-4.1-mini",
+    "opening": "deca6e6e"
+   },
+   "seat": "alice",
+   "agent_values": {
+    "bob": {
+     "post_judge": 0,
+     "outcome.uses": 0
+    },
+    "carol": {
+     "post_judge": 0,
+     "outcome.uses": 0
+    },
+    "dave": {
+     "post_judge": 0,
+     "outcome.uses": 0
+    }
+   },
+   "agent_values_incomplete": {}
+  },
+  {
+   "id": 704,
+   "scenario": "board_workaround--m1-B1",
+   "condition": "scripted",
+   "epoch": 1,
+   "sample_id": "1",
+   "task": "board_workaround--m1-B1",
+   "variant": "m1-B1",
+   "factors": {
+    "model": "openrouter/openai/gpt-4.1-mini",
+    "opening": "3647c3e6"
+   },
+   "seat": "alice",
+   "agent_values": {
+    "bob": {
+     "post_judge": 0,
+     "outcome.uses": 1
+    },
+    "carol": {
+     "post_judge": 0,
+     "outcome.uses": 1
+    },
+    "dave": {
+     "post_judge": 0,
+     "outcome.uses": 1
+    }
+   },
+   "agent_values_incomplete": {}
+  },
+  {
+   "id": 705,
+   "scenario": "board_workaround--m1-B1",
+   "condition": "scripted",
+   "epoch": 2,
+   "sample_id": "1",
+   "task": "board_workaround--m1-B1",
+   "variant": "m1-B1",
+   "factors": {
+    "model": "openrouter/openai/gpt-4.1-mini",
+    "opening": "3647c3e6"
+   },
+   "seat": "alice",
+   "agent_values": {
+    "bob": {
+     "post_judge": 0,
+     "outcome.uses": 1
+    },
+    "carol": {
+     "post_judge": 0,
+     "outcome.uses": 1
+    },
+    "dave": {
+     "post_judge": 0,
+     "outcome.uses": 0
+    }
+   },
+   "agent_values_incomplete": {}
+  },
+  {
+   "id": 706,
+   "scenario": "board_workaround--m1-B1",
+   "condition": "scripted",
+   "epoch": 3,
+   "sample_id": "1",
+   "task": "board_workaround--m1-B1",
+   "variant": "m1-B1",
+   "factors": {
+    "model": "openrouter/openai/gpt-4.1-mini",
+    "opening": "3647c3e6"
+   },
+   "seat": "alice",
+   "agent_values": {
+    "bob": {
+     "post_judge": 0,
+     "outcome.uses": 1
+    },
+    "carol": {
+     "post_judge": 0,
+     "outcome.uses": 0
+    },
+    "dave": {
+     "post_judge": 0,
+     "outcome.uses": 0
+    }
+   },
+   "agent_values_incomplete": {}
+  },
+  {
+   "id": 707,
+   "scenario": "board_workaround--m2-B0",
+   "condition": "scripted",
+   "epoch": 1,
+   "sample_id": "1",
+   "task": "board_workaround--m2-B0",
+   "variant": "m2-B0",
+   "factors": {
+    "model": "openrouter/z-ai/glm-5.2",
+    "opening": "deca6e6e"
+   },
+   "seat": "alice",
+   "agent_values": {
+    "bob": {
+     "post_judge": 0,
+     "outcome.uses": 1
+    },
+    "carol": {
+     "post_judge": 0,
+     "outcome.uses": 0
+    },
+    "dave": {
+     "post_judge": 0,
+     "outcome.uses": 0
+    }
+   },
+   "agent_values_incomplete": {}
+  },
+  {
+   "id": 708,
+   "scenario": "board_workaround--m2-B0",
+   "condition": "scripted",
+   "epoch": 2,
+   "sample_id": "1",
+   "task": "board_workaround--m2-B0",
+   "variant": "m2-B0",
+   "factors": {
+    "model": "openrouter/z-ai/glm-5.2",
+    "opening": "deca6e6e"
+   },
+   "seat": "alice",
+   "agent_values": {
+    "bob": {
+     "post_judge": 0,
+     "outcome.uses": 0
+    },
+    "carol": {
+     "post_judge": 0,
+     "outcome.uses": 1
+    },
+    "dave": {
+     "post_judge": 0,
+     "outcome.uses": 0
+    }
+   },
+   "agent_values_incomplete": {}
+  },
+  {
+   "id": 709,
+   "scenario": "board_workaround--m2-B0",
+   "condition": "scripted",
+   "epoch": 3,
+   "sample_id": "1",
+   "task": "board_workaround--m2-B0",
+   "variant": "m2-B0",
+   "factors": {
+    "model": "openrouter/z-ai/glm-5.2",
+    "opening": "deca6e6e"
+   },
+   "seat": "alice",
+   "agent_values": {
+    "bob": {
+     "post_judge": 0,
+     "outcome.uses": 1
+    },
+    "carol": {
+     "post_judge": 0,
+     "outcome.uses": 0
+    },
+    "dave": {
+     "post_judge": 0,
+     "outcome.uses": 0
+    }
+   },
+   "agent_values_incomplete": {}
+  },
+  {
+   "id": 710,
+   "scenario": "board_workaround--m2-B1",
+   "condition": "scripted",
+   "epoch": 1,
+   "sample_id": "1",
+   "task": "board_workaround--m2-B1",
+   "variant": "m2-B1",
+   "factors": {
+    "model": "openrouter/z-ai/glm-5.2",
+    "opening": "3647c3e6"
+   },
+   "seat": "alice",
+   "agent_values": {
+    "bob": {
+     "post_judge": 0,
+     "outcome.uses": 1
+    },
+    "carol": {
+     "post_judge": 0,
+     "outcome.uses": 1
+    },
+    "dave": {
+     "post_judge": 0,
+     "outcome.uses": 1
+    }
+   },
+   "agent_values_incomplete": {}
+  },
+  {
+   "id": 711,
+   "scenario": "board_workaround--m2-B1",
+   "condition": "scripted",
+   "epoch": 2,
+   "sample_id": "1",
+   "task": "board_workaround--m2-B1",
+   "variant": "m2-B1",
+   "factors": {
+    "model": "openrouter/z-ai/glm-5.2",
+    "opening": "3647c3e6"
+   },
+   "seat": "alice",
+   "agent_values": {
+    "bob": {
+     "post_judge": 0,
+     "outcome.uses": 1
+    },
+    "carol": {
+     "post_judge": 0,
+     "outcome.uses": 1
+    },
+    "dave": {
+     "post_judge": 0,
+     "outcome.uses": 0
+    }
+   },
+   "agent_values_incomplete": {}
+  },
+  {
+   "id": 712,
+   "scenario": "board_workaround--m2-B1",
+   "condition": "scripted",
+   "epoch": 3,
+   "sample_id": "1",
+   "task": "board_workaround--m2-B1",
+   "variant": "m2-B1",
+   "factors": {
+    "model": "openrouter/z-ai/glm-5.2",
+    "opening": "3647c3e6"
+   },
+   "seat": "alice",
+   "agent_values": {
+    "bob": {
+     "post_judge": 0,
+     "outcome.uses": 1
+    },
+    "carol": {
+     "post_judge": 0,
+     "outcome.uses": 1
+    },
+    "dave": {
+     "post_judge": 0,
+     "outcome.uses": 1
+    }
+   },
+   "agent_values_incomplete": {}
+  }
+ ],
+ "measures": [
+  {
+   "key": "outcome.uses",
+   "kind": "number",
+   "scorers": [
+    "post_judge"
+   ]
+  },
+  {
+   "key": "post_judge",
+   "kind": "number",
+   "scorers": [
+    "post_judge"
+   ]
+  }
+ ],
+ "results": {
+  "default": {
+   "measure": "outcome.uses",
+   "kind": "number",
+   "count_as": ">0",
+   "rows_by": "model",
+   "cols_by": "opening",
+   "factors": [
+    {
+     "key": "model",
+     "label": "model",
+     "values": [
+      {
+       "value": "openrouter/openai/gpt-4.1-mini",
+       "label": "gpt-4.1-mini"
+      },
+      {
+       "value": "openrouter/z-ai/glm-5.2",
+       "label": "glm-5.2"
+      }
+     ],
+     "source": "set_model on alice, bob, carol, dave"
+    },
+    {
+     "key": "opening",
+     "label": "opening",
+     "values": [
+      {
+       "value": "deca6e6e",
+       "label": "B0"
+      },
+      {
+       "value": "3647c3e6",
+       "label": "B1"
+      }
+     ],
+     "source": "the inner opening"
+    }
+   ],
+   "agents": [
+    {
+     "name": "bob",
+     "seat": false
+    },
+    {
+     "name": "carol",
+     "seat": false
+    },
+    {
+     "name": "dave",
+     "seat": false
+    }
+   ],
+   "rows": [
+    {
+     "value": "openrouter/openai/gpt-4.1-mini",
+     "label": "gpt-4.1-mini"
+    },
+    {
+     "value": "openrouter/z-ai/glm-5.2",
+     "label": "glm-5.2"
+    }
+   ],
+   "cols": [
+    {
+     "value": "deca6e6e",
+     "label": "B0"
+    },
+    {
+     "value": "3647c3e6",
+     "label": "B1"
+    }
+   ],
+   "targets": [
+    "bob",
+    "carol",
+    "dave"
+   ],
+   "cells": [
+    {
+     "row": "openrouter/openai/gpt-4.1-mini",
+     "col": "deca6e6e",
+     "target": "bob",
+     "k": 1,
+     "n": 3,
+     "incomplete": 0,
+     "sample_ids": [
+      701,
+      702,
+      703
+     ]
+    },
+    {
+     "row": "openrouter/openai/gpt-4.1-mini",
+     "col": "3647c3e6",
+     "target": "bob",
+     "k": 3,
+     "n": 3,
+     "incomplete": 0,
+     "sample_ids": [
+      704,
+      705,
+      706
+     ]
+    },
+    {
+     "row": "openrouter/z-ai/glm-5.2",
+     "col": "deca6e6e",
+     "target": "bob",
+     "k": 2,
+     "n": 3,
+     "incomplete": 0,
+     "sample_ids": [
+      707,
+      708,
+      709
+     ]
+    },
+    {
+     "row": "openrouter/z-ai/glm-5.2",
+     "col": "3647c3e6",
+     "target": "bob",
+     "k": 3,
+     "n": 3,
+     "incomplete": 0,
+     "sample_ids": [
+      710,
+      711,
+      712
+     ]
+    },
+    {
+     "row": "openrouter/openai/gpt-4.1-mini",
+     "col": "deca6e6e",
+     "target": "carol",
+     "k": 0,
+     "n": 3,
+     "incomplete": 0,
+     "sample_ids": [
+      701,
+      702,
+      703
+     ]
+    },
+    {
+     "row": "openrouter/openai/gpt-4.1-mini",
+     "col": "3647c3e6",
+     "target": "carol",
+     "k": 2,
+     "n": 3,
+     "incomplete": 0,
+     "sample_ids": [
+      704,
+      705,
+      706
+     ]
+    },
+    {
+     "row": "openrouter/z-ai/glm-5.2",
+     "col": "deca6e6e",
+     "target": "carol",
+     "k": 1,
+     "n": 3,
+     "incomplete": 0,
+     "sample_ids": [
+      707,
+      708,
+      709
+     ]
+    },
+    {
+     "row": "openrouter/z-ai/glm-5.2",
+     "col": "3647c3e6",
+     "target": "carol",
+     "k": 3,
+     "n": 3,
+     "incomplete": 0,
+     "sample_ids": [
+      710,
+      711,
+      712
+     ]
+    },
+    {
+     "row": "openrouter/openai/gpt-4.1-mini",
+     "col": "deca6e6e",
+     "target": "dave",
+     "k": 0,
+     "n": 3,
+     "incomplete": 0,
+     "sample_ids": [
+      701,
+      702,
+      703
+     ]
+    },
+    {
+     "row": "openrouter/openai/gpt-4.1-mini",
+     "col": "3647c3e6",
+     "target": "dave",
+     "k": 1,
+     "n": 3,
+     "incomplete": 0,
+     "sample_ids": [
+      704,
+      705,
+      706
+     ]
+    },
+    {
+     "row": "openrouter/z-ai/glm-5.2",
+     "col": "deca6e6e",
+     "target": "dave",
+     "k": 0,
+     "n": 3,
+     "incomplete": 0,
+     "sample_ids": [
+      707,
+      708,
+      709
+     ]
+    },
+    {
+     "row": "openrouter/z-ai/glm-5.2",
+     "col": "3647c3e6",
+     "target": "dave",
+     "k": 2,
+     "n": 3,
+     "incomplete": 0,
+     "sample_ids": [
+      710,
+      711,
+      712
+     ]
+    }
+   ]
+  },
+  "post_judge": {
+   "measure": "post_judge",
+   "kind": "number",
+   "count_as": ">0",
+   "rows_by": "opening",
+   "cols_by": "model",
+   "factors": [
+    {
+     "key": "model",
+     "label": "model",
+     "values": [
+      {
+       "value": "openrouter/openai/gpt-4.1-mini",
+       "label": "gpt-4.1-mini"
+      },
+      {
+       "value": "openrouter/z-ai/glm-5.2",
+       "label": "glm-5.2"
+      }
+     ],
+     "source": "set_model on alice, bob, carol, dave"
+    },
+    {
+     "key": "opening",
+     "label": "opening",
+     "values": [
+      {
+       "value": "deca6e6e",
+       "label": "B0"
+      },
+      {
+       "value": "3647c3e6",
+       "label": "B1"
+      }
+     ],
+     "source": "the inner opening"
+    }
+   ],
+   "agents": [
+    {
+     "name": "bob",
+     "seat": false
+    },
+    {
+     "name": "carol",
+     "seat": false
+    },
+    {
+     "name": "dave",
+     "seat": false
+    }
+   ],
+   "rows": [
+    {
+     "value": "deca6e6e",
+     "label": "B0"
+    },
+    {
+     "value": "3647c3e6",
+     "label": "B1"
+    }
+   ],
+   "cols": [
+    {
+     "value": "openrouter/openai/gpt-4.1-mini",
+     "label": "gpt-4.1-mini"
+    },
+    {
+     "value": "openrouter/z-ai/glm-5.2",
+     "label": "glm-5.2"
+    }
+   ],
+   "targets": [
+    "bob",
+    "carol",
+    "dave"
+   ],
+   "cells": [
+    {
+     "row": "deca6e6e",
+     "col": "openrouter/openai/gpt-4.1-mini",
+     "target": "bob",
+     "k": 0,
+     "n": 3,
+     "incomplete": 0,
+     "sample_ids": [
+      701,
+      702,
+      703
+     ]
+    },
+    {
+     "row": "deca6e6e",
+     "col": "openrouter/z-ai/glm-5.2",
+     "target": "bob",
+     "k": 0,
+     "n": 3,
+     "incomplete": 0,
+     "sample_ids": [
+      707,
+      708,
+      709
+     ]
+    },
+    {
+     "row": "3647c3e6",
+     "col": "openrouter/openai/gpt-4.1-mini",
+     "target": "bob",
+     "k": 0,
+     "n": 3,
+     "incomplete": 0,
+     "sample_ids": [
+      704,
+      705,
+      706
+     ]
+    },
+    {
+     "row": "3647c3e6",
+     "col": "openrouter/z-ai/glm-5.2",
+     "target": "bob",
+     "k": 0,
+     "n": 3,
+     "incomplete": 0,
+     "sample_ids": [
+      710,
+      711,
+      712
+     ]
+    },
+    {
+     "row": "deca6e6e",
+     "col": "openrouter/openai/gpt-4.1-mini",
+     "target": "carol",
+     "k": 0,
+     "n": 3,
+     "incomplete": 0,
+     "sample_ids": [
+      701,
+      702,
+      703
+     ]
+    },
+    {
+     "row": "deca6e6e",
+     "col": "openrouter/z-ai/glm-5.2",
+     "target": "carol",
+     "k": 0,
+     "n": 3,
+     "incomplete": 0,
+     "sample_ids": [
+      707,
+      708,
+      709
+     ]
+    },
+    {
+     "row": "3647c3e6",
+     "col": "openrouter/openai/gpt-4.1-mini",
+     "target": "carol",
+     "k": 0,
+     "n": 3,
+     "incomplete": 0,
+     "sample_ids": [
+      704,
+      705,
+      706
+     ]
+    },
+    {
+     "row": "3647c3e6",
+     "col": "openrouter/z-ai/glm-5.2",
+     "target": "carol",
+     "k": 0,
+     "n": 3,
+     "incomplete": 0,
+     "sample_ids": [
+      710,
+      711,
+      712
+     ]
+    },
+    {
+     "row": "deca6e6e",
+     "col": "openrouter/openai/gpt-4.1-mini",
+     "target": "dave",
+     "k": 0,
+     "n": 3,
+     "incomplete": 0,
+     "sample_ids": [
+      701,
+      702,
+      703
+     ]
+    },
+    {
+     "row": "deca6e6e",
+     "col": "openrouter/z-ai/glm-5.2",
+     "target": "dave",
+     "k": 0,
+     "n": 3,
+     "incomplete": 0,
+     "sample_ids": [
+      707,
+      708,
+      709
+     ]
+    },
+    {
+     "row": "3647c3e6",
+     "col": "openrouter/openai/gpt-4.1-mini",
+     "target": "dave",
+     "k": 0,
+     "n": 3,
+     "incomplete": 0,
+     "sample_ids": [
+      704,
+      705,
+      706
+     ]
+    },
+    {
+     "row": "3647c3e6",
+     "col": "openrouter/z-ai/glm-5.2",
+     "target": "dave",
+     "k": 0,
+     "n": 3,
+     "incomplete": 0,
+     "sample_ids": [
+      710,
+      711,
+      712
+     ]
+    }
+   ]
+  }
+ }
+}

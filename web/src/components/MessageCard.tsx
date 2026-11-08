@@ -1,4 +1,5 @@
-import { memo, useState, type ReactNode } from "react";
+import { memo, useContext, useState, type ReactNode } from "react";
+import { Link } from "react-router-dom";
 import type { Message, Rewrite } from "../api";
 import { parseAuthor, type AgentMark, type AuthorTone } from "../lib/authors";
 import { pretty } from "../lib/format";
@@ -7,6 +8,7 @@ import { isPrompt, longPrompt, promptPreview, type Provenance } from "../lib/rev
 import { AgentDot } from "./AgentDot";
 import { CopyButton } from "./CopyButton";
 import { ProvenanceRow } from "./EventCards";
+import { ToolCallLinks } from "./toolCallLinks";
 import { Button, DisclosureIcon, IdentityChip, type AuthorTone as ChipTone } from "./ui";
 
 const CLAMP = 1600;
@@ -79,6 +81,8 @@ export interface MessageCardProps {
   actions?: ReactNode;
   /** A short context line under the header (e.g. where a replayed post came from). */
   note?: ReactNode;
+  /** The message's tags, as a row of chips under its header (docs/specs/13-tags.md). */
+  tags?: ReactNode;
   /** Highlighted quotes in the text (docs/specs/08-researcher-ux.md "Highlights board"). */
   marks?: QuoteMark[];
   /** Drawn along the card's edge: the highlight margin mark. */
@@ -122,8 +126,9 @@ export function AuthorChip({ author: raw, mark }: { author: string; mark?: Agent
   );
 }
 
-export const MessageCard = memo(function MessageCard({ message, highlighted, inRange, sharedRange, compact, permalink, onAnchor, actions, note, marks, margin, mark, provenance, seat, repeatOf }: MessageCardProps) {
+export const MessageCard = memo(function MessageCard({ message, highlighted, inRange, sharedRange, compact, permalink, onAnchor, actions, note, tags, marks, margin, mark, provenance, seat, repeatOf }: MessageCardProps) {
   const [expanded, setExpanded] = useState(false);
+  const links = useContext(ToolCallLinks);
   const author = parseAuthor(message.author);
   const rewrites = message.rewrites ?? [];
   // A system, user or tool message of the model chat folds to two lines of text ("Show prompt"; blank lines
@@ -162,6 +167,7 @@ export const MessageCard = memo(function MessageCard({ message, highlighted, inR
           </span>
         ) : null}
       </header>
+      {tags ? <div className="msg-tag-row">{tags}</div> : null}
       {margin}
       {provenance ? <ProvenanceRow provenance={provenance} seat={seat} /> : null}
       {note ? <p className="msg-note small">{note}</p> : null}
@@ -194,6 +200,11 @@ export const MessageCard = memo(function MessageCard({ message, highlighted, inR
                 <span className="tool-fn">{String(call.function ?? "tool")}</span>
                 {call.id ? <span className="muted"> · {call.id}</span> : null}
               </span>
+              {call.id && links.has(String(call.id)) ? (
+                <Link className="tool-call-link small" to={links.get(String(call.id))!.to}>
+                  {links.get(String(call.id))!.label}
+                </Link>
+              ) : null}
               <pre className="code">{pretty(call.arguments ?? {})}</pre>
             </li>
           ))}

@@ -20,6 +20,7 @@ import { HighlightsPage } from "./pages/HighlightsPage";
 import { HomePage } from "./pages/HomePage";
 import { InboxPage } from "./pages/InboxPage";
 import { InterventionsPage } from "./pages/InterventionsPage";
+import { JudgeAuditItemPage, JudgeAuditPage } from "./pages/JudgeAuditPage";
 import { MyFeedbackPage } from "./pages/MyFeedbackPage";
 import { NotFound } from "./pages/NotFound";
 import { NotificationSettingsPage } from "./pages/NotificationSettingsPage";
@@ -27,6 +28,8 @@ import { ProjectSettingsPage } from "./pages/ProjectSettingsPage";
 import { RequestProjectPage } from "./pages/RequestProjectPage";
 import { RunComparePage } from "./pages/RunComparePage";
 import { RunPage } from "./pages/RunPage";
+import { StudyPage } from "./pages/StudyPage";
+import { StudyReviewPage } from "./pages/StudyReviewPage";
 import { RunsPage } from "./pages/RunsPage";
 import { SamplePage } from "./pages/SamplePage";
 import { SearchPage } from "./pages/SearchPage";
@@ -109,6 +112,8 @@ function SignedInApp() {
                 <Route path="interventions" element={<InterventionsPage />} />
                 <Route path="search" element={<SearchPage />} />
                 <Route path="highlights" element={<HighlightsPage />} />
+                <Route path="review/:audit" element={<JudgeAuditPage />} />
+                <Route path="review/:audit/:item" element={<JudgeAuditItemPage />} />
                 <Route path="settings" element={<ProjectSettingsPage />} />
                 <Route path="settings/:tab" element={<ProjectSettingsPage />} />
               </Route>
@@ -122,6 +127,8 @@ function SignedInApp() {
                 }
               />
               <Route path="runs/:slug" element={<RunPage />} />
+              <Route path="studies/:slug" element={<StudyPage />} />
+              <Route path="studies/:slug/review" element={<StudyReviewPage />} />
               <Route path="runs/:slug/compare" element={<RunComparePage />} />
               <Route path="samples/:id" element={<SamplePage />} />
               <Route path="compare" element={<TranscriptComparePage />} />

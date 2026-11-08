@@ -1,7 +1,8 @@
 // Highlights (docs/specs/08-researcher-ux.md "Highlights board"): tags as the server normalises them, where
 // a selected quote sits in its message, the margin marks of a transcript view, and the board's groups.
 // Pure: the transcript reads the DOM selection and passes plain values here.
-import type { Highlight, MessageKind, ProjectTag, TagColor } from "../api";
+import type { Highlight, Me, MessageKind, ProjectTag, TagColor } from "../api";
+import { hasRole, roleIn } from "./projects";
 import { messageHref, rangeHref } from "./links";
 
 export const MAX_QUOTE = 2000;
@@ -260,4 +261,18 @@ export function floatTop(rect: { top: number; bottom: number }, touch: boolean, 
   let top = touch || rect.top < 96 ? rect.bottom + FLOAT_GAP : rect.top - height - FLOAT_GAP;
   if (top + height > limit) top = rect.top - height - FLOAT_GAP;
   return Math.max(FLOAT_GAP, Math.min(top, limit - height));
+}
+
+/** Whether `me` may edit or delete a highlight: its author (for an agent's proposal, the agent's owner) or an
+ * admin of its project. */
+export function canEditHighlight(me: Me | undefined, item: Pick<Highlight, "author" | "project">): boolean {
+  if (!me) return false;
+  const mine = (item.author.kind === "user" ? item.author.login : item.author.owner) === me.login;
+  return mine || hasRole(roleIn(me, item.project), "admin");
+}
+
+/** A transcript's highlights: a proposal a member said is not right shows only to those who can edit it (its
+ * author, its agent's owner, an admin), who see it as rejected. */
+export function shownInTranscript(items: Highlight[], me: Me | undefined): Highlight[] {
+  return items.filter((h) => !h.rejected || canEditHighlight(me, h));
 }

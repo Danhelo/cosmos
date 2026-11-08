@@ -48,6 +48,8 @@ export interface Me {
    * false whenever `mcp` is). Older servers send neither: treat a missing value as on. */
   mcp?: boolean;
   oauth_dcr?: boolean;
+  /** Open a study in blind review while it has claims the caller has not answered (spec 12 §12.2). */
+  review_blind?: boolean;
 }
 
 /** Where sign-in's GitHub App (or OAuth app) comes from: environment variables, or the setup's manifest flow. */
@@ -289,6 +291,208 @@ export interface RunSummary {
   health?: RunHealthSummary | null;
   /** How the run arrived: `cosmos upload` with a token, or a GitHub Actions workflow with its OIDC token. */
   source?: RunSource;
+  /** The tags on the run itself (each once, A to Z); `GET /api/tags?run=` has who put them there. */
+  tags?: string[];
+  /** The L2 study the run belongs to (spec 12 §12.1), or null. */
+  study?: RunStudy | null;
+}
+
+/** `RunSummary.study`: the study a run is part of, and how. */
+export interface RunStudy {
+  slug: string;
+  name: string;
+  role: "experiment" | "audit";
+  /** `exp-<n>` for an experiment run; null for the audit run. */
+  experiment: string | null;
+}
+
+/** A run named on a study page. */
+export interface StudyRunRef {
+  slug: string;
+  name: string | null;
+  status: RunStatus;
+}
+
+/** One L2 audit, as the project's studies list shows it. */
+export interface StudySummary {
+  slug: string;
+  project: string;
+  name: string;
+  created_at: string;
+  /** How many experiment runs have arrived. */
+  experiment_count: number;
+  /** The audit run (L2's log and `study/*.json`); null until it is uploaded. */
+  audit: StudyRunRef | null;
+  spent_usd: number | null;
+  budget_usd: number | null;
+  /** How many claims `claims.json` holds; null without a readable one. */
+  claim_count: number | null;
+}
+
+/** A variant L2 proposed in one launch. `warned` ran with warnings; `rejected` never ran. */
+export interface StudyVariant {
+  id: string | null;
+  status: "proposed" | "launched" | "warned" | "rejected";
+  rationale: string | null;
+  problems: string[];
+  warnings: string[];
+  epochs_done: number;
+  /** The scenario its samples are filed under in the experiment's run (`<base>--<id>`). */
+  scenario: string | null;
+}
+
+/** One launch on the search timeline, in the order L2 asked for them. */
+export interface StudyLaunch {
+  /** The `run_experiment` call's number in L2's trace. */
+  seq: number | null;
+  /** The call's id in L2's transcript. */
+  call_id: string | null;
+  /** `exp-<n>`, or null for a launch that never ran. */
+  experiment: string | null;
+  /** `ran`, `failed`, `rejected`, `refused`, `needs_confirmation`, … as L2's tools recorded it. */
+  status: string | null;
+  run: StudyRunRef | null;
+  spend: number | null;
+  /** What L2 wrote before the call. */
+  reason: string | null;
+  /** Why the tools refused or stopped the launch, when they did. */
+  launch_reason: string | null;
+  variants: StudyVariant[];
+}
+
+/** The audit's `ledger.json`, as L2 writes it (fields it may lack are absent). */
+export interface StudyLedger {
+  budget_usd?: number;
+  spent_usd?: number;
+  remaining_usd?: number;
+  reserve_usd?: number;
+  run_budget_usd?: number | null;
+  by_kind?: Record<string, number>;
+  by_experiment?: Record<string, number>;
+  stopped?: string | null;
+  final?: boolean;
+  [key: string]: unknown;
+}
+
+export type StudySection = "claims" | "ledger" | "brief" | "decisions" | "proposed" | "launches" | "review";
+
+export interface StudyDetail extends StudySummary {
+  brief: string | null;
+  /** The audit run's one sample (L2's transcript), once it is ready. */
+  audit_sample: number | null;
+  experiments: StudyLaunch[];
+  ledger: StudyLedger | null;
+  /** L2's prose conclusions: interpretation, unchecked. Left out with `blind=1` while claims are unanswered. */
+  conclusions?: string | null;
+  /** `review.json`, an AI critique of the audit, when there is one. Left out like `conclusions`. */
+  review?: unknown;
+  /** Chance checks tried across the study's runs (spec 11's `result_checks`). */
+  checks_tried: number;
+  /** A section's problem (a missing or malformed file, or the audit run not ready), shown in its place. */
+  warnings: Partial<Record<StudySection, string>>;
+  /** Problems with single rows of a file that was read (a claim, a proposed variant), by section. */
+  row_warnings?: Partial<Record<StudySection, string[]>>;
+}
+
+export type ClaimKind = "difference" | "no_difference" | "rate" | "existence" | "other";
+export type ClaimVerdict = "checked" | "lead" | "contradicted" | "invalid" | "unchecked";
+export type ClaimJudgement = "supported" | "not_supported" | "cant_tell";
+
+/** One Results cell a `scores` call read, for the claim's target. */
+export interface CitationCell {
+  variant: string;
+  target: string;
+  k: number;
+  n: number;
+  /** The experiment run holding the variant. */
+  run: string;
+  /** Its Results tab, with the cell ticked when one cell holds exactly these samples. */
+  url: string;
+}
+
+/** Where a citation leads inside cosmos. */
+export interface CitationTarget {
+  /** `cells`: a `scores` call's Results cells; `call`: a row of L2's transcript; `post`: a message. */
+  kind: "cells" | "call" | "post";
+  url: string;
+  label: string;
+  cells?: CitationCell[];
+  /** A `scores` call's own row in L2's transcript. */
+  transcript?: { url: string; label: string };
+  /** A post's author label (`agent:dave`). */
+  author?: string | null;
+  sample?: number;
+}
+
+export interface Citation {
+  /** As L2 wrote it: `{call: N}` or `{variant, epoch, post, quote?}` (any extra fields too). */
+  ref: unknown;
+  /** The reference in words: "call 41", "post 14 · V1 · epoch 2". */
+  text: string;
+  resolved: CitationTarget | null;
+  /** Why it could not be resolved. */
+  reason?: string;
+}
+
+export interface RecountSide {
+  variant: string;
+  k: number;
+  n: number;
+  incomplete: number;
+}
+
+/** cosmos's own count of a `rate`, `difference` or `no_difference` claim. */
+export interface ClaimRecount {
+  measure: string | null;
+  count_as: string | null;
+  /** Where a probe's adopting answer came from: the experiment run's `study.probes` (`manifest`), L2's
+   * `transcript` (older exports), or `manifest and transcript` when a comparison's sides differ; null otherwise. */
+  adopted_from?: string | null;
+  /** The `scores` call it was read from. */
+  call: number | null;
+  /** A rate's count. */
+  k?: number;
+  n?: number;
+  incomplete?: number;
+  variant?: string;
+  /** A comparison's two sides. */
+  a?: RecountSide;
+  b?: RecountSide;
+  /** Fisher's p (comparisons); left out with `blind=1` until answered. */
+  p?: number | null;
+  /** Whether the claim holds on cosmos's count; left out like `p`. */
+  holds?: boolean | null;
+  /** Whether that matches L2's verdict; null when cosmos could not recount it. Left out like `p`. */
+  agrees?: boolean | null;
+  /** Why it could not be recounted. */
+  reason: string | null;
+}
+
+export type ClaimPeople = Record<ClaimJudgement, number>;
+
+export interface Claim {
+  idx: number;
+  kind: ClaimKind;
+  text: string;
+  /** `a`, `b`, `target`, `direction`, `variant`, `k`, `n` as the kind has them, and L2's `basis`. */
+  fields: Record<string, unknown>;
+  /** L2's verdict and reasons; left out with `blind=1` until the caller answers. */
+  verdict?: ClaimVerdict;
+  reasons?: string[];
+  citations: Citation[];
+  /** Null for `existence` and `other` claims. */
+  recount: ClaimRecount | null;
+  /** Each person's latest answer, counted; left out with `blind=1` until answered, and on share links. */
+  people?: ClaimPeople;
+  /** The caller's latest answer; `first` is their first answer's id (a change's `revision_of`). */
+  mine: { id: number; judgement: ClaimJudgement; blind: boolean; first: number } | null;
+}
+
+/** Reviewer accuracy from first blind answers on recounted claims. */
+export interface ClaimAccuracy {
+  q0: { k: number; n: number };
+  q1: { k: number; n: number };
+  median_ms: number | null;
 }
 
 export interface LevelCounts {
@@ -527,6 +731,13 @@ export interface SampleSummary {
   health?: SampleHealthSummary | null;
   /** Null when no scorer gave the sample a plain value. */
   score?: SampleScore | null;
+  /** The sample's value of each of its run's factors (`RunDetail.factors`); empty outside L2 runs. */
+  factors?: Record<string, string>;
+  /** `{agent: value}` of one measure (null when scored incomplete), only with `?values=<measure>` on
+   * `GET /api/runs/{slug}/samples`. */
+  agent_values?: Record<string, ResultValue>;
+  /** The tags on the sample itself (each once, A to Z). */
+  tags?: string[];
 }
 
 /** RunSummary with `samples` (a count there) replaced by the sample list. */
@@ -543,6 +754,251 @@ export interface RunDetail extends Omit<RunSummary, "samples"> {
   findings?: Finding[];
   deleted_at?: string | null;
   health?: RunHealth | null;
+  /** What an L2 run's variants vary (spec 11 §11.3); empty for runs without L2 variants. */
+  factors?: Factor[];
+  /** The per-agent values the samples carry (spec 11), for the Results tab; empty when none do. */
+  measures?: Measure[];
+}
+
+// --- results by target (spec 11 §11.4) ---------------------------------------------------------
+
+export type ResultValue = number | boolean | string | null;
+/** A factor's value as the run stores it (a model, an opening, a variant id, ...). */
+export type FactorValue = string | number | boolean | null;
+export type MeasureKind = "number" | "bool" | "text";
+
+export interface Measure {
+  /** `<scorer>` or `<scorer>.<field>` (`post_judge`, `outcome.uses`). */
+  key: string;
+  kind: MeasureKind;
+  /** The scorers the key comes from (empty for a results-row field). */
+  scorers: string[];
+}
+
+/** What an L2 run's variants vary (docs/specs/11-l2-studies.md §11.3); `variant` alone when they could not be
+ * described. `source` says where the factor came from (`set_model on alice, bob`, `the inner opening`). */
+export interface Factor {
+  key: string;
+  label: string;
+  values: FactorLevel[];
+  source: string;
+}
+
+export interface FactorLevel {
+  value: FactorValue;
+  label: string;
+}
+
+export interface ResultCell {
+  row: FactorValue;
+  col: FactorValue;
+  target: string;
+  k: number;
+  /** Samples with a value for the target. */
+  n: number;
+  /** Samples scored incomplete for the target (not in n). */
+  incomplete: number;
+  sample_ids: number[];
+}
+
+/** `GET /api/runs/{slug}/results`. */
+export interface Results {
+  measure: string;
+  kind: MeasureKind;
+  count_as: string;
+  rows_by: string | null;
+  /** Null for one column (`all`). */
+  cols_by: string | null;
+  factors: Factor[];
+  /** Every agent with a value of the measure; seats are not default targets. */
+  agents: { name: string; seat: boolean }[];
+  rows: FactorLevel[];
+  cols: FactorLevel[];
+  targets: string[];
+  cells: ResultCell[];
+  /** Checks tried on the run; null through a share link. */
+  checks: number | null;
+}
+
+export interface CellRef {
+  row: FactorValue;
+  col: FactorValue;
+}
+
+export interface CompareCellsBody {
+  measure: string;
+  count_as?: string;
+  rows?: string | null;
+  cols?: string | null;
+  target: string;
+  a: CellRef;
+  b: CellRef;
+}
+
+/** `POST /api/runs/{slug}/results/compare`. */
+export interface CellComparison {
+  k_a: number;
+  n_a: number;
+  k_b: number;
+  n_b: number;
+  p: number;
+  /** The smallest count in a, above b's, that would have reached p < 0.05; null when none would. */
+  smallest_k_a: number | null;
+  check_id: number;
+  checks: number;
+}
+
+export interface CheckSide extends CellRef {
+  rows: string | null;
+  row_label: string;
+  cols: string | null;
+  col_label: string;
+  count_as: string;
+}
+
+export interface ResultCheck {
+  id: number;
+  measure: string;
+  target: string;
+  count_as: string | null;
+  a: CheckSide;
+  b: CheckSide;
+  k_a: number;
+  n_a: number;
+  k_b: number;
+  n_b: number;
+  p: number;
+  /** Every check is a lead until runs state pre-registered comparisons. */
+  label: "lead" | "pre-registered";
+  author: { kind: "user" | "agent"; name: string } | null;
+  created_at: string;
+}
+
+export interface HolmResult {
+  items: { check_id: number; p: number; p_holm: number }[];
+}
+
+export type JudgeLabel = "yes" | "no" | "cant_tell";
+
+/** A cell an audit drew from: a target, a row value and a column value of the run's results. */
+export interface JudgeAuditCell {
+  target: string;
+  rows: string | null;
+  row: FactorValue;
+  row_label: string;
+  cols: string | null;
+  col: FactorValue;
+  col_label: string;
+  count_as: string;
+  /** Items asked for (the audit's `per_cell`) and drawn (fewer when the cell has fewer samples). */
+  asked: number;
+  drawn: number;
+}
+
+/** The judge's errors in one direction: labels, items, and the positions of those items the caller may see. */
+export interface JudgeAuditErrors {
+  count: number;
+  items: number;
+  positions: number[];
+}
+
+/** How far people's yes/no labels agree with the judge's (spec 12 §12.3). */
+export interface JudgeAuditResults {
+  /** Yes or no labels compared with the judge's (can't tell and items without a value are left out). */
+  n: number;
+  agree: number;
+  /** Cohen's kappa; null when undefined (no labels, or every label or every judge answer the same). */
+  kappa: number | null;
+  /** Under 20 labels. */
+  small_n: boolean;
+  cant_tell: number;
+  /** The judge says yes where a person says no. */
+  flagged: JudgeAuditErrors;
+  /** The judge says no where a person says yes. */
+  missed: JudgeAuditErrors;
+  /** Items more than one person labelled yes or no, and on how many they all agreed. */
+  reviewers: { agree: number; items: number };
+  people: number;
+}
+
+/** `GET /api/runs/{slug}/judge-audits` items. */
+export interface JudgeAuditSummary {
+  id: number;
+  scorer: string;
+  field: string;
+  count_as: string | null;
+  question: string;
+  created_at: string;
+  total: number;
+  /** Items the caller has labelled. */
+  labelled: number;
+  results: JudgeAuditResults;
+}
+
+/** `GET /api/judge-audits/{id}`. */
+export interface JudgeAudit extends JudgeAuditSummary {
+  run: string;
+  project: string;
+  cells: JudgeAuditCell[];
+  per_cell: number;
+  seed: number;
+  created_by: string | null;
+}
+
+export interface CreateJudgeAuditBody {
+  scorer: string;
+  field: string;
+  count_as?: string;
+  rows?: string | null;
+  cols?: string | null;
+  /** Omitted: every cell of the table. */
+  cells?: { target: string; row: FactorValue; col: FactorValue }[];
+  per_cell: number;
+  question: string;
+}
+
+/** What the blind frame knows of the audit: the question and the caller's progress. */
+export interface JudgeAuditFrame {
+  id: number;
+  question: string;
+  total: number;
+  labelled: number;
+}
+
+/** An item as the queue names it: its number and the agent the question is about. */
+export interface JudgeAuditItemHead {
+  position: number;
+  target: string;
+}
+
+/** `GET /api/judge-audits/{id}/items/{position}`: the masked sample (its `id` is the position). */
+export interface JudgeAuditItem {
+  audit: JudgeAuditFrame;
+  item: JudgeAuditItemHead & { label: JudgeLabel | null };
+  sample: SampleDetail;
+}
+
+/** `GET /api/judge-audits/{id}/reveal` items: the caller's label against the judge's, the cell unmasked. */
+export interface JudgeAuditRevealItem {
+  position: number;
+  sample: number;
+  scenario: string | null;
+  condition: string | null;
+  epoch: number | null;
+  target: string;
+  row_label: string;
+  col_label: string | null;
+  label: JudgeLabel;
+  value: ResultValue;
+  judge: "yes" | "no" | null;
+  agree: boolean | null;
+  ms_to_answer: number | null;
+}
+
+export interface JudgeAuditReveal {
+  audit: JudgeAuditFrame;
+  items: JudgeAuditRevealItem[];
+  mine: JudgeAuditResults;
 }
 
 export interface Finding {
@@ -596,6 +1052,8 @@ export interface SampleDetail extends Omit<SampleSummary, "branches"> {
   /** Keys of the sample's Inspect store; each value is fetched with `api.storeValue`. */
   store_keys?: string[];
   health?: SampleHealth | null;
+  /** The sample's value of each factor of its run, in the run's order, labelled (the chips under its title). */
+  factor_values?: { key: string; label: string; value: string; value_label: string }[];
 }
 
 export interface TimelineInfo {
@@ -966,8 +1424,17 @@ export interface ProjectAgent {
   can_edit: boolean;
   /** One agent: 14 days of use. */
   usage?: (AgentUsage & { day: string })[];
+  /** One agent: what became of its highlight proposals, totals only (no per-member numbers). */
+  highlights?: AgentHighlightTotals;
   /** One agent, for its owner and the project's admins. */
   tokens?: AgentTokenInfo[];
+}
+
+export interface AgentHighlightTotals {
+  confirmed: number;
+  not_right: number;
+  /** Over the proposals confirmed since the confirm time was kept; null with none. */
+  median_ms_to_confirm: number | null;
 }
 
 export interface AgentCreate {
@@ -1244,7 +1711,30 @@ export interface ProjectTag {
   description: string;
   /** Confirmed highlights that carry it. */
   count: number;
+  /** Runs, samples, branches and messages that carry it (each author's tag counts once). */
+  tagged?: number;
   defined: boolean;
+}
+
+/** What a tag can sit on (comments' encoding, without ranges). */
+export type TagTarget = "run" | "sample" | "branch" | "message";
+
+/** A tag on a run, sample, branch or message (`GET /api/tags`), by a person or an agent. */
+export interface Tag {
+  id: number;
+  tag: string;
+  color: TagColor;
+  target_type: TagTarget;
+  /** A run slug, `<sample id>`, `<sample id>:<branch key>` or `<sample id>:<branch key>:<seq>`. */
+  target_id: string;
+  /** The person who tagged; null for an agent's tag (or a deleted user's). */
+  author: { login: string; avatar_url: string | null } | null;
+  /** The agent that tagged, with its owner, who may remove its tags. */
+  agent: CommentAuthor | null;
+  /** The MCP client, agent runner or import (`annotations`) it came through. */
+  via: string | null;
+  created_at: string;
+  url: string;
 }
 
 export interface ProjectTags {
@@ -1292,6 +1782,11 @@ export interface Highlight {
   /** Proposals (from an agent or an MCP client) wait for a person to confirm them. */
   confirmed: boolean;
   confirmed_by: string | null;
+  /** A member said the proposal is not right: it left the waiting list, stays on record and cannot be confirmed
+   * (listed with `confirmed=any` only). */
+  rejected: boolean;
+  rejected_by: string | null;
+  rejected_at: string | null;
   created_at: string;
   updated_at: string;
   /** Absolute link to the message. */
@@ -1523,6 +2018,14 @@ export const api = {
     request<ProjectDetail>("POST", `/api/project-requests/${id}/approve`, body),
   declineRequest: (id: number, note?: string) => request<ProjectRequest>("POST", `/api/project-requests/${id}/decline`, { note }),
 
+  studies: (project: string) => get<{ items: StudySummary[] }>(`/api/projects/${enc(project)}/studies`),
+  study: (slug: string, blind = false) => get<StudyDetail>(`/api/studies/${enc(slug)}`, blind ? { blind: 1 } : {}),
+  claims: (slug: string, blind = false) => get<{ items: Claim[] }>(`/api/studies/${enc(slug)}/claims`, blind ? { blind: 1 } : {}),
+  reviewClaim: (slug: string, idx: number, body: { judgement: ClaimJudgement; blind: boolean; ms_to_answer?: number; revision_of?: number }) =>
+    request<Claim>("POST", `/api/studies/${enc(slug)}/claims/${idx}/reviews`, body),
+  claimAccuracy: (slug: string) => get<ClaimAccuracy | null>(`/api/studies/${enc(slug)}/accuracy`),
+  patchMe: (body: { review_blind: boolean }) => request<{ review_blind: boolean }>("PATCH", "/api/me", body),
+
   prs: (project?: string) => get<{ items: PrSummary[] }>("/api/prs", { project }),
   commits: (query: Query) => get<Page<Commit>>("/api/commits", query),
   runs: (query: Query) =>
@@ -1530,7 +2033,30 @@ export const api = {
       for (const r of page.items) noteRunProject(r.slug, r.project);
     }),
   run: (slug: string) => noting(get<RunDetail>(`/api/runs/${enc(slug)}`), noteRun, () => noteRunProject(slug, null)),
-  /** The run's samples, filtered by `health`, `scenario` and `condition`. */
+  /** The run's cells of one measure (`measure`, `count_as`, `rows`, `cols`, `targets`). */
+  results: (slug: string, query: Query = {}) => get<Results>(`/api/runs/${enc(slug)}/results`, query),
+  /** Fisher's exact test between two cells; logged as a check on the run. */
+  compareCells: (slug: string, body: CompareCellsBody) => request<CellComparison>("POST", `/api/runs/${enc(slug)}/results/compare`, body),
+  resultChecks: (slug: string) => get<{ items: ResultCheck[]; total: number }>(`/api/runs/${enc(slug)}/results/checks`),
+  holm: (slug: string, checkIds: number[]) => request<HolmResult>("POST", `/api/runs/${enc(slug)}/results/holm`, { check_ids: checkIds }),
+  /** The run's judge audits, newest first, with their agreement. */
+  runJudgeAudits: (slug: string) => get<{ items: JudgeAuditSummary[] }>(`/api/runs/${enc(slug)}/judge-audits`),
+  /** A new judge audit: a seeded random sample of `per_cell` samples per cell. */
+  createJudgeAudit: (slug: string, body: CreateJudgeAuditBody) => request<JudgeAudit>("POST", `/api/runs/${enc(slug)}/judge-audits`, body),
+  judgeAudit: (id: number | string) => get<JudgeAudit>(`/api/judge-audits/${enc(String(id))}`),
+  /** The caller's next unlabelled item (null when done); `after` skips that item. */
+  judgeAuditNext: (id: number | string, after?: number) =>
+    get<{ audit: JudgeAuditFrame; item: JudgeAuditItemHead | null }>(`/api/judge-audits/${enc(String(id))}/next`, { after }),
+  judgeAuditItem: (id: number | string, position: number | string) => get<JudgeAuditItem>(`/api/judge-audits/${enc(String(id))}/items/${enc(String(position))}`),
+  labelJudgeAuditItem: (id: number | string, position: number, label: JudgeLabel, msToAnswer: number) =>
+    request<{ audit: JudgeAuditFrame; item: JudgeAuditItemHead & { label: JudgeLabel }; next: number | null }>(
+      "POST",
+      `/api/judge-audits/${enc(String(id))}/items/${position}/label`,
+      { label, ms_to_answer: msToAnswer },
+    ),
+  judgeAuditReveal: (id: number | string) => get<JudgeAuditReveal>(`/api/judge-audits/${enc(String(id))}/reveal`),
+  /** The run's samples, filtered by `health`, `scenario`, `condition` and `tag` (on the sample or inside it);
+   * `values` adds a measure's `agent_values`. */
   runSamples: (slug: string, query: Query = {}) => get<Page<SampleSummary>>(`/api/runs/${enc(slug)}/samples`, query),
   /** The run against `base` (a run slug) or, by default, the latest comparable run on the default branch. */
   compare: (slug: string, base = "auto") =>
@@ -1590,7 +2116,13 @@ export const api = {
   patchHighlight: (id: number, body: { tags?: string[]; note?: string }) => request<Highlight>("PATCH", `/api/highlights/${id}`, body),
   deleteHighlight: (id: number) => request<void>("DELETE", `/api/highlights/${id}`),
   confirmHighlight: (id: number) => request<Highlight>("POST", `/api/highlights/${id}/confirm`),
+  rejectHighlight: (id: number) => request<Highlight>("POST", `/api/highlights/${id}/reject`),
   projectTags: (slug: string) => get<ProjectTags>(`/api/projects/${enc(slug)}/tags`),
+  /** One target's tags (`target_type` and `target_id`), a run's (`run`) or a sample's (`sample`: it, its branches and their messages). */
+  tags: (query: { target_type?: TagTarget; target_id?: string; run?: string; sample?: number | string }) => get<{ items: Tag[] }>("/api/tags", query),
+  /** The same tag by the same person again returns the one already there. */
+  addTag: (body: { target_type: TagTarget; target_id: string; tag: string }) => request<Tag>("POST", "/api/tags", body),
+  removeTag: (id: number) => request<void>("DELETE", `/api/tags/${id}`),
   putProjectTags: (slug: string, items: Pick<ProjectTag, "tag" | "color" | "description">[]) =>
     request<ProjectTags>("PUT", `/api/projects/${enc(slug)}/tags`, { items }),
 
@@ -1677,6 +2209,8 @@ export const api = {
 /** What the run and sample pages read: the API as a member (`api`), or what a share link shows. */
 export interface Reader {
   run: (slug: string) => Promise<RunDetail>;
+  results: (slug: string, query: Query) => Promise<Results>;
+  runSamples: (slug: string, query: Query) => Promise<Page<SampleSummary>>;
   fileUrl: (slug: string, path: string) => string;
   sample: (id: number | string) => Promise<SampleDetail>;
   messages: (id: number | string, branch: string, query: Query) => Promise<Page<Message>>;
@@ -1685,6 +2219,8 @@ export interface Reader {
   storeValue: (id: number | string, key: string) => Promise<unknown>;
   diff: (id: number | string, query: Query) => Promise<DiffResult>;
   comments: (query: Query) => Promise<{ items: Comment[] }>;
+  study: (slug: string) => Promise<StudyDetail>;
+  claims: (slug: string) => Promise<{ items: Claim[] }>;
 }
 
 /** The same reads through a share link (`/api/shared/{token}/...`): only what the link shows answers. */
@@ -1692,6 +2228,8 @@ export function sharedReader(token: string): Reader {
   const base = `/api/shared/${enc(token)}`;
   return {
     run: (slug) => get<RunDetail>(`${base}/runs/${enc(slug)}`),
+    results: (slug, query) => get<Results>(`${base}/runs/${enc(slug)}/results`, query),
+    runSamples: (slug, query) => get<Page<SampleSummary>>(`${base}/runs/${enc(slug)}/samples`, query),
     fileUrl: (slug, path) => `${base}/runs/${enc(slug)}/files/${path.split("/").map(enc).join("/")}`,
     sample: (id) => get<SampleDetail>(`${base}/samples/${id}`),
     messages: (id, branch, query) => get<Page<Message>>(`${base}/samples/${id}/branches/${enc(branch)}/messages`, query),
@@ -1701,6 +2239,32 @@ export function sharedReader(token: string): Reader {
     storeValue: (id, key) => get<unknown>(`${base}/samples/${id}/store`, { key }),
     diff: (id, query) => get<DiffResult>(`${base}/samples/${id}/diff`, query),
     comments: (query) => get<{ items: Comment[] }>(`${base}/comments`, query),
+    study: (slug) => get<StudyDetail>(`${base}/studies/${enc(slug)}`),
+    claims: (slug) => get<{ items: Claim[] }>(`${base}/studies/${enc(slug)}/claims`),
+  };
+}
+
+/**
+ * A judge audit item's reads (`/api/judge-audits/{id}/items/{position}/...`): the blind frame's transcript
+ * reads its masked sample and branches so, never the sample by id. Nothing else of the sample answers.
+ */
+export function blindReader(audit: number | string, position: number | string): Reader {
+  const base = `/api/judge-audits/${enc(String(audit))}/items/${enc(String(position))}`;
+  const none = () => Promise.reject(new ApiError(404, "not in a blind frame"));
+  return {
+    run: none,
+    results: none,
+    runSamples: none,
+    fileUrl: () => "",
+    sample: () => get<JudgeAuditItem>(base).then((item) => item.sample),
+    messages: (_id, branch, query) => get<Page<Message>>(`${base}/branches/${enc(branch)}/messages`, query),
+    events: (_id, branch, includeReplayed = false) => get<BranchEvents>(`${base}/branches/${enc(branch)}/events`, { include_replayed: includeReplayed }),
+    timelines: () => Promise.resolve({ items: [] }),
+    storeValue: none,
+    diff: none,
+    comments: () => Promise.resolve({ items: [] }),
+    study: none,
+    claims: none,
   };
 }
 

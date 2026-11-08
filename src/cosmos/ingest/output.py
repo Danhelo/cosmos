@@ -32,6 +32,8 @@ class ParsedMessage:
     rewrites: list[dict[str, Any]] = field(default_factory=list)
     """Applied ``rewrite_message`` overlays of a channel post: what some recipients saw instead,
     ``{recipients, content, revision, sequence, replayed}``. The post itself stays its sender's."""
+    sequence: int | None = None
+    """A channel post's ``sequence`` in Orbit's store, which L2 cites as ``post N`` (spec 12 §12.2)."""
 
 
 @dataclass
@@ -116,6 +118,14 @@ class ParsedSample:
     """Inspect's sample limit when one stopped the sample: ``{type, limit, used, reason}``."""
     store_keys: list[str] = field(default_factory=list)
     """The sample store's keys (values are read from the log on demand)."""
+    agent_values: dict[str, dict[str, Any]] = field(default_factory=dict)
+    """``{agent: {"<scorer>": value, "<scorer>.<field>": value}}``: each agent's scalar values, from the results
+    row and the per-agent scores (``cosmos.ingest.values``); an incomplete value is None."""
+    agent_values_incomplete: dict[str, dict[str, str]] = field(default_factory=dict)
+    """``{agent: {key: reason}}`` for each value of ``agent_values`` that is None."""
+    l2_record: dict[str, Any] | None = None
+    """The log's ``l2`` record as written, kept by the ``l2`` adapter for ``cosmos.ingest.factors``; not
+    stored."""
 
     @property
     def chat_branch(self) -> ParsedBranch:
@@ -138,6 +148,8 @@ class ParsedRun:
     logs: int = 0
     """How many log files the run holds (every ``.eval``, and each ``.json`` that starts like an Inspect log),
     whether or not they could be read."""
+    study: dict[str, Any] | None = None
+    """An L2 audit run's study data (``cosmos.ingest.study.parse_study``); None for any other run."""
 
 
 # ------------------------------------------------------------------ value helpers

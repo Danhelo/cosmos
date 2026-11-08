@@ -13,15 +13,20 @@ from datetime import timedelta
 from typing import Any
 from urllib.parse import urlencode
 
+from fastapi import HTTPException
 from sqlalchemy import and_, func, select
 
 from cosmos import highlights
+from cosmos import tags as tag_service
 from cosmos.api import comments as comments_api
 from cosmos.api import compare as compare_api
 from cosmos.api import interventions as interventions_api
+from cosmos.api import judge_audits as judge_audits_api
+from cosmos.api import results as results_api
 from cosmos.api import runs as runs_api
 from cosmos.api import samples as samples_api
 from cosmos.api import search as search_api
+from cosmos.api import studies as studies_api
 from cosmos.api.projects import summaries as project_summaries
 from cosmos.api.shapes import (
     branch_counts,
@@ -66,8 +71,9 @@ from cosmos.mcp.registry import (
     size,
     tool,
 )
-from cosmos.models import Agent, Branch, Comment, Highlight, Message, Run, Sample
+from cosmos.models import Agent, Branch, Comment, Highlight, Message, Run, Sample, Tag
 from cosmos.oauth import COMMENT
+from cosmos.results import measures
 from cosmos.scan import scan_text
 
 UNTRUSTED = (
@@ -93,6 +99,9 @@ BRANCH = param(STR, "Branch key, e.g. branch-0 (see get_branch_tree).")
 CURSOR = param(STR, "The next_cursor of the previous page, to continue.")
 HEALTH = param(
     {"type": "string", "enum": list(health_rules.LEVELS)}, "Only runs or samples at this health level."
+)
+TAG_FILTER = param(
+    STR, "Only what carries this tag, or holds something that does (see list_tags).", maxLength=41
 )
 
 
@@ -150,6 +159,7 @@ RUN_OUT = obj(
     adapters={"type": "object"},
     layout=STR,
     health=nullable(RUN_HEALTH_OUT),
+    tags=arr(STR),
     url=URL,
 )
 SAMPLE_OUT = obj(
@@ -169,6 +179,7 @@ SAMPLE_OUT = obj(
     interventions=COUNTS,
     limit_hit=nullable({"type": "object"}),
     health=nullable(HEALTH_OUT),
+    tags=arr(STR),
     url=URL,
 )
 BRANCH_OUT = obj(
@@ -274,6 +285,9 @@ HIGHLIGHT_OUT = obj(
     via=nullable(STR),
     confirmed=BOOL,
     confirmed_by=nullable(STR),
+    rejected=BOOL,
+    rejected_by=nullable(STR),
+    rejected_at=nullable(STR),
     created_at=STR,
     updated_at=STR,
     url=URL,
@@ -389,6 +403,7 @@ def list_projects(ctx: ToolContext) -> dict[str, Any]:
             STR, "Only runs a framework adapter read: orbit, orbit_audit, inspect_swarm, agents."
         ),
         "q": param(STR, "Text in the run's name, slug, branch, SHA or commit message."),
+        "tag": TAG_FILTER,
         "limit": _limit(50, 20),
         "cursor": CURSOR,
     },
@@ -404,12 +419,21 @@ def list_runs(
     health: str | None = None,
     adapter: str | None = None,
     q: str | None = None,
+    tag: str | None = None,
     limit: int = 20,
     cursor: str | None = None,
 ) -> Paged:
     offset = decode_cursor("list_runs", cursor).get("o", 0)
     query = runs_api.run_query(
-        ctx.caller, project=project, pr=pr, sha=sha, branch=branch, status=status, adapter=adapter, q=q
+        ctx.caller,
+        project=project,
+        pr=pr,
+        sha=sha,
+        branch=branch,
+        status=status,
+        adapter=adapter,
+        q=q,
+        tag=tag or None,
     )
     if health:
         query = query.where(health_rules.run_condition(health))
@@ -519,6 +543,7 @@ def get_run_tool(ctx: ToolContext, run: str, cursor: str | None = None) -> Paged
         "condition": param(STR, "Condition (for Inspect logs: the model)."),
         "health": HEALTH,
         "has_error": param(BOOL, "Only samples that errored (true) or did not (false)."),
+        "tag": TAG_FILTER,
         "limit": _limit(100, 50),
         "cursor": CURSOR,
     },
@@ -532,6 +557,7 @@ def list_samples(
     condition: str | None = None,
     health: str | None = None,
     has_error: bool | None = None,
+    tag: str | None = None,
     limit: int = 50,
     cursor: str | None = None,
 ) -> Paged:
@@ -548,6 +574,8 @@ def list_samples(
         query = query.where(errored if has_error else ~errored)
     if health:
         query = query.where(health_rules.sample_condition(health))
+    if tag:
+        query = query.where(tag_service.sample_clause(tag_service.filter_name(tag)))
     total = ctx.db.scalar(select(func.count()).select_from(query.subquery())) or 0
     samples = list(
         ctx.db.scalars(
@@ -559,9 +587,12 @@ def list_samples(
     ids = [s.id for s in samples]
     branches, interventions = branch_counts(ctx.db, ids), intervention_counts(ctx.db, ids)
     graded = run_graded_scorers(ctx.db, the_run.id)
+    tagged = runs_api.sample_tags(ctx.db, samples)
     items = [
         {
-            **sample_summary(s, the_run, branches.get(s.id, 0), interventions.get(s.id), graded),
+            **sample_summary(
+                s, the_run, branches.get(s.id, 0), interventions.get(s.id), graded, tagged.get(s.id)
+            ),
             "health": health_rules.sample_health(s),
             "url": sample_url(ctx.settings, s.id),
         }
@@ -1191,6 +1222,9 @@ def get_timeline(
         "q": param(STR, "What to search for.", minLength=1),
         "project": PROJECT,
         "run": RUN,
+        "tag": param(
+            STR, "Only messages that carry this tag, or whose branch, sample or run does.", maxLength=41
+        ),
         "limit": _limit(50, 20),
     },
     required=("q",),
@@ -1216,11 +1250,18 @@ def get_timeline(
     ),
 )
 def search(
-    ctx: ToolContext, q: str, project: str | None = None, run: str | None = None, limit: int = 20
+    ctx: ToolContext,
+    q: str,
+    project: str | None = None,
+    run: str | None = None,
+    tag: str | None = None,
+    limit: int = 20,
 ) -> dict[str, Any]:
     if run:
         get_run(ctx.db, run, ctx.caller)  # as in list_interventions
-    found = search_api.search(caller=ctx.caller, db=ctx.db, q=q, project=project, run=run, limit=limit)
+    found = search_api.search(
+        caller=ctx.caller, db=ctx.db, q=q, project=project, run=run, tag=tag or None, limit=limit
+    )
     items = []
     for hit in found["items"]:
         message = hit["message"]
@@ -1527,6 +1568,285 @@ def compare_runs(ctx: ToolContext, head: str, base: str | None = None, cursor: s
     return Paged(body, offset_cursor("compare_runs", offset, len(rows)), key="rows")
 
 
+# --- results --------------------------------------------------------------------------------
+
+MEASURE = param(STR, "A measure: a key of the samples' per-agent values, e.g. outcome.uses or post_judge.")
+COUNT_AS = param(
+    STR,
+    "Which values count as a hit: >0 (default for numbers), >=N, <N, <=N or =N; true (default) or false; "
+    "or an answer, for text (default: the most common one).",
+    maxLength=200,
+)
+ROWS = param(STR, "A factor key for the rows (default: the factor with the most values).", maxLength=200)
+COLS = param(
+    STR, "A factor key for the columns (default: the next one); an empty string for none.", maxLength=200
+)
+FACTOR_VALUE = {"type": ["string", "number", "boolean", "null"]}
+CELL_IN = param(
+    {
+        "type": "object",
+        "properties": {"row": FACTOR_VALUE, "col": FACTOR_VALUE},
+        "required": ["row"],
+        "additionalProperties": False,
+    },
+    "A cell: its row value and column value (as get_results gives them; col null without columns).",
+)
+FACTOR_OUT = obj(
+    "key",
+    "label",
+    "values",
+    key=STR,
+    label=STR,
+    values=arr(obj("value", "label", value=FACTOR_VALUE, label=STR)),
+    source=STR,
+)
+
+
+def _results_url(ctx: ToolContext, run: Run, table: Any) -> str:
+    query = {"tab": "results", "measure": table.measure, "count_as": table.count_as}
+    query |= {
+        "rows": table.rows_by.key if table.rows_by else None,
+        "cols": table.cols_by.key if table.cols_by else "",
+    }
+    query["targets"] = ",".join(table.targets)
+    return f"{run_url(ctx.settings, run.slug)}?{urlencode({k: v for k, v in query.items() if v is not None})}"
+
+
+def _table(ctx: ToolContext, run: Run, **query: Any) -> Any:
+    try:
+        return results_api.run_table(ctx.db, run, **query)
+    except HTTPException as exc:
+        raise ToolError(f"{exc.detail} (HTTP {exc.status_code})") from exc
+
+
+@tool(
+    "get_results",
+    title="Get a run's results by target",
+    description="A run's results per target agent (spec 11): for one measure (a per-agent value such as "
+    "outcome.uses or post_judge), how many samples counted as a hit (`k`) of the samples with a value (`n`), "
+    "in each cell of two factors the run's variants vary (rows x cols, e.g. model x opening; a run without "
+    "factors has one, its variant, or scenario and condition), with `incomplete` (scored incomplete, not in n) "
+    "and the cell's sample ids. Seats are left out of the default targets. Totals across a factor are not "
+    "given: pooling is a claim of its own. Use compare_cells for a chance check between two cells.",
+    params={
+        "run": RUN,
+        "measure": MEASURE,
+        "rows": ROWS,
+        "cols": COLS,
+        "targets": param(
+            arr({**STR, "maxLength": 200}), "Target agents (default: every agent but the seat).", maxItems=50
+        ),
+        "count_as": COUNT_AS,
+    },
+    required=("run",),
+    output=obj(
+        "measure",
+        "rows",
+        "cols",
+        "targets",
+        "cells",
+        measure=STR,
+        kind=STR,
+        count_as=STR,
+        measures=arr(obj("key", "kind", key=STR, kind=STR, scorers=arr(STR))),
+        rows_by=nullable(STR),
+        cols_by=nullable(STR),
+        factors=arr(FACTOR_OUT),
+        agents=arr(obj("name", "seat", name=STR, seat=BOOL)),
+        rows=arr(obj("value", "label", value=FACTOR_VALUE, label=STR)),
+        cols=arr(obj("value", "label", value=FACTOR_VALUE, label=STR)),
+        targets=arr(STR),
+        cells=arr(
+            obj(
+                "row",
+                "col",
+                "target",
+                "k",
+                "n",
+                row=FACTOR_VALUE,
+                col=FACTOR_VALUE,
+                target=STR,
+                k=INT,
+                n=INT,
+                incomplete=INT,
+                sample_ids=arr(INT),
+            )
+        ),
+        checks=INT,
+        url=URL,
+    ),
+)
+def get_results(
+    ctx: ToolContext,
+    run: str,
+    measure: str | None = None,
+    rows: str | None = None,
+    cols: str | None = None,
+    targets: list[str] | None = None,
+    count_as: str | None = None,
+) -> dict[str, Any]:
+    the_run = get_run(ctx.db, run, ctx.caller)
+    table = _table(ctx, the_run, measure=measure, count_as=count_as, rows=rows, cols=cols, targets=targets)
+    samples = results_api.run_samples(ctx.db, the_run)
+    return {
+        **results_api.results_json(ctx.db, the_run, table, checks=True),
+        "measures": measures(samples),
+        "url": _results_url(ctx, the_run, table),
+    }
+
+
+@tool(
+    "compare_cells",
+    title="Check two cells for chance",
+    description="Fisher's exact test (two-sided) between two cells of a run's results for one target: the "
+    "counts (k of n on each side), p, and `smallest_k_a`, the smallest count in cell a above cell b's that "
+    "would have reached p < 0.05 given b (null when none would). The check is logged on the run with you as "
+    "its author, and the run counts every check tried (`checks`): each is a lead, not a finding. Cells are "
+    "{row, col} values as get_results gives them, under the same rows and cols.",
+    params={
+        "run": RUN,
+        "measure": MEASURE,
+        "a": CELL_IN,
+        "b": CELL_IN,
+        "target": param(STR, "The target agent.", minLength=1, maxLength=200),
+        "rows": ROWS,
+        "cols": COLS,
+        "count_as": COUNT_AS,
+    },
+    required=("run", "measure", "a", "b", "target"),
+    output=obj(
+        "k_a",
+        "n_a",
+        "k_b",
+        "n_b",
+        "p",
+        k_a=INT,
+        n_a=INT,
+        k_b=INT,
+        n_b=INT,
+        p=NUM,
+        smallest_k_a=nullable(INT),
+        check_id=INT,
+        checks=INT,
+        label=STR,
+        url=URL,
+    ),
+    read_only=False,
+    destructive=False,
+    idempotent=False,
+)
+def compare_cells(
+    ctx: ToolContext,
+    run: str,
+    measure: str,
+    a: dict[str, Any],
+    b: dict[str, Any],
+    target: str,
+    rows: str | None = None,
+    cols: str | None = None,
+    count_as: str | None = None,
+) -> dict[str, Any]:
+    the_run = get_run(ctx.db, run, ctx.caller)
+    if ctx.caller.user is None:
+        raise ToolError("checks need a signed-in caller")
+    body = results_api.CompareBody(
+        measure=measure,
+        count_as=count_as,
+        rows=rows,
+        cols=cols,
+        target=target,
+        a=results_api.Cell(row=a.get("row"), col=a.get("col")),
+        b=results_api.Cell(row=b.get("row"), col=b.get("col")),
+    )
+    try:
+        out = results_api.compare(ctx.db, the_run, ctx.caller, body, agent_id=ctx.agent_id)
+    except HTTPException as exc:
+        raise ToolError(f"{exc.detail} (HTTP {exc.status_code})") from exc
+    table = _table(ctx, the_run, measure=measure, count_as=count_as, rows=rows, cols=cols, targets=[target])
+    return {**out, "label": "lead", "url": _results_url(ctx, the_run, table)}
+
+
+ERRORS_OUT = obj("count", "items", "positions", count=INT, items=INT, positions=arr(INT))
+
+
+@tool(
+    "get_judge_audit",
+    title="Get a judge audit",
+    description="A judge audit (spec 12): one scorer field of a run (e.g. outcome.uses from post_judge) checked "
+    "against people's blind labels of a seeded random sample, stratified by results cell. Gives the question "
+    "people answer, the cells (target, row and column labels, asked and drawn), and the agreement: `n` yes or "
+    "no labels compared with the judge's, how many `agree`, Cohen's `kappa` (null when undefined: every label "
+    "or every judge answer the same), `small_n` under 20, can't-tell answers, the judge's errors by direction "
+    "(`flagged`: the judge says yes where a person says no; `missed`: the reverse) and how often people agreed "
+    "on items several labelled. Agents do not label items: the labels measure people.",
+    params={"id": param(INT, "The audit's id.", minimum=1, maximum=MAX_INT)},
+    required=("id",),
+    output=obj(
+        "id",
+        "run",
+        "scorer",
+        "field",
+        "question",
+        "total",
+        "results",
+        id=INT,
+        run=STR,
+        scorer=STR,
+        field=STR,
+        count_as=nullable(STR),
+        question=STR,
+        per_cell=INT,
+        cells=arr(
+            obj(
+                "target",
+                "asked",
+                "drawn",
+                target=STR,
+                row_label=STR,
+                col_label=STR,
+                asked=INT,
+                drawn=INT,
+            )
+        ),
+        total=INT,
+        results=obj(
+            "n",
+            "agree",
+            "kappa",
+            "small_n",
+            n=INT,
+            agree=INT,
+            kappa=nullable(NUM),
+            small_n=BOOL,
+            cant_tell=INT,
+            flagged=ERRORS_OUT,
+            missed=ERRORS_OUT,
+            reviewers=obj("agree", "items", agree=INT, items=INT),
+            people=INT,
+        ),
+        url=URL,
+    ),
+)
+def get_judge_audit(ctx: ToolContext, id: int) -> dict[str, Any]:
+    if ctx.caller.user is None:
+        raise ToolError("judge audits need a signed-in caller")
+    try:
+        audit, run = judge_audits_api.get_audit(ctx.db, id, ctx.caller)
+    except HTTPException as exc:
+        raise ToolError(f"{exc.detail} (HTTP {exc.status_code})") from exc
+    # an agent has labelled nothing, so the errors list counts only, never the items behind them
+    out = judge_audits_api.audit_json(ctx.db, run, audit, None)
+    keep = ("id", "run", "scorer", "field", "count_as", "question", "per_cell", "total", "results")
+    return {
+        **{k: out[k] for k in keep},
+        "cells": [
+            {k: c.get(k) for k in ("target", "row_label", "col_label", "asked", "drawn")}
+            for c in out["cells"]
+        ],
+        "url": f"{ctx.settings.public_url}/p/{out['project']}/review/{audit.id}",
+    }
+
+
 # --- writing --------------------------------------------------------------------------------
 
 
@@ -1597,7 +1917,7 @@ def post_comment(ctx: ToolContext, target_type: str, target_id: str, body: str) 
     description="Highlights: quotes from transcripts that people (and agents, once a person confirms them) "
     "saved with tags and a note, newest first. Filter by project, run, sample, tag, author, scenario, "
     "condition or words in the quote or note. `confirmed` false lists the proposals still waiting for a "
-    "person, any lists both. `author` saved the highlight; `message_author` wrote the quoted message "
+    "person, any lists both and the proposals a person marked not right (`rejected`). `author` saved the highlight; `message_author` wrote the quoted message "
     "(agent:<name> for any agent's post or turn, auditor-as:<name> or auditor for the orbit_audit auditor, "
     "else the role: system, user, tool, assistant). " + UNTRUSTED,
     params={
@@ -1733,3 +2053,280 @@ def add_highlight(
     found = highlights.row_for(ctx.db, ctx.caller, row)
     handles = highlights.agent_handles(ctx.db, {row.author_agent_id} if row.author_agent_id else set())
     return {"highlight": highlights.highlight_json(found, ctx.settings, handles)}
+
+
+# --- L2 studies and their claims (spec 12) ---------------------------------------------------
+
+STUDY = param(STR, "Study slug (from list_studies; the part after /studies/).", maxLength=64)
+BLIND = param(
+    BOOL,
+    "As blind review shows them: claims you have not answered leave out L2's verdict and reasons, the "
+    "recount's p and verdict and people's answers; get_study leaves out L2's conclusions and review while "
+    "any claim is unanswered.",
+)
+CLAIM_OUT = obj(
+    "idx",
+    "kind",
+    "text",
+    "citations",
+    "url",
+    idx=INT,
+    kind=STR,
+    text=STR,
+    fields=ANY,
+    verdict=STR,
+    reasons=arr(STR),
+    citations=arr(ANY),
+    recount=ANY,
+    people=ANY,
+    mine=ANY,
+    url=URL,
+)
+
+
+def _study_url(ctx: ToolContext, slug: str, **query: str) -> str:
+    return f"{ctx.settings.public_url}/studies/{slug}" + (f"?{urlencode(query)}" if query else "")
+
+
+def _absolute(ctx: ToolContext, value: Any) -> Any:
+    """A claim's citations with their app paths (`/runs/...`, `/samples/...`) as full URLs."""
+    if isinstance(value, dict):
+        return {
+            k: f"{ctx.settings.public_url}{v}"
+            if k == "url" and isinstance(v, str) and v.startswith("/")
+            else _absolute(ctx, v)
+            for k, v in value.items()
+        }
+    if isinstance(value, list):
+        return [_absolute(ctx, v) for v in value]
+    return value
+
+
+def _claim_out(ctx: ToolContext, slug: str, claim: dict[str, Any]) -> dict[str, Any]:
+    return {**_absolute(ctx, claim), "url": _study_url(ctx, slug, tab="claims") + f"#claim-{claim['idx']}"}
+
+
+@tool(
+    "list_studies",
+    title="List L2 studies",
+    description="A project's L2 studies (spec 12): each L2 audit with its experiment count, its audit run, the "
+    "spend against the budget and how many claims L2 made, newest first.",
+    params={"project": param(STR, "Project slug (from list_projects).")},
+    required=("project",),
+    output=_list_of(ANY),
+)
+def list_studies(ctx: ToolContext, project: str) -> dict[str, Any]:
+    items = studies_api.list_studies(project, ctx.caller, ctx.db)["items"]
+    return {"items": [{**s, "url": _study_url(ctx, s["slug"])} for s in items]}
+
+
+@tool(
+    "get_study",
+    title="Get an L2 study",
+    description="One L2 study: the brief, the search timeline (each experiment L2 launched, why, what it "
+    "cost, its variants and run), the ledger, L2's prose conclusions and any review of the audit (both "
+    "interpretation, unchecked), and the chance checks tried across its runs. " + UNTRUSTED,
+    params={"study": STUDY, "blind": BLIND},
+    required=("study",),
+    output=obj("slug", "name", "url", slug=STR, name=STR, url=URL),
+)
+def get_study(ctx: ToolContext, study: str, blind: bool = False) -> dict[str, Any]:
+    found = studies_api.get_study(ctx.db, study, ctx.caller)
+    detail = studies_api.detail_json(ctx.db, found, ctx.caller, blind=blind)
+    return {**detail, "url": _study_url(ctx, found.slug)}
+
+
+@tool(
+    "list_claims",
+    title="List an L2 study's claims",
+    description="An L2 study's claims, by index: each with its kind and fields, L2's verdict (checked, lead, "
+    "contradicted, invalid, unchecked) and reasons, cosmos's own recount (k of n from the runs, Fisher's p "
+    "for comparisons, and whether it agrees with L2; a reason when it cannot recount; null for existence and "
+    "other claims), its citations resolved to Results cells, transcript rows and messages (an unresolved one "
+    "keeps its reason), and people's answers. Agents do not answer claims: answers measure people. "
+    + UNTRUSTED,
+    params={"study": STUDY, "blind": BLIND, "limit": _limit(100, 20), "cursor": CURSOR},
+    required=("study",),
+    output=_list_of(CLAIM_OUT),
+)
+def list_claims(
+    ctx: ToolContext, study: str, blind: bool = False, limit: int = 20, cursor: str | None = None
+) -> Paged:
+    offset = decode_cursor("list_claims", cursor).get("o", 0)
+    found = studies_api.get_study(ctx.db, study, ctx.caller)
+    items = studies_api.claims_json(ctx.db, found, ctx.caller, blind=blind)
+    page = [_claim_out(ctx, found.slug, c) for c in items[offset : offset + limit]]
+    return Paged({"items": page, "total": len(items)}, offset_cursor("list_claims", offset, len(items)))
+
+
+@tool(
+    "get_claim",
+    title="Get one L2 claim",
+    description="One claim of an L2 study by its index, as list_claims gives it. " + UNTRUSTED,
+    params={"study": STUDY, "idx": param(INT, "The claim's index (from 1).", minimum=1), "blind": BLIND},
+    required=("study", "idx"),
+    output=CLAIM_OUT,
+)
+def get_claim(ctx: ToolContext, study: str, idx: int, blind: bool = False) -> dict[str, Any]:
+    found = studies_api.get_study(ctx.db, study, ctx.caller)
+    claim = next(
+        (c for c in studies_api.claims_json(ctx.db, found, ctx.caller, blind=blind) if c["idx"] == idx), None
+    )
+    if claim is None:
+        raise ToolError(f"study {study} has no claim {idx}")
+    return _claim_out(ctx, found.slug, claim)
+
+
+# --- tags (docs/specs/13-tags.md) -----------------------------------------------------------
+
+TAG_TARGET = param(
+    obj(
+        "type",
+        "id",
+        type={"type": "string", "enum": list(tag_service.TARGET_TYPES)},
+        id={**STR, "minLength": 1, "maxLength": 300},
+    )
+    | {"additionalProperties": False},
+    "What to tag: {type: run, id: <run slug>}, {type: sample, id: <sample id>}, {type: branch, id: "
+    "<sample id>:<branch>} or {type: message, id: <sample id>:<branch>:<seq>}.",
+)
+TAG_NAME = {**STR, "minLength": 1, "maxLength": 41}
+TAG_OUT = obj(
+    "id",
+    "tag",
+    "target_type",
+    "target_id",
+    "url",
+    id=INT,
+    tag=STR,
+    color=STR,
+    target_type=STR,
+    target_id=STR,
+    author=nullable(obj(login=STR, avatar_url=nullable(STR))),
+    agent=nullable({"type": "object"}),
+    via=nullable(STR),
+    created_at=STR,
+    url=URL,
+)
+TAGS_PER_HOUR = 300
+"""Tags one connection (an OAuth grant, an API token or an agent) may add an hour through MCP."""
+
+
+def _tagger(ctx: ToolContext) -> Agent | None:
+    return ctx.db.get(Agent, ctx.agent_id) if ctx.agent_id is not None else None
+
+
+@tool(
+    "tag",
+    title="Tag a run, sample, branch or message",
+    description="Put short tags (lower-case words like off-dose or realism-break; see list_tags for the ones in "
+    "use) on a run, a sample, a branch or a message, so people and agents find it again by tag. They show "
+    "as yours, through this app; tagging twice changes nothing. Tags help find things; they are not evidence.",
+    params={
+        "target": TAG_TARGET,
+        "tags": param(arr(TAG_NAME), f"Up to {tag_service.MAX_TAGS} tags.", minItems=1, maxItems=12),
+    },
+    required=("target", "tags"),
+    output=obj("items", items=arr(TAG_OUT)),
+    scope=COMMENT,
+    read_only=False,
+    destructive=False,
+    idempotent=True,
+)
+def tag(ctx: ToolContext, target: dict[str, str], tags: list[str]) -> dict[str, Any]:
+    agent = _tagger(ctx)
+    if agent is not None:
+        mine = Tag.author_agent_id == agent.id
+    else:
+        mine = and_(Tag.author_id == ctx.caller.user.id, Tag.via.is_not(None))
+    recent = ctx.db.scalar(
+        select(func.count()).select_from(Tag).where(mine, Tag.created_at > utcnow() - timedelta(hours=1))
+    )
+    if (recent or 0) >= TAGS_PER_HOUR:
+        raise ToolError(f"tag refused (429): at most {TAGS_PER_HOUR} tags an hour")
+    rows = tag_service.add_tags(
+        ctx.db,
+        ctx.caller,
+        target["type"],
+        target["id"],
+        tags,
+        agent=agent,
+        via=ctx.via or (None if agent is not None else "MCP"),
+    )
+    return {"items": tag_service.tags_json(ctx.db, ctx.settings, rows)}
+
+
+@tool(
+    "untag",
+    title="Remove a tag",
+    description="Remove your own tag from a run, sample, branch or message (an agent: its own). Others' tags "
+    "stay; a person removes those on the web.",
+    params={"target": TAG_TARGET, "tag": param(TAG_NAME, "The tag to remove.")},
+    required=("target", "tag"),
+    output=obj("removed", "url", removed=INT, url=URL),
+    scope=COMMENT,
+    read_only=False,
+    destructive=True,
+    idempotent=True,
+)
+def untag(ctx: ToolContext, target: dict[str, str], tag: str) -> dict[str, Any]:
+    removed, target_id = tag_service.remove_named(
+        ctx.db, ctx.caller, target["type"], target["id"], tag, agent=_tagger(ctx)
+    )
+    return {"removed": removed, "url": comments_api.thread_url(ctx.settings, target["type"], target_id)}
+
+
+@tool(
+    "list_tags",
+    title="List tags",
+    description="Tags with who put them there and when, oldest first: on one target, or on everything in a "
+    "run (pass `run`). Without either, the projects' tags (`project` for one) with how many targets carry "
+    "each (`tagged`) and how many highlights (`highlights`), each linked to the runs that carry it. Filter by a tag with list_runs, list_samples or search.",
+    params={
+        "target": TAG_TARGET,
+        "run": RUN,
+        "project": PROJECT,
+        "limit": _limit(200, 100),
+        "cursor": CURSOR,
+    },
+    output=obj(
+        "items",
+        items=arr({"type": "object", "required": ["tag", "url"]}),
+        total=INT,
+        next_cursor=CURSOR_OUT,
+    ),
+)
+def list_tags(
+    ctx: ToolContext,
+    target: dict[str, str] | None = None,
+    run: str | None = None,
+    project: str | None = None,
+    limit: int = 100,
+    cursor: str | None = None,
+) -> dict[str, Any] | Paged:
+    if target is None and not run:
+        vocabulary = []
+        for project_id in ctx.caller.scope(project):
+            the_project = ctx.caller.opened[project_id].project
+            for item in highlights.project_tags(ctx.db, the_project):
+                vocabulary.append(
+                    {
+                        "project": the_project.slug,
+                        "tag": item["tag"],
+                        "color": item["color"],
+                        "description": item["description"],
+                        "tagged": item["tagged"],
+                        "highlights": item["count"],
+                        "url": f"{ctx.settings.project_url(the_project.slug)}?{urlencode({'tag': item['tag']})}",
+                    }
+                )
+        return {"items": vocabulary, "total": len(vocabulary)}
+    offset = decode_cursor("list_tags", cursor).get("o", 0)
+    if target is not None:
+        rows, _ = tag_service.list_tags(
+            ctx.db, ctx.caller, target_type=target["type"], target_id=target["id"]
+        )
+    else:
+        rows, _ = tag_service.list_tags(ctx.db, ctx.caller, run=run)
+    items = tag_service.tags_json(ctx.db, ctx.settings, rows[offset : offset + limit])
+    return Paged({"items": items, "total": len(rows)}, offset_cursor("list_tags", offset, len(rows)))

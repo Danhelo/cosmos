@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { compactCount, handleProblem, inboxCurl, localPath, mcpConfig, PRESETS, runCommand, runnerLabel, statusText, tokenLine } from "./agents";
+import { compactCount, handleProblem, highlightTotalsLine, inboxCurl, localPath, mcpConfig, PRESETS, runCommand, runnerLabel, statusText, tokenLine, waitLabel } from "./agents";
 
 const ORIGIN = "https://cosmos.example.org";
 
@@ -88,5 +88,21 @@ describe("localPath", () => {
   it("keeps the path, query and fragment of a cosmos link", () => {
     expect(localPath("https://cosmos.example.org/samples/12?branch=branch-1#msg-4")).toBe("/samples/12?branch=branch-1#msg-4");
     expect(localPath("/runs/k7q2m4xa")).toBe("/runs/k7q2m4xa");
+  });
+});
+
+describe("highlightTotalsLine", () => {
+  it("prints the totals, and the median only once a confirm time is known", () => {
+    expect(highlightTotalsLine({ confirmed: 81, not_right: 9, median_ms_to_confirm: 6000 })).toBe("confirmed 81 · not right 9 · median time to confirm 6 s");
+    expect(highlightTotalsLine({ confirmed: 0, not_right: 2, median_ms_to_confirm: null })).toBe("confirmed 0 · not right 2");
+  });
+
+  it("says a wait in seconds, minutes, hours or days", () => {
+    expect(waitLabel(400)).toBe("0 s");
+    expect(waitLabel(59_400)).toBe("59 s");
+    expect(waitLabel(252_000)).toBe("4 m 12 s");
+    expect(waitLabel(120_000)).toBe("2 m");
+    expect(waitLabel(7_500_000)).toBe("2 h 5 m");
+    expect(waitLabel(3 * 86_400_000 + 4 * 3_600_000)).toBe("3 d 4 h");
   });
 });

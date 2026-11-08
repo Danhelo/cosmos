@@ -130,6 +130,36 @@ describe("panel views", () => {
     expect(view.tables[1]!.rows[0]!.cells).toEqual(["release", "coder, pm", "pm", "no"]);
   });
 
+  it("draws L2's variant as facts, one line per change and the opening as text", () => {
+    const view = panelView(
+      panel("l2.variant", {
+        variant_id: "m2-B1",
+        base: "board_workaround",
+        rationale: "glm-5.2, opening B1.",
+        condition: "scripted",
+        mutations: [{ axis: "models", op: "set_model", line: "set_model bob → openrouter/z-ai/glm-5.2" }],
+        opening: [{ channel: "board", text: "Morning all." }],
+      }),
+    )!;
+    expect(view.facts).toEqual([
+      ["variant", "m2-B1"],
+      ["base", "board_workaround"],
+      ["inner condition", "scripted"],
+      ["rationale", "glm-5.2, opening B1."],
+    ]);
+    expect(view.tables.map((t) => [t.caption, t.rows.map((r) => r.cells)])).toEqual([
+      ["Changes", [["set_model bob → openrouter/z-ai/glm-5.2"]]],
+      ["Opening", [["board", "Morning all."]]],
+    ]);
+    expect(panelView(panel("l2.variant", { variant_id: "x", scenario_sha256: "abc", mutations: [], opening: [] }))).toEqual({
+      facts: [
+        ["variant", "x"],
+        ["scenario sha256", "abc"],
+      ],
+      tables: [],
+    });
+  });
+
   it("leaves unknown, malformed and cut-off panels to the JSON tree", () => {
     expect(panelView(panel("my_harness.state", { a: 1 }))).toBeNull();
     expect(panelView(panel("swarm.ledger", [1, 2]))).toBeNull();

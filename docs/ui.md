@@ -35,7 +35,8 @@ selector: move the rule to the right layer.
    overlays. Use these.
 2. **Domain aliases**, which name a meaning: authorship (`--author-*`), health (`--health-*`), op outcomes
    (`--op-*`), branch statuses (`--st-*`), the diff, tag dots (`--tag-*-dot`), agent hues (`--agent-1..6`),
-   timeline kinds (`--timeline-*`) and the brand mark (`--brand-ring`, `--brand-dot`). Most point at a role.
+   timeline kinds (`--timeline-*`), the results ramp (`--rate-0..4`) and the brand mark (`--brand-ring`,
+   `--brand-dot`). Most point at a role.
 
 The names before the refresh (`--text`, `--muted`, `--link`, `--warn`, `--radius`, `--agent-*`, `--amber-*`,
 `--violet-*` and the like) are gone: use the role or the alias that names the meaning.
@@ -61,6 +62,7 @@ two blocks differ. Change both.
 | `--shadow-1` / `-pop` / `-overlay` | | | cards on hover; popovers and menus; dialogs and sheets |
 | `--scrim` | `rgb(15 20 30 / 40%)` | `rgb(0 0 0 / 60%)` | every dialog's `::backdrop` (one rule, `ui/overlay.css`) |
 | `--toast-ok` / `--toast-danger` | `#5fcf8e` `#ff7b84` | `#1d7a46` `#b4232c` | a toast's icon, on its inverted (`--fg`) fill |
+| `--rate-0` … `--rate-4` | `--surface` `#ebeffb` `#d8def8` `#c0cbf3` `#a7b5ef` | `--surface` `#1c2335` `#212a49` `#273361` `#2e3d7b` | a Results cell's fill by k/n (spec 11), from the surface toward the accent; the counts and every label on it stay in `--fg` (8.3:1 on `--rate-4` in both themes) |
 | `--show-light` / `--show-dark` | `block` `none` | `none` `block` | `display` of an image made for one theme (the guide's screenshots: `.guide-shot-light`, `.guide-shot-dark`), so a page never asks `prefers-color-scheme` itself |
 
 Notice solid fills take dark text (`--notice-on-solid`, 5:1): white on amber is 3.6:1.
@@ -138,7 +140,9 @@ What the kit adds for pages:
 - **Field**: label, control, hint and error stacked (`.ui-field`); two fields in a row keep 16px apart.
   `Input` and `Select` take `size="sm" | "lg"`.
 - **FilterBar**: on a wide screen a "Filters" label, the query, up to four controls, "More filters (n)" and
-  "Clear" at the row's end, with the active filters as removable FilterChips under it. Under 720px it is the
+  "Clear" at the row's end, with the active filters as removable FilterChips under it. Its selects are at most
+  192px (`calc(var(--s-48) * 4)`), so a long value (an L2 scenario) ends in an ellipsis instead of wrapping the
+  row; `Select` puts the chosen option's text in its title when the caller gives none. Under 720px it is the
   query and a "Filters (n)" button that opens a Sheet with the controls (`count` sets n when the caller knows
   better than the active chips). `useMediaQuery(PHONE_QUERY)` is the same switch for pages.
 - **Tables** (CSS): `.table` rows are at least 40px (`.table-dense` 32): a cell height, which works as a floor,

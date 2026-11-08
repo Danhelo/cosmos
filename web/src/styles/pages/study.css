@@ -1,0 +1,341 @@
+/* The study page (/studies/:slug, spec 12 §12.1 and §12.2): the claims with their verdicts, recount and
+   citations, the reviewer accuracy panel, the search timeline's launches and their variants, the ledger's two
+   tables, the brief and L2's conclusions as text, and blind review (/studies/:slug/review). The L2 transcript
+   tab is the transcript view (transcript.css). */
+@layer pages {
+.study-tabs {
+  margin-bottom: var(--s-16);
+}
+.study-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-16);
+}
+.study-callout {
+  margin: 0;
+}
+.study-launches {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.study-launch {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-6);
+  padding: var(--s-12) var(--s-16);
+  border-top: 1px solid var(--border);
+}
+.study-launch:first-child {
+  border-top: 0;
+}
+.study-launch-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-6) var(--s-8);
+}
+.study-launch-name {
+  font-weight: 600;
+}
+.study-launch-spend {
+  margin-left: auto;
+}
+.study-launch p {
+  margin: 0;
+}
+.study-reason {
+  max-width: var(--w-reading);
+  overflow-wrap: anywhere;
+}
+.study-variants {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-8);
+}
+.study-variant {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  padding-left: var(--s-12);
+  border-left: 2px solid var(--border);
+}
+.study-variant-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-6);
+}
+.study-variant-note {
+  overflow-wrap: anywhere;
+}
+.study-ledger {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+  gap: var(--s-16);
+  align-items: start;
+}
+.study-ledger th {
+  font-weight: 400;
+}
+.study-ledger-part th {
+  padding-left: var(--s-24);
+  color: var(--fg-muted);
+}
+.study-brief {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-16);
+}
+.study-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-width: var(--w-reading);
+}
+.study-row-warnings {
+  margin: 0;
+  padding-left: var(--s-16);
+  overflow-wrap: anywhere;
+}
+
+/* Claims: a list in each section's flush panel, the accuracy panel beside it from 1100px */
+.study-claims {
+  display: grid;
+  gap: var(--s-16);
+  align-items: start;
+}
+.study-claims-main {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-16);
+  min-width: 0;
+}
+.claim-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.claim-row {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-8);
+  padding: var(--s-12) var(--s-16);
+  border-top: 1px solid var(--border);
+  scroll-margin-top: var(--s-48);
+}
+.claim-row:first-child {
+  border-top: 0;
+}
+.claim-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-6);
+}
+.claim-text {
+  font-size: var(--text-14);
+  line-height: var(--lh-14);
+  font-weight: 500;
+  max-width: var(--w-reading);
+  overflow-wrap: anywhere;
+}
+.claim-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-6) var(--s-24);
+  margin: 0;
+}
+.claim-facts > div {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s-8);
+}
+.claim-facts dt {
+  color: var(--fg-muted);
+  font-size: var(--text-12);
+  line-height: var(--lh-12);
+}
+.claim-facts dd {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--s-6);
+  margin: 0;
+}
+.claim-reasons {
+  margin: 0;
+  padding-left: var(--s-16);
+  max-width: var(--w-reading);
+  overflow-wrap: anywhere;
+}
+.claim-details > summary {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-4);
+  cursor: pointer;
+  color: var(--fg-2);
+}
+.claim-citations {
+  list-style: none;
+  margin: var(--s-8) 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-8);
+}
+.claim-citation {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-4);
+  padding-left: var(--s-12);
+  border-left: 2px solid var(--border);
+}
+.claim-citation-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-4) var(--s-8);
+  overflow-wrap: anywhere;
+}
+.claim-cells {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-4) var(--s-12);
+}
+.claim-quote {
+  margin: 0;
+  padding: var(--s-6) var(--s-8);
+  background: var(--surface-2);
+  border-radius: var(--r-4);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-width: var(--w-reading);
+}
+.claim-citation-extra,
+.claim-none {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.claim-view {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-8);
+}
+.claim-answers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-8);
+}
+.claim-answer {
+  gap: var(--s-6);
+}
+.claim-error {
+  margin: 0;
+  color: var(--danger-fg);
+}
+.study-accuracy-lines {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-8);
+}
+.study-accuracy-lines li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-6);
+}
+
+/* Blind review */
+.review {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-16);
+}
+.review-claim .claim-text {
+  font-size: var(--text-16);
+  line-height: var(--lh-16);
+}
+.review-claim .claim-text,
+.review-claim .claim-meta {
+  margin-bottom: var(--s-8);
+}
+.review > .panel .claim-citations {
+  margin: 0;
+  padding: var(--s-12) var(--s-16);
+}
+.review > .panel .claim-none {
+  padding: var(--s-12) var(--s-16);
+}
+.review-answer {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-12);
+}
+.review-question,
+.review-change {
+  margin: 0;
+}
+.review-question {
+  font-weight: 600;
+}
+.review-reveal {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-8);
+}
+.review-reveal-title {
+  font-size: var(--text-16);
+  line-height: var(--lh-16);
+}
+.review-reveal-table th {
+  width: 1%;
+  white-space: nowrap;
+  font-weight: 500;
+}
+.review-reveal-table td {
+  overflow-wrap: anywhere;
+}
+@media (min-width: 1100px) {
+  .study-claims.has-aside {
+    grid-template-columns: minmax(0, 1fr) var(--w-rail);
+  }
+  .study-claims-aside {
+    position: sticky;
+    top: var(--s-16);
+  }
+}
+@media (max-width: 720px) {
+  .claim-row {
+    padding: var(--s-12);
+  }
+  /* the answers stay at hand while the citations scroll */
+  .review-answer {
+    position: sticky;
+    bottom: 0;
+    padding: var(--s-12) 0;
+    background: var(--bg);
+    border-top: 1px solid var(--border);
+  }
+  .claim-answers .claim-answer {
+    flex: 1 1 100%;
+  }
+}
+@media (max-width: 720px) {
+  .study-launch {
+    padding: var(--s-12);
+  }
+  .study-launch-spend {
+    margin-left: 0;
+  }
+}
+}

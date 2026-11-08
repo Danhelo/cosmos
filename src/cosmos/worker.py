@@ -36,6 +36,7 @@ from cosmos import jobs, notifications, saved_searches, site_secrets
 from cosmos.agents import notify as agent_notify
 from cosmos.api.uploads import idle_since
 from cosmos.auth import utcnow
+from cosmos.claims import refresh_claims
 from cosmos.config import Settings
 from cosmos.db import make_engine, make_sessionmaker
 from cosmos.github import GitHubError
@@ -187,6 +188,8 @@ def process_job(
         run.status = "ready"
         run.error = None
         run.ready_at = run.ready_at or utcnow()
+        if run.study_id is not None:
+            refresh_claims(db, run.study_id)  # a run of a study changes what its claims resolve to
         checks.queue_check(db, run)  # a reindex may change what the check run says, too
         db.commit()
     except Exception as exc:

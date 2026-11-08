@@ -639,4 +639,17 @@
 .usage-table {
   max-width: 420px;
 }
+
+/* the tags' uses: each a link to the runs that carry it */
+.tag-uses {
+  margin-top: var(--s-8);
+}
+.tag-use-link {
+  display: inline-flex;
+  border-radius: var(--r-full);
+  text-decoration: none;
+}
+.tag-use-link:hover .tag-chip {
+  border-color: var(--border-strong);
+}
 }

@@ -311,6 +311,20 @@ mark.hl-mark {
   gap: var(--s-4);
   margin: 0 calc(var(--s-4) * -1) calc(var(--s-4) * -1);
 }
+/* a proposal's two answers, Confirm and Not right: the same size, side by side */
+.hl-decide {
+  display: flex;
+  gap: var(--s-4);
+}
+@media (max-width: 720px) {
+  .hl-decide {
+    flex: 1 1 100%;
+  }
+  .hl-decide .btn {
+    flex: 1 1 0;
+    min-height: var(--h-touch);
+  }
+}
 .hl-block .hl-empty {
   margin: 0 0 var(--s-6);
 }
@@ -458,5 +472,54 @@ mark.hl-mark {
   display: flex;
   flex-direction: column;
   gap: 1px;
+}
+
+/* tags on runs, samples, branches and messages (components/Tags.tsx): the chips, then "Tag" */
+.target-tags {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-4);
+  min-width: 0;
+}
+.tag-add > summary {
+  gap: var(--s-2);
+  height: 20px;
+  min-height: 20px;
+  padding: 0 var(--s-6);
+  border-radius: var(--r-full);
+  color: var(--fg-muted);
+  font-size: var(--text-11);
+}
+.tag-add > summary:hover {
+  color: var(--fg);
+}
+.tag-add-panel {
+  width: min(320px, calc(100vw - var(--s-24)));
+}
+.tag-add-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-6);
+}
+/* touch screens: the add button and a chip's × are a finger's size (32px) */
+@media (hover: none) {
+  .tag-add > summary {
+    height: var(--h-touch-sm);
+    min-height: var(--h-touch-sm);
+    padding: 0 var(--s-8);
+  }
+  .tag-chip:has(.tag-remove) {
+    height: var(--h-touch-sm);
+    padding-right: 0;
+  }
+  .tag-remove {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: var(--h-touch-sm);
+    min-height: var(--h-touch-sm);
+    padding: 0;
+  }
 }
 }

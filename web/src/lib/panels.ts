@@ -174,7 +174,26 @@ function roster(data: Obj): PanelView {
   return { facts: facts(data, [["output_agent", "output agent"]]), tables: [agents, channels].filter((t): t is PanelTable => t !== null) };
 }
 
-const VIEWS: Record<string, (data: Obj) => PanelView> = { "swarm.ledger": ledger, "swarm.metrics": swarmMetrics, "orbit.roster": roster };
+/** L2's variant: its rationale, inner condition and scenario hash, each change as one line, the opening as text. */
+function variant(data: Obj): PanelView {
+  const changes = table("Changes", list(data.mutations), [["line", "change"]]);
+  const opening = table("Opening", list(data.opening), [
+    ["channel", "channel"],
+    ["text", "message"],
+  ]);
+  return {
+    facts: facts(data, [
+      ["variant_id", "variant"],
+      ["base", "base"],
+      ["condition", "inner condition"],
+      ["rationale", "rationale"],
+      ["scenario_sha256", "scenario sha256"],
+    ]),
+    tables: [changes, opening].filter((t): t is PanelTable => t !== null),
+  };
+}
+
+const VIEWS: Record<string, (data: Obj) => PanelView> = { "swarm.ledger": ledger, "swarm.metrics": swarmMetrics, "orbit.roster": roster, "l2.variant": variant };
 
 /** The tables for a known panel type; null for an unknown one (shown as a JSON tree) or a cut-off one. */
 export function panelView(panel: Panel): PanelView | null {

@@ -11,19 +11,21 @@ import { AuditorTurnCard, InterventionCard, QuietTurns, type OpFork, type OpTarg
 import { HealthIcon } from "../../components/Health";
 import { HighlightDialog, useProjectTags, type HighlightDraft } from "../../components/Highlights";
 import { MessageCard } from "../../components/MessageCard";
+import { AddTag, TargetTags, useTags } from "../../components/Tags";
 import { useShortcutHelp, useShortcuts } from "../../components/Shortcuts";
 import { Empty, ErrorBox, Loading } from "../../components/States";
 import { Button, COLUMNS_QUERY, FilterChip, Icon, Kbd, Popover, Segmented, Sheet, useMediaQuery, usePhone, useToast, type SegmentedOption } from "../../components/ui";
-import { useAsync, useReader, useShare } from "../../hooks";
+import { useAsync, useMe, useReader, useShare } from "../../hooks";
 import { hasChannelPosts, isAudited, pickView, transcriptViews, type TranscriptView } from "../../lib/adapters";
 import { authorMarks, parseAuthor, rosterMarks, type AgentMark } from "../../lib/authors";
 import { branchThreads, threadCount, type Thread } from "../../lib/comments";
 import { rollbackRevision, targetMessageId } from "../../lib/events";
 import { plural } from "../../lib/format";
 import { flagInfo, orderFlags } from "../../lib/health";
-import { marksBySeq, quoteMarks, selectionDraft, seqLabel, type QuoteMark, type SelectionDraft } from "../../lib/highlights";
+import { marksBySeq, quoteMarks, selectionDraft, seqLabel, shownInTranscript, type QuoteMark, type SelectionDraft } from "../../lib/highlights";
 import { growRange, HIGHLIGHT_EVENT, neighbour, step, type HighlightRequest } from "../../lib/keys";
 import { branchHref, rangeHref } from "../../lib/links";
+import { byTarget, targetKey } from "../../lib/tags";
 import { extendRange, inRange, isSpan, parseRangeHash, rangeHash, rangeLabel, seqsInRange, type MessageRange } from "../../lib/ranges";
 import { collapseQuiet, foldScaffolding, interleave, messageForRevision, parseMessageHash, repeatedPrompts, type TranscriptItem } from "../../lib/revisions";
 import { defaultBranch } from "../../lib/tree";
@@ -63,6 +65,8 @@ interface ListProps {
   opContext: (iv: Intervention) => { target: OpTarget | null; forks: OpFork[] };
   noteFor: (message: Message) => ReactNode;
   actionsFor: (message: Message) => ReactNode;
+  /** The message's tags, under its header. */
+  tagsFor?: (message: Message) => ReactNode;
   /** The messages a share link's range outlines. */
   inShared?: (seq: number) => boolean;
   /** The range a shared link shows: outlined, with the selection's band in the gutter. */
@@ -76,7 +80,7 @@ interface ListProps {
   repeats?: Map<number, number>;
 }
 
-function VirtualTranscript({ items, highlightSeq, range, cursor, scrollKey, focusSeq, onFocused, permalink, onAnchor, seat, opContext, noteFor, actionsFor, inShared, shared, marksFor, marginFor, markFor, repeats }: ListProps) {
+function VirtualTranscript({ items, highlightSeq, range, cursor, scrollKey, focusSeq, onFocused, permalink, onAnchor, seat, opContext, noteFor, actionsFor, tagsFor, inShared, shared, marksFor, marginFor, markFor, repeats }: ListProps) {
   const listRef = useRef<HTMLDivElement>(null);
   const [margin, setMargin] = useState(0);
   useLayoutEffect(() => {
@@ -185,6 +189,7 @@ function VirtualTranscript({ items, highlightSeq, range, cursor, scrollKey, focu
                 onAnchor={onAnchor}
                 note={noteFor(item.message)}
                 actions={actionsFor(item.message)}
+                tags={tagsFor?.(item.message)}
                 marks={marksFor?.(item.message)}
                 margin={marginFor?.(item.message)}
                 mark={markFor?.(item.message.author)}
@@ -349,7 +354,13 @@ function RailButtons({ notes, onOpen, dock }: { notes: number | null; onOpen: (t
   );
 }
 
-export function TranscriptTab({ sample }: { sample: SampleDetail }) {
+/** A judge audit's blind frame (`pages/JudgeAuditItemPage.tsx`): the transcript alone, with `aside` (the
+ * question) where the rail would be. No comments, highlights, Details, health, sharing or links by sample id. */
+export interface BlindFrame {
+  aside: ReactNode;
+}
+
+export function TranscriptTab({ sample, blind }: { sample: SampleDetail; blind?: BlindFrame }) {
   const [params] = useSearchParams();
   const navigate = useNavigate();
   const location = useLocation();
@@ -357,8 +368,8 @@ export function TranscriptTab({ sample }: { sample: SampleDetail }) {
   const share = useShare();
   const reader = useReader();
   const appHref = useAppHref();
-  const writes = !share;
-  const showComments = !share || share.info.include_comments;
+  const writes = !share && !blind;
+  const showComments = !blind && (!share || share.info.include_comments);
   const branchKey = params.get("branch") ?? share?.info.branch ?? defaultBranch(sample.branches) ?? "branch-0";
   const sharedRange = share?.info.range && share.info.branch === branchKey ? share.info.range : null;
   // More than one agent: an Agent picker (all of the chat, Orbit's channel posts, each agent's own
@@ -460,7 +471,12 @@ export function TranscriptTab({ sample }: { sample: SampleDetail }) {
     [navigate, location.search],
   );
   // On a shared page the links stay under `/s/<token>`.
-  const linkTo = useCallback((r: MessageRange) => `${window.location.origin}${appHref(rangeHref(sample.id, branchKey, kind, r, agent))}`, [branchKey, kind, agent, sample.id, appHref]);
+  // in a blind frame the page's own link: the sample's would name it
+  const linkTo = useCallback(
+    (r: MessageRange) => (blind ? `${window.location.href.split("#")[0]}${rangeHash(r)}` : `${window.location.origin}${appHref(rangeHref(sample.id, branchKey, kind, r, agent))}`),
+    [branchKey, kind, agent, sample.id, appHref, blind],
+  );
+  const branchTo = useCallback((key: string) => (blind ? `?${new URLSearchParams({ branch: key }).toString()}` : branchHref(sample.id, key)), [blind, sample.id]);
   // A message's Copy link copies the selected range's link when the message is in it.
   const permalink = useCallback(
     (seq: number) => {
@@ -483,11 +499,11 @@ export function TranscriptTab({ sample }: { sample: SampleDetail }) {
         const to = rollbackRevision(iv.payload ?? {}, iv.details ?? {});
         forks = children
           .filter((b) => to === null || b.fork_revision === to)
-          .map((b) => ({ key: b.key, href: branchHref(sample.id, b.key), forkRevision: b.fork_revision }));
+          .map((b) => ({ key: b.key, href: branchTo(b.key), forkRevision: b.fork_revision }));
       }
       return { target, forks };
     },
-    [bySource, children, onAnchor, sample.id],
+    [bySource, children, onAnchor, branchTo],
   );
 
   // On a child branch, posts before the fork were replayed from the parent; say so on the auditor-touched ones.
@@ -500,7 +516,7 @@ export function TranscriptTab({ sample }: { sample: SampleDetail }) {
       return (
         <>
           Replayed from{" "}
-          <ScopedLink to={branchHref(sample.id, parent)} className="mono">
+          <ScopedLink to={branchTo(parent)} className="mono">
             {parent}
           </ScopedLink>{" "}
           (before the fork at r{forkRevision}).{" "}
@@ -512,7 +528,7 @@ export function TranscriptTab({ sample }: { sample: SampleDetail }) {
         </>
       );
     },
-    [parent, forkRevision, replayedOps, sample.id, setParam, showReplayed],
+    [parent, forkRevision, replayedOps, branchTo, setParam, showReplayed],
   );
 
   // Comments: the sample's own, its branches' and their messages' in one request. Wide screens show the
@@ -602,11 +618,20 @@ export function TranscriptTab({ sample }: { sample: SampleDetail }) {
 
   // Highlights: every one of the sample (proposals too), marked on the messages of this view. A shared
   // page has none: share links never carry highlights, and nobody there can make one.
+  // A proposal marked not right shows only to whoever can edit it (its author, its agent's owner, an admin).
+  const me = useMe();
   const highlights = useAsync(
-    () => (writes ? api.highlights({ sample: sample.id, confirmed: "any", limit: 500 }) : Promise.resolve({ items: [] as Highlight[], total: 0 })),
-    [sample.id, writes],
+    async () => {
+      if (!writes) return { items: [] as Highlight[], total: 0 };
+      const page = await api.highlights({ sample: sample.id, confirmed: "any", limit: 500 });
+      return { ...page, items: shownInTranscript(page.items, me) };
+    },
+    [sample.id, writes, me],
   );
   const tags = useProjectTags(writes ? sample.project : undefined, highlights.data?.total);
+  // the tags on this sample's messages (and its branches), in one request; beside each message's comment marker
+  const messageTags = useTags(writes && sample.project ? { sample: sample.id } : null);
+  const tagsOn = useMemo(() => byTarget(messageTags.data ?? []), [messageTags.data]);
   const marks = useMemo(
     () => marksBySeq(highlights.data?.items ?? [], branchKey, kind, agent, [...bySeq.keys()]),
     [highlights.data, branchKey, kind, agent, bySeq],
@@ -659,14 +684,25 @@ export function TranscriptTab({ sample }: { sample: SampleDetail }) {
       // read-only: only threads that have comments open
       const comment = !showComments || (!writes && !count) ? null : <MessageCommentButton seq={message.seq} count={count} onOpen={openMessageThread} />;
       if (!writes) return comment;
+      const target = `${sample.id}:${branchKey}:${message.seq}`;
       return (
         <>
           <MessageHighlightButton seq={message.seq} count={marks.get(message.seq)?.length ?? 0} onHighlight={highlightMessage} />
           {comment}
+          {sample.project ? <AddTag project={sample.project} targetType="message" targetId={target} label={`message #${message.seq}`} /> : null}
         </>
       );
     },
-    [threads, openMessageThread, showComments, writes, marks, highlightMessage],
+    [threads, openMessageThread, showComments, writes, marks, highlightMessage, sample.id, sample.project, branchKey],
+  );
+  const tagsFor = useCallback(
+    (message: Message) => {
+      const target = `${sample.id}:${branchKey}:${message.seq}`;
+      const on = tagsOn.get(targetKey("message", target));
+      if (!writes || !sample.project || !on?.length) return null;
+      return <TargetTags project={sample.project} targetType="message" targetId={target} tags={on} vocabulary={tags.data} label={`message #${message.seq}`} add={false} className="msg-tags" />;
+    },
+    [writes, sample.id, sample.project, branchKey, tagsOn, tags.data],
   );
   // With agent conversations, seqs past the branch's transcript are theirs.
   const transcriptSize = views.some((v) => v.kind === "agent") ? branch?.messages : undefined;
@@ -997,9 +1033,9 @@ export function TranscriptTab({ sample }: { sample: SampleDetail }) {
             </button>
           ) : null}
           {/* narrow windows: the rail's sheet at the toolbar's end (phones: the bar at the bottom) */}
-          {!wide && !narrow ? <RailButtons notes={notesCount} onOpen={showRail} dock={false} /> : null}
+          {!wide && !narrow && !blind ? <RailButtons notes={notesCount} onOpen={showRail} dock={false} /> : null}
         </div>
-        {narrow ? <HealthBanner sample={sample} onOpen={showRail} /> : null}
+        {narrow && !blind ? <HealthBanner sample={sample} onOpen={showRail} /> : null}
         {kind === "agent" && views.length ? <AgentChips views={views} current={currentView} onPick={pickAgentView} markOf={markOf} /> : null}
         {branch && strip ? (
           <div className="branch-strip">
@@ -1007,7 +1043,7 @@ export function TranscriptTab({ sample }: { sample: SampleDetail }) {
             {parent ? (
               <span className="branch-fork" title={branch.fork_reason || undefined}>
                 forked from{" "}
-                <ScopedLink to={branchHref(sample.id, parent)} className="mono">
+                <ScopedLink to={branchTo(parent)} className="mono">
                   {parent}
                 </ScopedLink>{" "}
                 at r{branch.fork_revision ?? "?"}
@@ -1025,7 +1061,7 @@ export function TranscriptTab({ sample }: { sample: SampleDetail }) {
             {children.map((child) => (
               <span key={child.key} className="nowrap branch-child">
                 <Icon name="git-branch" size={14} />{" "}
-                <ScopedLink to={branchHref(sample.id, child.key)} className="mono">
+                <ScopedLink to={branchTo(child.key)} className="mono">
                   {child.key}
                 </ScopedLink>{" "}
                 <span className="muted">forked at r{child.fork_revision ?? "?"}</span>
@@ -1089,6 +1125,7 @@ export function TranscriptTab({ sample }: { sample: SampleDetail }) {
               opContext={opContext}
               noteFor={noteFor}
               actionsFor={actionsFor}
+              tagsFor={tagsFor}
               inShared={sharedRange ? inShared : undefined}
               shared={sharedRange}
               marksFor={marksFor}
@@ -1113,15 +1150,15 @@ export function TranscriptTab({ sample }: { sample: SampleDetail }) {
             )}
           </Empty>
         )}
-        {narrow ? <RailButtons notes={notesCount} onOpen={showRail} dock /> : null}
+        {narrow && !blind ? <RailButtons notes={notesCount} onOpen={showRail} dock /> : null}
       </div>
       {wide ? (
-        <aside className="transcript-side sample-rail" aria-label="Notes and details">
-          {rail(false)}
+        <aside className={blind ? "transcript-side blind-side" : "transcript-side sample-rail"} aria-label={blind ? "The question" : "Notes and details"}>
+          {blind ? blind.aside : rail(false)}
         </aside>
       ) : null}
       {dialog && sample.project && writes ? <HighlightDialog project={sample.project} draft={dialog.draft} editing={dialog.editing} onClose={() => setDialog(null)} onSaved={savedHighlight} /> : null}
-      {!wide ? (
+      {!wide && !blind ? (
         <Sheet open={sheetOpen} onClose={hideSheet} title="Notes and details" className="comment-sheet sample-sheet">
           {rail(true)}
         </Sheet>

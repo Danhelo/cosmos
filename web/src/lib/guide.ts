@@ -72,8 +72,10 @@ export const MCP_TOOLS: { label: string; tools: string[] }[] = [
     label: "Read transcripts",
     tools: ["get_sample", "get_messages", "get_message", "get_branch_tree", "get_branch_diff", "compare_samples", "get_timeline", "search"],
   },
-  { label: "Interventions and notes", tools: ["list_interventions", "list_comments", "list_highlights"] },
-  { label: "Write, if you allow it", tools: ["post_comment", "add_highlight"] },
+  { label: "Interventions and notes", tools: ["list_interventions", "list_comments", "list_highlights", "list_tags"] },
+  { label: "Results and chance checks", tools: ["get_results", "compare_cells", "get_judge_audit"] },
+  { label: "L2 studies and claims", tools: ["list_studies", "get_study", "list_claims", "get_claim"] },
+  { label: "Write, if you allow it", tools: ["post_comment", "add_highlight", "tag", "untag"] },
 ];
 
 /** The `cosmos agent run` presets that start on this server: with MCP off the bridge refuses every preset but

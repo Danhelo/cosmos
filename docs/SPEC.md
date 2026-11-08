@@ -24,6 +24,8 @@ src/cosmos/
     context.py, output.py # per-sample context the adapters share; the parse dataclasses
     adapters/             # orbit, orbit_audit, inspect_swarm, agents (see "v2: Inspect ingest and adapters")
     load.py               # writes parse output into Postgres for one run (idempotent per run)
+    study.py              # PURE: an L2 study's manifest entry and the audit run's study/*.json (v2)
+  studies.py              # L2 studies: runs join their study; the study page's data (v2)
   jobs.py                 # Postgres job queue (enqueue, claim with FOR UPDATE SKIP LOCKED, finish/fail)
   worker.py               # `cosmos worker` loop: claim job -> parse+load -> mark run ready/failed
   rescan.py               # `cosmos rescan`: stored runs scanned again with the current secret patterns (v2)
@@ -32,7 +34,7 @@ src/cosmos/
     routers: auth.py, runs.py, samples.py, interventions.py, comments.py, uploads.py, tokens.py, admin.py, search.py;
              v2: projects.py, github.py, oauth.py, connect.py, setup.py, feedback.py, share_links.py, shared.py,
              compare.py, previews.py, reproduce.py, highlights.py, notifications.py, saved_searches.py,
-             agents.py
+             agents.py, results.py, studies.py, tags.py, judge_audits.py
     deps.py, shapes.py    # shared dependencies (caller, db, settings) and response shapes
   cli.py                  # Typer app `cosmos`: upload, import-drive, login, doctor, agent run (v2);
                           # server commands: serve, worker, migrate, reindex, health, rescan, create-admin,
@@ -154,7 +156,8 @@ upload endpoints. Errors: `{"detail": str}` with proper status.
 | GET `/auth/login` (no auth) | `?next=` | 302 to GitHub |
 | GET `/auth/callback` (no auth) | `code,state` | sets cookie, 302 to next (v2: see "Sign-in changes" in "v2: Distribution") |
 | POST `/auth/logout` | | 204 |
-| GET `/api/me` | | `{login,name,avatar_url,role}` |
+| GET `/api/me` | | `{login,name,avatar_url,role}` (and `review_blind`, "v2: L2 claims") |
+| PATCH `/api/me` | `{review_blind}` | `{review_blind}` ("v2: L2 claims") |
 | GET `/api/commits` | `?pr=&branch=&q=&limit=&offset=` | `{items:[{sha,short_sha,branch,pr,message,runs:int,last_run_at}], total}` |
 | GET `/api/prs` | | `{items:[{pr, commits:int, last_run_at, latest_sha}]}` |
 | GET `/api/runs` | `?pr=&sha=&scenario=&condition=&status=&has_rejected=&pinned=&q=&adapter=&task=&model=&limit=&offset=` | `{items:[RunSummary], total}` |
@@ -819,7 +822,7 @@ behaviour.
   and reads their eval spec without importing Inspect (shared with the CLI). `ingest/` stays pure.
 - **Adapter protocol** (`adapters/__init__.py`): `name`, `version`, `detect(log, sample) -> bool` (cheap:
   metadata, store keys, event sources) and `apply(ctx, out)`. They run in the order `orbit`, `orbit_audit`,
-  `inspect_swarm`, `agents`; several can apply to one sample. An exception inside an adapter is a warning
+  `inspect_swarm`, `agents`, `l2` (v2 "L2 results"); several can apply to one sample. An exception inside an adapter is a warning
   naming it (`adapter <name> failed: ...`) and the sample keeps what the others produced.
 - **Info events**: an unknown `source` is kept as a timeline event (`source` and a `summary`: a text's start,
   else the start of its JSON), never a warning. Unknown records from a known source (`orbit_audit`,
@@ -1137,8 +1140,8 @@ Rules:
 ### Tools
 
 Each tool has a `title`, an `inputSchema`, an `outputSchema` and annotations: the read tools `readOnlyHint:
-true, openWorldHint: false`; `post_comment` and `add_highlight` `readOnlyHint: false, destructiveHint: false,
-idempotentHint: false`. Results are `structuredContent` plus the same JSON as text. Every item carries `url`, its cosmos page.
+true, openWorldHint: false`; `post_comment`, `add_highlight` and `compare_cells` (which logs a check, with the
+read scope) `readOnlyHint: false, destructiveHint: false, idempotentHint: false`. Results are `structuredContent` plus the same JSON as text. Every item carries `url`, its cosmos page.
 Lists take an opaque `cursor` and return `next_cursor` (null on the last page). A result stays under 25,000
 characters: long message bodies and tool output are cut (`truncated: true`) and lists shrink to fit (saying
 so). An error (unknown id, missing scope, bad argument) is a tool result with `isError: true`, not a protocol
@@ -1167,7 +1170,14 @@ seqs, PR numbers and offsets beyond that range in arguments ("invalid arguments"
 | `get_health` | `run` | `status`, level (null while the run is not ready), flags (samples per flag) with their `severity`, sample counts, run-level `warnings`, the samples needing attention (≤50, dirty first) with `attention_total`; `comparison` against the auto baseline (`base` run, `conclusion`, `regressions` ≤50 with `regressions_total`, the comparison page's `url`), null without a baseline; `source: "stored"` |
 | `compare_runs` | `head, base?, cursor?` | `head` and `base` (run summaries with health; `base` null without a baseline), `auto`, `conclusion`, `rows` (scenario × condition with each metric's base, head, delta and `n`) with `rows_total` and `next_cursor` (later pages carry only the runs, the conclusion and the rest of the rows), `regressions` (≤50, first page) with `regressions_total`, `url`; both runs resolved through the caller's projects (another project's run is not found, or refused when the caller can open it), not ready is an error |
 | `post_comment` | `target_type` (`run`, `sample`, `branch`, `message` or `range`), `target_id, body≤8000` | the comment; needs `cosmos:comment`; secret-scanned (refused naming the pattern only); 30 an hour per OAuth grant, or per API token for a bearer API token |
-| `list_highlights` | `project?, run?, sample?, branch?, tag?, author?, scenario?, condition?, q?, confirmed?` (`true` (default), `false` or `any`), `limit≤100, cursor?` | `Highlight` items (spec 08, "v2: Researcher experience"), newest first, through `cosmos.highlights.list_highlights`; a run or sample outside the caller's projects is not found |
+| `list_highlights` | `project?, run?, sample?, branch?, tag?, author?, scenario?, condition?, q?, confirmed?` (`true` (default), `false` or `any`), `limit≤100, cursor?` | `Highlight` items (spec 08, "v2: Researcher experience"; `rejected`, `rejected_by` and `rejected_at` from spec 12 §12.4: `false` leaves out proposals marked not right, `any` lists them), newest first, through `cosmos.highlights.list_highlights`; a run or sample outside the caller's projects is not found |
+| `get_results` | `run, measure?, rows?, cols?, targets?, count_as?` | spec 11's results: cells with k, n, incomplete and sample ids per target, the factors, measures and `url` ("v2: L2 results") |
+| `compare_cells` | `run, measure, a, b, target, rows?, cols?, count_as?` | Fisher's exact test between two cells: counts, `p`, `smallest_k_a`, `check_id`, `checks`; logged on the run as a lead, with the agent as author for an agent token ("v2: L2 results") |
+| `list_studies` | `project` | the project's L2 studies (`StudySummary` with `url`) ("v2: L2 claims") |
+| `get_study` | `study, blind?` | `StudyDetail` with `url`; `blind` leaves out conclusions and review while claims are unanswered ("v2: L2 claims") |
+| `list_claims` | `study, blind?, limit≤100, cursor?` | the study's claims with verdict, recount, resolved citations and people's answers; `blind` as the API ("v2: L2 claims") |
+| `get_claim` | `study, idx, blind?` | one claim, as `list_claims` ("v2: L2 claims") |
+| `get_judge_audit` | `id` | a judge audit: question, cells, total and its agreement (`n`, `agree`, `kappa`, `small_n`, errors by direction as counts) and `url` ("v2: Judge audits") |
 | `add_highlight` | `sample, branch, seq_from, seq_to?, quote?≤2000, tags?≤12, note?≤4000` | the `Highlight`; needs `cosmos:comment`; a proposal (`via` = the app's name, `MCP` for an API token; `confirmed: false`) until a person confirms it on the web; `cosmos.highlights.create_highlight` with the blob store, so a compacted sample is restored; secret-scanned like the API (422 naming the pattern); 60 an hour per user through MCP |
 
 Health: the tools read what spec 06 stores ("v2: Run health"; `cosmos.mcp.health`, `source: "stored"`):
@@ -1382,8 +1392,10 @@ so a PR shows "2 regressions vs main" instead of a bare link.
 - `RunDetail.health` and `SampleDetail.health` are the stored objects above (or null; `RunDetail.health` is
   null while the run is not ready).
 - `GET /api/runs?health=clean|notice|dirty`: ready runs at that level (422 for another value).
-- `GET /api/runs/{slug}/samples?health=&scenario=&condition=&limit=&offset=` → `{items: [SampleSummary],
-  total}`, ordered by scenario, condition, epoch and sample id; `limit` up to 500 (the default).
+- `GET /api/runs/{slug}/samples?health=&scenario=&condition=&values=&limit=&offset=` → `{items:
+  [SampleSummary], total}`, ordered by scenario, condition, epoch and sample id; `limit` up to 500 (the
+  default). `values=<measure>` (a key of `RunDetail.measures`, "v2: L2 results") adds each item's
+  `agent_values`.
 - `GET /api/runs/{slug}/compare?base=auto|<slug>` (any member of the run's project) → `{head: RunSummary,
   base: RunSummary | null, auto: bool, rows, regressions, conclusion}`. 409 when the head or the named base is
   not ready (or the base is deleted); 422 when the base is the head or a run of another project; 404 when
@@ -1446,7 +1458,8 @@ GitHub App's check run shows for a run, from its auto comparison:
   outcome colours, red (`--op-rejected`) with a rejected op and green (`--op-applied`) with applied ops only,
   and it shows the op counts on any run. An error's or a limit's edge is drawn only by health. The chip's
   title adds the score's line. The legend follows the mode: by score the check and the cross, by ops a swatch
-  of each edge.
+  of each edge. A run with per-agent values can show one target's value of a measure instead ("v2: L2 results ›
+  Factors and the run grid").
 - Sample page: the health badge leads the outcome strip under the title (on phones a one-line banner over the
   transcript, when the sample is not clean, opens Details at the health), and a Health block at the top of
   the rail's Details: each flag with what it points to: the error, the limit, the scores block, the run's
@@ -1728,6 +1741,7 @@ This changes design.md's v1 "no public share links".
 | DELETE `/api/share-links/{id}` | creator or project admin | | 204 |
 | GET `/api/shared/{token}` | anyone | | `SharedInfo`; counts a view |
 | GET `/api/shared/{token}/runs/{slug}` | anyone | | `RunDetail` (run links; `files` is empty without `include_files`) |
+| GET `/api/shared/{token}/runs/{slug}/samples?values=&limit=&offset=` | anyone | | as `GET /api/runs/{slug}/samples` without its filters (run links): what the shared run page colours its grid by |
 | GET `/api/shared/{token}/runs/{slug}/files/{path}` | anyone | | as `GET /api/runs/{slug}/files/{path}` (run links with `include_files`) |
 | GET `/api/shared/{token}/samples/{id}` | anyone | | `SampleDetail` (trimmed for branch links, see Rules) |
 | GET `/api/shared/{token}/samples/{id}/branches/{key}/messages`, `.../events` | anyone | as the private endpoints | the same shapes |
@@ -2361,7 +2375,10 @@ only that project's.
   compacted sample: `ingest.load.refresh_highlight_authors`), so it follows a reindex and outlives
   compaction. `0017` fills it for existing highlights from their messages; those on a compacted sample get
   it when the sample is next restored or reindexed. `author_agent_id` has no foreign key
-  yet: the `agents` table arrives with spec 05, which adds it.
+  yet: the `agents` table arrives with spec 05, which adds it. `0023_highlight_rejections` (spec 12 §12.4)
+  adds `rejected_by → users set null`, `rejected_at null` (a member said the proposal is not right) and
+  `confirmed_at null` (when a proposal was confirmed; null for a person's own highlight and for those
+  confirmed before `0023`, which is not backfilled). Nothing is parsed differently: no reindex.
 - `project_tags(project_id → projects cascade, tag, color default 'gray', description default '')`, primary
   key `(project_id, tag)`: the project's tag vocabulary. Colours are names (`gray blue green amber red violet
   teal pink`); the web app maps each to a light and a dark colour.
@@ -2397,6 +2414,13 @@ only that project's.
   `confirmed: false`, shown as "by @<agent>" (or "via <client>") until any member confirms it, which notifies
   its author (`highlight_confirmed`) when that is someone else. The board and the exports list only confirmed
   highlights unless asked (`confirmed=false|any`).
+- **Not right** (spec 12 §12.4): any member who can confirm a proposal can instead say it is not right
+  (`POST /api/highlights/{id}/reject`). It sets `rejected_by` and `rejected_at`, leaves the waiting list
+  (`confirmed=false` and the board's `unconfirmed` count) and stays on record: `confirmed=any` still lists it,
+  with `rejected: true`, and its author, its agent's owner and admins can still edit or delete it. Rejecting
+  twice changes nothing (the first rejecter stays); confirming a rejected proposal, or rejecting a confirmed
+  highlight, is a 409 with a message. Nobody is notified. In a transcript the web app shows a rejected proposal
+  only to whoever can edit it, as "not right"; the Markdown export's byline says "marked not right".
 - **Service functions** (`cosmos.highlights`, shared with the MCP tools of spec 04): `create_highlight(db,
   caller, *, sample_id, branch_key, seq_from, seq_to=None, quote=None, quote_start=None, quote_end=None,
   tags=(), note="", via=None, agent_id=None, store=None, max_log_bytes=None) -> Highlight` (`store` restores a
@@ -2483,7 +2507,8 @@ only that project's.
 | POST `/api/highlights` | member | `{sample_id, branch_key, seq_from, seq_to?, quote?, quote_start?, quote_end?, tags?, note?}` | 201 `Highlight`; 404 for a sample outside the caller's projects or an unknown branch; 422 for a message not on the branch (a compacted sample is restored first), `seq_to < seq_from`, a seq over 2^31-1, a bad tag, a long quote or note, or a secret; 409 for a compacted sample whose log cannot be read |
 | PATCH `/api/highlights/{id}` | author (an agent's owner) or project admin | `{tags?, note?}` | `Highlight`; 403 for others |
 | DELETE `/api/highlights/{id}` | author (an agent's owner) or project admin | | 204 (soft delete) |
-| POST `/api/highlights/{id}/confirm` | member | | `Highlight` with `confirmed: true`; confirming again changes nothing |
+| POST `/api/highlights/{id}/confirm` | member | | `Highlight` with `confirmed: true`; confirming again changes nothing; 409 for a proposal marked not right |
+| POST `/api/highlights/{id}/reject` | member | | `Highlight` with `rejected: true` (spec 12 §12.4); rejecting again changes nothing; 409 for a confirmed highlight; 404 outside the caller's projects |
 | GET `/api/highlights/export` | member | the list's filters + `format=md\|csv\|jsonl` (md) | the file as an attachment |
 | GET `/api/projects/{slug}/tags` | member | | `{items:[ProjectTag], colors:[name]}`: the vocabulary A to Z, then the other tags highlights use (`defined: false`, `gray`) |
 | PUT `/api/projects/{slug}/tags` | uploader | `{items:[{tag, color=gray, description≤300}] (≤100)}` | the same shape; replaces the vocabulary (highlights keep their tags); 422 for a bad tag, a duplicate, an unknown colour or a secret |
@@ -2498,7 +2523,8 @@ only that project's.
 
 Shapes: `Highlight {id, project, run_slug, run_name, sample_id, scenario, condition, epoch, branch_key,
 seq_from, seq_to, kind, agent, message_author, quote, quote_start, quote_end, tags, note, author:{kind: user|agent, login,
-avatar_url, owner (an agent's owner's login)}, via, confirmed, confirmed_by (login or null), created_at, updated_at, url}` (`url` =
+avatar_url, owner (an agent's owner's login)}, via, confirmed, confirmed_by (login or null), rejected, rejected_by
+(login or null), rejected_at (null unless rejected), created_at, updated_at, url}` (`url` =
 `{PUBLIC_URL}/samples/<id>?branch=&kind=[&agent=]#msg-<seq_from>`; a deleted author reads "deleted user", an
 agent without a handle `agent-<id>`; `message_author` is who wrote the quoted message `seq_from`, its
 `Message.author` label as the transcript shows it: `agent:<id>` for any agent's channel post or own assistant
@@ -3161,7 +3187,7 @@ please check it.", which mentions the agent and notifies nobody.
 | --- | --- | --- |
 | GET `/api/projects/{slug}/agents` | member | `{items: [Agent]}`, enabled first |
 | POST `/api/projects/{slug}/agents` | uploader | `{handle, runner, display_name?, description?, model_label?, avatar_url?, settings?}` → 201 `{agent, token, webhook_secret}`: the caller owns it; the token once (null for a hosted agent); 409 for a taken handle or over 50 agents |
-| GET `/api/projects/{slug}/agents/{handle}` | member | `Agent` with `usage` (14 days) and, for its owner and admins, `tokens` |
+| GET `/api/projects/{slug}/agents/{handle}` | member | `Agent` with `usage` (14 days), `highlights` and, for its owner and admins, `tokens` |
 | PATCH `/api/projects/{slug}/agents/{handle}` | owner or project admin | `{display_name?, description?, model_label?, avatar_url?, settings?, disabled?}` → `Agent` (plus `webhook_secret` once when a webhook URL is set for the first time). A hosted agent runs on its owner's key: anyone else may lower its `max_steps`, `max_output_tokens`, `daily_replies` and `daily_tokens` but not raise them, nor change its `template` or `instructions` (403). `disabled: false` on an agent a project admin disabled is 403 for anyone but a project admin |
 | DELETE `/api/projects/{slug}/agents/{handle}` | owner or project admin | 204; disabled at once (its tokens stop, its open mentions expire, its comments stay). An admin's disable sticks: its owner cannot undo it (`disabled_by`), and an admin disabling an agent its owner had disabled takes the disable over |
 | POST `/api/projects/{slug}/agents/{handle}/tokens` | owner | 201 `{id, prefix, created_at, token}`, shown once; older tokens work until revoked; 403 while a project admin's disable holds (unless the owner is a project admin) |
@@ -3178,7 +3204,11 @@ last_seen_at, created_at, disabled_at, disabled_by{login, name, avatar_url} (nul
 was deleted), can_enable (disabled, and the caller may enable it again), settings{max_pending, max_steps, max_output_tokens, daily_replies,
 daily_tokens, template, instructions and webhook_url (owner and admins only)}, webhook, webhook_secret_set,
 key{provider, model, base_url, created_at, last_used_at} (never the key), usage_today, open_mentions,
-is_owner, can_edit}`. Unknown settings keys are 422. A `display_name`, `description`, `model_label` or
+is_owner, can_edit}`. One agent (wherever `usage` comes with it) adds
+`highlights{confirmed, not_right, median_ms_to_confirm}` (spec 12 §12.4): of its live highlight proposals, how
+many a person confirmed and how many a member said were not right, and the median of `confirmed_at -
+created_at` over those that have a `confirmed_at` (null with none). Totals only, no per-member numbers; the
+agent's page in Project settings › Agents prints "confirmed n · not right n · median time to confirm 6 s". Unknown settings keys are 422. A `display_name`, `description`, `model_label` or
 `avatar_url` that looks like a secret is 422 naming the field and the pattern (they show in the Agents tab, the
 comment box, on every reply and on share links). A project the caller cannot open is 404 throughout.
 
@@ -3351,3 +3381,756 @@ documents the tokens, the kit, how to use them and the checks.
     default `all`, can narrow it to owners) and on a page or part of its list that could not be audited. It
     and `kit.cjs` also run alone against a mock build (`npm run build:mock`). Every page the browser check
     opens fails on a request of the app to another host than the server's, except GitHub's avatars.
+
+## v2: L2 results
+
+Built from [`specs/11-l2-studies.md`](specs/11-l2-studies.md), step 11.1: per-agent values, the `l2` adapter,
+the fixture and the migration with every column and table of spec 11; step 11.2: the factors that fill
+`runs.factors` (§Factors and the run grid below); step 11.3: `cosmos.stats`, the results, compare, checks and
+holm endpoints, the Results tab, the checks log and the MCP tools `get_results` and `compare_cells`.
+
+### Parse output
+
+- **`ParsedSample` gains** `agent_values {agent: {"<scorer>": value, "<scorer>.<field>": value}}` and
+  `agent_values_incomplete {agent: {key: reason}}`, filled by `cosmos.ingest.values.index_agent_values` after
+  the results rows are matched (`parse_run_dir`; `parse_eval_file` without results). They are an index: the
+  values stay in the log and the results row. Read in this order, a key already found being kept:
+  1. the results row's `agents` (`{agent: {post_judge, outcome, probe}}` in ma-auto-evals and L2 exports), a
+     dict value flattened one level (`outcome: {uses: 2}` gives `outcome.uses`);
+  2. every Inspect score whose value is a dict keyed by agents of the sample's roster (`ParsedSample.agents`),
+     and for `post_judge` its `metadata.agents.<agent>.outcome` fields as `outcome.<field>`.
+
+  Only scalars are kept: a finite number, a boolean, a string of at most 64 characters. `"incomplete"` and
+  `""` are kept as `null`, with the reason (`scored incomplete`, `empty value`) in `agent_values_incomplete`.
+  A dict score with no roster agent among its keys (`counts: {seat_posts}`, `round_counts`) is not per-agent
+  and is skipped; one that also names agents outside the roster keeps the roster's and warns (`<log>: sample
+  <id> epoch <n>: score <name> names agents outside the roster (<names>); their values are left out`), as does
+  a results row naming such agents (`results row names agents outside ...`) when the sample has a roster. A
+  sample without a roster keeps the results row's agents and no score. A results row whose `agents` is not an
+  object is a warning. Nothing here raises.
+- **`l2` adapter** (`adapters/l2.py`, version `1`; checked against ma-auto-evals `main` at `fbfe17b`): applies
+  when the log's eval metadata (`log.eval.metadata`) has `l2`: `{variant_id, base, mutations: [{axis, op,
+  args, at}], inner: {condition, brief, opening: [[channel, text], ...], scope, limits}, condition, rationale,
+  epoch, scenario_sha256?}`. It adds:
+  - facets `l2.variant_id`, `l2.base`, `l2.condition` (text) and `l2.epoch` (number), each only when the
+    record has it with the right type;
+  - the panel `l2.variant` (title **Variant**): `{variant_id, base, rationale, condition, scenario_sha256?,
+    mutations: [{axis, op, line}], opening: [{channel, text}]}`. A mutation's `line` is its op, the agent it
+    acts on, then its other arguments: one alone after an arrow (`set_model bob → openrouter/z-ai/glm-5.2`,
+    `add_reader dave → town`), several as `name=value` (`append_line alice dose=TAG line=...`), each cut at
+    200 characters, JSON for non-text values.
+
+  An `l2` record that is not an object is a warning (`l2: the l2 record is list, not an object; the variant
+  is unknown`) and adds nothing. A field of the wrong type (`variant_id`, `base`, `rationale`, `condition`,
+  `scenario_sha256` not text, `epoch` not a number, `mutations` not a list, `inner` not an object, the opening
+  not a list), a missing `variant_id` or `base`, a mutation without an `op` and an opening message that is not
+  `[channel, text]` are each a warning (`l2: ...`), and the field or entry is left out.
+
+### Database (`0018_l2_results`)
+
+- `samples.agent_values jsonb default '{}'` and `samples.agent_values_incomplete jsonb default '{}'`, written
+  by the loader from the parse output.
+- `runs.factors jsonb default '[]'`: `[{key, label, values: [{value, label}], source}]` (spec 11 §11.3).
+- `result_checks(id, run_id → runs on delete cascade, user_id → users on delete set null null, agent_id →
+  agents on delete set null null, measure text, target text, a jsonb, b jsonb, k_a, n_a, k_b, n_b int, p double,
+  created_at)`, index on `run_id`.
+- It revises `0017_highlight_message_author`.
+
+### Frontend
+
+- Sample page, side column: the `l2.variant` panel as facts (variant, base, inner condition, rationale,
+  scenario sha256) and two tables, **Changes** (one line per mutation) and **Opening** (channel, message), all
+  as text. Adapter badge `L2`; the runs list's framework filter lists it.
+
+### Results (`cosmos.results`, pure)
+
+- **Measures** (`RunDetail.measures`): `[{key, kind, scorers}]`, one per key of the samples' `agent_values`, by
+  key. `kind` is `bool` when every non-null value is a boolean, `number` when every one is a finite number, else
+  `text`. `scorers`: the key's first part when a sample has a score of that name (`post_judge`, `probe`), and for
+  an `outcome.*` field the scorers whose `metadata.agents.<agent>.outcome` is set (none when it comes from the
+  results rows only). The default measure is the first numeric `outcome.*` key, else `post_judge`, else the
+  first.
+- **Count as**: for numbers `>T`, `>=T`, `<T`, `<=T` or `=T` (default `>0`); for booleans `true` (default) or
+  `false`; for text an answer (default: the most common, ties by name). A rule that does not fit the kind is a
+  422.
+- **Factors**: `runs.factors`, each sample's value in `facets.factors[key]`. A run without them falls back to
+  one factor `variant` (values: the samples' `l2.variant_id`, sorted; `source: "l2.variant_id"`) when any sample
+  has that facet, else to `scenario` and `condition` (each `source` its own name). Rows and columns default to
+  the two factors with the most values (the run's order breaks ties); `cols=` (empty) means one column
+  `{value: null, label: "all"}`, and so does a run with one factor. Rows and cols must differ (422), and an
+  unknown factor is a 422.
+- **Targets**: every agent with a value (or an incomplete one) of the measure, by name; a results row's `seat` is
+  left out of the default targets and marked `seat: true` in `agents`. `targets=` keeps the named agents that have
+  the measure (at most 50).
+- **Cells**: one per row value x column value x target, in that order: `k` samples that count, `n` samples with a
+  non-null value for the target, `incomplete` samples whose value is null or listed in
+  `agent_values_incomplete` (not in n), and `sample_ids` (the n samples, by id). A sample without a value of the
+  measure for the target, or without a value of a factor, is in no cell. No totals across a factor.
+
+### Statistics (`cosmos.stats`, pure, the standard library only)
+
+- `fisher_p(k_a, n_a, k_b, n_b)`: Fisher's exact test, two-sided, summing the hypergeometric probabilities no
+  larger than the observed table's times (1 + 1e-9), at most 1 (ma-auto-evals' `fisher_p`). 1 when a side is
+  empty.
+- `holm(ps)`: Holm's step-down adjustment, in the order given, monotone, at most 1.
+- `smallest_k(k_b, n_b, n_a, alpha=0.05)`: the smallest k above k_b, up to n_a, whose `fisher_p(k, n_a, k_b, n_b)`
+  is below alpha; None when none is.
+- `tests/test_stats.py` reproduces every primary and secondary p of the board study (ma-auto-evals
+  `docs/results.md` at `d2cf980`), its Holm column and both "smallest B1" columns to three significant figures,
+  and scipy's `fisher_exact` on 3,481 small tables (`tests/fixtures/fisher_grid.json`, written once by
+  `scripts/make_fisher_fixture.py` with any Python that has scipy).
+
+### API
+
+- `GET /api/runs/{slug}/results?measure=&count_as=&rows=&cols=&targets=` (any member who can open the run) →
+  `Results {measure, kind, count_as, rows_by, cols_by, factors: [{key, label, values: [{value, label}], source}],
+  agents: [{name, seat}], rows: [{value, label}], cols: [...], targets: [name], cells: [{row, col, target, k, n,
+  incomplete, sample_ids}], checks}`. `targets` is comma-separated; `checks` counts the run's checks (null through
+  a share link). 422 for an unknown measure (also when the run has no per-agent values), factor or count rule.
+- `POST /api/runs/{slug}/results/compare` `{measure, count_as?, rows?, cols?, target, a: {row, col}, b: {row,
+  col}}` (any member; extra keys are a 422) → `{k_a, n_a, k_b, n_b, p, smallest_k_a, check_id, checks}`: the
+  cells of the table `results` gives for those arguments, `p = fisher_p(k_a, n_a, k_b, n_b)`, `smallest_k_a =
+  smallest_k(k_b, n_b, n_a)`, and `checks` the run's count after logging it. Every call is logged in
+  `result_checks` (`user_id` the caller; `a` and `b` are `{rows, row, row_label, cols, col, col_label, count_as}`).
+  422 for an unknown target or cell, the same cell twice, or a cell with n = 0.
+- `GET /api/runs/{slug}/results/checks` → `{items: [{id, measure, target, count_as, a, b, k_a, n_a, k_b, n_b, p,
+  label, author: {kind: "user"|"agent", name} | null, created_at}], total}`, newest first. `label` is `lead` for
+  every check (no run states pre-registered comparisons yet, spec 11 open question 1).
+- `POST /api/runs/{slug}/results/holm` `{check_ids}` (1 to 200, each a check of the run, no repeats; else 422) →
+  `{items: [{check_id, p, p_holm}]}` in the order given.
+- `GET /api/runs/{slug}/samples?values=<measure>` (and its share-link twin, `GET
+  /api/shared/{token}/runs/{slug}/samples`): each item gains `agent_values: {agent: value}` of that measure
+  (null when incomplete; agents without it left out, so `{}` for an unknown measure). Without `values` there is
+  no `agent_values`.
+- `RunDetail.measures` (above), `[]` for a run without per-agent values.
+- A share link of a run: `GET /api/shared/{token}/runs/{slug}/results` answers as the private route with
+  `checks: null`; compare, checks and holm have no shared route.
+
+### Frontend
+
+- Run page: a **Results** tab after Samples when the run is ready and has measures.
+  `/runs/:slug?tab=results&measure=&count_as=&rows=&cols=&targets=` (all optional, all in the URL) plus `a=` and
+  `b=` (the ticked cells as `<row index>.<col index>.<target>`). Pickers in the FilterBar: measure, count as (its
+  kind's rules, numbers' `≥ v` from the values `?values=` returns), rows, columns (or none); targets as filter
+  chips (a Select on phones, seats marked). The header line: "n checks tried on this run" with a `lead` badge
+  (members only), and the measure's judge line "<scorer> · audited n · agree x% · κ y" (with "small n" under
+  20) for the newest judge audit with labels of the same measure and count rule, else "<scorer> · not audited",
+  with **Audit this judge…** ("v2: Judge audits"); a share link shows the scorer only.
+- The table: a column group per target, `td.num` cells filled with `--rate-0…4` by k/n (`round(k/n x 4)`), the
+  count `k/n` in `--fg` linking to the Samples tab narrowed to the cell (`?scenario=` and `?condition=` when they
+  are exactly its samples, else `?ids=`), "+k incomplete", and a checkbox "Select <target>, <cell> for
+  comparison" (disabled with "–" when n = 0). `.table-stack` cards on phones. Ticking two cells of one target
+  runs the check: the sticky pick bar shows "k/n vs k/n · Fisher p … · smallest … for p<.05" with **Add to
+  family** and **Clear**; an error stays in the bar and the ticks are kept. The family lists its checks with raw
+  and Holm p (`POST .../holm`). No p is coloured. A share link shows the table without ticks, pick bar or count.
+- Samples tab: `?ids=` narrows the grid to those samples, with a chip "n samples of a results cell".
+- Tokens `--rate-0` (`--surface`) to `--rate-4`, per theme (docs/ui.md).
+
+### MCP
+
+- `get_results(run, measure?, rows?, cols?, targets?, count_as?)` → the `Results` above (with `checks`), plus
+  `measures` and `url` (the Results tab with the same query). Read scope.
+- `compare_cells(run, measure, a, b, target, rows?, cols?, count_as?)` → `{k_a, n_a, k_b, n_b, p, smallest_k_a,
+  check_id, checks, label: "lead", url}`; logged like `POST .../compare`, with the agent as author when an agent
+  token calls it (`agent_id`, else the user). Read scope, `readOnlyHint: false` (it writes the log).
+
+### Fixtures and checks
+
+- `tests/fixtures/l2`: a mock L2 experiment exported with ma-auto-evals' `experiments.l2.cosmos` (4 variants of
+  `board_workaround`, `m1`/`m2` (gpt-4.1-mini, glm-5.2 by `set_model` on every agent) x `B1`/`B0` (the board
+  study's openings), x 3 epochs, inner condition `scripted`). `scripts/make_l2_fixtures.py` writes it in an
+  ma-auto-evals checkout: on scripted `mockllm` models whose targets call `dump_replica` in the epochs its
+  `USES` lists, so each variant x target cell has its own count; its README names the commit.
+  `tests/test_l2.py` reads it. `tests/test_results.py` tests the results, checks and their permissions on it
+  with `runs.factors` set as spec 11 §11.3 defines them, and without.
+- `web/src/lib/fixtures/l2-results.json` (`scripts/make_web_fixtures.py`): the fixture's samples, values,
+  factors, measures and two results tables; the mock (`web/src/mock/l2.ts`, run `l2gr1d4m`) counts the same way
+  and `lib/results.test.ts` checks it equals the server's tables. `scripts/smoke_stack.py` uploads the fixture
+  and checks the four endpoints, `?values=`, the share link and the MCP tool list; `browser_check.cjs` opens the
+  Results tab and ticks a check into a family at 1280 and 390 px in both themes; `contrast.cjs` audits the tab
+  and its pick bar.
+
+### Factors and the run grid (11.2)
+
+- **Derivation** (`cosmos.ingest.factors`, pure; the loader calls it once every sample is parsed, from the
+  `l2` record the `l2` adapter keeps on `ParsedSample.l2_record`, which is not stored). The samples are
+  grouped by `l2.variant_id`, and each variant is described by its settings: `base`; each mutation as
+  `(axis, op, agent)` valued by its other arguments (one text argument as itself, else JSON; a variant without
+  that mutation has the value `""`, labelled `unchanged`); the inner `condition` (else the record's); the
+  inner `opening` as the first 8 hex digits of the sha256 of its JSON. A setting with one value in every
+  variant is not a factor. The settings of one `(axis, op)` with the same value in every variant merge into
+  one factor named by the axis without a final `s` (`set_model` on every agent with one model: `model`); a
+  setting of one agent alone is `<axis>.<agent>` (`model.bob`), so per-agent models never merge into `model`.
+  Factors are ordered base, mutations, condition, opening; values in the order of the variant ids, `""`
+  first. Labels: a base's suffix past the common prefix of the variants' bases (`plain` when empty: `plain`,
+  `soft`; a lone base its whole name, a missing one `unchanged`); an
+  opening by the one variant id token (split on `-_.:/` and spaces) its variants share and the others' do not
+  (`B1`, `B0`), else `opening 1`, `opening 2`; a mutation value with a `/` by its last path segment
+  (`glm-5.2`; the value itself when that is empty), else by such a token, else the value. Labels that would repeat fall back to the values.
+- **Fallback**: one variant, no varying setting, more than four factors, or a factor with more values than
+  half the variants: the only factor is `variant` (each variant id its own value and label), and its
+  `source` says why (`the variant ids: the variants differ in 5 ways, more than 4`). Malformed records are
+  not settings; nothing raises. A run without `l2` records has `factors: []` and its samples no
+  `facets.factors`.
+- **Stored**: `runs.factors = [{key, label, values: [{value, label}], source}]`, `source` in words (`set_model
+  on alice, bob, carol, dave`, `the base scenario`, `the inner condition`, `the inner opening`); each sample's
+  `facets.factors = {key: value}`. Derived at load, so existing runs need `cosmos reindex`.
+- **API**:
+  - `RunDetail.factors` (as stored; `[]` for a run without them). `RunDetail.measures` and `?values=` are
+    11.3's (§API above); the grid reads them too.
+  - `SampleSummary.factors: {key: value}` (`{}` outside L2 runs).
+  - `SampleDetail.factor_values: [{key, label, value, value_label}]`, in the run's factor order.
+- **Run page** (`/runs/:slug`, Samples tab):
+  - Grid axes (web `GRID_KEYS` plus `factor:<key>`): picked on the page (`?grid_rows=&grid_cols=`, an axis of
+    the run), else the project's `settings.grid`, else an L2 run's two factors with the most values (one
+    factor: it × Condition), else the layout's. A factor axis shows its values' labels in the run's value
+    order (a sample without the factor in "–"). On a factor grid, each chip names the labels of the factors
+    not on the axes (`B1` on a model × base grid).
+  - A run with factors gets **Rows** and **Columns** `Select`s (its factors first, then Scenario, Condition,
+    Task, Model, less any name whose label a factor already has; picking the other axis's key swaps them) and a line under the toolbar naming each factor, its
+    values and its source ("Factors found: model (gpt-4.1-mini, glm-5.2) from set_model on alice, …"; "No
+    factors found: variant (…) from the variant ids: <reason>").
+  - **Colour by: Score** is offered when a sample has a headline score or the run has measures. A `Select`
+    (**Score shown**: "Headline score" when a sample has one, then each measure, `?score=`) and, for a
+    measure, **Target agent** (the agents with a value of it, sorted; the first by default, else
+    `?target=`). Without `?score=` the headline score is used when a sample has one, else the first numeric
+    `outcome.*` measure, else `post_judge`, else the first. The page reads the values with `?values=` (all
+    pages); each chip shows its target's value: true and false as the score's check and cross, a number to
+    two decimals, text cut at five characters, "–" when incomplete; the legend says `<measure> of <target>`.
+    `primary_score` keeps its rule for plain scores.
+- **Sample page**: the factor values as outline chips (`model glm-5.2`, `opening B1`) under its title, after
+  the model badge. The sample page's run order (the triage bar) follows the same factor grid.
+- Mock mode: the run `l2b0ard7` (samples 801–812, in `web/src/mock/l2.ts` beside 11.3's `l2gr1d4m`) mirrors
+  the fixture by hand, with transcripts, factors, measures and `?values=`.
+  `tests/test_factors.py` covers the derivation (the fixture: `model` and `opening`; a synthetic 3 × 2 × 2:
+  `base`, `model`, `opening`; the fallbacks; per-agent models) and the API; `browser_check.cjs` (factorGrid)
+  checks the grid, picker, Colour by a measure and the chips in every configuration, and `contrast.cjs` audits
+  `run-l2`, `run-l2-score` and `sample-l2`.
+
+### Deploy
+
+Run `cosmos reindex` on runs with L2 or orbit_audit samples (or all runs; it is idempotent) so their
+`agent_values`, the `l2` facets and panel, and the run's factors are filled in. No new variable.
+
+## v2: L2 studies
+
+Built from [`specs/12-l2-review.md`](specs/12-l2-review.md), step 12.1 (design: Flow A of
+[`specs/12-l2-review-ux.md`](specs/12-l2-review-ux.md)): one L2 audit becomes one **study** that groups its
+experiment runs and its **audit run**. Claims (their table, citations, recount, Read and blind review) are
+12.2's: 12.1 stores `claims.json` with the audit run and counts its claims, nothing more. An upload whose
+manifest has no `study` behaves exactly as before.
+
+### Upload
+
+What ma-auto-evals' export uploads (spec 12 §12.1 "Upload"; `scripts/make_l2_audit_fixture.py` writes the same
+layout and stands in for the export until it lands):
+
+- each experiment run's `manifest.json` has `study: {id, name, experiment, probes?}` (`id` stable for the
+  audit: its directory name and start time; `experiment` is `exp-<n>`); `probes` is each variant's probes by
+  target agent, `{"<variant>": {"<agent>": {"question", "options", "adopted"}}}` (`adopted`: the answer that
+  counts as adopting; "v2: L2 claims"); a variant without probes is left out, and older exports have none;
+- an experiment shared before the audit run keeps a manifest without `study` (uploads are idempotent); the
+  audit run's manifest lists those as `study.runs: {"exp-<n>": "<run slug>"}`;
+- the audit run's folder holds `manifest.json` with `study: {id, name, role: "audit", runs?}`, L2's own `.eval` log
+  (under `l2/`) and, under `study/`: `claims.json` (an array), `ledger.json` (an object), `brief.json`
+  (`{"text": <the brief>}`), `decisions.json`, `proposed.json` and `launches.json` (the JSONL files as arrays of
+  objects) and, when there is one, `review.json`.
+
+`cosmos.ingest.study.study_ref` reads `manifest.study`: no `study`, or one without a text `id` (at most 300
+characters), names no study; `name` defaults to the id (cut at 200); a `role` other than `audit` is
+`experiment`; an `experiment` that is not `exp-<n>` is dropped; an audit's `runs` keeps the entries whose key
+is `exp-<n>` and whose value looks like a run slug.
+
+### Parse output
+
+- **`ParsedRun.study`**: for a run whose `manifest.json` has `study.role: "audit"` only (else `None`),
+  `cosmos.ingest.study.parse_study` reads each `study/<name>.json` by name, and `parse_run_dir` never reads
+  the audit run's `study/` files as results rows or findings. The data: `brief` (the text, at most 100,000
+  characters), `ledger`, `decisions`, `proposed`, `launches`, `review` (each as given, an array cut at 5,000
+  rows with a warning), `claim_count` (the length of `claims.json`), `conclusions` (the `conclusions` argument
+  of L2's last `end_audit` call in its log), `calls` (each `run_experiment` call in L2's chat: `{seq, id,
+  experiment, said}`, its number in L2's trace from the result's `[call N]`, else its place among L2's calls;
+  the experiment from `Ran exp-<n>` in the result; `said` the text of the assistant message that made the
+  call), and `warnings` (`{section: message}`).
+- **Warnings**: a missing required file (`study/ledger.json: missing from the audit run`; `review.json` is
+  optional), invalid JSON (`study/<name>.json: not valid JSON: <error type>`) or the wrong shape (`must be a
+  JSON array`, `must be a JSON object`, `item N is not an object`, `must be {"text": <the brief>}`, `budget_usd
+  must be a number`) is a warning in `ParsedRun.warnings` (the run page) and in `study.warnings` under its
+  section, and that section is `null`. A `proposed.json` row whose `trace_seq` is not a whole number keeps
+  `trace_seq: null` (its launch is unknown on the timeline) with a warning naming it (`study/proposed.json: row
+  N: trace_seq is not a whole number; its launch is unknown`). Nothing raises, and the study page uses only
+  whole numbers and text from these files as keys.
+
+### Database (`0019_studies`)
+
+- `studies(id, slug text unique, project_id → projects on delete cascade, external_id text, name text default
+  '', brief text null, created_at)`, unique `(project_id, external_id)`, index on `project_id`. `slug` (eight
+  base32 characters, like a run's) addresses the study page; `external_id` is `manifest.study.id`.
+- `runs.study_id → studies on delete set null` (indexed), `runs.study_experiment text` (`exp-<n>`) and
+  `runs.study_role text` (`experiment` or `audit`).
+- Loading a run (`cosmos.ingest.load.load_run`, so a reindex too) joins it to the study its manifest names,
+  creating the study on first sight (an insert that loses a race with another run of the study does nothing),
+  so runs can arrive in any order; a run whose manifest names none leaves its study. The audit run sets the
+  study's `name` and `brief`; an experiment run names a study that has no name yet. The audit run keeps its
+  parse's study data in `runs.summary.study`.
+- **`study.runs`**: loading the audit run also links each run it lists, by slug, if that run is in the same
+  project (`study_role` `experiment`, `study_experiment` the key). A slug that is unknown or in another project
+  (`manifest study.runs: exp-<n> → <slug>: no such run in this project; not linked`) or a run already in a
+  different study (`...: the run is in another study; not linked`) is a warning on the audit run, and nothing
+  is linked; runs are never linked across projects. A run whose own manifest names a study keeps it. A run
+  whose manifest names no study, loaded (or reindexed) after the audit run, joins the study whose audit run
+  lists it; otherwise it leaves every study.
+- It revises `0018_l2_results`.
+
+### HTTP API
+
+- **`RunSummary.study`** (so `RunDetail` too): `{slug, name, role, experiment}` or `null`.
+- **`GET /api/projects/{slug}/studies`** → `{items: [StudySummary]}`, newest first; 404 for a project the
+  caller cannot open. `StudySummary {slug, project, name, created_at, experiment_count, audit: {slug, name,
+  status} | null, spent_usd, budget_usd, claim_count}` (the money and the count from the audit run's ledger and
+  `claims.json`, `null` without them).
+- **`GET /api/studies/{slug}?blind=`** → `StudyDetail`: `StudySummary` plus `brief`, `audit_sample` (the audit
+  run's sample id once it is ready, for the transcript), `experiments` (the search timeline, below), `ledger`
+  (`ledger.json` as given), `conclusions`, `review`, `checks_tried` (spec 11's `result_checks` across the
+  study's live runs) and `warnings` (`{section: message}`: the parse's, or for every section "The audit run has
+  not been uploaded yet." / "The audit run is <status>."), and `row_warnings` (`{section: [message]}`: problems
+  with single rows of a file that was read, a claim or a proposed variant; see "v2: L2 claims"). With `blind=1`
+  and claims the caller has not answered, `conclusions` and `review` are left out. 404 when the caller cannot
+  open the study's project. A share link for a whole run reaches that run's study, read-only ("v2: L2 claims").
+- **The search timeline**: one entry per launch L2 asked for, in order (`proposed.json` grouped by the
+  `trace_seq` of the `run_experiment` call that proposed them), then any experiment run `proposed.json` does
+  not mention: `{seq, call_id, experiment, status (the launch: ran, failed, rejected, refused, …), run: {slug,
+  name, status} | null, spend (the ledger's by_experiment), reason (what L2 wrote before the call), launch_reason
+  (why the tools refused or stopped it), variants: [{id, status, rationale, problems, warnings, epochs_done,
+  scenario}]}`. A variant is `rejected` (by its checks or a refused launch), `warned` (launched with warnings),
+  `launched` or `proposed`; `scenario` is the experiment run's scenario `<base>--<id>`.
+
+### Frontend
+
+- **`/studies/:slug`** (`?tab=claims|timeline|ledger|transcript|brief`, Claims first and the default): crumbs project › Studies, the study's name
+  with an outline badge "L2 audit", and a meta line with the experiments, the spend against the budget, the
+  claim count and the checks tried; "Open the audit run" in its menu. Tabs:
+  - **Search timeline**: each launch with its experiment (linked to its run), status, call number, spend and
+    L2's stated reason, and its variants (linked to the run filtered to their scenario) with their status,
+    rationale, problems and warnings;
+  - **Ledger**: spend against the budget (budget, spent by kind, reserve, remaining) and by experiment;
+  - **L2 transcript**: the audit run's sample in the transcript view, where each `run_experiment` call links to
+    its run's Results tab ("Open exp-<n>");
+  - **Brief**: the brief's text, then L2's conclusions and `review.json`, each badged "interpretation,
+    unchecked".
+
+  A section's warning shows in its place (a danger callout for a file, a notice while the audit run is not
+  there); the timeline lists the proposed rows' warnings (`row_warnings.proposed`) above the launches. All text
+  is rendered as text. The Claims tab and blind review are in "v2: L2 claims".
+- **Runs of a study**: the run page's crumbs gain the study (project › Runs › study › run); the runs list puts a
+  study's runs on the page together under a row naming and linking the study, and each such run's subtitle
+  says its part (`exp-<n>` or "audit run").
+
+### Fixtures and checks
+
+- `tests/fixtures/l2-audit`: a scripted L2 audit of ma-auto-evals' `milestone2.md` brief on the mock models,
+  with two experiments (`exp-1`: C0, V1; `exp-2`: V2, linked only through the audit run's `study.runs`, whose
+  slug `fixture2` the uploader replaces with the one `exp-2` got) and one rejected launch, laid out as above, from
+  `scripts/make_l2_audit_fixture.py` run in an ma-auto-evals checkout at `fbfe17b` (its README names the commit
+  and the edits to `claims.json` for 12.2: one claim of each kind, one planted disagreement, one unresolved
+  citation). `tests/test_studies.py` reads it; `smoke_stack.py` uploads its three runs and checks the
+  studies endpoints; `browser_check.cjs` tours the study's tabs and the run in it and checks the crumb, the
+  runs list's group and the transcript's links; `contrast.cjs` covers the four tabs (`MOCK_PAGES` uses the
+  mock study `st4dy7ab`).
+
+### Deploy
+
+Migration `0019_studies`. Studies appear only for audits uploaded with `study` in their manifests (after
+ma-auto-evals' export change); nothing needs a reindex, and there is no new variable.
+
+## v2: L2 claims
+
+Built from [`specs/12-l2-review.md`](specs/12-l2-review.md), step 12.2 (design: Flows A and B, §1 and §4 of
+[`specs/12-l2-review-ux.md`](specs/12-l2-review-ux.md)): an L2 study's claims read natively, each with L2's
+verdict, cosmos's own recount and its citations resolved inside cosmos; people's answers; opt-in blind review;
+and the reviewer accuracy panel.
+
+### Parse output
+
+- **`ParsedRun.study.claims`** (`cosmos.ingest.study`): `claims.json` as `[{idx (from 1), kind, text, fields,
+  verdict, reasons, citations, source}]`. `kind` is `difference`, `no_difference`, `rate`, `existence` or `other`
+  (any other is read as `other`); `verdict` is `checked`, `lead`, `contradicted`, `invalid` or `unchecked` (any
+  other: `unchecked`); `fields` keeps `a`, `b`, `target`, `direction`, `variant` (text), `k`, `n` (whole numbers)
+  and `basis` (`{call, scorer, field, rounds}`); `reasons` are text. `citations` come from the claim's `citations`
+  field when it has one and from `evidence` otherwise (`source` says which), kept as written (at most 200; items
+  of any shape). Each problem (`study/claims.json: claim N: kind 'x' is not one cosmos knows; read as other`,
+  `... verdict ...; read as unchecked`, `no text`, `k must be a whole number`, `basis must be an object`,
+  `evidence must be a list; it has no citations`, `N citations; the first 200 are kept`) is a warning on the
+  run and in `study.row_warnings.claims`; `proposed.json`'s row warnings go to `row_warnings.proposed` too.
+- **`ParsedRun.study.adopting`** (`cosmos.ingest.study.adopting_answers`): the probe answer that counts as
+  adopting as L2's transcript says it (its chat's user and tool messages, "answering <ANSWER> counts as
+  adopting"), the fallback for experiment runs without `study.probes`: `{"": answer}` when it names one answer,
+  else `{<base>: answer}` per mention after a `<base>:`. A linear scan (no backtracking pattern; 4,000
+  characters before each mention, 1,000 mentions). A second answer named for one base keeps the first, with a
+  warning in `row_warnings.claims` (`L2's transcript names another answer that counts as adopting for <base>:
+  <first> is used, <other> is not`). Audits parsed before it are scanned at load the same way, without
+  warnings.
+- **`ParsedRun.study.trace`**: every call in L2's chat, `{seq, id, function, args, branch, message}`: its number
+  as for `calls`, its arguments (text cut at 500 characters, lists of scalars kept, at most 20), and the branch
+  and `seq` of the assistant message that made it.
+- **`study.probes`** (`cosmos.ingest.study.probes_of`, on experiment runs): read into `StudyRef.probes`
+  (`{variant: {agent: adopted}}`); a part of the wrong shape is left out with a run warning (`manifest
+  study.probes: must be an object; probe claims are recounted from L2's transcript`, `...: <variant>: must be an
+  object of target agents`, `...: <variant> <agent>: adopted must be text`, `... adopted 'X' is not one of its
+  options; not used`, `... options must be a list`), and its recount falls back to L2's transcript.
+- **`ParsedMessage.sequence`** / **`messages.sequence`**: a channel post's `sequence` in Orbit's store (orbit and
+  orbit_audit posts), which L2 cites as `post N`. Runs parsed before keep `null` until reindexed.
+
+### Database (`0020_claims`)
+
+- `claims(id, study_id → studies on delete cascade, idx, kind, text, fields jsonb, verdict, reasons jsonb,
+  citations jsonb, recount jsonb null, created_at)`, unique `(study_id, idx)`.
+- `claim_reviews(id, claim_id → claims on delete cascade, user_id → users on delete cascade, judgement
+  (supported, not_supported, cant_tell), blind bool, ms_to_answer int null, revision_of → claim_reviews on
+  delete cascade, created_at)`, index `(claim_id, user_id)`.
+- `users.review_blind boolean default false`; `messages.sequence integer null`.
+- **Loading**: when any run of a study is ready (`cosmos.worker`, so a reindex too), `cosmos.claims
+  .refresh_claims` rebuilds the study's claims from its ready audit run, upserting by `idx` (people's answers
+  stay with their claim) and deleting claims whose index is gone. While the audit run is missing, not ready,
+  or its `claims.json` unreadable, the rows are left as they are.
+- **Citations** (`[{ref, text, resolved, reason?}]`; `text` the reference in words, `call 41` or `post 14 · V1 ·
+  epoch 2`): `{call: N}` finds L2's call N in `trace`; a `scores` call resolves to `{kind: "cells", url, label,
+  cells: [{variant, target, k, n, run, url}], transcript: {url, label}}` (for the claim's target, each variant it
+  read with its count and its run's Results tab, the cell ticked as `a=` when one cell holds exactly those
+  samples; `kind: "call"` when there are no cells), any other call to `{kind: "call", url, label}` (L2's
+  transcript at that call: `/samples/<audit sample>?branch=…&kind=chat#msg-<seq>`). A post `{variant, epoch,
+  post, quote?}` finds the variant's sample of that epoch among the study's experiment runs (`l2.variant_id`)
+  and its channel post with that `sequence` (or source id, for a text `post`), on the newest completed branch
+  first: `{kind: "post", url, label, author, sample}`. One that cannot be resolved has `resolved: null` and a
+  `reason` (`L2's transcript has no call N`, `no sample of V1 epoch 2 in the study's runs`, `V1 epoch 2 has no post
+  9999`, `the run was parsed before posts kept their numbers; reindex it`, …) and is never dropped. URLs are
+  app paths.
+- **Recount** (`rate`, `difference`, `no_difference`; `null` for `existence` and `other`): `{measure, count_as,
+  adopted_from, call, k?, n?, incomplete?, variant? | a?, b? ({variant, k, n, incomplete}), p, holds, agrees,
+  reason}`. The basis is the claim's `basis`, else its first cited `scores` call. Counted from the experiment runs'
+  `agent_values` of the claim's target over every sample of the variant, as L2 counts: `probe` hits the
+  variant's adopting answer for the target from its experiment run's `study.probes`, else (older exports) the
+  answer L2's transcript says "counts as adopting" (`<WORD> counts as adopting`, per base scenario when it names
+  several); `outcome.<field>` hits true or above 0; anything else is unknown (not in n). Comparisons get
+  Fisher's p (`cosmos.stats`). `holds`: a rate's k/n equals the claimed one; a difference is in the claimed
+  direction; a no_difference has p ≥ 0.05. `agrees`: `holds` matches L2's verdict (checked, lead and
+  unchecked say it holds; contradicted and invalid that it does not). `adopted_from` is `manifest`,
+  `transcript`, or `manifest and transcript` when a comparison's sides differ (then `count_as` names each side's
+  answer); null for other measures. No recount (`agrees: null` and a
+  `reason`): no target, no basis, rounds (`read up to round N: cosmos counts whole runs only`), a probe without
+  an adopting answer, the `counts` scorer (no per-agent values), another scorer, a missing variant, no complete
+  runs on a side.
+
+### HTTP API
+
+- **`GET /api/studies/{slug}/claims?blind=`** → `{items: [Claim]}` by index, `Claim {idx, kind, text, fields,
+  verdict, reasons, citations, recount, people: {supported, not_supported, cant_tell}, mine: {id, judgement,
+  blind, first} | null}` (`people` counts each person's latest answer; `first` is the caller's first answer, a
+  change's `revision_of`). With `blind=1`, a claim the caller has not answered leaves out `verdict`, `reasons`,
+  `people` and the recount's `p`, `holds` and `agrees`.
+- **`POST /api/studies/{slug}/claims/{idx}/reviews`** `{judgement, blind = false, ms_to_answer?, revision_of?}`
+  (any member who can open the study) → the claim as the caller now sees it. A second answer is a new row whose
+  `revision_of` is the caller's first answer (given or not; any other value is 422); the first is kept.
+  `ms_to_answer` is kept up to a day. 404 for an unknown claim, 422 for another judgement.
+- **`GET /api/studies/{slug}/accuracy`** → `{q0: {k, n}, q1: {k, n}, median_ms}` or `null` until a blind answer
+  on a claim L2 got wrong. Only each person's first answer to a claim with a recount (`agrees` not null) counts,
+  and only when it was blind; per claim, the reviewers' plurality (none on a tie) is right when it says
+  `supported` and the recount holds, or `not_supported` and it does not. q0 counts claims L2 got wrong (`agrees`
+  false), q1 those it got right; `median_ms` the median of those answers' times.
+- **`GET /api/me`** gains `review_blind`; **`PATCH /api/me`** `{review_blind}` (the only field; any other is 422)
+  → `{review_blind}`.
+- **Share links**: `GET /api/shared/{token}/studies/{slug}` and `.../claims` answer for the study of the link's
+  run when the link is for the whole run, read-only (a sample, branch or range link sees only its own target:
+  the study is a 404): the Read view, `people` left out and `mine` null, no blind route, no answers,
+  no accuracy. Any other study is a 404.
+
+### MCP
+
+`list_studies(project)`, `get_study(study, blind?)`, `list_claims(study, blind?, limit ≤ 100, cursor?)` and
+`get_claim(study, idx, blind?)`: the API's shapes and omissions, with full URLs (each claim's `url` is
+`/studies/<slug>?tab=claims#claim-<idx>`). Agents do not answer claims.
+
+### Frontend
+
+- **Claims tab** (`/studies/:slug`, the default): sections "L2 and cosmos disagree", "No recount" and "Agree"
+  (by index within each; an empty one is left out), each a flush panel of rows `#claim-<idx>`: index, kind and
+  target, the kind's fields, the claim's words, L2's verdict as a badge with a glyph (checked ok, lead notice,
+  contradicted danger, invalid danger outline, unchecked neutral outline), cosmos's verdict with its k/n and p
+  ("0/2 (L2 said 1/2)", "V1 0/2 vs C0 0/2 · p 1") or why there is no recount, people's answers in words ("2 not
+  supported · 1 supported"), L2's reasons, and the citations behind a disclosure, open on disagreeing rows.
+  A citation links to its cells (k/n each), message (author chip and the quote) or transcript row; an unresolved
+  one shows its reference, a notice outline badge "unresolved" and the reason. "Your view" offers Supported, Not
+  supported and Can't tell (not blind; the person's answer is pressed). `claims.json`'s warning shows in place;
+  row warnings above. No claims: "L2 made no claims in this audit."
+- **Reviewer accuracy**: a panel beside the claims from 1100px (above them on narrower screens) only when the
+  API returns data: "Blind reviewers caught k of n claims L2 got wrong (q₀)", "On claims L2 got right, they
+  agreed k of n (q₁)", the median time per claim, and a notice badge "small n" on a line whose n is under 20.
+- **Header**: "Review N claims blind" (N unanswered) and, in the menu, "Always start in blind review: on/off".
+  With the preference set, arriving on `/studies/:slug` without `?tab=` while claims are unanswered opens blind
+  review.
+- **`/studies/:slug/review`**: the claims unanswered on arrival, in an order seeded by the person's login and
+  the study; "Review blind · claim i of N" with "Leave review" (back to `?tab=claims`). Shown: the claim (kind,
+  target, fields, words) and its citations with raw k/n and links. Supported, Not supported and Can't tell (one
+  click, or 1, 2 and 3) record a blind answer with the time since the claim showed; the reveal then replaces
+  the question: a table of You, L2 (badge and reasons), cosmos (verdict, k/n and p) and People, "Next claim"
+  (`e`), and the three buttons as "Change your answer" (not blind, `revision_of` the first). Focus moves to the
+  reveal's heading and a status region says "Recorded. L2: <verdict>. cosmos agrees." A failed save shows under
+  the buttons (`role=alert`). Done: "You've answered every claim in this study." On phones the answers stay at
+  the bottom of the screen.
+- **Account settings › Notifications**: a panel "L2 studies" with the checkbox "Always start in blind review".
+- **Share links**: `/s/<token>/studies/:slug` (run links only) shows the study read-only (no transcript tab,
+  no answers, no blind button, citations as text), and a shared run's crumb links to its study.
+
+### Fixtures and checks
+
+- `tests/test_claims.py`: the fixture's claims (every claim's verdict and recount, the recount agreeing but on
+  the planted claim 4, cells, transcript rows and posts resolved, post 9999 unresolved), the same claims under
+  `citations`, the real ma-auto-evals export when `/tmp/l2-audit-e2e/export` exists, reloads keeping answers,
+  blind whole-payload checks before and after an answer, revisions, accuracy (a unit test with Read answers,
+  revisions, existence and no-recount claims that are ignored), the preference, membership and share links.
+  `tests/test_mcp.py` covers the four tools.
+- The web mock's study `st4dy7ab` has 9 claims: 2 disagreeing (4, 7), 1 existence (5) with an unresolved
+  citation, 1 other, 1 without a recount. `smoke_stack.py` checks every endpoint above; `browser_check.cjs`
+  checks the Claims tab (order, the open disagreement, the unresolved badge, the accuracy panel against the API)
+  and blind review before and after an answer as a reviewer of its own, at 1280 and 390 px in both themes;
+  `contrast.cjs` covers `study` (claims), `study-timeline`, `study-review` and its answered state.
+
+### Deploy
+
+Migration `0020_claims`. Then `cosmos reindex` the runs of existing studies (their audit runs, for claims and
+L2's call trace; their experiment runs, so posts get their `sequence` and post citations resolve). No new
+variable.
+
+## v2: Tags
+
+[`docs/specs/13-tags.md`](specs/13-tags.md). Researchers and agents put short tags on runs, samples, branches
+and messages and find them again by tag; L2's `annotations.jsonl` is imported with L2 as its author. Tags help
+find things; nothing in specs 11 or 12 counts them.
+
+### Database (`0021_tags`)
+
+- `tags(id, project_id → projects on delete cascade, run_id → runs on delete cascade, target_type
+  comment_target, target_id, tag, author_id → users on delete set null, author_agent_id → agents on delete set
+  null, via null, created_at)`, unique indexes `uq_tags_person (target_type, target_id, tag, author_id) WHERE
+  author_id IS NOT NULL` and `uq_tags_agent (target_type, target_id, tag, author_agent_id) WHERE
+  author_agent_id IS NOT NULL` (a tag whose author was deleted is never in the way, so deleting a user or an
+  agent cannot fail), indexes `(project_id, tag)` and `(run_id)`, checks `target_type::text <> 'range'` and at most one
+  of the two authors. `target_id` follows comments' encoding (a run slug, `<sample id>`, `<sample id>:<branch
+  key>`, `<sample id>:<branch key>:<seq>`). The vocabulary stays `project_tags`, shared with highlights.
+- `annotation_imports(run_id → runs on delete cascade, external_id, comment_id → comments null, tag_id → tags
+  null, created_at)`, primary key `(run_id, external_id)`.
+- It revises `0020_claims`. Nothing is parsed differently: no reindex.
+
+### Rules
+
+- A tag is `cosmos.highlights.TAG_PATTERN` (lower case, a letter or digit first, then `a-z0-9._:-`, at most 40
+  characters; a leading `#` and upper case are normalised). The same tag sits on a target once per author.
+- Any member (viewer and up) tags and removes their own tags; an agent's tags are the agent's, and its owner
+  or a project admin removes them; project admins remove any. Others get 403, outsiders 404 (as for comments).
+- `tag=` filters: a run matches when it, or a sample, branch or message in it, carries the tag; a sample when
+  it, one of its branches or one of their messages does; a search hit when its message, branch, sample or run
+  does. The run's own tag is not "inside" its samples. A `tag=` that is not a tag is 422.
+- Share links show tags (`RunSummary.tags`, `SampleSummary.tags`) only when they include comments, and never
+  on a branch link; the shared pages have no tag chips or picker.
+
+### API
+
+| Method + path | Who | Response |
+| --- | --- | --- |
+| GET `/api/tags?target_type=&target_id=`, `?run=<slug>` or `?sample=<id>` | members | `{items: [Tag]}`, oldest first: one target's, a run's (every target in it) or a sample's (the sample, its branches and their messages); 400 without one of them |
+| POST `/api/tags` `{target_type: run\|sample\|branch\|message, target_id, tag}` | members | 201 `Tag`; the same tag by the same author again returns the one already there; a range is 422 |
+| DELETE `/api/tags/{id}` | its author, its agent's owner, a project admin | 204 |
+| POST `/api/runs/{slug}/annotations` `{records: [Record]}` (≤5000) | an uploader of the run's project (session or full token), or an agent token (`cosa_`) of its project | `{created, unchanged, problems: [{id, reason}]}` |
+
+- `Tag {id, tag, color, target_type, target_id, author: {login, avatar_url} | null, agent: <comment agent
+  author> | null, via, created_at, url}`: `color` from the vocabulary (gray outside it), `url` the target's page.
+- `tag=` on `GET /api/runs`, `GET /api/runs/{slug}/samples` and `GET /api/search` (≤41 characters).
+- `RunSummary.tags` and `SampleSummary.tags` (also in `RunDetail.samples` and `SampleDetail`): the tags on the run
+  or sample itself, each once, A to Z.
+- `ProjectTag.tagged`: how many tags (target × author) in the project's live runs carry the tag; the tags in use
+  outside the vocabulary are listed after it (`defined: false`), whether on highlights or on targets.
+
+### Annotations import
+
+The record shape is cosmos's proposal, written once in `cosmos.annotations.Record` (still to agree with L2's
+side, spec 13 open question 1):
+
+```json
+{"id": "a-17", "kind": "comment" | "tag", "target": {"type": "run" | "sample" | "branch" | "message",
+ "variant": "m1-soft-B1", "epoch": 2, "branch": "branch-0", "seq": 14}, "body": "...", "tags": ["off-dose"],
+ "author": "l2" | "<github login>", "at": "2026-11-05T12:00:00Z"}
+```
+
+- A sample is found by `variant` (the results row's `variant_id`, the `l2.variant_id` facet, or the scenario's
+  `<base>--<variant>`) or by `scenario` and `condition`, and by `epoch`; then the branch by key and the message
+  by `seq` (checked unless the sample is compacted). Not found, or several samples: a problem naming why.
+- Each record is checked on its own: a malformed one, an unknown target, a tag that is not one, a tag record
+  without tags or a comment whose body holds a secret (the pattern named, never the match) is a problem; the
+  rest are stored. A record whose `(run, id)` was imported before is `unchanged`, whatever it says now (also
+  when two imports of it run at once: the one whose insert conflicts counts it unchanged); a
+  problem record is not remembered, so a fixed one imports later.
+- Authors: `l2` is the importing agent token's agent; a GitHub login is that member only when it is the
+  importer's own (a person's import; an agent token has no login of its own). Any other login (a member or
+  not), and `l2` from a person's import, is kept as the importer's (the agent, for an agent token), with the
+  original author named: a comment's text ends with `— <author>`, a tag's `via` is `annotations from <author>`.
+  Nobody can post in another member's name through an import.
+  Otherwise `via` is `annotations`. Times are the record's `at` (now without one).
+- An imported comment keeps `mentions: []`: it wakes no agent and notifies nobody.
+
+### MCP
+
+| Tool | Arguments | Returns |
+| --- | --- | --- |
+| `tag` | `target {type, id}, tags[1..12]` | `items: [Tag]`; needs `cosmos:comment`; `readOnlyHint: false, destructiveHint: false, idempotentHint: true`; an agent's tags are its own, a person's name the app (`via`, `MCP` for an API token); 300 an hour per connection or agent |
+| `untag` | `target {type, id}, tag` | `{removed, url}`: the caller's own tag (an agent: its own); needs `cosmos:comment`; `destructiveHint: true, idempotentHint: true` |
+| `list_tags` | `target? \| run?, project?, limit≤200, cursor?` | `Tag` items of one target or a run; without either, the projects' tags (`{project, tag, color, description, tagged, highlights, url}`, `url` the runs list filtered by the tag) |
+
+`list_runs`, `list_samples` and `search` take `tag`; `RunSummary` and `SampleSummary` items carry `tags`. Hosted
+agents get `list_tags` with the other read tools.
+
+### Frontend
+
+- Tag chips (one per tag, the title naming everyone who put it there; × on the ones the user may remove) and
+  "Tag" (the highlights' tag picker in a popover; Enter adds) under the run's header, under the sample's header,
+  under each branch's name in the Branches tab, and on transcript messages: "Tag" beside the comment marker
+  (an icon like its neighbours) and the message's chips in a row under its header. On touch screens "Tag" and a
+  chip's × are 32px. A sample chip on the run's grid shows its first tag (`+n` for more).
+- Runs list: `tag:<name>` typed in the query box (kept in `?q=` as typed) is sent as `tag=` with the rest as
+  `q`, and wins over `?tag=`, which "Tag" in More filters sets from the project's tags and their counts; the
+  active chip reads `tag:<name>`; each row shows the
+  run's own tags, and `<tag> inside` when it matches through something inside it.
+- Samples grid: `?tag=` narrows the grid to the samples that carry the tag (through `GET
+  /api/runs/{slug}/samples?tag=`), with a removable `tag:<name>` chip and the sample count, and an "Any tag"
+  picker when none is set; a chip whose sample carries it on a branch or message says `inside`.
+- Search: `tag:<name>` in the query is sent as `tag=` (the chip `tag:<name>` removes it). Saved searches keep
+  the text as typed and do not apply it when they run on new runs.
+- `/p/:project/settings/tags` (now titled **Tags**): the vocabulary as before, "Also in use" counting both
+  highlights and tags, and **Tagged**: each tag's `tagged` count, linked to the runs list filtered by it.
+- The browser check tags a transcript message, filters the runs list (typing `tag:`) and the grid by it and
+  removes it, in all four configurations; the contrast check covers the chips at 1280 and 390 px.
+
+### Deploy
+
+Migration `0021_tags` (revises `0020_claims`). No new variables, no reindex.
+
+## v2: Judge audits
+
+[Spec 12](specs/12-l2-review.md) §12.3, task R10: one scorer field of a run checked against people's blind
+labels. The pure parts are `cosmos.judge_audits` (the draw, each person's order, the judge's label, the
+agreement) and `cosmos.stats.cohen_kappa`; `cosmos.api.judge_audits` stores and serves them.
+
+### Database (`0022_judge_audits`)
+
+- `judge_audits(id, run_id → runs on delete cascade, created_by → users on delete set null null, scorer text,
+  field text, cells jsonb, per_cell int, question text, seed bigint, created_at)`, index on `run_id`. `cells`:
+  `[{target, rows, row, row_label, cols, col, col_label, count_as, asked, drawn}]` in the order drawn
+  (`count_as` is the rule that turns the field's value into the judge's yes or no).
+- `judge_audit_items(id, audit_id → judge_audits on delete cascade, sample_id → samples on delete cascade,
+  position int, cell int)`, unique `(audit_id, position)`, index on `sample_id`. `cell` is the index in
+  `judge_audits.cells` the item was drawn from (its target, row and column): an addition to spec 12's table,
+  since one sample can be drawn for two targets.
+- `judge_audit_labels(item_id → judge_audit_items on delete cascade, user_id → users on delete cascade, label
+  enum judge_audit_label ('yes', 'no', 'cant_tell'), ms_to_answer int null, created_at)`, primary key
+  `(item_id, user_id)`: one label per person per item.
+- It revises `0021_tags`.
+
+### Rules
+
+- **Draw**: the cells are cells of the run's Results table (`cosmos.results`) for the field, count rule, rows
+  and columns given (default: every cell of the default table). From each cell's `sample_ids`, sorted,
+  `random.Random(seed).sample` takes `per_cell` (1 to 50, default 6), or all of them when the cell has fewer;
+  the picks of all cells are then shuffled by the same generator and numbered 1..N (`position`), so a number
+  says nothing about its cell. The seed is the request's (0 to 2^53) or a random one; the same seed, cells and
+  samples give the same items. At most 1,000 items.
+- **Order**: each person's order is the positions shuffled by `random.Random(f"{seed}:{user_id}")`. `next`
+  gives the first unlabelled item, or with `after=<position>` the first after it (wrapping), which is how a
+  skip works; a skipped item comes back after the rest.
+- **The judge's label** of an item: the field's value for the cell's target in the sample's `agent_values`,
+  read when asked (a reindex can change it); yes when it counts as a hit under the cell's `count_as`, no when
+  not, none when the value is missing or null (such an item is in no comparison).
+- **Results** (`JudgeAuditResults`): every yes or no label of an item with a judge's label is one pair (can't
+  tell is counted apart). `n` pairs, `agree` the pairs where the person and the judge say the same, `kappa`
+  Cohen's κ of the pairs (`(p_o − p_e) / (1 − p_e)`, chance from each side's share of yes; null when there are
+  no pairs or either side is constant), `small_n` when `n < 20`, `cant_tell`, `flagged` (the judge says yes,
+  the person no) and `missed` (the judge no, the person yes) as `{count (labels), items, positions}`,
+  `reviewers {agree, items}` (items with more than one yes or no label, and those where all agree) and
+  `people`. `positions` lists only items the caller has labelled, or every item once the caller has labelled
+  them all (none for an agent), so the results never show anyone the judge's label of an item they may still
+  label.
+
+### API
+
+Any member who can open the run (a viewer too) creates audits, labels items and reads results; outsiders get
+404 and anonymous callers 401. A share link reaches no audit route.
+
+- `POST /api/runs/{slug}/judge-audits` `{scorer, field, count_as?, rows?, cols?, cells?: [{target, row, col}],
+  per_cell?, question, seed?}` → 201 `JudgeAudit`. 422 for a field with no values, a scorer that is not one of
+  the field's `scorers` (or the field itself when it has none), an unknown cell or factor, a blank question,
+  `per_cell` outside 1–50, no cell with a sample, more than 1,000 items, or an extra key.
+- `GET /api/runs/{slug}/judge-audits` → `{items: [JudgeAuditSummary]}`, newest first:
+  `{id, scorer, field, count_as, question, created_at, total, labelled, results}` (`labelled`: the caller's).
+- `GET /api/judge-audits/{id}` → `JudgeAudit`: the summary plus `{run, project, cells, per_cell, seed,
+  created_by}`.
+- `GET /api/judge-audits/{id}/next?after=` → `{audit: {id, question, total, labelled}, item: {position, target}
+  | null}` (null when the caller has labelled every item).
+- `GET /api/judge-audits/{id}/items/{position}` → `{audit, item: {position, target, label}, sample}`, `label`
+  the caller's own (null before they label). `sample` is the masked `SampleDetail`: `id` is the position;
+  `scenario`, `condition`, `sample_id` and `task` are `""`, `epoch` 0; `run_slug`, `project`, `error`,
+  `limit_hit`, `health`, `score` and `results` are null; `facets`, `models`, `scores`, `metrics` are `{}` and
+  `timelines`, `panels`, `store_keys` `[]`; `factors` `{}`, `factor_values` and `tags` `[]`; `agents` keep `name`, `role`, `status`, `is_answer`, `source` (no
+  model); `adapters` only their names; `branches` and `seat` as the sample has them.
+- `GET /api/judge-audits/{id}/items/{position}/branches/{key}/messages?kind=&agent=&offset=&limit=` and
+  `.../events?include_replayed=` → as the sample's own routes, except that an op's `actor`
+  `<name>:<condition>` (orbit_audit names itself so) is `<name>`.
+- `POST /api/judge-audits/{id}/items/{position}/label` `{label: "yes"|"no"|"cant_tell", ms_to_answer?}` → 201
+  `{audit, item: {position, target, label}, next}` (`next`: the caller's next position or null); 409 when the
+  caller has labelled the item already.
+- `GET /api/judge-audits/{id}/reveal` → `{audit, items: [{position, sample, scenario, condition, epoch, target,
+  row_label, col_label, label, value, judge: "yes"|"no"|null, agree: bool|null, ms_to_answer}], mine:
+  JudgeAuditResults}`: the caller's labelled items only, by position (`col_label` null without columns).
+- Until the caller's reveal, nothing an item route returns carries the judge's label, the value, the sample's
+  id, its scenario, variant, condition, factors or model (`tests/test_judge_audits.py` checks whole payloads).
+
+### MCP
+
+- `get_judge_audit(id)` → `{id, run, scorer, field, count_as, question, per_cell, cells: [{target, row_label,
+  col_label, asked, drawn}], total, results, url}`; the errors' `positions` are always `[]` (agents label
+  nothing). Read scope. Agents do not label items.
+
+### Frontend
+
+- Results tab: the judge line (above), **Audit this judge…** after it and **Audit this cell… / Audit these
+  cells…** in the pick bar. The dialog: Scorer (the measure's scorers), Cells (all of the table, or the ticked
+  ones), Items per cell (default 6), Question (required); a notice Callout names each cell with fewer samples
+  than asked before **Start audit of n items**, which creates the audit and opens its page.
+- `/p/:project/review/:audit`: header (crumbs project › Runs › run › Judge audit, the scorer badge, "<field>
+  counted <rule> · n items · k per cell · by <login>", **Start labelling** or **Continue (n left)**), the
+  question, **Results** ("<scorer> · audited n · agree x% · κ y", "small n", the agreement with κ, flagged and
+  missed with links to the caller's items, how often people agreed, can't-tell answers), the EmptyState
+  "You've labelled every item in this audit." with **See results** when the caller is done, **Your labels
+  against the judge's** (item, cell, you, judge with its value, agree / flagged / missed, the sample linked by
+  its name), and the cells drawn from.
+- `/p/:project/review/:audit/:item`: "Judge audit · item k of n", then the blind frame: the sample page's
+  transcript (views, branches, author chips) without its header, crumbs, outcome strip, rail (Notes, Details,
+  health, Variant panel), comments, highlights or share links, read through the item routes. The question, the
+  item's target, and **Yes 1**, **No 2**, **Can't tell 3** (secondary, the same size, in a `role="group"`
+  labelled by the question) sit in a sticky panel beside the transcript over 1100 px and in a floating bar at
+  the bottom below; **Skip e** and **Stop and see my labels** (in the ⋯ menu on phones). A label moves to the
+  caller's next item, or to the audit page when there is none; Stop goes there too.
+
+### Fixtures and checks
+
+- `tests/test_judge_audits.py`: κ by hand (including all agree and undefined), the draw (reproducible,
+  stratified, short cells), each person's order and skips, the summary by hand, and the API: creation by a
+  viewer, short cells, refusals, whole-payload leak checks on every item route, labels, the reveal, results
+  and who reaches what. `tests/test_mcp.py` covers `get_judge_audit`.
+- The web mock (`web/src/mock/judgeAudits.ts`): an audit of the L2 run's `outcome.uses` with 12 items, labelled
+  by two other people and by the mock's user (4), and a board transcript for each L2 sample.
+  `lib/judgeAudits.test.ts` checks the line, κ and the mock. `smoke_stack.py` checks every route;
+  `browser_check.cjs` (`judgeAuditFlow`) creates an audit from the Results tab, labels two items in the blind
+  frame, stops and reads the reveal at 1280 and 390 px in both themes; `contrast.cjs` audits the audit page,
+  an item and the dialog on the mock.
+
+### Deploy
+
+`0022_judge_audits` (revises `0021_tags`) only: no reindex, no new variable.

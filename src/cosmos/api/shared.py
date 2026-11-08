@@ -19,7 +19,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from cosmos.api import comments, runs, samples
+from cosmos.api import comments, results, runs, samples, studies
 from cosmos.api.deps import BlobStoreDep, DbSession, SettingsDep
 from cosmos.api.samples import DiffKind, Kind
 from cosmos.models import Intervention, Project
@@ -97,7 +97,39 @@ def shared_run(slug: str, link: SharedLink, db: DbSession, settings: SettingsDep
     detail = runs.run_detail(slug, link.caller, db, settings)
     if not link.scope.files:
         detail["files"] = []
+    if not link.scope.comments:  # tags are people's notes: shared with the comments
+        detail["tags"] = []
+        detail["samples"] = [{**s, "tags": []} for s in detail["samples"]]
     return detail
+
+
+@router.get("/runs/{slug}/results")
+def shared_results(
+    slug: str,
+    link: SharedLink,
+    db: DbSession,
+    measure: Annotated[str | None, Query(max_length=200)] = None,
+    count_as: Annotated[str | None, Query(max_length=200)] = None,
+    rows: Annotated[str | None, Query(max_length=200)] = None,
+    cols: Annotated[str | None, Query(max_length=200)] = None,
+    targets: Annotated[str | None, Query(max_length=2000)] = None,
+) -> dict:
+    """The Results tab, read-only: the cells, without checks (`checks` is null)."""
+    return results.get_results(slug, link.caller, db, measure, count_as, rows, cols, targets)
+
+
+@router.get("/runs/{slug}/samples")
+def shared_run_samples(
+    slug: str,
+    link: SharedLink,
+    db: DbSession,
+    values: Annotated[str | None, Query(max_length=200)] = None,
+    limit: Annotated[int, Query(ge=1, le=runs.MAX_LIMIT)] = runs.MAX_LIMIT,
+    offset: Offset = 0,
+) -> dict:
+    """The run's samples, as `GET /api/runs/{slug}/samples` without its filters: what the run page colours its
+    grid by (`values`)."""
+    return runs.run_samples(slug, link.caller, db, values=values, limit=limit, offset=offset)
 
 
 @router.get("/runs/{slug}/files/{path:path}")
@@ -105,6 +137,23 @@ def shared_file(slug: str, path: str, link: SharedLink, db: DbSession, store: Bl
     if not link.scope.files:
         raise HTTPException(404, "file not found")
     return runs.run_file(slug, path, link.caller, db, store)
+
+
+# --- studies ----------------------------------------------------------------------------------
+
+
+@router.get("/studies/{slug}")
+def shared_study(slug: str, link: SharedLink, db: DbSession) -> dict:
+    """The study of the shared run, read-only (spec 12 Contract): the page as members see it, without the
+    blind route."""
+    return studies.detail_json(db, studies.get_study(db, slug, link.caller), link.caller, blind=False)
+
+
+@router.get("/studies/{slug}/claims")
+def shared_claims(slug: str, link: SharedLink, db: DbSession) -> dict:
+    """The study's claims in the Read view, without anyone's answers."""
+    study = studies.get_study(db, slug, link.caller)
+    return {"items": studies.claims_json(db, study, link.caller, blind=False)}
 
 
 # --- samples ----------------------------------------------------------------------------------
@@ -139,6 +188,8 @@ def shared_sample(
         detail["interventions"] = _branch_ops(db, sample_id, scope.branch_key)
     if scope.branch_key is not None or not scope.files:
         detail["store_keys"] = []
+    if scope.branch_key is not None or not scope.comments:
+        detail["tags"] = []
     return detail
 
 

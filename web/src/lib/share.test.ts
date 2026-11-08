@@ -70,6 +70,12 @@ describe("inShareScope", () => {
     expect(inShareScope(branch, "/samples/12?branch=branch-0")).toBe(false);
     expect(inShareScope(branch, "/samples/13?branch=branch-1")).toBe(false);
   });
+  it("lets a run link reach a study page, which the API opens only for the shared run's study", () => {
+    expect(inShareScope(run, "/studies/st4dy7ab")).toBe(true);
+    expect(inShareScope(run, "/studies/st4dy7ab?tab=ledger")).toBe(true);
+    expect(inShareScope(run, "/studies/st4dy7ab/review")).toBe(false);
+    for (const scope of [sample, range, branch]) expect(inShareScope(scope, "/studies/st4dy7ab")).toBe(false);
+  });
   it("never reaches another site", () => {
     expect(inShareScope(run, "https://example.com/runs/r1")).toBe(false);
     expect(inShareScope(run, "//example.com/runs/r1")).toBe(false);

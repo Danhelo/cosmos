@@ -7,6 +7,8 @@ import { HealthBadge } from "../components/Health";
 import { ReproduceDialog } from "../components/Reproduce";
 import { ScopedLink, useAppHref, useInScope } from "../components/ScopedLink";
 import { ShareButton } from "../components/ShareButton";
+import { useProjectTags } from "../components/Highlights";
+import { TargetTags, useTags } from "../components/Tags";
 import { runShortcuts, useShortcuts } from "../components/Shortcuts";
 import { Async, Loading } from "../components/States";
 import { Badge, buttonClass, Callout, Icon, OverflowMenu, PageHeader, Tabs, tabId, useToast, type Crumb, type MenuEntry } from "../components/ui";
@@ -56,13 +58,14 @@ function tabsOf(sample: SampleDetail, oneBranch = false) {
   );
 }
 
-/** The sample's health, adapter badges, the model and the limit that stopped the sample (the compare page's
- * sides). */
-export function SampleTags({ sample }: { sample: Pick<SampleDetail, "adapters" | "facets" | "limit_hit" | "health"> }) {
+/** The sample's health, adapter badges, the model, its run's factor values (an L2 variant's model and opening)
+ * and the limit that stopped the sample (the compare page's sides). */
+export function SampleTags({ sample }: { sample: Pick<SampleDetail, "adapters" | "facets" | "limit_hit" | "health" | "factor_values"> }) {
   const badges = adapterBadges(sample.adapters);
   const model = sample.facets?.model;
   const health = sample.health;
-  if (!badges.length && !model && !sample.limit_hit && !health) return null;
+  const factors = sample.factor_values ?? [];
+  if (!badges.length && !model && !sample.limit_hit && !health && !factors.length) return null;
   const flags = Object.keys(health?.flags ?? {}).map((name) => flagInfo(name).label);
   return (
     <div className="sample-tags">
@@ -77,6 +80,11 @@ export function SampleTags({ sample }: { sample: Pick<SampleDetail, "adapters" |
           {model.split("/").slice(-1)[0]}
         </MetaBadge>
       ) : null}
+      {factors.map((f) => (
+        <MetaBadge key={f.key} kind="factor" title={`${f.label}: ${f.value}`}>
+          {f.label} {f.value_label}
+        </MetaBadge>
+      ))}
       {sample.limit_hit ? (
         <Badge tone="notice" glyph="clock" className="limit-badge" title={sample.limit_hit.reason ?? undefined}>
           stopped · {limitLabel(sample.limit_hit)}
@@ -99,7 +107,7 @@ function useRunOrder(slug: string | undefined): { run: RunDetail | null; order: 
     if (!run) return null;
     // a shared page reads the project's grid from its link, as the shared run page does
     const grid = share ? share.info.project.grid : (await api.project(run.project).catch(() => null))?.settings.grid;
-    return { run, order: gridOrder(sampleGrid(run.samples, run.layout, grid)) };
+    return { run, order: gridOrder(sampleGrid(run.samples, run.layout, grid, { factors: run.factors })) };
   }, [slug, reader, share, reachable]);
   return { run: state.data?.run ?? null, order: state.data?.order ?? [] };
 }
@@ -128,7 +136,7 @@ function useSampleShortcuts(sample: SampleDetail, order: SampleSummary[], enable
     if (!samples.length) {
       const detail = await api.run(run);
       const project = await api.project(detail.project).catch(() => null);
-      samples = gridOrder(sampleGrid(detail.samples, detail.layout, project?.settings.grid));
+      samples = gridOrder(sampleGrid(detail.samples, detail.layout, project?.settings.grid, { factors: detail.factors }));
     }
     if (level) {
       const steps = queueSteps(levelled(samples), sample.id, level);
@@ -368,6 +376,16 @@ function SampleHeader({ sample, run, order }: { sample: SampleDetail; run: RunDe
         }
         overflow={!share ? <OverflowMenu items={overflow} label="More sample actions" /> : undefined}
       />
+      {sample.factor_values?.length ? (
+        <div className="sample-tags sample-factors" aria-label="Factor values">
+          {sample.factor_values.map((f) => (
+            <MetaBadge key={f.key} kind="factor" title={`${f.label}: ${f.value}`}>
+              {f.label} {f.value_label}
+            </MetaBadge>
+          ))}
+        </div>
+      ) : null}
+      {!share && sample.project ? <SampleOwnTags sample={sample} project={sample.project} /> : null}
       <OutcomeStrip sample={sample} />
       {reproducing ? <ReproduceDialog sample={sample.id} onClose={() => setReproducing(false)} /> : null}
     </>
@@ -393,6 +411,17 @@ function SampleTabs({ tab, sample, oneBranch }: { tab: Tab; sample: SampleDetail
   // one view (a plain Inspect sample, a branch link): no row of one tab that switches nothing
   if (items.length < 2) return null;
   return <Tabs items={items} value={tab} onChange={select} label="Sample views" panelId={PANELS} className="sample-tabs" />;
+}
+
+/** The sample's own tags under its header, with "Tag" to add one. */
+function SampleOwnTags({ sample, project }: { sample: SampleDetail; project: string }) {
+  const tags = useTags({ target_type: "sample", target_id: String(sample.id) });
+  const vocabulary = useProjectTags(project);
+  return (
+    <div className="sample-tags">
+      <TargetTags project={project} targetType="sample" targetId={String(sample.id)} tags={tags.data ?? []} vocabulary={vocabulary.data} label="this sample" />
+    </div>
+  );
 }
 
 export function SamplePage() {

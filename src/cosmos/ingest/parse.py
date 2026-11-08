@@ -50,6 +50,8 @@ from cosmos.ingest.output import (
     as_dict,
     brief,
 )
+from cosmos.ingest.study import STUDY_DIR, parse_study, probes_of, read_manifest, study_ref
+from cosmos.ingest.values import index_agent_values
 from cosmos.logfiles import is_inspect_json
 
 __all__ = [
@@ -84,11 +86,19 @@ def parse_run_dir(path: str | Path) -> ParsedRun:
     """Parse a run: a local folder (every log below it and its results/findings JSON) or one log file."""
     root = Path(path)
     warnings: list[str] = []
+    audit = False
     if root.is_file():
         logs, base, rows, findings = [root], root.parent, [], []
     else:
         logs, base = _log_files(root), root
-        rows, findings = _read_json_files(root, warnings, skip=set(logs))
+        manifest = read_manifest(root)
+        ref = study_ref(manifest)
+        audit = ref is not None and ref.role == "audit"
+        if ref is not None and not audit:
+            warnings.extend(probes_of(manifest)[1])  # what the recount cannot use (spec 12 §12.2)
+        # an audit run's study/*.json are read by name (`parse_study`), never as results or findings
+        study_files = set((root / STUDY_DIR).rglob("*.json")) if audit else set()
+        rows, findings = _read_json_files(root, warnings, skip=set(logs) | study_files)
     samples: list[ParsedSample] = []
     named_by_path = 0
     gridded: list[GridLog] = []
@@ -109,6 +119,7 @@ def parse_run_dir(path: str | Path) -> ParsedRun:
             gridded.append(grid)
     keep_evals_apart(gridded)
     match_results(samples, rows)
+    index_agent_values(samples, warnings)
     if rows or (logs and named_by_path == len(logs)):
         layout = "mae"
     elif len(logs) == 1 and not findings and logs[0].parent == base:
@@ -122,6 +133,7 @@ def parse_run_dir(path: str | Path) -> ParsedRun:
         warnings=warnings,
         layout=layout,
         logs=len(logs),
+        study=parse_study(root, samples, warnings) if audit else None,
     )
 
 
@@ -138,6 +150,7 @@ def parse_eval_file(
     sink = warnings if warnings is not None else []
     name = eval_file or Path(path).name
     parsed, _ = _parse_log(Path(path), scenario, condition or DEFAULT_CONDITION, name, sink, results=True)
+    index_agent_values(parsed, sink)
     return parsed
 
 
