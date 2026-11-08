@@ -193,7 +193,8 @@ def test_malformed_values_are_skipped_never_raised():
 
 # ------------------------------------------------------------------ malformed l2 records
 def _l2_sample(metadata_l2):
-    path = next((L2 / "board_workaround--m1-B1" / "scripted").glob("*.eval"))
+    # one log per epoch: the first by name is epoch 1 (glob order differs between filesystems)
+    path = min((L2 / "board_workaround--m1-B1" / "scripted").glob("*.eval"))
     header = read_eval_log(str(path), header_only=True)
     header = copy.deepcopy(header)
     header.eval.metadata = {**(header.eval.metadata or {}), "l2": metadata_l2}
