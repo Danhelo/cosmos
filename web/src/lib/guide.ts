@@ -74,6 +74,7 @@ export const MCP_TOOLS: { label: string; tools: string[] }[] = [
   },
   { label: "Interventions and notes", tools: ["list_interventions", "list_comments", "list_highlights"] },
   { label: "Results and chance checks", tools: ["get_results", "compare_cells"] },
+  { label: "L2 studies and claims", tools: ["list_studies", "get_study", "list_claims", "get_claim"] },
   { label: "Write, if you allow it", tools: ["post_comment", "add_highlight"] },
 ];
 

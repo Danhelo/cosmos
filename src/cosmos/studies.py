@@ -150,10 +150,11 @@ def study_summary(db: Session, study: Study, runs: list[Run] | None = None) -> d
     }
 
 
-def study_detail(db: Session, study: Study, *, blind: bool = False) -> dict[str, Any]:
+def study_detail(db: Session, study: Study, *, blind: bool = False, unanswered: int = 0) -> dict[str, Any]:
     """`StudyDetail`: the summary, the brief, the search timeline, the ledger, L2's conclusions and review,
-    the audit run's sample, the checks tried across the study's runs and each section's warning. With `blind`
-    and claims to answer, `conclusions` and `review` are left out (spec 12 "Blind review")."""
+    the audit run's sample, the checks tried across the study's runs, each section's warning and the row
+    warnings. With `blind` and `unanswered` claims (the caller's), `conclusions` and `review` are left out
+    (spec 12 "Blind review")."""
     runs = study_runs(db, study)
     audit = next((r for r in runs if r.study_role == "audit"), None)
     data = _data(audit)
@@ -177,10 +178,19 @@ def study_detail(db: Session, study: Study, *, blind: bool = False) -> dict[str,
         "review": data.get("review"),
         "checks_tried": checks or 0,
         "warnings": warnings,
+        "row_warnings": _row_warnings(data),
     }
-    if blind and data.get("claim_count"):
+    if blind and unanswered:
         del detail["conclusions"], detail["review"]
     return detail
+
+
+def _row_warnings(data: dict[str, Any]) -> dict[str, list[str]]:
+    """Problems with single rows of a file the parser could read (a claim, a proposed variant), by section."""
+    found = data.get("row_warnings")
+    if not isinstance(found, dict):
+        return {}
+    return {k: [str(w) for w in v] for k, v in found.items() if k in SECTIONS and isinstance(v, list) and v}
 
 
 def _data(audit: Run | None) -> dict[str, Any]:

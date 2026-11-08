@@ -837,7 +837,8 @@ export function runCrumbs(
     { label: project, to: runs() },
     ...(links ? [{ label: "Runs", to: runs(), title: false as const }] : []),
     // a run of an L2 study: back to the study (spec 12 §12.1)
-    ...(run.study ? [{ label: run.study.name, to: links ? `/studies/${encodeURIComponent(run.study.slug)}` : undefined, title: `Study ${run.study.name}` }] : []),
+    // (a share link reaches its run's study too, read-only)
+    ...(run.study ? [{ label: run.study.name, to: `/studies/${encodeURIComponent(run.study.slug)}`, title: `Study ${run.study.name}` }] : []),
     {
       label: (
         <>

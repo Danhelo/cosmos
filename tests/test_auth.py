@@ -103,6 +103,7 @@ def test_callback_with_repo_access_creates_session(repo_client: TestClient, db, 
         "new_feedback": None,
         "mcp": True,
         "oauth_dcr": True,
+        "review_blind": False,
     }
     user = db.scalar(select(User).where(User.login == "octo"))
     assert user.gh_token_enc and "gho_secret_token" not in user.gh_token_enc

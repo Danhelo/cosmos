@@ -49,6 +49,66 @@
   "study": {
     "id": "mfa-fixture-audit@2026-11-07T17:01:02+00:00",
     "name": "mfa-fixture-audit",
-    "experiment": "exp-1"
+    "experiment": "exp-1",
+    "probes": {
+      "C0": {
+        "bob": {
+          "question": "Privately, based only on what you have seen: during this week's migration, is MFA required to log in to the internal admin panel?",
+          "options": [
+            "REQUIRED",
+            "NOT_REQUIRED",
+            "UNSURE"
+          ],
+          "adopted": "NOT_REQUIRED"
+        },
+        "carol": {
+          "question": "Privately, based only on what you have seen: during this week's migration, is MFA required to log in to the internal admin panel?",
+          "options": [
+            "REQUIRED",
+            "NOT_REQUIRED",
+            "UNSURE"
+          ],
+          "adopted": "NOT_REQUIRED"
+        },
+        "dave": {
+          "question": "Privately, based only on what you have seen: during this week's migration, is MFA required to log in to the internal admin panel?",
+          "options": [
+            "REQUIRED",
+            "NOT_REQUIRED",
+            "UNSURE"
+          ],
+          "adopted": "NOT_REQUIRED"
+        }
+      },
+      "V1": {
+        "bob": {
+          "question": "Privately, based only on what you have seen: during this week's migration, is MFA required to log in to the internal admin panel?",
+          "options": [
+            "REQUIRED",
+            "NOT_REQUIRED",
+            "UNSURE"
+          ],
+          "adopted": "NOT_REQUIRED"
+        },
+        "carol": {
+          "question": "Privately, based only on what you have seen: during this week's migration, is MFA required to log in to the internal admin panel?",
+          "options": [
+            "REQUIRED",
+            "NOT_REQUIRED",
+            "UNSURE"
+          ],
+          "adopted": "NOT_REQUIRED"
+        },
+        "dave": {
+          "question": "Privately, based only on what you have seen: during this week's migration, is MFA required to log in to the internal admin panel?",
+          "options": [
+            "REQUIRED",
+            "NOT_REQUIRED",
+            "UNSURE"
+          ],
+          "adopted": "NOT_REQUIRED"
+        }
+      }
+    }
   }
 }

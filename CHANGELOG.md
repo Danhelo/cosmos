@@ -147,6 +147,18 @@ v2 turns cosmos from one team's server into something any lab can install and ru
   of its section. `GET /api/projects/{slug}/studies`, `GET /api/studies/{slug}` and `RunSummary.study`.
   `tests/fixtures/l2-audit` comes from `scripts/make_l2_audit_fixture.py`, which stands in for ma-auto-evals'
   export of an audit. An upload without `study` is unchanged.
+- **L2 claims** ([spec 12](docs/specs/12-l2-review.md), 12.2): a study's Claims tab shows each of L2's claims
+  with its verdict, cosmos's own recount (k/n and Fisher's p from the experiment runs) and its citations
+  resolved to Results cells, L2's transcript rows and messages (an unresolved one stays, badged, with its
+  reason). Disagreements between L2 and the recount come first. Anyone can record their view (supported, not
+  supported, can't tell), or review blind at `/studies/<slug>/review` (verdicts hidden until they answer, keys
+  1/2/3 and `e`), and can make blind review their default (`PATCH /api/me`). A reviewer accuracy panel (q₀, q₁,
+  always k of n) appears once blind answers catch a claim L2 got wrong. New endpoints `GET
+  /api/studies/{slug}/claims?blind=`, `POST .../claims/{idx}/reviews` and `GET .../accuracy`; MCP tools
+  `list_studies`, `get_study`, `list_claims` and `get_claim`. A share link for a whole run of a study shows the study
+  read-only. The timeline lists proposed rows' warnings, and a ledger whose `by_experiment` is a list no longer
+  shows its indexes as experiments. Probe claims are recounted with the adopting answer each experiment run's
+  `study.probes` gives (ma-auto-evals' export); audits exported before it fall back to L2's transcript.
 - **L2 factors and the run grid** ([spec 11](docs/specs/11-l2-studies.md), 11.2): an L2 run's factors
   (`runs.factors`, e.g. model x opening) are derived at load from its variants' `l2` records (base, changes,
   inner condition, opening), with short labels (`glm-5.2`, `soft`, `B1`); when the variants cannot be described
@@ -266,7 +278,7 @@ v2 turns cosmos from one team's server into something any lab can install and ru
 
 - Migrations `0005_projects`, `0006_ingest_adapters`, `0007_github_app`, `0008_oauth_mcp`, `0009_health`,
   `0010_feedback`, `0011_share_links`, `0012_site_secrets`, `0013_researcher_ux`, `0014_comment_ranges`,
-  `0015_job_retry_after`, `0016_agents`, `0017_highlight_message_author`, `0018_l2_results` and `0019_studies` run on start. `0005` reads `COSMOS_ACCESS_REPO`, `COSMOS_ALLOWED_LOGINS` and `COSMOS_ADMIN_LOGINS`, so keep
+  `0015_job_retry_after`, `0016_agents`, `0017_highlight_message_author`, `0018_l2_results`, `0019_studies` and `0020_claims` run on start. `0005` reads `COSMOS_ACCESS_REPO`, `COSMOS_ALLOWED_LOGINS` and `COSMOS_ADMIN_LOGINS`, so keep
   them set as before when it runs.
 - Run `cosmos reindex` once after the upgrade, so existing runs get adapters, facets, panels, metrics, store
   keys and agent conversations (and the scorer facets the health flags read). Then `cosmos health --all` fills
@@ -289,6 +301,9 @@ v2 turns cosmos from one team's server into something any lab can install and ru
 - `0019_studies` adds the `studies` table and `runs.study_id`, `runs.study_experiment` and `runs.study_role`.
   Studies appear only for L2 audits uploaded with `study` in their manifests (after ma-auto-evals' export
   change); no reindex and no new variable.
+- `0020_claims` adds `claims`, `claim_reviews`, `users.review_blind` and `messages.sequence`. Then run `cosmos
+  reindex` on the runs of existing studies: the audit run, so its claims and L2's call trace are read, and the
+  experiment runs, so their posts get their Orbit sequence and post citations resolve. No new variable.
 - Run `cosmos rescan` once after upgrading: runs stored before were scanned by patterns that missed a key at
   the start of a line, and their blobs are never scanned again by themselves. It prints what hit per run and file
   and exits 1 if anything did; then rotate those keys and run `cosmos rescan --quarantine` to hide those runs

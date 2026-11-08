@@ -654,7 +654,9 @@ function pages(ids) {
     ["setup", "/setup", ".setup-steps .setup-step"],
     ["guide", "/guide", ".guide-step"],
     ["guide-agents", "/guide/agents", ".guide-step"],
-    ["study", `/studies/${ids.study}`, ".study-launch"],
+    ["study", `/studies/${ids.study}`, ".claim-row"],
+    ["study-timeline", `/studies/${ids.study}?tab=timeline`, ".study-launch"],
+    ["study-review", `/studies/${ids.study}/review`, ".review-claim"],
     ["study-ledger", `/studies/${ids.study}?tab=ledger`, ".study-ledger table tbody tr"],
     ["study-transcript", `/studies/${ids.study}?tab=transcript`, "[id^=msg-]"],
     ["study-brief", `/studies/${ids.study}?tab=brief`, ".study-text"],
@@ -668,14 +670,52 @@ function pages(ids) {
   ];
 }
 
-// The L2 study (spec 12 §12.1): its run's crumb leads back to it, the runs list groups its runs under it, the
-// timeline links each experiment to its run, the L2 transcript links each run_experiment call to its run, and
-// the brief labels L2's conclusions as unchecked; no page scrolls sideways.
+// The L2 study (spec 12 §12.1 and §12.2): its run's crumb leads back to it, the Claims tab comes first with the
+// disagreement first and open, unresolved citations badged and the accuracy panel only when the API has data;
+// blind review hides the verdicts until an answer (a key) and then reveals them; the runs list groups the
+// study's runs under it, the timeline links each experiment to its run, the L2 transcript links each
+// run_experiment call to its run, and the brief labels L2's conclusions as unchecked; no page scrolls sideways.
 async function studyFlow(page, ids, timings, name) {
   const t0 = Date.now();
   await page.goto(`${BASE}/runs/${ids.studyRun}`);
   await page.locator(`.crumbs a[href="/studies/${ids.study}"]`).first().click();
   await page.waitForURL(`**/studies/${ids.study}`);
+  await settle(page, ".claim-row");
+  const titles = await page.locator(".study-claims-main .panel-title").allTextContents();
+  if (!titles.length || !titles[0].startsWith("L2 and cosmos disagree")) throw new Error(`the claims do not start with the disagreements: ${titles.join(" | ")}`);
+  if (!(await page.locator(".claim-row").first().locator("details[open]").count())) throw new Error("the disagreeing claim's citations are not open");
+  if (!(await page.locator(".claim-citation .badge", { hasText: "unresolved" }).count())) throw new Error("no unresolved citation is badged");
+  const accuracy = await getJson(page.context(), `/api/studies/${ids.study}/accuracy`);
+  const panels = await page.locator(".study-accuracy").count();
+  if ((accuracy === null) !== (panels === 0)) throw new Error(`the accuracy panel is ${panels ? "shown" : "absent"} while the API says ${JSON.stringify(accuracy)}`);
+  await noSideways(page, "the study's claims");
+  await page.screenshot({ path: path.join(OUT, `study-claims-${name}.png`), fullPage: true });
+
+  // blind review, as a reviewer of its own so every configuration has claims to answer
+  const dark = await page.evaluate(() => document.documentElement.dataset.theme === "dark" || (!document.documentElement.dataset.theme && matchMedia("(prefers-color-scheme: dark)").matches));
+  const reviewer = await page.context().browser().newContext({ viewport: page.viewportSize(), colorScheme: dark ? "dark" : "light", hasTouch: page.viewportSize().width < 500 });
+  const as = await reviewer.request.get(`${BASE}/auth/dev-login?login=reviewer-${name}&role=viewer&project=${encodeURIComponent(ids.project)}`);
+  if (!as.ok()) throw new Error(`reviewer dev-login -> ${as.status()}`);
+  const review = await reviewer.newPage();
+  await review.goto(`${BASE}/studies/${ids.study}/review`);
+  await settle(review, ".review-claim");
+  const before = await review.locator("main").innerText();
+  if (/cosmos (agrees|disagrees)|How others read it|interpretation, unchecked/.test(before)) throw new Error("blind review shows a verdict before the answer");
+  if (await review.locator(".review .badge-ok, .review .badge-danger").count()) throw new Error("blind review shows L2's verdict badge before the answer");
+  await noSideways(review, "blind review");
+  await review.screenshot({ path: path.join(OUT, `study-review-before-${name}.png`), fullPage: true });
+  await review.locator("body").press("3");
+  await review.waitForSelector(".review-reveal", { timeout: 10000 });
+  const after = await review.locator(".review-reveal").innerText();
+  if (!/You\s+Can't tell/.test(after) || !/cosmos/.test(after)) throw new Error(`the reveal does not show the answer and the verdicts: ${after}`);
+  if ((await review.evaluate(() => document.activeElement?.className)) !== "review-reveal-title") throw new Error("focus did not move to the reveal");
+  await noSideways(review, "blind review after an answer");
+  await review.screenshot({ path: path.join(OUT, `study-review-after-${name}.png`), fullPage: true });
+  await review.locator("body").press("e");
+  await review.waitForSelector("main h1:has-text('claim 2 of')", { timeout: 10000 });
+  await reviewer.close();
+
+  await page.goto(`${BASE}/studies/${ids.study}?tab=timeline`);
   await settle(page, ".study-launch");
   await noSideways(page, "the study page");
   const launches = await page.locator(".study-launch").count();

@@ -72,8 +72,11 @@ unchecked text, like L2's conclusions.
 the export change agreed with Sarah (open question 2); until it lands, nothing in this spec appears and
 experiment runs behave as in spec 11.
 
-- Each experiment's `manifest.json` gains `study: {id, name, experiment}`, where `id` is stable for the audit
-  (its directory name and start time), `name` is shown, and `experiment` is `exp-<n>`.
+- Each experiment's `manifest.json` gains `study: {id, name, experiment, probes?}`, where `id` is stable for the
+  audit (its directory name and start time), `name` is shown, and `experiment` is `exp-<n>`. `probes` gives
+  each variant's probes by target agent, `{"<variant id>": {"<target agent>": {"question", "options",
+  "adopted"}}}` (`adopted`, one of the options, is the answer that counts as adopting); a variant without
+  probes is left out, and with none `probes` is absent. The audit run does not carry it; older exports lack it.
 - An experiment shared before the audit run never gains `study` in its manifest (uploads are idempotent), so
   the audit run's manifest lists those as `study.runs: {"exp-<n>": "<run slug>"}`.
 - The audit run's folder holds `manifest.json` with `study: {id, name, role: "audit", runs?}`, L2's own `.eval` log,
@@ -125,8 +128,11 @@ finishes):
 - **Recount**: for `rate`, `difference` and `no_difference` claims, cosmos counts k/n again from
   `agent_values` (spec 11) with the scorer, field and rounds of the claim's `basis` call (or its cited `scores`
   call), and for comparisons computes Fisher's p with `cosmos.stats`. It stores the counts, p, and whether it
-  agrees with L2's verdict on direction and on the claimed k/n. A claim it cannot recount (no basis, a field it
-  does not have) is "no recount", with the reason. `existence` and `other` claims have no recount.
+  agrees with L2's verdict on direction and on the claimed k/n. A `probe` answer counts when it is the
+  variant's `adopted` answer for the target in its experiment run's `study.probes`; a run or variant without it
+  (older exports) falls back to L2's transcript ("answering <ANSWER> counts as adopting"), and the recount
+  records which it used. A claim it cannot recount (no basis, a field it does not have, a probe neither names)
+  is "no recount", with the reason. `existence` and `other` claims have no recount.
 
 ### Read (the default)
 
@@ -240,7 +246,8 @@ approved but not rejected, and its confirm rate is 100% by construction.
   judge's label, the scenario, the variant or the condition before the caller's reveal.
 - `POST /api/highlights/{id}/reject` (a member who can confirm; unconfirmed proposals only; idempotent);
   `POST …/confirm` on a rejected proposal is 409. Highlight shapes gain `rejected`.
-- Share links see studies read-only: Read only, no answers, no audits.
+- Share links see studies read-only: Read only, no answers, no audits. Only a link for a whole run opens that
+  run's study; sample, branch and range links see only their own target (the study is a 404).
 
 ### MCP
 

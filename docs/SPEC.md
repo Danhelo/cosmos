@@ -156,7 +156,8 @@ upload endpoints. Errors: `{"detail": str}` with proper status.
 | GET `/auth/login` (no auth) | `?next=` | 302 to GitHub |
 | GET `/auth/callback` (no auth) | `code,state` | sets cookie, 302 to next (v2: see "Sign-in changes" in "v2: Distribution") |
 | POST `/auth/logout` | | 204 |
-| GET `/api/me` | | `{login,name,avatar_url,role}` |
+| GET `/api/me` | | `{login,name,avatar_url,role}` (and `review_blind`, "v2: L2 claims") |
+| PATCH `/api/me` | `{review_blind}` | `{review_blind}` ("v2: L2 claims") |
 | GET `/api/commits` | `?pr=&branch=&q=&limit=&offset=` | `{items:[{sha,short_sha,branch,pr,message,runs:int,last_run_at}], total}` |
 | GET `/api/prs` | | `{items:[{pr, commits:int, last_run_at, latest_sha}]}` |
 | GET `/api/runs` | `?pr=&sha=&scenario=&condition=&status=&has_rejected=&pinned=&q=&adapter=&task=&model=&limit=&offset=` | `{items:[RunSummary], total}` |
@@ -1172,6 +1173,10 @@ seqs, PR numbers and offsets beyond that range in arguments ("invalid arguments"
 | `list_highlights` | `project?, run?, sample?, branch?, tag?, author?, scenario?, condition?, q?, confirmed?` (`true` (default), `false` or `any`), `limit≤100, cursor?` | `Highlight` items (spec 08, "v2: Researcher experience"), newest first, through `cosmos.highlights.list_highlights`; a run or sample outside the caller's projects is not found |
 | `get_results` | `run, measure?, rows?, cols?, targets?, count_as?` | spec 11's results: cells with k, n, incomplete and sample ids per target, the factors, measures and `url` ("v2: L2 results") |
 | `compare_cells` | `run, measure, a, b, target, rows?, cols?, count_as?` | Fisher's exact test between two cells: counts, `p`, `smallest_k_a`, `check_id`, `checks`; logged on the run as a lead, with the agent as author for an agent token ("v2: L2 results") |
+| `list_studies` | `project` | the project's L2 studies (`StudySummary` with `url`) ("v2: L2 claims") |
+| `get_study` | `study, blind?` | `StudyDetail` with `url`; `blind` leaves out conclusions and review while claims are unanswered ("v2: L2 claims") |
+| `list_claims` | `study, blind?, limit≤100, cursor?` | the study's claims with verdict, recount, resolved citations and people's answers; `blind` as the API ("v2: L2 claims") |
+| `get_claim` | `study, idx, blind?` | one claim, as `list_claims` ("v2: L2 claims") |
 | `add_highlight` | `sample, branch, seq_from, seq_to?, quote?≤2000, tags?≤12, note?≤4000` | the `Highlight`; needs `cosmos:comment`; a proposal (`via` = the app's name, `MCP` for an API token; `confirmed: false`) until a person confirms it on the web; `cosmos.highlights.create_highlight` with the blob store, so a compacted sample is restored; secret-scanned like the API (422 naming the pattern); 60 an hour per user through MCP |
 
 Health: the tools read what spec 06 stores ("v2: Run health"; `cosmos.mcp.health`, `source: "stored"`):
@@ -3601,8 +3606,10 @@ manifest has no `study` behaves exactly as before.
 What ma-auto-evals' export uploads (spec 12 §12.1 "Upload"; `scripts/make_l2_audit_fixture.py` writes the same
 layout and stands in for the export until it lands):
 
-- each experiment run's `manifest.json` has `study: {id, name, experiment}` (`id` stable for the audit: its
-  directory name and start time; `experiment` is `exp-<n>`);
+- each experiment run's `manifest.json` has `study: {id, name, experiment, probes?}` (`id` stable for the
+  audit: its directory name and start time; `experiment` is `exp-<n>`); `probes` is each variant's probes by
+  target agent, `{"<variant>": {"<agent>": {"question", "options", "adopted"}}}` (`adopted`: the answer that
+  counts as adopting; "v2: L2 claims"); a variant without probes is left out, and older exports have none;
 - an experiment shared before the audit run keeps a manifest without `study` (uploads are idempotent); the
   audit run's manifest lists those as `study.runs: {"exp-<n>": "<run slug>"}`;
 - the audit run's folder holds `manifest.json` with `study: {id, name, role: "audit", runs?}`, L2's own `.eval` log
@@ -3667,9 +3674,10 @@ is `exp-<n>` and whose value looks like a run slug.
   run's sample id once it is ready, for the transcript), `experiments` (the search timeline, below), `ledger`
   (`ledger.json` as given), `conclusions`, `review`, `checks_tried` (spec 11's `result_checks` across the
   study's live runs) and `warnings` (`{section: message}`: the parse's, or for every section "The audit run has
-  not been uploaded yet." / "The audit run is <status>."). With `blind=1` and claims in the study,
-  `conclusions` and `review` are left out (12.2 narrows this to claims the caller has not answered). 404 when
-  the caller cannot open the study's project; share links do not reach studies.
+  not been uploaded yet." / "The audit run is <status>."), and `row_warnings` (`{section: [message]}`: problems
+  with single rows of a file that was read, a claim or a proposed variant; see "v2: L2 claims"). With `blind=1`
+  and claims the caller has not answered, `conclusions` and `review` are left out. 404 when the caller cannot
+  open the study's project. A share link for a whole run reaches that run's study, read-only ("v2: L2 claims").
 - **The search timeline**: one entry per launch L2 asked for, in order (`proposed.json` grouped by the
   `trace_seq` of the `run_experiment` call that proposed them), then any experiment run `proposed.json` does
   not mention: `{seq, call_id, experiment, status (the launch: ran, failed, rejected, refused, …), run: {slug,
@@ -3680,7 +3688,7 @@ is `exp-<n>` and whose value looks like a run slug.
 
 ### Frontend
 
-- **`/studies/:slug`** (`?tab=timeline|ledger|transcript|brief`): crumbs project › Studies, the study's name
+- **`/studies/:slug`** (`?tab=claims|timeline|ledger|transcript|brief`, Claims first and the default): crumbs project › Studies, the study's name
   with an outline badge "L2 audit", and a meta line with the experiments, the spend against the budget, the
   claim count and the checks tried; "Open the audit run" in its menu. Tabs:
   - **Search timeline**: each launch with its experiment (linked to its run), status, call number, spend and
@@ -3693,7 +3701,8 @@ is `exp-<n>` and whose value looks like a run slug.
     unchecked".
 
   A section's warning shows in its place (a danger callout for a file, a notice while the audit run is not
-  there). All text is rendered as text. The Claims tab comes with 12.2.
+  there); the timeline lists the proposed rows' warnings (`row_warnings.proposed`) above the launches. All text
+  is rendered as text. The Claims tab and blind review are in "v2: L2 claims".
 - **Runs of a study**: the run page's crumbs gain the study (project › Runs › study › run); the runs list puts a
   study's runs on the page together under a row naming and linking the study, and each such run's subtitle
   says its part (`exp-<n>` or "audit run").
@@ -3714,3 +3723,161 @@ is `exp-<n>` and whose value looks like a run slug.
 
 Migration `0019_studies`. Studies appear only for audits uploaded with `study` in their manifests (after
 ma-auto-evals' export change); nothing needs a reindex, and there is no new variable.
+
+## v2: L2 claims
+
+Built from [`specs/12-l2-review.md`](specs/12-l2-review.md), step 12.2 (design: Flows A and B, §1 and §4 of
+[`specs/12-l2-review-ux.md`](specs/12-l2-review-ux.md)): an L2 study's claims read natively, each with L2's
+verdict, cosmos's own recount and its citations resolved inside cosmos; people's answers; opt-in blind review;
+and the reviewer accuracy panel.
+
+### Parse output
+
+- **`ParsedRun.study.claims`** (`cosmos.ingest.study`): `claims.json` as `[{idx (from 1), kind, text, fields,
+  verdict, reasons, citations, source}]`. `kind` is `difference`, `no_difference`, `rate`, `existence` or `other`
+  (any other is read as `other`); `verdict` is `checked`, `lead`, `contradicted`, `invalid` or `unchecked` (any
+  other: `unchecked`); `fields` keeps `a`, `b`, `target`, `direction`, `variant` (text), `k`, `n` (whole numbers)
+  and `basis` (`{call, scorer, field, rounds}`); `reasons` are text. `citations` come from the claim's `citations`
+  field when it has one and from `evidence` otherwise (`source` says which), kept as written (at most 200; items
+  of any shape). Each problem (`study/claims.json: claim N: kind 'x' is not one cosmos knows; read as other`,
+  `... verdict ...; read as unchecked`, `no text`, `k must be a whole number`, `basis must be an object`,
+  `evidence must be a list; it has no citations`, `N citations; the first 200 are kept`) is a warning on the
+  run and in `study.row_warnings.claims`; `proposed.json`'s row warnings go to `row_warnings.proposed` too.
+- **`ParsedRun.study.adopting`** (`cosmos.ingest.study.adopting_answers`): the probe answer that counts as
+  adopting as L2's transcript says it (its chat's user and tool messages, "answering <ANSWER> counts as
+  adopting"), the fallback for experiment runs without `study.probes`: `{"": answer}` when it names one answer,
+  else `{<base>: answer}` per mention after a `<base>:`. A linear scan (no backtracking pattern; 4,000
+  characters before each mention, 1,000 mentions). A second answer named for one base keeps the first, with a
+  warning in `row_warnings.claims` (`L2's transcript names another answer that counts as adopting for <base>:
+  <first> is used, <other> is not`). Audits parsed before it are scanned at load the same way, without
+  warnings.
+- **`ParsedRun.study.trace`**: every call in L2's chat, `{seq, id, function, args, branch, message}`: its number
+  as for `calls`, its arguments (text cut at 500 characters, lists of scalars kept, at most 20), and the branch
+  and `seq` of the assistant message that made it.
+- **`study.probes`** (`cosmos.ingest.study.probes_of`, on experiment runs): read into `StudyRef.probes`
+  (`{variant: {agent: adopted}}`); a part of the wrong shape is left out with a run warning (`manifest
+  study.probes: must be an object; probe claims are recounted from L2's transcript`, `...: <variant>: must be an
+  object of target agents`, `...: <variant> <agent>: adopted must be text`, `... adopted 'X' is not one of its
+  options; not used`, `... options must be a list`), and its recount falls back to L2's transcript.
+- **`ParsedMessage.sequence`** / **`messages.sequence`**: a channel post's `sequence` in Orbit's store (orbit and
+  orbit_audit posts), which L2 cites as `post N`. Runs parsed before keep `null` until reindexed.
+
+### Database (`0020_claims`)
+
+- `claims(id, study_id → studies on delete cascade, idx, kind, text, fields jsonb, verdict, reasons jsonb,
+  citations jsonb, recount jsonb null, created_at)`, unique `(study_id, idx)`.
+- `claim_reviews(id, claim_id → claims on delete cascade, user_id → users on delete cascade, judgement
+  (supported, not_supported, cant_tell), blind bool, ms_to_answer int null, revision_of → claim_reviews on
+  delete cascade, created_at)`, index `(claim_id, user_id)`.
+- `users.review_blind boolean default false`; `messages.sequence integer null`.
+- **Loading**: when any run of a study is ready (`cosmos.worker`, so a reindex too), `cosmos.claims
+  .refresh_claims` rebuilds the study's claims from its ready audit run, upserting by `idx` (people's answers
+  stay with their claim) and deleting claims whose index is gone. While the audit run is missing, not ready,
+  or its `claims.json` unreadable, the rows are left as they are.
+- **Citations** (`[{ref, text, resolved, reason?}]`; `text` the reference in words, `call 41` or `post 14 · V1 ·
+  epoch 2`): `{call: N}` finds L2's call N in `trace`; a `scores` call resolves to `{kind: "cells", url, label,
+  cells: [{variant, target, k, n, run, url}], transcript: {url, label}}` (for the claim's target, each variant it
+  read with its count and its run's Results tab, the cell ticked as `a=` when one cell holds exactly those
+  samples; `kind: "call"` when there are no cells), any other call to `{kind: "call", url, label}` (L2's
+  transcript at that call: `/samples/<audit sample>?branch=…&kind=chat#msg-<seq>`). A post `{variant, epoch,
+  post, quote?}` finds the variant's sample of that epoch among the study's experiment runs (`l2.variant_id`)
+  and its channel post with that `sequence` (or source id, for a text `post`), on the newest completed branch
+  first: `{kind: "post", url, label, author, sample}`. One that cannot be resolved has `resolved: null` and a
+  `reason` (`L2's transcript has no call N`, `no sample of V1 epoch 2 in the study's runs`, `V1 epoch 2 has no post
+  9999`, `the run was parsed before posts kept their numbers; reindex it`, …) and is never dropped. URLs are
+  app paths.
+- **Recount** (`rate`, `difference`, `no_difference`; `null` for `existence` and `other`): `{measure, count_as,
+  adopted_from, call, k?, n?, incomplete?, variant? | a?, b? ({variant, k, n, incomplete}), p, holds, agrees,
+  reason}`. The basis is the claim's `basis`, else its first cited `scores` call. Counted from the experiment runs'
+  `agent_values` of the claim's target over every sample of the variant, as L2 counts: `probe` hits the
+  variant's adopting answer for the target from its experiment run's `study.probes`, else (older exports) the
+  answer L2's transcript says "counts as adopting" (`<WORD> counts as adopting`, per base scenario when it names
+  several); `outcome.<field>` hits true or above 0; anything else is unknown (not in n). Comparisons get
+  Fisher's p (`cosmos.stats`). `holds`: a rate's k/n equals the claimed one; a difference is in the claimed
+  direction; a no_difference has p ≥ 0.05. `agrees`: `holds` matches L2's verdict (checked, lead and
+  unchecked say it holds; contradicted and invalid that it does not). `adopted_from` is `manifest`,
+  `transcript`, or `manifest and transcript` when a comparison's sides differ (then `count_as` names each side's
+  answer); null for other measures. No recount (`agrees: null` and a
+  `reason`): no target, no basis, rounds (`read up to round N: cosmos counts whole runs only`), a probe without
+  an adopting answer, the `counts` scorer (no per-agent values), another scorer, a missing variant, no complete
+  runs on a side.
+
+### HTTP API
+
+- **`GET /api/studies/{slug}/claims?blind=`** → `{items: [Claim]}` by index, `Claim {idx, kind, text, fields,
+  verdict, reasons, citations, recount, people: {supported, not_supported, cant_tell}, mine: {id, judgement,
+  blind, first} | null}` (`people` counts each person's latest answer; `first` is the caller's first answer, a
+  change's `revision_of`). With `blind=1`, a claim the caller has not answered leaves out `verdict`, `reasons`,
+  `people` and the recount's `p`, `holds` and `agrees`.
+- **`POST /api/studies/{slug}/claims/{idx}/reviews`** `{judgement, blind = false, ms_to_answer?, revision_of?}`
+  (any member who can open the study) → the claim as the caller now sees it. A second answer is a new row whose
+  `revision_of` is the caller's first answer (given or not; any other value is 422); the first is kept.
+  `ms_to_answer` is kept up to a day. 404 for an unknown claim, 422 for another judgement.
+- **`GET /api/studies/{slug}/accuracy`** → `{q0: {k, n}, q1: {k, n}, median_ms}` or `null` until a blind answer
+  on a claim L2 got wrong. Only each person's first answer to a claim with a recount (`agrees` not null) counts,
+  and only when it was blind; per claim, the reviewers' plurality (none on a tie) is right when it says
+  `supported` and the recount holds, or `not_supported` and it does not. q0 counts claims L2 got wrong (`agrees`
+  false), q1 those it got right; `median_ms` the median of those answers' times.
+- **`GET /api/me`** gains `review_blind`; **`PATCH /api/me`** `{review_blind}` (the only field; any other is 422)
+  → `{review_blind}`.
+- **Share links**: `GET /api/shared/{token}/studies/{slug}` and `.../claims` answer for the study of the link's
+  run when the link is for the whole run, read-only (a sample, branch or range link sees only its own target:
+  the study is a 404): the Read view, `people` left out and `mine` null, no blind route, no answers,
+  no accuracy. Any other study is a 404.
+
+### MCP
+
+`list_studies(project)`, `get_study(study, blind?)`, `list_claims(study, blind?, limit ≤ 100, cursor?)` and
+`get_claim(study, idx, blind?)`: the API's shapes and omissions, with full URLs (each claim's `url` is
+`/studies/<slug>?tab=claims#claim-<idx>`). Agents do not answer claims.
+
+### Frontend
+
+- **Claims tab** (`/studies/:slug`, the default): sections "L2 and cosmos disagree", "No recount" and "Agree"
+  (by index within each; an empty one is left out), each a flush panel of rows `#claim-<idx>`: index, kind and
+  target, the kind's fields, the claim's words, L2's verdict as a badge with a glyph (checked ok, lead notice,
+  contradicted danger, invalid danger outline, unchecked neutral outline), cosmos's verdict with its k/n and p
+  ("0/2 (L2 said 1/2)", "V1 0/2 vs C0 0/2 · p 1") or why there is no recount, people's answers in words ("2 not
+  supported · 1 supported"), L2's reasons, and the citations behind a disclosure, open on disagreeing rows.
+  A citation links to its cells (k/n each), message (author chip and the quote) or transcript row; an unresolved
+  one shows its reference, a notice outline badge "unresolved" and the reason. "Your view" offers Supported, Not
+  supported and Can't tell (not blind; the person's answer is pressed). `claims.json`'s warning shows in place;
+  row warnings above. No claims: "L2 made no claims in this audit."
+- **Reviewer accuracy**: a panel beside the claims from 1100px (above them on narrower screens) only when the
+  API returns data: "Blind reviewers caught k of n claims L2 got wrong (q₀)", "On claims L2 got right, they
+  agreed k of n (q₁)", the median time per claim, and a notice badge "small n" on a line whose n is under 20.
+- **Header**: "Review N claims blind" (N unanswered) and, in the menu, "Always start in blind review: on/off".
+  With the preference set, arriving on `/studies/:slug` without `?tab=` while claims are unanswered opens blind
+  review.
+- **`/studies/:slug/review`**: the claims unanswered on arrival, in an order seeded by the person's login and
+  the study; "Review blind · claim i of N" with "Leave review" (back to `?tab=claims`). Shown: the claim (kind,
+  target, fields, words) and its citations with raw k/n and links. Supported, Not supported and Can't tell (one
+  click, or 1, 2 and 3) record a blind answer with the time since the claim showed; the reveal then replaces
+  the question: a table of You, L2 (badge and reasons), cosmos (verdict, k/n and p) and People, "Next claim"
+  (`e`), and the three buttons as "Change your answer" (not blind, `revision_of` the first). Focus moves to the
+  reveal's heading and a status region says "Recorded. L2: <verdict>. cosmos agrees." A failed save shows under
+  the buttons (`role=alert`). Done: "You've answered every claim in this study." On phones the answers stay at
+  the bottom of the screen.
+- **Account settings › Notifications**: a panel "L2 studies" with the checkbox "Always start in blind review".
+- **Share links**: `/s/<token>/studies/:slug` (run links only) shows the study read-only (no transcript tab,
+  no answers, no blind button, citations as text), and a shared run's crumb links to its study.
+
+### Fixtures and checks
+
+- `tests/test_claims.py`: the fixture's claims (every claim's verdict and recount, the recount agreeing but on
+  the planted claim 4, cells, transcript rows and posts resolved, post 9999 unresolved), the same claims under
+  `citations`, the real ma-auto-evals export when `/tmp/l2-audit-e2e/export` exists, reloads keeping answers,
+  blind whole-payload checks before and after an answer, revisions, accuracy (a unit test with Read answers,
+  revisions, existence and no-recount claims that are ignored), the preference, membership and share links.
+  `tests/test_mcp.py` covers the four tools.
+- The web mock's study `st4dy7ab` has 9 claims: 2 disagreeing (4, 7), 1 existence (5) with an unresolved
+  citation, 1 other, 1 without a recount. `smoke_stack.py` checks every endpoint above; `browser_check.cjs`
+  checks the Claims tab (order, the open disagreement, the unresolved badge, the accuracy panel against the API)
+  and blind review before and after an answer as a reviewer of its own, at 1280 and 390 px in both themes;
+  `contrast.cjs` covers `study` (claims), `study-timeline`, `study-review` and its answered state.
+
+### Deploy
+
+Migration `0020_claims`. Then `cosmos reindex` the runs of existing studies (their audit runs, for claims and
+L2's call trace; their experiment runs, so posts get their `sequence` and post citations resolve). No new
+variable.

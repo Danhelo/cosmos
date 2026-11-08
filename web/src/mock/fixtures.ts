@@ -48,7 +48,7 @@ import type {
 } from "../api";
 import { INSPECT_RUN, inspectRunDetail, inspectRuns, inspectSampleById, SWARM_RUN } from "./inspect";
 import { l2BoardRun, l2Summary } from "./l2";
-import { auditSample, AUDIT_SAMPLE, studyRunDetail, studyRuns } from "./studies";
+import { auditSample, AUDIT_SAMPLE, reviewBlind, studyRunDetail, studyRuns } from "./studies";
 
 const HOUR = 3600_000;
 const NOW = Date.now();
@@ -1004,6 +1004,7 @@ export function me(): Me {
     new_feedback: feedback.filter((f) => f.status === "new").length,
     mcp: MOCK_MCP !== "off",
     oauth_dcr: MOCK_MCP !== "off" && MOCK_MCP !== "no-dcr",
+    review_blind: reviewBlind,
   };
 }
 

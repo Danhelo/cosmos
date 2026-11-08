@@ -17,6 +17,7 @@ from urllib.parse import urlencode
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import HTMLResponse, RedirectResponse
+from pydantic import BaseModel, ConfigDict
 from sqlalchemy import exists, func, select
 
 from cosmos import MIN_CLI_VERSION, __version__, auth, github, page_style, projects, setup, site_secrets
@@ -312,7 +313,25 @@ def me(caller: CallerDep, db: DbSession, settings: SettingsDep, project: str | N
         "new_feedback": new_feedback,
         "mcp": settings.mcp,
         "oauth_dcr": settings.mcp and settings.oauth_dcr,
+        "review_blind": user.review_blind,
     }
+
+
+class MeBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    review_blind: bool | None = None
+
+
+@router.patch("/api/me")
+def patch_me(body: MeBody, caller: CallerDep, db: DbSession) -> dict:
+    """The caller's own preferences: `review_blind` (open a study in blind review while it has claims they
+    have not answered) is the only one for now."""
+    user = caller.user
+    if body.review_blind is not None:
+        user.review_blind = body.review_blind
+    db.commit()
+    return {"review_blind": user.review_blind}
 
 
 @router.get("/api/whoami")

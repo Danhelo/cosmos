@@ -10,6 +10,7 @@ import { formatDate } from "../lib/format";
 import { inShareScope, landingPath, sharedWhat } from "../lib/share";
 import { RunPage } from "./RunPage";
 import { SamplePage } from "./SamplePage";
+import { StudyPage } from "./StudyPage";
 
 const GONE = "This link is no longer available";
 
@@ -192,6 +193,7 @@ export function SharedApp({ token }: { token: string }) {
             <Route index element={<Navigate to={landing} replace />} />
             <Route path="runs/:slug" element={<InScope page={<RunPage />} />} />
             <Route path="samples/:id" element={<InScope page={<SamplePage />} />} />
+            <Route path="studies/:slug" element={<InScope page={<StudyPage />} />} />
             <Route path="*" element={<OutsideLink />} />
           </Route>
         </Routes>

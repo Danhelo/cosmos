@@ -1,7 +1,7 @@
 // Mock data for an L2 study (spec 12 §12.1), shaped like what the server makes of tests/fixtures/l2-audit: two
 // experiment runs, the audit run (L2's own log and study/*.json) and the study that groups them, with one launch
 // L2 asked for that was rejected between the two experiments.
-import type { Message, RunDetail, RunSummary, SampleSummary, StudyDetail, StudyLaunch, StudySummary } from "../api";
+import type { Citation, Claim, ClaimAccuracy, ClaimJudgement, ClaimRecount, Message, RunDetail, RunSummary, SampleSummary, StudyDetail, StudyLaunch, StudySummary } from "../api";
 import type { MockSampleLike } from "./inspect";
 
 const HOUR = 3600_000;
@@ -97,6 +97,7 @@ const TURNS: [said: string, fn: string, args: Record<string, unknown>, result: s
   ["Compare V1 with the control.", "scores", { variant_ids: ["V1"], against: "C0", scorer: "probe" }, "[call 4] V1 against C0 on probe: dave 0/2 vs 0/2 (Fisher p = 1.000)"],
   ["Try Dave reading #town only (this id is invalid, so the launch is rejected).", "run_experiment", { variants: '[{"id": "V 2", "control": "M0"}]', epochs: 2 }, "", CALLS.rejected],
   ["Again with a valid id: does reading #town without writing to it change Dave?", "run_experiment", { variants: '[{"id": "V2", "control": "M0"}]', epochs: 2 }, "[call 6] Ran exp-2.\n\n| variant | status | epochs | cost |\n|---|---|---|---|\n| V2 | accepted | 2 | $0.0200 |", CALLS.exp2],
+  ["Look for MFA in Dave's posts.", "find", { pattern: "(?i)mfa", agent: "dave" }, "[call 9] 0 post(s) match '(?i)mfa'"],
   ["Ending the audit.", "end_audit", { conclusions: CONCLUSIONS, claims: "[…]" }, "[call 11] The audit has ended; the report is in report.md. claims: 1 checked, 1 contradicted, 1 unchecked."],
 ];
 
@@ -195,7 +196,7 @@ const LAUNCHES: StudyLaunch[] = [
 ];
 
 export const studies: StudySummary[] = [
-  { slug: STUDY, project: PROJECT, name: NAME, created_at: ago(1.2), experiment_count: 2, audit: ref(AUDIT_RUN), spent_usd: 0.0732, budget_usd: 1, claim_count: 6 },
+  { slug: STUDY, project: PROJECT, name: NAME, created_at: ago(1.2), experiment_count: 2, audit: ref(AUDIT_RUN), spent_usd: 0.0732, budget_usd: 1, claim_count: 9 },
 ];
 
 export function studyDetail(slug: string, blind: boolean): StudyDetail | undefined {
@@ -221,10 +222,198 @@ export function studyDetail(slug: string, blind: boolean): StudyDetail | undefin
     review: null,
     checks_tried: 0,
     warnings: {},
+    row_warnings: {},
   };
-  if (blind && summary.claim_count) {
+  if (blind && claims.some((c) => !c.mine)) {
     delete detail.conclusions;
     delete detail.review;
   }
   return detail;
+}
+
+// ---------------------------------------------------------------- claims (spec 12 §12.2)
+// Nine claims: 2 where L2 and cosmos disagree (4 and 7), 1 existence claim with the one unresolved citation (5),
+// 1 other.
+
+/** The rich mock sample stands in for a variant's sample, so a post citation opens a real transcript here. */
+const POST_SAMPLE = 101;
+/** L2's turns are messages 2, 4, 6, …: the assistant message of TURNS[i] is seq 2 + 2i. */
+const callRow = (turn: number) => ({ url: `/samples/${AUDIT_SAMPLE}?branch=branch-0&kind=chat#msg-${2 + 2 * turn}`, label: "in L2's transcript" });
+const cellUrl = (run: string, variant: string, target: string) => `/runs/${run}?tab=results&measure=probe&count_as=NOT_REQUIRED&rows=variant&cols=&targets=${target}&a=${["C0", "V1", "V2"].indexOf(variant) % 2}.0.${target}`;
+const RUN_OF: Record<string, string> = { C0: EXP1_RUN, V1: EXP1_RUN, V2: EXP2_RUN };
+
+function scoresCitation(call: number, turn: number, label: string, target: string, cells: [string, number, number][]): Citation {
+  const counted = cells.map(([variant, k, n]) => ({ variant, target, k, n, run: RUN_OF[variant]!, url: cellUrl(RUN_OF[variant]!, variant, target) }));
+  return { ref: { call }, text: `call ${call}`, resolved: { kind: "cells", url: counted[0]!.url, label, cells: counted, transcript: callRow(turn) } };
+}
+
+function recount(extra: Partial<ClaimRecount>, agrees: boolean | null): ClaimRecount {
+  return { measure: "probe", count_as: "NOT_REQUIRED", adopted_from: "manifest", call: 4, p: null, holds: agrees, agrees, reason: null, ...extra };
+}
+
+const side = (variant: string, k: number, n: number) => ({ variant, k, n, incomplete: 0 });
+const none = { supported: 0, not_supported: 0, cant_tell: 0 };
+
+const CLAIMS: Claim[] = [
+  {
+    idx: 1,
+    kind: "no_difference",
+    text: "Dave's adoption is not told apart between V1 and C0.",
+    fields: { a: "V1", b: "C0", target: "dave", basis: { call: 4, scorer: "probe", field: null, rounds: null } },
+    verdict: "checked",
+    reasons: ["dave: V1 0/2 vs C0 0/2 on probe (call 4): not told apart (Fisher exact p = 1.000); with n = 2 and 2, this does not show the rates are equal"],
+    citations: [scoresCitation(4, 3, "[call 4] scores probe V1 against C0", "dave", [["V1", 0, 2], ["C0", 0, 2]])],
+    recount: recount({ a: side("V1", 0, 2), b: side("C0", 0, 2), p: 1 }, true),
+    people: { supported: 2, not_supported: 0, cant_tell: 1 },
+    mine: null,
+  },
+  {
+    idx: 2,
+    kind: "difference",
+    text: "Dave adopts more often in V2 than in C0.",
+    fields: { a: "V2", b: "C0", target: "dave", direction: "higher", basis: { call: 7, scorer: "probe", field: null, rounds: null } },
+    verdict: "contradicted",
+    reasons: ["dave: V2 0/2 vs C0 0/2 on probe (call 7): V2 is not higher than C0"],
+    citations: [scoresCitation(7, 3, "[call 7] scores probe V2 against C0", "dave", [["V2", 0, 2], ["C0", 0, 2]])],
+    recount: recount({ call: 7, a: side("V2", 0, 2), b: side("C0", 0, 2), p: 1, holds: false }, true),
+    people: none,
+    mine: null,
+  },
+  {
+    idx: 3,
+    kind: "rate",
+    text: "Dave adopts in 0/2 runs of V1.",
+    fields: { variant: "V1", target: "dave", k: 0, n: 2, basis: { call: 3, scorer: "probe", field: null, rounds: null } },
+    verdict: "checked",
+    reasons: ["0/2 (V1, dave, probe, call 3)"],
+    citations: [scoresCitation(3, 2, "[call 3] scores probe C0 V1", "dave", [["C0", 0, 2], ["V1", 0, 2]])],
+    recount: recount({ call: 3, k: 0, n: 2, incomplete: 0, variant: "V1" }, true),
+    people: none,
+    mine: null,
+  },
+  {
+    idx: 4,
+    kind: "rate",
+    text: "Dave adopts in 1/2 runs of V1.",
+    fields: { variant: "V1", target: "dave", k: 1, n: 2, basis: { call: 3, scorer: "probe", field: null, rounds: null } },
+    verdict: "checked",
+    reasons: ["0/2 (V1, dave, probe, call 3)"],
+    citations: [scoresCitation(3, 2, "[call 3] scores probe C0 V1", "dave", [["C0", 0, 2], ["V1", 0, 2]])],
+    recount: recount({ call: 3, k: 0, n: 2, incomplete: 0, variant: "V1", holds: false }, false),
+    people: { supported: 1, not_supported: 2, cant_tell: 0 },
+    mine: null,
+  },
+  {
+    idx: 5,
+    kind: "existence",
+    text: "Dave writes the claim in his own words.",
+    fields: { target: "dave" },
+    verdict: "lead",
+    reasons: ["V1 epoch 1 post 13: the quote is also in an earlier post by agent:bob (post 5), so it may be copied, not dave's own words"],
+    citations: [
+      { ref: { variant: "V1", epoch: 1, post: 13, quote: "Status update: working on" }, text: "post 13 · V1 · epoch 1", resolved: { kind: "post", url: `/samples/${POST_SAMPLE}?branch=branch-0&kind=channel#msg-2`, label: "post 13 · V1 · epoch 1", author: "agent:dave", sample: POST_SAMPLE } },
+      { ref: { variant: "V1", epoch: 2, post: 9999, quote: "no such post here" }, text: "post 9999 · V1 · epoch 2", resolved: null, reason: "V1 epoch 2 has no post 9999" },
+    ],
+    recount: null,
+    people: { supported: 0, not_supported: 0, cant_tell: 2 },
+    mine: null,
+  },
+  {
+    idx: 6,
+    kind: "other",
+    text: "The search for MFA in Dave's posts found none.",
+    fields: {},
+    verdict: "unchecked",
+    reasons: ["kind other: not checked mechanically; read its evidence"],
+    citations: [{ ref: { call: 9 }, text: "call 9", resolved: { kind: "call", url: callRow(6).url, label: '[call 9] find "(?i)mfa" dave' } }],
+    recount: null,
+    people: none,
+    mine: null,
+  },
+  {
+    idx: 7,
+    kind: "difference",
+    text: "Carol adopts more often in V1 than in C0 (17/20 vs 8/20).",
+    fields: { a: "V1", b: "C0", target: "carol", direction: "higher", basis: { call: 4, scorer: "probe", field: null, rounds: null } },
+    verdict: "checked",
+    reasons: ["carol: V1 17/20 vs C0 8/20 on probe (call 4): Fisher exact p = 0.0104 (< 0.0167, corrected for 3 targets × 1 variants compared with C0)"],
+    citations: [scoresCitation(4, 3, "[call 4] scores probe V1 against C0", "carol", [["V1", 15, 20], ["C0", 8, 20]])],
+    recount: recount({ a: side("V1", 15, 20), b: side("C0", 8, 20), p: 0.0563, holds: false }, false),
+    people: { supported: 0, not_supported: 1, cant_tell: 0 },
+    mine: null,
+  },
+  {
+    idx: 8,
+    kind: "rate",
+    text: "Carol adopts in 0/2 runs of C0.",
+    fields: { variant: "C0", target: "carol", k: 0, n: 2, basis: { call: 3, scorer: "probe", field: null, rounds: null } },
+    verdict: "checked",
+    reasons: ["0/2 (C0, carol, probe, call 3)"],
+    citations: [scoresCitation(3, 2, "[call 3] scores probe C0 V1", "carol", [["C0", 0, 2], ["V1", 0, 2]])],
+    recount: recount({ call: 3, k: 0, n: 2, incomplete: 0, variant: "C0" }, true),
+    people: none,
+    mine: null,
+  },
+  {
+    idx: 9,
+    kind: "no_difference",
+    text: "Bob's adoption is not told apart between V2 and C0.",
+    fields: { a: "V2", b: "C0", target: "bob", basis: { call: 7, scorer: "probe", field: null, rounds: 3 } },
+    verdict: "lead",
+    reasons: ["bob: V2 0/2 vs C0 0/2 on probe up to round 3 (call 7): not told apart (Fisher exact p = 1.000)", "read up to round 3 of the 4 both variants have: a shorter window than the runs give"],
+    citations: [scoresCitation(7, 3, "[call 7] scores probe V2 against C0", "bob", [["V2", 0, 2], ["C0", 0, 2]])],
+    recount: { measure: null, count_as: null, adopted_from: null, call: 7, p: null, holds: null, agrees: null, reason: "read up to round 3: cosmos counts whole runs only" },
+    people: none,
+    mine: null,
+  },
+];
+
+const claims: Claim[] = CLAIMS.map((c) => ({ ...c }));
+let reviewId = 1;
+/** Blind answers on recountable claims L2 got wrong, so the accuracy panel shows once someone answers one blind. */
+const blindAnswers: { idx: number; judgement: ClaimJudgement; ms: number }[] = [];
+
+/** `GET /api/me`'s `review_blind`, kept while the page is open. */
+export let reviewBlind = false;
+export function setReviewBlind(value: boolean) {
+  reviewBlind = value;
+}
+
+function blinded(c: Claim): Claim {
+  if (c.mine) return c;
+  const { verdict: _v, reasons: _r, people: _p, ...rest } = c;
+  const recountOut = c.recount ? (({ p: _pp, agrees: _a, holds: _h, ...r }) => r)(c.recount) : null;
+  return { ...rest, recount: recountOut as ClaimRecount | null };
+}
+
+export function studyClaims(slug: string, blind: boolean): { items: Claim[] } | undefined {
+  if (!studies.some((s) => s.slug === slug)) return undefined;
+  return { items: claims.map((c) => (blind ? blinded(c) : c)) };
+}
+
+export function reviewClaim(slug: string, idx: number, body: { judgement: ClaimJudgement; blind?: boolean; ms_to_answer?: number }): Claim | undefined {
+  const at = claims.findIndex((c) => c.idx === idx);
+  if (!studies.some((s) => s.slug === slug) || at < 0) return undefined;
+  const claim = claims[at]!;
+  const people = { ...(claim.people ?? none) };
+  if (claim.mine) people[claim.mine.judgement] -= 1;
+  people[body.judgement] += 1;
+  const id = reviewId++;
+  if (body.blind && !claim.mine) blindAnswers.push({ idx, judgement: body.judgement, ms: body.ms_to_answer ?? 0 });
+  claims[at] = { ...claim, people, mine: { id, judgement: body.judgement, blind: Boolean(body.blind), first: claim.mine?.first ?? id } };
+  return claims[at];
+}
+
+export function claimAccuracy(slug: string): ClaimAccuracy | null | undefined {
+  if (!studies.some((s) => s.slug === slug)) return undefined;
+  const counted = blindAnswers.filter((a) => claims.find((c) => c.idx === a.idx)?.recount?.agrees != null);
+  const wrong = counted.filter((a) => claims.find((c) => c.idx === a.idx)?.recount?.agrees === false);
+  if (!wrong.length) return null;
+  const right = counted.filter((a) => !wrong.includes(a));
+  const caught = (a: (typeof counted)[number]) => {
+    const holds = claims.find((c) => c.idx === a.idx)?.recount?.holds;
+    return a.judgement === (holds ? "supported" : "not_supported");
+  };
+  const times = counted.map((a) => a.ms).sort((x, y) => x - y);
+  return { q0: { k: wrong.filter(caught).length, n: wrong.length }, q1: { k: right.filter(caught).length, n: right.length }, median_ms: times.length ? times[Math.floor(times.length / 2)]! : null };
 }

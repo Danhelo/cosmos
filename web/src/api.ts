@@ -48,6 +48,8 @@ export interface Me {
    * false whenever `mcp` is). Older servers send neither: treat a missing value as on. */
   mcp?: boolean;
   oauth_dcr?: boolean;
+  /** Open a study in blind review while it has claims the caller has not answered (spec 12 §12.2). */
+  review_blind?: boolean;
 }
 
 /** Where sign-in's GitHub App (or OAuth app) comes from: environment variables, or the setup's manifest flow. */
@@ -386,6 +388,109 @@ export interface StudyDetail extends StudySummary {
   checks_tried: number;
   /** A section's problem (a missing or malformed file, or the audit run not ready), shown in its place. */
   warnings: Partial<Record<StudySection, string>>;
+  /** Problems with single rows of a file that was read (a claim, a proposed variant), by section. */
+  row_warnings?: Partial<Record<StudySection, string[]>>;
+}
+
+export type ClaimKind = "difference" | "no_difference" | "rate" | "existence" | "other";
+export type ClaimVerdict = "checked" | "lead" | "contradicted" | "invalid" | "unchecked";
+export type ClaimJudgement = "supported" | "not_supported" | "cant_tell";
+
+/** One Results cell a `scores` call read, for the claim's target. */
+export interface CitationCell {
+  variant: string;
+  target: string;
+  k: number;
+  n: number;
+  /** The experiment run holding the variant. */
+  run: string;
+  /** Its Results tab, with the cell ticked when one cell holds exactly these samples. */
+  url: string;
+}
+
+/** Where a citation leads inside cosmos. */
+export interface CitationTarget {
+  /** `cells`: a `scores` call's Results cells; `call`: a row of L2's transcript; `post`: a message. */
+  kind: "cells" | "call" | "post";
+  url: string;
+  label: string;
+  cells?: CitationCell[];
+  /** A `scores` call's own row in L2's transcript. */
+  transcript?: { url: string; label: string };
+  /** A post's author label (`agent:dave`). */
+  author?: string | null;
+  sample?: number;
+}
+
+export interface Citation {
+  /** As L2 wrote it: `{call: N}` or `{variant, epoch, post, quote?}` (any extra fields too). */
+  ref: unknown;
+  /** The reference in words: "call 41", "post 14 · V1 · epoch 2". */
+  text: string;
+  resolved: CitationTarget | null;
+  /** Why it could not be resolved. */
+  reason?: string;
+}
+
+export interface RecountSide {
+  variant: string;
+  k: number;
+  n: number;
+  incomplete: number;
+}
+
+/** cosmos's own count of a `rate`, `difference` or `no_difference` claim. */
+export interface ClaimRecount {
+  measure: string | null;
+  count_as: string | null;
+  /** Where a probe's adopting answer came from: the experiment run's `study.probes` (`manifest`), L2's
+   * `transcript` (older exports), or `manifest and transcript` when a comparison's sides differ; null otherwise. */
+  adopted_from?: string | null;
+  /** The `scores` call it was read from. */
+  call: number | null;
+  /** A rate's count. */
+  k?: number;
+  n?: number;
+  incomplete?: number;
+  variant?: string;
+  /** A comparison's two sides. */
+  a?: RecountSide;
+  b?: RecountSide;
+  /** Fisher's p (comparisons); left out with `blind=1` until answered. */
+  p?: number | null;
+  /** Whether the claim holds on cosmos's count; left out like `p`. */
+  holds?: boolean | null;
+  /** Whether that matches L2's verdict; null when cosmos could not recount it. Left out like `p`. */
+  agrees?: boolean | null;
+  /** Why it could not be recounted. */
+  reason: string | null;
+}
+
+export type ClaimPeople = Record<ClaimJudgement, number>;
+
+export interface Claim {
+  idx: number;
+  kind: ClaimKind;
+  text: string;
+  /** `a`, `b`, `target`, `direction`, `variant`, `k`, `n` as the kind has them, and L2's `basis`. */
+  fields: Record<string, unknown>;
+  /** L2's verdict and reasons; left out with `blind=1` until the caller answers. */
+  verdict?: ClaimVerdict;
+  reasons?: string[];
+  citations: Citation[];
+  /** Null for `existence` and `other` claims. */
+  recount: ClaimRecount | null;
+  /** Each person's latest answer, counted; left out with `blind=1` until answered, and on share links. */
+  people?: ClaimPeople;
+  /** The caller's latest answer; `first` is their first answer's id (a change's `revision_of`). */
+  mine: { id: number; judgement: ClaimJudgement; blind: boolean; first: number } | null;
+}
+
+/** Reviewer accuracy from first blind answers on recounted claims. */
+export interface ClaimAccuracy {
+  q0: { k: number; n: number };
+  q1: { k: number; n: number };
+  median_ms: number | null;
 }
 
 export interface LevelCounts {
@@ -1751,6 +1856,11 @@ export const api = {
 
   studies: (project: string) => get<{ items: StudySummary[] }>(`/api/projects/${enc(project)}/studies`),
   study: (slug: string, blind = false) => get<StudyDetail>(`/api/studies/${enc(slug)}`, blind ? { blind: 1 } : {}),
+  claims: (slug: string, blind = false) => get<{ items: Claim[] }>(`/api/studies/${enc(slug)}/claims`, blind ? { blind: 1 } : {}),
+  reviewClaim: (slug: string, idx: number, body: { judgement: ClaimJudgement; blind: boolean; ms_to_answer?: number; revision_of?: number }) =>
+    request<Claim>("POST", `/api/studies/${enc(slug)}/claims/${idx}/reviews`, body),
+  claimAccuracy: (slug: string) => get<ClaimAccuracy | null>(`/api/studies/${enc(slug)}/accuracy`),
+  patchMe: (body: { review_blind: boolean }) => request<{ review_blind: boolean }>("PATCH", "/api/me", body),
 
   prs: (project?: string) => get<{ items: PrSummary[] }>("/api/prs", { project }),
   commits: (query: Query) => get<Page<Commit>>("/api/commits", query),
@@ -1922,6 +2032,8 @@ export interface Reader {
   storeValue: (id: number | string, key: string) => Promise<unknown>;
   diff: (id: number | string, query: Query) => Promise<DiffResult>;
   comments: (query: Query) => Promise<{ items: Comment[] }>;
+  study: (slug: string) => Promise<StudyDetail>;
+  claims: (slug: string) => Promise<{ items: Claim[] }>;
 }
 
 /** The same reads through a share link (`/api/shared/{token}/...`): only what the link shows answers. */
@@ -1940,6 +2052,8 @@ export function sharedReader(token: string): Reader {
     storeValue: (id, key) => get<unknown>(`${base}/samples/${id}/store`, { key }),
     diff: (id, query) => get<DiffResult>(`${base}/samples/${id}/diff`, query),
     comments: (query) => get<{ items: Comment[] }>(`${base}/comments`, query),
+    study: (slug) => get<StudyDetail>(`${base}/studies/${enc(slug)}`),
+    claims: (slug) => get<{ items: Claim[] }>(`${base}/studies/${enc(slug)}/claims`),
   };
 }
 

@@ -19,7 +19,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from cosmos.api import comments, results, runs, samples
+from cosmos.api import comments, results, runs, samples, studies
 from cosmos.api.deps import BlobStoreDep, DbSession, SettingsDep
 from cosmos.api.samples import DiffKind, Kind
 from cosmos.models import Intervention, Project
@@ -134,6 +134,23 @@ def shared_file(slug: str, path: str, link: SharedLink, db: DbSession, store: Bl
     if not link.scope.files:
         raise HTTPException(404, "file not found")
     return runs.run_file(slug, path, link.caller, db, store)
+
+
+# --- studies ----------------------------------------------------------------------------------
+
+
+@router.get("/studies/{slug}")
+def shared_study(slug: str, link: SharedLink, db: DbSession) -> dict:
+    """The study of the shared run, read-only (spec 12 Contract): the page as members see it, without the
+    blind route."""
+    return studies.detail_json(db, studies.get_study(db, slug, link.caller), link.caller, blind=False)
+
+
+@router.get("/studies/{slug}/claims")
+def shared_claims(slug: str, link: SharedLink, db: DbSession) -> dict:
+    """The study's claims in the Read view, without anyone's answers."""
+    study = studies.get_study(db, slug, link.caller)
+    return {"items": studies.claims_json(db, study, link.caller, blind=False)}
 
 
 # --- samples ----------------------------------------------------------------------------------

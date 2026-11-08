@@ -1,30 +1,76 @@
-"""L2 studies (docs/SPEC.md "v2: L2 studies"): a project's studies and one study's page."""
+"""L2 studies (docs/SPEC.md "v2: L2 studies"): a project's studies, one study's page, its claims, people's
+answers to them and the reviewers' accuracy (spec 12 §12.1 and §12.2)."""
 
 from __future__ import annotations
 
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, HTTPException, Query
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session, joinedload
 
 from cosmos.api.deps import CallerDep, DbSession
-from cosmos.models import Project, Study
+from cosmos.claims import accuracy, answers_of, claim_json, recounts_of, study_claims
+from cosmos.models import Claim, ClaimReview, Project, Run, Study
 from cosmos.projects import Caller
 from cosmos.studies import study_detail, study_runs, study_summary
 
 router = APIRouter(tags=["studies"])
 
+MAX_MS = 24 * 60 * 60 * 1000
+"""The longest time to answer kept (a day): longer is stored as a day."""
+Blind = Annotated[
+    bool, Query(description="Leave out what a blind review hides on claims the caller has not answered.")
+]
+
 
 def get_study(db: Session, slug: str, caller: Caller) -> Study:
-    """A study in a project the caller can open (404 otherwise, as for an unknown slug). Share links do not
-    reach studies."""
+    """A study in a project the caller can open (404 otherwise, as for an unknown slug). A share link of a whole
+    run reaches that run's study, read-only; a sample, branch or range link sees only its own target."""
     study = db.scalar(select(Study).where(Study.slug == slug).options(joinedload(Study.project)))
-    if study is None or caller.share is not None or not caller.can(study.project_id):
+    if study is None or study.project.deleted_at is not None:
         raise HTTPException(404, "study not found")
-    if study.project.deleted_at is not None:
+    if caller.share is not None:
+        if caller.share.sample_id is not None:  # a sample, branch or range link: not the run's study
+            raise HTTPException(404, "study not found")
+        shared = db.get(Run, caller.share.run_id)
+        if shared is None or shared.study_id != study.id:
+            raise HTTPException(404, "study not found")
+    elif not caller.can(study.project_id):
         raise HTTPException(404, "study not found")
     return study
+
+
+def _user_id(caller: Caller) -> int | None:
+    return caller.user.id if caller.user is not None and caller.share is None else None
+
+
+def claims_json(db: Session, study: Study, caller: Caller, *, blind: bool) -> list[dict]:
+    """The study's claims as the caller may see them; a share link sees no one's answers."""
+    claims = study_claims(db, study)
+    answers = [] if caller.share is not None else answers_of(db, [c.id for c in claims])
+    out = [claim_json(c, answers, _user_id(caller), blind=blind and caller.share is None) for c in claims]
+    if caller.share is not None:
+        for item in out:
+            item.pop("people", None)
+    return out
+
+
+def unanswered(db: Session, study: Study, caller: Caller) -> int:
+    """How many of the study's claims the caller has not answered (all of them for a share link)."""
+    claims = study_claims(db, study)
+    user = _user_id(caller)
+    if user is None:
+        return len(claims)
+    answered = set(
+        db.scalars(
+            select(ClaimReview.claim_id).where(
+                ClaimReview.claim_id.in_([c.id for c in claims]), ClaimReview.user_id == user
+            )
+        )
+    )
+    return sum(1 for c in claims if c.id not in answered)
 
 
 @router.get("/api/projects/{slug}/studies")
@@ -42,13 +88,70 @@ def list_studies(slug: str, caller: CallerDep, db: DbSession) -> dict:
     return {"items": [study_summary(db, s, study_runs(db, s)) for s in studies]}
 
 
+def detail_json(db: Session, study: Study, caller: Caller, *, blind: bool) -> dict:
+    blind = blind and caller.share is None
+    return study_detail(db, study, blind=blind, unanswered=unanswered(db, study, caller) if blind else 0)
+
+
 @router.get("/api/studies/{slug}")
-def get_study_detail(
-    slug: str,
-    caller: CallerDep,
-    db: DbSession,
-    blind: Annotated[
-        bool, Query(description="Leave out L2's conclusions and review while there are claims to answer.")
-    ] = False,
-) -> dict:
-    return study_detail(db, get_study(db, slug, caller), blind=blind)
+def get_study_detail(slug: str, caller: CallerDep, db: DbSession, blind: Blind = False) -> dict:
+    return detail_json(db, get_study(db, slug, caller), caller, blind=blind)
+
+
+@router.get("/api/studies/{slug}/claims")
+def list_claims(slug: str, caller: CallerDep, db: DbSession, blind: Blind = False) -> dict:
+    """The study's claims, by index: each with L2's verdict, cosmos's recount, its citations resolved and
+    people's answers."""
+    return {"items": claims_json(db, get_study(db, slug, caller), caller, blind=blind)}
+
+
+class ReviewBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    judgement: Literal["supported", "not_supported", "cant_tell"]
+    blind: bool = False
+    ms_to_answer: int | None = Field(default=None, ge=0)
+    revision_of: int | None = None
+
+
+@router.post("/api/studies/{slug}/claims/{idx}/reviews")
+def post_review(slug: str, idx: int, body: ReviewBody, caller: CallerDep, db: DbSession) -> dict:
+    """Record the caller's answer to a claim. Answering again adds a row whose `revision_of` is the
+    caller's first answer, which is kept. Returns the claim, as the caller now sees it."""
+    study = get_study(db, slug, caller)
+    if caller.user is None or caller.share is not None:
+        raise HTTPException(404, "study not found")
+    claim = db.scalar(select(Claim).where(Claim.study_id == study.id, Claim.idx == idx).with_for_update())
+    if claim is None:
+        raise HTTPException(404, "claim not found")
+    first = db.scalar(
+        select(ClaimReview.id)
+        .where(ClaimReview.claim_id == claim.id, ClaimReview.user_id == caller.user.id)
+        .order_by(ClaimReview.id)
+        .limit(1)
+    )
+    if body.revision_of is not None and body.revision_of != first:
+        raise HTTPException(422, "revision_of must be your first answer to this claim")
+    db.add(
+        ClaimReview(
+            claim_id=claim.id,
+            user_id=caller.user.id,
+            judgement=body.judgement,
+            blind=body.blind,
+            ms_to_answer=min(body.ms_to_answer, MAX_MS) if body.ms_to_answer is not None else None,
+            revision_of=first,
+        )
+    )
+    db.commit()
+    return claim_json(claim, answers_of(db, [claim.id]), caller.user.id, blind=False)
+
+
+@router.get("/api/studies/{slug}/accuracy")
+def get_accuracy(slug: str, caller: CallerDep, db: DbSession) -> dict | None:
+    """q0, q1 and the median time per claim from blind answers on recounted claims; null until there is a
+    blind answer on a claim L2 got wrong."""
+    study = get_study(db, slug, caller)
+    if caller.share is not None:
+        return None
+    claims = study_claims(db, study)
+    return accuracy(recounts_of(claims), answers_of(db, [c.id for c in claims]))
