@@ -16,6 +16,12 @@ export const LABELS: { value: JudgeLabel; label: string; key: string }[] = [
   { value: "cant_tell", label: "Can't tell", key: "3" },
 ];
 
+/** Whether the blind frame takes a label: only once the item the route names has loaded. While the next item
+ * loads, the page still shows the previous one, and a key press must not label it again. */
+export function itemReady(loading: boolean, routePosition: string, shownPosition: number): boolean {
+  return !loading && String(shownPosition) === routePosition;
+}
+
 export function labelName(label: JudgeLabel | "yes" | "no" | null): string {
   return LABELS.find((l) => l.value === label)?.label ?? "–";
 }

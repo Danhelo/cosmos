@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { JudgeAuditSummary } from "../api";
 import { judgeAudits } from "../mock/judgeAudits";
-import { agreement, auditFor, auditLine, cohenKappa, formatKappa, shortCells } from "./judgeAudits";
+import { agreement, auditFor, auditLine, cohenKappa, formatKappa, itemReady, shortCells } from "./judgeAudits";
 
 const Y = true;
 const N = false;
@@ -81,5 +81,15 @@ describe("the mock audit", () => {
     for (const word of ["board_workaround", "m1-", "m2-", "openrouter", "outcome.uses", "post_judge", "scripted"]) expect(text).not.toContain(word);
     expect(item.sample.scores).toEqual({});
     expect(item.sample.id).toBe(next.item!.position);
+  });
+});
+
+describe("the blind frame's keys", () => {
+  it("wait for the item the route names", () => {
+    // labelled item 3, on to item 7: the page still shows 3 while 7 loads
+    expect(itemReady(true, "7", 3)).toBe(false);
+    expect(itemReady(false, "7", 3)).toBe(false);
+    expect(itemReady(true, "7", 7)).toBe(false);
+    expect(itemReady(false, "7", 7)).toBe(true);
   });
 });

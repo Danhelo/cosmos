@@ -16,7 +16,7 @@ import { Async, ErrorBox } from "../components/States";
 import { Badge, Button, ButtonLink, Callout, COLUMNS_QUERY, EmptyState, Kbd, OverflowMenu, PageHeader, Panel, useMediaQuery, usePhone } from "../components/ui";
 import { ReaderContext, useAsync, useDocumentTitle, useEnterProject, useMe } from "../hooks";
 import { plural } from "../lib/format";
-import { auditLine, formatKappa, LABELS, labelName } from "../lib/judgeAudits";
+import { auditLine, formatKappa, itemReady, LABELS, labelName } from "../lib/judgeAudits";
 import { projectPath } from "../lib/projects";
 import { countLabel } from "../lib/results";
 import { ItemNotFound } from "./NotFound";
@@ -255,7 +255,7 @@ export function JudgeAuditItemPage() {
       <Async state={state} rows={8}>
         {(data) => (
           <ReaderContext.Provider value={reader}>
-            <Frame key={`${id}/${position}`} project={project} data={data} />
+            <Frame key={`${id}/${data.item.position}`} project={project} data={data} ready={itemReady(state.loading, position, data.item.position)} />
           </ReaderContext.Provider>
         )}
       </Async>
@@ -263,7 +263,7 @@ export function JudgeAuditItemPage() {
   );
 }
 
-function Frame({ project, data }: { project: string; data: JudgeAuditItem }) {
+function Frame({ project, data, ready }: { project: string; data: JudgeAuditItem; ready: boolean }) {
   const navigate = useNavigate();
   const wide = useMediaQuery(COLUMNS_QUERY);
   const phone = usePhone();
@@ -277,7 +277,7 @@ function Frame({ project, data }: { project: string; data: JudgeAuditItem }) {
   const step = audit.labelled + (done ? 0 : 1);
   const label = useCallback(
     (value: JudgeLabel) => {
-      if (done || busy) return;
+      if (done || busy || !ready) return;
       setBusy(true);
       setError(null);
       api.labelJudgeAuditItem(audit.id, item.position, value, Date.now() - started.current).then(
@@ -291,11 +291,12 @@ function Frame({ project, data }: { project: string; data: JudgeAuditItem }) {
         },
       );
     },
-    [done, busy, audit.id, item.position, navigate, back, project],
+    [done, busy, ready, audit.id, item.position, navigate, back, project],
   );
   const skip = useCallback(() => {
+    if (!ready) return;
     void api.judgeAuditNext(audit.id, item.position).then((res) => navigate(res.item && res.item.position !== item.position ? reviewPath(project, audit.id, res.item.position) : back));
-  }, [audit.id, item.position, navigate, project, back]);
+  }, [ready, audit.id, item.position, navigate, project, back]);
   const stop = useCallback(() => navigate(back), [navigate, back]);
   useShortcuts({ "tab.1": () => label("yes"), "tab.2": () => label("no"), "tab.3": () => label("cant_tell"), "sample.next": skip });
   useEffect(() => {
@@ -316,7 +317,7 @@ function Frame({ project, data }: { project: string; data: JudgeAuditItem }) {
       ) : null}
       <div className="audit-ask-buttons" role="group" aria-labelledby="audit-ask-question">
         {LABELS.map((l) => (
-          <Button key={l.value} variant="secondary" disabled={done || busy} onClick={() => label(l.value)} aria-keyshortcuts={l.key}>
+          <Button key={l.value} variant="secondary" disabled={done || busy || !ready} onClick={() => label(l.value)} aria-keyshortcuts={l.key}>
             {l.label}
             <Kbd className="audit-kbd">{l.key}</Kbd>
           </Button>
