@@ -13,7 +13,7 @@ import json
 from pathlib import Path
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from cosmos import judge_audits as audits
@@ -128,6 +128,9 @@ def test_the_summary_by_hand():
 def l2_run(db: Session, settings, uploader_client, upload_run) -> str:
     slug = upload_run(uploader_client, L2)
     assert run_worker(settings, once=True) == 1
+    # these tests name cells by variant (the Results fallback); the loader's factors give model x opening
+    db.execute(update(Run).where(Run.slug == slug).values(factors=[]))
+    db.commit()
     return slug
 
 
