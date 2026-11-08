@@ -15,7 +15,8 @@ kept):
 Only scalars are kept: a finite number, a boolean, a string of at most `MAX_TEXT` characters. A value
 ``"incomplete"`` or ``""`` is kept as ``None``, with the reason in ``agent_values_incomplete`` (``{agent:
 {key: reason}}``). A dict score with some keys outside the roster keeps the agents it names and warns about
-the others; one with no roster agent at all is not a per-agent score and is left alone, as is every score
+the others, except keys starting with ``seat_``: they count the auditor's seat (``counts: {seat_mentions: 1,
+alice: 0}``), so they are left out without a warning. One with no roster agent at all is not a per-agent score and is left alone, as is every score
 of a sample without a roster. The results row names its agents itself, so its keys are kept without a
 roster and warned about only when the roster leaves them out. Unknown shapes are skipped, never raised on.
 """
@@ -33,6 +34,7 @@ INCOMPLETE = "incomplete"
 OUTCOME = "outcome"
 JUDGE = "post_judge"
 REASONS = {INCOMPLETE: "scored incomplete", "": "empty value"}
+SEAT_PREFIX = "seat_"
 
 
 def index_agent_values(samples: Iterable[ParsedSample], warnings: list[str]) -> None:
@@ -75,7 +77,7 @@ def _index(sample: ParsedSample, warnings: list[str]) -> None:
         value = as_dict(score).get("value")
         if not isinstance(value, dict) or not roster or not roster & set(value):
             continue
-        if extra := {str(key) for key in value} - roster:
+        if extra := {str(key) for key in value if not str(key).startswith(SEAT_PREFIX)} - roster:
             outside.setdefault(f"score {name}", set()).update(extra)
         for agent in roster & set(value):
             _flatten(put, agent, name, value[agent])

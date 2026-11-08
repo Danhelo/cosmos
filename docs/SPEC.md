@@ -3404,7 +3404,9 @@ holm endpoints, the Results tab, the checks log and the MCP tools `get_results` 
   `""` are kept as `null`, with the reason (`scored incomplete`, `empty value`) in `agent_values_incomplete`.
   A dict score with no roster agent among its keys (`counts: {seat_posts}`, `round_counts`) is not per-agent
   and is skipped; one that also names agents outside the roster keeps the roster's and warns (`<log>: sample
-  <id> epoch <n>: score <name> names agents outside the roster (<names>); their values are left out`), as does
+  <id> epoch <n>: score <name> names agents outside the roster (<names>); their values are left out`), except
+  for keys starting with `seat_`, which count the auditor's seat (`counts: {seat_mentions: 1, alice: 0}`) and
+  are left out without a warning (existing runs need `cosmos reindex` to drop the warning), as does
   a results row naming such agents (`results row names agents outside ...`) when the sample has a roster. A
   sample without a roster keeps the results row's agents and no score. A results row whose `agents` is not an
   object is a warning. Nothing here raises.

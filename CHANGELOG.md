@@ -302,6 +302,9 @@ v2 turns cosmos from one team's server into something any lab can install and ru
     skip link, and on text drawn in its background's colour after a theme switch; CI builds the mock mode too.
 - `COSMOS_SESSION_DAYS` (how long a sign-in lasts, default 30) is now in `deploy/.env.example` and passed by
   `deploy/docker-compose.yml`, so a compose deploy can set it.
+- Per-agent values no longer warn about score keys starting with `seat_`: ma-auto-evals' `counts` score names
+  the auditor's seat (`seat_mentions`) next to the agents, and each such sample warned "names agents outside the
+  roster (seat_mentions)", which made its run dirty.
 
 ### Deploy notes
 
@@ -325,6 +328,8 @@ v2 turns cosmos from one team's server into something any lab can install and ru
 - `0017_highlight_message_author` fills in the quoted message's author of existing highlights from their
   messages. A highlight on a compacted sample shows no author chip until the sample is opened (which restores
   its messages) or reindexed; no reindex is needed otherwise.
+- Run `cosmos reindex` on runs parsed with the per-agent values index before the `seat_` fix, so their
+  `seat_mentions` warnings go away and their health is clean again. No migration and no new variable.
 - `0018_l2_results` adds `samples.agent_values`, `samples.agent_values_incomplete`, `runs.factors` and the
   `result_checks` table. Run `cosmos reindex` on runs with L2 or orbit_audit samples (or on all runs; it is
   idempotent) so their per-agent values and the `l2` adapter's facets and Variant panel are filled in; until
