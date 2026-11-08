@@ -175,6 +175,14 @@ def test_keys_outside_the_roster_are_warnings():
     ]
 
 
+def test_seat_keys_are_not_agents():
+    s = sample(scores={"counts": {"value": {"seat_mentions": 2, "bob": 1, "carol": 0}}})
+    warnings: list[str] = []
+    index_agent_values([s], warnings)
+    assert warnings == []
+    assert s.agent_values == {"bob": {"counts": 1}, "carol": {"counts": 0}}
+
+
 def test_malformed_values_are_skipped_never_raised():
     s = sample(
         scores={"post_judge": {"value": {"bob": float("nan"), "carol": [1, 2]}}, "odd": "not a score"},
