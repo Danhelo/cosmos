@@ -16,8 +16,8 @@ Only scalars are kept: a finite number, a boolean, a string of at most `MAX_TEXT
 ``"incomplete"`` or ``""`` is kept as ``None``, with the reason in ``agent_values_incomplete`` (``{agent:
 {key: reason}}``). A dict score with some keys outside the roster keeps the agents it names and warns about
 the others, except keys starting with ``seat_``: they count the auditor's seat (``counts: {seat_mentions: 1,
-alice: 0}``), so they are left out without a warning. One with no roster agent at all is not a per-agent score and is left alone, as is every score
-of a sample without a roster. The results row names its agents itself, so its keys are kept without a
+alice: 0}``), so they are left out without a warning. One with no roster agent at all is not a per-agent
+score and is left alone, as is every score of a sample without a roster. The results row names its agents itself, so its keys are kept without a
 roster and warned about only when the roster leaves them out. Unknown shapes are skipped, never raised on.
 """
 
