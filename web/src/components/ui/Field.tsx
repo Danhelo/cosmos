@@ -1,4 +1,4 @@
-import { forwardRef, useId, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes } from "react";
+import { forwardRef, useCallback, useId, useLayoutEffect, useRef, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes } from "react";
 import { cx } from "./cx";
 import { Icon } from "./Icon";
 
@@ -39,8 +39,34 @@ export const Input = forwardRef<HTMLInputElement, Omit<InputHTMLAttributes<HTMLI
   return <input ref={ref} className={cx(sizeClass(size), className)} {...rest} />;
 });
 
-export const Select = forwardRef<HTMLSelectElement, Omit<SelectHTMLAttributes<HTMLSelectElement>, "size"> & { size?: ControlSize }>(function Select({ size, className, ...rest }, ref) {
-  return <select ref={ref} className={cx(sizeClass(size), className)} {...rest} />;
+/** A select. Without a `title`, its title is the chosen option's text, so a value a narrow select cuts with an
+ * ellipsis (the filter bar's, under a long L2 scenario) can still be read in full. */
+export const Select = forwardRef<HTMLSelectElement, Omit<SelectHTMLAttributes<HTMLSelectElement>, "size"> & { size?: ControlSize }>(function Select({ size, className, title, onChange, ...rest }, ref) {
+  const own = useRef<HTMLSelectElement | null>(null);
+  const retitle = (el: HTMLSelectElement | null) => {
+    if (el && title === undefined) el.title = el.selectedOptions[0]?.text ?? "";
+  };
+  useLayoutEffect(() => retitle(own.current));
+  const setRef = useCallback(
+    (el: HTMLSelectElement | null) => {
+      own.current = el;
+      if (typeof ref === "function") ref(el);
+      else if (ref) ref.current = el;
+    },
+    [ref],
+  );
+  return (
+    <select
+      ref={setRef}
+      className={cx(sizeClass(size), className)}
+      title={title}
+      onChange={(e) => {
+        retitle(e.currentTarget);
+        onChange?.(e);
+      }}
+      {...rest}
+    />
+  );
 });
 
 export const Textarea = forwardRef<HTMLTextAreaElement, TextareaHTMLAttributes<HTMLTextAreaElement>>(function Textarea(props, ref) {

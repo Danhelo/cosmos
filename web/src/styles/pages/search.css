@@ -16,9 +16,6 @@
   height: var(--h-lg);
   font-size: var(--text-14);
 }
-.search-filters .filter-bar-row select {
-  max-width: 200px;
-}
 .search-more {
   margin: 0 0 var(--s-8);
 }

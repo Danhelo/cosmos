@@ -140,7 +140,9 @@ What the kit adds for pages:
 - **Field**: label, control, hint and error stacked (`.ui-field`); two fields in a row keep 16px apart.
   `Input` and `Select` take `size="sm" | "lg"`.
 - **FilterBar**: on a wide screen a "Filters" label, the query, up to four controls, "More filters (n)" and
-  "Clear" at the row's end, with the active filters as removable FilterChips under it. Under 720px it is the
+  "Clear" at the row's end, with the active filters as removable FilterChips under it. Its selects are at most
+  192px (`calc(var(--s-48) * 4)`), so a long value (an L2 scenario) ends in an ellipsis instead of wrapping the
+  row; `Select` puts the chosen option's text in its title when the caller gives none. Under 720px it is the
   query and a "Filters (n)" button that opens a Sheet with the controls (`count` sets n when the caller knows
   better than the active chips). `useMediaQuery(PHONE_QUERY)` is the same switch for pages.
 - **Tables** (CSS): `.table` rows are at least 40px (`.table-dense` 32): a cell height, which works as a floor,
