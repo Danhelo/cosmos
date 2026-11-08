@@ -112,6 +112,13 @@ v2 turns cosmos from one team's server into something any lab can install and ru
   Connect an app say when MCP or dynamic client registration is off; with MCP off neither shows the MCP URL,
   and the guide offers the bridge only with `--exec`. The welcome page of someone in no project links to
   Getting started. `scripts/make_guide_shots.cjs` remakes the screenshots from the mock build.
+- **Tags** ([spec 13](docs/specs/13-tags.md)): tag runs, samples, branches and messages (chips with "Tag" under
+  the run's and the sample's headers, on each branch and beside each message's comment marker, sharing the
+  highlights' vocabulary and colours), filter the runs list (`tag:<name>` in its query), the Samples grid and
+  search by tag, including what carries it inside; the project's **Tags** settings count each tag's uses with a
+  link to the runs. `GET/POST /api/tags`, `DELETE /api/tags/{id}`, `tag=` on the runs, samples and search
+  endpoints, and the MCP tools `tag`, `untag` and `list_tags`. `POST /api/runs/{slug}/annotations` imports L2's
+  `annotations.jsonl` (comments and tags, L2 as the author agent; importing again changes nothing).
 - `SECURITY.md`, `CONTRIBUTING.md` and this changelog.
 - **L2 results, first step** ([spec 11](docs/specs/11-l2-studies.md), 11.1): each sample indexes its
   per-agent values (`samples.agent_values`: every target's value for each scorer, from the results row and
@@ -278,8 +285,9 @@ v2 turns cosmos from one team's server into something any lab can install and ru
 
 - Migrations `0005_projects`, `0006_ingest_adapters`, `0007_github_app`, `0008_oauth_mcp`, `0009_health`,
   `0010_feedback`, `0011_share_links`, `0012_site_secrets`, `0013_researcher_ux`, `0014_comment_ranges`,
-  `0015_job_retry_after`, `0016_agents`, `0017_highlight_message_author`, `0018_l2_results`, `0019_studies` and `0020_claims` run on start. `0005` reads `COSMOS_ACCESS_REPO`, `COSMOS_ALLOWED_LOGINS` and `COSMOS_ADMIN_LOGINS`, so keep
-  them set as before when it runs.
+  `0015_job_retry_after`, `0016_agents`, `0017_highlight_message_author`, `0018_l2_results`, `0019_studies`,
+  `0020_claims` and `0021_tags` run on start. `0005` reads `COSMOS_ACCESS_REPO`, `COSMOS_ALLOWED_LOGINS` and
+  `COSMOS_ADMIN_LOGINS`, so keep them set as before when it runs.
 - Run `cosmos reindex` once after the upgrade, so existing runs get adapters, facets, panels, metrics, store
   keys and agent conversations (and the scorer facets the health flags read). Then `cosmos health --all` fills
   in run health for existing runs without re-parsing (otherwise each run is computed when it is first opened).
@@ -287,6 +295,8 @@ v2 turns cosmos from one team's server into something any lab can install and ru
 - Run `cosmos reindex` for existing Orbit runs to get the agents timeline (the `orbit` adapter is now
   version 2); until then they keep the timelines they were parsed with and the schedule records stay in their
   `info` timeline. No migration and no new variable.
+- `0021_tags` adds the `tags` and `annotation_imports` tables (tags and imported annotations). No reindex and
+  no new variable.
 - `0017_highlight_message_author` fills in the quoted message's author of existing highlights from their
   messages. A highlight on a compacted sample shows no author chip until the sample is opened (which restores
   its messages) or reindexed; no reindex is needed otherwise.

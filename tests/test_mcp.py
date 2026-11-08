@@ -34,15 +34,33 @@ from cosmos.config import Settings
 from cosmos.health import refresh_run_health
 from cosmos.mcp import registry, tools
 from cosmos.mcp.server import INSTRUCTIONS
-from cosmos.models import ApiToken, Comment, Highlight, Message, OAuthClient, OAuthGrant, Run, Sample, User
+from cosmos.models import (
+    ApiToken,
+    Comment,
+    Highlight,
+    Message,
+    OAuthClient,
+    OAuthGrant,
+    Run,
+    Sample,
+    Tag,
+    User,
+)
 from cosmos.worker import run_worker
 
 FIXTURES = Path(__file__).parent / "fixtures"
 SHA = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678"
 LONG = 60_000
-WRITE_TOOLS = {"post_comment", "add_highlight"}
+WRITE_TOOLS = {"post_comment", "add_highlight", "tag", "untag"}
 LOGGED_TOOLS = {"compare_cells"}
 """Not read-only (each call is logged as a check on the run), yet a read scope may call them."""
+WRITE_HINTS = {  # (destructiveHint, idempotentHint): tagging twice changes nothing, untag removes
+    "post_comment": (False, False),
+    "add_highlight": (False, False),
+    "tag": (False, True),
+    "untag": (True, True),
+    "compare_cells": (False, False),
+}
 """The tools that need the cosmos:comment scope."""
 T = TypeVar("T")
 
@@ -400,8 +418,8 @@ def test_instructions_and_tool_list(world: World):
         assert listed.inputSchema["additionalProperties"] is False
         if name in WRITE_TOOLS | LOGGED_TOOLS:
             assert listed.annotations.readOnlyHint is False
-            assert listed.annotations.destructiveHint is False
-            assert listed.annotations.idempotentHint is False
+            hints = (listed.annotations.destructiveHint, listed.annotations.idempotentHint)
+            assert hints == WRITE_HINTS[name], name
         else:
             assert listed.annotations.readOnlyHint is True, name
     read_only, _ = grant_token(world, "anna", scope="cosmos:read")
@@ -497,6 +515,12 @@ def rollback_calls(world: World) -> list[tuple[str, dict[str, Any]]]:
                 "b": {"row": "l0", "col": None},
             },
         ),
+        ("tag", {"target": {"type": "sample", "id": str(world.a_sample)}, "tags": ["off-dose"]}),
+        ("list_tags", {"run": world.a_run}),
+        ("list_tags", {"target": {"type": "sample", "id": str(world.a_sample)}}),
+        ("list_tags", {}),
+        ("list_runs", {"tag": "off-dose"}),
+        ("untag", {"target": {"type": "sample", "id": str(world.a_sample)}, "tag": "off-dose"}),
     ]
 
 
@@ -902,6 +926,12 @@ def b_calls(world: World) -> list[tuple[str, dict[str, Any]]]:
                 "b": {"row": "l0"},
             },
         ),
+        ("tag", {"target": {"type": "sample", "id": str(b)}, "tags": ["hello"]}),
+        ("untag", {"target": {"type": "run", "id": run}, "tag": "hello"}),
+        ("list_tags", {"run": run}),
+        ("list_tags", {"target": {"type": "branch", "id": f"{b}:branch-0"}}),
+        ("list_tags", {"project": "beta"}),
+        ("list_samples", {"run": run, "tag": "hello"}),
     ]
 
 
@@ -931,6 +961,7 @@ def test_project_isolation_through_every_tool(world: World, who: str):
     with Session(world.engine) as db:
         assert db.scalar(select(Comment).where(Comment.body == "hello")) is None
         assert db.scalar(select(Highlight).where(Highlight.note == "hello")) is None
+        assert db.scalar(select(Tag).where(Tag.tag == "hello")) is None
 
 
 def test_bert_sees_only_b(world: World):

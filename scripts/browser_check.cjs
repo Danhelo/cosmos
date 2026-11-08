@@ -1622,6 +1622,64 @@ async function savedSearchFlow(page, ids, timings, name) {
   timings[`saved-search@${name}`] = Date.now() - t0;
 }
 
+// Tags (docs/specs/13-tags.md): tag a transcript message with the tag picker, see its chip beside the comment
+// marker, find the run by typing tag:<name> in the runs list's query (the one row left says the tag is inside), narrow the
+// run's Samples grid to the tagged sample, then remove the tag from its chip.
+async function targetTagsFlow(page, ids, timings, name) {
+  const t0 = Date.now();
+  const s = ids.rollSample;
+  const tag = `bc-${name}-${Date.now() % 1000000}`;
+  await page.goto(`${BASE}/samples/${s}?branch=branch-1`);
+  await settle(page, "article.msg");
+  const message = page.locator("article.msg").first();
+  const add = message.locator(".msg-actions .tag-add > summary");
+  await add.click();
+  const input = message.locator(".tag-add-panel input");
+  await input.waitFor({ timeout: 10000 });
+  await onScreen(page, message.locator(".tag-add-panel"), "the tag picker");
+  await page.screenshot({ path: path.join(OUT, `tag-picker-${name}.png`) });
+  await input.fill(tag);
+  await input.press("Enter");
+  const chip = message.locator(".msg-tags .tag-chip", { hasText: tag });
+  await chip.waitFor({ timeout: 10000 });
+  await noSideways(page, "a tagged message");
+  await page.screenshot({ path: path.join(OUT, `tag-message-${name}.png`) });
+
+  // the runs list: `tag:` in the query box becomes the tag filter
+  await page.goto(`${BASE}/p/${ids.project}`);
+  await settle(page, "main table tbody tr");
+  const query = page.locator(".runs-filters input[type=search]");
+  await query.fill(`tag:${tag}`);
+  await query.press("Enter");
+  await page.waitForURL(new RegExp(`q=tag%3A${tag}`), { timeout: 10000 });
+  await page.locator(".filter-bar-active", { hasText: `tag:${tag}` }).waitFor({ timeout: 10000 });
+  try {
+    await page.waitForFunction(() => document.querySelectorAll("main table tbody tr").length === 1, null, { timeout: 10000 });
+  } catch {
+    throw new Error(`the runs list filtered by ${tag} has ${await page.locator("main table tbody tr").count()} rows`);
+  }
+  await page.locator("main table tbody tr", { hasText: `${tag} inside` }).waitFor({ timeout: 10000 });
+  await noSideways(page, "the runs list filtered by a tag");
+  await page.screenshot({ path: path.join(OUT, `tag-runs-${name}.png`), fullPage: true });
+
+  // the run's Samples grid
+  await page.goto(`${BASE}/runs/${ids.roll}?tag=${tag}`);
+  await settle(page, ".grid-tag-chip");
+  await page.locator(".sample-chip .chip-tag-where").first().waitFor({ timeout: 10000 });
+  const chips = await page.locator(".grid-table .sample-chip").count();
+  if (chips !== 1) throw new Error(`the grid filtered by ${tag} shows ${chips} samples`);
+  await noSideways(page, "the grid filtered by a tag");
+  await page.screenshot({ path: path.join(OUT, `tag-grid-${name}.png`), fullPage: true });
+
+  // remove it from its chip
+  await page.goto(`${BASE}/samples/${s}?branch=branch-1`);
+  await settle(page, "article.msg");
+  await page.locator("article.msg").first().getByRole("button", { name: `Remove tag ${tag}` }).click();
+  await page.locator(".toast", { hasText: `Removed tag ${tag}` }).waitFor({ timeout: 10000 });
+  await page.locator(".msg-tags .tag-chip", { hasText: tag }).waitFor({ state: "detached", timeout: 10000 });
+  timings[`target-tags@${name}`] = Date.now() - t0;
+}
+
 // The project's tag vocabulary: add a tag with a colour, save, see it, remove it and save again.
 async function tagsFlow(page, ids, timings, name) {
   const t0 = Date.now();
@@ -2421,10 +2479,10 @@ async function readingTools(page, ids, timings, name) {
     }
     // interactions() signs out, so it goes last
     const checks = {
-      "light-1280": [resultsFlow, studyFlow, factorGrid, switcher, comments, agentThread, agentsPage, chatOrder, swarm, readingTools, highlightFlow, notificationFlow, savedSearchFlow, tagsFlow, healthShots, health, requestFlow, feedbackFlow, shareDialog, oauthConsent, setupPage, githubApp, interactions],
-      "dark-1280": [resultsFlow, studyFlow, factorGrid, agentThread, agentsPage, readingTools, highlightFlow, notificationFlow, healthShots, feedbackLook, oauthConsent, setupPage],
-      "light-390": [resultsFlow, studyFlow, factorGrid, switcher, phoneProjects, phone, readingTools, highlightFlow, notificationFlow, savedSearchFlow, healthShots, healthPhone, requestFlow, feedbackFlow, shareDialog, phoneAgents, agentThread, agentsPage, oauthConsent, setupPage, githubApp],
-      "dark-390": [resultsFlow, studyFlow, factorGrid, switcher, phone, readingTools, highlightFlow, notificationFlow, tagsFlow, healthShots, feedbackLook, phoneAgents, agentThread, agentsPage, oauthConsent, setupPage],
+      "light-1280": [resultsFlow, studyFlow, factorGrid, switcher, comments, agentThread, agentsPage, chatOrder, swarm, readingTools, highlightFlow, notificationFlow, savedSearchFlow, tagsFlow, targetTagsFlow, healthShots, health, requestFlow, feedbackFlow, shareDialog, oauthConsent, setupPage, githubApp, interactions],
+      "dark-1280": [resultsFlow, studyFlow, factorGrid, agentThread, agentsPage, readingTools, highlightFlow, notificationFlow, targetTagsFlow, healthShots, feedbackLook, oauthConsent, setupPage],
+      "light-390": [resultsFlow, studyFlow, factorGrid, switcher, phoneProjects, phone, readingTools, highlightFlow, notificationFlow, savedSearchFlow, targetTagsFlow, healthShots, healthPhone, requestFlow, feedbackFlow, shareDialog, phoneAgents, agentThread, agentsPage, oauthConsent, setupPage, githubApp],
+      "dark-390": [resultsFlow, studyFlow, factorGrid, switcher, phone, readingTools, highlightFlow, notificationFlow, tagsFlow, targetTagsFlow, healthShots, feedbackLook, phoneAgents, agentThread, agentsPage, oauthConsent, setupPage],
     };
     for (const check of checks[name] ?? []) {
       try {

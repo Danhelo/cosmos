@@ -274,10 +274,12 @@ def sample_summary(
     branches: int,
     interventions: dict[str, int] | None,
     graded: frozenset[str] = frozenset(),
+    tags: list[str] | None = None,
     measure: str | None = None,
 ) -> dict[str, Any]:
-    """`SampleSummary`; `graded` is the run's `graded_scorers`, for the score's pass or fail. With `measure`
-    (`?values=`), it carries `agent_values`: each agent's value of that measure."""
+    """`SampleSummary`; `graded` is the run's `graded_scorers`, for the score's pass or fail; `tags` the tags
+    on the sample itself (`cosmos.tags.names_on`). With `measure` (`?values=`), it carries `agent_values`:
+    each agent's value of that measure."""
     extra = {"agent_values": measure_values(sample, measure)} if measure else {}
     return {
         "id": sample.id,
@@ -297,6 +299,7 @@ def sample_summary(
         "health": sample_health_summary(sample),
         "score": primary_score(sample, graded),
         "factors": sample_factors(sample),
+        "tags": tags or [],
         **extra,
     }
 

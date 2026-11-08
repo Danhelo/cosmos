@@ -515,8 +515,11 @@ def row_for(db: Session, caller: Caller, highlight: Highlight) -> HighlightRow:
 
 
 def project_tags(db: Session, project: Project) -> list[dict[str, Any]]:
-    """The project's tag vocabulary with how many live, confirmed highlights use each tag (A to Z), then the
-    tags its highlights use that are not in it (colour `gray`, `defined` false)."""
+    """The project's tag vocabulary with how many live, confirmed highlights use each tag (`count`) and how
+    many times runs, samples, branches and messages carry it (`tagged`, docs/specs/13-tags.md), A to Z; then
+    the tags in use that are not in it (colour `gray`, `defined` false)."""
+    from cosmos.tags import counts as tag_counts  # cosmos.tags reads TAG_PATTERN from here
+
     used = _tag_counts(
         db,
         select(Highlight.id)
@@ -528,6 +531,7 @@ def project_tags(db: Session, project: Project) -> list[dict[str, Any]]:
             Run.deleted_at.is_(None),
         ),
     )
+    tagged = tag_counts(db, project.id)
     rows = db.scalars(select(ProjectTag).where(ProjectTag.project_id == project.id).order_by(ProjectTag.tag))
     items = [
         {
@@ -535,13 +539,21 @@ def project_tags(db: Session, project: Project) -> list[dict[str, Any]]:
             "color": t.color,
             "description": t.description,
             "count": used.pop(t.tag, 0),
+            "tagged": tagged.pop(t.tag, 0),
             "defined": True,
         }
         for t in rows
     ]
     items += [
-        {"tag": name, "color": "gray", "description": "", "count": n, "defined": False}
-        for name, n in sorted(used.items())
+        {
+            "tag": name,
+            "color": "gray",
+            "description": "",
+            "count": used.get(name, 0),
+            "tagged": tagged.get(name, 0),
+            "defined": False,
+        }
+        for name in sorted(set(used) | set(tagged))
     ]
     return items
 

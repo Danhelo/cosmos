@@ -48,8 +48,10 @@ them.
 - A target is resolved inside the run by variant and epoch (or scenario, condition and epoch), then branch and
   seq. One that cannot be resolved is reported back with its reason, and the rest are kept.
 - `id` is the record's own id. A repeat import of the same `(run, id)` updates nothing and creates nothing.
-- The author: `l2` maps to the agent the importing token belongs to (an agent token, spec 05); a GitHub login
-  maps to that member, else the record is kept as by the importer with the original author named in the text.
+- The author (decided by Daniel, 2026-11-07): `l2` maps to the agent the importing token belongs to (an agent
+  token, spec 05). A GitHub login maps to a member only when it is the importer's own login. Any other login
+  (a member or not) is kept as the importer's comment or tag, with the original author named in the text.
+  Nobody can post in another member's name through an import.
 - Comment bodies are secret-scanned like every comment. Text is rendered as text.
 - L2 writes `annotations.jsonl` in this shape and `experiments.l2.share` posts it after the upload (open
   question 1).
@@ -60,7 +62,9 @@ them.
 
 `tags(id, project_id → projects on delete cascade, run_id → runs on delete cascade, target_type, target_id,
 tag, author_id → users on delete set null, author_agent_id → agents on delete set null, via, created_at)`,
-unique `(target_type, target_id, tag, author_id, author_agent_id)` (nulls not distinct), index `(project_id,
+unique per person `(target_type, target_id, tag, author_id) WHERE author_id IS NOT NULL` and per agent
+`(target_type, target_id, tag, author_agent_id) WHERE author_agent_id IS NOT NULL` (a deleted author's tags
+never block another deletion), index `(project_id,
 tag)`. `target_type` reuses `comment_target` without `range`; `target_id` follows comments' encoding.
 `annotation_imports(run_id, external_id, comment_id?, tag_id?, created_at)`, primary key `(run_id,
 external_id)`.
@@ -92,8 +96,9 @@ Tag chips and the picker as above; `tag:` in the filter bars; counts on the voca
   outsiders 404.
 - `tag:` filters runs, samples and search, including "carries it inside".
 - Annotations: a fixture `annotations.jsonl` (comments and tags on all four target types, one unresolvable
-  target) imports with the right authors; a second import reports everything unchanged; secret-scan hits are
-  refused like any comment.
+  target) imports with the right authors (the importer's own login maps, another member's does not and is
+  named in the text, `l2` is the agent); two identical imports at once both succeed; a second import reports
+  everything unchanged; secret-scan hits are refused like any comment.
 - `smoke_stack.py` checks the endpoints; `browser_check.cjs` adds a tag in the transcript and filters by it,
   at both widths.
 

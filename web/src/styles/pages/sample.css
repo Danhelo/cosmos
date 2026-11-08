@@ -973,4 +973,9 @@ span.outcome-answer-text {
     column-count: 1;
   }
 }
+
+/* the sample's own tags, under its header */
+.sample-tags {
+  margin: 0 0 var(--s-8);
+}
 }

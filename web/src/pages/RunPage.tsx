@@ -8,6 +8,8 @@ import { HealthBadge, HealthIcon } from "../components/Health";
 import { ReproduceDialog } from "../components/Reproduce";
 import { ScopedLink } from "../components/ScopedLink";
 import { ShareButton } from "../components/ShareButton";
+import { useProjectTags } from "../components/Highlights";
+import { TargetTags, useTags } from "../components/Tags";
 import { runShortcuts, useShortcuts } from "../components/Shortcuts";
 import { Async, Empty, ErrorBox } from "../components/States";
 import { Badge, Button, Callout, Dialog, DisclosureIcon, FilterChip, Icon, IconToggle, Menu, OverflowMenu, PageHeader, Popover, Segmented, Select, Tabs, tabId, useToast, type Crumb, type MenuEntry, type TabItem } from "../components/ui";
@@ -21,6 +23,7 @@ import { flagInfo, LEVELS, queueHref, worstLevel } from "../lib/health";
 import { compareHref } from "../lib/links";
 import { canPin, projectName, projectPath } from "../lib/projects";
 import { provenance } from "../lib/provenance";
+import { carriesLabel } from "../lib/tags";
 import { breakable } from "../lib/wrap";
 import { AuditTable } from "./InterventionsPage";
 import { ItemNotFound } from "./NotFound";
@@ -42,7 +45,7 @@ const CHIP_LEVELS: readonly HealthLevel[] = ["dirty", "notice", "clean"];
  * and edge (an error or a limit has its edge without health too); by score, a bare check or cross and a bar
  * under the chip (or the graded value), so a fail never looks like a dirty sample; by ops, the edge of its
  * rejected or applied ops. */
-function SampleChip({ s, generic, epochs, names, pick, queue, colour, scored: byValue }: { s: SampleSummary; generic: boolean; epochs: boolean; names: string[]; pick?: Pick; queue: HealthLevel | null; colour: GridColour | null; scored?: AgentScore | null }) {
+function SampleChip({ s, generic, epochs, names, pick, queue, colour, scored: byValue, tag }: { s: SampleSummary; generic: boolean; epochs: boolean; names: string[]; pick?: Pick; queue: HealthLevel | null; colour: GridColour | null; scored?: AgentScore | null; tag: string | null }) {
   const level = s.health?.level;
   const flags = Object.keys(s.health?.flags ?? {}).map((name) => flagInfo(name).label);
   const health = level ? `\nhealth: ${level}${flags.length ? ` (${flags.join(", ")})` : ""}` : "";
@@ -54,7 +57,13 @@ function SampleChip({ s, generic, epochs, names, pick, queue, colour, scored: by
     : s.score
       ? `\nscore: ${s.score.name} = ${String(s.score.value)}${s.score.passed === null ? "" : s.score.passed ? " (pass)" : " (fail)"}`
       : "";
-  const title = `${s.scenario} / ${s.condition}: ${s.sample_id} epoch ${s.epoch}${s.error ? `: ${s.error}` : ""}${s.limit_hit ? ` (stopped: ${limitLabel(s.limit_hit)})` : ""}${health}${scored}`;
+  const own = s.tags ?? [];
+  // filtering by a tag, the chip names it and says where the sample carries it; otherwise its own first tag
+  const shownTag = tag ?? own[0] ?? null;
+  const inside = tag !== null && carriesLabel(own, tag) === "inside";
+  const tagged = own.length ? `\ntags: ${own.join(", ")}` : "";
+  const carried = tag ? `\n${tag}: ${inside ? "on a branch or message inside" : "on the sample"}` : "";
+  const title = `${s.scenario} / ${s.condition}: ${s.sample_id} epoch ${s.epoch}${s.error ? `: ${s.error}` : ""}${s.limit_hit ? ` (stopped: ${limitLabel(s.limit_hit)})` : ""}${health}${scored}${tagged}${carried}`;
   const byHealth = colour === "health" && level && level !== "clean";
   const mark = colour === "score" ? (byValue ? valueMark(value) : scoreMark(s.score)) : null;
   const ops = colour === "ops" ? opsTone(s.interventions) : null;
@@ -119,6 +128,15 @@ function SampleChip({ s, generic, epochs, names, pick, queue, colour, scored: by
           <Counts {...s.interventions} />
         </>
       )}
+      {shownTag ? (
+        <>
+          {sep}
+          <span className="chip-tag">
+            #{truncate(shownTag, 16)}
+            {inside ? <span className="chip-tag-where"> inside</span> : !tag && own.length > 1 ? ` +${own.length - 1}` : null}
+          </span>
+        </>
+      ) : null}
     </>
   );
   if (pick) {
@@ -154,7 +172,7 @@ interface Pick {
   toggle: (id: number) => void;
 }
 
-function SampleGrid({ samples, layout, grid, choice, level, narrowed, pick, colour, scored }: { samples: SampleSummary[]; layout?: RunLayout; grid?: GridSettings | null; choice: GridChoice; level: HealthLevel | null; narrowed: boolean; pick?: Pick; colour: GridColour | null; scored: AgentScore | null }) {
+function SampleGrid({ samples, layout, grid, choice, level, narrowed, pick, colour, scored, tag }: { samples: SampleSummary[]; layout?: RunLayout; grid?: GridSettings | null; choice: GridChoice; level: HealthLevel | null; narrowed: boolean; pick?: Pick; colour: GridColour | null; scored: AgentScore | null; tag: string | null }) {
   if (!samples.length) return <Empty title="This run has no samples." />;
   const { axes, rows, cols, cell } = sampleGrid(samples, layout, grid, choice);
   const generic = layout === "inspect" || layout === "single";
@@ -191,7 +209,7 @@ function SampleGrid({ samples, layout, grid, choice, level, narrowed, pick, colo
                     <div className="sample-chips">
                       {worst === "dirty" ? <span className="sr-only">This cell has a dirty sample.</span> : null}
                       {shown.map((s) => (
-                        <SampleChip key={s.id} s={s} generic={generic} epochs={epochs} names={axes.custom ? chipNames(s, axes, choice.factors) : []} pick={pick} queue={level ?? (narrowed && s.health && s.health.level !== "clean" ? s.health.level : null)} colour={colour} scored={scored} />
+                        <SampleChip key={s.id} s={s} generic={generic} epochs={epochs} names={axes.custom ? chipNames(s, axes, choice.factors) : []} pick={pick} queue={level ?? (narrowed && s.health && s.health.level !== "clean" ? s.health.level : null)} colour={colour} scored={scored} tag={tag} />
                       ))}
                       {!shown.length ? <span className="muted">–</span> : null}
                     </div>
@@ -437,6 +455,42 @@ function HealthChips({ value, counts, onChange }: { value: HealthLevel | null; c
   );
 }
 
+/** The run's own tags under its header, with "Tag" to add one. */
+function RunTags({ run }: { run: RunDetail }) {
+  const tags = useTags({ target_type: "run", target_id: run.slug });
+  const vocabulary = useProjectTags(run.project);
+  return (
+    <div className="run-tags">
+      <TargetTags project={run.project} targetType="run" targetId={run.slug} tags={tags.data ?? []} vocabulary={vocabulary.data} label="this run" />
+    </div>
+  );
+}
+
+/** The grid's tag filter: the project's tags (its vocabulary, then the others in use); the chip shows the one picked. */
+function TagFilter({ project, value, count, onChange }: { project: string; value: string | null; count?: number; onChange: (tag: string | null) => void }) {
+  const vocabulary = useProjectTags(project);
+  const used = (vocabulary.data ?? []).filter((t) => t.tagged || t.defined);
+  if (value) {
+    return (
+      <FilterChip active onRemove={() => onChange(null)} removeLabel={`Stop filtering by the tag ${value}`} count={count} className="grid-tag-chip" title="Samples that carry this tag, or hold a branch or message that does">
+        <span className="mono">tag:{value}</span>
+      </FilterChip>
+    );
+  }
+  if (!used.length) return null;
+  return (
+    <Select aria-label="Filter samples by tag" value="" onChange={(e) => onChange(e.target.value || null)} className="grid-tag-select">
+      <option value="">Any tag</option>
+      {used.map((t) => (
+        <option key={t.tag} value={t.tag}>
+          {t.tag}
+          {t.tagged ? ` (${t.tagged})` : ""}
+        </option>
+      ))}
+    </Select>
+  );
+}
+
 /** The manifest the upload carried, as JSON (from the header's "⋯"). It closes before it unmounts, so focus goes
  * back to the "⋯" button. */
 function ManifestDialog({ manifest, onClose }: { manifest: Record<string, unknown>; onClose: () => void }) {
@@ -557,7 +611,11 @@ function RunBody({ run, reload }: { run: RunDetail; reload: () => void }) {
   // a Results cell's samples (`?ids=`), when they are not one scenario and condition
   const ids = readIds(params.get("ids"));
   const narrowed = scenario || condition || ids;
-  const samples = narrowed ? run.samples.filter((s) => (!scenario || s.scenario === scenario) && (!condition || s.condition === condition) && (!ids || ids.includes(s.id))) : run.samples;
+  // `?tag=`: the samples that carry it, on themselves or on a branch or message inside (the API says which)
+  const tag = share ? null : params.get("tag");
+  const tagged = useAsync(() => (tag ? api.runSamples(run.slug, { tag }).then((p) => new Set(p.items.map((s) => s.id))) : Promise.resolve(null)), [run.slug, tag]);
+  const inCell = narrowed ? run.samples.filter((s) => (!scenario || s.scenario === scenario) && (!condition || s.condition === condition) && (!ids || ids.includes(s.id))) : run.samples;
+  const samples = tag && tagged.data ? inCell.filter((s) => tagged.data!.has(s.id)) : inCell;
   const widen = () =>
     setParams(
       (prev) => {
@@ -657,6 +715,7 @@ function RunBody({ run, reload }: { run: RunDetail; reload: () => void }) {
         overflow={overflow.some((item) => item !== "separator") ? <OverflowMenu items={overflow} label="More run actions" /> : undefined}
         meta={runMeta(run, runs)}
       />
+      {share ? null : <RunTags run={run} />}
       {reproducing ? <ReproduceDialog run={run.slug} onClose={() => setReproducing(false)} /> : null}
       {manifest && run.manifest ? <ManifestDialog manifest={run.manifest} onClose={() => setManifest(false)} /> : null}
       {run.status === "failed" ? <ErrorBox title="This run could not be parsed" mono error={new Error(parseError(run.error))} /> : null}
@@ -694,6 +753,7 @@ function RunBody({ run, reload }: { run: RunDetail; reload: () => void }) {
                           </FilterChip>
                         ) : null}
                         {run.health ? <HealthChips value={level} counts={levelCounts} onChange={setLevel} /> : null}
+                        {share ? null : <TagFilter project={run.project} value={tag} count={tag && tagged.data ? samples.length : undefined} onChange={(next) => setParam("tag", next)} />}
                         <span className="grid-legend small muted">
                           {colour === "score" && measure ? (
                             values.error ? (
@@ -777,7 +837,16 @@ function RunBody({ run, reload }: { run: RunDetail; reload: () => void }) {
                   project.loading && !project.data ? (
                     <p className="muted small tab-empty">Loading the grid…</p>
                   ) : (
-                    narrowed && !samples.length ? (
+                    tag && tagged.error ? (
+                      <ErrorBox error={tagged.error} />
+                    ) : tag && tagged.data && !samples.length ? (
+                      <p className="muted small tab-empty">
+                        No sample carries the tag <span className="mono">{tag}</span>.{" "}
+                        <button type="button" className="link-button" onClick={() => setParam("tag", null)}>
+                          Show every sample
+                        </button>
+                      </p>
+                    ) : narrowed && !samples.length ? (
                       <p className="muted small tab-empty">
                         No samples in <span className="mono">{narrowLabel}</span>.{" "}
                         <button type="button" className="link-button" onClick={widen}>
@@ -785,7 +854,7 @@ function RunBody({ run, reload }: { run: RunDetail; reload: () => void }) {
                         </button>
                       </p>
                     ) : (
-                      <SampleGrid samples={samples} layout={run.layout} grid={grid} choice={choice} level={level} narrowed={Boolean(narrowed)} pick={pick} colour={colour} scored={scored} />
+                      <SampleGrid samples={samples} layout={run.layout} grid={grid} choice={choice} level={level} narrowed={Boolean(narrowed)} pick={pick} colour={colour} scored={scored} tag={tag && tagged.data ? tag : null} />
                     )
                   )
                 ) : (

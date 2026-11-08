@@ -7,6 +7,8 @@ import { HealthBadge } from "../components/Health";
 import { ReproduceDialog } from "../components/Reproduce";
 import { ScopedLink, useAppHref, useInScope } from "../components/ScopedLink";
 import { ShareButton } from "../components/ShareButton";
+import { useProjectTags } from "../components/Highlights";
+import { TargetTags, useTags } from "../components/Tags";
 import { runShortcuts, useShortcuts } from "../components/Shortcuts";
 import { Async, Loading } from "../components/States";
 import { Badge, buttonClass, Callout, Icon, OverflowMenu, PageHeader, Tabs, tabId, useToast, type Crumb, type MenuEntry } from "../components/ui";
@@ -383,6 +385,7 @@ function SampleHeader({ sample, run, order }: { sample: SampleDetail; run: RunDe
           ))}
         </div>
       ) : null}
+      {!share && sample.project ? <SampleOwnTags sample={sample} project={sample.project} /> : null}
       <OutcomeStrip sample={sample} />
       {reproducing ? <ReproduceDialog sample={sample.id} onClose={() => setReproducing(false)} /> : null}
     </>
@@ -408,6 +411,17 @@ function SampleTabs({ tab, sample, oneBranch }: { tab: Tab; sample: SampleDetail
   // one view (a plain Inspect sample, a branch link): no row of one tab that switches nothing
   if (items.length < 2) return null;
   return <Tabs items={items} value={tab} onChange={select} label="Sample views" panelId={PANELS} className="sample-tabs" />;
+}
+
+/** The sample's own tags under its header, with "Tag" to add one. */
+function SampleOwnTags({ sample, project }: { sample: SampleDetail; project: string }) {
+  const tags = useTags({ target_type: "sample", target_id: String(sample.id) });
+  const vocabulary = useProjectTags(project);
+  return (
+    <div className="sample-tags">
+      <TargetTags project={project} targetType="sample" targetId={String(sample.id)} tags={tags.data ?? []} vocabulary={vocabulary.data} label="this sample" />
+    </div>
+  );
 }
 
 export function SamplePage() {

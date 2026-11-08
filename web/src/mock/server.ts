@@ -48,6 +48,7 @@ import { autoBaseline, checkRules, compare, gradedScorers, primaryScore, runHeal
 import { inspectSampleById, inspectSummaries, storeValue } from "./inspect";
 import { claimAccuracy, reviewClaim, setReviewBlind, studies, studyClaims, studyDetail, studyRuns } from "./studies";
 import * as rx from "./researcher";
+import * as tg from "./tags";
 
 /** The highlights export as a file, made in the browser (mock mode has no server to download from). */
 export const mockExport = rx.exportHighlights;
@@ -150,14 +151,15 @@ function healthDetail(slug: string): RunDetail | undefined {
   const score = (id: number) => sampleScore(id, graded);
   return {
     ...detail,
-    samples: detail.samples.map((s, i) => ({ ...s, health: { level: healths[i]!.level, flags: healths[i]!.flags }, score: score(s.id) })),
+    tags: tg.namesOn("run", detail.slug),
+    samples: detail.samples.map((s, i) => ({ ...s, health: { level: healths[i]!.level, flags: healths[i]!.flags }, score: score(s.id), tags: tg.namesOn("sample", String(s.id)) })),
     health: runHealth(healths, detail.warnings?.length ?? 0, rulesOf(detail.project)),
   };
 }
 
 function withHealth(run: RunSummary): RunSummary {
   const health = run.status === "ready" ? healthDetail(run.slug)?.health : null;
-  return { ...run, health: health ? { level: health.level, samples: health.samples } : null };
+  return { ...run, health: health ? { level: health.level, samples: health.samples } : null, tags: tg.namesOn("run", run.slug) };
 }
 
 /** The samples as the comparison reads them; the baseline run's l1 spread scores are lower than the head's. */
@@ -210,6 +212,7 @@ function filterRuns(query: URLSearchParams): RunSummary[] {
       matches(r.status, query.get("status")) &&
       (query.get("has_rejected") !== "true" || r.interventions.rejected > 0) &&
       (query.get("pinned") !== "true" || r.pinned) &&
+      (!query.get("tag") || tg.runCarries(r.slug, query.get("tag")!)) &&
       (!query.get("health") || withHealth(r).health?.level === query.get("health")) &&
       (!query.get("adapter") || Boolean(r.adapters?.[query.get("adapter")!])) &&
       (!task || runFacets(r.slug).some((f) => f.task === task)) &&
@@ -367,6 +370,7 @@ function search(query: URLSearchParams) {
         if (author && !authorMatches(message.author, author)) continue;
         if (agent && message.agent !== agent && message.sender !== agent) continue;
         if (kind && message.kind !== kind) continue;
+        if (query.get("tag") && !tg.messageCarries(s.run_slug ?? "", s.id, branch.summary.key, message.seq, query.get("tag")!)) continue;
         if (words.every((w) => text.includes(w))) {
           const headline = message.content.replace(new RegExp(`(${words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})`, "gi"), "\u0001$1\u0002");
           hits.push({ message, project: run?.project ?? "ma-auto-evals", run_slug: s.run_slug ?? "k7q2m4xa", run_name: run?.name ?? null, sample_id: s.id, scenario: s.scenario, condition: s.condition, epoch: s.epoch, branch_key: branch.summary.key, headline });
@@ -1163,7 +1167,8 @@ const routes: [string, RegExp, Handler][] = [
     /^\/api\/runs\/([^/]+)\/samples$/,
     (m, q) => {
       const run = healthDetail(m[1]!) ?? notFound("run");
-      const samples = run.samples.filter((s) => matches(s.health?.level, q.get("health")) && matches(s.scenario, q.get("scenario")) && matches(s.condition, q.get("condition")));
+      const tag = q.get("tag");
+      const samples = run.samples.filter((s) => matches(s.health?.level, q.get("health")) && matches(s.scenario, q.get("scenario")) && matches(s.condition, q.get("condition")) && (!tag || tg.sampleCarries(s.id, tag)));
       return page(samples.map((s) => l2.withAgentValues(s, q.get("values"))), q, 500);
     },
   ],
@@ -1325,6 +1330,9 @@ const routes: [string, RegExp, Handler][] = [
   ["DELETE", /^\/api\/highlights\/(\d+)$/, (m) => rx.deleteHighlight(m[1]!)],
   ["POST", /^\/api\/highlights\/(\d+)\/confirm$/, (m) => rx.confirmHighlight(m[1]!)],
   ["GET", /^\/api\/projects\/([^/]+)\/tags$/, (m) => rx.projectTags(project(m[1]!).slug)],
+  ["GET", /^\/api\/tags$/, (_, q) => tg.list(q)],
+  ["POST", /^\/api\/tags$/, (_, _q, body) => tg.add(body as Parameters<typeof tg.add>[0])],
+  ["DELETE", /^\/api\/tags\/(\d+)$/, (m) => tg.remove(m[1]!)],
   ["PUT", /^\/api\/projects\/([^/]+)\/tags$/, (m, _q, body) => rx.putProjectTags(project(m[1]!).slug, body as Parameters<typeof rx.putProjectTags>[1])],
   ["GET", /^\/api\/notifications$/, (_, q) => rx.listNotifications(q)],
   ["POST", /^\/api\/notifications\/read$/, (_, _q, body) => rx.markRead(body as { ids?: number[]; all?: boolean })],

@@ -708,4 +708,22 @@
     animation: none;
   }
 }
+
+/* "Tag" beside the comment marker: an icon like its neighbours (its name stays for screen readers); the
+   message's tags in a row of their own under the header */
+.msg-actions .tag-add > summary {
+  border-color: transparent;
+  border-radius: var(--r-6);
+  background: none;
+}
+.msg-actions .tag-add-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.msg-tag-row {
+  margin-top: var(--s-4);
+}
 }

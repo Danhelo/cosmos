@@ -34,7 +34,7 @@ src/cosmos/
     routers: auth.py, runs.py, samples.py, interventions.py, comments.py, uploads.py, tokens.py, admin.py, search.py;
              v2: projects.py, github.py, oauth.py, connect.py, setup.py, feedback.py, share_links.py, shared.py,
              compare.py, previews.py, reproduce.py, highlights.py, notifications.py, saved_searches.py,
-             agents.py, results.py, studies.py
+             agents.py, results.py, studies.py, tags.py
     deps.py, shapes.py    # shared dependencies (caller, db, settings) and response shapes
   cli.py                  # Typer app `cosmos`: upload, import-drive, login, doctor, agent run (v2);
                           # server commands: serve, worker, migrate, reindex, health, rescan, create-admin,
@@ -3881,3 +3881,115 @@ and the reviewer accuracy panel.
 Migration `0020_claims`. Then `cosmos reindex` the runs of existing studies (their audit runs, for claims and
 L2's call trace; their experiment runs, so posts get their `sequence` and post citations resolve). No new
 variable.
+
+## v2: Tags
+
+[`docs/specs/13-tags.md`](specs/13-tags.md). Researchers and agents put short tags on runs, samples, branches
+and messages and find them again by tag; L2's `annotations.jsonl` is imported with L2 as its author. Tags help
+find things; nothing in specs 11 or 12 counts them.
+
+### Database (`0021_tags`)
+
+- `tags(id, project_id → projects on delete cascade, run_id → runs on delete cascade, target_type
+  comment_target, target_id, tag, author_id → users on delete set null, author_agent_id → agents on delete set
+  null, via null, created_at)`, unique indexes `uq_tags_person (target_type, target_id, tag, author_id) WHERE
+  author_id IS NOT NULL` and `uq_tags_agent (target_type, target_id, tag, author_agent_id) WHERE
+  author_agent_id IS NOT NULL` (a tag whose author was deleted is never in the way, so deleting a user or an
+  agent cannot fail), indexes `(project_id, tag)` and `(run_id)`, checks `target_type::text <> 'range'` and at most one
+  of the two authors. `target_id` follows comments' encoding (a run slug, `<sample id>`, `<sample id>:<branch
+  key>`, `<sample id>:<branch key>:<seq>`). The vocabulary stays `project_tags`, shared with highlights.
+- `annotation_imports(run_id → runs on delete cascade, external_id, comment_id → comments null, tag_id → tags
+  null, created_at)`, primary key `(run_id, external_id)`.
+- It revises `0020_claims`. Nothing is parsed differently: no reindex.
+
+### Rules
+
+- A tag is `cosmos.highlights.TAG_PATTERN` (lower case, a letter or digit first, then `a-z0-9._:-`, at most 40
+  characters; a leading `#` and upper case are normalised). The same tag sits on a target once per author.
+- Any member (viewer and up) tags and removes their own tags; an agent's tags are the agent's, and its owner
+  or a project admin removes them; project admins remove any. Others get 403, outsiders 404 (as for comments).
+- `tag=` filters: a run matches when it, or a sample, branch or message in it, carries the tag; a sample when
+  it, one of its branches or one of their messages does; a search hit when its message, branch, sample or run
+  does. The run's own tag is not "inside" its samples. A `tag=` that is not a tag is 422.
+- Share links show tags (`RunSummary.tags`, `SampleSummary.tags`) only when they include comments, and never
+  on a branch link; the shared pages have no tag chips or picker.
+
+### API
+
+| Method + path | Who | Response |
+| --- | --- | --- |
+| GET `/api/tags?target_type=&target_id=`, `?run=<slug>` or `?sample=<id>` | members | `{items: [Tag]}`, oldest first: one target's, a run's (every target in it) or a sample's (the sample, its branches and their messages); 400 without one of them |
+| POST `/api/tags` `{target_type: run\|sample\|branch\|message, target_id, tag}` | members | 201 `Tag`; the same tag by the same author again returns the one already there; a range is 422 |
+| DELETE `/api/tags/{id}` | its author, its agent's owner, a project admin | 204 |
+| POST `/api/runs/{slug}/annotations` `{records: [Record]}` (≤5000) | an uploader of the run's project (session or full token), or an agent token (`cosa_`) of its project | `{created, unchanged, problems: [{id, reason}]}` |
+
+- `Tag {id, tag, color, target_type, target_id, author: {login, avatar_url} | null, agent: <comment agent
+  author> | null, via, created_at, url}`: `color` from the vocabulary (gray outside it), `url` the target's page.
+- `tag=` on `GET /api/runs`, `GET /api/runs/{slug}/samples` and `GET /api/search` (≤41 characters).
+- `RunSummary.tags` and `SampleSummary.tags` (also in `RunDetail.samples` and `SampleDetail`): the tags on the run
+  or sample itself, each once, A to Z.
+- `ProjectTag.tagged`: how many tags (target × author) in the project's live runs carry the tag; the tags in use
+  outside the vocabulary are listed after it (`defined: false`), whether on highlights or on targets.
+
+### Annotations import
+
+The record shape is cosmos's proposal, written once in `cosmos.annotations.Record` (still to agree with L2's
+side, spec 13 open question 1):
+
+```json
+{"id": "a-17", "kind": "comment" | "tag", "target": {"type": "run" | "sample" | "branch" | "message",
+ "variant": "m1-soft-B1", "epoch": 2, "branch": "branch-0", "seq": 14}, "body": "...", "tags": ["off-dose"],
+ "author": "l2" | "<github login>", "at": "2026-11-05T12:00:00Z"}
+```
+
+- A sample is found by `variant` (the results row's `variant_id`, the `l2.variant_id` facet, or the scenario's
+  `<base>--<variant>`) or by `scenario` and `condition`, and by `epoch`; then the branch by key and the message
+  by `seq` (checked unless the sample is compacted). Not found, or several samples: a problem naming why.
+- Each record is checked on its own: a malformed one, an unknown target, a tag that is not one, a tag record
+  without tags or a comment whose body holds a secret (the pattern named, never the match) is a problem; the
+  rest are stored. A record whose `(run, id)` was imported before is `unchanged`, whatever it says now (also
+  when two imports of it run at once: the one whose insert conflicts counts it unchanged); a
+  problem record is not remembered, so a fixed one imports later.
+- Authors: `l2` is the importing agent token's agent; a GitHub login is that member only when it is the
+  importer's own (a person's import; an agent token has no login of its own). Any other login (a member or
+  not), and `l2` from a person's import, is kept as the importer's (the agent, for an agent token), with the
+  original author named: a comment's text ends with `— <author>`, a tag's `via` is `annotations from <author>`.
+  Nobody can post in another member's name through an import.
+  Otherwise `via` is `annotations`. Times are the record's `at` (now without one).
+- An imported comment keeps `mentions: []`: it wakes no agent and notifies nobody.
+
+### MCP
+
+| Tool | Arguments | Returns |
+| --- | --- | --- |
+| `tag` | `target {type, id}, tags[1..12]` | `items: [Tag]`; needs `cosmos:comment`; `readOnlyHint: false, destructiveHint: false, idempotentHint: true`; an agent's tags are its own, a person's name the app (`via`, `MCP` for an API token); 300 an hour per connection or agent |
+| `untag` | `target {type, id}, tag` | `{removed, url}`: the caller's own tag (an agent: its own); needs `cosmos:comment`; `destructiveHint: true, idempotentHint: true` |
+| `list_tags` | `target? \| run?, project?, limit≤200, cursor?` | `Tag` items of one target or a run; without either, the projects' tags (`{project, tag, color, description, tagged, highlights, url}`, `url` the runs list filtered by the tag) |
+
+`list_runs`, `list_samples` and `search` take `tag`; `RunSummary` and `SampleSummary` items carry `tags`. Hosted
+agents get `list_tags` with the other read tools.
+
+### Frontend
+
+- Tag chips (one per tag, the title naming everyone who put it there; × on the ones the user may remove) and
+  "Tag" (the highlights' tag picker in a popover; Enter adds) under the run's header, under the sample's header,
+  under each branch's name in the Branches tab, and on transcript messages: "Tag" beside the comment marker
+  (an icon like its neighbours) and the message's chips in a row under its header. On touch screens "Tag" and a
+  chip's × are 32px. A sample chip on the run's grid shows its first tag (`+n` for more).
+- Runs list: `tag:<name>` typed in the query box (kept in `?q=` as typed) is sent as `tag=` with the rest as
+  `q`, and wins over `?tag=`, which "Tag" in More filters sets from the project's tags and their counts; the
+  active chip reads `tag:<name>`; each row shows the
+  run's own tags, and `<tag> inside` when it matches through something inside it.
+- Samples grid: `?tag=` narrows the grid to the samples that carry the tag (through `GET
+  /api/runs/{slug}/samples?tag=`), with a removable `tag:<name>` chip and the sample count, and an "Any tag"
+  picker when none is set; a chip whose sample carries it on a branch or message says `inside`.
+- Search: `tag:<name>` in the query is sent as `tag=` (the chip `tag:<name>` removes it). Saved searches keep
+  the text as typed and do not apply it when they run on new runs.
+- `/p/:project/settings/tags` (now titled **Tags**): the vocabulary as before, "Also in use" counting both
+  highlights and tags, and **Tagged**: each tag's `tagged` count, linked to the runs list filtered by it.
+- The browser check tags a transcript message, filters the runs list (typing `tag:`) and the grid by it and
+  removes it, in all four configurations; the contrast check covers the chips at 1280 and 390 px.
+
+### Deploy
+
+Migration `0021_tags` (revises `0020_claims`). No new variables, no reindex.

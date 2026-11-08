@@ -54,6 +54,7 @@ ROUTERS = (
     "setup",
     "github",
     "highlights",
+    "tags",
     "notifications",
     "saved_searches",
     "agents",

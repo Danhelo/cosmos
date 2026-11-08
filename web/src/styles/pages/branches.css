@@ -227,4 +227,10 @@
     min-height: var(--h-touch-sm);
   }
 }
+
+/* a branch's tags under its name in the table */
+.branch-tags {
+  display: flex;
+  margin-top: var(--s-4);
+}
 }
