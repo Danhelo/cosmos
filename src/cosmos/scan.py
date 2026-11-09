@@ -45,7 +45,9 @@ SECRET_PATTERNS: dict[str, bytes] = {
     "ghp_": rb"ghp_",
     "github_pat_": rb"github_pat_",
     "gho_/ghs_/ghu_/ghr_": rb"gh[osur]_[A-Za-z0-9]{30,}",
-    "hf_": starts_word(b"hf_") + rb"[A-Za-z0-9]{30,}",
+    # A Hugging Face token ends where its word ends: base64url blobs (OpenAI's encrypted reasoning, which
+    # Inspect logs keep as a reasoning signature) hold `-hf_` or `_hf_` and a long alphanumeric run often enough.
+    "hf_": starts_word(b"hf_") + rb"[A-Za-z0-9]{30,}(?![A-Za-z0-9_-])",
     "AIza…": rb"AIza[0-9A-Za-z_-]{35}",
     "css_": starts_word(b"css_") + rb"[a-z0-9]{8}_[a-z0-9]{32}",
     "PRIVATE KEY": rb"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----",

@@ -24,6 +24,8 @@ KEY = "0123456789abcdefABCDEF0123456789"
         (f"ghp_{KEY}", "ghp_"),
         (f"gho_{KEY}", "gho_/ghs_/ghu_/ghr_"),
         (f"token hf_{KEY}", "hf_"),
+        (f'"HF_TOKEN": "hf_{KEY}"', "hf_"),
+        (f"hf_{KEY}.", "hf_"),
         ("-----BEGIN OPENSSH PRIVATE KEY-----", "PRIVATE KEY"),
         ("Authorization: Bearer coa_" + "k3" * 20, "coa_"),
         ('{"refresh_token": "cor_' + "9z" * 20 + '"}', "cor_"),
@@ -82,6 +84,8 @@ def test_finds_secrets_in_json(secret: str, label: str, before: str, ascii_only:
         f"ask-or-v1-{KEY}",
         f"brush_{KEY}",
         f"tchf_{KEY}",
+        f"gAAAAB-hf_{KEY}{KEY}-Zx_9",  # 'hf_' inside a base64url blob (encrypted reasoning)
+        f"_hf_{KEY}_x",
         "access_abcd1234_0123456789abcdefghijklmnopqrstuv",  # 'css_' inside a word
         "the risk-averse reviewer",
         "tacoa_" + "k3" * 20,  # 'coa_' inside a word

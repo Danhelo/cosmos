@@ -352,7 +352,8 @@ Additions:
   by `COSMOS_MAX_LOG_MB`), on the CLI and on every received blob; the manifest JSON is scanned too. The
   patterns `scan.py` checks "not inside a word" (`sk-…`, `sk-or-v1-`, `sk-ant-`, `hf_`, `css_`, `coa_`, `cor_`,
   `cos_`) also match after an escape that ends in a letter or digit (`\n`, `\t`, `\r`, `\b`, `\f`, `\uXXXX`,
-  `%XX`): every log is JSON, so a key at the start of a line follows `\n`. cosmos's own API tokens
+  `%XX`): every log is JSON, so a key at the start of a line follows `\n`. `hf_` must also end its word (no
+  letter, digit, `_` or `-` after it), so a base64url blob such as OpenAI's encrypted reasoning does not match. cosmos's own API tokens
   (`cos_<prefix8>_<secret32>`) and CI upload tokens (`cos_up_<payload>.<mac>`) are secrets too (`cos_`).
   Comments are scanned too: `POST` and `PATCH /api/comments` refuse a body holding a secret with 422 "body:
   contains a secret matching pattern X; ..." (naming the pattern, never the text), as feedback, highlights and
