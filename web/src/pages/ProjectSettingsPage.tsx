@@ -331,7 +331,7 @@ function ReposTab({ project, admin, onChanged }: { project: ProjectDetail; admin
           ))}
         </ul>
       ) : (
-        <EmptyState icon="link" title="No linked repositories.">
+        <EmptyState drawing="first" title="No linked repositories">
           Without one, only invited members and site admins can open this project.
         </EmptyState>
       )}
@@ -530,7 +530,7 @@ function MembersTab({ project, admin }: { project: ProjectDetail; admin: boolean
                   </table>
                 </div>
               ) : (
-                <EmptyState icon="user" title="No members yet." />
+                <EmptyState drawing="first" title="No members yet" />
               )}
               <p className="small muted">
                 Site admins can open every project; they are listed only when they are members too. People who join through a linked repository can be given another role, but not
@@ -688,7 +688,7 @@ function TagsTab({ project, editor, onDiscard }: { project: ProjectDetail; edito
               ))}
             </ul>
           ) : (
-            <EmptyState icon="highlighter" title="No tags yet.">
+            <EmptyState drawing="first" title="No tags yet">
               {editor ? "Add the tags your team uses to sort findings." : null}
             </EmptyState>
           )}

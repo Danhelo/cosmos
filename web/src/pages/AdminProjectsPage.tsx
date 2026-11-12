@@ -299,7 +299,7 @@ export function AdminProjectsPage() {
                   ))}
                 </ul>
               ) : (
-                <EmptyState icon="circle-check" title="No requests waiting.">
+                <EmptyState drawing="clear" title="No requests waiting">
                   {me?.project_creation === "open"
                     ? "Projects are created without review on this server (COSMOS_PROJECT_CREATION=open)."
                     : me?.project_creation === "admin"
@@ -348,7 +348,7 @@ export function AdminProjectsPage() {
                 </table>
               </div>
             ) : (
-              <EmptyState icon="info" title="No projects." />
+              <EmptyState drawing="first" title="No projects yet" />
             );
           }}
         </Async>

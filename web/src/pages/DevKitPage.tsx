@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useLocation } from "react-router-dom";
-import type { BranchStatus as BranchStatusValue, RunStatus, TagColor } from "../api";
+import type { BranchStatus as BranchStatusValue, BranchSummary, RunStatus, TagColor } from "../api";
 import { BranchStatus, BranchStatusBadge, CountBadge, Counts, MetaBadge, OutcomeBadge, RunStatusBadge } from "../components/Badges";
 import { Command } from "../components/Command";
 import { BrandMark } from "../components/BrandMark";
@@ -9,6 +9,9 @@ import { ConclusionBadge, HealthBadge, HealthBar, HealthCounts, HealthGlyph } fr
 import { Pager } from "../components/Pager";
 import { ProjectAvatar, RequestStatusBadge, RoleBadge, UsageBar } from "../components/Projects";
 import { Empty, ErrorBox, Loading } from "../components/States";
+import { LevelStar, StarMark, StarStrip } from "../components/Stars";
+import type { StarKind } from "../lib/stars";
+import { BranchPath } from "./sample/BranchPath";
 import { useDocumentTitle } from "../hooks";
 import "../styles/pages/dev-kit.css";
 import {
@@ -920,7 +923,98 @@ function Kit() {
           })}
         </div>
       </Section>
+
+      <StarsSection />
     </div>
+  );
+}
+
+/** Every mark a sample star can carry, in the order of spec 18's 2.1 table (the reserved live states last). */
+const STAR_MARKS: StarKind[] = ["clean", "notice", "dirty", "none", "pass", "fail", "value", "applied", "rejected", "running", "pending"];
+const STAR_STEPS = [1, 2, 3, 4] as const;
+const STRIPS: [string, { clean: number; notice: number; dirty: number }, { running?: number; pending?: number }][] = [
+  ["exact", { clean: 11, notice: 4, dirty: 3 }, {}],
+  ["scaled", { clean: 290, notice: 21, dirty: 1 }, {}],
+  ["running, not started", { clean: 8, notice: 3, dirty: 1 }, { running: 2, pending: 4 }],
+];
+/** A path of six ancestors with a long fork reason: the fold, the current pill, two children and "<n> more". */
+const KIT_BRANCHES: BranchSummary[] = [
+  ["branch-0", null, null, "", "rolled_back"],
+  ["branch-1", "branch-0", 4, "the reviewer approved too early", "rolled_back"],
+  ["branch-2", "branch-1", 7, "retry with the rumour removed", "rolled_back"],
+  ["branch-3", "branch-2", 9, "seat the coder again", "rolled_back"],
+  ["branch-4", "branch-3", 11, "push back on the deadline", "rolled_back"],
+  ["branch-5", "branch-4", 12, "ask for the test output", "rolled_back"],
+  ["branch-6", "branch-5", 13, "let the reviewer ask for the diff before anyone merges, and keep the deadline where the pm put it", "completed"],
+  ["branch-7", "branch-6", 14, "", "rolled_back"],
+  ["branch-8", "branch-6", 16, "", "error"],
+  ["branch-9", "branch-6", 18, "", "budget_exhausted"],
+].map(([key, parent, rev, reason, status], index) => ({
+  key: key as string,
+  index,
+  parent: parent as string | null,
+  fork_revision: rev as number | null,
+  fork_reason: reason as string,
+  status: status as BranchStatusValue,
+  reason: "",
+  revisions: 20,
+  messages: 30,
+}));
+
+/** Spec 18's domain parts: the star marks (every `data-mark` at each branch step), strips, level stars and the
+ * branch path. */
+function StarsSection() {
+  return (
+    <Section title="Stars (spec 18)" note="components/Stars.tsx and the sample page's branch path; shapes are CSS, colour is health">
+      <h3 className="devkit-sub">StarMark</h3>
+      <ul className="devkit-stars">
+        {STAR_MARKS.map((mark) => (
+          <li key={mark}>
+            <span className="devkit-star-steps">
+              {STAR_STEPS.map((step) => (
+                <StarMark key={step} mark={mark} step={step} />
+              ))}
+            </span>
+            <span className="small muted mono">{mark}</span>
+          </li>
+        ))}
+      </ul>
+      <h3 className="devkit-sub">StarStrip</h3>
+      <ul className="devkit-strips">
+        {STRIPS.map(([label, counts, live]) => (
+          <li key={label}>
+            <StarStrip counts={counts} total {...live} />
+            <span className="small muted">{label}</span>
+          </li>
+        ))}
+        <li>
+          <StarStrip counts={null} />
+          <span className="small muted">no counts</span>
+        </li>
+      </ul>
+      <h3 className="devkit-sub">LevelStar</h3>
+      <div className="devkit-row">
+        {(["clean", "notice", "dirty"] as const).map((level) => (
+          <span key={level} className="devkit-level">
+            <LevelStar level={level} />
+            <span className="small muted mono">{level}</span>
+          </span>
+        ))}
+      </div>
+      <h3 className="devkit-sub">BranchPath</h3>
+      <BranchPath
+        branches={KIT_BRANCHES}
+        branch={KIT_BRANCHES[6]!}
+        branchTo={(key) => `/dev/kit?branch=${key}`}
+        branchesHref="/dev/kit"
+        sharedRange={null}
+        facts={
+          <>
+            <span className="mono">30</span> messages · ops <span className="mono">3</span> / <span className="mono">1</span>
+          </>
+        }
+      />
+    </Section>
   );
 }
 

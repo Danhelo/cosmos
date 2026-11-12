@@ -195,6 +195,12 @@
 .storage-quota > .ui-field {
   max-width: var(--w-rail);
 }
+/* on phones a rail is nearly the panel: take the panel, so the field's edge meets the others' */
+@media (max-width: 720px) {
+  .storage-quota > .ui-field {
+    max-width: none;
+  }
+}
 .share-links-head {
   display: flex;
   flex-wrap: wrap;
