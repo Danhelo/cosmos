@@ -15,7 +15,7 @@ from datetime import datetime, timedelta
 from typing import Any
 from urllib.parse import urlsplit
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from cosmos import signing
@@ -127,18 +127,20 @@ def check_request(
     """The server's courtesy check of a signed request (§5.3), for the request and launch endpoints: the
     checks of §5.2 (`signing.verify_request`) against the author's unrevoked keys in `user_passkeys` that
     the target declared (`declared`: `{login: [fingerprints]}`, the stored `steer.keys` or the runner's
-    keys), at this server's origin. Returns None or a reason of `signing.REASONS`; a signature made with a
-    key of the author's that the target did not declare (or that was removed) is `key not trusted`. When it
-    passes, the key's `last_used_at` is set (the caller commits). The machine checks again and its answer is
-    the one shown."""
+    keys; logins compared without case, as GitHub does), at this server's origin. Returns None or a reason of
+    `signing.REASONS`; a signature made with a key of the author's that the target did not declare (or that
+    was removed) is `key not trusted`. When it passes, the key's `last_used_at` is set (the caller commits).
+    The machine checks again and its answer is the one shown. `allowed_authors` is the caller's."""
     author = request.get("author") if isinstance(request, Mapping) else None
     user = (
-        db.scalar(select(User).where(User.login == author))
+        db.scalar(select(User).where(func.lower(User.login) == author.lower()))
         if isinstance(author, str) and len(author) <= 39
         else None
     )
     keys = active_keys(db, user.id) if user is not None else []
-    named = declared.get(author) if isinstance(author, str) else None
+    # GitHub logins ignore case: a machine declares them lower-cased, users.login keeps GitHub's spelling
+    declared = {login.lower(): f for login, f in declared.items() if isinstance(login, str)}
+    named = declared.get(author.lower()) if isinstance(author, str) else None
     fingerprints = [f for f in named if isinstance(f, str)] if isinstance(named, list) else []
     trusted = [k for k in keys if any(signing.same_fingerprint(k.fingerprint, f) for f in fingerprints)]
 

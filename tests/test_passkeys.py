@@ -552,6 +552,44 @@ def test_check_request(uploader_client: TestClient, db: Session, settings: Setti
     assert check(mac, declared) == signing.KEY_NOT_TRUSTED  # removed from cosmos
 
 
+def test_check_request_compares_logins_without_case(
+    uploader_client: TestClient, db: Session, settings: Settings
+) -> None:
+    """GitHub logins ignore case: the machine declares them lower-cased (`trust.Verifier.declared`), the
+    server keeps them as GitHub spells them, and a request may carry either."""
+    mac = Authenticator(93)
+    mac_key = enrolled(uploader_client, mac)
+    user = db.scalar(select(User).where(User.login == "uli"))
+    user.login = "Uli"
+    db.commit()
+    nonce = b64url(bytes(16))
+    for author, declared in [("Uli", "uli"), ("uli", "uli"), ("Uli", "Uli"), ("uli", "ULI")]:
+        env = signing.envelope(
+            origin=ORIGIN,
+            target={"run": "abc"},
+            nonce=nonce,
+            id="6f1e2d3c-4b5a-4968-8776-655443322111",
+            kind="note",
+            payload={"text": "hello"},
+            author=author,
+            created_at="2026-11-12T10:00:00Z",
+            expires_at="2026-11-12T10:15:00Z",
+        )
+        reason = passkeys.check_request(
+            db,
+            settings,
+            request_of(env, mac.sign(env)),
+            target={"run": "abc"},
+            nonce=nonce,
+            declared={declared: [mac_key["fingerprint"]]},
+            allowed_authors={author},
+            now=datetime(2026, 11, 12, 10, 5, tzinfo=UTC),
+            seen_ids=set(),
+            max_lifetime=timedelta(minutes=15),
+        )
+        assert reason is None, (author, declared, reason)
+
+
 def test_sweep_challenges(uploader_client: TestClient, db: Session) -> None:
     options(uploader_client)
     options(uploader_client)

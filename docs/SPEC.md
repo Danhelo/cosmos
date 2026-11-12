@@ -4368,7 +4368,8 @@ with `Retry-After`).
 - `cosmos.passkeys.check_request(db, settings, request, *, target, nonce, declared, allowed_authors, now,
   seen_ids, max_lifetime)`: the courtesy check of spec 26 §5.3 for the request and launch endpoints of 22
   and 23 (26-D wires it): `verify_request` at this server's origin against the author's unrevoked keys whose
-  fingerprints the target declared (`declared`: `{login: [fingerprints]}`). A signature that names a key of
+  fingerprints the target declared (`declared`: `{login: [fingerprints]}`; the author, the user and the
+  declared logins are compared without case, as GitHub's logins are). A signature that names a key of
   the author's that was not declared, or was removed, is `key not trusted`. When it passes, that key's
   `last_used_at` is set (the caller commits).
 
