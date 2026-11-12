@@ -5,7 +5,8 @@ The eval specs come from the stored logs' headers (`cosmos.logfiles.read_log_hea
 read when the popover opens, and only when the run's manifest has no `argv` (which decides the command
 alone). What was read is kept in memory by blob, since a stored blob never changes; a log the store failed to
 give is tried again after RETRY_SECONDS. Only the part `cosmos.reproduce.command` reads is kept: never model
-arguments.
+arguments. While a run is live, a log not uploaded yet gives the header its sender sent (`live_evals`): the
+same eval spec, so the commands are the finished run's.
 """
 
 from __future__ import annotations
@@ -24,7 +25,7 @@ from sqlalchemy.orm import Session
 from cosmos.api.deps import BlobStoreDep, CallerDep, DbSession
 from cosmos.api.shapes import get_run, get_sample
 from cosmos.logfiles import read_log_head
-from cosmos.models import Blob, Run, RunFile, Sample
+from cosmos.models import Blob, LiveEval, Run, RunFile, Sample
 from cosmos.reproduce import RunInfo, SampleInfo, command, eval_essentials, reads_logs
 from cosmos.storage import BlobStore
 
@@ -61,7 +62,8 @@ def stored_eval_spec(
     db: Session, store: BlobStore, run_id: int, path: str | None, *, deadline: float | None = None
 ) -> dict[str, Any] | None:
     """The essentials of the eval spec of the run's log at `path` (None when it is not stored or not a
-    readable Inspect log). Raises NotRead when the store fails, or when `deadline` (`_now`, monotonic) has
+    readable Inspect log). A log not uploaded yet gives the header its live run's sender sent (`live_evals`),
+    so a live run's commands are the ones its finished run will give. Raises NotRead when the store fails, or when `deadline` (`_now`, monotonic) has
     passed before a header that is not kept yet could be read."""
     if not path:
         return None
@@ -70,8 +72,11 @@ def stored_eval_spec(
         .join(RunFile, RunFile.sha256 == Blob.sha256)
         .where(RunFile.run_id == run_id, RunFile.path == path)
     )
-    if storage_key is None:
-        return None
+    if storage_key is None:  # not uploaded yet: a live run has the header its sender sent (the same spec)
+        header = db.scalar(
+            select(LiveEval.header).where(LiveEval.run_id == run_id, LiveEval.eval_path == path)
+        )
+        return eval_essentials(header)
     suffix = Path(path).suffix.lower()
     key = (storage_key, suffix)
     with _specs_lock:

@@ -635,6 +635,46 @@ def test_a_parse_of_a_few_thousand_events(
 # --- (e) a comment on a provisional sample survives the upload -----------------------------------
 
 
+@pytest.mark.parametrize(
+    ("folder", "manifest"),
+    [
+        ("inspect", {}),  # opened by the plugin: no argv, so the commands come from the logs' headers
+        ("rollback", {**FOLDERS["rollback"], "sha": "abc1234", "argv": ["--mock", "--epochs", "1"]}),
+    ],
+)
+def test_reproduce_while_live_is_the_finished_runs(
+    folder: str,
+    manifest: dict[str, Any],
+    uploader_client: TestClient,
+    client: TestClient,
+    db: Session,
+    settings: Settings,
+):
+    """SPEC "Loading": the provisional summary has the finished run's layout "so the run page and the commands
+    to run it again are the finished run's". A log not uploaded yet gives the header its sender sent."""
+    run = opened(uploader_client, manifest)
+    stream(client, run, fixture_logs(folder))
+    run_worker(settings, once=True)
+    slug = run["run_slug"]
+
+    def lines() -> tuple[dict[str, Any], dict[int, dict[str, Any]]]:
+        whole = uploader_client.get(f"/api/runs/{slug}/reproduce")
+        assert whole.status_code == 200, whole.text
+        samples = uploader_client.get(f"/api/runs/{slug}/samples").json()["items"]
+        return whole.json(), {
+            s["id"]: uploader_client.get(f"/api/samples/{s['id']}/reproduce").json() for s in samples
+        }
+
+    live, live_samples = lines()
+    upload(uploader_client, FIXTURES / folder, {**manifest, "live_run": slug})
+    run_worker(settings, once=True)
+    final, final_samples = lines()
+
+    assert final["lines"] and all(answer["lines"] for answer in final_samples.values())
+    assert live == final
+    assert live_samples == final_samples  # the same rows, the same commands
+
+
 def test_comment_on_a_provisional_sample_survives_adoption(
     uploader_client: TestClient, client: TestClient, db: Session, settings: Settings
 ):
