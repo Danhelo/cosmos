@@ -934,7 +934,8 @@ function threadLink(c: Comment) {
 }
 
 function withActivity(agent: ProjectAgent): ProjectAgent {
-  const own = allStates().filter(({ state }) => state.handle === agent.handle && agentNamed(state.handle) === agent);
+  // the mentions name MAIN's agents: matched by handle and project, since the API hands out copies
+  const own = allStates().filter(({ state }) => state.handle === agent.handle && agentNamed(state.handle).project === agent.project);
   const open = own.filter(({ state }) => AT_WORK.includes(state.status)).sort((a, b) => b.state.created_at.localeCompare(a.state.created_at))[0];
   const activity = agent.disabled_at ? "off" : agent.runner === "hosted" && !agent.key ? "needs_key" : open ? "working" : agent.status === "online" ? "ready" : "away";
   const shaped = open ? shapeState(open.state, open.comment) : null;
