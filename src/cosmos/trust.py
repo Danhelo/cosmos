@@ -72,6 +72,7 @@ _P = 2**256 - 2**224 + 2**192 + 2**96 - 1
 _B = 0x5AC635D8AA3A93E7B3EBBD55769886BC651D06B0CC53B0F63BCE3C3E27D2604B
 
 _LOGIN = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,38})")
+_LOOK_ALIKES = str.maketrans({"I": "1", "L": "1", "O": "0"})
 _ENTRY_FIELDS = frozenset({"fingerprint", "public_key", "alg", "name", "trusted_at"})
 _STRIPPED = frozenset({"Cc", "Cf", "Zl", "Zp", "Cs", "Co", "Cn"})
 
@@ -557,8 +558,8 @@ def untrust(
 def whole_fingerprint_needed(text: Any) -> str:
     """The line that refuses a fingerprint as typed: a prefix or the short form names it, since a key is
     trusted only by its whole fingerprint."""
-    chars = re.sub(r"[\s-]", "", text if isinstance(text, str) else "").upper()
-    if chars and len(chars) < 16 and re.fullmatch(r"[0-9A-Z]+", chars):
+    chars = re.sub(r"[\s-]", "", text if isinstance(text, str) else "").upper().translate(_LOOK_ALIKES)
+    if chars and len(chars) < 16 and re.fullmatch(r"[0-9A-HJKMNP-TV-Z]+", chars):
         return (
             "the whole fingerprint is needed (16 characters, as in K7QM-2XPA-9RTD-HW4C): "
             "a prefix or the short form is not enough"
