@@ -5,7 +5,8 @@ whole-run share link with `include_files` reaches its run's report files and, fo
 study's write-up and the current audit run's report files. Anything the caller cannot open, and any path that is
 not a `markdown`, `image` or `report` file of the run, is a 404. The veil is spec 17's: for a member who has not
 seen the study a report view of its audit runs is `{kind, study, veiled: true}`, the write-up and a raw file
-answer 409, and shelf items carry kind, title and author only (`reports.service`).
+answer 409, and shelf items carry kind, title and author only (`reports.service`). A file that no longer passes
+the secret scan is not read as a document: 403, as the files endpoint answers.
 """
 
 from __future__ import annotations
@@ -22,7 +23,7 @@ from cosmos.api.runs import file_response, report_csp
 from cosmos.api.shared import SharedLink
 from cosmos.api.studies import get_study
 from cosmos.config import Settings
-from cosmos.models import Blob, Run, RunFile
+from cosmos.models import Blob, Run, RunFile, Study
 from cosmos.projects import Caller
 from cosmos.reports import service
 from cosmos.reports.access import VEILED, reaches_report_file, veiled_run_file
@@ -62,6 +63,13 @@ def _run(db: Session, caller: Caller, slug: str) -> Run:
     return run
 
 
+def _study(db: Session, caller: Caller, slug: str) -> Study:
+    """A study the caller opens (`get_study`); a slug with a NUL names none, and no text value can hold it."""
+    if "\x00" in slug:
+        raise HTTPException(404, "study not found")
+    return get_study(db, slug, caller)
+
+
 def _reader(caller: Caller, token: str | None = None) -> service.Reader:
     return service.Reader(caller, f"/api/shared/{token}" if token is not None else "/api")
 
@@ -95,7 +103,7 @@ def study_reports(
     limit: int,
     token: str | None,
 ) -> dict:
-    study = get_study(db, slug, caller)
+    study = _study(db, caller, slug)
     return service.study_shelf(db, store, study, _reader(caller, token), _origin(settings), limit)
 
 
@@ -180,7 +188,12 @@ def run_report(
         if veiled_run_file(db, caller, run, path):
             return JSONResponse(VEILED, status_code=409)
         return file_response(db, store, path, kind, blob, report_csp=report_csp(run.project))
-    return service.report_view(db, store, run, path, kind, blob, _reader(caller, token), _origin(settings))
+    try:
+        return service.report_view(
+            db, store, run, path, kind, blob, _reader(caller, token), _origin(settings)
+        )
+    except service.Refused as refused:
+        raise HTTPException(403, str(refused)) from None
 
 
 @router.get("/api/runs/{slug}/reports/{path:path}", response_model=None)
@@ -217,7 +230,7 @@ def writeup(
     db: Session, store: BlobStore, settings: Settings, caller: Caller, slug: str, token: str | None
 ) -> dict | Response:
     """`ReportDoc` of the study's write-up; 404 without one; 409 for a member who has not seen the study."""
-    study = get_study(db, slug, caller)
+    study = _study(db, caller, slug)
     audit = service.audit_of(db, study)
     row = (
         db.execute(
@@ -232,7 +245,10 @@ def writeup(
         raise HTTPException(404, "this study has no write-up")
     if veiled_run_file(db, caller, audit, service.WRITEUP):
         return JSONResponse(VEILED, status_code=409)
-    return service.writeup_doc(db, store, study, audit, row[1], _reader(caller, token), _origin(settings))
+    try:
+        return service.writeup_doc(db, store, study, audit, row[1], _reader(caller, token), _origin(settings))
+    except service.Refused as refused:
+        raise HTTPException(403, str(refused)) from None
 
 
 @router.get("/api/studies/{slug}/writeup", response_model=None)

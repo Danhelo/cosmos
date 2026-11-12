@@ -20,7 +20,6 @@ KINDS = ("heading", "paragraph", "list", "table", "code", "quote", "rule", "imag
 
 _FENCE = re.compile(r" {0,3}(`{3,}|~{3,})(.*)")
 _HEADING = re.compile(r" {0,3}(#{1,6})(?:[ \t]+(.*))?")
-_CLOSING_HASHES = re.compile(r"[ \t]+#+$")
 _QUOTE = re.compile(r" {0,3}>")
 _BULLET = re.compile(r" {0,3}([-*+])(?:[ \t]|$)")
 _ORDERED = re.compile(r" {0,3}[0-9]{1,9}([.)])(?:[ \t]|$)")
@@ -113,8 +112,12 @@ def _starts_block(lines: list[str], i: int) -> bool:
 def heading_text(source: str) -> str:
     """A heading's words: the marks and closing hashes dropped."""
     found = _HEADING.fullmatch(source.split("\n", 1)[0].rstrip("\r"))
-    text = (found.group(2) or "").rstrip() if found else source
-    return _CLOSING_HASHES.sub("", text).strip()
+    text = ((found.group(2) or "") if found else source).rstrip()
+    # closing hashes count only after a space; read from the end, so a long run of spaces costs one pass
+    opened = text.rstrip("#")
+    if opened != text and opened[-1:] in (" ", "\t"):
+        text = opened
+    return text.strip()
 
 
 def split(text: str, body_line: int | None = None, max_blocks: int = MAX_BLOCKS) -> tuple[list[Block], int]:

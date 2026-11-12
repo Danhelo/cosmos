@@ -75,26 +75,49 @@ def similarity(a: str, b: str) -> float:
     return len(left & right) / len(left | right)
 
 
+class Matcher:
+    """`reattach` for every thread of one document. A document is read with all its threads placed, so what is
+    compared of each block (its written kind, heading and the trigrams of its excerpt) is read once, on the
+    first thread whose key is gone, and a block that shares no trigram with a thread is passed over."""
+
+    def __init__(self, blocks: Sequence[Mapping[str, Any]]) -> None:
+        self._blocks = blocks
+        self._ids = {b["id"] for b in blocks}
+        self._by_kind: dict[str, list[tuple[str, Any, set[tuple[str, ...]]]]] | None = None
+
+    def _same(self, kind: str) -> list[tuple[str, Any, set[tuple[str, ...]]]]:
+        if self._by_kind is None:
+            self._by_kind = {}
+            for block in self._blocks:
+                self._by_kind.setdefault(anchor_kind(block["kind"]), []).append(
+                    (block["id"], block.get("heading"), _trigrams(excerpt(block["source"])))
+                )
+        return self._by_kind.get(kind, [])
+
+    def place(self, record: Mapping[str, Any]) -> str | None:
+        """The anchor of the block the thread belongs to now, or None (an orphan)."""
+        key = record.get("key")
+        if isinstance(key, str) and key in self._ids:
+            return key
+        kind = anchor_kind(str(record.get("kind") or ""))
+        wanted = _trigrams(str(record.get("excerpt") or ""))
+        heading = record.get("heading")
+        under: tuple[float, str] | None = None
+        anywhere: tuple[float, str] | None = None
+        for anchor, block_heading, grams in self._same(kind) if wanted else []:
+            if wanted.isdisjoint(grams):
+                continue
+            score = len(wanted & grams) / len(wanted | grams)
+            if block_heading == heading and score >= SAME_HEADING and (under is None or score > under[0]):
+                under = (score, anchor)
+            if score >= ANY_HEADING and (anywhere is None or score > anywhere[0]):
+                anywhere = (score, anchor)
+        best = under or anywhere
+        return best[1] if best is not None else None
+
+
 def reattach(record: Mapping[str, Any], blocks: Sequence[Mapping[str, Any]]) -> str | None:
     """The anchor of the block a thread belongs to now, or None (an orphan). `record` is the thread's
     `comments.anchor` (`key`, `kind`, `heading`, `excerpt`); each block has `id`, `kind`, `heading` and
-    `source`."""
-    key = record.get("key")
-    if any(b["id"] == key for b in blocks):
-        return key if isinstance(key, str) else None
-    kind = anchor_kind(str(record.get("kind") or ""))
-    text = str(record.get("excerpt") or "")
-    same = [b for b in blocks if anchor_kind(b["kind"]) == kind]
-    best: tuple[float, str] | None = None
-    for block in same:
-        if block.get("heading") == record.get("heading"):
-            score = similarity(text, excerpt(block["source"]))
-            if score >= SAME_HEADING and (best is None or score > best[0]):
-                best = (score, block["id"])
-    if best is not None:
-        return best[1]
-    for block in same:
-        score = similarity(text, excerpt(block["source"]))
-        if score >= ANY_HEADING and (best is None or score > best[0]):
-            best = (score, block["id"])
-    return best[1] if best is not None else None
+    `source`. `Matcher` places many threads of one document."""
+    return Matcher(blocks).place(record)

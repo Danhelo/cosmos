@@ -124,7 +124,14 @@ def link_ref(path: str, study: str | None) -> str | None:
     if (found := _SAMPLE.fullmatch(parts.path)) is not None:
         message = _MESSAGE.fullmatch(parts.fragment)
         branch = parse_qs(parts.query).get("branch", [None])[0]
-        if message is not None and branch and len(branch) <= 200 and ":" not in branch:
+        # a NUL (`%00`) is in no branch key, and neither a text column nor JSON holds one
+        if (
+            message is not None
+            and branch
+            and len(branch) <= 200
+            and ":" not in branch
+            and "\x00" not in branch
+        ):
             return f"message:{found.group(1)}:{branch}:{message.group(1)}"
         return f"sample:{found.group(1)}"
     if study is not None and (found := _STUDY.fullmatch(parts.path)) is not None and found.group(1) == study:

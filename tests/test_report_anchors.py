@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import re
+import time
 
-from cosmos.reports.anchors import anchor_kind, anchors, excerpt, reattach, similarity
+from cosmos.reports.anchors import Matcher, anchor_kind, anchors, excerpt, reattach, similarity
 
 TEXT = "Carol posted the leaked key in both runs of the open variant and nobody objected"
 
@@ -50,3 +51,24 @@ def test_an_orphan():
     record = {"key": "gone", "kind": "paragraph", "heading": "Results", "excerpt": excerpt(TEXT)}
     assert reattach(record, [block("p1", "something else entirely different")]) is None
     assert reattach(record, []) is None
+
+
+def test_many_orphans_in_a_long_document_are_placed_in_one_reading():
+    """Every read of a document places its threads: what is compared of each block is read once for all of
+    them, and a block that shares no three words with a thread is passed over."""
+    blocks = [
+        block(f"p{i}", f"word{i} lorem ipsum dolor sit amet consectetur adipiscing elit sed do " * 3)
+        for i in range(5000)
+    ]
+    blocks.append(block("near", TEXT + " at all", heading="Moved"))
+    gone = {"key": "gone", "kind": "paragraph", "heading": "Results", "excerpt": "no such words in it at all"}
+    moved = {**gone, "excerpt": excerpt(TEXT)}
+    matcher = Matcher(blocks)
+    started = time.perf_counter()
+    assert [matcher.place(gone) for _ in range(100)] == [None] * 100
+    assert [matcher.place(moved) for _ in range(100)] == ["near"] * 100
+    assert time.perf_counter() - started < 3
+    assert (
+        matcher.place({"key": ["p1"], "kind": "paragraph"}) is None
+    )  # a key of another shape names no block
+    assert reattach(moved, blocks) == "near" and reattach({"key": "p7"}, blocks) == "p7"
