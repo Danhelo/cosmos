@@ -126,6 +126,21 @@ def test_cap_secret_and_hourly_limit(team: Team, monkeypatch: pytest.MonkeyPatch
     assert limited.status_code == 429 and "Retry-After" in limited.headers
 
 
+def test_a_heading_has_a_bounded_length(team: Team):
+    """Every block under a heading carries the heading's text in the page's document: a heading as long as
+    the body over thousands of short blocks would make each read of the page send hundreds of megabytes."""
+    most = pages.MAX_HEADING
+    paragraphs = "\n\n".join(f"p{i}" for i in range(50))
+    made = create(team.uli, run=team.run, body=f"# {'a' * most}\n\n{paragraphs}")
+    assert len(team.vera.get(f"/api/pages/{made['id']}").content) < 100_000
+    long = f"intro\n\n## {'a' * (most + 1)} ##\n\n{paragraphs}"
+    refused = create(team.uli, 422, run=team.run, body=long)
+    assert refused["detail"] == f"body: a heading is at most {most} characters"
+    assert team.uli.patch(f"/api/pages/{made['id']}", json={"body": long}).status_code == 422
+    # a long line that is no heading is text like any other
+    create(team.uli, run=team.run, body=f"```\n# {'a' * 5000}\n```\n\n{'b' * 5000}")
+
+
 def test_a_page_on_a_study_is_veiled_until_seen(team: Team, db: Session):
     made = create(team.uli, study=team.study, body="# Verdict\n\nIt holds.")
     assert made["seen"] is False and made["doc"] is None and made["can_edit"] is False

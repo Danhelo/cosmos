@@ -248,6 +248,24 @@ def test_a_documents_blocks_are_read_once_for_all_its_threads(world: World, monk
         )
 
 
+def test_a_thread_carries_a_bounded_title_and_heading(world: World, db: Session):
+    """An uploaded Markdown file makes its title and its headings as long as it likes, and a list of threads
+    carries the title (in the label) and the heading (in the anchor) once for each thread."""
+    doc = f"run:{world.run}:notes/long.md"
+    add_writeup(db, world.run, doc, path="notes/long.md", sha="c" * 64)
+    row = db.scalar(select(ReportDoc).where(ReportDoc.doc_key == doc))
+    block = {**row.data["blocks"][0], "heading": "h" * 50_000}
+    row.data = {"title": "t" * 50_000, "blocks": [block]}
+    db.commit()
+    made = post(world.uli, f"{doc}#paragraph-abcdefgh")
+    kept = db.scalar(select(Comment).where(Comment.id == made["id"])).anchor
+    assert kept["heading"] == "h" * threads.MAX_HEADING
+    assert block_label(db, made["target_id"])[1] == "t" * threads.MAX_TITLE + " · paragraph"
+    [thread] = world.vera.get("/api/threads", params={"doc": doc}).json()["items"]
+    assert thread["block"] == "paragraph-abcdefgh" and len(thread["label"]) < 250
+    assert len(thread["anchor"]["heading"]) == threads.MAX_HEADING
+
+
 def add_writeup(
     db: Session, audit_slug: str, doc: str, path: str = "writeup.md", sha: str = "e" * 64
 ) -> None:

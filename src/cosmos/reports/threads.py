@@ -54,6 +54,11 @@ MAX_TARGET = 1100
 """A block target id's length at most: a document key (a path is at most 1,024 characters) and an anchor."""
 MAX_DOC_THREADS = 500
 """Block threads one document may have: each one is placed again whenever the document is read."""
+MAX_TITLE = 200
+MAX_HEADING = 300
+"""Characters of a document's title that a thread's label keeps, and of a block's heading that its anchor
+keeps: an uploaded Markdown file makes either as long as it likes, and a list carries both for each thread.
+A page's own are no longer than that (`pages.MAX_TITLE`, `pages._body`)."""
 ANCHOR = re.compile(r"[A-Za-z0-9-]{1,64}")
 WRITEUP = "writeup.md"
 SHAPE = "block target_id must look like <doc key>#<anchor>"
@@ -214,15 +219,20 @@ def _file_blocks(db: Session, key: str, sha256: str) -> Known | None:
     data = _cached(db, key, sha256)
     if data is None:
         return None
-    return Known(_body(data["blocks"]), str(data["title"]) if data.get("title") else None)
+    return Known(_body(data["blocks"]), str(data["title"])[:MAX_TITLE] if data.get("title") else None)
 
 
 def _body(blocks: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
     return [
-        {"id": b["id"], "kind": b["kind"], "heading": b.get("heading"), "source": b["source"]}
+        {"id": b["id"], "kind": b["kind"], "heading": _heading(b.get("heading")), "source": b["source"]}
         for b in blocks
         if b.get("part", "body") == "body"
     ]
+
+
+def _heading(heading: Any) -> str | None:
+    """A block's heading as an anchor keeps it and as a thread is placed by it."""
+    return heading[:MAX_HEADING] if isinstance(heading, str) else None
 
 
 def _page_blocks(db: Session, page: Page) -> list[dict[str, Any]]:
