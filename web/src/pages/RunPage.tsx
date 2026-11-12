@@ -473,7 +473,7 @@ function RunBody({ run, reload }: { run: RunDetail; reload: () => void }) {
         findings: findings === "veiled" ? veil : findings,
         rulesHref,
         tags: tagsNode,
-        onManifest: run.manifest && !share ? () => setOpened("manifest") : null,
+        onManifest: run.manifest ? () => setOpened("manifest") : null,
         closed: Boolean(share),
       }),
     // the veil and the tags node are drawn from these

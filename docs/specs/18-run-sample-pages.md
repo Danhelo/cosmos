@@ -375,7 +375,8 @@ Sections `--s-24` apart. Section headings are `h2`, `--text-11`, 500, letter-spa
      `limit hit`, …, 500, `--fg`, `title={flagInfo(name).hint}`), its severity word (`.look-severity`,
      `--fg-muted`, `dirty` / `notice`), and at the right its count `6 samples` (mono, `--fg-2`);
    - line 2 (`--text-12`, `--fg-2`): up to two flagged samples as links (`a.look-sample`, the cell and epoch
-     `codename_vote / l0 / e2`, or the sample id on Inspect runs; each opens in its level's queue,
+     `codename_vote / l0 / e2`, or the sample id on Inspect runs; `title` `<scenario> / <condition>: <sample id>
+     epoch <n> (<level>)`, the sample's own level; each opens in its level's queue,
      `?queue=health:<level>`), then `+4` when there are more (a link-button that lists them all in place,
      `Show fewer` to fold), then **Step through ›** (the first flagged sample, in its queue). Phones: one
      sample before `+n`.
@@ -465,7 +466,8 @@ with these ids:
 4. `run-meta` **Run**: slug (mono, copy), uploaded by, via (CLI or the CI workflow link), uploaded at (date),
    size, frameworks, layout, working tree, **Tags** (the run's `TagChip`s, removable as on the tags line; `None`
    when untagged; members only), and the manifest's provenance facts (`provenance(run.manifest)`), then
-   **Show the upload manifest** (opens `ManifestDialog`, `RunPage.tsx:496-505`).
+   **Show the upload manifest** (opens `ManifestDialog`, `RunPage.tsx:496-505`; on share links too, whose API
+   returns the manifest).
 5. `run-factors` **Factors** (the factor note), when the run has factors.
 
 Hash links, handled once after the run loads: `#health` scrolls to `section#health.needs-look`
@@ -749,7 +751,9 @@ The list stays virtualised (`useWindowVirtualizer`, `TranscriptTab.tsx:96-102`).
 - An op that kept its card (rejected, off-seat, no message, `InterventionCard`, `EventCards.tsx:39`): avatar
   column: a 26 px violet ring with the op glyph; line 1 (`.event-head`, `--text-12`): `op` muted, the op name in
   mono `--fg`, the outcome as a soft badge (`applied` ok / `rejected` danger), `replayed` and `off-seat` badges
-  as today, `→ coder` muted, the revision at the right; line 2: the op's `reason` in the auditor's-words style
+  as today, the op's author chip (`AuthorChip`, `iv.author`) before `→ coder` muted, then at the right
+  (`.event-at`, which drops to its own line first on a narrow card) where it acted (`.event-where`,
+  `--text-12` muted: `before send · turn 3`) and the revision; line 2: the op's `reason` in the auditor's-words style
   (Geist `--text-14`/`--lh-prose-14`, `--fg-2`), after the violet ring that marks its author; then the links to
   its target message and its forks (`.event-links`); then **Details** (a disclosure for original,
   replacement, payload, details as `pre.code`). `.event-op` and `.outcome-rejected` stay on the row.
@@ -850,7 +854,8 @@ Tabs:
   call `openSide("threads", threadKey(target))` (`threadKey` from spec 15's `web/src/lib/threads.ts`); spec 14
   focuses spec 15's composer (`[data-panel-autofocus]`) when the panel opens on a target. Until spec 15's
   `ThreadsTab` lands, the tab is not shown (spec 14 §2.7).
-  - **Highlights here** (`section#sample-highlights.sample-highlights`, `h3` "Highlights here", members,
+  - **Highlights here** (`section#sample-highlights.sample-highlights`, `h3` "Highlights here" with the kit's
+    count of the highlights on this view beside it (`CountBadge`, outside the `h3`), members,
     Transcript tab only), passed as `threadsAfter`, so spec 15's `ThreadsTab` renders it under the thread list
     (RULINGS, "Second round"; 15 §2.2 item 7): this spec's `HighlightsBlock` (`pages/sample/Highlights.tsx:177`)
     for the branch being read, each card opening its quote in the transcript, edit opening the dialog. It is
@@ -1066,8 +1071,13 @@ into the filter sheet on phones, as today. Their empty places use spec 19 §2.5'
   conversation` (drawing `pair`).
 - **Compare runs** (`/runs/:slug/compare`, `RunComparePage.tsx`): header `Compare runs` with **Back to the run**,
   the baseline picker (`.baseline-picker`, `.baseline-search`), the base and head cards (`.versus-base`,
-  `.versus-auto`) with each run's `StarStrip` (with `total`) in place of the health bar, the verdict
-  (`.verdict`: `2 regressions vs main` / `No regressions vs main` / the info callout `No baseline`), the
+  `.versus-auto`) with each run's health level as a `HealthBadge` (the run header's form) and its `StarStrip`
+  (with `total`) in place of the health bar; with no base, the empty card's muted line `No earlier ready run on
+  the default branch shares a scenario and condition with this run (and its name, when it has one). Pick a run
+  above.` (automatic) or `Pick a run above.`; the verdict (`.verdict`: its mark and the conclusion as a word,
+  `.verdict-word` `pass` / `notice` / `fail` in the mark's tone, then `2 regressions vs main` / `No regressions
+  vs main`; or the info callout `No baseline` with `Without a baseline the table shows the head run's values
+  only.`), the
   regressions (`.regression`, `.regression-cell`, rule in words, values, Δ, n, `fewer than 3 samples: notice
   only`), the cells table (`.compare-table`, `.compare-group-head`, `.cell-links`: `Head samples ›`, `Base
   samples ›`, `Compare transcripts ›`), **Show unchanged values (n)** (`?cells=all`). Restyle only. Empty:

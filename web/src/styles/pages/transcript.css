@@ -991,8 +991,20 @@ a.branch-node-link:hover {
   min-width: 0;
   color: var(--fg-muted);
 }
-.event-rev {
+/* where and revision wrap together: on a narrow card they drop to their own line first */
+.event-at {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--s-8);
   margin-left: auto;
+  white-space: nowrap;
+}
+.event-where {
+  color: var(--fg-muted);
+  font-size: var(--text-12);
+  line-height: var(--lh-12);
+}
+.event-rev {
   color: var(--fg-muted);
 }
 .event-text {

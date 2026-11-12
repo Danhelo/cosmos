@@ -496,9 +496,16 @@ function threadUrl(t: ThreadRef): string {
   return `${SITE}${path}${path.includes("?") ? "&" : "?"}${panel}${fragment}`;
 }
 
+/** A block target id's document key and anchor, split at the last `#` as the server's `rpartition` does (a
+ * document's path may hold a `#`). */
+export function splitBlockTarget(target_id: string): [string, string] {
+  const at = target_id.lastIndexOf("#");
+  return at < 0 ? [target_id, ""] : [target_id.slice(0, at), target_id.slice(at + 1)];
+}
+
 /** The server's `block_route`: a block's document route and its `#b-{anchor}`. */
 function blockRoute(target_id: string): [string, string] {
-  const [key, anchor] = target_id.split("#") as [string, string];
+  const [key, anchor] = splitBlockTarget(target_id);
   const [kind, slug, ...path] = key.split(":");
   if (kind === "page") return [`/pages/${slug}`, `#b-${anchor}`];
   if (kind === "run") return [`/runs/${encodeURIComponent(slug!)}/reports/${path.join(":")}`, `#b-${anchor}`];
@@ -529,7 +536,7 @@ function threadLabel(t: ThreadRef): string {
       return "a private question";
     case "block": {
       // the server's `block_name`: `{document} · {block kind}`
-      const [key, anchor] = t.target_id.split("#") as [string, string];
+      const [key, anchor] = splitBlockTarget(t.target_id);
       const [kind, rest, ...path] = key.split(":");
       const file = path.join(":");
       const title = kind === "page" ? `page ${rest}` : kind === "study" && file === "writeup.md" ? "Write-up" : file.split("/").pop();

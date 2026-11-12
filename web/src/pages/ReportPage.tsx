@@ -109,6 +109,7 @@ function useBlockComments(docKey: string | null) {
 
 function FileBody({ slug, run, path, view, reload }: { slug: string; run: RunDetail | null; path: string; view: ReportView; reload: () => void }) {
   const share = useShare();
+  const reader = useReader();
   const me = useMe();
   const { pathname } = useLocation();
   const role = share || !run ? null : roleIn(me, run.project);
@@ -173,6 +174,11 @@ function FileBody({ slug, run, path, view, reload }: { slug: string; run: RunDet
   if (!view.veiled && view.kind === "image" && fileUrl) {
     palette.push({ id: "report.original", label: "Open the original", icon: "external", run: () => window.open(fileUrl, "_blank", "noopener,noreferrer") });
     palette.push({ id: "report.download", label: "Download", run: () => saveFile(fileUrl, name) });
+  }
+  // a Markdown file's raw text, as an image's file (a page is no file)
+  if (!view.veiled && view.kind === "markdown" && "path" in view.doc.source) {
+    const raw = reader.fileUrl(view.doc.source.run.slug, view.doc.source.path);
+    palette.push({ id: "report.download", label: "Download", run: () => saveFile(raw, name) });
   }
   if (canAdd) palette.push({ id: "report.add-page", label: "Add a page", to: addHref });
   usePaletteActions(palette);

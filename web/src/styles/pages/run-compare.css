@@ -114,6 +114,22 @@
   flex: none;
   align-self: center;
 }
+/* the conclusion in words (pass, notice, fail) beside its mark, in the mark's tone */
+.verdict-word {
+  flex: none;
+  font-size: var(--text-14);
+  line-height: var(--lh-14);
+  font-weight: 600;
+}
+.verdict-clean .verdict-word {
+  color: var(--ok-fg);
+}
+.verdict-notice .verdict-word {
+  color: var(--notice-fg);
+}
+.verdict-dirty .verdict-word {
+  color: var(--danger-fg);
+}
 .verdict > div {
   display: flex;
   flex-wrap: wrap;

@@ -60,7 +60,7 @@ A page tells the panel what it is about through spec 14's `usePanel({kind, scope
 | Home (`{project}`) | spec 14's Agents block above (`threadsLead`, 2.3), then the open threads of the project |
 | Runs, Studies, Interventions, Highlights, Search, Agents (`{project}`) | the open threads of the project |
 | Run (`{run}`) | the run's own thread, then a group "In this run's samples": every thread on the run's samples, branches, messages and ranges, then the block threads of the run's documents (spec 16) |
-| Sample (`{sample}`) | the sample's own thread, then a group "On <branch>" (the branch being read, the `branch` entry of `targets`: its own thread, then its message and range threads by first `seq`), then one line "Also on" with the other branches' keys and counts; then spec 18's "Highlights here" (`threadsAfter`) |
+| Sample (`{sample}`) | the sample's own thread, then a group "On <branch>" (the branch being read, the `branch` entry of `targets`: its own thread, then its message and range threads by first `seq`), then one line "Also on" with the other branches' keys (each a link to that branch of the sample) and counts; then spec 18's "Highlights here" (`threadsAfter`) |
 | Study (`{study}`), seen | the study's own thread, the claims' threads by `idx`, then the block threads of the study's documents (spec 16) |
 | Study, not seen | the panel shows spec 17's `hold` (its `Veil`) instead of this tab (spec 14); `ThreadsTab` is not rendered and the server sends none of these threads (4.12) |
 | A report or write-up page of spec 16 | the scope of the run or study that holds the document (`{run}` or `{study}`), so its block threads list with the rest; spec 16 opens the selected block's thread |
@@ -144,8 +144,10 @@ boolean}`): the Threads tab shows it, and spec 16 puts it in a write-up's rail (
    button "All threads".
 3. **The thread**, top to bottom, in posting order, except that an agent's turn stays where it started
    (2.6). Hairlines between items meet the panel's edges.
-   - A person's comment (`.comment`): kit `Avatar` 28 (an agent's comment outside a turn: the agent tile),
-     login (600), time (`--text-12`, `--fg-muted`),
+   - A person's comment (`.comment`): kit `Avatar` 28 (an agent's comment outside a turn, such as L2's imported
+     annotations or a `post_comment`: the agent tile, the tag "agent" (`.badge-agent`) after the name, and a
+     second `.comment-meta` line: `@handle` when the name differs, the turn head's `<where>` without `via`,
+     "in reply to <name>" when it applies, then "via <app>"), login (600), time (`--text-12`, `--fg-muted`),
      "(edited)" when edited, and "via <app>" (`.comment-via`, `--fg-muted`) when it was posted through an
      MCP app. Then the body as Markdown (2.7). When it answers a comment that is not directly above it, a
      muted line "in reply to <name>" above the body (`.comment-meta`). The "More" button (`···`,
@@ -203,7 +205,7 @@ agent in Slack, and keeps question and answer together when others commented mea
    | --- | --- | --- |
    | `pending` | `idle` | "Waiting for @<handle>" |
    | `delivered` | `working` | "Delivered to @<handle>" |
-   | `working` | `working` | the current step: its label and, for a read, " · <target label>" ("Read messages · branch-2"); "Working" before the first step |
+   | `working` | `working` | the current step: its label and, for a read, " · <target label>" ("Read messages · branch-2"); "Working" before the first step; then, muted, how long ago the latest progress came in (`progress_at`, the full date in its `title`) |
    | `stopped` | `idle`, at once (no landing) | "Stopped by <login>" |
    | `failed` | `idle`, at once (no landing) | "Couldn't answer" and, muted, the runner's note as text |
    | `expired` | `idle` | "No answer within <n> hours"; "Not woken · <reason>" for a guard ("chain limit", "thread limit", "<n> open mentions", "switched off", "comment deleted", "run deleted") |
@@ -235,7 +237,9 @@ agent in Slack, and keeps question and answer together when others commented mea
 4. **Answer**: the agent's comment rendered as Markdown (2.7). When its first block is a paragraph of at most
    200 characters, that paragraph is the lead and has `.serif` at `--text-20` / `--lh-20` (principle 2);
    everything else is Geist. People's comments never get a serif lead. An answer a person deleted leaves the
-   line "Answer deleted".
+   line "Answer deleted". The agent's owner and project admins delete an answer in a thread through the footer's
+   "More" menu (the comment's own, 2.4: "Copy link", "Delete…" with the same confirm); nobody else sees the
+   menu, and an ask's turn (2.10) has none.
 5. **Footer** (`--text-12`; text buttons):
    - open (`pending`, `delivered`, `working`): "Stop" for whoever may (4.10). It asks nothing; the line then
      reads "Stopped by <you>";
@@ -582,7 +586,7 @@ Nothing is removed. Rows marked "unchanged" keep their behaviour and move only a
 | Panel title "Comments" with the total count (`CommentPanel.tsx:238`) | the tab label's count of open threads (spec 14) |
 | Sample, branch, message and range threads (`CommentPanel.tsx:248-343`) | thread rows and the thread view (2.2, 2.4) |
 | "Messages on <branch>" group (`CommentPanel.tsx:258`) | the group "On <branch>" of the sample page's list (2.1) |
-| "Also on <branch> (n comments)" (`CommentPanel.tsx:348-361`) | the last line of the list on a sample page |
+| "Also on <branch> (n comments)" (`CommentPanel.tsx:348-361`) | the last line of the list on a sample page; each key links to that branch |
 | A message thread whose message is in another view: label and link (`CommentPanel.tsx:293-321`, `lib/comments.ts elsewhereLabel`) | the anchor label (2.9) and its link, which switches view |
 | Links keep the per-agent view (`agent` prop, `CommentPanel.tsx:156`, `:244`) | anchor links and citation chips keep `kind` and the agent (2.4, 2.7) |
 | Empty hint "Press c on a message, or Shift-click a second # to comment on a range." (`CommentPanel.tsx:346`) | the line of the Threads tab's empty state on a sample page (2.2) |
@@ -595,10 +599,10 @@ Nothing is removed. Rows marked "unchanged" keep their behaviour and move only a
 | Escape in an empty box returns to the message (`CommentPanel.tsx:222-234`) | unchanged in effect: Escape in an empty composer closes the panel (spec 14), which returns focus to the message (2.16) |
 | Jump to a message or range from its thread heading (`CommentPanel.tsx:275-283, 312-319`) | the anchor link in the thread view's head |
 | Author line: avatar, name, agent badge, cosmos "automatic" badge (`Comments.tsx:28-55`) | 2.4 comment head, 2.6 turn head, the system mark line |
-| "via <app>" badge (`Comments.tsx:162-167`) | on a person's comment posted through an app: `.comment-via` "via <app>" after the time; on an agent's answer: inside `<where>` |
-| Meta line: handle, model label, "run by", "in reply to" (`Comments.tsx:183-196`) | the turn head's `<where>` (2.6); "in reply to" only when the parent is not directly above |
+| "via <app>" badge (`Comments.tsx:162-167`) | on a person's comment posted through an app: `.comment-via` "via <app>" after the time; on an agent's answer: inside `<where>`; on an agent's comment outside a turn: at the end of its `.comment-meta` line (2.4) |
+| Meta line: handle, model label, "run by", "in reply to" (`Comments.tsx:183-196`) | the turn head's `<where>` (2.6); on an agent's comment outside a turn, its `.comment-meta` line (2.4); "in reply to" only when the parent is not directly above |
 | "(edited)" (`Comments.tsx:176`) | unchanged |
-| Delete: own, the agent's owner, admins (`Comments.tsx:136-150, 177-181`) | "More" › "Delete…" with a confirm, same rule |
+| Delete: own, the agent's owner, admins (`Comments.tsx:136-150, 177-181`) | "More" › "Delete…" with a confirm, same rule; an agent's answer: the turn footer's "More" (2.6) |
 | Edit (API only today, `PATCH /api/comments/{id}`, `api.ts:2102`; own, the agent's owner, admins, `api/comments.py:173-175`) | "More" › "Edit" for the same people |
 | Mention chips in bodies (`Comments.tsx:58-72`) | inside the Markdown renderer (2.7) |
 | Mention states with spinner and progress line (`Comments.tsx:75-95`, `lib/mentions.ts stateLine`) | the turn's state line and `Satellite` (2.6); `stateLine` becomes `lib/threads.ts turnLine` |

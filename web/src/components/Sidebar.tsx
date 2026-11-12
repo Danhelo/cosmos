@@ -20,18 +20,23 @@ const MOCK = import.meta.env.VITE_MOCK === "1";
 /** Pinned runs listed before "All pinned ({n})". */
 export const PINNED_SHOWN = 5;
 
-/** The cosmos mark and name (the sidebar's and the phone bar's home link; plain on a shared page). `word`: the
- * name and, in mock builds, the `mock` badge after it. */
+/** The `mock` badge after the brand, in mock builds only (the sidebar, the rail and the phone bar). */
+export function MockBadge() {
+  return MOCK ? (
+    <Badge variant="outline" size="sm" className="mock-badge">
+      mock
+    </Badge>
+  ) : null;
+}
+
+/** The cosmos mark and name (the sidebar's home link, under the mark in the rail; plain on a shared page). `word`:
+ * the name. In mock builds the `mock` badge follows, at every width. */
 export function Brand({ size = 22, word = true }: { size?: number; word?: boolean }) {
   return (
     <>
       <BrandMark size={size} />
       {word ? <span className="brand-name">cosmos</span> : null}
-      {word && MOCK ? (
-        <Badge variant="outline" size="sm" className="mock-badge">
-          mock
-        </Badge>
-      ) : null}
+      <MockBadge />
     </>
   );
 }
