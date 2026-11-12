@@ -222,13 +222,8 @@
   background: var(--author-harness-bg);
 }
 .msg-highlight {
-  box-shadow: 0 0 0 2px var(--focus);
-  animation: flash 1.6s ease-out 1;
-}
-@keyframes flash {
-  from {
-    box-shadow: 0 0 0 6px color-mix(in srgb, var(--focus) 45%, transparent);
-  }
+  border-left-color: var(--accent);
+  background: var(--surface-selected);
 }
 .msg-head {
   display: flex;
@@ -574,7 +569,7 @@
   margin-left: calc(-1 * var(--s-8));
 }
 .event-toggle .icon {
-  transition: transform var(--dur) var(--ease);
+  transition: transform var(--dur-120) var(--ease);
 }
 .event-toggle[aria-expanded="true"] .icon {
   transform: rotate(90deg);
@@ -657,23 +652,19 @@
 .vrow-range-first.vrow-range-last::before {
   border-radius: var(--r-3);
 }
-.vrow-range-first .msg-in-range {
-  animation: range-flash 1.6s ease-out 1;
-}
-@keyframes range-flash {
-  from {
-    background-color: var(--accent-soft);
-  }
-}
 /* the auditor event n / p moved to */
 .vrow:focus {
   outline: none;
 }
 .vrow-cursor > .event,
-.vrow-cursor > .event-quiet,
-.vrow-cursor > .msg {
-  box-shadow: 0 0 0 2px var(--focus);
+.vrow-cursor > .event-quiet {
+  box-shadow: inset 2px 0 0 var(--accent);
+  background: var(--surface-selected);
   border-radius: var(--r-6);
+}
+.vrow-cursor > .msg {
+  border-left-color: var(--accent);
+  background: var(--surface-selected);
 }
 /* the selected range's bar: under the toolbar while the transcript scrolls */
 .range-bar {
@@ -700,12 +691,6 @@
 @media (max-width: 720px) {
   .vrow-range::before {
     left: -7px;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .msg-highlight,
-  .vrow-range-first .msg-in-range {
-    animation: none;
   }
 }
 

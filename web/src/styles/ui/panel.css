@@ -73,8 +73,8 @@
   display: block;
   color: inherit;
   transition:
-    background-color var(--dur) var(--ease),
-    border-color var(--dur) var(--ease);
+    background-color var(--dur-120) var(--ease),
+    border-color var(--dur-120) var(--ease);
 }
 .card:hover {
   background: var(--surface-2);

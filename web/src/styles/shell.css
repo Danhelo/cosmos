@@ -920,9 +920,9 @@
   cursor: pointer;
   user-select: none;
   transition:
-    background var(--dur) var(--ease),
-    border-color var(--dur) var(--ease),
-    color var(--dur) var(--ease);
+    background-color var(--dur-120) var(--ease),
+    border-color var(--dur-120) var(--ease),
+    color var(--dur-120) var(--ease);
 }
 .fb-kind input {
   position: absolute;
@@ -1059,11 +1059,6 @@
   .fb-remove {
     width: calc(var(--s-32) + var(--s-2));
     height: calc(var(--s-32) + var(--s-2));
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .fb-kind {
-    transition: none;
   }
 }
 }

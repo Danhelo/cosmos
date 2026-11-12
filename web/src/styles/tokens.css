@@ -32,6 +32,14 @@
   --lh-20: 28px;
   --text-24: 24px;
   --lh-24: 32px;
+  /* authored serif display only (.serif) */
+  --text-32: 32px;
+  --lh-32: 38px;
+  --text-40: 40px;
+  --lh-40: 44px;
+  /* authored body text (.prose): 16px on the write-up, 14px in threads and panels */
+  --lh-prose: 26px;
+  --lh-prose-14: 22px;
   --text-code: 0.92em;
 
   /* space */
@@ -65,9 +73,26 @@
   --h-row: 40px;
   --h-row-dense: 32px;
 
-  /* motion */
-  --dur: 140ms;
+  /* motion (spec 19, docs/ui.md "Motion"): every animation is in motion.css. Durations by value: 120 control
+     responses and fade-outs, 140 overlays and quick fades in, 180 the side panel, sheets and sliding markers,
+     200 content arrival, the theme cross-fade and the drawn check, 300 a figure drawn from the logs, 600 the
+     satellite's landing ring. Periods are for the few loops, which run only without reduced motion. */
+  --dur-120: 120ms;
+  --dur-140: 140ms;
+  --dur-180: 180ms;
+  --dur-200: 200ms;
+  --dur-300: 300ms;
+  --dur-600: 600ms;
+  --stagger-step: 20ms;
+  --period-busy: 1.2s;
+  --period-load: 2.4s;
+  --period-orbit: 6s;
+  --period-twinkle: 3.2s;
+  --period-sky: 9s;
   --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ease-in-out: cubic-bezier(0.45, 0, 0.55, 1);
+  --travel-4: 4px;
+  --travel-8: 8px;
 
   /* stacking (dialogs use the native top layer) */
   --z-topbar: 20;
@@ -83,9 +108,18 @@
   --topbar-h: 48px;
 
 }
+/* reduced motion: nothing travels and nothing takes time; the loops are not declared at all (motion.css) */
 @media (prefers-reduced-motion: reduce) {
   :root {
-    --dur: 0ms;
+    --dur-120: 0ms;
+    --dur-140: 0ms;
+    --dur-180: 0ms;
+    --dur-200: 0ms;
+    --dur-300: 0ms;
+    --dur-600: 0ms;
+    --stagger-step: 0ms;
+    --travel-4: 0px;
+    --travel-8: 0px;
   }
 }
 
@@ -126,6 +160,10 @@
   --accent-soft: #e8ecfb;
   --on-accent: #ffffff;
   --focus: #3d5ae0;
+  /* ::selection behind --fg text */
+  --selection: #cfd9ff;
+  /* still placeholders: a step above --surface-2, so they read on --bg, --surface and --surface-2 */
+  --skeleton: #e3e7f0;
   --mark: #fff0a8;
   /* the aurora: reserved for project agents (later phases) */
   --aurora: #0b7f78;
@@ -186,7 +224,7 @@
   --tag-pink-dot: #be185d;
 
   /* agent identity hues, in roster order (dots and initials only, never card fills) */
-  --agent-1: #0f766e;
+  --agent-1: #b4460c;
   --agent-2: #2563eb;
   --agent-3: #be185d;
   --agent-4: #0e7490;
@@ -244,6 +282,13 @@
   --rate-4: #a7b5ef;
   /* the night sky: dark only */
   --sky-image: none;
+  --sky-star: transparent;
+  /* glow is rare: the brand star (a filter) and the selected star (a box-shadow); daylight has no blur */
+  --glow-brand: none;
+  --glow-star: 0 0 0 3px rgb(20 28 64 / 16%);
+  /* a project agent's satellite: the working ring (aurora at 40 %) and an idle agent's still ring */
+  --satellite-path: rgb(11 127 120 / 40%);
+  --satellite-rest: rgb(20 28 64 / 25%);
 }
 
 /* ------------------------------------------------------------------ dark: the system setting */
@@ -274,7 +319,9 @@
     --accent-fg: #afc3ff;
     --accent-soft: #1a2444;
     --on-accent: #0a1024;
-    --focus: #9db1ff;
+    --focus: #c7d6ff;
+    --selection: #2b3966;
+    --skeleton: #161e38;
     --mark: #5c4a12;
     --aurora: #6fe7dd;
     --aurora-soft: #0d2a30;
@@ -324,7 +371,7 @@
     --tag-violet-dot: #a592f5;
     --tag-teal-dot: #3fd9c6;
     --tag-pink-dot: #f47ab9;
-    --agent-1: #3fd9c6;
+    --agent-1: #ff9b57;
     --agent-2: #6fa8ff;
     --agent-3: #f47ab9;
     --agent-4: #38d0f0;
@@ -372,21 +419,29 @@
     --rate-2: #1f2b52;
     --rate-3: #273668;
     --rate-4: #30427e;
-    /* the night sky (base.css paints it on a fixed layer behind the page): a dozen stars and two faint glows */
-    --sky-image: radial-gradient(circle at 6% 38%, rgb(236 239 250 / 45%) 0 1px, transparent 1.6px),
+    /* the night sky (base.css paints it on a fixed layer behind the page): a dozen stars and two faint glows.
+       Its budget (styles.test.ts): every star at most 40 %, every glow at most 8 % and never aurora */
+    --sky-image: radial-gradient(circle at 6% 38%, rgb(236 239 250 / 40%) 0 1px, transparent 1.6px),
         radial-gradient(circle at 14% 71%, rgb(236 239 250 / 35%) 0 1.2px, transparent 1.8px),
         radial-gradient(circle at 23% 52%, rgb(236 239 250 / 30%) 0 1px, transparent 1.6px),
         radial-gradient(circle at 31% 90%, rgb(236 239 250 / 40%) 0 1.4px, transparent 2.0px),
         radial-gradient(circle at 44% 27%, rgb(236 239 250 / 30%) 0 1px, transparent 1.6px),
         radial-gradient(circle at 49% 64%, rgb(236 239 250 / 30%) 0 1.2px, transparent 1.8px),
         radial-gradient(circle at 58% 84%, rgb(236 239 250 / 40%) 0 1px, transparent 1.6px),
-        radial-gradient(circle at 66% 33%, rgb(236 239 250 / 45%) 0 1.4px, transparent 2.0px),
+        radial-gradient(circle at 66% 33%, rgb(236 239 250 / 40%) 0 1.4px, transparent 2.0px),
         radial-gradient(circle at 73% 58%, rgb(236 239 250 / 30%) 0 1px, transparent 1.6px),
         radial-gradient(circle at 82% 44%, rgb(236 239 250 / 35%) 0 1.2px, transparent 1.8px),
         radial-gradient(circle at 89% 79%, rgb(236 239 250 / 35%) 0 1px, transparent 1.6px),
-        radial-gradient(circle at 95% 24%, rgb(236 239 250 / 45%) 0 1.4px, transparent 2.0px),
-        radial-gradient(ellipse 55% 45% at 92% 4%, rgb(111 231 221 / 7%), transparent 70%),
+        radial-gradient(circle at 95% 24%, rgb(236 239 250 / 40%) 0 1.4px, transparent 2.0px),
+        radial-gradient(ellipse 55% 45% at 92% 4%, rgb(199 214 255 / 6%), transparent 70%),
         radial-gradient(ellipse 55% 45% at 6% 96%, rgb(157 177 255 / 6%), transparent 70%);
+    --sky-star: rgb(236 239 250);
+    --glow-brand: drop-shadow(0 0 2.5px rgb(199 214 255 / 90%));
+    --glow-star: 0 0 10px 0 rgb(199 214 255 / 70%);
+    --satellite-path: rgb(111 231 221 / 40%);
+    --satellite-rest: rgb(164 184 255 / 30%);
+    --brand-ring: #c7d6ff;
+    --brand-dot: #ffffff;
   }
 }
 
@@ -417,7 +472,9 @@
   --accent-fg: #afc3ff;
   --accent-soft: #1a2444;
   --on-accent: #0a1024;
-  --focus: #9db1ff;
+  --focus: #c7d6ff;
+  --selection: #2b3966;
+  --skeleton: #161e38;
   --mark: #5c4a12;
   --aurora: #6fe7dd;
   --aurora-soft: #0d2a30;
@@ -467,7 +524,7 @@
   --tag-violet-dot: #a592f5;
   --tag-teal-dot: #3fd9c6;
   --tag-pink-dot: #f47ab9;
-  --agent-1: #3fd9c6;
+  --agent-1: #ff9b57;
   --agent-2: #6fa8ff;
   --agent-3: #f47ab9;
   --agent-4: #38d0f0;
@@ -515,21 +572,29 @@
   --rate-2: #1f2b52;
   --rate-3: #273668;
   --rate-4: #30427e;
-  /* the night sky (base.css paints it on a fixed layer behind the page): a dozen stars and two faint glows */
-  --sky-image: radial-gradient(circle at 6% 38%, rgb(236 239 250 / 45%) 0 1px, transparent 1.6px),
+  /* the night sky (base.css paints it on a fixed layer behind the page): a dozen stars and two faint glows.
+     Its budget (styles.test.ts): every star at most 40 %, every glow at most 8 % and never aurora */
+  --sky-image: radial-gradient(circle at 6% 38%, rgb(236 239 250 / 40%) 0 1px, transparent 1.6px),
       radial-gradient(circle at 14% 71%, rgb(236 239 250 / 35%) 0 1.2px, transparent 1.8px),
       radial-gradient(circle at 23% 52%, rgb(236 239 250 / 30%) 0 1px, transparent 1.6px),
       radial-gradient(circle at 31% 90%, rgb(236 239 250 / 40%) 0 1.4px, transparent 2.0px),
       radial-gradient(circle at 44% 27%, rgb(236 239 250 / 30%) 0 1px, transparent 1.6px),
       radial-gradient(circle at 49% 64%, rgb(236 239 250 / 30%) 0 1.2px, transparent 1.8px),
       radial-gradient(circle at 58% 84%, rgb(236 239 250 / 40%) 0 1px, transparent 1.6px),
-      radial-gradient(circle at 66% 33%, rgb(236 239 250 / 45%) 0 1.4px, transparent 2.0px),
+      radial-gradient(circle at 66% 33%, rgb(236 239 250 / 40%) 0 1.4px, transparent 2.0px),
       radial-gradient(circle at 73% 58%, rgb(236 239 250 / 30%) 0 1px, transparent 1.6px),
       radial-gradient(circle at 82% 44%, rgb(236 239 250 / 35%) 0 1.2px, transparent 1.8px),
       radial-gradient(circle at 89% 79%, rgb(236 239 250 / 35%) 0 1px, transparent 1.6px),
-      radial-gradient(circle at 95% 24%, rgb(236 239 250 / 45%) 0 1.4px, transparent 2.0px),
-      radial-gradient(ellipse 55% 45% at 92% 4%, rgb(111 231 221 / 7%), transparent 70%),
+      radial-gradient(circle at 95% 24%, rgb(236 239 250 / 40%) 0 1.4px, transparent 2.0px),
+      radial-gradient(ellipse 55% 45% at 92% 4%, rgb(199 214 255 / 6%), transparent 70%),
       radial-gradient(ellipse 55% 45% at 6% 96%, rgb(157 177 255 / 6%), transparent 70%);
+  --sky-star: rgb(236 239 250);
+  --glow-brand: drop-shadow(0 0 2.5px rgb(199 214 255 / 90%));
+  --glow-star: 0 0 10px 0 rgb(199 214 255 / 70%);
+  --satellite-path: rgb(111 231 221 / 40%);
+  --satellite-rest: rgb(164 184 255 / 30%);
+  --brand-ring: #c7d6ff;
+  --brand-dot: #ffffff;
 }
 
 /* ------------------------------------------------------------------ roles and domain aliases (both themes) */
@@ -565,7 +630,7 @@
 
   /* results cells: no hits is the surface itself (--rate-1 to --rate-4 are per theme) */
   --rate-0: var(--surface);
-  /* the brand mark (D7): a ring in the text colour with the accent's dot */
+  /* the brand mark (D7): a ring in the text colour with the accent's dot (dark: starlight and a white star) */
   --brand-ring: var(--fg);
   --brand-dot: var(--accent);
 }

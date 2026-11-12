@@ -157,24 +157,12 @@ mark.hl-mark {
   color: var(--fg);
   font-weight: 600;
   box-shadow: var(--shadow-pop);
-  animation: hl-pop 0.12s ease-out;
 }
 .hl-float:hover:not(:disabled) {
   background: var(--surface-hover);
 }
 .hl-float kbd {
   margin-left: var(--s-2);
-}
-@keyframes hl-pop {
-  from {
-    transform: translateY(4px);
-    opacity: 0;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .hl-float {
-    animation: none;
-  }
 }
 
 /* cards: the board and the transcript's side column */

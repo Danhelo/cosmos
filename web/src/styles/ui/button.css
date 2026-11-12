@@ -22,9 +22,9 @@
   text-decoration: none;
   cursor: pointer;
   transition:
-    background-color var(--dur) var(--ease),
-    border-color var(--dur) var(--ease),
-    color var(--dur) var(--ease);
+    background-color var(--dur-120) var(--ease),
+    border-color var(--dur-120) var(--ease),
+    color var(--dur-120) var(--ease);
 }
 .btn:hover:not(:disabled, [aria-disabled="true"]) {
   background: var(--surface-2);
@@ -166,6 +166,21 @@
 .copy-icon {
   display: none;
   vertical-align: -2px;
+}
+/* M19: the label holds both states in one grid cell, so "Copied" with its check never changes the button's
+   width; the state not shown is hidden (and aria-hidden) */
+.copy-stack {
+  display: inline-grid;
+}
+.copy-stack > * {
+  display: inline-flex;
+  grid-area: 1 / 1;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s-4);
+}
+.copy-stack > [aria-hidden="true"] {
+  visibility: hidden;
 }
 
 /* a button that reads as a link, inside running text */
