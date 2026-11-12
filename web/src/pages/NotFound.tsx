@@ -1,10 +1,13 @@
 import type { ReactNode } from "react";
 import { ButtonLink, EmptyState } from "../components/ui";
 import { useDocumentTitle, useShare } from "../hooks";
+import { useOpenSky } from "../lib/sky";
 
-/** No page at this address; `inShell`: inside the account or site admin shell, next to its section nav. */
+/** No page at this address, under the open sky; `inShell`: inside the account or site admin shell, next to its
+ * section nav (no stars there). */
 export function NotFound({ inShell = false }: { inShell?: boolean }) {
   useDocumentTitle("Not found");
+  useOpenSky(!inShell);
   const empty = (
     <EmptyState
       variant="page"
@@ -24,9 +27,10 @@ export function NotFound({ inShell = false }: { inShell?: boolean }) {
 }
 
 /** A run, a sample or a baseline that is not there, or not for this person: the same calm page for each (a
- * shared page leads back to what its link shows). The caller gives the page frame. */
+ * shared page leads back to what its link shows). The caller gives the page frame; the sky is open. */
 export function ItemNotFound({ title, children }: { title: string; children?: ReactNode }) {
   const shared = useShare() !== null;
+  useOpenSky();
   return (
     <EmptyState
       variant="page"

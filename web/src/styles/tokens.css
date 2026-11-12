@@ -281,7 +281,8 @@
   --rate-3: #c0cbf3;
   --rate-4: #a7b5ef;
   /* the night sky: dark only */
-  --sky-image: none;
+  --sky-glow: none;
+  --sky-stars: none;
   --sky-star: transparent;
   /* glow is rare: the brand star (a filter) and the selected star (a box-shadow); daylight has no blur */
   --glow-brand: none;
@@ -440,9 +441,12 @@
     --rate-2: #1f2b52;
     --rate-3: #273668;
     --rate-4: #30427e;
-    /* the night sky (base.css paints it on a fixed layer behind the page): a dozen stars and two faint glows.
-       Its budget (styles.test.ts): every star at most 40 %, every glow at most 8 % and never aurora */
-    --sky-image: radial-gradient(circle at 6% 38%, rgb(236 239 250 / 40%) 0 1px, transparent 1.6px),
+    /* the night sky (base.css paints it on fixed layers behind the page): two faint glows everywhere, and a
+       dozen stars only in an open layout (data-sky="open"). Its budget (styles.test.ts): every star at most
+       40 %, every glow at most 8 % and never aurora */
+    --sky-glow: radial-gradient(ellipse 55% 45% at 92% 4%, rgb(199 214 255 / 6%), transparent 70%),
+        radial-gradient(ellipse 55% 45% at 6% 96%, rgb(157 177 255 / 6%), transparent 70%);
+    --sky-stars: radial-gradient(circle at 6% 38%, rgb(236 239 250 / 40%) 0 1px, transparent 1.6px),
         radial-gradient(circle at 14% 71%, rgb(236 239 250 / 35%) 0 1.2px, transparent 1.8px),
         radial-gradient(circle at 23% 52%, rgb(236 239 250 / 30%) 0 1px, transparent 1.6px),
         radial-gradient(circle at 31% 90%, rgb(236 239 250 / 40%) 0 1.4px, transparent 2.0px),
@@ -453,9 +457,7 @@
         radial-gradient(circle at 73% 58%, rgb(236 239 250 / 30%) 0 1px, transparent 1.6px),
         radial-gradient(circle at 82% 44%, rgb(236 239 250 / 35%) 0 1.2px, transparent 1.8px),
         radial-gradient(circle at 89% 79%, rgb(236 239 250 / 35%) 0 1px, transparent 1.6px),
-        radial-gradient(circle at 95% 24%, rgb(236 239 250 / 40%) 0 1.4px, transparent 2.0px),
-        radial-gradient(ellipse 55% 45% at 92% 4%, rgb(199 214 255 / 6%), transparent 70%),
-        radial-gradient(ellipse 55% 45% at 6% 96%, rgb(157 177 255 / 6%), transparent 70%);
+        radial-gradient(circle at 95% 24%, rgb(236 239 250 / 40%) 0 1.4px, transparent 2.0px);
     --sky-star: rgb(236 239 250);
     --glow-brand: drop-shadow(0 0 2.5px rgb(199 214 255 / 90%));
     --glow-star: 0 0 10px 0 rgb(199 214 255 / 70%);
@@ -614,9 +616,12 @@
   --rate-2: #1f2b52;
   --rate-3: #273668;
   --rate-4: #30427e;
-  /* the night sky (base.css paints it on a fixed layer behind the page): a dozen stars and two faint glows.
-     Its budget (styles.test.ts): every star at most 40 %, every glow at most 8 % and never aurora */
-  --sky-image: radial-gradient(circle at 6% 38%, rgb(236 239 250 / 40%) 0 1px, transparent 1.6px),
+  /* the night sky (base.css paints it on fixed layers behind the page): two faint glows everywhere, and a
+     dozen stars only in an open layout (data-sky="open"). Its budget (styles.test.ts): every star at most
+     40 %, every glow at most 8 % and never aurora */
+  --sky-glow: radial-gradient(ellipse 55% 45% at 92% 4%, rgb(199 214 255 / 6%), transparent 70%),
+      radial-gradient(ellipse 55% 45% at 6% 96%, rgb(157 177 255 / 6%), transparent 70%);
+  --sky-stars: radial-gradient(circle at 6% 38%, rgb(236 239 250 / 40%) 0 1px, transparent 1.6px),
       radial-gradient(circle at 14% 71%, rgb(236 239 250 / 35%) 0 1.2px, transparent 1.8px),
       radial-gradient(circle at 23% 52%, rgb(236 239 250 / 30%) 0 1px, transparent 1.6px),
       radial-gradient(circle at 31% 90%, rgb(236 239 250 / 40%) 0 1.4px, transparent 2.0px),
@@ -627,9 +632,7 @@
       radial-gradient(circle at 73% 58%, rgb(236 239 250 / 30%) 0 1px, transparent 1.6px),
       radial-gradient(circle at 82% 44%, rgb(236 239 250 / 35%) 0 1.2px, transparent 1.8px),
       radial-gradient(circle at 89% 79%, rgb(236 239 250 / 35%) 0 1px, transparent 1.6px),
-      radial-gradient(circle at 95% 24%, rgb(236 239 250 / 40%) 0 1.4px, transparent 2.0px),
-      radial-gradient(ellipse 55% 45% at 92% 4%, rgb(199 214 255 / 6%), transparent 70%),
-      radial-gradient(ellipse 55% 45% at 6% 96%, rgb(157 177 255 / 6%), transparent 70%);
+      radial-gradient(circle at 95% 24%, rgb(236 239 250 / 40%) 0 1.4px, transparent 2.0px);
   --sky-star: rgb(236 239 250);
   --glow-brand: drop-shadow(0 0 2.5px rgb(199 214 255 / 90%));
   --glow-star: 0 0 10px 0 rgb(199 214 255 / 70%);
