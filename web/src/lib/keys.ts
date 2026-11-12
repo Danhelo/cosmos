@@ -31,10 +31,10 @@ export type Action =
   | "panel"
   | "help";
 
-export type ShortcutGroup = "Transcript" | "Samples" | "Run grid" | "Blind review" | "Go to" | "Help";
+export type ShortcutGroup = "Transcript" | "Samples" | "Run grid" | "Blind review" | "Write-up" | "Go to" | "Help";
 
 /** The kinds of page a row of the `?` overlay can be limited to. */
-export type ShortcutPage = "run" | "sample" | "review";
+export type ShortcutPage = "run" | "sample" | "review" | "writeup";
 
 interface ShortcutRow {
   /** What to press: each entry is one key, a key sequence written with a space (`g r`), or a chord written
@@ -72,6 +72,8 @@ export const SHORTCUTS: Shortcut[] = [
   { keys: ["Enter"], display: true, label: "Open the sample", group: "Run grid", pages: ["run"] },
   { keys: ["1", "2", "3"], display: true, label: "Answer the claim", group: "Blind review", pages: ["review"] },
   { keys: ["e"], display: true, label: "Set the claim aside", group: "Blind review", pages: ["review"] },
+  { keys: ["j", "k"], display: true, label: "Next / previous block", group: "Write-up", pages: ["writeup"] },
+  { keys: ["c"], display: true, label: "Comment on the selected block", group: "Write-up", pages: ["writeup"] },
   { keys: ["⌘K"], action: "palette", label: "Search, go to or ask", group: "Go to" },
   { keys: ["/"], action: "search", label: "Search: the page's search box, else the palette", group: "Go to" },
   { keys: ["⌘J"], action: "panel", label: "Open or close the side panel", group: "Go to" },
@@ -104,10 +106,12 @@ export const SHARED_ACTIONS: ReadonlySet<Action> = new Set<Action>([
   "help",
 ]);
 
-/** The kind of page a path shows, for the overlay's rows: a run (`/runs/x`, also on a share link), a sample, or a
- * study's blind review. */
-export function shortcutPage(pathname: string): ShortcutPage | null {
+/** The kind of page a path shows, for the overlay's rows: a run (`/runs/x`, also on a share link), a sample, a
+ * study's blind review, or a write-up (a report, a page, a study's Write-up tab). */
+export function shortcutPage(pathname: string, search = ""): ShortcutPage | null {
   if (/^\/studies\/[^/]+\/review\/?$/.test(pathname)) return "review";
+  if (/^(\/s\/[^/]+)?\/runs\/[^/]+\/reports\/./.test(pathname) || /^(\/s\/[^/]+)?\/pages\/\d+\/?$/.test(pathname)) return "writeup";
+  if (/^(\/s\/[^/]+)?\/studies\/[^/]+\/?$/.test(pathname) && new URLSearchParams(search).get("tab") === "writeup") return "writeup";
   if (/^(\/s\/[^/]+)?\/runs\/[^/]+\/?$/.test(pathname)) return "run";
   if (/^(\/s\/[^/]+)?\/samples\//.test(pathname)) return "sample";
   return null;

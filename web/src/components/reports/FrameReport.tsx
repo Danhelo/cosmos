@@ -9,6 +9,7 @@ import { formatBytes, timeAgo } from "../../lib/format";
 import { usePaletteActions, type PaletteAction } from "../../lib/palette";
 import { fileByline, fileName } from "../../lib/reports";
 import { breakable } from "../../lib/wrap";
+import { isAppPath } from "../../lib/writeup";
 import { ErrorBox } from "../States";
 import { Button, buttonClass, PageHeader, type Crumb } from "../ui";
 
@@ -59,7 +60,8 @@ export function FrameReport({
     reportReader(token)
       .frameUrl(run, view.path)
       .then(
-        (url) => live && setFrame({ url }),
+        // only a frame of this app loads
+        (url) => live && setFrame(isAppPath(url.url) ? { url } : { error: new Error("Not found") }),
         (error: unknown) => live && setFrame({ error: error instanceof Error ? error : new Error(String(error)) }),
       );
     return () => {
@@ -70,10 +72,11 @@ export function FrameReport({
   const name = fileName(view.path);
   const url = frame.url;
   const scripts = url ? url.scripts : view.scripts;
+  const fileUrl = isAppPath(view.file_url) ? view.file_url : null;
 
   const actions: PaletteAction[] = [
     ...(url ? [{ id: "report.open", label: "Open in a new tab", icon: "external" as const, run: () => openApart(url.url) }] : []),
-    { id: "report.download", label: "Download", run: () => download(view.file_url, name) },
+    ...(fileUrl ? [{ id: "report.download", label: "Download", run: () => download(fileUrl, name) }] : []),
     ...(settingsHref ? [{ id: "report.settings", label: "Change in settings", icon: "gear" as const, to: settingsHref }] : []),
   ];
   usePaletteActions(actions);
@@ -97,9 +100,11 @@ export function FrameReport({
               <Button disabled>Open in a new tab</Button>
             )}
             {/* a plain link: the file URL is the API's, outside the router (and its share-link basename) */}
-            <a className={buttonClass()} href={view.file_url} download={name}>
-              Download
-            </a>
+            {fileUrl ? (
+              <a className={buttonClass()} href={fileUrl} download={name}>
+                Download
+              </a>
+            ) : null}
           </>
         }
         overflow={overflow}

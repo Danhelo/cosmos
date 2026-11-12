@@ -272,8 +272,9 @@ export function studyDetail(slug: string, blind: boolean, share = false): StudyD
     claims_answered: share ? 0 : claims.filter((c) => c.mine).length,
     seen,
     revealed_at: share ? null : (reveal?.revealed_at ?? null),
-    has_writeup: false,
-    reports: 0,
+    // the write-up, and the shelf's count: the audit run's four report files and its one page (mock/reports.ts)
+    has_writeup: true,
+    reports: 5,
     // the mock's one judge audit (on the L2 results run) stands in for an audit of exp-1
     judge_audits: share || !audit ? [] : [{ id: audit.id, run: L2_RUN, experiment: "exp-1", scorer: audit.scorer, field: audit.field, count_as: audit.count_as }],
   };

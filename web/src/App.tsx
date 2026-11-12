@@ -27,6 +27,7 @@ import { JudgeAuditItemPage, JudgeAuditPage } from "./pages/JudgeAuditPage";
 import { MyFeedbackPage } from "./pages/MyFeedbackPage";
 import { NotFound } from "./pages/NotFound";
 import { NotificationSettingsPage } from "./pages/NotificationSettingsPage";
+import { PageEditor } from "./pages/PageEditor";
 import { ProjectSettingsPage } from "./pages/ProjectSettingsPage";
 import { ProjectsPage } from "./pages/ProjectsPage";
 import { ReportPage } from "./pages/ReportPage";
@@ -168,6 +169,8 @@ function SignedInApp() {
               <Route path="runs/:slug/compare" element={<RunComparePage />} />
               <Route path="runs/:slug/reports/*" element={<ReportPage />} />
               <Route path="pages/:id" element={<ReportPage mode="page" />} />
+              <Route path="pages/new" element={<PageEditor />} />
+              <Route path="pages/:id/edit" element={<PageEditor />} />
               <Route path="samples/:id" element={<SamplePage />} />
               <Route path="compare" element={<TranscriptComparePage />} />
               <Route path="interventions" element={<ToCurrentProject page="interventions" />} />

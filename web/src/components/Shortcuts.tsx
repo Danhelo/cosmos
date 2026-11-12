@@ -151,7 +151,7 @@ export function ShortcutsProvider({ children, shared = false }: { children: Reac
   );
 }
 
-const GROUPS: ShortcutGroup[] = ["Transcript", "Samples", "Run grid", "Blind review", "Go to", "Help"];
+const GROUPS: ShortcutGroup[] = ["Transcript", "Samples", "Run grid", "Blind review", "Write-up", "Go to", "Help"];
 
 /** One key, or a chord (`Shift+J`: two keys with a plus between them). */
 function Key({ name }: { name: string }) {
@@ -194,8 +194,8 @@ function platformKey(key: string): string {
 /** The `?` overlay: every shortcut of this kind of page, grouped, and where to send feedback (members' pages:
  * the account menu). */
 function ShortcutHelp({ open, shared, onClose }: { open: boolean; shared: boolean; onClose: () => void }) {
-  const { pathname } = useLocation();
-  const shown = shownShortcuts(shortcutPage(pathname), shared);
+  const { pathname, search } = useLocation();
+  const shown = shownShortcuts(shortcutPage(pathname, search), shared);
   return (
     <Dialog open={open} onClose={onClose} title="Keyboard shortcuts" icon="help" size={680} className="keys-dialog">
       <div className="keys-body">

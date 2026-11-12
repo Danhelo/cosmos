@@ -193,7 +193,7 @@ describe("mock study veil and blind review (spec 17)", () => {
     }
     const detail = await mockRequest<StudyDetail>("GET", `/api/studies/${STUDY}`);
     expect(detail).not.toHaveProperty("conclusions");
-    expect([detail.seen, detail.revealed_at, detail.has_writeup, detail.reports, detail.judge_audits.length]).toEqual([false, null, false, 0, 1]);
+    expect([detail.seen, detail.revealed_at, detail.has_writeup, detail.reports, detail.judge_audits.length]).toEqual([false, null, true, 5, 1]);
     expect(detail.question).toMatch(/^How does the setup/);
     expect(await mockRequest("GET", `/api/studies/${STUDY}/accuracy`)).toBeNull();
     const files = (await mockRequest<RunDetail>("GET", `/api/runs/${AUDIT_RUN}`)).files;

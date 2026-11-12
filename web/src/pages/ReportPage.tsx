@@ -2,23 +2,32 @@
 // page by a person or an agent (`/pages/:id`), with crumbs, the ⋯ menu, the rail (the shelf in its list
 // density) and the side panel's registration. A study's write-up and the images it embeds redirect to the
 // study's Write-up tab, so spec 17's veil applies whichever door a person takes; every other document of a
-// study's audit runs, and a page on a study, shows the same veil until the person has seen the study.
+// study's audit runs, and a page on a study, shows the same veil until the person has seen the study. A Markdown
+// file and a page render as the write-up (WriteupView), an image as the image view; the selected block's thread
+// sits in the rail under the shelf. A route, file URL or frame URL the server sends is used only when it is a
+// path of this app.
 import { useCallback, useMemo, type ReactNode } from "react";
-import { Navigate, useParams } from "react-router-dom";
-import { api, ApiError, reportReader, type PageDoc, type PageGone, type ReportDoc, type ReportView, type RunDetail } from "../api";
+import { Navigate, useLocation, useParams } from "react-router-dom";
+import { api, ApiError, reportReader, type BlockKind, type PageDoc, type PageGone, type ReportView, type RunDetail } from "../api";
 import { Facts } from "../components/panel/Details";
+import { BlockThread, blockTarget } from "../components/reports/BlockThread";
 import { FrameReport } from "../components/reports/FrameReport";
+import { ImageReport } from "../components/reports/ImageReport";
 import { ReportsShelf, useReportsShelf, type ShelfSource } from "../components/reports/ReportsShelf";
+import { useBlockSelection, WriteupView } from "../components/reports/WriteupView";
+import { WriteupLoading } from "../components/reports/StudyWriteup";
 import { ErrorBox } from "../components/States";
-import { buttonClass, ButtonLink, EmptyState, OverflowMenu, PageHeader, Skeleton, useArrival, useConfirm, useToast, type Crumb, type MenuEntry } from "../components/ui";
+import { openThread } from "../components/threads/store";
+import { ButtonLink, EmptyState, OverflowMenu, PageHeader, Skeleton, useArrival, useConfirm, usePhone, useToast, type Crumb, type MenuEntry } from "../components/ui";
 import { Veil } from "../components/Veil";
 import { useAsync, useDocumentTitle, useMe, useReader, useShare } from "../hooks";
-import { formatBytes, formatDate, timeAgo } from "../lib/format";
+import { formatBytes, formatDate } from "../lib/format";
 import { usePageOverflowActions, usePaletteActions, type PaletteAction } from "../lib/palette";
 import { hasRole, projectName, projectPath, roleIn } from "../lib/projects";
-import { authorName, fileByline, fileName, fileState, isFilePath, reportRoute, shelfHeading } from "../lib/reports";
+import { authorName, fileName, fileState, isFilePath, reportRoute, shelfHeading } from "../lib/reports";
 import { usePanel, usePanelState, type DetailsSection, type PanelScope } from "../lib/sidePanel";
 import { breakable } from "../lib/wrap";
+import { hashBlock, isAppPath } from "../lib/writeup";
 import { NotFound } from "./NotFound";
 import { runCrumbs } from "./RunPage";
 
@@ -50,7 +59,7 @@ function FileReport() {
   const state = isFilePath(path)
     ? fileState({
         shared: share !== null,
-        view: { ready: !!data, study: !!data?.study, redirect: !!data?.study?.url, error: status(view.error) },
+        view: { ready: !!data, study: !!data?.study, redirect: isAppPath(data?.study?.url), error: status(view.error) },
         run: { ready: !!runData, error: status(run.error) },
       })
     : "not-found";
@@ -74,11 +83,26 @@ function ReportLoading() {
     <div className="page report-page">
       <div className="report-layout">
         <div className="report-main">
-          <Skeleton variant="text" rows={5} />
+          <Skeleton variant="text" rows={1} className="report-loading-title" />
+          <WriteupLoading />
         </div>
       </div>
     </div>
   );
+}
+
+/** The rail's thread: the selected block's, where the rail shows it; `Comment` elsewhere opens the side panel. */
+function useBlockComments(docKey: string | null) {
+  const share = useShare();
+  const me = useMe();
+  const phone = usePhone();
+  const panel = usePanelState();
+  const canComment = !share && !!me;
+  const railShowing = !phone && !panel.open;
+  const onCommentAway = (id: string) => {
+    if (docKey) openThread({ ...blockTarget(docKey, id), compose: true });
+  };
+  return { canComment, railShowing, onCommentAway };
 }
 
 function FileBody({ slug, run, path, view, reload }: { slug: string; run: RunDetail | null; path: string; view: ReportView; reload: () => void }) {
@@ -109,19 +133,38 @@ function FileBody({ slug, run, path, view, reload }: { slug: string; run: RunDet
   const addHref = study ? `/pages/new?study=${encodeURIComponent(study.slug)}` : `/pages/new?run=${encodeURIComponent(slug)}`;
   const veil = veiled && study ? <Veil study={study.slug} label={VEIL_LABEL} button="Show the report" blindLink onShown={reload} /> : null;
 
+  // the document's key (spec 16 §4.7): the Markdown's own, or an image's by where it is
+  const docKey = view.veiled ? null : view.kind === "markdown" ? view.doc.key : view.kind === "image" ? (study ? `study:${study.slug}:${path}` : `run:${slug}:${path}`) : null;
+  const selection = useBlockSelection();
+  const { canComment, railShowing, onCommentAway } = useBlockComments(docKey);
+  const selectedBlock =
+    docKey && selection.selected && !view.veiled
+      ? view.kind === "markdown"
+        ? view.doc.blocks.find((b) => b.id === selection.selected && b.part === "body")
+        : view.kind === "image" && view.block.id === selection.selected
+          ? view.block
+          : undefined
+      : undefined;
+
   const details = useMemo<DetailsSection[]>(() => (view.veiled ? [] : [{ id: "report", title: "Report", body: <FileFacts view={view} /> }]), [view]);
   usePanel({
     kind: "writeup",
     scope,
-    context: study ? { type: "study", id: study.slug, url: `/studies/${encodeURIComponent(study.slug)}`, label: study.name } : { type: "run", id: slug, url: `/runs/${encodeURIComponent(slug)}`, label: run?.name || slug },
+    context: selectedBlock && docKey
+      ? { type: "block", id: blockTarget(docKey, selectedBlock.id).target_id, url: `${here}#b-${selectedBlock.id}`, label: `${name} · ${selectedBlock.kind}` }
+      : study
+        ? { type: "study", id: study.slug, url: `/studies/${encodeURIComponent(study.slug)}`, label: study.name }
+        : { type: "run", id: slug, url: `/runs/${encodeURIComponent(slug)}`, label: run?.name || slug },
+    targets: selectedBlock && docKey ? [{ ...blockTarget(docKey, selectedBlock.id), label: `${name} · ${selectedBlock.kind}` }] : undefined,
     details,
     hold: veil ?? undefined,
   });
 
+  const fileUrl = !view.veiled && view.kind !== "markdown" && isAppPath(view.file_url) ? view.file_url : null;
   const palette: PaletteAction[] = [];
-  if (!view.veiled && view.kind === "image") {
-    palette.push({ id: "report.original", label: "Open the original", icon: "external", run: () => window.open(view.file_url, "_blank", "noopener,noreferrer") });
-    palette.push({ id: "report.download", label: "Download", run: () => saveFile(view.file_url, name) });
+  if (!view.veiled && view.kind === "image" && fileUrl) {
+    palette.push({ id: "report.original", label: "Open the original", icon: "external", run: () => window.open(fileUrl, "_blank", "noopener,noreferrer") });
+    palette.push({ id: "report.download", label: "Download", run: () => saveFile(fileUrl, name) });
   }
   if (canAdd) palette.push({ id: "report.add-page", label: "Add a page", to: addHref });
   usePaletteActions(palette);
@@ -144,28 +187,22 @@ function FileBody({ slug, run, path, view, reload }: { slug: string; run: RunDet
           className="report-head"
           crumbs={crumbs}
           title={<span className="mono">{breakable(name)}</span>}
-          meta={[`${fileByline(view.author)} · ${timeAgo(view.created_at)}`]}
-          actions={
-            // the API's file URL, outside the router (and a share link's basename)
-            <a className={buttonClass()} href={view.file_url} download={name}>
-              Download
-            </a>
-          }
           overflow={overflow}
         />
-        <PlainImage view={view} name={name} />
+        <ImageReport view={view} selection={selection} canComment={canComment} onComment={(id) => (railShowing ? selection.comment(id) : (selection.select(id), onCommentAway(id)))} />
       </>
     );
   } else {
     body = (
       <>
-        <PageHeader className="report-head" crumbs={crumbs} title={view.doc.title ?? <span className="mono">{breakable(name)}</span>} meta={[`${fileByline(view.doc.author)} · ${path} · ${timeAgo(view.doc.updated_at ?? view.doc.created_at)}`]} overflow={overflow} />
-        <PlainDoc doc={view.doc} />
+        <PageHeader className="report-head report-head-doc" crumbs={crumbs} title={view.doc.title ? <span className="serif">{view.doc.title}</span> : <span className="mono">{breakable(name)}</span>} overflow={overflow} />
+        <WriteupView doc={view.doc} selection={selection} canComment={canComment} railShowing={railShowing} onCommentAway={onCommentAway} />
       </>
     );
   }
+  const thread = selectedBlock && docKey && (canComment || share) ? <BlockThread key={selectedBlock.id} docKey={docKey} anchor={selectedBlock.id} kind={selectedBlock.kind} compose={selection.compose} /> : null;
   return (
-    <ReportFrame arrival={`${slug}/${path}`} source={source} heading={shelfHeading(study ? "study" : "run")} current={here} canAdd={canAdd} addHref={addHref}>
+    <ReportFrame arrival={`${slug}/${path}`} source={source} heading={shelfHeading(study ? "study" : "run")} current={here} canAdd={canAdd} addHref={addHref} thread={thread}>
       {body}
     </ReportFrame>
   );
@@ -185,33 +222,6 @@ function FileFacts({ view }: { view: Exclude<ReportView, { veiled: true }> }) {
     if (view.kind === "html") rows.push(["Scripts", view.scripts ? "on" : "off"]);
   }
   return <Facts rows={rows} />;
-}
-
-/** Until the image view lands (package 16-G): the image on its paper, at its size, never upscaled. */
-function PlainImage({ view, name }: { view: Extract<ReportView, { kind: "image"; path: string }>; name: string }) {
-  return (
-    <figure className="report-image">
-      <img src={view.file_url} alt={view.alt ?? name} width={view.width} height={view.height} />
-      <figcaption className="report-image-facts mono">
-        {view.width} × {view.height} · {formatBytes(view.size)}
-      </figcaption>
-    </figure>
-  );
-}
-
-/** Until the write-up view lands (package 16-G): each block's Markdown as plain text. */
-function PlainDoc({ doc }: { doc: ReportDoc }) {
-  return (
-    <div className="report-plain" data-reading="">
-      {doc.blocks
-        .filter((b) => b.part === "body")
-        .map((b) => (
-          <p key={b.id} id={`b-${b.id}`} className="report-plain-block">
-            {b.source}
-          </p>
-        ))}
-    </div>
-  );
 }
 
 /** Saves a file through a link with `download` (the palette's Download). */
@@ -238,8 +248,9 @@ function useOverflow(own: MenuEntry[]): ReactNode {
 
 // ------------------------------------------------------------------ the frame: main column and rail
 
-/** The view in the main column and, beside it, the rail: the shelf in its list density. The side panel shares
- * the right column: while it is open the rail is hidden. At 1100px and under the rail follows the view. */
+/** The view in the main column and, beside it, the rail: the shelf in its list density, then the selected block's
+ * thread. The side panel shares the right column: while it is open the rail is hidden. At 1100px and under the
+ * rail follows the view. */
 function ReportFrame({
   arrival,
   source,
@@ -247,6 +258,7 @@ function ReportFrame({
   current,
   canAdd,
   addHref,
+  thread,
   children,
 }: {
   arrival: string;
@@ -255,12 +267,14 @@ function ReportFrame({
   current: string;
   canAdd: boolean;
   addHref: string;
+  thread?: ReactNode;
   children: ReactNode;
 }) {
   const panel = usePanelState();
   const shelf = useReportsShelf(source);
   const arrive = useArrival(true, arrival);
-  const rail = !panel.open && shelf !== null && !(shelf && !shelf.items.length);
+  const hasShelf = shelf !== null && !(shelf && !shelf.items.length);
+  const rail = !panel.open && (hasShelf || !!thread);
   // past the server's 500 items: `All {n}` to the Files tab of the run that holds them
   const filesOf = "run" in source ? source.run : shelf?.items.find((i) => i.run !== null)?.run;
   const allHref = filesOf ? `/runs/${encodeURIComponent(filesOf)}?tab=files` : undefined;
@@ -270,7 +284,8 @@ function ReportFrame({
         <div className={["report-main", arrive].filter(Boolean).join(" ")}>{children}</div>
         {rail ? (
           <aside className="report-rail" aria-label="Reports">
-            <ReportsShelf items={shelf?.items} total={shelf?.total} density="list" heading={heading} allHref={allHref} current={current} canAdd={canAdd} addHref={addHref} />
+            <ReportsShelf items={shelf === undefined ? undefined : (shelf?.items ?? null)} total={shelf?.total} density="list" heading={heading} allHref={allHref} current={current} canAdd={canAdd} addHref={addHref} />
+            {thread}
           </aside>
         ) : null}
       </div>
@@ -286,7 +301,7 @@ function PageReport() {
   const token = share?.token ?? null;
   const page = useAsync(() => reportReader(token).page(id), [id, token]);
   if (!/^\d+$/.test(id) || isStatus(page.error, 404)) return <NotFound />;
-  if (page.error instanceof ApiError && page.error.status === 410) return <PageDeleted gone={page.error.body as PageGone | undefined} />;
+  if (page.error instanceof ApiError && page.error.status === 410) return <PageDeleted id={id} gone={page.error.body as PageGone | undefined} />;
   if (page.error) {
     return (
       <div className="page report-page">
@@ -304,12 +319,17 @@ function targetPath(target: PageDoc["target"]): string {
   return target.kind === "study" ? `/studies/${encodeURIComponent(target.slug)}` : `/runs/${encodeURIComponent(target.slug)}`;
 }
 
-/** A deleted page: the `away` drawing, its fixed line and a way to its study or run. */
-function PageDeleted({ gone }: { gone: PageGone | undefined }) {
+/** A deleted page: the `away` drawing, its fixed line and a way to its study or run. A thread named in the
+ * address (`#b-{anchor}`) still shows in the rail: its threads stay readable. */
+function PageDeleted({ id, gone }: { id: string; gone: PageGone | undefined }) {
   useDocumentTitle("This page was deleted");
   const target = gone?.target;
+  const anchor = hashBlock(useLocation().hash);
+  const share = useShare();
+  const me = useMe();
   return (
     <div className="page report-page">
+      <div className="report-layout">
       <div className="report-main">
         <EmptyState
           variant="page"
@@ -324,6 +344,12 @@ function PageDeleted({ gone }: { gone: PageGone | undefined }) {
             ) : undefined
           }
         />
+      </div>
+      {anchor && (share || me) ? (
+        <aside className="report-rail" aria-label="Thread">
+          <BlockThread docKey={`page:${id}`} anchor={anchor} kind={(anchor.split("-")[0] ?? "block") as BlockKind} />
+        </aside>
+      ) : null}
       </div>
     </div>
   );
@@ -367,10 +393,16 @@ function PageBody({ page, reload }: { page: PageDoc; reload: () => void }) {
     reload();
   }, [confirm, toast, page.id, reload]);
 
+  const doc = page.seen ? page.doc : null;
+  const selection = useBlockSelection();
+  const { canComment, railShowing, onCommentAway } = useBlockComments(doc?.key ?? null);
+  const selectedBlock = doc && selection.selected ? doc.blocks.find((b) => b.id === selection.selected && b.part === "body") : undefined;
+  const blockFacts = selectedBlock && doc ? { ...blockTarget(doc.key, selectedBlock.id), label: `${page.title} · ${selectedBlock.kind}` } : null;
   usePanel({
     kind: "writeup",
     scope: onStudy ? { study: target.slug } : { run: target.slug },
-    context: { type: target.kind, id: target.slug, url: targetPath(target), label: targetName },
+    context: blockFacts ? { type: "block", id: blockFacts.target_id, url: `${here}#b-${selectedBlock!.id}`, label: blockFacts.label } : { type: target.kind, id: target.slug, url: targetPath(target), label: targetName },
+    targets: blockFacts ? [blockFacts] : undefined,
     hold: veil ?? undefined,
   });
   usePaletteActions([
@@ -381,14 +413,13 @@ function PageBody({ page, reload }: { page: PageDoc; reload: () => void }) {
   // after the menu has closed and given focus back to ⋯
   const overflow = useOverflow(canDelete ? [{ label: "Delete page", icon: "trash", danger: true, onSelect: () => window.setTimeout(() => void remove(), 0) }] : []);
 
-  const byline = `Written by ${authorName(page.author)} · page · ${timeAgo(page.created_at)}${page.edited_by ? ` · edited by ${page.edited_by.login} ${timeAgo(page.updated_at)}` : page.version > 1 ? ` · edited ${timeAgo(page.updated_at)}` : ""}`;
+  const thread = selectedBlock && doc && (canComment || share) ? <BlockThread key={selectedBlock.id} docKey={doc.key} anchor={selectedBlock.id} kind={selectedBlock.kind} compose={selection.compose} /> : null;
   return (
-    <ReportFrame arrival={here} source={onStudy ? { study: target.slug } : { run: target.slug }} heading={shelfHeading(target.kind)} current={here} canAdd={canAdd} addHref={addHref}>
+    <ReportFrame arrival={here} source={onStudy ? { study: target.slug } : { run: target.slug }} heading={shelfHeading(target.kind)} current={here} canAdd={canAdd} addHref={addHref} thread={thread}>
       <PageHeader
         className="report-head report-head-page"
         crumbs={crumbs}
         title={<span className="serif">{page.title}</span>}
-        meta={veil ? undefined : [byline]}
         actions={
           canEdit ? (
             <ButtonLink to={editHref}>
@@ -398,7 +429,7 @@ function PageBody({ page, reload }: { page: PageDoc; reload: () => void }) {
         }
         overflow={overflow}
       />
-      {veil ?? (page.doc ? <PlainDoc doc={page.doc} /> : null)}
+      {veil ?? (doc ? <WriteupView doc={doc} page={page} selection={selection} canComment={canComment} railShowing={railShowing} onCommentAway={onCommentAway} /> : null)}
     </ReportFrame>
   );
 }
