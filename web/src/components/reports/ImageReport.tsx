@@ -7,7 +7,7 @@ import type { ReportView } from "../../api";
 import { formatBytes, timeAgo } from "../../lib/format";
 import { fileByline, fileName } from "../../lib/reports";
 import { isAppPath } from "../../lib/writeup";
-import { cx } from "../ui";
+import { buttonClass, cx } from "../ui";
 import { FigureTwin } from "./FigureTwin";
 import { MarginNotes } from "./MarginNotes";
 import { BlockControls, INTERACTIVE, type BlockSelection } from "./WriteupView";
@@ -90,6 +90,14 @@ export function ImageReport({ view, selection, canComment, onComment }: { view: 
           <MarginNotes block={withThreads} onSelect={() => selection.select(block.id)} />
         </div>
       </div>
+      {src ? (
+        // the one action, under the byline: the API's file URL, outside the router (and a share link's basename)
+        <p className="report-image-actions">
+          <a className={buttonClass()} href={src} download={name}>
+            Download
+          </a>
+        </p>
+      ) : null}
     </div>
   );
 }

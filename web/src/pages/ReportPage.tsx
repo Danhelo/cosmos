@@ -18,7 +18,7 @@ import { useBlockSelection, WriteupView } from "../components/reports/WriteupVie
 import { WriteupLoading } from "../components/reports/StudyWriteup";
 import { ErrorBox } from "../components/States";
 import { openThread } from "../components/threads/store";
-import { buttonClass, ButtonLink, EmptyState, OverflowMenu, PageHeader, Skeleton, useArrival, useConfirm, usePhone, useToast, type Crumb, type MenuEntry } from "../components/ui";
+import { ButtonLink, EmptyState, OverflowMenu, PageHeader, Skeleton, useArrival, useConfirm, usePhone, useToast, type Crumb, type MenuEntry } from "../components/ui";
 import { Veil } from "../components/Veil";
 import { useAsync, useDocumentTitle, useMe, useReader, useShare } from "../hooks";
 import { formatBytes, formatDate } from "../lib/format";
@@ -187,14 +187,6 @@ function FileBody({ slug, run, path, view, reload }: { slug: string; run: RunDet
           className="report-head"
           crumbs={crumbs}
           title={<span className="mono">{breakable(name)}</span>}
-          actions={
-            fileUrl ? (
-              // the API's file URL, outside the router (and a share link's basename)
-              <a className={buttonClass()} href={fileUrl} download={name}>
-                Download
-              </a>
-            ) : undefined
-          }
           overflow={overflow}
         />
         <ImageReport view={view} selection={selection} canComment={canComment} onComment={(id) => (railShowing ? selection.comment(id) : (selection.select(id), onCommentAway(id)))} />

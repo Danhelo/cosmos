@@ -11,6 +11,7 @@ import { Button, Dialog, Field, Input, Markdown, PageHeader, Textarea, useArriva
 import { WriteupLoading } from "../components/reports/StudyWriteup";
 import { useAsync, useDocumentTitle, useEnterProject, useMe } from "../hooks";
 import { projectName, projectPath } from "../lib/projects";
+import { blocksSource } from "../lib/writeup";
 import { NotFound } from "./NotFound";
 
 /** The preview follows the text this long after typing stops. */
@@ -155,7 +156,30 @@ export function PageEditor() {
   const study = params.get("study");
   const run = params.get("run");
   if (!study === !run) return <NotFound />;
-  return <Editor key={study ? `study:${study}` : `run:${run}`} target={{ kind: study ? "study" : "run", slug: (study ?? run)!, name: null }} />;
+  const kind = study ? "study" : "run";
+  const slug = (study ?? run)!;
+  return <AddPage key={`${kind}:${slug}`} kind={kind} slug={slug} />;
+}
+
+/** A new page: the study or run it goes on is read first, for its name and its project. */
+function AddPage({ kind, slug }: { kind: "study" | "run"; slug: string }) {
+  const of = useAsync<{ name: string | null; project: string }>(() => (kind === "study" ? api.study(slug) : api.run(slug)), [kind, slug]);
+  if (of.error instanceof ApiError && of.error.status === 404) return <NotFound />;
+  if (of.error) {
+    return (
+      <div className="page page-editor-page">
+        <ErrorBox error={of.error} onRetry={of.reload} />
+      </div>
+    );
+  }
+  if (!of.data) {
+    return (
+      <div className="page page-editor-page">
+        <WriteupLoading />
+      </div>
+    );
+  }
+  return <Editor target={{ kind, slug, name: of.data.name }} project={of.data.project} />;
 }
 
 function EditExisting({ id }: { id: string }) {
@@ -176,7 +200,8 @@ function EditExisting({ id }: { id: string }) {
     );
   }
   // a page the viewer may not edit (or has not seen yet) opens as the page
-  if (!page.data.can_edit || !page.data.seen || !page.data.doc) return <NotEditable page={page.data} />;
+  // a page past the server's 5,000 blocks is not sent whole: editing it would cut it
+  if (!page.data.can_edit || !page.data.seen || !page.data.doc || page.data.doc.total_blocks > page.data.doc.blocks.length) return <NotEditable page={page.data} />;
   return <Editor key={id} target={page.data.target} page={page.data} />;
 }
 
@@ -186,15 +211,14 @@ function NotEditable({ page }: { page: PageDoc }) {
   return null;
 }
 
-/** The source of a page as it was saved: its blocks' Markdown, in order (the server keeps the file's text). */
+/** The source of a page as it was saved: its blocks' Markdown at their lines (the server keeps the file's text). */
 function pageSource(page: PageDoc): string {
-  return (page.doc?.blocks ?? []).map((b) => b.source).join("\n\n");
+  return blocksSource(page.doc?.blocks ?? []);
 }
 
-function Editor({ target, page }: { target: Target; page?: PageDoc }) {
+function Editor({ target, page, project = page?.project }: { target: Target; page?: PageDoc; project?: string }) {
   const me = useMe();
   const editing = page !== undefined;
-  const project = page?.project;
   useEnterProject(project);
   const [title, setTitle] = useState(page?.title ?? "");
   const [text, setText] = useState(() => (page ? pageSource(page) : ""));

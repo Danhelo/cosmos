@@ -110,7 +110,7 @@ export const SHARED_ACTIONS: ReadonlySet<Action> = new Set<Action>([
  * study's blind review, or a write-up (a report, a page, a study's Write-up tab). */
 export function shortcutPage(pathname: string, search = ""): ShortcutPage | null {
   if (/^\/studies\/[^/]+\/review\/?$/.test(pathname)) return "review";
-  if (/^(\/s\/[^/]+)?\/runs\/[^/]+\/reports\/./.test(pathname) || /^\/pages\/\d+\/?$/.test(pathname)) return "writeup";
+  if (/^(\/s\/[^/]+)?\/runs\/[^/]+\/reports\/./.test(pathname) || /^(\/s\/[^/]+)?\/pages\/\d+\/?$/.test(pathname)) return "writeup";
   if (/^(\/s\/[^/]+)?\/studies\/[^/]+\/?$/.test(pathname) && new URLSearchParams(search).get("tab") === "writeup") return "writeup";
   if (/^(\/s\/[^/]+)?\/runs\/[^/]+\/?$/.test(pathname)) return "run";
   if (/^(\/s\/[^/]+)?\/samples\//.test(pathname)) return "sample";

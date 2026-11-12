@@ -277,3 +277,24 @@ export function hashBlock(hash: string): string | null {
     return null;
   }
 }
+
+/** While runs of the study still parse, nothing is compared with the logs: the blocks without their checks and
+ * without a figure's differences, so no check note shows and no number is marked (spec 16 §2.3). */
+export function withoutChecks(blocks: Block[]): Block[] {
+  return blocks.map((b) => ({ ...b, checks: [], spans: b.spans.filter((s) => s.kind !== "number"), figure: b.figure ? { ...b.figure, differs: [] } : null }));
+}
+
+/** A page's Markdown as it was saved, from its blocks: each block's source at its own lines, the blank lines
+ * between them kept. */
+export function blocksSource(blocks: Pick<Block, "source" | "lines">[]): string {
+  let out = "";
+  let last = 0;
+  for (const b of blocks) {
+    // the lines between two blocks: one line break per line (a block on the next line takes one), else a blank line
+    const gap = b.lines[0] - last;
+    if (out) out += "\n".repeat(gap >= 1 ? gap : 2);
+    out += b.source;
+    last = b.lines[1];
+  }
+  return out;
+}

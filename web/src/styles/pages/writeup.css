@@ -115,8 +115,8 @@
     margin-bottom: auto;
     visibility: hidden;
   }
+  /* not on focus within: a block's links are its only tab stops until it is selected */
   .writeup-row:hover .writeup-controls,
-  .writeup-row:focus-within .writeup-controls,
   .writeup-selected .writeup-controls {
     visibility: visible;
   }
@@ -653,6 +653,11 @@
   .report-image-facts {
     margin: 0;
   }
+  .report-image-actions {
+    display: flex;
+    justify-content: center;
+    margin: var(--s-12) 0 0;
+  }
 
   /* ------------------------------------------------------------------ the page editor (§2.6) */
 
@@ -737,6 +742,9 @@
     }
   }
   @media (max-width: 720px) {
+    .report-image-actions > a {
+      flex: 1 1 auto;
+    }
     .writeup.prose {
       gap: var(--s-20);
     }
@@ -756,6 +764,16 @@
     .writeup-row.has-notes .writeup-margin {
       padding-left: var(--s-12);
       border-left: 2px solid var(--border);
+    }
+    /* the rule takes the first note's status colour */
+    .writeup-row.has-notes .writeup-margin:has(.margin-notes > .margin-note-danger:first-child) {
+      border-left-color: var(--danger-fg);
+    }
+    .writeup-row.has-notes .writeup-margin:has(.margin-notes > .margin-note-ok:first-child) {
+      border-left-color: var(--ok-fg);
+    }
+    .writeup-row.has-notes .writeup-margin:has(.margin-notes > .margin-note-notice:first-child) {
+      border-left-color: var(--notice-fg);
     }
     .writeup-selected::before,
     .writeup-row:focus-visible::before {

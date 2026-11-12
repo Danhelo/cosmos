@@ -10,7 +10,7 @@ import { useShare } from "../../hooks";
 import { timeAgo } from "../../lib/format";
 import { usePaletteActions, type PaletteAction } from "../../lib/palette";
 import { checksLine } from "../../lib/reports";
-import { blockNotes, docBase, hasMargin, hashBlock, shownBlocks, stepBlock } from "../../lib/writeup";
+import { blockNotes, docBase, hasMargin, hashBlock, shownBlocks, stepBlock, withoutChecks } from "../../lib/writeup";
 import { copyFailed, copyText } from "../CopyButton";
 import { useShortcuts } from "../Shortcuts";
 import { openThread } from "../threads/store";
@@ -245,7 +245,11 @@ export interface WriteupViewProps {
 }
 
 export function WriteupView({ doc, selection, canComment, onCommentAway, railShowing, page, blocks: given, bare = false, className }: WriteupViewProps) {
-  const blocks = useMemo(() => given ?? shownBlocks(doc), [given, doc]);
+  // while runs of the study still parse, no margin note compares the text with the logs
+  const blocks = useMemo(() => {
+    const shown = given ?? shownBlocks(doc);
+    return doc.pending > 0 ? withoutChecks(shown) : shown;
+  }, [given, doc]);
   const ids = useMemo(() => blocks.map((b) => b.id), [blocks]);
   const margin = useMemo(() => hasMargin(blocks), [blocks]);
   const ctx = useMemo<BlockContext>(() => ({ refs: doc.refs, base: docBase(doc) }), [doc]);

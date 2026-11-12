@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Block, FigureTwin, ReportCheck } from "../api";
 import { shortcutPage, shownShortcuts } from "./keys";
-import { blockNotes, cutSpans, docBase, hashBlock, hasMargin, imagePlan, isAppPath, refLabel, resolveRelative, splitNotes, stepBlock, threadHeading, threadNote } from "./writeup";
+import { blockNotes, blocksSource, cutSpans, docBase, hashBlock, hasMargin, imagePlan, isAppPath, refLabel, resolveRelative, splitNotes, stepBlock, threadHeading, threadNote, withoutChecks } from "./writeup";
 
 const image = (path: string, file_url = `/api/runs/a/files/${path}`, url = `/runs/a/reports/${path}`) => ({ path, url, file_url, width: 640, height: 400, alt: "a" });
 
@@ -144,6 +144,7 @@ describe("the Write-up shortcuts", () => {
     expect(shortcutPage("/runs/k7q2m4xa/reports/notes.md")).toBe("writeup");
     expect(shortcutPage("/s/abc123/runs/k7q2m4xa/reports/figures/a.png")).toBe("writeup");
     expect(shortcutPage("/pages/31")).toBe("writeup");
+    expect(shortcutPage("/s/abc123/pages/31")).toBe("writeup");
     expect(shortcutPage("/pages/31/edit")).toBeNull();
     expect(shortcutPage("/studies/st4dy7ab", "?tab=writeup")).toBe("writeup");
     expect(shortcutPage("/studies/st4dy7ab", "?tab=claims")).toBeNull();
@@ -151,5 +152,46 @@ describe("the Write-up shortcuts", () => {
     const rows = shownShortcuts("writeup", false).filter((s) => s.group === "Write-up");
     expect(rows.map((s) => s.keys.join(" "))).toEqual(["j k", "c"]);
     expect(shownShortcuts("run", false).some((s) => s.group === "Write-up")).toBe(false);
+  });
+});
+
+describe("runs still parsing", () => {
+  it("drops checks, number spans and a figure's differences, and keeps the thread note", () => {
+    const b = {
+      ...block({ checks: [number("differs")], threads: { open: 1, total: 1 }, figure: twin({ differs: [{ target: "carol", side: "a", variant: "V1", image: { k: 1, n: 2 }, logs: { k: 2, n: 2 } }] }) }),
+      id: "paragraph-x",
+      level: null,
+      part: "body",
+      source: "15/20 runs",
+      lines: [1, 1],
+      heading: null,
+      spans: [
+        { start: 0, end: 5, kind: "number", check: 0 },
+        { start: 6, end: 10, kind: "ref", ref: "r" },
+      ],
+      links: {},
+      image: null,
+      unfurl: null,
+    } as Block;
+    const [out] = withoutChecks([b]);
+    expect(out!.checks).toEqual([]);
+    expect(out!.spans).toEqual([{ start: 6, end: 10, kind: "ref", ref: "r" }]);
+    expect(out!.figure!.differs).toEqual([]);
+    expect(blockNotes(out!).map((n) => n.key)).toEqual(["t"]);
+  });
+});
+
+describe("a page's source from its blocks", () => {
+  it("keeps the lines between blocks", () => {
+    expect(
+      blocksSource([
+        { source: "# Title", lines: [1, 1] },
+        { source: "A paragraph\non two lines.", lines: [2, 3] },
+        { source: "- one\n- two", lines: [6, 7] },
+      ]),
+    ).toBe("# Title\nA paragraph\non two lines.\n\n\n- one\n- two");
+  });
+  it("puts a blank line between blocks with no line numbers", () => {
+    expect(blocksSource([{ source: "a", lines: [0, 0] }, { source: "b", lines: [0, 0] }])).toBe("a\n\nb");
   });
 });
