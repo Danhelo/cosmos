@@ -59,6 +59,10 @@
   .writeup-margin-figure {
     justify-content: center;
   }
+  /* beside a figure the notes sit at its middle, the controls stay at the top */
+  .writeup-margin-figure > .margin-notes {
+    margin-bottom: auto;
+  }
   /* a document with no notes and no figures draws no margin */
   .writeup-no-margin .writeup-margin {
     flex: 0 0 auto;
@@ -78,19 +82,19 @@
   }
   .writeup h2 {
     font-size: var(--text-32);
-    line-height: var(--lh-40);
+    line-height: var(--lh-32);
   }
   .writeup h3 {
     font-size: var(--text-24);
-    line-height: var(--lh-32);
+    line-height: var(--lh-24);
   }
   .writeup h4 {
     font-size: var(--text-20);
-    line-height: var(--lh-24);
+    line-height: var(--lh-20);
   }
   .writeup :is(h5, h6) {
     font-size: var(--text-16);
-    line-height: var(--lh-24);
+    line-height: var(--lh-16);
     font-weight: 600;
     color: var(--fg);
   }
@@ -148,7 +152,7 @@
     align-items: center;
     gap: var(--s-6) var(--s-8);
     font-size: var(--text-13);
-    line-height: var(--lh-20);
+    line-height: var(--lh-13);
     color: var(--fg-muted);
   }
   .writeup-byline-who {
@@ -187,7 +191,7 @@
   .writeup-facts-head {
     margin: 0;
     font-size: var(--text-13);
-    line-height: var(--lh-20);
+    line-height: var(--lh-13);
     color: var(--fg-muted);
   }
   .writeup-facts-label {
@@ -197,7 +201,7 @@
   }
   .writeup-facts-table {
     font-size: var(--text-13);
-    line-height: var(--lh-20);
+    line-height: var(--lh-13);
   }
   .writeup-facts-table th {
     width: 1%;
@@ -241,7 +245,7 @@
   .writeup-image figcaption,
   .writeup-image-note {
     font-size: var(--text-13);
-    line-height: var(--lh-20);
+    line-height: var(--lh-13);
     color: var(--fg-muted);
   }
   .writeup-image-mark {
@@ -327,7 +331,7 @@
   .figure-twin-caption {
     font-weight: 600;
     font-size: var(--text-14);
-    line-height: var(--lh-20);
+    line-height: var(--lh-14);
     overflow-wrap: anywhere;
   }
   .figure-twin-legend {
@@ -335,7 +339,7 @@
     flex-wrap: wrap;
     gap: var(--s-4) var(--s-16);
     font-size: var(--text-13);
-    line-height: var(--lh-20);
+    line-height: var(--lh-13);
     color: var(--fg-2);
   }
   .figure-twin-key {
@@ -398,7 +402,7 @@
   .figure-twin-foot {
     margin: 0;
     font-size: var(--text-13);
-    line-height: var(--lh-20);
+    line-height: var(--lh-13);
     color: var(--fg-muted);
   }
   .figure-twin-image {
@@ -431,7 +435,7 @@
     background: var(--accent-soft);
     font-family: var(--mono);
     font-size: var(--text-14);
-    line-height: var(--lh-20);
+    line-height: var(--lh-14);
     white-space: pre-wrap;
     overflow-wrap: anywhere;
   }
@@ -440,7 +444,7 @@
   }
   .unfurl-facts {
     font-size: var(--text-13);
-    line-height: var(--lh-20);
+    line-height: var(--lh-13);
     color: var(--fg-muted);
   }
   .unfurl-cells {
@@ -465,7 +469,7 @@
   .unfurl-claim-text {
     margin: 0;
     font-size: var(--text-20);
-    line-height: var(--lh-32);
+    line-height: var(--lh-20);
   }
   .unfurl-run {
     flex-direction: row;
@@ -498,9 +502,10 @@
     padding-top: var(--s-24);
     border-top: 1px solid var(--border);
   }
-  .orphan-threads-label {
+  .writeup .orphan-threads-label {
+    font-family: var(--font);
     font-size: var(--text-11);
-    line-height: var(--lh-16);
+    line-height: var(--lh-11);
     font-weight: 600;
     letter-spacing: 0.06em;
     text-transform: uppercase;
@@ -549,7 +554,7 @@
   .block-thread-heading {
     margin: 0;
     font-size: var(--text-11);
-    line-height: var(--lh-16);
+    line-height: var(--lh-11);
     font-weight: 600;
     letter-spacing: 0.06em;
     text-transform: uppercase;
@@ -567,10 +572,11 @@
 
   /* ------------------------------------------------------------------ the study's Write-up tab */
 
+  /* the study page is 960 wide: a 300px rail leaves the article its block and margin side by side */
   .writeup-layout {
     display: flex;
     align-items: flex-start;
-    gap: var(--s-32);
+    gap: var(--s-24);
   }
   .writeup-main {
     flex: 999 1 560px;
@@ -580,6 +586,10 @@
     gap: var(--s-24);
   }
   .writeup-rail.report-rail {
+    flex: 0 0 300px;
+    max-width: 300px;
+    padding-left: var(--s-20);
+    padding-right: 0;
     position: sticky;
     top: calc(var(--topbar-h) + var(--s-16));
     padding-top: 0;
@@ -637,7 +647,7 @@
     justify-content: center;
     gap: var(--s-4) var(--s-12);
     font-size: var(--text-13);
-    line-height: var(--lh-20);
+    line-height: var(--lh-13);
     color: var(--fg-muted);
   }
   .report-image-facts {
@@ -661,8 +671,8 @@
   .page-editor-text {
     min-height: 360px;
     resize: vertical;
-    font-size: var(--text-code);
-    line-height: var(--lh-20);
+    font-size: var(--text-14);
+    line-height: var(--lh-14);
   }
   .page-editor-actions {
     display: flex;
@@ -684,7 +694,7 @@
   .page-editor-preview-label {
     margin: 0;
     font-size: var(--text-11);
-    line-height: var(--lh-16);
+    line-height: var(--lh-11);
     font-weight: 600;
     letter-spacing: 0.06em;
     text-transform: uppercase;
@@ -696,11 +706,11 @@
   }
   .page-editor-preview .prose h2 {
     font-size: var(--text-32);
-    line-height: var(--lh-40);
+    line-height: var(--lh-32);
   }
   .page-editor-preview .prose h3 {
     font-size: var(--text-24);
-    line-height: var(--lh-32);
+    line-height: var(--lh-24);
   }
 
   @media (max-width: 1100px) {
@@ -709,6 +719,9 @@
       align-items: stretch;
     }
     .writeup-rail.report-rail {
+      flex: none;
+      max-width: none;
+      padding-left: 0;
       position: static;
       padding-top: var(--s-24);
     }
@@ -750,11 +763,11 @@
     }
     .writeup h2 {
       font-size: var(--text-24);
-      line-height: var(--lh-32);
+      line-height: var(--lh-24);
     }
     .writeup h3 {
       font-size: var(--text-20);
-      line-height: var(--lh-24);
+      line-height: var(--lh-20);
     }
     .figure-twin {
       padding: var(--s-12);
