@@ -219,7 +219,8 @@ def question(brief: str | None) -> str | None:
         return None
     if len(text) > QUESTION_CHARS:
         cut = text[: QUESTION_CHARS - 1]
-        cut = cut.rsplit(" ", 1)[0] if " " in cut else cut
+        if text[QUESTION_CHARS - 1] != " " and " " in cut:
+            cut = cut.rsplit(" ", 1)[0]
         text = cut.rstrip() + "…"
     return text
 

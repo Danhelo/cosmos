@@ -11,7 +11,7 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session, joinedload
 
 from cosmos.api.deps import CallerDep, DbSession
@@ -183,6 +183,10 @@ def post_review(slug: str, idx: int, body: ReviewBody, caller: CallerDep, db: Db
     study = get_study(db, slug, caller)
     if caller.user is None or caller.share is not None:
         raise HTTPException(404, "study not found")
+    # One answer at a time per member and study, so the one that completes every claim sees the others.
+    db.execute(
+        select(func.pg_advisory_xact_lock(func.hashtext(f"study_answers {study.id} {caller.user.id}")))
+    )
     seen = has_seen(db, caller.user.id, study)
     claim = db.scalar(select(Claim).where(Claim.study_id == study.id, Claim.idx == idx).with_for_update())
     if claim is None:

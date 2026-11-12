@@ -67,6 +67,8 @@ def test_a_reveal_lifts_the_veil_once_and_keeps_its_first_time(
     uploader_client, upload_run, engine, settings, db, tmp_path, new_client
 ):
     slug = load_study(uploader_client, upload_run, engine, settings, tmp_path)
+    # another member's blind answer on the claim the auditor got wrong: accuracy has a value, but not for uli
+    post_answer(new_client("otis", role="viewer"), slug, 4, "not_supported", blind=True, ms_to_answer=3000)
     assert uploader_client.get(f"/api/studies/{slug}/accuracy").json() is None
     first = uploader_client.post(f"/api/studies/{slug}/reveal")
     assert first.status_code == 200
@@ -77,8 +79,7 @@ def test_a_reveal_lifts_the_veil_once_and_keeps_its_first_time(
     assert body["seen"] is True
     for claim in body["items"]:
         assert_open(claim)
-    # accuracy is no longer forced to null: another member's blind answer on the claim it got wrong counts
-    post_answer(new_client("otis", role="viewer"), slug, 4, "not_supported", blind=True, ms_to_answer=3000)
+    # accuracy is no longer forced to null
     assert uploader_client.get(f"/api/studies/{slug}/accuracy").json() == {
         "q0": {"k": 1, "n": 1},
         "q1": {"k": 0, "n": 0},
@@ -222,7 +223,8 @@ def test_question_skips_front_matter_and_cuts_at_a_word():
     assert question("---\nnever closed\n\ntext") is None
     long = " ".join(["word"] * 100)
     cut = question(long)
-    assert cut is not None and len(cut) <= 300 and cut.endswith("word…")
+    assert cut == " ".join(["word"] * 60) + "…" and len(cut) == 300  # a whole word ends at the limit
+    assert question(" ".join(["abcdef"] * 60)) == " ".join(["abcdef"] * 42) + "…"  # a cut word goes
     assert question("x" * 400) == "x" * 299 + "…"
 
 
