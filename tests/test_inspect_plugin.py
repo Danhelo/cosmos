@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import gzip
 import json
+import logging
 import os
 import socket
 import subprocess
@@ -248,6 +249,14 @@ def fake() -> Iterator[FakeCosmos]:
     yield from _serve(FakeCosmos())
 
 
+@pytest.fixture(scope="module", autouse=True)
+def logging_kept() -> Iterator[None]:
+    """The logging setup as it was before this module's evals, afterwards."""
+    state = _logging_state()
+    yield
+    _restore_logging(state)
+
+
 @pytest.fixture(autouse=True)
 def plugin_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[None]:
     """No COSMOS_* switch from outside, no config file, short waits; the process's live stream reset."""
@@ -266,6 +275,26 @@ def plugin_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[None
     live._config.cache_clear()
     for var in ("COSMOS_LIVE_RUN", "COSMOS_RUN_KEY"):
         os.environ.pop(var, None)
+
+
+def _logging_state() -> dict[str, tuple[int, bool, bool, list[logging.Handler]]]:
+    loggers = {"": logging.getLogger()} | {
+        name: logger
+        for name, logger in logging.root.manager.loggerDict.items()
+        if isinstance(logger, logging.Logger)
+    }
+    return {name: (lg.level, lg.propagate, lg.disabled, list(lg.handlers)) for name, lg in loggers.items()}
+
+
+def _restore_logging(state: dict[str, tuple[int, bool, bool, list[logging.Handler]]]) -> None:
+    """Undo what an eval does to logging (Inspect adds its handler to the root logger, and uvicorn's logging
+    config stops `uvicorn.access` from propagating), so later tests' `caplog` sees what it saw before."""
+    for name, logger in list(logging.root.manager.loggerDict.items()) + [("", logging.getLogger())]:
+        if not isinstance(logger, logging.Logger):
+            continue
+        level, propagate, disabled, handlers = state.get(name, (logging.NOTSET, True, False, []))
+        logger.setLevel(level)
+        logger.propagate, logger.disabled, logger.handlers = propagate, disabled, handlers
 
 
 def stream_to(monkeypatch: pytest.MonkeyPatch, url: str, token: str = TOKEN) -> None:
