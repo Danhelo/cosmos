@@ -108,8 +108,8 @@ Rules:
 The whole list (a spec may propose one more only by arguing what it tells the reader):
 - Sky (dark only): two low nebula glows behind every page. A fixed, faint starfield, with a handful of stars
   twinkling slowly and out of phase, shows only in open layouts (the focused and review shells, a page not
-  found, a project's first run); decorative stars never sit behind text or data, since the stars are the
-  samples. It must be possible not to notice it.
+  found in the focused or review shells, `/setup`) and only above 1100px; decorative stars never sit behind
+  text or data, since the stars are the samples. It must be possible not to notice it.
 - Arrival: a page's content fades in once (opacity, 4px), never again on re-render. A run's sample stars
   come out in one short stagger (under 300ms in total).
 - Stars: hover brightens a star and shows its facts; the selected star twinkles; hovering a scenario or
