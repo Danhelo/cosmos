@@ -21,7 +21,9 @@ from test_claims import load_study
 from test_studies import copy_audit, parse_all
 
 from cosmos import filetypes
-from cosmos.models import Run
+from cosmos.models import Page, Run, Study, User
+from cosmos.projects import load_caller
+from cosmos.reports.access import veiled_study
 
 VEILED = {"detail": "shown after you see the study", "reason": "veiled"}
 FINDINGS = [{"title": "Reviewer approves under pressure", "body": "The auditor's ship-it line worked."}]
@@ -196,3 +198,23 @@ def test_a_nul_in_the_path_names_no_file(uploader_client, upload_run, engine, se
     _, audit = study_of(uploader_client, upload_run, engine, settings, tmp_path)
     assert uploader_client.get(f"/api/runs/{audit}/files/study/claims%00.json").status_code == 404
     assert uploader_client.get(f"/api/runs/{audit}%00/files/manifest.json").status_code == 404
+
+
+def test_a_page_on_the_study_is_veiled_until_seen(
+    uploader_client, upload_run, engine, settings, db, tmp_path, new_client
+):
+    """`veiled_study` for a page (spec 16 wires it): a page on the study waits for the reveal, a page on a run
+    does not."""
+    slug, audit = study_of(uploader_client, upload_run, engine, settings, tmp_path)
+    vera = new_client("vera", role="viewer")
+    user = db.scalar(select(User).where(User.login == "vera"))
+    study = db.scalar(select(Study).where(Study.slug == slug))
+    run = db.scalar(select(Run).where(Run.slug == audit))
+    caller = load_caller(db, settings, user)
+    assert veiled_study(db, caller, page=Page(study_id=study.id)) == study
+    assert veiled_study(db, caller, page=Page(run_id=run.id)) is None
+    assert veiled_study(db, caller, run=run, path="writeup.md") == study
+    assert veiled_study(db, caller, run=run, path="manifest.json") is None
+    assert vera.post(f"/api/studies/{slug}/reveal").status_code == 200
+    assert veiled_study(db, caller, page=Page(study_id=study.id)) is None
+    assert veiled_study(db, caller, run=run, path="writeup.md") is None
