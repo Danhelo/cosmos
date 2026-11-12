@@ -252,7 +252,7 @@ dialog[open]::backdrop {
   left: 8%;
   top: 81%;
 }
-@media (max-width: 720px) {
+@media (max-width: 1100px) {
   :root[data-sky="open"] .sky {
     display: none;
   }
