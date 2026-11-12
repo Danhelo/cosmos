@@ -172,8 +172,8 @@ merged; `0015` went to the retry delay of jobs that the cross-feature review add
 - One spec, one PR (08 may be several). Each PR runs the full CI locally: ruff, pytest against Postgres, web
   lint/test/build, and the compose check when `deploy/` changes.
 - Each spec's "Acceptance" list is the definition of done. Add the tests it names.
-- Keep the security rules: text-only rendering, secret scanning on both sides, no tokens in logs or output,
-  the parser never raises on unknown shapes.
+- Keep the security rules: text rendering, or the safe Markdown subset where spec 15 allows it, secret
+  scanning on both sides, no tokens in logs or output, the parser never raises on unknown shapes.
 - Keep cosmos independent of `orbit`, `orbit_audit` and `inspect_swarm`: it reads their records from the logs,
   it never imports them (fixture scripts excepted).
 - No deploys. A spec that needs a deploy-time step (a new variable, a GitHub App registration, a reindex) says

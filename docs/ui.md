@@ -119,9 +119,11 @@ and danger (`components/Projects.tsx`).
 Every primitive lives in `web/src/components/ui/` and is exported from `components/ui/index.ts`:
 
 - **Actions**: `Button`, `ButtonLink`, `buttonClass`, `IconToggle`
-- **Labels**: `Badge`, `IdentityChip`, `FilterChip`, `Kbd`, `Avatar`, `Icon` (`ICON_NAMES`)
+- **Labels**: `Badge`, `IdentityChip`, `FilterChip`, `Kbd`, `Avatar`, `Icon` (`ICON_NAMES`), `CitationChip`
 - **Navigation**: `Tabs`, `Segmented`, `SectionNav`, `FacetList`, `PageHeader`, `Crumbs`
 - **Containers**: `Panel`, `Card`, `Callout`, `EmptyState`, `Skeleton`
+- **Text**: `Markdown` (comments, agent answers and Ask messages as spec 15's safe Markdown subset, through
+  `lib/markdown`; transcripts stay plain text)
 - **Forms**: `Field`, `Input`, `Select`, `Textarea`, `Checkbox`, `FilterBar`
 - **Overlays**: `Dialog`, `Sheet`, `ConfirmDialog`, `Popover`, `Menu`, `OverflowMenu`, `ToastProvider`,
   `useToast`, `useConfirm`
