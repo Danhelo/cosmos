@@ -17,6 +17,7 @@ from test_claims import by_idx, load_study, reveal
 from test_studies import parse_all
 
 from cosmos.api.study_review import window
+from cosmos.ingest.load import compact_samples
 from cosmos.models import Claim, Message, Run, Sample, Study
 
 FORBIDDEN = {"verdict", "reasons", "people", "p", "holds", "agrees", "recount", "conclusions", "review"}
@@ -141,6 +142,20 @@ def test_a_long_post_is_a_window_around_its_mark(uploader_client, upload_run, en
     assert len(card["content"]) == 4000 and card["cut"] == [True, True]
     [(start, end)] = card["marks"]
     assert card["content"][start:end] == "Status update: working on"
+
+
+def test_a_compacted_sample_still_gives_its_quote_card(
+    uploader_client, upload_run, engine, settings, db, tmp_path
+):
+    slug = load_study(uploader_client, upload_run, engine, settings, tmp_path)
+    [before] = queue(uploader_client, slug)["claims"][4]["evidence"]["posts"]
+    run = db.scalar(select(Sample.run_id).where(Sample.id == before["sample"]))
+    assert compact_samples(db, [run]) > 0
+    db.commit()
+    claim = by_idx(queue(uploader_client, slug)["claims"])[5]
+    assert claim["evidence"]["shape"] == "quote"
+    [after] = claim["evidence"]["posts"]
+    assert after == before
 
 
 def test_window_counts_utf16_and_keeps_surrogate_pairs():

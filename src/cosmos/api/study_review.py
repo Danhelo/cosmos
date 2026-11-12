@@ -24,11 +24,13 @@ from sqlalchemy.orm import Session
 from cosmos import quotes
 from cosmos.api import samples as sample_routes
 from cosmos.api.deps import BlobStoreDep, CallerDep, DbSession, SettingsDep
-from cosmos.api.samples import MAX_MESSAGES, Kind
+from cosmos.api.samples import MAX_MESSAGES, Kind, restore_messages
 from cosmos.api.studies import get_study
 from cosmos.claims import RECOUNTED, hit, shown_value, study_claims
+from cosmos.config import Settings
 from cosmos.models import Claim, ClaimReview, Message, Run, Sample, Study
 from cosmos.projects import Caller
+from cosmos.storage import BlobStore
 from cosmos.studies import has_seen, study_runs
 
 router = APIRouter(tags=["studies"])
@@ -121,7 +123,9 @@ def window(content: str, marks: list[tuple[int, int]], limit: int = MAX_CONTENT)
 
 
 @router.get("/api/studies/{slug}/review")
-def get_review(slug: str, caller: CallerDep, db: DbSession) -> dict:
+def get_review(
+    slug: str, caller: CallerDep, db: DbSession, store: BlobStoreDep, settings: SettingsDep
+) -> dict:
     """`ReviewQueue`: the caller's unanswered claims, by idx, each with its evidence and nothing the auditor
     or anyone concluded."""
     study, user_id = _member(db, slug, caller)
@@ -134,17 +138,28 @@ def get_review(slug: str, caller: CallerDep, db: DbSession) -> dict:
     ).all()
     answered = list(dict.fromkeys(row.idx for row in firsts))
     runs = _opened(db, study)
+    reader = Reader(db, store, settings)
     done = set(answered)
     return {
         "study": {"slug": study.slug, "name": study.name, "project": study.project.slug},
         "total": len(claims),
         "answered": answered,
         "seen": has_seen(db, user_id, study),
-        "claims": [review_claim(db, study, c, runs) for c in claims if c.idx not in done],
+        "claims": [review_claim(reader, study, c, runs) for c in claims if c.idx not in done],
     }
 
 
-def review_claim(db: Session, study: Study, claim: Claim, runs: Opened) -> dict[str, Any]:
+@dataclass(frozen=True)
+class Reader:
+    """What the evidence reads posts with: a compacted sample's messages are restored first, as the sample
+    page restores them."""
+
+    db: Session
+    store: BlobStore
+    settings: Settings
+
+
+def review_claim(reader: Reader, study: Study, claim: Claim, runs: Opened) -> dict[str, Any]:
     """`ReviewClaim`."""
     stored = claim.fields if isinstance(claim.fields, dict) else {}
     fields = {key: _scalar(stored[key]) for key in FIELDS if key in stored}
@@ -159,7 +174,7 @@ def review_claim(db: Session, study: Study, claim: Claim, runs: Opened) -> dict[
         "text": claim.text,
         "fields": fields,
         "citations": citations,
-        "evidence": evidence(db, study, claim, runs),
+        "evidence": evidence(reader, study, claim, runs),
     }
 
 
@@ -208,7 +223,7 @@ def _target(study: Study, claim: Claim, resolved: Any, runs: Opened) -> dict[str
 # --- evidence ---------------------------------------------------------------------------------
 
 
-def evidence(db: Session, study: Study, claim: Claim, runs: Opened) -> dict[str, Any]:
+def evidence(reader: Reader, study: Study, claim: Claim, runs: Opened) -> dict[str, Any]:
     """`RunsEvidence` for a count claim whose stored recount has a measure and each side's runs; `QuoteEvidence`
     for an existence claim with a checked quote in a resolved post; otherwise `{shape: "citations"}`."""
     recount = claim.recount if isinstance(claim.recount, dict) else None
@@ -217,7 +232,7 @@ def evidence(db: Session, study: Study, claim: Claim, runs: Opened) -> dict[str,
         if found is not None:
             return found
     if claim.kind == "existence":
-        posts = quote_posts(db, study, claim, runs)
+        posts = quote_posts(reader, study, claim, runs)
         if posts:
             return {"shape": "quote", "posts": posts}
     return {"shape": "citations"}
@@ -278,7 +293,7 @@ def runs_evidence(claim: Claim, recount: dict[str, Any], runs: Opened) -> dict[s
     }
 
 
-def quote_posts(db: Session, study: Study, claim: Claim, runs: Opened) -> list[dict[str, Any]]:
+def quote_posts(reader: Reader, study: Study, claim: Claim, runs: Opened) -> list[dict[str, Any]]:
     """One card per cited post whose quote was checked (`quote_found` stored), in a sample the frame opens."""
     out = []
     for i, cited in enumerate(claim.citations or []):
@@ -292,14 +307,14 @@ def quote_posts(db: Session, study: Study, claim: Claim, runs: Opened) -> list[d
         sample_id, branch, seq = resolved.get("sample"), resolved.get("branch"), resolved.get("seq")
         if not runs.post(sample_id, branch, seq):
             continue
-        card = _quote_card(db, study, claim, i, ref, resolved, runs)
+        card = _quote_card(reader, study, claim, i, ref, resolved, runs)
         if card is not None:
             out.append(card)
     return out
 
 
 def _quote_card(
-    db: Session,
+    reader: Reader,
     study: Study,
     claim: Claim,
     citation: int,
@@ -307,9 +322,11 @@ def _quote_card(
     resolved: dict[str, Any],
     runs: Opened,
 ) -> dict[str, Any] | None:
+    db = reader.db
     sample = db.get(Sample, resolved["sample"])
     if sample is None or sample.run_id not in runs.runs:
         return None
+    restore_messages(db, reader.store, reader.settings, sample, required=False)
     branch, seq, quote = resolved["branch"], resolved["seq"], ref["quote"]
     posts = db.scalars(
         select(Message)
