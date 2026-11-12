@@ -207,7 +207,7 @@ v2 turns cosmos from one team's server into something any lab can install and ru
   `manifest.live_run`, and does not pay quota for the run's own events, which its files replace. The worker marks a quiet run stalled and, after `COSMOS_LIVE_KEEP_DAYS`, closes it as
   `partial` with a health warning. Agents, MCP clients and share links do not see a live run until it is ready
   unless the project's `live.visible_to_agents` is on. Runs carry `live` and `partial`, samples `live_state`,
-  and branch messages take `after=`. The scanner recognises run keys. Pages and the plugin come later.
+  and branch messages take `after=`. The scanner recognises run keys. The live pages come later.
 - **Live runs, the provisional parse** ([spec 21](docs/specs/21-live-runs.md) §5.1, package 21-B): the worker
   parses a live sample from the events received so far (a `live_parse` job per run, at most one every
   `COSMOS_LIVE_PARSE_SECONDS`, always followed by another when more arrived) and loads its rows with
@@ -224,7 +224,9 @@ v2 turns cosmos from one team's server into something any lab can install and ru
   Processes started with `COSMOS_LIVE_RUN` and `COSMOS_RUN_KEY` join the run. `cosmos live open --manifest PATH`
   prints the two `export` lines for runners that start their evals in subprocesses, `cosmos live end` ends the
   run, `cosmos upload --live-run SLUG` (or `COSMOS_LIVE_RUN`, or `manifest.json`'s `live_run`) continues it,
-  and `cosmos doctor` reports the plugin and what switches it on.
+  and `cosmos doctor` reports the plugin and what switches it on. A run key in the slug's place (the two
+  variables swapped) is refused without being printed or sent. While a run is live, Reproduce gives the
+  commands its finished run will give.
 - **Passkeys, server side** ([spec 26](docs/specs/26-signed-requests.md), package 26-A): a person enrols
   passkeys (attestation `none`, ES256 only) from a signed-in browser session (`POST /api/passkeys/options`,
   `POST /api/passkeys`), lists and removes them (`GET /api/passkeys`, `DELETE /api/passkeys/{id}`; at most 10);
@@ -233,13 +235,15 @@ v2 turns cosmos from one team's server into something any lab can install and ru
   (`POST /api/passkeys/trusted`, informational). `cosmos.signing` holds the canonical bytes, fingerprints and
   the verification of a signed request that the server and, later, the machine use; the shared test vectors
   are in `tests/fixtures/signing/`. A received payload string or key that is not already NFC is refused as
-  `malformed`, so the text acted on is the text that was signed. Passkeys never sign anyone in. The trust file, `cosmos keys`, the pages
-  and the signing of requests come later.
+  `malformed`, so the text acted on is the text that was signed. Passkeys never sign anyone in. Logins that
+  differ only in case name the account spelled as asked, else the only one; an ambiguous login lists no keys.
+  The pages and the signing of requests come later.
 - **Trusted keys on the machine** ([spec 26](docs/specs/26-signed-requests.md), package 26-B;
   [docs/steering-keys.md](docs/steering-keys.md)): `cosmos keys trust [LOGIN] [FINGERPRINT]` trusts a project
   member's passkey on this machine, for this server, after comparing the fingerprint it computes itself from
   the public key (with the whole fingerprint given, or by asking per key on a terminal; there is no `--yes`);
-  `cosmos keys list` and `cosmos keys untrust LOGIN [FINGERPRINT]`; `cosmos doctor` reports the trust file and
+  `cosmos keys list` and `cosmos keys untrust LOGIN [FINGERPRINT]` (a fingerprint may be typed in its four
+  groups, unquoted); `cosmos doctor` reports the trust file and
   its keys. The trust file (`~/.config/cosmos/trusted_keys.json`, or `COSMOS_TRUST_FILE`) is read strictly: a
   loose mode, another owner, a symbolic link or anything cosmos did not write means no key is trusted. These
   commands work in the plain install; `cosmos.trust.Verifier`, which the live-run plugin and the runner will

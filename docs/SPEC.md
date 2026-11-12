@@ -4156,12 +4156,12 @@ Any member who can open the run (a viewer too) creates audits, labels items and 
 ## v2: Live runs
 
 [Spec 21](specs/21-live-runs.md), work package 21-A: a run cosmos knows about before its files are uploaded.
-The server side only: the store, the run key, the endpoints, adoption by the upload, the sweep and who sees a
-live run. The provisional parse (21-B), the Inspect plugin and CLI (21-C) and the pages (21-D) come later;
-until 21-D the app shows a live run as any run, with the `running` status. `cosmos.live_runs` holds the logic
-and two seams for those packages: `announce(db, kind, *, run, sample=None, data=None)` (the live stream
-of spec 15, still empty) and `batch_stored(db, settings, live_sample)` (the provisional parse, filled by 21-B:
-see "v2: Live runs, the provisional parse").
+This section is the server side: the store, the run key, the endpoints, adoption by the upload, the sweep and
+who sees a live run. The provisional parse (21-B) is "v2: Live runs, the provisional parse", the Inspect
+plugin and the `cosmos live` commands (21-C) are "The Inspect plugin and the CLI (21-C)" below. The pages
+(21-D) are not built yet: the app shows a live run as any run, with the `running` status. `cosmos.live_runs`
+holds the logic and two seams: `announce(db, kind, *, run, sample=None, data=None)` (the live stream of spec
+15, still empty) and `batch_stored(db, settings, live_sample)` (which queues the provisional parse).
 
 ### Database (`0032_live_runs`)
 
@@ -4351,25 +4351,40 @@ flush and `POST …/end` together take at most 10 seconds, in a worker thread, a
 the sender gives up at that deadline; so a stuck or failing server costs the eval those 10 seconds once, never
 anything per sample. Every hook body is wrapped, so the eval never sees a failure of the stream. The run key lives in the sender and the environment only: never printed,
 logged, put in an exception message or a repr: a network error is named by its class only, and a
-`COSMOS_LIVE_RUN` or `COSMOS_RUN_KEY` that does not match `[A-Za-z0-9_-]+` switches the stream off with one
-warning line that does not quote it.
+`COSMOS_RUN_KEY` that does not match `[A-Za-z0-9_-]+`, or a `COSMOS_LIVE_RUN` that is not a slug, switches the
+stream off with one warning line that does not quote it.
+
+**A slug** has its own shape, the one the server's `new_slug` gives a live run: 8 lower-case letters and
+digits (`cosmos.scan.LIVE_SLUG`). A key or token never has it (they hold `_`), so the two variables swapped,
+or a key given as `--live-run`, are caught before the value is printed or put in a URL path. Wherever a slug
+is read (`COSMOS_LIVE_RUN` in the plugin, `cosmos live end`, `cosmos upload` and `cosmos doctor`;
+`--live-run`; `manifest.json`'s `live_run`), a value that is not one is refused without quoting it: `<where>
+is not a live run's slug`, and, when it starts with `cos_`, `cosk_`, `coa_` or `cosa_` or `cosmos.scan` flags
+it, `(it looks like a key: check that <where> and COSMOS_RUN_KEY are not swapped)`.
 
 **CLI.**
 
 - `cosmos live open --manifest PATH [--samples-total N] [--url] [--token] [--project]`: reads `PATH` (a JSON
   object), resolves the project as `cosmos upload` does, scans it (refused on a hit, nothing sent), opens the
   run with `client: {inspect, plugin}` and prints exactly two lines on stdout, `export COSMOS_LIVE_RUN=<slug>`
-  and `export COSMOS_RUN_KEY=<key>` (unquoted; both match `[A-Za-z0-9_-]+`), and `cosmos: live at <url>` on
-  stderr. Any failure: `error: ...` on stderr, nothing on stdout, exit 1. The only place a run key is printed.
+  and `export COSMOS_RUN_KEY=<key>` (unquoted: a slug, and a key that matches `[A-Za-z0-9_-]+`), and `cosmos:
+  live at <url>` on stderr. Any failure: `error: ...` on stderr, nothing on stdout, exit 1. The only place a
+  run key is printed.
 - `cosmos live end [--state finished|cancelled|error] [--url]` (default `finished`): `POST
   /api/live-runs/{COSMOS_LIVE_RUN}/end` with `COSMOS_RUN_KEY`; prints `run <slug> ended (<state>); it is
-  <status> until its files are uploaded`. Exit 1 without both variables, or when either does not match
-  `[A-Za-z0-9_-]+` (the key is never shown). A network error is named by its class only, here and in `live
-  open` (httpx quotes a bad header value, which holds the key or the token, in its message).
+  running until its files are uploaded` when the answered status is `running`, else `run <slug> is already
+  <status>, so it was left as it is` (an upload adopted it, or the sweep closed it). Exit 1 without both
+  variables, when `COSMOS_LIVE_RUN` is not a slug, or when the key does not match `[A-Za-z0-9_-]+` (neither is
+  shown, and nothing is sent). A refusal names the run key, not the API token: 401 `(COSMOS_RUN_KEY is unknown
+  or has expired: a key works until 24 hours after its run ends)`, 403 `(COSMOS_RUN_KEY belongs to another
+  run, or whoever opened the run can no longer upload to its project)`. A network error is named by its class
+  only, here and in `live open` (httpx quotes a bad header value, which holds the key or the token, in its
+  message).
 - `cosmos upload ... [--live-run SLUG]`: `manifest.live_run` is the folder's `manifest.json`'s when it has one,
   else `--live-run`, else `COSMOS_LIVE_RUN` (stderr says `continuing live run <slug>`); a value that is not a
-  slug is refused.
-- `cosmos doctor`: the `plugin` and `stream` lines ("v2: Distribution").
+  slug is refused (above), the manifest's too.
+- `cosmos doctor`: the `plugin` and `stream` lines ("v2: Distribution"); `fail stream` when `COSMOS_LIVE_RUN`
+  is not a slug.
 
 **Client variables.** `COSMOS_STREAM` (`1` switches streaming on), `COSMOS_LIVE_RUN` and `COSMOS_RUN_KEY` (set
 by the opener for the processes that join), `COSMOS_LIVE_ROOT` (the run folder that will be uploaded; set by an
@@ -4490,6 +4505,9 @@ on it, and `forget_events` clears `live_state`.
   (a sample's scores once it ends). Health is computed at the final parse only (a provisional sample's
   `health` is empty, and so is the run's while it is live). A live run joins its study at the final parse.
   A store value (`GET /api/samples/{id}/store`) is read from the uploaded log: 404 until it is there.
+  Reproduce (`GET /api/runs/{slug}/reproduce`, `GET /api/samples/{id}/reproduce`) reads a log that is not
+  uploaded yet from the header its sender sent (`live_evals`), so a live run's and a live sample's lines are
+  the ones its finished run gives.
 - R15 holds for provisional samples as for their run: agent tokens, hosted agents, MCP callers and share links
   get 404 for the sample, its messages, events and timelines, and no search hits, unless the project's
   `live.visible_to_agents` is on (share links: never).
@@ -4510,8 +4528,9 @@ not once per call. Each parse holds the run's row lock only while it loads.
 ## v2: Passkeys and signed requests
 
 [Spec 26](specs/26-signed-requests.md), work package 26-A: passkeys on the server and the module every signed
-request is checked with; 26-B: the trust file, `cosmos keys` and the machine's Verifier (below). The pages (26-C) and the wiring into
-requests and launches (26-D) come later. A passkey here signs requests; it is never a way to sign in.
+request is checked with; 26-B: the trust file, `cosmos keys` and the machine's Verifier (below). The pages
+(26-C) and the wiring into requests and launches (26-D) are not built yet. A passkey here signs requests; it
+is never a way to sign in.
 
 ### The signing module (`cosmos.signing`)
 
@@ -4598,11 +4617,14 @@ with `Retry-After`).
 - `DELETE /api/passkeys/{id}` → 204 (the key's owner; 404 for another's or a removed key). Machines that trust
   the key keep trusting it until `cosmos keys untrust`.
 - `GET /api/users/{login}/passkeys?project=<slug>` → `{items: [{fingerprint, public_key (SPKI DER, base64url),
-  alg, name, created_at}]}`: `login`'s unrevoked keys, public halves only, never credential ids. The caller is a
-  member of the project: a session or a full-scope API token (403 for an upload token; 404 when the caller
+  alg, name, created_at}]}`: `login`'s unrevoked keys, public halves only, never credential ids. The caller is
+  a member of the project: a session or a full-scope API token (403 for an upload token; 404 when the caller
   cannot open the project), or the run key of a live run in that project (404 for another project). `login`
   (any case) must be a member too: 404 `not a member of this project` otherwise, the same whether the account
-  exists or not. Agent tokens, OAuth (MCP) tokens and share links get 401; there is no shared route.
+  exists or not. `users.login` is unique only as spelled, so two accounts can differ in case alone
+  (`cosmos.passkeys.user_by_login`): the account spelled exactly as asked wins, else the only one that matches
+  without case; several and none exact is ambiguous and answers the same 404. Agent tokens, OAuth (MCP) tokens
+  and share links get 401; there is no shared route.
 - `POST /api/passkeys/trusted` `{fingerprints (at most 100, in any written form), machine (1 to 100
   characters, scanned)}` → 204, with a run key only (401 otherwise; 409 while `COSMOS_LIVE_RUNS` is off; 403
   once the run's opener can no longer upload). It sets `declared_at` and `declared_machine` on the unrevoked
@@ -4612,7 +4634,8 @@ with `Retry-After`).
   seen_ids, max_lifetime)`: the courtesy check of spec 26 §5.3 for the request and launch endpoints of 22
   and 23 (26-D wires it): `verify_request` at this server's origin against the author's unrevoked keys whose
   fingerprints the target declared (`declared`: `{login: [fingerprints]}`; the author, the user and the
-  declared logins are compared without case, as GitHub's logins are). A signature that names a key of
+  declared logins are compared without case, as GitHub's logins are; the author's account is found as for
+  the route above, and an ambiguous author has no keys, so `key not trusted`). A signature that names a key of
   the author's that was not declared, or was removed, is `key not trusted`. When it passes, that key's
   `last_used_at` is set (the caller commits).
 
@@ -4656,21 +4679,23 @@ explains it in plain words.
 - **Writing**: under an exclusive lock on `trusted_keys.json.lock` beside it (`fcntl`; an exclusively created
   lock file where there is none), the file is read again, changed, and replaced atomically: a temporary file
   in the same directory created with mode 0600, fsync, rename, fsync of the directory (created 0700).
-- `cosmos keys trust [LOGIN] [FINGERPRINT] [--note TEXT] [--url] [--token] [--project]`: LOGIN defaults to
-  the token's own (`GET /api/whoami`); the project is `--project`, `COSMOS_PROJECT` or the config's, else the
+- `cosmos keys trust [LOGIN] [FINGERPRINT] [--note TEXT] [--url] [--token] [--project]`: LOGIN defaults to the
+  token's own (`GET /api/whoami`); the project is `--project`, `COSMOS_PROJECT` or the config's, else the
   token's, else the only one the caller is a member of. It reads `GET /api/users/{login}/passkeys?project=`,
   ignores each item's `fingerprint`, and computes the fingerprint from `public_key` (an item that is not a
   P-256 key is left out with one warning line). With FINGERPRINT (any case, dashes and spaces optional, I and
-  L as 1, O as 0) it trusts the one key whose computed fingerprint is that, or exits 1 with "nothing was
-  trusted" and the computed fingerprints; a prefix or the short form is refused before the server is asked
-  ("the whole fingerprint is needed"). Without FINGERPRINT it lists the keys and, on a terminal only, asks
-  `Trust <fingerprint> (<name>) for <login>? [y/N]` for each key not trusted yet; without a terminal it exits
-  1 naming the command with a fingerprint. There is no `--yes`. Names from the server are printed with control
-  and format characters removed. It prints `trusted …` or `already trusted …`, then that the change applies
-  to runs and runners started from now on.
+  L as 1, O as 0; the words after LOGIN are joined, so its four groups may be typed apart unquoted) it trusts
+  the one key whose computed fingerprint is that, or exits 1 with "nothing was trusted" and the computed
+  fingerprints; a prefix or the short form is refused before the server is asked ("the whole fingerprint is
+  needed"). Without FINGERPRINT it lists the keys and, on a terminal only, asks `Trust <fingerprint> (<name>)
+  for <login>? [y/N]` for each key not trusted yet; without a terminal it exits 1 naming the command with a
+  fingerprint. There is no `--yes`. Names from the server are printed with control and format characters
+  removed. It prints `trusted …` or `already trusted …`, then that the change applies to runs and runners
+  started from now on.
 - `cosmos keys list`: the file's path, then per origin and login each key's fingerprint, name, `trusted_at`
-  and note. `cosmos keys untrust LOGIN [FINGERPRINT] [--url]`: removes that key (a whole fingerprint) or all of
-  LOGIN's keys for the configured server; exits 1 when nothing matched. Both exit 1 on a refused file.
+  and note. `cosmos keys untrust LOGIN [FINGERPRINT] [--url]`: removes that key (a whole fingerprint, typed as
+  for `trust`) or all of LOGIN's keys for the configured server; exits 1 when nothing matched. Both exit 1 on
+  a refused file.
 - `cosmos doctor` adds `trust` (the path and the number of keys, `no <path>` when missing, or `fail` with the
   reason when refused) and one `keys` line per server (`<origin>: <login> <fingerprints>; …`). No key
   material, no token.

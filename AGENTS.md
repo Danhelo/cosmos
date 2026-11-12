@@ -42,7 +42,8 @@ src/cosmos/
   agents/            agents in threads: mentions (the one @-mention parser), inbox, hosted runner, the
                      `cosmos agent run` bridge (bridge.py, acp.py: CLI-only, no server imports), templates/
   api/               app.py (create_app) plus one router per area: runs, samples, uploads, comments, ...
-  cli.py             Typer app `cosmos`: upload, login, import-drive, doctor, agent run, and the server commands
+  cli.py             Typer app `cosmos`: upload, login, import-drive, doctor, live, keys, agent run, and the
+                     server commands
   setup.py           first-run setup: the setup code and the GitHub App manifest flow
   site_secrets.py    values the server stores encrypted with SECRET_KEY (env vars win)
 web/                 React 18 + Vite + TypeScript app (see web/README.md)
@@ -60,17 +61,19 @@ action/              the upload action (`uses: Danhelo/cosmos/action@v2`): actio
 deploy/              Dockerfile, entrypoint.sh, docker-compose*.yml, Caddyfile, .env.example, backup.sh,
                      github-app-manifest.json
 scripts/             make_fixtures.py, make_inspect_fixtures.py, make_swarm_log.py, make_l2_fixtures.py,
-                     make_l2_audit_fixture.py,
+                     make_l2_audit_fixture.py, make_signing_vectors.py,
                      make_web_fixtures.py, compat_check.py, smoke_stack.py (API smoke test), mcp_oauth_check.py (an MCP client's
                      OAuth flow), browser_check.cjs (Playwright check; browser_checks/ holds its kit, shell,
                      reading and contrast modules), github_app_check.py (the GitHub App
                      end to end, against tests/github_fake.py), setup_check.py (first-run setup),
                      agent_bridge_check.py (`cosmos agent run` against a running stack)
 tests/               pytest; conftest.py documents the shared fixtures; support/ holds fake agents for the
-                     bridge tests (an --exec script, an ACP agent)
-tests/fixtures/      mockrun, rollback, schedule and l2 run folders, l2-audit (a study: three runs), inspect (an Inspect eval set) and swarm (one log)
+                     bridge tests (an --exec script, an ACP agent) and webauthn_fake.py (a software
+                     authenticator for the passkey tests and smoke_stack.py)
+tests/fixtures/      mockrun, rollback, schedule and l2 run folders, l2-audit (a study: three runs), inspect (an
+                     Inspect eval set), swarm (one log) and signing (the signing vectors)
 docs/                design, SPEC, ui (tokens, kit, style checks), self-hosting, deploy-helos, ci-upload,
-                     verification; specs/ holds the v2 feature specs
+                     live-runs, steering-keys, verification; specs/ holds the v2 feature specs
 .github/workflows/   ci.yml, release.yml (image to GHCR, package to PyPI, major tag), upload.yml (reusable
                      upload workflow), action-test.yml (the action against a throwaway server)
 ```

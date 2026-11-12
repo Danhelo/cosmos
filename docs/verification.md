@@ -906,39 +906,47 @@ now starts with its literal and is searched separately (0.16 s for the mockrun's
   of the same measure and count rule; older audits are on their own pages only. The cell's "⋯" menu of the
   design is the pick bar's "Audit this cell…" / "Audit these cells…". The `1`, `2`, `3` and `e` keys of the blind
   frame reuse the sample page's tab and next-sample shortcuts, so the `?` overlay still names those.
-- Live runs (v2, spec 21, packages 21-A and 21-B): the server side and the provisional parse are built; the
-  Inspect plugin and `cosmos` CLI support (21-C) and the live pages (21-D) are not, so a live run shows as a
-  `running` run whose samples fill in as their events are parsed, and `announce` is an empty seam.
-  The per-key rate limit is per process (as the user limit is). Migration `0032_live_runs` revises `0023`
-  while `0024`-`0031` are reserved for other branches; its `down_revision` must be re-pointed at merge.
-  `smoke_stack.py`'s live checks have not been run against a stack yet.
+- Live runs (v2, spec 21, packages 21-A, 21-B and 21-C): the server side, the provisional parse, the Inspect
+  plugin and `cosmos live` are built. The live pages (21-D) are not, so a live run shows as a `running` run
+  whose samples fill in as their events are parsed, and `announce` is an empty seam. Steering, the runner,
+  hypotheses and watches (specs 22 to 24) are not built. The per-key rate limit is per process (as the user
+  limit is). Migration `0032_live_runs` revises `0023` while `0024`-`0031` are reserved for other branches;
+  its `down_revision` must be re-pointed at merge. `smoke_stack.py`'s live checks, the plugin and `cosmos
+  live` have been run against a local stack only, never against a deployed server.
 - Live runs, the provisional parse (v2, spec 21 §5.1, 21-B): checked on the fixture logs' events dumped as the
-  plugin will dump them (`tests/test_live_parse.py`), not yet on a stream recorded by the plugin (21-C's
-  `tests/fixtures/live`). A provisional sample lacks what needs the end of the sample or the run: the timelines
-  Inspect saves on a finished sample, its results row, factors, study link and health; its seat (and so
-  `off_seat`) is known only from the manifest's `seats` or a seat turn. Logs named by their task and model are
+  plugin dumps them (`tests/test_live_parse.py`) and by the plugin's own runs in `tests/test_inspect_plugin.py`,
+  but there is no recorded stream fixture (`tests/fixtures/live`). A provisional sample lacks what needs the
+  end of the sample or the run until the upload: the timelines Inspect saves on a finished sample (orbit_audit's
+  auditor timeline), its solver, its results row, factors, study link and health; its seat (and so `off_seat`)
+  is known only from the manifest's `seats` or a seat turn. Logs named by their task and model are
   kept apart as the final parse keeps them (`keep_evals_apart`) only by the headers and samples known so far:
   a log streamed without a header can share names with another until a header tells them apart, and is then
   shown under its path in its condition (with a warning). If its header never comes, or that sample gets no
   further events after the header that tells it apart, it keeps that condition until the upload, whose
   final parse makes a new row for it (threads on the provisional row no longer find their sample). One
-  `live_parse` job parses every changed sample of its run in turn, so a run with many samples streaming at
-  once is parsed a sample at a time.
+  `live_parse` job parses every changed sample of its run one after another, so a run with many samples
+  streaming at once is parsed a sample at a time.
 - Integers the adapters read (`as_int`, such as an `orbit_audit_intervention` record's `sequence`) are not
   checked against the 32-bit columns they go into: one past 2^31 makes the database refuse the sample's rows.
   The provisional parse (21-B) turns that into a warning on the one sample; the final parse of an upload
   fails the run.
-- Passkeys (v2, spec 26, package 26-A only): enrolment, listing, the members' list, `trusted` and
-  `cosmos.signing` are built and tested with a software authenticator (`tests/support/webauthn_fake.py`), not
-  with a real browser or authenticator; the trust file and `cosmos keys` (26-B), the pages (26-C) and the
-  signing of requests and launches (26-D) are not built, so nothing calls `passkeys.check_request` yet. Runner
-  tokens (spec 23) do not exist yet, so the members' list and `trusted` take a run key but no runner token. The
-  enrolment rate limit is per process. `smoke_stack.py`'s passkey checks (`check_passkeys`) were run in-process
-  against the app (45 checks, 0 failed), not against a running stack.
-- Trusted keys (v2, spec 26, package 26-B): the trust file, `cosmos keys` and `trust.Verifier` are tested on
-  Linux only. The Windows paths (no `fcntl`: an exclusively created lock file; no owner or mode check, since
-  POSIX modes do not apply) are written but not run. Nothing calls the Verifier yet: the plugin (22-B) and the
-  runner (23-B) will. `cosmos keys trust` has not been run against a deployed server or a real browser's key.
+- Passkeys and trusted keys (v2, spec 26, packages 26-A and 26-B): enrolment, listing, the members' list,
+  `trusted`, `cosmos.signing`, the trust file, `cosmos keys` and `trust.Verifier` are built. They are tested
+  with a software authenticator (`tests/support/webauthn_fake.py`), never with a real browser or
+  authenticator, and never against a deployed server: `smoke_stack.py`'s passkey checks (`check_passkeys`)
+  were run in-process against the app (45 checks, 0 failed). The pages (26-C) and the signing of requests and
+  launches (26-D) are not built, so nothing calls `passkeys.check_request` or the Verifier yet. Runner tokens
+  (spec 23) do not exist yet, so the members' list and `trusted` take a run key but no runner token. The
+  enrolment rate limit is per process. The trust file is tested on Linux only: its Windows paths (no
+  `fcntl`: an exclusively created lock file; no owner or mode check, since POSIX modes do not apply) are
+  written but not run.
+- Logins that differ only in case: `users.login` is unique as spelled, and `auth.upsert_user` matches it as
+  spelled, so two accounts can differ in case alone (a GitHub login renamed away and taken by another account
+  in another case). The passkey routes and the courtesy check pick the account spelled as asked, else the only
+  one that matches without case, and treat several with none exact as no account
+  (`passkeys.user_by_login`). A unique index on `lower(login)` would close it, but needs a migration and a
+  decision about existing rows that collide. The trust file files keys under the lower-cased login, so on a
+  machine both accounts' trusted keys sit under one label; each was trusted by its fingerprint.
 - UI refresh (v2): checked in Chromium only, through Playwright's emulation of a 390 px touch screen; not on
   real phones, in Safari or Firefox, or with a screen reader. The keyboard paths and focus moves are checked by
   the browser check's scripts, not by hand with assistive technology.
