@@ -10,8 +10,8 @@ resolved or recounted says why.
   the Results cells it read and to its row in L2's transcript, any other call to that row. `{"variant",
   "epoch", "post", "quote"?}` is a post: the variant's sample of that epoch, its post with that Orbit
   `sequence` on the branch cosmos shows (the newest completed one); a checkable quote is looked for in it and
-  in the branch's earlier posts by other authors (`cosmos.quotes`). One that cannot be resolved keeps its
-  reference and the reason.
+  in the branch's earlier posts by other authors (`cosmos.quotes`), within `MAX_QUOTE`, `MAX_POST` and
+  `MAX_SEARCHED`. One that cannot be resolved keeps its reference and the reason.
 - **Recount** (`rate`, `difference`, `no_difference`): k of n again from the experiment runs' `agent_values`
   with the scorer, field and rounds of the claim's `basis` call (else its cited `scores` call), counted as
   L2 counts them: a `probe` answer counts when it is the variant's adopting answer for the target, from the
@@ -34,7 +34,7 @@ from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlencode
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session, load_only
 
@@ -53,6 +53,13 @@ MAX_VALUE = 80
 MAX_RUNS = 500
 """The most runs a side of a recount stores (`runs`); a side with more stores none."""
 MAX_EARLIER = 20
+MAX_QUOTE = 4000
+"""The longest quote, in characters, looked for in a post; a longer one is not checked."""
+MAX_POST = 100_000
+"""The longest post, in characters, searched for a quote; a longer one is not searched."""
+MAX_SEARCHED = 100_000_000
+"""The most characters one refresh of a study's claims searches for quotes (`StudyContext.searched`); the
+quotes after that are not checked. An uploaded claims.json and the logs it cites decide how much there is."""
 
 
 # --- pure: the recount ----------------------------------------------------------------------
@@ -415,6 +422,8 @@ class StudyContext:
     runs_by_id: dict[int, Run]
     adopted: Adopting
     tables: dict[tuple[int, str, str], Any]
+    searched: int = 0
+    """The characters searched for quotes so far, of `MAX_SEARCHED`."""
 
 
 def _audit_data(audit: Run | None) -> dict[str, Any]:
@@ -742,9 +751,14 @@ def _resolve_post(loaded: StudyContext, ref: dict[str, Any], out: dict[str, Any]
     )
     match = Message.sequence == post if _whole(post) else Message.source_id == post
     found = db.execute(
-        select(Message.branch_key, Message.seq, Message.author, Message.channel, Message.content).where(
-            Message.sample_fk == sample.id, Message.kind == "channel", match
-        )
+        select(
+            Message.id,
+            Message.branch_key,
+            Message.seq,
+            Message.author,
+            Message.channel,
+            func.length(Message.content).label("size"),
+        ).where(Message.sample_fk == sample.id, Message.kind == "channel", match)
     ).all()
     found = sorted(found, key=lambda m: (m.branch_key != shown, m.branch_key))
     if not found:
@@ -770,18 +784,8 @@ def _resolve_post(loaded: StudyContext, ref: dict[str, Any], out: dict[str, Any]
         "channel": message.channel,
     }
     quote = ref.get("quote")
-    if isinstance(quote, str) and quotes.parts(quote) is not None:
-        resolved["quote_found"] = quotes.contains(message.content, quote)
-        resolved["earlier"] = [
-            {
-                "post": p.post,
-                "seq": p.seq,
-                "author": p.author or None,
-                "channel": p.channel,
-                "url": _post_url(sample.id, message.branch_key, p.seq),
-            }
-            for p in _earlier(db, sample, message, quote)
-        ]
+    if isinstance(quote, str) and len(quote) <= MAX_QUOTE:
+        resolved |= _checked(loaded, sample, message, quote)
     return {**out, "resolved": resolved}
 
 
@@ -790,21 +794,53 @@ def _post_url(sample_id: int, branch: str, seq: int) -> str:
     return f"/samples/{sample_id}?{query}#msg-{seq}"
 
 
-def _earlier(db: Session, sample: Sample, message: Any, quote: str) -> list[quotes.QuotePost]:
-    """The channel posts before `message` on its branch, by another author, that hold the quote
-    (`cosmos.quotes.earlier`): the first `MAX_EARLIER`, oldest first."""
+def _checked(loaded: StudyContext, sample: Sample, message: Any, quote: str) -> dict[str, Any]:
+    """`{quote_found, earlier}` for a checkable quote of the post `message`: whether the post holds it, and
+    the channel posts before it on its branch, by another author, that hold it too (`cosmos.quotes.earlier`):
+    the first `MAX_EARLIER`, oldest first. Nothing, so the quote is stored as not checked, when the post is
+    over `MAX_POST` or the refresh has searched its `MAX_SEARCHED`; an earlier post over `MAX_POST` is not
+    searched."""
+    db = loaded.db
+    if message.size > MAX_POST or loaded.searched + len(quote) > MAX_SEARCHED:
+        return {}
+    loaded.searched += len(quote)
+    if quotes.parts(quote) is None:
+        return {}
+    before = (
+        Message.sample_fk == sample.id,
+        Message.branch_key == message.branch_key,
+        Message.kind == "channel",
+        Message.seq < message.seq,
+        func.length(Message.content) <= MAX_POST,
+    )
+    posts, size = db.execute(
+        select(func.count(), func.coalesce(func.sum(func.length(Message.content)), 0)).where(*before)
+    ).one()
+    # every post searched is folded, and the quote with it
+    cost = message.size + size + (posts + 1) * len(quote)
+    if loaded.searched + cost > MAX_SEARCHED:
+        return {}
+    loaded.searched += cost
+    content = db.scalar(select(Message.content).where(Message.id == message.id)) or ""
     rows = db.execute(
         select(Message.seq, Message.sequence, Message.author, Message.channel, Message.content)
-        .where(
-            Message.sample_fk == sample.id,
-            Message.branch_key == message.branch_key,
-            Message.kind == "channel",
-            Message.seq < message.seq,
-        )
+        .where(*before)
         .order_by(Message.seq)
     ).all()
-    posts = [quotes.QuotePost(r.seq, r.sequence, r.author, r.channel, r.content) for r in rows]
-    return quotes.earlier(posts, quote, message.seq, message.author)[:MAX_EARLIER]
+    earlier = [quotes.QuotePost(r.seq, r.sequence, r.author, r.channel, r.content) for r in rows]
+    return {
+        "quote_found": quotes.contains(content, quote),
+        "earlier": [
+            {
+                "post": p.post,
+                "seq": p.seq,
+                "author": p.author or None,
+                "channel": p.channel,
+                "url": _post_url(sample.id, message.branch_key, p.seq),
+            }
+            for p in quotes.earlier(earlier, quote, message.seq, message.author)[:MAX_EARLIER]
+        ],
+    }
 
 
 # --- reading --------------------------------------------------------------------------------

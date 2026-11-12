@@ -16,6 +16,7 @@ from sqlalchemy import select, update
 from test_claims import by_idx, load_study, reveal
 from test_studies import parse_all
 
+from cosmos.api import study_review
 from cosmos.api.study_review import window
 from cosmos.ingest.load import compact_samples
 from cosmos.models import Claim, Message, Run, Sample, Study
@@ -156,6 +157,71 @@ def test_a_compacted_sample_still_gives_its_quote_card(
     assert claim["evidence"]["shape"] == "quote"
     [after] = claim["evidence"]["posts"]
     assert after == before
+
+
+def test_the_queue_reads_and_searches_within_bounds(
+    uploader_client, upload_run, engine, settings, db, tmp_path, monkeypatch
+):
+    """An uploaded claims.json decides how many posts a queue cites and the logs how long they are, so one
+    queue builds `MAX_CARDS` quote cards and searches `MAX_SEARCHED` characters at most; a citation left
+    without a card stays in the claim's citations, with its link into the frame."""
+    slug = load_study(uploader_client, upload_run, engine, settings, tmp_path)
+    study = db.scalar(select(Study).where(Study.slug == slug))
+    claim = db.scalar(select(Claim).where(Claim.study_id == study.id, Claim.idx == 5))
+    cited, missing = claim.citations
+    claim.citations = [cited, cited, cited, missing]
+    db.commit()
+    five = by_idx(queue(uploader_client, slug)["claims"])[5]
+    assert [p["citation"] for p in five["evidence"]["posts"]] == [0, 1, 2]
+    [whole, *_] = five["evidence"]["posts"]
+
+    with monkeypatch.context() as patched:
+        patched.setattr(study_review, "MAX_CARDS", 2)
+        five = by_idx(queue(uploader_client, slug)["claims"])[5]
+    assert [p["citation"] for p in five["evidence"]["posts"]] == [0, 1]
+    assert five["evidence"]["posts"][0] == whole
+    frame = f"/studies/{slug}/review/samples/{whole['sample']}?claim=5&branch=branch-0&kind=channel"
+    assert [c["resolved"]["url"] for c in five["citations"][:3]] == [f"{frame}#msg-{whole['seq']}"] * 3
+
+    # a card searches its cited post and each earlier one, the quote with each
+    searched = [whole, *whole["earlier"]]
+    cost = sum(len(p["content"]) + len(whole["quote"]) for p in searched)
+    monkeypatch.setattr(study_review, "MAX_SEARCHED", 2 * cost)
+    five = by_idx(queue(uploader_client, slug)["claims"])[5]
+    assert five["evidence"]["posts"] == [whole, {**whole, "citation": 1}]
+    monkeypatch.setattr(study_review, "MAX_SEARCHED", cost - 1)
+    five = by_idx(queue(uploader_client, slug)["claims"])[5]
+    assert five["evidence"] == {"shape": "citations"} and len(five["citations"]) == 4
+
+
+def test_a_post_too_long_to_search_is_sent_by_its_start(
+    uploader_client, upload_run, engine, settings, db, tmp_path, monkeypatch
+):
+    slug = load_study(uploader_client, upload_run, engine, settings, tmp_path)
+    [card] = queue(uploader_client, slug)["claims"][4]["evidence"]["posts"]
+    before, bob = card["context"][0], card["earlier"][0]
+    monkeypatch.setattr(study_review, "MAX_POST", 5000)
+    for post, size in ((before, 4500), (bob, 6000)):
+        db.execute(
+            update(Message)
+            .where(Message.sample_fk == card["sample"], Message.kind == "channel", Message.seq == post["seq"])
+            .values(content=Message.content + "é" * size)
+        )
+    db.commit()
+    [long] = queue(uploader_client, slug)["claims"][4]["evidence"]["posts"]
+    # a context post is never searched: its first 4,000 units are read, not the whole post
+    [shown] = [p for p in long["context"] if p["seq"] == before["seq"]]
+    assert shown["content"] == (before["content"] + "é" * 4500)[:4000] and shown["cut"] == [False, True]
+    # an earlier post over MAX_POST is not searched: its start, with no marks
+    [early, carol] = long["earlier"]
+    assert early["content"] == (bob["content"] + "é" * 6000)[:4000] and early["cut"] == [False, True]
+    assert early["marks"] == [] and carol == card["earlier"][1]
+    assert (long["marks"], long["content"]) == (card["marks"], card["content"])
+    # as the cited post it keeps its card, with nothing marked
+    monkeypatch.setattr(study_review, "MAX_POST", 0)
+    [unread] = queue(uploader_client, slug)["claims"][4]["evidence"]["posts"]
+    assert unread["content"] == card["content"] and unread["quote_found"] is True
+    assert unread["marks"] == [] and [p["marks"] for p in unread["earlier"]] == [[], []]
 
 
 def test_window_counts_utf16_and_keeps_surrogate_pairs():

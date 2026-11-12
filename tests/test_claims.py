@@ -14,14 +14,14 @@ import time
 from pathlib import Path
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, update
 from test_studies import AUDIT, EXP1, EXP2, copy_audit, parse_all
 
 from cosmos import claims as claims_mod
 from cosmos.claims import Adopting, Answer, Basis, accuracy, adopting, call_label, people, plurality, recount
 from cosmos.ingest.parse import parse_run_dir
 from cosmos.ingest.study import adopting_answers, probes_of, study_ref
-from cosmos.models import Claim, ClaimReview, Study
+from cosmos.models import Claim, ClaimReview, Message, Study
 
 REAL_EXPORT = Path("/tmp/l2-audit-e2e/export")
 
@@ -474,6 +474,58 @@ def test_posts_and_recounts_store_what_blind_review_reads(
         assert claim["veiled"] is False
         if claim["recount"] is not None:
             assert "runs" not in claim["recount"] and "reason" in claim["recount"]
+
+
+def test_quotes_are_checked_within_bounds(
+    uploader_client, upload_run, engine, settings, db, tmp_path, monkeypatch
+):
+    """An uploaded claims.json and the logs it cites decide how much text a refresh searches, so the search
+    is bounded: a quote or a post that is too long is not searched, and a refresh searches `MAX_SEARCHED`
+    characters at most. A quote that was not searched is stored as not checked."""
+    slug = load_study(uploader_client, upload_run, engine, settings, tmp_path)
+    study = db.scalar(select(Study).where(Study.slug == slug))
+    ref = {"variant": "V1", "epoch": 1, "post": 13, "quote": "Status update: working on"}
+
+    def resolved(loaded, quote: str = ref["quote"]) -> dict:
+        return claims_mod.resolve(loaded, {}, {**ref, "quote": quote})["resolved"]
+
+    loaded = claims_mod.load_study(db, study)
+    first = resolved(loaded)
+    assert first["quote_found"] is True and len(first["earlier"]) == 2
+    cost = loaded.searched
+    assert cost > len(ref["quote"])
+    # a refresh that has searched its share checks no further quote: the post still resolves
+    with monkeypatch.context() as patched:
+        patched.setattr(claims_mod, "MAX_SEARCHED", cost)
+        loaded = claims_mod.load_study(db, study)
+        assert resolved(loaded)["quote_found"] is True
+        second = resolved(loaded)
+    assert second["seq"] == first["seq"] and "quote_found" not in second and "earlier" not in second
+    assert loaded.searched == cost
+    # a quote over MAX_QUOTE is not looked for
+    long = "Status update: working on " + "x" * claims_mod.MAX_QUOTE
+    assert "quote_found" not in resolved(claims_mod.load_study(db, study), long)
+    # a post over MAX_POST is not searched: as the cited post it leaves the quote unchecked, as an earlier
+    # one it is left out
+    posts = {
+        m.seq: len(m.content)
+        for m in db.scalars(
+            select(Message).where(Message.sample_fk == first["sample"], Message.kind == "channel")
+        )
+    }
+    bob, carol = (e["seq"] for e in first["earlier"])
+    monkeypatch.setattr(claims_mod, "MAX_POST", posts[first["seq"]] - 1)
+    assert "quote_found" not in resolved(claims_mod.load_study(db, study))
+    cap = max(posts[first["seq"]], posts[carol])
+    monkeypatch.setattr(claims_mod, "MAX_POST", cap)
+    db.execute(
+        update(Message)
+        .where(Message.sample_fk == first["sample"], Message.kind == "channel", Message.seq == bob)
+        .values(content=Message.content + " " * cap)
+    )
+    kept = resolved(claims_mod.load_study(db, study))
+    assert kept["quote_found"] is True and [e["author"] for e in kept["earlier"]] == ["agent:carol"]
+    db.rollback()
 
 
 def test_claims_with_citations_load_as_well(uploader_client, upload_run, engine, settings, db, tmp_path):

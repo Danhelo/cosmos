@@ -9,16 +9,20 @@ not the caller has seen the study. Every `url` in it is written here and opens t
 The frame's reads answer only for a sample of one of the study's ready experiment runs: the audit run's
 sample (the auditor's transcript holds its draft claims and conclusions) and any other sample are 404. They
 are for signed-in members; a share link gets 404 everywhere here.
+
+The claims and the posts they cite are uploaded, so what one queue reads is bounded: `MAX_CARDS` quote cards,
+`MAX_SEARCHED` characters searched for quoted words, and of each post a card shows only its first
+`MAX_CONTENT` characters unless it is searched.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Annotated, Any
 from urllib.parse import urlencode
 
 from fastapi import APIRouter, HTTPException, Query
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from cosmos import quotes
@@ -26,7 +30,7 @@ from cosmos.api import samples as sample_routes
 from cosmos.api.deps import BlobStoreDep, CallerDep, DbSession, SettingsDep
 from cosmos.api.samples import MAX_MESSAGES, Kind, restore_messages
 from cosmos.api.studies import get_study
-from cosmos.claims import RECOUNTED, hit, shown_value, study_claims
+from cosmos.claims import MAX_EARLIER, MAX_POST, MAX_QUOTE, RECOUNTED, hit, shown_value, study_claims
 from cosmos.config import Settings
 from cosmos.models import Claim, ClaimReview, Message, Run, Sample, Study
 from cosmos.projects import Caller
@@ -39,6 +43,12 @@ MAX_CONTENT = 4000
 """The most UTF-16 code units of a post's text sent; a longer post is a window around its first mark."""
 CONTEXT_BEFORE = 2
 CONTEXT_AFTER = 1
+MAX_CARDS = 200
+"""The most cited posts one queue reads for quote cards. An uploaded claims.json decides how many it cites, so
+the ones after that get no card and stay in their claim's citations."""
+MAX_SEARCHED = 4_000_000
+"""The most characters one queue searches for quoted words (`Reader.searched`); a card that would pass it is
+not built. A post over `MAX_POST` characters is not searched at all: it is sent by its start, with no marks."""
 FIELDS = ("a", "b", "target", "direction", "variant", "k", "n")
 BASIS = ("call", "scorer", "field", "rounds")
 POST_REF = ("variant", "epoch", "post", "quote")
@@ -149,14 +159,24 @@ def get_review(
     }
 
 
-@dataclass(frozen=True)
+@dataclass
 class Reader:
-    """What the evidence reads posts with: a compacted sample's messages are restored first, as the sample
-    page restores them."""
+    """What the evidence reads posts with, and how much one queue has read: a compacted sample's messages are
+    restored first, as the sample page restores them, once for each sample."""
 
     db: Session
     store: BlobStore
     settings: Settings
+    cards: int = 0
+    """The cited posts read for cards so far, of `MAX_CARDS`."""
+    searched: int = 0
+    """The characters searched for quoted words so far, of `MAX_SEARCHED`."""
+    restored: set[int] = field(default_factory=set)
+
+    def restore(self, sample: Sample) -> None:
+        if sample.id not in self.restored:
+            self.restored.add(sample.id)
+            restore_messages(self.db, self.store, self.settings, sample, required=False)
 
 
 def review_claim(reader: Reader, study: Study, claim: Claim, runs: Opened) -> dict[str, Any]:
@@ -294,7 +314,8 @@ def runs_evidence(claim: Claim, recount: dict[str, Any], runs: Opened) -> dict[s
 
 
 def quote_posts(reader: Reader, study: Study, claim: Claim, runs: Opened) -> list[dict[str, Any]]:
-    """One card per cited post whose quote was checked (`quote_found` stored), in a sample the frame opens."""
+    """One card per cited post whose quote was checked (`quote_found` stored), in a sample the frame opens,
+    while the queue has cards and characters left to read (`MAX_CARDS`, `MAX_SEARCHED`)."""
     out = []
     for i, cited in enumerate(claim.citations or []):
         if not isinstance(cited, dict):
@@ -305,8 +326,11 @@ def quote_posts(reader: Reader, study: Study, claim: Claim, runs: Opened) -> lis
         if not isinstance(resolved.get("quote_found"), bool) or not isinstance(ref.get("quote"), str):
             continue
         sample_id, branch, seq = resolved.get("sample"), resolved.get("branch"), resolved.get("seq")
-        if not runs.post(sample_id, branch, seq):
+        if not runs.post(sample_id, branch, seq) or len(ref["quote"]) > MAX_QUOTE:
             continue
+        if reader.cards >= MAX_CARDS:
+            break
+        reader.cards += 1
         card = _quote_card(reader, study, claim, i, ref, resolved, runs)
         if card is not None:
             out.append(card)
@@ -322,37 +346,67 @@ def _quote_card(
     resolved: dict[str, Any],
     runs: Opened,
 ) -> dict[str, Any] | None:
+    """The card of one cited post: the post, its neighbours on the branch and the stored earlier posts. Only
+    these rows are read, each by its first `MAX_CONTENT` characters; the cited post and the earlier ones are
+    then read whole to be searched, unless one is over `MAX_POST`. None when the post is gone, or when
+    searching would take the queue past `MAX_SEARCHED`."""
     db = reader.db
     sample = db.get(Sample, resolved["sample"])
     if sample is None or sample.run_id not in runs.runs:
         return None
-    restore_messages(db, reader.store, reader.settings, sample, required=False)
+    reader.restore(sample)
     branch, seq, quote = resolved["branch"], resolved["seq"], ref["quote"]
-    posts = db.scalars(
-        select(Message)
-        .where(Message.sample_fk == sample.id, Message.branch_key == branch, Message.kind == "channel")
-        .order_by(Message.seq, Message.id)
-    ).all()
-    at = next((i for i, m in enumerate(posts) if m.seq == seq), None)
-    if at is None:
+    rows = select(
+        Message.id,
+        Message.seq,
+        Message.sequence,
+        Message.author,
+        Message.channel,
+        func.left(Message.content, MAX_CONTENT).label("start"),
+        func.length(Message.content).label("size"),
+    ).where(Message.sample_fk == sample.id, Message.branch_key == branch, Message.kind == "channel")
+    message = db.execute(rows.where(Message.seq == seq).order_by(Message.id).limit(1)).first()
+    if message is None:
         return None
-    message = posts[at]
+    before = db.execute(
+        rows.where(Message.seq < seq).order_by(Message.seq.desc(), Message.id.desc()).limit(CONTEXT_BEFORE)
+    ).all()
+    after = db.execute(
+        rows.where(Message.seq > seq).order_by(Message.seq, Message.id).limit(CONTEXT_AFTER)
+    ).all()
+    seqs = [e.get("seq") for e in resolved.get("earlier") or [] if isinstance(e, dict)]
+    seqs = [s for s in seqs if _whole(s)][:MAX_EARLIER]
+    earlier = []
+    if seqs:
+        by_seq = {m.seq: m for m in db.execute(rows.where(Message.seq.in_(seqs)))}
+        earlier = [by_seq[s] for s in seqs if s in by_seq]
+    searched = [m for m in (message, *earlier) if m.size <= MAX_POST]
+    cost = sum(m.size + len(quote) for m in searched)
+    if reader.searched + cost > MAX_SEARCHED:
+        return None
+    reader.searched += cost
+    ids = [m.id for m in searched]
+    whole = (
+        dict(db.execute(select(Message.id, Message.content).where(Message.id.in_(ids))).all()) if ids else {}
+    )
 
-    def post(m: Message, marks: list[tuple[int, int]]) -> dict[str, Any]:
+    def post(m: Any, marked: bool) -> dict[str, Any]:
+        if marked and m.id in whole:
+            shown = window(whole[m.id], quotes.find(whole[m.id], quote) or [])
+        else:
+            shown = window(m.start, [])
+            shown["cut"][1] = shown["cut"][1] or m.size > len(m.start)
         return {
             "seq": m.seq,
             "post": m.sequence,
             "author": m.author or None,
             "channel": m.channel,
-            **window(m.content, marks),
+            **shown,
             "url": frame_url(study.slug, sample.id, claim.idx, branch, m.seq),
         }
 
-    earlier_seqs = [e.get("seq") for e in resolved.get("earlier") or [] if isinstance(e, dict)]
-    by_seq = {m.seq: m for m in posts}
-    context = [*posts[max(0, at - CONTEXT_BEFORE) : at], *posts[at + 1 : at + 1 + CONTEXT_AFTER]]
     run = runs.runs[sample.run_id]
-    cited = post(message, quotes.find(message.content, quote) or [])
+    cited = post(message, True)
     return {
         "citation": citation,
         "sample": sample.id,
@@ -369,12 +423,8 @@ def _quote_card(
         "marks": cited["marks"],
         "content": cited["content"],
         "cut": cited["cut"],
-        "context": [post(m, []) for m in context],
-        "earlier": [
-            post(by_seq[s], quotes.find(by_seq[s].content, quote) or [])
-            for s in earlier_seqs
-            if _whole(s) and s in by_seq
-        ],
+        "context": [post(m, False) for m in (*reversed(before), *after)],
+        "earlier": [post(m, True) for m in earlier],
     }
 
 
