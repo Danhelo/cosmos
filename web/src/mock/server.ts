@@ -52,6 +52,7 @@ import { inspectSampleById, inspectSummaries, storeValue } from "./inspect";
 import { claimAccuracy, reviewClaim, setReviewBlind, studies, studyClaims, studyDetail, studyRuns } from "./studies";
 import * as rx from "./researcher";
 import * as tg from "./tags";
+import * as pk from "./passkeys";
 
 /** The highlights export as a file, made in the browser (mock mode has no server to download from). */
 export const mockExport = rx.exportHighlights;
@@ -1367,6 +1368,12 @@ const routes: [string, RegExp, Handler][] = [
   ["POST", /^\/api\/saved-searches$/, (_, _q, body) => rx.createSavedSearch(body as Parameters<typeof rx.createSavedSearch>[0])],
   ["PATCH", /^\/api\/saved-searches\/(\d+)$/, (m, _q, body) => rx.patchSavedSearch(m[1]!, body as Parameters<typeof rx.patchSavedSearch>[1])],
   ["DELETE", /^\/api\/saved-searches\/(\d+)$/, (m) => rx.deleteSavedSearch(m[1]!)],
+  ["POST", /^\/api\/passkeys\/options$/, () => pk.options()],
+  ["POST", /^\/api\/passkeys\/trusted$/, () => pk.trusted()],
+  ["POST", /^\/api\/passkeys$/, (_, _q, body) => pk.create(body as { name?: string; response?: unknown })],
+  ["GET", /^\/api\/passkeys$/, () => pk.list()],
+  ["DELETE", /^\/api\/passkeys\/(\d+)$/, (m) => pk.remove(m[1]!)],
+  ["GET", /^\/api\/users\/([^/]+)\/passkeys$/, (m, q) => pk.members(decodeURIComponent(m[1]!), q)],
   ["GET", /^\/api\/tokens$/, () => ({ items: fx.tokens.filter((t) => !t.revoked_at) })],
   [
     "POST",

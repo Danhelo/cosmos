@@ -23,6 +23,10 @@ src/cosmos/
   livewire.py        a live event's wire form, packed by the sender and unpacked by the server (stdlib only)
   live_parse.py      the worker's `live_parse` job: a live run's changed samples parsed and loaded provisionally
   inspect_plugin/    the Inspect hook that streams a running eval to its live run (`inspect` extra; spec 21 §2)
+  signing.py         signed requests: canonical bytes, fingerprints, verification (stdlib at import; spec 26)
+  webauthn.py        pure: a passkey registration read and checked (strict CBOR, COSE, ES256 only)
+  passkeys.py        passkeys on the server: origin and RP id, enrolment challenges, the courtesy check
+  trust.py           the machine's trust file and the Verifier of signed requests (stdlib at import; spec 26)
   ingest/parse.py    pure parser: .eval logs and results JSON -> dataclasses (no DB, no network)
   ingest/adapters/   one module per framework: orbit, orbit_audit, inspect_swarm, agents
   ingest/live.py     pure: a live sample's events as an Inspect EvalSample, parsed provisionally (spec 21 §5.1)
@@ -224,6 +228,12 @@ SPEC.md, as the rule for chat message revisions does.
   export of an audit, in an ma-auto-evals checkout at `fbfe17b`: `cd ../ma-auto-evals && uv run python
   ../cosmos/scripts/make_l2_audit_fixture.py ../cosmos/tests/fixtures/l2-audit`. Its README names the commit
   and how `claims.json` was edited for spec 12.2.
+- `tests/fixtures/signing/vectors.json`: the signing vectors (canonical bytes, fingerprints, signed requests)
+  that the server, the client and the web app all test against, from
+  [`scripts/make_signing_vectors.py`](scripts/make_signing_vectors.py) in this repository's environment:
+  `uv run python scripts/make_signing_vectors.py tests/fixtures/signing`. Fixed test keys and deterministic
+  signatures, so it is reproducible; `tests/test_signing.py` fails when it is not current. Its README gives the
+  layout.
 
 To regenerate `rollback`, run the script in an ma-auto-evals checkout next to this one (it imports `orbit` and
 `orbit_audit`, so it needs that environment):

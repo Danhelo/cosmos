@@ -29,7 +29,7 @@ from urllib.parse import urlencode, urlsplit, urlunsplit
 import httpx
 import typer
 
-from cosmos import __version__
+from cosmos import __version__, signing, trust
 from cosmos.logfiles import eval_spec, is_log, log_head, solvers
 from cosmos.scan import scan_file, scan_text, secret_like_name
 
@@ -885,6 +885,7 @@ def do_doctor(url: str | None, token: str | None, project: str | None) -> None:
         else:
             report.line("ok", "config", str(path))
     _check_stream(report, config)
+    _check_trust(report)
     url_from = _source(url, "COSMOS_URL", config, "url")
     token_from = _source(token, "COSMOS_TOKEN", config, "token")
     url = (url or os.environ.get("COSMOS_URL") or config.get("url") or "").rstrip("/")
@@ -1175,6 +1176,251 @@ def _check_stream(report: Checklist, config: dict[str, str]) -> None:
             what for what, found in (("a URL", url_from), ("a token", token_from)) if not found
         )
         report.line("warn", "stream", f"COSMOS_STREAM=1 but no {missing}: evals will not stream")
+
+
+def _check_trust(report: Checklist) -> None:
+    """The trust file of signed requests (spec 26 §4.1): where it is, whether it is used, and the keys it
+    trusts per server (fingerprints only)."""
+    found = trust.load()
+    if found.state == "missing":
+        report.line("ok", "trust", f"no {found.path} (`cosmos keys trust` writes one): no key is trusted")
+        return
+    if found.state == "refused":
+        report.line("fail", "trust", found.reason or f"{found.path} is refused")
+        return
+    report.line("ok", "trust", f"{found.path}: {found.count()} key(s) trusted")
+    for origin, logins in found.servers.items():
+        held = "; ".join(
+            f"{login} {', '.join(key.fingerprint for key in keys)}" for login, keys in logins.items() if keys
+        )
+        if held:
+            report.line("ok", "keys", f"{origin}: {held}")
+
+
+# --- keys (the trust file of signed requests, cosmos.trust) ---------------------------------
+
+keys_app = typer.Typer(
+    name="keys",
+    help="Trust the passkeys whose signed requests runs and runners on this machine accept (spec 26).",
+    no_args_is_help=True,
+)
+app.add_typer(keys_app)
+
+MAX_LISTED_KEYS = 50
+"""Items of the server's list of a member's keys looked at; the server sends at most 10."""
+
+
+def _interactive() -> bool:
+    """Whether a person can answer a question: stdin is a terminal."""
+    try:
+        return sys.stdin.isatty()
+    except (AttributeError, ValueError):
+        return False
+
+
+def _origin(server: str) -> str:
+    try:
+        return trust.origin_of(server)
+    except trust.TrustError as exc:
+        _fail(f"{server}: {exc}")
+
+
+def _login(login: str) -> str:
+    try:
+        return trust.normal_login(login)
+    except trust.TrustError:
+        _fail(f"{trust.plain_text(login, 40)!r} is not a GitHub login")
+
+
+def _usable_trust_file() -> trust.TrustFile:
+    found = trust.load()
+    if found.state == "refused":
+        _fail(f"{found.reason}; fix or remove it first")
+    return found
+
+
+def _member_project(project: str | None, who: dict[str, Any]) -> str:
+    """The project whose member list is asked: --project, COSMOS_PROJECT or the config's (as for an upload),
+    else the token's project, else the only project the caller can open."""
+    chosen = resolve_project(project, {})
+    if chosen:
+        return chosen
+    if isinstance(bound := who.get("project"), str) and bound:
+        return bound
+    slugs = [p.get("slug") for p in who.get("projects") or [] if isinstance(p, dict)]
+    slugs = [slug for slug in slugs if isinstance(slug, str)]
+    if len(slugs) == 1:
+        return slugs[0]
+    _fail(f"pass --project or set COSMOS_PROJECT: you are a member of {', '.join(slugs) or 'no project'}")
+
+
+def _received_keys(items: Any) -> list[trust.PublicKey]:
+    """The keys the server listed, each with the fingerprint computed here from its bytes (the server's own
+    `fingerprint` field is never read); items that are not P-256 public keys are left out, said once."""
+    if not isinstance(items, list):
+        _fail("the server's answer is not a list of keys")
+    keys: dict[str, trust.PublicKey] = {}
+    skipped = 0
+    for item in items[:MAX_LISTED_KEYS]:
+        try:
+            key = trust.PublicKey.from_server(item)
+        except trust.TrustError:
+            skipped += 1
+            continue
+        keys.setdefault(key.fingerprint, key)
+    if skipped:
+        _echo_err(f"warning: left out {skipped} item(s) the server sent that are not P-256 public keys")
+    return list(keys.values())
+
+
+def _describe(key: trust.PublicKey | trust.TrustedKey) -> str:
+    return f"{key.fingerprint} ({key.name})" if key.name else key.fingerprint
+
+
+def do_keys_trust(
+    login: str | None,
+    fingerprint: str | None,
+    *,
+    url: str | None,
+    token: str | None,
+    project: str | None,
+    note: str | None,
+) -> None:
+    wanted = None
+    if fingerprint is not None:
+        try:
+            wanted = signing.parse_fingerprint(fingerprint)
+        except signing.SigningError:
+            _fail(trust.whole_fingerprint_needed(fingerprint))
+    server, token = resolve_server(url, token)
+    origin = _origin(server)
+    found = _usable_trust_file()
+    try:
+        with _client(server, token) as client:
+            who = _json_object(_check(client.get("/api/whoami"), "asking whose token this is"))
+            member = _login(login) if login else _login(str(who.get("login") or ""))
+            response = client.get(
+                f"/api/users/{member}/passkeys", params={"project": _member_project(project, who)}
+            )
+            _check(response, f"listing {member}'s keys")
+    except httpx.HTTPError as exc:
+        _fail(f"cannot reach {server}: {exc.__class__.__name__}")
+    received = _received_keys(_json_object(response).get("items"))
+    trusted = {key.fingerprint for key in found.keys_for(origin, member)}
+    if not received:
+        _fail(f"{member} has no passkeys on {origin}: they add one under Account, Keys")
+
+    if wanted is not None:
+        match = next((key for key in received if signing.same_fingerprint(key.fingerprint, wanted)), None)
+        if match is None:
+            _echo_err(f"the keys of {member} on {origin}, fingerprints computed here:")
+            for key in received:
+                _echo_err(f"  {_describe(key)}")
+            _fail(f"none of {member}'s keys has the fingerprint {wanted}: nothing was trusted")
+        chosen = [match]
+    else:
+        typer.echo(f"the keys of {member} on {origin}, fingerprints computed here:")
+        for key in received:
+            typer.echo(f"  {_describe(key)}{'  (trusted)' if key.fingerprint in trusted else ''}")
+        if not _interactive():
+            _fail(
+                "not asking without a terminal: compare the fingerprint, then run "
+                f"`cosmos keys trust {member} <fingerprint>`"
+            )
+        chosen = [
+            key
+            for key in received
+            if key.fingerprint not in trusted
+            and typer.confirm(f"Trust {_describe(key)} for {member}?", default=False)
+        ]
+        if not chosen:
+            typer.echo("nothing was trusted")
+            return
+    changed = False
+    for key in chosen:
+        try:
+            entry, added = trust.trust(origin, member, key, note=note)
+        except trust.TrustError as exc:
+            _fail(str(exc))
+        changed |= added
+        state = "trusted" if added else "already trusted"
+        typer.echo(f"{state} {_describe(entry)} for {member} on {origin}")
+    if changed:
+        typer.echo(trust.TRUST_HINT)
+
+
+@keys_app.command("trust")
+def keys_trust(
+    login: Annotated[
+        str | None, typer.Argument(help="Whose keys (default: your own, the token's login).")
+    ] = None,
+    fingerprint: Annotated[
+        str | None,
+        typer.Argument(help="The whole fingerprint you compared (K7QM-2XPA-9RTD-HW4C); without it, asks."),
+    ] = None,
+    note: Annotated[
+        str | None, typer.Option("--note", help="Kept with the key: who you compared it with, and how.")
+    ] = None,
+    url: UrlOpt = None,
+    token: TokenOpt = None,
+    project: ProjectOpt = None,
+) -> None:
+    """Trust a person's passkey on this machine, for this server.
+
+    The fingerprints are computed here from the public keys the server sends. With FINGERPRINT, the key whose
+    fingerprint is exactly that is trusted; without it, each key is asked about on the terminal.
+    """
+    _run(do_keys_trust, login, fingerprint, url=url, token=token, project=project, note=note)
+
+
+def do_keys_list() -> None:
+    found = _usable_trust_file()
+    if found.state == "missing":
+        typer.echo(f"no key is trusted: {found.path} does not exist")
+        return
+    typer.echo(str(found.path))
+    if not found.count():
+        typer.echo("no key is trusted")
+    for origin, logins in found.servers.items():
+        typer.echo(origin)
+        for login, keys in logins.items():
+            typer.echo(f"  {login}")
+            for key in keys:
+                note = f"  ({trust.plain_text(key.note, 80)})" if key.note else ""
+                typer.echo(f"    {key.fingerprint}  {key.name or '-'}  trusted {key.trusted_at}{note}")
+
+
+@keys_app.command("list")
+def keys_list() -> None:
+    """List the keys trusted on this machine, per server and login."""
+    _run(do_keys_list)
+
+
+def do_keys_untrust(login: str, fingerprint: str | None, *, url: str | None) -> None:
+    origin = _origin(resolve_url(url))
+    member = _login(login)
+    try:
+        removed = trust.untrust(origin, member, fingerprint)
+    except trust.TrustError as exc:
+        _fail(str(exc))
+    if not removed:
+        which = f"with the fingerprint {signing.parse_fingerprint(fingerprint)} " if fingerprint else ""
+        _fail(f"no key of {member} {which}is trusted for {origin}: nothing was changed")
+    for key in removed:
+        typer.echo(f"untrusted {_describe(key)} for {member} on {origin}")
+    typer.echo(trust.TRUST_HINT)
+
+
+@keys_app.command("untrust")
+def keys_untrust(
+    login: Annotated[str, typer.Argument(help="Whose key.")],
+    fingerprint: Annotated[
+        str | None, typer.Argument(help="The key's whole fingerprint (default: all of LOGIN's keys).")
+    ] = None,
+    url: UrlOpt = None,
+) -> None:
+    """Stop trusting a person's key (or all their keys) on this machine, for this server."""
+    _run(do_keys_untrust, login, fingerprint, url=url)
 
 
 # --- agent run (the bridge runner, cosmos.agents.bridge) ------------------------------------

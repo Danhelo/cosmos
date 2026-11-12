@@ -8,12 +8,16 @@ CLI imports one of them.
 
 from __future__ import annotations
 
+import contextlib
+import http.server
 import json
 import os
 import re
 import subprocess
 import sys
+import threading
 import tomllib
+from collections.abc import Iterator
 from pathlib import Path
 
 import httpx
@@ -170,6 +174,85 @@ def test_the_agent_bridge_works_without_the_server_modules(tmp_path: Path) -> No
         [sys.executable, "-c", code], check=False, capture_output=True, text=True, timeout=60
     )
     assert imported.returncode == 0, imported.stderr
+
+
+@contextlib.contextmanager
+def _keys_server(items: list[dict]) -> Iterator[str]:
+    """A loopback HTTP server answering `/api/whoami` (daniel, one project) and daniel's passkeys."""
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            if self.path == "/api/whoami":
+                body = {"login": "daniel", "project": None, "projects": [{"slug": "lab", "role": "viewer"}]}
+            elif self.path == "/api/users/daniel/passkeys?project=lab":
+                body = {"items": items}
+            else:
+                self.send_error(404)
+                return
+            data = json.dumps(body).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def log_message(self, *args: object) -> None:
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{server.server_address[1]}"
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_cosmos_keys_works_without_cryptography(tmp_path: Path) -> None:
+    """`cosmos keys trust`, `list` and `untrust` (spec 26 §6) need only the plain install: fingerprints come
+    from hashlib, and the P-256 key is checked by hand. A key that is not exactly a P-256 key is refused."""
+    vectors = json.loads((ROOT / "tests" / "fixtures" / "signing" / "vectors.json").read_text())
+    key = vectors["keys"]["daniel-mac"]
+    good = {"public_key": key["public_key"], "alg": -7, "name": "MacBook", "fingerprint": "ignored"}
+    bad = {"public_key": key["public_key"][:-2] + "AA", "alg": -7, "name": "off the curve"}
+    with _keys_server([good, bad]) as url:
+        trusted = _cli_without_server(
+            "keys", "trust", "daniel", key["fingerprint"], "--url", url, "--token", TOKEN, cwd=tmp_path
+        )
+    assert trusted.returncode == 0, trusted.stderr
+    assert f"trusted {key['fingerprint']} (MacBook) for daniel on http://127.0.0.1:" in trusted.stdout
+    assert "left out 1 item(s)" in trusted.stderr and "Traceback" not in trusted.stderr
+    assert (tmp_path / "trusted_keys.json").stat().st_mode & 0o777 == 0o600
+
+    listed = _cli_without_server("keys", "list", cwd=tmp_path)
+    assert listed.returncode == 0 and key["fingerprint"] in listed.stdout, listed.stderr
+    gone = _cli_without_server("keys", "untrust", "daniel", "--url", url, cwd=tmp_path)
+    assert gone.returncode == 0 and f"untrusted {key['fingerprint']}" in gone.stdout, gone.stderr
+
+
+def test_verification_says_it_needs_cryptography(tmp_path: Path) -> None:
+    code = (
+        "import sys\n"
+        f"for name in {BLOCKED!r}:\n"
+        "    sys.modules[name] = None\n"
+        "from datetime import timedelta\n"
+        "from cosmos import trust\n"
+        "lines = []\n"
+        "v = trust.Verifier('https://cosmos.example', {'run': 'r-1'}, owner='daniel',\n"
+        "                   max_lifetime=timedelta(minutes=15), say=lines.append)\n"
+        "assert v.off == 'signed requests are off: ' + trust.CRYPTOGRAPHY_MISSING, v.off\n"
+        "assert lines == [v.off] and v.declared() == {}\n"
+        "assert v.check({'id': 'x'}) == 'key not trusted'\n"
+        "print(v.off)\n"
+    )
+    env = {k: v for k, v in os.environ.items() if not k.startswith("COSMOS_")}
+    env["COSMOS_TRUST_FILE"] = str(tmp_path / "trusted_keys.json")
+    ran = subprocess.run(
+        [sys.executable, "-c", code], check=False, env=env, capture_output=True, text=True, timeout=60
+    )
+    assert ran.returncode == 0, ran.stderr
+    assert "cosmos-evals[inspect]" in ran.stdout
 
 
 @pytest.mark.parametrize("command", ["migrate", "serve", "setup-code", "create-admin", "health"])

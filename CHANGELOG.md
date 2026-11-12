@@ -223,6 +223,25 @@ v2 turns cosmos from one team's server into something any lab can install and ru
   prints the two `export` lines for runners that start their evals in subprocesses, `cosmos live end` ends the
   run, `cosmos upload --live-run SLUG` (or `COSMOS_LIVE_RUN`, or `manifest.json`'s `live_run`) continues it,
   and `cosmos doctor` reports the plugin and what switches it on.
+- **Passkeys, server side** ([spec 26](docs/specs/26-signed-requests.md), package 26-A): a person enrols
+  passkeys (attestation `none`, ES256 only) from a signed-in browser session (`POST /api/passkeys/options`,
+  `POST /api/passkeys`), lists and removes them (`GET /api/passkeys`, `DELETE /api/passkeys/{id}`; at most 10);
+  project members, and the run key of a live run in the project, read a member's public keys
+  (`GET /api/users/{login}/passkeys?project=`); a live run's machine says which keys it trusts
+  (`POST /api/passkeys/trusted`, informational). `cosmos.signing` holds the canonical bytes, fingerprints and
+  the verification of a signed request that the server and, later, the machine use; the shared test vectors
+  are in `tests/fixtures/signing/`. A received payload string or key that is not already NFC is refused as
+  `malformed`, so the text acted on is the text that was signed. Passkeys never sign anyone in. The trust file, `cosmos keys`, the pages
+  and the signing of requests come later.
+- **Trusted keys on the machine** ([spec 26](docs/specs/26-signed-requests.md), package 26-B;
+  [docs/steering-keys.md](docs/steering-keys.md)): `cosmos keys trust [LOGIN] [FINGERPRINT]` trusts a project
+  member's passkey on this machine, for this server, after comparing the fingerprint it computes itself from
+  the public key (with the whole fingerprint given, or by asking per key on a terminal; there is no `--yes`);
+  `cosmos keys list` and `cosmos keys untrust LOGIN [FINGERPRINT]`; `cosmos doctor` reports the trust file and
+  its keys. The trust file (`~/.config/cosmos/trusted_keys.json`, or `COSMOS_TRUST_FILE`) is read strictly: a
+  loose mode, another owner, a symbolic link or anything cosmos did not write means no key is trusted. These
+  commands work in the plain install; `cosmos.trust.Verifier`, which the live-run plugin and the runner will
+  check signed requests with, needs the `inspect` or `runner` extra.
 
 ### Changed
 
@@ -355,6 +374,10 @@ v2 turns cosmos from one team's server into something any lab can install and ru
 - The live-run plugin and `cosmos live` (21-C) need no migration, reindex or server variable; the 4 MB proxy
   limit above covers the plugin's batches. Its variables (`COSMOS_STREAM`, `COSMOS_LIVE_RUN`, `COSMOS_RUN_KEY`,
   `COSMOS_LIVE_ROOT`) are set on the machine that runs the evals, never on the server.
+- `0033_passkeys` adds the `user_passkeys` and `passkey_challenges` tables (passkeys). No reindex and no new
+  variable. Browsers make passkeys only on a secure origin: serve the site over HTTPS on the host of
+  `COSMOS_PUBLIC_URL`, the address people open, since that host is the passkeys' RP id and its origin is
+  checked at enrolment.
 - `0021_tags` adds the `tags` and `annotation_imports` tables (tags and imported annotations). No reindex and
   no new variable.
 - `0023_highlight_rejections` adds `highlights.rejected_by`, `rejected_at` and `confirmed_at` (no backfill:

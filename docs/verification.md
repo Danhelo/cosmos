@@ -925,6 +925,17 @@ now starts with its literal and is searched separately (0.16 s for the mockrun's
   checked against the 32-bit columns they go into: one past 2^31 makes the database refuse the sample's rows.
   The provisional parse (21-B) turns that into a warning on the one sample; the final parse of an upload
   fails the run.
+- Passkeys (v2, spec 26, package 26-A only): enrolment, listing, the members' list, `trusted` and
+  `cosmos.signing` are built and tested with a software authenticator (`tests/support/webauthn_fake.py`), not
+  with a real browser or authenticator; the trust file and `cosmos keys` (26-B), the pages (26-C) and the
+  signing of requests and launches (26-D) are not built, so nothing calls `passkeys.check_request` yet. Runner
+  tokens (spec 23) do not exist yet, so the members' list and `trusted` take a run key but no runner token. The
+  enrolment rate limit is per process. `smoke_stack.py`'s passkey checks (`check_passkeys`) were run in-process
+  against the app (45 checks, 0 failed), not against a running stack.
+- Trusted keys (v2, spec 26, package 26-B): the trust file, `cosmos keys` and `trust.Verifier` are tested on
+  Linux only. The Windows paths (no `fcntl`: an exclusively created lock file; no owner or mode check, since
+  POSIX modes do not apply) are written but not run. Nothing calls the Verifier yet: the plugin (22-B) and the
+  runner (23-B) will. `cosmos keys trust` has not been run against a deployed server or a real browser's key.
 - UI refresh (v2): checked in Chromium only, through Playwright's emulation of a 390 px touch screen; not on
   real phones, in Safari or Firefox, or with a screen reader. The keyboard paths and focus moves are checked by
   the browser check's scripts, not by hand with assistive technology.

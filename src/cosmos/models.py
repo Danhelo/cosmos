@@ -1305,3 +1305,43 @@ class SavedSearch(Base):
     last_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     """When the worker last ran it against a new run."""
     created_at: Mapped[datetime] = _created()
+
+
+class UserPasskey(Base):
+    """A person's passkey (docs/specs/26-signed-requests.md §3): the public half only, which signs requests
+    in their browser. Never a way to sign in. Removing one sets `revoked_at`; it does not untrust it on any
+    machine."""
+
+    __tablename__ = "user_passkeys"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    credential_id: Mapped[bytes] = mapped_column(LargeBinary, unique=True)
+    public_key: Mapped[bytes] = mapped_column(LargeBinary)
+    """SPKI DER."""
+    alg: Mapped[int] = mapped_column(Integer)
+    """The COSE algorithm: -7 (ES256), the only one accepted."""
+    name: Mapped[str] = mapped_column(Text)
+    fingerprint: Mapped[str] = mapped_column(Text)
+    """`cosmos.signing.fingerprint(public_key)`, kept to find a key by it; clients compute their own."""
+    backup_eligible: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
+    created_at: Mapped[datetime] = _created()
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    declared_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    """When a machine (a live run in a project its owner belongs to) last said it trusts this key
+    (`POST /api/passkeys/trusted`). Informational only: no check reads it as trust."""
+    declared_machine: Mapped[str | None] = mapped_column(Text)
+    """That machine's name as it gave it (at most 100 characters, scanned)."""
+
+
+class PasskeyChallenge(Base):
+    """A challenge handed out for enrolling a passkey: single use (deleted when a registration names it),
+    5 minutes, swept hourly by the worker. Only its SHA-256 is kept."""
+
+    __tablename__ = "passkey_challenges"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    challenge_hash: Mapped[bytes] = mapped_column(LargeBinary, unique=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

@@ -11,8 +11,9 @@ waiting, `github_check` brings a CI run's check run and PR comment up to date. T
 parse jobs, ahead of health jobs.
 
 Every hour it removes abandoned uploads and sweeps live runs (`cosmos.live_runs.sweep`: stalled, closed as
-partial). It claims `live_parse` jobs with the parse jobs: the provisional parse of a live run's samples
-(`cosmos.live_parse`). A live run's stored events are deleted when its final parse commits.
+partial) and expired passkey enrolment challenges (`cosmos.passkeys.sweep_challenges`). It claims `live_parse`
+jobs with the parse jobs: the provisional parse of a live run's samples (`cosmos.live_parse`). A live run's
+stored events are deleted when its final parse commits.
 
 A second thread runs the agents' jobs (`cosmos.agents.jobs`: hosted replies, webhook pushes, expiry); it
 claims only those kinds, and the main loop never claims them.
@@ -36,7 +37,7 @@ from sqlalchemy import Select, delete, exists, func, not_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
-from cosmos import jobs, live_parse, live_runs, notifications, saved_searches, site_secrets
+from cosmos import jobs, live_parse, live_runs, notifications, passkeys, saved_searches, site_secrets
 from cosmos.agents import notify as agent_notify
 from cosmos.api.uploads import idle_since
 from cosmos.auth import utcnow
@@ -418,6 +419,8 @@ def run_worker(
                     remove_stale_uploads(db, settings.stale_upload_hours, now)
                 with sessions() as db:
                     live_runs.sweep(db, settings, now)  # stalled live runs, and those closed as partial
+                with sessions() as db:
+                    passkeys.sweep_challenges(db, now)  # enrolment challenges nobody used
                 last_upload_sweep = now
             if settings.mail_enabled and (last_mail is None or now - last_mail >= MAIL_EVERY):
                 with sessions() as db:
