@@ -446,6 +446,8 @@ def test_files_images_and_markdown(world: World, engine: Engine):
         "figures/a.png": images.png(),
         "b.jpeg": jpeg,
         "writeup.md": b"# Write-up\n\n<script>x</script>\n",
+        "figures/rates \u2014 \u56fe 1.png": images.png(3, 2),
+        "notes/r\u00e9sum\u00e9 \u2014 1.md": b"# Notes\n",
     }
     slug = _send(world.uli, files)
     try:
@@ -464,6 +466,20 @@ def test_files_images_and_markdown(world: World, engine: Engine):
         assert markdown.headers["content-type"] == "text/plain; charset=utf-8"
         assert markdown.headers["content-disposition"] == 'inline; filename="writeup.md"'
         assert markdown.headers["x-content-type-options"] == "nosniff"
+
+        # a name a header cannot carry as it is (an em dash, a CJK character) goes percent-encoded (RFC 6266)
+        named = world.vera.get(f"/api/runs/{slug}/files/figures/rates \u2014 \u56fe 1.png")
+        assert named.status_code == 200 and named.headers["content-type"] == "image/png"
+        assert (
+            named.headers["content-disposition"]
+            == "inline; filename*=utf-8''rates%20%E2%80%94%20%E5%9B%BE%201.png"
+        )
+        notes = world.vera.get(f"/api/runs/{slug}/files/notes/r\u00e9sum\u00e9 \u2014 1.md")
+        assert notes.status_code == 200 and notes.content == b"# Notes\n"
+        assert (
+            notes.headers["content-disposition"]
+            == "inline; filename*=utf-8''r%C3%A9sum%C3%A9%20%E2%80%94%201.md"
+        )
     finally:
         with engine.begin() as conn:
             conn.execute(text("DELETE FROM runs WHERE slug = :slug"), {"slug": slug})

@@ -149,6 +149,36 @@ def test_metadata_text_is_bounded() -> None:
         list(metadata_text(io.BytesIO(png(extra=nine))))
 
 
+class _Reads(io.BytesIO):
+    """A file that notes the largest piece read from it."""
+
+    largest = 0
+
+    def read(self, size: int | None = -1) -> bytes:
+        data = super().read(size)
+        self.largest = max(self.largest, len(data))
+        return data
+
+
+def test_a_text_chunk_is_read_in_pieces() -> None:
+    """A compressed text chunk is inflated a piece at a time, never read whole: a file that starts as a PNG is
+    scanned as one whatever its suffix and size (a `.html`, a `.eval`), and a chunk may be as long as the file."""
+    text = bytes(range(256)) * 3900 + b" the end"  # just under 1 MB, and stored: the stream is as long
+    stored = zlib.compressobj(0)
+    stream = stored.compress(text) + stored.flush()
+    fh = _Reads(png(extra=((b"zTXt", b"k\x00\x00" + stream),)))
+    assert list(metadata_text(fh)) == [text]
+    assert fh.largest <= 64 * 1024
+    # the zero bytes that end an iTXt chunk's language tag and translated keyword may be anywhere in it
+    far = b"k\x00\x01\x00" + b"x" * 70_000 + b"\x00" + b"y" * 70_000 + b"\x00" + zlib.compress(b"far")
+    assert list(metadata_text(io.BytesIO(png(extra=((b"iTXt", far),))))) == [b"far"]
+    # 16 MB that is no zlib stream at all, and 16 MB of text stored plain, which is not read here
+    for kind, head in ((b"zTXt", b"k\x00\x00"), (b"iTXt", b"k\x00\x00\x00\x00\x00")):
+        fh = _Reads(png(extra=((kind, head + b"\x00" * (16 * 1024 * 1024)),)))
+        assert b"".join(metadata_text(fh)) == b""
+        assert fh.largest <= 64 * 1024
+
+
 def test_broken_zlib_is_passed_over() -> None:
     broken = (b"zTXt", b"k\x00\x00" + zlib.compress(b"text")[:3] + b"\xff\xff")
     assert all(isinstance(text, bytes) for text in metadata_text(io.BytesIO(png(extra=(broken,)))))

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import time
 import zipfile
 
 import pytest
@@ -106,6 +107,18 @@ def test_finds_secrets_in_json(secret: str, label: str, before: str, ascii_only:
 )
 def test_ignores_lookalikes(text: str) -> None:
     assert scan_text(text) is None
+
+
+@pytest.mark.parametrize("prefix", ["cos_up_", "cosf_"])
+def test_a_file_of_token_prefixes_is_scanned_in_linear_time(prefix: str) -> None:
+    """A token's payload is a bounded run before its dot. Were it unbounded, each prefix in a file of nothing
+    but prefixes would be read to the file's end: minutes for a megabyte, with the process held all the while."""
+    data = (prefix * (300_000 // len(prefix))).encode()
+    started = time.perf_counter()
+    assert scan_text(data) is None and scan.labels_in(data) == set()
+    assert time.perf_counter() - started < 5
+    token = prefix + "eyJ" + "a1B2" * 60 + "." + "Mac0" * 5 + "_-"  # a payload far longer than a real one
+    assert scan_text(token) == prefix.removesuffix("up_")
 
 
 def test_earliest_hit_wins_and_ties_go_to_the_specific_pattern() -> None:
