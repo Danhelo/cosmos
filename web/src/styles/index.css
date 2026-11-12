@@ -43,4 +43,16 @@
 @import "./pages/exposure.css";
 @import "./pages/guide.css";
 @import "./pages/judge-audit.css";
+@import "./palette.css";
+@import "./side-panel.css";
+@import "./ui/markdown.css";
+@import "./pages/projects.css";
+@import "./pages/studies.css";
+@import "./pages/agents.css";
+@import "./pages/ask.css";
+@import "./pages/reports.css";
+@import "./pages/writeup.css";
+@import "./pages/review.css";
+@import "./pages/stars.css";
+@import "./pages/grid.css";
 @import "./motion.css";

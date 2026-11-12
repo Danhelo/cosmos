@@ -52,6 +52,7 @@ import { inspectSampleById, inspectSummaries, storeValue } from "./inspect";
 import { claimAccuracy, reviewClaim, setReviewBlind, studies, studyClaims, studyDetail, studyRuns } from "./studies";
 import * as rx from "./researcher";
 import * as tg from "./tags";
+import { extraStudyDetail, findIn, homeOf, shellOf, studyList } from "./home";
 
 /** The highlights export as a file, made in the browser (mock mode has no server to download from). */
 export const mockExport = rx.exportHighlights;
@@ -1501,6 +1502,47 @@ const routes: [string, RegExp, Handler][] = [
     },
   ],
 ];
+
+// Spec 14 (the shell, Home, Search or ask): `/home`, `/shell`, `/find`, `POST /visit` and the studies list's four
+// new fields, ahead of the routes above.
+function projectRuns(slug: string): RunSummary[] {
+  return fx.runs.filter((r) => r.project === slug).map(withHealth);
+}
+
+routes.unshift(
+  [
+    "GET",
+    /^\/api\/projects\/([^/]+)\/home$/,
+    (m) => {
+      const p = project(m[1]!);
+      const runs = projectRuns(p.slug);
+      const meta = { repos: p.repos.length, members: fx.members[p.slug]?.length ?? 0, bytes: runs.reduce((sum, r) => sum + r.bytes, 0), quota_bytes: fx.effectiveQuota(p), created_at: p.created_at };
+      return homeOf(p.slug, runs, meta);
+    },
+  ],
+  ["GET", /^\/api\/projects\/([^/]+)\/shell$/, (m) => shellOf(project(m[1]!).slug, projectRuns(project(m[1]!).slug))],
+  [
+    "GET",
+    /^\/api\/projects\/([^/]+)\/find$/,
+    (m, q) => {
+      const p = project(m[1]!);
+      const text = q.get("q") ?? "";
+      if (text.length > 200) fail(422, "q: at most 200 characters");
+      return findIn(p.slug, text, q.get("run"), projectRuns(p.slug));
+    },
+  ],
+  [
+    "POST",
+    /^\/api\/projects\/([^/]+)\/visit$/,
+    (m) => {
+      project(m[1]!);
+      return undefined;
+    },
+  ],
+  ["GET", /^\/api\/projects\/([^/]+)\/studies$/, (m) => ({ items: studyList(project(m[1]!).slug) })],
+  ["GET", /^\/api\/studies\/([^/]+)$/, (m, q) => extraStudyDetail(m[1]!) ?? studyDetail(m[1]!, q.get("blind") === "1") ?? notFound("study")],
+  ["GET", /^\/api\/studies\/([^/]+)\/claims$/, (m, q) => (extraStudyDetail(m[1]!) ? { items: [] } : (studyClaims(m[1]!, q.get("blind") === "1") ?? notFound("study")))],
+);
 
 function dispatch(method: string, parsed: URL, body?: unknown): unknown {
   for (const [verbs, pattern, handler] of routes) {

@@ -13,7 +13,7 @@ import { GRID_KEYS, gridLabel } from "../lib/adapters";
 import { formatBytes, formatDate, plural, timeAgo } from "../lib/format";
 import { CI_OPTIONS } from "../lib/github";
 import { normalizeTag } from "../lib/highlights";
-import { bytesToGb, gbToBytes, hasRole, isSiteAdmin, normalizeRepo, projectPath, roleIn, ROLES } from "../lib/projects";
+import { bytesToGb, gbToBytes, hasRole, isSiteAdmin, normalizeRepo, projectPath, roleIn, ROLES, runsPath } from "../lib/projects";
 import { SETTINGS_SECTIONS, settingsPath, settingsSections, settingsTab } from "../lib/shell";
 import { AgentsTab } from "./ProjectAgentsTab";
 import { HealthRulesTab } from "./settings/HealthRulesTab";
@@ -581,7 +581,7 @@ function TagUses({ project, items }: { project: string; items: readonly ProjectT
           <ul className="tag-uses chip-list">
             {used.map((t) => (
               <li key={t.tag}>
-                <Link to={projectPath(project, `?tag=${encodeURIComponent(t.tag)}`)} className="tag-use-link" aria-label={`${t.tag}: ${plural(t.tagged ?? 0, "use")}, show the runs`}>
+                <Link to={runsPath(project, `?tag=${encodeURIComponent(t.tag)}`)} className="tag-use-link" aria-label={`${t.tag}: ${plural(t.tagged ?? 0, "use")}, show the runs`}>
                   <TagChip tag={t.tag} color={t.color} count={t.tagged} />
                 </Link>
               </li>

@@ -123,13 +123,14 @@ describe("shell sections", () => {
     expect(items.map((i) => i.group)).toEqual(["Project", "Project", "Data", "Data", "Review", "Review", "Review", "Automation"]);
     expect(items[0]).toMatchObject({ to: "/p/red-team/settings", label: "General", end: true });
     expect(items.find((i) => i.label === "Repositories & CI")).toMatchObject({ to: "/p/red-team/settings/repos", count: 3 });
-    expect(items.at(-1)).toMatchObject({ to: "/p/red-team/settings/agents", label: "Agents" });
+    // Agents is a place of its own: the entry goes there and stays marked on its settings path
+    expect(items.at(-1)).toMatchObject({ to: "/p/red-team/agents", label: "Agents", also: ["/p/red-team/settings/agents"] });
     expect(items[0]?.also).toBeUndefined();
   });
   it("keeps General marked on another address that opens it", () => {
     const items = settingsSections("red-team", {}, "/p/red-team/settings/general");
     expect(items[0]?.also).toEqual(["/p/red-team/settings/general"]);
-    expect(items.slice(1).every((i) => !i.also)).toBe(true);
+    expect(items.slice(1, -1).every((i) => !i.also)).toBe(true);
   });
   it("reads the settings tab from the URL", () => {
     expect(settingsTab("members")).toBe("members");

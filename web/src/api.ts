@@ -1,6 +1,6 @@
 // Typed client for the cosmos HTTP API (docs/SPEC.md "HTTP API").
 import { recordApiError } from "./lib/feedback";
-import { noteRunProject, noteRunUnread, noteSampleProject } from "./lib/scope";
+import { noteRunProject, noteRunUnread, noteSampleProject, noteStudyProject } from "./lib/scope";
 
 export type RunStatus = "uploading" | "queued" | "parsing" | "ready" | "failed";
 /** A member's role in one project. */
@@ -2018,8 +2018,12 @@ export const api = {
     request<ProjectDetail>("POST", `/api/project-requests/${id}/approve`, body),
   declineRequest: (id: number, note?: string) => request<ProjectRequest>("POST", `/api/project-requests/${id}/decline`, { note }),
 
-  studies: (project: string) => get<{ items: StudySummary[] }>(`/api/projects/${enc(project)}/studies`),
-  study: (slug: string, blind = false) => get<StudyDetail>(`/api/studies/${enc(slug)}`, blind ? { blind: 1 } : {}),
+  studies: (project: string) =>
+    noting(get<{ items: StudySummary[] }>(`/api/projects/${enc(project)}/studies`), (list) => {
+      for (const st of list.items) noteStudyProject(st.slug, st.project);
+    }),
+  study: (slug: string, blind = false) =>
+    noting(get<StudyDetail>(`/api/studies/${enc(slug)}`, blind ? { blind: 1 } : {}), (st) => noteStudyProject(st.slug, st.project), () => noteStudyProject(slug, null)),
   claims: (slug: string, blind = false) => get<{ items: Claim[] }>(`/api/studies/${enc(slug)}/claims`, blind ? { blind: 1 } : {}),
   reviewClaim: (slug: string, idx: number, body: { judgement: ClaimJudgement; blind: boolean; ms_to_answer?: number; revision_of?: number }) =>
     request<Claim>("POST", `/api/studies/${enc(slug)}/claims/${idx}/reviews`, body),
@@ -2071,7 +2075,12 @@ export const api = {
         else if (!missing) noteRunUnread(slug);
       },
     ),
-  pin: (slug: string, pinned: boolean) => request<RunSummary>(pinned ? "POST" : "DELETE", `/api/runs/${enc(slug)}/pin`),
+  /** Pin or unpin a run; once done, every pin control's change reaches the sidebar (`cosmos:pins-changed`). */
+  pin: (slug: string, pinned: boolean) =>
+    request<RunSummary>(pinned ? "POST" : "DELETE", `/api/runs/${enc(slug)}/pin`).then((run) => {
+      window.dispatchEvent(new Event("cosmos:pins-changed"));
+      return run;
+    }),
   fileUrl: (slug: string, path: string) => `/api/runs/${enc(slug)}/files/${path.split("/").map(enc).join("/")}`,
 
   sample: (id: number | string) =>
@@ -2204,6 +2213,14 @@ export const api = {
   adminUsers: () => get<{ items: AdminUser[] }>("/api/admin/users"),
   patchUser: (id: number, body: { role?: SiteRole; disabled?: boolean }) =>
     request<AdminUser>("PATCH", `/api/admin/users/${id}`, body),
+
+  // --- the shell and Home (spec 14 §4.2) ---
+  /** Record a visit (sessions only; a token caller writes nothing). */
+  visit: (project: string) => request<void>("POST", `/api/projects/${enc(project)}/visit`),
+  home: (project: string) => get<ProjectHome>(`/api/projects/${enc(project)}/home`),
+  shell: (project: string) => get<ShellData>(`/api/projects/${enc(project)}/shell`),
+  /** Names and titles matching `q` (2 to 200 characters); `run` ranks that run's samples first. */
+  find: (project: string, q: string, run?: string) => get<FindResult>(`/api/projects/${enc(project)}/find`, { q, run }),
 };
 
 /** What the run and sample pages read: the API as a member (`api`), or what a share link shows. */
@@ -2291,4 +2308,93 @@ export async function allMessages(
   for (let offset = limit; offset < first.total; offset += limit) offsets.push(offset);
   const rest = await Promise.all(offsets.map((offset) => reader.messages(id, branch, { kind, agent, offset, limit })));
   return { items: [...first.items, ...rest.flatMap((page) => page.items)], total: first.total };
+}
+
+// --- the shell and Home (spec 14 §4.2) ------------------------------------------------------------
+
+/** The studies list's fields for Home's states (spec 14 §4.2); spec 17 adds `question` and `seen`. */
+export interface StudySummary {
+  /** The status of the audit run `audit` names; null when none is uploaded. */
+  audit_status?: RunStatus | null;
+  /** The audit run's `manifest.finished_at`, when it parses. */
+  ended_at?: string | null;
+  ready_at?: string | null;
+  /** The claims the caller has answered. */
+  claims_answered?: number;
+}
+
+/** The project's newest study, as Home's card shows it. Nothing in it is veiled: no outcome, no verdict, nobody
+ * else's answers. */
+export interface HomeStudy {
+  slug: string;
+  name: string;
+  created_at: string;
+  experiment_count: number;
+  spent_usd: number | null;
+  budget_usd: number | null;
+  /** The study's audit run, or null when none is uploaded. */
+  audit: { slug: string; status: RunStatus; stalled: boolean } | null;
+  ended_at: string | null;
+  ready_at: string | null;
+  launches: { total: number; rejected: number };
+  auditor_calls: number | null;
+  /** The auditor's rationales of launched and warned variants, in timeline order, at most 4. */
+  tested: { id: string; text: string }[];
+  /** How many more such variants there are. */
+  more: number;
+  claims: { total: number; answered_by_you: number };
+  /** Per claim, in claim order: answered by the caller. */
+  marks: boolean[];
+  /** Spec 17's `has_seen`: the caller has answered every claim blind or pressed a reveal. */
+  seen: boolean;
+  has_writeup: boolean;
+  new: boolean;
+}
+
+export interface ProjectHome {
+  /** The start of "since you were here"; null on a first visit. */
+  since: string | null;
+  new: { runs: number; studies: number };
+  study: HomeStudy | null;
+  /** The 5 newest runs. */
+  runs: (RunSummary & { new: boolean })[];
+  runs_total: number;
+  project: { repos: number; members: number; bytes: number; quota_bytes: number | null; created_at: string };
+}
+
+/** Spec 15's agent activity; null until spec 15's backend computes it. */
+export type AgentActivity = "working" | "ready" | "away" | "needs_key" | "off";
+
+export interface ShellAgent {
+  handle: string;
+  display_name: string;
+  avatar_url: string | null;
+  activity: AgentActivity | null;
+}
+
+export interface ShellPinned {
+  slug: string;
+  name: string | null;
+  status: RunStatus;
+  /** `health.level`; null while the run is not ready. */
+  level: HealthLevel | null;
+}
+
+/** What the sidebar counts and lists for a project. */
+export interface ShellData {
+  counts: { studies: number; runs: number; agents: number };
+  /** Agents switched on, by display name. */
+  agents: ShellAgent[];
+  /** Pinned runs, newest first, at most 5. */
+  pinned: ShellPinned[];
+  pinned_total: number;
+}
+
+/** The palette's server rows: names and titles that match (spec 14 §4.2). */
+export interface FindResult {
+  studies: { slug: string; name: string; url: string }[];
+  runs: { slug: string; name: string | null; status: RunStatus; samples: number; url: string }[];
+  samples: { id: number; run: string; run_name: string | null; scenario: string; condition: string; epoch: number; sample_id: string; url: string }[];
+  findings: { run: string; run_name: string | null; index: number; title: string; url: string }[];
+  highlights: { id: number; quote: string; sample: number; branch_key: string; seq_from: number; seq_to: number; message_kind: MessageKind; agent: string | null }[];
 }

@@ -1,35 +1,87 @@
-/* The app shell (docs/ui.md, SPEC "v2: Projects › Frontend routes"): the topbar with the project switcher,
-   project nav, search, bell, Help and person menus; the phone strip; the focused, account, site admin and
-   project settings shells (their grid and the page widths are the kit's, ui/page.css); the bell's panel and
-   the feedback dialog's content. */
+/* The app shell (docs/ui.md, docs/specs/14 §2): the frame, the sidebar and its rail with the project switcher,
+   Search or ask, the places, pinned runs, the Inbox and the account menu; the phone bar and its Menu sheet; the
+   focused shell's and share pages' bar; the account, site admin and project settings shells (their grid and the
+   page widths are the kit's, ui/page.css); the bell's panel and the feedback dialog's content. */
 @layer shell {
-/* ------------------------------------------------------------------ topbar */
+/* ------------------------------------------------------------------ the frame */
 
-.topbar {
+/* the app's frame: the sidebar (216px, or the 56px rail) and main side by side, a third column kept for the side
+   panel; on phones (data-nav="phone") the bar sits above main. The page scrolls on the root element, with the
+   scrollbar's room kept beside the sidebar, so a page that grows a scrollbar while loading does not jump
+   sideways. */
+@media (width > 720px) {
+  :root {
+    scrollbar-gutter: stable;
+  }
+}
+.app[data-nav="wide"],
+.app[data-nav="rail"] {
+  display: grid;
+  grid-template-columns: var(--app-nav-w) minmax(0, 1fr) auto;
+  align-items: start;
+  min-height: 100dvh;
+}
+.app[data-nav="wide"] {
+  --app-nav-w: var(--w-nav);
+}
+.app[data-nav="rail"] {
+  --app-nav-w: var(--w-rail-nav);
+}
+.app[data-nav="wide"] > .main,
+.app[data-nav="rail"] > .main {
+  grid-column: 2;
+  min-width: 0;
+}
+
+/* ------------------------------------------------------------------ the sidebar */
+
+/* opaque: no text sits on a translucent surface */
+.app-nav {
   position: sticky;
   top: 0;
   z-index: var(--z-topbar);
+  grid-column: 1;
+  grid-row: 1;
   display: flex;
-  align-items: center;
-  gap: var(--s-12);
-  height: var(--topbar-h);
-  padding: 0 var(--s-12) 0 var(--s-16);
+  flex-direction: column;
+  width: var(--w-nav);
+  height: 100dvh;
   background: var(--surface);
-  border-bottom: 1px solid var(--border);
+  border-right: 1px solid var(--border);
 }
-.topbar-start {
+.app-nav-top {
   display: flex;
-  flex: none;
-  align-items: center;
-  gap: var(--s-2);
+  flex-direction: column;
+  gap: var(--s-8);
+  padding: var(--s-8) var(--s-12) var(--s-12);
 }
+.app-nav-middle {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-20);
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: var(--s-4) var(--s-12) var(--s-16);
+}
+.app-nav-bottom {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  padding: var(--s-8) var(--s-12);
+  border-top: 1px solid var(--border);
+}
+.app-nav-foot {
+  display: flex;
+  align-items: center;
+  gap: var(--s-4);
+}
+
 .brand {
   display: inline-flex;
   align-items: center;
-  gap: var(--s-6);
-  height: var(--h-md);
-  padding: 0 var(--s-6);
-  margin-left: calc(-1 * var(--s-6));
+  gap: var(--s-8);
   border-radius: var(--r-6);
   color: var(--fg);
   font-size: var(--text-16);
@@ -39,8 +91,15 @@
   white-space: nowrap;
 }
 .brand:hover {
-  background: var(--surface-2);
   text-decoration: none;
+}
+.app-nav .brand {
+  align-self: stretch;
+  height: var(--s-48);
+  padding: 0 var(--s-8);
+}
+.app-nav .brand:hover .brand-name {
+  color: var(--fg);
 }
 .brand-mark {
   flex: none;
@@ -51,13 +110,6 @@
 .brand-dot {
   fill: var(--brand-dot);
 }
-.topbar-slash {
-  color: var(--border-strong);
-  font-size: var(--text-20);
-  line-height: var(--lh-20);
-  font-weight: 400;
-  user-select: none;
-}
 
 /* the project switcher (a kit Popover: its summary loses the button look) */
 .switcher > summary,
@@ -65,8 +117,6 @@
   display: flex;
   align-items: center;
   gap: var(--s-8);
-  max-width: 260px;
-  height: var(--h-md);
   min-height: 0;
   padding: 0 var(--s-8);
   border: 0;
@@ -74,13 +124,22 @@
   background: none;
   box-shadow: none;
   color: var(--fg);
-  font-size: var(--text-14);
-  line-height: var(--lh-14);
+  font-size: var(--text-13);
+  line-height: var(--lh-13);
   font-weight: 600;
 }
 .switcher > summary:hover,
 .switcher[open] > summary {
   background: var(--surface-2);
+}
+.switcher-wide > summary,
+.switcher-wide[open] > summary {
+  width: 100%;
+  height: var(--h-lg);
+  border: 1px solid var(--border);
+}
+.switcher-wide .switcher-chevron {
+  margin-left: auto;
 }
 .switcher-name {
   overflow: hidden;
@@ -93,7 +152,12 @@
   font-weight: 500;
 }
 .switcher-chevron {
+  flex: none;
   color: var(--fg-muted);
+  transition: transform var(--dur-140) var(--ease);
+}
+.switcher[open] .switcher-chevron {
+  transform: rotate(180deg);
 }
 .switcher-placeholder {
   display: inline-block;
@@ -105,7 +169,7 @@
 }
 .popover-panel.switcher-menu {
   width: min(320px, calc(100vw - var(--s-24)));
-  max-height: calc(100dvh - var(--topbar-h) - var(--s-24));
+  max-height: calc(100dvh - var(--topbar-h) - var(--s-48) - var(--s-24));
   padding: var(--s-4);
 }
 .switcher-menu .menu-sep {
@@ -143,7 +207,6 @@
   background: var(--surface-2);
   text-decoration: none;
 }
-.switcher-all-link.current,
 .switcher-list a.current {
   background: var(--surface-selected);
   box-shadow: inset 2px 0 0 var(--accent);
@@ -188,105 +251,385 @@
   padding: var(--s-4) var(--s-8);
 }
 
-/* the project's pages, in the header row: underline tabs as tall as the bar. A short row scrolls them sideways,
-   its ends faded where a page is out of view, so they never run under the switcher or the search. */
-.topbar-nav {
+/* Search or ask: opens the palette */
+.app-search {
   display: flex;
-  flex: 0 1 auto;
-  align-self: stretch;
-  gap: var(--s-2);
-  margin-left: var(--s-8);
+  align-items: center;
+  gap: var(--s-8);
+  width: 100%;
+  height: 34px;
+  padding: 0 var(--s-6) 0 var(--s-8);
+  border: 1px solid var(--border);
+  border-radius: var(--r-6);
+  background: var(--surface-2);
+  color: var(--fg-muted);
+  font: inherit;
+  font-size: var(--text-13);
+  line-height: var(--lh-13);
+  text-align: left;
+  cursor: pointer;
+}
+.app-search:hover {
+  color: var(--fg-2);
+  border-color: var(--border-strong);
+}
+.app-search-label {
+  flex: 1 1 auto;
   min-width: 0;
-  overflow-x: auto;
-  overscroll-behavior-x: contain;
-  scrollbar-width: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-.topbar-nav::-webkit-scrollbar {
-  display: none;
-}
-.topbar-nav a {
+.app-search kbd {
   flex: none;
 }
-/* the ends of a row of pages that scrolls sideways fade where something is out of view (Layout.tsx) */
-.topbar-nav,
-.project-strip {
-  --fade-start: 0px;
-  --fade-end: 0px;
+
+/* the places: links 34px high; the active one on the selected surface, with the sliding marker at its left */
+.app-nav-list {
+  position: relative;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
 }
-.topbar-nav.fade-start,
-.project-strip.fade-start {
-  --fade-start: var(--s-24);
-}
-.topbar-nav.fade-end,
-.project-strip.fade-end {
-  --fade-end: var(--s-24);
-}
-.topbar-nav:is(.fade-start, .fade-end),
-.project-strip:is(.fade-start, .fade-end) {
-  -webkit-mask-image: linear-gradient(to right, transparent 0, currentColor var(--fade-start), currentColor calc(100% - var(--fade-end)), transparent 100%);
-  mask-image: linear-gradient(to right, transparent 0, currentColor var(--fade-start), currentColor calc(100% - var(--fade-end)), transparent 100%);
-}
-.topbar-nav a {
-  display: inline-flex;
+.app-nav-item {
+  display: flex;
   align-items: center;
+  gap: var(--s-8);
+  height: 34px;
   padding: 0 var(--s-8);
-  border-top: 2px solid transparent;
-  border-bottom: 2px solid transparent;
+  border-radius: var(--r-6);
   color: var(--fg-2);
   font-size: var(--text-13);
   line-height: var(--lh-13);
   font-weight: 500;
-  white-space: nowrap;
 }
-.topbar-nav a:hover {
+.app-nav-item .icon {
+  flex: none;
+}
+.app-nav-item:hover {
+  background: var(--surface-2);
   color: var(--fg);
   text-decoration: none;
 }
-.topbar-nav a.active {
+.app-nav-item[aria-current="page"] {
+  background: var(--surface-selected);
   color: var(--fg);
-  border-bottom-color: var(--accent-fg);
 }
-.topbar-nav a:focus-visible {
-  outline-offset: -2px;
+.app-nav-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.app-nav-count {
+  flex: none;
+  color: var(--fg-muted);
+  font-size: var(--text-12);
+  line-height: var(--lh-12);
+  font-variant-numeric: tabular-nums;
+}
+/* useSlidingMarker writes --marker-pos (a length) and --marker-size (the place's height in pixels: the 1px marker
+   is scaled to it), and data-marker="ready" after the first placement, which does not slide */
+.nav-marker {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 2px;
+  height: 1px;
+  border-radius: var(--r-full);
+  background: var(--accent);
+  transform-origin: top;
+  transform: translateY(var(--marker-pos, 0px)) scaleY(var(--marker-size, 0));
+  pointer-events: none;
+  visibility: hidden;
+}
+.app-nav-list[data-marker="ready"] > .nav-marker {
+  visibility: visible;
+  transition: transform var(--dur-180) var(--ease);
 }
 
-/* the project's message search */
-.header-search {
-  position: relative;
+/* pinned runs: the label, then one line per run */
+.app-pinned {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-4);
+}
+.app-pinned-label {
+  margin: 0;
+  padding: 0 var(--s-8);
+  color: var(--fg-muted);
+  font-size: var(--text-11);
+  line-height: var(--lh-11);
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.app-pinned-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+}
+.app-pinned-run {
   display: flex;
   align-items: center;
-  flex: 0 1 260px;
-  min-width: 140px;
-}
-.header-search-icon {
-  position: absolute;
-  left: var(--s-8);
-  color: var(--fg-muted);
-  pointer-events: none;
-}
-.header-search input {
-  width: 100%;
-  height: var(--h-md);
-  min-height: 0;
-  padding: 0 var(--s-32) 0 var(--s-32);
-  border: 1px solid var(--border-field);
+  gap: var(--s-8);
+  min-height: var(--h-sm);
+  padding: 0 var(--s-8);
   border-radius: var(--r-6);
-  background: var(--surface);
-  font-size: var(--text-13);
+  color: var(--fg-2);
+  font-size: var(--text-12);
+  line-height: var(--lh-12);
 }
-.header-search input::placeholder {
+.app-pinned-run:hover {
+  background: var(--surface-2);
+  color: var(--fg);
+  text-decoration: none;
+}
+.app-pinned-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.app-pinned-all {
   color: var(--fg-muted);
+  font-family: inherit;
 }
-.header-search-key {
-  position: absolute;
-  right: var(--s-8);
-  pointer-events: none;
-}
-.header-search:focus-within .header-search-key {
+/* a status's extra marks, filled by features built later ("steered · n") */
+.row-marks:empty {
   display: none;
 }
+.row-marks {
+  flex: none;
+  color: var(--fg-muted);
+  font-size: var(--text-12);
+  line-height: var(--lh-12);
+}
 
-/* icon buttons on the right: the search toggle (phones), the bell, Help and the person's menu */
+/* the bottom block: the Inbox row, then the account row and the toggle */
+.app-account {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.app-account > summary,
+.app-account[open] > summary {
+  display: flex;
+  align-items: center;
+  gap: var(--s-8);
+  width: 100%;
+  height: var(--h-touch);
+  min-height: 0;
+  padding: 0 var(--s-6);
+  border: 0;
+  border-radius: var(--r-6);
+  background: none;
+  box-shadow: none;
+  color: var(--fg-2);
+  font-size: var(--text-13);
+  line-height: var(--lh-13);
+  font-weight: 500;
+}
+.app-account > summary:hover,
+.app-account[open] > summary {
+  background: var(--surface-2);
+  color: var(--fg);
+}
+.app-account-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+}
+.app-account-more {
+  flex: none;
+  color: var(--fg-muted);
+}
+.user-menu-avatar {
+  position: relative;
+  display: inline-grid;
+  flex: none;
+}
+.app-nav-toggle {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: var(--h-touch);
+  height: var(--h-touch);
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-6);
+  background: none;
+  color: var(--fg-muted);
+  cursor: pointer;
+}
+.app-nav-toggle:hover {
+  background: var(--surface-2);
+  color: var(--fg);
+}
+.avatar-placeholder {
+  display: inline-block;
+  flex: 1 1 auto;
+  height: var(--s-20);
+  margin: 0 var(--s-6);
+  border-radius: var(--r-full);
+  background: var(--surface-3);
+}
+/* still shapes for the switcher and the places while the project loads (the kit's Skeleton) */
+.app-nav-skeleton-switcher {
+  height: var(--h-lg);
+}
+.app-nav-skeleton-switcher .skeleton {
+  height: var(--h-lg);
+  border-radius: var(--r-6);
+}
+.app-nav-skeleton-places {
+  gap: var(--s-2);
+}
+.app-nav-skeleton-places .skeleton {
+  height: 34px;
+  border-radius: var(--r-6);
+}
+
+/* what waits in site admin: a quiet dot on the avatar */
+.attention-dot {
+  position: absolute;
+  top: calc(-1 * var(--s-2));
+  right: calc(-1 * var(--s-2));
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 2px var(--surface);
+}
+
+/* the rail: icons only, each 40 x 40 and centred, named by its aria-label and title */
+.app-nav.app-nav-rail {
+  width: var(--w-rail-nav);
+}
+.app-nav-rail .app-nav-top,
+.app-nav-rail .app-nav-middle,
+.app-nav-rail .app-nav-bottom {
+  align-items: center;
+  padding-left: var(--s-8);
+  padding-right: var(--s-8);
+}
+.app-nav-rail .app-nav-foot {
+  flex-direction: column;
+  gap: var(--s-2);
+}
+.app-nav-rail .brand {
+  justify-content: center;
+  width: var(--h-touch);
+  padding: 0;
+}
+.app-nav-rail .switcher > summary,
+.app-nav-rail .switcher[open] > summary,
+.app-nav-rail .app-account > summary,
+.app-nav-rail .app-account[open] > summary {
+  justify-content: center;
+  width: var(--h-touch);
+  height: var(--h-touch);
+  padding: 0;
+}
+.app-search.app-search-rail {
+  justify-content: center;
+  width: var(--h-touch);
+  height: var(--h-touch);
+  padding: 0;
+  border-color: transparent;
+  background: none;
+}
+.app-search.app-search-rail:hover {
+  background: var(--surface-2);
+  color: var(--fg);
+}
+.app-nav-rail .app-nav-list {
+  align-items: center;
+}
+.app-nav-rail .app-nav-item {
+  justify-content: center;
+  width: var(--h-touch);
+  height: var(--h-touch);
+  padding: 0;
+}
+.app-nav-rail .app-account {
+  flex: none;
+}
+.app-nav-rail .app-nav-skeleton-switcher,
+.app-nav-rail .app-nav-skeleton-places {
+  width: var(--h-touch);
+}
+.app-nav-rail .app-nav-skeleton-places .skeleton {
+  height: var(--h-touch);
+}
+
+/* 721 to 1100px: the wide sidebar over the page, from the rail's toggle, over a scrim */
+.app-nav.app-nav-overlay {
+  position: fixed;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  z-index: var(--z-popover);
+  height: auto;
+  box-shadow: var(--shadow-overlay);
+}
+.app-nav-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-popover);
+  background: var(--scrim);
+}
+
+/* ------------------------------------------------------------------ top bars */
+
+/* the phone bar (720px and under), and the focused shell's and share pages' bar, which keep their own height */
+.topbar {
+  position: sticky;
+  top: 0;
+  z-index: var(--z-topbar);
+  display: flex;
+  align-items: center;
+  gap: var(--s-12);
+  height: var(--topbar-h);
+  padding: 0 var(--s-12) 0 var(--s-16);
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+}
+.app-focused,
+.app-shared {
+  --topbar-h: var(--s-48);
+}
+.topbar-start {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--s-2);
+}
+.topbar .brand {
+  height: var(--h-md);
+  padding: 0 var(--s-6);
+  margin-left: calc(-1 * var(--s-6));
+}
+.topbar .brand:hover {
+  background: var(--surface-2);
+}
+.topbar-slash {
+  color: var(--border-strong);
+  font-size: var(--text-20);
+  line-height: var(--lh-20);
+  font-weight: 400;
+  user-select: none;
+}
 .topbar-end {
   display: flex;
   align-items: center;
@@ -295,7 +638,7 @@
 .topbar-icon,
 .topbar-menu > summary,
 .topbar-menu[open] > summary,
-.bell > summary {
+.topbar .bell > summary {
   position: relative;
   display: inline-grid;
   place-items: center;
@@ -313,51 +656,128 @@
 .topbar-icon:hover,
 .topbar-menu > summary:hover,
 .topbar-menu[open] > summary,
-.bell > summary:hover,
-.bell[open] > summary {
+.topbar .bell > summary:hover,
+.topbar .bell[open] > summary {
   background: var(--surface-2);
   color: var(--fg);
 }
-/* the search toggle and the search's close button are for phones only */
-.topbar-icon.header-search-close,
-.topbar-icon.search-toggle {
-  display: none;
+.topbar-icon:disabled {
+  color: var(--fg-muted);
+  cursor: default;
 }
-.user-menu .avatar-20,
-.user-menu-who .avatar-28 {
-  flex: none;
-}
-.user-menu > summary .avatar-20 {
-  width: 20px;
-  height: 20px;
-}
-.avatar-placeholder {
-  display: inline-block;
-  width: 20px;
-  height: 20px;
-  margin: 0 var(--s-6);
-  border-radius: 50%;
-  background: var(--surface-3);
-}
-/* what waits in site admin: a quiet dot on the avatar */
-.attention-dot {
-  position: absolute;
-  top: var(--s-4);
-  right: var(--s-4);
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--accent);
-  box-shadow: 0 0 0 2px var(--surface);
+/* the theme as one button (focused and shared shells) */
+.theme-toggle {
+  gap: var(--s-6);
 }
 
-/* the Help and person menus' panels */
-.popover-panel.topbar-menu-panel {
+/* the phone bar: the mark, the switcher (its name gives way first), then 44px icon buttons */
+.topbar-phone {
+  gap: var(--s-4);
+  padding: 0 var(--s-4) 0 var(--s-8);
+}
+.topbar-phone .brand {
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  margin: 0;
+  padding: 0;
+}
+.topbar-phone .switcher {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.topbar-phone .switcher > summary,
+.topbar-phone .switcher[open] > summary {
+  max-width: 100%;
+  height: 44px;
+}
+.topbar-phone .switcher-name {
+  font-size: var(--text-14);
+  line-height: var(--lh-14);
+}
+.topbar-phone .topbar-icon,
+.topbar-phone .bell > summary {
+  width: 44px;
+  height: 44px;
+}
+/* its panel is the bar's width (less the gutters the Popover keeps), under it */
+.topbar-phone .popover-panel.switcher-menu {
+  width: calc(100vw - var(--s-24));
+}
+
+/* the Menu sheet: the places, the pinned runs and the account items, each 44px high */
+.menu-sheet-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+}
+.menu-sheet-item {
+  display: flex;
+  align-items: center;
+  gap: var(--s-12);
+  width: 100%;
+  min-height: 44px;
+  padding: 0 var(--s-12);
+  border: 0;
+  border-radius: var(--r-6);
+  background: none;
+  color: var(--fg);
+  font: inherit;
+  font-size: var(--text-14);
+  line-height: var(--lh-14);
+  text-align: left;
+  cursor: pointer;
+}
+.menu-sheet-item:hover {
+  background: var(--surface-2);
+  text-decoration: none;
+}
+.menu-sheet-item[aria-current="page"] {
+  background: var(--surface-selected);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+.menu-sheet-item .icon {
+  flex: none;
+  color: var(--fg-muted);
+}
+.menu-sheet-label {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.menu-sheet-count {
+  color: var(--fg-muted);
+  font-size: var(--text-12);
+  font-variant-numeric: tabular-nums;
+}
+.menu-sheet-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-6);
+  margin-top: var(--s-12);
+  padding-top: var(--s-12);
+  border-top: 1px solid var(--border);
+}
+.menu-sheet-section .app-pinned-label {
+  padding: 0 var(--s-12);
+}
+.menu-sheet-theme {
+  display: flex;
+  align-items: center;
+  gap: var(--s-12);
+  min-height: 44px;
+  padding: 0 var(--s-12);
+}
+
+/* the account menu's panel */
+.popover-panel.user-menu-panel {
   width: auto;
-  min-width: 232px;
+  min-width: 248px;
   padding: var(--s-4);
 }
-.topbar-menu-panel .ui-menu {
+.user-menu-panel .ui-menu {
   width: 100%;
 }
 .menu-foot {
@@ -398,148 +818,23 @@
 .menu-label-count .count-badge {
   margin-left: 0;
 }
-/* an item without an icon (Sign out) keeps the icon column empty when others have one, so every label starts at
-   one edge */
+/* an item without an icon keeps the icon column empty when others have one, so every label starts at one edge */
 .user-menu-items:has(.menu-item > .icon) .menu-item:not(:has(> .icon)) .menu-label {
   /* the 14px icon and the 8px gap after it */
   margin-left: var(--s-2);
   padding-left: var(--s-20);
 }
-
-/* the theme as one button (focused and shared shells) */
-.theme-toggle {
-  gap: var(--s-6);
-}
-
-/* the project's pages on a phone: a strip under the bar that scrolls sideways, faded at its edges */
-.project-strip {
-  display: none;
-}
-
-/* up to 1100px the search is a button that opens the field over the header row, so the switcher, the project's
-   pages and the menus keep one clean row */
-@media (max-width: 1100px) {
-  .brand-name {
-    display: none;
-  }
-  .topbar-nav {
-    margin-left: 0;
-  }
-  .switcher > summary,
-  .switcher[open] > summary {
-    max-width: 200px;
-  }
-  .topbar-icon.search-toggle {
-    display: inline-grid;
-  }
-  .header-search {
-    display: none;
-  }
-  .header-search.header-search-open {
-    position: absolute;
-    inset: 0;
-    z-index: 1;
-    display: flex;
-    gap: var(--s-4);
-    padding: 0 var(--s-12) 0 var(--s-16);
-    background: var(--surface);
-  }
-  .header-search-open .header-search-icon {
-    left: calc(var(--s-16) + var(--s-12));
-  }
-  .header-search-open input {
-    flex: 1 1 auto;
-    height: var(--h-lg);
-    padding-right: var(--s-8);
-    font-size: var(--text-16);
-  }
-  .header-search-open .header-search-key {
-    display: none;
-  }
-  .header-search-open .topbar-icon.header-search-close {
-    display: inline-grid;
-  }
-}
-
-@media (max-width: 720px) {
-  .topbar {
-    gap: var(--s-4);
-    padding: 0 var(--s-6) 0 var(--s-12);
-  }
-  /* the switcher's name gives way first on a phone */
-  .topbar-start {
-    flex: 0 1 auto;
-    min-width: 0;
-  }
-  .topbar-slash,
-  .topbar-nav,
-  .header-search-key,
-  .brand .mock-badge {
-    display: none;
-  }
-  .switcher > summary,
-  .switcher[open] > summary {
-    max-width: 52vw;
-  }
-  .header-search.header-search-open {
-    padding: 0 var(--s-6) 0 var(--s-12);
-  }
-  .header-search-open .header-search-icon {
-    left: var(--s-24);
-  }
-  .project-strip {
-    display: flex;
-    gap: var(--s-4);
-    height: calc(var(--s-32) + var(--s-8));
-    padding: 0 var(--s-8);
-    overflow-x: auto;
-    overscroll-behavior-x: contain;
-    scrollbar-width: none;
-    background: var(--surface);
-    border-bottom: 1px solid var(--border);
-  }
-  .project-strip::-webkit-scrollbar {
-    display: none;
-  }
-  .project-strip a {
-    display: inline-flex;
-    align-items: center;
-    flex: none;
-    padding: 0 var(--s-8);
-    border-top: 2px solid transparent;
-    border-bottom: 2px solid transparent;
-    color: var(--fg-2);
-    font-size: var(--text-13);
-    line-height: var(--lh-13);
-    font-weight: 500;
-    white-space: nowrap;
-  }
-  .project-strip a:hover {
-    color: var(--fg);
-    text-decoration: none;
-  }
-  .project-strip a.active {
-    color: var(--fg);
-    border-bottom-color: var(--accent-fg);
-  }
-  .project-strip a:focus-visible {
-    outline-offset: -2px;
-  }
-  .popover-panel.topbar-menu-panel {
-    min-width: 248px;
-  }
+.menu-sheet .user-menu-who {
+  margin: 0;
+  padding: var(--s-4) var(--s-12) var(--s-8);
+  border-bottom: 0;
 }
 
 @media (hover: none) {
   .topbar-icon,
   .topbar-menu > summary,
-  .topbar-menu[open] > summary,
-  .bell > summary {
+  .topbar-menu[open] > summary {
     width: calc(var(--s-32) + var(--s-8));
-    height: calc(var(--s-32) + var(--s-8));
-  }
-  .switcher > summary,
-  .switcher[open] > summary {
     height: calc(var(--s-32) + var(--s-8));
   }
   .switcher-all-link,
@@ -631,19 +926,72 @@
 
 /* ------------------------------------------------------------------ the bell */
 
+/* the sidebar's Inbox row: the bell, "Inbox" and the unread pill, 34px high like the places */
 .bell {
   position: relative;
 }
 .bell > summary {
   list-style: none;
+  cursor: pointer;
 }
 .bell > summary::-webkit-details-marker {
   display: none;
 }
-.bell-count {
+.bell-row > summary {
+  display: flex;
+  align-items: center;
+  gap: var(--s-8);
+  height: 34px;
+  padding: 0 var(--s-8);
+  border-radius: var(--r-6);
+  color: var(--fg-2);
+  font-size: var(--text-13);
+  line-height: var(--lh-13);
+  font-weight: 500;
+}
+.bell-row > summary:hover,
+.bell-row[open] > summary,
+.bell-rail > summary:hover,
+.bell-rail[open] > summary {
+  background: var(--surface-2);
+  color: var(--fg);
+}
+.bell-row[data-current] > summary,
+.bell-rail[data-current] > summary {
+  background: var(--surface-selected);
+  color: var(--fg);
+}
+.bell-label {
+  flex: 1 1 auto;
+}
+.bell-row .bell-count {
+  margin-left: 0;
+  font-variant-numeric: tabular-nums;
+}
+/* the rail's bell: a 6px dot while anything is unread */
+.bell-rail > summary {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  width: var(--h-touch);
+  height: var(--h-touch);
+  border-radius: var(--r-6);
+  color: var(--fg-2);
+}
+.bell-dot {
   position: absolute;
-  top: 0;
-  right: calc(-1 * var(--s-2));
+  top: var(--s-8);
+  right: var(--s-8);
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+/* the phone bar's bell: the count on its corner */
+.bell-phone .bell-count {
+  position: absolute;
+  top: var(--s-4);
+  right: var(--s-2);
   min-width: 16px;
   height: 16px;
   margin: 0;
@@ -667,6 +1015,13 @@
   border: 1px solid var(--border-strong);
   border-radius: var(--r-10);
   box-shadow: var(--shadow-pop);
+}
+/* from the sidebar and the rail: upward, from the row's left edge */
+.bell-menu.bell-up {
+  top: auto;
+  bottom: calc(100% + var(--s-4));
+  right: auto;
+  left: 0;
 }
 .bell-attention {
   display: flex;
@@ -711,19 +1066,12 @@
   line-height: var(--lh-13);
 }
 .bell-empty {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  padding: var(--s-20) var(--s-16) var(--s-12);
+  padding: var(--s-20) var(--s-16);
   text-align: center;
-  color: var(--fg-muted);
+  color: var(--fg-2);
 }
 .bell-empty p {
-  margin: var(--s-6) 0 0;
-}
-.bell-empty p:first-of-type {
-  color: var(--fg);
-  font-weight: 600;
+  margin: 0;
 }
 .bell-foot {
   display: flex;

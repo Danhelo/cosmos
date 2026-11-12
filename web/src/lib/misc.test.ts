@@ -116,3 +116,98 @@ describe("links", () => {
     expect(momentHref(38, "branch-1", 10, false)).toBe("/samples/38?branch=branch-1&rev=10");
   });
 });
+
+// --- the shell (spec 14 §5.3): layouts, reading pages, places, scope, the runs list's path --------------
+
+import type { Me } from "../api";
+import { RUNS_KEYS, runsPath, runsRedirect } from "./projects";
+import { knownProject, noteStudyProject, resetScope, scopeKey } from "./scope";
+import { activePlace, inProjectScope, isReadingPage, parseSidebarModes, places, settingsSections, shellLayout, shellScope } from "./shell";
+
+const viewer = (projects = [{ slug: "default", name: "Default", role: "viewer" as const }]) => ({ login: "ada", projects }) as unknown as Me;
+
+describe("shell layout", () => {
+  it("puts blind review and a judge audit's item in the review layout, and the judge audit page in the app", () => {
+    for (const path of ["/studies/st4dy7ab/review", "/studies/st4dy7ab/review/samples/951", "/p/default/review/3/12"]) expect(shellLayout(path, viewer()), path).toBe("review");
+    expect(shellLayout("/p/default/review/3", viewer())).toBe("app");
+  });
+  it("keeps the focused shell for consent, a project request and the welcome of someone in no project", () => {
+    expect(shellLayout("/oauth/consent", viewer())).toBe("focused");
+    expect(shellLayout("/projects/new", viewer())).toBe("focused");
+    expect(shellLayout("/", viewer([]))).toBe("focused");
+    for (const path of ["/", "/p/default", "/studies/st4dy7ab", "/inbox", "/samples/101"]) expect(shellLayout(path, viewer()), path).toBe("app");
+  });
+  it("knows the reading pages", () => {
+    for (const path of ["/samples/101", "/compare", "/runs/k7q2m4xa/reports/writeup", "/pages/7"]) expect(isReadingPage(path), path).toBe(true);
+    for (const path of ["/pages/new", "/pages/7/edit", "/runs/k7q2m4xa", "/p/default", "/samples/101/x"]) expect(isReadingPage(path), path).toBe(false);
+  });
+});
+
+describe("shell places", () => {
+  it("lists the six places in every project, counting studies and agents only above 0", () => {
+    const list = places("default", { studies: 0, runs: 16, agents: 3 });
+    expect(list.map((p) => p.label)).toEqual(["Home", "Studies", "Runs", "Interventions", "Highlights", "Agents"]);
+    expect(list.map((p) => p.count)).toEqual([undefined, undefined, 16, undefined, undefined, 3]);
+    expect(list.map((p) => p.to)).toEqual(["/p/default", "/p/default/studies", "/p/default/runs", "/p/default/interventions", "/p/default/highlights", "/p/default/agents"]);
+    expect(places("default").every((p) => p.count === undefined)).toBe(true);
+  });
+  it("marks the place a page is in", () => {
+    expect(activePlace("/p/default")).toBe("home");
+    expect(activePlace("/p/default/")).toBe("home");
+    expect(activePlace("/p/default/studies")).toBe("studies");
+    expect(activePlace("/studies/st4dy7ab")).toBe("studies");
+    for (const path of ["/p/default/runs", "/runs/k7q2m4xa", "/runs/k7q2m4xa/compare", "/samples/101", "/p/default/review/3"]) expect(activePlace(path), path).toBe("runs");
+    expect(activePlace("/p/default/interventions")).toBe("interventions");
+    expect(activePlace("/p/default/highlights")).toBe("highlights");
+    expect(activePlace("/p/default/agents")).toBe("agents");
+    expect(activePlace("/p/default/agents/vera")).toBe("agents");
+    for (const path of ["/p/default/settings", "/p/default/search", "/inbox", "/"]) expect(activePlace(path), path).toBeUndefined();
+  });
+  it("links the settings nav's Agents to the Agents place", () => {
+    const agents = settingsSections("default").find((s) => s.label === "Agents");
+    expect(agents?.to).toBe("/p/default/agents");
+  });
+  it("reads the stored sidebar mode field by field", () => {
+    expect(parseSidebarModes(null)).toEqual({ reading: "rail", other: "wide" });
+    expect(parseSidebarModes("{nope")).toEqual({ reading: "rail", other: "wide" });
+    expect(parseSidebarModes('{"reading":"wide","other":"sideways"}')).toEqual({ reading: "wide", other: "wide" });
+    expect(parseSidebarModes('{"other":"rail"}')).toEqual({ reading: "rail", other: "rail" });
+  });
+});
+
+describe("shell scope", () => {
+  it("takes a study's page into its project's scope once its project is known", () => {
+    resetScope();
+    expect(inProjectScope("/studies/st4dy7ab")).toBe(true);
+    expect(scopeKey("/studies/st4dy7ab")).toBe("study:st4dy7ab");
+    expect(scopeKey("/studies/st4dy7ab/review")).toBeUndefined();
+    expect(shellScope("/studies/st4dy7ab", viewer(), knownProject("/studies/st4dy7ab"))).toEqual({ pending: true });
+    noteStudyProject("st4dy7ab", "default");
+    expect(knownProject("/studies/st4dy7ab")).toBe("default");
+    expect(shellScope("/studies/st4dy7ab", viewer(), knownProject("/studies/st4dy7ab"))).toEqual({ project: "default", pending: false });
+    noteStudyProject("gone", null);
+    expect(shellScope("/studies/gone", viewer(), knownProject("/studies/gone"))).toEqual({ project: undefined, pending: false });
+    resetScope();
+  });
+  it("keeps the current project on the inbox, settings, the guide and compare, and none on the projects page and admin", () => {
+    for (const path of ["/inbox", "/settings/tokens", "/guide", "/guide/agents", "/compare"]) expect(shellScope(path, viewer(), undefined, "default"), path).toEqual({ pending: false, sticky: "default" });
+    for (const path of ["/", "/admin", "/admin/users", "/github/setup"]) expect(shellScope(path, viewer(), undefined, "default"), path).toEqual({ pending: false });
+    // never a project the caller is not in
+    expect(shellScope("/inbox", viewer(), undefined, "elsewhere")).toEqual({ pending: false });
+  });
+});
+
+describe("the runs list's path", () => {
+  it("builds /p/<slug>/runs with a query", () => {
+    expect(runsPath("default")).toBe("/p/default/runs");
+    expect(runsPath("default", "?tag=flaky")).toBe("/p/default/runs?tag=flaky");
+    expect(runsPath("default", "pinned=true")).toBe("/p/default/runs?pinned=true");
+    expect(runsPath("a b", new URLSearchParams({ pr: "22" }))).toBe("/p/a%20b/runs?pr=22");
+  });
+  it("sends Home's links with a runs filter on to the runs list, with the same query", () => {
+    for (const key of RUNS_KEYS) expect(runsRedirect("default", `?${key}=1`), key).toBe(`/p/default/runs?${key}=1`);
+    expect(runsRedirect("default", "?pr=22&sha=abc")).toBe("/p/default/runs?pr=22&sha=abc");
+    expect(runsRedirect("default", "")).toBeNull();
+    expect(runsRedirect("default", "?panel=threads")).toBeNull();
+  });
+});

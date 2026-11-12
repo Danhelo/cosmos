@@ -297,7 +297,7 @@ function InboxList({ inbox, selected, search, filters, set }: { inbox: FeedbackI
         />
       ) : (
         <EmptyState icon="comment" title="No feedback yet.">
-          Reports sent with Send feedback, in the Help menu, land here.
+          Reports sent with Send feedback, in the account menu, land here.
         </EmptyState>
       )}
       <Pager offset={Number(filters.offset ?? 0)} limit={LIMIT} total={inbox.total} onChange={(offset) => set({ offset: offset ? String(offset) : undefined })} />

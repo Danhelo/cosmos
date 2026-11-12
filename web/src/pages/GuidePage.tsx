@@ -6,7 +6,7 @@ import { ButtonLink, Kbd, PageHeader } from "../components/ui";
 import { useCurrentProject, useDocumentTitle, useMe } from "../hooks";
 import { INSTALL_CLI } from "../lib/agents";
 import { actionStep, GUIDE_AGENTS_PATH, GUIDE_CRUMB, shotSize, shotSrc, uploadCommands, type GuideShot } from "../lib/guide";
-import { projectPath, roleIn } from "../lib/projects";
+import { roleIn, runsPath } from "../lib/projects";
 import { settingsPath } from "../lib/shell";
 
 const CI_DOCS = "https://github.com/Danhelo/cosmos/blob/main/docs/ci-upload.md";
@@ -139,13 +139,13 @@ export function GuidePage() {
 
       <GuideStep id="find" n={2} title="Find your way">
         <p>
-          The switcher next to the cosmos mark lists your projects; inside one, the header has its pages (Runs, Highlights, Interventions, Settings) and the
-          message search (<Kbd>/</Kbd>).
+          The sidebar on the left holds everything: the project switcher at the top, Search or ask (<Kbd>⌘K</Kbd>), the project&apos;s places (Home, Studies, Runs,
+          Interventions, Highlights, Agents), your pinned runs, and at the bottom your Inbox and your account menu. On a phone they are under Menu.
         </p>
-        <Shot name="switcher" alt="The project switcher open under the header, listing your projects with their roles and a New project item." />
+        <Shot name="switcher" alt="The sidebar with the project switcher open, listing your projects with their roles and a New project item." />
         <p>
           <strong>Runs</strong> lists the project&apos;s runs, newest first, with their health (clean, notice or dirty), pull request and commit. Filter by name,
-          health, scenario and condition; the rail at the left keeps one pull request.{project ? <> Open <Link to={projectPath(project)}>your runs</Link>.</> : null}
+          health, scenario and condition; the rail at the left keeps one pull request.{project ? <> Open <Link to={runsPath(project)}>your runs</Link>.</> : null}
         </p>
         <Shot name="runs" alt="The runs list: a pull request rail, a filter bar with health chips, and rows with a health bar, the run's name, PR, commit, samples and ops." />
         <p>
