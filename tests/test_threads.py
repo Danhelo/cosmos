@@ -30,6 +30,7 @@ from cosmos.models import (
     LiveEvent,
     LiveStream,
     Notification,
+    Page,
     ProjectMember,
     Run,
     Study,
@@ -127,7 +128,7 @@ def fresh(world: World) -> Iterator[None]:
         conn.execute(
             text(
                 "TRUNCATE comments, thread_states, thread_marks, live_streams, live_events, notifications, "
-                "study_reveals, claim_reviews, share_links RESTART IDENTITY CASCADE"
+                "study_reveals, claim_reviews, share_links, pages RESTART IDENTITY CASCADE"
             )
         )
 
@@ -393,9 +394,12 @@ def test_the_doc_scope_needs_a_document_the_caller_reaches(world: World):
 
 @BLOCKS
 def test_block_threads_list_by_their_document_and_carry_their_anchor(world: World):
-    doc = f"run:{world.run}:report.html"
     with Session(world.engine) as db:
         run = db.scalar(select(Run).where(Run.slug == world.run))
+        page = Page(project_id=1, run_id=run.id, title="Notes", body="# Notes\n\ntext")
+        db.add(page)
+        db.flush()
+        doc = f"page:{page.id}"
         for anchor in ("b2", "b1"):
             db.add(
                 Comment(
@@ -410,8 +414,7 @@ def test_block_threads_list_by_their_document_and_carry_their_anchor(world: Worl
             )
         db.commit()
     body = world.vera.get("/api/threads", params={"doc": doc})
-    if body.status_code == 404:
-        pytest.skip("the run has no report.html for spec 16's reach check")
+    assert body.status_code == 200, body.text
     items = body.json()["items"]
     assert {t["target_type"] for t in items} == {"block"}
     assert all("block" in t and t["anchor"]["doc"] == doc for t in items)
