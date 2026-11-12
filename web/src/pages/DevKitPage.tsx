@@ -21,6 +21,7 @@ import {
   ConfirmDialog,
   Crumbs,
   Dialog,
+  EMPTY_DRAWINGS,
   EmptyState,
   FacetList,
   Field,
@@ -36,6 +37,7 @@ import {
   OverflowMenu,
   PageHeader,
   Panel,
+  Satellite,
   Popover,
   SectionNav,
   Segmented,
@@ -47,10 +49,13 @@ import {
   Textarea,
   ToastProvider,
   useConfirm,
+  useLiveSlot,
   useToast,
   type AuthorTone,
   type ButtonVariant,
+  type EmptyDrawingName,
   type MenuEntry,
+  type SatelliteState,
   type Tone,
 } from "../components/ui";
 
@@ -829,7 +834,89 @@ function Kit() {
           ))}
         </ul>
       </Section>
+
+      <MotionSection />
     </div>
+  );
+}
+
+/** Each empty drawing with a label of spec 19 §2.5 that uses it. */
+const DRAWING_LABELS: Record<EmptyDrawingName, string> = {
+  clear: "Clear sky",
+  first: "No studies yet",
+  nomatch: "No runs match",
+  pair: "Nothing to compare",
+  done: "Every claim answered",
+  away: "Nothing at this address",
+};
+const SATELLITES: SatelliteState[] = ["working", "idle", "away", "done"];
+const MOTION_TABS = ["Transcript", "Branches", "Diff", "Exposure", "Timeline"].map((label) => ({ id: label.toLowerCase(), label }));
+
+/** The kit's motion parts (spec 19): drawings, satellites, the selected star, the tab marker, a sheet, copy, placeholders. */
+function MotionSection() {
+  const [landed, setLanded] = useState(false);
+  const [tab, setTab] = useState("transcript");
+  const [sheet, setSheet] = useState(false);
+  const live = useLiveSlot("star", true);
+  return (
+    <Section title="Motion">
+      <h3 className="devkit-sub">EmptyDrawing</h3>
+      <ul className="devkit-drawings">
+        {EMPTY_DRAWINGS.map((name) => (
+          <li key={name}>
+            <EmptyState drawing={name} title={DRAWING_LABELS[name]}>
+              <span className="mono">{name}</span>
+            </EmptyState>
+          </li>
+        ))}
+      </ul>
+      <h3 className="devkit-sub">Satellite</h3>
+      <div className="devkit-row devkit-satellites">
+        {SATELLITES.map((state, i) => (
+          <span key={state} className="devkit-satellite">
+            <Satellite state={i === 0 && landed ? "done" : state} avatarSize={28}>
+              <Avatar kind="user" login="vera" size={28} />
+            </Satellite>
+            <span className="small muted mono">{state}</span>
+          </span>
+        ))}
+        <Satellite state="idle" avatarSize={20}>
+          <Avatar kind="user" login="vera" size={20} />
+        </Satellite>
+        <Satellite state="idle" avatarSize={40}>
+          <Avatar kind="user" login="vera" size={40} />
+        </Satellite>
+        <Button size="sm" disabled={landed} onClick={() => setLanded(true)}>
+          Land the answer
+        </Button>
+      </div>
+      <h3 className="devkit-sub">Selected star</h3>
+      <div className="devkit-row">
+        <span className="devkit-star" />
+        <span className="devkit-star star-selected" data-live={live ? "on" : undefined} />
+        <span className="devkit-star" />
+      </div>
+      <h3 className="devkit-sub">Tabs</h3>
+      <Tabs items={MOTION_TABS} value={tab} onChange={setTab} label="Motion tabs" panelId="devkit-motion" />
+      <h3 className="devkit-sub">Sheet and CopyButton</h3>
+      <div className="devkit-row">
+        <Button onClick={() => setSheet(true)}>Open sheet</Button>
+        <CopyButton text="https://cosmos.test/samples/101" label="Copy link" />
+        <CopyButton text="https://cosmos.test/samples/101" label="Copy link" icon />
+      </div>
+      <Sheet open={sheet} onClose={() => setSheet(false)} title="Details">
+        <p className="devkit-flush mono">release_team / l1 / e1</p>
+      </Sheet>
+      <h3 className="devkit-sub">Skeleton on each ground</h3>
+      <div className="devkit-grounds">
+        {["bg", "surface", "surface-2"].map((ground) => (
+          <div key={ground} className={`devkit-ground devkit-ground-${ground}`}>
+            <span className="small muted mono">--{ground}</span>
+            <Skeleton variant="text" rows={2} />
+          </div>
+        ))}
+      </div>
+    </Section>
   );
 }
 

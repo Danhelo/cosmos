@@ -2,10 +2,15 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
+import { nextArrival, type ArrivalState } from "./arrival";
+import { EMPTY_DRAWINGS, EmptyDrawing } from "./EmptyDrawing";
+import { EmptyState } from "./EmptyState";
 import { COLUMNS_QUERY, PHONE_QUERY } from "./media";
 import { ICON_NAMES } from "./Icon";
 import { PageHeader } from "./PageHeader";
+import { Satellite, satellitePhase } from "./Satellite";
 import { SectionNav, sectionNavSelected, type SectionNavItem } from "./SectionNav";
+import { Tabs } from "./Tabs";
 
 /** The links SectionNav marks current at `path`: [href, class, aria-current] of each. */
 function currentLinks(items: SectionNavItem[], path: string) {
@@ -118,5 +123,81 @@ describe("Icon", () => {
   it("has the sign-out glyph and no duplicate names", () => {
     expect(ICON_NAMES).toContain("log-out");
     expect(new Set(ICON_NAMES).size).toBe(ICON_NAMES.length);
+  });
+});
+
+// ------------------------------------------------------------------ Motion (spec 19)
+
+describe("EmptyDrawing", () => {
+  it("has exactly the six drawings, each with a star (away: the ring without its star)", () => {
+    expect([...EMPTY_DRAWINGS].sort()).toEqual(["away", "clear", "done", "first", "nomatch", "pair"]);
+    for (const name of EMPTY_DRAWINGS) {
+      const svg = renderToStaticMarkup(createElement(EmptyDrawing, { name }));
+      expect(svg).toMatch(/^<svg class="empty-drawing" viewBox="0 0 40 40"[^>]* aria-hidden="true"/);
+      const marks = name === "away" ? /class="ed-ring"/g : /class="ed-star(-bright)?"/g;
+      expect(svg.match(marks)?.length ?? 0, name).toBeGreaterThan(0);
+    }
+  });
+
+  it("takes the icon's box in EmptyState, in place of the icon", () => {
+    const html = renderToStaticMarkup(createElement(EmptyState, { drawing: "clear", icon: "search", title: "Clear sky" }));
+    expect(html).toContain('<span class="empty-state-icon" aria-hidden="true"><svg class="empty-drawing"');
+    expect(html).not.toContain("<svg class=\"icon");
+  });
+});
+
+describe("nextArrival (M2)", () => {
+  const run = (steps: [boolean, string?][]) => {
+    let state: ArrivalState = { on: false };
+    return steps.map(([ready, key]) => (state = nextArrival(state, ready, key)).on);
+  };
+
+  it("arrives from the first ready render and keeps it through renders that are not ready", () => {
+    expect(run([[false, "a"], [true, "a"], [false, "a"], [true, "a"]])).toEqual([false, true, true, true]);
+    expect(run([[true], [false], [true]])).toEqual([true, true, true]);
+  });
+
+  it("clears on a new key until that key is ready", () => {
+    expect(run([[true, "a"], [false, "b"], [false, "b"], [true, "b"], [true, "b"]])).toEqual([true, false, false, true, true]);
+    expect(run([[true, "a"], [true, "b"]])).toEqual([true, true]);
+  });
+});
+
+describe("satellitePhase (M13)", () => {
+  it("lands only from working to done", () => {
+    expect(satellitePhase("working", "done")).toBe("landing");
+    expect(satellitePhase("idle", "done")).toBe("done");
+    expect(satellitePhase("away", "done")).toBe("done");
+    expect(satellitePhase(undefined, "done")).toBe("done");
+    expect(satellitePhase("working", "idle")).toBe("idle");
+    expect(satellitePhase(undefined, "working")).toBe("working");
+  });
+
+  it("draws its ring, flare and dot around the avatar, decorative, sized by the avatar", () => {
+    const html = renderToStaticMarkup(createElement(Satellite, { state: "working", avatarSize: 28, children: createElement("img", { alt: "" }) }));
+    expect(html).toBe(
+      '<span class="satellite" data-state="working" data-size="28" aria-hidden="true"><span class="satellite-ring"></span><span class="satellite-flare"></span><span class="satellite-orbit"><i class="satellite-dot"></i></span><img alt=""/></span>',
+    );
+  });
+});
+
+describe("Tabs (M9)", () => {
+  it("ends the strip with its marker, as buttons and as links", () => {
+    const warn = console.error;
+    const spy = vi.spyOn(console, "error").mockImplementation((...args: unknown[]) => {
+      if (!String(args[0]).includes("useLayoutEffect does nothing on the server")) warn(...args);
+    });
+    try {
+      const items = [
+        { id: "a", label: "A" },
+        { id: "b", label: "B" },
+      ];
+      const buttons = renderToStaticMarkup(createElement(Tabs, { items, value: "a", onChange: () => undefined, label: "Tabs" }));
+      expect(buttons).toMatch(/<span class="tabs-marker" aria-hidden="true"><\/span><\/div>$/);
+      const links = renderToStaticMarkup(createElement(MemoryRouter, null, createElement(Tabs, { items: items.map((t) => ({ ...t, to: `/${t.id}` })), label: "Tabs" })));
+      expect(links).toMatch(/<span class="tabs-marker" aria-hidden="true"><\/span><\/nav>$/);
+    } finally {
+      spy.mockRestore();
+    }
   });
 });
