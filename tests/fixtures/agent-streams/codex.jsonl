@@ -1,0 +1,13 @@
+{"type":"thread.started","thread_id":"0199a213-0000-7000-8000-000000000001"}
+{"type":"turn.started"}
+{"type":"item.completed","item":{"id":"item_0","type":"reasoning","text":"**Reading the run**"}}
+{"type":"item.started","item":{"id":"item_1","type":"mcp_tool_call","server":"cosmos","tool":"get_run","status":"in_progress"}}
+{"type":"item.completed","item":{"id":"item_1","type":"mcp_tool_call","server":"cosmos","tool":"get_run","status":"completed"}}
+{"type":"item.started","item":{"id":"item_2","type":"command_execution","command":"bash -lc 'rg -n timeout notes.txt'","aggregated_output":"","exit_code":null,"status":"in_progress"}}
+{"type":"item.completed","item":{"id":"item_2","type":"command_execution","command":"bash -lc 'rg -n timeout notes.txt'","aggregated_output":"rg: notes.txt: No such file or directory\n","exit_code":2,"status":"failed"}}
+{"type":"item.started","item":{"id":"item_3","type":"mcp_tool_call","server":"github","tool":"search_issues","status":"in_progress"}}
+{"type":"item.completed","item":{"id":"item_3","type":"mcp_tool_call","server":"github","tool":"search_issues","status":"completed"}}
+{"type":"turn.completed","usage":{"input_tokens":24763,"cached_input_tokens":24448,"output_tokens":122}}
+{"type":"turn.started"}
+{"type":"item.completed","item":{"id":"item_4","type":"agent_message","text":"The run is clean."}}
+{"type":"turn.completed","usage":{"input_tokens":25120,"cached_input_tokens":24704,"output_tokens":38}}
