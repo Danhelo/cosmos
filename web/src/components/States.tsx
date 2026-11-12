@@ -4,17 +4,23 @@ import { ApiError } from "../api";
 import { useShare, type AsyncState } from "../hooks";
 import { Callout } from "./ui/Callout";
 import { cx } from "./ui/cx";
+import { EmptyDrawing, type EmptyDrawingName } from "./ui/EmptyDrawing";
 import { Skeleton } from "./ui/Skeleton";
 
 /** Rows of skeleton lines while something loads (the kit's Skeleton). */
-export function Loading({ label = "Loading", rows = 4 }: { label?: string; rows?: number }) {
-  return <Skeleton variant="rows" rows={rows} label={label} />;
+export function Loading({ label = "Loading", rows = 4, specimen }: { label?: string; rows?: number; /** Shown for its look (the dev kit), so it is not a load. */ specimen?: boolean }) {
+  return <Skeleton variant="rows" rows={rows} label={label} specimen={specimen} />;
 }
 
-export function Empty({ title, children, heading }: { title: string; children?: ReactNode; /** The title as a heading of this level (h1 when it is the page's main content). */ heading?: "h1" | "h2" | "h3" }) {
+export function Empty({ title, children, heading, drawing }: { title: string; children?: ReactNode; /** The title as a heading of this level (h1 when it is the page's main content). */ heading?: "h1" | "h2" | "h3"; /** A still constellation above the title (spec 19 §2.5). */ drawing?: EmptyDrawingName }) {
   const Title = heading ?? "p";
   return (
     <div className="empty">
+      {drawing ? (
+        <span className="empty-state-icon" aria-hidden="true">
+          <EmptyDrawing name={drawing} />
+        </span>
+      ) : null}
       <Title className="empty-title">{title}</Title>
       {children ? <div className="empty-body">{children}</div> : null}
     </div>

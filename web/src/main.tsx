@@ -3,6 +3,8 @@ import { createRoot } from "react-dom/client";
 import { BrowserRouter } from "react-router-dom";
 import "./styles/index.css";
 import { App } from "./App";
+import { RouteMark } from "./components/RouteMark";
+import { Sky } from "./components/Sky";
 import { installErrorCapture } from "./lib/feedback";
 import { sharedToken } from "./lib/share";
 import { SharedApp } from "./pages/SharedApp";
@@ -16,10 +18,14 @@ createRoot(document.getElementById("root")!).render(
   <StrictMode>
     {token ? (
       <BrowserRouter basename={`/s/${token}`}>
+        <RouteMark />
+        <Sky />
         <SharedApp token={token} />
       </BrowserRouter>
     ) : (
       <BrowserRouter>
+        <RouteMark />
+        <Sky />
         <App />
       </BrowserRouter>
     )}

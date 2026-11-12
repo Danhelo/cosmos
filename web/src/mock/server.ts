@@ -1511,8 +1511,11 @@ function dispatch(method: string, parsed: URL, body?: unknown): unknown {
   throw new ApiError(404, `mock: no route for ${method} ${parsed.pathname}`);
 }
 
+/** `?mock_slow=1`: every request waits 800 ms, so a route load passes 300 ms and the brand star turns. */
+const SLOW = typeof window !== "undefined" && new URLSearchParams(window.location.search).get("mock_slow") === "1";
+
 export async function mockRequest<T>(method: string, url: string, body?: unknown): Promise<T> {
-  await delay(120 + Math.random() * 120);
+  await delay(SLOW ? 800 : 120 + Math.random() * 120);
   const parsed = new URL(url, "http://mock.local");
   // What a share link shows: the private route's answer, kept to the link's target.
   const shared = parsed.pathname.match(/^\/api\/shared\/([^/]+)(\/.*)?$/);
