@@ -201,10 +201,10 @@ function Recent({ items, onUse }: { items: RecentSample[]; onUse: (side: "a" | "
               )}
               <span className="compare-recent-use">
                 <Button size="sm" variant="ghost" onClick={() => onUse("a", r)} aria-label={`Use ${r.title} as A`}>
-                  As A
+                  Use as A
                 </Button>
                 <Button size="sm" variant="ghost" onClick={() => onUse("b", r)} aria-label={`Use ${r.title} as B`}>
-                  As B
+                  Use as B
                 </Button>
               </span>
             </li>
