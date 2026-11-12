@@ -1,8 +1,10 @@
 // Home (`/p/:project`, docs/specs/14 §2.8): what is new since the viewer was last here, the project's newest
 // study as a card and the five newest runs. Every word is a fixed label, a count or the auditor's own words.
+import { useMemo } from "react";
 import { Link, useParams } from "react-router-dom";
 import { api, type ProjectHome } from "../api";
 import { FirstRun } from "../components/FirstRun";
+import { AgentsBlock } from "../components/home/AgentsBlock";
 import { RunRow } from "../components/home/RunRow";
 import { StudyCard } from "../components/home/StudyCard";
 import { Facts } from "../components/panel/Details";
@@ -63,10 +65,12 @@ function HomeOf({ project }: { project: string }) {
   const home = useAsync(() => api.home(project), [project]);
   const data = home.data;
   const arrive = useArrival(data !== undefined, project);
+  const agents = useMemo(() => <AgentsBlock project={project} />, [project]);
   usePanel({
     kind: "home",
     scope: { project },
     context: { type: "project", id: project, url: `/p/${project}`, label: "this project" },
+    threadsLead: agents,
     details: data ? projectDetails(data.project) : undefined,
   });
 

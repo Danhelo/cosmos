@@ -371,3 +371,115 @@
     }
   }
 }
+
+/* ---------------------------------------------------------------- the shelf column and the Agents block (14-G) */
+@layer pages {
+  /* "Made by this audit" beside the main part, behind a hairline; once the card wraps it sits under the doors
+     and the same hairline runs across the top instead (the edge that meets the card's own border is clipped) */
+  .home-study:has(> .home-study-shelf) {
+    overflow: hidden;
+  }
+  .home-study-shelf {
+    flex: 1 0 300px;
+    min-width: 0;
+    margin: -1px 0 0 -1px;
+    padding: var(--s-24);
+    border-top: 1px solid var(--border);
+    border-left: 1px solid var(--border);
+  }
+
+  /* the panel's Threads tab on Home: the project's agents above the open threads */
+  .home-agents {
+    display: flex;
+    flex-direction: column;
+    gap: var(--s-4);
+    padding-bottom: var(--s-12);
+    border-bottom: 1px solid var(--border);
+  }
+  .home-agents-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: var(--s-12);
+    padding-bottom: var(--s-4);
+  }
+  .home-agents-head h3 {
+    margin: 0;
+    color: var(--fg-muted);
+    font-size: var(--text-11);
+    line-height: var(--lh-11);
+    font-weight: 500;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+  }
+  .home-agents-all {
+    color: var(--fg-muted);
+  }
+  .home-agents-all:hover {
+    color: var(--fg);
+  }
+  .home-agent-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  .home-agent {
+    display: flex;
+    align-items: center;
+    gap: var(--s-12);
+    min-width: 0;
+    padding: var(--s-6) var(--s-8);
+    margin: 0 calc(-1 * var(--s-8));
+    border-radius: var(--r-6);
+    color: var(--fg);
+  }
+  .home-agent:hover {
+    background: var(--surface-hover);
+    text-decoration: none;
+  }
+  .home-agent > .satellite {
+    flex: none;
+  }
+  .home-agent-text {
+    display: flex;
+    flex-direction: column;
+    gap: var(--s-2);
+    min-width: 0;
+  }
+  .home-agent-head {
+    display: flex;
+    align-items: baseline;
+    gap: var(--s-6);
+    min-width: 0;
+  }
+  .home-agent-name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-weight: 600;
+  }
+  .home-agent-activity {
+    flex: none;
+    color: var(--fg-muted);
+  }
+  .home-agent-activity[data-tone="aurora"] {
+    color: var(--aurora);
+  }
+  .home-agent-line {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--fg-2);
+    font-size: var(--text-12);
+    line-height: var(--lh-12);
+  }
+
+  @media (max-width: 720px) {
+    .home-study-shelf {
+      padding: var(--s-16);
+    }
+  }
+}

@@ -2,6 +2,8 @@ import { Link } from "react-router-dom";
 import type { HomeStudy } from "../../api";
 import { formatDate } from "../../lib/format";
 import { auditState, claimsLine, MAX_MARKS, studyDoors, studyFacts } from "../../lib/home";
+import { shelfHeading } from "../../lib/reports";
+import { ReportsShelf, useReportsShelf } from "../reports/ReportsShelf";
 import { Badge, ButtonLink, cx, IdentityChip, Panel } from "../ui";
 
 /**
@@ -93,7 +95,32 @@ export function StudyCard({ study }: { study: HomeStudy }) {
           </div>
         </div>
       </div>
-      {/* the shelf column, "Made by this audit" (package 14-G) */}
+      <StudyShelf slug={study.slug} />
     </Panel>
+  );
+}
+
+/** The most items the card's shelf shows before "All {n}". */
+const SHELF_LIMIT = 5;
+
+/**
+ * The shelf column, "Made by this audit" (spec 16's `ReportsShelf`): what the server sends, veiled by it before
+ * the viewer has seen the study. Not drawn when it has no items or fails to load; the main part then takes the
+ * full width.
+ */
+function StudyShelf({ slug }: { slug: string }) {
+  const shelf = useReportsShelf({ study: slug }, SHELF_LIMIT);
+  if (shelf === null || (shelf && !shelf.items.length)) return null;
+  return (
+    <div className="home-study-shelf">
+      <ReportsShelf
+        items={shelf?.items}
+        total={shelf?.total}
+        density="cards"
+        heading={shelfHeading("study")}
+        limit={SHELF_LIMIT}
+        allHref={`/studies/${encodeURIComponent(slug)}?tab=writeup`}
+      />
+    </div>
   );
 }
