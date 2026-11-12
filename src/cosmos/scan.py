@@ -38,6 +38,9 @@ def starts_word(prefix: bytes) -> bytes:
     return literal + rb"(?:" + rb"|".join(cases) + rb")"
 
 
+PAYLOAD = 512
+"""The longest payload read before the dot of a signed token (`cos_up_`, `cosf_`)."""
+
 # Every pattern starts with a literal, so each compiles to a fast prefix search (40x faster than one
 # alternation); "starts a word" checks (`starts_word`) therefore sit after the literal, not before it.
 # Listed most specific first: when two patterns match at the same position the first names the hit.
@@ -57,13 +60,16 @@ SECRET_PATTERNS: dict[str, bytes] = {
     "coa_": starts_word(b"coa_") + rb"[a-z0-9]{40}",
     "cor_": starts_word(b"cor_") + rb"[a-z0-9]{40}",
     # cosmos's API tokens `cos_<prefix8>_<secret32>` (auth.create_api_token) and the CI upload tokens
-    # `cos_up_<payload>.<mac>`, both base64url (github_app.oidc.UPLOAD_TOKEN_PREFIX).
-    "cos_": starts_word(b"cos_") + rb"(?:[a-z0-9]{8}_[a-z0-9]{32}|up_[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,})",
+    # `cos_up_<payload>.<mac>`, both base64url (github_app.oidc.UPLOAD_TOKEN_PREFIX). A payload is under a
+    # hundred characters, and the run before the dot is bounded (`PAYLOAD`): unbounded, each prefix in a file
+    # of nothing but prefixes is read to the file's end, which is quadratic and holds the process for minutes.
+    "cos_": starts_word(b"cos_")
+    + rb"(?:[a-z0-9]{8}_[a-z0-9]{32}|up_[A-Za-z0-9_-]{16,%d}\.[A-Za-z0-9_-]{16,})" % PAYLOAD,
     # agent tokens `cosa_<prefix8>_<secret32>` and webhook signing secrets `cosw_` (cosmos.agents.service).
     "cosa_": starts_word(b"cosa_") + rb"[a-z0-9]{8}_[a-z0-9]{32}",
     "cosw_": starts_word(b"cosw_") + rb"[a-z0-9]{40}",
     # frame tokens `cosf_<payload>.<mac>`, base64url with a 22-character MAC (docs/specs/16-reports.md, 4.2).
-    "cosf_": starts_word(b"cosf_") + rb"[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{22}",
+    "cosf_": starts_word(b"cosf_") + rb"[A-Za-z0-9_-]{8,%d}\.[A-Za-z0-9_-]{22}" % PAYLOAD,
 }
 _COMPILED = [(label, re.compile(pattern)) for label, pattern in SECRET_PATTERNS.items()]
 
