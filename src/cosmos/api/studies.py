@@ -34,6 +34,8 @@ router = APIRouter(tags=["studies"])
 
 MAX_MS = 24 * 60 * 60 * 1000
 """The longest time to answer kept (a day): longer is stored as a day."""
+MAX_IDX = 2**31 - 1
+"""The largest `claims.idx`: a number beyond it names no claim."""
 Blind = Annotated[
     bool, Query(description="Leave out what a blind review hides on claims the caller has not answered.")
 ]
@@ -183,6 +185,8 @@ def post_review(slug: str, idx: int, body: ReviewBody, caller: CallerDep, db: Db
     study = get_study(db, slug, caller)
     if caller.user is None or caller.share is not None:
         raise HTTPException(404, "study not found")
+    if abs(idx) > MAX_IDX:
+        raise HTTPException(404, "claim not found")
     # One answer at a time per member and study, so the one that completes every claim sees the others.
     db.execute(
         select(func.pg_advisory_xact_lock(func.hashtext(f"study_answers {study.id} {caller.user.id}")))
