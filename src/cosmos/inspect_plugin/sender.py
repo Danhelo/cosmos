@@ -6,8 +6,11 @@ process's life (one per `eval()` call, and ma-auto-evals runs one condition per 
 one of them would die with it or block it. The thread outlives the loops, and the hooks only append to a deque.
 
 Every 2 seconds, or as soon as 500 events wait, the thread takes what is queued and posts, in this order: the
-samples that started, their events (gzip NDJSON, split so that no body passes the server's 4 MB, 10,000 lines
-or 64 MB unzipped), and the samples that ended. A request has 10 seconds and 3 tries with backoff (a 429 waits
+samples that started, with those that ended in the batch before (one `…/samples` call), and their events (gzip
+NDJSON, split so that no body passes the server's 4 MB, 10,000 lines or 64 MB unzipped). The samples that ended
+in a batch with events go with the next batch, after their events; in one without, at once; at the run's end,
+at once. Requests are paced to at most BURST + RATE_PER_MINUTE in any minute, under the server's 120 a run key
+(COSMOS_LIVE_RATE_PER_MINUTE's default). A request has 10 seconds and 3 tries with backoff (a 429 waits
 for its Retry-After); then the stream of every sample in it is dropped with one warning line, and the eval goes
 on: the final upload carries those samples whole. 409, 413 and 422 are not retried: they end the stream of the
 sample they name (a 409 that says the run is not running ends the run's stream).
@@ -53,6 +56,9 @@ TIMEOUT_SECONDS = 10.0
 TRIES = 3
 BACKOFF_SECONDS = (1.0, 2.0)
 MAX_RETRY_AFTER = 60.0
+RATE_PER_MINUTE = 90
+BURST = 10
+"""The sender's own pace (a token bucket): what the server allows a key by default is 120 in any minute."""
 END_SECONDS = 10.0
 """The most the run's end (or exit) waits for the server in all: the last flush, then `POST …/end`."""
 END_RESERVE_SECONDS = 2.0
@@ -164,6 +170,10 @@ class Sender:
         self._client: httpx.Client | None = None
         self._deadline: float | None = None
         """Set at the run's end: every request and backoff gives up at this `time.monotonic()`."""
+        self._held: list[State] = []
+        """Samples that ended in the last batch with events: sent with the next batch's starts."""
+        self._tokens = float(BURST)
+        self._paced = time.monotonic()
 
     def __repr__(self) -> str:
         return f"Sender(url={self.url!r}, slug={self.slug!r}, off={self.off})"
@@ -256,6 +266,7 @@ class Sender:
                 return
             self.off = True
             self._items.clear()
+            self._held.clear()
             self._events = self._bytes = 0
             self._cond.notify_all()
         warn(message)
@@ -273,7 +284,7 @@ class Sender:
         self._deadline = deadline = until
         self._wake.set()
         with self._cond:
-            while self._items or self._busy:
+            while self._items or self._busy or self._held:
                 left = deadline - time.monotonic()
                 if left <= 0 or not self._thread.is_alive():
                     return False
@@ -302,9 +313,9 @@ class Sender:
                 items = list(self._items)
                 self._items.clear()
                 self._events = self._bytes = 0
-                self._busy = bool(items)
+                self._busy = bool(items or self._held)
             try:
-                if items and not self.off:
+                if (items or self._held) and not self.off:
                     self._send(items)
             except Exception as exc:  # noqa: BLE001 - the thread must outlive any surprise
                 self.warn_once("bug", f"the live stream failed ({exc.__class__.__name__}); it goes on")
@@ -312,16 +323,26 @@ class Sender:
                 with self._cond:
                     self._busy = False
                     self._cond.notify_all()
-            if self._closing and not self._items:
+            if self._closing and not self._items and not self._held:
                 return
 
     def _send(self, items: list[State | Line]) -> None:
+        """One batch: one `…/samples` call (the samples that ended in the batch before, then those that
+        started), the events, and the samples that ended: held for the next batch when the batch had events
+        and the run's end has not come."""
         starting = [item for item in items if isinstance(item, State) and item.starting]
         lines = [item for item in items if isinstance(item, Line)]
         ending = [item for item in items if isinstance(item, State) and not item.starting]
-        self._send_states(starting)
+        held, self._held = self._held, []
+        if not lines:
+            self._send_states(held + starting + ending)
+            return
+        self._send_states(held + starting)
         self._send_lines(lines)
-        self._send_states(ending)
+        if self._deadline is None and not self._closing:
+            self._held = ending
+        else:
+            self._send_states(ending)
 
     def _send_states(self, states: list[State]) -> None:
         states = [s for s in states if s.name not in self.dropped or s.body.get("state") == "dropped"]
@@ -419,6 +440,7 @@ class Sender:
                 problem = problem or "no time left at the run's end"
                 break
             timeout = self.timeout if left is None else min(self.timeout, left)
+            self._pace(left)
             try:
                 response = self._client.post(path, timeout=timeout, **kwargs)
             except httpx.HTTPError as exc:
@@ -437,6 +459,18 @@ class Sender:
                     break
                 time.sleep(wait)
         return _Answer(None, problem)
+
+    def _pace(self, left: float | None) -> None:
+        """Wait for the next request's turn (at most `left` seconds, at the run's end)."""
+        rate = RATE_PER_MINUTE / 60.0
+        now = time.monotonic()
+        self._tokens = min(float(BURST), self._tokens + (now - self._paced) * rate)
+        self._paced = now
+        if self._tokens < 1:
+            wait = (1 - self._tokens) / rate
+            time.sleep(wait if left is None else max(min(wait, left), 0.0))
+            self._tokens, self._paced = 1.0, time.monotonic()
+        self._tokens -= 1
 
     def _left(self) -> float | None:
         """The seconds left before the run's end's deadline; None before the run's end."""

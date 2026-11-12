@@ -4317,7 +4317,11 @@ event loops over a process's life, and ma-auto-evals runs one condition per proc
 (10,000 events or 64 MB; past it that sample's stream is dropped with one warning). Every 2 seconds or 500
 events it posts the samples that started, then the events as gzip NDJSON (split so that no body passes 4 MB
 gzip, 10,000 lines or 64 MB unzipped; a single event that cannot fit ends its sample's stream), then the samples
-that ended. A request has 10 seconds and 3 tries (backoff 1 s, 2 s; a 429 waits for its `Retry-After`, at most
+that ended. One `…/samples` call a batch: the samples that ended in a batch with events go in the next batch's
+call, after their events, with that batch's starts (in a batch without events, and at the run's end, at once).
+Requests are paced by a token bucket of 10 refilled at 90 a minute, so a run key never passes the server's
+default 120 in any minute (`COSMOS_LIVE_RATE_PER_MINUTE`; processes that join one run share its key and are not
+paced together, and a 429 then waits for its `Retry-After`). A request has 10 seconds and 3 tries (backoff 1 s, 2 s; a 429 waits for its `Retry-After`, at most
 60 s), then the stream of every sample in it is dropped with one warning line. 409 that says the run is not
 running (or that live runs are off), 401 and 403 end the run's stream; 413 and 422 for one sample end its
 stream (for a body of several samples, each sample's events are sent again on their own first); nothing of

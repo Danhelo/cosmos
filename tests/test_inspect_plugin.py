@@ -779,6 +779,55 @@ def test_a_429_waits_for_retry_after(monkeypatch: pytest.MonkeyPatch) -> None:
     assert seen[1] - seen[0] >= 0.19
 
 
+def mock_sender(seen: list[tuple[str, Any]]) -> sender.Sender:
+    """A sender, not started, whose client answers 200 and records each request's path and JSON."""
+    import httpx
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content) if request.headers.get("content-type") == "application/json" else None
+        seen.append((request.url.path.rsplit("/", 1)[-1], body))
+        return httpx.Response(200, json={})
+
+    queue = sender.Sender("http://127.0.0.1:9", SLUG, KEY)
+    queue._client = httpx.Client(transport=httpx.MockTransport(answer), base_url="http://127.0.0.1:9")
+    return queue
+
+
+def test_one_samples_call_a_batch_the_ends_ride_with_the_next() -> None:
+    seen: list[tuple[str, Any]] = []
+    queue = mock_sender(seen)
+    a, b, c = ("a.eval", "s1", 1), ("a.eval", "s2", 1), ("a.eval", "s3", 1)
+    running = [sender.State(n, sender._state(n, "running")) for n in (a, b, c)]
+    done = [sender.State(n, sender._state(n, "done")) for n in (a, b, c)]
+    queue._send([running[0], running[1], sender.Line(a, b"{}"), sender.Line(b, b"{}"), done[0]])
+    queue._send([running[2], sender.Line(c, b"{}"), done[1]])
+    queue._send([done[2]])  # no events: the ends need not wait
+    queue._held = [done[0]]
+    queue.stop_run("the server ended this run's live stream")
+    assert queue._held == []  # nothing is held for a run whose stream is off (a flush would wait for it)
+    states = [[(item["sample_id"], item["state"]) for item in body] for path, body in seen if path == "samples"]
+    assert [path for path, _ in seen] == ["samples", "events", "samples", "events", "samples"]
+    assert states == [
+        [("s1", "running"), ("s2", "running")],
+        [("s1", "done"), ("s3", "running")],  # a's end after its events, with c's start
+        [("s2", "done"), ("s3", "done")],
+    ]
+
+
+def test_the_sender_paces_its_requests_under_the_servers_rate(monkeypatch: pytest.MonkeyPatch) -> None:
+    """At most BURST + RATE_PER_MINUTE requests in any minute: under the server's 120 a key (its default)."""
+    assert sender.BURST + sender.RATE_PER_MINUTE <= 120
+    monkeypatch.setattr(sender, "RATE_PER_MINUTE", 600)  # ten a second
+    monkeypatch.setattr(sender, "BURST", 3)
+    seen: list[tuple[str, Any]] = []
+    queue = mock_sender(seen)
+    started = time.monotonic()
+    for _ in range(8):
+        queue._post("/x", json={})
+    assert len(seen) == 8
+    assert time.monotonic() - started >= (8 - 3) / 10 - 0.05
+
+
 # --- end to end: the real app ---------------------------------------------------------------
 
 
