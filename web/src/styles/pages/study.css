@@ -801,18 +801,24 @@
   overflow-wrap: anywhere;
   max-width: var(--w-reading);
 }
-/* the brief's body is spec 15's Markdown: its blocks keep their own spacing, its headings are the author's */
+/* the brief's body is spec 15's Markdown: its blocks keep their own spacing; `#` is the author's heading in
+   the serif (20, as the write-up's h4), deeper levels stay Geist at the body's size, as in the write-up */
 .study-text.study-brief-body {
   white-space: normal;
 }
-.study-brief-body .prose :is(h4, h5, h6) {
-  font-family: var(--serif);
-  font-weight: 400;
-  font-synthesis: none;
-}
 .study-brief-body .prose h4 {
+  font-family: var(--serif);
   font-size: var(--text-20);
   line-height: var(--lh-20);
+  font-weight: 400;
+  font-synthesis: none;
+  text-wrap: balance;
+}
+.study-brief-body .prose :is(h5, h6) {
+  font-size: var(--text-16);
+  line-height: var(--lh-16);
+  font-weight: 600;
+  color: var(--fg);
 }
 .study-authored {
   font-family: var(--serif);
