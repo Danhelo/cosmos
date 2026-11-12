@@ -127,11 +127,12 @@ export const LIMITS: { key: keyof AgentSettings; label: string; min: number; max
   { key: "daily_tokens", label: "Tokens a day", min: 1000, max: 1_000_000_000, hosted: true },
 ];
 
-/** The path of a cosmos URL the API gave (a thread's page), for an in-app link. */
+/** The path of a cosmos URL the API gave (a thread's page), for an in-app link. Always one `/` first: a
+ * router link takes "<scheme>:" and "//" as another site's address, and a URL's path can start with either. */
 export function localPath(url: string): string {
   try {
     const parsed = new URL(url, "http://cosmos.invalid");
-    return parsed.pathname + parsed.search + parsed.hash;
+    return `/${parsed.pathname.replace(/^[/\\]+/, "")}${parsed.search}${parsed.hash}`;
   } catch {
     return "/";
   }
