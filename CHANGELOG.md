@@ -202,6 +202,10 @@ v2 turns cosmos from one team's server into something any lab can install and ru
 
 ### Changed
 
+- The web app has a new look, the "night sky": an ink ground with a faint starfield, a starlight primary
+  button, softer corners and Geist as its typeface (self-hosted, with Instrument Serif for display type). It
+  starts dark until someone picks a theme in the avatar menu (Auto and Light stay there), and the server's own
+  pages (sign-in, access, a gone share link) are dark too. The light theme gets the same palette in daylight.
 - The server commands (`serve`, `worker`, `migrate`, `health`, ...) need the `server` extra; without it they
   say so.
 - The self-hosting guide is organised around three ways to run cosmos: one VM with compose and Caddy,

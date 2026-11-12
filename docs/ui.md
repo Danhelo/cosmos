@@ -43,35 +43,42 @@ The names before the refresh (`--text`, `--muted`, `--link`, `--warn`, `--radius
 
 The dark values are written twice, under `@media (prefers-color-scheme: dark)` for `:root:not([data-theme=
 "light"])` and under `:root[data-theme="dark"]` for the theme someone picked; `styles.test.ts` fails when the
-two blocks differ. Change both.
+two blocks differ. Change both. The app is dark first: with no stored choice `public/theme-init.js` sets
+`data-theme="dark"` before first paint (`lib/theme.ts`'s `loadTheme` answers `dark`), and Auto is stored as
+`system`, which leaves `data-theme` off so the system's setting decides. The browser checks run each
+configuration in its own colour scheme, so every context they make picks Auto first
+(`scripts/browser_checks/theme.cjs`, `followSystemTheme`).
 
 | Role | Light | Dark | For |
 |---|---|---|---|
-| `--bg` | `#f6f7f9` | `#111418` | the page |
-| `--surface` / `-2` / `-3` | `#ffffff` `#f0f2f5` `#e6e9ee` | `#171b21` `#1d222a` `#262c35` | panels; hover, table heads, disabled; tracks, skeletons |
-| `--surface-raised` | `#ffffff` | `#1e232b` | dialogs, sheets, popovers, menus (with `--border-raised`) |
-| `--surface-selected` / `--surface-hover` | `#eff2fc` `#f0f2f5` | `#1f2741` `#272d36` | the selected row or item; hover on raised layers |
-| `--border` / `--border-strong` | `#dde1e7` `#c5cbd4` | `#2a313b` `#3a434f` | hairlines; buttons, chips |
-| `--border-field` | `#858e9c` | `#677180` | the edge of inputs, selects and textareas (3:1) |
-| `--fg` / `--fg-2` / `--fg-muted` | `#1c2129` `#4a5361` `#5f6977` | `#e3e7ed` `#b9c1cc` `#9099a6` | text; secondary text; metadata (4.5:1 on every surface) |
-| `--accent` / `--accent-hover` | `#3b5bdb` `#3450c1` | `#4a67e8` `#415bcc` | primary buttons, selection edges; hover darkens |
-| `--accent-fg` / `--accent-soft` | `#2459c2` `#e8eefc` | `#8db1ff` `#1b2440` | links and selected text; selected fills |
-| `--focus` | `#3b6fe0` | `#7aa2ff` | the 2px focus outline |
-| `--ok-*`, `--notice-*`, `--danger-*` | `fg` `bg` `solid` `on-solid` | | status: text, soft fill, solid fill, text on the solid fill |
+| `--bg` | `#f5f6fa` | `#070a14` | the page (ink in dark) |
+| `--surface` / `-2` / `-3` | `#ffffff` `#eef0f6` `#e3e7f0` | `#0f1528` `#131a30` `#1a2340` | panels; hover, table heads, disabled; tracks, skeletons |
+| `--surface-raised` | `#ffffff` | `#161e38` | dialogs, sheets, popovers, menus (with `--border-raised`) |
+| `--surface-selected` / `--surface-hover` | `#eceffb` `#eef0f6` | `#1a2444` `#182040` | the selected row or item; hover on raised layers |
+| `--border` / `--border-strong` | `#dce0ea` `#c3c9d8` | `#1e2742` `#313c63` | hairlines; buttons, chips |
+| `--border-field` | `#828ba3` | `#6672a0` | the edge of inputs, selects and textareas (3:1) |
+| `--fg` / `--fg-2` / `--fg-muted` | `#0e1326` `#3d4763` `#5b6582` | `#eceffa` `#b7bfd9` `#8d97b7` | text; secondary text; metadata (4.5:1 on every surface) |
+| `--accent` / `--accent-hover` | `#141c40` `#26306a` | `#e3e9ff` `#c8d3f5` | primary buttons (ink navy in light, starlight in dark, with `--on-accent` `#ffffff` / `#0a1024` text), selection edges; hover moves toward the surface |
+| `--accent-fg` / `--accent-soft` | `#2f47c2` `#e8ecfb` | `#afc3ff` `#1a2444` | links and selected text; selected fills |
+| `--focus` | `#3d5ae0` | `#9db1ff` | the 2px focus outline |
+| `--ok-*`, `--notice-*`, `--danger-*` | `fg` `bg` `solid` `on-solid` | ok `#63d69a`, notice `#f0b95b`, danger `#ff8791` (`-fg`) | status: text, soft fill, solid fill, text on the solid fill |
 | `--info-*`, `--neutral-*` | aliases | | info is the accent; neutral is the grey of `--fg-muted` |
 | `--shadow-1` / `-pop` / `-overlay` | | | cards on hover; popovers and menus; dialogs and sheets |
-| `--scrim` | `rgb(15 20 30 / 40%)` | `rgb(0 0 0 / 60%)` | every dialog's `::backdrop` (one rule, `ui/overlay.css`) |
+| `--scrim` | `rgb(15 20 30 / 40%)` | `rgb(3 5 12 / 65%)` | every dialog's `::backdrop` (one rule, `ui/overlay.css`) |
 | `--toast-ok` / `--toast-danger` | `#5fcf8e` `#ff7b84` | `#1d7a46` `#b4232c` | a toast's icon, on its inverted (`--fg`) fill |
-| `--rate-0` … `--rate-4` | `--surface` `#ebeffb` `#d8def8` `#c0cbf3` `#a7b5ef` | `--surface` `#1c2335` `#212a49` `#273361` `#2e3d7b` | a Results cell's fill by k/n (spec 11), from the surface toward the accent; the counts and every label on it stay in `--fg` (8.3:1 on `--rate-4` in both themes) |
+| `--rate-0` … `--rate-4` | `--surface` `#ebeffb` `#d8def8` `#c0cbf3` `#a7b5ef` | `--surface` `#18213d` `#1f2b52` `#273668` `#30427e` | a Results cell's fill by k/n (spec 11), from the surface toward periwinkle; the counts and every label on it stay in `--fg` (9.2:1 on `--rate-4` in light, 8.3:1 in dark) |
+| `--aurora` / `--aurora-soft` | `#0b7f78` `#ddf5f3` | `#6fe7dd` `#0d2a30` | reserved for project agents (not used yet) |
+| `--sky-image` | `none` | twelve 1 to 1.4px stars and two faint glows (teal top right, periwinkle bottom left) | the night sky, painted by `base.css` on a fixed `body::before` behind the page (body keeps a solid `--bg`, and no element with text gets an image, which `contrast.cjs` would stop auditing) |
 | `--show-light` / `--show-dark` | `block` `none` | `none` `block` | `display` of an image made for one theme (the guide's screenshots: `.guide-shot-light`, `.guide-shot-dark`), so a page never asks `prefers-color-scheme` itself |
 
-Notice solid fills take dark text (`--notice-on-solid`, 5:1): white on amber is 3.6:1.
+Notice solid fills take dark text (`--notice-on-solid`, 5:1): white on amber is 3.6:1. In dark the ok and
+notice solids also take ink text (`#070a14`).
 
 **One colour, one meaning.**
 
 | Colour | Means | Never |
 |---|---|---|
-| accent (blue) | an action, a link, the current selection | a status |
+| accent (starlight, ink navy in light; links blue) | an action, a link, the current selection | a status |
 | ok (green) | clean, applied, approved, done | decoration |
 | notice (amber) | needs a look: notice health, stalled, pending, off-seat, a limit | a label for metadata |
 | danger (red) | dirty, failed, rejected, destructive actions | emphasis |
@@ -82,23 +89,26 @@ Notice solid fills take dark text (`--notice-on-solid`, 5:1): white on amber is 
 Metadata badges are neutral outlines; status badges are soft fills; solid badges are counts that need action.
 Selection is a soft accent fill with an accent edge, never a ring: a ring only ever means keyboard focus.
 
-**Type.** The system sans at 400, 500 and 600, and IBM Plex Mono 400 and 500 (self-hosted from
-`web/src/assets/fonts`, Latin subset, OFL licence in `OFL.txt`) for identifiers, code and keys. Sizes are
+**Type.** Geist at 400, 500 and 600 (`--font`; its 600 face also answers 700), Instrument Serif 400 and its
+italic (`--serif`, for display type; unused so far) and IBM Plex Mono 400 and 500 (`--mono`) for identifiers,
+code and keys, all self-hosted from `web/src/assets/fonts` (Latin subset; OFL licences in `OFL-Geist.txt`,
+`OFL-InstrumentSerif.txt` and `OFL.txt` for Plex), the system fonts as fallbacks. Sizes are
 `--text-11` to `--text-24` with matching `--lh-*` line heights (11/16, 12/16, 13/18, 14/20, 16/22, 20/28,
 24/32); the body is 14/20, tables and controls 13, the page title 20/600. `--text-code` (0.92em) sizes inline
 mono to its text. Numbers that line up (counts, sizes, durations) use `.num` (tabular figures). Plex has no
 bold: its Medium face also answers 600 and 700 and mono text has `font-synthesis-weight: none`, so the browser
 never draws a fake bold; identifiers in titles and in `<strong>` are mono 500.
 
-**Space and size.** Spacing is `--s-2` to `--s-48`; radii `--r-3`, `--r-4`, `--r-6`, `--r-10` (overlays) and
+**Space and size.** Spacing is `--s-2` to `--s-48`; radii `--r-3`, `--r-4`, `--r-6` (8px: controls; the step
+keeps its name), `--r-10` (overlays; the checks expect 10px), `--r-14` (panels and cards, `ui/panel.css`) and
 `--r-full`; control heights `--h-sm` 26, `--h-md` 30, `--h-lg` 36, and under `(hover: none)` `--h-touch` 40 for
 buttons and `--h-touch-sm` 32 for small buttons, chips, segments and list items; table rows `--h-row` 40 and
 `--h-row-dense` 32 (floors, over 720px); widths `--w-wide` 1440, `--w-reading` 960,
 `--w-form` 560, `--w-rail` 320, `--w-nav` 200. Breakpoints are 480, 720 (phone layout, sheets) and 1100 only.
 
 **Brand.** The mark is a ring in `--fg` with a dot in `--accent` (`--brand-ring`, `--brand-dot`), in the top
-bar, the welcome page's larger mark (`.hero-mark`), the favicon (`web/index.html`, which follows the system
-theme) and the server's own pages.
+bar, the welcome page's larger mark (`.hero-mark`) and the server's own pages. The favicon (`web/index.html`)
+is the mark in starlight on an ink disc: a `#c7d6ff` ring and a white dot.
 
 **Project avatars** take one of seven hues from the slug, none amber (30 to 60 degrees) or in the violet
 family (235 to 295), which mean authorship, and none green (100 to 170) or red (350 to 20), which mean ok
@@ -222,7 +232,7 @@ Two details of the contract:
   fractional width under zoom matches one of the two: a side column beside the content), and `useTouch()`
   (`TOUCH_QUERY`, `(hover: none)`, where the CSS raises touch targets) from the kit, never a
   literal query, so a page switches where the CSS does. This is the app's only `useMediaQuery`.
-- **Disabled controls** are drawn by the tokens alone (`--fg-muted` on `--surface-2`, 4.96:1 light, 5.5 dark);
+- **Disabled controls** are drawn by the tokens alone (`--fg-muted` on `--surface-2`, 5.1:1 light, 5.9 dark);
   `base.css` sets `opacity: 1` on them, which undoes the browser's own fade of a disabled select (Chromium's
   0.7 takes its text under 3:1). The lint allows that reset and no other opacity on `:disabled`.
 - **Icons**: `log-out` is the avatar menu's Sign out.
@@ -354,7 +364,8 @@ passes through to the outer one, so there is never a second stack. Then:
     `reading.cjs` 32px controls in the sample header, the transcript toolbar, a note's "Show the replayed ops",
     the timeline's rows and the branch tree's zoom buttons (an inline link in a sentence is exempt).
 - The server writes a few pages itself (the share link's 404, sign-in and access pages, the OAuth error page).
-  `src/cosmos/page_style.py` gives them the app's colours per theme, the brand and the EmptyState layout,
+  `src/cosmos/page_style.py` gives them the app's dark colours (the default; they cannot read a theme picked in
+  the app), the brand and the EmptyState layout,
   all inline, and each ends with its one next step as a button (`page_style.button`; `html_page(...,
   action=)` in `api/auth.py`); a page with a list is left-aligned. `tests/test_page_style.py` checks the
   colours against `tokens.css`, the action buttons and that nothing is fetched.

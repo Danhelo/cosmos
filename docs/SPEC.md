@@ -651,7 +651,8 @@ Changed:
     to Help when it closes.
   - **Avatar menu**: the person's name and login (and "site admin"), then one menu: Settings (the account
     shell), Site admin (site admins, with the count of what waits), Theme (Auto, Light, Dark, as radio items
-    that keep the menu open) and Sign out (with the `log-out` icon); the arrow keys move through all of them.
+    that keep the menu open; the app starts Dark until someone picks one, and Auto follows the system) and
+    Sign out (with the `log-out` icon); the arrow keys move through all of them.
     Help and the avatar button say they open a menu, and ArrowDown on them opens it. A dot on the avatar
     tells a site admin that project requests or new feedback reports wait.
   - **Bell**: the unread count and the latest notifications (see "v2: Researcher experience"); a run's row
@@ -3277,7 +3278,10 @@ encrypted with it).
 
 A visual and navigation refresh of the web app: quiet neutral chrome so the evidence stands out, one colour
 for one meaning, AA contrast in both themes, the transcript first on phones and every action reachable from
-the keyboard. It changes no table and no `COSMOS_*` variable. Its API additions are written with the endpoints
+the keyboard. Its look is the "night sky": an ink ground with a faint starfield, starlight for the primary
+action, Geist for the UI (Instrument Serif for display type, IBM Plex Mono for identifiers, all self-hosted),
+dark first (the app starts dark until someone picks a theme) with a daylight theme beside it. It changes no
+table and no `COSMOS_*` variable. Its API additions are written with the endpoints
 they extend: `SampleSummary.score` ("v2: Inspect ingest and adapters › API"), `pair` on Compare runs' rows
 ("v2: Run health"), `run_name` on search hits and interventions and `author=agents-and-auditor`, `run_name`
 and `pr` in the notifications' payloads ("v2: Researcher experience"), `per_run[].name` in the admin stats
@@ -3354,7 +3358,8 @@ documents the tokens, the kit, how to use them and the checks.
     `useMediaQuery`, `PHONE_QUERY` = `(max-width: 720px)`, `COLUMNS_QUERY` = `(width > 1100px)`, the exact
     complement of the CSS's 1100 breakpoint); pages use them, not literal queries.
 - **Server pages**: the share link's 404 page, the sign-in and access pages and the OAuth error page
-  (`src/cosmos/page_style.py`) use the app's colours per theme, its brand and its empty-state layout, inline
+  (`src/cosmos/page_style.py`) use the app's dark colours (the app's default; they cannot read a theme picked
+  in the app), its brand and its empty-state layout, inline
   (their CSP is unchanged), and end with their one next step as a button: "Sign in to cosmos" on the 404 page
   of a share link, "Sign in again" when signed out (with GitHub sign-in) and on the no-access page (all
   `/auth/login?next=/`). A page with a list is left-aligned.
