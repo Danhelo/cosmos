@@ -29,13 +29,13 @@
 }
 
 /* the filter row: the query, the scenario and the condition share what the row leaves beside the health chips, so
-   More filters and Clear stay on it at 1280 (each grows up to its own width), as on Interventions */
+   More filters and Clear stay on it at 1440 (each grows up to its own width), as on Interventions */
 .runs-filters .filter-bar-query {
-  flex: 1 1 140px;
+  flex: 1 1 120px;
   max-width: 280px;
 }
 .runs-filters .filter-bar-row > select {
-  flex: 1 1 120px;
+  flex: 1 1 100px;
   min-width: 0;
 }
 .runs-filters .filter-bar-row > .health-chips {
