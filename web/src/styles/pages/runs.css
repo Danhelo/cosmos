@@ -96,10 +96,8 @@
 }
 /* phones: the strip, with its count, under the name */
 .run-row-strip {
-  margin-top: var(--s-4);
-}
-.run-row-strip.show-sm {
   display: none;
+  margin-top: var(--s-4);
 }
 /* the level star's own slot shows on phones only, where the Health column is hidden */
 .run-row-lead {
@@ -147,7 +145,7 @@
     justify-content: center;
     min-height: var(--lh-14);
   }
-  .run-row-strip.show-sm {
+  .run-row-strip {
     display: block;
   }
   .runs-table .cell-uploaded {

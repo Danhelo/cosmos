@@ -130,8 +130,8 @@ function RunRow({ run, tag, vocabulary }: { run: RunSummary; tag?: string; vocab
               {/* room for marks after the status (a later "steered · n"); empty today */}
               <span className="run-marks" />
             </div>
-            {(run.status === "ready" && run.samples) || pendingStars(run) ? (
-              <div className="run-row-strip show-sm">
+            {(health && run.samples) || pendingStars(run) ? (
+              <div className="run-row-strip">
                 <HealthCell run={run} total />
               </div>
             ) : null}
