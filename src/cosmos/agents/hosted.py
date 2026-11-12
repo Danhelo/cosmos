@@ -18,6 +18,11 @@ budget reached". An answer may take at most `DEADLINE` seconds, network included
 behind an OpenAI-compatible URL, that answers a byte at a time is cut off), and at most `MAX_ANSWER_BYTES` of
 each model answer are read.
 
+Its work shows as steps (spec 15 §4.9): one `think` step per model call ("Model call", with the call's
+tokens), and a step for each read tool call, which the registry records (`ToolContext.mention_id`). Each call's
+tokens go to the agent's use today as it ends (the daily budget reads them); the reply carries their sum.
+A person may stop the mention between two calls: the call in flight finishes, is counted and is discarded.
+
 The agent acts only while its owner could: their access is re-checked (`service.acting_caller`) before each
 model call and again once the model answered, before its tools run or its reply is posted; and a mention
 whose comment or run was deleted meanwhile is expired before anything more is sent to the provider.
@@ -34,10 +39,9 @@ from typing import Any
 
 import httpx
 from fastapi import HTTPException
-from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
-from cosmos.agents import inbox, prompt
+from cosmos.agents import inbox, prompt, steps
 from cosmos.agents.service import (
     OPEN_STATUSES,
     AgentAuth,
@@ -53,7 +57,7 @@ from cosmos.agents.service import (
 )
 from cosmos.config import Settings
 from cosmos.mcp import registry
-from cosmos.models import Agent, AgentKey, AgentProgress, AgentUsage, Mention
+from cosmos.models import Agent, AgentKey, AgentUsage, Mention
 from cosmos.oauth import COMMENT, READ
 from cosmos.projects import Caller
 from cosmos.scan import scan_text
@@ -363,7 +367,7 @@ def _expire(db: Session, mention_id: int, note: str) -> str:
     db.rollback()
     mention = db.get(Mention, mention_id, populate_existing=True, with_for_update=True)
     if mention is not None and mention.status in OPEN_STATUSES:
-        mention.status, mention.note = "expired", note[: inbox.MAX_NOTE]
+        steps.close(db, mention, "expired", note[: inbox.MAX_NOTE])
     db.commit()
     return "skipped"
 
@@ -395,22 +399,22 @@ def _fail(db: Session, mention_id: int, note: str) -> str:
     db.rollback()
     mention = db.get(Mention, mention_id, populate_existing=True, with_for_update=True)
     if mention is not None and mention.status in OPEN_STATUSES:
-        mention.status, mention.note = "failed", note[: inbox.MAX_NOTE]
+        steps.close(db, mention, "failed", note[: inbox.MAX_NOTE])
     db.commit()
     return f"failed: {note}"
 
 
-def _progress(db: Session, mention: Mention, line: str) -> None:
-    """Show `line` under the mention (it is now `working`). Commits."""
-    now = utcnow()
-    line = line[: inbox.MAX_PROGRESS]
-    mention.status = "working"
-    mention.delivered_at = mention.delivered_at or now
-    db.execute(
-        insert(AgentProgress)
-        .values(mention_id=mention.id, text=line, updated_at=now)
-        .on_conflict_do_update(index_elements=["mention_id"], set_={"text": line, "updated_at": now})
-    )
+def _step(db: Session, mention_id: int, n: int, status: str, turn: Turn | None = None) -> None:
+    """The `think` step of model call `n` (`call-<n>`, "Model call"), with its tokens once it answered; nothing
+    when the mention closed meanwhile. Commits."""
+    mention = db.get(Mention, mention_id, populate_existing=True, with_for_update=True)
+    if mention is not None and mention.status in OPEN_STATUSES:
+        was = mention.status
+        tokens = {"input_tokens": turn.input_tokens, "output_tokens": turn.output_tokens} if turn else {}
+        step = steps.StepIn(key=f"call-{n}", kind="think", label="Model call", status=status, **tokens)
+        steps.upsert(db, mention, [step])
+        if was != "working":
+            steps.emit_status(db, mention)
     db.commit()
 
 
@@ -464,8 +468,9 @@ def answer(
         caller=caller,
         scopes=frozenset({READ, COMMENT}),
         agent_id=agent.id,
+        mention_id=mention_id,
     )
-    _progress(db, mention, "Reading the thread")
+    used = {"input_tokens": 0, "output_tokens": 0}
     deadline = time.monotonic() + DEADLINE
     late = f"no answer within {int(DEADLINE // 60)} minutes"
     with outbound_client(settings, TIMEOUT, deadline=deadline) as client:
@@ -477,21 +482,25 @@ def answer(
             now = _recheck(db, settings, mention_id, agent)  # commits: no transaction spans the call
             if isinstance(now, str):
                 return now
+            _step(db, mention_id, step + 1, "running")
             try:
                 turn = call_model(client, provider, messages, tools, sleep=sleep, deadline=deadline)
             except ProviderError as exc:
                 return _fail(db, mention_id, late if time.monotonic() >= deadline else str(exc))
             record_usage(db, agent.id, input_tokens=turn.input_tokens, output_tokens=turn.output_tokens)
+            used["input_tokens"] += turn.input_tokens
+            used["output_tokens"] += turn.output_tokens
             key = db.get(AgentKey, agent.id)
             if key is not None:
                 key.last_used_at = utcnow()
             db.commit()
+            _step(db, mention_id, step + 1, "done", turn)
             now = _recheck(db, settings, mention_id, agent)  # the tools and the reply act as of now
             if isinstance(now, str):
                 return now
             ctx.caller = auth.caller = now
             if not turn.calls:
-                return _post(db, settings, auth, mention_id, turn.text, provider.model)
+                return _post(db, settings, auth, mention_id, turn.text, provider.model, used)
             if over_budget(db, agent):
                 return _fail(db, mention_id, BUDGET)
             messages.append(turn.message)
@@ -500,10 +509,6 @@ def answer(
                 text, failed = _run_tool(ctx, allowed, call)
                 results.append((call, text, failed))
             messages.extend(provider.results(turn, results))
-            mention = db.get(Mention, mention_id, populate_existing=True)
-            if mention is not None and mention.status in OPEN_STATUSES:
-                titles = [registry.TOOLS[c.name].title for c in turn.calls if c.name in allowed]
-                _progress(db, mention, f"Step {step + 1}: {', '.join(titles) or 'thinking'}")
     return _fail(db, mention_id, f"no answer after {prefs.max_steps} steps (the agent's max_steps)")
 
 
@@ -523,13 +528,21 @@ def _run_tool(ctx: registry.ToolContext, allowed: set[str], call: Call) -> tuple
     return json.dumps(result, ensure_ascii=False, separators=(",", ":"), default=str), False
 
 
-def _post(db: Session, settings: Settings, auth: AgentAuth, mention_id: int, text: str, model: str) -> str:
+def _post(
+    db: Session,
+    settings: Settings,
+    auth: AgentAuth,
+    mention_id: int,
+    text: str,
+    model: str,
+    used: dict[str, int],
+) -> str:
     if not text.strip():
         return _fail(db, mention_id, "the model gave no answer")
     if len(text) > inbox.MAX_REPLY:
         text = text[: inbox.MAX_REPLY - 1].rstrip() + "…"
     try:
-        inbox.reply(db, settings, auth, mention_id, text, model_label=model)
+        inbox.reply(db, settings, auth, mention_id, text, model_label=model, usage=used, record=False)
     except HTTPException as exc:  # a secret in the answer, or the thread is gone or full: the mention failed
         db.rollback()
         if _still_open(db, mention_id):

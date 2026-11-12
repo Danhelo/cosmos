@@ -18,6 +18,7 @@ from sqlalchemy import case, func, or_, select
 from sqlalchemy.orm import Session, joinedload
 
 from cosmos import visits
+from cosmos.agents.service import activity
 from cosmos.api.deps import AuthContext, CallerDep, DbSession, SettingsDep, current_auth
 from cosmos.api.runs import page_runs, run_summaries
 from cosmos.api.uploads import stalled_uploads
@@ -227,7 +228,7 @@ def get_shell(slug: str, caller: CallerDep, db: DbSession) -> dict:
                 "handle": agent.handle,
                 "display_name": agent.display_name,
                 "avatar_url": agent.avatar_url,
-                "activity": None,
+                "activity": activity(db, agent),
             }
             for agent in agents
         ],

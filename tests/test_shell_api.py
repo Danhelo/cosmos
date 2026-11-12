@@ -60,10 +60,10 @@ def test_counts_leave_out_disabled_agents_and_deleted_runs(viewer_client, db, ma
             "handle": "cal",
             "display_name": "Anna",
             "avatar_url": "https://example.test/a.png",
-            "activity": None,
+            "activity": "away",
         },
-        {"handle": "abe", "display_name": "Vera", "avatar_url": None, "activity": None},
-        {"handle": "zed", "display_name": "Vera", "avatar_url": None, "activity": None},
+        {"handle": "abe", "display_name": "Vera", "avatar_url": None, "activity": "away"},
+        {"handle": "zed", "display_name": "Vera", "avatar_url": None, "activity": "away"},
     ]
 
 
