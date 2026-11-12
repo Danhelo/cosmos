@@ -260,13 +260,18 @@ _VALIDATORS = {"png": _png, "jpeg": _jpeg, "webp": _webp}
 # --- metadata text --------------------------------------------------------------------------
 
 
+PIECE = 64 * 1024
+"""Bytes of a text chunk read at a time: a chunk may be as long as its file, and is never read whole."""
+
+
 def metadata_text(fh: BinaryIO) -> Iterator[bytes]:
     """The decompressed text of a PNG's `zTXt` chunks and compressed `iTXt` chunks, one piece per chunk, read
     from the seekable `fh` chunk by chunk (other chunks are passed over). Nothing for any other file.
 
     Text that is stored plain (`tEXt`, an uncompressed `iTXt`, a JPEG's EXIF or XMP, a WebP's `EXIF`) is in
-    the raw bytes, which the scanner reads anyway. Stops quietly at a malformed chunk or unreadable zlib data;
-    raises `TextTooLarge` past `MAX_CHUNK_TEXT` in one chunk or `MAX_FILE_TEXT` in all.
+    the raw bytes, which the scanner reads anyway. Stops quietly at a malformed chunk; unreadable zlib data
+    ends that chunk's text. Raises `TextTooLarge` past `MAX_CHUNK_TEXT` in one chunk or `MAX_FILE_TEXT` in all.
+    Memory stays at one chunk's text and a `PIECE`, whatever the chunk's and the file's size.
     """
     fh.seek(0)
     if fh.read(len(PNG_SIGNATURE)) != PNG_SIGNATURE:
@@ -276,46 +281,66 @@ def metadata_text(fh: BinaryIO) -> Iterator[bytes]:
         length, kind = struct.unpack(">I4s", head)
         if length > 0x7FFFFFFF or kind == b"IEND":
             return
-        if kind not in (b"zTXt", b"iTXt"):
-            fh.seek(length + 4, 1)
-            continue
-        body = fh.read(length)
-        fh.seek(4, 1)
-        if len(body) < length:
-            return
-        compressed = _compressed_text(kind, body)
-        if compressed is None:
-            continue
-        text = _inflate(compressed)
-        total += len(text)
-        if total > MAX_FILE_TEXT:
-            raise TextTooLarge(f"metadata text expands to more than {MAX_FILE_TEXT // 1024 // 1024} MB")
-        yield text
+        after = fh.tell() + length + 4
+        if kind in (b"zTXt", b"iTXt"):
+            body = _Body(fh, length)
+            if _at_compressed_text(kind, body):
+                text = _inflate(body)
+                total += len(text)
+                if total > MAX_FILE_TEXT:
+                    raise TextTooLarge(
+                        f"metadata text expands to more than {MAX_FILE_TEXT // 1024 // 1024} MB"
+                    )
+                yield text
+        fh.seek(after)
 
 
-def _compressed_text(kind: bytes, body: bytes) -> bytes | None:
-    """The zlib stream of a `zTXt` chunk, or of an `iTXt` chunk whose compression flag is set; else None."""
-    keyword_end = body.find(b"\x00")
-    if keyword_end < 0:
-        return None
+class _Body:
+    """A chunk's body, read from the file a piece at a time."""
+
+    def __init__(self, fh: BinaryIO, length: int) -> None:
+        self.fh, self.left = fh, length
+
+    def read(self, size: int = PIECE) -> bytes:
+        piece = self.fh.read(min(size, self.left))
+        self.left -= len(piece)
+        return piece
+
+    def past_zero(self) -> bool:
+        """Move past the next zero byte; False when the rest of the body has none."""
+        while piece := self.read():
+            at = piece.find(b"\x00")
+            if at >= 0:
+                unread = len(piece) - at - 1
+                self.fh.seek(-unread, 1)
+                self.left += unread
+                return True
+        return False
+
+
+def _at_compressed_text(kind: bytes, body: _Body) -> bool:
+    """Move `body` to the zlib stream of a `zTXt` chunk, or of an `iTXt` chunk whose compression flag is set;
+    False when it has none."""
+    if not body.past_zero():  # the keyword
+        return False
     if kind == b"zTXt":
-        return body[keyword_end + 2 :]
-    if len(body) < keyword_end + 3 or body[keyword_end + 1] != 1:
-        return None
-    rest = body[keyword_end + 3 :]
-    language_end = rest.find(b"\x00")
-    translated_end = rest.find(b"\x00", language_end + 1) if language_end >= 0 else -1
-    return rest[translated_end + 1 :] if translated_end >= 0 else None
+        return len(body.read(1)) == 1  # the compression method
+    flags = body.read(2)
+    if len(flags) < 2 or flags[0] != 1:
+        return False
+    return body.past_zero() and body.past_zero()  # the language tag, the translated keyword
 
 
-def _inflate(compressed: bytes) -> bytes:
+def _inflate(body: _Body) -> bytes:
     inflater = zlib.decompressobj()
-    try:
-        text = inflater.decompress(compressed, MAX_CHUNK_TEXT + 1)
-    except zlib.error:
-        return b""
-    if len(text) > MAX_CHUNK_TEXT:
-        raise TextTooLarge(
-            f"metadata text expands to more than {MAX_CHUNK_TEXT // 1024 // 1024} MB in one chunk"
-        )
-    return text
+    text = bytearray()
+    while not inflater.eof and (piece := body.read()):
+        try:
+            text += inflater.decompress(piece, MAX_CHUNK_TEXT + 1 - len(text))
+        except zlib.error:
+            break  # what inflated before the bad data is still text
+        if len(text) > MAX_CHUNK_TEXT:
+            raise TextTooLarge(
+                f"metadata text expands to more than {MAX_CHUNK_TEXT // 1024 // 1024} MB in one chunk"
+            )
+    return bytes(text)
