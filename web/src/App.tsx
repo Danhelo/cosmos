@@ -31,6 +31,7 @@ import { RunComparePage } from "./pages/RunComparePage";
 import { RunPage } from "./pages/RunPage";
 import { StudiesPage } from "./pages/StudiesPage";
 import { StudyPage } from "./pages/StudyPage";
+import { StudyReviewFramePage } from "./pages/StudyReviewFramePage";
 import { StudyReviewPage } from "./pages/StudyReviewPage";
 import { RunsPage } from "./pages/RunsPage";
 import { SamplePage } from "./pages/SamplePage";
@@ -156,6 +157,7 @@ function SignedInApp() {
               <Route path="runs/:slug" element={<RunPage />} />
               <Route path="studies/:slug" element={<StudyPage />} />
               <Route path="studies/:slug/review" element={<StudyReviewPage />} />
+              <Route path="studies/:slug/review/samples/:id" element={<StudyReviewFramePage />} />
               <Route path="runs/:slug/compare" element={<RunComparePage />} />
               <Route path="samples/:id" element={<SamplePage />} />
               <Route path="compare" element={<TranscriptComparePage />} />

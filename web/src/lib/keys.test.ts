@@ -86,7 +86,7 @@ describe("the Run grid rows of the ? overlay", () => {
     expect(shownShortcuts("sample", false).some((s) => s.group === "Run grid")).toBe(false);
     expect(shownShortcuts(null, false).some((s) => s.group === "Run grid")).toBe(false);
     // every row without `pages` shows everywhere
-    expect(shownShortcuts("sample", false)).toHaveLength(SHORTCUTS.length - 3);
+    expect(shownShortcuts("sample", false)).toHaveLength(SHORTCUTS.filter((s) => !s.pages).length);
   });
 
   it("stay on a share link's run page, where the action rows follow SHARED_ACTIONS", () => {
@@ -107,6 +107,25 @@ describe("the Run grid rows of the ? overlay", () => {
 
   it("change no key the reader reads", () => {
     expect(read(["ArrowLeft", "ArrowDown", "Home", "End", "Enter"])).toEqual([null, null, null, null, null]);
+  });
+});
+
+describe("the Blind review rows of the ? overlay", () => {
+  it("are two display rows for blind review only", () => {
+    const rows = SHORTCUTS.filter((s) => s.group === "Blind review");
+    expect(rows.map((s) => [s.keys.join(" "), s.label])).toEqual([
+      ["1 2 3", "Answer the claim"],
+      ["e", "Set the claim aside"],
+    ]);
+    for (const s of rows) expect(s).toMatchObject({ display: true, pages: ["review"] });
+    expect(shownShortcuts("review", false).filter((s) => s.group === "Blind review")).toHaveLength(2);
+    expect(shownShortcuts("sample", false).some((s) => s.group === "Blind review")).toBe(false);
+  });
+
+  it("know blind review from its path, and not its run frame", () => {
+    expect(shortcutPage("/studies/st4dy7ab/review")).toBe("review");
+    expect(shortcutPage("/studies/st4dy7ab/review/samples/101")).toBeNull();
+    expect(shortcutPage("/studies/st4dy7ab")).toBeNull();
   });
 });
 
