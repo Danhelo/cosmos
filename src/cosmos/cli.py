@@ -31,7 +31,7 @@ import typer
 
 from cosmos import __version__, signing, trust
 from cosmos.logfiles import eval_spec, is_log, log_head, solvers
-from cosmos.scan import scan_file, scan_text, secret_like_name
+from cosmos.scan import LIVE_SLUG, live_slug_problem, scan_file, scan_text, secret_like_name
 
 app = typer.Typer(
     name="cosmos",
@@ -993,7 +993,8 @@ def doctor(url: UrlOpt = None, token: TokenOpt = None, project: ProjectOpt = Non
 # --- live runs (docs/specs/21-live-runs.md §4) ---------------------------------------------
 
 LIVE_NAME = re.compile(r"[A-Za-z0-9_-]+")
-"""What a live run's slug and key look like: `cosmos live open` prints them unquoted."""
+"""What a run key looks like: `cosmos live open` prints it unquoted. A slug has its own, stricter shape
+(`cosmos.scan.LIVE_SLUG`), so a key in the slug's place is refused before it is printed or sent."""
 INSPECT_PLUGIN_MIN = "0.3.263"
 """The oldest inspect-ai the live-run plugin (`cosmos.inspect_plugin`) works with."""
 
@@ -1016,12 +1017,17 @@ def adopt_live_run(manifest: dict[str, Any], live_run: str | None) -> None:
     """`manifest.live_run`: the folder's manifest.json's when it has one, else --live-run, else COSMOS_LIVE_RUN;
     the upload then continues that live run instead of making a new one."""
     if manifest.get("live_run"):
+        if isinstance(manifest["live_run"], str) and (
+            problem := live_slug_problem(manifest["live_run"], "manifest.json's live_run")
+        ):
+            _fail(problem)
         return
+    name = "--live-run" if live_run else "COSMOS_LIVE_RUN"
     slug = (live_run or os.environ.get("COSMOS_LIVE_RUN") or "").strip()
     if not slug:
         return
-    if not LIVE_NAME.fullmatch(slug):
-        _fail(f"--live-run / COSMOS_LIVE_RUN: {slug!r} is not a run slug")
+    if problem := live_slug_problem(slug, name):
+        _fail(problem)  # never quoted: a key in the slug's place is printed nowhere (R10)
     manifest["live_run"] = slug
     _echo_err(f"continuing live run {slug}")
 
@@ -1065,7 +1071,7 @@ def do_live_open(
     if not (
         isinstance(slug, str)
         and isinstance(key, str)
-        and LIVE_NAME.fullmatch(slug)
+        and LIVE_SLUG.fullmatch(slug)
         and LIVE_NAME.fullmatch(key)
     ):
         _fail("the server's answer has no run slug and run key")
@@ -1080,20 +1086,34 @@ def do_live_end(state: str, url: str | None) -> None:
     key = (os.environ.get("COSMOS_RUN_KEY") or "").strip()
     if not slug or not key:
         _fail("COSMOS_LIVE_RUN and COSMOS_RUN_KEY must be set (from `cosmos live open`)")
-    if not LIVE_NAME.fullmatch(slug):
-        _fail(f"COSMOS_LIVE_RUN: {slug!r} is not a run slug")
+    if problem := live_slug_problem(slug, "COSMOS_LIVE_RUN"):
+        _fail(problem)  # never quoted, never sent: it may be the run key (R10)
     if not LIVE_NAME.fullmatch(key):
         _fail("COSMOS_RUN_KEY is not a run key (from `cosmos live open`)")  # never quoted (R10)
     server = resolve_url(url)
     try:
         with _client(server, key) as client:
-            response = _check(
-                client.post(f"/api/live-runs/{slug}/end", json={"state": state}), "ending the run"
-            )
+            response = client.post(f"/api/live-runs/{slug}/end", json={"state": state})
     except httpx.HTTPError as exc:
         _fail(f"cannot reach {server}: {exc.__class__.__name__}")  # its message may quote the key
+    if minimum := response.headers.get("x-cosmos-min-cli"):
+        _warn_outdated(minimum)
+    if not response.is_success:
+        # the run key answers for this request, not the API token: `cosmos login` cannot help
+        hint = {
+            401: " (COSMOS_RUN_KEY is unknown or has expired: a key works until 24 hours after its run ends)",
+            403: " (COSMOS_RUN_KEY belongs to another run, or whoever opened the run can no longer upload "
+            "to its project)",
+        }
+        _fail(
+            f"ending the run failed: HTTP {response.status_code}: {_detail(response)}"
+            f"{hint.get(response.status_code, '')}"
+        )
     status = _json_object(response).get("status", "?")
-    typer.echo(f"run {slug} ended ({state}); it is {status} until its files are uploaded")
+    if status == "running":
+        typer.echo(f"run {slug} ended ({state}); it is running until its files are uploaded")
+    else:
+        typer.echo(f"run {slug} is already {status}, so it was left as it is")
 
 
 @live_app.command("open")
@@ -1152,11 +1172,11 @@ def _check_stream(report: Checklist, config: dict[str, str]) -> None:
                 f"inspect-ai {version}, but the plugin is not registered: reinstall cosmos-evals",
             )
     if os.environ.get("COSMOS_LIVE_RUN") and os.environ.get("COSMOS_RUN_KEY"):
-        report.line(
-            "ok",
-            "stream",
-            f"evals here join live run {os.environ['COSMOS_LIVE_RUN']} (COSMOS_RUN_KEY is set)",
-        )
+        slug = os.environ["COSMOS_LIVE_RUN"].strip()
+        if problem := live_slug_problem(slug, "COSMOS_LIVE_RUN"):
+            report.line("fail", "stream", problem)
+        else:
+            report.line("ok", "stream", f"evals here join live run {slug} (COSMOS_RUN_KEY is set)")
         return
     on = os.environ.get("COSMOS_STREAM", "").strip() == "1"
     url_from = (

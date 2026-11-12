@@ -202,15 +202,85 @@ def test_live_end_needs_both_variables(runner: CliRunner, monkeypatch: pytest.Mo
     assert result.exit_code != 0  # not a state
 
 
-def test_live_end_refused(runner: CliRunner, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize(
+    ("code", "hint"),
+    [
+        (401, "COSMOS_RUN_KEY is unknown or has expired: a key works until 24 hours after its run ends"),
+        (403, "COSMOS_RUN_KEY belongs to another run, or whoever opened the run can no longer upload"),
+    ],
+)
+def test_live_end_refused_names_the_run_key_not_the_token(
+    runner: CliRunner, monkeypatch: pytest.MonkeyPatch, code: int, hint: str
+) -> None:
+    """`live end` authenticates with the run key: logging in again cannot fix a refusal, so the hint is about
+    the key."""
     monkeypatch.setenv("COSMOS_LIVE_RUN", SLUG)
     monkeypatch.setenv("COSMOS_RUN_KEY", KEY)
     with respx.mock() as router:
-        router.post(f"{SERVER}/api/live-runs/{SLUG}/end").respond(
-            401, json={"detail": "a live run's endpoints need its run key (missing, unknown or expired)"}
-        )
+        router.post(f"{SERVER}/api/live-runs/{SLUG}/end").respond(code, json={"detail": "refused"})
         result = runner.invoke(cli.app, ["live", "end", "--url", SERVER])
-    assert result.exit_code == 1 and "HTTP 401" in result.stderr and KEY not in result.output
+    assert result.exit_code == 1 and f"HTTP {code}: refused" in result.stderr
+    assert hint in " ".join(result.stderr.split())
+    assert "cosmos login" not in result.stderr and "token" not in result.stderr
+    assert "k" * 32 not in result.output
+
+
+@pytest.mark.parametrize(
+    ("status", "said"),
+    [
+        ("running", f"run {SLUG} ended (finished); it is running until its files are uploaded"),
+        ("queued", f"run {SLUG} is already queued, so it was left as it is"),
+        ("ready", f"run {SLUG} is already ready, so it was left as it is"),
+    ],
+)
+def test_live_end_says_what_the_run_is(
+    runner: CliRunner, monkeypatch: pytest.MonkeyPatch, status: str, said: str
+) -> None:
+    """Only a run that is still `running` waits for its files; one an upload adopted (or the sweep closed) is
+    left as it is."""
+    monkeypatch.setenv("COSMOS_LIVE_RUN", SLUG)
+    monkeypatch.setenv("COSMOS_RUN_KEY", KEY)
+    with respx.mock() as router:
+        router.post(f"{SERVER}/api/live-runs/{SLUG}/end").respond(200, json={"status": status})
+        result = runner.invoke(cli.app, ["live", "end", "--url", SERVER])
+    assert result.exit_code == 0, result.output
+    assert result.stdout.strip() == said
+
+
+@pytest.mark.parametrize("value", [KEY, TOKEN, "cosk_" + "k" * 32, "cos_" + "k" * 32])
+def test_live_end_refuses_a_key_in_the_slugs_place_before_sending_it(
+    runner: CliRunner, monkeypatch: pytest.MonkeyPatch, value: str
+) -> None:
+    """The two variables swapped (or a token pasted): the value would go into the request's path, which proxies
+    and access logs keep, and into the output. It is refused unquoted, and nothing is sent (R10)."""
+    monkeypatch.setenv("COSMOS_LIVE_RUN", value)
+    monkeypatch.setenv("COSMOS_RUN_KEY", KEY)
+    with respx.mock(assert_all_called=False) as router:
+        route = router.post(url__regex=rf"{SERVER}/api/live-runs/.*").respond(200, json={"status": "running"})
+        result = runner.invoke(cli.app, ["live", "end", "--url", SERVER])
+    assert result.exit_code == 1 and not route.called
+    assert (
+        "COSMOS_LIVE_RUN is not a live run's slug (it looks like a key: check that COSMOS_LIVE_RUN and "
+        "COSMOS_RUN_KEY are not swapped)" in " ".join(result.stderr.split())
+    )
+    assert "k" * 32 not in result.output and "y" * 32 not in result.output
+
+
+@pytest.mark.parametrize("value", ["a b", "ABCDEFGH", "abcdefg", "abcdefghi", "abc_defg"])
+def test_live_end_refuses_a_slug_of_the_wrong_shape_unquoted(
+    runner: CliRunner, monkeypatch: pytest.MonkeyPatch, value: str
+) -> None:
+    monkeypatch.setenv("COSMOS_LIVE_RUN", value)
+    monkeypatch.setenv("COSMOS_RUN_KEY", KEY)
+    with respx.mock(assert_all_called=False) as router:
+        route = router.post(url__regex=rf"{SERVER}/api/live-runs/.*").respond(200, json={"status": "running"})
+        result = runner.invoke(cli.app, ["live", "end", "--url", SERVER])
+    assert result.exit_code == 1 and not route.called
+    assert (
+        "COSMOS_LIVE_RUN is not a live run's slug" in result.stderr
+        and "looks like a key" not in result.stderr
+    )
+    assert value not in result.stderr
 
 
 @pytest.mark.parametrize("tail", ["\nx", " y"])  # os.environ refuses a NUL itself
@@ -266,16 +336,43 @@ def test_upload_continues_the_live_run_the_manifest_names(
     assert "live_run" not in _dry_run_manifest(runner, run_dir)
     monkeypatch.setenv("COSMOS_LIVE_RUN", "fromenv1")
     assert _dry_run_manifest(runner, run_dir)["live_run"] == "fromenv1"
-    assert _dry_run_manifest(runner, run_dir, "--live-run", "option1")["live_run"] == "option1"
+    assert _dry_run_manifest(runner, run_dir, "--live-run", "option12")["live_run"] == "option12"
     (run_dir / "manifest.json").write_text(
-        json.dumps({"schema": "cosmos.manifest/1", "live_run": "manifest1"})
+        json.dumps({"schema": "cosmos.manifest/1", "live_run": "manifes1"})
     )
-    assert _dry_run_manifest(runner, run_dir, "--live-run", "option1")["live_run"] == "manifest1"
+    assert _dry_run_manifest(runner, run_dir, "--live-run", "option12")["live_run"] == "manifes1"
+    (run_dir / "manifest.json").write_text(json.dumps({"schema": "cosmos.manifest/1", "live_run": "a/b"}))
+    result = runner.invoke(cli.app, ["upload", str(run_dir), "--dry-run", "--sha", "b" * 40])
+    assert result.exit_code == 1 and "manifest.json's live_run is not a live run's slug" in result.stderr
 
 
 def test_upload_refuses_a_live_run_that_is_not_a_slug(runner: CliRunner, run_dir: Path) -> None:
     result = runner.invoke(cli.app, ["upload", str(run_dir), "--dry-run", "--live-run", "a b"])
-    assert result.exit_code == 1 and "is not a run slug" in result.stderr
+    assert result.exit_code == 1 and "--live-run is not a live run's slug" in result.stderr
+    assert "'a b'" not in result.stderr
+
+
+@pytest.mark.parametrize("where", ["option", "env", "manifest"])
+def test_upload_refuses_a_run_key_as_the_live_run_without_printing_it(
+    runner: CliRunner, run_dir: Path, monkeypatch: pytest.MonkeyPatch, where: str
+) -> None:
+    """A run key given as the live run is refused before anything prints it ("continuing live run ...") or the
+    manifest scan names it; the refusal says where it came from and never quotes it (R10)."""
+    args = []
+    if where == "option":
+        args, name = ["--live-run", KEY], "--live-run"
+    elif where == "env":
+        monkeypatch.setenv("COSMOS_LIVE_RUN", KEY)
+        name = "COSMOS_LIVE_RUN"
+    else:  # the manifest's own scan refuses it first, naming the pattern only
+        (run_dir / "manifest.json").write_text(json.dumps({"schema": "cosmos.manifest/1", "live_run": KEY}))
+        name = "manifest.json: contains something matching secret pattern cosk_"
+    result = runner.invoke(cli.app, ["upload", str(run_dir), "--dry-run", "--sha", "b" * 40, *args])
+    assert result.exit_code == 1
+    assert (name if where == "manifest" else f"{name} is not a live run's slug (it looks like a key") in (
+        result.stderr
+    )
+    assert "continuing live run" not in result.stderr and "k" * 32 not in result.output
 
 
 # --- doctor ---------------------------------------------------------------------------------------
@@ -323,6 +420,19 @@ def test_doctor_says_whether_the_plugin_is_there_and_what_switches_it_on(
     lines, output = _doctor_lines(runner)
     assert lines["stream"] == f"ok evals here join live run {SLUG} (COSMOS_RUN_KEY is set)"
     assert KEY not in output and "k" * 32 not in output
+
+
+def test_doctor_fails_on_a_run_key_in_cosmos_live_run_without_printing_it(
+    runner: CliRunner, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("COSMOS_LIVE_RUN", KEY)
+    monkeypatch.setenv("COSMOS_RUN_KEY", SLUG)
+    lines, output = _doctor_lines(runner)
+    assert lines["stream"] == (
+        "fail COSMOS_LIVE_RUN is not a live run's slug (it looks like a key: check that COSMOS_LIVE_RUN and "
+        "COSMOS_RUN_KEY are not swapped)"
+    )
+    assert "k" * 32 not in output
 
 
 def test_doctor_on_an_old_inspect(runner: CliRunner, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -50,7 +50,7 @@ from cosmos.inspect_plugin.sender import (
     warn,
     where,
 )
-from cosmos.scan import scan_text
+from cosmos.scan import LIVE_SLUG, live_slug_problem, scan_text
 
 LIVE_ROOT = "COSMOS_LIVE_ROOT"
 MAX_HEADER_BYTES = 64 * 1024
@@ -59,7 +59,8 @@ MAX_ERROR_CHARS = 20_000
 EARLY_EVENTS = 100
 """At most this many events of a sample's transcript from before its start are sent."""
 NAME = re.compile(r"[A-Za-z0-9_-]+")
-"""What a run slug and a run key look like (`cosmos live open` prints them unquoted)."""
+"""What a run key looks like (`cosmos live open` prints it unquoted). A slug has its own, stricter shape
+(`cosmos.scan.LIVE_SLUG`), so a key in the slug's place is refused before it goes into a URL."""
 
 
 @dataclass(frozen=True)
@@ -90,8 +91,11 @@ def _config(environ: tuple[str | None, ...]) -> Config | None:
         return None
     if slug and key:
         slug, key = slug.strip(), key.strip()
-        if not (NAME.fullmatch(slug) and NAME.fullmatch(key)):  # never quoted: it may be most of a key
-            warn(f"{LIVE_RUN} or {RUN_KEY} is not a live run's slug or key; not streaming")
+        if problem := live_slug_problem(slug, LIVE_RUN):  # never quoted or sent: it may be the run key
+            warn(f"{problem}; not streaming")
+            return None
+        if not NAME.fullmatch(key):  # never quoted
+            warn(f"{RUN_KEY} is not a live run's key; not streaming")
             return None
         return Config(url, slug=slug, key=key)
     token = token or stored.get("token")
@@ -324,7 +328,10 @@ class Live:
             warn("the server's answer to opening a live run has no run and key; not streaming")
             return None
         if not (
-            isinstance(slug, str) and isinstance(key, str) and NAME.fullmatch(slug) and NAME.fullmatch(key)
+            isinstance(slug, str)
+            and isinstance(key, str)
+            and LIVE_SLUG.fullmatch(slug)
+            and NAME.fullmatch(key)
         ):
             warn("the server's answer to opening a live run has no run and key; not streaming")
             return None

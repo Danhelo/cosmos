@@ -682,6 +682,33 @@ def test_a_malformed_run_key_switches_the_stream_off_and_is_never_shown(
     assert "k" * 32 not in capfd.readouterr().err
 
 
+@pytest.mark.parametrize(
+    ("slug", "key"),
+    [(KEY, SLUG), (KEY, KEY), ("cosk_" + "k" * 32, KEY), ("cos_" + "k" * 32, KEY), ("A/b", KEY)],
+)
+def test_a_run_key_in_cosmos_live_run_is_refused_and_never_sent_or_shown(
+    slug: str,
+    key: str,
+    fake: FakeCosmos,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """The variables swapped: the slug goes into every request's path, which proxies and access logs keep. It
+    has its own shape, so a key (or anything else) there switches the stream off, unquoted (R10)."""
+    monkeypatch.setenv("COSMOS_URL", fake.url)
+    monkeypatch.setenv("COSMOS_LIVE_RUN", slug)
+    monkeypatch.setenv("COSMOS_RUN_KEY", key)
+    assert live.config() is None and live.LIVE.enabled() is False
+    log = run_eval(tmp_path)
+    assert log.status == "success"
+    assert fake.opened == [] and fake.by_sample() == {}
+    err = capfd.readouterr().err
+    assert "COSMOS_LIVE_RUN is not a live run's slug" in err and "not streaming" in err
+    assert ("looks like a key" in err) == slug.startswith("cos")
+    assert "k" * 32 not in err and slug not in err
+
+
 def test_a_network_error_is_named_by_its_class_only() -> None:
     """httpx quotes a bad header value whole in its message: the sender's warning never carries it (R10)."""
     import httpx

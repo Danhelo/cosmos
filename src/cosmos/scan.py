@@ -113,6 +113,25 @@ def scan_text(data: bytes | str) -> str | None:
     return _COMPILED[min(hits)[1]][0] if hits else None
 
 
+LIVE_SLUG = re.compile(r"[a-z0-9]{8}")
+"""What a live run's slug looks like: the server makes it (`new_slug`: 8 base32 characters, lower case). A key or
+token never matches (they hold `_`), so a value in the slug's place is checked against this, not a looser shape."""
+KEY_PREFIXES = ("cos_", "cosk_", "coa_", "cosa_")
+
+
+def live_slug_problem(value: str, name: str) -> str | None:
+    """Why `value`, read from `name` (a variable, an option, a manifest field), is not a live run's slug, or None.
+    Never quotes the value: a slug's place is where a swapped run key ends up (R10)."""
+    if value.startswith(KEY_PREFIXES) or scan_text(value) is not None:
+        return (
+            f"{name} is not a live run's slug (it looks like a key: check that {name} and COSMOS_RUN_KEY "
+            "are not swapped)"
+        )
+    if not LIVE_SLUG.fullmatch(value):
+        return f"{name} is not a live run's slug (`cosmos live open` prints it as COSMOS_LIVE_RUN)"
+    return None
+
+
 def labels_in(data: bytes | str) -> set[str]:
     """The labels of every secret in `data` (`scan_text` names the earliest only). A secret two patterns match
     is named once, by the more specific one, as `scan_text` names it: `sk-ant-`, not also `sk-…`."""
