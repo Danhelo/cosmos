@@ -58,11 +58,21 @@ class QuotePost(NamedTuple):
     content: str
 
 
+def _joins(cluster: str, ch: str) -> bool:
+    """Whether ch belongs to the cluster before it: a combining mark, or a character NFKC composes with it
+    (decomposed Hangul, a halfwidth voiced mark), so folding the cluster alone equals folding the whole."""
+    if ch.isascii():
+        return False
+    if unicodedata.combining(ch):
+        return True
+    return _fold(cluster + ch) != _fold(cluster) + _fold(ch)
+
+
 def _clusters(text: str) -> Iterable[tuple[int, int]]:
-    """[start, end) code point ranges of a character and the combining marks after it."""
+    """[start, end) code point ranges of a character and what composes with it."""
     start = 0
     for i in range(1, len(text) + 1):
-        if i == len(text) or not unicodedata.combining(text[i]):
+        if i == len(text) or not _joins(text[start:i], text[i]):
             yield start, i
             start = i
 

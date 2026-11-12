@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import unicodedata
+
 from cosmos.quotes import QuotePost, contains, earlier, find, normalise, parts
 
 
@@ -30,6 +32,19 @@ def test_normalise_index_map() -> None:
     text, index = normalise("café ok")
     assert text == "café ok"
     assert index == [0, 1, 2, 3, 5, 6, 7]
+
+
+def test_normalise_composes_across_characters_as_whole_text_nfkc() -> None:
+    # Decomposed Hangul and halfwidth voiced marks compose with the character before them.
+    for text in [unicodedata.normalize("NFD", "한국어 텍스트 입니다"), "ｶﾞｲﾄﾞ の 説明 です"]:
+        assert normalise(text)[0] == unicodedata.normalize("NFKC", text).casefold()
+    hangul = unicodedata.normalize("NFD", "x 한국어 텍스트 입니다 정말")
+    assert contains(hangul, "한국어 텍스트 입니다 정말")
+    spans = find(hangul, "한국어 텍스트 입니다 정말")
+    assert spans is not None and utf16_slice(hangul, *spans[0]) == hangul[2:]
+    text, index = normalise("ｶﾞx")
+    assert text == "ガx"
+    assert index == [0, 2]
 
 
 def test_sharp_s_matches_ss_both_ways() -> None:
