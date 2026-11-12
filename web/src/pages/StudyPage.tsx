@@ -345,9 +345,11 @@ function StudyBody({ study, initialClaims, seen, onReload }: { study: StudyDetai
         out.delete("branch");
         out.delete("kind");
         out.delete("agent");
-        // an open thread belongs to the tab's panel: the Transcript tab's is the sample's, the others' the study's
+        // an open thread or ask belongs to the tab's panel: the Transcript tab's is the sample's, the others' the
+        // study's
         out.delete("thread");
         out.delete("comment");
+        out.delete("ask");
         return out;
       },
       { replace: true },
