@@ -1,3 +1,170 @@
-/* Markdown as React elements (docs/specs/15): comments and agent answers. */
+/* Markdown as React elements (docs/specs/15 §2.7): comments, agent answers and Ask messages inside spec 19's
+   .prose. Headings start at h4 in threads (a comment never outranks the panel); lists indent 20; inline code
+   is never starlight, so it never reads as a chip; code blocks and tables scroll sideways in their own box,
+   never the panel or the page. The citation chip (.cite-chip) is the kit's CitationChip. */
 @layer ui {
+.prose :is(p, li, blockquote, h4, h5, h6) {
+  overflow-wrap: break-word;
+}
+.prose a {
+  overflow-wrap: anywhere;
+}
+.prose a:focus-visible {
+  text-decoration: underline;
+}
+
+/* an agent's answer: its first short paragraph, as written (serif means somebody wrote this) */
+.prose > p.md-lead {
+  font-size: var(--text-20);
+  line-height: var(--lh-20);
+}
+
+.prose h4 {
+  font-size: var(--text-16);
+  line-height: var(--lh-16);
+  font-weight: 600;
+}
+.prose h5 {
+  font-size: var(--text-14);
+  line-height: var(--lh-14);
+  font-weight: 600;
+}
+.prose h6 {
+  font-size: var(--text-14);
+  line-height: var(--lh-14);
+  font-weight: 500;
+  color: var(--fg-2);
+}
+
+/* blocks inside list items and quotes keep the paragraph rhythm, a step tighter */
+.prose :is(li, blockquote) > * {
+  margin-block: 0;
+}
+.prose :is(li, blockquote) > * + * {
+  margin-top: var(--s-8);
+}
+.prose :is(ul, ol) {
+  padding-left: var(--s-20);
+}
+.prose li + li {
+  margin-top: var(--s-4);
+}
+.prose li::marker {
+  color: var(--fg-muted);
+}
+
+.prose blockquote {
+  margin-inline: 0;
+  padding-left: var(--s-12);
+  border-left: 2px solid var(--border-strong);
+  color: var(--fg-2);
+}
+
+.prose hr {
+  margin-inline: 0;
+  border: 0;
+  border-top: 1px solid var(--border);
+}
+
+.prose :not(pre) > code {
+  padding: 0 var(--s-2);
+  border: 1px solid var(--border);
+  border-radius: var(--r-3);
+  background: var(--surface-2);
+  color: var(--fg);
+}
+
+/* a code block and a table size to the column, never to their widest line, so they scroll in place */
+.md-code,
+.prose .md-table {
+  contain: inline-size;
+}
+
+/* a fenced block: the kit's pre.code, one line per line, with its label and copy button in the top right */
+.md-code {
+  position: relative;
+}
+.prose .md-code pre.code {
+  margin: 0;
+  padding: var(--s-8) var(--s-12);
+  border-radius: var(--r-6);
+  white-space: pre;
+  overflow-wrap: normal;
+}
+.prose .md-code pre.code > code {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  font-size: inherit;
+}
+.md-code-head {
+  position: absolute;
+  top: var(--s-4);
+  right: var(--s-4);
+  display: flex;
+  align-items: center;
+  gap: var(--s-4);
+  border-radius: var(--r-4);
+  background: var(--surface-2);
+}
+.md-code-info {
+  padding: 0 var(--s-4);
+  color: var(--fg-muted);
+  font: var(--text-11) / var(--lh-11) var(--mono);
+}
+/* where there is a pointer, the copy button takes the label's place on hover and focus */
+@media (hover: hover) {
+  .md-code-head {
+    display: grid;
+  }
+  .md-code-head > * {
+    grid-area: 1 / 1;
+    justify-self: end;
+    transition: opacity var(--dur-120) var(--ease);
+  }
+  .md-code-copy {
+    opacity: 0;
+  }
+  .md-code:is(:hover, :focus-within) .md-code-copy {
+    opacity: 1;
+  }
+  .md-code:is(:hover, :focus-within) .md-code-info {
+    opacity: 0;
+  }
+}
+
+/* a table: the kit's .table in its own scrolling region */
+.prose .md-table {
+  margin-inline: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--r-6);
+}
+.md-table .table thead th {
+  color: var(--fg-muted);
+}
+.md-table .md-left {
+  text-align: left;
+}
+.md-table .md-center {
+  text-align: center;
+}
+.md-table .md-right {
+  text-align: right;
+}
+
+/* a citation: a message, range, moment, branch, sample, run, study or claim it opens */
+.cite-chip {
+  padding: 0 var(--s-4);
+  border-radius: var(--r-4);
+  background: var(--accent-soft);
+  color: var(--accent-fg);
+  font-family: var(--mono);
+  font-size: var(--text-12);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.cite-chip:is(:hover, :focus-visible) {
+  text-decoration: underline;
+}
 }

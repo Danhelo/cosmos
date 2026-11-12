@@ -256,10 +256,11 @@ variable, a reindex), say so in your report.
 
 ## Rules
 
-- Render transcript text, comments and any other uploaded or user-written text as text. No
-  `dangerouslySetInnerHTML`, no Markdown-to-HTML, no raw HTML. An uploaded `report.html` is served only through
-  the files endpoint, under its sandbox CSP. `web/index.html` has no inline scripts: the app's CSP is
-  `script-src 'self'`, and a test checks it.
+- Render transcript text and any uploaded text as text. Comments, agent answers and write-ups render the safe
+  Markdown subset of spec 15 through `web/src/lib/markdown` and the kit's `Markdown` component: our own parser to
+  React elements, links http(s) and in-app only, no raw HTML, no `dangerouslySetInnerHTML`, no Markdown-to-HTML
+  library. An uploaded `report.html` is served only through the files endpoint, under its sandbox CSP.
+  `web/index.html` has no inline scripts: the app's CSP is `script-src 'self'`, and a test checks it.
 - Never log, print, echo or return tokens, secrets, session cookies or API keys: not in log lines, error
   messages, test output, docs or PR text. A secret-scan hit names the file and the pattern, never the match.
   Use obviously fake values in tests. `deploy/.env` is gitignored; keep it that way.

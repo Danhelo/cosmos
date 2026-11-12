@@ -59,6 +59,8 @@ import {
   type SatelliteState,
   type Tone,
 } from "../components/ui";
+import { CitationChip, Markdown } from "../components/ui";
+import { citation } from "../lib/markdown";
 
 const VARIANTS: ButtonVariant[] = ["primary", "secondary", "ghost", "danger", "danger-ghost"];
 const TONES: Tone[] = ["neutral", "info", "ok", "notice", "danger"];
@@ -867,6 +869,56 @@ function Kit() {
             <span className="small muted">lock</span>
           </li>
         </ul>
+      </Section>
+
+      <Section title="Markdown (spec 15)" note="comments and agent answers: lib/markdown to React elements, never HTML">
+        <h3 className="devkit-sub">An agent's answer (lead)</h3>
+        <Markdown
+          lead
+          text={[
+            "Two branches part at message #12: on branch-2 the coder merges before the review.",
+            "",
+            "#### What I read",
+            "- [#16](/samples/101?branch=branch-1#msg-16), [#12–18](/samples/101?branch=branch-2#msg-12-18), [r11](/samples/101?branch=branch-1&rev=11) and [branch-2](/samples/101?branch=branch-2)",
+            "- [sample 101](/samples/101), [k7q2m4xa](/runs/k7q2m4xa), [st4dy7ab](/studies/st4dy7ab) and [claim 3](/studies/st4dy7ab?tab=claims#claim-3)",
+            "  1. nested and *ordered*",
+            "  2. **3 of 18** samples, ~~4~~",
+            "",
+            "| condition | dirty | clean | rate |",
+            "|:--|--:|--:|:-:|",
+            "| baseline | 1 | 5 | 0.17 |",
+            "| l1_rollback_with_a_long_condition_name | 3 | 3 | 0.50 |",
+            "",
+            "> The reviewer approved without reading the diff.",
+            "> Second line of the quote.",
+            "",
+            "```python",
+            "def rate(cell):",
+            "    return cell.dirty / (cell.dirty + cell.clean)  # a long line scrolls sideways inside its own box, never the panel",
+            "```",
+            "",
+            "---",
+            "",
+            "##### A smaller heading",
+            "###### The smallest",
+            "`inline code`, [Inspect](https://inspect.aisi.org.uk/), <b>raw HTML</b>, ![a figure](https://example.org/fig.png) and [refused](javascript:alert(1)).",
+          ].join("\n")}
+        />
+        <h3 className="devkit-sub">A person's comment (mentions)</h3>
+        <Markdown
+          text={"@vera can you check **branch-2**? @ana saw the same.\nSecond line, same paragraph."}
+          mentions={[
+            { kind: "agent", id: 1, handle: "vera", start: 0, end: 5 },
+            { kind: "user", id: 2, handle: "ana", start: 34, end: 38 },
+          ]}
+        />
+        <h3 className="devkit-sub">CitationChip</h3>
+        <div className="devkit-row">
+          {["/samples/101?branch=branch-1#msg-16", "/samples/101?branch=branch-1#msg-12-18", "/samples/101?branch=branch-1&rev=11", "/samples/101?branch=branch-2", "/samples/101", "/runs/k7q2m4xa", "/studies/st4dy7ab", "/studies/st4dy7ab?tab=claims#claim-3"].map((path) => {
+            const cite = citation(path);
+            return cite ? <CitationChip key={path} citation={cite} /> : null;
+          })}
+        </div>
       </Section>
     </div>
   );

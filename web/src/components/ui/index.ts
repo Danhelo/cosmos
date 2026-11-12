@@ -30,3 +30,6 @@ export { Segmented, type SegmentedOption } from "./Segmented";
 export { Skeleton, type SkeletonVariant } from "./Skeleton";
 export { tabId, Tabs, type TabItem } from "./Tabs";
 export { ToastProvider, useConfirm, useToast, type ToastInput } from "./Toast";
+// Markdown (spec 15)
+export { CitationChip } from "./CitationChip";
+export { Markdown } from "./Markdown";
