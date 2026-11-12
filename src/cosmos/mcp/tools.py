@@ -384,7 +384,7 @@ def default_branch(branches: list[Branch]) -> str:
 )
 def list_projects(ctx: ToolContext) -> dict[str, Any]:
     opened = [(o.project, o.role) for o in ctx.caller.opened.values()]
-    return {"items": project_summaries(ctx.db, ctx.settings, opened)}
+    return {"items": project_summaries(ctx.db, ctx.settings, opened, ctx.caller)}
 
 
 @tool(
@@ -2313,7 +2313,7 @@ def list_tags(
         vocabulary = []
         for project_id in ctx.caller.scope(project):
             the_project = ctx.caller.opened[project_id].project
-            for item in highlights.project_tags(ctx.db, the_project):
+            for item in highlights.project_tags(ctx.db, the_project, ctx.caller.shown_runs()):
                 vocabulary.append(
                     {
                         "project": the_project.slug,

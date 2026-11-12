@@ -611,14 +611,17 @@ def effective_quota(settings: Settings, project: Project) -> int | None:
     return settings.default_quota_bytes
 
 
-def project_counts(db: Session, project_ids: Iterable[int]) -> dict[int, tuple[int, Any]]:
-    """{project id: (live runs, last upload time)}."""
+def project_counts(
+    db: Session, project_ids: Iterable[int], shown: ColumnElement[bool] | None = None
+) -> dict[int, tuple[int, Any]]:
+    """{project id: (runs not deleted, last upload time)}; with `shown` (`Caller.shown_runs`), of those runs
+    only, so an app does not learn of a live run it cannot see."""
     ids = list(project_ids)
     if not ids:
         return {}
     rows = db.execute(
         select(Run.project_id, func.count(Run.id), func.max(Run.created_at))
-        .where(Run.project_id.in_(ids), Run.deleted_at.is_(None))
+        .where(Run.project_id.in_(ids), Run.deleted_at.is_(None), true() if shown is None else shown)
         .group_by(Run.project_id)
     )
     return {project_id: (runs, last) for project_id, runs, last in rows}

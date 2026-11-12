@@ -4214,7 +4214,9 @@ project, or the project is deleted (a CI run: once its repository's link is gone
 A run is live until ready while it is `running`, or has `live` set and is not `ready` yet. Members see it as
 any run. Agent tokens, hosted agents and every MCP caller (an API token on `/mcp` too) do not, unless the
 project's `live.visible_to_agents` is on: the run is left out of lists, search, interventions and highlights,
-and its routes answer 404. A share link never opens it, whatever the setting (spec 20 is stricter than spec 21
+and its routes answer 404; the counts they get leave it out too (a project's `runs` and `last_run_at`, the tag
+vocabulary's `tagged` and highlight counts, a study's runs and `experiment_count`; `bytes` stays the project's
+usage). A share link never opens it, whatever the setting (spec 20 is stricter than spec 21
 here). An agent mentioned in a thread of such a run is not told: the mention stays `pending`, out of
 the inbox and unpushed (no webhook, no hosted reply), until the run is ready (parsed, or closed as partial).
 

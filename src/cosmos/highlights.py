@@ -25,7 +25,7 @@ from typing import Any, Literal
 
 from fastapi import HTTPException
 from pydantic_core import to_jsonable_python
-from sqlalchemy import Select, delete, func, or_, select
+from sqlalchemy import ColumnElement, Select, delete, func, or_, select, true
 from sqlalchemy.orm import Session, joinedload
 
 from cosmos import notifications
@@ -554,10 +554,13 @@ def row_for(db: Session, caller: Caller, highlight: Highlight) -> HighlightRow:
 # --- tags -----------------------------------------------------------------------------------
 
 
-def project_tags(db: Session, project: Project) -> list[dict[str, Any]]:
+def project_tags(
+    db: Session, project: Project, shown: ColumnElement[bool] | None = None
+) -> list[dict[str, Any]]:
     """The project's tag vocabulary with how many live, confirmed highlights use each tag (`count`) and how
     many times runs, samples, branches and messages carry it (`tagged`, docs/specs/13-tags.md), A to Z; then
-    the tags in use that are not in it (colour `gray`, `defined` false)."""
+    the tags in use that are not in it (colour `gray`, `defined` false). With `shown` (`Caller.shown_runs`),
+    only the runs it shows count."""
     from cosmos.tags import counts as tag_counts  # cosmos.tags reads TAG_PATTERN from here
 
     used = _tag_counts(
@@ -569,9 +572,10 @@ def project_tags(db: Session, project: Project) -> list[dict[str, Any]]:
             Highlight.deleted_at.is_(None),
             Highlight.confirmed_by.is_not(None),
             Run.deleted_at.is_(None),
+            true() if shown is None else shown,
         ),
     )
-    tagged = tag_counts(db, project.id)
+    tagged = tag_counts(db, project.id, shown)
     rows = db.scalars(select(ProjectTag).where(ProjectTag.project_id == project.id).order_by(ProjectTag.tag))
     items = [
         {

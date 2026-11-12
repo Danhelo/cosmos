@@ -48,6 +48,7 @@ from cosmos.models import (
     RunEvent,
     RunKey,
     Sample,
+    Study,
     User,
 )
 from cosmos.projects import usage_bytes
@@ -711,6 +712,66 @@ def test_apps_do_not_see_a_live_run(live: Live, app: FastAPI, db: Session, admin
         assert tool(app, principal, "get_sample", sample=sample)["sample"]["live_state"] == "running", name
         assert [r["slug"] for r in tool(app, principal, "list_runs")["items"]] == [slug], name
         assert tool(app, principal, "search", q="zebra")["total"] == 3, name
+
+
+def test_apps_do_not_count_a_live_run(
+    live: Live,
+    app: FastAPI,
+    db: Session,
+    uploader_client: TestClient,
+    admin_client: TestClient,
+    client: TestClient,
+):
+    """Project counts, the tag vocabulary and studies leave a hidden live run out, so an app or a share link
+    does not learn that it exists."""
+    slug = live.run["run_slug"]
+    tagged = uploader_client.post("/api/tags", json={"target_type": "run", "target_id": slug, "tag": "zz"})
+    assert tagged.status_code == 201, tagged.text
+    study = Study(slug="st-live", project_id=project_id(db), external_id="audit-1", name="audit")
+    db.add(study)
+    db.flush()
+    run = run_row(db, slug)
+    run.study_id, run.study_role, run.study_experiment = study.id, "experiment", "exp-1"
+    db.commit()
+
+    def seen(principal: Principal) -> tuple[int, Any, int, int, int]:
+        (project,) = tool(app, principal, "list_projects")["items"]
+        tags = {t["tag"]: t["tagged"] for t in tool(app, principal, "list_tags")["items"]}
+        (listed,) = tool(app, principal, "list_studies", project="default")["items"]
+        detail = tool(app, principal, "get_study", study="st-live")
+        return (
+            project["runs"],
+            project["last_run_at"],
+            tags.get("zz", 0),
+            listed["experiment_count"],
+            len(detail["experiments"]) + detail["experiment_count"],
+        )
+
+    member = uploader_client.get("/api/projects").json()["items"][0]
+    assert member["runs"] == 1 and member["last_run_at"] is not None  # members see it
+    for name, principal in principals(live, db).items():
+        assert seen(principal) == (0, None, 0, 0, 0), name
+
+    # a share link of a ready run of the same study does not see the live one either
+    on = admin_client.patch("/api/projects/default", json={"settings": {"sharing": {"enabled": True}}})
+    assert on.status_code == 200
+    other = upload(uploader_client, FIXTURES / "rollback", {})
+    run_worker(app.state.settings, once=True)
+    db.execute(
+        update(Run)
+        .where(Run.slug == other)
+        .values(study_id=study.id, study_role="experiment", study_experiment="exp-2")
+    )
+    db.commit()
+    link = uploader_client.post("/api/share-links", json={"target_type": "run", "target_id": other})
+    assert link.status_code == 201, link.text
+    shared = client.get(f"/api/shared/{link.json()['token']}/studies/st-live")
+    assert shared.status_code == 200, shared.text
+    assert shared.json()["experiment_count"] == 1
+
+    set_visible(admin_client, True)
+    oauth_app = principals(live, db)["oauth"]
+    assert seen(oauth_app)[0] == 2 and seen(oauth_app)[2:4] == (1, 2)
 
 
 def test_agents_get_mentions_on_a_live_run_once_it_is_ready(

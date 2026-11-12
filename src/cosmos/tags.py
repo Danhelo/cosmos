@@ -23,7 +23,7 @@ from datetime import datetime
 from typing import Any
 
 from fastapi import HTTPException
-from sqlalchemy import ColumnElement, Text, and_, cast, exists, func, or_, select
+from sqlalchemy import ColumnElement, Text, and_, cast, exists, func, or_, select, true
 from sqlalchemy.orm import Session, joinedload
 
 from cosmos.agents.service import author_json
@@ -267,12 +267,13 @@ def names_on(db: Session, target_type: str, target_ids: Iterable[str]) -> dict[s
     return dict(out)
 
 
-def counts(db: Session, project_id: int) -> dict[str, int]:
-    """{tag: uses} in the project's live runs (each tag on each target by each author counts once)."""
+def counts(db: Session, project_id: int, shown: ColumnElement[bool] | None = None) -> dict[str, int]:
+    """{tag: uses} in the project's runs not deleted (each tag on each target by each author counts once);
+    with `shown` (`Caller.shown_runs`), in those runs only."""
     rows = db.execute(
         select(Tag.tag, func.count())
         .join(Run, Run.id == Tag.run_id)
-        .where(Tag.project_id == project_id, Run.deleted_at.is_(None))
+        .where(Tag.project_id == project_id, Run.deleted_at.is_(None), true() if shown is None else shown)
         .group_by(Tag.tag)
     )
     return dict(rows.all())

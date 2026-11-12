@@ -13,7 +13,7 @@ import secrets
 from base64 import b32encode
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import ColumnElement, func, select, true
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session, joinedload
 
@@ -116,11 +116,12 @@ def _exp_number(name: str | None) -> int:
     return int(name[4:]) if isinstance(name, str) and EXPERIMENT.fullmatch(name) else 10**9
 
 
-def study_runs(db: Session, study: Study) -> list[Run]:
-    """The study's live runs: experiments in launch order (`exp-<n>`), then the audit run."""
+def study_runs(db: Session, study: Study, shown: ColumnElement[bool] | None = None) -> list[Run]:
+    """The study's runs not deleted: experiments in launch order (`exp-<n>`), then the audit run. With `shown`
+    (`Caller.shown_runs`), only those: an app or a share link does not see a live run of it."""
     runs = db.scalars(
         select(Run)
-        .where(Run.study_id == study.id, Run.deleted_at.is_(None))
+        .where(Run.study_id == study.id, Run.deleted_at.is_(None), true() if shown is None else shown)
         .options(joinedload(Run.project))
         .order_by(Run.created_at, Run.id)
     ).all()
@@ -150,12 +151,19 @@ def study_summary(db: Session, study: Study, runs: list[Run] | None = None) -> d
     }
 
 
-def study_detail(db: Session, study: Study, *, blind: bool = False, unanswered: int = 0) -> dict[str, Any]:
+def study_detail(
+    db: Session,
+    study: Study,
+    *,
+    blind: bool = False,
+    unanswered: int = 0,
+    shown: ColumnElement[bool] | None = None,
+) -> dict[str, Any]:
     """`StudyDetail`: the summary, the brief, the search timeline, the ledger, L2's conclusions and review,
     the audit run's sample, the checks tried across the study's runs, each section's warning and the row
     warnings. With `blind` and `unanswered` claims (the caller's), `conclusions` and `review` are left out
-    (spec 12 "Blind review")."""
-    runs = study_runs(db, study)
+    (spec 12 "Blind review"). With `shown`, only the runs it shows (`study_runs`)."""
+    runs = study_runs(db, study, shown)
     audit = next((r for r in runs if r.study_role == "audit"), None)
     data = _data(audit)
     sample = None

@@ -85,12 +85,18 @@ def list_studies(slug: str, caller: CallerDep, db: DbSession) -> dict:
         .options(joinedload(Study.project))
         .order_by(Study.created_at.desc(), Study.id.desc())
     ).all()
-    return {"items": [study_summary(db, s, study_runs(db, s)) for s in studies]}
+    return {"items": [study_summary(db, s, study_runs(db, s, caller.shown_runs())) for s in studies]}
 
 
 def detail_json(db: Session, study: Study, caller: Caller, *, blind: bool) -> dict:
     blind = blind and caller.share is None
-    return study_detail(db, study, blind=blind, unanswered=unanswered(db, study, caller) if blind else 0)
+    return study_detail(
+        db,
+        study,
+        blind=blind,
+        unanswered=unanswered(db, study, caller) if blind else 0,
+        shown=caller.shown_runs(),
+    )
 
 
 @router.get("/api/studies/{slug}")
