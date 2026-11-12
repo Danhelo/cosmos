@@ -126,7 +126,8 @@ const OPENED = [
     steps: [{ click: ".results-table tbody tr:nth-child(1) td:nth-of-type(1) .results-pick input" }, { click: ".results-table tbody tr:nth-child(2) td:nth-of-type(1) .results-pick input" }, { wait: ".results-pickbar .results-pickbar-actions button" }],
   },
   { from: "study-review", label: "study-review-answered", steps: [{ click: ".review-answers button:has-text(\"Can't tell\")" }, { wait: ".review-mark-done" }] },
-  { from: "study", label: "study-veil-open", steps: [{ click: ".study-veil button" }, { wait: ".claim-card" }] },
+  // the veil's button, when there is one: on a stack the tour's admin keeps the reveal of the first configuration
+  { from: "study", label: "study-veil-open", steps: [{ eval: "document.querySelector('.study-veil button')?.click()" }, { wait: ".claim-card" }] },
   { from: "run-results", label: "judge-audit-dialog", steps: [{ click: ".results-judge button:has-text('Audit this judge')" }, { wait: "dialog[open] .callout" }], root: "dialog[open]" },
   { from: "judge-audit", label: "judge-audit-cells", steps: [{ click: ".audit-cells > summary" }, { wait: ".audit-cells[open] li" }] },
   { from: "run-rollback", label: "run-share-dialog", steps: [{ click: "main .page-head button:has-text('Share')" }, { wait: "dialog[open]" }], root: "dialog[open]" },
