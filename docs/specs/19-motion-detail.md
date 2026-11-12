@@ -336,8 +336,9 @@ included, shows the two glows only.
   calc(var(--period-sky) * P) infinite` with `--twinkle-low: .15; --twinkle-high: .6`, where K = 0.8, 1, 1.2,
   1.45 and P = −0.12, −0.48, −0.88, −0.29 (negative delays: out of phase from the first frame, no
   synchronised start). No literal time appears, so the token lint holds.
-- `@media (max-width: 720px) { :root[data-sky="open"] .sky { display: none } }`: phones keep the still stars,
-  not the twinkle.
+- `@media (max-width: 720px) { :root[data-sky="open"] .sky { display: none } }`, and the same for
+  `:root[data-sky="open"] body::after` in `base.css`: on a phone the column spans the screen, so every star
+  would land beside text; phones keep the two glows only.
 - `:root:has([data-reading]) .sky-star { animation: none }`: while any element on the page carries
   `data-reading`, the sky is still. Who sets it:
   - spec 14's shell, on its root element `div.app`, whenever `isReadingPage(pathname)` is true (`/samples/:id`,

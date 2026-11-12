@@ -104,6 +104,12 @@ body::before {
   pointer-events: none;
   background-image: var(--sky-stars);
 }
+/* on a phone the column spans the screen, so every star would land beside text: the glows only */
+@media (max-width: 720px) {
+  :root[data-sky="open"] body::after {
+    display: none;
+  }
+}
 
 /* thin scrollbars in the hairline colour, on the page and the kit's scroll containers (strips that hide theirs
    keep doing so in their own, later, layer) */

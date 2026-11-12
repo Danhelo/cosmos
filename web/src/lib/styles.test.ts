@@ -467,6 +467,8 @@ describe("style rules", () => {
     const using = (name: string, token: string) => sheet(name).filter((r) => declarations(r).some((d) => d.value.includes(`var(${token})`)));
     expect(using("base.css", "--sky-glow").map((r) => r.prelude)).toEqual(["body::before"]);
     expect(using("base.css", "--sky-stars").map((r) => r.prelude)).toEqual([':root[data-sky="open"] body::after']);
+    // a phone's column spans the screen, so no still star there
+    expect(sheet("base.css").find((r) => r.prelude === ':root[data-sky="open"] body::after' && r.media.some((m) => m.includes("max-width: 720px")))?.body).toMatch(/display:\s*none/);
     for (const { name } of files.filter((f) => f.name !== "base.css" && f.name !== "tokens.css")) expect(using(name, "--sky-stars"), name).toEqual([]);
     const twinkle = sheet("motion.css").filter((r) => /(^|[\s,])\.sky(?![\w-])/.test(r.prelude) && declarations(r).some((d) => d.prop === "display"));
     const shown = twinkle.filter((r) => declarations(r).some((d) => d.prop === "display" && d.value !== "none"));
