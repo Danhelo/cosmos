@@ -131,9 +131,11 @@
 .empty-state-icon:has(> .empty-drawing) {
   background: transparent;
 }
-/* Empty (components/States.tsx) is not a flex column: the box keeps a 12px gap above the title */
+/* Empty (components/States.tsx) is not a flex column: the box is a block of its own (no line box under it)
+   with a 12px gap above the title */
 .empty > .empty-state-icon {
-  margin-bottom: var(--s-12);
+  display: grid;
+  margin: 0 auto var(--s-12);
 }
 .empty-drawing {
   display: block;
