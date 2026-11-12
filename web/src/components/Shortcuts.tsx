@@ -1,7 +1,7 @@
 import { createContext, Fragment, useContext, useEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode } from "react";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { useCurrentProject } from "../hooks";
-import { createKeyReader, isTyping, SHARED_ACTIONS, SHORTCUTS, type Action, type FocusTarget, type ShortcutGroup } from "../lib/keys";
+import { createKeyReader, isTyping, SHARED_ACTIONS, shortcutPage, shownShortcuts, type Action, type FocusTarget, type ShortcutGroup } from "../lib/keys";
 import { chord, openPalette } from "../lib/palette";
 import { projectPath, runsPath } from "../lib/projects";
 import { Dialog } from "./ui";
@@ -151,7 +151,7 @@ export function ShortcutsProvider({ children, shared = false }: { children: Reac
   );
 }
 
-const GROUPS: ShortcutGroup[] = ["Transcript", "Samples", "Go to", "Help"];
+const GROUPS: ShortcutGroup[] = ["Transcript", "Samples", "Run grid", "Go to", "Help"];
 
 /** One key, or a chord (`Shift+J`: two keys with a plus between them). */
 function Key({ name }: { name: string }) {
@@ -168,12 +168,12 @@ function Key({ name }: { name: string }) {
   );
 }
 
-function Keys({ keys, join = "/" }: { keys: string[]; join?: "/" | "–" }) {
+function Keys({ keys, join = "/" }: { keys: string[]; join?: "/" | "–" | " " }) {
   return (
     <span className="keys">
       {keys.map((k, i) => (
         <Fragment key={k}>
-          {i ? <span className="keys-sep">{join}</span> : null}
+          {i > 0 && join !== " " ? <span className="keys-sep">{join}</span> : null}
           {k.split(" ").map((part, j) => (
             <Fragment key={part}>
               {j ? <span className="keys-then">then</span> : null}
@@ -191,9 +191,11 @@ function platformKey(key: string): string {
   return key.startsWith("⌘") && key.length > 1 ? chord(key.slice(1)) : key;
 }
 
-/** The `?` overlay: every shortcut, grouped, and where to send feedback (members' pages: the account menu). */
+/** The `?` overlay: every shortcut of this kind of page, grouped, and where to send feedback (members' pages:
+ * the account menu). */
 function ShortcutHelp({ open, shared, onClose }: { open: boolean; shared: boolean; onClose: () => void }) {
-  const shown = shared ? SHORTCUTS.filter((s) => SHARED_ACTIONS.has(s.action)) : SHORTCUTS;
+  const { pathname } = useLocation();
+  const shown = shownShortcuts(shortcutPage(pathname), shared);
   return (
     <Dialog open={open} onClose={onClose} title="Keyboard shortcuts" icon="help" size={680} className="keys-dialog">
       <div className="keys-body">
@@ -203,7 +205,7 @@ function ShortcutHelp({ open, shared, onClose }: { open: boolean; shared: boolea
               <h3 id={`keys-${group.replace(/\W/g, "")}`}>{group}</h3>
               <dl>
                 {shown.filter((s) => s.group === group).map((s) => (
-                  <div key={s.action} className="keys-row">
+                  <div key={s.label} className="keys-row">
                     <dt>
                       <Keys keys={s.keys.map(platformKey)} join={s.join} />
                     </dt>
