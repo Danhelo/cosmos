@@ -331,8 +331,8 @@ def test_every_count_and_level_leaves_out_the_held_back_warnings(
     uploader_client, upload_run, engine, settings, db, tmp_path, new_client
 ):
     """When the claim row warning is an audit run's only warning, nothing a member who has not seen the study
-    reads tells that it is there: not the run page's health level, not the runs list, Home's rows or the
-    sidebar's pinned runs. Those who have seen it, and share links, get it all."""
+    reads tells that it is there: not the run page's health level, not the runs list or its health filter,
+    Home's rows or the sidebar's pinned runs. Those who have seen it, and share links, get it all."""
     slug, audit = study_of(uploader_client, upload_run, engine, settings, tmp_path)
     run = db.scalar(select(Run).where(Run.slug == audit))
     held = [w for w in run.summary["warnings"] if "overturned" in w]
@@ -361,14 +361,34 @@ def test_every_count_and_level_leaves_out_the_held_back_warnings(
         pinned = next(
             r for r in client.get("/api/projects/default/shell").json()["pinned"] if r["slug"] == audit
         )
+        found = [
+            level
+            for level in ("clean", "notice")
+            if any(
+                r["slug"] == audit for r in client.get("/api/runs", params={"health": level}).json()["items"]
+            )
+        ]
         return out + [
             ("list", listed["warning_count"], listed["health"]["level"]),
+            ("filter", *found),
             ("home", home["warning_count"], home["health"]["level"]),
             ("pinned", pinned["level"]),
         ]
 
-    hidden = [("detail", 0, "clean", 0), ("list", 0, "clean"), ("home", 0, "clean"), ("pinned", "clean")]
-    shown = [("detail", 1, "notice", 1), ("list", 1, "notice"), ("home", 1, "notice"), ("pinned", "notice")]
+    hidden = [
+        ("detail", 0, "clean", 0),
+        ("list", 0, "clean"),
+        ("filter", "clean"),
+        ("home", 0, "clean"),
+        ("pinned", "clean"),
+    ]
+    shown = [
+        ("detail", 1, "notice", 1),
+        ("list", 1, "notice"),
+        ("filter", "notice"),
+        ("home", 1, "notice"),
+        ("pinned", "notice"),
+    ]
     assert seen_by(vera) == hidden
     assert vera.post(f"/api/studies/{slug}/reveal").status_code == 200
     assert seen_by(vera) == shown

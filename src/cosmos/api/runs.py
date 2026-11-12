@@ -266,8 +266,11 @@ def run_query(
     health: str | None = None,
     tag: str | None = None,
     deleted: bool = False,
+    held: dict[int, str] | None = None,
 ) -> Select[tuple[Run]]:
-    """The runs `GET /api/runs` lists (newest first), for the caller's projects; the MCP tools add to it."""
+    """The runs `GET /api/runs` lists (newest first), for the caller's projects; the MCP tools add to it.
+    `held`: {run id: the health level the caller reads} of the runs whose stored level counts warnings held
+    back from them (`held_levels`), which the `health` filter takes instead."""
     ids = caller.scope(project)
     if deleted:
         ids = [project_id for project_id in ids if caller.can(project_id, "admin")]
@@ -307,7 +310,11 @@ def run_query(
             _has_sample(or_(name == model, name.like(f"%/{_escape_like(model)}", escape="\\")))
         )
     if health:
-        query = query.where(Run.status == "ready", Run.health["level"].astext == health)
+        level = Run.health["level"].astext == health
+        if held:
+            shown = [run_id for run_id, held_level in held.items() if held_level == health]
+            level = or_(and_(level, Run.id.not_in(list(held))), Run.id.in_(shown))
+        query = query.where(Run.status == "ready", level)
     if tag:
         query = query.where(tag_service.run_clause(tag_service.filter_name(tag)))
     if q and q.strip():
@@ -382,9 +389,32 @@ def list_runs(
         health=health,
         tag=tag or None,
         deleted=deleted,
+        held=held_levels(db, caller, project, deleted) if health else None,
     )
     runs, total = page_runs(db, query, limit, offset)
     return {"items": run_summaries(db, runs, settings, caller), "total": total}
+
+
+def held_levels(db: Session, caller: Caller, project: str | None, deleted: bool) -> dict[int, str]:
+    """{run id: the health level the caller reads} of the ready audit runs in reach whose warnings are partly
+    held back from them (`withheld_warnings`), so the `health` filter finds a run under the level its row
+    shows. Audit runs are few: one for each study revision."""
+    if caller.share is not None or caller.user is None:
+        return {}
+    audits = db.scalars(
+        select(Run).where(
+            Run.project_id.in_(caller.scope(project)),
+            Run.study_role == "audit",
+            Run.status == "ready",
+            Run.deleted_at.is_not(None) if deleted else Run.deleted_at.is_(None),
+        )
+    ).all()
+    held = withheld_warnings(db, caller, audits)
+    return {
+        run.id: held_health(run.health, held[run.id]).get("level") or "clean"
+        for run in audits
+        if run.id in held
+    }
 
 
 @router.get("/api/runs/{slug}")
