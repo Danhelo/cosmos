@@ -49,7 +49,7 @@ import * as l2 from "./l2";
 import { judgeAudits } from "./judgeAudits";
 import { autoBaseline, checkRules, compare, gradedScorers, primaryScore, runHealth, rulesJson, sampleFlags, scoreValues, transcriptPairs, weigh, type Point } from "./health";
 import { inspectSampleById, inspectSummaries, storeValue } from "./inspect";
-import { claimAccuracy, reviewClaim, setReviewBlind, studies, studyClaims, studyDetail, studyRuns } from "./studies";
+import { claimAccuracy, isReviewSample, revealStudy, reviewClaim, reviewSample, setReviewBlind, studies, studyClaims, studyDetail, studyReview, studyRunFile, studyRuns } from "./studies";
 import * as rx from "./researcher";
 import * as tg from "./tags";
 import { extraStudyDetail, findIn, homeOf, shellOf, studyList } from "./home";
@@ -691,6 +691,10 @@ function sharedReaches(link: ShareLink, rest: string): boolean {
 /** Trim a shared answer as the server does: no files or store unless included, one branch for a branch link. */
 function sharedAnswer(link: ShareLink, rest: string, answer: unknown): unknown {
   if (/^\/runs\/[^/]+$/.test(rest) && !link.include_files) return { ...(answer as RunDetail), files: [] };
+  // a share link is never veiled (spec 17): its files, the study and its claims as everyone sees them
+  if (/^\/runs\/[^/]+$/.test(rest)) return { ...(answer as RunDetail), files: (answer as RunDetail).files.map((f) => ({ ...f, veiled: false })) };
+  const sharedStudy = rest.match(/^\/studies\/([^/]+)$/);
+  if (sharedStudy) return studyDetail(decodeURIComponent(sharedStudy[1]!), false, true) ?? answer;
   if (/^\/runs\/[^/]+\/results$/.test(rest)) return { ...(answer as Results), checks: null };
   if (/^\/samples\/\d+$/.test(rest)) {
     const detail = answer as SampleDetail;
@@ -702,8 +706,10 @@ function sharedAnswer(link: ShareLink, rest: string, answer: unknown): unknown {
       store_keys: branch || !link.include_files ? [] : detail.store_keys,
     };
   }
-  if (/^\/studies\/[^/]+\/claims$/.test(rest)) {
-    return { items: (answer as { items: Claim[] }).items.map(({ people: _p, ...c }) => ({ ...c, mine: null })) };
+  const sharedClaims = rest.match(/^\/studies\/([^/]+)\/claims$/);
+  if (sharedClaims) {
+    const all = studyClaims(decodeURIComponent(sharedClaims[1]!), false, true) ?? (answer as { items: Claim[] });
+    return { items: all.items.map(({ people: _p, ...c }) => ({ ...c, mine: null })), seen: true };
   }
   if (rest === "/comments") {
     const branch = link.target_type === "branch" ? link.target_id : null;
@@ -1543,6 +1549,38 @@ routes.unshift(
   ["GET", /^\/api\/studies\/([^/]+)$/, (m, q) => extraStudyDetail(m[1]!) ?? studyDetail(m[1]!, q.get("blind") === "1") ?? notFound("study")],
   ["GET", /^\/api\/studies\/([^/]+)\/claims$/, (m, q) => (extraStudyDetail(m[1]!) ? { items: [] } : (studyClaims(m[1]!, q.get("blind") === "1") ?? notFound("study")))],
 );
+
+// Spec 17 (the veil and blind review): the reveal, blind review's claims, the run frame's reads (sample 101
+// stands in for the study's experiment samples; their branches read as the sample's own) and a study run's files,
+// whose veiled ones answer 409 until the mock viewer has seen the study.
+routes.unshift(
+  ["POST", /^\/api\/studies\/([^/]+)\/reveal$/, (m) => revealStudy(decodeURIComponent(m[1]!)) ?? notFound("study")],
+  ["GET", /^\/api\/studies\/([^/]+)\/review$/, (m) => studyReview(decodeURIComponent(m[1]!)) ?? notFound("study")],
+  ["GET", /^\/api\/studies\/([^/]+)\/review\/samples\/(\d+)$/, (m, q) => reviewSample(decodeURIComponent(m[1]!), Number(m[2]), q.get("claim") ? Number(q.get("claim")) : null, fx.mockSample(Number(m[2]))?.detail) ?? notFound("sample")],
+  [
+    "GET",
+    /^\/api\/studies\/([^/]+)\/review\/samples\/(\d+)(\/branches\/[^/]+\/(?:messages|events))$/,
+    (m, q) => {
+      if (!isReviewSample(decodeURIComponent(m[1]!), Number(m[2]))) notFound("sample");
+      return dispatch("GET", new URL(`/api/samples/${m[2]}${m[3]}?${q.toString()}`, "http://mock.local"));
+    },
+  ],
+  [
+    "GET",
+    /^\/api\/runs\/([^/]+)\/files\/(.+)$/,
+    (m) => {
+      const file = studyRunFile(decodeURIComponent(m[1]!), m[2]!.split("/").map(decodeURIComponent).join("/")) ?? notFound("file");
+      if (file.veiled) fail(409, "shown after you see the study");
+      return { path: file.path };
+    },
+  ],
+);
+
+// Spec 15 (threads, agent traces, asks, the live stream): ./threads answers its routes, and adds its fields to the
+// comments, agents, mention rows and shell of the routes above, ahead of them.
+import { threadRoutes } from "./threads";
+
+routes.unshift(...threadRoutes([...routes]));
 
 function dispatch(method: string, parsed: URL, body?: unknown): unknown {
   for (const [verbs, pattern, handler] of routes) {

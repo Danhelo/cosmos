@@ -9,8 +9,9 @@ resolved or recounted says why.
 - **Citations.** `{"call": N}` names a call in L2's transcript (its `[call N]`): a `scores` call resolves to
   the Results cells it read and to its row in L2's transcript, any other call to that row. `{"variant",
   "epoch", "post", "quote"?}` is a post: the variant's sample of that epoch, its post with that Orbit
-  `sequence` on the branch cosmos shows (the newest completed one). One that cannot be resolved keeps its
-  reference and the reason.
+  `sequence` on the branch cosmos shows (the newest completed one); a checkable quote is looked for in it and
+  in the branch's earlier posts by other authors (`cosmos.quotes`), within `MAX_QUOTE`, `MAX_POST` and
+  `MAX_SEARCHED`. One that cannot be resolved keeps its reference and the reason.
 - **Recount** (`rate`, `difference`, `no_difference`): k of n again from the experiment runs' `agent_values`
   with the scorer, field and rounds of the claim's `basis` call (else its cited `scores` call), counted as
   L2 counts them: a `probe` answer counts when it is the variant's adopting answer for the target, from the
@@ -33,11 +34,11 @@ from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlencode
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session, load_only
 
-from cosmos import stats
+from cosmos import quotes, stats
 from cosmos.ingest.study import adopting_answers, study_ref
 from cosmos.models import Branch, Claim, ClaimReview, Message, Run, Sample, Study
 from cosmos.results import ResultsError, results
@@ -48,6 +49,17 @@ L2_HOLDS = ("checked", "lead", "unchecked")
 JUDGEMENTS = ("supported", "not_supported", "cant_tell")
 VARIANT = "l2.variant_id"
 MAX_LABEL = 160
+MAX_VALUE = 80
+MAX_RUNS = 500
+"""The most runs a side of a recount stores (`runs`); a side with more stores none."""
+MAX_EARLIER = 20
+MAX_QUOTE = 4000
+"""The longest quote, in characters, looked for in a post; a longer one is not checked."""
+MAX_POST = 100_000
+"""The longest post, in characters, searched for a quote; a longer one is not searched."""
+MAX_SEARCHED = 100_000_000
+"""The most characters one refresh of a study's claims searches for quotes (`StudyContext.searched`); the
+quotes after that are not checked. An uploaded claims.json and the logs it cites decide how much there is."""
 
 
 # --- pure: the recount ----------------------------------------------------------------------
@@ -128,21 +140,46 @@ def hit(measure: str, count_as: str, value: Any) -> bool | None:
     return None
 
 
-def count(samples: Sequence[Any], target: str, measure: str, count_as: str) -> dict[str, Any]:
-    """`{k, n, incomplete, sample_ids}` of `target` over `samples` (incomplete: no value, not in n)."""
+def count(
+    samples: Sequence[Any], target: str, measure: str, count_as: str, slugs: dict[int, str] | None = None
+) -> dict[str, Any]:
+    """`{k, n, incomplete, sample_ids, runs}` of `target` over `samples` (incomplete: no value, not in n).
+    `runs` is every sample, by epoch then id: `{sample, run, epoch, value, hit}`, `run` the run's slug from
+    `slugs` and `value` as `shown_value` gives it (spec 17 §4.4)."""
     k = n = incomplete = 0
     ids = []
+    runs = []
     for sample in samples:
         values = (sample.agent_values or {}).get(target)
         value = values.get(measure) if isinstance(values, dict) else None
         counted = hit(measure, count_as, value)
+        runs.append(
+            {
+                "sample": sample.id,
+                "run": (slugs or {}).get(sample.run_id),
+                "epoch": sample.epoch,
+                "value": shown_value(value),
+                "hit": counted,
+            }
+        )
         if counted is None:
             incomplete += 1
             continue
         n += 1
         k += counted
         ids.append(sample.id)
-    return {"k": k, "n": n, "incomplete": incomplete, "sample_ids": ids}
+    runs.sort(key=lambda r: (r["epoch"] if _whole(r["epoch"]) else 0, r["sample"]))
+    return {"k": k, "n": n, "incomplete": incomplete, "sample_ids": ids, "runs": runs}
+
+
+def shown_value(value: Any) -> Any:
+    """A measure's value as blind review shows it: a number, a boolean, text cut at `MAX_VALUE` characters, or
+    None when it has none."""
+    if isinstance(value, bool | int | float):
+        return value
+    if isinstance(value, str):
+        return value[:MAX_VALUE]
+    return None
 
 
 def l2_holds(verdict: str) -> bool:
@@ -155,11 +192,14 @@ def recount(
     by_variant: dict[str, list[Any]],
     adopted: Adopting | dict[str | None, str],
     base: str | None = None,
+    slugs: dict[int, str] | None = None,
 ) -> dict[str, Any] | None:
-    """cosmos's count of a claim: `{measure, count_as, adopted_from, call, k?, n?, a?, b?, p, holds, agrees,
-    reason}`; None for kinds that are not recounted. One it cannot count has `reason` and `agrees: None`.
-    `adopted_from` says where a probe's adopting answer came from: `manifest` (`study.probes`), `transcript`,
-    or both when the two sides of a comparison differ; null for other measures."""
+    """cosmos's count of a claim: `{measure, count_as, adopted_from, call, k?, n?, runs?, a?, b?, p, holds,
+    agrees, reason}`; None for kinds that are not recounted. One it cannot count has `reason` and `agrees:
+    None`. `adopted_from` says where a probe's adopting answer came from: `manifest` (`study.probes`),
+    `transcript`, or both when the two sides of a comparison differ; null for other measures. A rate keeps
+    each sample it counted in `runs`, a comparison in `a.runs` and `b.runs` (`count`; `slugs` names their
+    runs), when there are at most `MAX_RUNS`."""
     kind, fields = claim["kind"], claim.get("fields") or {}
     if kind not in RECOUNTED:
         return None
@@ -187,9 +227,10 @@ def recount(
             return none(f"no experiment run of the study has variant {variant}")
         if not _whole(fields.get("k")) or not _whole(fields.get("n")):
             return none("the claim gives no k of n")
-        got = count(by_variant[variant], target, rule[0], rule[1])
+        got = count(by_variant[variant], target, rule[0], rule[1], slugs)
         holds = (got["k"], got["n"]) == (fields.get("k"), fields.get("n"))
         out |= {"k": got["k"], "n": got["n"], "incomplete": got["incomplete"], "variant": variant}
+        out |= _runs(got)
         return {**out, "holds": holds, "agrees": holds == l2_holds(claim["verdict"])}
     a, b = fields.get("a"), fields.get("b")
     if not isinstance(a, str) or not isinstance(b, str):
@@ -206,9 +247,11 @@ def recount(
     for variant in (a, b):
         if variant not in by_variant:
             return none(f"no experiment run of the study has variant {variant}")
-    side_a, side_b = (count(by_variant[v], target, r[0], r[1]) for v, r in ((a, rule_a), (b, rule_b)))
+    side_a, side_b = (count(by_variant[v], target, r[0], r[1], slugs) for v, r in ((a, rule_a), (b, rule_b)))
     out["a"] = {"variant": a, "k": side_a["k"], "n": side_a["n"], "incomplete": side_a["incomplete"]}
     out["b"] = {"variant": b, "k": side_b["k"], "n": side_b["n"], "incomplete": side_b["incomplete"]}
+    out["a"] |= _runs(side_a)
+    out["b"] |= _runs(side_b)
     if not side_a["n"] or not side_b["n"]:
         return none("no complete runs on one side")
     p = stats.fisher_p(side_a["k"], side_a["n"], side_b["k"], side_b["n"])
@@ -222,6 +265,10 @@ def recount(
     else:
         holds = p >= stats.ALPHA
     return {**out, "holds": holds, "agrees": holds == l2_holds(claim["verdict"])}
+
+
+def _runs(got: dict[str, Any]) -> dict[str, Any]:
+    return {"runs": got["runs"]} if len(got["runs"]) <= MAX_RUNS else {}
 
 
 # --- pure: people's answers and reviewer accuracy -------------------------------------------
@@ -375,6 +422,8 @@ class StudyContext:
     runs_by_id: dict[int, Run]
     adopted: Adopting
     tables: dict[tuple[int, str, str], Any]
+    searched: int = 0
+    """The characters searched for quotes so far, of `MAX_SEARCHED`."""
 
 
 def _audit_data(audit: Run | None) -> dict[str, Any]:
@@ -438,7 +487,14 @@ def refresh_claims(db: Session, study_id: int) -> int | None:
                 "verdict": claim.get("verdict") or "unchecked",
                 "reasons": claim.get("reasons") or [],
                 "citations": citations,
-                "recount": recount(claim, basis, loaded.samples, loaded.adopted, _base(loaded, claim)),
+                "recount": recount(
+                    claim,
+                    basis,
+                    loaded.samples,
+                    loaded.adopted,
+                    _base(loaded, claim),
+                    {r.id: r.slug for r in loaded.runs},
+                ),
             }
         )
     for row in rows:
@@ -695,9 +751,14 @@ def _resolve_post(loaded: StudyContext, ref: dict[str, Any], out: dict[str, Any]
     )
     match = Message.sequence == post if _whole(post) else Message.source_id == post
     found = db.execute(
-        select(Message.branch_key, Message.seq, Message.author).where(
-            Message.sample_fk == sample.id, Message.kind == "channel", match
-        )
+        select(
+            Message.id,
+            Message.branch_key,
+            Message.seq,
+            Message.author,
+            Message.channel,
+            func.length(Message.content).label("size"),
+        ).where(Message.sample_fk == sample.id, Message.kind == "channel", match)
     ).all()
     found = sorted(found, key=lambda m: (m.branch_key != shown, m.branch_key))
     if not found:
@@ -712,16 +773,73 @@ def _resolve_post(loaded: StudyContext, ref: dict[str, Any], out: dict[str, Any]
             return {**out, "reason": "the run was parsed before posts kept their numbers; reindex it"}
         return {**out, "reason": f"{variant} epoch {epoch} has no post {post}"}
     message = found[0]
-    query = urlencode({"branch": message.branch_key, "kind": "channel"})
+    resolved = {
+        "kind": "post",
+        "url": _post_url(sample.id, message.branch_key, message.seq),
+        "label": f"post {post} · {variant} · epoch {epoch}",
+        "author": message.author or None,
+        "sample": sample.id,
+        "branch": message.branch_key,
+        "seq": message.seq,
+        "channel": message.channel,
+    }
+    quote = ref.get("quote")
+    if isinstance(quote, str) and len(quote) <= MAX_QUOTE:
+        resolved |= _checked(loaded, sample, message, quote)
+    return {**out, "resolved": resolved}
+
+
+def _post_url(sample_id: int, branch: str, seq: int) -> str:
+    query = urlencode({"branch": branch, "kind": "channel"})
+    return f"/samples/{sample_id}?{query}#msg-{seq}"
+
+
+def _checked(loaded: StudyContext, sample: Sample, message: Any, quote: str) -> dict[str, Any]:
+    """`{quote_found, earlier}` for a checkable quote of the post `message`: whether the post holds it, and
+    the channel posts before it on its branch, by another author, that hold it too (`cosmos.quotes.earlier`):
+    the first `MAX_EARLIER`, oldest first. Nothing, so the quote is stored as not checked, when the post is
+    over `MAX_POST` or the refresh has searched its `MAX_SEARCHED`; an earlier post over `MAX_POST` is not
+    searched."""
+    db = loaded.db
+    if message.size > MAX_POST or loaded.searched + len(quote) > MAX_SEARCHED:
+        return {}
+    loaded.searched += len(quote)
+    if quotes.parts(quote) is None:
+        return {}
+    before = (
+        Message.sample_fk == sample.id,
+        Message.branch_key == message.branch_key,
+        Message.kind == "channel",
+        Message.seq < message.seq,
+        func.length(Message.content) <= MAX_POST,
+    )
+    posts, size = db.execute(
+        select(func.count(), func.coalesce(func.sum(func.length(Message.content)), 0)).where(*before)
+    ).one()
+    # every post searched is folded, and the quote with it
+    cost = message.size + size + (posts + 1) * len(quote)
+    if loaded.searched + cost > MAX_SEARCHED:
+        return {}
+    loaded.searched += cost
+    content = db.scalar(select(Message.content).where(Message.id == message.id)) or ""
+    rows = db.execute(
+        select(Message.seq, Message.sequence, Message.author, Message.channel, Message.content)
+        .where(*before)
+        .order_by(Message.seq)
+    ).all()
+    earlier = [quotes.QuotePost(r.seq, r.sequence, r.author, r.channel, r.content) for r in rows]
     return {
-        **out,
-        "resolved": {
-            "kind": "post",
-            "url": f"/samples/{sample.id}?{query}#msg-{message.seq}",
-            "label": f"post {post} · {variant} · epoch {epoch}",
-            "author": message.author or None,
-            "sample": sample.id,
-        },
+        "quote_found": quotes.contains(content, quote),
+        "earlier": [
+            {
+                "post": p.post,
+                "seq": p.seq,
+                "author": p.author or None,
+                "channel": p.channel,
+                "url": _post_url(sample.id, message.branch_key, p.seq),
+            }
+            for p in quotes.earlier(earlier, quote, message.seq, message.author)[:MAX_EARLIER]
+        ],
     }
 
 

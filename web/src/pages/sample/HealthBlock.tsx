@@ -74,7 +74,7 @@ function OpLinks({ sample, pick, all, onLeave }: { sample: SampleDetail; pick: (
 }
 
 /** Where each flag of a sample points: the error, the scores, the ops, the swarm ledger, the run's warnings. */
-function FlagDetail({ name, sample, onLeave }: { name: string; sample: SampleDetail; onLeave?: () => void }) {
+function FlagDetail({ name, sample, onLeave, panels }: { name: string; sample: SampleDetail; onLeave?: () => void; panels: string }) {
   const interventions = (extra: string) =>
     sample.project && sample.run_slug
       ? projectPath(sample.project, `/interventions?${new URLSearchParams({ run: sample.run_slug, scenario: sample.scenario, condition: sample.condition }).toString()}&${extra}`)
@@ -101,13 +101,58 @@ function FlagDetail({ name, sample, onLeave }: { name: string; sample: SampleDet
     case "auditor_refused":
       return <span>shown as auditor turns in the transcript</span>;
     default:
-      if (name.startsWith("adapter:inspect_swarm:") && sample.panels?.some((p) => p.key === "swarm.ledger")) return <OnPage id="panel-swarm.ledger">the swarm budget</OnPage>;
+      if (name.startsWith("adapter:inspect_swarm:") && sample.panels?.some((p) => p.key === "swarm.ledger")) return <OnPage id={`${panels}swarm.ledger`}>the swarm budget</OnPage>;
       return null;
   }
 }
 
-/** The top of the sample's Details: its health level and each flag, with a link to what raised it. `onLeave`
- * closes the sheet it is in before a link shows something outside it. */
+/** The sample's health in its Details section (`sample-health`): its level and each flag, with a link to what
+ * raised it. `onLeave` closes the panel's sheet (or the rail's) before a link shows something outside it. */
+export function HealthBody({ sample, onLeave }: { sample: SampleDetail; onLeave?: () => void }) {
+  const health = sample.health;
+  if (!health) return null;
+  const flags = orderFlags(health.flags, health.severity);
+  const ignored = Object.keys(health.ignored ?? {});
+  return (
+    <div className="health-body">
+      <div className="health-block-head">
+        <HealthBadge level={health.level} />
+        {!flags.length ? <span className="muted small">no flags</span> : null}
+      </div>
+      {flags.length ? <FlagList sample={sample} onLeave={onLeave} panels="sample-panel-" /> : null}
+      {ignored.length ? <p className="muted small health-ignored">Ignored by the project's rules: {ignored.map((name) => flagInfo(name).label).join(", ")}.</p> : null}
+    </div>
+  );
+}
+
+/** `panels`: the id prefix of the framework panels' blocks beside it (`sample-panel-` in the side panel's
+ * Details, `panel-` in the share rail's). */
+function FlagList({ sample, onLeave, panels }: { sample: SampleDetail; onLeave?: () => void; panels: string }) {
+  const health = sample.health!;
+  return (
+    <ul className="flag-list flag-list-compact" aria-label="Health flags">
+      {orderFlags(health.flags, health.severity).map(([name, count]) => {
+        const info = flagInfo(name);
+        const level = severityLevel(health.severity[name]);
+        return (
+          <li key={name} className={`flag-row flag-${level}`}>
+            <span className="flag-what" title={info.hint}>
+              <HealthIcon level={level} />
+              <span className="flag-label">{info.label}</span>
+              {count > 1 ? <span className="flag-times">×{count}</span> : null}
+            </span>
+            <span className="flag-detail small">
+              <FlagDetail name={name} sample={sample} onLeave={onLeave} panels={panels} />
+            </span>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+/** The top of the share rail's Details: its health level and each flag, with a link to what raised it.
+ * `onLeave` closes the sheet it is in before a link shows something outside it. */
 export function HealthBlock({ sample, onLeave }: { sample: SampleDetail; onLeave?: () => void }) {
   const health = sample.health;
   if (!health) return null;
@@ -122,26 +167,7 @@ export function HealthBlock({ sample, onLeave }: { sample: SampleDetail; onLeave
         <HealthBadge level={health.level} />
         {!flags.length ? <span className="muted small">no flags</span> : null}
       </div>
-      {flags.length ? (
-        <ul className="flag-list flag-list-compact" aria-label="Health flags">
-          {flags.map(([name, count]) => {
-            const info = flagInfo(name);
-            const level = severityLevel(health.severity[name]);
-            return (
-              <li key={name} className={`flag-row flag-${level}`}>
-                <span className="flag-what" title={info.hint}>
-                  <HealthIcon level={level} />
-                  <span className="flag-label">{info.label}</span>
-                  {count > 1 ? <span className="flag-times">×{count}</span> : null}
-                </span>
-                <span className="flag-detail small">
-                  <FlagDetail name={name} sample={sample} onLeave={onLeave} />
-                </span>
-              </li>
-            );
-          })}
-        </ul>
-      ) : null}
+      {flags.length ? <FlagList sample={sample} onLeave={onLeave} panels="panel-" /> : null}
       {ignored.length ? <p className="muted small health-ignored">Ignored by the project's rules: {ignored.map((name) => flagInfo(name).label).join(", ")}.</p> : null}
     </section>
   );

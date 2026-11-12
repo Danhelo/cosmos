@@ -1,3 +1,55 @@
 /* The project's studies (docs/specs/14 §2.9). */
 @layer pages {
+  .studies-table {
+    width: 100%;
+  }
+  .studies-table td:first-child {
+    max-width: 0;
+    width: 100%;
+  }
+  .studies-name {
+    display: flex;
+    align-items: center;
+    gap: var(--s-8);
+    min-width: 0;
+  }
+  .studies-name-link {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-weight: 500;
+  }
+  .studies-page [data-tone="fg2"] {
+    color: var(--fg-2);
+  }
+  .studies-page [data-tone="muted"] {
+    color: var(--fg-muted);
+  }
+  .studies-page [data-tone="danger"] {
+    color: var(--danger-fg);
+  }
+  .studies-ended {
+    white-space: nowrap;
+  }
+
+  /* phones: one stacked card per study */
+  .studies-cards {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--s-8);
+  }
+  .studies-card {
+    display: flex;
+    flex-direction: column;
+    gap: var(--s-4);
+    min-width: 0;
+    padding: var(--s-12);
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--r-14);
+  }
 }

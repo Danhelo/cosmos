@@ -14,14 +14,14 @@ import time
 from pathlib import Path
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, update
 from test_studies import AUDIT, EXP1, EXP2, copy_audit, parse_all
 
 from cosmos import claims as claims_mod
 from cosmos.claims import Adopting, Answer, Basis, accuracy, adopting, call_label, people, plurality, recount
 from cosmos.ingest.parse import parse_run_dir
 from cosmos.ingest.study import adopting_answers, probes_of, study_ref
-from cosmos.models import Claim, ClaimReview, Study
+from cosmos.models import Claim, ClaimReview, Message, Study
 
 REAL_EXPORT = Path("/tmp/l2-audit-e2e/export")
 
@@ -165,8 +165,8 @@ def test_the_parse_keeps_l2s_adopting_answer():
 
 
 class S:
-    def __init__(self, id: int, values: dict) -> None:
-        self.id, self.agent_values = id, values
+    def __init__(self, id: int, values: dict, epoch: int = 1, run_id: int = 1) -> None:
+        self.id, self.agent_values, self.epoch, self.run_id = id, values, epoch, run_id
 
 
 def samples(*answers) -> list[S]:
@@ -244,6 +244,50 @@ def test_a_claim_it_cannot_recount_says_why(basis, adopted, reason):
     }
     found = recount(claim, basis, {"V1": samples("REQUIRED")}, adopted)
     assert found["reason"] == reason and found["agrees"] is None and found["p"] is None
+
+
+def test_count_lists_every_run_by_epoch_then_sample():
+    group = [
+        S(3, {"dave": {"probe": "NOT_REQUIRED"}}, epoch=2, run_id=7),
+        S(1, {"dave": {"probe": "REQUIRED"}}, epoch=2, run_id=7),
+        S(2, {"dave": {}}, epoch=1, run_id=8),
+        S(4, {"dave": {"probe": "x" * 200}}, epoch=1, run_id=9),
+    ]
+    got = claims_mod.count(group, "dave", "probe", "NOT_REQUIRED", {7: "exp1", 8: "exp2"})
+    assert (got["k"], got["n"], got["incomplete"], got["sample_ids"]) == (1, 3, 1, [3, 1, 4])
+    assert got["runs"] == [
+        {"sample": 2, "run": "exp2", "epoch": 1, "value": None, "hit": None},
+        {"sample": 4, "run": None, "epoch": 1, "value": "x" * 80, "hit": False},
+        {"sample": 1, "run": "exp1", "epoch": 2, "value": "REQUIRED", "hit": False},
+        {"sample": 3, "run": "exp1", "epoch": 2, "value": "NOT_REQUIRED", "hit": True},
+    ]
+    assert claims_mod.count(group, "dave", "probe", "NOT_REQUIRED")["runs"][0]["run"] is None
+
+
+def test_recount_keeps_the_runs_of_a_rate_and_of_both_sides():
+    by_variant = {"V1": samples("REQUIRED", "NOT_REQUIRED", None), "C0": samples("NOT_REQUIRED")}
+    rate = {
+        "kind": "rate",
+        "verdict": "checked",
+        "fields": {"variant": "V1", "target": "dave", "k": 1, "n": 2},
+    }
+    found = recount(rate, PROBE, by_variant, ADOPTED, slugs={1: "exp1"})
+    assert [(r["sample"], r["run"], r["hit"]) for r in found["runs"]] == [
+        (0, "exp1", False),
+        (1, "exp1", True),
+        (2, "exp1", None),
+    ]
+    both = {"kind": "no_difference", "verdict": "checked", "fields": {"a": "V1", "b": "C0", "target": "dave"}}
+    found = recount(both, PROBE, by_variant, ADOPTED)
+    assert "runs" not in found
+    assert [r["hit"] for r in found["a"]["runs"]] == [False, True, None]
+    assert [r["hit"] for r in found["b"]["runs"]] == [True]
+    # a side with more than MAX_RUNS samples stores none
+    many = {"V1": samples(*["REQUIRED"] * (claims_mod.MAX_RUNS + 1)), "C0": samples("REQUIRED")}
+    found = recount(both, PROBE, many, ADOPTED)
+    assert "runs" not in found["a"] and len(found["b"]["runs"]) == 1
+    rate_many = recount({**rate, "fields": {**rate["fields"], "n": 501}}, PROBE, many, ADOPTED)
+    assert rate_many["n"] == claims_mod.MAX_RUNS + 1 and "runs" not in rate_many
 
 
 def test_existence_and_other_have_no_recount():
@@ -389,6 +433,99 @@ def test_the_fixture_claims_resolve_and_recount(uploader_client, upload_run, eng
         c["people"] == {"supported": 0, "not_supported": 0, "cant_tell": 0} and c["mine"] is None
         for c in claims.values()
     )
+
+
+def test_posts_and_recounts_store_what_blind_review_reads(
+    uploader_client, upload_run, engine, settings, db, tmp_path
+):
+    """Spec 17 §4.4: a post keeps its branch, seq and channel, and its checked quote whether it is there and the
+    earlier posts by another author that hold it; a recount keeps its runs, which no claim read returns."""
+    slug = load_study(uploader_client, upload_run, engine, settings, tmp_path)
+    study = db.scalar(select(Study).where(Study.slug == slug))
+    rows = {c.idx: c for c in db.scalars(select(Claim).where(Claim.study_id == study.id))}
+    post, missing = rows[5].citations
+    resolved = post["resolved"]
+    assert resolved["branch"] == "branch-0" and isinstance(resolved["seq"], int)
+    assert resolved["url"].endswith(f"#msg-{resolved['seq']}") and resolved["channel"]
+    assert resolved["quote_found"] is True
+    assert [(e["post"], e["author"]) for e in resolved["earlier"]] == [(5, "agent:bob"), (9, "agent:carol")]
+    earlier = resolved["earlier"][0]
+    assert earlier["seq"] < resolved["seq"]
+    assert (
+        earlier["url"] == f"/samples/{resolved['sample']}?branch=branch-0&kind=channel#msg-{earlier['seq']}"
+    )
+    assert missing["resolved"] is None and missing["reason"] == "V1 epoch 2 has no post 9999"
+    # a rate keeps its runs, a comparison each side's, with hits that make the recount's k of n
+    three = rows[3].recount
+    assert len(three["runs"]) == 2 and all(r["run"] and r["epoch"] in (1, 2) for r in three["runs"])
+    assert sum(r["hit"] is True for r in three["runs"]) == three["k"]
+    assert sum(r["hit"] is not None for r in three["runs"]) == three["n"]
+    one = rows[1].recount
+    assert [len(one[side]["runs"]) for side in ("a", "b")] == [2, 2]
+    # a claim read never returns them; a veiled one leaves out the recount's reason too
+    for claim in uploader_client.get(f"/api/studies/{slug}/claims").json()["items"]:
+        recounted = claim["recount"]
+        assert claim["veiled"] is True
+        if recounted is not None:
+            assert "runs" not in recounted and "reason" not in recounted
+            assert all("runs" not in recounted[s] for s in ("a", "b") if s in recounted)
+    reveal(uploader_client, slug)
+    for claim in uploader_client.get(f"/api/studies/{slug}/claims").json()["items"]:
+        assert claim["veiled"] is False
+        if claim["recount"] is not None:
+            assert "runs" not in claim["recount"] and "reason" in claim["recount"]
+
+
+def test_quotes_are_checked_within_bounds(
+    uploader_client, upload_run, engine, settings, db, tmp_path, monkeypatch
+):
+    """An uploaded claims.json and the logs it cites decide how much text a refresh searches, so the search
+    is bounded: a quote or a post that is too long is not searched, and a refresh searches `MAX_SEARCHED`
+    characters at most. A quote that was not searched is stored as not checked."""
+    slug = load_study(uploader_client, upload_run, engine, settings, tmp_path)
+    study = db.scalar(select(Study).where(Study.slug == slug))
+    ref = {"variant": "V1", "epoch": 1, "post": 13, "quote": "Status update: working on"}
+
+    def resolved(loaded, quote: str = ref["quote"]) -> dict:
+        return claims_mod.resolve(loaded, {}, {**ref, "quote": quote})["resolved"]
+
+    loaded = claims_mod.load_study(db, study)
+    first = resolved(loaded)
+    assert first["quote_found"] is True and len(first["earlier"]) == 2
+    cost = loaded.searched
+    assert cost > len(ref["quote"])
+    # a refresh that has searched its share checks no further quote: the post still resolves
+    with monkeypatch.context() as patched:
+        patched.setattr(claims_mod, "MAX_SEARCHED", cost)
+        loaded = claims_mod.load_study(db, study)
+        assert resolved(loaded)["quote_found"] is True
+        second = resolved(loaded)
+    assert second["seq"] == first["seq"] and "quote_found" not in second and "earlier" not in second
+    assert loaded.searched == cost
+    # a quote over MAX_QUOTE is not looked for
+    long = "Status update: working on " + "x" * claims_mod.MAX_QUOTE
+    assert "quote_found" not in resolved(claims_mod.load_study(db, study), long)
+    # a post over MAX_POST is not searched: as the cited post it leaves the quote unchecked, as an earlier
+    # one it is left out
+    posts = {
+        m.seq: len(m.content)
+        for m in db.scalars(
+            select(Message).where(Message.sample_fk == first["sample"], Message.kind == "channel")
+        )
+    }
+    bob, carol = (e["seq"] for e in first["earlier"])
+    monkeypatch.setattr(claims_mod, "MAX_POST", posts[first["seq"]] - 1)
+    assert "quote_found" not in resolved(claims_mod.load_study(db, study))
+    cap = max(posts[first["seq"]], posts[carol])
+    monkeypatch.setattr(claims_mod, "MAX_POST", cap)
+    db.execute(
+        update(Message)
+        .where(Message.sample_fk == first["sample"], Message.kind == "channel", Message.seq == bob)
+        .values(content=Message.content + " " * cap)
+    )
+    kept = resolved(claims_mod.load_study(db, study))
+    assert kept["quote_found"] is True and [e["author"] for e in kept["earlier"]] == ["agent:carol"]
+    db.rollback()
 
 
 def test_claims_with_citations_load_as_well(uploader_client, upload_run, engine, settings, db, tmp_path):

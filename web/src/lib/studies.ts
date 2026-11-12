@@ -1,5 +1,5 @@
 // L2 studies (spec 12 §12.1): how the study page and the runs list present a study's parts. Pure.
-import type { RunStudy, RunSummary, StudyLaunch, StudyLedger, StudyVariant } from "../api";
+import type { RunStudy, RunSummary, StudyDetail, StudyLaunch, StudyLedger, StudyVariant } from "../api";
 import type { Tone } from "../components/ui";
 
 /** Dollars as L2's ledger counts them: cents from a dollar up, four places under it, "–" when unknown. */
@@ -25,6 +25,45 @@ export function launchTone(status: string | null): Tone {
 export function launchLabel(status: string | null): string {
   return status ? status.replace(/_/g, " ") : "unknown";
 }
+
+const REJECTED = new Set(["rejected", "refused", "failed", "error"]);
+
+/** A launch on the study's aside and Search tab (spec 17 §2.2): its state word, the colour of its dot, and for a
+ * rejected or warned launch the first problem or warning (from the first variant that has one), prefixed by the
+ * state word; `note` is null otherwise (the auditor's reason is shown instead). */
+export function launchState(launch: Pick<StudyLaunch, "status" | "variants">): { key: "rejected" | "warned" | "launched" | "other"; label: string; tone: Tone; note: string | null } {
+  const variants = launch.variants;
+  if ((launch.status && REJECTED.has(launch.status)) || (variants.length > 0 && variants.every((v) => v.status === "rejected"))) {
+    const problem = variants.find((v) => v.problems.length)?.problems[0];
+    return { key: "rejected", label: "rejected", tone: "danger", note: problem ? `rejected: ${problem}` : null };
+  }
+  if (variants.some((v) => v.status === "warned")) {
+    const warning = variants.find((v) => v.warnings.length)?.warnings[0];
+    return { key: "warned", label: "launched with a warning", tone: "notice", note: warning ? `warned: ${warning}` : null };
+  }
+  if (launch.status === "ran") return { key: "launched", label: "launched", tone: "ok", note: null };
+  return { key: "other", label: launchLabel(launch.status), tone: "notice", note: null };
+}
+
+export type StudyTabKey = "writeup" | "claims" | "search" | "ledger" | "transcript" | "brief";
+
+/** One tab of the study page (spec 17 §2.1). The list is data: a later feature inserts its tab with one entry. */
+export interface StudyTabDef {
+  key: StudyTabKey;
+  label: (study: StudyDetail) => string;
+  count?: (study: StudyDetail) => number | undefined;
+  shown: (study: StudyDetail, share: boolean) => boolean;
+}
+
+/** The study page's tabs, in order; `?tab=` names them by `key`, and Claims is the default. */
+export const STUDY_TABS: StudyTabDef[] = [
+  { key: "writeup", label: (s) => (s.has_writeup || !s.reports ? "Write-up" : "Reports"), shown: (s) => s.has_writeup || s.reports > 0 },
+  { key: "claims", label: () => "Claims", count: (s) => s.claim_count ?? undefined, shown: () => true },
+  { key: "search", label: () => "Search", count: (s) => s.experiments.length, shown: () => true },
+  { key: "ledger", label: () => "Ledger", shown: () => true },
+  { key: "transcript", label: () => "Transcript", shown: (_s, share) => !share },
+  { key: "brief", label: () => "Brief", shown: () => true },
+];
 
 const VARIANT_TONES: Record<StudyVariant["status"], Tone> = { launched: "ok", warned: "notice", rejected: "danger", proposed: "neutral" };
 

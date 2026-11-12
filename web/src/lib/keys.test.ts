@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createKeyReader, growRange, healthQueue, isTyping, neighbour, nextSameLevel, queueSteps, SHARED_ACTIONS, SHORTCUTS, step, type Action } from "./keys";
+import { createKeyReader, growRange, healthQueue, isTyping, neighbour, nextSameLevel, queueSteps, SHARED_ACTIONS, shortcutPage, SHORTCUTS, shownShortcuts, step, type Action } from "./keys";
 
 /** Feed keys to a fresh reader, `ms` apart; the actions they complete, in order. */
 function read(keys: string[], ms = 100, reader = createKeyReader()): (Action | null)[] {
@@ -30,6 +30,20 @@ describe("createKeyReader", () => {
     expect(read(["g", "s"])).toEqual([null, "go.search"]);
     expect(read(["g", "i"])).toEqual([null, "go.interventions"]);
   });
+  it("reads g h as Home, and lists it in the overlay's Go to group", () => {
+    expect(read(["g", "h"])).toEqual([null, "go.home"]);
+    expect(read(["g", "h"], 2000)).toEqual([null, "highlight"]);
+    expect(SHORTCUTS.find((s) => s.action === "go.home")).toMatchObject({ keys: ["g h"], label: "Go to Home", group: "Go to" });
+    expect(SHARED_ACTIONS.has("go.home")).toBe(false);
+  });
+  it("leaves the palette's and the panel's chords to the palette: a modified K or J reads as nothing", () => {
+    const reader = createKeyReader();
+    expect(reader({ key: "k", metaKey: true }, 0)).toBeNull();
+    expect(reader({ key: "k", ctrlKey: true }, 10)).toBeNull();
+    expect(reader({ key: "j", metaKey: true }, 20)).toBeNull();
+    expect(SHORTCUTS.filter((s) => s.group === "Go to").map((s) => s.keys[0])).toEqual(["⌘K", "/", "⌘J", "g h", "g r", "g s", "g i"]);
+    expect(SHORTCUTS.find((s) => s.action === "search")!.label).toBe("Search: the page's search box, else the palette");
+  });
   it("forgets a g after the timeout, and reads a second key that completes no sequence on its own", () => {
     expect(read(["g", "r"], 2000)).toEqual([null, null]);
     expect(read(["g", "s"], 2000)).toEqual([null, "share"]);
@@ -49,6 +63,50 @@ describe("createKeyReader", () => {
   it("lists every key it reads in the help overlay", () => {
     const listed = SHORTCUTS.flatMap((s) => s.keys.flatMap((k) => k.split(" ")));
     for (const key of ["j", "k", "n", "p", "[", "]", "e", "/", "c", "h", "g", "r", "s", "i", "?", "y", "1", "5", "Esc", "Shift+J", "Shift+K", "Shift+E"]) expect(listed).toContain(key);
+  });
+});
+
+describe("the Run grid rows of the ? overlay", () => {
+  const grid = SHORTCUTS.filter((s) => s.group === "Run grid");
+
+  it("are three display rows with no action, for run pages only", () => {
+    expect(grid.map((s) => [s.keys.join(" "), s.label])).toEqual([
+      ["← → ↑ ↓", "Move between samples on the grid"],
+      ["Home End", "First or last sample of the row"],
+      ["Enter", "Open the sample"],
+    ]);
+    for (const s of grid) {
+      expect(s).toMatchObject({ display: true, pages: ["run"] });
+      expect("action" in s).toBe(false);
+    }
+  });
+
+  it("are listed on a run page and not on a sample page or elsewhere", () => {
+    expect(shownShortcuts("run", false).filter((s) => s.group === "Run grid")).toHaveLength(3);
+    expect(shownShortcuts("sample", false).some((s) => s.group === "Run grid")).toBe(false);
+    expect(shownShortcuts(null, false).some((s) => s.group === "Run grid")).toBe(false);
+    // every row without `pages` shows everywhere
+    expect(shownShortcuts("sample", false)).toHaveLength(SHORTCUTS.length - 3);
+  });
+
+  it("stay on a share link's run page, where the action rows follow SHARED_ACTIONS", () => {
+    const shared = shownShortcuts("run", true);
+    expect(shared.filter((s) => s.display)).toHaveLength(3);
+    for (const s of shared.filter((r) => !r.display)) expect(SHARED_ACTIONS.has(s.action!), s.label).toBe(true);
+    expect(shared.some((s) => s.action === "go.run")).toBe(false);
+  });
+
+  it("knows a run page and a sample page from the path, also under a share link", () => {
+    expect(shortcutPage("/runs/k7q2m4xa")).toBe("run");
+    expect(shortcutPage("/s/abc123/runs/k7q2m4xa")).toBe("run");
+    expect(shortcutPage("/runs/k7q2m4xa/compare")).toBeNull();
+    expect(shortcutPage("/samples/101")).toBe("sample");
+    expect(shortcutPage("/s/abc123/samples/101")).toBe("sample");
+    expect(shortcutPage("/p/ma-auto-evals")).toBeNull();
+  });
+
+  it("change no key the reader reads", () => {
+    expect(read(["ArrowLeft", "ArrowDown", "Home", "End", "Enter"])).toEqual([null, null, null, null, null]);
   });
 });
 

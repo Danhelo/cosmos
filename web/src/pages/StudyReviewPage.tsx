@@ -10,7 +10,7 @@ import { useAsync, useDocumentTitle, useEnterProject, useMe } from "../hooks";
 import { judgementForKey, judgementLabel, peopleLine, recountLine, recountVerdict, seededOrder } from "../lib/claims";
 import { breakable } from "../lib/wrap";
 import { ItemNotFound } from "./NotFound";
-import { AnswerButtons, CitationList, ClaimHead, VerdictBadge } from "./study/Claims";
+import { AnswerButtons, CitationList, ClaimHead, VerdictBadge } from "./study/ClaimParts";
 
 function Reveal({ claim, headingRef }: { claim: Claim; headingRef: RefObject<HTMLHeadingElement> }) {
   const counted = recountLine(claim);

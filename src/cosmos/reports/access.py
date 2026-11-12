@@ -5,7 +5,7 @@ Project members reach every report of the projects they open. A share link reach
 own run's report files (whole-run links only) and, for a whole-run link to any run of a study, the study's
 current audit run's files of kind `markdown`, `image` and `report`; with `include_comments`, the pages of its
 run or of that study. Sample, branch and range links reach no report. The veil (spec 17) is not decided here:
-a member who reaches a document may still have it veiled.
+a member who reaches a document may still have it veiled; `veiled_study` asks spec 17's rule for it (§2.8).
 """
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session, joinedload
 
 from cosmos.models import Page, Run, RunFile, Study
 from cosmos.projects import Caller
-from cosmos.studies import current_audit
+from cosmos.studies import current_audit, has_seen, veiled_file
 
 REPORT_KINDS = ("markdown", "image", "report")
 """The run file kinds that are reports: on the shelf, in a report view or a frame."""
@@ -25,6 +25,8 @@ MAX_PATH = 1024
 PAGE_ID = re.compile(r"[1-9][0-9]{0,9}")
 MAX_PAGE_ID = 2**31 - 1
 """`pages.id` is a Postgres `integer`: a larger number in a key names no page (and must not reach the query)."""
+VEILED = {"detail": "shown after you see the study", "reason": "veiled"}
+"""The body of every veiled read's 409 (spec 17 §4.1): the files endpoint, frame URLs and the frames endpoint."""
 
 
 def reaches_report_file(db: Session, caller: Caller, run: Run, kind: str) -> bool:
@@ -80,6 +82,25 @@ def reaches_doc(db: Session, caller: Caller, doc_key: str) -> bool:
         return False
     found = _study_file(db, slug, path) if kind == "study" else _run_file(db, slug, path)
     return found is not None and reaches_report_file(db, caller, found.run, found.kind)
+
+
+def veiled_study(
+    db: Session, caller: Caller, run: Run | None = None, path: str | None = None, page: Page | None = None
+) -> Study | None:
+    """The study whose veil hides this from the caller, or None (§2.8). Decides nothing itself: a file of a
+    run is veiled when spec 17's `studies.veiled_file` says so (any audit run of the study, the current one or
+    an earlier one); a page on a study while `studies.has_seen` is false. A share link passes no user, so it
+    is never veiled."""
+    user_id = caller.user.id if caller.share is None and caller.user is not None else None
+    if run is not None and path is not None:
+        if run.study_id is not None and veiled_file(db, user_id, run, path):
+            return db.get(Study, run.study_id)
+        return None
+    if page is not None and page.study_id is not None:
+        study = db.get(Study, page.study_id)
+        if study is not None and not has_seen(db, user_id, study):
+            return study
+    return None
 
 
 def _shared_study(db: Session, run_id: int) -> int | None:

@@ -8,7 +8,7 @@ from typing import Annotated, Literal
 from urllib.parse import quote
 
 from fastapi import APIRouter, HTTPException, Query, Response
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from sqlalchemy import Select, and_, exists, func, or_, select
 from sqlalchemy.orm import Session, joinedload
 from sqlalchemy.sql.elements import ColumnElement
@@ -31,12 +31,14 @@ from cosmos.auth import utcnow
 from cosmos.config import Settings
 from cosmos.github_app.checks import queue_check
 from cosmos.health import NotComparable, comparison, ensure_health
-from cosmos.models import Blob, Commit, Project, Run, RunFile, Sample
+from cosmos.models import Blob, Commit, Project, Run, RunFile, Sample, Study
 from cosmos.projects import Caller, project_settings
+from cosmos.reports.access import VEILED, veiled_study
 from cosmos.results import measures
 from cosmos.scan import MetadataTooLarge, scan_file
 from cosmos.sharing import revoke_run_links
 from cosmos.storage import BlobStore
+from cosmos.studies import has_seen, veiled_file
 
 router = APIRouter(tags=["runs"])
 
@@ -349,23 +351,55 @@ def run_detail(slug: str, caller: CallerDep, db: DbSession, settings: SettingsDe
     graded = graded_scorers(s.scores for s in samples)
     tagged = sample_tags(db, samples)
     summary = run.summary or {}
+    user_id = caller.user.id if caller.share is None and caller.user is not None else None
+    unseen = _unseen_audit(db, user_id, run)
+    warnings = summary.get("warnings", [])
+    if unseen:
+        veiled_rows = set(_claim_row_warnings(summary))
+        warnings = [w for w in warnings if w not in veiled_rows]
     return {
         **run_summaries(db, [run], settings)[0],
         "manifest": run.manifest,
-        "files": [{"path": path, "kind": kind, "size": size} for path, kind, size in files],
+        "files": [
+            {
+                "path": path,
+                "kind": kind,
+                "size": size,
+                "veiled": unseen and veiled_file(db, user_id, run, path),
+            }
+            for path, kind, size in files
+        ],
         "samples": [
             sample_summary(s, run, branches.get(s.id, 0), interventions.get(s.id), graded, tagged.get(s.id))
             for s in samples
         ],
         "error": run.error,
-        "warnings": summary.get("warnings", []),
+        "warnings": warnings,
         "reindex_error": summary.get("reindex_error"),
-        "findings": summary.get("findings", []),
+        "findings": [] if unseen else summary.get("findings", []),
         "deleted_at": run.deleted_at,
         "health": (run.health or None) if run.status == "ready" else None,
         "factors": run.factors or [],
         "measures": measures(samples),
     }
+
+
+def _unseen_audit(db: Session, user_id: int | None, run: Run) -> bool:
+    """Whether the run is an audit run of a study (the current one or an earlier one) that the member has not
+    seen (spec 17 §4.1): its result files, findings and claim row warnings wait for the reveal."""
+    if run.study_role != "audit" or run.study_id is None:
+        return False
+    study = db.get(Study, run.study_id)
+    return study is not None and not has_seen(db, user_id, study)
+
+
+def _claim_row_warnings(summary: dict) -> list[str]:
+    """The audit run's warnings about single claims (`study.row_warnings.claims`): one can quote a claim's
+    verdict or say why it cannot be recounted, so they are veiled like the claims."""
+    study = summary.get("study")
+    rows = study.get("row_warnings") if isinstance(study, dict) else None
+    claims = rows.get("claims") if isinstance(rows, dict) else None
+    return [str(w) for w in claims] if isinstance(claims, list) else []
 
 
 @router.get("/api/runs/{slug}/samples")
@@ -559,6 +593,10 @@ def report_csp(project: Project) -> str:
 
 @router.get("/api/runs/{slug}/files/{path:path}")
 def run_file(slug: str, path: str, caller: CallerDep, db: DbSession, store: BlobStoreDep) -> Response:
+    """A run's stored file. A result file of a study's audit run answers 409 to a member who has not seen the
+    study (`reports.access.veiled_study`; spec 17 §4.1, spec 16 §4.2); its raw record stays open."""
+    if "\x00" in slug or "\x00" in path:  # names no run or file, and a Postgres text value cannot hold it
+        raise HTTPException(404, "file not found")
     run = get_run(db, slug, caller)
     row = db.execute(
         select(RunFile.kind, Blob)
@@ -568,6 +606,8 @@ def run_file(slug: str, path: str, caller: CallerDep, db: DbSession, store: Blob
     if row is None:
         raise HTTPException(404, "file not found")
     kind, blob = row
+    if veiled_study(db, caller, run=run, path=path) is not None:
+        return JSONResponse(VEILED, status_code=409)
     return file_response(db, store, path, kind, blob, report_csp=report_csp(run.project))
 
 

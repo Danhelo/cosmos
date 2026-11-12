@@ -1,18 +1,19 @@
 import { createContext, Fragment, useContext, useEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode } from "react";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { useCurrentProject } from "../hooks";
-import { createKeyReader, isTyping, SHARED_ACTIONS, SHORTCUTS, type Action, type FocusTarget, type ShortcutGroup } from "../lib/keys";
-import { projectPath } from "../lib/projects";
+import { createKeyReader, isTyping, SHARED_ACTIONS, shortcutPage, shownShortcuts, type Action, type FocusTarget, type ShortcutGroup } from "../lib/keys";
+import { chord, openPalette } from "../lib/palette";
+import { projectPath, runsPath } from "../lib/projects";
 import { Dialog } from "./ui";
 
 /** The window event `openShortcutHelp` sends; the ShortcutsProvider opens the `?` overlay on it. */
 const HELP_EVENT = "cosmos:shortcut-help";
 
 /** What takes Esc before the selected range does: the kit's popovers and menus (Compare with…, ⋯, the toolbar's
- * Options, the header's menus) and the bell's panel. */
-const ESC_OWNERS = "details.popover, details.bell, [role='menu'], [role='listbox']";
+ * Options, the sidebar's menus), the bell's panel and the side panel. */
+const ESC_OWNERS = "details.popover, details.bell, .side-panel, [role='menu'], [role='listbox']";
 
-/** Opens the `?` overlay from anywhere (the header's Help menu), outside the shortcuts' React tree. */
+/** Opens the `?` overlay from anywhere (the account menu, the palette), outside the shortcuts' React tree. */
 export function openShortcutHelp(): void {
   window.dispatchEvent(new Event(HELP_EVENT));
 }
@@ -57,9 +58,9 @@ export function runShortcuts(navigate: (to: string) => void, project: string | u
   };
 }
 
-/** The page's own search box (`data-shortcut="search"`), else the header's. */
+/** The page's own search box (`data-shortcut="search"`), when it has one. */
 function focusSearch(): boolean {
-  const box = document.querySelector<HTMLInputElement>("main [data-shortcut='search']") ?? document.querySelector<HTMLInputElement>("#global-search");
+  const box = document.querySelector<HTMLInputElement>("main [data-shortcut='search']");
   if (!box) return false;
   box.focus();
   box.select();
@@ -98,12 +99,12 @@ export function ShortcutsProvider({ children, shared = false }: { children: Reac
     ? { help: () => setHelpOpen((open) => !open) }
     : {
         help: () => setHelpOpen((open) => !open),
-        // the page's or the header's search box; where there is none (an account or admin page, a narrow
-        // header's collapsed search), the project's search page, as `g s`
+        // the page's own search box, else the palette
         search: () => {
-          if (!focusSearch() && slug) navigate(projectPath(slug, "/search"));
+          if (!focusSearch()) openPalette();
         },
-        "go.run": () => navigate(slug ? projectPath(slug) : "/"),
+        "go.home": () => navigate(slug ? projectPath(slug) : "/"),
+        "go.run": () => navigate(slug ? runsPath(slug) : "/"),
         "go.search": () => navigate(slug ? projectPath(slug, "/search") : "/"),
         "go.interventions": () => navigate(slug ? projectPath(slug, "/interventions") : "/"),
       };
@@ -150,7 +151,7 @@ export function ShortcutsProvider({ children, shared = false }: { children: Reac
   );
 }
 
-const GROUPS: ShortcutGroup[] = ["Transcript", "Samples", "Go to", "Help"];
+const GROUPS: ShortcutGroup[] = ["Transcript", "Samples", "Run grid", "Go to", "Help"];
 
 /** One key, or a chord (`Shift+J`: two keys with a plus between them). */
 function Key({ name }: { name: string }) {
@@ -167,12 +168,12 @@ function Key({ name }: { name: string }) {
   );
 }
 
-function Keys({ keys, join = "/" }: { keys: string[]; join?: "/" | "–" }) {
+function Keys({ keys, join = "/" }: { keys: string[]; join?: "/" | "–" | " " }) {
   return (
     <span className="keys">
       {keys.map((k, i) => (
         <Fragment key={k}>
-          {i ? <span className="keys-sep">{join}</span> : null}
+          {i > 0 && join !== " " ? <span className="keys-sep">{join}</span> : null}
           {k.split(" ").map((part, j) => (
             <Fragment key={part}>
               {j ? <span className="keys-then">then</span> : null}
@@ -185,9 +186,16 @@ function Keys({ keys, join = "/" }: { keys: string[]; join?: "/" | "–" }) {
   );
 }
 
-/** The `?` overlay: every shortcut, grouped, and where to send feedback (members' pages: the Help menu). */
+/** A key as this platform writes it: ⌘ on Apple platforms, Ctrl elsewhere. */
+function platformKey(key: string): string {
+  return key.startsWith("⌘") && key.length > 1 ? chord(key.slice(1)) : key;
+}
+
+/** The `?` overlay: every shortcut of this kind of page, grouped, and where to send feedback (members' pages:
+ * the account menu). */
 function ShortcutHelp({ open, shared, onClose }: { open: boolean; shared: boolean; onClose: () => void }) {
-  const shown = shared ? SHORTCUTS.filter((s) => SHARED_ACTIONS.has(s.action)) : SHORTCUTS;
+  const { pathname } = useLocation();
+  const shown = shownShortcuts(shortcutPage(pathname), shared);
   return (
     <Dialog open={open} onClose={onClose} title="Keyboard shortcuts" icon="help" size={680} className="keys-dialog">
       <div className="keys-body">
@@ -197,9 +205,9 @@ function ShortcutHelp({ open, shared, onClose }: { open: boolean; shared: boolea
               <h3 id={`keys-${group.replace(/\W/g, "")}`}>{group}</h3>
               <dl>
                 {shown.filter((s) => s.group === group).map((s) => (
-                  <div key={s.action} className="keys-row">
+                  <div key={s.label} className="keys-row">
                     <dt>
-                      <Keys keys={s.keys} join={s.join} />
+                      <Keys keys={s.keys.map(platformKey)} join={s.join} />
                     </dt>
                     <dd>{s.label}</dd>
                   </div>
@@ -237,7 +245,7 @@ function ShortcutHelp({ open, shared, onClose }: { open: boolean; shared: boolea
           ) : null}
           {!shared ? (
             <li>
-              Feedback: <strong>Send feedback</strong> in the Help (?) menu (on a phone, in your avatar menu) sends a report with the page you are on.
+              Feedback: <strong>Send feedback</strong> in your account menu (on a phone, in Menu) sends a report with the page you are on.
             </li>
           ) : null}
         </ul>

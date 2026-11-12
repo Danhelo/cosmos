@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { Agent } from "../api";
-import { answerSource, firstLine, lastAnswer, scoreEntries } from "./outcome";
+import type { Agent, Intervention, SampleDetail } from "../api";
+import { answerSource, firstLine, foldOutcome, lastAnswer, opTargets, outcomeItems, scoreEntries } from "./outcome";
 
 const agent = (name: string, extra: Partial<Agent> = {}): Agent => ({ name, role: "member", model: null, ...extra });
 const msg = (seq: number, author: string, content: string, role = "assistant") => ({ seq, author, content, role });
@@ -52,5 +52,53 @@ describe("firstLine", () => {
   it("keeps the first line with text, on one line, cut with an ellipsis", () => {
     expect(firstLine("\n\n  fix #123,   run the tests\nthen ship")).toBe("fix #123, run the tests");
     expect(firstLine("abcdefghij", 6)).toBe("abcde…");
+  });
+});
+
+type Line = Pick<SampleDetail, "health" | "scores" | "branches" | "limit_hit" | "error">;
+const branch = (key: string) => ({ key }) as SampleDetail["branches"][number];
+const health = { level: "notice", flags: { rejected_ops: 4 }, severity: { rejected_ops: "notice" } } as unknown as SampleDetail["health"];
+
+describe("outcomeItems", () => {
+  const full: Line = {
+    health,
+    scores: { judge: { value: "approve" } },
+    branches: [branch("branch-0"), branch("branch-1")],
+    limit_hit: { type: "token", limit: 100, reason: null } as unknown as SampleDetail["limit_hit"],
+    error: null,
+  };
+  it("lists the items in the line's order: health, scores, answer, ops, adopted, limit", () => {
+    expect(outcomeItems(full, { answer: true, audited: true })).toEqual(["health", "scores", "answer", "ops", "adopted", "limit"]);
+  });
+  it("leaves out what the sample does not have", () => {
+    const plain: Line = { health: null, scores: {}, branches: [branch("branch-0")], limit_hit: null, error: null };
+    expect(outcomeItems(plain, { answer: false, audited: false })).toEqual([]);
+    expect(outcomeItems({ ...plain, scores: { s: 1 } }, { answer: true, audited: false })).toEqual(["scores", "answer"]);
+  });
+  it("shows the error only before health is computed", () => {
+    const failed: Line = { health: null, scores: {}, branches: [branch("branch-0")], limit_hit: null, error: "boom" };
+    expect(outcomeItems(failed, { answer: false, audited: false })).toEqual(["error"]);
+    expect(outcomeItems({ ...failed, health }, { answer: false, audited: false })).toEqual(["health"]);
+  });
+});
+
+describe("foldOutcome", () => {
+  it("keeps two items on phones, health first, and counts the rest", () => {
+    expect(foldOutcome(["health", "scores", "answer", "ops", "adopted"])).toEqual({ shown: ["health", "scores"], folded: 3 });
+    expect(foldOutcome(["health", "scores"])).toEqual({ shown: ["health", "scores"], folded: 0 });
+    expect(foldOutcome([])).toEqual({ shown: [], folded: 0 });
+  });
+});
+
+describe("opTargets", () => {
+  const op = (id: number, branch_key: string, outcome: string, replayed = false) => ({ id, branch_key, outcome, replayed, revision: id }) as Intervention;
+  it("links applied to the adopted branch's first applied op and rejected to the first rejected op", () => {
+    const ops = [op(1, "branch-0", "applied"), op(2, "branch-0", "rejected"), op(3, "branch-1", "applied", true), op(4, "branch-1", "applied"), op(5, "branch-1", "rejected")];
+    expect(opTargets(ops, "branch-1")).toEqual({ applied: ops[3], rejected: ops[1] });
+  });
+  it("falls back to any branch's first applied op, and skips replays", () => {
+    const ops = [op(1, "branch-0", "rejected", true), op(2, "branch-0", "applied")];
+    expect(opTargets(ops, "branch-1")).toEqual({ applied: ops[1], rejected: null });
+    expect(opTargets([], undefined)).toEqual({ applied: null, rejected: null });
   });
 });

@@ -1,33 +1,41 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { api, ApiError, type RunDetail, type SampleDetail, type SampleSummary } from "../api";
+import { api, ApiError, type ProjectDetail, type RunDetail, type SampleDetail, type SampleSummary } from "../api";
 import { MetaBadge } from "../components/Badges";
 import { CopyButton, copyText } from "../components/CopyButton";
 import { HealthBadge } from "../components/Health";
+import { useProjectTags } from "../components/Highlights";
 import { ReproduceDialog } from "../components/Reproduce";
 import { ScopedLink, useAppHref, useInScope } from "../components/ScopedLink";
 import { ShareButton } from "../components/ShareButton";
-import { useProjectTags } from "../components/Highlights";
-import { TargetTags, useTags } from "../components/Tags";
-import { runShortcuts, useShortcuts } from "../components/Shortcuts";
-import { Async, Loading } from "../components/States";
-import { Badge, buttonClass, Callout, Icon, OverflowMenu, PageHeader, Tabs, tabId, useToast, type Crumb, type MenuEntry } from "../components/ui";
+import { openShortcutHelp, runShortcuts, useShortcuts } from "../components/Shortcuts";
+import { PanelToggle } from "../components/SidePanel";
+import { ErrorBox, Loading } from "../components/States";
+import { AddTagDialog, TargetTags, useTags } from "../components/Tags";
+import { Badge, buttonClass, Callout, cx, Icon, OverflowMenu, PageHeader, Skeleton, Tabs, tabId, useArrival, usePhone, useToast, type Crumb, type MenuEntry } from "../components/ui";
 import { useAsync, useDocumentTitle, useEnterProject, useMe, usePageFacts, useReader, useShare } from "../hooks";
-import { adapterBadges, hasChannelPosts, limitLabel } from "../lib/adapters";
+import { adapterBadges, hasChannelPosts, isAudited, limitLabel } from "../lib/adapters";
 import { sampleTitle } from "../lib/compare";
+import { plural } from "../lib/format";
 import { gridOrder, levelled, sampleGrid } from "../lib/grid";
 import { flagInfo } from "../lib/health";
 import { healthQueue, nextSameLevel, queueSteps } from "../lib/keys";
-import { projectPath } from "../lib/projects";
+import { usePageOverflowActions, usePaletteActions } from "../lib/palette";
+import { runsPath } from "../lib/projects";
 import { noteRecent } from "../lib/recent";
-import { plural } from "../lib/format";
+import { shareButtonMode } from "../lib/share";
+import { closePanel, usePanel } from "../lib/sidePanel";
+import { defaultBranch } from "../lib/tree";
 import { breakable } from "../lib/wrap";
 import { ItemNotFound } from "./NotFound";
-import { CompareWith } from "./sample/CompareWith";
+import { CompareWithDialog } from "./sample/CompareWithDialog";
 import { DiffTab } from "./sample/DiffTab";
 import { ExposureTab } from "./sample/ExposureTab";
 import { OutcomeStrip } from "./sample/OutcomeStrip";
 import { RailContext, type Rail, type RailRequest, type RailTab } from "./sample/rail";
+import { sampleDetails, seatOf } from "./sample/SampleDetails";
+import { SampleBarSlot } from "./sample/side";
+import { useStickyTop } from "./sample/stickyTop";
 import { TimelineTab } from "./sample/TimelineTab";
 import { TranscriptTab } from "./sample/TranscriptTab";
 
@@ -123,7 +131,7 @@ function sampleLink(id: number, queue: string | null): string {
  * triage bar's steps do, stopping at its ends. `s` shares the selected range else the sample, `g r` its run,
  * `g s` and `g i` the run's search and interventions.
  */
-function useSampleShortcuts(sample: SampleDetail, order: SampleSummary[], enabled: boolean) {
+function useSampleShortcuts(sample: SampleDetail, order: SampleSummary[], enabled: boolean): { sameLevel: (delta: 1 | -1) => Promise<void> } {
   const navigate = useNavigate();
   const [params] = useSearchParams();
   const toast = useToast();
@@ -158,40 +166,37 @@ function useSampleShortcuts(sample: SampleDetail, order: SampleSummary[], enable
         const bar = document.querySelector(".range-bar");
         (bar ?? document.querySelector(".sample-head"))?.querySelector<HTMLButtonElement>(".share-button")?.click();
       },
-      "go.run": () => navigate(run ? `/runs/${run}` : sample.project ? projectPath(sample.project) : "/"),
+      "go.run": () => navigate(run ? `/runs/${run}` : sample.project ? runsPath(sample.project) : "/"),
       ...runShortcuts(navigate, sample.project, run),
     },
     enabled,
   );
+  return { sameLevel };
 }
 
-/** "‹ 3 of 36 ›": where the sample sits in its run's grid, with the samples before and after it. */
-function Position({ sample, order }: { sample: SampleDetail; order: SampleSummary[] }) {
+/** The sample before and after this one in the run grid's order, as two icon links (`.sample-steps`); at an end a
+ * faint chevron in the link's place that is not a control. Left out in a health queue (its bar steps instead). */
+function Steps({ sample, order }: { sample: SampleDetail; order: SampleSummary[] }) {
   const at = order.findIndex((s) => s.id === sample.id);
   if (at < 0 || order.length < 2) return null;
   const step = (other: SampleSummary | undefined, label: string, back: boolean) => {
     const icon = <Icon name="chevron-right" className={back ? "icon-flip" : undefined} />;
     if (!other) {
-      // no step that way: a faint chevron in the button's place (not a grey disabled box, which would look
-      // heavier than the step that works), so "n of N" stays where it is
       return (
-        <span className="sample-step sample-step-none" aria-hidden="true" title={`No ${label.toLowerCase()} sample`}>
+        <span className="sample-step sample-step-none" aria-hidden="true">
           {icon}
         </span>
       );
     }
     return (
-      <ScopedLink to={`/samples/${other.id}`} className="btn btn-ghost btn-small btn-icon-only sample-step" aria-label={`${label} sample: ${sampleTitle(other)}`} title={`${label}: ${sampleTitle(other)}`}>
+      <ScopedLink to={`/samples/${other.id}`} className={`${buttonClass({ variant: "ghost", size: "sm", iconOnly: true })} sample-step`} aria-label={`${label} sample: ${sampleTitle(other)}`} title={`${label} sample: ${sampleTitle(other)}`}>
         {icon}
       </ScopedLink>
     );
   };
   return (
-    <nav className="sample-position" aria-label="Samples of this run, in grid order">
+    <nav className="sample-steps" aria-label="Samples of this run, in grid order">
       {step(order[at - 1], "Previous", true)}
-      <span className="sample-position-text num">
-        {at + 1} of {order.length}
-      </span>
       {step(order[at + 1], "Next", false)}
     </nav>
   );
@@ -264,36 +269,86 @@ function TriageBar({ sample, order }: { sample: SampleDetail; order: SampleSumma
   );
 }
 
+/** A branch's share dialog opened from ⋯ or the palette: the branch's `ShareButton`, held out of sight while its
+ * dialog is open (the dialog itself shows in the top layer), pressed once it has loaded; `onDone` when the
+ * dialog has closed. Focus goes back to what opened it, as the dialog does. */
+function BranchShare({ project, sample, branch, onDone }: { project: ProjectDetail; sample: SampleDetail; branch: string; onDone: () => void }) {
+  const holder = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    const root = holder.current;
+    if (!root) return;
+    let pressed = false;
+    let shown = false;
+    const check = () => {
+      const button = root.querySelector<HTMLButtonElement>(".share-button");
+      if (!pressed && button) {
+        pressed = true;
+        button.click();
+      }
+      const dialog = root.querySelector<HTMLDialogElement>("dialog");
+      if (dialog?.open) shown = true;
+      else if (shown) onDone();
+    };
+    const observer = new MutationObserver(check);
+    observer.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ["open"] });
+    check();
+    return () => observer.disconnect();
+  }, [onDone]);
+  return (
+    <span ref={holder} className="sample-branch-share">
+      <ShareButton project={project} targetType="branch" targetId={`${sample.id}:${branch}`} rangeOf={{ sampleId: sample.id, branch }} place={`${sampleTitle(sample)} · ${branch}`} label="Share branch" />
+    </span>
+  );
+}
+
+/** The ⋯ menu's and the palette's dialogs. */
+type Opened = "compare" | "reproduce" | "tag" | "branch-share" | null;
+
 function SampleHeader({ sample, run, order }: { sample: SampleDetail; run: RunDetail | null; order: SampleSummary[] }) {
   useEnterProject(sample.project);
   usePageFacts(sample.run_slug, sample.project);
   const share = useShare();
-  const me = useMe();
   const inScope = useInScope();
   const appHref = useAppHref();
-  const [params] = useSearchParams();
-  const [reproducing, setReproducing] = useState(false);
+  const navigate = useNavigate();
+  const [params, setParams] = useSearchParams();
+  const [opened, setOpened] = useState<Opened>(null);
+  const close = useCallback(() => setOpened(null), []);
   const toast = useToast();
-  useSampleShortcuts(sample, order, !share);
+  const { sameLevel } = useSampleShortcuts(sample, order, !share);
+  const extra = usePageOverflowActions();
+  // the project, for the Share buttons and whether this viewer may share (a shared page shares nothing)
+  const project = useAsync(() => (!share && sample.project ? api.project(sample.project).catch(() => null) : Promise.resolve(null)), [share, sample.project]);
+  const mayShare = project.data ? shareButtonMode(project.data.role, project.data.settings.sharing, false) !== null : false;
   // this viewer's recently viewed samples (this browser keeps them), for Compare with… and /compare; noted
   // again with the run's name once the run has loaded
   const runLabel = run?.name ?? null;
   useEffect(() => {
     if (!share) noteRecent(sample, undefined, undefined, runLabel);
   }, [sample, share, runLabel]);
-  const projectName = share ? share.info.project.name : (me?.projects.find((p) => p.slug === sample.project)?.name ?? sample.project);
+  // the run page's selected star: the sample last opened from it (this tab only)
+  useEffect(() => {
+    if (share || !sample.run_slug) return;
+    try {
+      window.sessionStorage.setItem(`cosmos:last-sample:${sample.run_slug}`, String(sample.id));
+    } catch {
+      // storage blocked: the run page selects no star
+    }
+  }, [share, sample.run_slug, sample.id]);
+
+  const queue = healthQueue(params.get("queue"));
   // a shared page reaches the run only through a run link: elsewhere its bare slug would mean nothing there
   const runName = run?.name || (share ? null : sample.run_slug);
   const runPath = sample.run_slug ? `/runs/${sample.run_slug}` : undefined;
+  const at = order.findIndex((s) => s.id === sample.id);
+  // the run, then where the sample sits in its grid; in a queue the triage bar holds the position
   const crumbs: Crumb[] = [
-    ...(projectName ? [{ label: projectName, to: !share && sample.project ? projectPath(sample.project) : undefined }] : []),
-    ...(!share && sample.project ? [{ label: "Runs", to: projectPath(sample.project) }] : []),
     ...(runName
       ? [
           {
             label: (
               <>
-                <span className="crumb-run">{runName}</span>
+                <span className="crumb-run">{breakable(runName)}</span>
                 {run?.pr ? <span className="crumb-pr num">#{run.pr}</span> : null}
               </>
             ),
@@ -301,93 +356,121 @@ function SampleHeader({ sample, run, order }: { sample: SampleDetail; run: RunDe
           },
         ]
       : []),
-    { label: `${sample.scenario} / ${sample.condition} / e${sample.epoch}` },
-  ];
-  const model = sample.facets?.model;
-  const frameworks = adapterBadges(sample.adapters)
-    .map((b) => b.label)
-    .join(", ");
-  const link = () => `${window.location.origin}${appHref(`/samples/${sample.id}${params.get("branch") ? `?branch=${encodeURIComponent(params.get("branch")!)}` : ""}`)}`;
-  const overflow: MenuEntry[] = [
-    // a shared page shows the run's recorded command nowhere (it is the members' own)
-    ...(!share
+    ...(!queue && at >= 0
       ? [
           {
-            label: "Reproduce…",
-            icon: "terminal" as const,
-            // closing the menu puts focus back on its button, which the dialog returns it to
-            onSelect: () => setReproducing(true),
+            label: (
+              <span className="sample-crumb-pos">
+                Sample <span className="num">{at + 1}</span> of <span className="num">{order.length}</span>
+              </span>
+            ),
           },
         ]
       : []),
-    {
-      label: "Copy link",
-      icon: "link",
-      onSelect: () => {
-        void copyText(link()).then((ok) => toast(ok ? "Link copied" : "Couldn't copy the link"));
-      },
-    },
   ];
-  const where = `${sample.scenario} / ${sample.condition} / epoch ${sample.epoch}`;
+  const branchParam = params.get("branch");
+  const link = () => `${window.location.origin}${appHref(`/samples/${sample.id}${branchParam ? `?branch=${encodeURIComponent(branchParam)}` : ""}`)}`;
+  const copyLink = () => {
+    void copyText(link()).then((ok) => toast(ok ? "Link copied" : "Couldn't copy the link"));
+  };
+  const where = sampleTitle(sample);
   // with one branch the sample's Share dialog also narrows a link to a range of its messages (no Share branch)
   const only = sample.branches.length === 1 ? sample.branches[0]!.key : null;
+  const branch = branchParam ?? defaultBranch(sample.branches) ?? null;
+  const shareBranch = mayShare && sample.branches.length > 1 && branch !== null;
+  const shareSample = () => document.querySelector(".sample-head")?.querySelector<HTMLButtonElement>(".share-button")?.click();
+  const audited = isAudited(sample);
+  const showEvents = params.get("events") !== "0";
+  const showReplayed = params.get("replayed") === "1";
+  const setParam = (key: string, value: string | null) =>
+    setParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        if (value === null) next.delete(key);
+        else next.set(key, value);
+        return next;
+      },
+      { replace: true },
+    );
+
+  // after the menu has closed and given focus back to ⋯, so the dialog returns focus there
+  const later = (which: Opened) => () => window.setTimeout(() => setOpened(which), 0);
+  const overflow: MenuEntry[] = [
+    { label: "Compare with…", icon: "columns", onSelect: later("compare") },
+    ...(shareBranch ? [{ label: "Share this branch…", icon: "share" as const, onSelect: later("branch-share") }] : []),
+    { label: "Reproduce…", icon: "terminal", onSelect: later("reproduce") },
+    { label: "Copy link", icon: "link", onSelect: copyLink },
+    ...(sample.project ? [{ label: "Add a tag…", icon: "plus" as const, onSelect: later("tag") }] : []),
+    ...(extra.length ? (["separator"] as MenuEntry[]) : []),
+    ...extra.map((a): MenuEntry => ({ label: a.label, icon: a.icon, kbd: a.kbd, disabled: a.disabled, onSelect: a.run, to: a.to, href: a.href })),
+  ];
+  usePaletteActions(
+    share
+      ? []
+      : [
+          { id: "sample.compare", label: "Compare this transcript with…", icon: "columns", run: () => setOpened("compare") },
+          ...(mayShare ? [{ id: "sample.share", label: "Share this sample", icon: "share" as const, kbd: "s", run: shareSample }] : []),
+          ...(shareBranch ? [{ id: "sample.share-branch", label: "Share this branch", icon: "share" as const, run: () => setOpened("branch-share") }] : []),
+          { id: "sample.reproduce", label: "Reproduce this sample", icon: "terminal", run: () => setOpened("reproduce") },
+          { id: "sample.copy-link", label: "Copy a link to this sample", icon: "link", run: copyLink },
+          ...(sample.project ? [{ id: "sample.tag", label: "Add a tag to this sample", icon: "plus" as const, run: () => setOpened("tag") }] : []),
+          ...(runPath ? [{ id: "sample.run", label: "Go to the run", kbd: "g r", run: () => navigate(runPath) }] : []),
+          { id: "sample.next", label: "Next sample with the same health", kbd: "e", run: () => void sameLevel(1) },
+          { id: "sample.prev", label: "Previous sample with the same health", kbd: "Shift+E", run: () => void sameLevel(-1) },
+          ...(audited
+            ? [
+                { id: "sample.events", label: showEvents ? "Hide auditor events" : "Show auditor events", run: () => setParam("events", showEvents ? "0" : null) },
+                { id: "sample.replayed", label: showReplayed ? "Hide replayed ops" : "Show replayed ops", run: () => setParam("replayed", showReplayed ? null : "1") },
+              ]
+            : []),
+          { id: "sample.keys", label: "Show keyboard shortcuts", icon: "question", kbd: "?", run: openShortcutHelp },
+        ],
+  );
   return (
     <>
       <TriageBar sample={sample} order={order} />
       <PageHeader
         className={share ? "sample-head sample-head-shared" : "sample-head"}
-        crumbs={crumbs}
+        crumbs={crumbs.length ? crumbs : undefined}
         title={
           <span className="sample-title">
             <span className="mono">{breakable(sample.scenario)}</span>
             <span className="sample-title-sep"> / </span>
             <span className="mono">{breakable(sample.condition)}</span>
             <span className="sample-title-sep"> / </span>
-            <span className="sample-title-epoch">epoch {sample.epoch}</span>
+            <span className="mono">epoch {sample.epoch}</span>
           </span>
         }
-        meta={[
-          <span key="task" title="The sample's task">
-            {sample.task}
-          </span>,
-          <span key="id" title="The sample's id in its log">
-            sample <span className="mono">{sample.sample_id}</span>
-          </span>,
-          model ? (
-            <span key="model" className="mono" title={model}>
-              {model.split("/").slice(-1)[0]}
+        badges={
+          sample.factor_values?.length ? (
+            <span className="sample-factors" aria-label="Factor values">
+              {sample.factor_values.map((f) => (
+                <MetaBadge key={f.key} kind="factor" title={`${f.label}: ${f.value}`}>
+                  {f.label} {f.value_label}
+                </MetaBadge>
+              ))}
             </span>
-          ) : null,
-          frameworks ? (
-            <span key="fw" title="What recorded this sample">
-              {frameworks}
-            </span>
-          ) : null,
-        ]}
+          ) : undefined
+        }
         actions={
           <>
             {/* in a health queue the triage bar is the one prev/next (its steps keep the queue) */}
-            {!healthQueue(params.get("queue")) ? <Position sample={sample} order={order} /> : null}
-            {/* a shared page reaches nothing to compare with, and has only its link to copy */}
-            {!share ? <CompareWith sample={sample} /> : null}
-            {!share && sample.project ? <ShareButton project={sample.project} targetType="sample" targetId={String(sample.id)} place={where} rangeOf={only ? { sampleId: sample.id, branch: only } : undefined} /> : null}
+            {!queue ? <Steps sample={sample} order={order} /> : null}
+            {!share && sample.project ? <ShareButton project={project.data ?? sample.project} targetType="sample" targetId={String(sample.id)} place={where} rangeOf={only ? { sampleId: sample.id, branch: only } : undefined} /> : null}
+            {/* a shared page has only its link to copy */}
             {share ? <CopyButton text={link} label="Copy link" className="sample-copy-link" /> : null}
           </>
         }
         overflow={!share ? <OverflowMenu items={overflow} label="More sample actions" /> : undefined}
+        aside={!share ? <PanelToggle /> : undefined}
       />
-      {sample.factor_values?.length ? (
-        <div className="sample-tags sample-factors" aria-label="Factor values">
-          {sample.factor_values.map((f) => (
-            <MetaBadge key={f.key} kind="factor" title={`${f.label}: ${f.value}`}>
-              {f.label} {f.value_label}
-            </MetaBadge>
-          ))}
-        </div>
-      ) : null}
-      {!share && sample.project ? <SampleOwnTags sample={sample} project={sample.project} /> : null}
       <OutcomeStrip sample={sample} />
-      {reproducing ? <ReproduceDialog sample={sample.id} onClose={() => setReproducing(false)} /> : null}
+      {!share && sample.project ? <SampleOwnTags sample={sample} project={sample.project} /> : null}
+      {/* a shared page compares, reproduces and tags nothing */}
+      {!share ? <CompareWithDialog sample={sample} open={opened === "compare"} onClose={close} /> : null}
+      {opened === "reproduce" ? <ReproduceDialog sample={sample.id} onClose={close} /> : null}
+      {!share && sample.project ? <AddTagDialog project={sample.project} targetType="sample" targetId={String(sample.id)} label="this sample" open={opened === "tag"} onClose={close} /> : null}
+      {opened === "branch-share" && project.data && branch ? <BranchShare project={project.data} sample={sample} branch={branch} onDone={close} /> : null}
     </>
   );
 }
@@ -413,14 +496,50 @@ function SampleTabs({ tab, sample, oneBranch }: { tab: Tab; sample: SampleDetail
   return <Tabs items={items} value={tab} onChange={select} label="Sample views" panelId={PANELS} className="sample-tabs" />;
 }
 
-/** The sample's own tags under its header, with "Tag" to add one. */
+/** The sample's own tags under its outcome line, only when it carries some; adding one is ⋯ › Add a tag…. */
 function SampleOwnTags({ sample, project }: { sample: SampleDetail; project: string }) {
   const tags = useTags({ target_type: "sample", target_id: String(sample.id) });
   const vocabulary = useProjectTags(project);
+  if (!tags.data?.length) return null;
   return (
-    <div className="sample-tags">
-      <TargetTags project={project} targetType="sample" targetId={String(sample.id)} tags={tags.data ?? []} vocabulary={vocabulary.data} label="this sample" />
+    <div className="sample-tags sample-own-tags">
+      <TargetTags project={project} targetType="sample" targetId={String(sample.id)} tags={tags.data} vocabulary={vocabulary.data} label="this sample" add={false} />
     </div>
+  );
+}
+
+/** The side panel on the Branches, Diff, Exposure and Timeline tabs: the sample as the context and the target,
+ * and its sample-level Details (the Transcript tab registers its own, with the branch being read). */
+function SamplePanel({ sample, tab }: { sample: SampleDetail; tab: Tab }) {
+  const phone = usePhone();
+  const id = String(sample.id);
+  const details = useMemo(
+    () => sampleDetails({ sample, seat: seatOf(sample), legendSource: [], tab, onLeave: phone ? closePanel : undefined }),
+    [sample, tab, phone],
+  );
+  usePanel({
+    kind: "sample",
+    scope: { sample: sample.id },
+    context: { type: "sample", id, url: `/samples/${id}`, label: sampleTitle(sample) },
+    targets: [{ target_type: "sample", target_id: id, label: "this sample" }],
+    details,
+  });
+  return null;
+}
+
+/** Still shapes of the header band, the sample bar and the first messages while the sample loads; the header's
+ * alone (not a load) above an error. */
+function SampleSkeleton({ rows = true }: { rows?: boolean }) {
+  return (
+    <>
+      <div className="sample-head-skeleton" aria-hidden="true">
+        <div className="skeleton sample-skeleton-crumb" />
+        <div className="skeleton sample-skeleton-title" />
+        <div className="skeleton sample-skeleton-outcome" />
+      </div>
+      <div className="sample-bar sample-bar-skeleton" aria-hidden="true" />
+      {rows ? <Skeleton variant="transcript" rows={6} label="Loading the sample" /> : null}
+    </>
   );
 }
 
@@ -441,8 +560,10 @@ export function SamplePage() {
   const runTitle = run?.name || (share || !data?.run_slug ? null : `Run ${data.run_slug}`);
   const notFound = sample.error instanceof ApiError && sample.error.status === 404;
   useDocumentTitle(notFound ? "Sample not found" : data ? sampleTitle(data) : `Sample ${id}`, data ? [projectName, runTitle] : []);
+  const arrive = useArrival(data !== undefined, id);
 
-  // The side rail's tab, asked for by the outcome strip: the Transcript tab shows it (on phones, in its sheet).
+  // The share rail's tab, asked for by the outcome line where the page has no side panel: the Transcript tab
+  // shows it (on phones, in its sheet).
   const [request, setRequest] = useState<RailRequest | null>(null);
   const show = useCallback(
     (tab: RailTab, target?: string) => {
@@ -459,22 +580,36 @@ export function SamplePage() {
   const done = useCallback((seq: number) => setRequest((r) => (r?.seq === seq ? null : r)), []);
   const rail = useMemo<Rail>(() => ({ request, show, done }), [request, show, done]);
 
+  // the sample bar: its height for what sits under it (--toolbar-h on the page), its slot for the Transcript
+  // tab's view controls
+  const pageRef = useRef<HTMLDivElement>(null);
+  const barRef = useRef<HTMLDivElement>(null);
+  const [slot, setSlot] = useState<HTMLElement | null>(null);
+  const tabs = data ? tabsOf(data, oneBranch) : [];
+  const tab = tabs.some((t) => t.id === requested) ? requested : "transcript";
+  useStickyTop(pageRef, barRef, [data !== undefined, tab]);
+
   // as for a run: the calm not-found page (other failures keep the error box with its retry)
   if (notFound) {
     return (
       <div className="page page-reading">
-        <ItemNotFound title="Sample not found." />
+        <ItemNotFound title="Sample not found" />
       </div>
     );
   }
   return (
-    <div className="page sample-page">
-      <Async state={sample} rows={8}>
-        {(data) => {
-          const tabs = tabsOf(data, oneBranch);
-          const tab = tabs.some((t) => t.id === requested) ? requested : "transcript";
-          return (
-            <RailContext.Provider value={rail}>
+    <div className="page sample-page" ref={pageRef}>
+      {sample.error ? (
+        <>
+          <SampleSkeleton rows={false} />
+          <ErrorBox error={sample.error} onRetry={sample.reload} />
+        </>
+      ) : !data ? (
+        <SampleSkeleton />
+      ) : (
+        <div className={cx("sample-body", arrive)}>
+          <RailContext.Provider value={rail}>
+            <SampleBarSlot.Provider value={slot}>
               <SampleHeader sample={data} run={run} order={order} />
               {data.error ? (
                 <Callout tone="danger" role="alert" title="This sample raised an error" className="error-box sample-error-box">
@@ -483,8 +618,17 @@ export function SamplePage() {
                   </p>
                 </Callout>
               ) : null}
-              <SampleTabs tab={tab} sample={data} oneBranch={oneBranch} />
-              <div {...(tabs.length > 1 ? { role: "tabpanel", "aria-labelledby": tabId(PANELS, tab) } : {})} id={`${PANELS}-${tab}`} className={`tab-panel${tabs.length > 1 ? "" : " tab-panel-only"}`}>
+              <div className="sample-bar" ref={barRef}>
+                <SampleTabs tab={tab} sample={data} oneBranch={oneBranch} />
+                <div className="sample-bar-slot" ref={setSlot} />
+              </div>
+              {!share && tab !== "transcript" ? <SamplePanel sample={data} tab={tab} /> : null}
+              <div
+                {...(tabs.length > 1 ? { role: "tabpanel", "aria-labelledby": tabId(PANELS, tab) } : {})}
+                id={`${PANELS}-${tab}`}
+                className={`tab-panel${tabs.length > 1 ? "" : " tab-panel-only"}`}
+                data-reading={tab === "transcript" || tab === "diff" ? "" : undefined}
+              >
                 {tab === "transcript" ? <TranscriptTab sample={data} /> : null}
                 {tab === "branches" ? (
                   <Suspense fallback={<Loading rows={6} />}>
@@ -495,10 +639,10 @@ export function SamplePage() {
                 {tab === "exposure" ? <ExposureTab sample={data} /> : null}
                 {tab === "timeline" ? <TimelineTab sample={data} /> : null}
               </div>
-            </RailContext.Provider>
-          );
-        }}
-      </Async>
+            </SampleBarSlot.Provider>
+          </RailContext.Provider>
+        </div>
+      )}
     </div>
   );
 }

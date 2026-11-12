@@ -858,6 +858,16 @@ function Kit() {
           />
         </div>
       </Section>
+
+      <Section title="Study (spec 17)" note="the veil's lock icon">
+        <ul className="devkit-icons">
+          <li>
+            <Icon name="lock" />
+            <Icon name="lock" size={14} />
+            <span className="small muted">lock</span>
+          </li>
+        </ul>
+      </Section>
     </div>
   );
 }
