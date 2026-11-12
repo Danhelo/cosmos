@@ -217,6 +217,15 @@ v2 turns cosmos from one team's server into something any lab can install and ru
   the verification of a signed request that the server and, later, the machine use; the shared test vectors
   are in `tests/fixtures/signing/`. Passkeys never sign anyone in. The trust file, `cosmos keys`, the pages
   and the signing of requests come later.
+- **Trusted keys on the machine** ([spec 26](docs/specs/26-signed-requests.md), package 26-B;
+  [docs/steering-keys.md](docs/steering-keys.md)): `cosmos keys trust [LOGIN] [FINGERPRINT]` trusts a project
+  member's passkey on this machine, for this server, after comparing the fingerprint it computes itself from
+  the public key (with the whole fingerprint given, or by asking per key on a terminal; there is no `--yes`);
+  `cosmos keys list` and `cosmos keys untrust LOGIN [FINGERPRINT]`; `cosmos doctor` reports the trust file and
+  its keys. The trust file (`~/.config/cosmos/trusted_keys.json`, or `COSMOS_TRUST_FILE`) is read strictly: a
+  loose mode, another owner, a symbolic link or anything cosmos did not write means no key is trusted. These
+  commands work in the plain install; `cosmos.trust.Verifier`, which the live-run plugin and the runner will
+  check signed requests with, needs the `inspect` or `runner` extra.
 
 ### Changed
 

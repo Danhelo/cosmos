@@ -31,6 +31,7 @@ src/cosmos/
   signing.py              # signed requests: canonical bytes, fingerprints, verification (stdlib at import; spec 26)
   webauthn.py             # PURE: a passkey registration response read and checked (strict CBOR, COSE; spec 26)
   passkeys.py             # passkeys on the server: origin and RP id, challenges, the courtesy check (spec 26)
+  trust.py                # the machine's trust file and the Verifier of signed requests (stdlib at import; spec 26)
   jobs.py                 # Postgres job queue (enqueue, claim with FOR UPDATE SKIP LOCKED, finish/fail)
   worker.py               # `cosmos worker` loop: claim job -> parse+load -> mark run ready/failed
   rescan.py               # `cosmos rescan`: stored runs scanned again with the current secret patterns (v2)
@@ -4268,7 +4269,7 @@ sample, a batch and the end, and checks the key's refusals. The web mock exports
 ## v2: Passkeys and signed requests
 
 [Spec 26](specs/26-signed-requests.md), work package 26-A: passkeys on the server and the module every signed
-request is checked with. The trust file and `cosmos keys` (26-B), the pages (26-C) and the wiring into
+request is checked with; 26-B: the trust file, `cosmos keys` and the machine's Verifier (below). The pages (26-C) and the wiring into
 requests and launches (26-D) come later. A passkey here signs requests; it is never a way to sign in.
 
 ### The signing module (`cosmos.signing`)
@@ -4383,6 +4384,69 @@ check, nothing sensitive in responses or logs, the CBOR reader, the origin and R
 R17's server half. `smoke_stack.py` enrols a key with the fake, lists it, reads the members' list with a
 session, a token and a run key, declares it trusted, removes it, and checks the refusals of each caller type.
 The web mock answers the six endpoints.
+
+### Trust on the machine (26-B: `cosmos.trust`, `cosmos keys`)
+
+Client side, standard library at import (the plain CLI install has it). A user page, `docs/steering-keys.md`,
+explains it in plain words.
+
+- **The trust file**: `COSMOS_TRUST_FILE`, else `trusted_keys.json` in the directory of the CLI's `config.json`
+  (the directory `COSMOS_CONFIG` names, else `$XDG_CONFIG_HOME/cosmos`, else `~/.config/cosmos`: by default
+  `~/.config/cosmos/trusted_keys.json`). `{"schema": "cosmos.trust/1", "servers": {"<origin>": {"<login>":
+  [{"fingerprint", "public_key", "alg", "name", "trusted_at", "note"?}]}}}`: the origin is the server URL's
+  lower-case scheme and host, with the port only when it is not the default (`trust.origin_of`); the login is
+  lower case; `public_key` is SPKI DER in base64url and exactly a P-256 key (91 bytes, the fixed head, a point
+  on the curve; also loaded with `cryptography` when installed); `alg` -7; `name` at most 100 characters;
+  `trusted_at` `YYYY-MM-DDTHH:MM:SSZ`; `note` optional, at most 500. At most 10 keys a login.
+- **Reading fails closed** (`trust.load`, never raising): no file means nothing is trusted. A symbolic link, a
+  file that is not regular, one owned by another user or with any group or other permission bit (POSIX), over
+  1 MB, not JSON, a key twice in an object, another `schema`, a top-level key other than `schema` and
+  `servers`, an origin not in `origin_of`'s form, a login not lower case, a missing, unknown or mistyped entry
+  field, a key that is not P-256, the same key twice, or a stored fingerprint that is not the one computed
+  from the key, each make the whole file unused: nothing is trusted and one line says why (`<path> is not
+  used, so no key is trusted: <why>`). `cosmos keys` refuses to change such a file; the person fixes or
+  removes it.
+- **Writing**: under an exclusive lock on `trusted_keys.json.lock` beside it (`fcntl`; an exclusively created
+  lock file where there is none), the file is read again, changed, and replaced atomically: a temporary file
+  in the same directory created with mode 0600, fsync, rename, fsync of the directory (created 0700).
+- `cosmos keys trust [LOGIN] [FINGERPRINT] [--note TEXT] [--url] [--token] [--project]`: LOGIN defaults to
+  the token's own (`GET /api/whoami`); the project is `--project`, `COSMOS_PROJECT` or the config's, else the
+  token's, else the only one the caller is a member of. It reads `GET /api/users/{login}/passkeys?project=`,
+  ignores each item's `fingerprint`, and computes the fingerprint from `public_key` (an item that is not a
+  P-256 key is left out with one warning line). With FINGERPRINT (any case, dashes and spaces optional, I and
+  L as 1, O as 0) it trusts the one key whose computed fingerprint is that, or exits 1 with "nothing was
+  trusted" and the computed fingerprints; a prefix or the short form is refused before the server is asked
+  ("the whole fingerprint is needed"). Without FINGERPRINT it lists the keys and, on a terminal only, asks
+  `Trust <fingerprint> (<name>) for <login>? [y/N]` for each key not trusted yet; without a terminal it exits
+  1 naming the command with a fingerprint. There is no `--yes`. Names from the server are printed with control
+  and format characters removed. It prints `trusted …` or `already trusted …`, then that the change applies
+  to runs and runners started from now on.
+- `cosmos keys list`: the file's path, then per origin and login each key's fingerprint, name, `trusted_at`
+  and note. `cosmos keys untrust LOGIN [FINGERPRINT] [--url]`: removes that key (a whole fingerprint) or all of
+  LOGIN's keys for the configured server; exits 1 when nothing matched. Both exit 1 on a refused file.
+- `cosmos doctor` adds `trust` (the path and the number of keys, `no <path>` when missing, or `fail` with the
+  reason when refused) and one `keys` line per server (`<origin>: <login> <fingerprints>; …`). No key
+  material, no token.
+- **`trust.Verifier(origin, target, *, owner, stewards=(), max_lifetime, nonce=None, max_seen=10000)`**, for
+  the plugin (spec 22) and the runner (spec 23): `origin` is the machine's `COSMOS_URL`. It reads the trust file
+  once, when it is made: a key trusted later applies from the next run or runner process, one untrusted later
+  still applies until this one ends. `nonce` is 16 random bytes in base64url when not given. `declared()` is
+  `{login: [fingerprints]}` of the owner and the stewards with a trusted key on this origin; stewards without
+  one are left out with one warning line. A refused trust file, a missing `cryptography` (`checking signed
+  requests needs the cryptography package: install cosmos-evals[inspect] …`) or an owner without a trusted key
+  (the line names `cosmos keys trust`) set `off` (`signed requests are off: …`), make `declared()` empty and
+  refuse every request with `key not trusted`. `check(request) -> None | reason` never raises: it calls
+  `signing.verify_request` with its own origin, target and nonce and this origin's keys only (every login
+  trusted there verifies, so a person the run does not name is `not allowed`), allows the owner and kept
+  stewards (any case), and remembers each accepted id until it expires. A valid request it has no room to
+  remember (`max_seen` ids held) is refused with `too many requests`. It is only given kinds that must be
+  signed; a request without a signature is `malformed`.
+- Tests: `tests/test_trust.py` (the vectors through the Verifier, every refusal with fresh signatures, the file
+  read once, owner and steward without a key, the cap, other origins, fuzzing; the file's refusals, modes,
+  links, owners, locking across processes) and `tests/test_keys_cli.py` (against the real app with keys
+  enrolled through the fake authenticator; a lying server; per-server separation; mode and atomic replace;
+  doctor). `tests/test_distribution.py` runs `cosmos keys` with `cryptography` and the server blocked, and
+  checks the Verifier says it needs `cryptography`.
 
 ### Deploy
 

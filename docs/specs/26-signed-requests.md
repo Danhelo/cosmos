@@ -178,6 +178,32 @@ nothing for another.
 - `cosmos keys list`, `cosmos keys untrust LOGIN [FINGERPRINT]`.
 - `cosmos doctor` reports the trust file's keys per server.
 
+### 4.2.1 As 26-B built it
+
+What this spec left open, decided when the client was built (`cosmos.trust`, `docs/SPEC.md` "Trust on the
+machine", the user page `docs/steering-keys.md`):
+
+- **Where the file is**: `COSMOS_TRUST_FILE`, else `trusted_keys.json` in the CLI's own config directory, the
+  one `config.json` is in (the directory `COSMOS_CONFIG` names, else `$XDG_CONFIG_HOME/cosmos`, else
+  `~/.config/cosmos`). With none of those set it is the path of §4.1.
+- **What fails closed**: a symbolic link, a file that is not regular, another owner, any group or other
+  permission bit, a parse error, another schema, an unknown or mistyped field, a login not in lower case, an
+  origin not in canonical form, more than 10 keys a login, a key that is not exactly a P-256 SPKI, or a stored
+  fingerprint that differs from the key's: the whole file is unused (not only the entry), nothing is trusted,
+  and one line says why. A tampered entry means the file was edited by something other than cosmos, so no
+  part of it is believed. `cosmos keys` never writes over such a file.
+- **Which project** `cosmos keys trust` asks: the upload's rule (`--project`, `COSMOS_PROJECT`, the config's),
+  else the token's, else the only project the caller is in.
+- **Logins** are compared in lower case, as GitHub does.
+- **Question 2 of §11** is taken as proposed: `cosmos keys trust --note TEXT` keeps an optional free-text note
+  with the key, shown by `cosmos keys list`.
+- **The Verifier** (`trust.Verifier`) is what 22-B and 23-B check requests with. It reads the file once; every
+  key trusted for this origin verifies, but only the owner and the kept stewards are allowed, so a person with
+  a trusted key whom the run does not name gets `not allowed` rather than `key not trusted`. It remembers at
+  most 10,000 accepted ids (each until it expires); a valid request beyond that is refused with one more
+  reason, `too many requests`, rather than accepted without being remembered. When it is off (refused file,
+  no `cryptography`, no owner key) every request gets `key not trusted`.
+
 ### 4.3 What a run or a runner declares
 
 At start the plugin (spec 22) and the runner (spec 23) read the trust file and declare
@@ -313,6 +339,6 @@ steering setting and step 5 of the walkthrough carry the fixed line of spec 20.
 1. A short-lived signing session (one touch, then notes for ten minutes without one)? Proposed: no. Notes
    are rare, and it would let altered page code sign silently for those minutes.
 2. Should `cosmos keys trust` for a steward also record who the owner checked the fingerprint with and
-   how? Proposed: a free-text note field in the trust file, optional.
+   how? Proposed: a free-text note field in the trust file, optional. Built so by 26-B (`--note`, §4.2.1).
 3. Hardware-bound keys only for runner owners (`backup_eligible` false)? Proposed: no; show the kind and
    let the owner decide what to trust.
