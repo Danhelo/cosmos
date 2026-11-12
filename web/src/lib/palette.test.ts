@@ -44,7 +44,7 @@ const BUILTINS: PaletteRow[] = [
   { id: "panel", label: "Open the side panel" },
   { id: "feedback", label: "Send feedback" },
   { id: "copy-link", label: "Copy the link to this page" },
-  { id: "sign-out", label: "Sign out" },
+  { id: "sign-out", label: "Sign out", kind: "action" },
 ];
 const PAGE: PaletteAction[] = [{ id: "compare", label: "Compare with another run", run: () => undefined }];
 const APP: PaletteAction[] = [{ id: "launch", label: "Launch an audit", run: () => undefined }];
@@ -126,6 +126,8 @@ describe("paletteGroups", () => {
     ]);
     const [ask] = paletteGroups(input(""));
     expect(ask!.rows[0]!.label).toBe("Ask Vera about this project");
+    const doRows = paletteGroups(input("")).find((g) => g.id === "do")!.rows;
+    expect(doRows.map((r) => r.kind)).toEqual(doRows.map(() => undefined));
   });
   it("leaves out an empty group and the Ask row where there is none", () => {
     expect(shape(paletteGroups(input("", { ask: null, recent: [], pageActions: [], appActions: [] }))).map(([label]) => label)).toEqual(["Go to", "Do"]);
@@ -138,6 +140,7 @@ describe("paletteGroups", () => {
     ]);
     expect(paletteGroups(input("comp"))[1]!.rows.map((r) => r.id)).toEqual(["page:compare"]);
     expect(groups.find((g) => g.label === "Do")).toBeUndefined();
+    expect(paletteGroups(input("sign"))[1]!.rows[0]).toMatchObject({ id: "sign-out", kind: "action" });
     expect(groups.find((g) => g.label === "Recent")).toBeUndefined();
   });
   it("matches a project by its slug and keeps equal scores in their order", () => {
@@ -279,6 +282,6 @@ describe("serverRows", () => {
 describe("chord", () => {
   it("writes ⌘ on Apple platforms and Ctrl elsewhere", () => {
     expect(chord("K", true)).toBe("⌘K");
-    expect(chord("J", false)).toBe("Ctrl J");
+    expect(chord("J", false)).toBe("Ctrl+J");
   });
 });

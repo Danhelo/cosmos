@@ -2,7 +2,7 @@ import { createContext, Fragment, useContext, useEffect, useMemo, useRef, useSta
 import { useNavigate } from "react-router-dom";
 import { useCurrentProject } from "../hooks";
 import { createKeyReader, isTyping, SHARED_ACTIONS, SHORTCUTS, type Action, type FocusTarget, type ShortcutGroup } from "../lib/keys";
-import { isApple, openPalette } from "../lib/palette";
+import { chord, openPalette } from "../lib/palette";
 import { projectPath, runsPath } from "../lib/projects";
 import { Dialog } from "./ui";
 
@@ -188,7 +188,7 @@ function Keys({ keys, join = "/" }: { keys: string[]; join?: "/" | "–" }) {
 
 /** A key as this platform writes it: ⌘ on Apple platforms, Ctrl elsewhere. */
 function platformKey(key: string): string {
-  return key.startsWith("⌘") && key.length > 1 && !isApple ? `Ctrl+${key.slice(1)}` : key;
+  return key.startsWith("⌘") && key.length > 1 ? chord(key.slice(1)) : key;
 }
 
 /** The `?` overlay: every shortcut, grouped, and where to send feedback (members' pages: the account menu). */

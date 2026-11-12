@@ -36,7 +36,7 @@ import { copyFailed, copyText } from "./CopyButton";
 import { useOpenFeedback } from "./Feedback";
 import { openShortcutHelp } from "./Shortcuts";
 import { ProjectAvatar } from "./Projects";
-import { Avatar, cx, Icon, Kbd, useToast } from "./ui";
+import { Avatar, Icon, Kbd, useToast } from "./ui";
 
 /** The find call waits this long after typing stops (2+ characters); the messages count longer (3+). */
 const FIND_MS = 120;
@@ -85,16 +85,17 @@ export function useGlobalChords(review = false): void {
   }, [review]);
 }
 
-/** Holds the palette for the app and review layouts (`review`: the palette's review state) and reads the chords. */
+/** Holds the palette for the app and review layouts (`review`: the palette's review state). */
 export function PaletteProvider({ children, review = false }: { children: ReactNode; review?: boolean }) {
   useEffect(mountPalette, []);
-  useGlobalChords(review);
   return <ReviewContext.Provider value={review}>{children}</ReviewContext.Provider>;
 }
 
-/** The palette: mounted once in the frame, its dialog drawn while open. */
+/** The palette: mounted once in the frame, its dialog drawn while open. It reads the chords here, inside the
+ * frame's PanelProvider, so ⌘J sees the page's panel. */
 export function Palette() {
   const review = useContext(ReviewContext);
+  useGlobalChords(review);
   const me = useMe();
   const { pathname } = useLocation();
   const { slug: current } = useCurrentProject();
@@ -174,7 +175,7 @@ function PaletteDialog({ review, project, askProject, shell, initial }: DialogPr
     }, FIND_MS);
     const count = q.length < 3 ? 0 : window.setTimeout(() => {
       api.search({ project, q, limit: 1 }).then(
-        (result) => live && setMessages({ q, total: result.total ?? result.items.length }),
+        (result) => live && typeof result.total === "number" && setMessages({ q, total: result.total }),
         () => undefined,
       );
     }, COUNT_MS);
@@ -201,9 +202,7 @@ function PaletteDialog({ review, project, askProject, shell, initial }: DialogPr
   }, [review, project, shell]);
 
   const goto: PaletteRow[] = [
-    ...(project
-      ? places(project, shell?.counts).map<PaletteRow>((p) => ({ id: `place:${p.id}`, label: p.label, icon: p.icon, kind: "place", to: p.to }))
-      : [{ id: "place:projects", label: "Projects", icon: "columns", kind: "place", to: "/" } satisfies PaletteRow]),
+    ...(project ? places(project).map<PaletteRow>((p) => ({ id: `place:${p.id}`, label: p.label, icon: p.icon, kind: "place", to: p.to })) : []),
     { id: "inbox", label: "Inbox", icon: "bell", kind: "place", to: "/inbox" },
     { id: "settings", label: "Settings", icon: "user", kind: "place", to: "/settings/notifications" },
     { id: "my-feedback", label: "My feedback", icon: "clock", kind: "place", to: "/settings/feedback" },
@@ -213,27 +212,28 @@ function PaletteDialog({ review, project, askProject, shell, initial }: DialogPr
 
   const builtins: PaletteRow[] = [
     effect === "dark"
-      ? { id: "theme-light", label: "Switch to the light theme", icon: "sun", run: () => switchTheme("light") }
-      : { id: "theme-dark", label: "Switch to the dark theme", icon: "moon", run: () => switchTheme("dark") },
-    ...(theme !== "system" ? [{ id: "theme-system", label: "Follow the system theme", icon: "monitor", run: () => switchTheme("system") } satisfies PaletteRow] : []),
+      ? { id: "theme-light", label: "Switch to the light theme", icon: "sun", kind: "action", run: () => switchTheme("light") }
+      : { id: "theme-dark", label: "Switch to the dark theme", icon: "moon", kind: "action", run: () => switchTheme("dark") },
+    ...(theme !== "system" ? [{ id: "theme-system", label: "Follow the system theme", icon: "monitor", kind: "action", run: () => switchTheme("system") } satisfies PaletteRow] : []),
     ...(hasPanel
       ? [
           panel.open
-            ? ({ id: "panel", label: "Close the side panel", icon: "panel-right", kbd: chord("J"), run: () => closePanel() } satisfies PaletteRow)
-            : ({ id: "panel", label: "Open the side panel", icon: "panel-right", kbd: chord("J"), run: () => openPanel(panelTab(panel.available)) } satisfies PaletteRow),
+            ? ({ id: "panel", label: "Close the side panel", icon: "panel-right", kind: "action", kbd: chord("J"), run: () => closePanel() } satisfies PaletteRow)
+            : ({ id: "panel", label: "Open the side panel", icon: "panel-right", kind: "action", kbd: chord("J"), run: () => openPanel(panelTab(panel.available)) } satisfies PaletteRow),
         ]
       : []),
-    { id: "feedback", label: "Send feedback", icon: "comment", run: openFeedback },
+    { id: "feedback", label: "Send feedback", icon: "comment", kind: "action", run: openFeedback },
     {
       id: "copy-link",
       label: "Copy the link to this page",
       icon: "link",
+      kind: "action",
       run: () => {
         const href = window.location.href;
         void copyText(href).then((ok) => toast(ok ? "Copied" : copyFailed(href)));
       },
     },
-    { id: "sign-out", label: "Sign out", icon: "log-out", run: () => void signOut() },
+    { id: "sign-out", label: "Sign out", icon: "log-out", kind: "action", run: () => void signOut() },
   ];
 
   const ask = paletteAsk({ project: askProject, agents: shell?.agents, review, held: panel.held, subject: context?.label ?? "this project" });
@@ -403,7 +403,7 @@ function PaletteGroupRows({ label, rows, selected, onSelect, onChoose }: { label
               <span className="palette-label">{row.label}</span>
               {row.secondary ? <span className="palette-secondary">{row.secondary}</span> : null}
             </span>
-            <span className={cx("palette-kind", !row.kbd && "palette-kind-word")}>{row.id === selected ? <Kbd>↵</Kbd> : row.kbd ? <Kbd>{row.kbd}</Kbd> : row.kind}</span>
+            <span className="palette-kind">{row.id === selected ? <Kbd>↵</Kbd> : row.kbd ? <Kbd>{row.kbd}</Kbd> : row.kind}</span>
           </li>
         ),
       )}

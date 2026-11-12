@@ -206,9 +206,9 @@ function platform(): string {
 /** Apple platforms show ⌘ for the palette's and the panel's chords; the rest Ctrl. */
 export const isApple: boolean = /mac|iphone|ipad|ipod/i.test(platform());
 
-/** A chord as this platform writes it: "⌘K", or "Ctrl K". */
+/** A chord as this platform writes it: "⌘K", or "Ctrl+K" (as the `?` overlay writes it). */
 export function chord(key: string, apple = isApple): string {
-  return apple ? `⌘${key}` : `Ctrl ${key}`;
+  return apple ? `⌘${key}` : `Ctrl+${key}`;
 }
 
 /** An action's `href` may lead to http(s) or inside the app only. */
@@ -329,7 +329,8 @@ export function paletteGroups(input: PaletteInput): PaletteGroup[] {
   if (!text) {
     if (!review) add("recent", input.recent ?? []);
     add("goto", goto);
-    add("do", [...actions, ...builtins]);
+    // the group's name says what its rows are: no kind word on them, only their keys
+    add("do", [...actions, ...builtins].map((row) => ({ ...row, kind: undefined })));
     return groups;
   }
   // one Go to group: local matches by score (ties keep their order), then the server's rows as they arrive
