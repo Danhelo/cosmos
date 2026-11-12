@@ -2317,7 +2317,7 @@ def list_tags(
                         "description": item["description"],
                         "tagged": item["tagged"],
                         "highlights": item["count"],
-                        "url": f"{ctx.settings.project_url(the_project.slug)}?{urlencode({'tag': item['tag']})}",
+                        "url": f"{ctx.settings.project_url(the_project.slug)}/runs?{urlencode({'tag': item['tag']})}",
                     }
                 )
         return {"items": vocabulary, "total": len(vocabulary)}

@@ -38,6 +38,7 @@ ROUTERS = (
     "uploads",
     "admin",
     "projects",
+    "home",
     "runs",
     "results",
     "studies",

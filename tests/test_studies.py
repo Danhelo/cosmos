@@ -9,11 +9,13 @@ from __future__ import annotations
 
 import json
 import shutil
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
+from test_home import add_audit, add_study, answer, user_of
 
 from cosmos import jobs
 from cosmos.ingest.parse import parse_run_dir
@@ -400,3 +402,24 @@ def test_the_study_page_answers_when_the_audit_files_hold_odd_values(
     assert timeline[0]["seq"] is None and [v["id"] for v in timeline[0]["variants"]] == ["C0", None]
     assert all(e["spend"] is None for e in timeline)
     assert {v["epochs_done"] for e in timeline for v in e["variants"]} <= {0, 2}
+
+
+def test_the_list_carries_the_audit_and_the_callers_answers(viewer_client, db, make_user):
+    """Spec 14 §4.2: `audit_status`, `ended_at`, `ready_at` (as Home's study card) and `claims_answered`."""
+    waiting = add_study(db, "waiting")
+    study = add_study(db, "done", at=waiting.created_at + timedelta(days=1))
+    add_audit(db, study, claims=3, manifest={"finished_at": "2026-11-01T12:30:00Z"})
+    answer(db, make_user("tess", role="viewer"), study, 1, 2, 3)
+    answer(db, user_of(db, "vera"), study, 2)
+    done, wait = viewer_client.get("/api/projects/default/studies").json()["items"]
+    assert done["slug"] == study.slug and done["audit_status"] == "ready"
+    assert done["ended_at"].startswith("2026-11-01T12:30:00") and done["ready_at"].startswith(
+        "2026-11-01T10:00"
+    )
+    assert done["claims_answered"] == 1
+    assert (wait["audit_status"], wait["ended_at"], wait["ready_at"], wait["claims_answered"]) == (
+        None,
+        None,
+        None,
+        0,
+    )

@@ -1039,6 +1039,8 @@ def test_llms_txt_needs_no_login(client: TestClient):
     assert response.status_code == 200 and response.headers["content-type"].startswith("text/plain")
     assert "http://testserver/mcp" in response.text and "untrusted" in response.text
     assert "/settings/agents/connect" in response.text
+    assert "- A project's runs: http://testserver/p/<project slug>/runs\n" in response.text
+    assert "- A project's studies: http://testserver/p/<project slug>/studies\n" in response.text
     listed = response.text.split("- Tools: ", 1)[1].split(".\n", 1)[0]
     assert listed.replace("\n ", "").split(", ") == [
         name for name, t in registry.TOOLS.items() if t.scope != registry.AGENT
