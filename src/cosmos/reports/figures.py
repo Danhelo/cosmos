@@ -8,7 +8,8 @@ Wilson interval (`stats.wilson`). `differs` lists every target and side whose `{
 cosmos cannot count the comparison the twin is not drawable, with a reason classified from the entry's basis,
 never from `measure_of`'s words: `rounds`, `counts` (the counts scorer), `scorer` (another scorer with no k of
 n), `no_runs` (no ready experiment run has a variant) or `adoption` (a probe with no adopting answer for a
-target). An image not in `figures.json` has no twin.
+target). An image not in `figures.json` has no twin. Every name a twin sends (variants, targets, the measure,
+a reason's scorer) is cut to `refs.MAX_NAME`: `figures.json` is uploaded.
 """
 
 from __future__ import annotations
@@ -19,6 +20,7 @@ from typing import Any
 
 from cosmos import stats
 from cosmos.claims import Basis
+from cosmos.reports.refs import name
 
 SIDES = ("a", "b")
 MAX_TARGETS = 50
@@ -71,15 +73,15 @@ def reason(entry: Mapping[str, Any], facts: TwinFacts, targets: list[str]) -> di
     if scorer == "counts":
         return {"code": "counts"}
     if scorer != "probe" and not (scorer == "outcome" and isinstance(field, str) and field):
-        return {"code": "scorer", "scorer": str(scorer) if scorer is not None else None}
+        return {"code": "scorer", "scorer": name(str(scorer)) if scorer is not None else None}
     for variant in (entry["a"], entry["b"]):
         if variant not in facts.variants:
-            return {"code": "no_runs", "variant": variant}
+            return {"code": "no_runs", "variant": name(variant)}
     basis = Basis(None, scorer, field if isinstance(field, str) else None, None)
     for target in targets:
         for variant in (entry["a"], entry["b"]):
             if facts.count(basis, variant, target) is None:
-                return {"code": "adoption", "target": target}
+                return {"code": "adoption", "target": name(target)}
     return None
 
 
@@ -94,9 +96,9 @@ def twin(entry: Mapping[str, Any], facts: TwinFacts) -> dict[str, Any]:
     out: dict[str, Any] = {
         "path": entry["path"],
         "image_url": None,
-        "a": a,
-        "b": b,
-        "measure": str(entry.get("measure") or entry.get("scorer") or ""),
+        "a": name(a),
+        "b": name(b),
+        "measure": name(str(entry.get("measure") or entry.get("scorer") or "")),
         "call": {"seq": call, "url": facts.call_url(call)} if call is not None else None,
         "drawable": False,
         "reason": reason(entry, facts, targets),
@@ -108,13 +110,13 @@ def twin(entry: Mapping[str, Any], facts: TwinFacts) -> dict[str, Any]:
     field = entry.get("field")
     basis = Basis(call, entry.get("scorer"), field if isinstance(field, str) else None, None)
     for target in targets:
-        row: dict[str, Any] = {"name": target}
+        row: dict[str, Any] = {"name": name(target)}
         for side, variant in zip(SIDES, (a, b), strict=True):
             got = facts.count(basis, variant, target)
             assert got is not None  # `reason` counted every target already
             low, high = stats.wilson(got["k"], got["n"])
             row[side] = {
-                "variant": variant,
+                "variant": name(variant),
                 "k": got["k"],
                 "n": got["n"],
                 "incomplete": got["incomplete"],
@@ -128,9 +130,9 @@ def twin(entry: Mapping[str, Any], facts: TwinFacts) -> dict[str, Any]:
             if target in drawn and image != (got["k"], got["n"]):
                 out["differs"].append(
                     {
-                        "target": target,
+                        "target": name(target),
                         "side": side,
-                        "variant": variant,
+                        "variant": name(variant),
                         "image": {"k": image[0], "n": image[1]} if image is not None else None,
                         "logs": {"k": got["k"], "n": got["n"]},
                     }

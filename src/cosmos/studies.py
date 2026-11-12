@@ -35,6 +35,8 @@ OPEN_FILES = (
     "study/decisions.json",
 )
 """The audit run's raw record, open before a member has seen the study (with every `.eval` log)."""
+UNPARSED = ("uploading", "queued", "parsing")
+"""A run in one of these has never been parsed, so it has joined no study yet (`link_study`)."""
 QUESTION_CHARS = 300
 
 
@@ -285,14 +287,39 @@ def record_reveal(db: Session, user_id: int, study: Study, via: str) -> datetime
 
 
 def veiled_file(db: Session, user_id: int | None, run: Run, path: str) -> bool:
-    """True when run is an audit run of a study (the current one or an earlier one), has_seen is false for the
-    user, and path is not the raw record (`OPEN_FILES` and every `.eval` log)."""
-    if run.study_role != "audit" or run.study_id is None:
-        return False
+    """True when path is not the raw record (`OPEN_FILES` and every `.eval` log) and either run is an audit
+    run of a study (the current one or an earlier one) and has_seen is false for the user, or run awaits its
+    study (`awaits_study`) and `awaited_veil` holds for the user."""
     if path in OPEN_FILES or path.endswith(".eval"):
+        return False
+    if run.study_id is None:
+        return awaited_veil(db, user_id, run)
+    if run.study_role != "audit":
         return False
     study = db.get(Study, run.study_id)
     return study is not None and not has_seen(db, user_id, study)
+
+
+def awaits_study(run: Run) -> bool:
+    """Whether the run names itself a study's audit run and has joined no study yet: it joins when it is
+    parsed (`link_study`), so before that, and after a first parse that failed, its manifest speaks for it.
+    Such a run's files are no document of their own (spec 16 §4.7): they will be the study's."""
+    ref = study_ref(run.manifest)
+    return run.study_id is None and ref is not None and ref.role == "audit"
+
+
+def awaited_veil(db: Session, user_id: int | None, run: Run) -> bool:
+    """Whether a run that awaits its study keeps its result files (all but the raw record) from the member:
+    while they have not seen that study, and, when there is no such study yet, until the run is parsed (a
+    failed run that made no study is not held for ever). Never with no user (a share link)."""
+    if user_id is None or not awaits_study(run):
+        return False
+    ref = study_ref(run.manifest)
+    assert ref is not None
+    study = db.scalar(select(Study).where(Study.project_id == run.project_id, Study.external_id == ref.id))
+    if study is None:
+        return run.status in UNPARSED
+    return not has_seen(db, user_id, study)
 
 
 def judge_audits(db: Session, runs: list[Run]) -> list[dict[str, Any]]:

@@ -444,7 +444,7 @@ def doc_comments(db: Session, caller: Caller, doc: str, *, veil: bool = True) ->
     anchor its thread lands on now (null: an orphan). 404 for a document the caller does not reach; threads
     on a study's document are left out for a member who has not seen the study."""
     from cosmos.reports.access import reaches_doc
-    from cosmos.reports.threads import document, place_blocks
+    from cosmos.reports.threads import document, in_doc, place_blocks
 
     found = document(db, doc) if reaches_doc(db, caller, doc) else None
     if found is None:
@@ -456,7 +456,7 @@ def doc_comments(db: Session, caller: Caller, doc: str, *, veil: bool = True) ->
                 Comment.deleted_at.is_(None),
                 Comment.project_id == found.project_id,
                 Comment.target_type == "block",
-                Comment.target_id.startswith(f"{doc}#", autoescape=True),
+                in_doc(Comment.target_id, doc),
             )
             .options(*AUTHORS)
             .order_by(Comment.created_at, Comment.id)
