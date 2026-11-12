@@ -67,15 +67,18 @@ export function guideMcpUrl(origin: string): string {
 /** What an app connected over MCP can do, by group (the server's tool registry, `cosmos.mcp.registry`;
  * `tests/test_guide.py` keeps the two lists the same). */
 export const MCP_TOOLS: { label: string; tools: string[] }[] = [
-  { label: "Find runs", tools: ["list_projects", "list_runs", "get_run", "list_samples", "get_health", "compare_runs"] },
+  {
+    label: "Find runs",
+    tools: ["list_projects", "list_runs", "get_run", "list_samples", "get_health", "compare_runs", "list_reports", "get_report"],
+  },
   {
     label: "Read transcripts",
     tools: ["get_sample", "get_messages", "get_message", "get_branch_tree", "get_branch_diff", "compare_samples", "get_timeline", "search"],
   },
   { label: "Interventions and notes", tools: ["list_interventions", "list_comments", "list_highlights", "list_tags"] },
   { label: "Results and chance checks", tools: ["get_results", "compare_cells", "get_judge_audit"] },
-  { label: "L2 studies and claims", tools: ["list_studies", "get_study", "list_claims", "get_claim"] },
-  { label: "Write, if you allow it", tools: ["post_comment", "add_highlight", "tag", "untag"] },
+  { label: "L2 studies and claims", tools: ["list_studies", "get_study", "list_claims", "get_claim", "get_writeup"] },
+  { label: "Write, if you allow it", tools: ["post_comment", "add_highlight", "tag", "untag", "add_page", "update_page"] },
 ];
 
 /** The `cosmos agent run` presets that start on this server: with MCP off the bridge refuses every preset but
