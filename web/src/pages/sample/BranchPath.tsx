@@ -14,9 +14,11 @@ function statusWord(status: BranchSummary["status"]): { text: string; adopted: b
   return status === "completed" ? { text: "adopted", adopted: true } : { text: branchStatusLabel(status), adopted: false };
 }
 
-/** The auditor's fork reason in typographic quotes, two lines (phones: one) with more / less when it is longer. */
-function ForkWords({ text }: { text: string }) {
-  const ref = useRef<HTMLSpanElement>(null);
+/** The fork line: where the branch forked and the auditor's reason, then how it ended and the shared range, in one
+ * paragraph clamped to two lines (phones: one) with more / less when it is longer. Keyed by the branch: the
+ * observer measures it again whenever its width changes. */
+function ForkLine({ children }: { children: ReactNode }) {
+  const ref = useRef<HTMLParagraphElement>(null);
   const [open, setOpen] = useState(false);
   const [long, setLong] = useState(false);
   useLayoutEffect(() => {
@@ -29,18 +31,18 @@ function ForkWords({ text }: { text: string }) {
     const observer = new ResizeObserver(measure);
     observer.observe(el);
     return () => observer.disconnect();
-  }, [text]);
+  }, []);
   return (
-    <>
-      <span ref={ref} className={`branch-fork-words${open ? " is-open" : ""}`}>
-        “{text}”
-      </span>
+    <div className="branch-fork">
+      <p ref={ref} className={`branch-fork-reason${open ? " is-open" : ""}`}>
+        {children}
+      </p>
       {long || open ? (
         <button type="button" className="link-button branch-fork-more" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
           {open ? "less" : "more"}
         </button>
       ) : null}
-    </>
+    </div>
   );
 }
 
@@ -156,7 +158,7 @@ export function BranchPath({ branches, branch, branchTo, branchesHref, sharedRan
         </div>
       ) : null}
       {forkLine ? (
-        <p className="branch-fork-reason">
+        <ForkLine key={branch.key}>
           {parent ? (
             <>
               Forked from{" "}
@@ -167,7 +169,7 @@ export function BranchPath({ branches, branch, branchTo, branchesHref, sharedRan
               {branch.fork_reason ? (
                 <>
                   {" · the auditor: "}
-                  <ForkWords text={branch.fork_reason} />
+                  <span className="branch-fork-words">“{branch.fork_reason}”</span>
                 </>
               ) : null}
             </>
@@ -188,7 +190,7 @@ export function BranchPath({ branches, branch, branchTo, branchesHref, sharedRan
               </span>
             </>
           ) : null}
-        </p>
+        </ForkLine>
       ) : null}
       {facts ? <p className="branch-facts">{facts}</p> : null}
     </section>

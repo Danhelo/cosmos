@@ -334,8 +334,8 @@ function RailButtons({ notes, onOpen, dock }: { notes: number | null; onOpen: (t
 }
 
 /** A blind frame (a judge audit's item, spec 17's run frame): the transcript alone, with `aside` (what the page
- * asks) beside it at 1100px and over, named by `label` when the page gives one. No threads, highlights, tags,
- * Details, health, sharing or links by sample id. */
+ * asks) beside it at 1100px and over, named by `label` ("The question" when the page gives none). No threads,
+ * highlights, tags, Details, health, sharing or links by sample id. */
 export interface BlindFrame {
   aside: ReactNode;
   label?: string;
@@ -1050,7 +1050,7 @@ export function TranscriptTab({ sample, blind }: { sample: SampleDetail; blind?:
   // the rail where it is kept, else the blind frame's aside, at 1100px and over
   const keepsRail = mode === "share" || mode === "rail";
   const aside = !wide ? null : blind ? (
-    <aside className="transcript-side blind-side" aria-label={blind.label}>
+    <aside className="transcript-side blind-side" aria-label={blind.label ?? "The question"}>
       {blind.aside}
     </aside>
   ) : keepsRail ? (

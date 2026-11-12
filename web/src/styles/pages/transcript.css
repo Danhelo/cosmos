@@ -275,31 +275,38 @@ a.branch-node-link:hover {
   color: var(--fg-muted);
   font-size: var(--text-12);
 }
-.branch-fork-reason {
+/* the fork line: one paragraph clamped to two lines (phones: one), more / less at its end */
+.branch-fork {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--s-8);
   max-width: 720px;
-  margin: 0;
-  color: var(--fg-muted);
-  font-size: var(--text-13);
-  line-height: var(--lh-13);
 }
-/* the auditor's words, clamped to two lines (phones: one) with more / less */
-.branch-fork-words {
+.branch-fork-reason {
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
   line-clamp: 2;
   overflow: hidden;
-  margin-top: var(--s-2);
-  color: var(--fg-2);
-  font-size: var(--text-14);
+  min-width: 0;
+  margin: 0;
+  color: var(--fg-muted);
+  font-size: var(--text-13);
   line-height: var(--lh-prose-14);
   overflow-wrap: anywhere;
 }
-.branch-fork-words.is-open {
+.branch-fork-reason.is-open {
   display: block;
 }
+/* the auditor's words */
+.branch-fork-words {
+  color: var(--fg-2);
+  font-size: var(--text-14);
+}
 .branch-fork-more {
+  flex: none;
   font-size: var(--text-13);
+  line-height: var(--lh-prose-14);
 }
 .branch-facts {
   margin: 0;
@@ -313,7 +320,7 @@ a.branch-node-link:hover {
   .branch-node-current > .branch-edge {
     display: none;
   }
-  .branch-fork-words {
+  .branch-fork-reason {
     -webkit-line-clamp: 1;
     line-clamp: 1;
   }
@@ -861,14 +868,14 @@ a.branch-node-link:hover {
   width: 3px;
 }
 
-/* the diff and Compare transcripts: compact rows, one line of meta then the text, in a light box */
+/* the diff and Compare transcripts: compact rows, one line of meta then the text, without a box (the diff's
+   tints and frames show through its radius) */
 .msg-compact {
   display: block;
   max-width: none;
   padding: var(--s-6) var(--s-12) var(--s-8);
-  border: 1px solid var(--border);
+  border: 1px solid transparent;
   border-radius: var(--r-6);
-  background: var(--surface);
 }
 .msg-compact .msg-head > .msg-seq,
 .msg-compact .msg-head > .msg-rev,
