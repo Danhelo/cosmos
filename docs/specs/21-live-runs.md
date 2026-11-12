@@ -113,6 +113,11 @@ never a server dependency. `tests/test_distribution.py` covers it.
 
 The pump sends no transcript text. The page reacts by fetching `messages?after=`.
 
+The two kinds are registered with `live.register_kind` (spec 15 §4.7) and written with `cosmos.live.emit(db,
+kind, key, events, *, scope)`. Until spec 15's `cosmos.live` is on the branch this is built on, the server
+calls one seam, `cosmos.live_runs.announce`, which does nothing; pages then poll, as the run page does
+today.
+
 ### 3.4 Configuration
 
 | Variable | Default | Meaning |

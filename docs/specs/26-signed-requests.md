@@ -43,6 +43,18 @@ It does not stop:
 
 The redesign owns how these look (it proposed the shape below); this spec fixes what they must contain.
 
+Names on the redesign branch (`claude/project-thread-c42a5f`), as its specs give them:
+
+- the focused page: spec 14's review layout (`shellLayout === "review"`, chosen from the path in
+  `Layout.tsx`; 14 §2.12), with the progress marks of spec 17's review header;
+- "Keys" in account settings: an entry in `ACCOUNT_SECTIONS` (`web/src/lib/shell.ts`, 14 §3);
+- palette and overflow actions: `registerPaletteActions` and `usePageOverflowActions`
+  (`web/src/lib/palette.ts`, 14 §5.5);
+- "Accepts requests from": a Details section registered for the page (`web/src/lib/sidePanel.ts`);
+- "To the auditor": a `ComposerDestination` passed to `Composer` (15 §2.8);
+- the drawn check: `.check-draw`, and overlays at `--dur-140` (`web/src/styles/motion.css`, 19 §2.2);
+- `steered · n` in list rows: the empty `span.row-marks` after each status.
+
 ### 2.1 The setup walkthrough
 
 A focused page in the redesign's review layout (no sidebar, one step at a time, a row of marks for

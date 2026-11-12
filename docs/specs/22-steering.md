@@ -42,7 +42,7 @@ It works for any Inspect agent that reads the mailbox (§5); ma-auto-evals' L2 i
   status, everywhere it is listed (rule R12).
 - **Blind review**: a person about to open a live audit they were asked to review blind gets "Review
   first" or "Open anyway"; choosing the second, or sending any request, records them as not blind for that
-  study.
+  study (a reveal of spec 17, §4.1 below).
 
 ## 2. How a request travels
 
@@ -95,7 +95,10 @@ Every kind but `stop` is signed (R17); `stop` can only end a run early and must 
   timed_out, withdrawn), answered_by → run_requests null, comment_id → comments null, created_at)`, unique
   `(run_id, ask_key)`.
 - `runs.steered` integer default 0: applied requests other than `stop`.
-- `study_viewers(study_id, user_id, first_live_view_at, steered bool)`: who is not blind (R12).
+- Who is not blind (R12) is recorded in spec 17's `study_reveals`, not in a table of this spec:
+  `studies.record_reveal(db, user_id, study, via="live")` when a member opens a live audit of the study
+  after "Open anyway", and the same call with `via="steered"` when they send a request (a no-op when a
+  row exists; `has_seen` treats every `via` alike, and who steered is in `run_requests.author_id`).
 - Project settings gain `steering: {enabled: false}`.
 
 ### 4.2 API
