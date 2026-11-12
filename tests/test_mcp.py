@@ -664,6 +664,18 @@ def test_tool_results(world: World):
     assert comments["items"][0]["url"] == f"http://testserver/runs/{world.a_run}"
 
 
+def test_a_tag_links_to_the_runs_list_it_filters(world: World):
+    """Spec 14: a project's runs list is `/p/<slug>/runs` (the project itself opens Home)."""
+    target = {"type": "sample", "id": str(world.a_sample)}
+    ok(call(world.app, world.anna_token, "tag", target=target, tags=["home-check"]))
+    try:
+        vocabulary = ok(call(world.app, world.anna_token, "list_tags"))["items"]
+        [item] = [t for t in vocabulary if t["tag"] == "home-check"]
+        assert item["url"] == f"http://testserver/p/{item['project']}/runs?tag=home-check"
+    finally:
+        ok(call(world.app, world.anna_token, "untag", target=target, tag="home-check"))
+
+
 def test_paging_cursors(world: World):
     async def walk(session: ClientSession, name: str, arguments: dict[str, Any]) -> list[dict[str, Any]]:
         seen: list[dict[str, Any]] = []

@@ -11,6 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, joinedload
 
 from cosmos.api.deps import CallerDep, DbSession
+from cosmos.api.home import list_fields
 from cosmos.claims import accuracy, answers_of, claim_json, recounts_of, study_claims
 from cosmos.models import Claim, ClaimReview, Project, Run, Study
 from cosmos.projects import Caller
@@ -85,7 +86,12 @@ def list_studies(slug: str, caller: CallerDep, db: DbSession) -> dict:
         .options(joinedload(Study.project))
         .order_by(Study.created_at.desc(), Study.id.desc())
     ).all()
-    return {"items": [study_summary(db, s, study_runs(db, s)) for s in studies]}
+    assert caller.user is not None  # share links never open a project by slug
+    items = []
+    for study in studies:
+        runs = study_runs(db, study)
+        items.append({**study_summary(db, study, runs), **list_fields(db, caller.user.id, study, runs)})
+    return {"items": items}
 
 
 def detail_json(db: Session, study: Study, caller: Caller, *, blind: bool) -> dict:
