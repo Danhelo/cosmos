@@ -303,6 +303,29 @@ def test_members_list_public_halves(team: dict[str, Any], make_user: Callable[..
     assert with_token.status_code == 200 and with_token.json() == response.json()
 
 
+def test_members_list_of_logins_that_differ_only_in_case(
+    new_client: Callable[..., TestClient], make_user: Callable[..., User], db: Session
+) -> None:
+    """`users.login` is unique as spelled, so `rhea` and `Rhea` can be two accounts (a GitHub login renamed
+    away and taken by another account in another case). The account spelled as asked wins, else the only one
+    that matches without case; several and none exact is ambiguous and lists nobody's keys."""
+    rhea = enrolled(new_client("rhea", "uploader"), Authenticator(81), "rhea's key")
+    vera = new_client("vera", "viewer")
+
+    def listed(login: str) -> Any:
+        return vera.get(f"/api/users/{login}/passkeys", params={"project": "default"})
+
+    assert [k["fingerprint"] for k in listed("RHEA").json()["items"]] == [rhea["fingerprint"]]  # the only one
+    capital = enrolled(new_client("Rhea", "uploader"), Authenticator(82), "Rhea's key")
+    assert sorted(db.scalars(select(User.login).where(User.login.in_(["rhea", "Rhea"])))) == ["Rhea", "rhea"]
+    assert [k["fingerprint"] for k in listed("Rhea").json()["items"]] == [capital["fingerprint"]]
+    assert [k["fingerprint"] for k in listed("rhea").json()["items"]] == [rhea["fingerprint"]]
+    ambiguous = listed("RHEA")
+    assert ambiguous.status_code == 404 and rhea["fingerprint"] not in ambiguous.text
+    make_user("Rhea", "uploader", disabled=True)  # the exact spelling still wins, and is no member now
+    assert listed("Rhea").status_code == 404
+
+
 def test_members_list_refusals(
     team: dict[str, Any],
     client: TestClient,
@@ -588,6 +611,49 @@ def test_check_request_compares_logins_without_case(
             max_lifetime=timedelta(minutes=15),
         )
         assert reason is None, (author, declared, reason)
+
+
+def test_check_request_of_logins_that_differ_only_in_case(
+    new_client: Callable[..., TestClient], db: Session, settings: Settings
+) -> None:
+    """Two accounts whose logins differ only in case: a request is checked against the keys of the account
+    spelled as its author, and an author that matches several without case and none exactly is not trusted."""
+    rhea, capital = Authenticator(94), Authenticator(95)
+    rhea_key = enrolled(new_client("rhea", "uploader"), rhea)
+    capital_key = enrolled(new_client("Rhea", "uploader"), capital)
+    nonce = b64url(bytes(16))
+    declared = {"rhea": [rhea_key["fingerprint"], capital_key["fingerprint"]]}
+
+    def check(author: str, auth: Authenticator) -> str | None:
+        env = signing.envelope(
+            origin=ORIGIN,
+            target={"run": "abc"},
+            nonce=nonce,
+            id="6f1e2d3c-4b5a-4968-8776-655443322112",
+            kind="note",
+            payload={"text": "hello"},
+            author=author,
+            created_at="2026-11-12T10:00:00Z",
+            expires_at="2026-11-12T10:15:00Z",
+        )
+        return passkeys.check_request(
+            db,
+            settings,
+            request_of(env, auth.sign(env)),
+            target={"run": "abc"},
+            nonce=nonce,
+            declared=declared,
+            allowed_authors={author},
+            now=datetime(2026, 11, 12, 10, 5, tzinfo=UTC),
+            seen_ids=set(),
+            max_lifetime=timedelta(minutes=15),
+        )
+
+    assert check("rhea", rhea) is None and check("Rhea", capital) is None
+    assert check("Rhea", rhea) == signing.SIGNATURE_MISMATCH  # rhea's key is not Rhea's
+    assert check("rhea", capital) == signing.SIGNATURE_MISMATCH
+    assert check("RHEA", rhea) == signing.KEY_NOT_TRUSTED  # ambiguous: nobody's keys
+    assert check("RHEA", capital) == signing.KEY_NOT_TRUSTED
 
 
 def test_sweep_challenges(uploader_client: TestClient, db: Session) -> None:

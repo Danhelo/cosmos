@@ -228,7 +228,7 @@ def member_passkeys(
 ) -> dict:
     """`login`'s unrevoked keys, public halves only, for a member of `project`: a session or a full-scope API
     token of a member, or the run key of a live run in that project. 404 when `login` is not a member,
-    whether or not the account exists."""
+    whether or not the account exists, and when it is ambiguous (`passkeys.user_by_login`)."""
     if _bearer(request).startswith(KEY_PREFIX):
         run = _keyed_run(request, db, settings)
         found = db.get(Project, run.project_id)
@@ -241,7 +241,7 @@ def member_passkeys(
         if ctx.scope != "full":
             raise HTTPException(403, "this token may only be used for uploads")
         found = load_caller(db, settings, ctx.user, ctx.project_id).project(project)
-    member = db.scalar(select(User).where(func.lower(User.login) == login.lower()))
+    member = passkeys.user_by_login(db, login)  # an ambiguous login (two accounts, case apart) is no member
     if member is None or member.disabled or found.id not in project_roles(db, settings, member):
         raise HTTPException(404, NOT_MEMBER)
     return {
