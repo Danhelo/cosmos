@@ -1,13 +1,204 @@
-// The side panel (docs/specs/14 §2.7). Package 14-B lands the frame's names as a stub; package 14-D builds the
-// panel, its provider and its Details tab, and spec 15 fills Threads and Ask.
-import type { ReactNode } from "react";
+// The side panel (docs/specs/14 §2.7): `aside.side-panel` beside `main` on wide screens, a drawer over it between
+// 721 and 1100px, a full-height sheet on phones; three tabs (Threads, Ask, Details), "Open full width" and
+// "Close the panel". Its state and the page's registration live in lib/sidePanel.ts; the provider gives the
+// store the router and the project, and decides whether a new page starts with the panel open.
+import { useLayoutEffect, useEffect, useRef, useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react";
+import { useLocation, useNavigate } from "react-router-dom";
+import { useCurrentProject, useMe } from "../hooks";
+import { knownProject, subscribeScope } from "../lib/scope";
+import { shellScope } from "../lib/shell";
+import {
+  closePanel,
+  currentRegistration,
+  decidePanel,
+  endPanelExit,
+  followPanelParam,
+  panelVersion,
+  panelView,
+  providePanelTabs,
+  selectPanelTab,
+  setPanelFallback,
+  setPanelFull,
+  setPanelNavigator,
+  subscribePanel,
+  takePanelFocus,
+  togglePanel,
+  usePanelState,
+  type PanelRegistration,
+  type PanelTab,
+} from "../lib/sidePanel";
+import { Details } from "./panel/Details";
+import { Button, COLUMNS_QUERY, Sheet, Tabs, tabId, useMediaQuery, usePhone } from "./ui";
 
-/** Holds the panel's state and the page's registration. Stub until 14-D: renders its children. */
+// The Threads and Ask tabs' content, one marked line each: spec 15 replaces them (15-G the Threads line with its
+// ThreadsTab, 15-H the Ask line with its AskTab). Until a line holds content, its tab is not shown.
+const threadsTab: ((r: PanelRegistration) => ReactNode) | null = null; // [panel:threads]
+const askTab: ((r: PanelRegistration) => ReactNode) | null = null; // [panel:ask]
+
+providePanelTabs({ threads: threadsTab !== null, ask: askTab !== null });
+
+const LABELS: Record<PanelTab, string> = { threads: "Threads", ask: "Ask", details: "Details" };
+const PANEL_ID = "side-panel";
+
+/** Gives the panel's store the router and the page's project, and opens or closes the panel for each new page:
+ * as `?panel=` says, else by default for the page's kind (lib/sidePanel.ts `defaultOpen`). */
 export function PanelProvider({ children }: { children: ReactNode }) {
+  const { pathname, search } = useLocation();
+  const navigate = useNavigate();
+  const me = useMe();
+  const { slug: current } = useCurrentProject();
+  const known = useSyncExternalStore(subscribeScope, () => knownProject(pathname));
+  // shown on pages in a project's scope only: not on the inbox, settings, the guide or /compare
+  const project = shellScope(pathname, me, known, current).project;
+  useSyncExternalStore(subscribePanel, panelVersion);
+
+  useLayoutEffect(() => {
+    setPanelNavigator((mutate) => {
+      const params = new URLSearchParams(window.location.search);
+      mutate(params);
+      const query = params.toString();
+      navigate({ pathname: window.location.pathname, search: query ? `?${query}` : "", hash: window.location.hash }, { replace: true });
+    });
+    return () => setPanelNavigator(null);
+  }, [navigate]);
+  useLayoutEffect(() => setPanelFallback(project), [project]);
+  useLayoutEffect(() => () => setPanelFallback(undefined), []);
+
+  // after the page's own registration (a child's layout effect runs first): a new page, or a page whose kind
+  // became known, decides once
+  const decided = useRef("");
+  useLayoutEffect(() => {
+    const reg = currentRegistration();
+    const key = `${pathname}|${reg?.kind ?? ""}|${String(reg?.defaultOpen)}`;
+    if (decided.current === key) return;
+    decided.current = key;
+    decidePanel(window.location.search, window.innerWidth);
+  });
+  useLayoutEffect(() => followPanelParam(search), [search]);
   return <>{children}</>;
 }
 
-/** `aside.side-panel` beside `main`. Stub until 14-D: nothing. */
+/** The page header's toggle (`PageHeader`'s `aside` slot); not shown where the page fills no tab. */
+export function PanelToggle() {
+  const { open, available } = usePanelState();
+  if (!available.length) return null;
+  return <Button variant="ghost" icon="panel-right" iconOnly aria-label="Side panel" title="Side panel" aria-expanded={open} className="panel-toggle" onClick={togglePanel} />;
+}
+
+/** A text field that holds text keeps its own Esc (spec 15's composer). */
+function filledField(target: EventTarget | null): boolean {
+  if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) return target.value !== "";
+  return target instanceof HTMLElement && target.isContentEditable && (target.textContent ?? "") !== "";
+}
+
 export function SidePanel() {
-  return null;
+  useSyncExternalStore(subscribePanel, panelVersion);
+  const view = panelView();
+  const phone = usePhone();
+  const wide = useMediaQuery(COLUMNS_QUERY);
+  const asideRef = useRef<HTMLElement>(null);
+  const frameRef = useRef<HTMLDivElement>(null);
+  const shown = view.available.length > 0 && (view.open || (view.leaving && !phone));
+
+  // closing: inert at once, then unmounted when the exit ends, or at once when there is none (reduced motion)
+  useLayoutEffect(() => {
+    const aside = asideRef.current;
+    aside?.toggleAttribute("inert", view.leaving);
+    if (!view.leaving) return;
+    if (!aside || phone) return endPanelExit();
+    if (typeof aside.getAnimations !== "function" || aside.getAnimations().length === 0) endPanelExit();
+  }, [view.leaving, phone]);
+
+  // focus moves in when the viewer opened the panel: a target section or element, else the marked element,
+  // else the selected tab
+  useEffect(() => {
+    if (!view.open) return;
+    const { focus, target } = takePanelFocus();
+    const root = frameRef.current;
+    if (!root || (!focus && !target)) return;
+    const tab = root.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
+    const found = target ? root.querySelector<HTMLElement>(`#${CSS.escape(target)}`) : null;
+    if (found) {
+      if (found instanceof HTMLDetailsElement) found.open = true;
+      found.scrollIntoView({ block: "nearest" });
+      const summary = found instanceof HTMLDetailsElement ? found.querySelector<HTMLElement>(":scope > summary") : null;
+      (summary ?? (focus ? tab : null))?.focus({ preventScroll: true });
+      return;
+    }
+    if (focus) (root.querySelector<HTMLElement>("[data-panel-autofocus]") ?? tab)?.focus({ preventScroll: true });
+  });
+
+  if (!view.available.length) return null;
+  const reg = view.reg!;
+  const body = (() => {
+    if (view.tab === "details") return <Details sections={reg.details ?? []} />;
+    if (view.held) return reg.hold;
+    return view.tab === "threads" ? threadsTab?.(reg) : askTab?.(reg);
+  })();
+  const items = view.available.map((id) => ({ id, label: LABELS[id], count: id === "threads" ? view.count : undefined }));
+  const content = (sheet: boolean) => (
+    <div ref={frameRef} className="side-panel-frame">
+      <div className="side-panel-head">
+        <Tabs items={items} value={view.tab} onChange={selectPanelTab} label="Side panel" panelId={PANEL_ID} />
+        {sheet ? null : (
+          <span className="side-panel-tools">
+            <Button
+              variant="ghost"
+              size="sm"
+              icon="expand"
+              iconOnly
+              aria-label={view.full ? "Return to the side" : "Open full width"}
+              title={view.full ? "Return to the side" : "Open full width"}
+              aria-pressed={view.full}
+              onClick={() => setPanelFull(!view.full)}
+            />
+            <Button variant="ghost" size="sm" icon="x" iconOnly aria-label="Close the panel" title="Close the panel" onClick={closePanel} />
+          </span>
+        )}
+      </div>
+      <div className="side-panel-body" role="tabpanel" id={`${PANEL_ID}-${view.tab}`} aria-labelledby={tabId(PANEL_ID, view.tab)}>
+        {body}
+      </div>
+    </div>
+  );
+
+  if (phone) {
+    return (
+      <Sheet open={view.open} onClose={closePanel} title="Side panel" className="panel-sheet">
+        <div
+          onKeyDown={(e) => {
+            // a filled text field keeps Esc: the sheet stays open
+            if (e.key === "Escape" && filledField(e.target)) e.preventDefault();
+          }}
+        >
+          {content(true)}
+        </div>
+      </Sheet>
+    );
+  }
+  if (!shown) return null;
+  const onKeyDown = (e: KeyboardEvent<HTMLElement>) => {
+    if (e.key !== "Escape" || e.defaultPrevented || filledField(e.target)) return;
+    e.preventDefault();
+    closePanel();
+  };
+  return (
+    <>
+      {!wide && view.open ? <div className="side-panel-scrim" aria-hidden="true" onClick={closePanel} /> : null}
+      <aside
+        ref={asideRef}
+        className="side-panel"
+        aria-label="Side panel"
+        data-mode={wide ? "side" : "drawer"}
+        data-full={view.full ? "" : undefined}
+        data-closing={view.leaving ? "" : undefined}
+        onKeyDown={onKeyDown}
+        onAnimationEnd={(e) => {
+          if (e.target === e.currentTarget && view.leaving) endPanelExit();
+        }}
+      >
+        {content(false)}
+      </aside>
+    </>
+  );
 }

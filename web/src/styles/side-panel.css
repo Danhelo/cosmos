@@ -1,3 +1,164 @@
-/* The side panel (docs/specs/14 §2.7): its frame, tabs, drawer and sheet, and the Details tab. */
+/* The side panel (docs/specs/14 §2.7): its frame, tabs, drawer and sheet, and the Details tab. Wide screens: the
+   app grid's third column, --w-panel wide, beside main (nothing covers it); full width covers main, not the
+   sidebar. 721 to 1100px: a drawer from the right over a scrim. Phones: the kit's Sheet at full height. The
+   slide in and out is motion.css's (M11). */
 @layer shell {
+.side-panel {
+  grid-column: 3;
+  grid-row: 1;
+  position: sticky;
+  top: 0;
+  display: flex;
+  flex-direction: column;
+  width: var(--w-panel);
+  height: 100dvh;
+  background: var(--surface);
+  border-left: 1px solid var(--border);
+}
+.side-panel[data-full] {
+  position: fixed;
+  inset: 0 0 0 var(--app-nav-w);
+  z-index: var(--z-topbar);
+  width: auto;
+  height: auto;
+}
+.side-panel[data-mode="drawer"] {
+  position: fixed;
+  inset: 0 0 0 auto;
+  z-index: var(--z-popover);
+  width: min(var(--w-panel), 100vw);
+  height: auto;
+  box-shadow: var(--shadow-overlay);
+}
+.side-panel[data-mode="drawer"][data-full] {
+  left: var(--w-rail-nav);
+  width: auto;
+}
+.side-panel-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-popover);
+  background: var(--scrim);
+}
+
+.side-panel-frame {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+/* the header row: the tabs on the hairline, the two buttons at the right */
+.side-panel-head {
+  flex: none;
+  display: flex;
+  align-items: flex-end;
+  gap: var(--s-8);
+  height: 48px;
+  padding: 0 var(--s-8) 0 var(--s-12);
+  border-bottom: 1px solid var(--border);
+}
+.side-panel-head .tabs {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0 0 -1px;
+  border-bottom: 0;
+  --tabs-bg: var(--surface);
+}
+.side-panel-tools {
+  flex: none;
+  align-self: center;
+  display: flex;
+  gap: var(--s-2);
+}
+.side-panel-tools .btn {
+  color: var(--fg-2);
+}
+.side-panel-tools .btn:hover {
+  color: var(--fg);
+}
+.side-panel-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: var(--s-16);
+}
+.side-panel-body > :first-child {
+  margin-top: 0;
+}
+
+/* phones: the kit's sheet at full height; the frame scrolls its own body under the tabs */
+dialog.panel-sheet {
+  height: 100dvh;
+  max-height: 100dvh;
+  border-radius: 0;
+}
+dialog.panel-sheet .dialog-body {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  overflow: hidden;
+}
+dialog.panel-sheet .dialog-body > div {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+dialog.panel-sheet .side-panel-head {
+  padding: 0 var(--s-8);
+}
+
+/* ------------------------------------------------------------------ the Details tab */
+
+.side-blocks {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-8);
+}
+.side-block > summary {
+  display: flex;
+  align-items: center;
+  gap: var(--s-6);
+  min-height: 28px;
+  cursor: pointer;
+  font-size: var(--text-12);
+  line-height: var(--lh-12);
+  font-weight: 600;
+  color: var(--fg-2);
+}
+.side-block > summary:hover {
+  color: var(--fg);
+}
+.side-block-body {
+  padding: var(--s-4) 0 var(--s-8);
+  min-width: 0;
+}
+.side-block-body > :last-child {
+  margin-bottom: 0;
+}
+.side-panel dl.facts,
+.panel-sheet dl.facts {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--s-6) var(--s-16);
+  margin: 0;
+  font-size: var(--text-13);
+  line-height: var(--lh-13);
+}
+.side-panel dl.facts > div,
+.panel-sheet dl.facts > div {
+  display: contents;
+}
+.side-panel dl.facts dt,
+.panel-sheet dl.facts dt {
+  color: var(--fg-muted);
+}
+.side-panel dl.facts dd,
+.panel-sheet dl.facts dd {
+  margin: 0;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
 }
