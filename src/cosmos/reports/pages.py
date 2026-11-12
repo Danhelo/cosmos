@@ -159,9 +159,12 @@ def page_json(
     origin: str | None,
     agent: Agent | None = None,
 ) -> dict[str, Any]:
-    """`Page`; `doc` (its `ReportDoc`) only with a `reader` and while the caller may read it whole."""
+    """`Page`; `doc` (its `ReportDoc`) only with a `reader` and while the caller may read it whole. A share
+    link sees its author without the avatar, as on shared comments (spec 09)."""
     seen = _seen(db, caller, page, agent)
     author = service.page_author(db, page)
+    if caller.share is not None and "avatar_url" in author:
+        author["avatar_url"] = None
     editor = db.get(User, page.edited_by_id) if page.edited_by_id is not None else None
     project = db.get(Project, page.project_id)
     assert project is not None

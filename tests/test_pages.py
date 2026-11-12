@@ -8,10 +8,11 @@ from dataclasses import dataclass
 import pytest
 from conftest import bearer
 from fastapi.testclient import TestClient
+from sqlalchemy import update
 from sqlalchemy.orm import Session
 from test_home import add_audit, add_run, add_study
 
-from cosmos.models import Page
+from cosmos.models import Page, User
 from cosmos.ratelimit import RateLimiter
 from cosmos.reports import pages
 
@@ -164,7 +165,7 @@ def test_a_page_on_a_study_is_veiled_until_seen(team: Team, db: Session):
     assert db.get(Page, made["id"]).version == 2
 
 
-def test_a_share_link_reads_its_runs_pages_with_comments(team: Team, client: TestClient):
+def test_a_share_link_reads_its_runs_pages_with_comments(team: Team, client: TestClient, db: Session):
     sharing = {"settings": {"sharing": {"enabled": True}}}
     assert team.pam.patch("/api/projects/default", json=sharing).status_code == 200
     page = create(team.uli, run=team.run)
@@ -179,6 +180,13 @@ def test_a_share_link_reads_its_runs_pages_with_comments(team: Team, client: Tes
     shown = client.get(f"/api/shared/{full}/pages/{page['id']}")
     assert shown.status_code == 200, shown.text
     assert shown.json()["can_edit"] is False and shown.json()["doc"] is not None
+    # as on shared comments (spec 09), the author's login without the avatar
+    db.execute(update(User).where(User.login == "uli").values(avatar_url="https://avatars.example/u/7"))
+    db.commit()
+    assert team.uli.get(f"/api/pages/{page['id']}").json()["author"]["avatar_url"]
+    shown = client.get(f"/api/shared/{full}/pages/{page['id']}")
+    assert shown.json()["author"] == {"kind": "user", "login": "uli", "avatar_url": None}
+    assert shown.json()["doc"]["author"] == shown.json()["author"]
     assert client.get(f"/api/shared/{full}/pages/{other}").status_code == 404
 
 
