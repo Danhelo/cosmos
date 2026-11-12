@@ -8,18 +8,28 @@ const facts: BranchFacts = { key: "branch-1", status: "abandoned", messages: 12,
 
 describe("sampleDetails", () => {
   it("gives the Transcript tab every section, in order, with the spec's ids and titles", async () => {
-    const sample = await mockRequest<SampleDetail>("GET", `/api/samples/${DEEP_SAMPLE}`);
+    const deep = await mockRequest<SampleDetail>("GET", `/api/samples/${DEEP_SAMPLE}`);
+    // the fixture with what it lacks: metrics, a framework panel and the store
+    const sample: SampleDetail = {
+      ...deep,
+      metrics: { "orbit_audit.branches": 3 },
+      panels: [{ adapter: "inspect_swarm", key: "swarm.ledger", title: "Swarm budget", data: {} }],
+      store_keys: ["answer"],
+    };
     const sections = sampleDetails({ sample, seat: seatOf(sample), legendSource: [], branchFacts: facts, tab: "transcript" });
-    const ids = sections.map((s) => s.id);
-    const order = ["sample-health", "sample-scores", "sample-meta", "sample-branch", "sample-authors", "sample-agents", "sample-metrics", "sample-store"];
-    const present = order.filter((id) => ids.includes(id));
-    expect(ids.filter((id) => order.includes(id))).toEqual(present);
-    expect(ids).toContain("sample-meta");
-    expect(ids).toContain("sample-branch");
-    expect(ids).toContain("sample-authors");
-    expect(sections.find((s) => s.id === "sample-branch")?.title).toBe("Branch branch-1");
-    for (const panel of sample.panels ?? []) expect(ids).toContain(`sample-panel-${panel.key}`);
-    expect(ids).not.toContain("sample-highlights");
+    expect(sections.map((s) => s.id)).toEqual([
+      "sample-health",
+      "sample-scores",
+      "sample-meta",
+      "sample-branch",
+      "sample-authors",
+      "sample-agents",
+      "sample-metrics",
+      "sample-panel-swarm.ledger",
+      "sample-store",
+    ]);
+    const titles = sections.map((s) => s.title);
+    expect(titles.filter((t) => !t.startsWith("Swarm budget"))).toEqual(["Health", "Scores", "Sample", "Branch branch-1", "Authors", "Agents", "Metrics", "Store"]);
   });
 
   it("keeps the sample-level sections on the other tabs", async () => {

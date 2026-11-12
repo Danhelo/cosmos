@@ -466,9 +466,10 @@ function SampleHeader({ sample, run, order }: { sample: SampleDetail; run: RunDe
       />
       <OutcomeStrip sample={sample} />
       {!share && sample.project ? <SampleOwnTags sample={sample} project={sample.project} /> : null}
-      <CompareWithDialog sample={sample} open={opened === "compare"} onClose={close} />
+      {/* a shared page compares, reproduces and tags nothing */}
+      {!share ? <CompareWithDialog sample={sample} open={opened === "compare"} onClose={close} /> : null}
       {opened === "reproduce" ? <ReproduceDialog sample={sample.id} onClose={close} /> : null}
-      {sample.project ? <AddTagDialog project={sample.project} targetType="sample" targetId={String(sample.id)} label="this sample" open={opened === "tag"} onClose={close} /> : null}
+      {!share && sample.project ? <AddTagDialog project={sample.project} targetType="sample" targetId={String(sample.id)} label="this sample" open={opened === "tag"} onClose={close} /> : null}
       {opened === "branch-share" && project.data && branch ? <BranchShare project={project.data} sample={sample} branch={branch} onDone={close} /> : null}
     </>
   );
