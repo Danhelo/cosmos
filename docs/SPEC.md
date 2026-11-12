@@ -4186,7 +4186,8 @@ run 403, a deleted run 404, and a run that is no longer `running` 409 (except `e
   `{sample: [eval_path, sample_id, epoch], seq, event}` per line (`seq` from 1) → 200 `{accepted, duplicate}`.
   Idempotent by `(sample, seq)`: a seq stored already, or twice in the batch, counts as `duplicate`. Every line
   is scanned before anything is stored: a hit refuses the whole batch with 422 naming the pattern and drops that
-  sample (its later events are ignored). Past `COSMOS_LIVE_MAX_SAMPLE_MB` of stored events the sample is dropped
+  sample (its later events are ignored). A secret in a line's sample key (`eval_path` or `sample_id`) refuses
+  the batch with 422 naming the line and the pattern, and nothing is stored, not even the sample. Past `COSMOS_LIVE_MAX_SAMPLE_MB` of stored events the sample is dropped
   (413); past `COSMOS_LIVE_MAX_RUN_MB` for the run, 413; over the project's quota, 507. An event for a sample
   not announced creates it as `running`. 400 for a body that is not gzip or a line of another shape.
 - `POST /api/live-runs/{slug}/end` `{state: "finished"|"cancelled"|"error"}` → `{status}`. Sets

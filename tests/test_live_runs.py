@@ -372,6 +372,21 @@ def test_secret_in_an_event_refuses_the_batch_and_drops_the_sample(
     )
 
 
+@pytest.mark.parametrize("where", ["sample_id", "eval_path"])
+def test_secret_in_a_sample_key_is_neither_stored_nor_echoed(
+    uploader_client: TestClient, client: TestClient, db: Session, where: str
+):
+    run = opened(uploader_client)
+    planted = "sk-ant-api03-" + "Q" * 40
+    line = event(1, sample=planted) if where == "sample_id" else event(1, path=f"t/{planted}/log.eval")
+    response = send(client, run, [event(1), line])
+    assert response.status_code == 422
+    assert "sk-ant-" in response.json()["detail"] and "line 2" in response.json()["detail"]
+    assert planted not in response.text
+    assert db.scalar(select(func.count()).select_from(LiveSample)) == 0
+    assert stored(db, run["run_slug"]) == 0
+
+
 def test_sample_cap_drops_its_stream(make_app, settings: Settings, db: Session):
     capped = custom_client(make_app, settings, "uli", live_max_sample_mb=1)
     run = opened(capped)

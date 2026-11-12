@@ -289,6 +289,13 @@ def _parse_lines(data: bytes) -> list[Line]:
             raise HTTPException(400, f"line {number}: seq must be a positive integer")
         if not isinstance(event, dict):
             raise HTTPException(400, f"line {number}: event must be an object")
+        # R9: a secret in the sample key itself refuses the batch before the key is stored or echoed
+        if label := scan_text(json.dumps(sample)):
+            raise HTTPException(
+                422,
+                f"line {number}: the sample key contains a secret matching pattern {label}; "
+                "the batch is refused",
+            )
         path, sample_id = _sample_key(sample[0], sample[1])
         lines.append(((path, sample_id, sample[2]), seq, raw))
     return lines
