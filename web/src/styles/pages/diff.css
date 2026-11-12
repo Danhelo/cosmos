@@ -1,7 +1,7 @@
 /* Diff tab and Compare transcripts (/compare). */
 @layer pages {
-/* diff: compact message rows without a box (pages/transcript.css's .msg-compact); added, removed and changed
-   rows tinted in the diff tokens at the row's radius */
+/* diff: compact message rows without a box (pages/transcript.css's .msg-compact); added and removed rows
+   tinted in the diff tokens at the row's radius */
 .diff-bar {
   padding: 0;
   background: none;
@@ -75,13 +75,11 @@
   font-family: var(--mono);
   color: var(--fg-muted);
 }
-/* same rows recede: their text in --fg-2 (not opacity, which drops it below AA contrast) */
+/* same rows recede: their text in --fg-2 (not opacity, which drops it below AA contrast); changed rows keep
+   their author's look and are marked by the gutter's ≠ alone, so only what one side lacks is tinted */
 .diff-same .msg-content,
 .diff-same .msg-call-text {
   color: var(--fg-2);
-}
-.diff-changed .msg {
-  background: var(--diff-changed);
 }
 .diff-changed .diff-gutter {
   color: var(--diff-changed-edge);

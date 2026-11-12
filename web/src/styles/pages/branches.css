@@ -214,8 +214,8 @@
   .branch-table .branch-actions {
     margin-left: auto;
   }
-  /* the branch's name and its tags on one line, apart */
-  .branch-table .branch-cell-name {
+  /* the branch's name and its tags on one line, apart (td., to outweigh the td:not(.hide-sm) block above) */
+  .branch-table td.branch-cell-name {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
