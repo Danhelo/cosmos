@@ -1544,6 +1544,12 @@ routes.unshift(
   ["GET", /^\/api\/studies\/([^/]+)\/claims$/, (m, q) => (extraStudyDetail(m[1]!) ? { items: [] } : (studyClaims(m[1]!, q.get("blind") === "1") ?? notFound("study")))],
 );
 
+// Spec 15 (threads, agent traces, asks, the live stream): ./threads answers its routes, and adds its fields to the
+// comments, agents, mention rows and shell of the routes above, ahead of them.
+import { threadRoutes } from "./threads";
+
+routes.unshift(...threadRoutes([...routes]));
+
 function dispatch(method: string, parsed: URL, body?: unknown): unknown {
   for (const [verbs, pattern, handler] of routes) {
     if (!verbs.split("|").includes(method)) continue;

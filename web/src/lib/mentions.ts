@@ -90,6 +90,8 @@ export function stateLine(state: MentionState): { text: string; tone: StateTone 
       return { text: state.note ? `${who} closed it: ${state.note}` : `${who} had nothing to add`, tone: "muted" };
     case "failed":
       return { text: `${who} couldn't answer${state.note ? `: ${state.note}` : ""}`, tone: "warn" };
+    case "stopped":
+      return { text: state.stopped_by ? `stopped by ${state.stopped_by.login}` : `${who} was stopped`, tone: "muted" };
     case "expired": {
       // the server's notes: "no answer within 24 hours", "not woken: …", "not answered: …", "@x was disabled"
       const note = state.note ?? "";
