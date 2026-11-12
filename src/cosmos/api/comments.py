@@ -246,6 +246,15 @@ def thread_label(target_type: str, target_id: str, *, study: Study | None = None
 AUTHORS = (joinedload(Comment.author), joinedload(Comment.author_agent).joinedload(Agent.owner))
 
 
+def _veiled(db: Session, caller: Caller, comment: Comment) -> bool:
+    """Whether the comment sits in a thread veiled for the caller (spec 15 §4.12): it is then as a comment
+    that does not exist, for an admin and for its author too."""
+    if comment.study_id is None:
+        return False
+    study = db.get(Study, comment.study_id)
+    return threads.veiled(db, threads.viewer_id(caller), comment.target_type, comment.target_id, study)
+
+
 def _editable(db: Session, comment_id: int, caller: Caller) -> tuple[Comment, str | None, str]:
     row = db.execute(
         select(Comment, Run, Project.slug)
@@ -258,6 +267,7 @@ def _editable(db: Session, comment_id: int, caller: Caller) -> tuple[Comment, st
         row is None
         or (row[1] is not None and row[1].deleted_at is not None)
         or not caller.can(row[0].project_id)
+        or _veiled(db, caller, row[0])
     ):
         raise HTTPException(404, "comment not found")
     comment, run, project = row
@@ -356,12 +366,17 @@ def list_comments(
     return {"items": comments_json(db, found, project)}
 
 
-def _check_parent(db: Session, parent_id: int, project_id: int, target_type: str, target_id: str) -> Comment:
-    """The comment a new one answers: live, in the same thread (404 when it is not there)."""
+def _check_parent(
+    db: Session, parent_id: int, project_id: int, target_type: str, target_id: str, caller: Caller | None
+) -> Comment:
+    """The comment a new one answers: live, in the same thread (404 when it is not there, and when it is in
+    a thread veiled for `caller`, so a reply cannot tell that it exists; None: the veil is not asked)."""
     parent = db.get(Comment, parent_id)
     if parent is None or parent.deleted_at is not None or parent.project_id != project_id:
         raise HTTPException(404, "the comment you answer was not found")
     if (parent.target_type, parent.target_id) != (target_type, target_id):
+        if caller is not None and _veiled(db, caller, parent):
+            raise HTTPException(404, "the comment you answer was not found")
         raise HTTPException(422, "a reply belongs to the thread of the comment it answers")
     return parent
 
@@ -395,15 +410,16 @@ def add_comment(
     was asked) makes a veiled study-bound thread 404.
     """
     text = comment_text(body)
-    target = resolve_target(
-        db, target_type, target_id.strip(), caller, veil=agent is None if veil is None else veil
-    )
+    veil = agent is None if veil is None else veil
+    target = resolve_target(db, target_type, target_id.strip(), caller, veil=veil)
     normalised, run, project_id = target.id, target.run, target.project_id
     if agent is not None:
         mentions.check_agent_comment(
             db, agent, project_id, target_type, normalised, reply=parent_id is not None
         )
-    parent = _check_parent(db, parent_id, project_id, target_type, normalised) if parent_id else None
+    parent = None
+    if parent_id:
+        parent = _check_parent(db, parent_id, project_id, target_type, normalised, caller if veil else None)
     found = mentions.resolve(db, settings, project_id, text)
     if agent is None:
         mentions.refuse_disabled(found)

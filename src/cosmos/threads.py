@@ -39,7 +39,7 @@ from cosmos.models import (
     User,
 )
 from cosmos.projects import Caller
-from cosmos.studies import has_seen, veiled_idx
+from cosmos.studies import answered_idx, has_seen
 
 SAMPLE_PARTS = ("branch", "message", "range")
 """Target types whose ids start with `<sample id>:`."""
@@ -68,13 +68,12 @@ def claim_idx(target_id: str) -> int | None:
 
 def veiled(db: Session, user_id: int | None, target_type: str, target_id: str, study: Study | None) -> bool:
     """Whether a study-bound thread is veiled for the user (spec 15 §4.12, spec 17's rule): the study's own
-    thread and its documents' block threads until they have seen it, a claim's thread while its idx is
-    veiled."""
-    if study is None or user_id is None:
+    thread and its documents' block threads until they have seen it, a claim's thread until they have seen it
+    or answered that claim (spec 17's `veiled_idx`, and a thread whose claim is gone)."""
+    if study is None or user_id is None or has_seen(db, user_id, study):
         return False
-    if target_type == "claim":
-        return claim_idx(target_id) in veiled_idx(db, user_id, study)
-    return not has_seen(db, user_id, study)
+    # an idx that is no claim's any more (a newer audit dropped it) is in nobody's answers: veiled until seen
+    return target_type != "claim" or claim_idx(target_id) not in answered_idx(db, user_id, study)
 
 
 class Veil:
@@ -83,7 +82,7 @@ class Veil:
     def __init__(self, db: Session, user_id: int | None) -> None:
         self.db, self.user_id = db, user_id
         self._seen: dict[int, bool] = {}
-        self._idx: dict[int, set[int]] = {}
+        self._answered: dict[int, set[int]] = {}
 
     def _state(self, study_id: int) -> None:
         if study_id in self._seen:
@@ -91,18 +90,20 @@ class Veil:
         study = self.db.get(Study, study_id)
         assert self.user_id is not None
         if study is None:
-            self._seen[study_id], self._idx[study_id] = True, set()
+            self._seen[study_id], self._answered[study_id] = True, set()
             return
         self._seen[study_id] = has_seen(self.db, self.user_id, study)
-        self._idx[study_id] = set() if self._seen[study_id] else veiled_idx(self.db, self.user_id, study)
+        self._answered[study_id] = (
+            set() if self._seen[study_id] else answered_idx(self.db, self.user_id, study)
+        )
 
     def hides(self, target_type: str, target_id: str, study_id: int | None) -> bool:
         if study_id is None or self.user_id is None:
             return False
         self._state(study_id)
-        if target_type == "claim":
-            return claim_idx(target_id) in self._idx[study_id]
-        return not self._seen[study_id]
+        if self._seen[study_id]:
+            return False
+        return target_type != "claim" or claim_idx(target_id) not in self._answered[study_id]
 
 
 # --- links ----------------------------------------------------------------------------------
