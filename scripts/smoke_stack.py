@@ -25,6 +25,10 @@ check fails.
 The GitHub App endpoints (docs/SPEC.md "v2: GitHub App") are checked with or without an App on the server:
 the webhook's refusals, the setup page's API, repo CI settings and the refusal of CI tokens. When
 COSMOS_GITHUB_WEBHOOK_SECRET is set here too (the same as the server's), signed deliveries are sent as well.
+
+The passkey checks (docs/SPEC.md "v2: Passkeys and signed requests") enrol one key for e2e-uploader with the
+software authenticator of tests/support/webauthn_fake.py and remove it again; they need the server's
+COSMOS_PUBLIC_URL to be `--url`.
 """
 
 from __future__ import annotations
@@ -1221,6 +1225,138 @@ def check_live_runs(
     wrong.close()
 
 
+PASSKEY = {"id", "name", "fingerprint", "backup_eligible", "created_at", "last_used_at"}
+MEMBER_PASSKEY = {"fingerprint", "public_key", "alg", "name", "created_at"}
+
+
+def check_passkeys(
+    smoke: Smoke,
+    anon: httpx.Client,
+    admin: httpx.Client,
+    viewer: httpx.Client,
+    uploader: httpx.Client,
+    first: str,
+) -> None:
+    """docs/SPEC.md "v2: Passkeys and signed requests": enrol a key with the software authenticator of
+    `tests/support/webauthn_fake.py` (the stack's PUBLIC_URL must be `--url`, whose host is the RP id), list
+    it, read the members' list with a session, an API token and a run key, declare it trusted, remove it,
+    and check that each endpoint refuses the wrong caller types. The key and the live run are removed
+    again; no key or token is printed."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tests" / "support"))
+    from webauthn_fake import Authenticator
+
+    from cosmos.signing import b64url, b64url_decode, fingerprint
+
+    origin = "{0.scheme}://{0.netloc}".format(urlsplit(smoke.url))
+    rp_id = urlsplit(smoke.url).hostname or ""
+    auth = Authenticator(secrets.randbits(128) + 1)
+    r = uploader.post("/api/passkeys/options", json={})
+    if not smoke.status(r, 200, "POST /api/passkeys/options"):
+        return
+    options = r.json()
+    smoke.check(
+        options.get("rp", {}).get("id") == rp_id
+        and options.get("attestation") == "none"
+        and options.get("pubKeyCredParams") == [{"type": "public-key", "alg": -7}],
+        "creation options: the RP id, attestation none, ES256 only",
+        {k: options.get(k) for k in ("rp", "attestation", "pubKeyCredParams")},
+    )
+    challenge = b64url_decode(options["challenge"])
+    wrong = auth.register(challenge, origin="https://evil.example", rp_id=rp_id)
+    r = uploader.post("/api/passkeys", json={"name": "smoke", "response": wrong})
+    smoke.status(r, 422, "a registration made at another origin is refused")
+    r = uploader.post(
+        "/api/passkeys",
+        json={"name": "smoke", "response": auth.register(challenge, origin=origin, rp_id=rp_id)},
+    )
+    smoke.status(r, 422, "a challenge works once, even after a refusal")
+
+    challenge = b64url_decode(uploader.post("/api/passkeys/options", json={}).json()["challenge"])
+    response = auth.register(challenge, origin=origin, rp_id=rp_id)
+    r = uploader.post("/api/passkeys", json={"name": "smoke key", "response": response})
+    if not smoke.status(r, 201, "POST /api/passkeys"):
+        return
+    key = r.json()
+    smoke.shape(key, PASSKEY, "Passkey")
+    smoke.check(key.get("fingerprint") == fingerprint(auth.spki), "the fingerprint is the SPKI's")
+    listed = uploader.get("/api/passkeys")
+    smoke.status(listed, 200, "GET /api/passkeys")
+    smoke.check(key["id"] in {k["id"] for k in listed.json().get("items", [])}, "the new key is listed")
+    smoke.check(b64url(auth.credential_id) not in listed.text, "no credential id in the list")
+
+    path, params = "/api/users/e2e-uploader/passkeys", {"project": first}
+    r = viewer.get(path, params=params)
+    smoke.status(r, 200, "GET /api/users/{login}/passkeys (a member's session)")
+    items = r.json().get("items", []) if r.status_code == 200 else []
+    smoke.shapes(items, MEMBER_PASSKEY, "MemberPasskey")
+    smoke.check(
+        b64url(auth.spki) in {i.get("public_key") for i in items}, "the members' list has the public key"
+    )
+    smoke.check(b64url(auth.credential_id) not in r.text, "no credential id in the members' list")
+    smoke.status(
+        viewer.get("/api/users/nobody-smoke-xyz/passkeys", params=params), 404, "a login that is not a member"
+    )
+
+    made = viewer.post("/api/tokens", json={"name": "smoke-passkeys", "scope": "full"})
+    smoke.status(made, 201, "a viewer's API token")
+    token = made.json().get("token", "")
+    with smoke.client(headers={"Authorization": f"Bearer {token}"}) as tokened:
+        smoke.status(tokened.get(path, params=params), 200, "the members' list with an API token")
+        for method, url, body in (
+            ("POST", "/api/passkeys/options", {}),
+            ("POST", "/api/passkeys", {"name": "x", "response": {}}),
+            ("GET", "/api/passkeys", None),
+            ("DELETE", f"/api/passkeys/{key['id']}", None),
+        ):
+            r = tokened.request(method, url, json=body)
+            smoke.status(r, 403, f"{method} {url} refuses an API token")
+        smoke.status(
+            tokened.post("/api/passkeys/trusted", json={"fingerprints": [], "machine": "x"}),
+            401,
+            "POST /api/passkeys/trusted refuses an API token",
+        )
+    smoke.status(viewer.delete(f"/api/tokens/{made.json().get('id')}"), 204, "revoke the smoke token")
+    for name, bogus in (
+        ("an agent token", "cosa_aaaaaaaa_" + "b" * 32),
+        ("an OAuth token", "coa_" + "c" * 40),
+        ("a share token", "css_aaaaaaaa_" + "d" * 32),
+    ):
+        with smoke.client(headers={"Authorization": f"Bearer {bogus}"}) as other:
+            smoke.status(other.get(path, params=params), 401, f"the members' list refuses {name}")
+            smoke.status(other.post("/api/passkeys/options", json={}), 401, f"options refuse {name}")
+    smoke.status(anon.get(path, params=params), 401, "the members' list refuses an anonymous caller")
+    smoke.status(anon.post("/api/passkeys/options", json={}), 401, "options refuse an anonymous caller")
+    evil = {"Origin": "https://evil.example"}
+    smoke.status(
+        uploader.post("/api/passkeys/options", json={}, headers=evil), 403, "a cross-origin enrolment"
+    )
+
+    manifest = {"schema": "cosmos.manifest/1", "project": first, "name": "smoke passkeys run"}
+    r = uploader.post("/api/live-runs", json={"manifest": manifest})
+    if r.status_code == 201:
+        run = r.json()
+        with smoke.client(headers={"Authorization": f"Bearer {run['run_key']}"}) as keyed:
+            smoke.status(keyed.get(path, params=params), 200, "the members' list with a run key")
+            body = {"fingerprints": [key["fingerprint"], "not one"], "machine": "smoke-box"}
+            smoke.status(keyed.post("/api/passkeys/trusted", json=body), 204, "POST /api/passkeys/trusted")
+            smoke.status(
+                keyed.post("/api/passkeys", json={"name": "x", "response": {}}),
+                401,
+                "a run key cannot enrol a key",
+            )
+        smoke.status(uploader.post("/api/passkeys/trusted", json=body), 401, "trusted refuses a session")
+        smoke.status(admin.delete(f"/api/runs/{run['run_slug']}"), 204, "delete the smoke passkeys run")
+    else:
+        smoke.check(
+            r.status_code == 409, "the run-key checks are skipped only when live runs are off", r.status_code
+        )
+
+    smoke.status(viewer.delete(f"/api/passkeys/{key['id']}"), 404, "another person's key cannot be removed")
+    smoke.status(uploader.delete(f"/api/passkeys/{key['id']}"), 204, "DELETE /api/passkeys/{id}")
+    gone = uploader.get("/api/passkeys").json().get("items", [])
+    smoke.check(key["id"] not in {k["id"] for k in gone}, "a removed key is no longer listed")
+
+
 def check_share_links(
     smoke: Smoke,
     admin: httpx.Client,
@@ -2406,6 +2542,9 @@ def main() -> int:
 
     # --- live runs (v2) ---------------------------------------------------------------------
     check_live_runs(smoke, anon, admin, viewer, uploader, first)
+
+    # --- passkeys (v2) ----------------------------------------------------------------------
+    check_passkeys(smoke, anon, admin, viewer, uploader, first)
 
     smoke.status(uploader.delete(f"/api/tokens/{upload_token_id}"), 204, "DELETE /api/tokens/{id}")
     smoke.status(upload_only.post("/api/uploads", json={"files": []}), 401, "revoked token is refused")

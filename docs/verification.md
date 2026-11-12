@@ -917,7 +917,8 @@ now starts with its literal and is searched separately (0.16 s for the mockrun's
   with a real browser or authenticator; the trust file and `cosmos keys` (26-B), the pages (26-C) and the
   signing of requests and launches (26-D) are not built, so nothing calls `passkeys.check_request` yet. Runner
   tokens (spec 23) do not exist yet, so the members' list and `trusted` take a run key but no runner token. The
-  enrolment rate limit is per process. `smoke_stack.py`'s passkey checks have not been run against a stack yet.
+  enrolment rate limit is per process. `smoke_stack.py`'s passkey checks (`check_passkeys`) were run in-process
+  against the app (45 checks, 0 failed), not against a running stack.
 - UI refresh (v2): checked in Chromium only, through Playwright's emulation of a 390 px touch screen; not on
   real phones, in Safari or Firefox, or with a screen reader. The keyboard paths and focus moves are checked by
   the browser check's scripts, not by hand with assistive technology.
