@@ -38,6 +38,7 @@
   .star-size-strip,
   .strip-star {
     --star-box: var(--star-strip);
+    --star-dot: 1px;
   }
   .star-size-level,
   .level-star {
@@ -81,7 +82,8 @@
     border: 1px solid currentColor;
     border-radius: 50%;
   }
-  .strip-star[data-mark="notice"] {
+  /* in the strip's 5 px box a ring is 1 px */
+  :is(.strip-star, .star-size-strip):is([data-mark="notice"], [data-mark="fail"], [data-mark="rejected"]) {
     border-width: 1px;
   }
   /* the centre dot: a third of the box, in whole pixels so it stays round and centred inside the ring */

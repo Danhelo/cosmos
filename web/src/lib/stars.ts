@@ -146,8 +146,9 @@ export function stripStars(counts: StripCounts, max = 24): { levels: StripLevel[
   const quota = (level: StripLevel) => (n(level) * max) / total;
   const shares = new Map(present.map((level) => [level, Math.max(1, Math.floor(quota(level)))]));
   const sum = () => [...shares.values()].reduce((a, b) => a + b, 0);
-  // the largest remainders take the stars left over
-  const byRemainder = [...present].sort((a, b) => quota(b) - Math.floor(quota(b)) - (quota(a) - Math.floor(quota(a))) || STRIP_ORDER.indexOf(a) - STRIP_ORDER.indexOf(b));
+  // the largest remainders take the stars left over; a level raised to one star has used its remainder
+  const remainder = (level: StripLevel) => quota(level) - shares.get(level)!;
+  const byRemainder = [...present].sort((a, b) => remainder(b) - remainder(a) || STRIP_ORDER.indexOf(a) - STRIP_ORDER.indexOf(b));
   for (let i = 0; sum() < max; i++) {
     const level = byRemainder[i % byRemainder.length]!;
     shares.set(level, shares.get(level)! + 1);

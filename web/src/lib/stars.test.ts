@@ -124,6 +124,9 @@ describe("stripStars", () => {
     expect(strip.levels.filter((l) => l === "notice")).toHaveLength(1);
     expect(strip.levels.filter((l) => l === "clean")).toHaveLength(22);
     expect(stripStars({ clean: 50, notice: 50 }).levels.filter((l) => l === "notice")).toHaveLength(12);
+    // a level raised to its one star takes no leftover star: 11.54, 11.54 and 0.92 share out as 12, 11, 1
+    const raised = stripStars({ clean: 100, notice: 100, dirty: 8 });
+    expect(["clean", "notice", "dirty"].map((level) => raised.levels.filter((l) => l === level).length)).toEqual([12, 11, 1]);
   });
 
   it("puts running and not started stars after the done ones", () => {
