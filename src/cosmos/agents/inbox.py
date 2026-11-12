@@ -200,10 +200,11 @@ def open_mention(db: Session, agent: Agent, mention_id: int) -> Mention:
 
 def progress(db: Session, agent: Agent, mention_id: int, text: str) -> dict[str, Any]:
     """Show `text` (one line, at most 200 characters) under the mention; it is now `working`. Commits."""
-    line = " ".join(text.split())[:MAX_PROGRESS]
+    whole = " ".join(text.split())
+    line = whole[:MAX_PROGRESS]
     if not line:
         raise HTTPException(422, "text: a progress line cannot be empty")
-    if (label := scan_text(line)) is not None:
+    if (label := scan_text(whole)) is not None:  # before the cut, which could leave all but the end of one
         raise HTTPException(422, f"progress refused: it looked like it contained a secret (pattern {label})")
     mention = open_mention(db, agent, mention_id)
     now = utcnow()
@@ -322,10 +323,11 @@ def _fail_and_raise(db: Session, mention: Mention, status: int, note: str) -> An
 
 def finish(db: Session, agent: Agent, mention_id: int, status: str, note: str | None) -> dict[str, Any]:
     """`acked` (done without a reply, e.g. "not for me") or `failed` ("couldn't answer: <note>"). Commits."""
-    text = " ".join((note or "").split())[:MAX_NOTE] or None
+    whole = " ".join((note or "").split())
+    text = whole[:MAX_NOTE] or None
     if status == "failed" and not text:
         raise HTTPException(422, "note: say why the mention could not be answered")
-    if text is not None and (label := scan_note(text)) is not None:  # may quote a refusal's "(pattern X)"
+    if text is not None and (label := scan_note(whole)) is not None:  # may quote a refusal's "(pattern X)"
         raise HTTPException(422, f"note refused: it looked like it contained a secret (pattern {label})")
     mention = open_mention(db, agent, mention_id)
     steps.close(db, mention, status, text)
@@ -338,8 +340,8 @@ def post_steps(db: Session, agent: Agent, mention_id: int, posted: list[steps.St
     changes nothing. 422 for a label that looks like a secret (nothing is stored) or past 200 steps, 429 over
     5 requests a second. Commits; returns `{mention: MentionState}`."""
     checked = steps.check(posted)
-    steps.limit_rate(mention_id)
     mention = open_mention(db, agent, mention_id)
+    steps.limit_rate(mention.id)  # its own mention's rate: another agent's requests never count towards it
     was = mention.status
     steps.upsert(db, mention, checked)
     if was != "working":

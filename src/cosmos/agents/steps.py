@@ -572,8 +572,8 @@ def target_of(
             "url": settings.run_url(slugs[0]),
         }
     if name == "search":
-        query = label_of(str(arguments.get("q") or ""))[:MAX_QUERY]
-        label = query if query and scan_text(query) is None else "search"
+        query = label_of(str(arguments.get("q") or ""))  # scanned whole: a cut can leave most of a secret
+        label = query[:MAX_QUERY] if query and scan_text(query) is None else "search"
         return {"type": "search", "id": label, "label": label}
     if name == "list_comments":
         return {"type": "comments", "id": _scope_id(arguments), "label": "comments"}

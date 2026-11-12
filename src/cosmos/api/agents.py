@@ -473,13 +473,17 @@ def _mention_row(
     count: int,
 ) -> dict[str, Any]:
     """A row of the mention history. Someone else's private question shows only that it was one (no body, no
-    author, no thread); a thread veiled for the caller (spec 15 §4.12) shows no body and no link."""
+    author, no thread, nor who stopped it: its asker, most often); a thread veiled for the caller (spec 15
+    §4.12) shows no body and no link. Neither shows the agent's own words about it (its note, its progress
+    line)."""
     comment = mention.comment
     private = comment.target_type == "ask"
     mine = private and caller.user is not None and comment.author_id == caller.user.id
     hidden = not private and veil.hides(comment.target_type, comment.target_id, comment.study_id)
-    stopper = db.get(User, mention.stopped_by_id) if mention.stopped_by_id is not None else None
-    if private and not mine:
+    others = private and not mine
+    stopped_by = None if others else mention.stopped_by_id
+    stopper = db.get(User, stopped_by) if stopped_by is not None else None
+    if others:
         thread: dict[str, Any] = {"target_type": "ask", "target_id": None, "url": None}
     else:
         url = None if hidden or private else thread_url(settings, comment.target_type, comment.target_id)
@@ -490,8 +494,8 @@ def _mention_row(
         "status": mention.status,
         "depth": mention.depth,
         "attempts": mention.attempts,
-        "note": mention.note,
-        "progress": progress.text if progress is not None else None,
+        "note": None if others or hidden else mention.note,
+        "progress": None if others or hidden or progress is None else progress.text,
         "created_at": mention.created_at,
         "delivered_at": mention.delivered_at,
         "answer_id": mention.answered_comment_id,
@@ -504,10 +508,8 @@ def _mention_row(
         "stopped_by": {"login": stopper.login} if stopper is not None else None,
         "comment": {
             "id": comment.id,
-            "author": None if private and not mine else comment_author(comment),
-            "body": None
-            if comment.deleted_at is not None or hidden or (private and not mine)
-            else comment.body[:300],
+            "author": None if others else comment_author(comment),
+            "body": None if comment.deleted_at is not None or hidden or others else comment.body[:300],
             "deleted": comment.deleted_at is not None,
         },
         "thread": thread,
