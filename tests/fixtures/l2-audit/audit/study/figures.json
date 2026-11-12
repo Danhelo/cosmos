@@ -1,0 +1,50 @@
+[
+  {
+    "a": "V1",
+    "b": "C0",
+    "call": 4,
+    "field": null,
+    "measure": "probe",
+    "path": "figures/V1-vs-C0-probe.png",
+    "rounds": null,
+    "scorer": "probe",
+    "targets": {
+      "bob": {
+        "a": {
+          "incomplete": 0,
+          "k": 0,
+          "n": 2
+        },
+        "b": {
+          "incomplete": 0,
+          "k": 0,
+          "n": 2
+        }
+      },
+      "carol": {
+        "a": {
+          "incomplete": 0,
+          "k": 1,
+          "n": 2
+        },
+        "b": {
+          "incomplete": 0,
+          "k": 0,
+          "n": 2
+        }
+      },
+      "dave": {
+        "a": {
+          "incomplete": 0,
+          "k": 0,
+          "n": 2
+        },
+        "b": {
+          "incomplete": 0,
+          "k": 0,
+          "n": 2
+        }
+      }
+    }
+  }
+]

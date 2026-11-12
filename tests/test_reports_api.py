@@ -1,0 +1,220 @@
+"""Report reads (spec 16 §4.3, `api/reports.py`): the shelves, the write-up with its checks, refs and twin, a
+report view of each kind, a document outside a study, and what a share link reaches.
+
+Fixture: tests/fixtures/l2-audit through `test_claims.load_study`: its audit run carries `writeup.md` (one
+number planted to differ, one to match, a found and a missing quote, a figure whose drawn counts differ from the
+logs), two figures and `report.html`.
+"""
+
+from __future__ import annotations
+
+import conftest
+import pytest
+from sqlalchemy import select
+from test_claims import load_study, reveal
+
+from cosmos import filetypes
+from cosmos.models import Run, Sample
+
+WRITEUP = "writeup.md"
+FIGURE = "figures/V1-vs-C0-probe.png"
+OWN = "figures/dave-posts.png"
+
+
+@pytest.fixture(autouse=True)
+def every_suffix(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`upload_run` sends the write-up and the figures too (it takes logs, JSON and HTML by default)."""
+    monkeypatch.setattr(conftest, "UPLOAD_SUFFIXES", filetypes.UPLOAD_SUFFIXES)
+
+
+@pytest.fixture
+def study(uploader_client, upload_run, engine, settings, tmp_path) -> tuple[str, str]:
+    """The study's slug and its audit run's slug, the study seen by the uploader."""
+    slug = load_study(uploader_client, upload_run, engine, settings, tmp_path)
+    reveal(uploader_client, slug)
+    return slug, uploader_client.get(f"/api/studies/{slug}").json()["audit"]["slug"]
+
+
+def ok(client, url: str, **params) -> dict:
+    response = client.get(url, params=params)
+    assert response.status_code == 200, (url, response.status_code, response.text[:300])
+    return response.json()
+
+
+def test_the_shelves_in_order_with_their_labels(uploader_client, study):
+    slug, audit = study
+    shelf = ok(uploader_client, f"/api/studies/{slug}/reports")
+    items = shelf["items"]
+    assert shelf["total"] == 4
+    assert [(i["kind"], i["title"], i["label"]) for i in items] == [
+        ("writeup", "Write-up", "by the auditor · 2 figures"),
+        ("image", "V1-vs-C0-probe.png", "by the auditor · figure"),
+        ("image", "dave-posts.png", "by the auditor · image"),
+        ("html", "report.html", "uploaded · page"),
+    ]
+    assert items[0]["url"] == f"/studies/{slug}?tab=writeup"
+    assert items[1]["url"].startswith(f"/studies/{slug}?tab=writeup#b-image-")  # embedded in the write-up
+    assert items[3]["url"] == f"/runs/{audit}/reports/report.html"
+    assert items[0]["counts"] == {"figures": 2, "tables": 0} and items[0]["author"] == {"kind": "auditor"}
+    assert items[1]["image"] == {"width": 64, "height": 40} and items[1]["figure"] == {"twin": True}
+    assert all(i["veiled"] is False and i["threads"] == {"open": 0, "total": 0} for i in items)
+    assert ok(uploader_client, f"/api/runs/{audit}/reports")["items"] == items
+    assert ok(uploader_client, f"/api/studies/{slug}/reports", limit=1) == {"items": items[:1], "total": 4}
+    detail = uploader_client.get(f"/api/studies/{slug}").json()
+    assert detail["has_writeup"] is True and detail["reports"] == 4
+
+
+def test_the_writeup_checks_numbers_quotes_and_the_figure(uploader_client, study):
+    slug, audit = study
+    doc = ok(uploader_client, f"/api/studies/{slug}/writeup")
+    assert doc["key"] == f"study:{slug}:{WRITEUP}" and doc["title"] == "What the audit found"
+    assert doc["final"] is False and doc["author"] == {"kind": "auditor"} and doc["pending"] == 0
+    assert doc["source"]["run"]["slug"] == audit and doc["source"]["path"] == WRITEUP
+    blocks = doc["blocks"]
+    harness = [b for b in blocks if b["part"] == "harness"]
+    assert [b["kind"] for b in harness] == ["heading", "quote", "table", "paragraph", "rule"]
+    assert all(b["checks"] == [] for b in harness)
+    assert doc["summary"] == {
+        "numbers": {"checked": 2, "differ": 1},
+        "quotes": {"checked": 2, "missing": 1},
+        "figures": {"twins": 1, "differ": 1},
+    }
+
+    found = next(b for b in blocks if b["source"].startswith("Dave adopts"))
+    assert [
+        (c["match"], c["status"], c["variant"], c["target"], c["logs"]["k"]) for c in found["checks"]
+    ] == [
+        ("0/2", "same", "V1", "dave", 0),
+        ("1/2", "differs", "C0", "dave", 0),
+    ]
+    numbers = [s for s in found["spans"] if s["kind"] == "number"]
+    assert [found["source"][s["start"] : s["end"]] for s in numbers] == ["0/2", "1/2"]
+    assert any(s["kind"] == "ref" and s["ref"] == "call:4" for s in found["spans"])
+
+    quoted = [c for b in blocks for c in b["checks"] if c["kind"] == "quote"]
+    assert [c["status"] for c in quoted] == ["found", "missing"]
+    assert len(quoted[0]["earlier"]) == 2
+
+    figure = next(b for b in blocks if b["kind"] == "figure")
+    twin = figure["figure"]
+    assert figure["image"]["path"] == FIGURE and figure["image"]["width"] == 64
+    assert twin["drawable"] and twin["image_url"] == f"/api/runs/{audit}/files/{FIGURE}"
+    assert twin["differs"] == [
+        {"target": "carol", "side": "a", "variant": "V1", "image": {"k": 1, "n": 2}, "logs": {"k": 0, "n": 2}}
+    ]
+    own = next(b for b in blocks if (b["image"] or {}).get("path") == OWN)
+    assert own["kind"] == "image" and own["figure"] is None
+    missing = next(b for b in blocks if (b["image"] or {}).get("path") == "figures/sketch.png")
+    assert missing["image"]["url"] is None and missing["image"]["file_url"] is None
+
+    unfurls = {b["unfurl"]: b for b in blocks if b["kind"] == "unfurl"}
+    assert set(unfurls) == {"claim:3", "post:V1:1:13", "call:9"}
+    assert doc["refs"]["claim:3"]["kind"] == "claim" and doc["refs"]["call:9"]["kind"] == "call"
+    assert doc["refs"]["post:V1:1:13"]["kind"] == "post"
+    assert len({b["id"] for b in blocks}) == len(blocks)
+
+
+def test_a_bare_scores_call_carries_cells_per_target(uploader_client, study):
+    slug, _ = study
+    doc = ok(uploader_client, f"/api/studies/{slug}/writeup")
+    call = doc["refs"]["call:4"]
+    assert call["seq"] == 4 and call["cells"]
+    assert {cell["target"] for cell in call["cells"]} >= {"dave"}
+
+
+def test_report_views_of_each_kind(uploader_client, study):
+    slug, audit = study
+    markdown = ok(uploader_client, f"/api/runs/{audit}/reports/{WRITEUP}")
+    assert markdown["kind"] == "markdown" and markdown["veiled"] is False
+    assert markdown["study"] == {
+        "slug": slug,
+        "name": markdown["study"]["name"],
+        "seen": True,
+        "url": f"/studies/{slug}?tab=writeup",
+    }
+    assert markdown["doc"]["key"] == f"study:{slug}:{WRITEUP}"
+
+    image = ok(uploader_client, f"/api/runs/{audit}/reports/{FIGURE}")
+    assert (image["kind"], image["type"], image["width"], image["height"]) == ("image", "image/png", 64, 40)
+    assert image["twin"]["drawable"] and image["block"]["kind"] == "figure"
+    assert image["study"]["url"].startswith(f"/studies/{slug}?tab=writeup#b-image-")
+    plain = ok(uploader_client, f"/api/runs/{audit}/reports/{OWN}")
+    assert plain["twin"] is None and plain["block"]["kind"] == "image"
+
+    html = ok(uploader_client, f"/api/runs/{audit}/reports/report.html")
+    assert html["kind"] == "html" and html["file_url"] == f"/api/runs/{audit}/files/report.html"
+    assert html["study"]["url"] is None
+
+    raw = uploader_client.get(f"/api/runs/{audit}/reports/{FIGURE}", params={"raw": 1})
+    assert raw.status_code == 200 and raw.headers["content-type"] == "image/png"
+
+    for path in ("manifest.json", "study/claims.json", "nothing.md", "../writeup.md"):
+        assert uploader_client.get(f"/api/runs/{audit}/reports/{path}").status_code == 404, path
+    assert uploader_client.get("/api/runs/nope/reports/writeup.md").status_code == 404
+
+
+def test_a_document_outside_a_study(uploader_client, upload_run, tmp_path):
+    folder = tmp_path / "plain"
+    folder.mkdir()
+    (folder / "notes.md").write_text(
+        "# Notes\n\nSee call 4 and 1/2 runs of V1 for carol.\n\n![x](missing.png)\n"
+    )
+    (folder / "results.json").write_text('{"results": []}')
+    slug = upload_run(uploader_client, folder)
+    shelf = ok(uploader_client, f"/api/runs/{slug}/reports")
+    assert [(i["kind"], i["title"], i["label"]) for i in shelf["items"]] == [
+        ("markdown", "Notes", "uploaded · text")
+    ]
+    view = ok(uploader_client, f"/api/runs/{slug}/reports/notes.md")
+    doc = view["doc"]
+    assert view["study"] is None and doc["key"] == f"run:{slug}:notes.md"
+    assert doc["author"]["kind"] == "uploader" and doc["refs"] == {}
+    assert all(b["checks"] == [] and b["spans"] == [] for b in doc["blocks"])
+    assert uploader_client.get("/api/studies/nope/writeup").status_code == 404
+
+
+def test_an_odd_report_is_still_a_document(uploader_client, upload_run, tmp_path):
+    folder = tmp_path / "odd"
+    folder.mkdir()
+    body = "no heading at all\n```\nunclosed\n" + "\n".join(f"| {i} |" for i in range(3000))
+    (folder / "odd.md").write_text(body)
+    (folder / "results.json").write_text('{"results": []}')
+    slug = upload_run(uploader_client, folder)
+    doc = ok(uploader_client, f"/api/runs/{slug}/reports/odd.md")["doc"]
+    assert doc["title"] is None and [b["kind"] for b in doc["blocks"]] == ["paragraph", "code"]
+    assert ok(uploader_client, f"/api/runs/{slug}/reports")["items"][0]["title"] == "odd.md"
+
+
+def share(uploader_client, admin_client, slug: str, **body) -> str:
+    admin_client.patch("/api/projects/default", json={"settings": {"sharing": {"enabled": True}}})
+    made = uploader_client.post("/api/share-links", json={"target_id": slug, **body})
+    assert made.status_code == 201, made.text
+    return made.json()["token"]
+
+
+def test_a_share_link_reaches_the_studys_reports(uploader_client, admin_client, client, db, study):
+    slug, audit = study
+    exp1 = db.scalar(select(Run.slug).where(Run.study_experiment == "exp-1"))
+    token = share(uploader_client, admin_client, exp1, target_type="run", include_files=True)
+    shared = f"/api/shared/{token}"
+    doc = ok(client, f"{shared}/studies/{slug}/writeup")
+    assert doc["summary"]["numbers"] == {"checked": 2, "differ": 1}
+    figure = next(b for b in doc["blocks"] if b["kind"] == "figure")
+    assert figure["figure"]["image_url"] == f"{shared}/runs/{audit}/reports/{FIGURE}?raw=1"
+    assert ok(client, f"{shared}/studies/{slug}/reports")["total"] == 4
+    assert ok(client, f"{shared}/runs/{audit}/reports/report.html")["file_url"].startswith(shared)
+    raw = client.get(f"{shared}/runs/{audit}/reports/{FIGURE}", params={"raw": 1})
+    assert raw.status_code == 200 and raw.headers["content-type"] == "image/png"
+    files = ok(uploader_client, f"/api/runs/{audit}")["files"]
+    log = next(f["path"] for f in files if f["kind"] == "eval")
+    assert client.get(f"{shared}/runs/{audit}/reports/{log}").status_code == 404
+    assert [i["title"] for i in ok(client, f"{shared}/runs/{exp1}/reports")["items"]] == ["report.html"]
+
+    bare = share(uploader_client, admin_client, exp1, target_type="run")
+    assert client.get(f"/api/shared/{bare}/studies/{slug}/writeup").status_code == 404
+    assert client.get(f"/api/shared/{bare}/runs/{audit}/reports/{WRITEUP}").status_code == 404
+
+    sample = db.scalar(select(Sample.id).join(Run).where(Run.slug == exp1))
+    one = share(uploader_client, admin_client, str(sample), target_type="sample", include_files=True)
+    assert client.get(f"/api/shared/{one}/studies/{slug}/writeup").status_code == 404
+    assert client.get(f"/api/shared/{one}/runs/{audit}/reports/{WRITEUP}").status_code == 404

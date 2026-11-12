@@ -162,7 +162,7 @@ def test_the_detail_veils_conclusions_and_carries_the_new_fields(
     detail = uploader_client.get(f"/api/studies/{slug}").json()
     assert "conclusions" not in detail and "review" not in detail
     assert detail["seen"] is False and detail["revealed_at"] is None and detail["claims_answered"] == 0
-    assert detail["has_writeup"] is False and detail["reports"] == 0 and detail["judge_audits"] == []
+    assert detail["has_writeup"] is False and detail["reports"] == 1 and detail["judge_audits"] == []
     assert detail["question"].startswith("How does the setup (who can read and write which channel")
     post_answer(uploader_client, slug, 1)
     assert uploader_client.get(f"/api/studies/{slug}").json()["claims_answered"] == 1

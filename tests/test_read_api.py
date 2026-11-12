@@ -534,7 +534,7 @@ def test_files_of_an_unseen_study_answer_409(
     manifest["study"]["runs"] = {"exp-2": exp2}
     (audit / "manifest.json").write_text(json.dumps(manifest))
     (audit / "writeup.md").write_text("# Write-up\n")
-    (audit / "figures").mkdir()
+    (audit / "figures").mkdir(exist_ok=True)  # the fixture has figures of its own
     (audit / "figures" / "a.png").write_bytes(images.png())
     (audit / "report.html").write_text(REPORT)
     slug = upload(world.uli, audit)

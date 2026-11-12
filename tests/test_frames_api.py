@@ -366,7 +366,7 @@ def test_veiled_study_reports(
     monkeypatch.setattr(conftest, "UPLOAD_SUFFIXES", (".eval", ".json", ".html", ".png"))
     audit = copy_audit(tmp_path)
     (audit / "report.html").write_bytes(REPORT)
-    (audit / "figures").mkdir()
+    (audit / "figures").mkdir(exist_ok=True)  # the fixture has figures of its own
     (audit / "figures" / "a.png").write_bytes(PNG)
     study = load_study(uploader_client, upload_run, engine, settings, tmp_path, audit=audit)
     run = db.scalar(select(Run).where(Run.study_role == "audit"))

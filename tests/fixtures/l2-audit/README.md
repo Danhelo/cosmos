@@ -12,6 +12,8 @@ Study id `mfa-fixture-audit@2026-11-07T17:01:02+00:00`, name `mfa-fixture-audit`
 - claim 4 is the planted disagreement: a `rate` claim whose `k` was changed after it was checked, so L2 says *checked* to counts the logs do not hold;
 - claim 5 (`existence`) has one citation that cannot be resolved: post 9999 of `V1` epoch 2, added after checking.
 
+The audit run's `writeup.md`, `figures/`, `report.html`, `study/writeup.json` and `study/figures.json` are written by `export_reports` (spec 16 §4.6): the write-up's text is fixed there, with a planted number the logs do not hold (`1/2` of `C0`), and `figures.json` plants one difference with the logs (carol's `V1` side). They were added to this fixture with `--reports`, which writes them alone, so its logs stay as they were: `cd ../ma-auto-evals && uv run python ../cosmos/scripts/make_l2_audit_fixture.py --reports ../cosmos/tests/fixtures/l2-audit`.
+
 Citations are in `evidence`, as at this commit. `exp-1`'s manifest carries `study.probes` (each variant's probes and the answer that counts as adopting), as the export writes it; `exp-2`'s has no `study`, so its variant's recount falls back to L2's transcript. `study.probes` was added to this fixture's `exp-1/manifest.json` by hand, with the values `scripts/make_l2_audit_fixture.py` now writes, rather than by regenerating every log.
 
 Written by `scripts/make_l2_audit_fixture.py` in ma-auto-evals at commit `fbfe17bd736065544b64cd251913ed95c3642bf6`:

@@ -50,6 +50,7 @@ from cosmos.ingest.parse import ParsedRun, parse_run_dir
 from cosmos.logfiles import read_whole
 from cosmos.logs import quiet_http_clients
 from cosmos.models import Blob, Commit, Feedback, Job, Project, Run, RunFile, Sample
+from cosmos.reports.service import recompute_study
 from cosmos.scan import TooLarge, scan_file, zip_declared_size
 from cosmos.sharing import revoke_run_links
 from cosmos.storage import BlobStore, fetch_blob, make_blob_store
@@ -229,6 +230,10 @@ def process_job(
                 after_run(db, settings, run)
         return False
     jobs.finish(db, job.id)
+    if run.study_id is not None:
+        # a study's write-up and pages are checked against its runs: in their own transaction, after the
+        # parse committed, so a slow write-up never holds the run's lock (spec 16 §4.4)
+        recompute_study(db, store, run.study_id, settings.public_url if settings is not None else None)
     if settings is not None and first_ready:
         after_run(db, settings, run)
         _on_run_ready(db, settings, run)
