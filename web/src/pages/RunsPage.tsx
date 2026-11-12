@@ -1,28 +1,24 @@
 import { Link, useParams } from "react-router-dom";
 import { api, type HealthLevel, type PrSummary, type ProjectTag, type RunSummary } from "../api";
 import { Counts, RunStatusBadge } from "../components/Badges";
-import { HealthBar, HealthCounts, HealthIcon } from "../components/Health";
-import { Command } from "../components/Command";
 import { DebouncedInput } from "../components/DebouncedInput";
 import { TagList, useProjectTags } from "../components/Highlights";
+import { FirstRun } from "../components/FirstRun";
 import { Pager } from "../components/Pager";
-import { Async } from "../components/States";
-import { Badge, Button, Callout, Checkbox, EmptyState, FacetList, FilterBar, FilterChip, Icon, PageHeader, Select, usePhone, type ActiveFilter, type Facet } from "../components/ui";
+import { Async, ErrorBox } from "../components/States";
+import { LevelStar, StarStrip } from "../components/Stars";
+import { Badge, Button, Callout, Checkbox, cx, EmptyState, FacetList, FilterBar, FilterChip, Icon, PageHeader, Select, Skeleton, useArrival, usePhone, type ActiveFilter, type Facet } from "../components/ui";
 import { useUrlFilters } from "../components/useUrlFilters";
-import { WelcomeCallout } from "../components/WelcomeCallout";
 import { useAsync, useDocumentTitle, useMe } from "../hooks";
-import { INSTALL_CLI } from "../lib/agents";
 import { adapterLabel, ADAPTER_ORDER, gridLabels } from "../lib/adapters";
 import { activeCount, normalizePr, toggleValue } from "../lib/filters";
 import { plural, timeAgo, truncate } from "../lib/format";
-import { GUIDE_PATH } from "../lib/guide";
 import { LEVELS, levelCountsText } from "../lib/health";
 import { groupByStudy, studyRole, type RunGroup } from "../lib/studies";
-import { hasRole, projectPath } from "../lib/projects";
+import { hasRole, RUNS_KEYS } from "../lib/projects";
 import { carriesLabel, splitTagQuery } from "../lib/tags";
 import { breakable } from "../lib/wrap";
 
-const KEYS = ["pr", "sha", "scenario", "condition", "adapter", "status", "health", "has_rejected", "pinned", "tag", "q", "offset"] as const;
 const LIMIT = 50;
 const STATUSES = ["ready", "parsing", "queued", "uploading", "failed"];
 /** The health chips, worst first (the order people triage in). */
@@ -68,18 +64,21 @@ function CommitList({ project, pr, sha, onSelect }: { project: string; pr: strin
   );
 }
 
-/** A ready run's health: its glyph, a 64px bar of its samples' levels and the samples that are not clean. */
-function HealthCell({ run }: { run: RunSummary }) {
-  if (!run.health || run.status !== "ready") return <span className="muted">–</span>;
-  const { level, samples } = run.health;
-  return (
-    <span className="run-health" data-level={level} title={levelCountsText(samples)}>
-      <HealthIcon level={level} size={14} />
-      <span className="sr-only">{level}: </span>
-      <HealthBar counts={samples} compact />
-      {samples.dirty || samples.notice ? <HealthCounts counts={samples} /> : null}
-    </span>
-  );
+/** A run still parsing whose sample count is known: that many not-started stars in its strip. */
+function pendingStars(run: RunSummary) {
+  return run.status === "parsing" && !run.stalled ? run.samples : 0;
+}
+
+/**
+ * A run's samples as a star strip (docs/specs/18 2.3). A run that is not ready shows its status badge in the
+ * strip's place, or, while parsing with a known sample count, that many not-started stars; a ready run without
+ * health shows a dash. `total` adds the count (phones).
+ */
+function HealthCell({ run, total }: { run: RunSummary; total?: boolean }) {
+  if (run.status === "ready") return <StarStrip counts={run.samples ? run.health?.samples : null} level={run.health?.level} total={total} />;
+  const pending = pendingStars(run);
+  if (pending) return <StarStrip counts={null} pending={pending} total={total} />;
+  return <RunStatusBadge status={run.status} stalled={run.stalled} />;
 }
 
 /** The line under a run's name: its branch, its grid and its slug. */
@@ -93,6 +92,8 @@ function RunRow({ run, tag, vocabulary }: { run: RunSummary; tag?: string; vocab
   const sub = runSubtitle(run);
   const inside = tag !== undefined && carriesLabel(run.tags, tag) === "inside";
   const health = run.status === "ready" ? run.health : null;
+  // the status badge sits in the Health column on wide screens, unless that column draws not-started stars
+  const statusInStrip = run.status !== "ready" && !pendingStars(run);
   return (
     <tr>
       <td className="hide-sm cell-health">
@@ -100,12 +101,12 @@ function RunRow({ run, tag, vocabulary }: { run: RunSummary; tag?: string; vocab
       </td>
       <td className="cell-main">
         <div className="run-row-main">
-          {/* phones: the health glyph in a slot of its own at the start of every row, so the eye runs down one
-              column (the Health column is hidden there); the word is its accessible name */}
+          {/* phones: the run's level star in a slot of its own at the start of every row, so the eye runs down
+              one column (the Health column is hidden there); the word is its accessible name */}
           <span className="run-row-lead" data-level={health?.level} title={health ? levelCountsText(health.samples) : undefined}>
             {health ? (
               <>
-                <HealthIcon level={health.level} size={14} />
+                <LevelStar level={health.level} />
                 <span className="sr-only">{health.level}: </span>
               </>
             ) : null}
@@ -116,13 +117,24 @@ function RunRow({ run, tag, vocabulary }: { run: RunSummary; tag?: string; vocab
                 {run.pinned ? <Icon name="pin" size={14} className="run-pin" title="Pinned" /> : null}
                 {run.name ? breakable(run.name) : <span className="mono">{run.slug}</span>}
               </Link>
-              {run.status !== "ready" || run.stalled ? <RunStatusBadge status={run.status} stalled={run.stalled} /> : null}
+              {run.status !== "ready" || run.stalled ? (
+                <span className={cx("run-status", statusInStrip && "show-sm")}>
+                  <RunStatusBadge status={run.status} stalled={run.stalled} />
+                </span>
+              ) : null}
               {run.warning_count ? (
                 <Badge tone="notice" size="sm" title="The parser skipped or could not attribute some events; open the run for details">
                   {plural(run.warning_count, "warning")}
                 </Badge>
               ) : null}
+              {/* room for marks after the status (a later "steered · n"); empty today */}
+              <span className="run-marks" />
             </div>
+            {(health && run.samples) || pendingStars(run) ? (
+              <div className="run-row-strip">
+                <HealthCell run={run} total />
+              </div>
+            ) : null}
             {run.tags?.length || inside ? (
               <div className="run-row-tags">
                 <TagList tags={run.tags ?? []} vocabulary={vocabulary} />
@@ -200,50 +212,6 @@ function useHealthCounts(query: Record<string, string | undefined>) {
   }, [key]);
 }
 
-/** A project with no run yet: how to get the first one in. */
-function FirstRun({ project, canUpload }: { project: string; canUpload: boolean }) {
-  const origin = window.location.origin;
-  return (
-    <section className="panel first-run" aria-labelledby="first-run-heading">
-      <h2 id="first-run-heading" className="first-run-title">
-        No runs yet
-      </h2>
-      <p className="muted first-run-lead">{canUpload ? "Three ways to get the first run into this project:" : "An uploader of this project adds runs. Once there is one, it shows here."}</p>
-      {canUpload ? (
-        <ol className="first-run-steps">
-          <li>
-            <span className="step-title">Install the CLI and sign in</span>
-            <Command text={INSTALL_CLI} />
-            <Command text={`cosmos login --url ${origin}`} />
-          </li>
-          <li>
-            <span className="step-title">Upload a run folder or an Inspect log</span>
-            <Command text={`cosmos upload path/to/run --project ${project}`} />
-          </li>
-          <li>
-            <span className="step-title">Or upload from GitHub Actions</span>
-            <span className="small muted">
-              Link the repository in <Link to={projectPath(project, "/settings/repos")}>Repositories &amp; CI</Link>, and every workflow run uploads its results here.
-            </span>
-          </li>
-        </ol>
-      ) : null}
-      <p className="small muted first-run-apps">
-        <Icon name="bulb" size={14} />
-        <span>
-          New to cosmos? <Link to={GUIDE_PATH}>Getting started</Link> walks through uploading, reading and sharing a run.
-        </span>
-      </p>
-      <p className="small muted first-run-apps">
-        <Icon name="link" size={14} />
-        <span>
-          To read runs from Claude, ChatGPT or Codex, <Link to="/settings/agents/connect">connect an app</Link>.
-        </span>
-      </p>
-    </section>
-  );
-}
-
 export function RunsPage() {
   const { project = "" } = useParams();
   const me = useMe();
@@ -251,7 +219,7 @@ export function RunsPage() {
   const projectName = role?.name ?? project;
   useDocumentTitle("Runs", [projectName]);
   const phone = usePhone();
-  const [filters, set] = useUrlFilters(KEYS);
+  const [filters, set] = useUrlFilters(RUNS_KEYS);
   const offset = Number(filters.offset ?? 0);
   const pr = normalizePr(filters.pr);
   // `tag:<name>` typed in the query box is the tag filter (it wins over More filters' Tag); the rest is the text
@@ -268,11 +236,12 @@ export function RunsPage() {
   const conditions = options((r) => r.conditions);
   if (filters.scenario && !scenarios.includes(filters.scenario)) scenarios.push(filters.scenario);
   if (filters.condition && !conditions.includes(filters.condition)) conditions.push(filters.condition);
-  const clearAll = () => set(Object.fromEntries(KEYS.map((k) => [k, undefined])));
+  const clearAll = () => set(Object.fromEntries(RUNS_KEYS.map((k) => [k, undefined])));
   const filtering = activeCount(filters, ["offset", "q"]) > 0 || Boolean(filters.q);
   // a project without a run shows how to upload one; its filters and PR rail wait for the first run
   const empty = runs.data !== undefined && runs.data.total === 0 && !filtering;
   const level = LEVELS.includes(filters.health as HealthLevel) ? (filters.health as HealthLevel) : undefined;
+  const arrive = useArrival(runs.data !== undefined, project);
 
   const prFacets: Facet[] = [{ value: "", label: "All runs" }, ...(prs.data?.items ?? []).map((p) => ({ value: String(p.pr), label: prLabel(p) }))];
   const healthChips = (
@@ -282,7 +251,7 @@ export function RunsPage() {
       </FilterChip>
       {CHIP_LEVELS.map((l) => (
         <FilterChip key={l} active={level === l} onClick={() => set({ health: level === l ? undefined : l })} count={counts.data?.[l]} className={`health-chip health-chip-${l}`}>
-          <HealthIcon level={l} />
+          <LevelStar level={l} />
           {l}
         </FilterChip>
       ))}
@@ -361,10 +330,75 @@ export function RunsPage() {
   ];
   const moreCount = [filters.adapter, filters.status, filters.has_rejected, filters.pinned, filters.tag].filter(Boolean).length;
 
+  let body;
+  if (runs.error) body = <ErrorBox error={runs.error} onRetry={runs.reload} />;
+  else if (!runs.data) body = <Skeleton variant="table" rows={8} label="Loading the runs" />;
+  else if (empty) {
+    body = (
+      <div className={cx("runs-empty", arrive)}>
+        <EmptyState drawing="first" heading="h2" title={<span id="first-run-heading">No runs yet</span>} className="runs-empty-label" />
+        <FirstRun project={project} canUpload={hasRole(role?.role, "uploader")} labelledBy="first-run-heading" />
+      </div>
+    );
+  } else if (!runs.data.items.length) {
+    body = (
+      <EmptyState
+        drawing="nomatch"
+        title="No runs match"
+        className={arrive}
+        action={
+          <Button size="sm" onClick={clearAll}>
+            Clear filters
+          </Button>
+        }
+      >
+        No runs match these filters.
+      </EmptyState>
+    );
+  } else {
+    const { items, total } = runs.data;
+    body = (
+      <div className={arrive}>
+        <div className="table-wrap">
+          <table className="table runs-table">
+            <thead>
+              <tr>
+                <th scope="col" className="hide-sm cell-health">
+                  Health
+                </th>
+                <th scope="col">Run</th>
+                <th scope="col" className="hide-sm">
+                  PR / commit
+                </th>
+                <th scope="col" className="num hide-sm">
+                  Samples
+                </th>
+                <th scope="col" className="num" title="applied / rejected interventions">
+                  Ops ✓/✗
+                </th>
+                <th scope="col">Uploaded</th>
+              </tr>
+            </thead>
+            <tbody>
+              {groupByStudy(items).map((group) =>
+                group.study ? (
+                  <StudyGroup key={`study-${group.study.slug}`} group={group} tag={tag} vocabulary={vocabulary.data} />
+                ) : (
+                  <RunRow key={group.runs[0]!.slug} run={group.runs[0]!} tag={tag} vocabulary={vocabulary.data} />
+                ),
+              )}
+            </tbody>
+          </table>
+        </div>
+        <Pager offset={offset} limit={LIMIT} total={total} onChange={(o) => set({ offset: String(o) })} />
+      </div>
+    );
+  }
+
   return (
-    <div className={empty ? "page page-reading" : "page page-split"}>
+    <div className={empty ? "page page-reading runs-page" : "page page-split runs-page"}>
       {!empty && !phone ? (
-        <aside className="sidebar" aria-label="Pull requests">
+        <aside className="sidebar runs-rail" aria-label="Pull requests">
           {prs.data ? (
             <FacetList label="Pull requests" facets={prFacets} value={pr ?? ""} onPick={(next) => set({ pr: next || undefined, sha: undefined })} className="pr-facets" />
           ) : (
@@ -378,7 +412,6 @@ export function RunsPage() {
       ) : null}
       <section className="content" aria-label="Runs">
         <PageHeader title="Runs" live meta={runs.data && !empty ? [filtering ? `${plural(runs.data.total, "run")} match` : plural(runs.data.total, "run")] : undefined} />
-        <WelcomeCallout />
         {pr === null ? (
           <Callout tone="notice" role="status" className="runs-bad-pr">
             “{filters.pr}” is not a PR number, so it is ignored.{" "}
@@ -400,58 +433,7 @@ export function RunsPage() {
             onClear={clearAll}
           />
         )}
-        <Async state={runs} rows={8}>
-          {({ items, total }) =>
-            items.length ? (
-              <>
-                <div className="table-wrap">
-                  <table className="table runs-table">
-                    <thead>
-                      <tr>
-                        <th scope="col" className="hide-sm" title="clean, notice or dirty; the bar counts the samples at each level">
-                          Health
-                        </th>
-                        <th scope="col">Run</th>
-                        <th scope="col" className="hide-sm">
-                          PR / commit
-                        </th>
-                        <th scope="col" className="num hide-sm">
-                          Samples
-                        </th>
-                        <th scope="col" className="num" title="applied / rejected interventions">
-                          Ops ✓/✗
-                        </th>
-                        <th scope="col">Uploaded</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {groupByStudy(items).map((group) =>
-                        group.study ? (
-                          <StudyGroup key={`study-${group.study.slug}`} group={group} tag={tag} vocabulary={vocabulary.data} />
-                        ) : (
-                          <RunRow key={group.runs[0]!.slug} run={group.runs[0]!} tag={tag} vocabulary={vocabulary.data} />
-                        ),
-                      )}
-                    </tbody>
-                  </table>
-                </div>
-                <Pager offset={offset} limit={LIMIT} total={total} onChange={(o) => set({ offset: String(o) })} />
-              </>
-            ) : empty ? (
-              <FirstRun project={project} canUpload={hasRole(role?.role, "uploader")} />
-            ) : (
-              <EmptyState
-                icon="filter"
-                title="No runs match these filters."
-                action={
-                  <Button size="sm" onClick={clearAll}>
-                    Clear filters
-                  </Button>
-                }
-              />
-            )
-          }
-        </Async>
+        {body}
       </section>
     </div>
   );
