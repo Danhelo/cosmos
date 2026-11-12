@@ -73,6 +73,8 @@ STEP_STATUSES = ("running", "done", "failed")
 STEP_KEY = re.compile(r"^[A-Za-z0-9._:-]{1,64}$")
 OWN_KEYS = "cosmos-"
 """The prefix of the keys of the steps cosmos writes itself; a runner's key may not start with it."""
+BRIDGE_KEYS = "bridge-"
+"""The prefix of the keys of the bridge's own note steps; an `--exec` script's key may not start with it."""
 MENTION_HEADER = "X-Cosmos-Mention"
 COSMOS_PREFIXES = ("mcp__cosmos__", "cosmos__")
 """How agents name the tools of the MCP server the bridge calls `cosmos`."""
@@ -106,6 +108,22 @@ def scrubbed(note: str, label: str) -> str:
     if not head or scan_note(head) is not None:
         head = "the agent failed"
     return f"{head}: its message looked like it contained a secret (pattern {label})"
+
+
+ESCAPES = re.compile(
+    r"\x1b\][^\x07\x1b\x9c]*(?:\x07|\x1b\\|\x9c)?"  # OSC (a window title), to BEL or ST
+    r"|\x1b\[[0-?]*[ -/]*[@-~]?"  # CSI (colours, cursor moves, clearing)
+    r"|\x1b[ -/]*[0-~]?"  # any other escape sequence
+    r"|\x9b[0-?]*[ -/]*[@-~]?"  # CSI in its one-byte form
+    r"|[\x00-\x08\x0b-\x1f\x7f-\x9f]"  # C0 (but tab and newline), DEL and C1
+)
+"""What a terminal acts on rather than shows."""
+
+
+def printable(text: str) -> str:
+    """`text` without control characters and escape sequences, for the owner's terminal: an agent's output
+    could otherwise retitle it, clear it or move the cursor over what the bridge printed."""
+    return ESCAPES.sub("", text.replace("\t", " "))
 
 
 def first_line(text: str, limit: int = 300) -> str:
@@ -334,6 +352,18 @@ def command_name(argv: list[str]) -> str:
     return name
 
 
+def program(command: object) -> str:
+    """What a command step shows: the command's program (never its arguments), "command" when it has none."""
+    if isinstance(command, str):
+        command = command.strip().strip("`")  # ACP agents may write a command line as Markdown code
+    argv = _argv(command)
+    if len(argv) > 2 and Path(argv[0]).name in SHELLS and argv[1] in ("-c", "-lc"):
+        argv = _argv(argv[2])  # Codex wraps commands in `bash -lc '<command>'`
+    while argv and ASSIGNMENT.match(argv[0]):  # its value is input, like the arguments
+        argv = argv[1:]
+    return command_name(argv) or "command"
+
+
 def _json(line: str) -> dict[str, Any] | None:
     line = line.strip()
     if not line.startswith("{"):
@@ -542,12 +572,7 @@ class Codex(ProcessRunner):
         if kind == "web_search":
             return "web_search"
         if kind == "command_execution":
-            argv = _argv(item.get("command"))
-            if len(argv) > 2 and Path(argv[0]).name in SHELLS and argv[1] in ("-c", "-lc"):
-                argv = _argv(argv[2])  # Codex wraps commands in `bash -lc '<command>'`
-            while argv and ASSIGNMENT.match(argv[0]):  # its value is input, like the arguments
-                argv = argv[1:]
-            return command_name(argv) or "command"
+            return program(item.get("command"))
         return None
 
     def answer(self, stdout: str, task: Task) -> str:
@@ -672,7 +697,7 @@ def exec_step(value: object) -> dict[str, Any] | None:
     if not isinstance(value, dict):
         return None
     key, kind, label, status = (value.get(name) for name in ("key", "kind", "label", "status"))
-    if not (isinstance(key, str) and STEP_KEY.match(key) and not key.startswith(OWN_KEYS)):
+    if not (isinstance(key, str) and STEP_KEY.match(key) and not key.startswith((OWN_KEYS, BRIDGE_KEYS))):
         return None
     if kind not in STEP_KINDS or status not in STEP_STATUSES:
         return None
@@ -770,7 +795,7 @@ class Steps:
             if not label or label == self.last_note:
                 return
             self.last_note, self.notes = label, self.notes + 1
-            key = f"note-{self.notes}"
+            key = f"{BRIDGE_KEYS}note-{self.notes}"
         self.offer({"key": key, "kind": "note", "label": label, "status": "done"})
 
     def tick(self, force: bool = False) -> None:
@@ -854,7 +879,7 @@ class Bridge:
         self.poll_seconds = poll_seconds
         self.progress_every = progress_every
         self.steps_every = steps_every
-        self.say = say
+        self.say = lambda text: say(printable(text))  # what it prints quotes the agent's output
         self.stop = stop or threading.Event()
         self.me: dict[str, Any] = {}
         self.features: frozenset[str] = frozenset()

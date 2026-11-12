@@ -235,6 +235,36 @@ def test_findings_and_claim_row_warnings_wait_for_the_reveal(
     assert [w for w in shown["warnings"] if "overturned" not in w] == body["warnings"]
 
 
+def test_the_warning_counts_leave_out_the_claim_row_warnings_until_the_reveal(
+    uploader_client, upload_run, engine, settings, db, tmp_path
+):
+    """Before the reveal `warning_count` and the health report's `warnings` count only the warnings sent."""
+    slug, audit = study_of(uploader_client, upload_run, engine, settings, tmp_path)
+    veiled = uploader_client.get(f"/api/runs/{audit}").json()
+    assert uploader_client.post(f"/api/studies/{slug}/reveal").status_code == 200
+    shown = uploader_client.get(f"/api/runs/{audit}").json()
+    held_back = len(shown["warnings"]) - len(veiled["warnings"])
+    assert held_back == 1
+    assert veiled["warning_count"] == shown["warning_count"] - held_back
+    assert veiled["health"]["warnings"] == shown["health"]["warnings"] - held_back
+
+
+def test_an_audit_run_without_claim_row_warnings_is_still_veiled(
+    uploader_client, upload_run, engine, settings, db, tmp_path
+):
+    """With no claim row warnings to hold back, the result files are still marked `veiled` (a boolean)."""
+    _, audit = study_of(uploader_client, upload_run, engine, settings, tmp_path)
+    run = db.scalar(select(Run).where(Run.slug == audit))
+    summary = dict(run.summary)
+    summary["warnings"], summary["warning_count"] = [], 0
+    summary["study"] = {**summary["study"], "row_warnings": {}}
+    db.execute(update(Run).where(Run.id == run.id).values(summary=summary))
+    db.commit()
+    files = files_of(uploader_client, audit)
+    assert files["writeup.md"]["veiled"] is True
+    assert files["manifest.json"]["veiled"] is False
+
+
 def test_share_links_read_the_files(uploader_client, upload_run, engine, settings, db, tmp_path, new_client):
     _, audit = study_of(uploader_client, upload_run, engine, settings, tmp_path)
     admin = new_client("adam", role="admin", project="default")

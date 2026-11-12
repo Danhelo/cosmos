@@ -42,6 +42,7 @@ from cosmos.agents.bridge import (
     _stop,
     command_name,
     first_line,
+    program,
     step_key,
 )
 
@@ -175,8 +176,8 @@ class AcpRunner(Runner):
         self.via = command_name(command)[:60] or "ACP agent"
         self.chunks: list[str] = []
         self.task: Task | None = None
-        self.tools: dict[str, tuple[str, str]] = {}
-        """Tool call ids -> the key and label of the tool steps sent for them."""
+        self.tools: dict[str, tuple[str, str, object]] = {}
+        """Tool call ids -> the key, label and kind of the tool steps sent for them."""
 
     def server(self, task: Task) -> dict[str, Any]:
         """cosmos's MCP server as ACP's `session/new` takes it."""
@@ -217,20 +218,23 @@ class AcpRunner(Runner):
                 self.task.progress(f"Calling {title.removeprefix('mcp__cosmos__')}")
             elif not cosmos_tool(update, self.task.tools):  # cosmos records its own tools' calls
                 call = str(update.get("toolCallId") or len(self.tools) + 1)
-                self.tools[call] = (step_key("tool", call), title)
+                self.tools[call] = (step_key("tool", call), title, update.get("kind"))
                 self._step(call, update.get("status"))
         elif kind == "tool_call_update" and str(update.get("toolCallId")) in self.tools:
             call = str(update.get("toolCallId"))
+            key, title, tool_kind = self.tools[call]
             if isinstance(update.get("title"), str) and update["title"].strip():
-                self.tools[call] = (self.tools[call][0], update["title"])
+                title = update["title"]
+            self.tools[call] = (key, title, update.get("kind") or tool_kind)
             self._step(call, update.get("status"))
 
     def _step(self, call: str, status: object) -> None:
         if self.task is None or self.task.step is None:
             return
-        key, title = self.tools[call]
+        key, title, kind = self.tools[call]
+        label = program(title) if kind == "execute" else title  # a command line's arguments are input
         state = TOOL_STATUS.get(status, "running") if isinstance(status, str) else "running"
-        self.task.step({"key": key, "kind": "tool", "label": title, "status": state})
+        self.task.step({"key": key, "kind": "tool", "label": label, "status": state})
 
     def run(self, task: Task) -> str:
         self.task = task

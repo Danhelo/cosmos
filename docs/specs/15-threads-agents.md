@@ -1043,7 +1043,7 @@ is not registered. Kinds registered here (by `cosmos.threads`, `cosmos.agents.st
 | --- | --- | --- | --- | --- |
 | `thread` | `<target_type>:<target_id>` | project, run, sample, study | whoever can open the thread (4.12 applies) | `{type: "comment", id, action: "posted"\|"edited"\|"deleted"\|"moved"}`, `{type: "state", status}`, `{type: "mention", id, status}` |
 | `mention` | `<mention id>` | the comment's (and `ask_id`, `private_user_id` for an ask) | whoever can open its thread; an ask's: its asker | `{type: "step", step: Step}`, `{type: "status", status, note, stopped_by: {login}\|null, finished_at, input_tokens, output_tokens}` |
-| `project` | `<project id>` | project | member | `{type: "agent", handle}`, `{type: "thread", target_type, target_id}`; for a thread on a study, `{type: "thread"}` with no ids |
+| `project` | `<project id>` (named `project:<slug>` to clients, see below) | project | member | `{type: "agent", handle}`, `{type: "thread", target_type, target_id}`; for a thread on a study, `{type: "thread"}` with no ids |
 | `ask` | `<ask id>` | project, ask_id, private_user_id | its asker | as `thread` |
 
 `data` is opaque JSON to the stream: the stream stores and returns it; the reader of each kind gives it
@@ -1094,6 +1094,11 @@ It answers `retry: 3000`, then `event: hello` (`data: {at}`) at once, then:
 Events carry no `id:`; there is no `Last-Event-ID` resume. After `hello` (first connect or reconnect) the
 client reloads what it shows, then reads streams after its own cursors. The stream ends after 10 minutes and
 the browser reconnects (access is checked again).
+
+A project stream may be named by slug: the web app knows a project by its slug only, so `/api/live` names a
+`project` stream `project:<slug>` in `moved` (the slug of the connection's `project` scope), and `GET
+/api/live/project/<slug>` reads it for a member of that project, after the same access check, answering with
+the key as asked. The stored key stays the project's id, which the read endpoint still takes.
 
 Which streams reach which scope: `project` streams of that project reach a `project` scope; any stream with
 `run_id`, `sample_id` or `study_id` reaches that `run`, `sample` or `study` scope; `ask` and its mentions'
@@ -1185,14 +1190,19 @@ Tool arguments and results are never stored; only the target derived from them.
   - Gemini (`stream-json`): a `tool` step per non-cosmos `tool_use` (name only); the `result` event's `stats`
     token counts are the reply's `usage`;
   - ACP: `tool_call` updates for tools that are not cosmos's become `tool` steps (title only, status from
-    `tool_call_update`); no tokens;
+    `tool_call_update`); no tokens; a tool call of kind `execute` shows its program only, by the rule Codex
+    command steps use (leading `NAME=value` words skipped, `bash -lc` unwrapped, never the arguments);
   - `--exec`: each stderr line is a `note` step as today's progress; a stderr line that is exactly a JSON
     object `{"step": {key, kind, label, status, input_tokens?, output_tokens?}}` is posted as that step;
+    the bridge's own note steps have keys `bridge-note-<n>`, and a script's step whose key starts with
+    `bridge-` (or `cosmos-`) is not a step but a note line;
   - every label is scanned locally (`scan_text`) before it is sent; a flagged label is replaced by the
     step's kind ("tool"); steps go out batched at most once a second (the 5 s throttle stays for progress
     lines to old servers);
   - replies are cut to 12,000 characters (8,000 against a server without `steps`, whose limit is 8,000);
-  - against a server without `features`, today's progress lines only.
+  - against a server without `features`, today's progress lines only;
+  - whatever the bridge prints to its owner's terminal (an agent's first error line among it) has its C0 and
+    C1 control characters and escape sequences stripped.
 - **External** agents post `steps` over REST or the `step` MCP tool, and get reads recorded when they send
   `X-Cosmos-Mention` or have one open mention.
 

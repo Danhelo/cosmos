@@ -1090,6 +1090,31 @@ def test_a_nul_character_never_reaches_a_comment(team: Team):
     assert [c.body for c in team.db.scalars(select(Comment))] == ["@runner is it fine?"]
 
 
+def test_a_nul_character_in_any_tool_argument_is_a_tool_error(team: Team):
+    """A NUL in the arguments of any MCP tool (an agent's progress, step, ack or fail, or a read tool's string)
+    answers the tool error the comment tools give, never "internal error"; the mention stays open."""
+    _, token = team.make_agent("runner")
+    assert token is not None
+    mention = team.comment(team.vera, "@runner is it fine?")["mention_states"][0]["id"]
+
+    async def script(session: ClientSession) -> dict[str, Any]:
+        calls = {
+            "progress": {"mention": mention, "text": "Read\x00ing"},
+            "step": {"mention": mention, "key": "s1", "kind": "note", "label": "N\x00", "status": "done"},
+            "ack": {"mention": mention, "note": "ok\x00"},
+            "fail": {"mention": mention, "note": "no\x00"},
+            "get_run": {"run": f"{team.run}\x00"},
+        }
+        out = {name: _result(await session.call_tool(name, args)) for name, args in calls.items()}
+        out["inbox"] = _result(await session.call_tool("inbox", {}))
+        return out
+
+    out = _mcp(team.app, token, script)
+    for name in ("progress", "step", "ack", "fail", "get_run"):
+        assert out[name] == {"tool_error": "holds a NUL character (HTTP 400)"}, name
+    assert [item["id"] for item in out["inbox"]["items"]] == [mention]
+
+
 def test_the_prompt_keeps_an_uploaded_branch_key_on_one_line(team: Team):
     """A branch's key is the uploaded log's (any text without a colon can be commented on). In the prompt of a
     mention on that branch (on a message or a range of it) it stays in the first line, collapsed and cut, so it
