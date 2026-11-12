@@ -41,6 +41,11 @@ dialog::backdrop {
   text-align: left;
   white-space: normal;
 }
+/* Popover placement="up-start": above the button (the sidebar's account menu, at the bottom of the screen) */
+.popover-panel.popover-up {
+  top: auto;
+  bottom: calc(100% + var(--s-4));
+}
 
 /* ------------------------------------------------------------------ menus (the old .menu and the kit's Menu) */
 

@@ -47,7 +47,14 @@ export type IconName =
   | "trash"
   | "clock"
   | "info"
-  | "log-out";
+  | "log-out"
+  | "home"
+  | "flask"
+  | "grid"
+  | "orbit"
+  | "panel-right"
+  | "sidebar"
+  | "expand";
 
 /** A filled dot (for the dots of "more", "help" and the like): no stroke. */
 const Dot = ({ x, y, r = 1 }: { x: number; y: number; r?: number }) => <circle cx={x} cy={y} r={r} fill="currentColor" stroke="none" />;
@@ -198,6 +205,24 @@ const PATHS: Record<IconName, ReactNode> = {
     </>
   ),
   "log-out": <path d="M6.25 13.25h-2.5a1 1 0 0 1-1-1v-8.5a1 1 0 0 1 1-1h2.5M10.25 10.75L13 8l-2.75-2.75M13 8H6.5" />,
+  // the shell's places and frame (spec 14): home, flask, grid and orbit are the board's paths
+  home: <path d="M2.5 7.5L8 3l5.5 4.5V13H9.5v-3h-3v3H2.5z" />,
+  flask: <path d="M6 2.5h4M6.5 2.5v4L3 12.5a1 1 0 0 0 .9 1.5h8.2a1 1 0 0 0 .9-1.5L9.5 6.5v-4" />,
+  grid: <path d="M3 3h4v4H3zM9 3h4v4H9zM3 9h4v4H3zM9 9h4v4H9z" />,
+  orbit: <path d="M8 6.2a1.8 1.8 0 1 0 0 3.6 1.8 1.8 0 0 0 0-3.6zM2 8c0-2.2 2.7-4 6-4s6 1.8 6 4-2.7 4-6 4-6-1.8-6-4z" />,
+  "panel-right": (
+    <>
+      <rect x="2.25" y="2.75" width="11.5" height="10.5" rx="1.5" />
+      <path d="M9.75 2.75v10.5" />
+    </>
+  ),
+  sidebar: (
+    <>
+      <rect x="2.25" y="2.75" width="11.5" height="10.5" rx="1.5" />
+      <path d="M6.25 2.75v10.5" />
+    </>
+  ),
+  expand: <path d="M9.5 2.5h4v4M13.5 2.5L9.25 6.75M6.5 13.5h-4v-4M2.5 13.5l4.25-4.25" />,
 };
 
 export const ICON_NAMES = Object.keys(PATHS) as IconName[];
