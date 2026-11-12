@@ -121,9 +121,11 @@ ESCAPES = re.compile(
 
 
 def printable(text: str) -> str:
-    """`text` without control characters and escape sequences, for the owner's terminal: an agent's output
-    could otherwise retitle it, clear it or move the cursor over what the bridge printed."""
-    return ESCAPES.sub("", text.replace("\t", " "))
+    """`text` as one line without control characters and escape sequences, for the owner's terminal: an
+    agent's output could otherwise retitle it, clear it or move the cursor over what the bridge printed, and
+    a line break in what it quotes (a branch's key is the uploaded log's) could add lines that read as the
+    bridge's own."""
+    return ESCAPES.sub("", text.replace("\t", " ")).replace("\n", " ")
 
 
 def first_line(text: str, limit: int = 300) -> str:
@@ -380,7 +382,9 @@ def _argv(command: object) -> list[str]:
         try:
             return shlex.split(command)
         except ValueError:
-            return command.split()
+            # a quote or an escape left open (a command line cut short): only the words before the first
+            # of them are known to be words, and one after it may be part of a value
+            return re.split(r"[\"'\\]", command, maxsplit=1)[0].split()
     return [str(part) for part in command] if isinstance(command, list) else []
 
 
@@ -879,7 +883,7 @@ class Bridge:
         self.poll_seconds = poll_seconds
         self.progress_every = progress_every
         self.steps_every = steps_every
-        self.say = lambda text: say(printable(text))  # what it prints quotes the agent's output
+        self.say = lambda text: say(printable(text))  # it quotes the agent's output and uploaded names
         self.stop = stop or threading.Event()
         self.me: dict[str, Any] = {}
         self.features: frozenset[str] = frozenset()

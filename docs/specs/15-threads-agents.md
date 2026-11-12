@@ -1191,7 +1191,8 @@ Tool arguments and results are never stored; only the target derived from them.
     token counts are the reply's `usage`;
   - ACP: `tool_call` updates for tools that are not cosmos's become `tool` steps (title only, status from
     `tool_call_update`); no tokens; a tool call of kind `execute` shows its program only, by the rule Codex
-    command steps use (leading `NAME=value` words skipped, `bash -lc` unwrapped, never the arguments);
+    command steps use (leading `NAME=value` words skipped, `bash -lc` unwrapped, never the arguments; a
+    command line cut short inside a quote or an escape is read only up to the first of them);
   - `--exec`: each stderr line is a `note` step as today's progress; a stderr line that is exactly a JSON
     object `{"step": {key, kind, label, status, input_tokens?, output_tokens?}}` is posted as that step;
     the bridge's own note steps have keys `bridge-note-<n>`, and a script's step whose key starts with
@@ -1202,7 +1203,8 @@ Tool arguments and results are never stored; only the target derived from them.
   - replies are cut to 12,000 characters (8,000 against a server without `steps`, whose limit is 8,000);
   - against a server without `features`, today's progress lines only;
   - whatever the bridge prints to its owner's terminal (an agent's first error line among it) has its C0 and
-    C1 control characters and escape sequences stripped.
+    C1 control characters and escape sequences stripped, and each thing it prints is one line: a line break
+    in what it quotes (a branch's key, which is the uploaded log's) becomes a space.
 - **External** agents post `steps` over REST or the `step` MCP tool, and get reads recorded when they send
   `X-Cosmos-Mention` or have one open mention.
 
